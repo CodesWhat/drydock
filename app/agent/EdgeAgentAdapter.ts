@@ -185,6 +185,10 @@ export class EdgeAgentAdapter {
   // would re-execute cleanup (including the registry removal below) a second
   // time for what may by then be a totally different agent occupying this name.
   private disconnected = false;
+  // Set by shutdown(): the controller process is exiting, so onDisconnect()
+  // closes the session and rejects pending requests but skips the agent-removal,
+  // component-cleanup and agentDisconnected paths (a restart is not an outage).
+  private shuttingDown = false;
   // FIFO fallback for correlating dd:container_log_response /
   // dd:container_delete_response frames from a *legacy* portwing agent that does
   // not echo our requestId (Bug 4). A current portwing agent echoes the
@@ -357,12 +361,15 @@ export class EdgeAgentAdapter {
   }
 
   /**
-   * Close this session cleanly because the controller is shutting down: a
-   * going-away close frame so the agent reconnects to the next instance at once
-   * instead of waiting for a dead socket to time out. The agent drops every
-   * in-flight request with the connection, so no per-request dd:cancel is sent.
+   * Close this session because the controller is shutting down: send a
+   * going-away close frame and reject pending requests, without running the
+   * disconnect side effects (agent removal, component deregistration, the
+   * agentDisconnected audit/notification event). Registry shutdown owns the
+   * rest. The agent drops every in-flight request with the connection, so no
+   * per-request dd:cancel is sent.
    */
   shutdown(): void {
+    this.shuttingDown = true;
     this.teardown(1001, 'controller shutting down');
   }
 
@@ -1697,6 +1704,10 @@ export class EdgeAgentAdapter {
     const wasConnected = this.connected;
     this.connected = false;
     this.client.isConnected = false;
+
+    if (this.shuttingDown) {
+      return;
+    }
 
     // Bug 3, leg 3: instance-checked removal. manager.removeAgent() matches
     // purely by name string and removes every registry entry with that name —

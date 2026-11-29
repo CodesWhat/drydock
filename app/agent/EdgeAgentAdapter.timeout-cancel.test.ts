@@ -3,6 +3,8 @@
  * on the Edge transport (PORTWING-30S-CAP).
  */
 
+import * as eventModule from '../event/index.js';
+import * as registryModule from '../registry/index.js';
 import { AgentClient } from './AgentClient.js';
 import { EdgeAgentAdapter, type WebSocketLike } from './EdgeAgentAdapter.js';
 import * as manager from './manager.js';
@@ -609,7 +611,7 @@ describe('streamed uploads', () => {
 });
 
 describe('shutdown', () => {
-  test('closes the socket with going-away, rejects pending requests and frees the agent', async () => {
+  test('closes the socket with going-away and rejects pending requests', async () => {
     const { adapter, ws } = setup();
     adapter.activate();
     const pending = adapter
@@ -620,9 +622,34 @@ describe('shutdown', () => {
 
     expect(ws.close).toHaveBeenCalledWith(1001, 'controller shutting down');
     expect(((await pending) as Error).message).toBe('connection closed');
-    expect(manager.removeAgent).toHaveBeenCalledWith('edge-1');
     // No per-request dd:cancel on shutdown: the connection close cancels everything.
     expect(ws.frames.some((frame) => JSON.parse(frame).type === 'dd:cancel')).toBe(false);
     await adapter.onDisconnect();
+  });
+
+  test('does not run the disconnect path: no component cleanup, agent removal or agentDisconnected event', async () => {
+    const { adapter, ws } = setup();
+    adapter.activate();
+    adapter['connected'] = true;
+
+    adapter.shutdown();
+    await adapter.onDisconnect();
+
+    expect(ws.close).toHaveBeenCalledWith(1001, 'controller shutting down');
+    expect(registryModule.deregisterAgentComponents).not.toHaveBeenCalled();
+    expect(manager.removeAgent).not.toHaveBeenCalled();
+    expect(eventModule.emitAgentDisconnected).not.toHaveBeenCalled();
+  });
+
+  test('a normal disconnect still emits agentDisconnected and cleans up', async () => {
+    const { adapter } = setup();
+    adapter.activate();
+    adapter['connected'] = true;
+
+    await adapter.onDisconnect();
+
+    expect(registryModule.deregisterAgentComponents).toHaveBeenCalledWith('edge-1');
+    expect(manager.removeAgent).toHaveBeenCalledWith('edge-1');
+    expect(eventModule.emitAgentDisconnected).toHaveBeenCalled();
   });
 });

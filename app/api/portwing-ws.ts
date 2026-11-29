@@ -303,10 +303,10 @@ function terminateKeySessions(keyId: string): number {
 }
 
 /**
- * Close every live edge session cleanly with a going-away code, so agents
- * reconnect to the next controller instance at once instead of waiting for a
- * dead socket to time out. In-flight requests die with their connection, so no
- * per-request dd:cancel is sent. Returns the number of sessions closed.
+ * Close every live edge session with a going-away code at controller shutdown.
+ * In-flight requests die with their connection, so no per-request dd:cancel is
+ * sent, and the adapters skip the agent-disconnect side effects (audit entry,
+ * notifications). Returns the number of sessions closed.
  */
 export function closeAllEdgeSessions(): number {
   let count = 0;
