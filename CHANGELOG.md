@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Changed
+
+- **Portwing edge-agent snippet pins 1.6.2.** The generated Portwing install snippet now uses `ghcr.io/codeswhat/portwing:1.6.2` instead of 1.3.0.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
