@@ -1,8 +1,7 @@
 import type Dockerode from 'dockerode';
 import Joi from 'joi';
-import JoiCronExpression from 'joi-cron-expression';
 
-const joi = JoiCronExpression(Joi);
+const joi = joiCron(Joi);
 
 import cron, { type ScheduledTask } from 'node-cron';
 import parse from 'parse-docker-image-name';
@@ -26,6 +25,7 @@ import { isObservationMode } from '../../../runtime/observation-mode.js';
 import { failClosedAuth } from '../../../security/auth.js';
 import * as storeContainer from '../../../store/container.js';
 import debounce from '../../../util/debounce.js';
+import joiCron from '../../../util/joi-cron.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { sleep } from '../../../util/sleep.js';
 import {

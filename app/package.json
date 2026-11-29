@@ -44,7 +44,6 @@
     "gotify-client": "0.4.2",
     "helmet": "8.3.0",
     "joi": "18.3.1",
-    "joi-cron-expression": "1.0.1",
     "jose": "6.2.8",
     "kafkajs": "2.2.4",
     "mqtt": "5.15.2",

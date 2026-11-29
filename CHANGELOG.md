@@ -12,6 +12,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - Dropped the abandoned `capitalize` runtime dependency (last published 2021). Component file lookup now uses a small in-repo helper with the same first-letter-up, rest-lowercase behaviour.
 - Dropped the abandoned `just-debounce` runtime dependency (last published 2022). The Docker watcher's event debounce and the file watcher's change debounce now use an in-repo `debounce` with the same trailing, leading and guarantee modes.
+- Dropped the abandoned `joi-cron-expression` runtime dependency (archived, last published 2020). Watcher `CRON` values are now validated by a small in-repo Joi rule on the cron-parser v5 the app already ships, which also removes the second copy of cron-parser v2 from the install. Same error message. The only differences are at the edges: `@annually` and `5L`-style fields now validate, and a whitespace-only value is rejected.
 
 ## [1.9.0-rc.3] - 2026-11-30
 
