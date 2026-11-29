@@ -1425,6 +1425,49 @@ describe('image-comparison', () => {
       expect(validated.updateAvailable).toBe(false);
     });
 
+    test('every anchor failing keeps the newer tag candidate digest and index', async () => {
+      const getImageManifestDigest = vi
+        .fn()
+        .mockResolvedValueOnce({
+          digest: 'sha256:platform-16-2',
+          indexDigest: 'sha256:index-16-2',
+          version: 2,
+        })
+        .mockRejectedValueOnce(new Error('anchor-a unauthorized'))
+        .mockRejectedValueOnce(new Error('anchor-b unauthorized'));
+      mockGetState.mockReturnValue({
+        registry: {
+          hub: {
+            getTags: vi.fn().mockResolvedValue(['16.1.0', '16.2.0']),
+            getImageManifestDigest,
+            normalizeImage: identityNormalizeImage,
+          },
+        },
+      });
+      const container = createMultiAnchorContainer({
+        image: {
+          id: 'image-1',
+          registry: { name: 'hub' },
+          name: 'library/postgres',
+          tag: { value: '16.1.0', semver: true },
+          digest: {
+            watch: true,
+            repo: 'sha256:anchor-a',
+            repoDigests: ['sha256:anchor-a', 'sha256:anchor-b'],
+            value: 'sha256:anchor-a',
+          },
+        },
+      });
+
+      const result = await findNewVersion(container as never, log);
+
+      expect(result.tag).toBe('16.2.0');
+      expect(result.lookupError).toContain('anchor-b unauthorized');
+      // The tag moved, so the candidate's own digest identity stays intact.
+      expect(result.digest).toBe('sha256:platform-16-2');
+      expect(result.indexDigest).toBe('sha256:index-16-2');
+    });
+
     test('(g) legacy container with no repoDigests field falls back to single-anchor comparison unchanged', async () => {
       const getImageManifestDigest = vi
         .fn()

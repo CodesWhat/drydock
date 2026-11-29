@@ -331,13 +331,17 @@ async function handleDigestWatch(
   if (!hasNormalizedValue) {
     // Every candidate failed to normalize — propagate the failure so
     // findNewVersion records it as lookupError, rather than silently coercing
-    // a total failure into "no update". Clear the remote platform digest and
-    // its index first: digest.value is still the local index digest here, and
-    // comparing that against the platform digest would report a false update.
-    // The `!== undefined` guards in the container model then suppress the
-    // digest verdict, and watchContainer keeps any previous verdict.
-    delete result.digest;
-    delete result.indexDigest;
+    // a total failure into "no update". When the tag is unchanged, clear the
+    // remote platform digest and its index first: digest.value is still the
+    // local index digest here, and comparing that against the platform digest
+    // would report a false update. The `!== undefined` guards in the container
+    // model then suppress the digest verdict, and watchContainer keeps any
+    // previous verdict. A newer tag already decides the verdict by itself, so
+    // its candidate digest stays for identity, approval and trigger consumers.
+    if (result.tag === container.image.tag.value) {
+      delete result.digest;
+      delete result.indexDigest;
+    }
     throw lastError;
   }
 
