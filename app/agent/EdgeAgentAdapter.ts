@@ -20,6 +20,17 @@ import {
 } from './AgentResponseTooLargeError.js';
 import { EdgeKeyRotationController } from './edge-key-rotation.js';
 import { addAgent, getAgent, removeAgent } from './index.js';
+import {
+  AGENT_REQUEST_CANCELLED_CODE,
+  AGENT_REQUEST_TIMEOUT_CODE,
+  AgentRequestCancelledError,
+  AgentRequestTimeoutError,
+  CANCEL_CAPABILITY,
+  clampRequestTimeoutHintMs,
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  REQUEST_TIMEOUT_CAPABILITY,
+  requestTimerMs,
+} from './request-timeout.js';
 
 const MAX_REQUEST_BODY_BYTES = 512 * 1024 * 1024;
 const REQUEST_BODY_CHUNK_BYTES = 32 * 1024;
@@ -28,7 +39,7 @@ const MAX_EXEC_SESSIONS = 100;
 const MAX_PENDING_REQUESTS = 100;
 const MAX_STREAM_RESPONSE_BYTES = 100 * 1024 * 1024;
 const PING_INTERVAL_MS = 30_000;
-const REQUEST_TIMEOUT_MS = 30_000;
+const REQUEST_TIMEOUT_MS = DEFAULT_REQUEST_TIMEOUT_MS;
 const CONTAINER_SYNC_WARN_MS = 30_000;
 const ORDERED_STATE_FRAME_TYPES = new Set([
   'dd:component_sync',
@@ -117,6 +128,17 @@ export type WebSocketLike = {
   off?: (event: string, listener: (...args: unknown[]) => void) => void;
 };
 
+/**
+ * Per-request options for {@link EdgeAgentAdapter.sendRequest} and friends.
+ * `timeoutHintMs` is only sent, and the controller timer only widened, when the
+ * agent advertised `dd:request-timeout`. `signal` abandons the request, and
+ * sends `dd:cancel` when the agent advertised it.
+ */
+export interface EdgeRequestOptions {
+  timeoutHintMs?: number;
+  signal?: AbortSignal;
+}
+
 export interface EdgeAgentAdapterOptions {
   keyId?: string;
   capabilities?: string[];
@@ -141,6 +163,8 @@ export function buildEdgeSentinelConfig(agentId: string): AgentClientConfig {
 export class EdgeAgentAdapter {
   private readonly keyRotation?: EdgeKeyRotationController;
   readonly supportsRequestBodyStream: boolean;
+  readonly supportsRequestTimeout: boolean;
+  readonly supportsCancel: boolean;
   private uploadingBytes = 0;
   private readonly client: AgentClient;
   private readonly ws: WebSocketLike;
@@ -182,6 +206,9 @@ export class EdgeAgentAdapter {
   constructor(client: AgentClient, ws: WebSocketLike, options: EdgeAgentAdapterOptions = {}) {
     this.supportsRequestBodyStream =
       options.capabilities?.includes('edge-request-body-stream') ?? false;
+    this.supportsRequestTimeout =
+      options.capabilities?.includes(REQUEST_TIMEOUT_CAPABILITY) ?? false;
+    this.supportsCancel = options.capabilities?.includes(CANCEL_CAPABILITY) ?? false;
     this.client = client;
     this.ws = ws;
     this.agentName = client.name;
@@ -327,6 +354,16 @@ export class EdgeAgentAdapter {
       // connection may already be closing
     }
     this.teardown(closeCode, errorCode);
+  }
+
+  /**
+   * Close this session cleanly because the controller is shutting down: a
+   * going-away close frame so the agent reconnects to the next instance at once
+   * instead of waiting for a dead socket to time out. The agent drops every
+   * in-flight request with the connection, so no per-request dd:cancel is sent.
+   */
+  shutdown(): void {
+    this.teardown(1001, 'controller shutting down');
   }
 
   private async onMessage(raw: unknown): Promise<void> {
@@ -803,14 +840,28 @@ export class EdgeAgentAdapter {
         streamPending.headers = data.headers as Record<string, string>;
       }
       // Reset the inactivity timer (O4) — initial response counts as activity
-      clearTimeout(streamPending.timer);
-      streamPending.timer = setTimeout(() => {
-        this.pendingRequests.delete(streamKey);
-        streamPending.reject(
-          new Error(`Stream request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`),
-        );
-      }, REQUEST_TIMEOUT_MS);
+      this.armStreamInactivityTimer(requestId, streamPending);
     }
+  }
+
+  /**
+   * (Re)arm the inactivity timer of a pending stream request. A stream isn't
+   * bounded by the per-request hint: it only has to keep moving. An expired
+   * stream is abandoned on the agent too, so it stops pumping chunks nobody
+   * reads.
+   */
+  private armStreamInactivityTimer(requestId: string, pending: PendingRequest): void {
+    const streamKey = `stream:${requestId}`;
+    clearTimeout(pending.timer);
+    pending.timer = setTimeout(() => {
+      this.pendingRequests.delete(streamKey);
+      this.sendCancel(requestId, 'timeout');
+      pending.reject(
+        new AgentRequestTimeoutError(
+          `Stream request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`,
+        ),
+      );
+    }, REQUEST_TIMEOUT_MS);
   }
 
   private handleStream(data: Record<string, unknown>): void {
@@ -857,13 +908,7 @@ export class EdgeAgentAdapter {
 
     // O4: reset the inactivity timer so a stream lasting >30s is not rejected
     // as long as chunks keep arriving within 30s of each other.
-    clearTimeout(pending.timer);
-    pending.timer = setTimeout(() => {
-      this.pendingRequests.delete(streamKey);
-      pending.reject(
-        new Error(`Stream request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`),
-      );
-    }, REQUEST_TIMEOUT_MS);
+    this.armStreamInactivityTimer(requestId, pending);
   }
 
   private handleStreamEnd(data: Record<string, unknown>): void {
@@ -880,6 +925,12 @@ export class EdgeAgentAdapter {
     if (pending) {
       clearTimeout(pending.timer);
       this.pendingRequests.delete(`stream:${requestId}`);
+      if (data.reason === AGENT_REQUEST_CANCELLED_CODE) {
+        // The agent cancelled a stream we still track, so its body is a
+        // truncated prefix, not a finished response.
+        pending.reject(new AgentRequestCancelledError());
+        return;
+      }
       // O10: assemble accumulated chunks into a single body Buffer (O9 stashed
       // statusCode/headers on the pending entry from the initial response frame).
       const body =
@@ -908,11 +959,20 @@ export class EdgeAgentAdapter {
       clearTimeout(pending.timer);
       this.pendingRequests.delete(pendingKey);
       const message = typeof data.message === 'string' ? data.message : undefined;
-      pending.reject(
-        data.code === AGENT_RESPONSE_TOO_LARGE_CODE
-          ? new AgentResponseTooLargeError(message)
-          : new Error(message ?? 'agent error'),
-      );
+      pending.reject(this.errorFromFrame(data.code, message));
+    }
+  }
+
+  private errorFromFrame(code: unknown, message: string | undefined): Error {
+    switch (code) {
+      case AGENT_RESPONSE_TOO_LARGE_CODE:
+        return new AgentResponseTooLargeError(message);
+      case AGENT_REQUEST_TIMEOUT_CODE:
+        return new AgentRequestTimeoutError(message);
+      case AGENT_REQUEST_CANCELLED_CODE:
+        return new AgentRequestCancelledError(message);
+      default:
+        return new Error(message ?? 'agent error');
     }
   }
 
@@ -1173,53 +1233,34 @@ export class EdgeAgentAdapter {
     path: string,
     headers?: Record<string, string>,
     body?: unknown,
+    options: EdgeRequestOptions = {},
   ): Promise<unknown> {
     if (this.disconnected) return Promise.reject(new Error('connection closed'));
     if (Buffer.isBuffer(body)) {
-      return this.sendBodyRequest(method, path, headers, body, true);
+      return this.sendBodyRequest(method, path, headers, body, true, options);
     }
     if (this.pendingRequests.size >= MAX_PENDING_REQUESTS) {
       return Promise.reject(new Error('concurrent request limit reached'));
     }
-
-    const requestId = uuidv7();
-    const pendingKey = `stream:${requestId}`;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pendingRequests.delete(pendingKey);
-        reject(new Error(`Stream request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`));
-      }, REQUEST_TIMEOUT_MS);
-
-      this.pendingRequests.set(pendingKey, { resolve, reject, timer });
-
-      try {
-        this.ws.send(
-          JSON.stringify({
-            type: 'request',
-            data: { requestId, method, path, headers, body },
-          }),
-        );
-      } catch (err: unknown) {
-        clearTimeout(timer);
-        this.pendingRequests.delete(pendingKey);
-        reject(err);
-      }
-    });
+    return this.dispatchRequest(method, path, headers, body, true, options);
   }
 
   /**
    * Send a tunnel request frame to the edge agent.
-   * Returns a promise that resolves with the response or rejects after 30s.
+   * Returns a promise that resolves with the response, or rejects when the
+   * controller timer fires: 30s, or the timeout hint plus 5s when the agent
+   * advertised dd:request-timeout and the caller gave a hint.
    */
   sendRequest(
     method: string,
     path: string,
     headers?: Record<string, string>,
     body?: unknown,
+    options: EdgeRequestOptions = {},
   ): Promise<unknown> {
     if (this.disconnected) return Promise.reject(new Error('connection closed'));
     if (Buffer.isBuffer(body)) {
-      return this.sendBodyRequest(method, path, headers, body, false);
+      return this.sendBodyRequest(method, path, headers, body, false, options);
     }
     if (this.pendingRequests.size >= MAX_PENDING_REQUESTS) {
       const requestId = uuidv7();
@@ -1239,26 +1280,109 @@ export class EdgeAgentAdapter {
       }
       return Promise.reject(new Error('concurrent request limit reached'));
     }
+    return this.dispatchRequest(method, path, headers, body, false, options);
+  }
 
+  /**
+   * The timeout hint to put on the wire: clamped to what the agent accepts, and
+   * dropped altogether unless the agent advertised dd:request-timeout.
+   */
+  private resolveTimeoutHint(hintMs: number | undefined): number | undefined {
+    return this.supportsRequestTimeout && hintMs !== undefined
+      ? clampRequestTimeoutHintMs(hintMs)
+      : undefined;
+  }
+
+  /**
+   * Tell the agent to abandon one in-flight request. Only sent to an agent that
+   * advertised dd:cancel; an older agent keeps its own deadline instead. A frame
+   * that races a finished request is a silent no-op on the agent.
+   */
+  private sendCancel(requestId: string, reason: 'timeout' | 'client-abort'): void {
+    if (!this.supportsCancel) {
+      return;
+    }
+    try {
+      this.ws.send(JSON.stringify({ type: 'dd:cancel', data: { requestId, reason } }));
+    } catch {
+      // connection may be closing
+    }
+  }
+
+  private static abortError(signal: AbortSignal): Error {
+    return signal.reason instanceof Error
+      ? signal.reason
+      : Object.assign(new Error('Request aborted'), { name: 'AbortError' });
+  }
+
+  private dispatchRequest(
+    method: string,
+    path: string,
+    headers: Record<string, string> | undefined,
+    body: unknown,
+    streaming: boolean,
+    options: EdgeRequestOptions,
+  ): Promise<unknown> {
+    const { signal } = options;
+    if (signal?.aborted) {
+      return Promise.reject(EdgeAgentAdapter.abortError(signal));
+    }
     const requestId = uuidv7();
+    const pendingKey = streaming ? `stream:${requestId}` : requestId;
+    const timeoutMs = this.resolveTimeoutHint(options.timeoutHintMs);
+    const timerMs = requestTimerMs(timeoutMs);
+    const label = streaming ? 'Stream request' : 'Request';
     return new Promise((resolve, reject) => {
+      // Every path that drops the pending entry detaches this listener first
+      // (resolve and reject below), so the entry exists whenever it fires.
+      const onAbort = () => {
+        const entry = this.pendingRequests.get(pendingKey) as PendingRequest;
+        clearTimeout(entry.timer);
+        this.pendingRequests.delete(pendingKey);
+        this.sendCancel(requestId, 'client-abort');
+        entry.reject(EdgeAgentAdapter.abortError(signal as AbortSignal));
+      };
+      const detach = () => signal?.removeEventListener('abort', onAbort);
       const timer = setTimeout(() => {
-        this.pendingRequests.delete(requestId);
-        reject(new Error(`Request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`));
-      }, REQUEST_TIMEOUT_MS);
+        const entry = this.pendingRequests.get(pendingKey);
+        this.pendingRequests.delete(pendingKey);
+        this.sendCancel(requestId, 'timeout');
+        entry?.reject(
+          new AgentRequestTimeoutError(`${label} ${requestId} timed out after ${timerMs}ms`),
+        );
+      }, timerMs);
 
-      this.pendingRequests.set(requestId, { resolve, reject, timer });
+      this.pendingRequests.set(pendingKey, {
+        resolve: (value) => {
+          detach();
+          resolve(value);
+        },
+        reject: (reason) => {
+          detach();
+          reject(reason);
+        },
+        timer,
+      });
+      signal?.addEventListener('abort', onAbort, { once: true });
 
       try {
         this.ws.send(
           JSON.stringify({
             type: 'request',
-            data: { requestId, method, path, headers, body },
+            data: {
+              requestId,
+              method,
+              path,
+              headers,
+              body,
+              ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+            },
           }),
         );
       } catch (err: unknown) {
         clearTimeout(timer);
-        this.pendingRequests.delete(requestId);
+        this.pendingRequests.delete(pendingKey);
+        detach();
         reject(err);
       }
     });
@@ -1270,6 +1394,7 @@ export class EdgeAgentAdapter {
     headers: Record<string, string> | undefined,
     body: Buffer,
     streaming: boolean,
+    options: EdgeRequestOptions,
   ): Promise<unknown> {
     if (!this.supportsRequestBodyStream) {
       return Promise.reject(new Error('Edge agent does not support streamed request bodies'));
@@ -1283,9 +1408,22 @@ export class EdgeAgentAdapter {
     ) {
       return Promise.reject(new Error('concurrent upload limit reached'));
     }
+    const { signal } = options;
+    if (signal?.aborted) {
+      return Promise.reject(EdgeAgentAdapter.abortError(signal));
+    }
     const requestId = uuidv7();
     const pendingKey = streaming ? `stream:${requestId}` : requestId;
-    const upload: { body?: Buffer; offset: number } = { body, offset: 0 };
+    const timeoutMs = this.resolveTimeoutHint(options.timeoutHintMs);
+    // The upload stage is bounded by its own inactivity timer and never scales
+    // with the hint: a stalled upload is a wedged socket, not a slow operation.
+    // The hint's deadline only starts once the agent has the whole body.
+    const dispatchTimerMs = requestTimerMs(timeoutMs);
+    const upload: { body?: Buffer; offset: number; ended: boolean } = {
+      body,
+      offset: 0,
+      ended: false,
+    };
     this.uploadingBytes += body.length;
     // The callbacks retain this small state object, never the body after cleanup.
     const release = () => {
@@ -1296,6 +1434,7 @@ export class EdgeAgentAdapter {
     };
     return new Promise((resolve, reject) => {
       const fail = (error: unknown) => {
+        signal?.removeEventListener('abort', onAbort);
         if (upload.body && !this.disconnected) {
           try {
             this.ws.send(
@@ -1311,18 +1450,40 @@ export class EdgeAgentAdapter {
         release();
         reject(error);
       };
-      const timer = setTimeout(() => {
+      // Drops the pending entry and abandons the request. Before the terminal
+      // frame, request-cancelled (sent by fail) discards the upload on any
+      // agent. Once the agent may have dispatched it, dd:cancel does.
+      const abandon = (reason: 'timeout' | 'client-abort', error: unknown) => {
+        clearTimeout(timer);
         this.pendingRequests.delete(pendingKey);
-        fail(new Error(`Request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`));
-      }, REQUEST_TIMEOUT_MS);
+        if (upload.ended) {
+          this.sendCancel(requestId, reason);
+        }
+        fail(error);
+      };
+      const arm = (ms: number) =>
+        setTimeout(
+          () =>
+            abandon(
+              'timeout',
+              new AgentRequestTimeoutError(`Request ${requestId} timed out after ${ms}ms`),
+            ),
+          ms,
+        );
+      const onAbort = () => {
+        abandon('client-abort', EdgeAgentAdapter.abortError(signal as AbortSignal));
+      };
+      let timer = arm(REQUEST_TIMEOUT_MS);
       this.pendingRequests.set(pendingKey, {
         timer,
         resolve: (value) => {
+          signal?.removeEventListener('abort', onAbort);
           release();
           resolve(value);
         },
         reject: fail,
       });
+      signal?.addEventListener('abort', onAbort, { once: true });
       const sent = (error?: Error) => {
         if (!this.pendingRequests.has(pendingKey) || !upload.body) return;
         if (error) {
@@ -1340,6 +1501,7 @@ export class EdgeAgentAdapter {
           upload.offset += chunk.length;
           write({ type: 'stream', data: { requestId, data: chunk.toString('base64') } });
         } else {
+          upload.ended = true;
           write({ type: 'stream_end', data: { requestId } }, true);
         }
       };
@@ -1347,8 +1509,15 @@ export class EdgeAgentAdapter {
         try {
           this.ws.send(JSON.stringify(frame), (error) => {
             if (terminal && !error) {
-              this.pendingRequests.get(pendingKey)?.timer.refresh();
               release();
+              const entry = this.pendingRequests.get(pendingKey);
+              if (entry) {
+                // The agent has the whole body and dispatches the Docker call
+                // now, so the dispatch deadline starts here.
+                clearTimeout(timer);
+                timer = arm(dispatchTimerMs);
+                entry.timer = timer;
+              }
               return;
             }
             // Even a synchronous transport callback must not recurse per chunk.
@@ -1360,7 +1529,17 @@ export class EdgeAgentAdapter {
           fail(error);
         }
       };
-      write({ type: 'request', data: { requestId, method, path, headers, bodyStream: true } });
+      write({
+        type: 'request',
+        data: {
+          requestId,
+          method,
+          path,
+          headers,
+          bodyStream: true,
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        },
+      });
     });
   }
 
