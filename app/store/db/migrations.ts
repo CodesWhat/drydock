@@ -11,6 +11,7 @@
 import logger from '../../log/index.js';
 import type { Database } from './driver.js';
 import {
+  AGENT_ENROLLMENT_CODES_SQL,
   AUDIT_ACTOR_SQL,
   INITIAL_SCHEMA_SQL,
   SCHEMA_MIGRATIONS_TABLE_SQL,
@@ -60,6 +61,9 @@ export const AUDIT_ACTOR_MIGRATION_VERSION = 15;
 
 /** Index on update_operations.new_container_id so the list endpoint's lookup stops scanning the table. */
 export const UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION = 16;
+
+/** Admin-minted Portwing edge enrollment codes (dd:enroll controller side). */
+export const AGENT_ENROLLMENT_CODES_MIGRATION_VERSION = 17;
 
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -254,6 +258,11 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
     version: UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION,
     note: 'index update_operations.new_container_id',
     sql: 'CREATE INDEX update_operations_new_container_id ON update_operations(new_container_id);',
+  },
+  {
+    version: AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
+    note: 'add agent_enrollment_codes for single-use Portwing edge enrollment (dd:enroll)',
+    sql: AGENT_ENROLLMENT_CODES_SQL,
   },
 ];
 

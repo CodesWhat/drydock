@@ -39,6 +39,7 @@ describe('store/db/schema', () => {
     expect(tableNames(db)).toEqual(
       [
         ...INITIAL_SCHEMA_TABLES,
+        'agent_enrollment_codes',
         'container_label_overrides',
         'group_policies',
         ...TOTP_TABLES,

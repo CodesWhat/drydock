@@ -15,6 +15,7 @@ const log = logger.child({ component: 'store' });
 
 import { getPortwingAuthorizedKeysPath, getStoreConfiguration } from '../configuration/index.js';
 
+import * as agentEnrollmentCodes from './agent-enrollment-codes.js';
 import * as agentKeys from './agent-keys.js';
 import * as apiKey from './api-key.js';
 import * as app from './app.js';
@@ -219,6 +220,7 @@ function redactStoredEnvAtRest(): void {
 }
 
 function createCollections(): void {
+  agentEnrollmentCodes.createCollections(sqliteDb as Database);
   agentKeys.createCollections(sqliteDb as Database);
   apiKey.createCollections(sqliteDb as Database);
   app.createCollections(sqliteDb as Database);
