@@ -104,4 +104,15 @@ test('release-cut signs images with cosign v3.0.6 and verifies with the patched 
   const verifyCommand = String(getStep('Verify container image signatures')?.with?.command ?? '');
   expect(verifyCommand).toMatch(/^\s*cosign verify \\$/mu);
   expect(verifyCommand).not.toContain('.cosign-image-signer');
+
+  for (const name of [
+    'Verify candidate artifact signature',
+    'Sign release artifact',
+    'Verify release artifact signature',
+  ]) {
+    const step = getStep(name);
+    const run = String(step?.run ?? step?.with?.command ?? '');
+    expect(run, name).toMatch(/^\s*cosign (?:sign|verify)-blob\b/mu);
+    expect(run, name).not.toContain('.cosign-image-signer');
+  }
 });
