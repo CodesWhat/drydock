@@ -84,6 +84,11 @@ export interface ContainerSecurityScan {
     currentSummary?: ContainerVulnerabilitySummary;
   };
   error?: string;
+  /**
+   * Set when a later scan failed but the last good result was kept: the failure stays visible
+   * next to the retained scan. Cleared by the next successful scan, which replaces the record.
+   */
+  lastFailure?: { failedAt: string; error: string };
 }
 
 export interface ContainerSignatureVerification {
@@ -94,6 +99,11 @@ export interface ContainerSignatureVerification {
   keyless: boolean;
   signatures: number;
   error?: string;
+  /**
+   * Set when a later scan failed but this last good result was kept, so the failure stays
+   * visible next to it. The next successful scan replaces the record and clears it.
+   */
+  lastFailure?: { failedAt: string; error: string };
 }
 
 export interface ContainerSecuritySbom {
@@ -1194,7 +1204,7 @@ export async function scanImageForVulnerabilities(
   const error = errors.length > 0 ? errors.join('; ') : undefined;
 
   if (status === 'error') {
-    logSecurity.warn(`Security scan failed (${sanitizeLogParam(error as string)})`);
+    logSecurity.error(`Security scan failed (${sanitizeLogParam(error as string)})`);
   } else {
     logSecurity.info(
       `Scan finished (${vulnerabilities.length} vulnerabilities, ${blockingCount} blocking)`,

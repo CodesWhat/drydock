@@ -787,7 +787,41 @@ describe('runScheduledScans', () => {
     expect(mockUpdateContainer).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'c1',
-        security: expect.objectContaining({ scan: previousScan }),
+        security: expect.objectContaining({
+          scan: {
+            ...previousScan,
+            lastFailure: {
+              failedAt: expect.any(String),
+              error: 'dial unix /var/run/docker.sock: ENOENT',
+            },
+          },
+        }),
+      }),
+    );
+  });
+
+  test('should record a fallback failure reason when an errored scan carries no message', async () => {
+    const previousScan = createScanResult({
+      status: 'passed',
+      scannedAt: new Date().toISOString(),
+    });
+    mockGetContainers.mockReturnValue([
+      createContainer({ id: 'c1', security: { scan: previousScan } }),
+    ]);
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult({ status: 'error', summary: undefined, error: undefined }),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockUpdateContainer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        security: expect.objectContaining({
+          scan: expect.objectContaining({
+            lastFailure: { failedAt: expect.any(String), error: 'Unknown security scan error' },
+          }),
+        }),
       }),
     );
   });

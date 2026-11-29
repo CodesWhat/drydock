@@ -251,7 +251,13 @@ async function scanDigestGroup(options: {
         scanResult.status === 'error' && previousScan && isWithinPreservationWindow(previousScan);
       // Stored scans keep the tag-form image the security gate compares against.
       const scan = keepPrevious
-        ? previousScan
+        ? {
+            ...previousScan,
+            lastFailure: {
+              failedAt: new Date().toISOString(),
+              error: scanResult.error ?? 'Unknown security scan error',
+            },
+          }
         : {
             ...scanResult,
             image: resolveCurrentImageScanTarget(current, getContainerImageFullName).displayImage,

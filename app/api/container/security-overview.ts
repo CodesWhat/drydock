@@ -44,6 +44,13 @@ interface AppendedContainerScanData {
   scannedAt: string;
 }
 
+export interface SecurityScanFailure {
+  image: string;
+  containerIds: string[];
+  error: string;
+  failedAt: string;
+}
+
 interface SecurityVulnerabilityPage {
   total: number;
   pagination: ContainerListPagination;
@@ -62,8 +69,10 @@ export interface SecurityVulnerabilityOverviewResponse {
   hasMore: boolean;
   _links?: PaginationLinks;
   images: SecurityImageVulnerabilityGroup[];
+  scanFailures: SecurityScanFailure[];
 }
 
+const UNKNOWN_SCAN_ERROR = 'Unknown security scan error';
 const SECURITY_VULNERABILITY_MAX_LIMIT = 200;
 
 function normalizeSecurityOverviewPagination(query: Request['query']) {
@@ -165,6 +174,32 @@ function paginateFlattenedVulnerabilities(
   return vulnerabilities.slice(pagination.offset, pagination.offset + pagination.limit);
 }
 
+function readScanFailure(container: Container): { error: string; failedAt: string } | undefined {
+  const scan = container.security?.scan;
+  if (scan?.status === 'error') {
+    return { error: scan.error || UNKNOWN_SCAN_ERROR, failedAt: scan.scannedAt };
+  }
+  return scan?.lastFailure;
+}
+
+function collectScanFailure(
+  failures: Map<string, SecurityScanFailure>,
+  container: Container,
+): void {
+  const failure = readScanFailure(container);
+  if (!failure) {
+    return;
+  }
+  const image = resolveSecurityImageName(container);
+  const key = `${image}\u0000${failure.error}`;
+  const existing = failures.get(key);
+  if (existing) {
+    existing.containerIds.push(container.id);
+    return;
+  }
+  failures.set(key, { image, containerIds: [container.id], ...failure });
+}
+
 function appendContainerScanData(
   images: Map<string, SecurityImageVulnerabilityGroup>,
   flattenedVulnerabilities: FlattenedSecurityVulnerability[],
@@ -216,8 +251,10 @@ function collectSecurityVulnerabilityData(containers: Container[]) {
   const flattenedVulnerabilities: FlattenedSecurityVulnerability[] = [];
   let scannedContainers = 0;
   let latestScannedAt: string | null = null;
+  const scanFailures = new Map<string, SecurityScanFailure>();
 
   for (const container of containers) {
+    collectScanFailure(scanFailures, container);
     const scanData = appendContainerScanData(images, flattenedVulnerabilities, container);
     if (!scanData) {
       continue;
@@ -231,6 +268,7 @@ function collectSecurityVulnerabilityData(containers: Container[]) {
     flattenedVulnerabilities,
     scannedContainers,
     latestScannedAt,
+    scanFailures: [...scanFailures.values()],
   };
 }
 
@@ -298,8 +336,13 @@ export function buildSecurityVulnerabilityOverviewResponse(
   query: Request['query'],
   totalContainerCount?: number,
 ): SecurityVulnerabilityOverviewResponse {
-  const { allImageGroups, flattenedVulnerabilities, scannedContainers, latestScannedAt } =
-    collectSecurityVulnerabilityData(containers);
+  const {
+    allImageGroups,
+    flattenedVulnerabilities,
+    scannedContainers,
+    latestScannedAt,
+    scanFailures,
+  } = collectSecurityVulnerabilityData(containers);
   const { total, pagination, hasMore, links, pagedImages } = buildSecurityVulnerabilityPage(
     query,
     allImageGroups,
@@ -319,5 +362,6 @@ export function buildSecurityVulnerabilityOverviewResponse(
     hasMore,
     ...(links ? { _links: links } : {}),
     images: pagedImages,
+    scanFailures,
   };
 }

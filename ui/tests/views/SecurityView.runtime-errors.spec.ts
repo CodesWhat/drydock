@@ -177,3 +177,37 @@ describe.each(['fr', 'ar'] as const)('runtime failure feedback in %s', (locale) 
     expect(vi.mocked(fetch).mock.calls.filter(([input]) => input === runtimeUrl)).toHaveLength(1);
   });
 });
+
+describe('scan failure feedback', () => {
+  it('shows each failed image with the scanner reason', async () => {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      if (input === '/api/v1/containers/security/vulnerabilities')
+        return Response.json({
+          totalContainers: 1,
+          scannedContainers: 1,
+          latestScannedAt: null,
+          images: [],
+          scanFailures: [
+            {
+              image: 'nginx',
+              containerIds: ['c1'],
+              error: 'grype: no space left on device',
+              failedAt: '2026-11-01T00:00:00Z',
+            },
+          ],
+        });
+      return successfulResponse(input);
+    });
+    const view = await mountView();
+    const banner = view.get('[data-test="scan-failures"]');
+    expect(banner.text()).toContain('Security scan failed');
+    expect(banner.text()).toContain('nginx');
+    expect(banner.text()).toContain('grype: no space left on device');
+  });
+
+  it('shows no failure banner when every scan succeeded', async () => {
+    vi.mocked(fetch).mockImplementation(async (input) => successfulResponse(input));
+    const view = await mountView();
+    expect(view.find('[data-test="scan-failures"]').exists()).toBe(false);
+  });
+});

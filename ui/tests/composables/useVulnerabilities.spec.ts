@@ -820,6 +820,74 @@ describe('useVulnerabilities', () => {
     expect(state.containerIdsByImage.value).toEqual({});
   });
 
+  it('exposes scan failures from the overview and clears them when loading fails', async () => {
+    mockGetSecurityVulnerabilityOverview
+      .mockResolvedValueOnce({
+        totalContainers: 2,
+        scannedContainers: 2,
+        latestScannedAt: null,
+        images: [],
+        scanFailures: [
+          {
+            image: 'nginx',
+            containerIds: ['container-1', '', 'container-2'],
+            error: 'no space left on device',
+            failedAt: '2026-03-01T10:00:00.000Z',
+          },
+          {
+            image: '',
+            containerIds: 'bad',
+            error: 'timeout',
+            failedAt: '2026-03-02T10:00:00.000Z',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        totalContainers: 2,
+        scannedContainers: 2,
+        latestScannedAt: null,
+        images: [],
+      })
+      .mockResolvedValueOnce({
+        totalContainers: 1,
+        scannedContainers: 1,
+        latestScannedAt: null,
+        images: [],
+        scanFailures: [
+          { image: 'a', containerIds: ['c'], error: 'x', failedAt: '2026-03-01T10:00:00.000Z' },
+        ],
+      })
+      .mockRejectedValueOnce(new Error('boom'));
+
+    const state = useVulnerabilities({
+      securitySortField: ref('critical'),
+      securitySortAsc: ref(false),
+    });
+    await state.fetchVulnerabilities();
+    expect(state.scanFailures.value).toEqual([
+      {
+        image: 'nginx',
+        containerIds: ['container-1', 'container-2'],
+        error: 'no space left on device',
+        failedAt: '2026-03-01T10:00:00.000Z',
+      },
+      {
+        image: 'unknown',
+        containerIds: [],
+        error: 'timeout',
+        failedAt: '2026-03-02T10:00:00.000Z',
+      },
+    ]);
+
+    await state.fetchVulnerabilities();
+    expect(state.scanFailures.value).toEqual([]);
+
+    await state.fetchVulnerabilities();
+    expect(state.scanFailures.value).toHaveLength(1);
+    await state.fetchVulnerabilities();
+    expect(state.scanFailures.value).toEqual([]);
+  });
+
   it('sets an error and clears derived state when loading fails', async () => {
     mockGetSecurityVulnerabilityOverview
       .mockResolvedValueOnce({

@@ -79,6 +79,7 @@ describe('api/container/security-overview', () => {
         self: '/api/v1/containers/security/vulnerabilities?limit=1&offset=1',
         next: '/api/v1/containers/security/vulnerabilities?limit=1&offset=2',
       },
+      scanFailures: [],
       images: [
         {
           image: 'nginx',
@@ -223,5 +224,89 @@ describe('api/container/security-overview', () => {
     );
 
     expect(response.latestScannedAt).toBe('zzz');
+  });
+
+  test('reports failed scans, including a kept last-good scan that has a later failure', () => {
+    const base = {
+      scanner: 'grype',
+      blockSeverities: [],
+      blockingCount: 0,
+      vulnerabilities: [],
+    };
+    const response = buildSecurityVulnerabilityOverviewResponse(
+      [
+        createContainer({
+          id: 'c1',
+          security: {
+            scan: {
+              ...base,
+              status: 'error',
+              scannedAt: '2026-02-01T10:00:00.000Z',
+              error: 'no space left on device',
+            },
+          },
+        }),
+        createContainer({
+          id: 'c2',
+          security: {
+            scan: {
+              ...base,
+              status: 'error',
+              scannedAt: '2026-02-01T10:00:00.000Z',
+              error: 'no space left on device',
+            },
+          },
+        }),
+        createContainer({
+          id: 'c3',
+          name: 'redis',
+          displayName: 'redis',
+          image: {
+            registry: { name: 'hub', url: 'docker.io' },
+            name: 'library/redis',
+            tag: { value: '7' },
+          },
+          security: {
+            scan: {
+              ...base,
+              status: 'passed',
+              scannedAt: '2026-02-01T10:00:00.000Z',
+              lastFailure: { failedAt: '2026-02-03T10:00:00.000Z', error: 'timeout' },
+            },
+          },
+        }),
+        createContainer({
+          id: 'c4',
+          security: { scan: { ...base, status: 'passed', scannedAt: '2026-02-01T10:00:00.000Z' } },
+        }),
+        createContainer({ id: 'c5' }),
+        createContainer({
+          id: 'c6',
+          security: { scan: { ...base, status: 'error', scannedAt: '2026-02-01T10:00:00.000Z' } },
+        }),
+      ] as any[],
+      {} as any,
+    );
+
+    expect(response.scanFailures).toEqual([
+      {
+        image: 'nginx',
+        containerIds: ['c1', 'c2'],
+        error: 'no space left on device',
+        failedAt: '2026-02-01T10:00:00.000Z',
+      },
+      {
+        image: 'redis',
+        containerIds: ['c3'],
+        error: 'timeout',
+        failedAt: '2026-02-03T10:00:00.000Z',
+      },
+      {
+        image: 'nginx',
+        containerIds: ['c6'],
+        error: 'Unknown security scan error',
+        failedAt: '2026-02-01T10:00:00.000Z',
+      },
+    ]);
   });
 });
