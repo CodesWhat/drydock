@@ -1,5 +1,9 @@
 import type { Response } from 'express';
 import type { Logger } from 'pino';
+import {
+  AGENT_REQUEST_TIMEOUT_MESSAGE,
+  isAgentRequestTimeoutError,
+} from '../agent/request-timeout.js';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import type { AuditEntry } from '../model/audit.js';
@@ -79,7 +83,16 @@ export function handleContainerActionError({
     details: message,
   });
 
-  sendErrorResponse(res, 500, CONTAINER_ACTION_ERROR_MESSAGE);
+  if (isAgentRequestTimeoutError(error)) {
+    // The agent ran out of time on the Docker call. The operation may still
+    // finish on the host, so say that instead of a generic failure.
+    sendErrorResponse(res, 504, {
+      message: AGENT_REQUEST_TIMEOUT_MESSAGE,
+      details: { reason: 'request_timeout' },
+    });
+  } else {
+    sendErrorResponse(res, 500, CONTAINER_ACTION_ERROR_MESSAGE);
+  }
 
   return message;
 }
