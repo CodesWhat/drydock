@@ -274,6 +274,30 @@ describe('typed error frames', () => {
 });
 
 describe('dd:cancel', () => {
+  test('a stream response over the size limit sends dd:cancel so the agent stops pumping', async () => {
+    const { adapter, ofType, requestId, reply } = setup();
+    const result = adapter.sendStreamRequest('GET', '/events').catch((e: unknown) => e);
+    const id = requestId();
+    await reply('response', { requestId: id, statusCode: 200, isStream: true });
+    adapter['pendingRequests'].get(`stream:${id}`)!.streamBytes = 100 * 1024 * 1024;
+    await reply('stream', { requestId: id, data: Buffer.from('x').toString('base64') });
+    expect(((await result) as Error).message).toMatch(/response limit/);
+    expect(adapter['pendingRequests'].size).toBe(0);
+    expect(ofType('dd:cancel')).toEqual([
+      { type: 'dd:cancel', data: { requestId: id, reason: 'client-abort' } },
+    ]);
+  });
+
+  test('a stream response over the size limit sends no dd:cancel to an agent without the capability', async () => {
+    const { adapter, ofType, requestId, reply } = setup(['edge-request-body-stream']);
+    const result = adapter.sendStreamRequest('GET', '/events').catch((e: unknown) => e);
+    const id = requestId();
+    adapter['pendingRequests'].get(`stream:${id}`)!.streamBytes = 100 * 1024 * 1024;
+    await reply('stream', { requestId: id, data: Buffer.from('x').toString('base64') });
+    await result;
+    expect(ofType('dd:cancel')).toHaveLength(0);
+  });
+
   test('a controller timeout sends one dd:cancel with reason timeout', async () => {
     vi.useFakeTimers();
     const { adapter, ofType, requestId } = setup();
@@ -582,6 +606,49 @@ describe('streamed uploads', () => {
     await reply('stream_end', { requestId: id, reason: 'complete' });
     await expect(result).resolves.toMatchObject({ complete: true });
     expect(parsed()[0].data.timeoutMs).toBe(60_000);
+  });
+
+  test('aborting a streamed upload after its response header sends one cancel and leaves no stray timer', async () => {
+    vi.useFakeTimers();
+    const { adapter, parsed, ws, requestId, reply } = setup();
+    const controller = new AbortController();
+    const result = adapter
+      .sendStreamRequest('POST', '/build', {}, Buffer.from([1]), { signal: controller.signal })
+      .catch((e: unknown) => e);
+    await finishWrites(ws.callbacks);
+    const id = requestId();
+    await reply('response', { requestId: id, statusCode: 200, isStream: true });
+    controller.abort();
+    expect(await result).toMatchObject({ name: 'AbortError' });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(parsed().filter((frame) => frame.type === 'dd:cancel')).toEqual([
+      { type: 'dd:cancel', data: { requestId: id, reason: 'client-abort' } },
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('a response header landing before the terminal write callback keeps the inactivity timer', async () => {
+    vi.useFakeTimers();
+    const { adapter, parsed, ws, requestId, reply } = setup();
+    const result = adapter
+      .sendStreamRequest('POST', '/build', {}, Buffer.from([1]))
+      .catch((e: unknown) => e);
+    // Complete the request and chunk writes; leave the stream_end write pending.
+    ws.callbacks.shift()?.();
+    await Promise.resolve();
+    ws.callbacks.shift()?.();
+    await Promise.resolve();
+    expect(parsed().map((frame) => frame.type)).toEqual(['request', 'stream', 'stream_end']);
+    const id = requestId();
+    await reply('response', { requestId: id, statusCode: 200, isStream: true });
+    const inactivityTimer = adapter['pendingRequests'].get(`stream:${id}`)!.timer;
+    ws.callbacks.shift()?.();
+    await Promise.resolve();
+    expect(adapter['pendingRequests'].get(`stream:${id}`)!.timer).toBe(inactivityTimer);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(await result).toBeInstanceOf(AgentRequestTimeoutError);
+    expect(parsed().filter((frame) => frame.type === 'dd:cancel')).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   test('a write failure after abort listener registration is cleaned up', async () => {

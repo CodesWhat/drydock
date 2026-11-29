@@ -899,6 +899,8 @@ export class EdgeAgentAdapter {
       if (streamBytes > MAX_STREAM_RESPONSE_BYTES) {
         clearTimeout(pending.timer);
         this.pendingRequests.delete(streamKey);
+        // The agent is still pumping chunks nobody reads: free its stream slot.
+        this.sendCancel(requestId, 'client-abort');
         pending.reject(
           new Error(
             `Stream response exceeded the ${MAX_STREAM_RESPONSE_BYTES}-byte response limit`,
@@ -1461,7 +1463,10 @@ export class EdgeAgentAdapter {
       // frame, request-cancelled (sent by fail) discards the upload on any
       // agent. Once the agent may have dispatched it, dd:cancel does.
       const abandon = (reason: 'timeout' | 'client-abort', error: unknown) => {
+        // A stream response header swaps the entry's timer for its own
+        // inactivity timer, so clear whichever one is current as well.
         clearTimeout(timer);
+        clearTimeout(this.pendingRequests.get(pendingKey)?.timer);
         this.pendingRequests.delete(pendingKey);
         if (upload.ended) {
           this.sendCancel(requestId, reason);
@@ -1518,7 +1523,9 @@ export class EdgeAgentAdapter {
             if (terminal && !error) {
               release();
               const entry = this.pendingRequests.get(pendingKey);
-              if (entry) {
+              // A stream response header that already landed replaced the
+              // entry's timer with its inactivity timer: leave that one armed.
+              if (entry && entry.timer === timer) {
                 // The agent has the whole body and dispatches the Docker call
                 // now, so the dispatch deadline starts here.
                 clearTimeout(timer);
