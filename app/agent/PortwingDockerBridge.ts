@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import type { DockerApiProxyResponse } from './AgentClient.js';
+import { AGENT_REQUEST_TIMEOUT_MESSAGE, isAgentRequestTimeoutError } from './request-timeout.js';
 
 const DEFAULT_MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024;
 
@@ -25,6 +26,7 @@ interface PortwingDockerRequester {
     target: string,
     headers: Record<string, string>,
     body?: Buffer,
+    options?: { signal?: AbortSignal },
   ): Promise<DockerApiProxyResponse>;
 }
 
@@ -65,6 +67,7 @@ function copyResponseHeaders(res: ServerResponse, headers: Record<string, string
 }
 
 type PortwingTransportFailureReason =
+  | 'request_timeout'
   | 'timeout'
   | 'agent-unreachable'
   | 'bad-upstream-response'
@@ -100,6 +103,12 @@ function errorCodes(error: unknown): string[] {
 }
 
 function classifyTransportError(error: unknown): PortwingTransportFailureReason {
+  // The agent (or the controller timer set just past the agent's deadline)
+  // reported that the Docker call itself ran out of time, which is not the same
+  // as an agent that could not be reached.
+  if (isAgentRequestTimeoutError(error)) {
+    return 'request_timeout';
+  }
   const message = error instanceof Error ? error.message : '';
   const codes = errorCodes(error);
   if (
@@ -226,12 +235,20 @@ export class PortwingDockerBridge {
       return;
     }
 
+    // The Docker client giving up (an aborted wait, a closed socket) cancels the
+    // request on the agent instead of leaving it running there. The listener only
+    // lives while the remote call is in flight, so a close in that window is
+    // always a caller abort.
+    const abort = new AbortController();
+    const onClose = () => abort.abort();
+    res.once('close', onClose);
     try {
       const response = await this.requester.requestDockerApi(
         req.method ?? 'GET',
         req.url ?? '/',
         requestHeaders(req),
         body.length > 0 ? body : undefined,
+        { signal: abort.signal },
       );
       if (
         !Number.isInteger(response.statusCode) ||
@@ -252,12 +269,18 @@ export class PortwingDockerBridge {
       // The JSON body lets docker-modem surface `reason` on the thrown error
       // (`error.json.reason`) so callers can tell a slow daemon from a dead agent.
       const reason = classifyTransportError(error);
-      const payload = JSON.stringify({ message: 'Portwing Docker transport failed', reason });
-      res.writeHead(reason === 'timeout' ? 504 : 502, {
+      const message =
+        reason === 'request_timeout'
+          ? AGENT_REQUEST_TIMEOUT_MESSAGE
+          : 'Portwing Docker transport failed';
+      const payload = JSON.stringify({ message, reason });
+      res.writeHead(reason === 'timeout' || reason === 'request_timeout' ? 504 : 502, {
         'content-type': 'application/json; charset=utf-8',
         'content-length': String(Buffer.byteLength(payload)),
       });
       res.end(payload);
+    } finally {
+      res.off('close', onClose);
     }
   }
 }
