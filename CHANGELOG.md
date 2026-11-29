@@ -26,6 +26,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - Refreshed the README and docs for 1.9: the trigger count is 23 with the GitHub Dispatch and GitLab Pipeline providers, the roadmap rows list RBAC and required upgrade stops under v1.9.0, and the Biome badge is 2.6. Fixed the broken cleanup Images link and the ContainerForge link, removed the retired `DD_TRIGGER_*` and `dd.trigger.*` rows from the live reference, documented `result.updateCandidates` and the totp-factor `managementAllowed` field, and added the combined `/api/v1/triggers` and bundled Trivy/cosign entries to the deprecation schedule.
 
+- Website docs for archived versions (v1.8, v1.7 and older) now canonicalise to themselves and are no longer disallowed in `robots.txt`, so searchers on the stable release land on docs that match it. Pages for lines with no GA release (v1.9, v1.8) show a pre-release notice linking to the matching v1.7 page, or the v1.7 docs root when there isn't one, and the structured-data `softwareHelp` now points at the stable docs. The 404 page also gets its own Twitter card, and docs and 404 share images carry dimensions, alt text and `og:locale`.
+
 ## [1.9.0-rc.1] - 2026-11-20
 
 > [!WARNING]
