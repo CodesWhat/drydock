@@ -76,6 +76,16 @@ import { usesControllerDockerTransport } from './controller-docker-transport.js'
 import type { EdgeAgentAdapter } from './EdgeAgentAdapter.js';
 import { loadEd25519PrivateKey, signRequest } from './ed25519-signer.js';
 import { PORTWING_CONTAINER_EVENT, PortwingStateAlerts } from './portwing-container-events.js';
+import {
+  AGENT_CODE_HEADER,
+  AGENT_REQUEST_TIMEOUT_CODE,
+  AgentRequestTimeoutError,
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  dockerRequestTimeoutHintMs,
+  REQUEST_TIMEOUT_CAPABILITY,
+  REQUEST_TIMEOUT_HEADER,
+  requestTimerMs,
+} from './request-timeout.js';
 import { StandardKeyRotation } from './standard-key-rotation.js';
 import { createRotationRequest } from './standard-key-rotation-client.js';
 
@@ -138,8 +148,8 @@ export interface DockerApiProxyResponse {
 }
 
 const MAX_DOCKER_PROXY_RESPONSE_BYTES = 100 * 1024 * 1024;
-const PORTWING_DOCKER_PROXY_INACTIVITY_TIMEOUT_MS = 30_000;
-const AGENT_REQUEST_TIMEOUT_MS = 30_000;
+const PORTWING_DOCKER_PROXY_INACTIVITY_TIMEOUT_MS = DEFAULT_REQUEST_TIMEOUT_MS;
+const AGENT_REQUEST_TIMEOUT_MS = DEFAULT_REQUEST_TIMEOUT_MS;
 const SYNCHRONOUS_REMOTE_TRIGGER_TIMEOUT_MS = 65_000;
 const MAX_AGENT_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_SSE_EVENT_BUFFER_BYTES = 16 * 1024 * 1024;
@@ -225,6 +235,7 @@ interface AgentRuntimeAckPayload {
   lastSeen?: unknown;
   logLevel?: unknown;
   pollInterval?: unknown;
+  capabilities?: unknown;
 }
 
 interface AgentSsePayload {
@@ -448,6 +459,12 @@ export class AgentClient {
    * against the (nonexistent) edge-agent-placeholder host.
    */
   public edgeAdapter?: EdgeAgentAdapter;
+  /**
+   * Optional features a Standard-mode agent advertised in its latest `dd:ack`.
+   * Replaced on every ack, so a downgraded agent loses what it no longer has.
+   * Edge agents keep theirs on the adapter, from the hello.
+   */
+  private agentCapabilities: ReadonlySet<string> = new Set();
 
   constructor(name: string, config: AgentClientConfig) {
     this.name = name;
@@ -758,6 +775,7 @@ export class AgentClient {
     target: string,
     headers: Record<string, string> = {},
     body?: Buffer,
+    options: { signal?: AbortSignal } = {},
   ): Promise<DockerApiProxyResponse> {
     if (!target.startsWith('/') || target.startsWith('//') || target.includes('\\')) {
       throw new Error('Docker API request target must be an origin-form path');
@@ -766,6 +784,11 @@ export class AgentClient {
     if (decodedPath.startsWith('/_portwing/auth/rotation')) {
       throw new Error('The key rotation namespace is reserved for credential management');
     }
+
+    const streaming = isStreamingDockerTarget(target);
+    // Pulls, builds, log tails and exec streams are stream-classified on the
+    // agent, which ignores the hint for them, so none is asked for.
+    const timeoutHintMs = streaming ? undefined : dockerRequestTimeoutHintMs(method, target);
 
     if (this.edgeAdapter) {
       let edgeBody: unknown;
@@ -780,9 +803,10 @@ export class AgentClient {
           }
         }
       }
-      const response = await (isStreamingDockerTarget(target)
-        ? this.edgeAdapter.sendStreamRequest(method, target, headers, edgeBody)
-        : this.edgeAdapter.sendRequest(method, target, headers, edgeBody));
+      const edgeOptions = { timeoutHintMs, signal: options.signal };
+      const response = await (streaming
+        ? this.edgeAdapter.sendStreamRequest(method, target, headers, edgeBody, edgeOptions)
+        : this.edgeAdapter.sendRequest(method, target, headers, edgeBody, edgeOptions));
       if (!response || typeof response !== 'object' || Array.isArray(response)) {
         throw new Error('Malformed Docker API response from edge agent');
       }
@@ -797,6 +821,19 @@ export class AgentClient {
       };
     }
 
+    // The hint is only sent once this agent's dd:ack advertised it, and a hint
+    // the caller supplied is never forwarded.
+    const hintMs = this.agentCapabilities.has(REQUEST_TIMEOUT_CAPABILITY)
+      ? timeoutHintMs
+      : undefined;
+    const forwardedHeaders = Object.fromEntries(
+      Object.entries(headers).filter(
+        ([name]) => name.toLowerCase() !== REQUEST_TIMEOUT_HEADER.toLowerCase(),
+      ),
+    );
+    if (hintMs !== undefined) {
+      forwardedHeaders[REQUEST_TIMEOUT_HEADER] = String(hintMs);
+    }
     const authConfig = this.buildRequestConfig(method, target, body);
     const connectState = { connected: false };
     const response = await axios({
@@ -805,11 +842,14 @@ export class AgentClient {
       url: `${this.baseUrl}${target}`,
       data: body,
       headers: {
-        ...headers,
+        ...forwardedHeaders,
         ...(authConfig.headers as Record<string, string> | undefined),
       },
       responseType: 'arraybuffer',
-      timeout: PORTWING_DOCKER_PROXY_INACTIVITY_TIMEOUT_MS,
+      signal: options.signal,
+      // Socket idle timeout: a long wait is silent until the daemon answers, so
+      // it has to outlive the hint, which the agent enforces first.
+      timeout: requestTimerMs(hintMs),
       maxContentLength: MAX_DOCKER_PROXY_RESPONSE_BYTES,
       maxBodyLength: MAX_DOCKER_PROXY_RESPONSE_BYTES,
       maxRedirects: 0,
@@ -822,11 +862,31 @@ export class AgentClient {
       if (typeof error === 'object' && error !== null) {
         (error as { requestConnected?: boolean }).requestConnected = connectState.connected;
       }
+      if (
+        hintMs !== undefined &&
+        connectState.connected &&
+        (error as { code?: unknown } | null)?.code === 'ECONNABORTED'
+      ) {
+        // The agent never answered inside its own deadline plus the margin.
+        throw new AgentRequestTimeoutError(
+          `Docker request to agent ${this.name} timed out after ${requestTimerMs(hintMs)}ms`,
+        );
+      }
       throw error;
     });
+    const responseHeaders = normalizeDockerProxyHeaders(response.headers);
+    if (
+      response.status === 504 &&
+      Object.entries(responseHeaders).some(
+        ([name, value]) =>
+          name.toLowerCase() === AGENT_CODE_HEADER && value === AGENT_REQUEST_TIMEOUT_CODE,
+      )
+    ) {
+      throw new AgentRequestTimeoutError();
+    }
     return {
       statusCode: response.status,
-      headers: normalizeDockerProxyHeaders(response.headers),
+      headers: responseHeaders,
       body: normalizeDockerProxyBody(response.data),
     };
   }
@@ -1856,6 +1916,11 @@ export class AgentClient {
   private handleAckEvent(data: unknown) {
     this.info = this.buildRuntimeInfoFromAck(data);
     const ackData = data as AgentRuntimeAckPayload;
+    this.agentCapabilities = new Set(
+      Array.isArray(ackData?.capabilities)
+        ? ackData.capabilities.filter((value): value is string => typeof value === 'string')
+        : [],
+    );
     const { build } = this.info;
     const buildSuffix = build && build !== ackData.version ? `, build: ${build}` : '';
     this.log.info(`Agent ${this.name} connected (version: ${ackData.version}${buildSuffix})`);

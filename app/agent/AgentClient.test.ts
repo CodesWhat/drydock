@@ -114,6 +114,7 @@ import {
 } from './AgentClient.js';
 import { EdgeAgentAdapter } from './EdgeAgentAdapter.js';
 import { bodySha256Hex, buildCanonicalMessage, EMPTY_BODY_SHA256_HEX } from './ed25519-signer.js';
+import { AgentRequestTimeoutError } from './request-timeout.js';
 
 // Stand-in for the controller's own default Docker watcher. The ingestion
 // gate only needs a watcher's registry id and whether an agent owns it.
@@ -11081,15 +11082,206 @@ describe('AgentClient', () => {
         '/v1.44/containers/json?all=1',
         {},
         undefined,
+        { timeoutHintMs: undefined, signal: undefined },
       );
       expect(sendStreamRequest).toHaveBeenCalledWith(
         'POST',
         '/v1.44/images/create?fromImage=nginx&tag=latest',
         { 'x-registry-auth': 'registry-token' },
         undefined,
+        { timeoutHintMs: undefined, signal: undefined },
       );
       expect(listed.body.toString()).toBe('[{"Id":"c1"}]');
       expect(pulled.body.toString()).toBe('{"status":"pulled"}\n');
+    });
+
+    describe('dd:request-timeout and dd:cancel', () => {
+      const advertise = async (capabilities?: unknown) => {
+        vi.spyOn(client, 'handshake').mockResolvedValue(undefined);
+        await client.handleEvent('dd:ack', { version: '1.9.0', capabilities });
+      };
+      const lastAxiosConfig = () => axios.mock.calls.at(-1)?.[0] as Record<string, any>;
+
+      beforeEach(() => {
+        axios.mockResolvedValue({ status: 200, headers: {}, data: Buffer.alloc(0) });
+      });
+
+      test('standard mode sends the hint header and widens the idle timeout after dd:ack advertised it', async () => {
+        await advertise(['dd:container-sync', 'dd:request-timeout']);
+
+        await client.requestDockerApi('POST', '/v1.44/containers/web/stop?t=60', {});
+
+        expect(lastAxiosConfig().headers['X-Portwing-Timeout-Ms']).toBe('75000');
+        expect(lastAxiosConfig().timeout).toBe(80_000);
+        await client.requestDockerApi('POST', '/v1.44/containers/web/wait', {});
+        expect(lastAxiosConfig().headers['X-Portwing-Timeout-Ms']).toBe('900000');
+        expect(lastAxiosConfig().timeout).toBe(905_000);
+      });
+
+      test('standard mode sends no hint without the capability or without a long operation', async () => {
+        await client.requestDockerApi('POST', '/v1.44/containers/web/wait', {});
+        expect(lastAxiosConfig().headers).not.toHaveProperty('X-Portwing-Timeout-Ms');
+        expect(lastAxiosConfig().timeout).toBe(30_000);
+
+        await advertise(['dd:request-timeout']);
+        await client.requestDockerApi('GET', '/v1.44/containers/json', {});
+        await client.requestDockerApi('POST', '/v1.44/images/create?fromImage=nginx', {});
+        expect(lastAxiosConfig().headers).not.toHaveProperty('X-Portwing-Timeout-Ms');
+        expect(lastAxiosConfig().timeout).toBe(30_000);
+      });
+
+      test('a later ack replaces the advertised capabilities', async () => {
+        await advertise(['dd:request-timeout']);
+        await advertise(['dd:container-sync', 42]);
+        await client.requestDockerApi('POST', '/v1.44/containers/web/wait', {});
+        expect(lastAxiosConfig().headers).not.toHaveProperty('X-Portwing-Timeout-Ms');
+
+        await advertise(['dd:request-timeout']);
+        await advertise(undefined);
+        await client.requestDockerApi('POST', '/v1.44/containers/web/wait', {});
+        expect(lastAxiosConfig().headers).not.toHaveProperty('X-Portwing-Timeout-Ms');
+      });
+
+      test('a caller-supplied hint header is never forwarded', async () => {
+        await client.requestDockerApi('POST', '/v1.44/containers/web/wait', {
+          'x-portwing-timeout-ms': '1',
+          'X-Other': 'kept',
+        });
+        expect(lastAxiosConfig().headers).not.toHaveProperty('x-portwing-timeout-ms');
+        expect(lastAxiosConfig().headers['X-Other']).toBe('kept');
+
+        await advertise(['dd:request-timeout']);
+        await client.requestDockerApi('POST', '/v1.44/containers/web/wait', {
+          'X-PORTWING-TIMEOUT-MS': '1',
+        });
+        expect(lastAxiosConfig().headers['X-Portwing-Timeout-Ms']).toBe('900000');
+        expect(lastAxiosConfig().headers).not.toHaveProperty('X-PORTWING-TIMEOUT-MS');
+      });
+
+      test('a 504 with X-Portwing-Code request_timeout becomes a typed error', async () => {
+        axios.mockResolvedValue({
+          status: 504,
+          headers: { 'X-Portwing-Code': 'request_timeout' },
+          data: Buffer.from('docker request exceeded 1m15s'),
+        });
+        const failure = await client
+          .requestDockerApi('POST', '/v1.44/containers/web/stop?t=60', {})
+          .catch((e) => e);
+        expect(failure).toBeInstanceOf(AgentRequestTimeoutError);
+        expect(failure.code).toBe('request_timeout');
+      });
+
+      test('other 504s and other codes pass through untouched', async () => {
+        axios.mockResolvedValue({ status: 504, headers: {}, data: Buffer.from('upstream') });
+        await expect(client.requestDockerApi('GET', '/v1.44/info')).resolves.toMatchObject({
+          statusCode: 504,
+        });
+        axios.mockResolvedValue({
+          status: 502,
+          headers: { 'x-portwing-code': 'request_timeout' },
+          data: Buffer.alloc(0),
+        });
+        await expect(client.requestDockerApi('GET', '/v1.44/info')).resolves.toMatchObject({
+          statusCode: 502,
+        });
+        axios.mockResolvedValue({
+          status: 504,
+          headers: { 'x-portwing-code': 'other' },
+          data: Buffer.alloc(0),
+        });
+        await expect(client.requestDockerApi('GET', '/v1.44/info')).resolves.toMatchObject({
+          statusCode: 504,
+        });
+      });
+
+      test('a hinted request the connected agent never answered fails with the typed error', async () => {
+        await advertise(['dd:request-timeout']);
+        const http = await import('node:http');
+        const server = http.createServer((_req, res) => res.end('ok'));
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const { port } = server.address() as { port: number };
+        try {
+          axios.mockImplementationOnce(async (config: any) => {
+            await new Promise<void>((resolve, reject) => {
+              const req = config.transport.request(
+                { protocol: 'http:', hostname: '127.0.0.1', port, path: '/', agent: false },
+                (res: any) => {
+                  res.resume();
+                  res.on('end', resolve);
+                },
+              );
+              req.on('error', reject);
+              req.end();
+            });
+            throw Object.assign(new Error('timeout'), { code: 'ECONNABORTED' });
+          });
+          const failure = await client
+            .requestDockerApi('POST', '/v1.44/containers/web/wait', {})
+            .catch((e) => e);
+          expect(failure).toBeInstanceOf(AgentRequestTimeoutError);
+          expect(failure.message).toMatch(/timed out after 905000ms/);
+        } finally {
+          server.closeAllConnections();
+          await new Promise((resolve) => server.close(resolve));
+        }
+      });
+
+      test('an unconnected, unhinted or non-timeout failure keeps its original error', async () => {
+        await advertise(['dd:request-timeout']);
+        const unconnected = Object.assign(new Error('timeout'), { code: 'ECONNABORTED' });
+        axios.mockRejectedValueOnce(unconnected);
+        await expect(
+          client.requestDockerApi('POST', '/v1.44/containers/web/wait', {}),
+        ).rejects.toBe(unconnected);
+        const unhinted = Object.assign(new Error('timeout'), { code: 'ECONNABORTED' });
+        axios.mockRejectedValueOnce(unhinted);
+        await expect(client.requestDockerApi('GET', '/v1.44/info', {})).rejects.toBe(unhinted);
+      });
+
+      test('standard mode hands the abort signal to axios', async () => {
+        const controller = new AbortController();
+        await client.requestDockerApi('GET', '/v1.44/info', {}, undefined, {
+          signal: controller.signal,
+        });
+        expect(lastAxiosConfig().signal).toBe(controller.signal);
+      });
+
+      test('edge mode passes the hint for long operations, none for streams, plus the signal', async () => {
+        const sendRequest = vi.fn().mockResolvedValue({ statusCode: 200, headers: {}, body: '' });
+        const sendStreamRequest = vi
+          .fn()
+          .mockResolvedValue({ statusCode: 200, headers: {}, body: '' });
+        client.edgeAdapter = { sendRequest, sendStreamRequest } as never;
+        const controller = new AbortController();
+        const options = { signal: controller.signal };
+
+        await client.requestDockerApi(
+          'POST',
+          '/v1.44/containers/web/stop?t=60',
+          {},
+          undefined,
+          options,
+        );
+        await client.requestDockerApi('POST', '/v1.44/containers/web/wait', {}, undefined, options);
+        await client.requestDockerApi('POST', '/v1.44/containers/web/stop', {}, undefined, options);
+        await client.requestDockerApi(
+          'POST',
+          '/v1.44/images/create?fromImage=nginx',
+          {},
+          undefined,
+          options,
+        );
+
+        expect(sendRequest.mock.calls.map((call) => call[4])).toEqual([
+          { timeoutHintMs: 75_000, signal: controller.signal },
+          { timeoutHintMs: 900_000, signal: controller.signal },
+          { timeoutHintMs: undefined, signal: controller.signal },
+        ]);
+        expect(sendStreamRequest.mock.calls[0][4]).toEqual({
+          timeoutHintMs: undefined,
+          signal: controller.signal,
+        });
+      });
     });
 
     describe('connect tracking on standard-mode failures', () => {
@@ -11365,6 +11557,7 @@ describe('AgentClient', () => {
           Detach: false,
           Tty: false,
         },
+        { timeoutHintMs: undefined, signal: undefined },
       );
       await expect(
         client.requestDockerApi('POST', '/v1.44/containers/create', {}, Buffer.from('{invalid')),
@@ -11383,8 +11576,14 @@ describe('AgentClient', () => {
       const json = Buffer.from(' { "n": 1234567890123456789 } ');
       await client.requestDockerApi('POST', '/build', {}, binary);
       await client.requestDockerApi('POST', '/containers/create', {}, json);
-      expect(sendStreamRequest).toHaveBeenCalledWith('POST', '/build', {}, binary);
-      expect(sendRequest).toHaveBeenCalledWith('POST', '/containers/create', {}, json);
+      expect(sendStreamRequest).toHaveBeenCalledWith('POST', '/build', {}, binary, {
+        timeoutHintMs: undefined,
+        signal: undefined,
+      });
+      expect(sendRequest).toHaveBeenCalledWith('POST', '/containers/create', {}, json, {
+        timeoutHintMs: undefined,
+        signal: undefined,
+      });
     });
 
     test('edge mode normalizes response body and header variants', async () => {
