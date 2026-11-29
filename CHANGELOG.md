@@ -95,6 +95,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Firing a `githubdispatch` or `gitlabpipeline` trigger by hand now needs the `containers:update` API key scope instead of `triggers:test`. Both providers start a CI run with Drydock's configured credential, so a key scoped only to notification testing can no longer trigger one. Their `dd.notification.*` label behavior is unchanged. Retrying a dead-lettered notification outbox entry for one of these providers (or for an action provider) needs `containers:update` too, so `POST /api/v1/notification-outbox/:id/retry` can't be used to re-fire them with a `triggers:test` key.
 - Agent lifecycle events are now scoped to the agent that sent them. An agent can no longer update or terminalize another workload's update operation by echoing its operation id, or name a container id owned by another agent or by the controller's own watchers in an update-operation, update-applied, update-failed or batch event. Reported container snapshots always carry the sending agent's scope and an identity key derived from it, and the duplicate-update check ignores operations another agent filed under the same container id. An update-applied, update-failed or update-operation-changed event only goes through when its container name resolves to one of that agent's own containers (with or without an operation id), and any container snapshot it carries has to be that same workload. The controller is handed that container instead of looking the name up across every agent. When the controller store has not caught up after a recreate, the snapshot is accepted if it names itself and does not share its watcher and name with a container filed under another agent or the controller.
 - Added OpenVEX `not_affected` statements for two more OpenSSL 3.5.9-r1 advisories (CVE-2026-35190, a TLS 1.3 Suite B server issue, and CVE-2026-95690, a DTLS issue). Drydock never configures either path, and Node uses its own bundled OpenSSL. Also added a ZAP ignore rule (40040) for the CORS finding on the public site's static `robots.txt` and `sitemap.xml`.
+- Refreshed `@smithy/core` to 3.41.1 and `@smithy/types` to 4.20.0 in the app and e2e lockfiles (the older `@smithy/core` had a custom-logger redaction defect; drydock's ECR client sets no logger), and `@ungap/structured-clone` to 1.4.0 on the website.
 
 ### Build maintenance
 
@@ -154,6 +155,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Release signing now pins cosign v3.0.6 for image signatures. The cosign v3.1.4 default pulled in by the installer bump wrote Docker Hub signatures that the verify step could not find ([#1703](https://github.com/CodesWhat/drydock/pull/1703)).
 - CI and quality upkeep: the secrets scan ignores fake fixture keys ([#1701](https://github.com/CodesWhat/drydock/pull/1701)).
 ||||||| parent of de8e03a8b (fix(security): add VEX for two OpenSSL CVEs and ignore ZAP CORS on public site)
+||||||| parent of 803ae8481 (build(deps): refresh @smithy/core and @ungap/structured-clone locks)
 
 ## [1.9.0-rc.2] - 2026-11-29
 
