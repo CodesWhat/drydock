@@ -17,7 +17,7 @@ vi.mock('../../../release-notes/index.js', () => ({
 }));
 vi.mock('dockerode');
 vi.mock('node-cron');
-vi.mock('just-debounce');
+vi.mock('../../../util/debounce.js');
 vi.mock('../../../event');
 vi.mock('../../../store/container');
 vi.mock('../../../model/container');

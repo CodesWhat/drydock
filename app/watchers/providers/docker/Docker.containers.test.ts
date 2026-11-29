@@ -48,7 +48,7 @@ vi.mock('../../../release-notes/index.js', () => ({
 // Mock all dependencies
 vi.mock('dockerode');
 vi.mock('node-cron');
-vi.mock('just-debounce');
+vi.mock('../../../util/debounce.js');
 vi.mock('../../../event');
 vi.mock('../../../store/container');
 vi.mock('../../../registry/index.js');
@@ -69,7 +69,7 @@ vi.mock('./maintenance.js', async (importOriginal) => ({
 
 import axios from 'axios';
 import mockDockerode from 'dockerode';
-import mockDebounce from 'just-debounce';
+import mockDebounce from '../../../util/debounce.js';
 import mockCron from 'node-cron';
 import mockParse from 'parse-docker-image-name';
 import * as mockPrometheus from '../../../prometheus/watcher.js';

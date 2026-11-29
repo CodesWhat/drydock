@@ -46,7 +46,6 @@
     "joi": "18.3.1",
     "joi-cron-expression": "1.0.1",
     "jose": "6.2.8",
-    "just-debounce": "1.1.0",
     "kafkajs": "2.2.4",
     "mqtt": "5.15.2",
     "nats": "2.29.3",

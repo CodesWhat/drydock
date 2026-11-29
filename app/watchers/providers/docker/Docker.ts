@@ -4,19 +4,9 @@ import JoiCronExpression from 'joi-cron-expression';
 
 const joi = JoiCronExpression(Joi);
 
-import debounceImport from 'just-debounce';
 import cron, { type ScheduledTask } from 'node-cron';
 import parse from 'parse-docker-image-name';
 import { getDockerMaturityConfigurationSchema, withStoredSkipTags } from './update-policy.js';
-
-type DebounceFn = <T extends (...args: any[]) => void>(
-  fn: T,
-  delay: number,
-  atStart?: boolean,
-  guarantee?: boolean,
-) => (...args: Parameters<T>) => void;
-const debounceModule = debounceImport as unknown as { default?: DebounceFn };
-const debounce: DebounceFn = debounceModule.default || (debounceImport as unknown as DebounceFn);
 
 import * as event from '../../../event/index.js';
 import log from '../../../log/index.js';
@@ -35,6 +25,7 @@ import * as registry from '../../../registry/index.js';
 import { isObservationMode } from '../../../runtime/observation-mode.js';
 import { failClosedAuth } from '../../../security/auth.js';
 import * as storeContainer from '../../../store/container.js';
+import debounce from '../../../util/debounce.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { sleep } from '../../../util/sleep.js';
 import {
@@ -808,7 +799,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     if (this.configuration.watchevents) {
       this.isDockerEventsListenerActive = true;
       this.watchCronDebounced = debounce((reason: string = 'docker-event') => {
-        // just-debounce exposes no cancel, so deregisterComponent() cannot
+        // the debounce helper exposes no cancel, so deregisterComponent() cannot
         // clear a pending timeout and this fires up to DEBOUNCED_WATCH_CRON_MS
         // after teardown. watchFromCronOrchestration() refuses a deregistered
         // watcher too; stopping here keeps the dead scan off the call stack

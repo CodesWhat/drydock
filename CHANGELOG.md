@@ -11,6 +11,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Changed
 
 - Dropped the abandoned `capitalize` runtime dependency (last published 2021). Component file lookup now uses a small in-repo helper with the same first-letter-up, rest-lowercase behaviour.
+- Dropped the abandoned `just-debounce` runtime dependency (last published 2022). The Docker watcher's event debounce and the file watcher's change debounce now use an in-repo `debounce` with the same trailing, leading and guarantee modes.
 
 ## [1.9.0-rc.3] - 2026-11-30
 

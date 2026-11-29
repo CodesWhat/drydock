@@ -7,17 +7,7 @@ import JoiCronExpression from 'joi-cron-expression';
 
 const joi = JoiCronExpression(Joi);
 
-import debounceImport from 'just-debounce';
 import cron, { type ScheduledTask } from 'node-cron';
-
-type DebounceFn = <T extends (...args: any[]) => void>(
-  fn: T,
-  delay: number,
-  atStart?: boolean,
-  guarantee?: boolean,
-) => (...args: Parameters<T>) => void;
-const debounceModule = debounceImport as unknown as { default?: DebounceFn };
-const debounce: DebounceFn = debounceModule.default || (debounceImport as unknown as DebounceFn);
 
 import * as event from '../../../event/index.js';
 import type { Container, ContainerReport } from '../../../model/container.js';
@@ -26,6 +16,7 @@ import { getWatchContainerGauge } from '../../../prometheus/watcher.js';
 import type { ComponentConfiguration } from '../../../registry/Component.js';
 import { isObservationMode } from '../../../runtime/observation-mode.js';
 import * as storeContainer from '../../../store/container.js';
+import debounce from '../../../util/debounce.js';
 import { getErrorMessage } from '../../../util/error.js';
 import Watcher from '../../Watcher.js';
 import { resolveEffectiveContainerTagPolicy } from '../docker/container-init.js';

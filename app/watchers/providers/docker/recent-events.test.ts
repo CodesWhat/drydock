@@ -57,7 +57,7 @@ vi.mock('../../../store/container.js', () => ({
   updateContainer: vi.fn((container: unknown) => container),
 }));
 
-vi.mock('just-debounce', () => ({
+vi.mock('../../../util/debounce.js', () => ({
   default: vi.fn((fn: (...args: unknown[]) => unknown) => fn),
 }));
 
