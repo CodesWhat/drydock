@@ -21,6 +21,10 @@ on:
       - '**/package.json'
       - '**/package-lock.json'
       - 'Dockerfile'
+      - '.dockerignore'
+      - 'Dockerfile.dockerignore'
+      - '.grype.yaml'
+      - 'docker/*.vex.json'
       - '.github/workflows/security-grype.yml'
   schedule:
     - cron: '15 7 * * 1'  # Weekly on Monday at 07:15 UTC
