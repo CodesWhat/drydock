@@ -79,3 +79,14 @@ test('both platform guards are committed executable', () => {
     expect(statSync(scriptPath).mode & 0o111).toBeGreaterThan(0);
   }
 });
+
+test('release-cut signs with the cosign release whose Docker Hub signatures verify', () => {
+  const step = getStep('Install cosign');
+
+  // cosign v3.1.4 (the cosign-installer v4.1.3 default) pushed the v1.9.0-rc.2
+  // staging signature to Docker Hub without a listed OCI referrer, so verify found
+  // no signature there. v3.0.6 signed and verified v1.8.0-rc.17 on all registries.
+  expect(step?.uses).toMatch(/^sigstore\/cosign-installer@[0-9a-f]{40}$/);
+  expect(step?.with?.['cosign-release']).toBe('v3.0.6');
+  expect(indexOf('Install cosign')).toBeLessThan(indexOf('Sign container images'));
+});
