@@ -122,7 +122,11 @@
       "image-prune": "Image Prune",
       "cleanup": "Cleanup",
       "notification-silence-set": "Notification Silence Set",
-      "notification-silence-cleared": "Notification Silence Cleared"
+      "notification-silence-cleared": "Notification Silence Cleared",
+      "agent-enroll-code-created": "Agent Enrollment Code Created",
+      "agent-enroll-code-revoked": "Agent Enrollment Code Revoked",
+      "agent-enroll-code-consumed": "Agent Enrollment Code Used",
+      "agent-enroll-code-expired": "Agent Enrollment Code Expired"
     },
     "target": {
       "container": "Container",

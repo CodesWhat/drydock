@@ -122,7 +122,11 @@
       "image-prune": "イメージプルーン",
       "cleanup": "クリーンアップ",
       "notification-silence-set": "通知のミュートを設定",
-      "notification-silence-cleared": "通知のミュートを解除"
+      "notification-silence-cleared": "通知のミュートを解除",
+      "agent-enroll-code-created": "エージェント登録コードを作成",
+      "agent-enroll-code-revoked": "エージェント登録コードを無効化",
+      "agent-enroll-code-consumed": "エージェント登録コードを使用",
+      "agent-enroll-code-expired": "エージェント登録コードの期限切れ"
     },
     "target": {
       "container": "コンテナ",

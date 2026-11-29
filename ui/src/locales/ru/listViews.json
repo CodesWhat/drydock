@@ -122,7 +122,11 @@
       "image-prune": "Очистка образа",
       "cleanup": "Очистка",
       "notification-silence-set": "Уведомления заглушены",
-      "notification-silence-cleared": "Заглушение уведомлений снято"
+      "notification-silence-cleared": "Заглушение уведомлений снято",
+      "agent-enroll-code-created": "Код регистрации агента создан",
+      "agent-enroll-code-revoked": "Код регистрации агента отозван",
+      "agent-enroll-code-consumed": "Код регистрации агента использован",
+      "agent-enroll-code-expired": "Срок кода регистрации агента истёк"
     },
     "target": {
       "container": "Контейнер",

@@ -122,7 +122,11 @@
       "image-prune": "이미지 정리",
       "cleanup": "정리",
       "notification-silence-set": "알림 음소거 설정됨",
-      "notification-silence-cleared": "알림 음소거 해제됨"
+      "notification-silence-cleared": "알림 음소거 해제됨",
+      "agent-enroll-code-created": "에이전트 등록 코드 생성됨",
+      "agent-enroll-code-revoked": "에이전트 등록 코드 폐기됨",
+      "agent-enroll-code-consumed": "에이전트 등록 코드 사용됨",
+      "agent-enroll-code-expired": "에이전트 등록 코드 만료됨"
     },
     "target": {
       "container": "컨테이너",

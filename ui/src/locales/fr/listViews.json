@@ -122,7 +122,11 @@
       "image-prune": "Nettoyage d'image",
       "cleanup": "Nettoyage",
       "notification-silence-set": "Mise en sourdine des notifications activée",
-      "notification-silence-cleared": "Mise en sourdine des notifications levée"
+      "notification-silence-cleared": "Mise en sourdine des notifications levée",
+      "agent-enroll-code-created": "Code d'enregistrement d'agent créé",
+      "agent-enroll-code-revoked": "Code d'enregistrement d'agent révoqué",
+      "agent-enroll-code-consumed": "Code d'enregistrement d'agent utilisé",
+      "agent-enroll-code-expired": "Code d'enregistrement d'agent expiré"
     },
     "target": {
       "container": "Conteneur",

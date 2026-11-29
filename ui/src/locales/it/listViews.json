@@ -122,7 +122,11 @@
       "image-prune": "Pulizia immagine",
       "cleanup": "Pulizia",
       "notification-silence-set": "Silenziamento notifiche impostato",
-      "notification-silence-cleared": "Silenziamento notifiche rimosso"
+      "notification-silence-cleared": "Silenziamento notifiche rimosso",
+      "agent-enroll-code-created": "Codice di registrazione agente creato",
+      "agent-enroll-code-revoked": "Codice di registrazione agente revocato",
+      "agent-enroll-code-consumed": "Codice di registrazione agente usato",
+      "agent-enroll-code-expired": "Codice di registrazione agente scaduto"
     },
     "target": {
       "container": "Container",

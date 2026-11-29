@@ -122,7 +122,11 @@
       "image-prune": "Dọn dẹp Image",
       "cleanup": "Dọn dẹp",
       "notification-silence-set": "Đã tắt tiếng thông báo",
-      "notification-silence-cleared": "Đã bật lại tiếng thông báo"
+      "notification-silence-cleared": "Đã bật lại tiếng thông báo",
+      "agent-enroll-code-created": "Đã tạo mã đăng ký agent",
+      "agent-enroll-code-revoked": "Đã thu hồi mã đăng ký agent",
+      "agent-enroll-code-consumed": "Đã dùng mã đăng ký agent",
+      "agent-enroll-code-expired": "Mã đăng ký agent đã hết hạn"
     },
     "target": {
       "container": "Container",

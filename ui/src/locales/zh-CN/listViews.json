@@ -122,7 +122,11 @@
       "image-prune": "镜像清理",
       "cleanup": "清理",
       "notification-silence-set": "已设置通知静音",
-      "notification-silence-cleared": "已取消通知静音"
+      "notification-silence-cleared": "已取消通知静音",
+      "agent-enroll-code-created": "代理注册码已创建",
+      "agent-enroll-code-revoked": "代理注册码已吊销",
+      "agent-enroll-code-consumed": "代理注册码已使用",
+      "agent-enroll-code-expired": "代理注册码已过期"
     },
     "target": {
       "container": "容器",

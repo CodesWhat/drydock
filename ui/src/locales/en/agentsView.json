@@ -141,6 +141,65 @@
         "copy": "Copy",
         "copied": "Copied"
       }
+    },
+    "enrollment": {
+      "title": "Enrollment codes",
+      "description": "Mint a single-use code so a new Portwing agent can create and register its own key on first start. The code is shown once and only a hash is stored.",
+      "mintButton": "Mint code",
+      "loading": "Loading codes...",
+      "empty": "No enrollment codes",
+      "loadError": "Failed to load enrollment codes",
+      "forbidden": "Managing enrollment codes needs a signed-in admin session. API keys and recovery logins can't do it.",
+      "errors": {
+        "mint": "Failed to mint code",
+        "revoke": "Failed to revoke code"
+      },
+      "columns": {
+        "label": "Label",
+        "codeId": "Code ID",
+        "expires": "Expires",
+        "status": "Status",
+        "usedBy": "Used by"
+      },
+      "status": {
+        "pending": "Pending",
+        "consumed": "Used",
+        "expired": "Expired",
+        "revoked": "Revoked"
+      },
+      "revokeButton": "Revoke",
+      "form": {
+        "title": "Mint an enrollment code",
+        "label": "Label",
+        "labelPlaceholder": "edge-host-01",
+        "expiry": "Expires after",
+        "expiry1h": "1 hour",
+        "expiry24h": "24 hours",
+        "expiry3d": "3 days",
+        "expiry7d": "7 days",
+        "submit": "Mint"
+      },
+      "reveal": {
+        "title": "Enrollment code",
+        "warning": "Copy this code now. It is shown once and can't be retrieved later.",
+        "copy": "Copy",
+        "copied": "Copied",
+        "dismiss": "Done"
+      },
+      "revoke": {
+        "header": "Revoke code",
+        "message": "Revoke {label}? It can no longer be used to enroll an agent.",
+        "accept": "Revoke"
+      },
+      "snippet": {
+        "title": "Agent setup with this code",
+        "description": "Start the agent with one of these. It generates its own key on first start and keeps it in the state volume, so there is nothing to register by hand.",
+        "controllerUrl": "Controller URL",
+        "agentName": "Agent name",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "plaintext": "This controller URL is plaintext, so the code travels in clear. Enrollment over it needs ALLOW_INSECURE_EDGE_URL and ALLOW_INSECURE_ENROLLMENT on the agent (already in the snippets) and DD_PORTWING_ALLOW_INSECURE_ENROLLMENT and DD_PORTWING_ALLOW_INSECURE_EDGE_URL on this controller."
+      }
     }
   }
 }

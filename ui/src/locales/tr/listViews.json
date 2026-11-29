@@ -122,7 +122,11 @@
       "image-prune": "İmaj Temizleme",
       "cleanup": "Temizlik",
       "notification-silence-set": "Bildirim Sessize Alma Ayarlandı",
-      "notification-silence-cleared": "Bildirim Sessize Alma Kaldırıldı"
+      "notification-silence-cleared": "Bildirim Sessize Alma Kaldırıldı",
+      "agent-enroll-code-created": "Aracı kayıt kodu oluşturuldu",
+      "agent-enroll-code-revoked": "Aracı kayıt kodu iptal edildi",
+      "agent-enroll-code-consumed": "Aracı kayıt kodu kullanıldı",
+      "agent-enroll-code-expired": "Aracı kayıt kodunun süresi doldu"
     },
     "target": {
       "container": "Kapsayıcı",

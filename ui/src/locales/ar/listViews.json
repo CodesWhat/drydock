@@ -122,7 +122,11 @@
       "image-prune": "تنظيف الصورة",
       "cleanup": "التنظيف",
       "notification-silence-set": "تم كتم الإشعارات",
-      "notification-silence-cleared": "أُلغي كتم الإشعارات"
+      "notification-silence-cleared": "أُلغي كتم الإشعارات",
+      "agent-enroll-code-created": "تم إنشاء رمز تسجيل الوكيل",
+      "agent-enroll-code-revoked": "تم إبطال رمز تسجيل الوكيل",
+      "agent-enroll-code-consumed": "تم استخدام رمز تسجيل الوكيل",
+      "agent-enroll-code-expired": "انتهت صلاحية رمز تسجيل الوكيل"
     },
     "target": {
       "container": "الحاوية",

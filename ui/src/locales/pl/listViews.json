@@ -122,7 +122,11 @@
       "image-prune": "Czyszczenie obrazu",
       "cleanup": "Czyszczenie",
       "notification-silence-set": "Wyciszono powiadomienia",
-      "notification-silence-cleared": "Zdjęto wyciszenie powiadomień"
+      "notification-silence-cleared": "Zdjęto wyciszenie powiadomień",
+      "agent-enroll-code-created": "Utworzono kod rejestracyjny agenta",
+      "agent-enroll-code-revoked": "Unieważniono kod rejestracyjny agenta",
+      "agent-enroll-code-consumed": "Użyto kodu rejestracyjnego agenta",
+      "agent-enroll-code-expired": "Wygasł kod rejestracyjny agenta"
     },
     "target": {
       "container": "Kontener",
