@@ -493,6 +493,12 @@ jobs:
           # beside it. Matching both, and retitling what it finds, closes that
           # window instead of relying on none existing at merge time.
           LEGACY_ISSUE_TITLE: "🚨 CI: Fuzz tests failing on main"
+          # Only an issue this workflow's own bot filed counts as the tracker.
+          # A title alone is attacker-chosen: anyone can open a public issue
+          # with it and receive the failure comment, or the legacy retitle, in
+          # place of the real thread. 41898282 is github-actions[bot]'s
+          # immutable user id (logins can be renamed; ids can't).
+          TRUSTED_AUTHOR_ID: "41898282"
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -513,8 +519,10 @@ jobs:
           # variable: a jq filter in a variable puts `$title` inside single
           # quotes, which is SC2016 and makes a reader stop to check whether
           # the non-expansion is deliberate.
-          existing_number="$(echo "${open_issues}" | jq -r --arg title "${ISSUE_TITLE}" '.[] | select(.title == $title and (.pull_request | not)) | .number' | head -n1)"
-          legacy_number="$(echo "${open_issues}" | jq -r --arg legacy "${LEGACY_ISSUE_TITLE}" '.[] | select(.title == $legacy and (.pull_request | not)) | .number' | head -n1)"
+          # Both also require the trusted bot as author. With no trusted match
+          # the step files the canonical issue below.
+          existing_number="$(echo "${open_issues}" | jq -r --arg title "${ISSUE_TITLE}" --arg author "${TRUSTED_AUTHOR_ID}" '.[] | select(.title == $title and (.pull_request | not) and ((.user.id // 0) | tostring) == $author) | .number' | head -n1)"
+          legacy_number="$(echo "${open_issues}" | jq -r --arg legacy "${LEGACY_ISSUE_TITLE}" --arg author "${TRUSTED_AUTHOR_ID}" '.[] | select(.title == $legacy and (.pull_request | not) and ((.user.id // 0) | tostring) == $author) | .number' | head -n1)"
 
           comment_body=$(
             cat <<EOF
