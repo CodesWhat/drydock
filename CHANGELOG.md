@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- Portwing edge agents can now enroll with a single-use code instead of a pre-registered key. An admin mints a code in the Agents view (**Edge agent keys**, then **Enrollment codes**) or with `POST /api/v1/portwing/enrollment-codes`, and starts a Portwing agent with `ENROLL_CODE=<code>` and no `PRIVATE_KEY_FILE`. The agent generates its own Ed25519 key and registers it on its first connection, so nothing is copied between hosts. Codes are 128-bit, stored only as a hash, shown once, never logged, compared in constant time and good for 24 hours by default and 7 days at most. A code is checked before it is spent, so a hello with a bad signature or a taken agent name can't burn it, and two hellos racing on one code can't both win. Minting, revoking, using and expiring a code are audit events, and failed attempts are rate limited per address and per code. The mint and revoke routes are session-only like the key registry. Plaintext enrollment is refused unless both `DD_PORTWING_ALLOW_INSECURE_ENROLLMENT` and `DD_PORTWING_ALLOW_INSECURE_EDGE_URL` are set on the controller. The agent snippets in the UI switch to `ENROLL_CODE` for a freshly minted code. Needs Portwing v1.6.0 or later, and registering a key by hand still works. This adds store schema migration 17, which an older 1.9 build refuses to open, so back up the store directory before upgrading.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

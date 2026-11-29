@@ -69,12 +69,16 @@ The WebSocket endpoint is `WS /api/v1/portwing/ws` (compatibility alias: `/api/p
 
 You can also preload keys at startup with `DD_PORTWING_AUTHORIZED_KEYS=/path/to/authorized_keys`. The file format is `ed25519 <base64-raw-pubkey> [comment]`, and the file must not be world-readable.
 
+To skip copying keys by hand, mint a single-use **enrollment code** instead (Agents view, **Edge agent keys**, **Enrollment codes**, or `POST /api/v1/portwing/enrollment-codes`). Start a Portwing v1.6.0+ agent with `ENROLL_CODE=<code>` and no `PRIVATE_KEY_FILE`, and it generates its own key and registers it on its first connection. Codes are 128-bit, stored hashed, valid for 24 hours by default and at most 7 days, and shown once. Over plaintext, enrollment is refused unless both `DD_PORTWING_ALLOW_INSECURE_ENROLLMENT` and `DD_PORTWING_ALLOW_INSECURE_EDGE_URL` are `true`. See [Enrollment codes](/docs/api/portwing#enrollment-codes) for the full contract.
+
 The controller owns each edge agent's container-refresh cadence and sends it in
 the authenticated welcome frame:
 
 | Env var | Required | Description | Default |
 | :--- | :---: | :--- | :--- |
 | `DD_PORTWING_POLL_INTERVAL` | ⚪ | Edge-agent container refresh interval in seconds | `300` |
+| `DD_PORTWING_ALLOW_INSECURE_ENROLLMENT` | ⚪ | Accept an enrollment code over a plaintext connection. Needs `DD_PORTWING_ALLOW_INSECURE_EDGE_URL` too. Trusted local testing only | `false` |
+| `DD_PORTWING_ALLOW_INSECURE_EDGE_URL` | ⚪ | Allow enrollment over a plaintext edge connection. Needs `DD_PORTWING_ALLOW_INSECURE_ENROLLMENT` too. Trusted local testing only | `false` |
 
 Invalid, zero, or negative values fall back to the 300-second default. This is
 separate from `DD_AGENT_{name}_*`, which configures controller-initiated Standard
