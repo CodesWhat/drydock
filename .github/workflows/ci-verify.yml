@@ -308,6 +308,58 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore CodeQL policy from the PR base
+        # A PR must not choose the query pack, exclusions or paths that judge
+        # it. Replace the whole .github/codeql tree with the base commit's
+        # (pull_request only; other events run already-trusted content). The
+        # analyzed source stays at the PR revision.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          # Fetch the event's base commit, not the moving branch tip, so the policy the
+          # PR is judged by is the one that was merged when the PR was evaluated.
+          git fetch --no-tags --depth=1 origin "${BASE_SHA}"
+          policy_commit="${BASE_SHA}"
+          policy_ref="${BASE_REF}"
+
+          # Same exact dev-tree promotion rule as the Secrets job: a main PR whose tree
+          # is identical to the tip of its release dev branch carries already-reviewed
+          # policy, so use that branch's policy when its release base is not older.
+          if [ "${BASE_REF}" = "main" ]; then
+            if version="$(git show HEAD:package.json | jq -er '.version | select(type == "string")')" \
+              && [[ "${version}" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+              dev_ref="dev/v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+              if git fetch --no-tags --depth=1 origin "refs/heads/${dev_ref}"; then
+                dev_commit="$(git rev-parse FETCH_HEAD)"
+                if [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "${dev_commit}^{tree}")" ]; then
+                  if base_version="$(git show "${policy_commit}:package.json" | jq -er '.version | select(type == "string")')" \
+                    && jq -en --arg candidate "${version}" --arg base "${base_version}" '
+                      # Compare integer components by decimal length and digits.
+                      def parts:
+                        split("-")[0] | split("+")[0] | split(".")
+                        | if length == 3 and all(.[]; test("^[0-9]+$"))
+                          then map(sub("^0+"; "") | [length, .])
+                          else error("Invalid release base version")
+                          end;
+                      ($candidate | parts) >= ($base | parts)
+                    ' >/dev/null; then
+                    policy_commit="${dev_commit}"
+                    policy_ref="${dev_ref}"
+                  fi
+                fi
+              fi
+            fi
+          fi
+
+          echo "Restoring CodeQL policy from ${policy_ref} (${policy_commit})"
+          # Drop PR-only files too, so the PR cannot add a query pack, config or
+          # exclusion alongside the restored tree.
+          rm -rf .github/codeql
+          git checkout "${policy_commit}" -- .github/codeql
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
@@ -1387,6 +1439,60 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
           persist-credentials: false
+
+      - name: Restore Grype policy from the PR base
+        # A PR must not carry the ignore rules and VEX statements used to judge
+        # its own image. Restore .grype.yaml and docker/*.vex.json from the
+        # base commit; the scanned image stays the one this PR built.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          # Fetch the event's base commit, not the moving branch tip, so the policy the
+          # PR is judged by is the one that was merged when the PR was evaluated.
+          git fetch --no-tags --depth=1 origin "${BASE_SHA}"
+          policy_commit="${BASE_SHA}"
+          policy_ref="${BASE_REF}"
+
+          # Same exact dev-tree promotion rule as the Secrets job: a main PR whose tree
+          # is identical to the tip of its release dev branch carries already-reviewed
+          # policy, so use that branch's policy when its release base is not older.
+          if [ "${BASE_REF}" = "main" ]; then
+            if version="$(git show HEAD:package.json | jq -er '.version | select(type == "string")')" \
+              && [[ "${version}" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+              dev_ref="dev/v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+              if git fetch --no-tags --depth=1 origin "refs/heads/${dev_ref}"; then
+                dev_commit="$(git rev-parse FETCH_HEAD)"
+                if [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "${dev_commit}^{tree}")" ]; then
+                  if base_version="$(git show "${policy_commit}:package.json" | jq -er '.version | select(type == "string")')" \
+                    && jq -en --arg candidate "${version}" --arg base "${base_version}" '
+                      # Compare integer components by decimal length and digits.
+                      def parts:
+                        split("-")[0] | split("+")[0] | split(".")
+                        | if length == 3 and all(.[]; test("^[0-9]+$"))
+                          then map(sub("^0+"; "") | [length, .])
+                          else error("Invalid release base version")
+                          end;
+                      ($candidate | parts) >= ($base | parts)
+                    ' >/dev/null; then
+                    policy_commit="${dev_commit}"
+                    policy_ref="${dev_ref}"
+                  fi
+                fi
+              fi
+            fi
+          fi
+
+          echo "Restoring Grype policy from ${policy_ref} (${policy_commit})"
+          # .grype.yaml and the VEX documents it references (all under docker/).
+          git checkout "${policy_commit}" -- .grype.yaml
+          rm -f docker/*.vex.json
+          vex_files="$(git ls-tree --name-only "${policy_commit}" docker/ | { grep '\.vex\.json$' || true; })"
+          if [ -n "${vex_files}" ]; then
+            printf '%s\n' "${vex_files}" | xargs git checkout "${policy_commit}" --
+          fi
 
       - name: Download QA image artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
