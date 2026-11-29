@@ -96,3 +96,18 @@ test('slow consumer pauses through the websocket, not the raw socket', async () 
   assert.match(source, /pause: \(\) => slowAdapter\.ws\.pause\(\)/);
   assert.match(source, /resume: \(\) => slowAdapter\.ws\.resume\(\)/);
 });
+
+test('request-timeout and cancel phases drive the production adapter against real agents', async () => {
+  // dd:request-timeout and dd:cancel are only observable against a real Portwing
+  // process, so the soak keeps a hinted round trip and an abandoned stream.
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./portwing-fleet-soak.mjs', import.meta.url), 'utf8');
+  assert.match(source, /edgeAdapter\?\.supportsRequestTimeout/);
+  assert.match(source, /edgeAdapter\?\.supportsCancel/);
+  assert.match(source, /\{ timeoutHintMs: 60_000 \}/);
+  assert.match(source, /signal: abandon\.signal/);
+  assert.match(source, /'hinted requests round-trip on request-timeout capable agents'/);
+  assert.match(source, /'abandoned streams are cancelled and leave the agent usable'/);
+  assert.match(source, /requestTimeoutCapableAgents: 0/);
+  assert.match(source, /cancelledStreams: 0/);
+});
