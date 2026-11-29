@@ -244,8 +244,8 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      runtime: ${{ steps.filter.outputs.runtime }}
-      web: ${{ steps.filter.outputs.web }}
+      runtime: ${{ steps.filter.outputs.runtime == 'true' || steps.filter-self.outputs.filter == 'true' }}
+      web: ${{ steps.filter.outputs.web == 'true' || steps.filter-self.outputs.filter == 'true' }}
 
     steps:
       - name: Harden Runner
@@ -264,6 +264,18 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Restore path filter from the PR base
+        # The classifier must not read routing rules the PR itself rewrote. Take
+        # the filter file from the event's base commit; the changed-file list
+        # still comes from the PR. Downstream jobs keep running the PR revision.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "${BASE_SHA}"
+          git checkout "${BASE_SHA}" -- .github/filters/runtime.yml
+
       - name: Filter paths
         id: filter
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
@@ -281,6 +293,17 @@ jobs:
           # heavy E2E gates short-circuit symmetrically on pure docs/changelog
           # edits.
           filters: .github/filters/runtime.yml
+
+      - name: Detect path filter edits
+        id: filter-self
+        # A PR that edits the filter itself runs every consumer, so a proposed
+        # routing change is exercised before it can narrow its own checks.
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
+        with:
+          filters: |
+            filter:
+              - '.github/filters/runtime.yml'
 
   codeql:
     name: "SAST: CodeQL"
