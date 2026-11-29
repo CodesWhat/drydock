@@ -254,7 +254,7 @@ async function scanDigestGroup(options: {
         ? {
             ...previousScan,
             lastFailure: {
-              failedAt: new Date().toISOString(),
+              failedAt: scanResult.scannedAt || new Date().toISOString(),
               error: scanResult.error ?? 'Unknown security scan error',
             },
           }
