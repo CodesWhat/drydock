@@ -1,5 +1,5 @@
 import { fc, test as fcTest } from '@fast-check/vitest';
-import parse from 'parse-docker-image-name';
+import parse from '../../../util/parse-image-name.js';
 import { describe, expect, it } from 'vitest';
 
 describe('Docker image name parsing fuzz tests', () => {
@@ -31,7 +31,7 @@ describe('Docker image name parsing fuzz tests', () => {
   });
 
   fcTest.prop([fc.string()])(
-    'parse-docker-image-name never throws on arbitrary strings',
+    'the image name parser never throws on arbitrary strings',
     (input) => {
       const result = parse(input);
       expect(typeof result).toBe('object');
@@ -39,7 +39,7 @@ describe('Docker image name parsing fuzz tests', () => {
   );
 
   fcTest.prop([fc.string({ minLength: 1, maxLength: 200 })])(
-    'parse-docker-image-name always returns an object with expected fields',
+    'the image name parser always returns an object with expected fields',
     (input) => {
       const result = parse(input);
       expect(result).toBeDefined();

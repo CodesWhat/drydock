@@ -4,7 +4,7 @@ import Joi from 'joi';
 const joi = joiCron(Joi);
 
 import cron, { type ScheduledTask } from 'node-cron';
-import parse from 'parse-docker-image-name';
+import parse from '../../../util/parse-image-name.js';
 import { getDockerMaturityConfigurationSchema, withStoredSkipTags } from './update-policy.js';
 
 import * as event from '../../../event/index.js';

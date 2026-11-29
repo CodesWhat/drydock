@@ -29,7 +29,7 @@ vi.mock('../../../tag', () => ({
   transform: vi.fn((_formula, tag) => tag),
 }));
 vi.mock('../../../prometheus/watcher');
-vi.mock('parse-docker-image-name');
+vi.mock('../../../util/parse-image-name.js');
 vi.mock('node:fs');
 vi.mock('axios');
 vi.mock('./maintenance.js', () => ({

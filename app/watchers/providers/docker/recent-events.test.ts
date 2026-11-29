@@ -66,7 +66,7 @@ vi.mock('node-cron', () => ({
   schedule: vi.fn(),
 }));
 
-vi.mock('parse-docker-image-name', () => ({
+vi.mock('../../../util/parse-image-name.js', () => ({
   default: vi.fn(),
 }));
 

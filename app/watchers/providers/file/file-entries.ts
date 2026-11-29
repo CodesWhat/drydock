@@ -1,4 +1,4 @@
-import parse from 'parse-docker-image-name';
+import parse from '../../../util/parse-image-name.js';
 import { RE2JS } from 're2js';
 import yaml from 'yaml';
 import { getErrorMessage } from '../../../util/error.js';

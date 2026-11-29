@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
-import parse from 'parse-docker-image-name';
+import parse from '../../../util/parse-image-name.js';
 import { getSelfUpdateFinalizeSecretForOperation } from '../../../api/internal-self-update.js';
 import {
   getSecurityConfiguration,

@@ -35,7 +35,7 @@ vi.mock('../../../registry');
 vi.mock('../../../model/container');
 vi.mock('../../../tag');
 vi.mock('../../../prometheus/watcher');
-vi.mock('parse-docker-image-name');
+vi.mock('../../../util/parse-image-name.js');
 vi.mock('node:fs');
 vi.mock('axios');
 // Partial: isScanGatedByMaintenanceWindow stays real so the maintenancewindowscope
@@ -54,7 +54,7 @@ import axios from 'axios';
 import mockDockerode from 'dockerode';
 import mockDebounce from '../../../util/debounce.js';
 import mockCron from 'node-cron';
-import mockParse from 'parse-docker-image-name';
+import mockParse from '../../../util/parse-image-name.js';
 import * as mockPrometheus from '../../../prometheus/watcher.js';
 import * as mockTag from '../../../tag/index.js';
 import * as maintenance from './maintenance.js';

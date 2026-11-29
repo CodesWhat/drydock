@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import parse from 'parse-docker-image-name';
+import parse from '../../../util/parse-image-name.js';
 import { type Container, FILE_CONTAINER_ID_PREFIX } from '../../../model/container.js';
 import { parse as parseSemver, transform as transformTag } from '../../../tag/index.js';
 import { classifyTagPrecision } from '../../../tag/precision.js';

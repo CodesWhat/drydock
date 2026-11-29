@@ -15,7 +15,7 @@ describe('Docker Watcher', () => {
 
   beforeEach(async () => {
     hRegistry = await import('../../../registry/index.js');
-    hMockParse = (await import('parse-docker-image-name')).default;
+    hMockParse = (await import('../../../util/parse-image-name.js')).default;
     hMockTag = await import('../../../tag/index.js');
   });
 

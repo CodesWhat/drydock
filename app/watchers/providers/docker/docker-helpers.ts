@@ -1,4 +1,4 @@
-import parse from 'parse-docker-image-name';
+import parse from '../../../util/parse-image-name.js';
 
 import log from '../../../log/index.js';
 import type { Container, ContainerImage } from '../../../model/container.js';
