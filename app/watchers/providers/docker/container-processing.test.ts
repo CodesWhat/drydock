@@ -327,6 +327,28 @@ describe('watchContainer digest lookup failure with unresolvable local anchors',
     expect(report.container.result).toEqual(previous);
     expect(report.container.updateAvailable).toBe(true);
   });
+
+  test('a stored false digest verdict for an unchanged remote is dropped when every anchor failed to normalize', async () => {
+    mockEveryAnchorFailing();
+    // Stored by an earlier build: the remote platform digest of an unchanged image
+    // against a local digest.value that never normalized.
+    const previous = {
+      tag: '16-alpine',
+      digest: 'sha256:platform',
+      indexDigest: 'sha256:index-remote',
+    };
+    const container = createDigestWatchedContainer(previous);
+    const dependencies = createDependencies(findNewVersion);
+
+    const report = await watchContainer(container, dependencies);
+
+    expect(report.container.error?.message).toBe('anchor manifest unknown');
+    expect(report.container.result?.tag).toBe('16-alpine');
+    expect(report.container.result?.digest).toBeUndefined();
+    expect(report.container.result?.indexDigest).toBeUndefined();
+    expect(report.container.result).not.toHaveProperty('unresolvedDigest');
+    expect(report.container.updateAvailable).toBe(false);
+  });
 });
 
 describe('watchContainer stale scan gating (DR-72)', () => {

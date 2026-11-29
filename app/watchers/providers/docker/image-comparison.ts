@@ -339,6 +339,7 @@ async function handleDigestWatch(
     // previous verdict. A newer tag already decides the verdict by itself, so
     // its candidate digest stays for identity, approval and trigger consumers.
     if (result.tag === container.image.tag.value) {
+      result.unresolvedDigest = result.digest;
       delete result.digest;
       delete result.indexDigest;
     }
