@@ -10,7 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
-- The HTTP notification payload for an update-available event now includes `updateEligibility`, with `actionPolicy.state`, the same object the container API returns, so a receiver can tell whether the update is enabled, held or blocked ([#1692](https://github.com/CodesWhat/drydock/issues/1692)).
+- The HTTP notification payload for an update-available event now includes `updateEligibility`, the same object the container API returns, so a receiver can see whether the update is blocked, manual or auto through `actionPolicy.state`. `actionPolicy` is left out when no compatible action trigger exists, and `imagePreload` rides along when a preload exists. Other events (update-applied, update-failed, security alerts, agent and auth events) keep their payload unchanged ([#1692](https://github.com/CodesWhat/drydock/issues/1692)).
 
 ## [1.9.0-rc.2] - 2026-11-29
 

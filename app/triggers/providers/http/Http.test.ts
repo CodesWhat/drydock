@@ -229,7 +229,7 @@ describe('HTTP Trigger', () => {
       eligible: true,
       blockers: [],
       evaluatedAt: '2026-11-29T00:00:00.000Z',
-      actionPolicy: { state: 'enabled' },
+      actionPolicy: { state: 'manual' },
     };
     enrichMock.fn.mockImplementationOnce((payload) => ({ ...payload, updateEligibility }));
     await http.register('trigger', 'http', 'test', {
@@ -241,6 +241,47 @@ describe('HTTP Trigger', () => {
       expect.objectContaining({
         data: { id: 'c1', name: 'test', updateEligibility },
       }),
+    );
+  });
+
+  test('should leave actionPolicy out when no compatible action trigger exists', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    const actual = await vi.importActual<typeof import('../../../api/sse-container-enrichment.js')>(
+      '../../../api/sse-container-enrichment.js',
+    );
+    enrichMock.fn.mockImplementationOnce(actual.enrichContainerLifecyclePayloadWithEligibility);
+    await http.register('trigger', 'http', 'test', {
+      url: 'https://example.com/webhook',
+    });
+
+    await http.trigger({ id: 'c1', name: 'test' });
+    const body = axios.mock.calls[0][0].data;
+    expect(body.updateEligibility).toBeDefined();
+    expect(body.updateEligibility.actionPolicy).toBeUndefined();
+    expect(body.updateEligibility).not.toHaveProperty('actionPolicy');
+  });
+
+  test('should not enrich payloads that carry a notificationEvent', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    enrichMock.fn.mockImplementation((payload) => ({ ...payload, updateEligibility: {} }));
+    await http.register('trigger', 'http', 'test', {
+      url: 'https://example.com/webhook',
+    });
+
+    const agentPayload = {
+      id: 'agent-edge',
+      name: 'edge',
+      notificationEvent: { kind: 'agent-disconnect', agentName: 'edge' },
+    };
+    await http.trigger(agentPayload);
+    await http.triggerBatch([agentPayload, { id: 'c1' }]);
+    enrichMock.fn.mockImplementation((payload) => payload);
+    expect(axios).toHaveBeenNthCalledWith(1, expect.objectContaining({ data: agentPayload }));
+    expect(axios).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ data: [agentPayload, { id: 'c1', updateEligibility: {} }] }),
     );
   });
 

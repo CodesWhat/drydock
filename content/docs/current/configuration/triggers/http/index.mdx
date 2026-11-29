@@ -35,7 +35,7 @@ The `http` trigger lets you send container update notifications via HTTP.
 
 ### Payload
 
-For `POST`, the request body is the container object. It carries an `updateEligibility` field, the same one the container API returns, including `updateEligibility.actionPolicy.state` and any `blockers`, so a receiver can tell whether the update is enabled, held or blocked.
+For `POST`, the request body is the container object. For update-available events it carries an `updateEligibility` field, the same one the container API returns, with `eligible`, any `blockers`, and `updateEligibility.actionPolicy.state` (`blocked`, `manual` or `auto`) so a receiver can tell whether the update will run on its own. `actionPolicy` is absent when no compatible action trigger (`docker`, `dockercompose` or `portainer`) exists, so check for it before reading `state`. When an image preload exists, an `imagePreload` field is included too. Other events (update applied or failed, security alerts, agent and auth events) don't get these fields.
 
 ### Examples
 

@@ -367,10 +367,15 @@ class Http extends Trigger<HttpConfiguration> {
 
   /**
    * Attach the same `updateEligibility` the container API reports (including
-   * `actionPolicy.state`) so receivers can see why an update is or isn't actionable.
-   * Payloads that aren't full containers pass through unchanged.
+   * `actionPolicy.state` when a compatible action trigger exists) so receivers can see why
+   * an update is or isn't actionable. Only update-available payloads are enriched: anything
+   * carrying a `notificationEvent` (update-applied, security-alert, the synthesized agent
+   * and auth events, ...) passes through unchanged, as do payloads that aren't containers.
    */
   private withUpdateEligibility(container) {
+    if (container && typeof container === 'object' && 'notificationEvent' in container) {
+      return container;
+    }
     return enrichContainerLifecyclePayloadWithEligibility(container);
   }
 
