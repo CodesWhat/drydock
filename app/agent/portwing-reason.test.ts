@@ -32,6 +32,7 @@ describe('readPortwingReason', () => {
     expect(readPortwingReason('x')).toBeUndefined();
     expect(readPortwingReason({})).toBeUndefined();
     expect(readPortwingReason({ response: {} })).toBeUndefined();
+    expect(readPortwingReason({ headers: 'x-portwing-reason: signature-locked' })).toBeUndefined();
   });
 });
 

@@ -21,7 +21,7 @@ const REASON_HINTS: Readonly<Record<string, HintBuilder>> = {
   'audience-mismatch': () =>
     'the agent answering at this address is not the one Drydock signs for. If you replaced the agent on purpose, clear its pinned agent ID from the Agents view or with DELETE /api/v1/agents/{name}/audience-pin.',
   'signature-locked': ({ keyId }) =>
-    `this key already signed signature v3 and the agent now refuses older signatures. Drydock signs v3 for a pinned agent, so this means the pin is gone or an older controller is signing. Pin the agent again, or run "portwing signature-lock clear ${keyId ?? '<keyID>'}" on the agent.`,
+    `this key already signed signature v3 and the agent now refuses older signatures. Drydock signs v3 for a pinned agent, so this means the pin is gone or an older controller is signing. Run "portwing signature-lock clear ${keyId ?? '<keyID>'}" on the agent.`,
   'signature-version-too-low': () =>
     'the agent requires a newer signature version than Drydock sent (SIGNATURE_MIN_VERSION). Drydock signs v3 only for a pinned agent, so check that the agent offers v3 and that its ID is pinned.',
   'agent-id-not-persistent': () =>

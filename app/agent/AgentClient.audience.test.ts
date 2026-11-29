@@ -464,6 +464,54 @@ describe('AgentClient signature v3 audience', () => {
       expect(client.authFailure).toBeUndefined();
     });
 
+    test('a later accepted Docker API request clears the recorded refusal', async () => {
+      const client = makeClient();
+      axios.mockResolvedValue({
+        status: 401,
+        headers: { 'x-portwing-reason': 'signature-version-too-low' },
+        data: Buffer.alloc(0),
+      });
+      await client.requestDockerApi('GET', '/containers/json');
+      expect(client.authFailure?.reason).toBe('signature-version-too-low');
+      axios.mockResolvedValue({ status: 200, headers: {}, data: Buffer.alloc(0) });
+      await client.requestDockerApi('GET', '/containers/json');
+      expect(client.authFailure).toBeUndefined();
+    });
+
+    test('a Docker API 401 without a reason leaves a recorded refusal alone', async () => {
+      const client = makeClient();
+      axios.mockResolvedValue({
+        status: 401,
+        headers: { 'x-portwing-reason': 'signature-locked' },
+        data: Buffer.alloc(0),
+      });
+      await client.requestDockerApi('GET', '/containers/json');
+      axios.mockResolvedValue({ status: 401, headers: {}, data: Buffer.alloc(0) });
+      await client.requestDockerApi('GET', '/containers/json');
+      expect(client.authFailure?.reason).toBe('signature-locked');
+    });
+
+    test('an accepted info read clears a recorded refusal even when the stream stays down', async () => {
+      const client = makeClient();
+      axios.mockResolvedValueOnce({
+        status: 403,
+        headers: { 'x-portwing-reason': 'audience-mismatch' },
+        data: Buffer.alloc(0),
+      });
+      await client.requestDockerApi('GET', '/containers/json');
+      expect(client.authFailure).toBeDefined();
+      axios.get.mockResolvedValue(info({ agentId: AGENT_ID, v3: false }));
+      axios.mockRejectedValue(new Error('connect ECONNREFUSED'));
+      client.startSse();
+      await vi.waitFor(() =>
+        expect(mockLog.error).toHaveBeenCalledWith(
+          'SSE Connection failed: connect ECONNREFUSED. Retrying...',
+        ),
+      );
+      expect(client.authFailure).toBeUndefined();
+      client.stop();
+    });
+
     test('a failed handshake after dd:ack explains the reason', async () => {
       const client = makeClient();
       axios.get.mockRejectedValue(
@@ -548,6 +596,118 @@ describe('AgentClient signature v3 audience', () => {
       axios.get.mockResolvedValue(info({ agentId: AGENT_ID, v3: false }));
       await client.clearAudiencePin();
       expect(client.authFailure).toBeUndefined();
+      client.stop();
+    });
+
+    test('clearing an agent that still holds the signature lock keeps the pin', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const client = makeClient();
+      axios.get.mockResolvedValue(info({}, 401, { 'x-portwing-reason': 'signature-locked' }));
+      const failure = await client.clearAudiencePin().catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(AudiencePinUnavailableError);
+      expect(failure).toMatchObject({ code: 'locked' });
+      expect((failure as Error).message).toContain(`portwing signature-lock clear ${KEY_ID}`);
+      expect(pinStore.set).toHaveBeenCalledWith('edge', AGENT_ID);
+      expect(client.audiencePin).toEqual({ agentId: AGENT_ID, source: 'pin' });
+      // Still signing v3 for the old ID, not stuck on v2.
+      axios.get.mockResolvedValue({ data: {} });
+      await client.getWatcher('docker', 'local');
+      expectV3(
+        headersOfCall(axios.get.mock.calls.at(-1) as unknown[]),
+        AGENT_ID,
+        'GET',
+        '/api/watchers/docker/local',
+      );
+    });
+
+    test('a lock refusal with nothing pinned reports it and writes no pin', async () => {
+      const client = makeClient();
+      axios.get.mockResolvedValue(info({}, 401, { 'x-portwing-reason': 'signature-locked' }));
+      await expect(client.clearAudiencePin()).rejects.toMatchObject({ code: 'locked' });
+      expect(pinStore.set).not.toHaveBeenCalled();
+      expect(client.audiencePin).toBeUndefined();
+    });
+
+    test('a refused clear keeps the mismatch stop that was already in place', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const client = makeClient();
+      axios.get.mockResolvedValueOnce(info({ agentId: OTHER_ID, v3: true }));
+      axios.mockResolvedValue({ data: { on: vi.fn(), destroy: vi.fn() } });
+      client.startSse();
+      await vi.waitFor(() => expect(mockLog.error).toHaveBeenCalled());
+      axios.get.mockResolvedValue(info({}, 401, { 'x-portwing-reason': 'signature-locked' }));
+      await expect(client.clearAudiencePin()).rejects.toMatchObject({ code: 'locked' });
+      await expect(client.getWatcher('docker', 'local')).rejects.toBeInstanceOf(
+        AudienceMismatchError,
+      );
+      client.stop();
+    });
+
+    test('a refused clear still reports the refusal it ran into', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const client = makeClient();
+      axios.get.mockResolvedValue(info({}, 401, { 'x-portwing-reason': 'signature-locked' }));
+      await client.clearAudiencePin().catch(() => undefined);
+      expect(client.authFailure?.reason).toBe('signature-locked');
+    });
+
+    test('a refused clear survives a pin file that cannot be restored', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      pinStore.set.mockImplementation(() => {
+        throw new Error('EACCES');
+      });
+      const client = makeClient();
+      axios.get.mockResolvedValue(info({}, 401, { 'x-portwing-reason': 'signature-locked' }));
+      await expect(client.clearAudiencePin()).rejects.toMatchObject({ code: 'locked' });
+      expect(client.audiencePin).toEqual({ agentId: AGENT_ID, source: 'pin' });
+      expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('EACCES'));
+      pinStore.set.mockReset();
+    });
+
+    test('a check that started before a clear cannot undo it', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const client = makeClient();
+      let finishStale: (value: unknown) => void = () => undefined;
+      axios.get.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishStale = resolve;
+        }),
+      );
+      axios.mockResolvedValue({ data: { on: vi.fn(), destroy: vi.fn() } });
+      client.startSse();
+      await vi.waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+      axios.get
+        .mockResolvedValueOnce(info({ agentId: OTHER_ID, v3: true }))
+        .mockResolvedValueOnce(info({ agentId: OTHER_ID, v3: true }));
+      await client.clearAudiencePin();
+      expect(client.audiencePin).toEqual({ agentId: OTHER_ID, source: 'pin' });
+      finishStale(info({}, 401, { 'x-portwing-reason': 'audience-mismatch' }));
+      await vi.waitFor(() => expect(axios).toHaveBeenCalled());
+      axios.get.mockResolvedValue({ data: {} });
+      await expect(client.getWatcher('docker', 'local')).resolves.toBeDefined();
+      client.stop();
+    });
+
+    test('a first-contact check that started before a clear does not write its pin', async () => {
+      const client = makeClient();
+      let finishStale: (value: unknown) => void = () => undefined;
+      axios.get.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishStale = resolve;
+        }),
+      );
+      axios.mockResolvedValue({ data: { on: vi.fn(), destroy: vi.fn() } });
+      client.startSse();
+      await vi.waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+      axios.get.mockResolvedValue(info({ agentId: OTHER_ID, v3: true }));
+      await client.clearAudiencePin();
+      pinStore.set.mockClear();
+      axios.get.mockResolvedValue(info({ agentId: AGENT_ID, v3: true }));
+      finishStale(info({ agentId: AGENT_ID, v3: true }));
+      await vi.waitFor(() => expect(axios).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(pinStore.set).not.toHaveBeenCalled();
+      expect(client.audiencePin).toEqual({ agentId: OTHER_ID, source: 'pin' });
       client.stop();
     });
 

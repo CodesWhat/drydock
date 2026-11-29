@@ -61,7 +61,7 @@ curl http://drydock:3000/api/v1/agents
 | `data[].pollInterval` | string | Agent's watcher cron schedule |
 | `data[].warnings` | string[] | Present on agents with a known issue. `hook-labels-trusted` means the agent is older than 1.7.0 and still trusts image-baked lifecycle hook labels. Upgrade it to 1.7.0 or later |
 | `data[].audiencePin` | object | Present on a Portwing agent that signs version 3: `agentId` is the ID Drydock signs for, `source` is `pin` (saved by Drydock) or `config` (set with `DD_AGENT_{name}_AUDIENCE`) |
-| `data[].authFailure` | object | Present while a Portwing agent refuses the controller: `reason` is the `X-Portwing-Reason` it sent, `message` explains it and what to do, `at` is when Drydock last saw it. Gone once the agent accepts the event stream again. See [when an agent refuses a request](/docs/configuration/agents#signature-version-3-audience-bound) |
+| `data[].authFailure` | object | Present while a Portwing agent refuses the controller: `reason` is the `X-Portwing-Reason` it sent, `message` explains it and what to do, `at` is when Drydock last saw it. Gone once the agent accepts a request again: the event stream, an info read or a proxied Docker request. See [when an agent refuses a request](/docs/configuration/agents#signature-version-3-audience-bound) |
 | `data[].containers` | object | Container count summary (`total`, `running`, `stopped`) |
 | `data[].images` | integer | Number of distinct images across agent containers |
 
@@ -119,7 +119,7 @@ curl -X DELETE http://drydock:3000/api/v1/agents/agent1/audience-pin
 { "cleared": true, "previous": "9f2c...", "audience": "41ab..." }
 ```
 
-`cleared` is `false` when the agent had no pin, and `audience` is missing when the agent couldn't be reached to pin again. A missing agent returns `404`. An agent that doesn't sign per request (token mode, Edge), or whose ID is set with `DD_AGENT_{name}_AUDIENCE`, returns `409`. A pin file that can't be rewritten returns `500` and leaves the pin in place.
+`cleared` is `false` when the agent had no pin, and `audience` is missing when the agent couldn't be reached to pin again. A missing agent returns `404`. An agent that doesn't sign per request (token mode, Edge), whose ID is set with `DD_AGENT_{name}_AUDIENCE`, or that still holds a signature lock for its key and refuses the lookup, returns `409` (in the lock case the old pin is kept). A pin file that can't be rewritten returns `500` and leaves the pin in place.
 
 ### Get agent log entries
 

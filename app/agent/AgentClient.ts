@@ -448,6 +448,9 @@ export class AgentClient {
   private audienceFailure?: Error;
   // The latest X-Portwing-Reason the agent answered with, until a request is accepted again.
   private agentAuthFailure?: AgentAuthFailure;
+  // Bumped by clearAudiencePin() so a resolveAudience() that started before it
+  // can't write a pin or a signing stop based on the old state.
+  private audienceEpoch = 0;
   private rotationRecovery?: Promise<void>;
   public isConnected: boolean;
   /**
@@ -744,6 +747,11 @@ export class AgentClient {
     return `${message} (${this.describeReason(reason)})`;
   }
 
+  /** A request got past the agent's signature check, so an earlier refusal no longer applies. */
+  private clearAgentAuthFailure(): void {
+    this.agentAuthFailure = undefined;
+  }
+
   /** The reason the agent last refused this controller, if it still does. */
   get authFailure(): AgentAuthFailure | undefined {
     return this.agentAuthFailure;
@@ -780,7 +788,9 @@ export class AgentClient {
       );
     }
     const previous = this.audience;
+    const previousFailure = this.audienceFailure;
     getAudiencePinStore().delete(this.name);
+    this.audienceEpoch += 1;
     this.audience = undefined;
     this.audienceFailure = undefined;
     this.agentAuthFailure = undefined;
@@ -788,10 +798,35 @@ export class AgentClient {
       `Operator cleared the Portwing agent ID pin for ${this.name}${previous ? ` (was ${previous})` : ''}`,
     );
     await this.resolveAudience();
+    if (this.audience === undefined && this.agentAuthFailure?.reason === 'signature-locked') {
+      // The agent still holds a v3 lock for this key and refuses the v2 read
+      // rediscovery needs. Leaving the pin cleared would strand the client on
+      // v2 and offline, so put the old state back and say what to do.
+      this.restoreAudiencePin(previous, previousFailure);
+      throw new AudiencePinUnavailableError(
+        'locked',
+        `Agent ${this.name} refused the agent ID lookup, so its pin was kept: ${this.describeReason('signature-locked')} Then clear the pin again.`,
+      );
+    }
     return {
       ...(previous === undefined ? {} : { previous }),
       ...(this.audience === undefined ? {} : { audience: this.audience }),
     };
+  }
+
+  private restoreAudiencePin(previous: string | undefined, previousFailure: Error | undefined) {
+    this.audience = previous;
+    this.audienceFailure = previousFailure;
+    if (previous === undefined) {
+      return;
+    }
+    try {
+      getAudiencePinStore().set(this.name, previous);
+    } catch (error) {
+      this.log.warn(
+        `Could not restore the Portwing agent ID pin file for ${this.name} (${getErrorMessage(error)}); it is kept in memory until restart`,
+      );
+    }
   }
 
   private shouldCheckAudience(): boolean {
@@ -815,6 +850,8 @@ export class AgentClient {
     const reason = readPortwingReason(response);
     if (reason !== undefined) {
       this.recordAgentAuthFailure(reason);
+    } else if (response.status >= 200 && response.status < 300) {
+      this.clearAgentAuthFailure();
     }
     if (audience !== undefined && reason === 'audience-mismatch') {
       throw new AudienceMismatchError(this.name, audience, undefined);
@@ -838,6 +875,7 @@ export class AgentClient {
    */
   private async resolveAudience(): Promise<void> {
     const pinned = this.audience;
+    const epoch = this.audienceEpoch;
     try {
       const info = await this.fetchAgentInfo(pinned);
       if (pinned !== undefined) {
@@ -856,10 +894,16 @@ export class AgentClient {
       if (confirmed.agentId !== undefined && confirmed.agentId !== info.agentId) {
         throw new AudienceMismatchError(this.name, info.agentId, confirmed.agentId);
       }
+      if (epoch !== this.audienceEpoch) {
+        return;
+      }
       getAudiencePinStore().set(this.name, info.agentId);
       this.audience = info.agentId;
       this.log.info(`Agent ${this.name} accepted signature v3; pinned agent ID ${info.agentId}`);
     } catch (error) {
+      if (epoch !== this.audienceEpoch) {
+        return;
+      }
       if (error instanceof AudienceMismatchError) {
         this.audienceFailure = error;
         this.log.error(error.message);
@@ -1081,6 +1125,8 @@ export class AgentClient {
       if (reason !== undefined) {
         this.recordAgentAuthFailure(reason);
       }
+    } else {
+      this.clearAgentAuthFailure();
     }
     if (
       response.status === 504 &&
@@ -2060,7 +2106,7 @@ export class AgentClient {
           response.data?.destroy?.();
           return;
         }
-        this.agentAuthFailure = undefined;
+        this.clearAgentAuthFailure();
         // Reset the backoff only after the stream stays open long enough to be
         // considered healthy. A stream that returns 200 then ends immediately
         // must not reset the backoff, or reconnects loop at a flat 1s (#362).
