@@ -1,5 +1,6 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
 import axios, { type AddressFamily, type AxiosRequestConfig, type LookupAddress } from 'axios';
+import { enrichContainerLifecyclePayloadWithEligibility } from '../../../api/sse-container-enrichment.js';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
 import {
   failClosedAuth,
@@ -361,7 +362,16 @@ class Http extends Trigger<HttpConfiguration> {
    * @returns {Promise<void>}
    */
   async trigger(container) {
-    return this.sendHttpRequest(container);
+    return this.sendHttpRequest(this.withUpdateEligibility(container));
+  }
+
+  /**
+   * Attach the same `updateEligibility` the container API reports (including
+   * `actionPolicy.state`) so receivers can see why an update is or isn't actionable.
+   * Payloads that aren't full containers pass through unchanged.
+   */
+  private withUpdateEligibility(container) {
+    return enrichContainerLifecyclePayloadWithEligibility(container);
   }
 
   /**
@@ -383,7 +393,9 @@ class Http extends Trigger<HttpConfiguration> {
         containers,
       });
     }
-    return this.sendHttpRequest(containers);
+    return this.sendHttpRequest(
+      containers.map((container) => this.withUpdateEligibility(container)),
+    );
   }
 
   async sendHttpRequest(body) {

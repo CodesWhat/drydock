@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- The HTTP notification payload for an update-available event now includes `updateEligibility`, with `actionPolicy.state`, the same object the container API returns, so a receiver can tell whether the update is enabled, held or blocked ([#1692](https://github.com/CodesWhat/drydock/issues/1692)).
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

@@ -33,6 +33,10 @@ The `http` trigger lets you send container update notifications via HTTP.
 
 <Callout type="info">This trigger also supports the [common configuration variables](/docs/configuration/triggers/#common-trigger-configuration).</Callout>
 
+### Payload
+
+For `POST`, the request body is the container object. It carries an `updateEligibility` field, the same one the container API returns, including `updateEligibility.actionPolicy.state` and any `blockers`, so a receiver can tell whether the update is enabled, held or blocked.
+
 ### Examples
 
 #### Post an HTTP request to an existing server

@@ -3,6 +3,10 @@ import Http, { isMetadataAddress } from './Http.js';
 
 // Mock axios
 vi.mock('axios', () => ({ default: vi.fn() }));
+const enrichMock = vi.hoisted(() => ({ fn: vi.fn((payload) => payload) }));
+vi.mock('../../../api/sse-container-enrichment.js', () => ({
+  enrichContainerLifecyclePayloadWithEligibility: enrichMock.fn,
+}));
 var logMock = vi.hoisted(() => ({
   info: vi.fn(),
   warn: vi.fn(),
@@ -216,6 +220,51 @@ describe('HTTP Trigger', () => {
       lookup: expect.any(Function),
       data: container,
     });
+  });
+
+  test('should add updateEligibility to the single-container payload', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    const updateEligibility = {
+      eligible: true,
+      blockers: [],
+      evaluatedAt: '2026-11-29T00:00:00.000Z',
+      actionPolicy: { state: 'enabled' },
+    };
+    enrichMock.fn.mockImplementationOnce((payload) => ({ ...payload, updateEligibility }));
+    await http.register('trigger', 'http', 'test', {
+      url: 'https://example.com/webhook',
+    });
+
+    await http.trigger({ id: 'c1', name: 'test' });
+    expect(axios).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { id: 'c1', name: 'test', updateEligibility },
+      }),
+    );
+  });
+
+  test('should add updateEligibility to each container of a raw batch payload', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    enrichMock.fn.mockImplementation((payload) => ({
+      ...payload,
+      updateEligibility: { id: payload.id },
+    }));
+    await http.register('trigger', 'http', 'test', {
+      url: 'https://example.com/webhook',
+    });
+
+    await http.triggerBatch([{ id: 'a' }, { id: 'b' }]);
+    enrichMock.fn.mockImplementation((payload) => payload);
+    expect(axios).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: [
+          { id: 'a', updateEligibility: { id: 'a' } },
+          { id: 'b', updateEligibility: { id: 'b' } },
+        ],
+      }),
+    );
   });
 
   test('should trigger batch with containers', async () => {
