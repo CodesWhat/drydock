@@ -80,13 +80,28 @@ test('both platform guards are committed executable', () => {
   }
 });
 
-test('release-cut signs with the cosign release whose Docker Hub signatures verify', () => {
-  const step = getStep('Install cosign');
+test('release-cut signs images with cosign v3.0.6 and verifies with the patched default', () => {
+  const signer = getStep('Install cosign image signer');
+  const verifier = getStep('Install cosign');
 
   // cosign v3.1.4 (the cosign-installer v4.1.3 default) pushed the v1.9.0-rc.2
   // staging signature to Docker Hub without a listed OCI referrer, so verify found
-  // no signature there. v3.0.6 signed and verified v1.8.0-rc.17 on all registries.
-  expect(step?.uses).toMatch(/^sigstore\/cosign-installer@[0-9a-f]{40}$/);
-  expect(step?.with?.['cosign-release']).toBe('v3.0.6');
+  // no signature there. v3.0.6 signed v1.8.0-rc.17 on all registries, but its
+  // verify-blob is affected by GHSA-fx35-mq7g-6g98, so it must only sign images.
+  expect(signer?.uses).toMatch(/^sigstore\/cosign-installer@[0-9a-f]{40}$/);
+  expect(signer?.with?.['cosign-release']).toBe('v3.0.6');
+  expect(signer?.with?.['install-dir']).toBe('$HOME/.cosign-image-signer');
+  expect(verifier?.uses).toBe(signer?.uses);
+  expect(verifier?.with?.['cosign-release']).toBeUndefined();
+  // The default install must run second so its directory is first on PATH.
+  expect(indexOf('Install cosign image signer')).toBeLessThan(indexOf('Install cosign'));
   expect(indexOf('Install cosign')).toBeLessThan(indexOf('Sign container images'));
+
+  const signCommand = String(getStep('Sign container images')?.with?.command ?? '');
+  expect(signCommand).toContain('"${HOME}/.cosign-image-signer/cosign" sign --yes');
+  expect(signCommand).not.toMatch(/^\s*cosign sign/mu);
+
+  const verifyCommand = String(getStep('Verify container image signatures')?.with?.command ?? '');
+  expect(verifyCommand).toMatch(/^\s*cosign verify \\$/mu);
+  expect(verifyCommand).not.toContain('.cosign-image-signer');
 });
