@@ -19,6 +19,13 @@ inputs:
     description: Seconds to sleep between polling attempts
     required: false
     default: '300'
+  max-pages:
+    description: >-
+      Maximum 100-run pages of the workflow's run listing to read per polling
+      attempt. Pull request runs share the listing, so the qualifying run can sit
+      past the first page.
+    required: false
+    default: '30'
   allow-dispatch-events:
     description: >-
       Also accept workflow_dispatch-triggered runs as CI evidence, not just push
@@ -75,49 +82,73 @@ runs:
         MAX_ATTEMPTS: ${{ inputs.max-attempts }}
         SLEEP_SECONDS: ${{ inputs.sleep-seconds }}
         ALLOW_DISPATCH_EVENTS: ${{ inputs.allow-dispatch-events }}
+        MAX_PAGES: ${{ inputs.max-pages }}
       run: |
         set -euo pipefail
 
-        for attempt in $(seq 1 "${MAX_ATTEMPTS}"); do
-          # GitHub's `?head_sha=` and `?event=` query filters on this endpoint
-          # have been spuriously returning 0 results since 2026-04-27 (the
-          # unfiltered endpoint still returns the runs fine). Pull the latest
-          # 100 runs unfiltered and filter client-side via jq for resilience.
-          runs_url="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow_id}/runs?per_page=100"
-          runs_file="${RUNNER_TEMP}/workflow-runs.json"
-          curl -fsSL \
-            --connect-timeout 20 --max-time 60 --retry 3 --retry-max-time 180 --retry-all-errors \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            --output "${runs_file}" \
-            "${runs_url}"
-          runs_json="$(cat "${runs_file}")"
+        per_page=100
+        max_pages="${MAX_PAGES:-30}"
+        runs_file="${RUNNER_TEMP}/workflow-runs.json"
 
+        for attempt in $(seq 1 "${MAX_ATTEMPTS}"); do
           # Normal cuts only accept push-triggered runs: ci-verify.yml's push
           # trigger covers main only, so a main-HEAD SHA always has one to find.
           # Maintenance cuts build from a named dev branch, which push never
           # covers, so allow-dispatch-events also accepts workflow_dispatch runs
           # there — the CI-green precondition a human confirmed by manually
           # dispatching ci-verify.yml/e2e-playwright.yml on that branch first.
-          filtered="$(echo "${runs_json}" | jq --arg sha "${TARGET_SHA}" --arg allowDispatch "${ALLOW_DISPATCH_EVENTS}" '{
-            workflow_runs: [.workflow_runs[]
+          #
+          # GitHub's `?head_sha=` and `?event=` query filters on this endpoint
+          # have been spuriously returning 0 results since 2026-04-27 (the
+          # unfiltered endpoint still returns the runs fine), so filter
+          # client-side via jq. The listing is newest-first and pull_request
+          # runs share it, so the qualifying run can sit past the first page:
+          # walk pages until a success shows up or the listing is exhausted.
+          filtered='[]'
+          exhausted=false
+          page=1
+          while [ "${page}" -le "${max_pages}" ]; do
+            runs_url="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow_id}/runs?per_page=${per_page}&page=${page}"
+            curl -fsSL \
+              --connect-timeout 20 --max-time 60 --retry 3 --retry-max-time 180 --retry-all-errors \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              --output "${runs_file}" \
+              "${runs_url}"
+            runs_json="$(cat "${runs_file}")"
+
+            page_count="$(echo "${runs_json}" | jq '(.workflow_runs // []) | length')"
+            page_matches="$(echo "${runs_json}" | jq --arg sha "${TARGET_SHA}" --arg allowDispatch "${ALLOW_DISPATCH_EVENTS}" '[(.workflow_runs // [])[]
               | select(.head_sha == $sha
                   and (.event == "push" or ($allowDispatch == "true" and .event == "workflow_dispatch"))
-                  and ((.head_branch // "") | length > 0))]
-          }')"
+                  and ((.head_branch // "") | length > 0))]')"
+            filtered="$(jq -n --argjson seen "${filtered}" --argjson more "${page_matches}" '$seen + $more')"
 
-          success_count="$(echo "${filtered}" | jq '[.workflow_runs[] | select(.conclusion == "success")] | length')"
-          in_progress_count="$(echo "${filtered}" | jq '[.workflow_runs[] | select(.status != "completed")] | length')"
-          completed_count="$(echo "${filtered}" | jq '[.workflow_runs[] | select(.status == "completed")] | length')"
+            # A success on any page is the evidence; stop paging.
+            if [ "$(echo "${filtered}" | jq '[.[] | select(.conclusion == "success")] | length')" -gt 0 ]; then
+              break
+            fi
+            if [ "${page_count}" -lt "${per_page}" ]; then
+              exhausted=true
+              break
+            fi
+            page=$((page + 1))
+          done
+
+          success_count="$(echo "${filtered}" | jq '[.[] | select(.conclusion == "success")] | length')"
+          in_progress_count="$(echo "${filtered}" | jq '[.[] | select(.status != "completed")] | length')"
+          completed_count="$(echo "${filtered}" | jq '[.[] | select(.status == "completed")] | length')"
 
           if [ "${success_count}" -gt 0 ]; then
             echo "Found successful ${workflow_name} branch push run for ${TARGET_SHA}."
             exit 0
           fi
 
-          if [ "${completed_count}" -gt 0 ] && [ "${in_progress_count}" -eq 0 ]; then
+          # Only call the evidence failed once every page has been read: a
+          # successful rerun may still be further down the listing.
+          if [ "${exhausted}" = "true" ] && [ "${completed_count}" -gt 0 ] && [ "${in_progress_count}" -eq 0 ]; then
             echo "::error::${workflow_name} branch push runs for ${TARGET_SHA} completed without success."
-            echo "${filtered}" | jq '.workflow_runs[] | {id, status, conclusion, head_branch, html_url}'
+            echo "${filtered}" | jq '.[] | {id, status, conclusion, head_branch, html_url}'
             exit 1
           fi
 
