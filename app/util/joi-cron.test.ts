@@ -23,6 +23,34 @@ describe('joiCron', () => {
     expect(value.cron).toBe(expression);
   });
 
+  // cron-parser v5 rejects lists whose items overlap. joi-cron-expression's
+  // v2 and node-cron (which schedules the value) both accept them.
+  test.each([
+    '*/15,30 * * * *',
+    '0 9,9 * * *',
+    '0 0 * * 1-5,3',
+    '0 0 1-15,10 * *',
+    '1,* * * * *',
+    '0 2-4,3 * * *',
+    '0 1,1 0 * * *',
+  ])('accepts overlapping list items in %s', (expression) => {
+    const { error, value } = schema.validate({ cron: expression });
+    expect(error).toBeUndefined();
+    expect(value.cron).toBe(expression);
+  });
+
+  test.each([
+    '1,1 60 * * *',
+    '*/15,30 99 * * *',
+    '0 9,9 * * * * *',
+    '60,60 * * * *',
+    '1,abc * * * *',
+    '0 0 * * 1-5,3 extra extra',
+  ])('still rejects an invalid expression with overlapping items: %s', (expression) => {
+    const { error } = schema.validate({ cron: expression });
+    expect(error?.message).toContain('must be a cron expression');
+  });
+
   test.each([
     'abc',
     '60 * * * *',
