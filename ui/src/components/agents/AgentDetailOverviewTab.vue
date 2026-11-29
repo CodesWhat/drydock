@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
+import AgentSigningPanel from './AgentSigningPanel.vue';
 
 interface AgentDetailField {
   label: string;
@@ -8,6 +9,9 @@ interface AgentDetailField {
 }
 
 interface Agent {
+  name: string;
+  audiencePin?: { agentId: string; source: 'pin' | 'config' };
+  authFailure?: { reason: string; message: string; at: string };
   containers: {
     total: number;
     running: number;
@@ -23,13 +27,21 @@ const props = defineProps<{
   systemFields: AgentDetailField[];
 }>();
 
-defineEmits<{ 'view-containers': [] }>();
+defineEmits<{ 'view-containers': []; 'pin-cleared': [] }>();
 
 const { t } = useI18n();
 </script>
 
 <template>
   <div class="p-4 space-y-5">
+    <AgentSigningPanel
+      v-if="props.agent.audiencePin || props.agent.authFailure"
+      :agent-name="props.agent.name"
+      :audience-pin="props.agent.audiencePin"
+      :auth-failure="props.agent.authFailure"
+      @cleared="$emit('pin-cleared')"
+    />
+
     <div v-if="props.resourceFields.length > 0">
       <div class="text-2xs font-semibold uppercase tracking-wider mb-2 dd-text-muted">{{ t('agentsView.detail.overview.resources') }}</div>
       <div class="grid grid-cols-2 gap-2">

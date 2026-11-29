@@ -81,10 +81,12 @@ import type { EdgeAgentAdapter, EdgeRequestOptions } from './EdgeAgentAdapter.js
 import { isValidAgentId, loadEd25519PrivateKey, signRequest } from './ed25519-signer.js';
 import {
   AudienceMismatchError,
+  AudiencePinUnavailableError,
   getAudiencePinStore,
   parsePortwingInfo,
 } from './portwing-audience.js';
 import { PORTWING_CONTAINER_EVENT, PortwingStateAlerts } from './portwing-container-events.js';
+import { describePortwingReason, readPortwingReason } from './portwing-reason.js';
 import {
   CAPABILITY_REQUEST_TIMEOUT,
   clampTimeoutHintMs,
@@ -419,6 +421,16 @@ export class AgentContainerNotFoundError extends Error {
   }
 }
 
+/** The reason a Portwing agent last refused this controller, for the API and UI. */
+export interface AgentAuthFailure {
+  /** The `X-Portwing-Reason` slug the agent sent. */
+  reason: string;
+  /** What the reason means and what to do about it. */
+  message: string;
+  /** When Drydock last saw it, ISO 8601. */
+  at: string;
+}
+
 export class AgentClient {
   public name: string;
   public config: AgentClientConfig;
@@ -429,11 +441,13 @@ export class AgentClient {
   private readonly ed25519PrivateKey?: KeyObject;
   private readonly keyRotation?: StandardKeyRotation;
   // Portwing signature v3 audience: the pinned agent ID this client signs for.
-  // Once set it is never cleared, so a client never falls back to v2 for an
-  // agent that has accepted v3 (see portwing-audience.ts).
+  // Once set only clearAudiencePin() (an operator action) unsets it, so a client
+  // never falls back to v2 for an agent that has accepted v3 (see portwing-audience.ts).
   private audience?: string;
   // Set when signing must stop (agent ID mismatch, unreadable pin file).
   private audienceFailure?: Error;
+  // The latest X-Portwing-Reason the agent answered with, until a request is accepted again.
+  private agentAuthFailure?: AgentAuthFailure;
   private rotationRecovery?: Promise<void>;
   public isConnected: boolean;
   /**
@@ -702,6 +716,84 @@ export class AgentClient {
     return this.audience;
   }
 
+  private describeReason(reason: string): string {
+    return describePortwingReason(reason, {
+      keyId: this.keyRotation?.identity.keyId ?? this.config.signingkeyid,
+    });
+  }
+
+  private recordAgentAuthFailure(reason: string): void {
+    this.agentAuthFailure = {
+      reason,
+      message: this.describeReason(reason),
+      at: new Date().toISOString(),
+    };
+  }
+
+  /**
+   * An error message with the agent's `X-Portwing-Reason` explained, when the
+   * failed response carried one. Remembers the reason for the API and UI.
+   */
+  private describeFailure(error: unknown): string {
+    const message = getErrorMessage(error);
+    const reason = readPortwingReason(error);
+    if (reason === undefined) {
+      return message;
+    }
+    this.recordAgentAuthFailure(reason);
+    return `${message} (${this.describeReason(reason)})`;
+  }
+
+  /** The reason the agent last refused this controller, if it still does. */
+  get authFailure(): AgentAuthFailure | undefined {
+    return this.agentAuthFailure;
+  }
+
+  /** The agent ID this client signs v3 for, and whether it came from a pin or the config. */
+  get audiencePin(): { agentId: string; source: 'pin' | 'config' } | undefined {
+    if (this.audience === undefined) {
+      return undefined;
+    }
+    return {
+      agentId: this.audience,
+      source: this.config.audience === undefined ? 'pin' : 'config',
+    };
+  }
+
+  /**
+   * Operator action: forget the pinned agent ID and rediscover it, for an agent
+   * that was replaced on purpose. Also lifts the stop a mismatch put on signing.
+   * Refused for an ID set with `DD_AGENT_<NAME>_AUDIENCE`, which is config, and
+   * for agents that don't sign per request.
+   */
+  async clearAudiencePin(): Promise<{ previous?: string; audience?: string }> {
+    if (this.edgeAdapter || this.config.authmode !== 'ed25519') {
+      throw new AudiencePinUnavailableError(
+        'unsupported',
+        `Agent ${this.name} does not use Portwing request signing, so it has no agent ID pin`,
+      );
+    }
+    if (this.config.audience !== undefined) {
+      throw new AudiencePinUnavailableError(
+        'configured',
+        `Agent ${this.name} has its agent ID set by DD_AGENT_${this.name.toUpperCase()}_AUDIENCE. Change or remove that setting instead`,
+      );
+    }
+    const previous = this.audience;
+    getAudiencePinStore().delete(this.name);
+    this.audience = undefined;
+    this.audienceFailure = undefined;
+    this.agentAuthFailure = undefined;
+    this.log.warn(
+      `Operator cleared the Portwing agent ID pin for ${this.name}${previous ? ` (was ${previous})` : ''}`,
+    );
+    await this.resolveAudience();
+    return {
+      ...(previous === undefined ? {} : { previous }),
+      ...(this.audience === undefined ? {} : { audience: this.audience }),
+    };
+  }
+
   private shouldCheckAudience(): boolean {
     return (
       this.config.authmode === 'ed25519' && !this.edgeAdapter && this.audienceFailure === undefined
@@ -720,13 +812,16 @@ export class AgentClient {
       maxRedirects: 0,
       validateStatus: () => true,
     });
-    const reason = response.headers?.['x-portwing-reason'];
+    const reason = readPortwingReason(response);
+    if (reason !== undefined) {
+      this.recordAgentAuthFailure(reason);
+    }
     if (audience !== undefined && reason === 'audience-mismatch') {
       throw new AudienceMismatchError(this.name, audience, undefined);
     }
     if (response.status < 200 || response.status >= 300) {
       throw new Error(
-        `info request failed with status ${response.status}${reason ? ` (${reason})` : ''}`,
+        `info request failed with status ${response.status}${reason ? ` (${this.describeReason(reason)})` : ''}`,
       );
     }
     return parsePortwingInfo(response.data);
@@ -770,7 +865,7 @@ export class AgentClient {
         this.log.error(error.message);
       } else {
         this.log.warn(
-          `Could not check the Portwing agent ID for ${this.name} (${getErrorMessage(error)})`,
+          `Could not check the Portwing agent ID for ${this.name} (${this.describeFailure(error)})`,
         );
       }
     }
@@ -981,6 +1076,12 @@ export class AgentClient {
       throw error;
     });
     const responseHeaders = normalizeDockerProxyHeaders(response.headers);
+    if (response.status === 401 || response.status === 403) {
+      const reason = readPortwingReason(response);
+      if (reason !== undefined) {
+        this.recordAgentAuthFailure(reason);
+      }
+    }
     if (
       response.status === 504 &&
       responseHeaders['x-portwing-code'] === AGENT_REQUEST_TIMEOUT_CODE
@@ -1959,6 +2060,7 @@ export class AgentClient {
           response.data?.destroy?.();
           return;
         }
+        this.agentAuthFailure = undefined;
         // Reset the backoff only after the stream stays open long enough to be
         // considered healthy. A stream that returns 200 then ends immediately
         // must not reset the backoff, or reconnects loop at a flat 1s (#362).
@@ -1970,7 +2072,7 @@ export class AgentClient {
         this.attachStreamHandlers(response.data);
       })
       .catch((error: unknown) => {
-        this.log.error(`SSE Connection failed: ${getErrorMessage(error)}. Retrying...`);
+        this.log.error(`SSE Connection failed: ${this.describeFailure(error)}. Retrying...`);
         this.scheduleReconnect();
       });
   }
@@ -2053,7 +2155,7 @@ export class AgentClient {
       );
     }
     void this.handshake().catch((error: unknown) => {
-      this.log.error(`Handshake failed after dd:ack: ${getErrorMessage(error)}`);
+      this.log.error(`Handshake failed after dd:ack: ${this.describeFailure(error)}`);
     });
   }
 

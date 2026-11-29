@@ -1869,6 +1869,111 @@ describe('identity binding — agentName bound to authenticating pubKeyId (Bug 2
     expect(welcome2.type).toBe('welcome');
   });
 
+  describe('a renamed agent keeps its stable hello.agentId', () => {
+    async function claimWithOtherKey(name: string, nonce: string) {
+      const other = generateKeyPair();
+      const ws = await helloAs(
+        makeRecord(other.keyId, other.pubkeyBase64),
+        other.privateKey,
+        other.keyId,
+        nonce,
+        { agentId: 'someone-else', agentName: name },
+      );
+      return JSON.parse(ws.sentMessages[0]) as { type: string; data: { code?: string } };
+    }
+
+    test('releases the old name once the same key and agentId come back under a new one', async () => {
+      const { privateKey, pubkeyBase64, keyId } = generateKeyPair();
+      const record = makeRecord(keyId, pubkeyBase64);
+      await helloAs(record, privateKey, keyId, 'b3000000000000000000000000000001', {
+        agentId: 'stable-id',
+        agentName: 'old-name',
+      });
+      const renamed = await helloAs(record, privateKey, keyId, 'b3000000000000000000000000000002', {
+        agentId: 'stable-id',
+        agentName: 'new-name',
+      });
+      expect((JSON.parse(renamed.sentMessages[0]) as { type: string }).type).toBe('welcome');
+
+      // Another key can take the vacated name, but not the one the agent now uses.
+      expect((await claimWithOtherKey('old-name', 'b3000000000000000000000000000003')).type).toBe(
+        'welcome',
+      );
+      expect(
+        (await claimWithOtherKey('new-name', 'b3000000000000000000000000000004')).data.code,
+      ).toBe('agent-name-claimed');
+    });
+
+    test('keeps the old name while an agent is still connected under it', async () => {
+      const { getAgent } = await import('../agent/manager.js');
+      const { privateKey, pubkeyBase64, keyId } = generateKeyPair();
+      const record = makeRecord(keyId, pubkeyBase64);
+      await helloAs(record, privateKey, keyId, 'b3000000000000000000000000000011', {
+        agentId: 'stable-id',
+        agentName: 'busy-name',
+      });
+      vi.mocked(getAgent).mockImplementation(((name: string) =>
+        name === 'busy-name' ? { name } : undefined) as unknown as typeof getAgent);
+      await helloAs(record, privateKey, keyId, 'b3000000000000000000000000000012', {
+        agentId: 'stable-id',
+        agentName: 'other-name',
+      });
+      expect(
+        (await claimWithOtherKey('busy-name', 'b3000000000000000000000000000013')).data.code,
+      ).toBe('agent-name-claimed');
+    });
+
+    test('keeps the old name when the agentId differs, since that is a different agent', async () => {
+      const { privateKey, pubkeyBase64, keyId } = generateKeyPair();
+      const record = makeRecord(keyId, pubkeyBase64);
+      await helloAs(record, privateKey, keyId, 'b3000000000000000000000000000021', {
+        agentId: 'first-agent',
+        agentName: 'name-one',
+      });
+      await helloAs(record, privateKey, keyId, 'b3000000000000000000000000000022', {
+        agentId: 'second-agent',
+        agentName: 'name-two',
+      });
+      expect(
+        (await claimWithOtherKey('name-one', 'b3000000000000000000000000000023')).data.code,
+      ).toBe('agent-name-claimed');
+    });
+
+    test('a reconnect under the same name releases nothing', async () => {
+      const { privateKey, pubkeyBase64, keyId } = generateKeyPair();
+      const record = makeRecord(keyId, pubkeyBase64);
+      for (const nonce of [
+        'b3000000000000000000000000000031',
+        'b3000000000000000000000000000032',
+      ]) {
+        await helloAs(record, privateKey, keyId, nonce, {
+          agentId: 'stable-id',
+          agentName: 'steady-name',
+        });
+      }
+      expect(
+        (await claimWithOtherKey('steady-name', 'b3000000000000000000000000000033')).data.code,
+      ).toBe('agent-name-claimed');
+    });
+
+    test('a name that only exists as the agentId fallback is released the same way', async () => {
+      const { privateKey, pubkeyBase64, keyId } = generateKeyPair();
+      const record = makeRecord(keyId, pubkeyBase64);
+      await helloAs(record, privateKey, keyId, 'b3000000000000000000000000000041', {
+        agentId: 'fallback-id',
+        agentName: '',
+      });
+      await helloAs(record, privateKey, keyId, 'b3000000000000000000000000000042', {
+        agentId: 'fallback-id',
+        agentName: 'now-named',
+      });
+      expect(
+        (await claimWithOtherKey('portwing-edge-fallback-id', 'b3000000000000000000000000000043'))
+          .type,
+      ).toBe('welcome');
+    });
+  });
+
   test('a different key claiming an in-use agentName is rejected as a squat attempt', async () => {
     const owner = generateKeyPair();
     const attacker = generateKeyPair();
@@ -3513,6 +3618,36 @@ describe('name-bindings persistence (identity binding survives a restart)', () =
       revokedAt: null,
     };
   }
+
+  test('a rename removes the old name from the durable store too', async () => {
+    db = createPersistentDb();
+    nameBindingsStore.createCollections(db);
+    const owner = generateKeyPair();
+    const ownerRecord = makeKeyRecord(owner.keyId, owner.pubkeyBase64);
+    const { gateway, getUpgradedWs } = createGateway(ownerRecord);
+    let counter = 0;
+    for (const agentName of ['durable-old', 'durable-new']) {
+      counter += 1;
+      const ts = Math.floor(Date.now() / 1000);
+      const nonce = `d1000000000000000000000000000${String(counter).padStart(3, '0')}`;
+      gateway.handleUpgrade(
+        createRequest('/api/portwing/ws'),
+        createMockSocket() as unknown as Socket,
+        Buffer.alloc(0),
+      );
+      sendMessageToGateway(
+        getUpgradedWs()!,
+        buildHello(owner.keyId, ts, nonce, signHello(owner.privateKey, ts, nonce), {
+          agentId: 'durable-stable-id',
+          agentName,
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(nameBindingsStore.listBindings().map((record) => record.agentName)).toEqual([
+      'durable-new',
+    ]);
+  });
 
   test('a binding survives a simulated process restart and still rejects a different key', async () => {
     db = createPersistentDb();

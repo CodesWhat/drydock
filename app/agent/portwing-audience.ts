@@ -7,8 +7,8 @@
  *  - AudiencePinStore: the per-agent pin. Once an agent has accepted one v3
  *    request, Drydock never signs v2 for it again and never accepts a different
  *    agent ID, because the info body is unsigned and a 401 reason can be forged
- *    by anything that terminates TLS in between. Only an operator edit clears
- *    the pin.
+ *    by anything that terminates TLS in between. Only an operator action clears
+ *    the pin: the clear-pin API, or editing the pin file.
  *
  * The pin is a small JSON file in the store directory rather than a SQLite
  * table on purpose. A schema migration would make a Drydock 1.8 rollback
@@ -50,9 +50,20 @@ export class AudienceMismatchError extends Error {
       `Agent ${agentName} no longer matches its pinned Portwing agent ID ${pinned}` +
         (reported ? ` (it reported ${reported})` : '') +
         '. Drydock stopped signing requests to it. If the agent was replaced on purpose, ' +
-        `remove "${agentName}" from ${AUDIENCE_PIN_FILE} in the store directory and restart Drydock.`,
+        `clear its pin from the Agents view (or DELETE /api/v1/agents/${agentName}/audience-pin), or remove "${agentName}" from ${AUDIENCE_PIN_FILE} in the store directory and restart Drydock.`,
     );
     this.name = 'AudienceMismatchError';
+  }
+}
+
+/** Why an agent has no audience pin to clear. */
+export class AudiencePinUnavailableError extends Error {
+  constructor(
+    readonly code: 'unsupported' | 'configured',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'AudiencePinUnavailableError';
   }
 }
 
@@ -84,6 +95,20 @@ export class AudiencePinStore {
   set(agentName: string, agentId: string): void {
     const pins = this.read();
     pins.set(agentName, agentId);
+    this.write(pins);
+  }
+
+  /** Removes the pin for an agent. Returns false when there was none. */
+  delete(agentName: string): boolean {
+    const pins = this.read();
+    if (!pins.delete(agentName)) {
+      return false;
+    }
+    this.write(pins);
+    return true;
+  }
+
+  private write(pins: Map<string, string>): void {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     const temporaryPath = `${this.filePath}.${process.pid}.tmp`;
     fs.writeFileSync(temporaryPath, `${JSON.stringify(Object.fromEntries(pins), null, 2)}\n`, {

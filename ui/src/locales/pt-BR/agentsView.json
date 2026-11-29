@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Atualizar agente",
-        "hookLabelsTrusted": "Este agente roda uma versão anterior à 1.7.0 e ainda confia nos rótulos de hook de ciclo de vida embutidos nas imagens. Atualize-o para a 1.7.0 ou posterior."
+        "hookLabelsTrusted": "Este agente roda uma versão anterior à 1.7.0 e ainda confia nos rótulos de hook de ciclo de vida embutidos nas imagens. Atualize-o para a 1.7.0 ou posterior.",
+        "refused": "Recusado"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Socket Docker",
         "lastSeen": "Última atividade",
         "never": "nunca"
+      },
+      "signing": {
+        "title": "Assinatura de requisições",
+        "agentId": "ID do agente",
+        "sourcePin": "Fixado pelo Drydock",
+        "sourceConfig": "Definido pela configuração",
+        "clearButton": "Limpar fixação",
+        "clearHeader": "Limpar a fixação do ID do agente",
+        "clearMessage": "O Drydock vai esquecer o ID de agente fixado para {name} e fixar o agente que responder agora no endereço dele. Faça isso só se você substituiu o agente de propósito.",
+        "cleared": "Fixação removida para {name}.",
+        "clearError": "Não foi possível limpar a fixação do ID do agente",
+        "forbidden": "Só um administrador com uma sessão normal pode limpar uma fixação.",
+        "refused": "O agente recusou a última requisição"
       }
     },
     "edgeKeys": {

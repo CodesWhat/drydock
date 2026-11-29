@@ -1,8 +1,9 @@
 import { flushPromises } from '@vue/test-utils';
 import { defineComponent, nextTick, ref } from 'vue';
+import { useConfirmDialog } from '@/composables/useConfirmDialog';
 import { VIEW_TABLE_COLUMN_KEYS } from '@/preferences/schema';
 import { preferences, resetPreferences } from '@/preferences/store';
-import { getAgents } from '@/services/agent';
+import { clearAgentAudiencePin, getAgents } from '@/services/agent';
 import { getLogEntries } from '@/services/log';
 import { getAllTriggers } from '@/services/trigger';
 import { getAllWatchers } from '@/services/watcher';
@@ -35,6 +36,7 @@ vi.mock('@/composables/useBreakpoints', () => ({
 
 vi.mock('@/services/agent', () => ({
   getAgents: vi.fn(),
+  clearAgentAudiencePin: vi.fn(),
 }));
 
 vi.mock('@/services/portwing-key', () => ({
@@ -56,6 +58,7 @@ vi.mock('@/services/trigger', () => ({
 }));
 
 const mockGetAgents = getAgents as ReturnType<typeof vi.fn>;
+const mockClearAgentAudiencePin = clearAgentAudiencePin as ReturnType<typeof vi.fn>;
 const mockGetLogEntries = getLogEntries as ReturnType<typeof vi.fn>;
 const mockGetAllWatchers = getAllWatchers as ReturnType<typeof vi.fn>;
 const mockGetAllTriggers = getAllTriggers as ReturnType<typeof vi.fn>;
@@ -415,6 +418,51 @@ describe('AgentsView', () => {
     const wrapper = await mountAgentsView();
 
     expect(wrapper.text().match(/Update agent/g)).toHaveLength(1);
+  });
+
+  it('flags an agent that refused the controller with a Refused badge', async () => {
+    mockGetAgents.mockResolvedValue([
+      makeAgent({
+        name: 'locked',
+        authFailure: {
+          reason: 'signature-locked',
+          message: 'signature-locked: this key already signed signature v3',
+          at: '2026-11-29T10:00:00.000Z',
+        },
+      }),
+      makeAgent({ name: 'fine' }),
+    ]);
+
+    const wrapper = await mountAgentsView();
+
+    expect(wrapper.findAll('[data-testid="agent-auth-refused-badge"]')).toHaveLength(1);
+    expect(wrapper.get('[data-testid="agent-auth-refused-badge"]').text()).toBe('Refused');
+  });
+
+  it('shows the signing panel in the detail panel and reloads after a pin is cleared', async () => {
+    mockGetAgents.mockResolvedValue([
+      makeAgent({
+        name: 'edge-1',
+        audiencePin: { agentId: 'agent-a-0123', source: 'pin' },
+      }),
+    ]);
+    mockClearAgentAudiencePin.mockResolvedValue({ cleared: true });
+
+    const wrapper = await mountAgentsView();
+    expect(wrapper.find('[data-testid="agent-signing-panel"]').exists()).toBe(false);
+    await wrapper.find('.row-click-first').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="agent-signing-id"]').text()).toBe('agent-a-0123');
+
+    mockGetAgents.mockResolvedValue([makeAgent({ name: 'edge-1' })]);
+    await wrapper.get('[data-testid="agent-signing-clear"]').trigger('click');
+    await useConfirmDialog().accept();
+    await flushPromises();
+
+    expect(mockClearAgentAudiencePin).toHaveBeenCalledWith('edge-1');
+    expect(mockGetAgents).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-testid="agent-signing-panel"]').exists()).toBe(false);
   });
 
   it('shows the update badge in card mode', async () => {

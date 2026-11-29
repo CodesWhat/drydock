@@ -30,6 +30,7 @@ import {
  * through the route's GET handler, so a GET declaration covers both.
  */
 const EXPECTED_ROUTE_SCOPES = [
+  'DELETE /api/v1/agents/:name/audience-pin → session-only',
   'DELETE /api/v1/api-keys/:keyId → api-keys:manage',
   'DELETE /api/v1/auth/totp-enrollments/:id → session-only',
   'DELETE /api/v1/auth/totp-factor → session-only',

@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Actualizar agente",
-        "hookLabelsTrusted": "Este agente usa una versión anterior a 1.7.0 y aún confía en las etiquetas de hook de ciclo de vida incluidas en las imágenes. Actualízalo a 1.7.0 o posterior."
+        "hookLabelsTrusted": "Este agente usa una versión anterior a 1.7.0 y aún confía en las etiquetas de hook de ciclo de vida incluidas en las imágenes. Actualízalo a 1.7.0 o posterior.",
+        "refused": "Rechazado"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Socket de Docker",
         "lastSeen": "Última vez visto",
         "never": "nunca"
+      },
+      "signing": {
+        "title": "Firma de solicitudes",
+        "agentId": "ID del agente",
+        "sourcePin": "Fijado por Drydock",
+        "sourceConfig": "Definido por configuración",
+        "clearButton": "Borrar fijación",
+        "clearHeader": "Borrar la fijación del ID del agente",
+        "clearMessage": "Drydock olvidará el ID de agente fijado para {name} y fijará el agente que responda ahora en su dirección. Hazlo solo si reemplazaste el agente a propósito.",
+        "cleared": "Fijación borrada para {name}.",
+        "clearError": "No se pudo borrar la fijación del ID del agente",
+        "forbidden": "Solo un administrador con una sesión normal puede borrar una fijación.",
+        "refused": "El agente rechazó la última solicitud"
       }
     },
     "edgeKeys": {

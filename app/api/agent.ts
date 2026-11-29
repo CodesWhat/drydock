@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import { getAgent, getAgents } from '../agent/index.js';
+import { AudiencePinUnavailableError } from '../agent/portwing-audience.js';
 import { formatLogDisplayTimestamp } from '../log/display-timestamp.js';
 import * as storeContainer from '../store/container.js';
 import {
@@ -151,6 +152,8 @@ function getAgentsList(req: Request, res: Response) {
       pollInterval: agent.info?.pollInterval,
       warnings: agent.warnings,
       portwing: agent.isPortwing === true,
+      audiencePin: agent.audiencePin,
+      authFailure: agent.authFailure,
       ...projectStatsBucket(bucket),
     };
   });
@@ -263,6 +266,31 @@ async function changeSigningKeyRotation(req: Request<AgentLogEntriesRequestParam
   }
 }
 
+async function clearAudiencePin(req: Request<AgentLogEntriesRequestParams>, res: Response) {
+  if (refuseRecoveryAssuranceSession(req, res, 'clear an agent ID pin')) return;
+  const agent = getAgent(req.params.name);
+  if (!agent) {
+    sendErrorResponse(res, 404, 'Agent not found');
+    return;
+  }
+  try {
+    const result = await agent.clearAudiencePin();
+    recordAuditEvent({
+      action: 'agent-key-changed',
+      status: 'success',
+      containerName: agent.name,
+      details: 'Portwing agent ID pin cleared',
+    });
+    res.status(200).json({ cleared: result.previous !== undefined, ...result });
+  } catch (error: unknown) {
+    if (error instanceof AudiencePinUnavailableError) {
+      sendErrorResponse(res, 409, error.message);
+      return;
+    }
+    sendErrorResponse(res, 500, 'The agent ID pin could not be cleared. Check the pin file.');
+  }
+}
+
 export function init() {
   router.get('/', scoped('read', getAgentsList));
   router.get('/roster', scoped('read', getAgentRoster));
@@ -272,5 +300,6 @@ export function init() {
     '/:name/key-rotation',
     scoped(SESSION_ONLY, changeSigningKeyRotation, { role: 'admin' }),
   );
+  router.delete('/:name/audience-pin', scoped(SESSION_ONLY, clearAudiencePin, { role: 'admin' }));
   return router;
 }

@@ -671,6 +671,34 @@ export const openApiPaths = {
       },
     },
   },
+  '/api/v1/agents/{name}/audience-pin': {
+    delete: {
+      tags: ['Agents'],
+      summary: 'Clear the pinned Portwing agent ID and rediscover it',
+      operationId: 'clearAgentAudiencePin',
+      description:
+        'Admin role, session only. API keys and recovery-assurance sessions are rejected. Forgets the agent ID Drydock pinned for signature v3, lifts the signing stop an ID mismatch caused, and reads the ID the agent reports now. Use it after replacing a Portwing agent on purpose. An ID set with DD_AGENT_{name}_AUDIENCE is configuration and is not cleared here.',
+      parameters: [agentNamePathParam],
+      responses: {
+        200: jsonResponse('Pin cleared', {
+          type: 'object',
+          required: ['cleared'],
+          properties: {
+            cleared: { type: 'boolean', description: 'False when the agent had no pin' },
+            previous: { type: 'string', description: 'The agent ID that was pinned' },
+            audience: { type: 'string', description: 'The agent ID pinned after rediscovery' },
+          },
+        }),
+        401: errorResponse('Authentication required'),
+        403: errorResponse('API keys and recovery-assurance sessions are not permitted'),
+        404: errorResponse('Agent not found'),
+        409: errorResponse(
+          'The agent does not sign per request, or its ID is set by configuration',
+        ),
+        500: errorResponse('The pin file could not be changed'),
+      },
+    },
+  },
   '/api/v1/agents/{name}/log/entries': {
     get: {
       tags: ['Agents'],

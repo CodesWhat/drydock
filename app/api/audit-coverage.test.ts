@@ -22,6 +22,7 @@ const at = (file: string, ...actions: string[]): Audited => ({
 const UPDATE_PIPELINE = at('event/audit-subscriptions.ts', 'update-applied', 'update-failed');
 
 const ROUTES: Record<string, Classification> = {
+  'api/agent.ts DELETE /:name/audience-pin': at('api/agent.ts', 'agent-key-changed'),
   'api/agent.ts POST /:name/key-rotation': at('api/agent.ts', 'agent-key-changed'),
   'api/api-keys.ts POST /': at('api/api-key-audit.ts', 'api-key-created'),
   'api/api-keys.ts DELETE /:keyId': at('api/api-key-audit.ts', 'api-key-revoked'),

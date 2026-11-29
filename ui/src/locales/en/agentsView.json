@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Update agent",
-        "hookLabelsTrusted": "This agent runs a version older than 1.7.0 and still trusts lifecycle hook labels baked into images. Upgrade it to 1.7.0 or later."
+        "hookLabelsTrusted": "This agent runs a version older than 1.7.0 and still trusts lifecycle hook labels baked into images. Upgrade it to 1.7.0 or later.",
+        "refused": "Refused"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Docker Socket",
         "lastSeen": "Last Seen",
         "never": "never"
+      },
+      "signing": {
+        "title": "Request signing",
+        "agentId": "Agent ID",
+        "sourcePin": "Pinned by Drydock",
+        "sourceConfig": "Set by configuration",
+        "clearButton": "Clear pin",
+        "clearHeader": "Clear agent ID pin",
+        "clearMessage": "Drydock will forget the agent ID pinned for {name} and pin whichever agent answers at its address now. Only do this if you replaced the agent on purpose.",
+        "cleared": "Pin cleared for {name}.",
+        "clearError": "Could not clear the agent ID pin",
+        "forbidden": "Only an admin signed in with a normal session can clear a pin.",
+        "refused": "The agent refused the last request"
       }
     },
     "edgeKeys": {

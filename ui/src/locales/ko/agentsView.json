@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "에이전트 업데이트 필요",
-        "hookLabelsTrusted": "이 에이전트는 1.7.0 이전 버전이라 이미지에 포함된 수명 주기 훅 라벨을 여전히 신뢰합니다. 1.7.0 이상으로 업그레이드하세요."
+        "hookLabelsTrusted": "이 에이전트는 1.7.0 이전 버전이라 이미지에 포함된 수명 주기 훅 라벨을 여전히 신뢰합니다. 1.7.0 이상으로 업그레이드하세요.",
+        "refused": "거부됨"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Docker 소켓",
         "lastSeen": "마지막 접속",
         "never": "없음"
+      },
+      "signing": {
+        "title": "요청 서명",
+        "agentId": "에이전트 ID",
+        "sourcePin": "Drydock이 고정함",
+        "sourceConfig": "설정으로 지정됨",
+        "clearButton": "고정 해제",
+        "clearHeader": "에이전트 ID 고정 해제",
+        "clearMessage": "Drydock은 {name}에 고정한 에이전트 ID를 잊고, 지금 그 주소에서 응답하는 에이전트를 고정합니다. 에이전트를 의도적으로 교체한 경우에만 실행하세요.",
+        "cleared": "{name}의 고정을 해제했습니다.",
+        "clearError": "에이전트 ID 고정을 해제하지 못했습니다",
+        "forbidden": "일반 세션으로 로그인한 관리자만 고정을 해제할 수 있습니다.",
+        "refused": "에이전트가 마지막 요청을 거부했습니다"
       }
     },
     "edgeKeys": {

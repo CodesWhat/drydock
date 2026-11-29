@@ -12,6 +12,7 @@ import {
   AUDIENCE_PIN_FILE,
   AudienceMismatchError,
   AudiencePinStore,
+  AudiencePinUnavailableError,
   getAudiencePinStore,
   parsePortwingInfo,
 } from './portwing-audience.js';
@@ -56,12 +57,22 @@ describe('AudienceMismatchError', () => {
     expect(error.message).toContain(AGENT_ID);
     expect(error.message).toContain('other-id');
     expect(error.message).toContain(AUDIENCE_PIN_FILE);
+    expect(error.message).toContain('DELETE /api/v1/agents/edge/audience-pin');
   });
 
   test('omits the reported ID when the agent gave none', () => {
     expect(new AudienceMismatchError('edge', AGENT_ID, undefined).message).not.toContain(
       'it reported',
     );
+  });
+});
+
+describe('AudiencePinUnavailableError', () => {
+  test('carries the reason code', () => {
+    const error = new AudiencePinUnavailableError('configured', 'nope');
+    expect(error.name).toBe('AudiencePinUnavailableError');
+    expect(error.code).toBe('configured');
+    expect(error.message).toBe('nope');
   });
 });
 
@@ -112,6 +123,25 @@ describe('AudiencePinStore', () => {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     fs.writeFileSync(filePath, '{not json');
     expect(() => new AudiencePinStore(filePath).get('edge')).toThrow();
+  });
+
+  test('delete removes one pin, keeps the others, and reports a missing pin', () => {
+    const store = new AudiencePinStore(filePath);
+    store.set('edge', AGENT_ID);
+    store.set('lab', 'agent-b');
+    expect(store.delete('edge')).toBe(true);
+    const reopened = new AudiencePinStore(filePath);
+    expect(reopened.get('edge')).toBeUndefined();
+    expect(reopened.get('lab')).toBe('agent-b');
+    expect(reopened.delete('edge')).toBe(false);
+    expect(new AudiencePinStore(path.join(directory, 'absent.json')).delete('edge')).toBe(false);
+  });
+
+  test('delete does not rewrite a corrupt pin file', () => {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, '{not json');
+    expect(() => new AudiencePinStore(filePath).delete('edge')).toThrow();
+    expect(fs.readFileSync(filePath, 'utf8')).toBe('{not json');
   });
 
   test('other read errors propagate', () => {

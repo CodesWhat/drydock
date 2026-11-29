@@ -5,7 +5,7 @@ import * as containerSummary from '../util/container-summary.js';
 
 const { mockRouter, mockGetAgent, mockRecordAuditEvent } = vi.hoisted(() => ({
   mockRecordAuditEvent: vi.fn(),
-  mockRouter: { get: vi.fn(), post: vi.fn() },
+  mockRouter: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
   mockGetAgent: vi.fn(),
 }));
 
@@ -26,6 +26,7 @@ vi.mock('../store/container.js', () => ({
 }));
 
 import { getAgents } from '../agent/index.js';
+import { AudiencePinUnavailableError } from '../agent/portwing-audience.js';
 import { getContainersForStats } from '../store/container.js';
 import * as agentRouter from './agent.js';
 
@@ -310,6 +311,39 @@ describe('Agent Router', () => {
       total: 2,
     });
     expect(getContainersForStats).toHaveBeenCalledTimes(1);
+  });
+
+  test('lists the pinned agent ID and the latest refusal reason', () => {
+    const authFailure = {
+      reason: 'signature-locked',
+      message: 'signature-locked: explained',
+      at: '2026-11-29T10:00:00.000Z',
+    };
+    getAgents.mockReturnValue([
+      {
+        name: 'agent-1',
+        config: { host: 'localhost', port: 3000 },
+        isConnected: false,
+        info: {},
+        isPortwing: true,
+        audiencePin: { agentId: 'agent-a', source: 'pin' },
+        authFailure,
+      },
+    ]);
+    getContainersForStats.mockReturnValue([]);
+    agentRouter.init();
+    const handler = mockRouter.get.mock.calls.find((c) => c[0] === '/')[1];
+    const res = createResponse();
+    handler({}, res);
+    expect(res.json).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          audiencePin: { agentId: 'agent-a', source: 'pin' },
+          authFailure,
+        }),
+      ],
+      total: 1,
+    });
   });
 
   test('should fetch containers once for agent list stats', () => {
@@ -1075,5 +1109,102 @@ describe('Agent Log Entries Route', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'Failed to fetch logs from agent',
     });
+  });
+});
+
+describe('Agent audience pin route', () => {
+  function getHandler() {
+    agentRouter.init();
+    const handler = mockRouter.delete.mock.calls.find((c) => c[0] === '/:name/audience-pin')?.[1];
+    expect(handler).toBeTypeOf('function');
+    return handler;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test('clears the pin, audits it and reports the old and new agent ID', async () => {
+    const clearAudiencePin = vi
+      .fn()
+      .mockResolvedValue({ previous: 'agent-a', audience: 'agent-b' });
+    mockGetAgent.mockReturnValue({ name: 'remote', clearAudiencePin });
+    const response = createResponse();
+    await getHandler()(
+      { params: { name: 'remote' }, principal: { kind: 'session', username: 'operator' } },
+      response,
+    );
+    expect(response.status).toHaveBeenCalledWith(200);
+    expect(response.json).toHaveBeenCalledWith({
+      cleared: true,
+      previous: 'agent-a',
+      audience: 'agent-b',
+    });
+    expect(mockRecordAuditEvent).toHaveBeenCalledWith({
+      action: 'agent-key-changed',
+      status: 'success',
+      containerName: 'remote',
+      details: 'Portwing agent ID pin cleared',
+    });
+  });
+
+  test('reports cleared false when there was no pin', async () => {
+    mockGetAgent.mockReturnValue({
+      name: 'remote',
+      clearAudiencePin: vi.fn().mockResolvedValue({}),
+    });
+    const response = createResponse();
+    await getHandler()({ params: { name: 'remote' } }, response);
+    expect(response.json).toHaveBeenCalledWith({ cleared: false });
+  });
+
+  test('answers 404 for an unknown agent', async () => {
+    mockGetAgent.mockReturnValue(undefined);
+    const response = createResponse();
+    await getHandler()({ params: { name: 'nope' } }, response);
+    expect(response.status).toHaveBeenCalledWith(404);
+    expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  test('answers 409 with the reason when the agent has no clearable pin', async () => {
+    mockGetAgent.mockReturnValue({
+      name: 'remote',
+      clearAudiencePin: vi
+        .fn()
+        .mockRejectedValue(new AudiencePinUnavailableError('configured', 'set by config')),
+    });
+    const response = createResponse();
+    await getHandler()({ params: { name: 'remote' } }, response);
+    expect(response.status).toHaveBeenCalledWith(409);
+    expect(response.json).toHaveBeenCalledWith(expect.objectContaining({ error: 'set by config' }));
+    expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  test('answers 500 without leaking the failure when the pin file cannot be changed', async () => {
+    mockGetAgent.mockReturnValue({
+      name: 'remote',
+      clearAudiencePin: vi.fn().mockRejectedValue(new Error('EACCES /store/secret-path')),
+    });
+    const response = createResponse();
+    await getHandler()({ params: { name: 'remote' } }, response);
+    expect(response.status).toHaveBeenCalledWith(500);
+    expect(JSON.stringify(response.json.mock.calls)).not.toContain('secret-path');
+  });
+
+  test('refuses a recovery-assurance session before looking anything up', async () => {
+    const response = createResponse();
+    await getHandler()(
+      {
+        params: { name: 'remote' },
+        principal: {
+          kind: 'session',
+          username: 'operator',
+          identity: { type: 'local', assurance: 'recovery' },
+        },
+      },
+      response,
+    );
+    expect(response.status).toHaveBeenCalledWith(403);
+    expect(mockGetAgent).not.toHaveBeenCalled();
   });
 });

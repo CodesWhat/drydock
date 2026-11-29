@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Agent bijwerken",
-        "hookLabelsTrusted": "Deze agent draait een versie ouder dan 1.7.0 en vertrouwt nog steeds lifecycle-hooklabels die in images zijn ingebakken. Werk hem bij naar 1.7.0 of nieuwer."
+        "hookLabelsTrusted": "Deze agent draait een versie ouder dan 1.7.0 en vertrouwt nog steeds lifecycle-hooklabels die in images zijn ingebakken. Werk hem bij naar 1.7.0 of nieuwer.",
+        "refused": "Geweigerd"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Docker Socket",
         "lastSeen": "Laatst gezien",
         "never": "nooit"
+      },
+      "signing": {
+        "title": "Aanvragen ondertekenen",
+        "agentId": "Agent-ID",
+        "sourcePin": "Vastgezet door Drydock",
+        "sourceConfig": "Ingesteld via configuratie",
+        "clearButton": "Pin wissen",
+        "clearHeader": "Agent-ID-pin wissen",
+        "clearMessage": "Drydock vergeet de voor {name} vastgezette agent-ID en zet de agent vast die nu op het adres antwoordt. Doe dit alleen als je de agent bewust hebt vervangen.",
+        "cleared": "Pin gewist voor {name}.",
+        "clearError": "De agent-ID-pin kon niet worden gewist",
+        "forbidden": "Alleen een beheerder met een normale sessie kan een pin wissen.",
+        "refused": "De agent heeft het laatste verzoek geweigerd"
       }
     },
     "edgeKeys": {

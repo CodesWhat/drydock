@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Ajanı güncelle",
-        "hookLabelsTrusted": "Bu ajan 1.7.0 öncesi bir sürümde çalışıyor ve imajlara gömülü yaşam döngüsü hook etiketlerine hâlâ güveniyor. 1.7.0 veya üstüne yükseltin."
+        "hookLabelsTrusted": "Bu ajan 1.7.0 öncesi bir sürümde çalışıyor ve imajlara gömülü yaşam döngüsü hook etiketlerine hâlâ güveniyor. 1.7.0 veya üstüne yükseltin.",
+        "refused": "Reddedildi"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Docker Socket",
         "lastSeen": "Son Görülme",
         "never": "asla"
+      },
+      "signing": {
+        "title": "İstek imzalama",
+        "agentId": "Ajan kimliği",
+        "sourcePin": "Drydock tarafından sabitlendi",
+        "sourceConfig": "Yapılandırmayla ayarlandı",
+        "clearButton": "Sabitlemeyi temizle",
+        "clearHeader": "Ajan kimliği sabitlemesini temizle",
+        "clearMessage": "Drydock, {name} için sabitlenen ajan kimliğini unutur ve şu anda adresinde yanıt veren ajanı sabitler. Bunu yalnızca ajanı bilerek değiştirdiysen yap.",
+        "cleared": "{name} için sabitleme temizlendi.",
+        "clearError": "Ajan kimliği sabitlemesi temizlenemedi",
+        "forbidden": "Sabitlemeyi yalnızca normal oturumla giriş yapmış bir yönetici temizleyebilir.",
+        "refused": "Ajan son isteği reddetti"
       }
     },
     "edgeKeys": {

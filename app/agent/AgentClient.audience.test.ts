@@ -42,7 +42,7 @@ vi.mock('../registry/index.js', () => ({
   })),
 }));
 
-const pinStore = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }));
+const pinStore = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn(), delete: vi.fn() }));
 vi.mock('./portwing-audience.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./portwing-audience.js')>()),
   getAudiencePinStore: () => pinStore,
@@ -50,7 +50,7 @@ vi.mock('./portwing-audience.js', async (importOriginal) => ({
 
 import { AgentClient } from './AgentClient.js';
 import { bodySha256Hex, buildCanonicalMessageV3 } from './ed25519-signer.js';
-import { AudienceMismatchError } from './portwing-audience.js';
+import { AudienceMismatchError, AudiencePinUnavailableError } from './portwing-audience.js';
 
 const KEY_ID = 'deadbeefcafef00d';
 const AGENT_ID = 'agent-a-0123456789abcdef0123456789abcdef';
@@ -256,13 +256,17 @@ describe('AgentClient signature v3 audience', () => {
       axios.get.mockResolvedValue(
         info({}, 401, { 'x-portwing-reason': 'signature-version-too-low' }),
       );
-      axios.mockResolvedValue({ data: { on: vi.fn(), destroy: vi.fn() } });
+      axios.mockReturnValue(new Promise(() => {}));
       client.startSse();
       await settle();
       expect(mockLog.warn).toHaveBeenCalledWith(
-        expect.stringContaining('status 401 (signature-version-too-low)'),
+        expect.stringContaining('status 401 (signature-version-too-low: the agent requires'),
       );
       expect(pinStore.set).not.toHaveBeenCalled();
+      expect(client.authFailure).toMatchObject({
+        reason: 'signature-version-too-low',
+        message: expect.stringContaining('SIGNATURE_MIN_VERSION'),
+      });
     });
 
     test('a non-2xx info response without a reason header still reports the status', async () => {
@@ -385,6 +389,199 @@ describe('AgentClient signature v3 audience', () => {
       client.startSse();
       await settle();
       expect(axios.mock.calls[0][0].headers['X-Portwing-Signature-Version']).toBe('3');
+    });
+  });
+
+  describe('agent errors carry the X-Portwing-Reason', () => {
+    test('a refused SSE connection logs what the reason means and exposes it', async () => {
+      const client = makeClient();
+      axios.get.mockResolvedValue(info({ agentId: AGENT_ID, v3: false }));
+      axios.mockRejectedValue(
+        Object.assign(new Error('Request failed with status code 401'), {
+          response: { status: 401, headers: { 'x-portwing-reason': 'signature-locked' } },
+        }),
+      );
+      client.startSse();
+      await vi.waitFor(() =>
+        expect(mockLog.error).toHaveBeenCalledWith(
+          expect.stringContaining(`portwing signature-lock clear ${KEY_ID}`),
+        ),
+      );
+      expect(client.authFailure).toEqual({
+        reason: 'signature-locked',
+        message: expect.stringContaining('signature-locked: this key already signed'),
+        at: expect.any(String),
+      });
+      client.stop();
+    });
+
+    test('an accepted SSE connection clears the recorded reason', async () => {
+      const client = makeClient();
+      axios.get.mockResolvedValue(info({}, 401, { 'x-portwing-reason': 'signature-locked' }));
+      axios.mockResolvedValue({ data: { on: vi.fn(), destroy: vi.fn() } });
+      client.startSse();
+      await settle();
+      await vi.waitFor(() => expect(client.authFailure).toBeUndefined());
+      client.stop();
+    });
+
+    test('an error without a reason is reported as is and records nothing', async () => {
+      const client = makeClient();
+      axios.get.mockResolvedValue(info({ agentId: AGENT_ID, v3: false }));
+      axios.mockRejectedValue(new Error('connect ECONNREFUSED'));
+      client.startSse();
+      await vi.waitFor(() =>
+        expect(mockLog.error).toHaveBeenCalledWith(
+          'SSE Connection failed: connect ECONNREFUSED. Retrying...',
+        ),
+      );
+      expect(client.authFailure).toBeUndefined();
+      client.stop();
+    });
+
+    test('a 401 from the Docker API proxy records the reason and passes the response on', async () => {
+      const client = makeClient();
+      axios.mockResolvedValue({
+        status: 401,
+        headers: { 'x-portwing-reason': 'signature-locked' },
+        data: Buffer.alloc(0),
+      });
+      const response = await client.requestDockerApi('GET', '/containers/json');
+      expect(response.statusCode).toBe(401);
+      expect(client.authFailure?.reason).toBe('signature-locked');
+    });
+
+    test('a Docker API 401 without a reason, or a 200, records nothing', async () => {
+      const client = makeClient();
+      axios.mockResolvedValue({ status: 401, headers: {}, data: Buffer.alloc(0) });
+      await client.requestDockerApi('GET', '/containers/json');
+      axios.mockResolvedValue({
+        status: 200,
+        headers: { 'x-portwing-reason': 'signature-locked' },
+        data: Buffer.alloc(0),
+      });
+      await client.requestDockerApi('GET', '/containers/json');
+      expect(client.authFailure).toBeUndefined();
+    });
+
+    test('a failed handshake after dd:ack explains the reason', async () => {
+      const client = makeClient();
+      axios.get.mockRejectedValue(
+        Object.assign(new Error('Request failed with status code 401'), {
+          response: { status: 401, headers: { 'x-portwing-reason': 'audience-mismatch' } },
+        }),
+      );
+      (client as unknown as { handleAckEvent: (data: unknown) => void }).handleAckEvent({
+        version: '1.0.0',
+      });
+      await vi.waitFor(() =>
+        expect(mockLog.error).toHaveBeenCalledWith(
+          expect.stringContaining(
+            'Handshake failed after dd:ack: Request failed with status code 401 (audience-mismatch: ',
+          ),
+        ),
+      );
+    });
+  });
+
+  describe('audience pin reporting and clearing', () => {
+    test('reports no pin before one exists', () => {
+      expect(makeClient().audiencePin).toBeUndefined();
+    });
+
+    test('reports a saved pin and a configured override with their source', () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      expect(makeClient().audiencePin).toEqual({ agentId: AGENT_ID, source: 'pin' });
+      expect(makeClient({ audience: OTHER_ID }).audiencePin).toEqual({
+        agentId: OTHER_ID,
+        source: 'config',
+      });
+    });
+
+    test('clearing forgets the pin, then pins whatever agent answers now', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const client = makeClient();
+      axios.get
+        .mockResolvedValueOnce(info({ agentId: OTHER_ID, v3: true }))
+        .mockResolvedValueOnce(info({ agentId: OTHER_ID, v3: true }));
+      await expect(client.clearAudiencePin()).resolves.toEqual({
+        previous: AGENT_ID,
+        audience: OTHER_ID,
+      });
+      expect(pinStore.delete).toHaveBeenCalledWith('edge');
+      expect(pinStore.set).toHaveBeenCalledWith('edge', OTHER_ID);
+      expect(client.audiencePin).toEqual({ agentId: OTHER_ID, source: 'pin' });
+      expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining(`was ${AGENT_ID}`));
+      // The rediscovery read is signed v2 because nothing is pinned any more.
+      expect(headersOfCall(axios.get.mock.calls[0])['X-Portwing-Signature-Version']).toBe('2');
+    });
+
+    test('clearing lifts the stop a mismatch put on signing', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const client = makeClient();
+      axios.get.mockResolvedValueOnce(info({ agentId: OTHER_ID, v3: true }));
+      axios.mockResolvedValue({ data: { on: vi.fn(), destroy: vi.fn() } });
+      client.startSse();
+      await vi.waitFor(() => expect(mockLog.error).toHaveBeenCalled());
+      await expect(client.getWatcher('docker', 'local')).rejects.toBeInstanceOf(
+        AudienceMismatchError,
+      );
+      axios.get.mockResolvedValue(info({}));
+      await client.clearAudiencePin();
+      axios.get.mockResolvedValue({ data: {} });
+      await expect(client.getWatcher('docker', 'local')).resolves.toBeDefined();
+      client.stop();
+    });
+
+    test('clearing an agent that has no pin still rediscovers and reports no previous ID', async () => {
+      const client = makeClient();
+      axios.get.mockResolvedValue(info({ agentId: AGENT_ID, v3: false }));
+      await expect(client.clearAudiencePin()).resolves.toEqual({});
+    });
+
+    test('clearing forgets a recorded refusal', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const client = makeClient();
+      axios.get.mockResolvedValueOnce(info({}, 401, { 'x-portwing-reason': 'audience-mismatch' }));
+      client.startSse();
+      await vi.waitFor(() => expect(client.authFailure).toBeDefined());
+      axios.get.mockResolvedValue(info({ agentId: AGENT_ID, v3: false }));
+      await client.clearAudiencePin();
+      expect(client.authFailure).toBeUndefined();
+      client.stop();
+    });
+
+    test('an ID set by DD_AGENT_<NAME>_AUDIENCE is not cleared here', async () => {
+      const client = makeClient({ audience: AGENT_ID });
+      const failure = await client.clearAudiencePin().catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(AudiencePinUnavailableError);
+      expect(failure).toMatchObject({ code: 'configured' });
+      expect((failure as Error).message).toContain('DD_AGENT_EDGE_AUDIENCE');
+      expect(pinStore.delete).not.toHaveBeenCalled();
+    });
+
+    test('agents that do not sign per request have no pin to clear', async () => {
+      const tokenClient = new AgentClient('plain', {
+        host: 'https://agent-host',
+        port: 3001,
+        secret: 'secret',
+      });
+      await expect(tokenClient.clearAudiencePin()).rejects.toMatchObject({ code: 'unsupported' });
+      const edgeClient = makeClient();
+      edgeClient.edgeAdapter = {} as never;
+      await expect(edgeClient.clearAudiencePin()).rejects.toMatchObject({ code: 'unsupported' });
+      expect(pinStore.delete).not.toHaveBeenCalled();
+    });
+
+    test('a pin file that cannot be rewritten keeps the pin in memory', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      pinStore.delete.mockImplementation(() => {
+        throw new Error('EACCES');
+      });
+      const client = makeClient();
+      await expect(client.clearAudiencePin()).rejects.toThrow('EACCES');
+      expect(client.audiencePin).toEqual({ agentId: AGENT_ID, source: 'pin' });
+      pinStore.delete.mockReset();
     });
   });
 });
