@@ -84,7 +84,8 @@ jobs:
     with:
       run-workflow-security: true
       workflow-security-egress-policy: block
-      workflow-security-allowed-endpoints: "ghcr.io:443 github.com:443 pkg-containers.githubusercontent.com:443"
+      # zizmor-action v0.8.1 installs zizmor from PyPI, not a ghcr image.
+      workflow-security-allowed-endpoints: "github.com:443 pypi.org:443 files.pythonhosted.org:443"
       run-test: false
       run-lint: false
 
