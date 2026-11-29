@@ -26,6 +26,7 @@ import {
   buildDiscoveredContainer,
   type DockerContainerInspectPayload,
   type DockerContainerSummary,
+  getInspectableImageRef,
 } from './docker-image-details-orchestration.js';
 import { ddWatch } from './label.js';
 
@@ -101,7 +102,7 @@ function refreshDockerInventoryForWatcher(
       (await dockerApi.getContainer(id).inspect()) as unknown as DockerContainerInspectPayload,
     labels: (container) => watcher.getEffectiveContainerLabels(container, serviceLabels, true),
     discover: async (container, inspect) => {
-      const image = await dockerApi.getImage(container.Image).inspect();
+      const image = await dockerApi.getImage(getInspectableImageRef(container)).inspect();
       const discovered = await buildDiscoveredContainer(
         watcher as unknown as Parameters<typeof buildDiscoveredContainer>[0],
         container,

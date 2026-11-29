@@ -81,12 +81,27 @@ export interface ContainerLabelOverrides {
 export type DockerContainerSummary = {
   Id: string;
   Image: string;
+  /** Image ID the container was created from; unlike `Image`, it never drifts to a re-pulled tag. */
+  ImageID?: string;
   Labels?: Record<string, string>;
   State?: string;
   Names?: string[];
   Ports?: unknown;
   Mounts?: unknown;
 };
+
+/**
+ * The reference to inspect for a container's image. The summary `Image` is the
+ * tag the container was created with, so after a pull without a recreate it
+ * resolves to the newly pulled image rather than the one actually running.
+ * `ImageID` pins the running image; fall back to `Image` when it is absent.
+ * The image name is still parsed from `Image` / `Config.Image`.
+ */
+export function getInspectableImageRef(
+  container: Pick<DockerContainerSummary, 'Image' | 'ImageID'>,
+) {
+  return container.ImageID || container.Image;
+}
 
 export interface DockerContainerInspectPayload {
   Config?: {
@@ -389,7 +404,9 @@ async function refreshStoredContainerImageFields(
   backfillStoredTagPrecision(containerInStore);
 
   try {
-    const currentImage = await watcher.dockerApi.getImage(container.Image).inspect();
+    const currentImage = await watcher.dockerApi
+      .getImage(getInspectableImageRef(container))
+      .inspect();
     const referenceCandidates = getImageReferenceCandidates(
       containerInStore.image?.name,
       extractRegistryDomainForMatching(containerInStore.image?.registry?.url),
@@ -1074,7 +1091,11 @@ export async function addImageDetailsToContainerOrchestration(
     });
   }
 
-  const image = await inspectImageForContainer(watcher, containerId, container.Image);
+  const image = await inspectImageForContainer(
+    watcher,
+    containerId,
+    getInspectableImageRef(container),
+  );
   const containerInspect = await inspectDiscoveredContainer(watcher, containerId);
   const discovered = await buildDiscoveredContainer(
     watcher,

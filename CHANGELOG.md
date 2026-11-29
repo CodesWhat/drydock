@@ -45,6 +45,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Notification templates with arguments a string method rejects, such as `${container.name.repeat(-1)}`, now render as empty instead of throwing.
 - The HTTP notification payload for an update-available event now includes `updateEligibility`, the same object the container API returns, so a receiver can see whether the update is blocked, manual or auto through `actionPolicy.state`. `actionPolicy` is left out when no compatible action trigger exists, and `imagePreload` rides along when a preload exists. Other events (update-applied, update-failed, security alerts, agent and auth events) keep their payload unchanged ([#1692](https://github.com/CodesWhat/drydock/issues/1692)).
 - A failed security scan (for example Grype hitting "no space left on device") is no longer easy to miss. It now logs at error level with the reason, a scheduled scan that fails on a container with a recent good result keeps that result and records the failure next to it (`security.scan.lastFailure`), the vulnerabilities overview API returns a `scanFailures` list, and the Security view shows an error banner naming each failed image and why ([#1698](https://github.com/CodesWhat/drydock/issues/1698)).
+- `:latest` containers no longer show a false update when the registry can't resolve the local digest; image inspection uses the container's image ID.
 
 ### Security
 
@@ -156,6 +157,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - CI and quality upkeep: the secrets scan ignores fake fixture keys ([#1701](https://github.com/CodesWhat/drydock/pull/1701)).
 ||||||| parent of de8e03a8b (fix(security): add VEX for two OpenSSL CVEs and ignore ZAP CORS on public site)
 ||||||| parent of 803ae8481 (build(deps): refresh @smithy/core and @ungap/structured-clone locks)
+||||||| parent of 5fb64ac16 (fix(watcher): stop false digest updates and inspect images by image ID)
 
 ## [1.9.0-rc.2] - 2026-11-29
 

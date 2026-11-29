@@ -246,6 +246,55 @@ describe('watchContainer lookup error handling (#1590)', () => {
   });
 });
 
+describe('watchContainer digest lookup failure with unresolvable local anchors', () => {
+  function createDigestWatchedContainer(result?: Record<string, unknown>) {
+    return createValidatedContainer({
+      image: {
+        id: 'image-123456789',
+        registry: { name: 'registry', url: 'https://hub' },
+        name: 'organization/image',
+        tag: { value: 'latest', semver: false },
+        digest: {
+          watch: true,
+          repo: 'sha256:index-local',
+          value: 'sha256:index-local',
+        },
+        architecture: 'amd64',
+        os: 'linux',
+      },
+      result,
+    });
+  }
+
+  test('a fresh container shows no update and carries the error when every anchor failed to normalize', async () => {
+    const container = createDigestWatchedContainer(undefined);
+    // findNewVersion drops the remote digest and index when every anchor fails,
+    // so only the tag and the lookup error come back.
+    const dependencies = createDependencies(
+      vi.fn().mockResolvedValue({ tag: 'latest', lookupError: 'anchor manifest unknown' }),
+    );
+
+    const report = await watchContainer(container, dependencies);
+
+    expect(report.container.error?.message).toBe('anchor manifest unknown');
+    expect(report.container.updateAvailable).toBe(false);
+  });
+
+  test('a previous update verdict is kept when every anchor failed to normalize', async () => {
+    const previous = { tag: 'latest', digest: 'sha256:platform-newer' };
+    const container = createDigestWatchedContainer(previous);
+    const dependencies = createDependencies(
+      vi.fn().mockResolvedValue({ tag: 'latest', lookupError: 'anchor manifest unknown' }),
+    );
+
+    const report = await watchContainer(container, dependencies);
+
+    expect(report.container.error?.message).toBe('anchor manifest unknown');
+    expect(report.container.result).toEqual(previous);
+    expect(report.container.updateAvailable).toBe(true);
+  });
+});
+
 describe('watchContainer stale scan gating (DR-72)', () => {
   test('skips the store write and report emission when isScanStale reports the scan is stale', async () => {
     const container = createValidatedContainer({ result: { tag: '1.3.0' } });
