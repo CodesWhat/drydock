@@ -37,7 +37,9 @@ on:
     branches: [main, 'dev/**']
 
 concurrency:
-  group: e2e-playwright-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  # Full ref, not the head branch name: fork branch names collide, and a
+  # collision would cancel an unrelated run's required check.
+  group: e2e-playwright-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions: {}

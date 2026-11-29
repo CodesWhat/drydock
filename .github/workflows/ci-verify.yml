@@ -42,10 +42,11 @@ on:
         required: false
 
 concurrency:
-  # Key on the source branch name (`head_ref` on PRs, `ref_name` on
-  # main/release pushes and merge_group) so rapid successive pushes to
-  # the same branch cancel the in-flight run.
-  group: ci-verify-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  # Key on the full ref: `refs/pull/N/merge` on PRs, so rapid pushes to one PR
+  # still cancel its obsolete run. The bare head branch name is not unique
+  # across forks, and two unrelated PRs (or a PR and a trusted branch run)
+  # sharing it would cancel each other's required checks.
+  group: ci-verify-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions: {}
