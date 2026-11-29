@@ -339,7 +339,7 @@ test('release-cut image signing retries as a fresh keyless cosign invocation per
   expect(step?.if).toBe("steps.tag.outputs.is_prerelease == 'true'");
   expect(step?.['continue-on-error']).toBeUndefined();
   expect(Number(step?.with?.max_attempts)).toBeGreaterThanOrEqual(2);
-  expect(command).toContain('cosign sign --yes "${images[@]}"');
+  expect(command).toContain('"${HOME}/.cosign-image-signer/cosign" sign --yes "${images[@]}"');
   expect(command).not.toMatch(/--key|COSIGN_PRIVATE_KEY/);
   // Signing happens before the verify step, which accepts any matching signature.
   const names = loadReleaseSteps().map((s) => s.name);
