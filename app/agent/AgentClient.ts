@@ -822,10 +822,13 @@ export class AgentClient {
     }
 
     // The hint is only sent once this agent's dd:ack advertised it, and a hint
-    // the caller supplied is never forwarded.
-    const hintMs = this.agentCapabilities.has(REQUEST_TIMEOUT_CAPABILITY)
-      ? timeoutHintMs
-      : undefined;
+    // the caller supplied is never forwarded. A call with no specific hint still
+    // gets the 30 s default, so the agent's own deadline answers with the coded
+    // 504 instead of an uncoded 502 that races our idle timer.
+    const hintMs =
+      this.agentCapabilities.has(REQUEST_TIMEOUT_CAPABILITY) && !streaming
+        ? (timeoutHintMs ?? DEFAULT_REQUEST_TIMEOUT_MS)
+        : undefined;
     const forwardedHeaders = Object.fromEntries(
       Object.entries(headers).filter(
         ([name]) => name.toLowerCase() !== REQUEST_TIMEOUT_HEADER.toLowerCase(),

@@ -11118,16 +11118,37 @@ describe('AgentClient', () => {
         expect(lastAxiosConfig().timeout).toBe(905_000);
       });
 
-      test('standard mode sends no hint without the capability or without a long operation', async () => {
+      test('standard mode sends no hint without the capability or for a stream', async () => {
         await client.requestDockerApi('POST', '/v1.44/containers/web/wait', {});
         expect(lastAxiosConfig().headers).not.toHaveProperty('X-Portwing-Timeout-Ms');
         expect(lastAxiosConfig().timeout).toBe(30_000);
 
         await advertise(['dd:request-timeout']);
-        await client.requestDockerApi('GET', '/v1.44/containers/json', {});
         await client.requestDockerApi('POST', '/v1.44/images/create?fromImage=nginx', {});
         expect(lastAxiosConfig().headers).not.toHaveProperty('X-Portwing-Timeout-Ms');
         expect(lastAxiosConfig().timeout).toBe(30_000);
+      });
+
+      test('a capable standard agent gets the 30 s default hint on an unhinted call so its timeout is coded', async () => {
+        await advertise(['dd:request-timeout']);
+
+        await client.requestDockerApi('POST', '/v1.44/containers/web/stop', {});
+        expect(lastAxiosConfig().headers['X-Portwing-Timeout-Ms']).toBe('30000');
+        expect(lastAxiosConfig().timeout).toBe(35_000);
+
+        await client.requestDockerApi('GET', '/v1.44/containers/json', {});
+        expect(lastAxiosConfig().headers['X-Portwing-Timeout-Ms']).toBe('30000');
+        expect(lastAxiosConfig().timeout).toBe(35_000);
+
+        axios.mockResolvedValue({
+          status: 504,
+          headers: { 'X-Portwing-Code': 'request_timeout' },
+          data: Buffer.from('docker request exceeded 30s'),
+        });
+        const failure = await client
+          .requestDockerApi('POST', '/v1.44/containers/web/stop', {})
+          .catch((e) => e);
+        expect(failure).toBeInstanceOf(AgentRequestTimeoutError);
       });
 
       test('a later ack replaces the advertised capabilities', async () => {
@@ -11235,7 +11256,9 @@ describe('AgentClient', () => {
         ).rejects.toBe(unconnected);
         const unhinted = Object.assign(new Error('timeout'), { code: 'ECONNABORTED' });
         axios.mockRejectedValueOnce(unhinted);
-        await expect(client.requestDockerApi('GET', '/v1.44/info', {})).rejects.toBe(unhinted);
+        await expect(
+          client.requestDockerApi('POST', '/v1.44/images/create?fromImage=nginx', {}),
+        ).rejects.toBe(unhinted);
       });
 
       test('standard mode hands the abort signal to axios', async () => {
