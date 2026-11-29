@@ -5,6 +5,8 @@ import {
   AgentRequestCancelledError,
   AgentRequestTimeoutError,
   clampRequestTimeoutHintMs,
+  containerStopArgs,
+  containerStopArgsBestEffort,
   dockerRequestTimeoutHintMs,
   isAgentRequestTimeoutError,
   requestTimerMs,
@@ -105,5 +107,39 @@ describe('dockerRequestTimeoutHintMs', () => {
     ['POST', '/build/prune'],
   ])('%s %s gets the 15 minute ceiling', (method, target) => {
     expect(dockerRequestTimeoutHintMs(method, target)).toBe(900_000);
+  });
+});
+
+describe('containerStopArgs', () => {
+  test.each([
+    [{ Config: { StopTimeout: 60 } }, [{ t: 60 }]],
+    [{ Config: { StopTimeout: 0 } }, [{ t: 0 }]],
+    [{ Config: { StopTimeout: -1 } }, [{ t: -1 }]],
+    [{ Config: { StopTimeout: null } }, []],
+    [{ Config: { StopTimeout: 1.5 } }, []],
+    [{ Config: { StopTimeout: '60' } }, []],
+    [{ Config: {} }, []],
+    [{}, []],
+    [null, []],
+    [undefined, []],
+  ])('%j maps to %j', (inspection, expected) => {
+    expect(containerStopArgs(inspection)).toEqual(expected);
+  });
+
+  test('a stop timeout above the default turns into a hint through the stop target', () => {
+    const [{ t }] = containerStopArgs({ Config: { StopTimeout: 60 } }) as [{ t: number }];
+    expect(dockerRequestTimeoutHintMs('POST', `/containers/abc/stop?t=${t}`)).toBe(75_000);
+  });
+});
+
+describe('containerStopArgsBestEffort', () => {
+  test('reads the stop timeout from an inspect', async () => {
+    const inspect = vi.fn().mockResolvedValue({ Config: { StopTimeout: 45 } });
+    await expect(containerStopArgsBestEffort({ inspect })).resolves.toEqual([{ t: 45 }]);
+  });
+
+  test('falls back to no argument when the inspect fails', async () => {
+    const inspect = vi.fn().mockRejectedValue(new Error('inspect failed'));
+    await expect(containerStopArgsBestEffort({ inspect })).resolves.toEqual([]);
   });
 });

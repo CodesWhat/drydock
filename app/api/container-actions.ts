@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import nocache from 'nocache';
+import { containerStopArgsBestEffort } from '../agent/request-timeout.js';
 import { getServerConfiguration } from '../configuration/index.js';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
@@ -53,8 +54,8 @@ type ContainerAuditAction = Extract<
 
 type DockerContainerHandle = {
   start: () => Promise<void>;
-  stop: () => Promise<void>;
-  restart: () => Promise<void>;
+  stop: (options?: { t: number }) => Promise<void>;
+  restart: (options?: { t: number }) => Promise<void>;
   inspect: () => Promise<{ State?: { Status?: string } }>;
 };
 
@@ -147,7 +148,13 @@ async function executeAction(
     const watcher = trigger.getWatcher(container) as DockerWatcher;
     const { dockerApi } = watcher;
     dockerContainer = dockerApi.getContainer(container.id);
-    await dockerContainer[method]();
+    if (method === 'start') {
+      await dockerContainer.start();
+    } else {
+      // Send the container's own stop timeout so a slow stop isn't cut off at
+      // the agent's 30 s default (the hint is derived from `t`).
+      await dockerContainer[method](...(await containerStopArgsBestEffort(dockerContainer)));
+    }
   } catch (e: unknown) {
     handleContainerActionError({
       error: e,

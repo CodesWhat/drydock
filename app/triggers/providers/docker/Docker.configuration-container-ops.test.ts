@@ -216,6 +216,22 @@ describe.each([
   });
 });
 
+describe('stopContainer stop timeout', () => {
+  test('passes the inspected StopTimeout as t', async () => {
+    const stop = vi.fn().mockResolvedValue(undefined);
+    await docker.stopContainer({ stop }, 'name', 'id', log, { Config: { StopTimeout: 90 } });
+    expect(stop).toHaveBeenCalledWith({ t: 90 });
+  });
+
+  test('sends no argument without a StopTimeout or an inspection', async () => {
+    const stop = vi.fn().mockResolvedValue(undefined);
+    await docker.stopContainer({ stop }, 'name', 'id', log, { Config: {} });
+    expect(stop).toHaveBeenLastCalledWith();
+    await docker.stopContainer({ stop }, 'name', 'id', log);
+    expect(stop).toHaveBeenLastCalledWith();
+  });
+});
+
 // --- createContainer ---
 
 test('createContainer should stop container from dockerApi', async () => {
@@ -1129,4 +1145,48 @@ test('cloneContainer should preserve explicit Entrypoint/Cmd overrides', () => {
 
   expect(clone.Entrypoint).toEqual(['/custom-entrypoint.sh']);
   expect(clone.Cmd).toEqual(['echo', 'healthy']);
+});
+
+describe('stop timeout from the inspected spec', () => {
+  test('stopAndRemoveContainer sends the spec StopTimeout as t', async () => {
+    const stop = vi.fn().mockResolvedValue(undefined);
+    const remove = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(docker, 'waitContainerRemoved').mockResolvedValue(undefined);
+    await docker.stopAndRemoveContainer(
+      { stop, remove },
+      {
+        State: { Running: true },
+        HostConfig: { AutoRemove: false },
+        Config: { StopTimeout: 100 },
+      },
+      { name: 'name', id: 'id' },
+      log,
+    );
+    expect(stop).toHaveBeenCalledWith({ t: 100 });
+  });
+
+  test('recreateSharedNamespaceDependent sends the dependent StopTimeout as t', async () => {
+    const stop = vi.fn().mockResolvedValue(undefined);
+    const oldContainer = {
+      rename: vi.fn().mockResolvedValue(undefined),
+      stop,
+      remove: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.spyOn(docker, 'resolveRunningImageReference').mockResolvedValue('img:1');
+    vi.spyOn(Object.getPrototypeOf(docker), 'recreateContainer').mockResolvedValue(undefined);
+    vi.spyOn(docker, 'removeContainer').mockResolvedValue(undefined);
+    await docker.recreateSharedNamespaceDependent(
+      { getContainer: () => oldContainer },
+      {
+        Id: 'dep',
+        Name: '/dep',
+        State: { Running: true },
+        HostConfig: {},
+        Config: { StopTimeout: 45 },
+      },
+      {},
+      log,
+    );
+    expect(stop).toHaveBeenCalledWith({ t: 45 });
+  });
 });

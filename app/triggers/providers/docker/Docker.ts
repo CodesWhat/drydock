@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import parse from 'parse-docker-image-name';
+import { containerStopArgs } from '../../../agent/request-timeout.js';
 import { getSelfUpdateFinalizeSecretForOperation } from '../../../api/internal-self-update.js';
 import {
   getSecurityConfiguration,
@@ -1264,13 +1265,15 @@ class Docker<
    * @param containerName
    * @param containerId
    * @param logContainer
+   * @param inspection the container's inspect result; its StopTimeout is sent as
+   * `t` so a slow stop gets a matching timeout on an agent connection
    * @returns {Promise<void>}
    */
 
-  async stopContainer(container, containerName, containerId, logContainer) {
+  async stopContainer(container, containerName, containerId, logContainer, inspection?) {
     logContainer.info(`Stop container ${containerName} with id ${containerId}`);
     try {
-      await container.stop();
+      await container.stop(...containerStopArgs(inspection));
       logContainer.info(`Container ${containerName} with id ${containerId} stopped with success`);
     } catch (e: unknown) {
       logContainer.warn(`Error when stopping container ${containerName} with id ${containerId}`);
@@ -1732,7 +1735,13 @@ class Docker<
     await oldContainer.rename({ name: tempName });
     try {
       if (wasRunning) {
-        await this.stopContainer(oldContainer, tempName, dependentSpec.Id, logContainer);
+        await this.stopContainer(
+          oldContainer,
+          tempName,
+          dependentSpec.Id,
+          logContainer,
+          dependentSpec,
+        );
       }
       // Always the plain Docker recreate: a compose-managed dependent must not
       // go through Dockercompose.recreateContainer, which rewrites the compose file.
@@ -1792,7 +1801,13 @@ class Docker<
    */
   async stopAndRemoveContainer(currentContainer, currentContainerSpec, container, logContainer) {
     if (currentContainerSpec.State.Running) {
-      await this.stopContainer(currentContainer, container.name, container.id, logContainer);
+      await this.stopContainer(
+        currentContainer,
+        container.name,
+        container.id,
+        logContainer,
+        currentContainerSpec,
+      );
     }
 
     if (currentContainerSpec.HostConfig?.AutoRemove !== true) {

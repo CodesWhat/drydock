@@ -128,3 +128,30 @@ export function dockerRequestTimeoutHintMs(method: string, target: string): numb
   }
   return verb === 'PUT' && ARCHIVE_PATH.test(path) ? MAX_REQUEST_TIMEOUT_HINT_MS : undefined;
 }
+
+/**
+ * The `stop`/`restart` argument carrying the container's own stop timeout.
+ * Without `t` the daemon uses the container's StopTimeout, but neither the
+ * controller nor the agent can see that, so both would keep their 30 s default
+ * and cut a slow stop off. Passing the inspected value explicitly lets
+ * dockerRequestTimeoutHintMs scale the deadline. A container without a
+ * StopTimeout keeps the daemon default, so no argument is sent.
+ */
+export function containerStopArgs(inspection: unknown): [] | [{ t: number }] {
+  const stopTimeout = (inspection as { Config?: { StopTimeout?: unknown } } | null | undefined)
+    ?.Config?.StopTimeout;
+  return typeof stopTimeout === 'number' && Number.isInteger(stopTimeout)
+    ? [{ t: stopTimeout }]
+    : [];
+}
+
+/** containerStopArgs for a handle that still needs inspecting; a failed inspect sends no argument. */
+export async function containerStopArgsBestEffort(handle: {
+  inspect: () => Promise<unknown>;
+}): Promise<[] | [{ t: number }]> {
+  try {
+    return containerStopArgs(await handle.inspect());
+  } catch {
+    return [];
+  }
+}
