@@ -29,6 +29,7 @@ import {
   getDefaultRateLimitKey,
   isAuthenticatedSession,
   isOriginAllowed,
+  isSecureUpgradeRequest,
   isTrustProxyEnabled,
   writeUpgradeError,
 } from './ws-upgrade-utils.js';
@@ -79,6 +80,56 @@ describe('ws-upgrade-utils', () => {
     test('returns false for whitespace-only string', () => {
       expect(isTrustProxyEnabled({ trustproxy: '   ' })).toBe(false);
     });
+  });
+
+  describe('isSecureUpgradeRequest', () => {
+    test('is secure for a TLS socket and plaintext for a plain one', () => {
+      expect(isSecureUpgradeRequest({ headers: {}, socket: { encrypted: true } } as any)).toBe(
+        true,
+      );
+      expect(isSecureUpgradeRequest({ headers: {}, socket: {} } as any)).toBe(false);
+      expect(isSecureUpgradeRequest({ headers: {} } as any)).toBe(false);
+    });
+
+    test('ignores X-Forwarded-Proto unless trust proxy is enabled', () => {
+      const request = { headers: { 'x-forwarded-proto': 'https' }, socket: {} } as any;
+      expect(isSecureUpgradeRequest(request)).toBe(false);
+      expect(isSecureUpgradeRequest(request, { trustproxy: false })).toBe(false);
+    });
+
+    test.each(['https', 'wss', 'HTTPS, http'])(
+      'trusts a forwarded %j when trust proxy is enabled',
+      (forwarded) => {
+        const request = { headers: { 'x-forwarded-proto': forwarded }, socket: {} } as any;
+        expect(isSecureUpgradeRequest(request, { trustproxy: true })).toBe(true);
+      },
+    );
+
+    test.each(['http', 'ws'])(
+      'treats a forwarded %j as plaintext even on a TLS socket',
+      (value) => {
+        const request = {
+          headers: { 'x-forwarded-proto': value },
+          socket: { encrypted: true },
+        } as any;
+        expect(isSecureUpgradeRequest(request, { trustproxy: 1 })).toBe(false);
+      },
+    );
+
+    test.each([undefined, 'gopher'])(
+      'falls back to the socket when trust proxy is on and the forwarded protocol is %j',
+      (value) => {
+        const headers = value === undefined ? {} : { 'x-forwarded-proto': value };
+        expect(isSecureUpgradeRequest({ headers, socket: {} } as any, { trustproxy: true })).toBe(
+          false,
+        );
+        expect(
+          isSecureUpgradeRequest({ headers, socket: { encrypted: true } } as any, {
+            trustproxy: true,
+          }),
+        ).toBe(true);
+      },
+    );
   });
 
   describe('isOriginAllowed', () => {

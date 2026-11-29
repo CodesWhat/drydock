@@ -31,8 +31,18 @@ import { save as saveStore } from '../store/index.js';
 import * as nameBindingsStore from '../store/name-bindings.js';
 import { getErrorMessage } from '../util/error.js';
 import {
+  beginEnrollment,
+  commitEnrollment,
+  ENROLL_CAPABILITY,
+  type EnrollmentAttempt,
+  resetEnrollmentLimiterForTesting,
+  startEnrollmentExpirySweeper,
+  stopEnrollmentExpirySweeper,
+} from './portwing-enrollment.js';
+import {
   getDefaultRateLimitKey,
   isOriginAllowed,
+  isSecureUpgradeRequest,
   type UpgradeRequest,
   writeUpgradeError,
 } from './ws-upgrade-utils.js';
@@ -220,6 +230,8 @@ export function clearNonceCacheForTesting(): void {
     clearInterval(noncePruneInterval);
     noncePruneInterval = undefined;
   }
+  stopEnrollmentExpirySweeper();
+  resetEnrollmentLimiterForTesting();
 }
 
 /** Exposed for tests to reset the live-session registry. */
@@ -483,6 +495,7 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
   } = dependencies;
 
   startNoncePruning();
+  startEnrollmentExpirySweeper();
   // Reload any bindings persisted by a previous process instance before this
   // gateway accepts its first connection — see the nameToKeyId doc comment.
   // Idempotent: safe to run every time a gateway is (re-)created.
@@ -518,16 +531,26 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
 
       // Upgrade the HTTP connection to WebSocket
       webSocketServer.handleUpgrade(request, socket, head, (ws: WebSocketLike) => {
-        handleConnection(ws, getAgentKeys, serverConfiguration);
+        handleConnection(ws, getAgentKeys, serverConfiguration, {
+          secure: isSecureUpgradeRequest(request, serverConfiguration),
+          clientKey: getDefaultRateLimitKey(request as UpgradeRequest),
+        });
       });
     },
   };
+}
+
+/** What the upgrade request says about the transport, for enrollment hellos. */
+interface ConnectionContext {
+  secure: boolean;
+  clientKey: string;
 }
 
 function handleConnection(
   ws: WebSocketLike,
   keyStore: typeof agentKeys,
   serverConfiguration: Record<string, unknown>,
+  context: ConnectionContext,
 ): void {
   // Hello timeout: close if no hello arrives within 30s
   const helloTimer = setTimeout(() => {
@@ -548,7 +571,7 @@ function handleConnection(
     }
     helloHandled = true;
     clearTimeout(helloTimer);
-    void processHello(ws, raw, keyStore, serverConfiguration).catch((error: unknown) => {
+    void processHello(ws, raw, keyStore, serverConfiguration, context).catch((error: unknown) => {
       log.error(`Unexpected hello processing failure: ${getErrorMessage(error)}`);
       sendErrorAndClose(ws, 'internal-error', 'Internal server error', 1011);
     });
@@ -560,6 +583,7 @@ async function processHello(
   raw: unknown,
   keyStore: typeof agentKeys,
   serverConfiguration: Record<string, unknown>,
+  context: ConnectionContext,
 ): Promise<void> {
   // Step 1: Parse envelope
   let envelope: { type?: unknown; data?: Record<string, unknown> };
@@ -702,7 +726,33 @@ async function processHello(
   }
 
   // Step 5: Key lookup — generic error message to avoid key-existence oracle.
-  const keyRecord = keyStore.getKey(pubKeyId);
+  // An enrollment hello (dd:enroll) carries its own public key instead: the code
+  // is checked here without being spent, and the signature in step 9 is verified
+  // against enroll.publicKey, which is the proof of possession.
+  let enrollment: EnrollmentAttempt | undefined;
+  let keyRecord: agentKeys.AgentKeyRecord | null;
+  if (data.enroll !== undefined && data.enroll !== null) {
+    const begun = beginEnrollment({
+      enroll: data.enroll,
+      pubKeyId,
+      secure: context.secure,
+      clientKey: context.clientKey,
+      keyStore,
+    });
+    if ('rejection' in begun) {
+      sendErrorAndClose(
+        ws,
+        begun.rejection.code,
+        begun.rejection.message,
+        begun.rejection.closeCode,
+      );
+      return;
+    }
+    enrollment = begun.attempt;
+    keyRecord = begun.keyRecord;
+  } else {
+    keyRecord = keyStore.getKey(pubKeyId);
+  }
   if (!keyRecord) {
     sendErrorAndClose(ws, 'unknown-key', 'Unknown or revoked key', 1008);
     return;
@@ -825,6 +875,22 @@ async function processHello(
     return;
   }
   inFlightAgents.add(agentName);
+  if (enrollment) {
+    // Spend the code and register the key in one step, only now that the
+    // signature and the agent name have both passed.
+    const refused = commitEnrollment({
+      attempt: enrollment,
+      pubKeyId,
+      agentName,
+      keyStore,
+      clientKey: context.clientKey,
+    });
+    if (refused) {
+      inFlightAgents.delete(agentName);
+      sendErrorAndClose(ws, refused.code, refused.message, refused.closeCode);
+      return;
+    }
+  }
   if (rotationParentId !== undefined) {
     try {
       if (keyStore.confirmRotationKey(pubKeyId, agentName) !== rotationParentId) {
@@ -886,8 +952,12 @@ async function processHello(
         drydockVersion: drydockVersion(),
         supportedProtocols: PROTOCOL_STRING,
         serverCompatLevel: SERVER_COMPAT_LEVEL,
+        // The agent confirms an enrolled key only on dd:enroll plus this flag.
+        ...(enrollment ? { enrolled: 'true' } : {}),
       },
-      capabilities: WELCOME_CAPABILITIES,
+      capabilities: enrollment
+        ? [...WELCOME_CAPABILITIES, ENROLL_CAPABILITY]
+        : WELCOME_CAPABILITIES,
     },
   };
   try {

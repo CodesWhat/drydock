@@ -84,6 +84,31 @@ function getSocketOriginProtocol(request: IncomingMessage): 'http:' | 'https:' |
 }
 
 /**
+ * Whether the upgrade request reached us over TLS.
+ *
+ * Forwarded headers count only when trust proxy is enabled, the same rule
+ * isOriginAllowed applies, so a client cannot claim https by sending
+ * `X-Forwarded-Proto` to a controller that is not behind a proxy. With trust
+ * proxy on and no usable forwarded protocol the answer is the socket's, which
+ * is plaintext behind a TLS-terminating proxy that forwards nothing: that case
+ * fails closed.
+ */
+export function isSecureUpgradeRequest(
+  request: IncomingMessage,
+  serverConfiguration?: Record<string, unknown>,
+): boolean {
+  const trustProxy = serverConfiguration !== undefined && isTrustProxyEnabled(serverConfiguration);
+  if (trustProxy) {
+    const forwarded = getFirstForwardedValue(request.headers['x-forwarded-proto']);
+    const normalized = forwarded === undefined ? undefined : normalizeForwardedProtocol(forwarded);
+    if (normalized !== undefined) {
+      return normalized === 'https:';
+    }
+  }
+  return getSocketOriginProtocol(request) === 'https:';
+}
+
+/**
  * Validates the Origin header against the effective origin to prevent WebSocket CSRF.
  * Browsers always send an Origin header on WebSocket upgrade requests, so a
  * browser request with a mismatched Origin indicates a cross-site connection
