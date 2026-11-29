@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Changed
+
+- Dropped the abandoned `capitalize` runtime dependency (last published 2021). Component file lookup now uses a small in-repo helper with the same first-letter-up, rest-lowercase behaviour.
+
 ## [1.9.0-rc.3] - 2026-11-30
 
 ### Added

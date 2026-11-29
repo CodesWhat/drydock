@@ -3,7 +3,6 @@
  */
 
 import path from 'node:path';
-import capitalize from 'capitalize';
 import logger from '../log/index.js';
 import * as maturityScheduler from '../maturity/scheduler.js';
 import { isAgentEnforcedWatcher, setAgentEnforcementResolver } from '../model/label-owned.js';
@@ -27,6 +26,7 @@ import {
 import type Registry from '../registries/Registry.js';
 import { runOutsideAuditActor } from '../store/audit-actor.js';
 import type Trigger from '../triggers/providers/Trigger.js';
+import { capitalize } from '../util/capitalize.js';
 import { getErrorMessage } from '../util/error.js';
 import type Watcher from '../watchers/Watcher.js';
 import type Component from './Component.js';

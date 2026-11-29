@@ -31,7 +31,6 @@
     "ajv-formats": "3.0.1",
     "amqplib": "2.4.2",
     "axios": "1.20.0",
-    "capitalize": "2.0.4",
     "change-case": "5.4.4",
     "compression": "1.8.2",
     "cors": "2.8.6",
