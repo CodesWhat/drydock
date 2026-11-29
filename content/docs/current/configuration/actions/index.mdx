@@ -39,11 +39,10 @@ Container updates are executed by the Docker and Docker Compose action triggers.
 | --- | --- |
 | `DD_ACTION_*` | Current — recommended for action triggers |
 | `DD_NOTIFICATION_*` | Current — recommended for notification triggers |
-| `DD_TRIGGER_*` | Removed in v1.7.0 |
 
 When the same trigger is defined under multiple prefixes, the merge priority is: `DD_NOTIFICATION_*` > `DD_ACTION_*`.
 
-Container labels follow the same pattern: `dd.action.include` / `dd.action.exclude` replaced the removed `dd.trigger.include` / `dd.trigger.exclude`.
+Container labels follow the same pattern: `dd.action.include` / `dd.action.exclude` replaced the removed `dd.trigger.*` include/exclude labels. See [Deprecations](/docs/deprecations#legacy-trigger-labels).
 
 <Callout type="info">Action triggers (Docker, Docker Compose, Portainer, Command) default to `AUTO=oninclude`, meaning they only auto-update containers that have an explicit `dd.action.include` label matching the trigger name. Notification triggers default to `AUTO=true`.</Callout>
 
@@ -98,7 +97,7 @@ This gate is per action, not per whole update lifecycle: it bounds how many cont
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.17
+    image: codeswhat/drydock:1.9.0-rc.1
     environment:
       # Update up to 4 containers at once through the docker action.
       - DD_UPDATE_CONCURRENCY=4
@@ -145,11 +144,34 @@ Operations waiting on the global cap remain in `queued` status, which the UI alr
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.17
+    image: codeswhat/drydock:1.9.0-rc.1
     environment:
       # Allow at most 3 container updates to run simultaneously.
       - DD_UPDATE_MAX_CONCURRENT=3
 ```
+
+## Pull pacing
+
+Docker and Docker Compose actions download images through the Docker daemon, so the registry HTTP retries used for update checks do not cover those pulls. Drydock paces daemon pulls per registry host across every Docker and Docker Compose action in the process.
+
+- At most `PULLCONCURRENCY` pulls (default `2`) run at once for one registry host. Further pulls wait in first-in, first-out order. Other registries are not affected.
+- Hosts are normalized, so `docker.io`, `index.docker.io`, `registry-1.docker.io` and images with no registry prefix share one limit.
+- When a pull fails with HTTP 429 or `toomanyrequests`, that registry's waiting pulls are deferred. Drydock honors a parseable `Retry-After`; otherwise it backs off from 5 seconds, doubling on each consecutive throttle with a little jitter. Either delay is capped at 5 minutes. The pull that was throttled still fails as before, and a later successful pull resets the backoff.
+- Each throttle logs one warning naming the registry, how many pulls are waiting and the delay. A pull that has to wait logs that it is waiting for a slot.
+- The pull timeout (`PULLTIMEOUT`) starts when the pull gets a slot, so time spent queued does not count against it. The image reference being pulled, including a digest pin, is never changed by pacing.
+
+## Image preload
+
+By default an update's image is pulled when the update runs. With `PRELOAD` set on a Docker or Docker Compose action, Drydock downloads the candidate image in the background while the update is held, so a later install or maintenance window starts with the layers already on the host.
+
+- `PRELOAD=true` covers every container this action owns, `PRELOAD=label` only containers with `dd.update.preload=true`, and `false` (the default) turns it off. The label `dd.update.preload=false` opts a single container out. A label cannot turn preloading on while the option is `false`.
+- Only held updates are preloaded: approval pending, maintenance window closed, maturity not reached, or manual-only. An update that installs on its own right away is not, and neither is one that is snoozed, skipped, blocked by a security scan or below the action's threshold.
+- The pull uses the candidate's digest when the registry reported one, and goes through the same [pull pacing](#pull-pacing), timeout and registry credentials as an update. The running container is never stopped, renamed or recreated.
+- If the candidate changes, the old preload stops being reported, its image is removed from the host (a plain remove, so an image a container uses or a retained rollback backup is left alone) and the new candidate is pulled on the next scan if the host has capacity under the limits below. The same cleanup runs when the update is withdrawn or the container is removed. A failed preload is retried after 15 minutes. A finished preload is checked against the host on each scan, and the image is pulled again if cleanup removed it.
+- A preload does not replace any install check. The update still pulls, scans and applies your policy when it runs.
+- `PRELOADCONCURRENCY` (default `1`) bounds simultaneous preload pulls per Docker host, and `PRELOADMAXCANDIDATES` (default `5`) bounds how many distinct preloaded images Drydock keeps per host. Docker has no free-space probe, so these two limits are the disk guard. Extra candidates wait for a later scan. The count is per process: images preloaded before a restart are not counted afterwards, so remove them with your usual image cleanup.
+- Containers excluded with `dd.action.exclude`, locally built images, containers without a Docker watcher and agent containers are never preloaded from the controller. An agent preloads on its own host when its own action sets `PRELOAD`; that state is not reported back to the controller.
+- Preload state is kept in memory, so it resets on restart. The container API reports it as `imagePreload` with `status` (`pending`, `done` or `failed`), `image`, `digest` and `updatedAt`. No `imagePreload` means none.
 
 ## Health-gate SSE heartbeat
 
@@ -171,7 +193,7 @@ Heartbeats re-emit `phase: 'health-gate'` (the same phase already displayed by t
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.17
+    image: codeswhat/drydock:1.9.0-rc.1
     environment:
       # Emit a health-gate heartbeat every 5 seconds.
       - DD_UPDATE_HEALTH_GATE_HEARTBEAT_MS=5000
@@ -197,7 +219,7 @@ The check is conservative: inspect failures are warned-and-tolerated (Drydock ca
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.17
+    image: codeswhat/drydock:1.9.0-rc.1
     environment:
       # Extend grace period to 5 seconds for slow-starting containers.
       - DD_UPDATE_POST_START_LIVENESS_GRACE_MS=5000
@@ -224,7 +246,7 @@ All container actions are tracked via Prometheus counters. See [Monitoring](/doc
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.17
+    image: codeswhat/drydock:1.9.0-rc.1
     environment:
       - DD_SERVER_FEATURE_CONTAINERACTIONS=false
       - DD_SERVER_FEATURE_DELETE=false

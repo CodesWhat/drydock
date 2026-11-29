@@ -14,15 +14,10 @@ test("hero scopes its 100% coverage claim to TypeScript", () => {
   assert.match(proofSource, /<b>100%<\/b> (?:TS|TypeScript) coverage/);
 });
 
-test("the coverage detail is visible text under the stats, not a hover title or a FAQ answer", () => {
+test("the coverage claim stays scoped and the long scope note is not on the homepage", () => {
   assert.doesNotMatch(proofSource, /<li title=/);
-  assert.match(proofSource, /<p className="website-proof-note">[\s\S]*\{COVERAGE_SCOPE\}/);
-  const tooltip = proofSource.match(/const COVERAGE_SCOPE =\s*"([^"]*)"/)?.[1];
-  assert.ok(tooltip, "the 100% stat needs visible text carrying the coverage scope");
-  assert.match(tooltip, /100%.*backend.*TypeScript/);
-  assert.match(tooltip, /Vue.*aggregate floors/);
-  assert.match(tooltip, /vue-tsc typechecks scripts and templates/);
-  assert.match(tooltip, /without establishing runtime coverage/);
+  assert.doesNotMatch(proofSource, /website-proof-note|COVERAGE_SCOPE|Coverage scope/);
+  assert.match(proofSource, /alt: "100% backend coverage"/);
   assert.doesNotMatch(faqSource, /question: "[^"]*coverage/i);
 });
 
@@ -51,7 +46,7 @@ test("features section leads with the lifecycle and lists Update Bouncer and app
 });
 
 test("v1.8 roadmap identifies an opt-in candidate without claiming GA", () => {
-  const milestone = siteContent.match(/version: "v1\.8\.0-rc\.17",([\s\S]*?)(?=\n {2}\},)/)?.[1];
+  const milestone = siteContent.match(/version: "v1\.8\.0-rc\.16",([\s\S]*?)(?=\n {2}\},)/)?.[1];
   assert.ok(milestone, "v1.8 must have a roadmap entry");
   assert.match(milestone, /title: "[^"]*RC[^"]*testing only/i);
   assert.match(milestone, /Landed:.*drydock\.yml/);
@@ -61,14 +56,23 @@ test("v1.8 roadmap identifies an opt-in candidate without claiming GA", () => {
   assert.doesNotMatch(milestone, /status: "released"|Config file and API foundation/);
 });
 
+test("v1.9 roadmap identifies an opt-in candidate without claiming GA", () => {
+  const milestone = siteContent.match(/version: "v1\.9\.0-rc\.1",([\s\S]*?)(?=\n {2}\},)/)?.[1];
+  assert.ok(milestone, "v1.9 must have a roadmap entry");
+  assert.match(milestone, /title: "[^"]*RC[^"]*testing only/i);
+  assert.match(milestone, /Landed:.*ceilings/);
+  assert.match(milestone, /Landed:.*file watcher/);
+  assert.doesNotMatch(milestone, /status: "released"/);
+});
+
 test("roadmap HEAD follows the active RC while retaining older candidates", () => {
   assert.equal(typeof marketing.getRoadmapHead, "function");
-  assert.equal(marketing.getRoadmapHead().version, "v1.8.0-rc.17");
+  assert.equal(marketing.getRoadmapHead().version, "v1.9.0-rc.1");
   assert.equal(marketing.roadmap.find((item) => item.version === "v1.7.0").status, "released");
   assert.equal(
     marketing.getRoadmapHead(marketing.roadmap.filter((item) => item.status === "released"))
       .version,
-    "v1.7.0",
+    "v1.7.1",
   );
   assert.equal(marketing.getRoadmapHead([]), undefined);
 });

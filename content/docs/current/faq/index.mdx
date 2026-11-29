@@ -110,7 +110,7 @@ On RHEL, Rocky Linux, Fedora, and CentOS with SELinux enforcing, you may see `pe
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.17
+    image: codeswhat/drydock:1.9.0-rc.1
     volumes:
       - /run/podman/podman.sock:/var/run/docker.sock:Z
 ```
@@ -207,7 +207,7 @@ The same missing configuration also breaks the dashboard's log viewer (`WS /api/
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.17
+    image: codeswhat/drydock:1.9.0-rc.1
     environment:
       - DD_SERVER_TRUSTPROXY=1  # Trust one proxy hop (Traefik, Nginx, etc.)
 ```
@@ -223,7 +223,7 @@ Most reverse proxies (Traefik, Nginx, NGINX Proxy Manager, Caddy) set `X-Forward
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.17
+    image: codeswhat/drydock:1.9.0-rc.1
     environment:
       - DD_SERVER_TRUSTPROXY=1
       # ... other DD_ variables ...
@@ -254,7 +254,7 @@ NGINX Proxy Manager forwards `X-Forwarded-Proto` and rewrites the `Host` header 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.17
+    image: codeswhat/drydock:1.9.0-rc.1
     environment:
       - DD_SERVER_TRUSTPROXY=1
       # ... other DD_ variables ...
@@ -448,7 +448,7 @@ Drydock updates itself using a **helper container pattern**: it renames the old 
 
 For this to work:
 
-- The Docker socket must be bind-mounted at `/var/run/docker.sock`
+- Drydock must reach the Docker daemon, either through the socket bind-mounted at `/var/run/docker.sock` or through a TCP watcher (host, port and protocol, for example a socket proxy). See [Self-Update](/docs/configuration/self-update#tcp-deployments-socket-proxy).
 - The Docker trigger must be enabled
 - Drydock must be able to create temporary helper containers
 
