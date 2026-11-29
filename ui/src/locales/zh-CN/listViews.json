@@ -193,6 +193,14 @@
         "name": "容器重启循环",
         "description": "受监控的容器反复崩溃并重启时"
       },
+      "auth-abuse": {
+        "name": "重复登录失败",
+        "description": "登录失败导致账户或来源地址被锁定时"
+      },
+      "agent-version-mismatch": {
+        "name": "代理版本不匹配",
+        "description": "远程代理以与此控制器不同的版本连接时"
+      },
       "maturity-cleared": {
         "name": "成熟度已清除",
         "description": "当被成熟度策略搁置的更新变为可用时"

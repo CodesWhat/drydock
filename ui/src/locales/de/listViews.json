@@ -193,6 +193,14 @@
         "name": "Container im Neustart-Loop",
         "description": "Wenn ein überwachter Container immer wieder abstürzt und neu startet"
       },
+      "auth-abuse": {
+        "name": "Wiederholte fehlgeschlagene Anmeldungen",
+        "description": "Wenn fehlgeschlagene Anmeldungen ein Konto oder eine Quelladresse sperren"
+      },
+      "agent-version-mismatch": {
+        "name": "Agent-Versionskonflikt",
+        "description": "Wenn sich ein Remote-Agent mit einer anderen Version als dieser Controller verbindet"
+      },
       "maturity-cleared": {
         "name": "Reife aufgehoben",
         "description": "Wenn ein durch die Reife-Policy zurückgehaltenes Update anwendbar wird"

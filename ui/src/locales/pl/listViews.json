@@ -193,6 +193,14 @@
         "name": "Kontener w pętli restartów",
         "description": "Gdy monitorowany kontener ciągle się zawiesza i restartuje"
       },
+      "auth-abuse": {
+        "name": "Powtarzające się nieudane logowania",
+        "description": "Gdy nieudane logowania blokują konto lub adres źródłowy"
+      },
+      "agent-version-mismatch": {
+        "name": "Niezgodność wersji agenta",
+        "description": "Gdy zdalny agent łączy się w innej wersji niż ten kontroler"
+      },
       "maturity-cleared": {
         "name": "Dojrzałość wyczyszczona",
         "description": "Gdy aktualizacja wstrzymana przez politykę dojrzałości staje się dostępna"

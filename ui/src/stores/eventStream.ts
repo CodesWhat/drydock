@@ -11,6 +11,7 @@ export type SseBusEvent =
   | 'container-updated'
   | 'container-removed'
   | 'container-unhealthy'
+  | 'container-state-alert'
   | 'update-operation-changed'
   | 'update-applied'
   | 'update-failed'
@@ -346,6 +347,18 @@ export const useEventStreamStore = defineStore('eventStream', () => {
       }
       emit(
         'container-unhealthy',
+        parseJsonPayload(event?.data),
+        event?.lastEventId || undefined,
+        true,
+      );
+    });
+
+    source.addEventListener('dd:container-state-alert', (event: MessageEvent) => {
+      if (event?.lastEventId && event.lastEventId === lastEventId.value) {
+        return;
+      }
+      emit(
+        'container-state-alert',
         parseJsonPayload(event?.data),
         event?.lastEventId || undefined,
         true,

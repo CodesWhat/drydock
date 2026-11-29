@@ -387,6 +387,31 @@ describe('useNotificationStore', () => {
     }
   });
 
+  it('refetches after the post-audit container state alert event', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = useNotificationStore();
+      const eventStream = useEventStreamStore();
+
+      store.start();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(mockGetAuditLog).toHaveBeenCalledTimes(1);
+
+      eventStream.publish('container-state-alert', {
+        kind: 'container-restart-loop',
+        containerName: 'web',
+      });
+      vi.advanceTimersByTime(800);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(mockGetAuditLog).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not let an older lifecycle refresh overwrite a newer unhealthy refresh', async () => {
     vi.useFakeTimers();
     try {

@@ -193,6 +193,14 @@
         "name": "Container lặp khởi động lại",
         "description": "Khi một container được theo dõi liên tục gặp sự cố và khởi động lại"
       },
+      "auth-abuse": {
+        "name": "Đăng nhập thất bại lặp lại",
+        "description": "Khi các lần đăng nhập thất bại khóa một tài khoản hoặc một địa chỉ nguồn"
+      },
+      "agent-version-mismatch": {
+        "name": "Phiên bản agent không khớp",
+        "description": "Khi một agent từ xa kết nối với phiên bản khác với bộ điều khiển này"
+      },
       "maturity-cleared": {
         "name": "Đã đạt độ chín",
         "description": "Khi cập nhật bị chính sách độ chín giữ lại trở nên khả dụng"

@@ -193,6 +193,14 @@
         "name": "Contenedor en bucle de reinicio",
         "description": "Cuando un contenedor vigilado falla y se reinicia repetidamente"
       },
+      "auth-abuse": {
+        "name": "Inicios de sesión fallidos repetidos",
+        "description": "Cuando los inicios de sesión fallidos bloquean una cuenta o una dirección de origen"
+      },
+      "agent-version-mismatch": {
+        "name": "Versión de agente no coincide",
+        "description": "Cuando un agente remoto se conecta con una versión distinta a la de este controlador"
+      },
       "maturity-cleared": {
         "name": "Madurez liberada",
         "description": "Cuando una actualización retenida por la política de madurez se vuelve aplicable"

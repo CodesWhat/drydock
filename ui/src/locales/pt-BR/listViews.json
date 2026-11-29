@@ -193,6 +193,14 @@
         "name": "Contêiner em loop de reinicialização",
         "description": "Quando um contêiner monitorado falha e reinicia repetidamente"
       },
+      "auth-abuse": {
+        "name": "Falhas de login repetidas",
+        "description": "Quando logins com falha bloqueiam uma conta ou um endereço de origem"
+      },
+      "agent-version-mismatch": {
+        "name": "Versão do agente divergente",
+        "description": "Quando um agente remoto se conecta com uma versão diferente da deste controlador"
+      },
       "maturity-cleared": {
         "name": "Maturidade liberada",
         "description": "Quando uma atualização retida pela policy de maturidade se torna aplicável"

@@ -193,6 +193,14 @@
         "name": "Konteyner yeniden başlatma döngüsünde",
         "description": "İzlenen bir konteyner sürekli çöküp yeniden başladığında"
       },
+      "auth-abuse": {
+        "name": "Tekrarlanan başarısız girişler",
+        "description": "Başarısız girişler bir hesabı veya kaynak adresini kilitlediğinde"
+      },
+      "agent-version-mismatch": {
+        "name": "Ajan sürümü uyuşmazlığı",
+        "description": "Uzak bir ajan bu denetleyiciden farklı bir sürümle bağlandığında"
+      },
       "maturity-cleared": {
         "name": "Olgunluk Temizlendi",
         "description": "Olgunluk politikası tarafından tutulan bir güncelleme uygulanabilir hale geldiğinde"

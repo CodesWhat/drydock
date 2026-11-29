@@ -193,6 +193,14 @@
         "name": "容器重新啟動迴圈",
         "description": "受監控的容器反覆當機並重新啟動時"
       },
+      "auth-abuse": {
+        "name": "重複登入失敗",
+        "description": "登入失敗導致帳號或來源位址被鎖定時"
+      },
+      "agent-version-mismatch": {
+        "name": "代理程式版本不相符",
+        "description": "遠端代理程式以與此控制器不同的版本連線時"
+      },
       "maturity-cleared": {
         "name": "成熟度已清除",
         "description": "當被成熟度策略保留的更新變為可套用時"

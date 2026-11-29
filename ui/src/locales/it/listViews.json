@@ -193,6 +193,14 @@
         "name": "Container in ciclo di riavvio",
         "description": "Quando un container monitorato va in crash e si riavvia ripetutamente"
       },
+      "auth-abuse": {
+        "name": "Accessi falliti ripetuti",
+        "description": "Quando gli accessi falliti bloccano un account o un indirizzo di origine"
+      },
+      "agent-version-mismatch": {
+        "name": "Versione dell'agente non corrispondente",
+        "description": "Quando un agente remoto si connette con una versione diversa da quella di questo controller"
+      },
       "maturity-cleared": {
         "name": "Maturità sbloccata",
         "description": "Quando un aggiornamento trattenuto dalla policy di maturità diventa applicabile"

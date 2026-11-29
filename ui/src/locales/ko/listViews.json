@@ -193,6 +193,14 @@
         "name": "컨테이너 재시작 반복",
         "description": "감시 중인 컨테이너가 계속 충돌하고 다시 시작될 때"
       },
+      "auth-abuse": {
+        "name": "반복된 로그인 실패",
+        "description": "로그인 실패로 계정 또는 소스 주소가 잠길 때"
+      },
+      "agent-version-mismatch": {
+        "name": "에이전트 버전 불일치",
+        "description": "원격 에이전트가 이 컨트롤러와 다른 버전으로 연결될 때"
+      },
       "maturity-cleared": {
         "name": "성숙도 해제됨",
         "description": "성숙도 정책으로 보류된 업데이트가 적용 가능해질 때"

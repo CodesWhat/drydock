@@ -193,6 +193,14 @@
         "name": "Conteneur en boucle de redémarrage",
         "description": "Lorsqu'un conteneur surveillé plante et redémarre en boucle"
       },
+      "auth-abuse": {
+        "name": "Échecs de connexion répétés",
+        "description": "Lorsque des échecs de connexion verrouillent un compte ou une adresse source"
+      },
+      "agent-version-mismatch": {
+        "name": "Version d'agent différente",
+        "description": "Lorsqu'un agent distant se connecte avec une version différente de celle de ce contrôleur"
+      },
       "maturity-cleared": {
         "name": "Maturité effacée",
         "description": "Quand une mise à jour retenue par la politique de maturité devient applicable"
