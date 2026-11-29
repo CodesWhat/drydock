@@ -435,6 +435,25 @@ describe('containerPaths', () => {
     );
   });
 
+  test('security vulnerability overview documents scanFailures', () => {
+    const path = containerPaths['/api/v1/containers/security/vulnerabilities'];
+    const responseSchema = path.get.responses[200].content['application/json'].schema;
+    const failureItem = responseSchema.properties.scanFailures.items;
+
+    expect(responseSchema.properties.scanFailures.type).toBe('array');
+    expect(responseSchema.required).toContain('scanFailures');
+    expect(Object.keys(failureItem.properties).sort()).toEqual([
+      'containerIds',
+      'error',
+      'failedAt',
+      'image',
+    ]);
+    expect(failureItem.required).toEqual(
+      expect.arrayContaining(['image', 'containerIds', 'error', 'failedAt']),
+    );
+    expect(failureItem.additionalProperties).toBe(false);
+  });
+
   test('container log download documents timestamps query parameter', () => {
     const parameterNames = containerPaths['/api/v1/containers/{id}/logs'].get.parameters.map(
       (p) => p.name,

@@ -309,4 +309,39 @@ describe('api/container/security-overview', () => {
       },
     ]);
   });
+
+  test('reports the latest failure when an error scan also carries a newer lastFailure', () => {
+    const response = buildSecurityVulnerabilityOverviewResponse(
+      [
+        createContainer({
+          id: 'c1',
+          security: {
+            scan: {
+              scanner: 'grype',
+              blockSeverities: [],
+              blockingCount: 0,
+              vulnerabilities: [],
+              status: 'error',
+              scannedAt: '2026-02-01T10:00:00.000Z',
+              error: 'timeout',
+              lastFailure: {
+                failedAt: '2026-02-01T11:00:00.000Z',
+                error: 'no space left on device',
+              },
+            },
+          },
+        }),
+      ] as any[],
+      {} as any,
+    );
+
+    expect(response.scanFailures).toEqual([
+      {
+        image: 'nginx',
+        containerIds: ['c1'],
+        error: 'no space left on device',
+        failedAt: '2026-02-01T11:00:00.000Z',
+      },
+    ]);
+  });
 });

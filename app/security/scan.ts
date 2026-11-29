@@ -99,11 +99,6 @@ export interface ContainerSignatureVerification {
   keyless: boolean;
   signatures: number;
   error?: string;
-  /**
-   * Set when a later scan failed but this last good result was kept, so the failure stays
-   * visible next to it. The next successful scan replaces the record and clears it.
-   */
-  lastFailure?: { failedAt: string; error: string };
 }
 
 export interface ContainerSecuritySbom {
