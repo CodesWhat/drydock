@@ -72,8 +72,14 @@ export function enforceOidcAccessPolicy(
     const verified = claims.email_verified;
     const affirmed = verified === true || verified === 'true';
     const omitted = verified === undefined;
-    if (!affirmed && !(omitted && configuration.allowunverifiedemail === true &&
-        configuration.requireemailverified !== true)) {
+    if (
+      !affirmed &&
+      !(
+        omitted &&
+        configuration.allowunverifiedemail === true &&
+        configuration.requireemailverified !== true
+      )
+    ) {
       throw new OidcAccessDeniedError('email is not verified');
     }
     const at = email.lastIndexOf('@');
