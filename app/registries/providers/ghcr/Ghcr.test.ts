@@ -119,6 +119,7 @@ describe('GitHub Container Registry', () => {
       method: 'GET',
       url: 'https://ghcr.io/token?service=ghcr.io&scope=repository%3Auser%2Frepo%3Apull',
       maxRedirects: 0,
+      maxContentLength: 1048576,
       timeout: 30000,
       headers: {
         Accept: 'application/json',
@@ -147,6 +148,7 @@ describe('GitHub Container Registry', () => {
       method: 'GET',
       url: 'https://ghcr.io/token?service=ghcr.io&scope=repository%3Auser%2Frepo%3Apull',
       maxRedirects: 0,
+      maxContentLength: 1048576,
       timeout: 30000,
       headers: {
         Accept: 'application/json',
@@ -210,6 +212,7 @@ describe('GitHub Container Registry', () => {
       method: 'GET',
       url: 'https://ghcr.io/token?service=ghcr.io&scope=repository%3Auser%2Frepo%3Apull',
       maxRedirects: 0,
+      maxContentLength: 1048576,
       timeout: 30000,
       headers: {
         Accept: 'application/json',
@@ -250,6 +253,7 @@ describe('GitHub Container Registry', () => {
       method: 'GET',
       url: 'https://ghcr.io/token?service=ghcr.io&scope=repository%3Auser%2Frepo%3Apull',
       maxRedirects: 0,
+      maxContentLength: 1048576,
       timeout: 30000,
       headers: {
         Accept: 'application/json',
@@ -286,6 +290,7 @@ describe('GitHub Container Registry', () => {
         Authorization: 'Bearer testtoken',
       },
       timeout: getRegistryRequestTimeoutMs(),
+      maxContentLength: 8388608,
     });
     expect(publishedAt).toBe('2026-03-02T09:30:00.000Z');
   });
@@ -317,6 +322,7 @@ describe('GitHub Container Registry', () => {
         Authorization: 'Bearer testtoken',
       },
       timeout: getRegistryRequestTimeoutMs(),
+      maxContentLength: 8388608,
     });
     expect(axios).toHaveBeenNthCalledWith(2, {
       method: 'GET',
@@ -326,6 +332,7 @@ describe('GitHub Container Registry', () => {
         Authorization: 'Bearer testtoken',
       },
       timeout: getRegistryRequestTimeoutMs(),
+      maxContentLength: 8388608,
     });
     expect(publishedAt).toBe('2026-03-05T10:00:00.000Z');
   });
@@ -547,6 +554,7 @@ describe('GitHub Container Registry', () => {
       url: 'https://api.github.com/orgs/acme/packages/container/widgets/versions?per_page=100',
       headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer testtoken' },
       timeout: getRegistryRequestTimeoutMs(),
+      maxContentLength: 8388608,
     });
     // Follows the literal Link: rel="next" URL, not a reconstructed page=N query param.
     expect(axios).toHaveBeenNthCalledWith(2, {
@@ -554,6 +562,7 @@ describe('GitHub Container Registry', () => {
       url: page2Url,
       headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer testtoken' },
       timeout: getRegistryRequestTimeoutMs(),
+      maxContentLength: 8388608,
     });
   });
 
@@ -765,12 +774,14 @@ describe('GitHub Container Registry', () => {
       url: 'https://api.github.com/users/octocat/packages/container/demo/versions?per_page=100',
       headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer testtoken' },
       timeout: getRegistryRequestTimeoutMs(),
+      maxContentLength: 8388608,
     });
     expect(axios).toHaveBeenNthCalledWith(3, {
       method: 'GET',
       url: page2Url,
       headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer testtoken' },
       timeout: getRegistryRequestTimeoutMs(),
+      maxContentLength: 8388608,
     });
   });
 

@@ -207,6 +207,7 @@ describe('Docker Hub Registry', () => {
       method: 'GET',
       url: 'https://auth.docker.io/token?service=registry.docker.io&scope=repository%3Alibrary%2Fnginx%3Apull&grant_type=password',
       maxRedirects: 0,
+      maxContentLength: 1048576,
       timeout: 30000,
       headers: {
         Accept: 'application/json',
@@ -231,6 +232,7 @@ describe('Docker Hub Registry', () => {
       method: 'GET',
       url: 'https://auth.docker.io/token?service=registry.docker.io&scope=repository%3Alibrary%2Fnginx%3Apull&grant_type=password',
       maxRedirects: 0,
+      maxContentLength: 1048576,
       timeout: 30000,
       headers: {
         Accept: 'application/json',
@@ -257,6 +259,7 @@ describe('Docker Hub Registry', () => {
       method: 'GET',
       url: 'https://auth.docker.io/token?service=registry.docker.io&scope=repository%3Alibrary%2Fnginx%3Apull&grant_type=password',
       maxRedirects: 0,
+      maxContentLength: 1048576,
       timeout: 30000,
       headers: {
         Accept: 'application/json',
@@ -280,6 +283,7 @@ describe('Docker Hub Registry', () => {
       method: 'GET',
       url: 'https://hub.docker.com/v2/repositories/library/nginx/tags/1.26.0',
       maxRedirects: 0,
+      maxContentLength: 8388608,
       timeout: getRegistryRequestTimeoutMs(),
       headers: {
         Accept: 'application/json',

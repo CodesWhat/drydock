@@ -8,7 +8,7 @@ import Component, { type ComponentConfiguration } from '../registry/Component.js
 import { isImmutableDigest } from '../security/digest.js';
 import { maskProxyUrl } from '../triggers/providers/ci-rebuild-shared.js';
 import { getErrorMessage } from '../util/error.js';
-import { getRegistryRequestTimeoutMs } from './configuration.js';
+import { getRegistryRequestTimeoutMs, REGISTRY_MAX_RESPONSE_BYTES } from './configuration.js';
 import { withRetry } from './http-retry.js';
 import { buildImageReference } from './image-reference.js';
 import { assertValidProxyUrl, withOutboundProxy } from './proxy.js';
@@ -156,6 +156,16 @@ const MAX_MANIFEST_INDEX_DEPTH = 3;
  * continued from the container's current tag (see `getTags`).
  */
 const MAX_TAG_PAGES = 50;
+
+/**
+ * Tag bound for one listing. Registries do not all honour the requested page
+ * size, so the page bound alone does not cap how many tags are held in memory.
+ * Tags past this bound are dropped, even from a single response with no next
+ * link, and the listing is handled like one that reached the page bound. The
+ * tail listing that continues a truncated head has its own allowance of this
+ * size, so a head that filled the bound can still be followed to the newest tags.
+ */
+const MAX_TAG_ITEMS = 250_000;
 
 /**
  * After a listing is truncated on a creation-ordered registry, later checks
@@ -479,9 +489,17 @@ class Registry<
       const pageTags = page?.data?.tags ?? [];
       link = page?.headers?.link;
       hasNext = page?.headers?.link !== undefined;
-      tags.push(...pageTags);
+      // Push one by one: spreading a very large page into push() overflows the call stack.
+      for (const tag of pageTags) {
+        if (tags.length >= MAX_TAG_ITEMS) {
+          truncated = true;
+          hasNext = false;
+          break;
+        }
+        tags.push(tag);
+      }
       pageCount += 1;
-      if (hasNext && pageCount >= MAX_TAG_PAGES) {
+      if (hasNext && (pageCount >= MAX_TAG_PAGES || tags.length >= MAX_TAG_ITEMS)) {
         truncated = true;
         hasNext = false;
       }
@@ -495,14 +513,14 @@ class Registry<
     this.recordTruncation(image.name);
     if (!currentTag) {
       this.log.warn(
-        `Stopped listing ${image.name} tags after ${MAX_TAG_PAGES} pages; the registry is still reporting more`,
+        `Stopped listing ${image.name} tags after ${pageCount} pages; the registry is still reporting more`,
       );
       this.sortTagsDescending(tags);
       return tags;
     }
 
     this.log.warn(
-      `Stopped listing ${image.name} tags after ${MAX_TAG_PAGES} pages; the registry is still reporting more, continuing from tag ${currentTag}`,
+      `Stopped listing ${image.name} tags after ${pageCount} pages; the registry is still reporting more, continuing from tag ${currentTag}`,
     );
     try {
       await this.appendTailTags(image, currentTag, tags, new Set(tags), tags[0]);
@@ -545,6 +563,7 @@ class Registry<
     let tailLink: string | undefined = undefined;
     let tailHasNext = true;
     let tailPageCount = 0;
+    let tailAdded = 0;
     while (tailHasNext) {
       const tailLastItem: string | undefined = tailPage
         ? tailPage.data?.tags?.slice(-1)?.[0]
@@ -554,17 +573,28 @@ class Registry<
       tailLink = tailPage.headers?.link;
       tailHasNext = tailLink !== undefined;
       tailPageCount += 1;
-      const newTags = tailTags.filter((tag) => !seen.has(tag));
-      for (const tag of newTags) {
+      let tailOverflow = false;
+      for (const tag of tailTags) {
+        if (seen.has(tag)) {
+          continue;
+        }
+        if (tailAdded >= MAX_TAG_ITEMS) {
+          tailOverflow = true;
+          break;
+        }
         seen.add(tag);
         tags.push(tag);
+        tailAdded += 1;
       }
       if (tailHasNext && tailTags[0] === headFirstTag) {
         // The registry ignored the cursor and restarted from the first page.
         tailHasNext = false;
-      } else if (tailHasNext && tailPageCount >= MAX_TAG_PAGES) {
+      } else if (
+        tailOverflow ||
+        (tailHasNext && (tailPageCount >= MAX_TAG_PAGES || tailAdded >= MAX_TAG_ITEMS))
+      ) {
         this.log.warn(
-          `Stopped listing ${image.name} tags after ${MAX_TAG_PAGES} more pages from tag ${currentTag}; the registry is still reporting more`,
+          `Stopped listing ${image.name} tags after ${tailPageCount} more pages from tag ${currentTag}; the registry is still reporting more`,
         );
         tailHasNext = false;
       }
@@ -1081,6 +1111,7 @@ class Registry<
       responseType,
       timeout: getRegistryRequestTimeoutMs(),
       maxRedirects: 0,
+      maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
     };
 
     const axiosOptionsWithAuth = await this.authenticate(image, axiosOptions);
@@ -1096,6 +1127,7 @@ class Registry<
       const redirectSafeRequestOptions = {
         ...requestOptions,
         maxRedirects: 0,
+        maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
       };
       return withRetry<T>(
         () =>

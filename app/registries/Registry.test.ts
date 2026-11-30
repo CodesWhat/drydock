@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import log from '../log/index.js';
-import { getRegistryRequestTimeoutMs } from './configuration.js';
+import { getRegistryRequestTimeoutMs, REGISTRY_MAX_RESPONSE_BYTES } from './configuration.js';
 
 // Hoisted spy so we can assert on observe() calls in metric tests
 const { observeSpy } = vi.hoisted(() => ({ observeSpy: vi.fn() }));
@@ -942,6 +942,122 @@ describe('getTagsPage link header cursor', () => {
     expect(warnSpy).toHaveBeenCalledTimes(1);
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Stopped listing'));
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('img'));
+  });
+
+  test('should stop pagination once the registry has returned more tags than the item bound', async () => {
+    const registryMocked = createMockedRegistry();
+    const warnSpy = vi.fn();
+    registryMocked.log = { debug: vi.fn(), warn: warnSpy } as any;
+    const oversizedPage = Array.from({ length: 250_001 }, (_, i) => `t${i}`);
+    registryMocked.callRegistry = vi.fn(() => ({
+      headers: {
+        link: '<https://reg.io/v2/img/tags/list?last=cursor&n=1000>; rel="next"',
+      },
+      data: { tags: oversizedPage },
+    })) as any;
+
+    const result = await registryMocked.getTags({
+      name: 'img',
+      registry: { url: 'https://reg.io/v2' },
+    });
+
+    // The first page already exceeds the bound, so no second page is requested.
+    expect(registryMocked.callRegistry).toHaveBeenCalledTimes(1);
+    expect(result).toHaveLength(250_000);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Stopped listing img tags'));
+  });
+
+  test('should cap the held tags at the item bound when a single page has no next link', async () => {
+    const registryMocked = createMockedRegistry();
+    const warnSpy = vi.fn();
+    registryMocked.log = { debug: vi.fn(), warn: warnSpy } as any;
+    const oversizedPage = Array.from({ length: 250_001 }, (_, i) => `t${i}`);
+    registryMocked.callRegistry = vi.fn(() => ({
+      headers: {},
+      data: { tags: oversizedPage },
+    })) as any;
+
+    const result = await registryMocked.getTags({
+      name: 'img',
+      registry: { url: 'https://reg.io/v2' },
+    });
+
+    expect(registryMocked.callRegistry).toHaveBeenCalledTimes(1);
+    expect(result).toHaveLength(250_000);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Stopped listing img tags'));
+  });
+
+  test('should not treat a page of exactly the item bound with no next link as truncated', async () => {
+    const registryMocked = createMockedRegistry();
+    const warnSpy = vi.fn();
+    registryMocked.log = { debug: vi.fn(), warn: warnSpy } as any;
+    const exactPage = Array.from({ length: 250_000 }, (_, i) => `t${i}`);
+    registryMocked.callRegistry = vi.fn(() => ({
+      headers: {},
+      data: { tags: exactPage },
+    })) as any;
+
+    const result = await registryMocked.getTags({
+      name: 'img',
+      registry: { url: 'https://reg.io/v2' },
+    });
+
+    expect(result).toHaveLength(250_000);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  test('should cap a tail-only listing at the item bound when the tail has no next link', async () => {
+    const linkHeader = '<https://reg.io/v2/img/tags/list?last=cursor&n=1000>; rel="next"';
+    const registryMocked = createMockedRegistry();
+    registryMocked.listsTagsInCreationOrder = () => true;
+    const warnSpy = vi.fn();
+    registryMocked.log = { debug: vi.fn(), warn: warnSpy } as any;
+    const oversizedTail = Array.from({ length: 250_001 }, (_, i) => `new${i}`);
+    let calls = 0;
+    registryMocked.callRegistry = vi.fn(() => {
+      calls++;
+      if (calls <= 50) {
+        return { headers: { link: linkHeader }, data: { tags: [`old${calls}`] } };
+      }
+      return { headers: {}, data: { tags: oversizedTail } };
+    }) as any;
+    const image = { name: 'img', tag: { value: 'v3.3.4' }, registry: { url: 'https://reg.io/v2' } };
+
+    // First listing truncates on the page bound and continues with a tail.
+    const first = await registryMocked.getTags(image);
+    expect(first).toHaveLength(50 + 250_000);
+
+    // Second listing takes the tail-only path; one tail response must still be capped.
+    calls = 50;
+    const second = await registryMocked.getTags(image);
+    expect(second).toHaveLength(250_000);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Stopped listing img tags'));
+  });
+
+  test('should stop the tail listing once it exceeds the tag item bound', async () => {
+    const linkHeader = '<https://reg.io/v2/img/tags/list?last=cursor&n=1000>; rel="next"';
+    const registryMocked = createMockedRegistry();
+    const warnSpy = vi.fn();
+    registryMocked.log = { debug: vi.fn(), warn: warnSpy } as any;
+    const oversizedTail = Array.from({ length: 250_001 }, (_, i) => `new${i}`);
+    let calls = 0;
+    registryMocked.callRegistry = vi.fn(() => {
+      calls++;
+      if (calls <= 50) {
+        return { headers: { link: linkHeader }, data: { tags: [`old${calls}`] } };
+      }
+      return { headers: { link: linkHeader }, data: { tags: oversizedTail } };
+    }) as any;
+
+    const result = await registryMocked.getTags({
+      name: 'img',
+      tag: { value: 'v3.3.4' },
+      registry: { url: 'https://reg.io/v2' },
+    });
+
+    expect(calls).toBe(51);
+    expect(result).toHaveLength(50 + 250_000);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Stopped listing img tags'));
   });
 
   describe('tail listing past MAX_TAG_PAGES', () => {
@@ -3637,6 +3753,45 @@ describe('callRegistry', () => {
 
     expect(axios).toHaveBeenCalledTimes(1);
     expect(axios.mock.calls[0][0]).toEqual(expect.objectContaining({ maxRedirects: 0 }));
+  });
+
+  test('should cap decoded response bytes for registry data requests', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    axios.mockClear();
+    const registryMocked = createMockedRegistry();
+
+    await registryMocked.callRegistry({
+      image: {},
+      url: 'https://registry.example/v2/image/manifests/latest',
+      method: 'get',
+    });
+
+    expect(axios.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ maxContentLength: REGISTRY_MAX_RESPONSE_BYTES }),
+    );
+  });
+
+  test('should restore the response cap after authentication replaces request options', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    axios.mockClear();
+    const registryMocked = createMockedRegistry();
+    vi.spyOn(registryMocked, 'authenticate').mockResolvedValue({
+      url: 'https://registry.example/v2/image/manifests/latest',
+      method: 'get',
+      maxContentLength: -1,
+    });
+
+    await registryMocked.callRegistry({
+      image: {},
+      url: 'https://registry.example/v2/image/manifests/latest',
+      method: 'get',
+    });
+
+    expect(axios.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ maxContentLength: REGISTRY_MAX_RESPONSE_BYTES }),
+    );
   });
 
   test('should use centralized outbound timeout when env override is set', async () => {
