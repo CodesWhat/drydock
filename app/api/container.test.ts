@@ -1576,7 +1576,7 @@ describe('Container Router', () => {
     async function callRevealContainerEnv(id = 'c1') {
       const handler = getHandler('post', '/:id/env/reveal');
       const res = createResponse();
-      await handler({ params: { id } }, res);
+      await handler({ params: { id }, principal: { kind: 'session', username: 'scott' } }, res);
       return res;
     }
 
@@ -1612,6 +1612,31 @@ describe('Container Router', () => {
           { key: 'PATH', value: '/usr/local/bin', sensitive: false },
         ],
       });
+    });
+
+    test('should refuse an anonymous caller without touching docker', async () => {
+      storeContainer.getContainer.mockReturnValue({
+        id: 'c1',
+        name: 'test-container',
+        watcher: 'local',
+        image: { name: 'nginx' },
+        details: { ports: [], volumes: [], env: [] },
+      });
+      const getContainer = vi.fn();
+      registry.getState.mockReturnValue({
+        watcher: { 'docker.local': { dockerApi: { getContainer } } },
+        trigger: {},
+      } as any);
+      const handler = getHandler('post', '/:id/env/reveal');
+      const res = createResponse();
+
+      await handler(
+        { params: { id: 'c1' }, principal: { kind: 'anonymous', username: 'anonymous' } },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(getContainer).not.toHaveBeenCalled();
     });
 
     test('should return 404 when container is not found', async () => {
@@ -1658,7 +1683,10 @@ describe('Container Router', () => {
       });
 
       const res = createResponse();
-      await handlers.revealContainerEnv({ params: { id: 'c1' } }, res);
+      await handlers.revealContainerEnv(
+        { params: { id: 'c1' }, principal: { kind: 'session', username: 'scott' } },
+        res,
+      );
 
       expect(res.status).toHaveBeenCalledWith(501);
     });
