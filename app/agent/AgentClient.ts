@@ -294,7 +294,9 @@ const CONTAINER_STATE_ALERT_KINDS: ReadonlySet<string> = new Set<ContainerStateA
   'container-oom-killed',
   'container-restart-loop',
 ]);
-const REMOTE_UPDATE_TRIGGER_TYPES = new Set(['docker', 'dockercompose']);
+// Mirrors UPDATE_TRIGGER_TYPES in api/trigger.ts: the agent rebuilds each of these from its own
+// stored row, so the controller's maturity admission has to travel with all of them.
+const REMOTE_UPDATE_TRIGGER_TYPES = new Set(['docker', 'dockercompose', 'portainer']);
 
 function watcherSnapshotCacheKey(watcherType: string, watcherName: string): string {
   return `${watcherType}.${watcherName}`;
@@ -2770,7 +2772,7 @@ export class AgentClient {
     runtimeContext?: unknown,
   ) {
     try {
-      // For update-trigger types (docker, dockercompose), the agent's handler
+      // For update-trigger types (docker, dockercompose, portainer), the agent's handler
       // only dereferences container.id (to look up its own stored container)
       // and container.name (for the rollback-container guard). Sending the
       // full Container object here has bloated past the agent's 256kb json
