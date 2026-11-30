@@ -10,6 +10,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Security
 
+- API key creation and Edge agent key registration now return `403` (`details.reason` is `anonymous-enrollment`) when the request comes from anonymous access, so a credential that outlives a switch to authenticated access needs a named issuer. Listing and revoking are unchanged. If you ran with `DD_ANONYMOUS_AUTH_CONFIRM=true` on an earlier version, review your API keys and Edge agent keys and revoke any you don't recognise.
+- Writing the configuration file (`PUT /api/v1/config/:section` and the watcher, notification and action editors) now returns `403` (`details.reason` is `anonymous-enrollment`) when the request comes from anonymous access. A Basic account or other secret written into the file by anonymous access would keep working after you turned anonymous access off. Reading the configuration is unchanged.
 - Pin Alpine libexpat to 2.11.0-r0. Alpine replaced 2.10.0-r0 in the v3.24 repository, which broke every image build with a `libexpat-2.11.0-r0: breaks: world[libexpat=2.10.0-r0]` error.
 
 ## [1.8.0-rc.17] - 2026-11-21
