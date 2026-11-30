@@ -79,7 +79,10 @@ jobs:
       - name: Start site on localhost
         run: |
           set -euo pipefail
-          setsid nohup npx next start -H 127.0.0.1 -p 3000 > "${RUNNER_TEMP}/next-start.log" 2>&1 &
+          # next start ignores vercel.json, so a small proxy on 3000 adds the headers
+          # the deployed site sends in front of next start on 3001.
+          setsid nohup npx next start -H 127.0.0.1 -p 3001 > "${RUNNER_TEMP}/next-start.log" 2>&1 &
+          setsid nohup node "${GITHUB_WORKSPACE}/scripts/dast-vercel-headers-proxy.mjs" vercel.json 3000 3001 > "${RUNNER_TEMP}/headers-proxy.log" 2>&1 &
           for _ in $(seq 1 60); do
             if curl --silent --fail --max-time 10 --output /dev/null http://127.0.0.1:3000/; then
               echo "Site is up on http://127.0.0.1:3000"
@@ -88,7 +91,7 @@ jobs:
             sleep 2
           done
           echo "::error::The site did not answer on 127.0.0.1:3000 within 120 seconds."
-          cat "${RUNNER_TEMP}/next-start.log"
+          cat "${RUNNER_TEMP}/next-start.log" "${RUNNER_TEMP}/headers-proxy.log"
           exit 1
         working-directory: apps/web
 
@@ -237,7 +240,10 @@ jobs:
       - name: Start site on localhost
         run: |
           set -euo pipefail
-          setsid nohup npx next start -H 127.0.0.1 -p 3000 > "${RUNNER_TEMP}/next-start.log" 2>&1 &
+          # next start ignores vercel.json, so a small proxy on 3000 adds the headers
+          # the deployed site sends in front of next start on 3001.
+          setsid nohup npx next start -H 127.0.0.1 -p 3001 > "${RUNNER_TEMP}/next-start.log" 2>&1 &
+          setsid nohup node "${GITHUB_WORKSPACE}/scripts/dast-vercel-headers-proxy.mjs" vercel.json 3000 3001 > "${RUNNER_TEMP}/headers-proxy.log" 2>&1 &
           for _ in $(seq 1 60); do
             if curl --silent --fail --max-time 10 --output /dev/null http://127.0.0.1:3000/; then
               echo "Site is up on http://127.0.0.1:3000"
@@ -246,7 +252,7 @@ jobs:
             sleep 2
           done
           echo "::error::The site did not answer on 127.0.0.1:3000 within 120 seconds."
-          cat "${RUNNER_TEMP}/next-start.log"
+          cat "${RUNNER_TEMP}/next-start.log" "${RUNNER_TEMP}/headers-proxy.log"
           exit 1
         working-directory: apps/web
 

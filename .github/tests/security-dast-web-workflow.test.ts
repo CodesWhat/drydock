@@ -254,6 +254,15 @@ test('the demo job builds apps/demo from source before starting it', () => {
   expect(names.indexOf('Start demo on localhost')).toBeGreaterThan(names.indexOf('Build demo'));
 });
 
+test('the site jobs add the vercel.json headers in front of next start', () => {
+  for (const jobId of [ZAP_JOB, NUCLEI_JOB]) {
+    const run = getWorkflowStep(jobId, 'Start site on localhost')?.run ?? '';
+
+    expect(run).toContain('next start -H 127.0.0.1 -p 3001');
+    expect(run).toMatch(/scripts\/dast-vercel-headers-proxy\.mjs"? vercel\.json 3000 3001/u);
+  }
+});
+
 test('the demo is served with its vercel.json headers, not a bare preview server', () => {
   const run = getWorkflowStep(DEMO_JOB, 'Start demo on localhost')?.run ?? '';
 
