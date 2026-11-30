@@ -12,6 +12,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - Pin Alpine libexpat to 2.11.0-r0. Alpine replaced 2.10.0-r0 in the v3.24 repository, which broke every image build with a `libexpat-2.11.0-r0: breaks: world[libexpat=2.10.0-r0]` error.
 
+- Registry URLs can no longer carry credentials. The `url` option of the custom, Artifactory, Codeberg, Forgejo, Gitea, Harbor and Nexus registries, and the `url` and `authurl` options of the GitLab and Mau registries, now reject a `user:password@` section and name the login, password, auth and token options as the place for credentials. As a second layer, registry configuration is stripped of any URL credentials before it is written to the startup log, returned by the registry and debug APIs, or kept in the browser's last-known cache, and credentials already stored in a container's registry URL are removed at startup. A registry whose URL still carries credentials needs them moved to the dedicated options, and any credential that was embedded in a URL should be rotated.
+
 ## [1.8.0-rc.17] - 2026-11-21
 
 > [!WARNING]

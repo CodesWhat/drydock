@@ -4,6 +4,7 @@ import { byString, byValues } from 'sort-es';
 import type { RegistryState } from '../registry/index.js';
 import * as registry from '../registry/index.js';
 import { redactTriggerConfigurationInfrastructureDetails } from '../registry/trigger-config-redaction.js';
+import { redactUrlCredentialsDeep } from '../util/url-credentials.js';
 import { normalizeLimitOffsetPagination } from './container/request-helpers.js';
 import { sendErrorResponse } from './error-response.js';
 import { scoped } from './route-scopes.js';
@@ -70,10 +71,12 @@ export function mapComponentToItem(
     typeof component.maskConfiguration === 'function'
       ? component.maskConfiguration()
       : component.configuration;
-  const sanitizedConfiguration =
-    kind === 'trigger'
-      ? redactTriggerConfigurationInfrastructureDetails(configuration)
-      : configuration;
+  let sanitizedConfiguration = configuration;
+  if (kind === 'trigger') {
+    sanitizedConfiguration = redactTriggerConfigurationInfrastructureDetails(configuration);
+  } else if (kind === 'registry') {
+    sanitizedConfiguration = redactUrlCredentialsDeep(configuration);
+  }
 
   const item: ApiComponent = {
     id: key,
