@@ -267,6 +267,17 @@ describe('ContainerUpdateExecutor', () => {
       'Failed to stop stale container temp during recovery (stop failed)',
     );
 
+    const slowContainer = {
+      stop: vi.fn().mockResolvedValue(undefined),
+      remove: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.spyOn(executor, 'inspectContainerByIdentifier').mockResolvedValueOnce({
+      container: slowContainer,
+      inspection: { State: { Running: true }, Config: { StopTimeout: 75 } },
+    });
+    await expect(executor.stopAndRemoveContainerBestEffort({}, 'temp', log)).resolves.toBe(true);
+    expect(slowContainer.stop).toHaveBeenCalledWith({ t: 75 });
+
     const stoppedContainer = {
       stop: vi.fn(),
       remove: vi.fn().mockRejectedValue(new Error('remove failed')),
@@ -1304,7 +1315,13 @@ describe('ContainerUpdateExecutor', () => {
 
     await expect(executor.execute(context, createContainer(), log)).resolves.toBe(true);
 
-    expect(executor.stopContainer).toHaveBeenCalled();
+    expect(executor.stopContainer).toHaveBeenCalledWith(
+      context.currentContainer,
+      expect.any(String),
+      context.currentContainerSpec.Id,
+      log,
+      context.currentContainerSpec,
+    );
     expect(executor.startContainer).toHaveBeenCalledWith(context.newContainer, 'web', log);
     expect(executor.waitForContainerHealthy).toHaveBeenCalledWith(
       context.newContainer,

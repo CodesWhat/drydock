@@ -3638,6 +3638,7 @@ describe('executeContainerUpdate', () => {
       tempName,
       'old-container-id',
       logContainer,
+      context.currentContainerSpec,
     );
     expect(docker.startContainer).toHaveBeenCalledWith(
       context._mockNewContainer,
@@ -3890,6 +3891,7 @@ describe('executeContainerUpdate', () => {
       tempName,
       'old-container-id',
       logContainer,
+      context.currentContainerSpec,
     );
     expect(context._mockNewContainer.stop).toHaveBeenCalled();
     expect(context._mockNewContainer.remove).toHaveBeenCalledWith({ force: true });
