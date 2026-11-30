@@ -4176,8 +4176,11 @@ describe('AgentClient', () => {
 
       test.each([
         ['another agent row sharing the scoped id', { agent: 'test-agent-x' }],
-        ['a row for a different container', { containerName: 'other-container' }],
-        ['a non-update operation kind', { kind: 'rollback' }],
+        [
+          'a row for a different container',
+          { agent: 'test-agent', containerName: 'other-container' },
+        ],
+        ['a non-update operation kind', { agent: 'test-agent', kind: 'rollback' }],
         ['a row with no owning agent', { agent: undefined }],
       ])('rejects %s', async (_label, overrides) => {
         // Scoped-id collision: both the raw and the scoped form resolve to the foreign row.
