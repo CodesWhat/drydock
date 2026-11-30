@@ -479,6 +479,28 @@ describe('Notification Outbox Router', () => {
       expect(body.status).toBe('pending');
     });
 
+    test('still lets an API key holding only triggers:test retry a dead-letter entry', () => {
+      outboxRouter.init();
+      const handler = mockRouter.post.mock.calls.find((c) => c[0] === '/:id/retry')[1];
+      const res = createMockResponse();
+
+      handler(
+        {
+          params: { id: 'entry-1' },
+          principal: {
+            kind: 'api-key',
+            username: 'notify-bot',
+            keyId: 'k1',
+            scopes: ['triggers:test'],
+          },
+        },
+        res,
+      );
+
+      expect(mockRequeueDeadLetterEntry).toHaveBeenCalledWith('entry-1');
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
     test('returns 404 when entry not found or not dead-letter', () => {
       outboxRouter.init();
       const handler = mockRouter.post.mock.calls.find((c) => c[0] === '/:id/retry')[1];
@@ -517,6 +539,46 @@ describe('Notification Outbox Router', () => {
       handler({ params: { id: 'entry-1' } }, res);
 
       expect(mockGetOutboxEntry).toHaveBeenCalledWith('entry-1');
+      expect(mockRemoveOutboxEntry).toHaveBeenCalledWith('entry-1');
+      expect(res.status).toHaveBeenCalledWith(204);
+    });
+
+    test('refuses an API key that only holds triggers:test and leaves the entry queued', () => {
+      outboxRouter.init();
+      const handler = mockRouter.delete.mock.calls.find((c) => c[0] === '/:id')[1];
+      const res = createMockResponse();
+
+      handler(
+        {
+          params: { id: 'entry-1' },
+          principal: {
+            kind: 'api-key',
+            username: 'notify-bot',
+            keyId: 'k1',
+            scopes: ['triggers:test'],
+          },
+        },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(mockGetOutboxEntry).not.toHaveBeenCalled();
+      expect(mockRemoveOutboxEntry).not.toHaveBeenCalled();
+    });
+
+    test('lets an admin API key remove an entry', () => {
+      outboxRouter.init();
+      const handler = mockRouter.delete.mock.calls.find((c) => c[0] === '/:id')[1];
+      const res = createMockResponse();
+
+      handler(
+        {
+          params: { id: 'entry-1' },
+          principal: { kind: 'api-key', username: 'ops', keyId: 'k2', scopes: ['admin'] },
+        },
+        res,
+      );
+
       expect(mockRemoveOutboxEntry).toHaveBeenCalledWith('entry-1');
       expect(res.status).toHaveBeenCalledWith(204);
     });

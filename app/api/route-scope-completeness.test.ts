@@ -36,7 +36,7 @@ const EXPECTED_ROUTE_SCOPES = [
   'DELETE /api/v1/group-policies/:id → admin',
   'DELETE /api/v1/icons/cache → admin',
   'DELETE /api/v1/label-overrides/:overrideId → admin',
-  'DELETE /api/v1/notifications/outbox/:id → triggers:test',
+  'DELETE /api/v1/notifications/outbox/:id → admin',
   'DELETE /api/v1/notifications/silences/:id → admin',
   'DELETE /api/v1/portwing/keys/:keyId → session-only',
   'GET /api/v1/actions → read',

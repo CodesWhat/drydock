@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Discarding a queued notification (`DELETE /api/v1/notifications/outbox/:id`) now needs the `admin` API key scope. Before, a key holding only `triggers:test` could delete pending or dead-letter outbox entries, which also suppressed their delivery. `triggers:test` still covers firing a notification trigger and retrying a dead-letter entry.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

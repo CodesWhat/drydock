@@ -225,6 +225,6 @@ export function init() {
   router.use(nocache());
   router.get('/', scoped('read', getOutboxEntries));
   router.post('/:id/retry', scoped('triggers:test', retryOutboxEntry));
-  router.delete('/:id', scoped('triggers:test', deleteOutboxEntry));
+  router.delete('/:id', scoped('admin', deleteOutboxEntry));
   return router;
 }
