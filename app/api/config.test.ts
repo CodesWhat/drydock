@@ -177,6 +177,13 @@ function unreadRequest(principal: unknown) {
   };
 }
 
+const ANONYMOUS_PRINCIPAL = { kind: 'anonymous', username: 'anonymous' };
+const ANONYMOUS_REFUSAL = {
+  error:
+    'Anonymous access cannot change the configuration file. Sign in as a named user and try again.',
+  details: { reason: 'anonymous-enrollment' },
+};
+
 describe('Config Router', () => {
   test('action editor keeps shared limiters and session-only/admin boundaries', async () => {
     configRouter.init();
@@ -1723,6 +1730,69 @@ describe('Config Router', () => {
       });
       expect(contractValidation.valid).toBe(true);
       expect(contractValidation.errors).toStrictEqual([]);
+    });
+  });
+
+  describe('anonymous access', () => {
+    test.each(['auth', 'AUTH', 'server', 'banana', ''])(
+      'cannot write the %j section: 403 with the reason, before the body is read, nothing written or audited',
+      async (section) => {
+        configRouter.init();
+        const res = createResponse();
+
+        await getPutHandler('/:section')(
+          {
+            principal: ANONYMOUS_PRINCIPAL,
+            params: { section },
+            get body(): never {
+              throw new Error('the body was read');
+            },
+          },
+          res,
+        );
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(res.json).toHaveBeenCalledWith(ANONYMOUS_REFUSAL);
+        expect(mockWriteConfigurationSection).not.toHaveBeenCalled();
+        expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+        expect(
+          validateOpenApiJsonResponse({
+            path: '/api/v1/config/{section}',
+            method: 'put',
+            statusCode: '403',
+            payload: (res.json as any).mock.calls[0][0],
+          }),
+        ).toEqual({ valid: true, errors: [] });
+      },
+    );
+
+    test.each(['watchers', 'triggers', 'actions'] as const)(
+      'cannot save through the %s editor: 403 with the reason, nothing written or audited',
+      async (editor) => {
+        configRouter.init();
+        const res = createResponse();
+
+        await getPatchHandler(`/editor/${editor}`)(unreadRequest(ANONYMOUS_PRINCIPAL), res);
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(res.json).toHaveBeenCalledWith(ANONYMOUS_REFUSAL);
+        expect(mockWatcherEdits).not.toHaveBeenCalled();
+        expect(mockTriggerEdits).not.toHaveBeenCalled();
+        expect(mockActionEdits).not.toHaveBeenCalled();
+        expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+      },
+    );
+
+    test('can still read the configuration', async () => {
+      configRouter.init();
+      const res = createResponse();
+
+      await getHandler('/:section')(
+        { params: { section: 'server' }, principal: ANONYMOUS_PRINCIPAL },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(200);
     });
   });
 

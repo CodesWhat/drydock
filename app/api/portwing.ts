@@ -7,6 +7,7 @@
  */
 import express, { type Request, type Response } from 'express';
 import * as agentKeys from '../store/agent-keys.js';
+import { refuseAnonymousEnrollment } from './anonymous-enrollment.js';
 import { sendErrorResponse } from './error-response.js';
 import { sanitizeApiError } from './helpers.js';
 import { disconnectByKeyId } from './portwing-ws.js';
@@ -39,9 +40,13 @@ router.get(
 router.post(
   '/keys',
   scoped(SESSION_ONLY, (req: Request, res: Response) => {
-    // An agent key keeps working after a factor reset, so a session that
-    // signed in with a recovery code cannot register one.
-    if (refuseRecoveryAssuranceSession(req, res, 'register agent keys')) {
+    // An agent key keeps working after anonymous access is switched off, and
+    // after a factor reset, so neither an anonymous caller nor a session that
+    // signed in with a recovery code can register one.
+    if (
+      refuseAnonymousEnrollment(req, res, 'register agent keys') ||
+      refuseRecoveryAssuranceSession(req, res, 'register agent keys')
+    ) {
       return;
     }
 
