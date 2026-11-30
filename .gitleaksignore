@@ -228,7 +228,7 @@ app/debug/redact.test.ts:generic-api-key:74
 app/registries/BaseRegistry.test.ts:generic-api-key:3549
 app/registries/BaseRegistry.test.ts:generic-api-key:3550
 app/registries/providers/custom/Custom.test.ts:generic-api-key:111
-app/registries/providers/custom/Custom.test.ts:generic-api-key:221
+app/registries/providers/custom/Custom.test.ts:generic-api-key:198
 app/registries/providers/shared/basicAuthConfigurationSchema.test.ts:generic-api-key:102
 app/registries/providers/shared/basicAuthConfigurationSchema.test.ts:generic-api-key:116
 app/registries/providers/shared/basicAuthConfigurationSchema.test.ts:generic-api-key:129
