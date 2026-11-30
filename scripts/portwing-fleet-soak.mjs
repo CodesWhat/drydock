@@ -276,6 +276,11 @@ const evidence = {
     slowConsumerReconnects: 0,
     reconnectStorms: 0,
     reconnectsObserved: 0,
+    requestTimeoutCapableAgents: 0,
+    cancelCapableAgents: 0,
+    hintedRequests: 0,
+    cancelledStreams: 0,
+    requestsAfterCancel: 0,
   },
   resources: {
     controllerHeap: {},
@@ -449,6 +454,50 @@ async function run() {
     closeAdapterSessions(agent.edgeAdapter, sessionIds);
   }
 
+  // dd:request-timeout and dd:cancel against real Portwing processes. The
+  // mock Docker has no stop or wait route, so the 60 s stop and 90 s wait cases
+  // need slow routes there first; until then this covers what it can serve: a
+  // hinted round trip, and an abandoned event stream that must be cancelled
+  // on the agent and leave it usable. An older binary that advertises neither
+  // capability passes both checks trivially, and the counts say so.
+  const hintCapableAgents = getAgents().filter(
+    (agent) => agent.edgeAdapter?.supportsRequestTimeout,
+  );
+  const cancelCapableAgents = getAgents().filter((agent) => agent.edgeAdapter?.supportsCancel);
+  evidence.phases.requestTimeoutCapableAgents = hintCapableAgents.length;
+  evidence.phases.cancelCapableAgents = cancelCapableAgents.length;
+  for (const agent of hintCapableAgents) {
+    const response = await agent.edgeAdapter.sendRequest('GET', '/containers/json', {}, undefined, {
+      timeoutMs: 60_000,
+    });
+    if (response?.statusCode === 200) {
+      evidence.phases.hintedRequests += 1;
+    }
+  }
+  for (const agent of cancelCapableAgents) {
+    const adapter = agent.edgeAdapter;
+    const abandon = new AbortController();
+    const stream = adapter
+      .sendStreamRequest('GET', '/events', {}, undefined, { signal: abandon.signal })
+      .catch((error) => error);
+    await waitFor(`event stream header on ${agent.name}`, () =>
+      [...adapter.pendingRequests.values()].some((pending) => pending.statusCode === 200),
+    );
+    abandon.abort();
+    const outcome = await stream;
+    await waitFor(
+      `cancelled stream to leave no pending request on ${agent.name}`,
+      () => adapter.pendingRequests.size === 0,
+    );
+    if (outcome?.name === 'AbortError') {
+      evidence.phases.cancelledStreams += 1;
+    }
+    const after = await adapter.sendRequest('GET', '/containers/json', {}, undefined);
+    if (after?.statusCode === 200) {
+      evidence.phases.requestsAfterCancel += 1;
+    }
+  }
+
   const slowAgentName = 'fleet-agent-0';
   const slowAgent = getAgents().find((agent) => agent.name === slowAgentName);
   if (!slowAgent) {
@@ -580,6 +629,17 @@ async function run() {
     'sustained concurrent exec completed',
     evidence.phases.execOutputFrames >= options.agents * options.execPerAgent,
     `${evidence.phases.execOutputFrames} output frames across ${evidence.phases.execSessionsStarted} sessions`,
+  );
+  recordAssertion(
+    'hinted requests round-trip on request-timeout capable agents',
+    evidence.phases.hintedRequests === evidence.phases.requestTimeoutCapableAgents,
+    `${evidence.phases.hintedRequests}/${evidence.phases.requestTimeoutCapableAgents} agents advertising dd:request-timeout`,
+  );
+  recordAssertion(
+    'abandoned streams are cancelled and leave the agent usable',
+    evidence.phases.cancelledStreams === evidence.phases.cancelCapableAgents &&
+      evidence.phases.requestsAfterCancel === evidence.phases.cancelCapableAgents,
+    `${evidence.phases.cancelledStreams} cancelled, ${evidence.phases.requestsAfterCancel} served afterwards, ${evidence.phases.cancelCapableAgents} agents advertising dd:cancel`,
   );
   recordAssertion(
     'short pause backpressured without reconnect',

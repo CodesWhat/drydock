@@ -15,7 +15,10 @@ import { emitAgentConnected, emitAgentDisconnected } from '../event/index.js';
 import * as registry from '../registry/index.js';
 import * as ids from '../util/uuid.js';
 import { AgentClient } from './AgentClient.js';
-import { AgentRequestTimeoutError } from './AgentRequestTimeoutError.js';
+import {
+  AgentRequestCancelledError,
+  AgentRequestTimeoutError,
+} from './AgentRequestTimeoutError.js';
 import { AgentResponseTooLargeError } from './AgentResponseTooLargeError.js';
 import { checkAgentVersion } from './agent-version-alerts.js';
 import {
@@ -4468,6 +4471,334 @@ describe('EdgeAgentAdapter — request timeout hint and cancel capabilities', ()
     }
     expect(ws.sentMessages).toHaveLength(before);
     expect(adapter['pendingRequests'].size).toBe(0);
+  });
+});
+
+describe('EdgeAgentAdapter — abort signal, stream edge cases and shutdown', () => {
+  afterEach(() => vi.useRealTimers());
+
+  function capAdapter(capabilities: string[]) {
+    const { client, ws } = createAdapter();
+    const adapter = new EdgeAgentAdapter(client, ws, { capabilities });
+    return { adapter, ws };
+  }
+  const frames = (ws: { sentMessages: string[] }) => ws.sentMessages.map((m) => JSON.parse(m));
+  const reply = (adapter: EdgeAgentAdapter, type: string, data: Record<string, unknown>) =>
+    adapter['onMessage'](JSON.stringify({ type, data }));
+
+  test('error frame code cancelled maps to AgentRequestCancelledError', async () => {
+    const { adapter, ws } = capAdapter([]);
+    const promise = adapter.sendRequest('GET', '/containers/json');
+    const requestId = frames(ws)[0].data.requestId;
+    await reply(adapter, 'error', { requestId, code: 'cancelled', message: 'request cancelled' });
+    const error = await promise.catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AgentRequestCancelledError);
+    expect((error as AgentRequestCancelledError).code).toBe('cancelled');
+  });
+
+  test('stream_end with reason cancelled rejects the pending stream', async () => {
+    const { adapter, ws } = capAdapter([]);
+    const promise = adapter.sendStreamRequest('GET', '/events');
+    const requestId = frames(ws)[0].data.requestId;
+    await reply(adapter, 'response', { requestId, statusCode: 200, isStream: true });
+    await reply(adapter, 'stream', { requestId, data: Buffer.from('chunk').toString('base64') });
+    await reply(adapter, 'stream_end', { requestId, reason: 'cancelled' });
+    expect(await promise.catch((e: unknown) => e)).toBeInstanceOf(AgentRequestCancelledError);
+    expect(adapter['pendingRequests'].size).toBe(0);
+  });
+
+  test('a normal stream_end still resolves with the assembled body', async () => {
+    const { adapter, ws } = capAdapter([]);
+    const promise = adapter.sendStreamRequest('GET', '/events');
+    const requestId = frames(ws)[0].data.requestId;
+    await reply(adapter, 'response', { requestId, statusCode: 200, isStream: true });
+    await reply(adapter, 'stream', { requestId, data: Buffer.from('chunk').toString('base64') });
+    await reply(adapter, 'stream_end', { requestId, reason: 'complete' });
+    await expect(promise).resolves.toMatchObject({ complete: true, body: Buffer.from('chunk') });
+  });
+
+  test('every stream inactivity timeout rejects with a typed timeout error', async () => {
+    vi.useFakeTimers();
+    const { adapter, ws } = capAdapter(['dd:cancel']);
+    const outcomes: Promise<unknown>[] = [];
+
+    outcomes.push(adapter.sendStreamRequest('GET', '/events').catch((e: unknown) => e));
+    await vi.advanceTimersByTimeAsync(30_001);
+
+    outcomes.push(adapter.sendStreamRequest('GET', '/events').catch((e: unknown) => e));
+    const secondId = frames(ws).filter((f) => f.type === 'request')[1].data.requestId;
+    await reply(adapter, 'response', { requestId: secondId, isStream: true });
+    await vi.advanceTimersByTimeAsync(30_001);
+
+    outcomes.push(adapter.sendStreamRequest('GET', '/events').catch((e: unknown) => e));
+    const thirdId = frames(ws).filter((f) => f.type === 'request')[2].data.requestId;
+    await reply(adapter, 'stream', { requestId: thirdId, data: 'AA==' });
+    await vi.advanceTimersByTimeAsync(30_001);
+
+    for (const error of await Promise.all(outcomes)) {
+      expect(error).toBeInstanceOf(AgentRequestTimeoutError);
+      expect((error as Error).message).toMatch(/Stream request .* timed out after 30000ms/);
+    }
+    expect(frames(ws).filter((f) => f.type === 'dd:cancel')).toHaveLength(3);
+    expect(adapter['pendingRequests'].size).toBe(0);
+  });
+
+  test('an oversized stream response cancels with reason client-abort', async () => {
+    const { adapter, ws } = capAdapter(['dd:cancel']);
+    const promise = adapter.sendStreamRequest('GET', '/events');
+    const rejected = expect(promise).rejects.toThrow('response limit');
+    const requestId = frames(ws)[0].data.requestId;
+    adapter['pendingRequests'].get(`stream:${requestId}`)!.streamBytes = 100 * 1024 * 1024;
+    await reply(adapter, 'stream', { requestId, data: 'AA==' });
+    await rejected;
+    expect(frames(ws).filter((f) => f.type === 'dd:cancel')).toEqual([
+      { type: 'dd:cancel', data: { requestId, reason: 'client-abort' } },
+    ]);
+  });
+
+  test('a controller timeout still cancels with reason timeout', async () => {
+    vi.useFakeTimers();
+    const { adapter, ws } = capAdapter(['dd:cancel']);
+    const result = adapter.sendRequest('GET', '/containers/json').catch((e: unknown) => e);
+    const requestId = frames(ws)[0].data.requestId;
+    await vi.advanceTimersByTimeAsync(30_000);
+    await result;
+    expect(frames(ws).filter((f) => f.type === 'dd:cancel')).toEqual([
+      { type: 'dd:cancel', data: { requestId, reason: 'timeout' } },
+    ]);
+  });
+
+  test('caller abort drops the request, sends dd:cancel once and rejects with the reason', async () => {
+    const { adapter, ws } = capAdapter(['dd:cancel', 'dd:request-timeout']);
+    const controller = new AbortController();
+    const result = adapter.sendRequest('POST', '/containers/x/wait', {}, undefined, {
+      timeoutMs: 900_000,
+      signal: controller.signal,
+    });
+    const requestId = frames(ws)[0].data.requestId;
+    const reason = new Error('autoremove timeout');
+    controller.abort(reason);
+    await expect(result).rejects.toBe(reason);
+    controller.abort(reason);
+    expect(frames(ws).filter((f) => f.type === 'dd:cancel')).toEqual([
+      { type: 'dd:cancel', data: { requestId, reason: 'client-abort' } },
+    ]);
+    expect(adapter['pendingRequests'].size).toBe(0);
+    // A response that raced the cancel is dropped silently.
+    await expect(reply(adapter, 'response', { requestId, statusCode: 200 })).resolves.toBe(
+      undefined,
+    );
+  });
+
+  test('a non-Error abort reason becomes an AbortError', async () => {
+    const { adapter } = capAdapter([]);
+    const controller = new AbortController();
+    const result = adapter.sendRequest('GET', '/containers/json', {}, undefined, {
+      signal: controller.signal,
+    });
+    controller.abort('stop');
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  test('an already aborted signal rejects before anything is sent', async () => {
+    const { adapter, ws } = capAdapter(['edge-request-body-stream']);
+    const controller = new AbortController();
+    controller.abort();
+    const options = { signal: controller.signal };
+    await expect(
+      adapter.sendRequest('GET', '/containers/json', {}, undefined, options),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(
+      adapter.sendStreamRequest('GET', '/events', {}, undefined, options),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(
+      adapter.sendRequest('POST', '/images/load', {}, Buffer.from([1]), options),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(ws.send).not.toHaveBeenCalled();
+    expect(adapter['pendingRequests'].size).toBe(0);
+    expect(adapter['uploadingBytes']).toBe(0);
+  });
+
+  test('abort after the request settled sends nothing', async () => {
+    const { adapter, ws } = capAdapter(['dd:cancel']);
+    const controller = new AbortController();
+    const result = adapter.sendRequest('GET', '/containers/json', {}, undefined, {
+      signal: controller.signal,
+    });
+    await reply(adapter, 'response', { requestId: frames(ws)[0].data.requestId, statusCode: 200 });
+    await result;
+    controller.abort();
+    expect(frames(ws).filter((f) => f.type === 'dd:cancel')).toHaveLength(0);
+  });
+
+  test('abort of a pending stream sends dd:cancel and clears its timer', async () => {
+    vi.useFakeTimers();
+    const { adapter, ws } = capAdapter(['dd:cancel']);
+    const controller = new AbortController();
+    const result = adapter.sendStreamRequest('GET', '/events', {}, undefined, {
+      signal: controller.signal,
+    });
+    const requestId = frames(ws)[0].data.requestId;
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(frames(ws).filter((f) => f.type === 'dd:cancel')).toEqual([
+      { type: 'dd:cancel', data: { requestId, reason: 'client-abort' } },
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('abort never sends dd:cancel to an agent that did not advertise it', async () => {
+    const { adapter, ws } = capAdapter([]);
+    const controller = new AbortController();
+    const result = adapter.sendRequest('GET', '/containers/json', {}, undefined, {
+      signal: controller.signal,
+    });
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(frames(ws).filter((f) => f.type === 'dd:cancel')).toHaveLength(0);
+  });
+
+  test('a timed-out request detaches its abort listener', async () => {
+    vi.useFakeTimers();
+    const { adapter } = capAdapter(['dd:cancel']);
+    const controller = new AbortController();
+    const removeSpy = vi.spyOn(controller.signal, 'removeEventListener');
+    const result = adapter
+      .sendRequest('GET', '/containers/json', {}, undefined, { signal: controller.signal })
+      .catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await result;
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function));
+  });
+
+  test('a failed request frame cleans up and detaches the abort listener', async () => {
+    const { adapter, ws } = capAdapter(['dd:cancel']);
+    const controller = new AbortController();
+    vi.mocked(ws.send).mockImplementationOnce(() => {
+      throw new Error('send failed');
+    });
+    await expect(
+      adapter.sendRequest('GET', '/containers/json', {}, undefined, { signal: controller.signal }),
+    ).rejects.toThrow('send failed');
+    controller.abort();
+    expect(adapter['pendingRequests'].size).toBe(0);
+  });
+
+  describe('streamed uploads', () => {
+    function uploadAdapter(capabilities = ['edge-request-body-stream', 'dd:cancel']) {
+      const { client, ws } = createAdapter();
+      const adapter = new EdgeAgentAdapter(client, ws, { capabilities });
+      const callbacks: Array<(error?: Error) => void> = [];
+      vi.mocked(ws.send).mockImplementation((data, callback) => {
+        ws.sentMessages.push(data);
+        if (callback) callbacks.push(callback);
+      });
+      return { adapter, ws, callbacks };
+    }
+
+    test('abort during the upload drops it and sends dd:cancel', async () => {
+      const { adapter, ws } = uploadAdapter();
+      const controller = new AbortController();
+      const result = adapter.sendRequest('POST', '/images/load', {}, Buffer.from([1]), {
+        signal: controller.signal,
+      });
+      const requestId = frames(ws)[0].data.requestId;
+      controller.abort();
+      await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+      expect(frames(ws).map((f) => f.type)).toEqual(['request', 'dd:cancel']);
+      expect(frames(ws)[1].data).toEqual({ requestId, reason: 'client-abort' });
+      expect(adapter['uploadingBytes']).toBe(0);
+      expect(adapter['pendingRequests'].size).toBe(0);
+    });
+
+    test('abort without dd:cancel discards the upload with request-cancelled', async () => {
+      const { adapter, ws } = uploadAdapter(['edge-request-body-stream']);
+      const controller = new AbortController();
+      const result = adapter.sendRequest('POST', '/images/load', {}, Buffer.from([1]), {
+        signal: controller.signal,
+      });
+      controller.abort();
+      await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+      expect(frames(ws).map((f) => f.type)).toEqual(['request', 'error']);
+      expect(frames(ws)[1].data.code).toBe('request-cancelled');
+      expect(adapter['uploadingBytes']).toBe(0);
+    });
+
+    test('a response after the upload resolves and detaches the abort listener', async () => {
+      const { adapter, ws, callbacks } = uploadAdapter();
+      const controller = new AbortController();
+      const result = adapter.sendRequest('POST', '/images/load', {}, Buffer.from([1]), {
+        signal: controller.signal,
+      });
+      while (callbacks.length > 0) {
+        callbacks.shift()?.();
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      }
+      await reply(adapter, 'response', {
+        requestId: frames(ws)[0].data.requestId,
+        statusCode: 200,
+      });
+      await expect(result).resolves.toMatchObject({ statusCode: 200 });
+      controller.abort();
+      expect(frames(ws).filter((f) => f.type === 'dd:cancel')).toHaveLength(0);
+    });
+
+    test('aborting a streamed upload after its response header leaves no stray timer', async () => {
+      vi.useFakeTimers();
+      const { adapter, ws, callbacks } = uploadAdapter();
+      const controller = new AbortController();
+      const result = adapter
+        .sendStreamRequest('POST', '/build', {}, Buffer.from([1]), { signal: controller.signal })
+        .catch((e: unknown) => e);
+      while (callbacks.length > 0) {
+        callbacks.shift()?.();
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      }
+      const requestId = frames(ws)[0].data.requestId;
+      await reply(adapter, 'response', { requestId, statusCode: 200, isStream: true });
+      controller.abort();
+      expect(await result).toMatchObject({ name: 'AbortError' });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(frames(ws).filter((f) => f.type === 'dd:cancel')).toEqual([
+        { type: 'dd:cancel', data: { requestId, reason: 'client-abort' } },
+      ]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  describe('shutdown', () => {
+    test('closes the socket with going-away and rejects pending requests', async () => {
+      const { adapter, ws } = capAdapter(['dd:cancel', 'dd:request-timeout']);
+      adapter.activate();
+      const pending = adapter
+        .sendRequest('POST', '/containers/x/wait', {}, undefined, { timeoutMs: 900_000 })
+        .catch((e: unknown) => e);
+
+      adapter.shutdown();
+
+      expect(ws.close).toHaveBeenCalledWith(1001, 'controller shutting down');
+      expect(((await pending) as Error).message).toBe('connection closed');
+      // No per-request dd:cancel on shutdown: the connection close cancels everything.
+      expect(frames(ws).some((f) => f.type === 'dd:cancel')).toBe(false);
+      await adapter.onDisconnect();
+    });
+
+    test('skips agent removal, component cleanup and the agentDisconnected event', async () => {
+      const { adapter, ws } = capAdapter([]);
+      adapter.activate();
+      adapter['connected'] = true;
+      vi.mocked(registry.deregisterAgentComponents).mockClear();
+      vi.mocked(manager.removeAgent).mockClear();
+      vi.mocked(emitAgentDisconnected).mockClear();
+
+      adapter.shutdown();
+      await adapter.onDisconnect();
+
+      expect(ws.close).toHaveBeenCalledWith(1001, 'controller shutting down');
+      expect(registry.deregisterAgentComponents).not.toHaveBeenCalled();
+      expect(manager.removeAgent).not.toHaveBeenCalled();
+      expect(emitAgentDisconnected).not.toHaveBeenCalled();
+    });
   });
 });
 

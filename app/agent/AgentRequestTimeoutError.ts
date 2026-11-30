@@ -6,7 +6,13 @@
  */
 export const AGENT_REQUEST_TIMEOUT_CODE = 'request_timeout';
 
-const AGENT_REQUEST_TIMEOUT_MESSAGE =
+/** The `reason` PortwingDockerBridge puts in the JSON body of its 504 for a request timeout. */
+const BRIDGE_REQUEST_TIMEOUT_REASON = 'request-timeout';
+
+/** Portwing's stable code on an `error` frame or `stream_end` for a request the agent cancelled. */
+export const AGENT_REQUEST_CANCELLED_CODE = 'cancelled';
+
+export const AGENT_REQUEST_TIMEOUT_MESSAGE =
   'The agent timed out waiting for Docker. The operation may still have completed; check the container state before retrying.';
 
 export class AgentRequestTimeoutError extends Error {
@@ -16,4 +22,35 @@ export class AgentRequestTimeoutError extends Error {
     super(message ? `${message}. ${AGENT_REQUEST_TIMEOUT_MESSAGE}` : AGENT_REQUEST_TIMEOUT_MESSAGE);
     this.name = 'AgentRequestTimeoutError';
   }
+}
+
+export class AgentRequestCancelledError extends Error {
+  readonly code = AGENT_REQUEST_CANCELLED_CODE;
+
+  constructor(message?: string) {
+    super(message || 'request cancelled');
+    this.name = 'AgentRequestCancelledError';
+  }
+}
+
+/**
+ * True for the typed error, and for the docker-modem error a controller-side
+ * Docker client throws after the Portwing bridge answered `request_timeout`.
+ */
+export function isAgentRequestTimeoutError(error: unknown): boolean {
+  if (error instanceof AgentRequestTimeoutError) {
+    return true;
+  }
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const { code, json } = error as { code?: unknown; json?: unknown };
+  if (code === AGENT_REQUEST_TIMEOUT_CODE) {
+    return true;
+  }
+  if (json === null || typeof json !== 'object') {
+    return false;
+  }
+  const { reason } = json as { reason?: unknown };
+  return reason === AGENT_REQUEST_TIMEOUT_CODE || reason === BRIDGE_REQUEST_TIMEOUT_REASON;
 }

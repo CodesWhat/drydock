@@ -97,6 +97,7 @@ describe('PortwingDockerBridge', () => {
         '/version',
         expect.any(Object),
         undefined,
+        { signal: expect.any(AbortSignal) },
       );
     } finally {
       await bridge.stop();
@@ -173,6 +174,7 @@ describe('PortwingDockerBridge', () => {
           'x-registry-auth': 'registry-token',
         }),
         Buffer.from('{"Image":"nginx:latest"}'),
+        { signal: expect.any(AbortSignal) },
       );
       expect(requestDockerApi.mock.calls[0][2]).not.toHaveProperty('authorization');
     } finally {
@@ -419,6 +421,61 @@ describe('PortwingDockerBridge', () => {
     },
   );
 
+  test('cancels the remote request when the Docker client goes away mid-flight', async () => {
+    const started = deferred<AbortSignal>();
+    const requestDockerApi = vi.fn(
+      (_method: string, _target: string, _headers: unknown, _body: unknown, options: any) => {
+        started.resolve(options.signal);
+        return new Promise<never>((_resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(new Error('aborted')), {
+            once: true,
+          });
+        });
+      },
+    );
+    const bridge = new PortwingDockerBridge({ requestDockerApi });
+    const endpoint = await bridge.start();
+    const controller = new AbortController();
+
+    try {
+      const pending = fetch(`${endpoint.baseUrl}/v1.44/containers/c1/wait`, {
+        method: 'POST',
+        headers: { authorization: endpoint.authorization },
+        signal: controller.signal,
+      }).catch((error: unknown) => error);
+      const signal = await started.promise;
+      expect(signal.aborted).toBe(false);
+      controller.abort();
+      await pending;
+      await vi.waitFor(() => expect(signal.aborted).toBe(true));
+    } finally {
+      await bridge.stop();
+    }
+  });
+
+  test('a finished request leaves nothing listening for a later close', async () => {
+    const signals: AbortSignal[] = [];
+    const requestDockerApi = vi.fn(
+      (_method: string, _target: string, _headers: unknown, _body: unknown, options: any) => {
+        signals.push(options.signal);
+        return Promise.resolve({ statusCode: 204, headers: {}, body: Buffer.alloc(0) });
+      },
+    );
+    const bridge = new PortwingDockerBridge({ requestDockerApi });
+    const endpoint = await bridge.start();
+
+    try {
+      await fetch(`${endpoint.baseUrl}/v1.44/containers/c1/start`, {
+        method: 'POST',
+        headers: { authorization: endpoint.authorization },
+      });
+      await bridge.stop();
+      expect(signals[0].aborted).toBe(false);
+    } finally {
+      await bridge.stop();
+    }
+  });
+
   test('classifies an invalid upstream status as a bad upstream response', async () => {
     const requestDockerApi = vi
       .fn()
@@ -498,6 +555,7 @@ describe('PortwingDockerBridge', () => {
         '/v1.44/info',
         expect.objectContaining({ 'set-cookie': 'one=1, two=2' }),
         undefined,
+        { signal: expect.any(AbortSignal) },
       );
 
       const readBody = bridge as unknown as {
@@ -535,6 +593,8 @@ describe('PortwingDockerBridge', () => {
       end: vi.fn(),
       writeHead: vi.fn(),
       destroy: vi.fn(),
+      once: vi.fn(),
+      off: vi.fn(),
     } as unknown as ServerResponse;
 
     try {
@@ -542,7 +602,9 @@ describe('PortwingDockerBridge', () => {
         handle: (request: IncomingMessage, response: ServerResponse) => Promise<void>;
       };
       await internal.handle(request, response);
-      expect(requestDockerApi).toHaveBeenCalledWith('GET', '/', {}, undefined);
+      expect(requestDockerApi).toHaveBeenCalledWith('GET', '/', {}, undefined, {
+        signal: expect.any(AbortSignal),
+      });
     } finally {
       await bridge.stop();
     }

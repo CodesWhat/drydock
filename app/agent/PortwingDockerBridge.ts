@@ -26,6 +26,7 @@ interface PortwingDockerRequester {
     target: string,
     headers: Record<string, string>,
     body?: Buffer,
+    options?: { signal?: AbortSignal },
   ): Promise<DockerApiProxyResponse>;
 }
 
@@ -231,12 +232,20 @@ export class PortwingDockerBridge {
       return;
     }
 
+    // The Docker client giving up (an aborted wait, a closed socket) cancels the
+    // request on the agent instead of leaving it running there. The listener only
+    // lives while the remote call is in flight, so a close in that window is
+    // always a caller abort.
+    const abort = new AbortController();
+    const onClose = () => abort.abort();
+    res.once('close', onClose);
     try {
       const response = await this.requester.requestDockerApi(
         req.method ?? 'GET',
         req.url ?? '/',
         requestHeaders(req),
         body.length > 0 ? body : undefined,
+        { signal: abort.signal },
       );
       if (
         !Number.isInteger(response.statusCode) ||
@@ -263,6 +272,8 @@ export class PortwingDockerBridge {
         'content-length': String(Buffer.byteLength(payload)),
       });
       res.end(payload);
+    } finally {
+      res.off('close', onClose);
     }
   }
 }

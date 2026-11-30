@@ -398,6 +398,51 @@ function terminateKeySessions(keyId: string): number {
   return count;
 }
 
+/**
+ * Close every live edge session with a going-away code at controller shutdown.
+ * In-flight requests die with their connection, so no per-request dd:cancel is
+ * sent, and the adapters skip the agent-disconnect side effects (audit entry,
+ * notifications). Returns the number of sessions closed.
+ */
+export function closeAllEdgeSessions(): number {
+  let count = 0;
+  for (const adapters of [...liveAdaptersByKeyId.values()]) {
+    for (const adapter of [...adapters.values()]) {
+      adapter.shutdown();
+      count++;
+    }
+  }
+  return count;
+}
+
+const SHUTDOWN_SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
+let shutdownHandlersRegistered = false;
+
+function closeEdgeSessionsOnShutdown(): void {
+  const closed = closeAllEdgeSessions();
+  if (closed > 0) {
+    log.info(`Closed ${closed} edge agent session(s) for controller shutdown`);
+  }
+}
+
+function registerShutdownHandlersIfNeeded(): void {
+  if (shutdownHandlersRegistered) {
+    return;
+  }
+  for (const signal of SHUTDOWN_SIGNALS) {
+    process.on(signal, closeEdgeSessionsOnShutdown);
+  }
+  shutdownHandlersRegistered = true;
+}
+
+/** Exposed for tests to detach the process signal handlers. */
+export function unregisterShutdownHandlersForTesting(): void {
+  for (const signal of SHUTDOWN_SIGNALS) {
+    process.off(signal, closeEdgeSessionsOnShutdown);
+  }
+  shutdownHandlersRegistered = false;
+}
+
 /** Exposed for tests to pre-fill the nonce cache (e.g. to test the >10,000 eviction path). */
 export function fillNonceCacheForTesting(nonces: Map<string, number>): void {
   for (const [k, v] of nonces) {
@@ -585,6 +630,7 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
 
   startNoncePruning();
   startEnrollmentExpirySweeper();
+  registerShutdownHandlersIfNeeded();
   // Reload any bindings persisted by a previous process instance before this
   // gateway accepts its first connection — see the nameToKeyId doc comment.
   // Idempotent: safe to run every time a gateway is (re-)created.

@@ -536,6 +536,14 @@ See the [Gitea registry](/docs/configuration/registries/gitea) page for the full
 
 When the Docker watcher on an agent fails to enumerate containers (e.g. a brief socket-proxy hiccup or Docker daemon restart), the agent suppresses the snapshot emission rather than broadcasting an empty container list. The controller preserves the last-known container state instead of wiping it. The next successful cron cycle restores the accurate state.
 
+### Long Docker operations over Portwing
+
+Portwing times out each blocking Docker call at 30 seconds by default. When an agent advertises `dd:request-timeout`, Drydock sends a per-request timeout hint for the long calls and waits for it. For stop and restart it reads the container's own stop timeout (`StopTimeout`, set by `stop_grace_period` in Compose) and sends it as `t` on the stop and restart container actions, on the stop of the old container during an update, and on dependency restarts. A slow stop is no longer cut off at 30 seconds.
+
+When the agent runs out of time on a Docker call, Drydock reports a typed timeout instead of a generic transport failure. The container start, stop and restart endpoints return `504` with an explanation, and the Docker operation may still finish on the host, so check the container's state before retrying.
+
+Edge agents that advertise `dd:cancel` also stop work the controller gave up on. When the Docker client abandons a request (an aborted `wait`, for example), Drydock sends `dd:cancel` for it. When the controller shuts down it closes every Edge socket with a going-away code instead of cancelling each request, because the closed connection cancels them anyway. This is not an agent disconnect: it writes no `agent-disconnect` audit entry and sends no disconnect notification. Agents reconnect on their normal retry delay.
+
 ### Container list payload
 
 When the controller proxies an update to an agent, it posts to the agent-local `POST /api/triggers/{type}/{name}` route (or `…/batch` for batch updates). Agent-local routes are intentionally unversioned and authenticated with `X-Dd-Agent-Secret`; controller API clients should continue to use the canonical `/api/v1/*` routes. For single-update calls on `docker` and `dockercompose` triggers the controller sends only `{ id, name }` (plus an `operationId` when one is in flight) rather than the full container object, which prevents HTTP 413 errors where full payloads exceeded the agent's 256 KB body cap. Batch update calls (`…/batch`) still send the full container per item, so a very large fleet updated in one batch can still approach that cap.

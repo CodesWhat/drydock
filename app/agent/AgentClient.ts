@@ -1099,6 +1099,7 @@ export class AgentClient {
     target: string,
     headers: Record<string, string> = {},
     body?: Buffer,
+    options: { signal?: AbortSignal } = {},
   ): Promise<DockerApiProxyResponse> {
     if (!target.startsWith('/') || target.startsWith('//') || target.includes('\\')) {
       throw new Error('Docker API request target must be an origin-form path');
@@ -1121,12 +1122,17 @@ export class AgentClient {
           }
         }
       }
+      const streaming = isStreamingDockerTarget(target);
       const hintMs = longRequestTimeoutHintMs(method, target);
       // The adapter only puts the hint on the wire (and extends its timer)
-      // when the agent advertised dd:request-timeout.
-      const extra: [EdgeRequestOptions?] = hintMs === undefined ? [] : [{ timeoutMs: hintMs }];
-      const response = await (isStreamingDockerTarget(target)
-        ? this.edgeAdapter.sendStreamRequest(method, target, headers, edgeBody)
+      // when the agent advertised dd:request-timeout. Streams ignore the hint.
+      const edgeOptions: EdgeRequestOptions = {
+        ...(hintMs === undefined || streaming ? {} : { timeoutMs: hintMs }),
+        ...(options.signal ? { signal: options.signal } : {}),
+      };
+      const extra: [EdgeRequestOptions?] = Object.keys(edgeOptions).length > 0 ? [edgeOptions] : [];
+      const response = await (streaming
+        ? this.edgeAdapter.sendStreamRequest(method, target, headers, edgeBody, ...extra)
         : this.edgeAdapter.sendRequest(method, target, headers, edgeBody, ...extra));
       if (!response || typeof response !== 'object' || Array.isArray(response)) {
         throw new Error('Malformed Docker API response from edge agent');
@@ -1166,6 +1172,7 @@ export class AgentClient {
           : { [TIMEOUT_HINT_HEADER]: String(clampTimeoutHintMs(hintMs)) }),
       },
       responseType: 'arraybuffer',
+      signal: options.signal,
       timeout: requestTimeoutMs,
       maxContentLength: MAX_DOCKER_PROXY_RESPONSE_BYTES,
       maxBodyLength: MAX_DOCKER_PROXY_RESPONSE_BYTES,

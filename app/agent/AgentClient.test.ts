@@ -12115,6 +12115,51 @@ describe('AgentClient', () => {
       });
     });
 
+    describe('abort signal', () => {
+      test('standard mode hands the abort signal to axios', async () => {
+        axios.mockResolvedValue({ status: 200, headers: {}, data: Buffer.alloc(0) });
+        const controller = new AbortController();
+        await client.requestDockerApi('GET', '/v1.44/info', {}, undefined, {
+          signal: controller.signal,
+        });
+        expect((axios.mock.calls[0][0] as { signal?: AbortSignal }).signal).toBe(controller.signal);
+      });
+
+      test('edge mode forwards the signal, with the hint for long calls and none for streams', async () => {
+        const sendRequest = vi.fn().mockResolvedValue({ statusCode: 200, headers: {}, body: '' });
+        const sendStreamRequest = vi
+          .fn()
+          .mockResolvedValue({ statusCode: 200, headers: {}, body: '' });
+        client.edgeAdapter = { sendRequest, sendStreamRequest } as never;
+        const controller = new AbortController();
+        const options = { signal: controller.signal };
+
+        await client.requestDockerApi(
+          'POST',
+          '/v1.44/containers/web/stop?t=60',
+          {},
+          undefined,
+          options,
+        );
+        await client.requestDockerApi('POST', '/v1.44/containers/web/wait', {}, undefined, options);
+        await client.requestDockerApi('GET', '/v1.44/info', {}, undefined, options);
+        await client.requestDockerApi(
+          'POST',
+          '/v1.44/images/create?fromImage=nginx',
+          {},
+          undefined,
+          options,
+        );
+
+        expect(sendRequest.mock.calls.map((call) => call[4])).toEqual([
+          { timeoutMs: 75_000, signal: controller.signal },
+          { timeoutMs: 900_000, signal: controller.signal },
+          { signal: controller.signal },
+        ]);
+        expect(sendStreamRequest.mock.calls[0][4]).toEqual({ signal: controller.signal });
+      });
+    });
+
     describe('connect tracking on standard-mode failures', () => {
       const listen = async (handler: (req: unknown, res: unknown) => void) => {
         const http = await import('node:http');
