@@ -30,3 +30,22 @@ targetRules = ["curl-auth-header"]
 condition = "and"
 paths = ['''^content/docs/.*''']
 regexes = ['''^your-token-here$''']
+
+# Fake fixture values in two provider unit tests: a PagerDuty routing key
+# ('abcdef1234567890') and a Scaleway secret key ('sck-12345678'). The
+# generic-api-key rule flags them because the property names (routingkey,
+# routing_key, secretkey) look like credential assignments. .gitleaksignore
+# pinned these by commit SHA, but squash merges and promotion syncs mint new
+# SHAs for the same lines, so the Secrets job failed again after each one
+# (#1701). condition = "and" requires the exact test file path AND the exact
+# fake value to match, so any other generic-api-key finding in those files,
+# or those values anywhere else, still fires.
+[[allowlists]]
+description = "Fake PagerDuty routing key and Scaleway secret key in provider unit-test fixtures"
+targetRules = ["generic-api-key"]
+condition = "and"
+paths = [
+  '''^app/triggers/providers/pagerduty/Pagerduty\.test\.ts$''',
+  '''^app/registries/providers/scaleway/Scaleway\.test\.ts$''',
+]
+regexes = ['''^(abcdef1234567890|sck-12345678)$''']

@@ -20,7 +20,8 @@ vi.mock('@/composables/useBreakpoints', () => ({
   }),
 }));
 
-vi.mock('@/services/registry', () => ({
+vi.mock('@/services/registry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/registry')>()),
   getAllRegistries: vi.fn(),
   getRegistry: vi.fn(),
 }));
@@ -298,6 +299,52 @@ describe('RegistriesView', () => {
       );
     expect(detailUrl).toBeDefined();
     expect(detailUrl?.classes()).toContain('truncate');
+  });
+
+  it('shows the provider icon and brand-tinted badge for Elastic, Linode, Scaleway and ProGet', async () => {
+    mockGetAllRegistries.mockResolvedValue([
+      makeRegistry({ id: 'r-elastic', name: 'Elastic', type: 'elastic', configuration: {} }),
+      makeRegistry({ id: 'r-linode', name: 'Linode', type: 'linode', configuration: {} }),
+      makeRegistry({ id: 'r-scaleway', name: 'Scaleway', type: 'scaleway', configuration: {} }),
+      makeRegistry({ id: 'r-proget', name: 'ProGet', type: 'proget', configuration: {} }),
+    ]);
+
+    const wrapper = await mountRegistriesView();
+
+    const rows = wrapper.findAll('.data-table-row');
+    const icons = rows.map((row) => row.find('.container-icon-stub').attributes('data-icon'));
+    expect(icons).toEqual(['sh-elastic', 'hl-linode', 'sh-scaleway', 'sh-docker']);
+    expect(rows.map((row) => row.text())).toEqual([
+      expect.stringContaining('Elastic'),
+      expect.stringContaining('Linode'),
+      expect.stringContaining('Scaleway'),
+      expect.stringContaining('ProGet'),
+    ]);
+  });
+
+  it('tints the card badge with the provider brand colour', async () => {
+    preferences.views.registries.mode = 'cards';
+    mockGetAllRegistries.mockResolvedValue([
+      makeRegistry({ id: 'r-elastic', name: 'Elastic', type: 'elastic', configuration: {} }),
+    ]);
+
+    const wrapper = await mountRegistriesCardView();
+
+    const card = wrapper.get('[data-card-id="r-elastic"]');
+    expect(card.get('.container-icon-stub').attributes('data-icon')).toBe('sh-elastic');
+    const badge = card.get('.badge');
+    expect(badge.text()).toBe('Elastic');
+    expect(badge.attributes('style')).toContain('rgba(0, 191, 179');
+  });
+
+  it('falls back to the default Elastic URL when no url is configured', async () => {
+    mockGetAllRegistries.mockResolvedValue([
+      makeRegistry({ id: 'r-elastic', name: 'Elastic', type: 'elastic', configuration: {} }),
+    ]);
+
+    const wrapper = await mountRegistriesView();
+
+    expect(wrapper.get('.data-table-row').text()).toContain('https://docker.elastic.co');
   });
 
   it('renders registry cards and wires the card-mode reflow controls', async () => {

@@ -4359,7 +4359,49 @@ describe('callback access policy', () => {
   test('allows an allowlisted domain', async () => {
     const result = await runCallback(
       { allowedemaildomains: 'example.com' },
+      { email: 'user@example.com', email_verified: true },
+    );
+    expect(result.res.redirect).toHaveBeenCalled();
+  });
+
+  test('denies an allowlisted domain when the IdP omits email_verified', async () => {
+    expectDenied(
+      await runCallback({ allowedemaildomains: 'example.com' }, { email: 'user@example.com' }),
+    );
+  });
+
+  test('allowunverifiedemail admits an allowlisted domain when the IdP omits email_verified', async () => {
+    const result = await runCallback(
+      { allowedemaildomains: 'example.com', allowunverifiedemail: true },
       { email: 'user@example.com' },
+    );
+    expect(result.res.redirect).toHaveBeenCalled();
+  });
+
+  test('does not pair a userinfo email with email_verified from the id token', async () => {
+    expectDenied(
+      await runCallback(
+        { allowedemails: 'admin@example.com' },
+        { email: 'admin@example.com' },
+        { email: 'attacker@evil.test', email_verified: true },
+      ),
+    );
+  });
+
+  test('keeps the id token email_verified when userinfo repeats the same email', async () => {
+    const result = await runCallback(
+      { allowedemails: 'user@example.com' },
+      { email: 'user@example.com' },
+      { email: 'user@example.com', email_verified: true },
+    );
+    expect(result.res.redirect).toHaveBeenCalled();
+  });
+
+  test('keeps the id token email and email_verified when userinfo has no email', async () => {
+    const result = await runCallback(
+      { allowedemails: 'user@example.com' },
+      {},
+      { email: 'user@example.com', email_verified: true },
     );
     expect(result.res.redirect).toHaveBeenCalled();
   });
@@ -4414,16 +4456,28 @@ describe('callback access policy', () => {
     expect(result.res.redirect).toHaveBeenCalled();
   });
 
+  test('schema accepts allowunverifiedemail and leaves it unset by default', () => {
+    const { error, value } = oidc.getConfigurationSchema().validate(configurationValid);
+    expect(error).toBeUndefined();
+    expect(value.allowunverifiedemail).toBeUndefined();
+    expect(
+      oidc.getConfigurationSchema().validate({ ...configurationValid, allowunverifiedemail: true })
+        .error,
+    ).toBeUndefined();
+  });
+
   test('maskConfiguration keeps the policy fields readable', () => {
     oidc.configuration = {
       ...configurationValid,
       allowedemails: 'a@b.test',
       allowedemaildomains: 'b.test',
+      allowunverifiedemail: true,
       requiredgroup: 'dd',
       groupclaim: 'roles',
       requireemailverified: true,
     };
     expect(oidc.maskConfiguration()).toMatchObject({
+      allowunverifiedemail: true,
       requireemailverified: true,
       allowedemails: 'a@b.test',
       allowedemaildomains: 'b.test',

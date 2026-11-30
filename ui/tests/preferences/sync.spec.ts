@@ -811,6 +811,50 @@ describe('preference sync engine', () => {
       expect(mocks.updatePreferences).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps both edits when two devices changed different fields of the same section', async () => {
+      const { preferences, server } = await hydrated(1);
+      const onServer = structuredClone(server);
+      onServer.appearance.fontSize = 1.3;
+      mocks.updatePreferences.mockRejectedValueOnce(new mocks.ConflictError('stale'));
+      mocks.getPreferences.mockResolvedValue(response(onServer, 11, 2));
+
+      edit(preferences, (value) => {
+        value.appearance.radius = 'round';
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+
+      expect(preferences.appearance.fontSize).toBe(1.3);
+      expect(preferences.appearance.radius).toBe('round');
+      // The server lacks the local radius edit, so it goes out against the new revision.
+      mocks.updatePreferences.mockResolvedValue({ revision: 3 });
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(mocks.updatePreferences).toHaveBeenCalledTimes(2);
+      expect(mocks.updatePreferences).toHaveBeenLastCalledWith(
+        preferences.schemaVersion,
+        preferences,
+        2,
+      );
+      expect(preferences.appearance.fontSize).toBe(1.3);
+      expect(preferences.appearance.radius).toBe('round');
+    });
+
+    it('never leaves both grouping layouts on after a merge', async () => {
+      const { preferences, server } = await hydrated(1);
+      const onServer = structuredClone(server);
+      onServer.containers.groupByStack = false;
+      onServer.containers.groupByDependency = true;
+      mocks.updatePreferences.mockRejectedValueOnce(new mocks.ConflictError('stale'));
+      mocks.getPreferences.mockResolvedValue(response(onServer, 11, 2));
+
+      edit(preferences, (value) => {
+        value.containers.groupByStack = true;
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+
+      expect(preferences.containers.groupByDependency).toBe(true);
+      expect(preferences.containers.groupByStack).toBe(false);
+    });
+
     it('keeps the local edit and re-sends it when no base was ever recorded', async () => {
       const { sync, preferences } = await load();
       mocks.getPreferences.mockResolvedValue(response(null, 11, 0));

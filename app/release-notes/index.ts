@@ -271,6 +271,24 @@ export async function resolveSourceRepoForContainer(
   container: Container,
   imageLabels?: Record<string, string>,
 ): Promise<SourceRepoResolution> {
+  const resolution = await resolveSourceRepoFromContainerData(container, imageLabels);
+  // A remote agent supplies its own inventory (image path, labels, registry) and may be
+  // compromised, so nothing derived from an agent container can authorize the controller's
+  // GHCR credential. Only the operator-scoped DD_RELEASE_NOTES_GITHUB_TOKEN still applies.
+  if (resolution && isAgentSuppliedContainer(container)) {
+    return { ...resolution, trusted: false };
+  }
+  return resolution;
+}
+
+function isAgentSuppliedContainer(container: Container) {
+  return typeof container.agent === 'string' && container.agent.trim() !== '';
+}
+
+async function resolveSourceRepoFromContainerData(
+  container: Container,
+  imageLabels?: Record<string, string>,
+): Promise<SourceRepoResolution> {
   // Always attempt to re-resolve from labels/image metadata so we get accurate provenance
   // (trusted vs. untrusted). container.sourceRepo may have been cached from a prior cycle
   // and could originate from an untrusted container label.

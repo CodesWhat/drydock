@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isMainThread } from 'node:worker_threads';
 import * as store from './index.js';
 
 // vi.hoisted ensures these are available when vi.mock factories execute (hoisted above imports)
@@ -161,6 +162,7 @@ const {
       rehydrateUpdatePolicyRetentionCacheFromStore: vi.fn(),
       reconcileGroupPolicySnapshots: vi.fn(),
       redactStoredRuntimeEnv: vi.fn(() => ({ containers: 0, values: 0 })),
+      redactStoredRegistryUrls: vi.fn(() => ({ containers: 0 })),
       ...overrides,
     };
   }
@@ -222,6 +224,7 @@ const {
     vi.doMock('./approval', createCollectionsMock);
     vi.doMock('./audit', createCollectionsMock);
     vi.doMock('./backup', createCollectionsMock);
+    vi.doMock('./channel-digest-history', createCollectionsMock);
     vi.doMock('./container', () => createContainerMock(overrides.container));
     vi.doMock('./group-policy', createCollectionsMock);
     vi.doMock('./label-override', createCollectionsMock);
@@ -276,6 +279,7 @@ vi.mock('./app', createCollectionsMock);
 vi.mock('./approval', createCollectionsMock);
 vi.mock('./audit', createCollectionsMock);
 vi.mock('./backup', createCollectionsMock);
+vi.mock('./channel-digest-history', createCollectionsMock);
 vi.mock('./container', createContainerMock);
 vi.mock('./group-policy', createCollectionsMock);
 vi.mock('./label-override', createCollectionsMock);
@@ -308,13 +312,36 @@ function storeScopedLog(logger: { child: ReturnType<typeof vi.fn> }) {
 
 describe('Store Module', () => {
   const originalUmask = process.umask();
+  let umaskStub: { mockRestore: () => void } | undefined;
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    if (!isMainThread) {
+      // Node refuses to set the umask from a worker thread ("Setting process.umask() is not
+      // supported in workers"), and that is where Stryker's vitest runner executes tests. Swap in
+      // a stub that tracks the mask so `store.init()` and the assertion below still exercise the
+      // real contract: init sets 0o077 and a later read observes it. On the main thread
+      // (`npm test`) the real process.umask() is used.
+      let currentUmask = originalUmask;
+      umaskStub = vi.spyOn(process, 'umask').mockImplementation(((mask?: string | number) => {
+        const previous = currentUmask;
+        if (mask !== undefined) {
+          currentUmask = typeof mask === 'string' ? Number.parseInt(mask, 8) : mask;
+        }
+        return previous;
+      }) as typeof process.umask);
+    }
+  });
+
+  afterEach(() => {
+    umaskStub?.mockRestore();
+    umaskStub = undefined;
   });
 
   afterAll(() => {
-    process.umask(originalUmask);
+    if (isMainThread) {
+      process.umask(originalUmask);
+    }
   });
 
   test('should initialize store successfully', async () => {
@@ -497,6 +524,51 @@ describe('Store Module', () => {
 
     expect(sqliteDb.exec).toHaveBeenCalledWith('VACUUM');
     expect(importModule.writeStoreMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  test('should strip legacy registry URL credentials on every start, memory or not', async () => {
+    for (const memory of [false, true]) {
+      vi.resetModules();
+      const sqliteDb = createSqliteDbMock();
+      const redactStoredRegistryUrls = vi.fn(() => ({ containers: 2 }));
+      registerCommonMocks({
+        container: { redactStoredRegistryUrls },
+        fs: { renameSync: vi.fn() },
+        sqliteOpenDatabase: vi.fn(() => sqliteDb),
+      });
+      const importModule: any = await import('./db/import.js');
+      // A completed env-redaction marker must not skip the registry URL pass.
+      importModule.readStoreMetadata.mockReturnValue('2026-11-01T00:00:00.000Z');
+      const storeUnderTest = await import('./index.js');
+      await storeUnderTest.init({ memory });
+
+      expect(redactStoredRegistryUrls).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  test('should log the stripped count and survive a registry URL cleanup failure', async () => {
+    vi.resetModules();
+    const sqliteDb = createSqliteDbMock();
+    const redactStoredRegistryUrls = vi
+      .fn()
+      .mockReturnValueOnce({ containers: 3 })
+      .mockImplementationOnce(() => {
+        throw new Error('db locked');
+      });
+    registerCommonMocks({
+      container: { redactStoredRegistryUrls },
+      fs: { renameSync: vi.fn() },
+      sqliteOpenDatabase: vi.fn(() => sqliteDb),
+    });
+    const storeUnderTest = await import('./index.js');
+    const logger = (await import('../log/index.js')).default;
+    const scoped = storeScopedLog(logger);
+
+    await storeUnderTest.init({ memory: true });
+    expect(scoped.info).toHaveBeenCalledWith(expect.stringContaining('registry URL of 3 stored'));
+
+    await expect(storeUnderTest.init({ memory: true })).resolves.not.toThrow();
+    expect(scoped.warn).toHaveBeenCalledWith(expect.stringContaining('db locked'));
   });
 
   test('should scrub again when only the first-generation marker is present (#1523)', async () => {

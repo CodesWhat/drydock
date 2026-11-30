@@ -348,6 +348,7 @@ describe('containerPaths', () => {
             $ref: '#/components/schemas/ContainerEnvResponse',
           }),
           401: errorResponse('Authentication required'),
+          403: errorResponse('Anonymous access and API keys cannot reveal environment variables'),
           404: errorResponse('Container not found'),
           429: errorResponse('Too many requests'),
           500: errorResponse('Environment could not be read from Docker or the agent'),
@@ -413,6 +414,8 @@ describe('containerPaths', () => {
     expect(sbomPath.get.responses[503]).toStrictEqual(
       errorResponse('Security scanner is not configured'),
     );
+    expect(sbomPath.get.responses[403]).toBeDefined();
+    expect(sbomPath.get.responses[429]).toBeDefined();
   });
 
   test('security vulnerability overview documents pagination inputs and metadata', () => {
@@ -433,6 +436,25 @@ describe('containerPaths', () => {
     expect(responseSchema.required).toEqual(
       expect.arrayContaining(['total', 'limit', 'offset', 'hasMore']),
     );
+  });
+
+  test('security vulnerability overview documents scanFailures', () => {
+    const path = containerPaths['/api/v1/containers/security/vulnerabilities'];
+    const responseSchema = path.get.responses[200].content['application/json'].schema;
+    const failureItem = responseSchema.properties.scanFailures.items;
+
+    expect(responseSchema.properties.scanFailures.type).toBe('array');
+    expect(responseSchema.required).toContain('scanFailures');
+    expect(Object.keys(failureItem.properties).sort()).toEqual([
+      'containerIds',
+      'error',
+      'failedAt',
+      'image',
+    ]);
+    expect(failureItem.required).toEqual(
+      expect.arrayContaining(['image', 'containerIds', 'error', 'failedAt']),
+    );
+    expect(failureItem.additionalProperties).toBe(false);
   });
 
   test('container log download documents timestamps query parameter', () => {

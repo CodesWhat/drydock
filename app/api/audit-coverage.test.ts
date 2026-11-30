@@ -22,6 +22,7 @@ const at = (file: string, ...actions: string[]): Audited => ({
 const UPDATE_PIPELINE = at('event/audit-subscriptions.ts', 'update-applied', 'update-failed');
 
 const ROUTES: Record<string, Classification> = {
+  'api/agent.ts DELETE /:name/audience-pin': at('api/agent.ts', 'agent-key-changed'),
   'api/agent.ts POST /:name/key-rotation': at('api/agent.ts', 'agent-key-changed'),
   'api/api-keys.ts POST /': at('api/api-key-audit.ts', 'api-key-created'),
   'api/api-keys.ts DELETE /:keyId': at('api/api-key-audit.ts', 'api-key-revoked'),
@@ -134,6 +135,14 @@ const ROUTES: Record<string, Classification> = {
     exempt: 'Renders a template preview. Nothing is sent or stored.',
   },
   'api/operation.ts POST /:id/cancel': at('api/operation.ts', 'operation-cancelled'),
+  'api/portwing-enrollment-codes.ts POST /': at(
+    'api/portwing-enrollment.ts',
+    'agent-enroll-code-created',
+  ),
+  'api/portwing-enrollment-codes.ts DELETE /:codeId': at(
+    'api/portwing-enrollment.ts',
+    'agent-enroll-code-revoked',
+  ),
   'api/portwing.ts POST /keys': at('api/portwing.ts', 'agent-key-changed'),
   'api/portwing.ts DELETE /keys/:keyId': at('api/portwing.ts', 'agent-key-changed'),
   'api/preferences.ts PATCH /': {

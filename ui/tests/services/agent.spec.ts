@@ -1,4 +1,5 @@
-import { getAgentRoster, getAgents } from '@/services/agent';
+import { clearAgentAudiencePin, getAgentRoster, getAgents } from '@/services/agent';
+import { ApiError } from '@/utils/error';
 
 global.fetch = vi.fn();
 
@@ -96,6 +97,54 @@ describe('Agent Service', () => {
       await expect(getAgents()).rejects.toThrow(
         'Failed to load agents (HTTP 500): Internal Server Error',
       );
+    });
+  });
+
+  describe('clearAgentAudiencePin', () => {
+    it('deletes the pin for the named agent and returns the result', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        Response.json({ cleared: true, previous: 'a', audience: 'b' }),
+      );
+      await expect(clearAgentAudiencePin('edge node')).resolves.toEqual({
+        cleared: true,
+        previous: 'a',
+        audience: 'b',
+      });
+      expect(fetch).toHaveBeenCalledWith('/api/v1/agents/edge%20node/audience-pin', {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+    });
+
+    it.each([401, 403])('turns HTTP %i into a localized forbidden error', async (status) => {
+      vi.mocked(fetch).mockResolvedValueOnce(new Response('{}', { status }));
+      const failure = await clearAgentAudiencePin('edge').catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(ApiError);
+      expect(failure).toMatchObject({
+        status,
+        message: 'Only an admin signed in with a normal session can clear a pin.',
+      });
+    });
+
+    it('uses the server error text when there is one', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        Response.json({ error: 'ID is set by configuration' }, { status: 409 }),
+      );
+      await expect(clearAgentAudiencePin('edge')).rejects.toMatchObject({
+        status: 409,
+        message: 'ID is set by configuration',
+      });
+    });
+
+    it('falls back to the localized message when the body has no usable error', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(new Response('<html>', { status: 502 }));
+      await expect(clearAgentAudiencePin('edge')).rejects.toThrow(
+        'Could not clear the agent ID pin (HTTP 502)',
+      );
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: '  ' }, { status: 500 }));
+      await expect(clearAgentAudiencePin('edge')).rejects.toThrow('(HTTP 500)');
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json(null, { status: 500 }));
+      await expect(clearAgentAudiencePin('edge')).rejects.toThrow('(HTTP 500)');
     });
   });
 });

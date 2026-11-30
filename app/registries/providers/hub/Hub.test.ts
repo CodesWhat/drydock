@@ -134,6 +134,55 @@ describe('Docker Hub Registry', () => {
     expect(fullName).toBe('nginx:1.27.0');
   });
 
+  test('should keep a dotted first segment of the image name from becoming the registry host', async () => {
+    const image = {
+      name: 'evil.example.com/x',
+      registry: { url: 'https://registry-1.docker.io/v2' },
+    };
+    expect(hub.getImageFullName(image, '1.0')).toBe('docker.io/evil.example.com/x:1.0');
+    expect(hub.getImageFullName(image, `sha256:${'a'.repeat(64)}`)).toBe(
+      `docker.io/evil.example.com/x@sha256:${'a'.repeat(64)}`,
+    );
+    expect(
+      hub.getImageFullName({ name: 'localhost/x', registry: { url: 'docker.io' } }, '1.0'),
+    ).toBe('docker.io/localhost/x:1.0');
+    expect(
+      hub.getImageFullName({ name: 'host:5000/x', registry: { url: 'docker.io' } }, '1.0'),
+    ).toBe('docker.io/host:5000/x:1.0');
+  });
+
+  test('should keep an uppercase first segment of the image name from becoming the registry host', async () => {
+    for (const name of ['LOCALHOST/x', 'Evilhost/x', 'MyOrg/app']) {
+      expect(hub.getImageFullName({ name, registry: { url: 'docker.io' } }, '1.0')).toBe(
+        `docker.io/${name}:1.0`,
+      );
+    }
+    expect(hub.getImageFullName({ name: 'myorg/app', registry: { url: 'docker.io' } }, '1.0')).toBe(
+      'myorg/app:1.0',
+    );
+    expect(hub.getImageFullName({ name: 'Nginx', registry: { url: 'docker.io' } }, '1.0')).toBe(
+      'Nginx:1.0',
+    );
+  });
+
+  test('should only strip the leading hub host and library prefix from the reference', async () => {
+    expect(
+      hub.getImageFullName(
+        { name: 'user/library/app', registry: { url: 'https://registry-1.docker.io/v2' } },
+        '1.0',
+      ),
+    ).toBe('user/library/app:1.0');
+    expect(
+      hub.getImageFullName({ name: 'user/docker.io/app', registry: { url: 'docker.io' } }, '1.0'),
+    ).toBe('user/docker.io/app:1.0');
+    expect(
+      hub.getImageFullName(
+        { name: 'library/nginx', registry: { url: 'myPrivateRegistry' } },
+        '1.0',
+      ),
+    ).toBe('myPrivateRegistry/library/nginx:1.0');
+  });
+
   test('should initialize with token as password', async () => {
     const hubWithToken = new Hub();
     await hubWithToken.register('registry', 'hub', 'test', {
@@ -158,6 +207,7 @@ describe('Docker Hub Registry', () => {
       method: 'GET',
       url: 'https://auth.docker.io/token?service=registry.docker.io&scope=repository%3Alibrary%2Fnginx%3Apull&grant_type=password',
       maxRedirects: 0,
+      maxContentLength: 1048576,
       timeout: 30000,
       headers: {
         Accept: 'application/json',
@@ -182,6 +232,7 @@ describe('Docker Hub Registry', () => {
       method: 'GET',
       url: 'https://auth.docker.io/token?service=registry.docker.io&scope=repository%3Alibrary%2Fnginx%3Apull&grant_type=password',
       maxRedirects: 0,
+      maxContentLength: 1048576,
       timeout: 30000,
       headers: {
         Accept: 'application/json',
@@ -208,6 +259,7 @@ describe('Docker Hub Registry', () => {
       method: 'GET',
       url: 'https://auth.docker.io/token?service=registry.docker.io&scope=repository%3Alibrary%2Fnginx%3Apull&grant_type=password',
       maxRedirects: 0,
+      maxContentLength: 1048576,
       timeout: 30000,
       headers: {
         Accept: 'application/json',
@@ -231,6 +283,7 @@ describe('Docker Hub Registry', () => {
       method: 'GET',
       url: 'https://hub.docker.com/v2/repositories/library/nginx/tags/1.26.0',
       maxRedirects: 0,
+      maxContentLength: 8388608,
       timeout: getRegistryRequestTimeoutMs(),
       headers: {
         Accept: 'application/json',

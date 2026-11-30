@@ -37,6 +37,15 @@ trap cleanup EXIT
 
 cd "${REPO_ROOT}"
 
+# The load-test controller mounts the Docker socket, so its login is drawn fresh
+# for every run instead of living in the repo. Compose reads the hash and session
+# secret; Artillery reads the Basic header.
+eval "$(node "${SCRIPT_DIR}/qa-credentials.mjs")"
+DD_LOAD_TEST_ADMIN_HASH="${DD_QA_ADMIN_HASH}"
+DD_LOAD_TEST_SESSION_SECRET="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+DD_LOAD_TEST_AUTH_HEADER="Basic $(printf 'admin:%s' "${DD_QA_ADMIN_PASSWORD}" | base64 | tr -d '\n')"
+export DD_LOAD_TEST_ADMIN_HASH DD_LOAD_TEST_SESSION_SECRET DD_LOAD_TEST_AUTH_HEADER
+
 is_port_in_use() {
 	local port="$1"
 
@@ -139,7 +148,7 @@ fi
 # Wait for at least one watched container to appear (max 30s).
 # The rate-limit test needs a valid container ID and some tests
 # depend on containers being discovered before Artillery starts.
-AUTH_HEADER="Basic $(echo -n 'admin:password' | base64)"
+AUTH_HEADER="${DD_LOAD_TEST_AUTH_HEADER}"
 echo "Waiting for drydock to discover watched containers..."
 for _ in $(seq 1 15); do
 	CONTAINERS_JSON=""

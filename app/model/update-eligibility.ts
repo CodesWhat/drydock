@@ -559,6 +559,8 @@ export function computeUpdateEligibility(
 
   if (isReleaseMaturityGatePending(container, now)) {
     const evidence = container.result?.releaseMaturity;
+    // Version-family evidence wins; channel history only speaks for a candidate without it.
+    const channelEvidence = evidence ? undefined : container.result?.channelMaturity;
     const requiredReleases = container.updatePolicy.maturitySkipReleases;
     const policySource = container.updatePolicySources?.maturitySkipReleases;
     const fallbackDays = container.updatePolicy.maturityReleaseFallbackDays ?? 0;
@@ -567,20 +569,39 @@ export function computeUpdateEligibility(
       fallbackDays > 0 && clock.startMs !== undefined
         ? new Date(clock.startMs + daysToMs(fallbackDays)).toISOString()
         : undefined;
+    let message =
+      'Release maturity evidence is unavailable for this candidate. Automatic updates are held.';
+    if (evidence) {
+      message = `Maturity policy requires ${requiredReleases} earlier stable releases in family ${evidence.family}; ${evidence.earlierReleases} are available.`;
+    } else if (channelEvidence?.coldStart) {
+      message =
+        'Drydock has not observed the digest this container runs on its channel yet, so newer digests cannot be counted. Automatic updates are held.';
+    } else if (channelEvidence) {
+      message = `Maturity policy requires ${requiredReleases} newer digests observed on this tag since the one running; ${channelEvidence.successors} observed.`;
+    }
     pushHold(
       makeBlocker({
         reason: 'maturity-releases-not-reached',
-        message: evidence
-          ? `Maturity policy requires ${requiredReleases} earlier stable releases in family ${evidence.family}; ${evidence.earlierReleases} are available.`
-          : 'Release maturity evidence is unavailable for this candidate. Automatic updates are held.',
+        message,
         actionable: true,
         actionHint:
           "Wait for releases, configure an age fallback or change maturity mode to 'all'.",
         ...(fallbackAt ? { liftableAt: fallbackAt } : {}),
         details: {
           requiredReleases,
-          evidenceAvailable: evidence !== undefined,
-          ...(evidence ?? {}),
+          evidenceAvailable: evidence !== undefined || channelEvidence?.coldStart === false,
+          ...(evidence ? { source: 'family', ...evidence } : {}),
+          ...(channelEvidence
+            ? {
+                source: 'channel',
+                channel: channelEvidence.channel,
+                ...(channelEvidence.anchorDigest
+                  ? { anchorDigest: channelEvidence.anchorDigest }
+                  : {}),
+                successors: channelEvidence.successors,
+                coldStart: channelEvidence.coldStart,
+              }
+            : {}),
           ...(policySource ? { policySource } : {}),
           ...(fallbackDays > 0 ? { fallbackDays } : {}),
         },

@@ -11,8 +11,10 @@
 import logger from '../../log/index.js';
 import type { Database } from './driver.js';
 import {
+  AGENT_ENROLLMENT_CODES_SQL,
   AUDIT_ACTOR_ROLE_SQL,
   AUDIT_ACTOR_SQL,
+  CHANNEL_DIGEST_HISTORY_SQL,
   INITIAL_SCHEMA_SQL,
   SCHEMA_MIGRATIONS_TABLE_SQL,
   TOTP_ENROLLMENT_FAILURES_SQL,
@@ -67,6 +69,12 @@ export const UI_PREFERENCES_REVISION_MIGRATION_VERSION = 17;
 
 /** Nullable audit.actor_role column (RBAC audit attribution of the acting role). */
 export const AUDIT_ACTOR_ROLE_MIGRATION_VERSION = 18;
+
+/** Per-channel digest history behind floating tags (COMM-558-HISTORY). */
+export const CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION = 19;
+
+/** Admin-minted Portwing edge enrollment codes (dd:enroll controller side). */
+export const AGENT_ENROLLMENT_CODES_MIGRATION_VERSION = 20;
 
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -272,6 +280,17 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
     version: AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
     note: 'add audit.actor_role (RBAC audit attribution of the acting role)',
     sql: AUDIT_ACTOR_ROLE_SQL,
+  },
+  {
+    version: CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
+    // New tables with no legacy source, so there is no collection importer for them.
+    note: 'add channel digest history, head and observer tables (COMM-558-HISTORY)',
+    sql: CHANNEL_DIGEST_HISTORY_SQL,
+  },
+  {
+    version: AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
+    note: 'add agent_enrollment_codes for single-use Portwing edge enrollment (dd:enroll)',
+    sql: AGENT_ENROLLMENT_CODES_SQL,
   },
 ];
 

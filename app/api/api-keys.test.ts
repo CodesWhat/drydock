@@ -47,6 +47,7 @@ import {
   UNKNOWN_KEY_MESSAGE,
 } from './api-keys.js';
 import { getRouteScope } from './route-scopes.js';
+import { trackApiKeyStream } from './session-streams.js';
 
 type Handler = (req: unknown, res: unknown) => void;
 
@@ -905,6 +906,33 @@ describe('revocation', () => {
     expect(mockCloseSseClients).toHaveBeenCalledWith([root.record.keyId, child.record.keyId]);
   });
 
+  test('closes the stats streams a revoked key and the keys it minted had open', () => {
+    const root = mint('root', ['api-keys:manage']);
+    const child = apiKeyStore.createApiKey({
+      name: 'child',
+      scopes: ['read'],
+      createdBy: { kind: 'api-key', keyId: root.record.keyId },
+    });
+    const unrelated = mint('unrelated', ['read']);
+    const closeRootStream = vi.fn();
+    const closeChildStream = vi.fn();
+    const closeUnrelatedStream = vi.fn();
+    const principalFor = (keyId: string) =>
+      ({ kind: 'api-key', username: 'k', keyId, scopes: ['read'], parentKeyId: null }) as const;
+    trackApiKeyStream(principalFor(root.record.keyId), closeRootStream);
+    trackApiKeyStream(principalFor(child.record.keyId), closeChildStream);
+    trackApiKeyStream(principalFor(unrelated.record.keyId), closeUnrelatedStream);
+
+    handlerFor('delete', '/:keyId')(
+      sessionRequest({ params: { keyId: root.record.keyId } }),
+      createMockResponse(),
+    );
+
+    expect(closeRootStream).toHaveBeenCalledTimes(1);
+    expect(closeChildStream).toHaveBeenCalledTimes(1);
+    expect(closeUnrelatedStream).not.toHaveBeenCalled();
+  });
+
   test('does not touch the SSE streams when the revocation is refused', () => {
     const res = createMockResponse();
 
@@ -1092,6 +1120,54 @@ describe('revocation', () => {
     );
 
     expect(res.status).toHaveBeenCalledWith(200);
+  });
+});
+
+describe('an anonymous principal', () => {
+  const anonymousRequest = (overrides: Record<string, unknown> = {}) =>
+    createMockRequest({
+      principal: { kind: 'anonymous', username: 'anonymous' },
+      ...overrides,
+    });
+
+  test('cannot mint a key: 403 with the reason, and nothing is stored or audited', () => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      anonymousRequest({ body: { name: 'persist', scopes: ['admin'], expiresAt: null } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(bodyOf(res)).toStrictEqual({
+      error: 'Anonymous access cannot create API keys. Sign in as a named user and try again.',
+      details: { reason: 'anonymous-enrollment' },
+    });
+    expect(apiKeyStore.listApiKeys()).toStrictEqual([]);
+    expect(mockRecordCreated).not.toHaveBeenCalled();
+  });
+
+  test('is refused before the body is looked at, so a malformed one is the same 403', () => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(anonymousRequest({ body: { scopes: 'not-an-array' } }), res);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(bodyOf(res).details).toStrictEqual({ reason: 'anonymous-enrollment' });
+  });
+
+  test('can still list keys and revoke one, so an operator can clean up', () => {
+    const existing = mint('ci', ['read']);
+    const listRes = createMockResponse();
+    handlerFor('get', '/')(anonymousRequest(), listRes);
+    expect(listRes.status).toHaveBeenCalledWith(200);
+
+    const revokeRes = createMockResponse();
+    handlerFor('delete', '/:keyId')(
+      anonymousRequest({ params: { keyId: existing.record.keyId } }),
+      revokeRes,
+    );
+    expect(revokeRes.status).toHaveBeenCalledWith(200);
   });
 });
 

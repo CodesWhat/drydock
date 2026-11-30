@@ -1386,6 +1386,95 @@ describe('Update Operation Store', () => {
     }
   });
 
+  describe('getActiveOperationByContainerId agent scope', () => {
+    test('ignores operations another agent filed under the container id', () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date('2026-02-23T00:00:00.000Z'));
+        const legit = insertOp(updateOperation, {
+          containerName: 'web',
+          containerId: 'victim-123',
+          agent: 'agent-b',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
+
+        vi.setSystemTime(new Date('2026-02-23T00:01:00.000Z'));
+        insertOp(updateOperation, {
+          containerName: 'web',
+          containerId: 'victim-123',
+          agent: 'agent-a',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
+        vi.setSystemTime(new Date('2026-02-23T00:02:00.000Z'));
+        const forgedByReplacementId = insertOp(updateOperation, {
+          containerName: 'web',
+          containerId: 'unrelated',
+          newContainerId: 'victim-123',
+          agent: 'agent-a',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
+
+        // Unscoped lookups keep returning the newest row, whoever filed it.
+        expect(updateOperation.getActiveOperationByContainerId('victim-123')?.id).toBe(
+          forgedByReplacementId.id,
+        );
+        expect(
+          updateOperation.getActiveOperationByContainerId('victim-123', { agent: 'agent-b' })?.id,
+        ).toBe(legit.id);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test('a controller-local container is not blocked by an agent operation naming its id', () => {
+      insertOp(updateOperation, {
+        containerName: 'web',
+        containerId: 'local-123',
+        agent: 'agent-a',
+        status: 'in-progress',
+        phase: 'pulling',
+      });
+
+      expect(
+        updateOperation.getActiveOperationByContainerId('local-123', { agent: undefined }),
+      ).toBeUndefined();
+    });
+
+    test('keeps rows whose owner is carried by the container snapshot or unknown', () => {
+      const fromSnapshot = insertOp(updateOperation, {
+        containerName: 'web',
+        containerId: 'snap-123',
+        container: {
+          id: 'snap-123',
+          name: 'web',
+          watcher: DEFAULT_WATCHER,
+          agent: 'agent-b',
+        } as any,
+        status: 'in-progress',
+        phase: 'pulling',
+      });
+      const unknownOwner = insertOp(updateOperation, {
+        containerName: 'api',
+        containerId: 'legacy-123',
+        status: 'queued',
+        phase: 'queued',
+      });
+
+      expect(
+        updateOperation.getActiveOperationByContainerId('snap-123', { agent: 'agent-b' })?.id,
+      ).toBe(fromSnapshot.id);
+      expect(
+        updateOperation.getActiveOperationByContainerId('snap-123', { agent: 'agent-a' }),
+      ).toBeUndefined();
+      expect(
+        updateOperation.getActiveOperationByContainerId('legacy-123', { agent: 'agent-a' })?.id,
+      ).toBe(unknownOwner.id);
+    });
+  });
+
   test('getInProgressOperationByContainerId should use targeted indexed queries instead of scanning', async () => {
     vi.resetModules();
     const fresh = await import('./update-operation.js');

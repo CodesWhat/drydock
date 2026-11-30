@@ -26,7 +26,7 @@ import {
   shouldUpdateDisplayNameFromContainerName,
 } from './docker-helpers.js';
 
-vi.mock('parse-docker-image-name', () => ({
+vi.mock('../../../util/parse-image-name.js', () => ({
   default: vi.fn((value: string) => {
     if (value === 'ghcr.io/team/service') {
       return { domain: 'ghcr.io', path: 'team/service' };

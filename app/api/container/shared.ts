@@ -1,5 +1,9 @@
 import type { Container, ContainerImage } from '../../model/container.js';
 import { buildImageReference } from '../../registries/image-reference.js';
+import {
+  referenceTargetsRegistry,
+  registryComponentServesImage,
+} from '../../registries/registry-binding.js';
 import { withTransientScanState } from '../../security/scan-state.js';
 import { getErrorMessage, getErrorStatusCode } from '../../util/error.js';
 
@@ -7,7 +11,8 @@ type RegistryAuth = { username?: string; password?: string };
 
 interface RegistryComponentLike {
   getImageFullName?: (image: ContainerImage, tagOrDigest: string) => string;
-  getAuthPull?: () => Promise<RegistryAuth | undefined>;
+  getAuthPull?: (target?: { registryUrl?: unknown }) => Promise<RegistryAuth | undefined>;
+  match?: (image: ContainerImage) => boolean;
 }
 
 interface ObjectWithDetails {
@@ -49,9 +54,38 @@ const SENSITIVE_KEY_PATTERNS = [
 // credentials that no compound pattern above names (#1523).
 const SENSITIVE_SEGMENT_PATTERNS = ['PASS', 'PAT', 'KEY'];
 
+// `DD_NOTIFICATION_GITLABPIPELINE_<name>_VARIABLES_<variable>`: the provider
+// masks every configured pipeline variable, because they carry deploy keys and
+// registry passwords under names no key rule could guess. The flat env key is
+// the only shape the configuration view and the dump see, so the provider's
+// whole `variables` collection is classified here. The segment right after the
+// provider is the trigger name, which may itself be "variables", so the
+// collection marker is looked for past it, with a variable name after it.
+// Segments follow the trigger loader, which lowercases the key and splits on
+// `_` only. getKeyTokens() also splits on camelCase, so a mixed-case
+// `GitlabPipeline` or `VariAbles` segment would load as a live variable while
+// the tokens read `gitlab`, `pipeline`.
+export function isGitlabPipelineVariableKey(key: string): boolean {
+  const segments = key
+    .toLowerCase()
+    .split('_')
+    .filter((segment) => segment.length > 0);
+  const provider = segments.indexOf('gitlabpipeline');
+  if (provider === -1) {
+    return false;
+  }
+  return segments.some(
+    (segment, index) =>
+      segment === 'variables' && index > provider + 1 && index < segments.length - 1,
+  );
+}
+
 export function isSensitiveKey(key: string): boolean {
   const upper = key.toUpperCase();
   if (SENSITIVE_KEY_PATTERNS.some((pattern) => upper.includes(pattern))) {
+    return true;
+  }
+  if (isGitlabPipelineVariableKey(key)) {
     return true;
   }
   const segments = upper.split('_');
@@ -270,7 +304,35 @@ export async function resolveContainerRegistryAuth(
   try {
     const containerRegistry = registryState[container.image.registry.name];
     if (containerRegistry && typeof containerRegistry.getAuthPull === 'function') {
-      return await containerRegistry.getAuthPull();
+      // The scanner contacts the registry named by `image.registry.url`, while the
+      // credential comes from the component named by `image.registry.name`. Agent
+      // inventory and lookup mirrors can set the two independently, so only hand
+      // the credential over when that component actually serves the deployment
+      // registry. Anything it cannot vouch for scans anonymously.
+      //
+      // `match` only looks at `registry.url`, but the scanner contacts the host of
+      // the final reference, which also carries `image.name`. A name that opens
+      // with a host-looking segment would send the credential to that host, so
+      // the reference has to land on the same host as the stored url too.
+      if (
+        !registryComponentServesImage(containerRegistry, container.image) ||
+        !referenceTargetsRegistry(
+          resolveContainerImageFullName(container, registryState),
+          container.image.registry.url,
+        )
+      ) {
+        log.warn(
+          `Registry "${sanitizeLogParam(
+            container.image.registry.name,
+          )}" does not serve the image registry for container ${sanitizeLogParam(
+            container.id,
+          )}; scanning without registry credentials`,
+        );
+        return undefined;
+      }
+      // Stored registry urls can be agent-reported, so name the real target and
+      // let the registry refuse to hand its credential to an unapproved host.
+      return await containerRegistry.getAuthPull({ registryUrl: container.image.registry.url });
     }
   } catch (error: unknown) {
     log.warn(

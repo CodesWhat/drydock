@@ -211,7 +211,7 @@ test('the pre-commit coverage hook stays retired', () => {
   // argument, so its `for f in "$@"` loop always saw an empty list and the
   // hook was a silent no-op on every commit. Commit-time checks are meant to
   // stay cheap, so the command and the script are gone rather than wired up;
-  // pre-push coverage already runs the full suite on every push.
+  // CI runs the full suite on every PR to main or dev/** and every push to main.
   expect(loadLefthook()['pre-commit']?.commands?.coverage).toBeUndefined();
 });
 
@@ -735,7 +735,7 @@ test('test suites are sharded and a final job keeps the required check name', ()
     expect(workflow.jobs?.[jobId]?.name).not.toBe('Quality: Test & Coverage');
   }
 
-  // Shards run the same commands the pre-push coverage gate runs, so the
+  // Shards run the full suites with coverage, so the
   // per-workspace 100% thresholds stay enforced where the tests execute.
   expect(getWorkflowStep('test-app', 'Run app tests')).toMatchObject({
     run: 'npm test',

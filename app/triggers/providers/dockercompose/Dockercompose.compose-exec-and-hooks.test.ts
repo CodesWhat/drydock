@@ -796,6 +796,83 @@ describe('Dockercompose Trigger', () => {
     );
   });
 
+  describe('compose-file-once maturity digest guard', () => {
+    const ADMITTED = `sha256:${'a'.repeat(64)}`;
+    const MOVED = `sha256:${'b'.repeat(64)}`;
+    const pinnedTo = (digest: string) => `nginx:1.1.0@${digest}`;
+
+    const replica = (name: string, overrides: Record<string, unknown> = {}) =>
+      makeContainer({
+        name,
+        result: { tag: '1.1.0', digest: ADMITTED },
+        ...overrides,
+      });
+
+    test('refuses a replica whose own maturity policy admitted a digest the shared pull is not', async () => {
+      vi.spyOn(trigger, 'createTriggerContext').mockResolvedValue({} as any);
+      const verifySpy = vi.spyOn(trigger, 'verifySignaturePreUpdate').mockResolvedValue();
+      const scanSpy = vi.spyOn(trigger, 'scanAndGatePostPull').mockResolvedValue();
+
+      // Replica 0 enforces nothing, so the service-level pull-time check on it passed. The
+      // second replica carries an override of its own and was admitted at ADMITTED.
+      await expect(
+        (trigger as any).runComposeFileOncePostPullGate(
+          replica('nginx-2', { updatePolicy: { maturityMode: 'mature' } }),
+          { service: 'nginx', runtimeContext: { imageIdentity: pinnedTo(MOVED) } },
+        ),
+      ).rejects.toThrow(/Maturity policy: pulled digest/);
+      expect(verifySpy).not.toHaveBeenCalled();
+      expect(scanSpy).not.toHaveBeenCalled();
+    });
+
+    test('lets a replica through when the shared pull is the digest it was admitted at', async () => {
+      vi.spyOn(trigger, 'createTriggerContext').mockResolvedValue({} as any);
+      vi.spyOn(trigger, 'verifySignaturePreUpdate').mockResolvedValue();
+      vi.spyOn(trigger, 'scanAndGatePostPull').mockResolvedValue();
+
+      await expect(
+        (trigger as any).runComposeFileOncePostPullGate(
+          replica('nginx-2', { updatePolicy: { maturityMode: 'mature' } }),
+          { service: 'nginx', runtimeContext: { imageIdentity: pinnedTo(ADMITTED) } },
+        ),
+      ).resolves.toBe(false);
+    });
+
+    test('does not hold a replica without an enforced maturity policy', async () => {
+      vi.spyOn(trigger, 'createTriggerContext').mockResolvedValue({} as any);
+      vi.spyOn(trigger, 'verifySignaturePreUpdate').mockResolvedValue();
+      vi.spyOn(trigger, 'scanAndGatePostPull').mockResolvedValue();
+
+      await expect(
+        (trigger as any).runComposeFileOncePostPullGate(replica('nginx-1'), {
+          service: 'nginx',
+          runtimeContext: { imageIdentity: pinnedTo(MOVED) },
+        }),
+      ).resolves.toBe(false);
+    });
+
+    test('terminalizes the operation of the refused replica', async () => {
+      vi.spyOn(trigger, 'createTriggerContext').mockResolvedValue({} as any);
+      const terminalSpy = vi
+        .spyOn(updateOperationStore, 'markOperationTerminal')
+        .mockReturnValue({} as any);
+
+      await expect(
+        (trigger as any).runComposeFileOncePostPullGate(
+          replica('nginx-2', { updatePolicy: { maturityMode: 'mature' } }),
+          {
+            service: 'nginx',
+            runtimeContext: { operationId: 'op-replica-2', imageIdentity: pinnedTo(MOVED) },
+          },
+        ),
+      ).rejects.toThrow(/Maturity policy/);
+      expect(terminalSpy).toHaveBeenCalledWith(
+        'op-replica-2',
+        expect.objectContaining({ status: 'failed', phase: 'failed' }),
+      );
+    });
+  });
+
   test('compose-file-once post-pull gate should update operation phase while scanning', async () => {
     const updateOperationSpy = vi
       .spyOn(updateOperationStore, 'updateOperation')
@@ -885,7 +962,7 @@ describe('Dockercompose Trigger', () => {
     ).toContain('nginx');
   });
 
-  test('post-pull identity binding should disable the gate when security execution is unavailable', () => {
+  test('post-pull identity binding should disable the gate when security execution is unavailable', async () => {
     const securityGate = trigger.getSecurityGate() as any;
     vi.spyOn(securityGate.securityConfig, 'getSecurityConfiguration').mockReturnValue({
       enabled: true,
@@ -895,10 +972,12 @@ describe('Dockercompose Trigger', () => {
     });
     vi.spyOn(securityGate, 'shouldRunSecurityGate').mockReturnValue(false);
 
-    expect((trigger as any).getPostPullIdentityBindingPolicy(makeContainer())).toBe('disabled');
+    await expect((trigger as any).getPostPullIdentityBindingPolicy(makeContainer())).resolves.toBe(
+      'disabled',
+    );
   });
 
-  test('post-pull identity binding should disable the gate when its effective mode is off', () => {
+  test('post-pull identity binding should disable the gate when its effective mode is off', async () => {
     const securityGate = trigger.getSecurityGate() as any;
     vi.spyOn(securityGate.securityConfig, 'getSecurityConfiguration').mockReturnValue({
       enabled: true,
@@ -906,9 +985,11 @@ describe('Dockercompose Trigger', () => {
       signature: { verify: false },
       gate: { mode: 'on' },
     });
-    vi.spyOn(securityGate, 'getEffectiveGateMode').mockReturnValue('off');
+    vi.spyOn(securityGate, 'getEffectiveGateMode').mockResolvedValue('off');
 
-    expect((trigger as any).getPostPullIdentityBindingPolicy(makeContainer())).toBe('disabled');
+    await expect((trigger as any).getPostPullIdentityBindingPolicy(makeContainer())).resolves.toBe(
+      'disabled',
+    );
   });
 
   test('compose-file-once runtime updates should preserve requested context without a preflight context', async () => {
@@ -1346,12 +1427,14 @@ describe('Dockercompose Trigger', () => {
       runtimeContext.auth,
       runtimeContext.newImage,
       expect.anything(),
+      container,
     );
   });
 
   test('updateContainerWithCompose should fetch auth when runtime context provides newImage without auth', async () => {
     trigger.configuration.dryrun = false;
     const container = makeContainer({ name: 'nginx' });
+    (container as any).image.registry.url = 'https://registry-1.docker.io/v2';
     const pullImageSpy = vi.spyOn(trigger, 'pullImage').mockResolvedValue();
     const resolveRegistryManagerSpy = vi.spyOn(trigger, 'resolveRegistryManager');
     const getNewImageFullNameSpy = vi.spyOn(trigger, 'getNewImageFullName');
@@ -1371,11 +1454,15 @@ describe('Dockercompose Trigger', () => {
     expect(resolveRegistryManagerSpy).not.toHaveBeenCalled();
     expect(getNewImageFullNameSpy).not.toHaveBeenCalled();
     expect(registryGetAuthPull).toHaveBeenCalledTimes(1);
+    expect(registryGetAuthPull).toHaveBeenCalledWith({
+      registryUrl: 'https://registry-1.docker.io/v2',
+    });
     expect(pullImageSpy).toHaveBeenCalledWith(
       runtimeContext.dockerApi,
       { from: 'registry-auth' },
       runtimeContext.newImage,
       expect.anything(),
+      container,
     );
   });
 
@@ -3505,6 +3592,18 @@ describe('Dockercompose Trigger', () => {
         Env: ['KEY={"nested":"value"}'],
       }),
     );
+  });
+
+  test('createTriggerContext should name the container registry url when it fetches pull credentials', async () => {
+    const container = makeContainer({ name: 'nginx' });
+    (container as any).image.registry.url = 'https://registry-1.docker.io/v2';
+    vi.spyOn(trigger, 'getWatcher').mockReturnValue({ dockerApi: mockDockerApi } as any);
+
+    await trigger.createTriggerContext(container, mockLog, {} as any);
+
+    expect(getState().registry.hub.getAuthPull).toHaveBeenCalledWith({
+      registryUrl: 'https://registry-1.docker.io/v2',
+    });
   });
 
   // -----------------------------------------------------------------------

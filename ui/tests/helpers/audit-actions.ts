@@ -68,6 +68,10 @@ const backendAuditActions = {
   'api-key-created': true,
   'api-key-revoked': true,
   'api-key-auth-failed': true,
+  'agent-enroll-code-created': true,
+  'agent-enroll-code-revoked': true,
+  'agent-enroll-code-consumed': true,
+  'agent-enroll-code-expired': true,
   'image-prune': true,
   cleanup: true,
   'notification-silence-set': true,
@@ -78,6 +82,7 @@ const backendAuditActions = {
   'operation-cancelled': true,
   'agent-key-changed': true,
   'auth-denied': true,
+  'request-failed': true,
 } satisfies Record<AuditEntry['action'], true>;
 
 export const BACKEND_AUDIT_ACTIONS = Object.keys(backendAuditActions);

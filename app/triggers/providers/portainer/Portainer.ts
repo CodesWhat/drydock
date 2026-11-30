@@ -1303,7 +1303,13 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
       context.currentContainerSpec,
     );
 
-    await this.pullImage(context.dockerApi, context.auth, context.newImage, logContainer);
+    await this.pullImage(
+      context.dockerApi,
+      context.auth,
+      context.newImage,
+      logContainer,
+      container,
+    );
 
     // Pin the mutable repo:tag to the digest the pull actually fetched, exactly
     // as the Docker and Compose paths do, so the gate verifies and scans that
@@ -1363,7 +1369,7 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
     // bare tag elsewhere does not change what that reference resolves to.
     // Optional/disabled policies keep today's unpinned redeploy unless the
     // operator has enabled `digestPinning` themselves.
-    const bindingPolicy = this.getPostPullIdentityBindingPolicy(container);
+    const bindingPolicy = await this.getPostPullIdentityBindingPolicy(container);
     if (this.configuration.digestPinning === true || bindingPolicy === 'required') {
       this.applyPortainerDigestPin(resolved, binding.imageIdentity, bindingPolicy, logContainer);
     }

@@ -33,7 +33,7 @@ A build with no prerelease suffix, or a custom value such as `local`, reports th
 
 ## Get server configuration
 
-Returns the server configuration, webhook status, and legacy input compatibility summary.
+Returns the public server settings, webhook status, and legacy input compatibility summary. Secrets are never included: TLS key and certificate paths are omitted, and `metrics` reports only `auth` and `tokenConfigured` (whether `DD_SERVER_METRICS_TOKEN` is set), never the token itself.
 
 ```bash
 curl http://drydock:3000/api/v1/server
@@ -42,6 +42,7 @@ curl http://drydock:3000/api/v1/server
   "configuration": {
     "port": 3000,
     "feature": { "delete": false },
+    "metrics": { "auth": true, "tokenConfigured": false },
     "webhook": { "enabled": true }
   },
   "compatibility": {

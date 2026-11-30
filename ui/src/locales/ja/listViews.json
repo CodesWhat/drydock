@@ -12,6 +12,8 @@
     "clear": "クリア",
     "fromDateLabel": "開始日",
     "toDateLabel": "終了日",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "{totalPages} ページ中 {page} ページ目（{total} 件）",
       "previousPage": "前のページ",
@@ -132,7 +134,12 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "エージェント登録コードを作成",
+      "agent-enroll-code-revoked": "エージェント登録コードを無効化",
+      "agent-enroll-code-consumed": "エージェント登録コードを使用",
+      "agent-enroll-code-expired": "エージェント登録コードの期限切れ",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "コンテナ",
@@ -193,6 +200,14 @@
         "name": "コンテナの再起動ループ",
         "description": "監視対象のコンテナがクラッシュと再起動を繰り返しているとき"
       },
+      "auth-abuse": {
+        "name": "ログイン失敗の繰り返し",
+        "description": "ログインの失敗によりアカウントまたは接続元アドレスがロックアウトされたとき"
+      },
+      "agent-version-mismatch": {
+        "name": "エージェントのバージョン不一致",
+        "description": "リモートエージェントがこのコントローラーと異なるバージョンで接続したとき"
+      },
       "maturity-cleared": {
         "name": "成熟度クリア",
         "description": "成熟度ポリシーにより保留されていた更新が適用可能になった場合"
@@ -250,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "スキャンを開始できませんでした。",
+    "scanFailures": {
+      "title": "セキュリティスキャンに失敗しました"
+    },
     "scanProgressUnavailable": "スキャンの進行状況を取得できません。受け付けられたスキャンはまだ実行中の可能性があります。別のスキャンを開始する前に結果を更新してください。",
     "loadingVulnerabilityData": "脆弱性データを読み込み中...",
     "runtimeLoadError": "セキュリティランタイムステータスの読み込みに失敗しました",

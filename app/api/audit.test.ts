@@ -62,6 +62,7 @@ describe('Audit Router', () => {
       limit: 50,
       offset: 0,
       hasMore: false,
+      retentionDays: 30,
       _links: {
         self: '/api/v1/audit?limit=50&offset=0',
       },
@@ -102,6 +103,7 @@ describe('Audit Router', () => {
       limit: 10,
       offset: 10,
       hasMore: false,
+      retentionDays: 30,
       _links: {
         self: '/api/v1/audit?action=update-applied&container=redis&from=2024-01-01&to=2024-12-31&limit=10&offset=10',
       },
@@ -242,6 +244,7 @@ describe('Audit Router', () => {
       limit: 50,
       offset: 0,
       hasMore: false,
+      retentionDays: 30,
       _links: {
         self: '/api/v1/audit?limit=50&offset=0',
       },
@@ -308,6 +311,7 @@ describe('Audit Router', () => {
       limit: 2,
       offset: 10,
       hasMore: true,
+      retentionDays: 30,
       _links: {
         self: '/api/v1/audit?limit=2&offset=10',
         next: '/api/v1/audit?limit=2&offset=12',
@@ -339,6 +343,7 @@ describe('Audit Router', () => {
       limit: 50,
       offset: 0,
       hasMore: false,
+      retentionDays: 30,
     });
     paginationSpy.mockRestore();
   });
@@ -563,6 +568,81 @@ describe('Audit Router actor filter', () => {
     listHandler()(createMockRequest({ query: { actor } }), res);
     expect(res.status).toHaveBeenCalledWith(400);
     expect(mockGetAuditEntries).not.toHaveBeenCalled();
+  });
+});
+
+describe('Audit Router date range and retention', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    mockGetAuditEntries.mockReturnValue({ entries: [], total: 0 });
+  });
+
+  const handlerFor = (path: string) => {
+    auditRouter.init();
+    return mockRouter.get.mock.calls.find((c) => c[0] === path)[1];
+  };
+
+  test.each([
+    ['from', { from: 'yesterday-ish' }, 'Invalid from query parameter'],
+    ['to', { to: '2026-13-45' }, 'Invalid to query parameter'],
+    [
+      'range',
+      { from: '2026-12-01', to: '2026-11-01' },
+      'Invalid date range: from must not be after to',
+    ],
+  ])(
+    'rejects an unusable %s bound with 400 on the list and the export',
+    (_label, query, message) => {
+      for (const path of ['/', '/export']) {
+        const res = createMockResponse();
+        handlerFor(path)(createMockRequest({ query }), res);
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({ error: message });
+      }
+      expect(mockGetAuditEntries).not.toHaveBeenCalled();
+    },
+  );
+
+  test('accepts a single-day range given as bare dates', () => {
+    const res = createMockResponse();
+    handlerFor('/')(createMockRequest({ query: { from: '2026-11-29', to: '2026-11-29' } }), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockGetAuditEntries).toHaveBeenCalledWith(
+      expect.objectContaining({ from: '2026-11-29', to: '2026-11-29' }),
+    );
+  });
+
+  test('reports the configured retention window with the list', () => {
+    vi.stubEnv('DD_AUDIT_RETENTION_DAYS', '90');
+    const res = createMockResponse();
+    handlerFor('/')(createMockRequest({ query: {} }), res);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ retentionDays: 90 }));
+  });
+
+  test('marks an export that was cut at the row cap as truncated', () => {
+    mockGetAuditEntries.mockReturnValue({
+      entries: [
+        {
+          id: '1',
+          timestamp: '2026-01-01T00:00:00.000Z',
+          action: 'rollback',
+          containerName: 'a',
+          status: 'info',
+        },
+      ],
+      total: 250000,
+    });
+    const res = createMockResponse();
+    handlerFor('/export')(createMockRequest({ query: {} }), res);
+    expect(res.getHeader('x-audit-export-truncated')).toBe('true');
+  });
+
+  test('does not mark a complete export as truncated', () => {
+    mockGetAuditEntries.mockReturnValue({ entries: [], total: 0 });
+    const res = createMockResponse();
+    handlerFor('/export')(createMockRequest({ query: {} }), res);
+    expect(res.getHeader('x-audit-export-truncated')).toBeUndefined();
   });
 });
 

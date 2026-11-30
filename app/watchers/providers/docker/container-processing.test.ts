@@ -16,6 +16,12 @@ vi.mock('../../../event/index.js', () => eventMocks);
 
 vi.mock('../../../maturity/gate-watch.js', () => maturityGateWatchMocks);
 
+const channelObserverMocks = vi.hoisted(() => ({
+  applyChannelMaturity: vi.fn(),
+}));
+
+vi.mock('../../../maturity/channel-observer.js', () => channelObserverMocks);
+
 vi.mock('./release-notes-enrichment.js', () => ({
   enrichContainerWithReleaseNotes: vi.fn().mockResolvedValue(undefined),
 }));
@@ -313,5 +319,78 @@ describe('watchContainer renamed predecessor skip (DR-147)', () => {
     expect(findNewVersion).not.toHaveBeenCalled();
     expect(dependencies.mapContainerToContainerReport).not.toHaveBeenCalled();
     expect(eventMocks.emitContainerReport).not.toHaveBeenCalled();
+  });
+});
+
+describe('watchContainer channel digest history (COMM-558-HISTORY)', () => {
+  test('records the settled scan result before the report is mapped', async () => {
+    const callOrder: string[] = [];
+    channelObserverMocks.applyChannelMaturity.mockImplementation(() => {
+      callOrder.push('observe');
+    });
+    const dependencies = createDependencies(vi.fn().mockResolvedValue({ tag: '1.3.0' }));
+    dependencies.mapContainerToContainerReport.mockImplementation((container) => {
+      callOrder.push('report');
+      return { container, changed: false };
+    });
+    const container = createValidatedContainer();
+
+    await watchContainer(container, dependencies);
+
+    expect(callOrder).toEqual(['observe', 'report']);
+    expect(channelObserverMocks.applyChannelMaturity).toHaveBeenCalledWith(container, {
+      probeManifest: undefined,
+    });
+  });
+
+  test('a history failure is logged and never fails the scan', async () => {
+    channelObserverMocks.applyChannelMaturity.mockImplementation(() => {
+      throw new Error('database is locked');
+    });
+    const warn = vi.fn();
+    const dependencies = createDependencies(vi.fn().mockResolvedValue({ tag: '1.3.0' }));
+    dependencies.log.child.mockReturnValue({ error: vi.fn(), warn, debug: vi.fn() });
+
+    const report = await watchContainer(createValidatedContainer(), dependencies);
+
+    expect(report.container.result).toEqual({ tag: '1.3.0' });
+    expect(warn).toHaveBeenCalledWith(
+      'Unable to record channel digest history (database is locked)',
+    );
+    expect(eventMocks.emitContainerReport).toHaveBeenCalledTimes(1);
+  });
+
+  test('lets a lag container ask the registry whether a target manifest is still served', async () => {
+    const probeChannelManifest = vi.fn().mockResolvedValue(true);
+    const dependencies = {
+      ...createDependencies(vi.fn().mockResolvedValue({ tag: '1.3.0' })),
+      probeChannelManifest,
+    };
+    const container = createValidatedContainer();
+
+    await watchContainer(container, dependencies);
+
+    const { probeManifest } = channelObserverMocks.applyChannelMaturity.mock.calls[0][1];
+    await expect(probeManifest('sha256:target')).resolves.toBe(true);
+    expect(probeChannelManifest).toHaveBeenCalledWith(container, 'sha256:target');
+  });
+
+  test('records nothing when this cycle failed to look the container up', async () => {
+    const dependencies = createDependencies(vi.fn().mockRejectedValue(new Error('registry down')));
+
+    await watchContainer(createValidatedContainer(), dependencies);
+
+    expect(channelObserverMocks.applyChannelMaturity).not.toHaveBeenCalled();
+  });
+
+  test('does not record for a stale scan', async () => {
+    const dependencies = {
+      ...createDependencies(vi.fn().mockResolvedValue({ tag: '1.3.0' })),
+      isScanStale: vi.fn().mockReturnValue(true),
+    };
+
+    await watchContainer(createValidatedContainer(), dependencies);
+
+    expect(channelObserverMocks.applyChannelMaturity).not.toHaveBeenCalled();
   });
 });

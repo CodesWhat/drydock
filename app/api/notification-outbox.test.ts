@@ -8,8 +8,10 @@ const {
   mockGetOutboxEntry,
   mockRequeueDeadLetterEntry,
   mockRemoveOutboxEntry,
+  mockGetState,
 } = vi.hoisted(() => ({
   mockRecordAuditEvent: vi.fn(),
+  mockGetState: vi.fn(() => ({ trigger: {} as Record<string, { type: string }> })),
   mockRouter: {
     use: vi.fn(),
     get: vi.fn(),
@@ -127,6 +129,8 @@ vi.mock('../store/notification-outbox', () => ({
   removeOutboxEntry: mockRemoveOutboxEntry,
 }));
 
+vi.mock('../registry/index.js', () => ({ getState: mockGetState }));
+
 vi.mock('../log/index.js', () => ({
   default: { child: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() }) },
 }));
@@ -136,6 +140,7 @@ import * as outboxRouter from './notification-outbox.js';
 describe('Notification Outbox Router', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetState.mockImplementation(() => ({ trigger: {} }));
   });
 
   test('should initialize router with nocache and routes', () => {
@@ -489,6 +494,29 @@ describe('Notification Outbox Router', () => {
       });
     });
 
+    test('still lets an API key holding only triggers:test retry a dead-letter entry', () => {
+      mockGetState.mockReturnValue({ trigger: { 'slack.ops': { type: 'slack' } } });
+      outboxRouter.init();
+      const handler = mockRouter.post.mock.calls.find((c) => c[0] === '/:id/retry')[1];
+      const res = createMockResponse();
+
+      handler(
+        {
+          params: { id: 'entry-1' },
+          principal: {
+            kind: 'api-key',
+            username: 'notify-bot',
+            keyId: 'k1',
+            scopes: ['triggers:test'],
+          },
+        },
+        res,
+      );
+
+      expect(mockRequeueDeadLetterEntry).toHaveBeenCalledWith('entry-1');
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
     test('returns 404 when entry not found or not dead-letter', () => {
       outboxRouter.init();
       const handler = mockRouter.post.mock.calls.find((c) => c[0] === '/:id/retry')[1];
@@ -500,6 +528,101 @@ describe('Notification Outbox Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Outbox entry not found or not in dead-letter status',
+      });
+    });
+
+    describe('action-category triggers', () => {
+      const commandEntry = {
+        id: 'entry-cmd',
+        eventName: 'update-applied',
+        payload: { container: { id: 'c1' } },
+        triggerId: 'command.deploy',
+        attempts: 5,
+        maxAttempts: 5,
+        nextAttemptAt: '2026-01-01T00:00:00.000Z',
+        status: 'dead-letter',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      };
+
+      function retryHandler() {
+        outboxRouter.init();
+        return mockRouter.post.mock.calls.find((c) => c[0] === '/:id/retry')[1];
+      }
+
+      function apiKeyRequest(scopes: string[], id = 'entry-cmd') {
+        return {
+          params: { id },
+          principal: { kind: 'api-key', keyId: 'abcdef012345', name: 'ci', scopes },
+        };
+      }
+
+      const defaultGetOutboxEntry = mockGetOutboxEntry.getMockImplementation();
+      const defaultRequeue = mockRequeueDeadLetterEntry.getMockImplementation();
+
+      afterEach(() => {
+        mockGetOutboxEntry.mockImplementation(defaultGetOutboxEntry);
+        mockRequeueDeadLetterEntry.mockImplementation(defaultRequeue);
+        mockGetState.mockReturnValue({ trigger: {} });
+      });
+
+      beforeEach(() => {
+        mockGetOutboxEntry.mockImplementation((id: string) =>
+          id === 'entry-cmd' ? commandEntry : defaultGetOutboxEntry?.(id),
+        );
+        mockRequeueDeadLetterEntry.mockImplementation((id: string) =>
+          id === 'entry-cmd'
+            ? { ...commandEntry, attempts: 0, status: 'pending' }
+            : defaultRequeue?.(id),
+        );
+        mockGetState.mockReturnValue({ trigger: { 'command.deploy': { type: 'command' } } });
+      });
+
+      test.each([
+        ['command', 'command.deploy'],
+        ['docker', 'docker.local'],
+        ['dockercompose', 'dockercompose.stack'],
+        ['portainer', 'portainer.main'],
+      ])(
+        'a triggers:test-only key gets 403 retrying a %s entry and nothing is requeued',
+        (type, triggerId) => {
+          mockGetOutboxEntry.mockImplementation(() => ({ ...commandEntry, triggerId }));
+          mockGetState.mockReturnValue({ trigger: { [triggerId]: { type } } });
+          const res = createMockResponse();
+
+          retryHandler()(apiKeyRequest(['triggers:test']), res);
+
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(mockRequeueDeadLetterEntry).not.toHaveBeenCalled();
+        },
+      );
+
+      test('a key holding containers:update and triggers:test can retry a command entry', () => {
+        const res = createMockResponse();
+
+        retryHandler()(apiKeyRequest(['triggers:test', 'containers:update']), res);
+
+        expect(mockRequeueDeadLetterEntry).toHaveBeenCalledWith('entry-cmd');
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test('fails closed when the entry trigger is no longer registered', () => {
+        mockGetState.mockReturnValue({ trigger: {} });
+        const res = createMockResponse();
+
+        retryHandler()(apiKeyRequest(['triggers:test']), res);
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(mockRequeueDeadLetterEntry).not.toHaveBeenCalled();
+      });
+
+      test('a triggers:test-only key can still retry a notification entry', () => {
+        mockGetState.mockReturnValue({ trigger: { 'slack.ops': { type: 'slack' } } });
+        const res = createMockResponse();
+
+        retryHandler()(apiKeyRequest(['triggers:test'], 'entry-1'), res);
+
+        expect(mockRequeueDeadLetterEntry).toHaveBeenCalledWith('entry-1');
+        expect(res.status).toHaveBeenCalledWith(200);
       });
     });
 
@@ -515,6 +638,109 @@ describe('Notification Outbox Router', () => {
 
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
+    });
+
+    describe('action and CI rebuild entries', () => {
+      const apiKeyReq = (scopes: string[], id = 'entry-ci') => ({
+        params: { id },
+        principal: { kind: 'api-key', keyId: 'abcdef012345', name: 'ci', scopes },
+      });
+      const deadLetterEntry = (id: string, triggerId: string) => ({
+        id,
+        eventName: 'update-available',
+        payload: {},
+        triggerId,
+        attempts: 5,
+        maxAttempts: 5,
+        nextAttemptAt: '2026-01-01T00:00:00.000Z',
+        status: 'dead-letter',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      });
+
+      test.each([
+        ['githubdispatch.ci'],
+        ['gitlabpipeline.ci'],
+        ['docker.local'],
+        ['dockercompose.stack'],
+        ['command.script'],
+        ['edge.githubdispatch.ci'],
+      ])('refuses a triggers:test-only key retrying %s', (triggerId) => {
+        mockGetOutboxEntry.mockReturnValueOnce(deadLetterEntry('entry-ci', triggerId) as never);
+        outboxRouter.init();
+        const handler = mockRouter.post.mock.calls.find((c) => c[0] === '/:id/retry')[1];
+        const res = createMockResponse();
+
+        handler(apiKeyReq(['triggers:test']), res);
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(mockRequeueDeadLetterEntry).not.toHaveBeenCalled();
+      });
+
+      test('allows a containers:update key to retry a CI rebuild entry', () => {
+        mockGetOutboxEntry.mockReturnValueOnce(
+          deadLetterEntry('entry-ci', 'githubdispatch.ci') as never,
+        );
+        mockRequeueDeadLetterEntry.mockReturnValueOnce({
+          ...deadLetterEntry('entry-ci', 'githubdispatch.ci'),
+          status: 'pending',
+        } as never);
+        outboxRouter.init();
+        const handler = mockRouter.post.mock.calls.find((c) => c[0] === '/:id/retry')[1];
+        const res = createMockResponse();
+
+        handler(apiKeyReq(['triggers:test', 'containers:update']), res);
+
+        expect(mockRequeueDeadLetterEntry).toHaveBeenCalledWith('entry-ci');
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test('still lets a triggers:test-only key retry a notification entry', () => {
+        mockGetState.mockReturnValue({ trigger: { 'slack.ops': { type: 'slack' } } });
+        mockGetOutboxEntry.mockReturnValueOnce(deadLetterEntry('entry-1', 'slack.ops') as never);
+        outboxRouter.init();
+        const handler = mockRouter.post.mock.calls.find((c) => c[0] === '/:id/retry')[1];
+        const res = createMockResponse();
+
+        handler(apiKeyReq(['triggers:test'], 'entry-1'), res);
+
+        expect(mockRequeueDeadLetterEntry).toHaveBeenCalledWith('entry-1');
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test('classifies by the registered trigger type when it is registered', () => {
+        mockGetOutboxEntry.mockReturnValueOnce(
+          deadLetterEntry('entry-ci', 'slack.docker') as never,
+        );
+        mockGetState.mockImplementation(() => ({ trigger: { 'slack.docker': { type: 'slack' } } }));
+        mockRequeueDeadLetterEntry.mockReturnValueOnce({
+          ...deadLetterEntry('entry-ci', 'slack.docker'),
+          status: 'pending',
+        } as never);
+        outboxRouter.init();
+        const handler = mockRouter.post.mock.calls.find((c) => c[0] === '/:id/retry')[1];
+        const res = createMockResponse();
+
+        handler(apiKeyReq(['triggers:test']), res);
+
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test('a session principal is not scope-checked', () => {
+        mockGetOutboxEntry.mockReturnValueOnce(
+          deadLetterEntry('entry-ci', 'githubdispatch.ci') as never,
+        );
+        mockRequeueDeadLetterEntry.mockReturnValueOnce({
+          ...deadLetterEntry('entry-ci', 'githubdispatch.ci'),
+          status: 'pending',
+        } as never);
+        outboxRouter.init();
+        const handler = mockRouter.post.mock.calls.find((c) => c[0] === '/:id/retry')[1];
+        const res = createMockResponse();
+
+        handler({ params: { id: 'entry-ci' }, principal: { kind: 'session', username: 'a' } }, res);
+
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
     });
   });
 
@@ -535,6 +761,46 @@ describe('Notification Outbox Router', () => {
         containerName: 'notifications',
         details: 'deleted entry=entry-1',
       });
+    });
+
+    test('refuses an API key that only holds triggers:test and leaves the entry queued', () => {
+      outboxRouter.init();
+      const handler = mockRouter.delete.mock.calls.find((c) => c[0] === '/:id')[1];
+      const res = createMockResponse();
+
+      handler(
+        {
+          params: { id: 'entry-1' },
+          principal: {
+            kind: 'api-key',
+            username: 'notify-bot',
+            keyId: 'k1',
+            scopes: ['triggers:test'],
+          },
+        },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(mockGetOutboxEntry).not.toHaveBeenCalled();
+      expect(mockRemoveOutboxEntry).not.toHaveBeenCalled();
+    });
+
+    test('lets an admin API key remove an entry', () => {
+      outboxRouter.init();
+      const handler = mockRouter.delete.mock.calls.find((c) => c[0] === '/:id')[1];
+      const res = createMockResponse();
+
+      handler(
+        {
+          params: { id: 'entry-1' },
+          principal: { kind: 'api-key', username: 'ops', keyId: 'k2', scopes: ['admin'] },
+        },
+        res,
+      );
+
+      expect(mockRemoveOutboxEntry).toHaveBeenCalledWith('entry-1');
+      expect(res.status).toHaveBeenCalledWith(204);
     });
 
     test('returns 404 when entry does not exist', () => {

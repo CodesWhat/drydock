@@ -69,6 +69,10 @@ export interface AuditEntry {
     | 'api-key-created'
     | 'api-key-revoked'
     | 'api-key-auth-failed'
+    | 'agent-enroll-code-created'
+    | 'agent-enroll-code-revoked'
+    | 'agent-enroll-code-consumed'
+    | 'agent-enroll-code-expired'
     | 'image-prune'
     | 'cleanup'
     | 'notification-silence-set'
@@ -78,7 +82,8 @@ export interface AuditEntry {
     | 'notification-outbox-updated'
     | 'operation-cancelled'
     | 'agent-key-changed'
-    | 'auth-denied';
+    | 'auth-denied'
+    | 'request-failed';
   containerName: string;
   containerIdentityKey?: string;
   containerImage?: string;

@@ -5,7 +5,7 @@ import * as uiPreferencesStore from '../store/ui-preferences.js';
 import type { AuthRequest } from './auth-types.js';
 import { sendErrorResponse } from './error-response.js';
 import { sanitizeApiError } from './helpers.js';
-import { ANONYMOUS_USERNAME, getIdentityUsername } from './principal.js';
+import { ANONYMOUS_USERNAME, getIdentityUsername, getPrincipal } from './principal.js';
 import { scoped } from './route-scopes.js';
 import { broadcastPreferencesUpdated } from './sse.js';
 
@@ -50,15 +50,32 @@ interface PreferencesResponseEnvelope {
 }
 
 /**
- * Resolve the current request's username, falling back to 'anonymous'.
+ * Resolve the username the request's preferences are filed under, or send the
+ * 403 that explains why there is none and return undefined.
+ *
+ * Preference rows are keyed by username, which only names a person. An API
+ * key's username is its operator-chosen display name, so it can equal a
+ * person's username and would otherwise read or replace that person's row.
+ * Synced preferences belong to signed-in people, so a key never resolves to
+ * one, whatever name or scope it carries.
+ *
  * Anonymous access carries a principal whose kind says it holds no identity,
- * so getIdentityUsername() returns undefined for it and preferences stay
- * filed under the shared 'anonymous' key rather than under the placeholder
- * username the principal reports to GET /auth/user.
+ * so getIdentityUsername() returns undefined for it and no row is ever filed
+ * under the shared 'anonymous' key.
  * @param req
+ * @param res
  */
-function getUsernameOrAnonymous(req: AuthRequest): string {
-  return getIdentityUsername(req)?.trim() || ANONYMOUS_USERNAME;
+function resolveSyncUsername(req: AuthRequest, res: Response): string | undefined {
+  if (getPrincipal(req)?.kind === 'api-key') {
+    sendErrorResponse(res, 403, 'Sync is not available to API keys');
+    return undefined;
+  }
+  const username = getIdentityUsername(req)?.trim() || ANONYMOUS_USERNAME;
+  if (username === ANONYMOUS_USERNAME) {
+    sendErrorResponse(res, 403, 'Sync is not available in anonymous mode');
+    return undefined;
+  }
+  return username;
 }
 
 function buildEnvelope(
@@ -81,9 +98,8 @@ function buildEnvelope(
  * @param res
  */
 function getPreferences(req: AuthRequest, res: Response): void {
-  const username = getUsernameOrAnonymous(req);
-  if (username === 'anonymous') {
-    sendErrorResponse(res, 403, 'Sync is not available in anonymous mode');
+  const username = resolveSyncUsername(req, res);
+  if (username === undefined) {
     return;
   }
 
@@ -97,9 +113,8 @@ function getPreferences(req: AuthRequest, res: Response): void {
  * @param res
  */
 function updatePreferences(req: AuthRequest, res: Response): void {
-  const username = getUsernameOrAnonymous(req);
-  if (username === 'anonymous') {
-    sendErrorResponse(res, 403, 'Sync is not available in anonymous mode');
+  const username = resolveSyncUsername(req, res);
+  if (username === undefined) {
     return;
   }
 

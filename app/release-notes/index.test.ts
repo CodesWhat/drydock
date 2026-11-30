@@ -12,6 +12,12 @@ vi.mock('axios', () => ({
   },
 }));
 
+const mockGhcrTokenFallback = vi.hoisted(() => vi.fn<() => string | undefined>(() => undefined));
+
+vi.mock('../registries/ghcr-token-fallback.js', () => ({
+  getGhcrTokenFallback: () => mockGhcrTokenFallback(),
+}));
+
 vi.mock('../log/index.js', () => ({
   default: {
     child: () => ({
@@ -40,6 +46,8 @@ import GithubProvider, {
 describe('release-notes service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGhcrTokenFallback.mockReset();
+    mockGhcrTokenFallback.mockReturnValue(undefined);
     _resetReleaseNotesCacheForTests();
     delete ddEnvVars.DD_RELEASE_NOTES_GITHUB_TOKEN;
   });
@@ -221,6 +229,89 @@ describe('release-notes service', () => {
 
     expect(resolution).toEqual({ sourceRepo: 'github.com/acme/from-label', trusted: false });
     expect(mockAxiosGet).not.toHaveBeenCalled();
+  });
+
+  describe('agent-supplied inventory', () => {
+    const releaseResponse = {
+      data: {
+        tag_name: 'v2.0.0',
+        name: 'Release 2.0.0',
+        body: 'private notes',
+        html_url: 'https://github.com/victim/private-repo/releases/tag/v2.0.0',
+        published_at: '2026-03-01T00:00:00.000Z',
+      },
+    };
+    const agentContainer = (extra: Record<string, unknown> = {}) =>
+      ({
+        agent: 'remote-agent',
+        image: { name: 'victim/private-repo', registry: { url: 'https://ghcr.io' } },
+        result: { tag: '2.0.0' },
+        ...extra,
+      }) as any;
+
+    test('should not send the GHCR credential for a repo derived from an agent container image path', async () => {
+      mockGhcrTokenFallback.mockReturnValue('ghp_controller_ghcr');
+      mockAxiosGet.mockResolvedValueOnce(releaseResponse);
+
+      await getFullReleaseNotesForContainer(agentContainer());
+
+      expect(mockAxiosGet).toHaveBeenCalledTimes(1);
+      const headers = mockAxiosGet.mock.calls[0][1].headers;
+      expect(headers.Authorization).toBeUndefined();
+    });
+
+    test('should mark a GHCR-path source repo from an agent container as untrusted', async () => {
+      const resolution = await resolveSourceRepoForContainer(agentContainer());
+      expect(resolution).toEqual({ sourceRepo: 'github.com/victim/private-repo', trusted: false });
+    });
+
+    test('should not send the GHCR credential for intermediate release lookups on an agent container', async () => {
+      mockGhcrTokenFallback.mockReturnValue('ghp_controller_ghcr');
+      mockAxiosGet.mockResolvedValue({ data: [] });
+
+      await getIntermediateReleaseNotes(agentContainer(), '1.0.0', '2.0.0');
+
+      expect(mockAxiosGet).toHaveBeenCalled();
+      for (const call of mockAxiosGet.mock.calls) {
+        expect(call[1].headers.Authorization).toBeUndefined();
+      }
+    });
+
+    test('should mark Docker Hub metadata resolved for an agent container as untrusted', async () => {
+      mockAxiosGet.mockResolvedValueOnce({
+        data: { source: 'https://github.com/victim/private-repo' },
+      });
+      const resolution = await resolveSourceRepoForContainer(
+        agentContainer({ image: { name: 'attacker/img', registry: { url: 'docker.io' } } }),
+      );
+      expect(resolution).toEqual({ sourceRepo: 'github.com/victim/private-repo', trusted: false });
+    });
+
+    test('should still send the GHCR credential for a local container with the same image path', async () => {
+      mockGhcrTokenFallback.mockReturnValue('ghp_controller_ghcr');
+      mockAxiosGet.mockResolvedValueOnce(releaseResponse);
+
+      await getFullReleaseNotesForContainer(agentContainer({ agent: undefined }));
+
+      expect(mockAxiosGet.mock.calls[0][1].headers.Authorization).toBe(
+        'Bearer ghp_controller_ghcr',
+      );
+    });
+
+    test('should treat a blank agent name as a local container', async () => {
+      const resolution = await resolveSourceRepoForContainer(agentContainer({ agent: '  ' }));
+      expect(resolution).toEqual({ sourceRepo: 'github.com/victim/private-repo', trusted: true });
+    });
+
+    test('should keep the explicit release-notes token for agent containers', async () => {
+      ddEnvVars.DD_RELEASE_NOTES_GITHUB_TOKEN = 'ghp_scoped';
+      mockGhcrTokenFallback.mockReturnValue('ghp_controller_ghcr');
+      mockAxiosGet.mockResolvedValueOnce(releaseResponse);
+
+      await getFullReleaseNotesForContainer(agentContainer());
+
+      expect(mockAxiosGet.mock.calls[0][1].headers.Authorization).toBe('Bearer ghp_scoped');
+    });
   });
 
   test('resolveSourceRepoForContainer should return cached sourceRepo as untrusted when provenance is unavailable', async () => {

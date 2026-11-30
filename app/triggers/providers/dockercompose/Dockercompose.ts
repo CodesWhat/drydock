@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import yaml from 'yaml';
 import { buildDependencyGraph, topologicalSort } from '../../../dependencies/dependency-graph.js';
+import { sanitizeLogParam } from '../../../log/sanitize.js';
 import {
   type Container,
   type ContainerImage,
@@ -10,6 +11,7 @@ import {
   LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE,
 } from '../../../model/container.js';
 import type Registry from '../../../registries/Registry.js';
+import { getPullAuthIfServed } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath, resolveConfiguredPathWithinBase } from '../../../runtime/paths.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
@@ -30,6 +32,7 @@ import Docker, {
   type DockerContainerHandle,
   type DockerTriggerConfiguration,
 } from '../docker/Docker.js';
+import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
 import type { PostPullHookOptions } from '../docker/UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from '../docker/update-runtime-context.js';
 import ComposeFileLockManager from './ComposeFileLockManager.js';
@@ -162,8 +165,16 @@ type ComposeContainerReference = {
 };
 
 type RuntimeUpdateContainerReference = {
+  image?: {
+    tag?: {
+      value?: string;
+    };
+  };
   result?: {
     digest?: unknown;
+    channelMaturity?: {
+      lag?: boolean;
+    };
   };
   updateKind?: {
     kind?: string;
@@ -175,6 +186,7 @@ type RegistryImageContainerReference = {
   image: {
     registry: {
       name: string;
+      url?: string;
     };
     tag: {
       value: string;
@@ -1688,6 +1700,19 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     currentComposeImage?: string,
   ): string {
     let composeMutationReference = runtimeUpdateImage;
+    const followedTag = container?.image?.tag?.value;
+    if (
+      container?.result?.channelMaturity?.lag === true &&
+      container?.updateKind?.kind === 'digest' &&
+      followedTag
+    ) {
+      // Lag adoption pulls by digest, but the compose file keeps following the tag; only
+      // `digestPinning` writes a digest into it (below).
+      const imageName = this.getImageNameFromReference(runtimeUpdateImage);
+      if (imageName) {
+        composeMutationReference = `${imageName}:${followedTag}`;
+      }
+    }
     if (this.configuration.digestPinning === true) {
       const digestPinningCandidate =
         container?.result?.digest ||
@@ -2144,14 +2169,23 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         deferPreRuntimeUpdateLifecycle: true,
         currentContainer: null,
         currentContainerSpec: null,
+        currentImageLabels: undefined,
       };
     }
 
     const watcher = this.getWatcher(container);
     const { dockerApi } = watcher;
     const registry = getState().registry[container.image.registry.name];
-    const auth = await registry.getAuthPull();
     const newImage = this.getNewImageFullName(registry, container);
+    const auth = await getPullAuthIfServed(
+      registry,
+      container.image,
+      () =>
+        logContainer.warn(
+          `Registry "${sanitizeLogParam(container.image.registry.name)}" does not serve the image registry; pulling without registry credentials`,
+        ),
+      newImage,
+    );
     return {
       dockerApi,
       registry,
@@ -2161,6 +2195,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       deferPreRuntimeUpdateLifecycle: true,
       currentContainer: null,
       currentContainerSpec: null,
+      currentImageLabels: undefined,
     };
   }
 
@@ -2775,8 +2810,13 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         const registry = this.resolveRegistryManager(runtimeContainer, logContainer, {
           allowAnonymousFallback: true,
         });
-        const auth = await registry.getAuthPull();
-        await this.pullImage(dockerApi, auth, newImage, logContainer);
+        const auth = await this.getPullAuthForReference(
+          registry,
+          runtimeContainer,
+          newImage,
+          logContainer,
+        );
+        await this.pullImage(dockerApi, auth, newImage, logContainer, runtimeContainer);
         // Resolved once for the service, from whichever replica happened to be
         // first, so this must not apply that replica's own binding policy: a
         // `required` container would abort every other replica's pull over its
@@ -2856,7 +2896,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       // whichever replica the service happened to resolve identity from: a
       // service mixing `dd.security.gate=off` replicas with gated ones must
       // not let one replica's label decide the others' outcome.
-      const bindingPolicy = this.getPostPullIdentityBindingPolicy(container);
+      const bindingPolicy = await this.getPostPullIdentityBindingPolicy(container);
       const policyOutcome = this.handleMissingPulledImageIdentity(
         container,
         bindingPolicy,
@@ -2869,6 +2909,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     }
     const gateContext = imageIdentity ? { ...context, newImage: imageIdentity } : context;
     try {
+      // The service pulled once and its pull-time check only saw the first replica. Every
+      // replica is admitted under its own policy and candidate (a per-container override can
+      // enforce maturity on one and not another), so each one confirms the shared pull is the
+      // digest it was admitted at, before the compose file is rewritten.
+      assertAdmittedDigest(container, imageIdentity, false);
       await this.verifySignaturePreUpdate(gateContext, container, logContainer);
       await this.scanAndGatePostPull(gateContext, container, logContainer, {
         setPhase: (phase) => {
@@ -4347,7 +4392,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         newImage = this.getNewImageFullName(registry, container);
       }
       if (!skipPull && auth === undefined) {
-        auth = await registry.getAuthPull();
+        auth = await this.getPullAuthForReference(registry, container, newImage, logContainer);
       }
     }
     const currentContainer = await this.getCurrentContainer(dockerApi, container);
@@ -4365,7 +4410,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       `Refresh compose service ${service} from ${composeFile} using Docker Engine API`,
     );
     if (!skipPull) {
-      await this.pullImage(dockerApi, auth, newImage, logContainer);
+      await this.pullImage(dockerApi, auth, newImage, logContainer, container);
     } else {
       logContainer.debug(`Skip image pull for ${service} from ${composeFile}`);
     }

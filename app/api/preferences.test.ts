@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
 import { createMockResponse } from '../test/helpers.js';
+import { readWorkspaceFile } from '../test/workspace-file.js';
 import { openApiPaths } from './openapi/paths/index.js';
 import { validateOpenApiJsonResponse } from './openapi-contract.js';
 
@@ -97,6 +97,47 @@ describe('preferences router', () => {
     handler('get')({ principal }, res);
     expect(res.status).toHaveBeenCalledWith(403);
     expect(getStored).not.toHaveBeenCalled();
+  });
+
+  it.each([{ scopes: ['read'] }, { scopes: ['read', 'admin'] }])(
+    'does not let an API key named after a user read that user record',
+    ({ scopes }) => {
+      const res = createMockResponse();
+      handler('get')(
+        {
+          principal: {
+            kind: 'api-key',
+            username: 'alice',
+            keyId: 'abc123def456',
+            scopes,
+            parentKeyId: null,
+          },
+        },
+        res,
+      );
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(getStored).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not let an admin API key named after a user replace that user record', () => {
+    const res = createMockResponse();
+    handler('patch')(
+      {
+        principal: {
+          kind: 'api-key',
+          username: 'alice',
+          keyId: 'abc123def456',
+          scopes: ['admin'],
+          parentKeyId: null,
+        },
+        body: { apiVersion: 1, schemaVersion: 11, preferences: { theme: 'pwned' } },
+      },
+      res,
+    );
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(replaceStored).not.toHaveBeenCalled();
+    expect(broadcast).not.toHaveBeenCalled();
   });
 
   it('replaces preferences, broadcasts, and returns an OpenAPI-valid response', () => {
@@ -205,10 +246,7 @@ describe('preferences router', () => {
   });
 
   it('keeps server, client, and OpenAPI preference API versions in lockstep', () => {
-    const clientSource = readFileSync(
-      new URL('../../ui/src/preferences/index.ts', import.meta.url),
-      'utf8',
-    );
+    const clientSource = readWorkspaceFile(import.meta.url, 'ui/src/preferences/index.ts');
     const clientVersion = Number(clientSource.match(/PREFERENCES_API_VERSION\s*=\s*(\d+)/)?.[1]);
     const patch = openApiPaths['/api/v1/preferences'].patch;
     const requestSchema = patch.requestBody.content['application/json'].schema;

@@ -157,7 +157,7 @@
       "lastErrorLabel": "最后错误：",
       "noUpdateOperations": "暂无更新操作记录",
       "skipReleases": "跳过的初始版本数",
-      "skipReleasesHint": "跳过每个系列最初 N 个不同的稳定版。系列指 SemVer 主版本或 CalVer 年月。0 表示禁用此条件。",
+      "skipReleasesHint": "跳过每个系列最初 N 个不同的稳定版。系列指 SemVer 主版本或 CalVer 年月。0 表示禁用此条件。 对于没有版本的浮动标签（例如 :beta），则改为统计 Drydock 在该标签上观察到的较新摘要。",
       "releaseFallbackDays": "按时间放行（天）",
       "releaseFallbackHint": "如果缺少发布信息或未达到所需数量，则在这些天数后放行。0 表示禁用此例外。最短等待天数仍然适用。",
       "releasePolicySummary": "跳过每个系列最初的 {count} 个版本。",
@@ -550,7 +550,9 @@
         "editGroupPolicy": "编辑分组策略"
       },
       "releaseMaturityCount": "正在等待版本系列 {family} 的稳定版：已确认 {count} 个较早版本，需要 {required} 个。",
-      "releaseMaturityUnavailable": "无法获取候选版本的发布信息。自动更新仍处于保留状态。"
+      "releaseMaturityUnavailable": "无法获取候选版本的发布信息。自动更新仍处于保留状态。",
+      "releaseMaturityChannelCount": "正在等待此标签的较新摘要：自当前运行的摘要之后已观察到 {count} / {required} 个。",
+      "releaseMaturityChannelColdStart": "Drydock 尚未在其标签上见过此容器正在运行的摘要，因此无法统计较新的摘要。自动更新已暂缓。"
     },
     "maturityBadge": {
       "new": "{duration}前检测到"

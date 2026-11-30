@@ -356,6 +356,23 @@ export const containerPaths = {
                 additionalProperties: false,
               },
             },
+            scanFailures: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  image: { type: 'string' },
+                  containerIds: {
+                    type: 'array',
+                    items: { type: 'string' },
+                  },
+                  error: { type: 'string' },
+                  failedAt: { type: 'string' },
+                },
+                required: ['image', 'containerIds', 'error', 'failedAt'],
+                additionalProperties: false,
+              },
+            },
           },
           required: [
             'totalContainers',
@@ -366,6 +383,7 @@ export const containerPaths = {
             'offset',
             'hasMore',
             'images',
+            'scanFailures',
           ],
           additionalProperties: false,
         }),
@@ -735,7 +753,11 @@ export const containerPaths = {
         }),
         400: errorResponse('Unsupported SBOM format'),
         401: errorResponse('Authentication required'),
+        403: errorResponse(
+          'API key is missing the containers:watch scope needed to generate an SBOM',
+        ),
         404: errorResponse('Container not found'),
+        429: errorResponse('Too many concurrent security scans in progress'),
         503: errorResponse('Security scanner is not configured'),
         500: errorResponse('SBOM generation failed'),
       },
@@ -748,6 +770,7 @@ export const containerPaths = {
     successSchemaRef: '#/components/schemas/ContainerEnvResponse',
     errorResponses: {
       401: errorResponse('Authentication required'),
+      403: errorResponse('Anonymous access and API keys cannot reveal environment variables'),
       404: errorResponse('Container not found'),
       429: errorResponse('Too many requests'),
       500: errorResponse('Environment could not be read from Docker or the agent'),

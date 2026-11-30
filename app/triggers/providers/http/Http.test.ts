@@ -3,6 +3,10 @@ import Http, { isMetadataAddress } from './Http.js';
 
 // Mock axios
 vi.mock('axios', () => ({ default: vi.fn() }));
+const enrichMock = vi.hoisted(() => ({ fn: vi.fn((payload) => payload) }));
+vi.mock('../../../api/sse-container-enrichment.js', () => ({
+  enrichContainerLifecyclePayloadWithEligibility: enrichMock.fn,
+}));
 var logMock = vi.hoisted(() => ({
   info: vi.fn(),
   warn: vi.fn(),
@@ -216,6 +220,92 @@ describe('HTTP Trigger', () => {
       lookup: expect.any(Function),
       data: container,
     });
+  });
+
+  test('should add updateEligibility to the single-container payload', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    const updateEligibility = {
+      eligible: true,
+      blockers: [],
+      evaluatedAt: '2026-11-29T00:00:00.000Z',
+      actionPolicy: { state: 'manual' },
+    };
+    enrichMock.fn.mockImplementationOnce((payload) => ({ ...payload, updateEligibility }));
+    await http.register('trigger', 'http', 'test', {
+      url: 'https://example.com/webhook',
+    });
+
+    await http.trigger({ id: 'c1', name: 'test' });
+    expect(axios).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { id: 'c1', name: 'test', updateEligibility },
+      }),
+    );
+  });
+
+  test('should leave actionPolicy out when no compatible action trigger exists', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    const actual = await vi.importActual<typeof import('../../../api/sse-container-enrichment.js')>(
+      '../../../api/sse-container-enrichment.js',
+    );
+    enrichMock.fn.mockImplementationOnce(actual.enrichContainerLifecyclePayloadWithEligibility);
+    await http.register('trigger', 'http', 'test', {
+      url: 'https://example.com/webhook',
+    });
+
+    await http.trigger({ id: 'c1', name: 'test' });
+    const body = axios.mock.calls[0][0].data;
+    expect(body.updateEligibility).toBeDefined();
+    expect(body.updateEligibility.actionPolicy).toBeUndefined();
+    expect(body.updateEligibility).not.toHaveProperty('actionPolicy');
+  });
+
+  test('should not enrich payloads that carry a notificationEvent', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    enrichMock.fn.mockImplementation((payload) => ({ ...payload, updateEligibility: {} }));
+    await http.register('trigger', 'http', 'test', {
+      url: 'https://example.com/webhook',
+    });
+
+    const agentPayload = {
+      id: 'agent-edge',
+      name: 'edge',
+      notificationEvent: { kind: 'agent-disconnect', agentName: 'edge' },
+    };
+    await http.trigger(agentPayload);
+    await http.triggerBatch([agentPayload, { id: 'c1' }]);
+    enrichMock.fn.mockImplementation((payload) => payload);
+    expect(axios).toHaveBeenNthCalledWith(1, expect.objectContaining({ data: agentPayload }));
+    expect(axios).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ data: [agentPayload, { id: 'c1', updateEligibility: {} }] }),
+    );
+  });
+
+  test('should add updateEligibility to each container of a raw batch payload', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    enrichMock.fn.mockImplementation((payload) => ({
+      ...payload,
+      updateEligibility: { id: payload.id },
+    }));
+    await http.register('trigger', 'http', 'test', {
+      url: 'https://example.com/webhook',
+    });
+
+    await http.triggerBatch([{ id: 'a' }, { id: 'b' }]);
+    enrichMock.fn.mockImplementation((payload) => payload);
+    expect(axios).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: [
+          { id: 'a', updateEligibility: { id: 'a' } },
+          { id: 'b', updateEligibility: { id: 'b' } },
+        ],
+      }),
+    );
   });
 
   test('should trigger batch with containers', async () => {

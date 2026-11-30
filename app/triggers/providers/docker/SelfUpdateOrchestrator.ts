@@ -44,6 +44,7 @@ interface SelfUpdateOrchestratorDependencies {
     auth: unknown,
     newImage: string,
     logContainer: SelfUpdateLogger,
+    container?: SelfUpdateContainerRef,
   ) => Promise<void>;
   cloneContainer: (
     currentContainerSpec: SelfUpdateContainerSpec,
@@ -81,6 +82,7 @@ interface SelfUpdateOrchestratorConstructorOptions {
     auth: unknown,
     newImage: string,
     logContainer: SelfUpdateLogger,
+    container?: SelfUpdateContainerRef,
   ) => unknown;
   cloneContainer?: (
     currentContainerSpec: SelfUpdateContainerSpec,
@@ -107,7 +109,9 @@ interface SelfUpdateOrchestratorConstructorOptions {
     context: SelfUpdateExecutionContext,
     container: SelfUpdateContainerRef,
   ) => Promise<SelfUpdateObservedHelperRuntime>;
-  resolveHelperImage?: (container: SelfUpdateContainerRef) => string | undefined;
+  resolveHelperImage?: (
+    container: SelfUpdateContainerRef,
+  ) => string | undefined | Promise<string | undefined>;
   touchOperation?: (operationId: string) => void;
 }
 
@@ -153,7 +157,9 @@ class SelfUpdateOrchestrator {
 
   private readonly selfUpdateClassifications = new WeakMap<object, SelfUpdateClassification>();
 
-  resolveHelperImage?: (container: SelfUpdateContainerRef) => string | undefined;
+  resolveHelperImage?: (
+    container: SelfUpdateContainerRef,
+  ) => string | undefined | Promise<string | undefined>;
 
   touchOperation?: (operationId: string) => void;
 

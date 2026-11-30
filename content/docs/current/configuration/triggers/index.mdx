@@ -275,7 +275,7 @@ Notification rules control which events fire which triggers. Each rule correspon
 | `maturity-cleared` | Yes | An update previously withheld by the maturity policy (`maturityMode: mature`) has become applicable |
 | `update-pending-approval` | No | A manual-mode update entered the [approval queue](/docs/configuration/actions/approvals) |
 
-The in-app bell has audit-backed controls for `update-available`, `update-applied`, `update-failed`, `security-alert`, `agent-disconnect`, `container-unhealthy`, and `maturity-cleared`. `agent-reconnect` and `update-pending-approval` remain delivery rules but do not expose a bell toggle because neither action is part of the bell's audit query. Notification-delivery failures are always included. Agent status changes refresh disconnect entries; health-only container changes propagate across local and agent paths, and a replayable health-transition event is ordered after audit processing so the bell refetch sees any newly inserted unhealthy row.
+The in-app bell has audit-backed controls for `update-available`, `update-applied`, `update-failed`, `security-alert`, `agent-disconnect`, `container-unhealthy`, `container-stopped`, `container-exited`, `container-oom-killed`, `container-restart-loop`, and `maturity-cleared`. `agent-reconnect` and `update-pending-approval` remain delivery rules but do not expose a bell toggle because neither action is part of the bell's audit query. Notification-delivery failures are always included. Agent status changes refresh disconnect entries; health-only container changes propagate across local and agent paths, and a replayable health-transition event is ordered after audit processing so the bell refetch sees any newly inserted unhealthy row. Container state alerts work the same way: a replayable `dd:container-state-alert` event is ordered after audit processing, so the bell updates live without a page refresh.
 
 **Dispatch behavior:**
 
@@ -334,6 +334,7 @@ Behavior worth knowing:
 - **Only watched containers alert.** Containers Drydock does not watch (`dd.watch=false`) never produce these events.
 - **Agents raise them too.** A Drydock agent classifies the Docker events on its own host, with the same one-crash-one-alert, restart loop and update suppression rules, and sends the finished alert to the controller. The `RESTARTLOOP_THRESHOLD` and `RESTARTLOOP_WINDOW` settings are read on the agent, so set them on each agent. The controller then routes it like any other alert, so triggers and templates work the same. An agent from before this release sends nothing, so its containers raise no state alerts until it is upgraded.
 - **Portwing agents too.** A Portwing agent that advertises the `dd:container-event` capability forwards raw die, oom and stop events over both the Standard and Edge connections, and Drydock classifies them on the controller with the same rules and the default restart loop settings (3 crashes in 300 seconds). Only containers Drydock watches alert. Edge can drop these events under load and nothing is replayed after a Docker reconnect, so an alert can occasionally be missed.
+- **The bell updates live.** Each alert is sent to open UI sessions as a `dd:container-state-alert` event (see [Server-Sent Events](/docs/api#server-sent-events-sse)) after its audit entry is written, so the bell shows it without a refresh when its `bellEnabled` is on. The event carries only the alert kind, container name and id, and the exit code, reason and restart-loop counters.
 - **Requires Docker events.** `DD_WATCHER_{name}_WATCHEVENTS` must stay `true` (the default).
 
 The restart loop thresholds are per-watcher settings:
@@ -426,7 +427,7 @@ Drydock uses a durable **notification outbox** to persist and retry failed notif
 | --- | --- |
 | `GET /api/v1/notifications/outbox` | List outbox entries (filter by `status=pending\|delivered\|dead-letter`) |
 | `POST /api/v1/notifications/outbox/:id/retry` | Manually requeue a dead-letter entry |
-| `DELETE /api/v1/notifications/outbox/:id` | Discard an outbox entry |
+| `DELETE /api/v1/notifications/outbox/:id` | Discard an outbox entry (an API key needs the `admin` scope; `triggers:test` can retry but not discard) |
 
 **UI:** The **Notification Outbox** page (Settings → Notification Outbox, route `/notifications/outbox`) shows tabs for Dead-letter, Pending, and Delivered entries with Retry and Discard actions.
 

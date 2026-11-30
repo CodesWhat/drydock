@@ -266,9 +266,10 @@ function callGetContainerUpdateOperations(
 async function callRevealContainerEnv(
   handlers: ReturnType<typeof createCrudHandlers>,
   id: string | string[] | undefined = 'c1',
+  principal: unknown = { kind: 'session', username: 'scott' },
 ) {
   const res = createMockResponse();
-  await handlers.revealContainerEnv({ params: { id } } as any, res as any);
+  await handlers.revealContainerEnv({ params: { id }, principal } as any, res as any);
   return res;
 }
 
@@ -1918,6 +1919,7 @@ describe('api/container/crud', () => {
         limit: 0,
         offset: 0,
         hasMore: false,
+        scanFailures: [],
         images: [
           {
             image: 'nginx',
@@ -1997,6 +1999,7 @@ describe('api/container/crud', () => {
         limit: 0,
         offset: 0,
         hasMore: false,
+        scanFailures: [],
         images: [
           {
             image: 'nginx',
@@ -2075,6 +2078,7 @@ describe('api/container/crud', () => {
           self: '/api/v1/containers/security/vulnerabilities?limit=1&offset=1',
           next: '/api/v1/containers/security/vulnerabilities?limit=1&offset=2',
         },
+        scanFailures: [],
         images: [
           {
             image: 'nginx',
@@ -3151,6 +3155,75 @@ describe('api/container/crud', () => {
 
       expect(res.status).toHaveBeenCalledWith(501);
       expect(res.json).toHaveBeenCalledWith({ error: 'Environment reveal is not available' });
+    });
+
+    test.each([
+      ['an anonymous principal', { kind: 'anonymous', username: 'anonymous' }],
+      ['no principal at all', null],
+      [
+        'an api-key principal that slipped past the route scope',
+        { kind: 'api-key', username: 'ci', keyId: 'k1', scopes: ['admin'], parentKeyId: null },
+      ],
+    ])(
+      'refuses %s before reading any live env or writing an audit entry',
+      async (_label, principal) => {
+        const harness = createHarness({
+          containers: [createContainer({ id: 'c1', name: 'edge-api', watcher: 'local' })],
+        });
+        const inspect = vi
+          .fn()
+          .mockResolvedValue({ Config: { Env: ['DB_PASSWORD=super-secret'] } });
+        const getContainer = useLocalWatcher(harness, inspect);
+
+        const res = await callRevealContainerEnv(harness.handlers, 'c1', principal);
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Environment reveal requires a signed-in user',
+        });
+        expect(JSON.stringify(res.json.mock.calls)).not.toContain('super-secret');
+        expect(getContainer).not.toHaveBeenCalled();
+        expect(inspect).not.toHaveBeenCalled();
+        expect(harness.deps.auditStore.insertAudit).not.toHaveBeenCalled();
+      },
+    );
+
+    test('refuses an anonymous principal for an agent container without calling the agent', async () => {
+      const harness = createHarness({
+        containers: [createContainer({ id: 'c1', name: 'edge-api', agent: 'edge-1' })],
+      });
+      const getContainerEnv = vi.fn().mockResolvedValue([{ key: 'TOKEN', value: 'agent-secret' }]);
+      harness.deps.getAgent.mockReturnValue({ getContainerEnv });
+
+      const res = await callRevealContainerEnv(harness.handlers, 'c1', {
+        kind: 'anonymous',
+        username: 'anonymous',
+      });
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(getContainerEnv).not.toHaveBeenCalled();
+      expect(harness.deps.auditStore.insertAudit).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['a session', { kind: 'session', username: 'scott' }],
+      ['basic auth', { kind: 'basic', username: 'scott' }],
+      ['oidc', { kind: 'oidc', username: 'scott' }],
+    ])('still reveals for %s', async (_label, principal) => {
+      const harness = createHarness({
+        containers: [createContainer({ id: 'c1', watcher: 'local' })],
+      });
+      useLocalWatcher(
+        harness,
+        vi.fn().mockResolvedValue({ Config: { Env: ['DB_PASSWORD=super-secret'] } }),
+      );
+
+      const res = await callRevealContainerEnv(harness.handlers, 'c1', principal);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({
+        env: [{ key: 'DB_PASSWORD', value: 'super-secret', sensitive: true }],
+      });
     });
 
     function useLocalWatcher(harness, inspect) {

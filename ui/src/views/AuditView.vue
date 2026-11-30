@@ -15,6 +15,7 @@ import { downloadTextFile } from '../utils/download-text';
 import {
   actionIcon,
   actionLabel,
+  auditDateBound,
   statusBg,
   statusColor,
   statusLabel,
@@ -90,6 +91,10 @@ const actionTypes = [
   'api-key-created',
   'api-key-revoked',
   'api-key-auth-failed',
+  'agent-enroll-code-created',
+  'agent-enroll-code-revoked',
+  'agent-enroll-code-consumed',
+  'agent-enroll-code-expired',
   'image-prune',
   'cleanup',
   'notification-silence-set',
@@ -100,6 +105,7 @@ const actionTypes = [
   'operation-cancelled',
   'agent-key-changed',
   'auth-denied',
+  'request-failed',
 ];
 
 const route = useRoute();
@@ -165,6 +171,8 @@ function openDetail(entry: AuditEntry) {
 }
 
 const entries = ref<AuditEntry[]>([]);
+// How many days the server keeps entries; 0 until a list response says.
+const retentionDays = ref(0);
 const loading = ref(true);
 const error = ref('');
 
@@ -353,15 +361,29 @@ function buildServerFilters(): Record<string, unknown> {
   if (containerFilter.value) params.container = containerFilter.value;
   const actor = actorFilter.value.trim();
   if (actor) params.actor = actor;
-  if (fromDateFilter.value) params.from = fromDateFilter.value;
-  if (toDateFilter.value) params.to = toDateFilter.value;
+  // The picked days are the viewer's own calendar days, so they go out as local
+  // day boundaries rather than bare dates, which the server reads as UTC days.
+  const from = auditDateBound(fromDateFilter.value, 'from');
+  const to = auditDateBound(toDateFilter.value, 'to');
+  if (from) params.from = from;
+  if (to) params.to = to;
   return params;
 }
+
+// A range that ends before it starts can't match anything. Say so instead of
+// sending a request the server would refuse.
+const dateRangeInvalid = computed(
+  () => !!fromDateFilter.value && !!toDateFilter.value && fromDateFilter.value > toDateFilter.value,
+);
 
 const exporting = ref(false);
 
 async function exportEntries(format: 'csv' | 'json') {
   if (exporting.value) return;
+  if (dateRangeInvalid.value) {
+    error.value = t('auditView.dateRangeError');
+    return;
+  }
   exporting.value = true;
   error.value = '';
   try {
@@ -377,6 +399,13 @@ async function exportEntries(format: 'csv' | 'json') {
 }
 
 async function fetchAudit() {
+  if (dateRangeInvalid.value) {
+    entries.value = [];
+    total.value = 0;
+    loading.value = false;
+    error.value = t('auditView.dateRangeError');
+    return;
+  }
   loading.value = true;
   error.value = '';
   try {
@@ -388,6 +417,7 @@ async function fetchAudit() {
     const data = await getAuditLog(params);
     entries.value = data.entries ?? [];
     total.value = data.total ?? 0;
+    retentionDays.value = typeof data.retentionDays === 'number' ? data.retentionDays : 0;
   } catch {
     error.value = t('auditView.loadError');
   } finally {
@@ -470,11 +500,13 @@ onUnmounted(() => {
         <input v-model="containerFilter"
                name="container-name"
                type="text"
+               @input="page = 1"
                :placeholder="t('auditView.containerFilterPlaceholder')"
                class="min-w-[140px] max-w-[220px] px-2.5 py-1.5 dd-rounded text-2xs-plus font-medium outline-none dd-bg dd-text dd-placeholder" />
         <input v-model="actorFilter"
                name="actor"
                type="text"
+               @input="page = 1"
                :placeholder="t('auditView.actorFilterPlaceholder')"
                :aria-label="t('auditView.actorFilterLabel')"
                class="min-w-[120px] max-w-[180px] px-2.5 py-1.5 dd-rounded text-2xs-plus font-medium outline-none dd-bg dd-text dd-placeholder" />
@@ -529,11 +561,13 @@ onUnmounted(() => {
         <input v-model="fromDateFilter"
                name="from-date"
                type="date"
+               @input="page = 1"
                :aria-label="t('auditView.fromDateLabel')"
                class="px-2.5 py-1.5 dd-rounded text-2xs-plus font-medium outline-none dd-bg dd-text" />
         <input v-model="toDateFilter"
                name="to-date"
                type="date"
+               @input="page = 1"
                :aria-label="t('auditView.toDateLabel')"
                class="px-2.5 py-1.5 dd-rounded text-2xs-plus font-medium outline-none dd-bg dd-text" />
         <AppButton size="none" variant="plain" weight="none" v-if="activeFilterCount > 0"
@@ -701,6 +735,10 @@ onUnmounted(() => {
                 @click="nextPage" />
       </div>
     </div>
+
+    <p v-if="retentionDays > 0" data-test="audit-retention" class="px-4 py-2 text-2xs-plus dd-text-muted">
+      {{ t('auditView.retention', { days: retentionDays }) }}
+    </p>
 
     <!-- Empty state -->
     <EmptyState

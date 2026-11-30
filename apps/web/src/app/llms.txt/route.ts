@@ -23,6 +23,11 @@ export function GET() {
     const page = source.getPage([DOCS_VERSION, ...slug.split("/")]);
     if (page) docs.push({ title: page.data.title, url: `${BASE_URL}${page.url}` });
   }
+  docs.push({
+    title: "Full documentation as one text file",
+    url: `${BASE_URL}/llms-full.txt`,
+    note: "every page of the current docs, for loading into a model's context",
+  });
 
   const comparisons: LlmsLink[] = [
     { title: "All comparisons", url: `${BASE_URL}/compare` },

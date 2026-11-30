@@ -8,10 +8,12 @@ import { type Container, isFileSourcedContainer } from '../model/container.js';
 import * as registry from '../registry/index.js';
 import * as storeContainer from '../store/container.js';
 import { clearNotificationSkip } from '../triggers/notification-skips.js';
+import { parseMaturityAdmission } from '../triggers/providers/docker/maturity-admission.js';
 import Trigger from '../triggers/providers/Trigger.js';
 import {
   getTriggerCategoryForType,
   isStoreBoundTriggerType,
+  requiresActionScope,
 } from '../triggers/trigger-category.js';
 import { requestContainerUpdate, UpdateRequestError } from '../updates/request-update.js';
 import { getErrorStatusCode } from '../util/error.js';
@@ -141,19 +143,19 @@ const UPDATE_TRIGGER_TYPES = new Set(['docker', 'dockercompose', 'portainer']);
  * portainer dispatch a real container update through `requestContainerUpdate`,
  * and command executes a configured host command. Firing one is not a test, so
  * it takes `containers:update`. A notification provider only sends a message,
- * which is what `triggers:test` is for.
+ * which is what `triggers:test` is for. githubdispatch and gitlabpipeline are
+ * notification providers for label scoping but start a CI run under Drydock's
+ * credential, so they take `containers:update` too (`requiresActionScope`).
  *
- * Resolved through `getTriggerCategoryForType`, the same helper the label
- * taxonomy and `api/container/triggers.ts` use, so one trigger type cannot end
+ * Resolved through `requiresActionScope`, the same helper
+ * `api/container/triggers.ts` uses, so one trigger type cannot end
  * up needing different scopes on two routes. Note this is a wider set than
  * `UPDATE_TRIGGER_TYPES` below, deliberately: command never reaches
  * `requestContainerUpdate`, but running an operator-configured shell command is
  * not a test-fire either.
  */
 function requiredScopeForTriggerType(triggerType: string) {
-  return getTriggerCategoryForType(triggerType) === 'action'
-    ? 'containers:update'
-    : 'triggers:test';
+  return requiresActionScope(triggerType) ? 'containers:update' : 'triggers:test';
 }
 
 function validateTriggerRequestBody(body: unknown): {
@@ -400,10 +402,15 @@ async function runLocalTrigger(
   try {
     if (UPDATE_TRIGGER_TYPES.has(triggerToRun.type.toLowerCase())) {
       const operationId = requestBody.operationId;
-      const accepted = await requestContainerUpdate(containerToTrigger, {
-        trigger: triggerToRun as { type: string; trigger: typeof triggerToRun.trigger },
-        ...(operationId !== undefined ? { operationId } : {}),
-      });
+      // Only the agent route puts an admission on the response; a request body never does.
+      const maturityAdmission = parseMaturityAdmission(res.locals?.maturityAdmission);
+      const accepted = await requestContainerUpdate(
+        maturityAdmission ? { ...containerToTrigger, maturityAdmission } : containerToTrigger,
+        {
+          trigger: triggerToRun as { type: string; trigger: typeof triggerToRun.trigger },
+          ...(operationId !== undefined ? { operationId } : {}),
+        },
+      );
       log.info(
         `Accepted update trigger ${sanitizeLogParam(triggerType)}.${sanitizeLogParam(triggerName)} (container=${sanitizeLogParam(containerToTrigger.id)})`,
       );

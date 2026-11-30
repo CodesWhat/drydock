@@ -96,7 +96,35 @@ The API exposes evidence as `result.releaseMaturity`: `{version, family, earlier
 
 Both fields follow the usual watcher → group → label → UI/API override precedence. Their Docker labels are `dd.updatePolicy.maturitySkipReleases` and `dd.updatePolicy.maturityReleaseFallbackDays`; watcher defaults are `DD_WATCHER_{watcher_name}_MATURITY_SKIP_RELEASES` and `DD_WATCHER_{watcher_name}_MATURITY_RELEASE_FALLBACK_DAYS`. An explicit `0` overrides an inherited value.
 
-Controller overrides remain on the controller. A new traditional agent can receive a collection-only hint during a controller watch request, without policy values. Older agents can ignore that hint; missing evidence holds the count gate unless its explicit age fallback has elapsed. A later report without evidence holds again. Portwing's controller-owned Docker transport uses the controller's native watcher. Historical digest counting for unversioned channels remains future work.
+Controller overrides remain on the controller. A new traditional agent can receive a collection-only hint during a controller watch request, without policy values. Older agents can ignore that hint; missing evidence holds the count gate unless its explicit age fallback has elapsed. A later report without evidence holds again. Portwing's controller-owned Docker transport uses the controller's native watcher.
+
+#### Channel digest counting (v1.9.0) {#channel-digest-counting}
+
+A floating tag with no concrete version, such as `:beta`, or `:latest` on an image with no version label, has no family to count releases in. With `maturityMode: mature` and `maturitySkipReleases` above `0`, Drydock counts distinct digests instead. It records the digest the tag resolves to on every scan, in first-observation order, and counts how many digests appeared on the channel after the one the container runs. The same two fields drive it, so there is nothing extra to set: `maturitySkipReleases: 3` holds the update until three newer digests have been observed, and `maturityReleaseFallbackDays` is the age escape.
+
+A channel is one tag at one registry for one platform (`linux/arm64` and `linux/amd64` are separate channels). Two containers on the same tag share one history, and it survives a container recreate and a Drydock restart. A tag that resolves to a concrete version is counted by family and never by digest. A digest-pinned reference is not a channel, and neither is a locally built image.
+
+The day gate and the count gate both have to pass. The day gate measures the age of the target, which is the head of the channel, so a burst of digests pushed in one day raises the count but leaves the head young and the update held. The count measures churn while you waited, not safety. The age of the head is what an attacker cannot speed up.
+
+Three limits are worth knowing:
+
+- **Scan gaps undercount.** Drydock polls on the watcher schedule, so a digest that was pushed and superseded between two scans is never seen. The count can only be too low, which only delays an update.
+- **Cold start.** History begins the first time Drydock scans the channel. A container whose running digest was never seen at the head of its channel has no anchor to count from, so the count is `0` and the update is held until the age fallback passes or the container moves onto a digest Drydock has seen. A container already on the head when history starts counts normally from there.
+- **A rollback is not a new release.** If the registry moves the tag back to a digest Drydock has seen before, no new entry is created and nothing is counted. The head age clock restarts, which is the conservative choice.
+
+The history is stored in the Drydock database, so the existing store backup covers it. It keeps the newest `2 * maturitySkipReleases + 4` digests of a channel (at least 16, at most 64), never drops the head or the digest a live container runs, drops entries first seen more than 90 days ago (longer when the policy's day gate or fallback is longer), and forgets a channel nobody has observed for 14 days.
+
+The API exposes the evidence as `result.channelMaturity`, only when `result.releaseMaturity` is absent: `{source: "channel", channel, anchorDigest, successors, coldStart, targetDigest, targetFirstSeenAt}`. The soft blocker is the same `maturity-releases-not-reached`. Its `details` carry `source` (`family` or `channel`), and for a channel also `channel`, `anchorDigest`, `successors` and `coldStart`, next to `requiredReleases`. `evidenceAvailable` is `false` on a cold start. Agent-reported containers are counted on the controller, which owns the history; an agent only reports the digest its scan saw, and any `channelMaturity` an agent sends is replaced.
+
+##### Run N digests behind the head (`dd.channel.lag`) {#channel-lag}
+
+Holding the head until enough digests have piled up measures churn, not safety. If you want the container to trail the head, set the label `dd.channel.lag=true` next to `maturityMode: mature` and a `maturitySkipReleases` of at least `1`. Drydock then moves the update candidate off the head. It picks the newest digest newer than the one you run that has `maturitySkipReleases` digests observed after it and is older than `maturityMinAgeDays`, and it pulls that digest. `maturityReleaseFallbackDays` also qualifies a digest that has aged past it, whatever follows. Until one qualifies the container stays where it is, with a `noUpdateReason` saying so, and nothing is offered. It never moves to a digest older than the one you run.
+
+The image is pulled as `repo:tag@digest` and the container is created from that reference, so the tag stays the tag. A Docker Compose file keeps `image: repo:tag`. Only `digestPinning` writes a digest into it. On the next scan the container is judged from the digest it now runs, so it is only offered a digest that qualifies from there, never the head by default.
+
+An old digest stays pullable only as long as the registry keeps it. Docker Hub and GHCR keep untagged manifests unless the publisher prunes them, but neither guarantees it. Before a scan offers a target the tag no longer points at, Drydock asks the registry for that manifest. If the registry says it is gone (a 404), that scan falls back to the head under the normal gates, so the day gate still applies to the head and an unaged head is never applied. The evidence then carries `lagDegraded: true` and no `lag`. If the registry cannot answer (a rate limit, a timeout, an outage), Drydock does not guess either way: the container stays on the digest it runs, with a `noUpdateReason` saying the target could not be confirmed, and the next scan asks again.
+
+With `dd.channel.lag`, `result.digest` and its dates describe the target, not the head, and `result.channelMaturity` carries `lag: true`, `headDigest` and the target's `successors`. The label is read from the container and only applies to containers the controller's own watchers scan. A container reported by an agent ignores it and follows the hold behavior above, because the update runs from the agent's own record, which does not carry the controller's target. There is no group, API or UI setting yet.
 
 #### `publishedAt` source by registry
 
@@ -641,7 +669,7 @@ curl http://drydock:3000/api/v1/containers/security/vulnerabilities
 | `limit` | integer | `0` | Maximum number of vulnerability rows to return before regrouping them by image (`0` means unbounded; max `200`) |
 | `offset` | integer | `0` | Number of vulnerability rows to skip before regrouping them by image |
 
-The response includes total and scanned container counts, the latest scan timestamp, pagination metadata, and an `images` array where each entry groups vulnerabilities by image name with container IDs and an optional update severity summary.
+The response includes total and scanned container counts, the latest scan timestamp, pagination metadata, an `images` array where each entry groups vulnerabilities by image name with container IDs and an optional update severity summary, and a `scanFailures` array listing failed scans.
 
 ### Response fields
 
@@ -656,6 +684,9 @@ The response includes total and scanned container counts, the latest scan timest
 | `hasMore` | boolean | Whether another page is available |
 | `_links` | object | Pagination links, present when `limit` is greater than `0` |
 | `images` | array | Vulnerabilities grouped back under image names after pagination |
+| `scanFailures` | array | Containers whose latest scan failed, grouped by image and failure reason. Each entry has `image`, `containerIds`, `error` and `failedAt`. Empty when nothing failed |
+
+A scheduled scan that fails on a container with a recent good result keeps that result and records the failure on it as `security.scan.lastFailure` (`failedAt` and `error`). `scanFailures` reports that failure, or the stored error when the scan itself failed. The next successful scan replaces the record and clears it.
 
 ## Get latest vulnerability scan result
 
@@ -710,7 +741,7 @@ This operation returns the latest SBOM document for a container in the requested
 curl http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d7ec88b28e32303bbc4a5f192e851165b816/sbom?format=spdx-json
 ```
 
-Returns 200 with the lazily dereferenced SBOM document, 404 if the container is not found, or **503** if security scanning is disabled. SBOM bodies are stored under `/store/sbom` and are not embedded in the container record.
+Returns 200 with the lazily dereferenced SBOM document, 404 if the container is not found, or **503** if security scanning is disabled. When no stored document exists in the requested format, the request generates one and saves it. An API key needs the `containers:watch` scope for that, and a key with only `read` gets **403**. Generation shares the one-at-a-time limit with on-demand scans, so a request made while another scan or SBOM generation is running gets **429**. A stored document is returned to any key that can read. SBOM bodies are stored under `/store/sbom` and are not embedded in the container record.
 
 ## Download container logs
 
@@ -731,6 +762,8 @@ curl "http://drydock:3000/api/v1/containers/{id}/logs?tail=1000&stdout=true&stde
 | `timestamps` | boolean | `true` | Include timestamps in output |
 
 Returns 200 with the log text (Content-Disposition: attachment), 404 if the container is not found, 413 if the log payload exceeds 16 MiB, or 500 on failure.
+
+The 16 MiB limit also applies on the agent. A standard agent reads the history as a stream and stops at the limit instead of collecting the whole log first, and it caps `tail` at 10000 lines, so an oversized request fails fast with 413 and the agent never holds the full history in memory.
 
 ## Stream container logs (WebSocket)
 
@@ -791,6 +824,8 @@ WebSocket connections are rate-limited to 1,000 connections per 15-minute window
 ## Reveal container environment variables
 
 Returns the full (unredacted) runtime environment variables for a container. Environment values in the standard container response are redacted to `[REDACTED]` for sensitive entries. This includes keys containing `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `API_KEY`, `APIKEY`, `PRIVATE_KEY`, `CREDENTIAL`, `AUTH`, `ACCESS_KEY`, exact `PASS` or `PAT` segments, and URL values containing a username or password. This endpoint reveals the actual values and creates an audit trail entry recording how many sensitive variables were revealed.
+
+Requires a signed-in user (session, Basic or OIDC). Anonymous access and API keys get `403`, because anonymous access names nobody for the audit entry to record.
 
 Rate-limited to 10 requests per minute.
 

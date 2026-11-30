@@ -7,6 +7,7 @@ import type {
   ContainerSecurityScan,
   ContainerSignatureVerification,
 } from '../security/scan.js';
+import type { ChannelMaturityEvidence } from '../tag/channel-maturity.js';
 import { isPinGateGoverned } from '../tag/family.js';
 import * as tag from '../tag/index.js';
 import { isTagPinned } from '../tag/precision.js';
@@ -106,6 +107,13 @@ export interface ContainerImage {
   softwareVersion?: string;
 }
 
+/** The candidate digest an enforced maturity policy admitted (see `Container.maturityAdmission`). */
+export interface MaturityAdmission {
+  digest: string;
+  /** Digest of the manifest list the platform digest was picked from. */
+  indexDigest?: string;
+}
+
 export interface ContainerResult {
   tag?: string;
   suggestedTag?: string;
@@ -115,6 +123,11 @@ export interface ContainerResult {
   created?: string;
   softwareVersion?: string;
   releaseMaturity?: ReleaseMaturityEvidence;
+  /**
+   * Digest-history evidence for a floating tag with no concrete version. Only ever set when
+   * `releaseMaturity` is absent, and always recomputed by the controller.
+   */
+  channelMaturity?: ChannelMaturityEvidence;
   publishedAt?: string;
   publishedAtTrusted?: boolean;
   link?: string;
@@ -269,6 +282,13 @@ export function isFileSourcedContainer(container: { id?: unknown } | undefined |
   return typeof container?.id === 'string' && container.id.startsWith(FILE_CONTAINER_ID_PREFIX);
 }
 
+/** The candidate digest an operator approved from the approval queue (see `Container.approvedDigest`). */
+export interface ApprovedDigest {
+  digest: string;
+  /** Digest of the manifest list the platform digest was picked from. */
+  indexDigest?: string;
+}
+
 export interface Container {
   id: string;
   name: string;
@@ -325,6 +345,12 @@ export interface Container {
    * set, snooze and maturity no longer suppress `updateAvailable`.
    */
   securityFastLane?: SecurityFastLane;
+  /**
+   * Transient, never stored: the candidate the controller admitted under an enforced maturity
+   * policy, attached to an agent's in-flight copy so the post-pull check binds to it instead
+   * of the agent's own record.
+   */
+  maturityAdmission?: MaturityAdmission;
   updateRollback?: ContainerUpdateRollbackState;
   image: ContainerImage;
   result?: ContainerResult;
@@ -339,6 +365,13 @@ export interface Container {
   updateAge?: number;
   updateMaturityLevel?: 'hot' | 'mature' | 'established';
   updateOperation?: ContainerUpdateOperationState;
+  /**
+   * Never on the stored container record: the digest an operator approved from the approval
+   * queue, attached to the dispatched copy. That copy is also the queued operation's snapshot,
+   * which is how startup recovery gets it back. The pull is by tag, so the post-pull check
+   * binds the install to this digest. Absent for a tag-only approval and every other update path.
+   */
+  approvedDigest?: ApprovedDigest;
   updateEligibility?: import('./update-eligibility.js').UpdateEligibility;
   // Attached by the container API only, never persisted: state of the optional background
   // download of this container's held update candidate (absent means none).
@@ -415,6 +448,10 @@ const containerSecurityScanSchema = joi.object({
     currentSummary: containerSecuritySummarySchema,
   }),
   error: joi.string(),
+  lastFailure: joi.object({
+    failedAt: joi.string().isoDate().required(),
+    error: joi.string().required(),
+  }),
 });
 
 const containerSecuritySignatureSchema = joi.object({
@@ -639,6 +676,18 @@ const schema = joi.object({
       version: joi.string().max(256).required(),
       family: joi.string().max(256).required(),
       earlierReleases: joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).required(),
+    }),
+    channelMaturity: joi.object({
+      source: joi.string().valid('channel').required(),
+      channel: joi.string().max(1024).required(),
+      anchorDigest: joi.string().max(256),
+      successors: joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).required(),
+      coldStart: joi.boolean().required(),
+      targetDigest: joi.string().max(256).required(),
+      targetFirstSeenAt: joi.string().isoDate().required(),
+      lag: joi.boolean(),
+      headDigest: joi.string().max(256),
+      lagDegraded: joi.boolean(),
     }),
     publishedAt: joi.string().isoDate(),
     publishedAtTrusted: joi.boolean(),

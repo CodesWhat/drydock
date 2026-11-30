@@ -31,12 +31,14 @@ import {
 } from '../event/index.js';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
+import { applyChannelMaturity } from '../maturity/channel-observer.js';
 import { maybeEmitMaturityGateCleared } from '../maturity/gate-watch.js';
 import {
   type Container,
   type ContainerReport,
   clearDetectedUpdateState,
   deriveContainerIdentityKey,
+  fullName,
   isRollbackContainerName,
 } from '../model/container.js';
 import {
@@ -60,6 +62,7 @@ import { offloadSbomDocuments } from '../security/sbom-migration.js';
 import type { SbomStorage } from '../security/sbom-storage.js';
 import * as storeContainer from '../store/container.js';
 import * as updateOperationStore from '../store/update-operation.js';
+import { resolveMaturityAdmission } from '../triggers/providers/docker/maturity-admission.js';
 import { getRequestedOperationId } from '../triggers/providers/docker/update-runtime-context.js';
 import { getErrorMessage } from '../util/error.js';
 import { uuidv7 } from '../util/uuid.js';
@@ -72,6 +75,7 @@ import {
   AGENT_REQUEST_TIMEOUT_CODE,
   AgentRequestTimeoutError,
 } from './AgentRequestTimeoutError.js';
+import { AgentResponseTooLargeError } from './AgentResponseTooLargeError.js';
 import { AgentInventoryRefresh } from './agent-inventory.js';
 import { checkAgentVersion } from './agent-version-alerts.js';
 import { type AgentWarning, getAgentWarnings } from './agent-warnings.js';
@@ -81,10 +85,12 @@ import type { EdgeAgentAdapter, EdgeRequestOptions } from './EdgeAgentAdapter.js
 import { isValidAgentId, loadEd25519PrivateKey, signRequest } from './ed25519-signer.js';
 import {
   AudienceMismatchError,
+  AudiencePinUnavailableError,
   getAudiencePinStore,
   parsePortwingInfo,
 } from './portwing-audience.js';
 import { PORTWING_CONTAINER_EVENT, PortwingStateAlerts } from './portwing-container-events.js';
+import { describePortwingReason, readPortwingReason } from './portwing-reason.js';
 import {
   CAPABILITY_REQUEST_TIMEOUT,
   clampTimeoutHintMs,
@@ -94,6 +100,34 @@ import {
 } from './portwing-request-timeout.js';
 import { StandardKeyRotation } from './standard-key-rotation.js';
 import { createRotationRequest } from './standard-key-rotation-client.js';
+
+/** `GET /_portwing/info` answered with a non-2xx status. */
+class AgentInfoStatusError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly reason: string | undefined,
+  ) {
+    super(message);
+    this.name = 'AgentInfoStatusError';
+  }
+}
+
+/**
+ * True when an info read gave no definitive answer: a transport failure, a
+ * 429 or 5xx the agent gave no reason for (a proxy in front of it can send
+ * those), or a signature lock. Any other answer, a 404 or a 401/403 for another
+ * reason, is the agent saying what it supports.
+ */
+function isUnsettledInfoFailure(error: unknown): boolean {
+  if (!(error instanceof AgentInfoStatusError)) {
+    return true;
+  }
+  if (error.reason === 'signature-locked') {
+    return true;
+  }
+  return error.reason === undefined && (error.status === 429 || error.status >= 500);
+}
 
 let controllerSbomStorage: SbomStorage | undefined;
 
@@ -313,7 +347,9 @@ const CONTAINER_STATE_ALERT_KINDS: ReadonlySet<string> = new Set<ContainerStateA
   'container-oom-killed',
   'container-restart-loop',
 ]);
-const REMOTE_UPDATE_TRIGGER_TYPES = new Set(['docker', 'dockercompose']);
+// Mirrors UPDATE_TRIGGER_TYPES in api/trigger.ts: the agent rebuilds each of these from its own
+// stored row, so the controller's maturity admission has to travel with all of them.
+const REMOTE_UPDATE_TRIGGER_TYPES = new Set(['docker', 'dockercompose', 'portainer']);
 
 function watcherSnapshotCacheKey(watcherType: string, watcherName: string): string {
   return `${watcherType}.${watcherName}`;
@@ -419,6 +455,24 @@ export class AgentContainerNotFoundError extends Error {
   }
 }
 
+function isAgentLogSizeLimitError(error: unknown): boolean {
+  const failure = error as { response?: { status?: number }; message?: unknown } | undefined;
+  return (
+    failure?.response?.status === 413 ||
+    (typeof failure?.message === 'string' && /maxContentLength/i.test(failure.message))
+  );
+}
+
+/** The reason a Portwing agent last refused this controller, for the API and UI. */
+export interface AgentAuthFailure {
+  /** The `X-Portwing-Reason` slug the agent sent. */
+  reason: string;
+  /** What the reason means and what to do about it. */
+  message: string;
+  /** When Drydock last saw it, ISO 8601. */
+  at: string;
+}
+
 export class AgentClient {
   public name: string;
   public config: AgentClientConfig;
@@ -429,11 +483,16 @@ export class AgentClient {
   private readonly ed25519PrivateKey?: KeyObject;
   private readonly keyRotation?: StandardKeyRotation;
   // Portwing signature v3 audience: the pinned agent ID this client signs for.
-  // Once set it is never cleared, so a client never falls back to v2 for an
-  // agent that has accepted v3 (see portwing-audience.ts).
+  // Once set only clearAudiencePin() (an operator action) unsets it, so a client
+  // never falls back to v2 for an agent that has accepted v3 (see portwing-audience.ts).
   private audience?: string;
   // Set when signing must stop (agent ID mismatch, unreadable pin file).
   private audienceFailure?: Error;
+  // The latest X-Portwing-Reason the agent answered with, until a request is accepted again.
+  private agentAuthFailure?: AgentAuthFailure;
+  // Bumped by clearAudiencePin() so a resolveAudience() that started before it
+  // can't write a pin or a signing stop based on the old state.
+  private audienceEpoch = 0;
   private rotationRecovery?: Promise<void>;
   public isConnected: boolean;
   /**
@@ -702,6 +761,123 @@ export class AgentClient {
     return this.audience;
   }
 
+  private describeReason(reason: string): string {
+    return describePortwingReason(reason, {
+      keyId: this.keyRotation?.identity.keyId ?? this.config.signingkeyid,
+    });
+  }
+
+  private recordAgentAuthFailure(reason: string): void {
+    this.agentAuthFailure = {
+      reason,
+      message: this.describeReason(reason),
+      at: new Date().toISOString(),
+    };
+  }
+
+  /**
+   * An error message with the agent's `X-Portwing-Reason` explained, when the
+   * failed response carried one. Remembers the reason for the API and UI.
+   */
+  private describeFailure(error: unknown): string {
+    const message = getErrorMessage(error);
+    const reason = readPortwingReason(error);
+    if (reason === undefined) {
+      return message;
+    }
+    this.recordAgentAuthFailure(reason);
+    return `${message} (${this.describeReason(reason)})`;
+  }
+
+  /** A request got past the agent's signature check, so an earlier refusal no longer applies. */
+  private clearAgentAuthFailure(): void {
+    this.agentAuthFailure = undefined;
+  }
+
+  /** The reason the agent last refused this controller, if it still does. */
+  get authFailure(): AgentAuthFailure | undefined {
+    return this.agentAuthFailure;
+  }
+
+  /** The agent ID this client signs v3 for, and whether it came from a pin or the config. */
+  get audiencePin(): { agentId: string; source: 'pin' | 'config' } | undefined {
+    if (this.audience === undefined) {
+      return undefined;
+    }
+    return {
+      agentId: this.audience,
+      source: this.config.audience === undefined ? 'pin' : 'config',
+    };
+  }
+
+  /**
+   * Operator action: forget the pinned agent ID and rediscover it, for an agent
+   * that was replaced on purpose. Also lifts the stop a mismatch put on signing.
+   * Refused for an ID set with `DD_AGENT_<NAME>_AUDIENCE`, which is config, and
+   * for agents that don't sign per request.
+   */
+  async clearAudiencePin(): Promise<{ previous?: string; audience?: string }> {
+    if (this.edgeAdapter || this.config.authmode !== 'ed25519') {
+      throw new AudiencePinUnavailableError(
+        'unsupported',
+        `Agent ${this.name} does not use Portwing request signing, so it has no agent ID pin`,
+      );
+    }
+    if (this.config.audience !== undefined) {
+      throw new AudiencePinUnavailableError(
+        'configured',
+        `Agent ${this.name} has its agent ID set by DD_AGENT_${this.name.toUpperCase()}_AUDIENCE. Change or remove that setting instead`,
+      );
+    }
+    const previous = this.audience;
+    const previousFailure = this.audienceFailure;
+    getAudiencePinStore().delete(this.name);
+    this.audienceEpoch += 1;
+    this.audience = undefined;
+    this.audienceFailure = undefined;
+    this.agentAuthFailure = undefined;
+    this.log.warn(
+      `Operator cleared the Portwing agent ID pin for ${this.name}${previous ? ` (was ${previous})` : ''}`,
+    );
+    const resolution = await this.resolveAudience();
+    if (this.audience === undefined && !resolution.settled) {
+      // Rediscovery didn't get a definitive answer. If the agent still holds a
+      // v3 lock for this key, the v2 read it needs is refused; if it was just
+      // slow or unreachable, we can't tell. Leaving the pin cleared would strand
+      // the client on v2 either way, so put the old state back and say why.
+      this.restoreAudiencePin(previous, previousFailure);
+      if (this.agentAuthFailure?.reason === 'signature-locked') {
+        throw new AudiencePinUnavailableError(
+          'locked',
+          `Agent ${this.name} refused the agent ID lookup, so its pin was kept: ${this.describeReason('signature-locked')} Then clear the pin again.`,
+        );
+      }
+      throw new AudiencePinUnavailableError(
+        'unconfirmed',
+        `Agent ${this.name} could not confirm its agent ID (${resolution.detail}), so its pin was kept. Try clearing the pin again once the agent answers.`,
+      );
+    }
+    return {
+      ...(previous === undefined ? {} : { previous }),
+      ...(this.audience === undefined ? {} : { audience: this.audience }),
+    };
+  }
+
+  private restoreAudiencePin(previous: string | undefined, previousFailure: Error | undefined) {
+    this.audience = previous;
+    this.audienceFailure = previousFailure;
+    if (previous === undefined) {
+      return;
+    }
+    try {
+      getAudiencePinStore().set(this.name, previous);
+    } catch (error) {
+      this.log.warn(
+        `Could not restore the Portwing agent ID pin file for ${this.name} (${getErrorMessage(error)}); it is kept in memory until restart`,
+      );
+    }
+  }
+
   private shouldCheckAudience(): boolean {
     return (
       this.config.authmode === 'ed25519' && !this.edgeAdapter && this.audienceFailure === undefined
@@ -720,13 +896,20 @@ export class AgentClient {
       maxRedirects: 0,
       validateStatus: () => true,
     });
-    const reason = response.headers?.['x-portwing-reason'];
+    const reason = readPortwingReason(response);
+    if (reason !== undefined) {
+      this.recordAgentAuthFailure(reason);
+    } else if (response.status >= 200 && response.status < 300) {
+      this.clearAgentAuthFailure();
+    }
     if (audience !== undefined && reason === 'audience-mismatch') {
       throw new AudienceMismatchError(this.name, audience, undefined);
     }
     if (response.status < 200 || response.status >= 300) {
-      throw new Error(
-        `info request failed with status ${response.status}${reason ? ` (${reason})` : ''}`,
+      throw new AgentInfoStatusError(
+        `info request failed with status ${response.status}${reason ? ` (${this.describeReason(reason)})` : ''}`,
+        response.status,
+        reason,
       );
     }
     return parsePortwingInfo(response.data);
@@ -740,39 +923,54 @@ export class AgentClient {
    * - Pinned: sign v3, and stop signing if the agent reports another ID.
    * - Unpinned: read the ID with a v2-signed request, confirm a v3 request for
    *   that ID is accepted, then pin it. An agent without v3 stays on v2.
+   *
+   * Resolves `settled: false` (with the reason in `detail`) only when the check
+   * got no definitive answer: a transport failure, a 429 or 5xx with no reason,
+   * or a `signature-locked` refusal. A v2 read that worked, a pin, a mismatch
+   * stop, a check overtaken by clearAudiencePin(), and any other answer from the
+   * agent (a 404, or a 401/403 with another reason, such as a refused v3 confirm)
+   * are settled: the agent answered, so the client stays on v2.
    */
-  private async resolveAudience(): Promise<void> {
+  private async resolveAudience(): Promise<{ settled: boolean; detail?: string }> {
     const pinned = this.audience;
+    const epoch = this.audienceEpoch;
     try {
       const info = await this.fetchAgentInfo(pinned);
       if (pinned !== undefined) {
         if (info.agentId !== undefined && info.agentId !== pinned) {
           throw new AudienceMismatchError(this.name, pinned, info.agentId);
         }
-        return;
+        return { settled: true };
       }
       if (!info.v3 || info.agentId === undefined) {
         this.log.info(
           `Agent ${this.name} does not offer signature v3${info.v3Reason ? ` (${info.v3Reason})` : ''}; signing with v2`,
         );
-        return;
+        return { settled: true };
       }
       const confirmed = await this.fetchAgentInfo(info.agentId);
       if (confirmed.agentId !== undefined && confirmed.agentId !== info.agentId) {
         throw new AudienceMismatchError(this.name, info.agentId, confirmed.agentId);
       }
+      if (epoch !== this.audienceEpoch) {
+        return { settled: true };
+      }
       getAudiencePinStore().set(this.name, info.agentId);
       this.audience = info.agentId;
       this.log.info(`Agent ${this.name} accepted signature v3; pinned agent ID ${info.agentId}`);
+      return { settled: true };
     } catch (error) {
+      if (epoch !== this.audienceEpoch) {
+        return { settled: true };
+      }
       if (error instanceof AudienceMismatchError) {
         this.audienceFailure = error;
         this.log.error(error.message);
-      } else {
-        this.log.warn(
-          `Could not check the Portwing agent ID for ${this.name} (${getErrorMessage(error)})`,
-        );
+        return { settled: true };
       }
+      const detail = this.describeFailure(error);
+      this.log.warn(`Could not check the Portwing agent ID for ${this.name} (${detail})`);
+      return { settled: !isUnsettledInfoFailure(error), detail };
     }
   }
 
@@ -981,6 +1179,16 @@ export class AgentClient {
       throw error;
     });
     const responseHeaders = normalizeDockerProxyHeaders(response.headers);
+    if (response.status === 401 || response.status === 403) {
+      const reason = readPortwingReason(response);
+      if (reason !== undefined) {
+        this.recordAgentAuthFailure(reason);
+      }
+    } else if (response.status !== 429 && response.status < 500) {
+      // Only a status the agent itself answers after its signature check says the
+      // refusal is over. A 429 or 5xx can come from a proxy in front of the agent.
+      this.clearAgentAuthFailure();
+    }
     if (
       response.status === 504 &&
       responseHeaders['x-portwing-code'] === AGENT_REQUEST_TIMEOUT_CODE
@@ -1242,6 +1450,23 @@ export class AgentClient {
       // the agent's local store and must not clear controller-set policy on ingest.
       applyUpdatePolicyOverrides(container, getUpdatePolicyOverrides(existing));
     }
+    // Channel history is the controller's. An agent reports the head digest it saw; the
+    // policy that decides whether to count it is the controller's stored one.
+    try {
+      if (container.error === undefined) {
+        // A reported container follows the hold semantics (lag needs a target the agent's own
+        // record cannot carry), so this never has to wait on a registry probe.
+        applyChannelMaturity(container, { updatePolicy: existing?.updatePolicy, allowLag: false });
+      } else if (container.result) {
+        // The agent's scan failed, so it observed no head digest this cycle, and the evidence it
+        // sent was counted against its own store, not the controller's.
+        delete container.result.channelMaturity;
+      }
+    } catch (error: unknown) {
+      this.log.warn(
+        `Unable to record channel digest history for ${sanitizeLogParam(container.name)} (${getErrorMessage(error)})`,
+      );
+    }
     const containerReport = {
       container: container,
       changed: false,
@@ -1430,6 +1655,27 @@ export class AgentClient {
       return `Ignoring authoritative container ingest without an id from agent ${this.name}`;
     }
 
+    const conflict = this.getContainerIdOwnershipConflict(containerId);
+    if (conflict?.kind === 'controller-watcher') {
+      return `Ignoring authoritative container ingest for ${sanitizeLogParam(containerId)} from agent ${this.name}: the controller's own watcher ${sanitizeLogParam(conflict.watcherId)} is currently running that container id`;
+    }
+    if (conflict?.kind === 'owned') {
+      return `Ignoring authoritative container ingest for ${sanitizeLogParam(containerId)} from agent ${this.name}: container is owned by ${sanitizeLogParam(conflict.owner)}`;
+    }
+    return undefined;
+  }
+
+  /**
+   * Decide whether a container id belongs to something other than this agent.
+   * Shared by bulk ingestion and by lifecycle events, so an agent can neither
+   * claim nor write update state for a container it does not own.
+   */
+  private getContainerIdOwnershipConflict(
+    containerId: string,
+  ):
+    | { kind: 'controller-watcher'; watcherId: string }
+    | { kind: 'owned'; owner: string }
+    | undefined {
     const existing = storeContainer.getContainer(containerId);
     if (!existing) {
       // No store row yet, so ownership has to be decided on evidence outside
@@ -1445,15 +1691,112 @@ export class AgentClient {
       // called `local`, so a name check refused every genuine agent
       // container instead (DR-106).
       const claimingWatcherId = findControllerLocalWatcherClaimingContainerId(containerId);
-      if (claimingWatcherId) {
-        return `Ignoring authoritative container ingest for ${sanitizeLogParam(containerId)} from agent ${this.name}: the controller's own watcher ${sanitizeLogParam(claimingWatcherId)} is currently running that container id`;
-      }
-      return undefined;
+      return claimingWatcherId
+        ? { kind: 'controller-watcher', watcherId: claimingWatcherId }
+        : undefined;
     }
     if (existing.agent !== this.name) {
-      return `Ignoring authoritative container ingest for ${sanitizeLogParam(containerId)} from agent ${this.name}: container is owned by ${sanitizeLogParam(existing.agent ?? 'controller')}`;
+      return { kind: 'owned', owner: existing.agent ?? 'controller' };
     }
     return undefined;
+  }
+
+  /**
+   * Lifecycle events (update-operation-changed, update-applied, update-failed,
+   * batch-update-completed) feed the controller's shared operation store, which
+   * the duplicate-update guard and the UI read by container id. An agent may
+   * only name containers it owns: an id the store files under another agent or
+   * the controller, or one of the controller's own watchers is running, drops
+   * the whole event instead of writing a record against that workload.
+   */
+  private referencesForeignContainer(
+    eventName: string,
+    containerIds: Array<string | undefined>,
+  ): boolean {
+    for (const containerId of containerIds) {
+      if (typeof containerId !== 'string' || containerId.length === 0) {
+        continue;
+      }
+      const conflict = this.getContainerIdOwnershipConflict(containerId);
+      if (conflict) {
+        const holder =
+          conflict.kind === 'owned'
+            ? `owned by ${sanitizeLogParam(conflict.owner)}`
+            : `currently run by the controller's own watcher ${sanitizeLogParam(conflict.watcherId)}`;
+        this.log.warn(
+          `Ignoring ${eventName} from agent ${this.name}: container ${sanitizeLogParam(containerId)} is ${holder}`,
+        );
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Resolve the container an agent's update lifecycle event names to one of
+   * the containers filed under that agent, and bind any snapshot it carries to
+   * the same workload. The controller's notification handlers otherwise look a
+   * name up across the whole store (an id or `watcher_name`, whichever agent
+   * holds it), and trust the forwarded snapshot's name for the recently-applied
+   * suppression keys, so an unresolved name or a snapshot for a different
+   * workload would let an agent evict buffered updates, clear notification
+   * history, suppress or spoof notifications for another agent's or the
+   * controller's own container. The returned container is what gets forwarded
+   * or attached to the operation row. Undefined means the event is dropped.
+   *
+   * The reference workload is the one in the store under this agent, or, for
+   * an operation the agent already owns, the snapshot that row carries. A
+   * snapshot has to match it by id or `watcher_name` (the name survives a
+   * recreate, the id does not). With no reference at all (a recreate whose
+   * removed/added events have not both landed, #385) the snapshot has to name
+   * itself and must not share its `watcher_name` with a container the store
+   * files under another agent or the controller.
+   */
+  private resolveReportedContainer(
+    eventName: string,
+    containerName: string,
+    {
+      snapshot,
+      operation,
+      stored: storedForOperation,
+    }: {
+      snapshot?: Record<string, unknown>;
+      operation?: { container?: unknown };
+      stored?: Container;
+    } = {},
+  ): Container | undefined {
+    const owned = storeContainer.getContainers({ agent: this.name });
+    const stored =
+      storedForOperation ??
+      owned.find((candidate) => candidate.id === containerName) ??
+      owned.find((candidate) => fullName(candidate) === containerName);
+    const reference = stored ?? (operation?.container as Container | undefined);
+
+    let resolved: Container | undefined;
+    if (snapshot === undefined) {
+      resolved = reference;
+    } else {
+      const scoped = this.scopeReportedContainerSnapshot(snapshot);
+      const scopedFullName = fullName(scoped);
+      if (reference) {
+        resolved =
+          scoped.id === reference.id || scopedFullName === fullName(reference) ? scoped : undefined;
+      } else {
+        const namesItself = [scoped.id, scopedFullName, scoped.name].includes(containerName);
+        const sharesNameWithForeign = storeContainer
+          .getContainers()
+          .some(
+            (candidate) => candidate.agent !== this.name && fullName(candidate) === scopedFullName,
+          );
+        resolved = namesItself && !sharesNameWithForeign ? scoped : undefined;
+      }
+    }
+    if (!resolved) {
+      this.log.warn(
+        `Ignoring ${eventName} from agent ${this.name}: ${sanitizeLogParam(containerName)} is not one of its containers`,
+      );
+    }
+    return resolved;
   }
 
   private canIngestAuthoritativeContainer(container: Container): boolean {
@@ -1959,6 +2302,7 @@ export class AgentClient {
           response.data?.destroy?.();
           return;
         }
+        this.clearAgentAuthFailure();
         // Reset the backoff only after the stream stays open long enough to be
         // considered healthy. A stream that returns 200 then ends immediately
         // must not reset the backoff, or reconnects loop at a flat 1s (#362).
@@ -1970,7 +2314,7 @@ export class AgentClient {
         this.attachStreamHandlers(response.data);
       })
       .catch((error: unknown) => {
-        this.log.error(`SSE Connection failed: ${getErrorMessage(error)}. Retrying...`);
+        this.log.error(`SSE Connection failed: ${this.describeFailure(error)}. Retrying...`);
         this.scheduleReconnect();
       });
   }
@@ -2053,7 +2397,7 @@ export class AgentClient {
       );
     }
     void this.handshake().catch((error: unknown) => {
-      this.log.error(`Handshake failed after dd:ack: ${getErrorMessage(error)}`);
+      this.log.error(`Handshake failed after dd:ack: ${this.describeFailure(error)}`);
     });
   }
 
@@ -2296,10 +2640,9 @@ export class AgentClient {
       // up after a recreate (closes the same race as #385 for multi-agent deployments).
       ...(payload.container && typeof payload.container === 'object'
         ? {
-            container: {
-              ...(payload.container as Container),
-              agent: this.name,
-            },
+            container: this.scopeReportedContainerSnapshot(
+              payload.container as Record<string, unknown>,
+            ),
           }
         : {}),
     };
@@ -2339,13 +2682,65 @@ export class AgentClient {
    * that id directly so the existing row is updated in place.  Otherwise fall
    * back to the agent-scoped form for backwards compatibility with older agents
    * that do not echo controller ids.  (Fixes #289.)
+   *
+   * The raw id is only honoured when the existing row belongs to this agent and
+   * to the reported container. A row owned by anything else (another agent,
+   * the controller's own watcher, a different container) is not this agent's to
+   * address, so the event falls back to the agent-scoped id and cannot reach it.
    */
-  private resolveAgentOperationId(rawOperationId: string): string {
+  private resolveAgentOperationId(rawOperationId: string, containerName: string): string {
     const existing = updateOperationStore.getOperationById(rawOperationId);
-    if (existing) {
+    if (existing && this.isAgentOperationOwned(existing, containerName)) {
       return rawOperationId;
     }
     return this.toAgentScopedId(rawOperationId);
+  }
+
+  /**
+   * An operation row is this agent's when it is a container-update row for the
+   * reported container filed under this agent, either directly (rows the agent
+   * client inserted) or through the container snapshot a controller-issued row
+   * carries. The scoped id format alone is not proof: `agent-a-b-x` is both
+   * agent `a` with raw id `b-x` and agent `a-b` with raw id `x`.
+   */
+  private isAgentOperationOwned(
+    operation: {
+      kind?: string;
+      containerName: string;
+      agent?: string;
+      container?: { agent?: string };
+    },
+    containerName: string,
+  ): boolean {
+    const owner = operation.agent ?? operation.container?.agent;
+    return (
+      owner === this.name &&
+      operation.containerName === containerName &&
+      (operation.kind === undefined || operation.kind === 'container-update')
+    );
+  }
+
+  /**
+   * Stamp a reported container snapshot with this agent's scope. The agent name
+   * is never taken from the wire, and neither is the identity key: the store
+   * files and looks up operations by it, so a reported key could point at a
+   * workload on another host. It is re-derived from the scoped agent name.
+   */
+  private scopeReportedContainerSnapshot(container: Record<string, unknown>) {
+    const scoped = { ...container, agent: this.name } as unknown as Container;
+    const identityKey = deriveContainerIdentityKey(scoped);
+    if (identityKey === undefined) {
+      delete scoped.identityKey;
+    } else {
+      scoped.identityKey = identityKey;
+    }
+    return scoped;
+  }
+
+  private warnForeignOperation(operationId: string): void {
+    this.log.warn(
+      `Ignoring lifecycle event from agent ${this.name}: operation ${sanitizeLogParam(operationId)} belongs to another workload`,
+    );
   }
 
   private parseAgentUpdateOperationChangedPayload(
@@ -2387,7 +2782,11 @@ export class AgentClient {
         : {}),
       /* v8 ignore next 3 -- container object payloads are optional agent event metadata. */
       ...(toOptionalRecord(payload.container) !== undefined
-        ? { container: { ...toOptionalRecord(payload.container), agent: this.name } }
+        ? {
+            container: this.scopeReportedContainerSnapshot(
+              toOptionalRecord(payload.container) as Record<string, unknown>,
+            ) as unknown as Record<string, unknown>,
+          }
         : {}),
     };
   }
@@ -2443,7 +2842,7 @@ export class AgentClient {
         : undefined;
 
     return {
-      id: this.resolveAgentOperationId(payload.operationId),
+      id: this.resolveAgentOperationId(payload.operationId, payload.containerName),
       kind: 'container-update' as const,
       containerName: payload.containerName,
       ...(this.qualifyAgentTriggerName(payload.triggerName) !== undefined
@@ -2469,28 +2868,47 @@ export class AgentClient {
     containerId?: string;
     newContainerId?: string;
     container?: Record<string, unknown>;
-  }): string {
-    const operationId = this.resolveAgentOperationId(payload.operationId);
+  }): string | undefined {
+    const operationId = this.resolveAgentOperationId(payload.operationId, payload.containerName);
     const existing = updateOperationStore.getOperationById(operationId);
+    if (existing && !this.isAgentOperationOwned(existing, payload.containerName)) {
+      this.warnForeignOperation(operationId);
+      return undefined;
+    }
+    const container = this.resolveReportedContainer(
+      'update lifecycle event',
+      payload.containerName,
+      {
+        snapshot: payload.container,
+        operation: existing,
+        stored: this.getStoredContainerForAgentOperation(payload),
+      },
+    );
+    if (!container) {
+      return undefined;
+    }
     if (!existing) {
       updateOperationStore.insertOperation({
-        ...this.buildAgentOperationBase(payload),
+        ...this.buildAgentOperationBase({
+          ...payload,
+          container: container as unknown as Record<string, unknown>,
+        }),
         status: 'in-progress',
         phase: 'prepare',
       });
-    } else if (
-      payload.container !== undefined &&
-      !existing.container &&
-      isActiveContainerUpdateOperationStatus(existing.status)
-    ) {
-      updateOperationStore.updateOperation(operationId, { container: payload.container as never });
+    } else if (!existing.container && isActiveContainerUpdateOperationStatus(existing.status)) {
+      updateOperationStore.updateOperation(operationId, { container: container as never });
     }
     return operationId;
   }
 
   private applyAgentUpdateOperationChanged(payload: AgentUpdateOperationChangedPayload): void {
-    const operationId = this.resolveAgentOperationId(payload.operationId);
+    const operationId = this.resolveAgentOperationId(payload.operationId, payload.containerName);
     const existing = updateOperationStore.getOperationById(operationId);
+    if (existing && !this.isAgentOperationOwned(existing, payload.containerName)) {
+      this.warnForeignOperation(operationId);
+      return;
+    }
     const base = this.buildAgentOperationBase(payload);
 
     if (isActiveContainerUpdateOperationStatus(payload.status)) {
@@ -2526,8 +2944,22 @@ export class AgentClient {
         }
         return;
       }
+      const container = this.resolveReportedContainer(
+        'dd:update-operation-changed',
+        payload.containerName,
+        {
+          snapshot: payload.container,
+          stored: this.getStoredContainerForAgentOperation(payload),
+        },
+      );
+      if (!container) {
+        return;
+      }
       updateOperationStore.insertOperation({
-        ...base,
+        ...this.buildAgentOperationBase({
+          ...payload,
+          container: container as unknown as Record<string, unknown>,
+        }),
         status: payload.status,
         ...(payload.phase ? { phase: payload.phase } : {}),
         ...(payload.fromVersion !== undefined ? { fromVersion: payload.fromVersion } : {}),
@@ -2558,6 +2990,9 @@ export class AgentClient {
     container?: Record<string, unknown>;
   }): void {
     const operationId = this.ensureAgentOperationForTerminal(payload);
+    if (operationId === undefined) {
+      return;
+    }
     const existing = updateOperationStore.getOperationById(operationId);
     if (existing && isTerminalContainerUpdateOperationStatus(existing.status)) {
       return;
@@ -2591,7 +3026,9 @@ export class AgentClient {
     const containerId = toOptionalString(container?.id);
     const agentContainer =
       payload.container && typeof payload.container === 'object'
-        ? { ...payload.container, agent: this.name }
+        ? (this.scopeReportedContainerSnapshot(
+            payload.container as unknown as Record<string, unknown>,
+          ) as unknown as Record<string, unknown>)
         : undefined;
     this.markAgentOperationTerminal({
       operationId: remoteOperationId,
@@ -2601,7 +3038,7 @@ export class AgentClient {
       phase: payload.phase === 'dryrun' ? 'dryrun' : 'succeeded',
       ...(agentContainer !== undefined ? { container: agentContainer } : {}),
     });
-    return this.resolveAgentOperationId(remoteOperationId);
+    return this.resolveAgentOperationId(remoteOperationId, payload.containerName);
   }
 
   private maybeMarkAgentOperationFailedFromFailedPayload(
@@ -2613,7 +3050,9 @@ export class AgentClient {
     }
     const agentContainer =
       payload.container && typeof payload.container === 'object'
-        ? { ...payload.container, agent: this.name }
+        ? (this.scopeReportedContainerSnapshot(
+            payload.container as unknown as Record<string, unknown>,
+          ) as unknown as Record<string, unknown>)
         : undefined;
     this.markAgentOperationTerminal({
       operationId: remoteOperationId,
@@ -2661,7 +3100,7 @@ export class AgentClient {
         return undefined;
       }
       items.push({
-        operationId: this.resolveAgentOperationId(operationId),
+        operationId: this.resolveAgentOperationId(operationId, containerName),
         containerId: toOptionalString(itemPayload.containerId) ?? '',
         containerName,
         status: itemPayload.status,
@@ -2831,47 +3270,90 @@ export class AgentClient {
         return;
       case 'dd:update-applied':
         if (typeof data === 'string' && data.length > 0) {
-          await emitContainerUpdateApplied(data);
+          const ownContainer = this.resolveReportedContainer('dd:update-applied', data);
+          if (ownContainer) {
+            await emitContainerUpdateApplied({ containerName: data, container: ownContainer });
+          }
         } else if (isContainerUpdateAppliedEventPayload(data)) {
+          if (
+            this.referencesForeignContainer('dd:update-applied', [
+              data.containerId,
+              data.newContainerId,
+              data.container?.id,
+            ])
+          ) {
+            return;
+          }
           const operationId = this.maybeMarkAgentOperationSucceededFromAppliedPayload(data);
           if (operationId) {
+            return;
+          }
+          const ownContainer = this.resolveReportedContainer(
+            'dd:update-applied',
+            data.containerName,
+            { snapshot: toOptionalRecord(data.container) },
+          );
+          if (!ownContainer) {
             return;
           }
           const batchId = toNonEmptyString(data.batchId);
           await emitContainerUpdateApplied({
             ...(batchId ? { batchId: this.toAgentScopedId(batchId) } : {}),
             containerName: data.containerName,
-            container:
-              data.container && typeof data.container === 'object'
-                ? {
-                    ...data.container,
-                    agent: this.name,
-                  }
-                : undefined,
+            container: ownContainer,
             ...(data.phase === 'dryrun' ? { phase: 'dryrun' } : {}),
           });
         }
         return;
       case 'dd:update-failed': {
         const payload = this.parseUpdateFailedEventPayload(data);
-        if (payload) {
+        if (
+          payload &&
+          !this.referencesForeignContainer('dd:update-failed', [
+            payload.containerId,
+            payload.container?.id,
+          ])
+        ) {
           const terminalized = this.maybeMarkAgentOperationFailedFromFailedPayload(payload);
           if (!terminalized) {
-            await emitContainerUpdateFailed(payload);
+            const ownContainer = this.resolveReportedContainer(
+              'dd:update-failed',
+              payload.containerName,
+              { snapshot: toOptionalRecord(payload.container) },
+            );
+            if (ownContainer) {
+              await emitContainerUpdateFailed({
+                ...payload,
+                container: ownContainer,
+              });
+            }
           }
         }
         return;
       }
       case 'dd:update-operation-changed': {
         const payload = this.parseAgentUpdateOperationChangedPayload(data);
-        if (payload) {
+        if (
+          payload &&
+          !this.referencesForeignContainer('dd:update-operation-changed', [
+            payload.containerId,
+            payload.newContainerId,
+            toOptionalString(payload.container?.id),
+          ])
+        ) {
           this.applyAgentUpdateOperationChanged(payload);
         }
         return;
       }
       case 'dd:batch-update-completed': {
         const payload = this.parseBatchUpdateCompletedPayload(data);
-        if (payload) {
+        if (
+          payload &&
+          !this.referencesForeignContainer(
+            'dd:batch-update-completed',
+            payload.items.map((item) => item.containerId),
+          )
+        ) {
           await emitBatchUpdateCompleted(payload);
         }
         return;
@@ -2957,7 +3439,7 @@ export class AgentClient {
     runtimeContext?: unknown,
   ) {
     try {
-      // For update-trigger types (docker, dockercompose), the agent's handler
+      // For update-trigger types (docker, dockercompose, portainer), the agent's handler
       // only dereferences container.id (to look up its own stored container)
       // and container.name (for the rollback-container guard). Sending the
       // full Container object here has bloated past the agent's 256kb json
@@ -2968,13 +3450,20 @@ export class AgentClient {
       //
       // Thread the controller's operationId so the agent can reuse the
       // existing row rather than creating a new one (fixes #289).
+      //
+      // Under an enforced maturity policy the controller admitted one candidate digest, but
+      // the agent re-reads its own record, which can hold a different policy or a digest its
+      // watcher rescanned since. The admitted digest travels with the update so the agent's
+      // post-pull check binds to the candidate that actually cleared.
       let payload: Record<string, unknown> | Container;
       if (REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType)) {
         const operationId = getRequestedOperationId(container, runtimeContext);
+        const maturityAdmission = resolveMaturityAdmission(container);
         payload = {
           id: container.id,
           name: container.name,
           ...(operationId !== undefined ? { operationId } : {}),
+          ...(maturityAdmission ? { maturityAdmission } : {}),
         };
       } else {
         payload = toAgentPayload(container);
@@ -3015,15 +3504,25 @@ export class AgentClient {
     try {
       // For update-trigger types, attach per-container operationIds so the agent
       // can reuse controller-issued rows rather than minting new ones (#289).
+      const isUpdateTrigger = REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType);
+      // The admitted digest travels with each update so the agent binds its pull to it.
+      const withMaturityAdmission = (declared: Container, source: Container): Container => {
+        const maturityAdmission = resolveMaturityAdmission(source);
+        return maturityAdmission ? { ...declared, maturityAdmission } : declared;
+      };
       let body: unknown;
-      if (REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType) && runtimeContext !== undefined) {
+      if (isUpdateTrigger && runtimeContext !== undefined) {
         body = containers.map((container) => {
           const operationId = getRequestedOperationId(container, runtimeContext);
-          const declared = toAgentPayload(container);
+          const declared = withMaturityAdmission(toAgentPayload(container), container);
           return operationId !== undefined ? { ...declared, operationId } : declared;
         });
       } else {
-        const projected = containers.map(toAgentPayload);
+        const projected = containers.map((container) =>
+          isUpdateTrigger
+            ? withMaturityAdmission(toAgentPayload(container), container)
+            : toAgentPayload(container),
+        );
         body = projected.every((payload, index) => payload === containers[index])
           ? containers
           : projected;
@@ -3101,6 +3600,11 @@ export class AgentClient {
       );
       return response.data;
     } catch (error: unknown) {
+      // The agent refuses an oversized history with 413, and axios aborts a body
+      // past the buffered limit. Both mean "too large", not a failed agent.
+      if (isAgentLogSizeLimitError(error)) {
+        throw new AgentResponseTooLargeError();
+      }
       this.log.error(`Error fetching container logs from agent: ${getErrorMessage(error)}`);
       throw error;
     }

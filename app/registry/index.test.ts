@@ -1198,6 +1198,19 @@ test('init should register all components', async () => {
   ]);
 });
 
+test('init records whether this process is an agent for decisions that need the controller', async () => {
+  const { isAgentProcess, setAgentProcess } = await import('../util/agent-process.js');
+  try {
+    await registry.init({ agent: true });
+    expect(isAgentProcess()).toBe(true);
+    await cleanupRegistry();
+    await registry.init();
+    expect(isAgentProcess()).toBe(false);
+  } finally {
+    setAgentProcess(false);
+  }
+});
+
 test('init should reject and register nothing further when trigger configuration throws', async () => {
   watchers = {
     local: {},

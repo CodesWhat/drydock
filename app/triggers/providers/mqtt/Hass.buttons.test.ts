@@ -13,8 +13,14 @@ vi.mock('../../../event/index.js', () => ({
   registerWatcherStop: vi.fn(),
 }));
 
-const { mockRecordAuditEvent } = vi.hoisted(() => ({ mockRecordAuditEvent: vi.fn() }));
+const { mockRecordAuditEvent, mockAreContainerActionsEnabled } = vi.hoisted(() => ({
+  mockRecordAuditEvent: vi.fn(),
+  mockAreContainerActionsEnabled: vi.fn(() => true),
+}));
 vi.mock('../../../api/audit-events.js', () => ({ recordAuditEvent: mockRecordAuditEvent }));
+vi.mock('../../../api/container-update-dispatch.js', () => ({
+  areContainerActionsEnabled: mockAreContainerActionsEnabled,
+}));
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
@@ -72,6 +78,7 @@ const container = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mockAreContainerActionsEnabled.mockReturnValue(true);
 });
 
 describe('update entity release info and availability', () => {
@@ -268,6 +275,22 @@ describe('button command handling', () => {
         status: 'accepted',
         operation_id: 'op-1',
         options: { retain: true },
+      });
+    });
+
+    test('refused while container actions are disabled: no update, no rate-limit use', async () => {
+      await setup();
+      seed();
+      mockAreContainerActionsEnabled.mockReturnValue(false);
+      const request = vi
+        .spyOn(requestUpdateModule, 'requestContainerUpdate')
+        .mockResolvedValue({ operationId: 'op-1' } as any);
+      await press('topic/local/nginx/cmd/update');
+      expect(request).not.toHaveBeenCalled();
+      expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+      expect(resultFor('update')).toMatchObject({
+        status: 'refused',
+        reason: 'Container actions are disabled',
       });
     });
 

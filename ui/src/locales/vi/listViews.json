@@ -12,6 +12,8 @@
     "clear": "Xóa",
     "fromDateLabel": "Từ ngày",
     "toDateLabel": "Đến ngày",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Trang {page}/{totalPages} ({total} mục)",
       "previousPage": "Trang trước",
@@ -132,7 +134,12 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Đã tạo mã đăng ký agent",
+      "agent-enroll-code-revoked": "Đã thu hồi mã đăng ký agent",
+      "agent-enroll-code-consumed": "Đã dùng mã đăng ký agent",
+      "agent-enroll-code-expired": "Mã đăng ký agent đã hết hạn",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Container",
@@ -193,6 +200,14 @@
         "name": "Container lặp khởi động lại",
         "description": "Khi một container được theo dõi liên tục gặp sự cố và khởi động lại"
       },
+      "auth-abuse": {
+        "name": "Đăng nhập thất bại lặp lại",
+        "description": "Khi các lần đăng nhập thất bại khóa một tài khoản hoặc một địa chỉ nguồn"
+      },
+      "agent-version-mismatch": {
+        "name": "Phiên bản agent không khớp",
+        "description": "Khi một agent từ xa kết nối với phiên bản khác với bộ điều khiển này"
+      },
       "maturity-cleared": {
         "name": "Đã đạt độ chín",
         "description": "Khi cập nhật bị chính sách độ chín giữ lại trở nên khả dụng"
@@ -250,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "Không thể bắt đầu quét.",
+    "scanFailures": {
+      "title": "Quét bảo mật thất bại"
+    },
     "scanProgressUnavailable": "Không có thông tin tiến trình quét. Các lượt quét đã được chấp nhận có thể vẫn đang chạy. Hãy làm mới kết quả trước khi bắt đầu lượt quét khác.",
     "loadingVulnerabilityData": "Đang tải dữ liệu lỗ hổng...",
     "runtimeLoadError": "Không thể tải trạng thái runtime bảo mật",

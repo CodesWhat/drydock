@@ -7,6 +7,7 @@ import type {
   BatchUpdateCompletedEventPayload,
   ContainerHealthTransitionEventPayload,
   ContainerLifecycleEventPayload,
+  ContainerStateAlertEventPayload,
   ContainerUpdateAppliedEvent,
   ContainerUpdateAppliedEventPayload,
   ContainerUpdateFailedEventPayload,
@@ -22,6 +23,7 @@ import {
   registerContainerAdded,
   registerContainerHealthTransition,
   registerContainerRemoved,
+  registerContainerStateAlert,
   registerContainerUpdateApplied,
   registerContainerUpdated,
   registerContainerUpdateFailed,
@@ -82,6 +84,7 @@ const ALLOWED_CONTAINER_EVENT_NAMES = new Set<string>([
   'dd:agent-stats-changed',
   'dd:container-added',
   'dd:container-unhealthy',
+  'dd:container-state-alert',
   'dd:container-removed',
   'dd:container-updated',
   'dd:resync-required',
@@ -968,6 +971,31 @@ function buildApprovalSsePayload(payload: ApprovalEventPayload): Record<string, 
   };
 }
 
+/**
+ * Wire payload for `dd:container-state-alert`. Like the approval frame it is built by naming
+ * scalars, so the container snapshot (env, vulnerabilities, SBOM) never reaches a client.
+ * The UI only uses the event to refetch the audit-backed bell, and the identity fields are
+ * bounded because an agent supplies them and they ride the replay ring.
+ */
+function buildContainerStateAlertSsePayload(
+  payload: ContainerStateAlertEventPayload,
+): Record<string, unknown> {
+  const containerId = payload.container?.id;
+  return {
+    kind: payload.kind,
+    containerName: payload.containerName.slice(0, APPROVAL_SSE_TEXT_MAX_LENGTH),
+    ...(typeof containerId === 'string'
+      ? { containerId: containerId.slice(0, APPROVAL_SSE_TEXT_MAX_LENGTH) }
+      : {}),
+    ...(payload.exitCode !== undefined ? { exitCode: payload.exitCode } : {}),
+    ...(payload.reason !== undefined
+      ? { reason: payload.reason.slice(0, APPROVAL_SSE_TEXT_MAX_LENGTH) }
+      : {}),
+    ...(payload.restartCount !== undefined ? { restartCount: payload.restartCount } : {}),
+    ...(payload.windowSeconds !== undefined ? { windowSeconds: payload.windowSeconds } : {}),
+  };
+}
+
 function broadcastContainerEvent(eventName: string, payload: unknown): void {
   if (!ALLOWED_CONTAINER_EVENT_NAMES.has(eventName)) {
     log.child({ component: 'sse' }).warn(`Dropping invalid SSE container event name: ${eventName}`);
@@ -1032,6 +1060,17 @@ export function init(): express.Router {
     registerContainerHealthTransition(
       (payload: ContainerHealthTransitionEventPayload) => {
         broadcastContainerEvent('dd:container-unhealthy', payload);
+      },
+      { id: 'sse', order: 1000 },
+    ),
+  );
+  trackEventListenerDeregistration(
+    registerContainerStateAlert(
+      (payload: ContainerStateAlertEventPayload) => {
+        broadcastContainerEvent(
+          'dd:container-state-alert',
+          buildContainerStateAlertSsePayload(payload),
+        );
       },
       { id: 'sse', order: 1000 },
     ),

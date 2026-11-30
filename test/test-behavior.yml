@@ -21,7 +21,7 @@ config:
   defaults:
     headers:
       Accept: "application/json"
-      Authorization: "Basic YWRtaW46cGFzc3dvcmQ="
+      Authorization: "{{ $processEnvironment.DD_LOAD_TEST_AUTH_HEADER }}"
   ensure:
     thresholds:
       - vusers.failed: 0

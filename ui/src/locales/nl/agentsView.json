@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Agent bijwerken",
-        "hookLabelsTrusted": "Deze agent draait een versie ouder dan 1.7.0 en vertrouwt nog steeds lifecycle-hooklabels die in images zijn ingebakken. Werk hem bij naar 1.7.0 of nieuwer."
+        "hookLabelsTrusted": "Deze agent draait een versie ouder dan 1.7.0 en vertrouwt nog steeds lifecycle-hooklabels die in images zijn ingebakken. Werk hem bij naar 1.7.0 of nieuwer.",
+        "refused": "Geweigerd"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Docker Socket",
         "lastSeen": "Laatst gezien",
         "never": "nooit"
+      },
+      "signing": {
+        "title": "Aanvragen ondertekenen",
+        "agentId": "Agent-ID",
+        "sourcePin": "Vastgezet door Drydock",
+        "sourceConfig": "Ingesteld via configuratie",
+        "clearButton": "Pin wissen",
+        "clearHeader": "Agent-ID-pin wissen",
+        "clearMessage": "Drydock vergeet de voor {name} vastgezette agent-ID en zet de agent vast die nu op het adres antwoordt. Doe dit alleen als je de agent bewust hebt vervangen.",
+        "cleared": "Pin gewist voor {name}.",
+        "clearError": "De agent-ID-pin kon niet worden gewist",
+        "forbidden": "Alleen een beheerder met een normale sessie kan een pin wissen.",
+        "refused": "De agent heeft het laatste verzoek geweigerd"
       }
     },
     "edgeKeys": {
@@ -140,6 +154,65 @@
         "dockerRun": "docker run",
         "copy": "Kopiëren",
         "copied": "Gekopieerd"
+      }
+    },
+    "enrollment": {
+      "title": "Registratiecodes",
+      "description": "Maak een code voor eenmalig gebruik, zodat een nieuwe Portwing-agent bij de eerste start zijn eigen sleutel kan aanmaken en registreren. De code wordt één keer getoond en alleen de hash wordt bewaard.",
+      "mintButton": "Code aanmaken",
+      "loading": "Codes laden...",
+      "empty": "Geen registratiecodes",
+      "loadError": "Registratiecodes laden mislukt",
+      "forbidden": "Registratiecodes beheren vereist een ingelogde beheerderssessie. API-sleutels en herstelinlogs kunnen dat niet.",
+      "errors": {
+        "mint": "Code aanmaken mislukt",
+        "revoke": "Code intrekken mislukt"
+      },
+      "columns": {
+        "label": "Label",
+        "codeId": "Code-ID",
+        "expires": "Verloopt",
+        "status": "Status",
+        "usedBy": "Gebruikt door"
+      },
+      "status": {
+        "pending": "In afwachting",
+        "consumed": "Gebruikt",
+        "expired": "Verlopen",
+        "revoked": "Ingetrokken"
+      },
+      "revokeButton": "Intrekken",
+      "form": {
+        "title": "Registratiecode aanmaken",
+        "label": "Label",
+        "labelPlaceholder": "edge-host-01",
+        "expiry": "Verloopt na",
+        "expiry1h": "1 uur",
+        "expiry24h": "24 uur",
+        "expiry3d": "3 dagen",
+        "expiry7d": "7 dagen",
+        "submit": "Aanmaken"
+      },
+      "reveal": {
+        "title": "Registratiecode",
+        "warning": "Kopieer deze code nu. Hij wordt maar één keer getoond en is later niet meer op te vragen.",
+        "copy": "Kopiëren",
+        "copied": "Gekopieerd",
+        "dismiss": "Klaar"
+      },
+      "revoke": {
+        "header": "Code intrekken",
+        "message": "{label} intrekken? Hij kan dan niet meer worden gebruikt om een agent te registreren.",
+        "accept": "Intrekken"
+      },
+      "snippet": {
+        "title": "Agent instellen met deze code",
+        "description": "Start de agent met een van deze opties. Hij maakt bij de eerste start zijn eigen sleutel aan en bewaart die in het state-volume, dus je hoeft niets handmatig te registreren.",
+        "controllerUrl": "Controller-URL",
+        "agentName": "Agentnaam",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "plaintext": "Deze controller-URL is onversleuteld, dus de code gaat leesbaar over de lijn. Registreren via deze URL vereist ALLOW_INSECURE_EDGE_URL en ALLOW_INSECURE_ENROLLMENT op de agent (staat al in de snippets) en DD_PORTWING_ALLOW_INSECURE_ENROLLMENT en DD_PORTWING_ALLOW_INSECURE_EDGE_URL op deze controller."
       }
     }
   }

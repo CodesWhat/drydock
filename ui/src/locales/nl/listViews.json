@@ -12,6 +12,8 @@
     "clear": "Wissen",
     "fromDateLabel": "Vanaf datum",
     "toDateLabel": "Tot op heden",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Pagina {page} van {totalPages} ({total} vermeldingen)",
       "previousPage": "Vorige pagina",
@@ -132,7 +134,12 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Agent-registratiecode aangemaakt",
+      "agent-enroll-code-revoked": "Agent-registratiecode ingetrokken",
+      "agent-enroll-code-consumed": "Agent-registratiecode gebruikt",
+      "agent-enroll-code-expired": "Agent-registratiecode verlopen",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Container",
@@ -193,6 +200,14 @@
         "name": "Container in herstartlus",
         "description": "Wanneer een bewaakte container steeds crasht en opnieuw start"
       },
+      "auth-abuse": {
+        "name": "Herhaalde mislukte aanmeldingen",
+        "description": "Wanneer mislukte aanmeldingen een account of bronadres blokkeren"
+      },
+      "agent-version-mismatch": {
+        "name": "Agentversie komt niet overeen",
+        "description": "Wanneer een externe agent verbinding maakt met een andere versie dan deze controller"
+      },
       "maturity-cleared": {
         "name": "Volwassenheid gewist",
         "description": "Wanneer een update die is tegengehouden door het volwassenheidsbeleid van toepassing wordt"
@@ -250,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "De scan kon niet worden gestart.",
+    "scanFailures": {
+      "title": "Beveiligingsscan mislukt"
+    },
     "scanProgressUnavailable": "De scanvoortgang is niet beschikbaar. Geaccepteerde scans worden mogelijk nog uitgevoerd. Vernieuw de resultaten voordat je een nieuwe scan start.",
     "loadingVulnerabilityData": "Kwetsbaarheidsgegevens laden...",
     "runtimeLoadError": "Kan beveiligingsruntimestatus niet laden",

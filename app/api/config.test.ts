@@ -161,7 +161,6 @@ const OTHER_CALLERS: Array<[string, unknown]> = [
   ],
   ['an OIDC provider', { kind: 'session', username: 'scott', identity: { type: 'oidc' } }],
   ['a release before two-factor support', { kind: 'session', username: 'scott' }],
-  ['an API key holding admin', { kind: 'api-key', username: 'ci', scopes: ['admin'] }],
 ];
 
 // A request that throws if a handler reads its parameters or its body: the
@@ -177,6 +176,13 @@ function unreadRequest(principal: unknown) {
     },
   };
 }
+
+const ANONYMOUS_PRINCIPAL = { kind: 'anonymous', username: 'anonymous' };
+const ANONYMOUS_REFUSAL = {
+  error:
+    'Anonymous access cannot change the configuration file. Sign in as a named user and try again.',
+  details: { reason: 'anonymous-enrollment' },
+};
 
 describe('Config Router', () => {
   test('action editor keeps shared limiters and session-only/admin boundaries', async () => {
@@ -528,6 +534,42 @@ describe('Config Router', () => {
       }
       expect(serialized).toContain('mailbox@example.com');
       expect(serialized).toContain('[REDACTED]');
+    },
+  );
+
+  test.each(['/', '/:section'])(
+    'redacts GitLab pipeline variable values under ordinary names: %s',
+    (route) => {
+      Object.assign(mockDdEnvVars, {
+        DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_STAGING_DEPLOY: 'gitlab-variable-sentinel',
+        DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_REGION: 'gitlab-variable-sentinel-2',
+        DD_NOTIFICATION_GITLABPIPELINE_CI_REF: 'release-branch',
+      });
+      configRouter.init();
+      const res = createResponse();
+      getHandler(route)({ params: { section: 'notification' } }, res);
+      expect(res.status).toHaveBeenCalledWith(200);
+      const serialized = JSON.stringify(res.json.mock.calls[0][0]);
+      expect(serialized).not.toContain('gitlab-variable-sentinel');
+      expect(serialized).toContain('release-branch');
+      expect(serialized).toContain('"staging"');
+    },
+  );
+
+  test.each(['/', '/:section'])(
+    'redacts GitLab pipeline variables under a mixed-case provider or collection segment: %s',
+    (route) => {
+      Object.assign(mockDdEnvVars, {
+        DD_NOTIFICATION_GitlabPipeline_CI_VARIABLES_FOO: 'gitlab-segment-sentinel-a',
+        DD_NOTIFICATION_GITLABPIPELINE_CI_VariAbles_BAR: 'gitlab-segment-sentinel-b',
+        DD_NOTIFICATION_gitlabPIPELINE_CI_VARIABLES_BAZ: 'gitlab-segment-sentinel-c',
+      });
+      configRouter.init();
+      const res = createResponse();
+      getHandler(route)({ params: { section: 'notification' } }, res);
+      expect(res.status).toHaveBeenCalledWith(200);
+      const serialized = JSON.stringify(res.json.mock.calls[0][0]);
+      expect(serialized).not.toContain('gitlab-segment-sentinel');
     },
   );
 
@@ -1423,6 +1465,158 @@ describe('Config Router', () => {
       );
     });
 
+    describe('from an API key', () => {
+      const newAccount = { basic: { eve: { user: 'eve', hash: 'argon2id$...' } } };
+      const ADMIN_KEY = { kind: 'api-key', username: 'ci', scopes: ['admin'] };
+      const API_KEY_AUTH_REFUSAL = {
+        error:
+          'An API key cannot change the authentication configuration. Sign in with a user session and try again.',
+        details: { reason: 'api-key-auth-configuration' },
+      };
+
+      async function put(section: string, principal: unknown, body: unknown = newAccount) {
+        mockWriteConfigurationSection.mockResolvedValue(writtenOutcome());
+        configRouter.init();
+        const res = createResponse();
+        await getPutHandler('/:section')({ params: { section }, body, principal }, res);
+        return res;
+      }
+
+      // The identity section, spelled every way the engine resolves to `auth`:
+      // an admin key must not leave an account behind that outlives the key.
+      test.each([['auth'], ['AUTH'], [' Auth '], ['\tauth\n']])(
+        'cannot write the %j section: 403 with the reason, nothing written or audited',
+        async (section) => {
+          const res = await put(section, ADMIN_KEY);
+
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(res.json).toHaveBeenCalledWith(API_KEY_AUTH_REFUSAL);
+          expect(mockWriteConfigurationSection).not.toHaveBeenCalled();
+          expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+          expect(
+            validateOpenApiJsonResponse({
+              path: '/api/v1/config/{section}',
+              method: 'put',
+              statusCode: '403',
+              payload: (res.json as any).mock.calls[0][0],
+            }),
+          ).toEqual({ valid: true, errors: [] });
+        },
+      );
+
+      test('a key that holds every scope is refused as well', async () => {
+        const res = await put('auth', {
+          kind: 'api-key',
+          username: 'ci',
+          scopes: ['admin', 'api-keys:manage'],
+        });
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(mockWriteConfigurationSection).not.toHaveBeenCalled();
+      });
+
+      test.each([['server'], ['notification'], ['registry'], ['watcher'], ['action']])(
+        'still writes the %j section',
+        async (section) => {
+          const res = await put(section, ADMIN_KEY);
+
+          expect(mockWriteConfigurationSection).toHaveBeenCalledWith(section, newAccount);
+          expect(res.status).toHaveBeenCalledWith(200);
+        },
+      );
+
+      const COMMAND_REFUSAL = {
+        error:
+          'An API key cannot write a command action, a scanner command or scanner arguments. Sign in with a user session and try again.',
+        details: { reason: 'api-key-command-configuration' },
+      };
+
+      // A command action runs `/bin/sh -c` with drydock's privileges, and a
+      // scanner `command` is an exec path: either one lets a key rewrite
+      // drydock.yml's auth section from the shell and keep a login after the key
+      // is gone. The check reads the flattened env keys the writer would produce,
+      // so every spelling that lands on one is refused.
+      test.each([
+        ['action', { command: { x: { cmd: 'id' } } }],
+        ['ACTION', { Command: { x: { cmd: 'id' } } }],
+        ['notification', { command: { x: { cmd: 'id' } } }],
+        ['NOTIFICATION', { Command: { x: { cmd: 'id' } } }],
+        [' notification ', { COMMAND: { x: { cmd: 'id' } } }],
+        [' action ', { COMMAND: { x: { cmd: 'id' } } }],
+        ['action', { command_x: { cmd: 'id' } }],
+        ['action', { command: { x: { cmd: { _file: '/run/secrets/cmd' } } } }],
+        ['action', { docker: { ok: {} }, command: { x: { cmd: 'id' } } }],
+        ['security', { trivy: { command: '/tmp/evil' } }],
+        ['security', { grype: { command: '/tmp/evil' } }],
+        ['security', { cosign: { COMMAND: '/tmp/evil' } }],
+        ['security', { syft: { command: '/tmp/evil' } }],
+        ['security', { trivy_command: '/tmp/evil' }],
+        ['security', { trivy: { args: '["-ftemplate","-o/etc/drydock.yml"]' } }],
+        ['security', { trivy: { ARGS: '--template x' } }],
+        ['security', { syft: { args: '["-o","x"]' } }],
+        ['security', { grype: { args: '["-o","x"]' } }],
+        ['security', { trivy_args: '--template x' }],
+      ])(
+        'cannot write %j with %j: 403 with the reason, nothing written or audited',
+        async (section, body) => {
+          const res = await put(section, ADMIN_KEY, body);
+
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(res.json).toHaveBeenCalledWith(COMMAND_REFUSAL);
+          expect(mockWriteConfigurationSection).not.toHaveBeenCalled();
+          expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+          expect(
+            validateOpenApiJsonResponse({
+              path: '/api/v1/config/{section}',
+              method: 'put',
+              statusCode: '403',
+              payload: (res.json as any).mock.calls[0][0],
+            }),
+          ).toEqual({ valid: true, errors: [] });
+        },
+      );
+
+      test.each([
+        ['action', { docker: { local: { prune: 'true' } } }],
+        ['security', { scanner: 'trivy', trivy: { timeout: 30000 } }],
+        ['notification', { slack: { x: { token: 'abc' } } }],
+        ['action', { dockercompose: { x: { file: '/c.yml' } } }],
+      ])('still writes %j with %j', async (section, body) => {
+        const res = await put(section, ADMIN_KEY, body);
+
+        expect(mockWriteConfigurationSection).toHaveBeenCalledWith(section, body);
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test('a body that does not flatten is left to the engine to answer', async () => {
+        const body = { command: ['not', 'a', 'mapping'] };
+        await put('action', ADMIN_KEY, body);
+
+        expect(mockWriteConfigurationSection).toHaveBeenCalledWith('action', body);
+      });
+
+      test('a user session can still write a command action', async () => {
+        const body = { command: { x: { cmd: 'id' } } };
+        const res = await put('action', { kind: 'session', username: 'scott' }, body);
+
+        expect(mockWriteConfigurationSection).toHaveBeenCalledWith('action', body);
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test('names that are not the auth section are left to the engine', async () => {
+        const res = await put('auth_basic_eve', ADMIN_KEY);
+
+        expect(mockWriteConfigurationSection).toHaveBeenCalledWith('auth_basic_eve', newAccount);
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test('a recovery-code session is still refused with the recovery reason first', async () => {
+        const res = await put('auth', RECOVERY_PRINCIPAL);
+
+        expect(res.json).toHaveBeenCalledWith(RECOVERY_REFUSAL);
+      });
+    });
+
     test('a db-owned outcome refuses with 409 pointing at PATCH /api/v1/settings', async () => {
       mockWriteConfigurationSection.mockResolvedValue({ kind: 'db-owned', section: 'settings' });
       configRouter.init();
@@ -1576,6 +1770,69 @@ describe('Config Router', () => {
       });
       expect(contractValidation.valid).toBe(true);
       expect(contractValidation.errors).toStrictEqual([]);
+    });
+  });
+
+  describe('anonymous access', () => {
+    test.each(['auth', 'AUTH', 'server', 'banana', ''])(
+      'cannot write the %j section: 403 with the reason, before the body is read, nothing written or audited',
+      async (section) => {
+        configRouter.init();
+        const res = createResponse();
+
+        await getPutHandler('/:section')(
+          {
+            principal: ANONYMOUS_PRINCIPAL,
+            params: { section },
+            get body(): never {
+              throw new Error('the body was read');
+            },
+          },
+          res,
+        );
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(res.json).toHaveBeenCalledWith(ANONYMOUS_REFUSAL);
+        expect(mockWriteConfigurationSection).not.toHaveBeenCalled();
+        expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+        expect(
+          validateOpenApiJsonResponse({
+            path: '/api/v1/config/{section}',
+            method: 'put',
+            statusCode: '403',
+            payload: (res.json as any).mock.calls[0][0],
+          }),
+        ).toEqual({ valid: true, errors: [] });
+      },
+    );
+
+    test.each(['watchers', 'triggers', 'actions'] as const)(
+      'cannot save through the %s editor: 403 with the reason, nothing written or audited',
+      async (editor) => {
+        configRouter.init();
+        const res = createResponse();
+
+        await getPatchHandler(`/editor/${editor}`)(unreadRequest(ANONYMOUS_PRINCIPAL), res);
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(res.json).toHaveBeenCalledWith(ANONYMOUS_REFUSAL);
+        expect(mockWatcherEdits).not.toHaveBeenCalled();
+        expect(mockTriggerEdits).not.toHaveBeenCalled();
+        expect(mockActionEdits).not.toHaveBeenCalled();
+        expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+      },
+    );
+
+    test('can still read the configuration', async () => {
+      configRouter.init();
+      const res = createResponse();
+
+      await getHandler('/:section')(
+        { params: { section: 'server' }, principal: ANONYMOUS_PRINCIPAL },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(200);
     });
   });
 

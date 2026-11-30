@@ -784,6 +784,26 @@ describe('debug dump utilities', () => {
     expect(serialized).toContain('eu-west-1');
   });
 
+  test('GitLab pipeline variable values are masked in serialized dump output', async () => {
+    const { redactDebugDump: realRedact } =
+      await vi.importActual<typeof import('./redact.js')>('./redact.js');
+
+    const serialized = serializeDebugDump(
+      realRedact({
+        environment: {
+          ddEnvVars: {
+            DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_STAGING_DEPLOY: 'gitlab-variable-sentinel',
+            DD_NOTIFICATION_GITLABPIPELINE_CI_REF: 'release-branch',
+          },
+        },
+      }),
+    );
+
+    expect(serialized).not.toContain('gitlab-variable-sentinel');
+    expect(serialized).toContain('DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_STAGING_DEPLOY');
+    expect(serialized).toContain('release-branch');
+  });
+
   test('serializeDebugDump appends a trailing newline', () => {
     expect(serializeDebugDump({ hello: 'world' })).toBe('{\n  "hello": "world"\n}\n');
   });

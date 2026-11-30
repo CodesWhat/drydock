@@ -12,6 +12,8 @@
     "clear": "Очистити",
     "fromDateLabel": "Від дати",
     "toDateLabel": "До дати",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Сторінка {page} з {totalPages} ({total} записів)",
       "previousPage": "Попередня сторінка",
@@ -132,7 +134,12 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Код реєстрації агента створено",
+      "agent-enroll-code-revoked": "Код реєстрації агента відкликано",
+      "agent-enroll-code-consumed": "Код реєстрації агента використано",
+      "agent-enroll-code-expired": "Строк дії коду реєстрації агента минув",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Контейнер",
@@ -193,6 +200,14 @@
         "name": "Контейнер у циклі перезапусків",
         "description": "Коли відстежуваний контейнер постійно падає та перезапускається"
       },
+      "auth-abuse": {
+        "name": "Повторні невдалі входи",
+        "description": "Коли невдалі спроби входу блокують обліковий запис або адресу джерела"
+      },
+      "agent-version-mismatch": {
+        "name": "Невідповідність версії агента",
+        "description": "Коли віддалений агент підключається з іншою версією, ніж цей контролер"
+      },
       "maturity-cleared": {
         "name": "Зрілості досягнуто",
         "description": "Коли оновлення, стримане політикою зрілості, стає застосовним"
@@ -250,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "Не вдалося розпочати сканування.",
+    "scanFailures": {
+      "title": "Не вдалося виконати сканування безпеки"
+    },
     "scanProgressUnavailable": "Дані про перебіг сканування недоступні. Прийняті сканування можуть ще виконуватися. Оновіть результати перед запуском нового сканування.",
     "loadingVulnerabilityData": "Завантаження даних про вразливості...",
     "runtimeLoadError": "Не вдалося завантажити статус середовища виконання безпеки",

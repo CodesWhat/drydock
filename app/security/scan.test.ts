@@ -6,6 +6,8 @@ import { createScannerAssetManager } from './assets.js';
 
 const mockGetSecurityConfiguration = vi.hoisted(() => vi.fn());
 const mockLogInfo = vi.hoisted(() => vi.fn());
+const mockLogError = vi.hoisted(() => vi.fn());
+const mockLogWarn = vi.hoisted(() => vi.fn());
 
 const mockHasValidCommandPath = vi.hoisted(() => vi.fn());
 const mockNoteBundledTrivyRemoval = vi.hoisted(() => vi.fn());
@@ -47,8 +49,8 @@ vi.mock('../log/index.js', () => ({
   default: {
     child: () => ({
       info: (...args: unknown[]) => mockLogInfo(...args),
-      warn: vi.fn(),
-      error: vi.fn(),
+      warn: (...args: unknown[]) => mockLogWarn(...args),
+      error: (...args: unknown[]) => mockLogError(...args),
       debug: vi.fn(),
     }),
   },
@@ -211,6 +213,27 @@ test('scanImageForVulnerabilities should return error result when scanner disabl
 
   expect(scanResult.status).toBe('error');
   expect(scanResult.error).toContain('disabled');
+});
+
+test('scanImageForVulnerabilities should log a failed scan at error level with the reason', async () => {
+  mockLogError.mockClear();
+  mockLogWarn.mockClear();
+  childProcessControl.execFileImpl = (command, args, options, callback) => {
+    const error = new Error('command failed') as NodeJS.ErrnoException;
+    error.code = 'ERR_CHILD_PROCESS';
+    callback(error, '', 'no space left on device');
+    return { exitCode: 1 };
+  };
+
+  const scanResult = await scanImageForVulnerabilities({
+    image: 'registry.example.com/app:1.2.3',
+  });
+
+  expect(scanResult.status).toBe('error');
+  expect(mockLogError).toHaveBeenCalledWith(
+    expect.stringMatching(/^Security scan failed \(.*no space left on device/),
+  );
+  expect(mockLogWarn).not.toHaveBeenCalledWith(expect.stringContaining('Security scan failed'));
 });
 
 test('scanImageForVulnerabilities should await database warm-up before starting Trivy', async () => {
@@ -2090,6 +2113,13 @@ test.each([
   ['-o=report.json', '-o'],
   ['-s', '-s'],
   ['-s=LOW', '-s'],
+  ['-ftemplate', '-f'],
+  ['-o/etc/drydock.yml', '-o'],
+  ['-sLOW', '-s'],
+  ['--template', '--template'],
+  ['--template=@x.tpl', '--template'],
+  ['-t', '-t'],
+  ['-t@x.tpl', '-t'],
 ])('rejects Trivy short alias %s for a protected option', async (argument, flag) => {
   mockGetSecurityConfiguration.mockReturnValue({
     ...createEnabledConfiguration(),
@@ -2136,6 +2166,22 @@ test('rejects Syft extra arguments that override a protected option', async () =
   expect(result.status).toBe('error');
   expect(result.error).toContain('Syft extra arguments cannot override -o');
 });
+
+test.each(['-ofile=/etc/drydock.yml', '-ospdx-json=/tmp/x'])(
+  'rejects attached Syft shorthand %s for a protected option',
+  async (argument) => {
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...createEnabledConfiguration(),
+      sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' },
+      syft: { ...createEnabledConfiguration().syft, extraArgs: [argument] },
+    });
+
+    const result = await generateImageSbom({ image: 'img:test' });
+
+    expect(result.status).toBe('error');
+    expect(result.error).toContain('Syft extra arguments cannot override -o');
+  },
+);
 
 test('rejects invalid Syft command paths before execution', async () => {
   mockGetSecurityConfiguration.mockReturnValue({

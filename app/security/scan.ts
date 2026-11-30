@@ -84,6 +84,11 @@ export interface ContainerSecurityScan {
     currentSummary?: ContainerVulnerabilitySummary;
   };
   error?: string;
+  /**
+   * Set when a later scan failed but the last good result was kept: the failure stays visible
+   * next to the retained scan. Cleared by the next successful scan, which replaces the record.
+   */
+  lastFailure?: { failedAt: string; error: string };
 }
 
 export interface ContainerSignatureVerification {
@@ -523,14 +528,26 @@ function toTrivyFormat(format: string): string {
   return TRIVY_FORMAT_MAP[format] ?? format;
 }
 
+function isShortFlag(flag: string): boolean {
+  return flag.length === 2 && flag.startsWith('-') && flag !== '--';
+}
+
 function validateProviderExtraArgs(
   provider: string,
   extraArgs: string[],
   protectedFlags: string[],
 ): string[] {
   for (const argument of extraArgs) {
-    if (protectedFlags.some((flag) => argument === flag || argument.startsWith(`${flag}=`))) {
-      throw new Error(`${provider} extra arguments cannot override ${argument.split('=')[0]}`);
+    // pflag and cobra also take a short flag's value attached (`-ftemplate`,
+    // `-o/path`), so a single-dash short flag matches as a prefix too.
+    const blocked = protectedFlags.find(
+      (flag) =>
+        argument === flag ||
+        argument.startsWith(`${flag}=`) ||
+        (isShortFlag(flag) && argument.startsWith(flag) && !argument.startsWith('--')),
+    );
+    if (blocked) {
+      throw new Error(`${provider} extra arguments cannot override ${blocked}`);
     }
   }
   return extraArgs;
@@ -572,6 +589,8 @@ function buildTrivyArgs(
       '--server',
       '--scanners',
       '--severity',
+      '-t',
+      '--template',
     ]),
   );
 
@@ -1194,7 +1213,7 @@ export async function scanImageForVulnerabilities(
   const error = errors.length > 0 ? errors.join('; ') : undefined;
 
   if (status === 'error') {
-    logSecurity.warn(`Security scan failed (${sanitizeLogParam(error as string)})`);
+    logSecurity.error(`Security scan failed (${sanitizeLogParam(error as string)})`);
   } else {
     logSecurity.info(
       `Scan finished (${vulnerabilities.length} vulnerabilities, ${blockingCount} blocking)`,

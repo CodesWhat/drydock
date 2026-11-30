@@ -1,4 +1,5 @@
 import * as event from '../../../event/index.js';
+import { applyChannelMaturity } from '../../../maturity/channel-observer.js';
 import { maybeEmitMaturityGateCleared } from '../../../maturity/gate-watch.js';
 import {
   type Container,
@@ -42,6 +43,11 @@ interface WatchContainerDependencies {
     containerWithResult: Container,
     watchStartedAtMs?: number,
   ) => ContainerReport;
+  /**
+   * Whether the registry still serves a digest of this container's image. Only a container on
+   * lag semantics asks (`dd.channel.lag`); without it the lag target is trusted.
+   */
+  probeChannelManifest?: (container: Container, digest: string) => Promise<boolean>;
   /**
    * When true, emit a single-element `emitContainerReports` event in addition to
    * `emitContainerReport`. Set this for standalone single-container scans (e.g. API
@@ -253,6 +259,7 @@ async function runContainerWatch(
     log,
     findNewVersion,
     mapContainerToContainerReport,
+    probeChannelManifest,
     emitBatchEvent = false,
     isScanStale,
     isRenamedPredecessorOfReplacement,
@@ -324,6 +331,22 @@ async function runContainerWatch(
   if (isRenamedPredecessorOfReplacement?.(containerWithResult)) {
     logContainer.debug('Skipping the renamed predecessor of a replacement');
     return { container: containerWithResult, changed: false };
+  }
+
+  try {
+    // A failed lookup keeps the last good verdict (and its channel evidence): this cycle
+    // observed nothing, so there is no head digest to record.
+    if (containerWithResult.error === undefined) {
+      await applyChannelMaturity(containerWithResult, {
+        probeManifest: probeChannelManifest
+          ? (digest) => probeChannelManifest(containerWithResult, digest)
+          : undefined,
+      });
+    }
+  } catch (error: unknown) {
+    // History is advisory input to the maturity gate: failing to record it holds the
+    // gate (no evidence), it must never fail the scan.
+    logContainer.warn(`Unable to record channel digest history (${getErrorMessage(error)})`);
   }
 
   const containerReport = mapContainerToContainerReport(containerWithResult, watchStartedAtMs);

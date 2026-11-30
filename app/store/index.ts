@@ -15,12 +15,14 @@ const log = logger.child({ component: 'store' });
 
 import { getPortwingAuthorizedKeysPath, getStoreConfiguration } from '../configuration/index.js';
 
+import * as agentEnrollmentCodes from './agent-enrollment-codes.js';
 import * as agentKeys from './agent-keys.js';
 import * as apiKey from './api-key.js';
 import * as app from './app.js';
 import * as approval from './approval.js';
 import * as audit from './audit.js';
 import * as backup from './backup.js';
+import * as channelDigestHistory from './channel-digest-history.js';
 import * as container from './container.js';
 import * as groupPolicy from './group-policy.js';
 import * as labelOverride from './label-override.js';
@@ -218,13 +220,32 @@ function redactStoredEnvAtRest(): void {
   }
 }
 
+/**
+ * v1.8 persisted credentials from a `user:pass@host` registry URL into
+ * `image.registry.url`. Strip them from stored rows. Idempotent and cheap, so it
+ * runs on every start (memory mode too) without a marker.
+ */
+function redactStoredRegistryUrlCredentials(): void {
+  try {
+    const { containers } = container.redactStoredRegistryUrls();
+    if (containers > 0) {
+      log.info(`Removed credentials from the registry URL of ${containers} stored containers`);
+    }
+  } catch (error: unknown) {
+    log.warn(`Could not strip credentials from stored registry URLs (${String(error)})`);
+  }
+}
+
 function createCollections(): void {
+  agentEnrollmentCodes.createCollections(sqliteDb as Database);
   agentKeys.createCollections(sqliteDb as Database);
   apiKey.createCollections(sqliteDb as Database);
   app.createCollections(sqliteDb as Database);
   approval.createCollections(sqliteDb as Database);
   audit.createCollections(sqliteDb as Database);
   backup.createCollections(sqliteDb as Database);
+  // COMM-558-HISTORY: digest history behind floating tags, written by the watcher scan.
+  channelDigestHistory.createCollections(sqliteDb as Database);
   // Spec 7.3: every container write reads the group policy cache, so it is loaded before
   // anything below (startup repairs included) can write a container.
   groupPolicy.createCollections(sqliteDb as Database);
@@ -257,6 +278,7 @@ function createCollections(): void {
   // Spec 7.3: after every collection and any first-start import, heal group-policy
   // snapshots a crash or a downgrade left stale. A no-op with zero policies.
   container.reconcileGroupPolicySnapshots();
+  redactStoredRegistryUrlCredentials();
   redactStoredEnvAtRest();
 }
 

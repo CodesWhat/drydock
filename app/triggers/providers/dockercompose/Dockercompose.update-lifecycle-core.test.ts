@@ -931,6 +931,36 @@ describe('Dockercompose Trigger', () => {
     ).toBe('nginx:1.1.0');
   });
 
+  test('getComposeMutationImageReference keeps the compose tag when a lag target is pulled by digest', () => {
+    const lagContainer = makeContainer({
+      tagValue: 'beta',
+      updateKind: 'digest',
+      remoteValue: 'sha256:abc123',
+      result: { digest: 'sha256:abc123', channelMaturity: { lag: true } },
+    });
+
+    trigger.configuration.digestPinning = false;
+    expect(
+      trigger.getComposeMutationImageReference(lagContainer as any, 'nginx@sha256:abc123'),
+    ).toBe('nginx:beta');
+
+    trigger.configuration.digestPinning = true;
+    expect(
+      trigger.getComposeMutationImageReference(lagContainer as any, 'nginx@sha256:abc123'),
+    ).toBe('nginx@sha256:abc123');
+  });
+
+  test('getComposeMutationImageReference leaves an unparsable lag reference alone', () => {
+    trigger.configuration.digestPinning = false;
+    const lagContainer = makeContainer({
+      tagValue: 'beta',
+      updateKind: 'digest',
+      result: { channelMaturity: { lag: true } },
+    });
+
+    expect(trigger.getComposeMutationImageReference(lagContainer as any, '')).toBe('');
+  });
+
   test('getComposeMutationImageReference should preserve explicit docker.io prefix from compose image', () => {
     const container = makeContainer({
       updateKind: 'digest',

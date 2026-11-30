@@ -1,4 +1,5 @@
 import type { Container } from './container.js';
+import { isMaturityGatePending } from './maturity-policy.js';
 import {
   BLOCKER_SEVERITY,
   computeUpdateEligibility,
@@ -776,6 +777,7 @@ describe('computeUpdateEligibility', () => {
           earlierReleases: 1,
           version: '2.0.8',
           family: '2',
+          source: 'family',
           evidenceAvailable: true,
           policySource: 'group',
         },
@@ -806,6 +808,124 @@ describe('computeUpdateEligibility', () => {
         details: { requiredReleases: 2, evidenceAvailable: false, fallbackDays: 10 },
       });
       expect(blocker?.message).toContain('unavailable');
+    });
+
+    describe('channel history evidence', () => {
+      const channelContainer = (channelMaturity?: Record<string, unknown>, extra = {}) =>
+        makeContainerWithTagUpdate({
+          updateDetectedAt: new Date(FIXED_NOW - 20 * 86_400_000).toISOString(),
+          updatePolicy: {
+            maturityMode: 'mature',
+            maturityMinAgeDays: 5,
+            maturitySkipReleases: 3,
+            ...extra,
+          },
+          result: {
+            tag: 'beta',
+            digest: 'sha256:head',
+            ...(channelMaturity ? { channelMaturity } : {}),
+          },
+        });
+      const evidence = {
+        source: 'channel',
+        channel: 'registry-1.docker.io/tautulli/tautulli:beta|linux/amd64',
+        anchorDigest: 'sha256:mine',
+        successors: 2,
+        coldStart: false,
+        targetDigest: 'sha256:head',
+        targetFirstSeenAt: '2026-11-01T00:00:00.000Z',
+      };
+      const releaseBlocker = (container: ReturnType<typeof channelContainer>) =>
+        computeUpdateEligibility(container, makeContext({ now: FIXED_NOW })).blockers.find(
+          (entry) => entry.reason === 'maturity-releases-not-reached',
+        );
+
+      test('reports how many newer digests were observed against how many are required', () => {
+        const blocker = releaseBlocker(channelContainer(evidence));
+
+        expect(blocker).toMatchObject({
+          severity: 'soft',
+          details: {
+            requiredReleases: 3,
+            evidenceAvailable: true,
+            source: 'channel',
+            channel: evidence.channel,
+            anchorDigest: 'sha256:mine',
+            successors: 2,
+            coldStart: false,
+          },
+        });
+        expect(blocker?.message).toContain('3 newer digests');
+        expect(blocker?.message).toContain('2 observed');
+        expect(blocker?.details).not.toHaveProperty('targetDigest');
+      });
+
+      test('a cold start reads as unavailable evidence with the age fallback as the way out', () => {
+        const blocker = releaseBlocker(
+          channelContainer(
+            { ...evidence, successors: 0, coldStart: true, anchorDigest: undefined },
+            { maturityReleaseFallbackDays: 30 },
+          ),
+        );
+
+        expect(blocker).toMatchObject({
+          liftableAt: new Date(FIXED_NOW + 10 * 86_400_000).toISOString(),
+          details: {
+            evidenceAvailable: false,
+            coldStart: true,
+            source: 'channel',
+            fallbackDays: 30,
+          },
+        });
+        expect(blocker?.details).not.toHaveProperty('anchorDigest');
+        expect(blocker?.message).toContain('has not observed');
+      });
+
+      test('enough observed digests clear the release blocker and leave the day gate alone', () => {
+        const container = channelContainer({ ...evidence, successors: 3 });
+
+        expect(releaseBlocker(container)).toBeUndefined();
+      });
+
+      test.each([
+        [0.2, 4, undefined],
+        [4, 40, undefined],
+        [6, 2, undefined],
+        [6, 3, undefined],
+        [20, 0, undefined],
+        [20, 0, 10],
+        [8, 0, 10],
+        [6, undefined, undefined],
+      ] as const)(
+        'isMaturityGatePending and the blockers agree (age %s days, %s successors, fallback %s)',
+        (ageDays, successors, fallbackDays) => {
+          const container = channelContainer(
+            successors === undefined ? undefined : { ...evidence, successors },
+            fallbackDays === undefined ? {} : { maturityReleaseFallbackDays: fallbackDays },
+          );
+          container.updateDetectedAt = new Date(FIXED_NOW - ageDays * 86_400_000).toISOString();
+
+          const blocked = computeUpdateEligibility(
+            container,
+            makeContext({ now: FIXED_NOW }),
+          ).blockers.some(
+            (entry) =>
+              entry.reason === 'maturity-not-reached' ||
+              entry.reason === 'maturity-releases-not-reached',
+          );
+
+          expect(blocked).toBe(isMaturityGatePending(container, FIXED_NOW));
+        },
+      );
+
+      test('version-family evidence wins over channel evidence on the same candidate', () => {
+        const container = channelContainer(evidence);
+        container.result.releaseMaturity = { version: '2.0.2', family: '2', earlierReleases: 1 };
+
+        expect(releaseBlocker(container)).toMatchObject({
+          details: { source: 'family', family: '2', earlierReleases: 1 },
+        });
+      });
     });
 
     test('release evidence or reached fallback clears only the release blocker', () => {

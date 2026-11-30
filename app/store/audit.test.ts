@@ -1,7 +1,7 @@
 import { daysToMs } from '../model/maturity-policy.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import * as audit from './audit.js';
-import { getAuditActorRole, runWithAuditActor } from './audit-actor.js';
+import { getAuditActorRole, runWithAuditActor, runWithAuditRequestScope } from './audit-actor.js';
 import type { Database } from './db/driver.js';
 
 const { logMock } = vi.hoisted(() => ({
@@ -421,6 +421,39 @@ describe('getAuditEntries', () => {
     expect(audit.getAuditEntries({ to: 'also-not-a-date' })).toEqual({ entries: [], total: 0 });
   });
 
+  test('a bare to date includes the whole of that day', () => {
+    for (const [name, timestamp] of [
+      ['before', '2026-11-28T23:59:59.999Z'],
+      ['morning', '2026-11-29T00:00:00.000Z'],
+      ['night', '2026-11-29T23:59:59.999Z'],
+      ['after', '2026-11-30T00:00:00.000Z'],
+    ]) {
+      audit.insertAudit({
+        action: 'update-available',
+        containerName: name,
+        status: 'info',
+        timestamp,
+      } as never);
+    }
+
+    const result = audit.getAuditEntries({ from: '2026-11-29', to: '2026-11-29' });
+
+    expect(result.entries.map((entry) => entry.containerName).sort()).toEqual(['morning', 'night']);
+  });
+
+  test('returns empty when the from bound is after the to bound', () => {
+    audit.insertAudit({
+      action: 'update-available',
+      containerName: 'nginx',
+      status: 'info',
+    } as never);
+
+    expect(audit.getAuditEntries({ from: '2999-01-02', to: '2999-01-01' })).toEqual({
+      entries: [],
+      total: 0,
+    });
+  });
+
   test('sorts newest first, and preserves insertion order among ties', () => {
     audit.insertAudit({
       action: 'update-available',
@@ -659,6 +692,25 @@ describe('retention configuration', () => {
     vi.stubEnv('DD_AUDIT_RETENTION_DAYS', '3650');
     insertAged('day-1000', 1000);
     audit.createCollections(db);
+    expect(audit.getAuditEntries().total).toBe(1);
+  });
+});
+
+describe('request scope', () => {
+  test('counts only error rows written while a request is being served', () => {
+    const scope = { errorRows: 0 };
+    runWithAuditRequestScope(scope, () => {
+      audit.insertAudit({ action: 'rollback', containerName: 'a', status: 'success' } as never);
+      expect(scope.errorRows).toBe(0);
+      audit.insertAudit({ action: 'update-failed', containerName: 'a', status: 'error' } as never);
+    });
+    expect(scope.errorRows).toBe(1);
+  });
+
+  test('an error row outside any request is stored without a scope to count on', () => {
+    expect(() =>
+      audit.insertAudit({ action: 'update-failed', containerName: 'a', status: 'error' } as never),
+    ).not.toThrow();
     expect(audit.getAuditEntries().total).toBe(1);
   });
 });

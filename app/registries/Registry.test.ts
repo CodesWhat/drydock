@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import log from '../log/index.js';
-import { getRegistryRequestTimeoutMs } from './configuration.js';
+import { getRegistryRequestTimeoutMs, REGISTRY_MAX_RESPONSE_BYTES } from './configuration.js';
 
 // Hoisted spy so we can assert on observe() calls in metric tests
 const { observeSpy } = vi.hoisted(() => ({ observeSpy: vi.fn() }));
@@ -943,6 +944,122 @@ describe('getTagsPage link header cursor', () => {
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('img'));
   });
 
+  test('should stop pagination once the registry has returned more tags than the item bound', async () => {
+    const registryMocked = createMockedRegistry();
+    const warnSpy = vi.fn();
+    registryMocked.log = { debug: vi.fn(), warn: warnSpy } as any;
+    const oversizedPage = Array.from({ length: 250_001 }, (_, i) => `t${i}`);
+    registryMocked.callRegistry = vi.fn(() => ({
+      headers: {
+        link: '<https://reg.io/v2/img/tags/list?last=cursor&n=1000>; rel="next"',
+      },
+      data: { tags: oversizedPage },
+    })) as any;
+
+    const result = await registryMocked.getTags({
+      name: 'img',
+      registry: { url: 'https://reg.io/v2' },
+    });
+
+    // The first page already exceeds the bound, so no second page is requested.
+    expect(registryMocked.callRegistry).toHaveBeenCalledTimes(1);
+    expect(result).toHaveLength(250_000);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Stopped listing img tags'));
+  });
+
+  test('should cap the held tags at the item bound when a single page has no next link', async () => {
+    const registryMocked = createMockedRegistry();
+    const warnSpy = vi.fn();
+    registryMocked.log = { debug: vi.fn(), warn: warnSpy } as any;
+    const oversizedPage = Array.from({ length: 250_001 }, (_, i) => `t${i}`);
+    registryMocked.callRegistry = vi.fn(() => ({
+      headers: {},
+      data: { tags: oversizedPage },
+    })) as any;
+
+    const result = await registryMocked.getTags({
+      name: 'img',
+      registry: { url: 'https://reg.io/v2' },
+    });
+
+    expect(registryMocked.callRegistry).toHaveBeenCalledTimes(1);
+    expect(result).toHaveLength(250_000);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Stopped listing img tags'));
+  });
+
+  test('should not treat a page of exactly the item bound with no next link as truncated', async () => {
+    const registryMocked = createMockedRegistry();
+    const warnSpy = vi.fn();
+    registryMocked.log = { debug: vi.fn(), warn: warnSpy } as any;
+    const exactPage = Array.from({ length: 250_000 }, (_, i) => `t${i}`);
+    registryMocked.callRegistry = vi.fn(() => ({
+      headers: {},
+      data: { tags: exactPage },
+    })) as any;
+
+    const result = await registryMocked.getTags({
+      name: 'img',
+      registry: { url: 'https://reg.io/v2' },
+    });
+
+    expect(result).toHaveLength(250_000);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  test('should cap a tail-only listing at the item bound when the tail has no next link', async () => {
+    const linkHeader = '<https://reg.io/v2/img/tags/list?last=cursor&n=1000>; rel="next"';
+    const registryMocked = createMockedRegistry();
+    registryMocked.listsTagsInCreationOrder = () => true;
+    const warnSpy = vi.fn();
+    registryMocked.log = { debug: vi.fn(), warn: warnSpy } as any;
+    const oversizedTail = Array.from({ length: 250_001 }, (_, i) => `new${i}`);
+    let calls = 0;
+    registryMocked.callRegistry = vi.fn(() => {
+      calls++;
+      if (calls <= 50) {
+        return { headers: { link: linkHeader }, data: { tags: [`old${calls}`] } };
+      }
+      return { headers: {}, data: { tags: oversizedTail } };
+    }) as any;
+    const image = { name: 'img', tag: { value: 'v3.3.4' }, registry: { url: 'https://reg.io/v2' } };
+
+    // First listing truncates on the page bound and continues with a tail.
+    const first = await registryMocked.getTags(image);
+    expect(first).toHaveLength(50 + 250_000);
+
+    // Second listing takes the tail-only path; one tail response must still be capped.
+    calls = 50;
+    const second = await registryMocked.getTags(image);
+    expect(second).toHaveLength(250_000);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Stopped listing img tags'));
+  });
+
+  test('should stop the tail listing once it exceeds the tag item bound', async () => {
+    const linkHeader = '<https://reg.io/v2/img/tags/list?last=cursor&n=1000>; rel="next"';
+    const registryMocked = createMockedRegistry();
+    const warnSpy = vi.fn();
+    registryMocked.log = { debug: vi.fn(), warn: warnSpy } as any;
+    const oversizedTail = Array.from({ length: 250_001 }, (_, i) => `new${i}`);
+    let calls = 0;
+    registryMocked.callRegistry = vi.fn(() => {
+      calls++;
+      if (calls <= 50) {
+        return { headers: { link: linkHeader }, data: { tags: [`old${calls}`] } };
+      }
+      return { headers: { link: linkHeader }, data: { tags: oversizedTail } };
+    }) as any;
+
+    const result = await registryMocked.getTags({
+      name: 'img',
+      tag: { value: 'v3.3.4' },
+      registry: { url: 'https://reg.io/v2' },
+    });
+
+    expect(calls).toBe(51);
+    expect(result).toHaveLength(50 + 250_000);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Stopped listing img tags'));
+  });
+
   describe('tail listing past MAX_TAG_PAGES', () => {
     const linkHeader = '<https://reg.io/v2/img/tags/list?last=cursor&n=1000>; rel="next"';
     const imageWithTag = {
@@ -1267,15 +1384,33 @@ describe('getImageManifestDigest', () => {
   describe('manifest list (index) digest', () => {
     const LIST_ONLY_ACCEPT =
       'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json';
-    const INDEX = `sha256:${'1'.repeat(64)}`;
     const PLATFORM = `sha256:${'2'.repeat(64)}`;
+    const OTHER = `sha256:${'4'.repeat(64)}`;
     const v2 = 'application/vnd.docker.distribution.manifest.v2+json';
+    const sha256Of = (bytes: Buffer) =>
+      `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+    const listBytes = (entryDigest: string) =>
+      Buffer.from(
+        JSON.stringify(manifestListResponse([platformManifest('amd64', 'linux', entryDigest, v2)])),
+      );
+    const INDEX = sha256Of(listBytes(PLATFORM));
 
-    function multiArchRegistry(indexHeader: unknown, options: { legacy?: boolean } = {}) {
+    function multiArchRegistry(
+      indexHeader: unknown,
+      options: {
+        legacy?: boolean;
+        indexBytes?: unknown;
+        indexFetchError?: Error;
+      } = {},
+    ) {
       const registryMocked = createMockedRegistry();
-      const calls: Array<{ method?: string; url: string }> = [];
+      const calls: Array<{ method?: string; url: string; accept?: string }> = [];
       registryMocked.callRegistry = (callOptions) => {
-        calls.push({ method: callOptions.method, url: callOptions.url });
+        calls.push({
+          method: callOptions.method,
+          url: callOptions.url,
+          accept: callOptions.headers.Accept,
+        });
         if (callOptions.headers.Accept === ALL_MANIFEST_ACCEPT) {
           return manifestListResponse([
             platformManifest(
@@ -1287,8 +1422,12 @@ describe('getImageManifestDigest', () => {
           ]);
         }
         if (callOptions.headers.Accept === LIST_ONLY_ACCEPT) {
-          if (indexHeader instanceof Error) throw indexHeader;
-          return { headers: { 'docker-content-digest': indexHeader } };
+          if (callOptions.method === 'head') {
+            if (indexHeader instanceof Error) throw indexHeader;
+            return { headers: { 'docker-content-digest': indexHeader } };
+          }
+          if (options.indexFetchError) throw options.indexFetchError;
+          return { data: 'indexBytes' in options ? options.indexBytes : listBytes(PLATFORM) };
         }
         if (callOptions.url?.includes('/blobs/')) return {};
         return { headers: { 'docker-content-digest': PLATFORM } };
@@ -1324,32 +1463,168 @@ describe('getImageManifestDigest', () => {
       expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
     });
 
-    test('a digest reference is its own list digest and costs no extra request', async () => {
+    test('a digest reference is its own list digest and costs no extra HEAD', async () => {
       const { registryMocked, calls } = multiArchRegistry('should-not-be-read');
       const result = await registryMocked.getImageManifestDigest(imageInput(), INDEX);
       expect(result.indexDigest).toBe(INDEX);
-      expect(calls.some((call) => call.accept === LIST_ONLY_ACCEPT)).toBe(false);
+      expect(calls.some((call) => call.method === 'head' && call.accept === LIST_ONLY_ACCEPT)).toBe(
+        false,
+      );
     });
 
-    test('keeps the outer list digest when the matched entry is itself an index', async () => {
-      const registryMocked = createMockedRegistry();
-      const NESTED = `sha256:${'3'.repeat(64)}`;
-      registryMocked.callRegistry = (callOptions) => {
-        if (callOptions.headers.Accept === LIST_ONLY_ACCEPT) {
-          return { headers: { 'docker-content-digest': INDEX } };
-        }
-        if (callOptions.url.endsWith('/manifests/tag')) {
-          return manifestListResponse([
-            platformManifest('amd64', 'linux', NESTED, 'application/vnd.oci.image.index.v1+json'),
-          ]);
-        }
-        if (callOptions.url.endsWith(`/manifests/${NESTED}`) && callOptions.method !== 'head') {
-          return manifestListResponse([platformManifest('amd64', 'linux', PLATFORM, v2)]);
-        }
-        return { headers: { 'docker-content-digest': PLATFORM } };
-      };
+    test('does not trust an index digest from a header when that index never listed the platform', async () => {
+      // The header names an index the registry prepared; the bytes under that digest are
+      // genuine (they hash to it) but list a different platform manifest.
+      const hostile = listBytes(OTHER);
+      const { registryMocked } = multiArchRegistry(sha256Of(hostile), { indexBytes: hostile });
       const result = await registryMocked.getImageManifestDigest(imageInput());
-      expect(result).toMatchObject({ digest: PLATFORM, indexDigest: INDEX });
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+    });
+
+    test('does not trust an index that lists the approved digest under another platform', async () => {
+      // A genuine, correctly hashed index that lists the platform digest, but for a platform
+      // this host does not use. A pull on this host would install the entry for its own platform.
+      const hostile = Buffer.from(
+        JSON.stringify(
+          manifestListResponse([
+            platformManifest('s390x', 'linux', PLATFORM, v2),
+            platformManifest('amd64', 'linux', OTHER, v2),
+          ]),
+        ),
+      );
+      const { registryMocked } = multiArchRegistry(sha256Of(hostile), { indexBytes: hostile });
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+    });
+
+    test('does not trust an index digest whose bytes do not hash to it', async () => {
+      // The registry answers for the digest with a list that does name the platform, but the
+      // bytes are not the content that digest addresses.
+      const { registryMocked } = multiArchRegistry(`sha256:${'9'.repeat(64)}`);
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+    });
+
+    test('reads an index served as a typed array view', async () => {
+      const bytes = listBytes(PLATFORM);
+      const { registryMocked } = multiArchRegistry(INDEX, {
+        indexBytes: new Uint8Array(bytes),
+      });
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result.indexDigest).toBe(INDEX);
+    });
+
+    test('reads an index served as an ArrayBuffer', async () => {
+      const bytes = listBytes(PLATFORM);
+      const { registryMocked } = multiArchRegistry(INDEX, {
+        indexBytes: new Uint8Array(bytes).buffer,
+      });
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result.indexDigest).toBe(INDEX);
+    });
+
+    test.each([
+      ['a body that is not bytes', { manifests: [] }],
+      ['bytes that are not JSON', Buffer.from('not json')],
+      ['a list with no manifests array', Buffer.from('{}')],
+    ])('leaves the index digest unknown for %s', async (_label, indexBytes) => {
+      const header = Buffer.isBuffer(indexBytes) ? sha256Of(indexBytes) : INDEX;
+      const { registryMocked } = multiArchRegistry(header, { indexBytes });
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+    });
+
+    test('leaves the index digest unknown when the index cannot be fetched by digest', async () => {
+      const { registryMocked } = multiArchRegistry(INDEX, {
+        indexFetchError: new Error('blocked'),
+      });
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+    });
+
+    describe('when the matched entry is itself an index', () => {
+      const indexMedia = 'application/vnd.oci.image.index.v1+json';
+      const nestedBytes = (entryDigest: string, arch = 'amd64') =>
+        Buffer.from(
+          JSON.stringify(manifestListResponse([platformManifest(arch, 'linux', entryDigest, v2)])),
+        );
+      const goodNested = nestedBytes(PLATFORM);
+      const nestedDigest = sha256Of(goodNested);
+      const outerBytes = Buffer.from(
+        JSON.stringify(
+          manifestListResponse([platformManifest('amd64', 'linux', nestedDigest, indexMedia)]),
+        ),
+      );
+      const outerDigest = sha256Of(outerBytes);
+
+      // servedNested is what the registry answers to the platform lookup; verifiedNested is what
+      // it answers when the same digest is fetched again as raw bytes.
+      function nestedRegistry(servedNested: Buffer, verifiedNested: Buffer) {
+        const registryMocked = createMockedRegistry();
+        registryMocked.callRegistry = (callOptions) => {
+          const isHead = callOptions.method === 'head';
+          if (callOptions.headers.Accept === LIST_ONLY_ACCEPT) {
+            if (isHead) return { headers: { 'docker-content-digest': outerDigest } };
+            return {
+              data: callOptions.url.endsWith(`/manifests/${nestedDigest}`)
+                ? verifiedNested
+                : outerBytes,
+            };
+          }
+          if (callOptions.url.endsWith('/manifests/tag')) {
+            return JSON.parse(outerBytes.toString('utf8'));
+          }
+          if (callOptions.url.endsWith(`/manifests/${nestedDigest}`) && !isHead) {
+            return JSON.parse(servedNested.toString('utf8'));
+          }
+          return { headers: { 'docker-content-digest': PLATFORM } };
+        };
+        return registryMocked;
+      }
+
+      test('keeps the outer list digest when every list on the way hashes to the digest it was fetched by', async () => {
+        const registryMocked = nestedRegistry(goodNested, goodNested);
+        const result = await registryMocked.getImageManifestDigest(imageInput());
+        expect(result).toMatchObject({ digest: PLATFORM, indexDigest: outerDigest });
+      });
+
+      test('does not record the index digest when the nested index bytes do not hash to its digest', async () => {
+        // The platform lookup was answered with a body that lists PLATFORM, but the nested
+        // index the daemon would see under that digest is different content.
+        const registryMocked = nestedRegistry(goodNested, nestedBytes(OTHER));
+        const result = await registryMocked.getImageManifestDigest(imageInput());
+        expect(result).not.toHaveProperty('indexDigest');
+      });
+
+      test('does not record the index digest when the nested index lists the digest under another platform', async () => {
+        const wrongPlatform = nestedBytes(PLATFORM, 's390x');
+        const outer = Buffer.from(
+          JSON.stringify(
+            manifestListResponse([
+              platformManifest('amd64', 'linux', sha256Of(wrongPlatform), indexMedia),
+            ]),
+          ),
+        );
+        const registryMocked = createMockedRegistry();
+        registryMocked.callRegistry = (callOptions) => {
+          const isHead = callOptions.method === 'head';
+          if (callOptions.headers.Accept === LIST_ONLY_ACCEPT) {
+            if (isHead) return { headers: { 'docker-content-digest': sha256Of(outer) } };
+            return {
+              data: callOptions.url.endsWith(`/manifests/${sha256Of(wrongPlatform)}`)
+                ? wrongPlatform
+                : outer,
+            };
+          }
+          if (callOptions.url.endsWith('/manifests/tag')) return JSON.parse(outer.toString('utf8'));
+          if (!isHead && callOptions.url.endsWith(`/manifests/${sha256Of(wrongPlatform)}`)) {
+            return manifestListResponse([platformManifest('amd64', 'linux', PLATFORM, v2)]);
+          }
+          return { headers: { 'docker-content-digest': PLATFORM } };
+        };
+        const result = await registryMocked.getImageManifestDigest(imageInput());
+        expect(result).not.toHaveProperty('indexDigest');
+      });
     });
 
     test('a single-arch manifest has no index digest', async () => {
@@ -2055,6 +2330,31 @@ describe('getImageManifestDigest', () => {
     });
     await expect(registryMocked.getImageManifestDigest(imageInput())).rejects.toThrow(
       'Failed to parse schemaVersion 1 manifest v1Compatibility',
+    );
+  });
+
+  test('should throw descriptive error for schemaVersion 1 with v1Compatibility that is not a JSON object', async () => {
+    for (const v1Compatibility of ['null', '42', '"text"']) {
+      const registryMocked = createMockedRegistry();
+      registryMocked.callRegistry = () => ({
+        schemaVersion: 1,
+        history: [{ v1Compatibility }],
+      });
+      await expect(registryMocked.getImageManifestDigest(imageInput())).rejects.toThrow(
+        'Failed to parse schemaVersion 1 manifest v1Compatibility',
+      );
+    }
+  });
+
+  test('should treat a manifest list whose manifests field is not an array as having no manifests', async () => {
+    const registryMocked = createMockedRegistry();
+    registryMocked.callRegistry = () => ({
+      schemaVersion: 2,
+      mediaType: 'application/vnd.docker.distribution.manifest.list.v2+json',
+      manifests: {},
+    });
+    await expect(registryMocked.getImageManifestDigest(imageInput())).rejects.toThrow(
+      'Unexpected error; no manifest found',
     );
   });
 
@@ -3478,6 +3778,45 @@ describe('callRegistry', () => {
 
     expect(axios).toHaveBeenCalledTimes(1);
     expect(axios.mock.calls[0][0]).toEqual(expect.objectContaining({ maxRedirects: 0 }));
+  });
+
+  test('should cap decoded response bytes for registry data requests', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    axios.mockClear();
+    const registryMocked = createMockedRegistry();
+
+    await registryMocked.callRegistry({
+      image: {},
+      url: 'https://registry.example/v2/image/manifests/latest',
+      method: 'get',
+    });
+
+    expect(axios.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ maxContentLength: REGISTRY_MAX_RESPONSE_BYTES }),
+    );
+  });
+
+  test('should restore the response cap after authentication replaces request options', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    axios.mockClear();
+    const registryMocked = createMockedRegistry();
+    vi.spyOn(registryMocked, 'authenticate').mockResolvedValue({
+      url: 'https://registry.example/v2/image/manifests/latest',
+      method: 'get',
+      maxContentLength: -1,
+    });
+
+    await registryMocked.callRegistry({
+      image: {},
+      url: 'https://registry.example/v2/image/manifests/latest',
+      method: 'get',
+    });
+
+    expect(axios.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ maxContentLength: REGISTRY_MAX_RESPONSE_BYTES }),
+    );
   });
 
   test('should use centralized outbound timeout when env override is set', async () => {

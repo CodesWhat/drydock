@@ -238,6 +238,7 @@ function mockActualApiRouterStatsLifecycle() {
     './internal-self-update.js',
     './log.js',
     './portwing.js',
+    './portwing-enrollment-codes.js',
     './notification.js',
     './notification-outbox.js',
     './notification-silence.js',

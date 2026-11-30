@@ -1,6 +1,9 @@
 import fs from 'node:fs/promises';
 import yaml from 'yaml';
-import ComposeFileParser, { updateComposeServiceImageInText } from './ComposeFileParser.js';
+import ComposeFileParser, {
+  getComposeServiceImageFromText,
+  updateComposeServiceImageInText,
+} from './ComposeFileParser.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal();
@@ -14,6 +17,35 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     readFile: vi.fn().mockResolvedValue(Buffer.from('')),
     stat: vi.fn().mockResolvedValue({ mtimeMs: Date.now() }),
   };
+});
+
+describe('getComposeServiceImageFromText', () => {
+  const compose = [
+    'services:',
+    '  web:',
+    '    image: "nginx:1.0.0"',
+    '  built:',
+    '    build: .',
+    '  bare:',
+    '  numeric:',
+    '    image: 123',
+    '',
+  ].join('\n');
+
+  test('returns the literal image of a service', () => {
+    expect(getComposeServiceImageFromText(compose, 'web')).toBe('nginx:1.0.0');
+  });
+
+  test.each(['missing', 'built', 'bare', 'numeric'])(
+    'returns undefined for service %s',
+    (serviceName) => {
+      expect(getComposeServiceImageFromText(compose, serviceName)).toBeUndefined();
+    },
+  );
+
+  test('returns undefined when there is no services map', () => {
+    expect(getComposeServiceImageFromText('name: demo\n', 'web')).toBeUndefined();
+  });
 });
 
 describe('ComposeFileParser', () => {
@@ -86,6 +118,27 @@ describe('ComposeFileParser', () => {
     expect(updated).toContain('    # pinned for compatibility');
     expect(updated).toContain('    image: nginx:1.2.0 # current');
     expect(updated).toContain('    image: redis:7.0.0');
+  });
+
+  test('updateComposeServiceImageInText should insert a missing image using the indentation the file already uses', () => {
+    const fourSpaces = 'services:\n    svc-a:\n        tty: false\nvolumes: {}\n';
+    const updated = updateComposeServiceImageInText(fourSpaces, 'svc-a', 'nginx:2');
+    expect(updated).toBe(
+      'services:\n    svc-a:\n        image: nginx:2\n        tty: false\nvolumes: {}\n',
+    );
+    expect(yaml.parse(updated).services['svc-a'].image).toBe('nginx:2');
+  });
+
+  test('updateComposeServiceImageInText should reuse the services step for an empty service entry', () => {
+    const fourSpaces = 'services:\n    svc-a:\n    svc-b:\n        image: x:1\n';
+    const updated = updateComposeServiceImageInText(fourSpaces, 'svc-a', 'nginx:2');
+    expect(yaml.parse(updated).services['svc-a'].image).toBe('nginx:2');
+    expect(updated).toContain('\n    svc-a:\n        image: nginx:2\n');
+
+    const twoSpaces = 'services:\n  svc-a:\n';
+    expect(updateComposeServiceImageInText(twoSpaces, 'svc-a', 'nginx:2')).toBe(
+      'services:\n  svc-a:\n    image: nginx:2\n',
+    );
   });
 
   test('updateComposeServiceImageInText should patch a single-quoted image value in place', () => {

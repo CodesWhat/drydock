@@ -12,6 +12,8 @@
     "clear": "Temizle",
     "fromDateLabel": "Tarihten itibaren",
     "toDateLabel": "bugüne kadar",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Sayfa {page} / {totalPages} ({total} giriş)",
       "previousPage": "Önceki sayfa",
@@ -132,7 +134,12 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Aracı kayıt kodu oluşturuldu",
+      "agent-enroll-code-revoked": "Aracı kayıt kodu iptal edildi",
+      "agent-enroll-code-consumed": "Aracı kayıt kodu kullanıldı",
+      "agent-enroll-code-expired": "Aracı kayıt kodunun süresi doldu",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Kapsayıcı",
@@ -193,6 +200,14 @@
         "name": "Konteyner yeniden başlatma döngüsünde",
         "description": "İzlenen bir konteyner sürekli çöküp yeniden başladığında"
       },
+      "auth-abuse": {
+        "name": "Tekrarlanan başarısız girişler",
+        "description": "Başarısız girişler bir hesabı veya kaynak adresini kilitlediğinde"
+      },
+      "agent-version-mismatch": {
+        "name": "Ajan sürümü uyuşmazlığı",
+        "description": "Uzak bir ajan bu denetleyiciden farklı bir sürümle bağlandığında"
+      },
       "maturity-cleared": {
         "name": "Olgunluk Temizlendi",
         "description": "Olgunluk politikası tarafından tutulan bir güncelleme uygulanabilir hale geldiğinde"
@@ -250,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "Tarama başlatılamadı.",
+    "scanFailures": {
+      "title": "Güvenlik taraması başarısız oldu"
+    },
     "scanProgressUnavailable": "Tarama ilerlemesi kullanılamıyor. Kabul edilen taramalar hâlâ devam ediyor olabilir. Başka bir tarama başlatmadan önce sonuçları yenileyin.",
     "loadingVulnerabilityData": "Güvenlik açığı verileri yükleniyor...",
     "runtimeLoadError": "Güvenlik çalışma zamanı durumu yüklenemedi",

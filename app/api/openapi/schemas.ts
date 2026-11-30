@@ -1070,6 +1070,16 @@ export const openApiSchemas = {
           evidenceAvailable: { type: 'boolean' },
           version: { type: 'string' },
           family: { type: 'string' },
+          source: {
+            type: 'string',
+            enum: ['family', 'channel'],
+            description:
+              'Where the release count came from: a version family, or the digest history of a floating tag with no concrete version.',
+          },
+          channel: { type: 'string' },
+          anchorDigest: { type: 'string' },
+          successors: { type: 'integer', minimum: 0 },
+          coldStart: { type: 'boolean' },
           fallbackDays: { type: 'integer', minimum: 1, maximum: 365 },
           policySource: { type: 'string' },
         },

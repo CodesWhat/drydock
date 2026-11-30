@@ -12,6 +12,8 @@
     "clear": "Wyczyść",
     "fromDateLabel": "Od daty",
     "toDateLabel": "Do tej pory",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Strona {page} z {totalPages} (wpisy {total})",
       "previousPage": "Poprzednia strona",
@@ -132,7 +134,12 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Utworzono kod rejestracyjny agenta",
+      "agent-enroll-code-revoked": "Unieważniono kod rejestracyjny agenta",
+      "agent-enroll-code-consumed": "Użyto kodu rejestracyjnego agenta",
+      "agent-enroll-code-expired": "Wygasł kod rejestracyjny agenta",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Kontener",
@@ -193,6 +200,14 @@
         "name": "Kontener w pętli restartów",
         "description": "Gdy monitorowany kontener ciągle się zawiesza i restartuje"
       },
+      "auth-abuse": {
+        "name": "Powtarzające się nieudane logowania",
+        "description": "Gdy nieudane logowania blokują konto lub adres źródłowy"
+      },
+      "agent-version-mismatch": {
+        "name": "Niezgodność wersji agenta",
+        "description": "Gdy zdalny agent łączy się w innej wersji niż ten kontroler"
+      },
       "maturity-cleared": {
         "name": "Dojrzałość wyczyszczona",
         "description": "Gdy aktualizacja wstrzymana przez politykę dojrzałości staje się dostępna"
@@ -250,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "Nie udało się rozpocząć skanowania.",
+    "scanFailures": {
+      "title": "Skanowanie bezpieczeństwa nie powiodło się"
+    },
     "scanProgressUnavailable": "Postęp skanowania jest niedostępny. Przyjęte skanowania mogą nadal trwać. Odśwież wyniki przed rozpoczęciem kolejnego skanowania.",
     "loadingVulnerabilityData": "Ładowanie danych o lukach w zabezpieczeniach...",
     "runtimeLoadError": "Nie udało się załadować stanu środowiska wykonawczego zabezpieczeń",

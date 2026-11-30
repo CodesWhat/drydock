@@ -1,5 +1,6 @@
 import { isHookLabelKey } from '../../hooks/hook-labels.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
+import { isGateOffLabel, parseGateMode } from './security-gate-label.js';
 
 const RUNTIME_PROCESS_FIELDS = ['Entrypoint', 'Cmd'] as const;
 const HEALTHCHECK_FIELDS = [
@@ -704,7 +705,7 @@ class ContainerRuntimeConfigManager {
     let changed = false;
     const filteredLabels: Record<string, string> = {};
     for (const [labelKey, labelValue] of Object.entries(containerLabels)) {
-      if (isHookLabelKey(labelKey)) {
+      if (isHookLabelKey(labelKey) || isGateOffLabel(labelKey, labelValue)) {
         const dropReason = this.getHookLabelDropReason(labelKey, labelValue, sourceImageLabels);
         if (dropReason) {
           changed = true;
@@ -728,7 +729,12 @@ class ContainerRuntimeConfigManager {
     if (sourceImageLabels === undefined) {
       return 'the image the container was created from could not be inspected, so the label cannot be told apart from an image-baked one';
     }
-    if (sourceImageLabels[labelKey] === labelValue) {
+    // The gate label is compared by the mode it asks for, so ` OFF ` in the
+    // image and `off` on the container count as the same label.
+    const sameAsImage = isHookLabelKey(labelKey)
+      ? sourceImageLabels[labelKey] === labelValue
+      : parseGateMode(sourceImageLabels[labelKey]) === parseGateMode(labelValue);
+    if (sameAsImage) {
       return 'it comes from the image the container was created from, not from the container';
     }
     return undefined;
@@ -752,7 +758,9 @@ class ContainerRuntimeConfigManager {
   ): HookLabelProvenance | undefined {
     const containerLabels = currentContainerSpec?.Config?.Labels;
     const hookLabelKeys = isRecord(containerLabels)
-      ? Object.keys(containerLabels).filter(isHookLabelKey)
+      ? Object.entries(containerLabels)
+          .filter(([key, value]) => isHookLabelKey(key) || isGateOffLabel(key, value))
+          .map(([key]) => key)
       : [];
     if (hookLabelKeys.length === 0) {
       return undefined;
@@ -761,7 +769,7 @@ class ContainerRuntimeConfigManager {
     if (!sourceImageConfig) {
       const containerName = String(currentContainerSpec?.Name ?? '').replace(/^\//, '');
       logContainer?.warn?.(
-        `Hook labels ${hookLabelKeys.join(', ')} on container ${containerName || 'unknown'} will not be carried onto the recreated container: the image it was created from (image ${currentContainerSpec?.Image ?? 'unknown'}) could not be inspected, so they cannot be told apart from image-baked labels. Set them on the container again if they are yours.`,
+        `Labels ${hookLabelKeys.join(', ')} on container ${containerName || 'unknown'} will not be carried onto the recreated container: the image it was created from (image ${currentContainerSpec?.Image ?? 'unknown'}) could not be inspected, so they cannot be told apart from image-baked labels. Set them on the container again if they are yours.`,
       );
       return { sourceImageLabels: undefined };
     }

@@ -11,6 +11,7 @@ type DockerContainerWatcher = Pick<
   | 'getEffectiveContainerLabels'
   | 'addImageDetailsToContainer'
   | 'findNewVersion'
+  | 'probeChannelManifest'
   | 'mapContainerToContainerReport'
 > & {
   log: Parameters<typeof watchContainer>[1]['log'];
@@ -57,6 +58,8 @@ export async function watchDockerContainer(
         useRegistryPollCache,
         collectReleaseMaturity,
       }),
+    probeChannelManifest: (containerToCheck, digest) =>
+      watcher.probeChannelManifest(containerToCheck, digest),
     mapContainerToContainerReport: (containerWithResult, watchStartedAtMs) =>
       watcher.mapContainerToContainerReport(containerWithResult, watchStartedAtMs),
     emitBatchEvent,

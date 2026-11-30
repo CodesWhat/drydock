@@ -143,6 +143,7 @@ vi.mock('../event/index', () => ({
   registerContainerUpdateFailed: mockRegisterContainerUpdateFailed,
   registerBatchUpdateCompleted: mockRegisterBatchUpdateCompleted,
   registerApprovalEvent: vi.fn(),
+  registerContainerStateAlert: vi.fn(),
   getContainerUpdateAppliedEventContainerName: (payload: unknown) => {
     if (typeof payload === 'string') return payload || undefined;
     if (!payload || typeof payload !== 'object') return undefined;

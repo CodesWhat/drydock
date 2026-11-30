@@ -3,6 +3,7 @@ import {
   getContainerTriggerFiltersForCategory,
   getTriggerCategoryForType,
   isStoreBoundTriggerType,
+  requiresActionScope,
 } from './trigger-category.js';
 
 function buildContainer(overrides: Partial<Container> = {}): Container {
@@ -56,6 +57,27 @@ describe('getTriggerCategoryForType', () => {
   test('classifies an unknown type as a notification trigger', () => {
     expect(getTriggerCategoryForType('something-new')).toBe('notification');
   });
+});
+
+describe('requiresActionScope', () => {
+  test.each([
+    'docker',
+    'dockercompose',
+    'portainer',
+    'command',
+    'githubdispatch',
+    'gitlabpipeline',
+    'GitLabPipeline',
+  ])('requires the action scope for %s', (type) => {
+    expect(requiresActionScope(type)).toBe(true);
+  });
+
+  test.each(['slack', 'smtp', 'http', 'something-new'])(
+    'leaves %s on the notification test scope',
+    (type) => {
+      expect(requiresActionScope(type)).toBe(false);
+    },
+  );
 });
 
 describe('getContainerTriggerFiltersForCategory', () => {

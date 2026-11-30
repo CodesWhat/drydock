@@ -787,7 +787,100 @@ describe('runScheduledScans', () => {
     expect(mockUpdateContainer).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'c1',
-        security: expect.objectContaining({ scan: previousScan }),
+        security: expect.objectContaining({
+          scan: {
+            ...previousScan,
+            lastFailure: {
+              failedAt: expect.any(String),
+              error: 'dial unix /var/run/docker.sock: ENOENT',
+            },
+          },
+        }),
+      }),
+    );
+  });
+
+  test('should record the scan time, not the write-back time, as failedAt when a stored error is reused', async () => {
+    const previousScan = createScanResult({
+      status: 'passed',
+      scannedAt: new Date().toISOString(),
+    });
+    mockGetContainers.mockReturnValue([
+      createContainer({ id: 'c1', security: { scan: previousScan } }),
+    ]);
+    const failedScanAt = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult({
+        status: 'error',
+        summary: undefined,
+        error: 'no space left on device',
+        scannedAt: failedScanAt,
+      }),
+      fromCache: true,
+    });
+
+    await runScheduledScans();
+
+    expect(mockUpdateContainer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        security: expect.objectContaining({
+          scan: expect.objectContaining({
+            lastFailure: { failedAt: failedScanAt, error: 'no space left on device' },
+          }),
+        }),
+      }),
+    );
+  });
+
+  test('should fall back to the current time for failedAt when an errored scan has no scannedAt', async () => {
+    const previousScan = createScanResult({
+      status: 'passed',
+      scannedAt: new Date().toISOString(),
+    });
+    mockGetContainers.mockReturnValue([
+      createContainer({ id: 'c1', security: { scan: previousScan } }),
+    ]);
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult({
+        status: 'error',
+        summary: undefined,
+        error: 'boom',
+        scannedAt: undefined as unknown as string,
+      }),
+      fromCache: false,
+    });
+    const before = Date.now();
+
+    await runScheduledScans();
+
+    const stored = mockUpdateContainer.mock.calls.at(-1)?.[0];
+    const failedAt = Date.parse(stored.security.scan.lastFailure.failedAt);
+    expect(failedAt).toBeGreaterThanOrEqual(before);
+    expect(failedAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  test('should record a fallback failure reason when an errored scan carries no message', async () => {
+    const previousScan = createScanResult({
+      status: 'passed',
+      scannedAt: new Date().toISOString(),
+    });
+    mockGetContainers.mockReturnValue([
+      createContainer({ id: 'c1', security: { scan: previousScan } }),
+    ]);
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult({ status: 'error', summary: undefined, error: undefined }),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockUpdateContainer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        security: expect.objectContaining({
+          scan: expect.objectContaining({
+            lastFailure: { failedAt: expect.any(String), error: 'Unknown security scan error' },
+          }),
+        }),
       }),
     );
   });

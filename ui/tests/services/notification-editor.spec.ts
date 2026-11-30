@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import {
   getNotificationEditor,
   isNotificationProvider,
@@ -8,11 +7,15 @@ import {
   saveNotificationEdits,
 } from '@/services/notification-editor';
 import { notificationOutcome, notificationSnapshot } from '../helpers/notification-editor';
+import { readWorkspaceFile } from '../helpers/workspace-file';
 
 describe('notification editor HTTP boundary', () => {
   afterEach(() => vi.unstubAllGlobals());
   it('matches the existing trigger threshold choices, not notification-bell semantics', () => {
-    const source = readFileSync('../app/triggers/providers/trigger-threshold.ts', 'utf8');
+    const source = readWorkspaceFile(
+      import.meta.url,
+      'app/triggers/providers/trigger-threshold.ts',
+    );
     const declaration = source
       .split('export const SUPPORTED_THRESHOLDS = [')[1]
       .split('] as const;')[0];

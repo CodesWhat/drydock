@@ -1,4 +1,5 @@
 import * as configuration from '../../../configuration/index.js';
+import { deriveContainerIdentityKey, getComposeProjectService } from '../../../model/container.js';
 import * as registry from '../../../registry/index.js';
 import * as storeContainer from '../../../store/container.js';
 import {
@@ -1567,6 +1568,112 @@ describe('docker image details orchestration module', () => {
     expect(containerInStore.status).toBe('running');
   });
 
+  describe('image-inherited update grants on a container already in the store', () => {
+    function storedWithInheritedGrant(overrides: Record<string, unknown> = {}) {
+      return {
+        id: 'container-1',
+        name: 'service',
+        displayName: 'service',
+        status: 'running',
+        health: 'healthy',
+        details: { ports: [], volumes: [], env: [] },
+        labels: {
+          'dd.watch': 'true',
+          'dd.action.include': 'docker.local',
+          'dd.action.auto': 'docker.local',
+        },
+        actionTriggerInclude: 'docker.local',
+        actionTriggerAuto: 'docker.local',
+        triggerInclude: 'docker.local',
+        image: {
+          id: 'image-old',
+          name: 'acme/service',
+          registry: { name: 'ghcr', url: 'ghcr.io' },
+          tag: { value: 'latest', semver: false },
+          digest: { repo: 'sha256:old', value: 'sha256:old', watch: false },
+          created: '2025-01-01T00:00:00.000Z',
+        },
+        ...overrides,
+      };
+    }
+
+    async function refresh(stored: Record<string, unknown>, summaryLabels: Record<string, string>) {
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(stored as any);
+      const updateContainerFields = vi
+        .spyOn(storeContainer, 'updateContainerFields')
+        .mockReturnValue(undefined);
+      const { watcher, inspectContainer } = createWatcher();
+      inspectContainer.mockRejectedValue(new Error('gone'));
+      const result = await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Labels: summaryLabels }),
+        {},
+        createHelpers() as any,
+      );
+      return { result, updateContainerFields };
+    }
+
+    test('drops a stored grant the filtered labels no longer carry and persists the filtered labels', async () => {
+      const { result, updateContainerFields } = await refresh(storedWithInheritedGrant(), {
+        'dd.watch': 'true',
+      });
+
+      expect(result).toMatchObject({
+        actionTriggerInclude: undefined,
+        actionTriggerAuto: undefined,
+        triggerInclude: undefined,
+        labels: { 'dd.watch': 'true' },
+      });
+      expect(updateContainerFields).toHaveBeenCalledWith(
+        'container-1',
+        expect.objectContaining({
+          actionTriggerInclude: undefined,
+          actionTriggerAuto: undefined,
+          triggerInclude: undefined,
+          labels: { 'dd.watch': 'true' },
+        }),
+        undefined,
+        { labelOwned: 'declared' },
+      );
+    });
+
+    test('keeps a grant the operator set on the container itself', async () => {
+      const operatorLabels = {
+        'dd.watch': 'true',
+        'dd.action.include': 'docker.local',
+        'dd.action.auto': 'docker.local',
+      };
+      const { result, updateContainerFields } = await refresh(
+        storedWithInheritedGrant(),
+        operatorLabels,
+      );
+
+      expect(result).toMatchObject({
+        actionTriggerInclude: 'docker.local',
+        actionTriggerAuto: 'docker.local',
+      });
+      expect(updateContainerFields).not.toHaveBeenCalled();
+    });
+
+    test('replaces stale stored labels even when the derived fields were already cleared', async () => {
+      const { updateContainerFields } = await refresh(
+        storedWithInheritedGrant({
+          actionTriggerInclude: undefined,
+          actionTriggerAuto: undefined,
+          triggerInclude: undefined,
+        }),
+        { 'dd.watch': 'true' },
+      );
+
+      expect(updateContainerFields).toHaveBeenCalledWith(
+        'container-1',
+        expect.objectContaining({ labels: { 'dd.watch': 'true' } }),
+        undefined,
+        { labelOwned: 'declared' },
+      );
+    });
+  });
+
   test('refreshes cached container name from Docker summary when it changes', async () => {
     const containerInStore = {
       id: 'container-1',
@@ -2395,6 +2502,120 @@ describe('docker image details orchestration module', () => {
     );
 
     expect(resultFromManualOverride?.sourceRepo).toBe('github.com/acme/override');
+  });
+
+  describe('image-inherited compose labels', () => {
+    const inherited = {
+      'com.docker.compose.project': 'prod',
+      'com.docker.compose.service': 'db',
+    };
+
+    function imageInspectWithLabels(labels: Record<string, string>) {
+      return {
+        Id: 'image-new',
+        RepoDigests: ['ghcr.io/acme/service@sha256:new'],
+        Architecture: 'amd64',
+        Os: 'linux',
+        Created: '2026-02-01T00:00:00.000Z',
+        Config: { Labels: labels },
+      };
+    }
+
+    test('does not key a standalone container on compose labels its image baked in', async () => {
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+      const { watcher, inspectImage } = createWatcher();
+      inspectImage.mockResolvedValue(imageInspectWithLabels(inherited));
+
+      const result = await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({
+          Id: 'attacker-1',
+          Names: ['/attacker'],
+          // Docker merges the image's labels into the container's.
+          Labels: { ...inherited, 'dd.watch': 'true' },
+        }),
+        {},
+        createHelpers() as any,
+      );
+
+      expect(result?.labels).toEqual({ 'dd.watch': 'true' });
+      expect(getComposeProjectService(result as any)).toBeUndefined();
+      expect(deriveContainerIdentityKey(result as any)).toBe('::docker-test::attacker');
+    });
+
+    test('keeps the compose identity of a service Compose really started', async () => {
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+      const { watcher, inspectImage } = createWatcher();
+      inspectImage.mockResolvedValue(imageInspectWithLabels({}));
+
+      const result = await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Id: 'legit-1', Names: ['/prod-db-1'], Labels: inherited }),
+        {},
+        createHelpers() as any,
+      );
+
+      expect(result?.labels).toEqual(inherited);
+      expect(deriveContainerIdentityKey(result as any)).toBe('::docker-test::compose:prod/db');
+    });
+
+    test('a forged pair no longer shares a backup identity key with the real service', async () => {
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+      const { watcher, inspectImage } = createWatcher();
+      const helpers = createHelpers();
+
+      inspectImage.mockResolvedValue(imageInspectWithLabels({}));
+      const legit = await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Id: 'legit-1', Names: ['/prod-db-1'], Labels: inherited }),
+        {},
+        helpers as any,
+      );
+      inspectImage.mockResolvedValue(imageInspectWithLabels(inherited));
+      const attacker = await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({
+          Id: 'attacker-1',
+          Names: ['/attacker'],
+          Labels: inherited,
+        }),
+        {},
+        helpers as any,
+      );
+
+      expect(deriveContainerIdentityKey(attacker as any)).not.toBe(
+        deriveContainerIdentityKey(legit as any),
+      );
+    });
+
+    test('self-heals a stored container that kept image-inherited compose labels', async () => {
+      const stored = {
+        ...createErroredStoredContainer(),
+        error: undefined,
+        labels: { ...inherited, 'dd.watch': 'true' },
+      };
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(stored as any);
+      const updateFields = vi
+        .spyOn(storeContainer, 'updateContainerFields')
+        .mockReturnValue(undefined);
+      const { watcher, inspectImage } = createWatcher();
+      inspectImage.mockResolvedValue(imageInspectWithLabels(inherited));
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Labels: { ...inherited, 'dd.watch': 'true' } }),
+        {},
+        createHelpers() as any,
+      );
+
+      expect(stored.labels).toEqual({ 'dd.watch': 'true' });
+      expect(updateFields).toHaveBeenCalledWith(
+        'container-1',
+        expect.objectContaining({ labels: { 'dd.watch': 'true' } }),
+        undefined,
+        { labelOwned: 'declared' },
+      );
+    });
   });
 
   test('falls back to summary runtime details when container inspect is unavailable', async () => {

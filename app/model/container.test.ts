@@ -121,6 +121,34 @@ test('validate rejects malformed candidate release evidence', () => {
   }
 });
 
+test('validate accepts channel maturity evidence and rejects malformed evidence', () => {
+  const channelMaturity = {
+    source: 'channel',
+    channel: 'registry-1.docker.io/tautulli/tautulli:beta|linux/amd64',
+    anchorDigest: 'sha256:aaa',
+    successors: 2,
+    coldStart: false,
+    targetDigest: 'sha256:bbb',
+    targetFirstSeenAt: '2026-11-01T00:00:00.000Z',
+  };
+
+  expect(
+    container.validate(createValidContainer({ result: { channelMaturity } })).result
+      ?.channelMaturity,
+  ).toEqual(channelMaturity);
+  for (const broken of [
+    { ...channelMaturity, successors: -1 },
+    { ...channelMaturity, successors: 1.5 },
+    { ...channelMaturity, source: 'family' },
+    { ...channelMaturity, coldStart: undefined },
+    { ...channelMaturity, targetFirstSeenAt: 'yesterday' },
+  ]) {
+    expect(() =>
+      container.validate(createValidContainer({ result: { channelMaturity: broken } })),
+    ).toThrow();
+  }
+});
+
 test.each([{}, [], true, 'v'.repeat(257)])(
   'validate rejects unusable candidate software version %j',
   (softwareVersion) => {

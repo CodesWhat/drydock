@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Agent aktualisieren",
-        "hookLabelsTrusted": "Dieser Agent läuft mit einer Version vor 1.7.0 und vertraut weiterhin in Images eingebauten Lifecycle-Hook-Labels. Auf 1.7.0 oder neuer aktualisieren."
+        "hookLabelsTrusted": "Dieser Agent läuft mit einer Version vor 1.7.0 und vertraut weiterhin in Images eingebauten Lifecycle-Hook-Labels. Auf 1.7.0 oder neuer aktualisieren.",
+        "refused": "Abgelehnt"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Docker-Socket",
         "lastSeen": "Zuletzt gesehen",
         "never": "nie"
+      },
+      "signing": {
+        "title": "Anfragesignierung",
+        "agentId": "Agent-ID",
+        "sourcePin": "Von Drydock angeheftet",
+        "sourceConfig": "Per Konfiguration festgelegt",
+        "clearButton": "Pin löschen",
+        "clearHeader": "Agent-ID-Pin löschen",
+        "clearMessage": "Drydock vergisst die für {name} angeheftete Agent-ID und heftet den Agent an, der jetzt unter dieser Adresse antwortet. Tu das nur, wenn du den Agent absichtlich ersetzt hast.",
+        "cleared": "Pin für {name} gelöscht.",
+        "clearError": "Der Agent-ID-Pin konnte nicht gelöscht werden",
+        "forbidden": "Nur ein Admin mit normaler Sitzung kann einen Pin löschen.",
+        "refused": "Der Agent hat die letzte Anfrage abgelehnt"
       }
     },
     "edgeKeys": {
@@ -140,6 +154,65 @@
         "dockerRun": "docker run",
         "copy": "Kopieren",
         "copied": "Kopiert"
+      }
+    },
+    "enrollment": {
+      "title": "Registrierungscodes",
+      "description": "Erzeuge einen Einmalcode, damit ein neuer Portwing-Agent beim ersten Start seinen eigenen Schlüssel erstellen und registrieren kann. Der Code wird nur einmal angezeigt und nur als Hash gespeichert.",
+      "mintButton": "Code erzeugen",
+      "loading": "Codes werden geladen...",
+      "empty": "Keine Registrierungscodes",
+      "loadError": "Registrierungscodes konnten nicht geladen werden",
+      "forbidden": "Für die Verwaltung von Registrierungscodes ist eine angemeldete Admin-Sitzung nötig. API-Schlüssel und Wiederherstellungs-Anmeldungen reichen nicht.",
+      "errors": {
+        "mint": "Code konnte nicht erzeugt werden",
+        "revoke": "Code konnte nicht widerrufen werden"
+      },
+      "columns": {
+        "label": "Bezeichnung",
+        "codeId": "Code-ID",
+        "expires": "Läuft ab",
+        "status": "Status",
+        "usedBy": "Verwendet von"
+      },
+      "status": {
+        "pending": "Ausstehend",
+        "consumed": "Verwendet",
+        "expired": "Abgelaufen",
+        "revoked": "Widerrufen"
+      },
+      "revokeButton": "Widerrufen",
+      "form": {
+        "title": "Registrierungscode erzeugen",
+        "label": "Bezeichnung",
+        "labelPlaceholder": "edge-host-01",
+        "expiry": "Läuft ab nach",
+        "expiry1h": "1 Stunde",
+        "expiry24h": "24 Stunden",
+        "expiry3d": "3 Tage",
+        "expiry7d": "7 Tage",
+        "submit": "Erzeugen"
+      },
+      "reveal": {
+        "title": "Registrierungscode",
+        "warning": "Kopiere diesen Code jetzt. Er wird nur einmal angezeigt und lässt sich später nicht mehr abrufen.",
+        "copy": "Kopieren",
+        "copied": "Kopiert",
+        "dismiss": "Fertig"
+      },
+      "revoke": {
+        "header": "Code widerrufen",
+        "message": "{label} widerrufen? Er kann dann nicht mehr zur Registrierung eines Agenten verwendet werden.",
+        "accept": "Widerrufen"
+      },
+      "snippet": {
+        "title": "Agent-Einrichtung mit diesem Code",
+        "description": "Starte den Agenten mit einer dieser Varianten. Er erzeugt beim ersten Start seinen eigenen Schlüssel und legt ihn im State-Volume ab, du musst also nichts von Hand registrieren.",
+        "controllerUrl": "Controller-URL",
+        "agentName": "Agent-Name",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "plaintext": "Diese Controller-URL ist unverschlüsselt, der Code wird also im Klartext übertragen. Die Registrierung darüber braucht ALLOW_INSECURE_EDGE_URL und ALLOW_INSECURE_ENROLLMENT am Agenten (steht schon in den Snippets) sowie DD_PORTWING_ALLOW_INSECURE_ENROLLMENT und DD_PORTWING_ALLOW_INSECURE_EDGE_URL an diesem Controller."
       }
     }
   }

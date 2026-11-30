@@ -1,11 +1,14 @@
 # Needs TLS fixtures first: bash test/generate-tls-fixtures.sh
+# Published ports bind to loopback: the drydock service mounts the Docker socket
+# and the mock OIDC provider logs in any username. Set DD_MIGRATION_BIND to
+# choose another address.
 services:
   # Lightweight mock OIDC provider
   mock-oidc:
     image: ghcr.io/navikt/mock-oauth2-server:2.1.10
     container_name: mock-oidc
     ports:
-      - "9090:8080"
+      - "${DD_MIGRATION_BIND:-127.0.0.1}:9090:8080"
     environment:
       - SERVER_PORT=8080
       - LOG_LEVEL=DEBUG
@@ -27,7 +30,7 @@ services:
     container_name: wud-migration-test
     profiles: ["wud"]
     ports:
-      - "3001:3000"
+      - "${DD_MIGRATION_BIND:-127.0.0.1}:3001:3000"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - wud-store:/store
@@ -46,7 +49,7 @@ services:
     profiles: ["drydock"]
     user: root
     ports:
-      - "3001:3000"
+      - "${DD_MIGRATION_BIND:-127.0.0.1}:3001:3000"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - wud-store:/store

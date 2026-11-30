@@ -1,6 +1,7 @@
 import { i18n } from '../boot/i18n';
 import type { ApiComponentResponse } from '../types/api';
 import { extractCollectionData, readJsonResponse } from '../utils/api';
+import { redactUrlCredentialsDeep } from '../utils/url-credentials';
 import { withLastKnown } from './last-known';
 
 /**
@@ -30,6 +31,10 @@ const REGISTRY_PROVIDER_ICONS = {
   codeberg: 'sh-codeberg',
   dhi: 'sh-docker',
   docr: 'sh-digitalocean',
+  elastic: 'sh-elastic',
+  linode: 'hl-linode',
+  proget: 'sh-docker',
+  scaleway: 'sh-scaleway',
 };
 
 interface RegistryDetailPathOptions {
@@ -71,6 +76,10 @@ const REGISTRY_PROVIDER_COLORS = {
   docr: '#0080FF',
   custom: '#6B7280',
   trueforge: '#6B7280',
+  elastic: '#00BFB3',
+  linode: '#00A95C',
+  proget: '#1C6DB5',
+  scaleway: '#4F0599',
 };
 
 function getRegistryProviderColor(provider: string) {
@@ -82,7 +91,7 @@ function getRegistryProviderColor(provider: string) {
  * @returns {Promise<unknown>}
  */
 async function getAllRegistries() {
-  return withLastKnown('registries', async () => {
+  const registries = await withLastKnown('registries', async () => {
     const response = await fetch('/api/v1/registries', { credentials: 'include' });
     if (!response.ok) {
       throw new Error(
@@ -90,8 +99,10 @@ async function getAllRegistries() {
       );
     }
     const payload = await readJsonResponse(response);
-    return extractCollectionData<ApiComponentResponse>(payload);
+    return redactUrlCredentialsDeep(extractCollectionData<ApiComponentResponse>(payload));
   });
+  // A copy saved by an earlier build can still carry URL credentials.
+  return redactUrlCredentialsDeep(registries);
 }
 
 function buildRegistryDetailPath({ type, name, agent }: RegistryDetailPathOptions) {
@@ -110,7 +121,7 @@ async function getRegistry({ type, name, agent }: RegistryDetailPathOptions) {
   if (!response.ok) {
     throw new Error(`Failed to get registry: ${response.statusText}`);
   }
-  return readJsonResponse<ApiComponentResponse>(response);
+  return redactUrlCredentialsDeep(await readJsonResponse<ApiComponentResponse>(response));
 }
 
 export { getAllRegistries, getRegistry, getRegistryProviderColor, getRegistryProviderIcon };

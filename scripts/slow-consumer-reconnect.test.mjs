@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-test('keeps the socket paused until a stalled write caused the replacement connection', async () => {
+test('keeps the socket paused until the write timeout, then resumes so the old session can close', async () => {
   const { observeSlowConsumerReconnect } = await import('./lib/slow-consumer-reconnect.mjs');
   const calls = [];
   const replacement = { generation: 2 };
   let onChunk;
   let paused = false;
   let ready = false;
-  let reconnected = false;
   let timedOut = false;
+  let oldSessionClosed = false;
 
   const result = await observeSlowConsumerReconnect({
     socket: {
@@ -19,8 +19,10 @@ test('keeps the socket paused until a stalled write caused the replacement conne
         calls.push('pause');
       },
       resume() {
-        assert.ok(reconnected && timedOut, 'resume only after the observed eviction');
+        assert.ok(timedOut, 'resume only after the observed write timeout');
         paused = false;
+        // The controller reads the close only once the ws is resumed.
+        oldSessionClosed = true;
         calls.push('resume');
       },
     },
@@ -31,31 +33,60 @@ test('keeps the socket paused until a stalled write caused the replacement conne
     },
     async waitFor(description, predicate, timeoutMs) {
       for (let tick = 0; tick < 50; tick += 1) {
-        if (!paused && tick === 8) {
+        if (!paused && !ready && tick === 8) {
           ready = true;
           onChunk();
         }
-        if (paused && tick === 20) reconnected = true;
         if (paused && tick === 30) timedOut = true;
         const value = predicate();
         if (value) {
           if (paused) assert.equal(timeoutMs, 45_000);
+          if (description.startsWith('replacement')) assert.equal(timeoutMs, 12_345);
           return value;
         }
         await Promise.resolve();
       }
       throw new Error(`timed out: ${description}`);
     },
-    findReplacement: () => (reconnected ? replacement : undefined),
+    // The replacement can only register once the paused session has closed.
+    findReplacement: () => (oldSessionClosed ? replacement : undefined),
     hasWriteTimeout: () => timedOut,
     timeoutMs: 45_000,
+    reconnectTimeoutMs: 12_345,
   });
 
   assert.equal(result, replacement);
   assert.deepEqual(calls, ['start', 'pause', 'resume', 'cancel']);
 });
 
-test('a reconnect without a write timeout cannot satisfy slow-consumer eviction', async () => {
+test('the replacement is awaited only after the socket resumes', async () => {
+  const { observeSlowConsumerReconnect } = await import('./lib/slow-consumer-reconnect.mjs');
+  let paused = false;
+  let resumed = false;
+  const replacement = { generation: 2 };
+  const result = await observeSlowConsumerReconnect({
+    socket: {
+      pause: () => {
+        paused = true;
+      },
+      resume: () => {
+        resumed = true;
+      },
+    },
+    startStream(onChunk) {
+      onChunk();
+      return { cancel() {} };
+    },
+    waitFor: async (_description, predicate) => predicate(),
+    // Mirrors portwing-ws.ts: agent-already-connected until the old session closes.
+    findReplacement: () => (resumed ? replacement : undefined),
+    hasWriteTimeout: () => paused,
+    timeoutMs: 45_000,
+  });
+  assert.equal(result, replacement);
+});
+
+test('no write timeout fails the observation and still resumes the socket', async () => {
   const { observeSlowConsumerReconnect } = await import('./lib/slow-consumer-reconnect.mjs');
   const calls = [];
   let waits = 0;
@@ -77,6 +108,32 @@ test('a reconnect without a write timeout cannot satisfy slow-consumer eviction'
       timeoutMs: 45_000,
     }),
     /no write-timeout eviction/,
+  );
+  assert.deepEqual(calls, ['pause', 'resume', 'cancel']);
+});
+
+test('a missing replacement after the write timeout resumes once and fails', async () => {
+  const { observeSlowConsumerReconnect } = await import('./lib/slow-consumer-reconnect.mjs');
+  const calls = [];
+  let waits = 0;
+  await assert.rejects(
+    observeSlowConsumerReconnect({
+      socket: { pause: () => calls.push('pause'), resume: () => calls.push('resume') },
+      startStream(onChunk) {
+        onChunk();
+        return { cancel: () => calls.push('cancel') };
+      },
+      async waitFor(_description, predicate) {
+        waits += 1;
+        if (waits < 3) return predicate();
+        assert.equal(predicate(), undefined);
+        throw new Error('no replacement');
+      },
+      findReplacement: () => undefined,
+      hasWriteTimeout: () => true,
+      timeoutMs: 45_000,
+    }),
+    /no replacement/,
   );
   assert.deepEqual(calls, ['pause', 'resume', 'cancel']);
 });

@@ -88,7 +88,7 @@ test('retains existing localization commits and updates their existing PR', () =
     git('switch', '-c', 'l10n_crowdin');
     writeFileSync(join(checkout, 'ui/src/locales/de/retained.json'), '{"retained":true}\n');
     git('add', '.');
-    git('commit', '-m', 'test: preserve pending translation');
+    git('commit', '-m', 'chore(i18n): preserve pending translation');
     git('push', 'origin', 'l10n_crowdin');
     const previous = git('rev-parse', 'HEAD');
     git('switch', 'dev/v1.9');
@@ -113,7 +113,7 @@ test('an identical pending translation tree does not create another CI push', ()
     git('switch', '-c', 'l10n_crowdin');
     writeFileSync(locale, '{"message":"translated"}\n');
     git('add', '.');
-    git('commit', '-m', 'test: seed pending translation');
+    git('commit', '-m', 'chore(i18n): seed pending translation');
     git('push', 'origin', 'l10n_crowdin');
     const previous = git('rev-parse', 'HEAD');
     git('switch', 'dev/v1.9');
@@ -136,7 +136,7 @@ test('updates a persistent branch after its previous PR was squash merged', () =
     git('switch', '-c', 'l10n_crowdin');
     writeFileSync(locale, '{"message":"first translation"}\n');
     git('add', '.');
-    git('commit', '-m', 'test: publish first translation');
+    git('commit', '-m', 'chore(i18n): publish first translation');
     git('push', 'origin', 'l10n_crowdin');
     const previous = git('rev-parse', 'HEAD');
     git('switch', 'dev/v1.9');
@@ -164,7 +164,7 @@ test('conflicting downloaded edits fail without replacing the remote branch', ()
     git('switch', '-c', 'l10n_crowdin');
     writeFileSync(locale, '{"message":"pending remote edit"}\n');
     git('add', '.');
-    git('commit', '-m', 'test: preserve conflicting translation');
+    git('commit', '-m', 'chore(i18n): preserve conflicting translation');
     git('push', 'origin', 'l10n_crowdin');
     const previous = git('rev-parse', 'HEAD');
     git('switch', 'dev/v1.9');

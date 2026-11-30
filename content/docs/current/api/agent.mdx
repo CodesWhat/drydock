@@ -60,6 +60,8 @@ curl http://drydock:3000/api/v1/agents
 | `data[].logLevel` | string | Agent's configured log level |
 | `data[].pollInterval` | string | Agent's watcher cron schedule |
 | `data[].warnings` | string[] | Present on agents with a known issue. `hook-labels-trusted` means the agent is older than 1.7.0 and still trusts image-baked lifecycle hook labels. Upgrade it to 1.7.0 or later |
+| `data[].audiencePin` | object | Present on a Portwing agent that signs version 3: `agentId` is the ID Drydock signs for, `source` is `pin` (saved by Drydock) or `config` (set with `DD_AGENT_{name}_AUDIENCE`) |
+| `data[].authFailure` | object | Present while a Portwing agent refuses the controller: `reason` is the `X-Portwing-Reason` it sent, `message` explains it and what to do, `at` is when Drydock last saw it. Gone once the agent accepts a request again: the event stream, an info read or a proxied Docker request. A proxied request that gets a 401 without a reason, a 403, a 429 or a 5xx doesn't clear it. See [when an agent refuses a request](/docs/configuration/agents#signature-version-3-audience-bound) |
 | `data[].containers` | object | Container count summary (`total`, `running`, `stopped`) |
 | `data[].images` | integer | Number of distinct images across agent containers |
 
@@ -106,6 +108,18 @@ storage and check status before retrying. Retrying reuses the staged replacement
 Abort cancels an uncommitted replacement, keeping the current key. Responses
 never include private keys. Normal Docker proxy requests cannot access the
 reserved credential-management namespace.
+
+### Clear a Portwing agent ID pin {#clear-a-portwing-agent-id-pin}
+
+`DELETE /api/v1/agents/:name/audience-pin` forgets the agent ID Drydock pinned for [signature version 3](/docs/configuration/agents#signature-version-3-audience-bound), lifts the signing stop an ID mismatch caused, and pins whichever agent answers at that address now. Use it after replacing a Portwing agent on purpose. It needs the admin role and a session: API keys are rejected, and so are sessions signed in with a recovery code. Each call is written to the audit log as an agent key change.
+
+```bash
+curl -X DELETE http://drydock:3000/api/v1/agents/agent1/audience-pin
+
+{ "cleared": true, "previous": "9f2c...", "audience": "41ab..." }
+```
+
+`cleared` is `false` when the agent had no pin, and `audience` is missing when the agent answered but doesn't offer signature v3 (it stays on v2). A missing agent returns `404`. An agent that doesn't sign per request (token mode, Edge), whose ID is set with `DD_AGENT_{name}_AUDIENCE`, that still holds a signature lock for its key and refuses the lookup, or that doesn't answer the lookup (a timeout, a connection reset, or a 429 or 5xx with no `X-Portwing-Reason`), returns `409` (in the last two cases the old pin is kept). Any other answer to the lookup, such as a `404` or a refusal for another reason like `state-not-writable`, counts as the agent's answer: the pin is cleared and the agent stays on v2. A pin file that can't be rewritten returns `500` and leaves the pin in place.
 
 ### Get agent log entries
 

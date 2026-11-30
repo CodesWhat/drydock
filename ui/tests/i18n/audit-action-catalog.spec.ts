@@ -32,6 +32,10 @@ const newActionLabels = [
   'api-key-created',
   'api-key-revoked',
   'api-key-auth-failed',
+  'agent-enroll-code-created',
+  'agent-enroll-code-revoked',
+  'agent-enroll-code-consumed',
+  'agent-enroll-code-expired',
   'hook-label-ignored',
 ];
 

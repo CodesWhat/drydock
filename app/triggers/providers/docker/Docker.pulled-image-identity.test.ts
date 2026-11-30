@@ -1,3 +1,4 @@
+import { buildImageReference } from '../../../registries/image-reference.js';
 import {
   RollbackDigestRequiredError,
   resolveRollbackImageReference,
@@ -74,6 +75,90 @@ test('binds a private-registry pull to the digest published under that exact rep
   expect(logContainer.info).toHaveBeenCalledWith(
     `Pinned pulled image registry.example:5000/acme/web:2.0.0 (local ${LOCAL_IMAGE_ID}) to registry.example:5000/acme/web:2.0.0@${PULLED_DIGEST}`,
   );
+});
+
+describe('approved digest guard', () => {
+  const approvedContainer = (extra = {}) =>
+    createTriggerContainer({
+      result: { tag: '4.5.6', digest: PULLED_DIGEST },
+      approvedDigest: { digest: PULLED_DIGEST },
+      ...extra,
+    });
+
+  test('aborts an approved update when the tag moved to different content before the pull', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${RETAGGED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        approvedContainer(),
+        createLogContainer(),
+      ),
+    ).rejects.toThrow(/approved/i);
+  });
+
+  test('binds when the tag still resolves to the approved digest', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${PULLED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        approvedContainer(),
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${PULLED_DIGEST}` });
+  });
+
+  test('refuses a multi-arch approval when the pull recorded only the manifest list digest', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${UNRELATED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        approvedContainer({
+          approvedDigest: { digest: PULLED_DIGEST, indexDigest: UNRELATED_DIGEST },
+        }),
+        createLogContainer(),
+      ),
+    ).rejects.toThrow(/approved/i);
+  });
+
+  test('leaves an intentionally tag-only approval free to follow the tag', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${RETAGGED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        createTriggerContainer({ result: { tag: '4.5.6' } }),
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${RETAGGED_DIGEST}` });
+  });
+
+  test('docker compose goes through the same guarded method', async () => {
+    const { default: Dockercompose } = await import('../dockercompose/Dockercompose.js');
+    expect(Object.hasOwn(Dockercompose.prototype, 'capturePulledImageIdentity')).toBe(false);
+  });
 });
 
 describe('security fast lane digest guard', () => {
@@ -161,6 +246,101 @@ describe('security fast lane digest guard', () => {
     const { default: Dockercompose } = await import('../dockercompose/Dockercompose.js');
     expect(Object.hasOwn(Dockercompose.prototype, 'capturePulledImageIdentity')).toBe(false);
     expect(Object.hasOwn(Dockercompose.prototype, 'bindPulledImageIdentity')).toBe(false);
+  });
+});
+
+describe('maturity digest guard', () => {
+  const matured = (overrides = {}) =>
+    createTriggerContainer({
+      updatePolicy: { maturityMode: 'mature', maturityMinAgeDays: 7 },
+      result: { tag: '4.5.6', digest: PULLED_DIGEST },
+      ...overrides,
+    });
+
+  test('binds normally when the pulled digest is the one that matured', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${PULLED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(dockerApi, 'nginx:4.5.6', matured(), createLogContainer()),
+    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${PULLED_DIGEST}` });
+  });
+
+  test('aborts when the tag now resolves to a digest that never completed maturity', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${RETAGGED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(dockerApi, 'nginx:4.5.6', matured(), createLogContainer()),
+    ).rejects.toThrow(/Maturity policy: pulled digest/);
+  });
+
+  test('does not apply when maturity is not enforced', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${RETAGGED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        matured({ updatePolicy: { maturityMode: 'all' } }),
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${RETAGGED_DIGEST}` });
+  });
+});
+
+describe('maturity digest guard on an agent', () => {
+  // The agent's own record has no maturity policy and a candidate its watcher already
+  // rescanned to the moved tag; only the controller's admission names the digest that cleared.
+  const admittedOnController = (overrides = {}) =>
+    createTriggerContainer({
+      result: { tag: '4.5.6', digest: RETAGGED_DIGEST },
+      maturityAdmission: { digest: PULLED_DIGEST },
+      ...overrides,
+    });
+
+  test('aborts when the pull is not the digest the controller admitted', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${RETAGGED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        admittedOnController(),
+        createLogContainer(),
+      ),
+    ).rejects.toThrow(/Maturity policy: pulled digest/);
+  });
+
+  test('binds normally when the pull is the admitted digest', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${PULLED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        admittedOnController(),
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${PULLED_DIGEST}` });
   });
 });
 
@@ -339,6 +519,120 @@ test('createTriggerContext defers signature verification to the post-pull gate',
 
   expect(context.newImage).toBe('my-registry/test/test:4.5.6');
   expect(context.deferSignatureVerification).toBe(true);
+});
+
+test('createTriggerContext names the container registry url when it fetches pull credentials', async () => {
+  vi.spyOn(docker, 'getCurrentContainer').mockResolvedValue({ inspect: vi.fn() });
+  vi.spyOn(docker, 'inspectContainer').mockResolvedValue({
+    Name: '/container-name',
+    Id: '123',
+    State: { Running: false },
+    Config: {},
+    HostConfig: {},
+  });
+  const getAuthPull = vi.fn().mockResolvedValue(undefined);
+  const registryState = mockGetState();
+  mockGetState.mockReturnValue({
+    ...registryState,
+    registry: {
+      hub: {
+        getAuthPull,
+        getImageFullName: (image, tagOrDigest) =>
+          `${image.registry.url}/${image.name}:${tagOrDigest}`,
+        normalizeImage: (image) => image,
+      },
+    },
+  });
+
+  // The reference is built on the stored url, so it lands on the host the credential is bound to.
+  await docker.createTriggerContext(
+    createTriggerContainer({
+      image: {
+        name: 'test/test',
+        registry: { name: 'hub', url: 'registry.example.com' },
+        tag: { value: '1.0.0' },
+      },
+    }),
+    createLogContainer(),
+  );
+
+  expect(getAuthPull).toHaveBeenCalledWith({ registryUrl: 'registry.example.com' });
+});
+
+describe('createTriggerContext image label provenance', () => {
+  beforeEach(() => {
+    vi.spyOn(docker, 'getCurrentContainer').mockResolvedValue({ inspect: vi.fn() });
+  });
+
+  function mockSpec(spec: Record<string, unknown>) {
+    vi.spyOn(docker, 'inspectContainer').mockResolvedValue({
+      Name: '/container-name',
+      Id: '123',
+      State: { Running: false },
+      Config: {},
+      HostConfig: {},
+      ...spec,
+    });
+  }
+
+  test('captures the labels baked into the running image', async () => {
+    mockSpec({ Image: 'sha256:running' });
+    const inspect = vi.fn().mockResolvedValue({
+      Config: { Labels: { 'com.docker.compose.service': 'db' } },
+    });
+    const getImage = vi.fn().mockReturnValue({ inspect });
+    vi.spyOn(docker, 'getWatcher').mockReturnValue({ dockerApi: { getImage } } as any);
+
+    const context = await docker.createTriggerContext(
+      createTriggerContainer(),
+      createLogContainer(),
+    );
+
+    expect(getImage).toHaveBeenCalledWith('sha256:running');
+    expect(context.currentImageLabels).toEqual({ 'com.docker.compose.service': 'db' });
+  });
+
+  test('treats an image without labels as having none', async () => {
+    mockSpec({ Config: { Image: 'nginx:1' } });
+    const getImage = vi
+      .fn()
+      .mockReturnValue({ inspect: vi.fn().mockResolvedValue({ Config: { Labels: null } }) });
+    vi.spyOn(docker, 'getWatcher').mockReturnValue({ dockerApi: { getImage } } as any);
+
+    const context = await docker.createTriggerContext(
+      createTriggerContainer(),
+      createLogContainer(),
+    );
+
+    expect(getImage).toHaveBeenCalledWith('nginx:1');
+    expect(context.currentImageLabels).toEqual({});
+  });
+
+  test('leaves the labels unknown when the image cannot be inspected', async () => {
+    mockSpec({ Image: 'sha256:gone' });
+    const getImage = vi
+      .fn()
+      .mockReturnValue({ inspect: vi.fn().mockRejectedValue(new Error('no such image')) });
+    vi.spyOn(docker, 'getWatcher').mockReturnValue({ dockerApi: { getImage } } as any);
+
+    const context = await docker.createTriggerContext(
+      createTriggerContainer(),
+      createLogContainer(),
+    );
+
+    expect(context.currentImageLabels).toBeUndefined();
+  });
+
+  test('leaves the labels unknown when the container has no image reference', async () => {
+    mockSpec({});
+
+    const context = await docker.createTriggerContext(
+      createTriggerContainer(),
+      createLogContainer(),
+    );
+
+    expect(context.currentImageLabels).toBeUndefined();
+  });
 });
 
 test('a registry retag after the pull cannot change what gets scanned or deployed', async () => {
@@ -900,29 +1194,112 @@ describe('disambiguating multiple RepoDigests for the same repository', () => {
 });
 
 describe('getRollbackIdentityBindingPolicy', () => {
-  test('reports required when the security policy requires signature verification', () => {
+  test('reports required when the security policy requires signature verification', async () => {
     mockGetSecurityConfiguration.mockReturnValue(
       createSecurityConfiguration(SIGNATURE_VERIFY_CONFIGURATION),
     );
     const container = createTriggerContainer();
 
-    expect(docker.getRollbackIdentityBindingPolicy(container)).toBe('required');
+    await expect(docker.getRollbackIdentityBindingPolicy(container)).resolves.toBe('required');
   });
 
-  test('reports optional under an availability policy of warn', () => {
+  test('reports optional under an availability policy of warn', async () => {
     mockGetSecurityConfiguration.mockReturnValue(
       createSecurityConfiguration({ availabilityPolicy: 'warn' }),
     );
     const container = createTriggerContainer();
 
-    expect(docker.getRollbackIdentityBindingPolicy(container)).toBe('optional');
+    await expect(docker.getRollbackIdentityBindingPolicy(container)).resolves.toBe('optional');
   });
 
-  test('reports disabled when the security gate itself is disabled', () => {
+  test('reports disabled when the security gate itself is disabled', async () => {
     mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration({ enabled: false }));
     const container = createTriggerContainer();
 
-    expect(docker.getRollbackIdentityBindingPolicy(container)).toBe('disabled');
+    await expect(docker.getRollbackIdentityBindingPolicy(container)).resolves.toBe('disabled');
+  });
+
+  describe('dd.security.gate=off on the container', () => {
+    test('reports disabled when the operator set the label', async () => {
+      mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+      vi.spyOn(docker, 'readRunningImageLabels').mockResolvedValue({});
+      const container = createTriggerContainer({ labels: { 'dd.security.gate': 'off' } });
+
+      await expect(docker.getRollbackIdentityBindingPolicy(container)).resolves.toBe('disabled');
+    });
+
+    test('keeps binding required when the running image bakes the label in', async () => {
+      mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+      vi.spyOn(docker, 'readRunningImageLabels').mockResolvedValue({ 'dd.security.gate': 'off' });
+      const container = createTriggerContainer({ labels: { 'dd.security.gate': 'off' } });
+
+      await expect(docker.getRollbackIdentityBindingPolicy(container)).resolves.toBe('required');
+    });
+
+    test('keeps binding required when the running image cannot be inspected', async () => {
+      mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+      vi.spyOn(docker, 'readRunningImageLabels').mockResolvedValue(undefined);
+      const container = createTriggerContainer({ labels: { 'dd.security.gate': 'off' } });
+
+      await expect(docker.getRollbackIdentityBindingPolicy(container)).resolves.toBe('required');
+    });
+  });
+});
+
+describe('readRunningImageLabels', () => {
+  function stubRunningContainer({ spec, imageConfig }) {
+    const dockerApi = { id: 'docker-api' };
+    vi.spyOn(docker, 'getWatcher').mockReturnValue({ dockerApi });
+    vi.spyOn(docker, 'getCurrentContainer').mockResolvedValue({ id: 'current' });
+    vi.spyOn(docker, 'inspectContainer').mockResolvedValue(spec);
+    const inspectImageConfig = vi
+      .spyOn(docker.runtimeConfigManager, 'inspectImageConfig')
+      .mockResolvedValue(imageConfig);
+    return { dockerApi, inspectImageConfig };
+  }
+
+  test('reads the labels of the image the container was created from, by image ID', async () => {
+    const { dockerApi, inspectImageConfig } = stubRunningContainer({
+      spec: { Image: 'sha256:running', Config: { Image: 'nginx:1.0.0' } },
+      imageConfig: { Labels: { 'dd.security.gate': 'off' } },
+    });
+
+    await expect(docker.readRunningImageLabels(createTriggerContainer())).resolves.toEqual({
+      'dd.security.gate': 'off',
+    });
+    expect(inspectImageConfig).toHaveBeenCalledWith(dockerApi, 'sha256:running', expect.anything());
+  });
+
+  test('treats an image without labels as one that bakes none', async () => {
+    stubRunningContainer({
+      spec: { Image: 'sha256:running' },
+      imageConfig: { Labels: null },
+    });
+
+    await expect(docker.readRunningImageLabels(createTriggerContainer())).resolves.toEqual({});
+  });
+
+  test('is undefined when the container spec carries no image ID', async () => {
+    const { inspectImageConfig } = stubRunningContainer({
+      spec: { Config: { Image: 'nginx:1.0.0' } },
+      imageConfig: { Labels: {} },
+    });
+
+    await expect(docker.readRunningImageLabels(createTriggerContainer())).resolves.toBeUndefined();
+    expect(inspectImageConfig).not.toHaveBeenCalled();
+  });
+
+  test('is undefined when the image cannot be inspected', async () => {
+    stubRunningContainer({ spec: { Image: 'sha256:gone' }, imageConfig: undefined });
+
+    await expect(docker.readRunningImageLabels(createTriggerContainer())).resolves.toBeUndefined();
+  });
+
+  test('is undefined when the container cannot be inspected', async () => {
+    vi.spyOn(docker, 'getWatcher').mockReturnValue({ dockerApi: {} });
+    vi.spyOn(docker, 'getCurrentContainer').mockResolvedValue(undefined);
+
+    await expect(docker.readRunningImageLabels(createTriggerContainer())).resolves.toBeUndefined();
   });
 });
 
@@ -1058,5 +1435,42 @@ describe('resolving the rollback reference through the identity binder', () => {
         'No digest could be established for the rollback of my-registry/test/test:1.0.0',
       ),
     );
+  });
+});
+
+describe('lag adoption keeps the followed tag through pull and bind', () => {
+  const TARGET_DIGEST = `sha256:${'e'.repeat(64)}`;
+
+  test('pulls repo:tag@digest, binds it, and records the tag with the digest', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const registry = {
+      getImageFullName: (image, tagOrDigest) =>
+        buildImageReference(image.registry.url, image.name, tagOrDigest),
+    };
+    const lagContainer = createTriggerContainer({
+      image: {
+        name: 'x/app',
+        registry: { name: 'ghcr', url: 'https://ghcr.io/v2' },
+        tag: { value: 'beta' },
+      },
+      result: { tag: 'beta', digest: TARGET_DIGEST, channelMaturity: { lag: true } },
+      updateKind: { kind: 'digest', remoteValue: TARGET_DIGEST },
+    });
+
+    const pulledReference = docker.getNewImageFullName(registry, lagContainer);
+    expect(pulledReference).toBe(`ghcr.io/x/app:beta@${TARGET_DIGEST}`);
+
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`ghcr.io/x/app@${TARGET_DIGEST}`],
+    });
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        pulledReference,
+        lagContainer,
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `ghcr.io/x/app:beta@${TARGET_DIGEST}` });
   });
 });

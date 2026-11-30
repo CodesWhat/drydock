@@ -205,6 +205,7 @@ test('authenticate should throw actionable error when configured credentials are
     method: 'GET',
     url: 'https://quay.io/v2/auth?service=quay.io&scope=repository:test/image:pull',
     maxRedirects: 0,
+    maxContentLength: 1048576,
     timeout: 30000,
     headers: {
       Accept: 'application/json',

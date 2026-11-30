@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "에이전트 업데이트 필요",
-        "hookLabelsTrusted": "이 에이전트는 1.7.0 이전 버전이라 이미지에 포함된 수명 주기 훅 라벨을 여전히 신뢰합니다. 1.7.0 이상으로 업그레이드하세요."
+        "hookLabelsTrusted": "이 에이전트는 1.7.0 이전 버전이라 이미지에 포함된 수명 주기 훅 라벨을 여전히 신뢰합니다. 1.7.0 이상으로 업그레이드하세요.",
+        "refused": "거부됨"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Docker 소켓",
         "lastSeen": "마지막 접속",
         "never": "없음"
+      },
+      "signing": {
+        "title": "요청 서명",
+        "agentId": "에이전트 ID",
+        "sourcePin": "Drydock이 고정함",
+        "sourceConfig": "설정으로 지정됨",
+        "clearButton": "고정 해제",
+        "clearHeader": "에이전트 ID 고정 해제",
+        "clearMessage": "Drydock은 {name}에 고정한 에이전트 ID를 잊고, 지금 그 주소에서 응답하는 에이전트를 고정합니다. 에이전트를 의도적으로 교체한 경우에만 실행하세요.",
+        "cleared": "{name}의 고정을 해제했습니다.",
+        "clearError": "에이전트 ID 고정을 해제하지 못했습니다",
+        "forbidden": "일반 세션으로 로그인한 관리자만 고정을 해제할 수 있습니다.",
+        "refused": "에이전트가 마지막 요청을 거부했습니다"
       }
     },
     "edgeKeys": {
@@ -140,6 +154,65 @@
         "dockerRun": "docker run",
         "copy": "복사",
         "copied": "복사됨"
+      }
+    },
+    "enrollment": {
+      "title": "등록 코드",
+      "description": "새 Portwing 에이전트가 첫 시작 때 자체 키를 만들어 등록할 수 있도록 일회용 코드를 발급합니다. 코드는 한 번만 표시되며 해시만 저장됩니다.",
+      "mintButton": "코드 발급",
+      "loading": "코드를 불러오는 중...",
+      "empty": "등록 코드 없음",
+      "loadError": "등록 코드를 불러오지 못했습니다",
+      "forbidden": "등록 코드를 관리하려면 로그인한 관리자 세션이 필요합니다. API 키와 복구 로그인으로는 할 수 없습니다.",
+      "errors": {
+        "mint": "코드를 발급하지 못했습니다",
+        "revoke": "코드를 폐기하지 못했습니다"
+      },
+      "columns": {
+        "label": "레이블",
+        "codeId": "코드 ID",
+        "expires": "만료",
+        "status": "상태",
+        "usedBy": "사용한 에이전트"
+      },
+      "status": {
+        "pending": "대기 중",
+        "consumed": "사용됨",
+        "expired": "만료됨",
+        "revoked": "폐기됨"
+      },
+      "revokeButton": "폐기",
+      "form": {
+        "title": "등록 코드 발급",
+        "label": "레이블",
+        "labelPlaceholder": "edge-host-01",
+        "expiry": "만료 시간",
+        "expiry1h": "1시간",
+        "expiry24h": "24시간",
+        "expiry3d": "3일",
+        "expiry7d": "7일",
+        "submit": "발급"
+      },
+      "reveal": {
+        "title": "등록 코드",
+        "warning": "지금 이 코드를 복사하세요. 한 번만 표시되며 나중에는 다시 볼 수 없습니다.",
+        "copy": "복사",
+        "copied": "복사됨",
+        "dismiss": "완료"
+      },
+      "revoke": {
+        "header": "코드 폐기",
+        "message": "{label}을(를) 폐기할까요? 더 이상 에이전트 등록에 사용할 수 없습니다.",
+        "accept": "폐기"
+      },
+      "snippet": {
+        "title": "이 코드로 에이전트 설정",
+        "description": "다음 중 하나로 에이전트를 시작하세요. 첫 시작 때 자체 키를 만들어 상태 볼륨에 보관하므로 직접 등록할 것이 없습니다.",
+        "controllerUrl": "컨트롤러 URL",
+        "agentName": "에이전트 이름",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "plaintext": "이 컨트롤러 URL은 평문이라 코드가 그대로 전송됩니다. 이를 통한 등록에는 에이전트의 ALLOW_INSECURE_EDGE_URL과 ALLOW_INSECURE_ENROLLMENT(스니펫에 이미 포함됨), 그리고 이 컨트롤러의 DD_PORTWING_ALLOW_INSECURE_ENROLLMENT와 DD_PORTWING_ALLOW_INSECURE_EDGE_URL이 필요합니다."
       }
     }
   }

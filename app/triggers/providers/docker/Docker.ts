@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
-import parse from 'parse-docker-image-name';
 import { getSelfUpdateFinalizeSecretForOperation } from '../../../api/internal-self-update.js';
 import {
   getSecurityConfiguration,
@@ -13,6 +12,7 @@ import {
   emitSecurityAlert,
   emitSelfUpdateStarting,
 } from '../../../event/index.js';
+import { sanitizeLogParam } from '../../../log/sanitize.js';
 import {
   deriveContainerIdentityKey,
   fullName,
@@ -22,6 +22,7 @@ import {
 import { getAuditCounter } from '../../../prometheus/audit.js';
 import { getRollbackCounter } from '../../../prometheus/rollback.js';
 import { buildImageReference, cleanRegistryUrl } from '../../../registries/image-reference.js';
+import { getPullAuthForReference } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
 import { getTrivyDatabaseStatus } from '../../../security/runtime.js';
@@ -46,10 +47,12 @@ import { Semaphore } from '../../../updates/lock-primitives.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { createContainerBackupScope } from '../../../util/backup.js';
 import { getErrorMessage } from '../../../util/error.js';
+import parse from '../../../util/parse-image-name.js';
 import { sleep } from '../../../util/sleep.js';
 import { getDockerWatcherSourceKey } from '../../../watchers/providers/docker/container-init.js';
 import { runHook } from '../../hooks/HookRunner.js';
 import Trigger, { type TriggerConfiguration } from '../Trigger.js';
+import { approvedDigestPullTarget, assertApprovedDigest } from './approved-digest-guard.js';
 import ContainerRuntimeConfigManager from './ContainerRuntimeConfigManager.js';
 import ContainerUpdateExecutor from './ContainerUpdateExecutor.js';
 import { syncComposeFileTag } from './compose-file-sync.js';
@@ -58,7 +61,7 @@ import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from './created-container-candidate.js';
-import { assertFastLaneDigest } from './fast-lane-guard.js';
+import { assertAdmittedDigest } from './fast-lane-guard.js';
 import { startHealthMonitor } from './HealthMonitor.js';
 import HookExecutor from './HookExecutor.js';
 import ImagePreloader, {
@@ -165,6 +168,20 @@ function normalizeNonEmptyString(value: unknown): string | undefined {
   }
   const normalized = value.trim();
   return normalized === '' ? undefined : normalized;
+}
+
+function isSameDockerContainerId(left: unknown, right: string): boolean {
+  if (typeof left !== 'string' || !left) {
+    return false;
+  }
+  if (left === right) {
+    return true;
+  }
+  return (
+    /^[a-f0-9]{12,64}$/i.test(left) &&
+    /^[a-f0-9]{12,64}$/i.test(right) &&
+    (left.startsWith(right) || right.startsWith(left))
+  );
 }
 
 function isDirectLocalDockerWatcher(
@@ -596,13 +613,11 @@ class Docker<
         this.resolveObservedHelperRuntime(context, container),
       finalizeObservedHelperOperation: (operationId, status, lastError) =>
         this.finalizeObservedHelperOperation(operationId, status, lastError),
-      resolveHelperImage: (container) => {
+      resolveHelperImage: async (container) => {
         if (this.isSelfUpdate(container)) {
           return undefined;
         }
-        const drydockContainer = storeContainer
-          .getContainers()
-          .find((c) => c.image?.name === 'drydock' || c.image?.name?.endsWith('/drydock'));
+        const drydockContainer = await this.findControllerHelperContainer();
         if (!drydockContainer) {
           return undefined;
         }
@@ -819,6 +834,7 @@ class Docker<
           return status?.updatedAt;
         },
         getScanIntervalMs: () => getSchedulerScanIntervalMs(),
+        readRunningImageLabels: (container) => this.readRunningImageLabels(container),
         offloadSbom: async (sbom, subjectDigest) => {
           if (isMemoryStore()) {
             return sbom;
@@ -844,6 +860,37 @@ class Docker<
       });
     }
     return this.securityGate;
+  }
+
+  /**
+   * Labels of the image the running container was created from, read by image
+   * ID. A tag can't stand in: a same-tag pull has already moved it to the
+   * candidate image by the time the security gate asks. Undefined when the
+   * container or the image can't be inspected.
+   */
+  async readRunningImageLabels(container): Promise<Record<string, string> | undefined> {
+    try {
+      const { dockerApi } = this.getWatcher(container);
+      const spec = await this.inspectContainer(
+        await this.getCurrentContainer(dockerApi, container),
+        this.log,
+      );
+      const imageId = spec?.Image;
+      if (!imageId) {
+        return undefined;
+      }
+      const imageConfig = await this.runtimeConfigManager.inspectImageConfig(
+        dockerApi,
+        imageId,
+        this.log,
+      );
+      if (!imageConfig) {
+        return undefined;
+      }
+      return imageConfig.Labels ?? {};
+    } catch {
+      return undefined;
+    }
   }
 
   isContainerNotFoundError(error: unknown) {
@@ -1084,10 +1131,13 @@ class Docker<
    * @param auth
    * @param newImage
    * @param logContainer
+   * @param container the container being updated; a digest-bound approval on it pulls by digest
    * @returns {Promise<void>}
    */
 
-  async pullImage(dockerApi, auth, newImage, logContainer) {
+  async pullImage(dockerApi, auth, newImage, logContainer, container?) {
+    const approvedTarget = approvedDigestPullTarget(container, newImage);
+    const pullReference = approvedTarget?.pullReference ?? newImage;
     const registryHost = normalizePullRegistryHost(newImage);
     const pullConcurrency = this.configuration.pullconcurrency ?? DEFAULT_PULL_CONCURRENCY;
     const pacing = getPullPacingState(registryHost);
@@ -1134,7 +1184,7 @@ class Docker<
         }, pullTimeout);
 
         void dockerApi
-          .pull(newImage, {
+          .pull(pullReference, {
             authconfig: auth,
             abortSignal: abortController.signal,
           })
@@ -1170,8 +1220,13 @@ class Docker<
             (error) => settle(error),
           );
       });
+      if (approvedTarget) {
+        await dockerApi
+          .getImage(approvedTarget.pullReference)
+          .tag({ repo: approvedTarget.repo, tag: approvedTarget.tag });
+      }
       reportPullSuccess(registryHost);
-      logContainer.info(`Image ${newImage} pulled with success`);
+      logContainer.info(`Image ${pullReference} pulled with success`);
     } catch (e: unknown) {
       const throttle = detectPullThrottle(e);
       if (throttle) {
@@ -1247,7 +1302,12 @@ class Docker<
     const registry = this.resolveRegistryManager(container, logContainer, {
       allowAnonymousFallback: true,
     });
-    const auth = await registry.getAuthPull();
+    const auth = await this.getPullAuthForReference(
+      registry,
+      container,
+      rollbackImage,
+      logContainer,
+    );
     try {
       await this.pullImage(dockerApi, auth, rollbackImage, logContainer);
     } catch (error: unknown) {
@@ -1766,6 +1826,21 @@ class Docker<
   }
 
   /**
+   * Pull credential for a reference this trigger is about to pull. The registry
+   * component was resolved from the container's stored registry, but the pull
+   * goes to the host the reference names, which an image name or a backup
+   * written under another registry can move. The credential only goes along
+   * when both land on the same host.
+   */
+  async getPullAuthForReference(registry, container, reference: string, logContainer) {
+    return getPullAuthForReference(registry, container.image, reference, () =>
+      logContainer.warn(
+        `Registry "${sanitizeLogParam(container.image?.registry?.name)}" does not serve the host of ${sanitizeLogParam(reference)}; pulling without registry credentials`,
+      ),
+    );
+  }
+
+  /**
    * Get image full name.
    * @param registry the registry
    * @param container the container
@@ -1773,6 +1848,22 @@ class Docker<
   getNewImageFullName(registry, container) {
     const currentRef = container.image.tag.value;
     const isDigestPinned = typeof currentRef === 'string' && currentRef.startsWith('sha256:');
+
+    // Lag adoption (`dd.channel.lag`): the digest to run is a specific, older one the tag no
+    // longer points at, so pulling the tag would fetch the head. Pull `repo:tag@digest`: the
+    // daemon resolves the digest and ignores the tag, but the tag stays in the reference, so
+    // the bound identity and the recreated container keep following the tag (a bare
+    // `repo@digest` pull leaves no RepoTags and the next scan cannot name the container's tag).
+    if (
+      container.result?.channelMaturity?.lag === true &&
+      container.updateKind.kind === 'digest' &&
+      typeof container.updateKind.remoteValue === 'string'
+    ) {
+      const digest = container.updateKind.remoteValue;
+      return typeof currentRef === 'string' && currentRef !== '' && !isDigestPinned
+        ? `${registry.getImageFullName(container.image, currentRef)}@${digest}`
+        : registry.getImageFullName(container.image, digest);
+    }
 
     // Digest updates usually re-pull the same tag, but digest-pinned refs need
     // the new remote digest to move off the currently pinned image.
@@ -1934,7 +2025,22 @@ class Docker<
   }
 
   async buildHookConfig(container, context?, _runtimeContext?: unknown) {
-    return this.hookExecutor.resolveHookConfig(container, context);
+    return this.hookExecutor.resolveHookConfig(container, context, {
+      remoteWorkload: this.isRemoteWorkload(container),
+    });
+  }
+
+  /**
+   * True when the workload runs on an agent's host rather than this one: the
+   * container is agent-owned, or this trigger is the controller-side delegate
+   * of an agent. Anything this host executes or writes from such a workload's
+   * labels would be driven by the remote side.
+   */
+  isRemoteWorkload(container?: { agent?: unknown } | null): boolean {
+    return (
+      normalizeNonEmptyString(container?.agent) !== undefined ||
+      normalizeNonEmptyString(this.agent) !== undefined
+    );
   }
 
   recordAudit(action, container, status, details) {
@@ -2129,6 +2235,32 @@ class Docker<
     );
   }
 
+  /**
+   * Pick the store row for this controller's own container, used as the source
+   * of the infrastructure-update helper image. Agent-reported rows are never
+   * eligible: an agent controls its rows' image metadata, and the helper runs
+   * on the local daemon. The row is matched by the controller's own container
+   * id. When that id can't be resolved, a single local drydock-named row is
+   * accepted; several candidates are ambiguous, so none is chosen.
+   */
+  async findControllerHelperContainer() {
+    const localDrydockRows = storeContainer
+      .getContainers()
+      .filter(
+        (c) => !c.agent && (c.image?.name === 'drydock' || c.image?.name?.endsWith('/drydock')),
+      );
+    let selfId = '';
+    try {
+      selfId = (await this.resolveAuthoritativeLocalDockerRuntime())?.identity.id.trim() ?? '';
+    } catch {
+      selfId = '';
+    }
+    if (!selfId) {
+      return localDrydockRows.length === 1 ? localDrydockRows[0] : undefined;
+    }
+    return localDrydockRows.find((c) => isSameDockerContainerId(c.id, selfId));
+  }
+
   async resolveAuthoritativeLocalDockerRuntime(): Promise<AuthoritativeLocalDockerRuntime | null> {
     const uniqueSources = new Map<string, DirectLocalDockerWatcher>();
     for (const [registryId, watcher] of Object.entries(getState().watcher)) {
@@ -2281,7 +2413,13 @@ class Docker<
   }
 
   async pullAndBindSpecialUpdateImage(context, container, logContainer) {
-    await this.pullImage(context.dockerApi, context.auth, context.newImage, logContainer);
+    await this.pullImage(
+      context.dockerApi,
+      context.auth,
+      context.newImage,
+      logContainer,
+      container,
+    );
     return this.bindPulledImageIdentity(
       context.dockerApi,
       context.newImage,
@@ -2391,8 +2529,11 @@ class Docker<
       options,
       bindingPolicyOverride,
     );
-    // A fast-laned update qualified one candidate digest but pulls by tag.
-    assertFastLaneDigest(container, outcome.imageIdentity, options !== undefined);
+    // Fast-lane and maturity admission each qualified one candidate digest, but the update
+    // pulls by tag, so the digest that arrived must be that candidate.
+    assertAdmittedDigest(container, outcome.imageIdentity, options !== undefined);
+    // An approval that named a digest holds the install to that digest, whatever the tag is now.
+    assertApprovedDigest(container, outcome.imageIdentity, options !== undefined);
     return outcome;
   }
 
@@ -2411,7 +2552,8 @@ class Docker<
     // failure mode; each container then applies its own policy to that result.
     bindingPolicyOverride?: 'required' | 'optional' | 'disabled',
   ): Promise<PulledImageIdentityOutcome> {
-    const bindingPolicy = bindingPolicyOverride ?? this.getPostPullIdentityBindingPolicy(container);
+    const bindingPolicy =
+      bindingPolicyOverride ?? (await this.getPostPullIdentityBindingPolicy(container));
     if (typeof dockerApi.getImage !== 'function') {
       return this.handleMissingPulledImageIdentity(
         container,
@@ -2674,7 +2816,9 @@ class Docker<
     );
   }
 
-  protected getPostPullIdentityBindingPolicy(container): 'required' | 'optional' | 'disabled' {
+  protected async getPostPullIdentityBindingPolicy(
+    container,
+  ): Promise<'required' | 'optional' | 'disabled'> {
     const securityGate = this.getSecurityGate() as {
       securityConfig?: {
         getSecurityConfiguration?: () => {
@@ -2693,7 +2837,7 @@ class Docker<
           signature?: { verify?: boolean };
           gate?: { mode?: string };
         },
-      ) => string;
+      ) => Promise<string>;
     };
     const securityConfiguration = securityGate.securityConfig?.getSecurityConfiguration?.();
     if (!securityConfiguration || securityConfiguration.enabled !== true) {
@@ -2708,7 +2852,7 @@ class Docker<
     if (securityConfiguration.signature?.verify === true) {
       return 'required';
     }
-    if (securityGate.getEffectiveGateMode?.(container, securityConfiguration) === 'off') {
+    if ((await securityGate.getEffectiveGateMode?.(container, securityConfiguration)) === 'off') {
       return 'disabled';
     }
     return securityConfiguration.availabilityPolicy === 'warn' ? 'optional' : 'required';
@@ -2721,7 +2865,7 @@ class Docker<
    * decision to know whether an unresolvable rollback digest should refuse
    * the rollback or fall back to the mutable tag with a warning.
    */
-  getRollbackIdentityBindingPolicy(container): 'required' | 'optional' | 'disabled' {
+  async getRollbackIdentityBindingPolicy(container): Promise<'required' | 'optional' | 'disabled'> {
     return this.getPostPullIdentityBindingPolicy(container);
   }
 
@@ -2734,10 +2878,10 @@ class Docker<
       allowAnonymousFallback: true,
     });
 
-    logContainer.debug(`Get ${container.image.registry.name} registry credentials`);
-    const auth = await registry.getAuthPull();
-
     const newImage = this.getNewImageFullName(registry, container);
+
+    logContainer.debug(`Get ${container.image.registry.name} registry credentials`);
+    const auth = await this.getPullAuthForReference(registry, container, newImage, logContainer);
     const currentContainer = await this.getCurrentContainer(dockerApi, container);
 
     if (!currentContainer) {
@@ -2746,6 +2890,11 @@ class Docker<
     }
 
     const currentContainerSpec = await this.inspectContainer(currentContainer, logContainer);
+    const currentImageLabels = await this.inspectImageLabels(
+      dockerApi,
+      currentContainerSpec?.Image ?? currentContainerSpec?.Config?.Image,
+      logContainer,
+    );
     return {
       dockerApi,
       registry,
@@ -2762,7 +2911,34 @@ class Docker<
       deferPreRuntimeUpdateLifecycle: true,
       currentContainer,
       currentContainerSpec,
+      currentImageLabels,
     };
+  }
+
+  /**
+   * Labels baked into an image, captured before the update replaces the
+   * container. Container inspect merges these into `Config.Labels`, so the
+   * compose file sync needs them to tell labels Compose set on the container
+   * apart from labels an image author chose. Returns undefined when the image
+   * cannot be inspected, which makes the sync skip rather than trust the labels.
+   */
+  async inspectImageLabels(
+    dockerApi,
+    imageRef: string | undefined,
+    logContainer,
+  ): Promise<Record<string, string> | undefined> {
+    if (!imageRef) {
+      return undefined;
+    }
+    try {
+      const imageInspect = await dockerApi.getImage(imageRef).inspect();
+      return imageInspect?.Config?.Labels ?? {};
+    } catch (e: unknown) {
+      logContainer.debug(
+        `Unable to inspect image ${imageRef} for compose label provenance (${getErrorMessage(e)})`,
+      );
+      return undefined;
+    }
   }
 
   insertContainerImageBackup(context, container) {
@@ -2863,10 +3039,17 @@ class Docker<
             postPullHook,
           );
     /* v8 ignore next -- V8 mis-maps an import destructuring branch to this line */
-    if (updated && container.updateKind?.kind === 'tag') {
+    if (updated && container.updateKind?.kind === 'tag' && this.isRemoteWorkload(container)) {
+      // The compose file lives on the remote host, and its path and service
+      // come from labels the remote side reports. Never write a controller file.
+      logContainer.debug(
+        'Skipping compose file sync for a remote workload; the controller does not own its compose file',
+      );
+    } else if (updated && container.updateKind?.kind === 'tag') {
       await syncComposeFileTag({
         dockerApi: context.dockerApi,
         labels: context.currentContainerSpec?.Config?.Labels,
+        imageLabels: context.currentImageLabels,
         newImage: context.newImage,
         logContainer,
       });

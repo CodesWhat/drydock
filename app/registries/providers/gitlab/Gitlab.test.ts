@@ -41,6 +41,29 @@ test('validatedConfiguration should initialize when configuration is valid', asy
   });
 });
 
+test.each([
+  ['url', { url: 'https://ci-user:s3cr3t-pass@registry.custom.com' }],
+  ['authurl', { authurl: 'https://ci-user:s3cr3t-pass@custom.com' }],
+  [
+    'authurl with an uppercase scheme and no slashes',
+    { authurl: 'HTTPS:ci-user:s3cr3t-pass@custom.com' },
+  ],
+  [
+    'authurl with an uppercase scheme and one slash',
+    { authurl: 'HTTPS:/ci-user:s3cr3t-pass@custom.com' },
+  ],
+])('validatedConfiguration should reject %s carrying userinfo', async (_field, override) => {
+  // Test fixture credentials - not real secrets
+  let message = '';
+  try {
+    gitlab.validateConfiguration({ token: TEST_TOKEN, ...override });
+  } catch (error: any) {
+    message = error.message;
+  }
+  expect(message).toContain('must not contain credentials');
+  expect(message).not.toContain('s3cr3t-pass');
+});
+
 test('validatedConfiguration should throw error when no pam', async () => {
   expect(() => {
     gitlab.validateConfiguration({});
@@ -184,6 +207,7 @@ test('authenticate should encode scope query parameter', async () => {
     method: 'GET',
     url: 'https://gitlab.com/jwt/auth?service=container_registry&scope=repository%3Agroup%2Fproject%3Apull',
     maxRedirects: 0,
+    maxContentLength: 1048576,
     timeout: 30000,
     headers: {
       Accept: 'application/json',
@@ -233,6 +257,7 @@ test('resolveBearerChallengeOptions should use configured token credentials', as
     method: 'GET',
     url: 'https://gitlab.com/jwt/auth?service=container_registry&scope=repository%3Agroup%2Fproject%3Apull',
     maxRedirects: 0,
+    maxContentLength: 1048576,
     timeout: 30000,
     headers: {
       Accept: 'application/json',

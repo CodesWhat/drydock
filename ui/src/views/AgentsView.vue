@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { ROUTES } from '../router/routes';
 import AgentEdgeKeysPanel from '../components/agents/AgentEdgeKeysPanel.vue';
+import AgentEnrollmentCodesPanel from '../components/agents/AgentEnrollmentCodesPanel.vue';
 import AgentDetailConfigTab from '../components/agents/AgentDetailConfigTab.vue';
 import AgentDetailLogsTab from '../components/agents/AgentDetailLogsTab.vue';
 import AgentDetailOverviewTab from '../components/agents/AgentDetailOverviewTab.vue';
@@ -42,6 +43,8 @@ interface Agent {
   build?: string;
   hookLabelsTrusted: boolean;
   portwing: boolean;
+  audiencePin?: { agentId: string; source: 'pin' | 'config' };
+  authFailure?: { reason: string; message: string; at: string };
   uptime?: string;
   logLevel?: string;
   pollInterval?: string;
@@ -178,6 +181,8 @@ async function fetchAgents() {
       build: distinctBuild(a.version, a.build),
       hookLabelsTrusted: a.warnings?.includes('hook-labels-trusted') ?? false,
       portwing: a.portwing === true,
+      audiencePin: a.audiencePin,
+      authFailure: a.authFailure,
       uptime: Number.isFinite(a.uptimeSeconds) ? formatUptime(Number(a.uptimeSeconds)) : undefined,
       logLevel: typeof a.logLevel === 'string' ? a.logLevel : undefined,
       pollInterval: typeof a.pollInterval === 'string' ? a.pollInterval : undefined,
@@ -638,6 +643,9 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
               <AppBadge :tone="row.status === 'connected' ? 'success' : 'danger'" size="xs" class="hidden md:inline-flex">
                 {{ agentStatusLabel(row.status) }}
               </AppBadge>
+              <AppBadge v-if="row.authFailure" tone="warning" size="xs" class="ml-1.5" data-testid="agent-auth-refused-badge" v-tooltip.top="row.authFailure.message">
+                {{ t('agentsView.list.warnings.refused') }}
+              </AppBadge>
             </template>
             <template #cell-containers="{ row }">
               <span class="font-bold" style="color: var(--dd-success);">{{ row.containers.running }}</span>
@@ -720,6 +728,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
             {{ showEdgeKeys ? t('agentsView.edgeKeys.hide') : t('agentsView.edgeKeys.toggle') }}
           </AppButton>
           <AgentEdgeKeysPanel v-if="showEdgeKeys" />
+          <AgentEnrollmentCodesPanel v-if="showEdgeKeys" />
 
     <template #panel>
         <!-- Detail panel -->
@@ -760,6 +769,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
               :resource-fields="getResourceFields(selectedAgent)"
               :system-fields="getSystemFields(selectedAgent)"
               @view-containers="router.push({ path: ROUTES.CONTAINERS, query: { filterServer: selectedAgent.name } })"
+              @pin-cleared="fetchAgents()"
             />
 
             <AgentDetailLogsTab

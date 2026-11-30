@@ -434,6 +434,19 @@ export function getPortwingPollInterval(): number {
 }
 
 /**
+ * Plaintext (non-TLS) Portwing enrollment needs BOTH of these, mirroring the
+ * agent, which refuses a plaintext enrollment unless ALLOW_INSECURE_ENROLLMENT
+ * and ALLOW_INSECURE_EDGE_URL are both set. Each defaults to false.
+ */
+export function getPortwingAllowInsecureEnrollment(): boolean {
+  return envFlagEnabled(ddEnvVars.DD_PORTWING_ALLOW_INSECURE_ENROLLMENT);
+}
+
+export function getPortwingAllowInsecureEdgeUrl(): boolean {
+  return envFlagEnabled(ddEnvVars.DD_PORTWING_ALLOW_INSECURE_EDGE_URL);
+}
+
+/**
  * Return whether the wud-card compatibility mount (a narrow, opt-in shim
  * that serves WUD-shaped responses for the Home Assistant "wud-card"
  * integration at /api) is enabled. Defaults to false/OFF.

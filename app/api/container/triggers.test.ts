@@ -749,6 +749,8 @@ describe('api/container/triggers', () => {
     test.each([
       ['docker', 'containers:update', ['triggers:test']],
       ['slack', 'triggers:test', ['containers:update']],
+      ['githubdispatch', 'containers:update', ['triggers:test']],
+      ['gitlabpipeline', 'containers:update', ['triggers:test']],
     ])(
       'refuses a %s trigger to a key without %s, before the container is looked up',
       async (triggerType, requiredScope, heldScopes) => {

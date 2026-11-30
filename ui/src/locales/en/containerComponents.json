@@ -157,7 +157,7 @@
       "lastErrorLabel": "Last error:",
       "noUpdateOperations": "No update operations recorded yet",
       "skipReleases": "Early releases to skip",
-      "skipReleasesHint": "Skip the first N distinct stable releases per family: a SemVer major or CalVer month. 0 disables this gate.",
+      "skipReleasesHint": "Skip the first N distinct stable releases per family: a SemVer major or CalVer month. 0 disables this gate. A floating tag with no version, such as :beta, counts newer digests that Drydock observed on that tag instead.",
       "releaseFallbackDays": "Age fallback (days)",
       "releaseFallbackHint": "Allow after this many days if release evidence is missing or the count is unmet. 0 disables this fallback. The minimum age still applies.",
       "releasePolicySummary": "Skip first {count} releases per family.",
@@ -550,7 +550,9 @@
         "editGroupPolicy": "Edit group policy"
       },
       "releaseMaturityCount": "Waiting for stable releases in family {family}: {count} of {required} earlier releases available.",
-      "releaseMaturityUnavailable": "Candidate release evidence is unavailable. Automatic updates are held."
+      "releaseMaturityUnavailable": "Candidate release evidence is unavailable. Automatic updates are held.",
+      "releaseMaturityChannelCount": "Waiting for newer digests on this tag: {count} of {required} observed since the one running.",
+      "releaseMaturityChannelColdStart": "Drydock has not seen the digest this container runs on its tag yet, so newer digests cannot be counted. Automatic updates are held."
     },
     "maturityBadge": {
       "new": "Detected {duration} ago"

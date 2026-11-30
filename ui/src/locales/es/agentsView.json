@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Actualizar agente",
-        "hookLabelsTrusted": "Este agente usa una versión anterior a 1.7.0 y aún confía en las etiquetas de hook de ciclo de vida incluidas en las imágenes. Actualízalo a 1.7.0 o posterior."
+        "hookLabelsTrusted": "Este agente usa una versión anterior a 1.7.0 y aún confía en las etiquetas de hook de ciclo de vida incluidas en las imágenes. Actualízalo a 1.7.0 o posterior.",
+        "refused": "Rechazado"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Socket de Docker",
         "lastSeen": "Última vez visto",
         "never": "nunca"
+      },
+      "signing": {
+        "title": "Firma de solicitudes",
+        "agentId": "ID del agente",
+        "sourcePin": "Fijado por Drydock",
+        "sourceConfig": "Definido por configuración",
+        "clearButton": "Borrar fijación",
+        "clearHeader": "Borrar la fijación del ID del agente",
+        "clearMessage": "Drydock olvidará el ID de agente fijado para {name} y fijará el agente que responda ahora en su dirección. Hazlo solo si reemplazaste el agente a propósito.",
+        "cleared": "Fijación borrada para {name}.",
+        "clearError": "No se pudo borrar la fijación del ID del agente",
+        "forbidden": "Solo un administrador con una sesión normal puede borrar una fijación.",
+        "refused": "El agente rechazó la última solicitud"
       }
     },
     "edgeKeys": {
@@ -140,6 +154,65 @@
         "dockerRun": "docker run",
         "copy": "Copiar",
         "copied": "Copiado"
+      }
+    },
+    "enrollment": {
+      "title": "Códigos de registro",
+      "description": "Genera un código de un solo uso para que un nuevo agente Portwing cree y registre su propia clave en el primer arranque. El código se muestra una vez y solo se guarda su hash.",
+      "mintButton": "Generar código",
+      "loading": "Cargando códigos...",
+      "empty": "No hay códigos de registro",
+      "loadError": "No se pudieron cargar los códigos de registro",
+      "forbidden": "Gestionar los códigos de registro requiere una sesión de administrador iniciada. Las claves de API y los inicios de sesión de recuperación no pueden hacerlo.",
+      "errors": {
+        "mint": "No se pudo generar el código",
+        "revoke": "No se pudo revocar el código"
+      },
+      "columns": {
+        "label": "Etiqueta",
+        "codeId": "ID del código",
+        "expires": "Caduca",
+        "status": "Estado",
+        "usedBy": "Usado por"
+      },
+      "status": {
+        "pending": "Pendiente",
+        "consumed": "Usado",
+        "expired": "Caducado",
+        "revoked": "Revocada"
+      },
+      "revokeButton": "Revocar",
+      "form": {
+        "title": "Generar un código de registro",
+        "label": "Etiqueta",
+        "labelPlaceholder": "edge-host-01",
+        "expiry": "Caduca tras",
+        "expiry1h": "1 hora",
+        "expiry24h": "24 horas",
+        "expiry3d": "3 días",
+        "expiry7d": "7 días",
+        "submit": "Generar"
+      },
+      "reveal": {
+        "title": "Código de registro",
+        "warning": "Copia este código ahora. Se muestra una sola vez y no se puede recuperar después.",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "dismiss": "Hecho"
+      },
+      "revoke": {
+        "header": "Revocar código",
+        "message": "¿Revocar {label}? Ya no se podrá usar para registrar un agente.",
+        "accept": "Revocar"
+      },
+      "snippet": {
+        "title": "Configuración del agente con este código",
+        "description": "Inicia el agente con una de estas opciones. Genera su propia clave en el primer arranque y la guarda en el volumen de estado, así que no hay nada que registrar a mano.",
+        "controllerUrl": "URL del controlador",
+        "agentName": "Nombre del agente",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "plaintext": "Esta URL del controlador es de texto plano, así que el código viaja sin cifrar. Registrar por ella requiere ALLOW_INSECURE_EDGE_URL y ALLOW_INSECURE_ENROLLMENT en el agente (ya incluidos en los fragmentos) y DD_PORTWING_ALLOW_INSECURE_ENROLLMENT y DD_PORTWING_ALLOW_INSECURE_EDGE_URL en este controlador."
       }
     }
   }

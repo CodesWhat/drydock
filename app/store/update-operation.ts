@@ -1627,10 +1627,26 @@ export function hasOtherActiveOperationByContainerIdentity(
 }
 
 /**
+ * Whether an operation row was filed by an agent other than `agent` (undefined
+ * for the controller's own watchers). A row's owner is its `agent` column, or
+ * the agent on its container snapshot for controller-issued rows. A row with no
+ * recorded owner is not provably foreign and is kept.
+ */
+function isOperationFiledByOtherAgent(operation: UpdateOperation, agent: string | undefined) {
+  const owner = operation.agent ?? operation.container?.agent;
+  return owner !== undefined && owner !== agent;
+}
+
+/**
  * Return the latest active (in-progress OR queued) operation for a container ID.
+ *
+ * Container ids are only unique per Docker host, and an agent chooses the ids it
+ * reports. Callers that decide on behalf of one container pass its `agent` scope
+ * so another agent's row naming the same id cannot stand in for it.
  */
 export function getActiveOperationByContainerId(
   containerId: string,
+  scope?: { agent?: string },
 ): ActiveUpdateOperation | undefined {
   if (!db || !containerId) {
     return undefined;
@@ -1638,11 +1654,14 @@ export function getActiveOperationByContainerId(
 
   const operationsById = new Map<string, ActiveUpdateOperation>();
   const nowMs = Date.now();
+  const inScope = (operation: UpdateOperation) =>
+    scope === undefined || !isOperationFiledByOtherAgent(operation, scope.agent);
 
   for (const operation of db
     .prepare(UPDATE_OPERATION_SELECT_BY_CONTAINER_ID_SQL)
     .all(containerId)
-    .map(rowToOperation)) {
+    .map(rowToOperation)
+    .filter(inScope)) {
     const fresh = getFreshActiveOperation(operation, nowMs);
     if (fresh) {
       operationsById.set(fresh.id, fresh);
@@ -1652,7 +1671,8 @@ export function getActiveOperationByContainerId(
   for (const operation of db
     .prepare(UPDATE_OPERATION_SELECT_BY_NEW_CONTAINER_ID_SQL)
     .all(containerId)
-    .map(rowToOperation)) {
+    .map(rowToOperation)
+    .filter(inScope)) {
     const fresh = getFreshActiveOperation(operation, nowMs);
     if (fresh) {
       operationsById.set(fresh.id, fresh);

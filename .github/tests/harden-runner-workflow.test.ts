@@ -31,6 +31,7 @@ const expectedPolicy: Record<string, EgressPolicy> = {
   // joining the audit->block migration. Deleted with the rest of that block
   // when the rename collapses.
   'e2e-playwright.yml/changes': 'block',
+  'main-is-released.yml/grace': 'block',
   'quality-mutation-monthly.yml/stryker': 'block',
   'quality-mutation-monthly.yml/aggregate': 'block',
   'quality-portwing-fleet-soak.yml/fleet-soak': 'block',

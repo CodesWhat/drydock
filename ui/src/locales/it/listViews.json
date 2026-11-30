@@ -12,6 +12,8 @@
     "clear": "Cancella",
     "fromDateLabel": "Data da",
     "toDateLabel": "Data a",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Pagina {page} di {totalPages} ({total} voci)",
       "previousPage": "Pagina precedente",
@@ -132,7 +134,12 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Codice di registrazione agente creato",
+      "agent-enroll-code-revoked": "Codice di registrazione agente revocato",
+      "agent-enroll-code-consumed": "Codice di registrazione agente usato",
+      "agent-enroll-code-expired": "Codice di registrazione agente scaduto",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Container",
@@ -193,6 +200,14 @@
         "name": "Container in ciclo di riavvio",
         "description": "Quando un container monitorato va in crash e si riavvia ripetutamente"
       },
+      "auth-abuse": {
+        "name": "Accessi falliti ripetuti",
+        "description": "Quando gli accessi falliti bloccano un account o un indirizzo di origine"
+      },
+      "agent-version-mismatch": {
+        "name": "Versione dell'agente non corrispondente",
+        "description": "Quando un agente remoto si connette con una versione diversa da quella di questo controller"
+      },
       "maturity-cleared": {
         "name": "Maturità sbloccata",
         "description": "Quando un aggiornamento trattenuto dalla policy di maturità diventa applicabile"
@@ -250,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "Impossibile avviare la scansione.",
+    "scanFailures": {
+      "title": "Scansione di sicurezza non riuscita"
+    },
     "scanProgressUnavailable": "L’avanzamento della scansione non è disponibile. Le scansioni accettate potrebbero essere ancora in corso. Aggiorna i risultati prima di avviare un’altra scansione.",
     "loadingVulnerabilityData": "Caricamento dati vulnerabilità...",
     "runtimeLoadError": "Impossibile caricare lo stato runtime della sicurezza",

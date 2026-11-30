@@ -12,6 +12,8 @@
     "clear": "초기화",
     "fromDateLabel": "시작 날짜",
     "toDateLabel": "종료 날짜",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "{totalPages}페이지 중 {page}페이지 ({total}개 항목)",
       "previousPage": "이전 페이지",
@@ -132,7 +134,12 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "에이전트 등록 코드 생성됨",
+      "agent-enroll-code-revoked": "에이전트 등록 코드 폐기됨",
+      "agent-enroll-code-consumed": "에이전트 등록 코드 사용됨",
+      "agent-enroll-code-expired": "에이전트 등록 코드 만료됨",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "컨테이너",
@@ -193,6 +200,14 @@
         "name": "컨테이너 재시작 반복",
         "description": "감시 중인 컨테이너가 계속 충돌하고 다시 시작될 때"
       },
+      "auth-abuse": {
+        "name": "반복된 로그인 실패",
+        "description": "로그인 실패로 계정 또는 소스 주소가 잠길 때"
+      },
+      "agent-version-mismatch": {
+        "name": "에이전트 버전 불일치",
+        "description": "원격 에이전트가 이 컨트롤러와 다른 버전으로 연결될 때"
+      },
       "maturity-cleared": {
         "name": "성숙도 해제됨",
         "description": "성숙도 정책으로 보류된 업데이트가 적용 가능해질 때"
@@ -250,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "검사를 시작하지 못했습니다.",
+    "scanFailures": {
+      "title": "보안 검사에 실패했습니다"
+    },
     "scanProgressUnavailable": "검사 진행 상황을 확인할 수 없습니다. 접수된 검사가 아직 실행 중일 수 있습니다. 다른 검사를 시작하기 전에 결과를 새로 고치세요.",
     "loadingVulnerabilityData": "취약성 데이터 불러오는 중...",
     "runtimeLoadError": "보안 런타임 상태를 불러오지 못했습니다",

@@ -31,8 +31,19 @@ import { save as saveStore } from '../store/index.js';
 import * as nameBindingsStore from '../store/name-bindings.js';
 import { getErrorMessage } from '../util/error.js';
 import {
+  beginEnrollment,
+  commitEnrollment,
+  ENROLL_CAPABILITY,
+  type EnrollmentAttempt,
+  resetEnrollmentLimiterForTesting,
+  startEnrollmentExpirySweeper,
+  stopEnrollmentExpirySweeper,
+} from './portwing-enrollment.js';
+import {
+  getClientRateLimitKey,
   getDefaultRateLimitKey,
   isOriginAllowed,
+  isSecureUpgradeRequest,
   type UpgradeRequest,
   writeUpgradeError,
 } from './ws-upgrade-utils.js';
@@ -147,26 +158,109 @@ const inFlightAgents = new Set<string>();
 // memory the same way nonceCache is bounded: a hard size cap plus admission-time
 // pruning of bindings that are both stale (idle past NAME_BINDING_STALE_MS) and
 // not currently backing a live connection (checked via getAgent so an active
-// agent's own binding is never evicted out from under it). Age alone must never
-// release stable ownership.
-const nameToKeyId = new Map<string, { keyId: string; lastSeenAt: number }>();
+// agent's own binding is never evicted out from under it) and whose owning key
+// is no longer active. Age and cap pressure alone must never release a name
+// whose key is still valid, or another registered key could claim it. When the
+// map is full of such bindings, new names are refused with registry-full.
+//
+// The agent ID from hello.agentId rides along in memory only (it is not in the
+// durable store, so no schema change). Portwing 1.1.0 persists that ID, which
+// makes it the one stable fact about an agent: it survives restarts and
+// renames, while the display name can change with hello.agentName. When the
+// same key reconnects with the same ID under a different name, the old name's
+// binding is released (see releaseRenamedBindings) instead of stranding a slot
+// against MAX_NAME_BINDINGS. The ID is agent-asserted and not covered by the
+// hello signature, so it never grants or protects a name by itself; ownership
+// is still decided by the key alone.
+const nameToKeyId = new Map<string, { keyId: string; lastSeenAt: number; agentId?: string }>();
 // Hard cap on distinct name bindings, matching nonceCache's cap in spirit.
 const MAX_NAME_BINDINGS = 10_000;
 // A binding idle longer than this (no hello seen under its name) becomes
 // eligible for eviction only when a brand-new name would exceed
 // MAX_NAME_BINDINGS, provided the name isn't currently backing a live
-// connection.
+// connection AND its owning key is no longer active (revoked or unknown).
 const NAME_BINDING_STALE_MS = 24 * 60 * 60 * 1000;
+// Per-key cap on name bindings. Bindings of a still-valid key never expire, so
+// without this one compromised (or churning) key could fill all
+// MAX_NAME_BINDINGS slots and lock every other agent out of new names until an
+// admin finds and revokes it. A key at its cap may only reclaim its OWN oldest
+// binding that is idle past NAME_BINDING_STALE_MS and not backing a live agent;
+// otherwise the new name is refused with key-name-limit.
+export const MAX_NAME_BINDINGS_PER_KEY = 100;
 
 /**
- * Evict name bindings that are both idle past NAME_BINDING_STALE_MS and not
- * currently backing a live agent connection. Called opportunistically when a
- * new binding would push the map over MAX_NAME_BINDINGS. Every eviction here is
- * also write-through'd to the durable store so the two never drift.
+ * Make room for one more binding under keyId. Returns true when keyId is under
+ * its per-key cap, or when its oldest idle, non-live binding was released to
+ * stay at the cap. Only the requesting key's own bindings are ever touched.
+ * Evictions are write-through'd to the durable store.
  */
-function pruneStaleNameBindings(nowMs: number): void {
+function reserveKeyNameSlot(keyId: string, nowMs: number): boolean {
+  let owned = 0;
+  let oldestName: string | undefined;
+  let oldestSeenAt = Infinity;
   for (const [name, binding] of nameToKeyId.entries()) {
-    if (nowMs - binding.lastSeenAt > NAME_BINDING_STALE_MS && !getAgent(name)) {
+    if (binding.keyId !== keyId) {
+      continue;
+    }
+    owned += 1;
+    if (
+      nowMs - binding.lastSeenAt > NAME_BINDING_STALE_MS &&
+      binding.lastSeenAt < oldestSeenAt &&
+      !getAgent(name)
+    ) {
+      oldestName = name;
+      oldestSeenAt = binding.lastSeenAt;
+    }
+  }
+  if (owned < MAX_NAME_BINDINGS_PER_KEY) {
+    return true;
+  }
+  if (oldestName === undefined) {
+    return false;
+  }
+  nameToKeyId.delete(oldestName);
+  nameBindingsStore.deleteBinding(oldestName);
+  return true;
+}
+
+/**
+ * Evict name bindings that are idle past NAME_BINDING_STALE_MS, not currently
+ * backing a live agent connection, and owned by a key that is no longer active
+ * (revoked or unknown to the key store). A binding whose key is still valid is
+ * never evicted: releasing it would let any other registered key claim the name
+ * and receive the original agent's name-routed traffic. Called opportunistically
+ * when a new binding would push the map over MAX_NAME_BINDINGS. Every eviction
+ * here is also write-through'd to the durable store so the two never drift.
+ */
+function pruneStaleNameBindings(nowMs: number, keyStore: typeof agentKeys): void {
+  for (const [name, binding] of nameToKeyId.entries()) {
+    if (
+      nowMs - binding.lastSeenAt > NAME_BINDING_STALE_MS &&
+      !getAgent(name) &&
+      !keyStore.getKey(binding.keyId)
+    ) {
+      nameToKeyId.delete(name);
+      nameBindingsStore.deleteBinding(name);
+    }
+  }
+}
+
+/**
+ * Release the bindings a renamed agent left behind: same key, same hello.agentId,
+ * a name that is not the current one and does not back a live or in-flight
+ * connection. The key already owns every one of these names, so releasing them
+ * hands nothing to anyone else; the name only becomes claimable by another key
+ * once the agent that held it has moved on under its own key.
+ */
+function releaseRenamedBindings(keyId: string, agentId: string, currentName: string): void {
+  for (const [name, binding] of nameToKeyId.entries()) {
+    if (
+      name !== currentName &&
+      binding.keyId === keyId &&
+      binding.agentId === agentId &&
+      !getAgent(name) &&
+      !inFlightAgents.has(name)
+    ) {
       nameToKeyId.delete(name);
       nameBindingsStore.deleteBinding(name);
     }
@@ -180,7 +274,7 @@ function pruneStaleNameBindings(nowMs: number): void {
  *
  * Rehydration preserves every durable binding regardless of age. Stable name
  * ownership is released only by explicit key revocation, or by cap-pressure
- * eviction while admitting a brand-new name.
+ * eviction of a binding whose owning key is no longer active.
  */
 function rehydrateNameBindings(): void {
   for (const record of nameBindingsStore.listBindings()) {
@@ -220,6 +314,8 @@ export function clearNonceCacheForTesting(): void {
     clearInterval(noncePruneInterval);
     noncePruneInterval = undefined;
   }
+  stopEnrollmentExpirySweeper();
+  resetEnrollmentLimiterForTesting();
 }
 
 /** Exposed for tests to reset the live-session registry. */
@@ -337,11 +433,16 @@ export function fillNoncesPerKeyForTesting(perKey: Map<string, number>): void {
  * real connections).
  */
 export function fillNameBindingsForTesting(
-  bindings: Map<string, { keyId: string; lastSeenAt: number }>,
+  bindings: Map<string, { keyId: string; lastSeenAt: number; agentId?: string }>,
 ): void {
   for (const [name, binding] of bindings) {
     nameToKeyId.set(name, binding);
   }
+}
+
+/** Exposed for tests: whether a name currently has a binding. */
+export function hasNameBindingForTesting(name: string): boolean {
+  return nameToKeyId.has(name);
 }
 
 /** Exposed for tests: current size of the name→key binding map. */
@@ -483,6 +584,7 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
   } = dependencies;
 
   startNoncePruning();
+  startEnrollmentExpirySweeper();
   // Reload any bindings persisted by a previous process instance before this
   // gateway accepts its first connection — see the nameToKeyId doc comment.
   // Idempotent: safe to run every time a gateway is (re-)created.
@@ -518,16 +620,26 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
 
       // Upgrade the HTTP connection to WebSocket
       webSocketServer.handleUpgrade(request, socket, head, (ws: WebSocketLike) => {
-        handleConnection(ws, getAgentKeys, serverConfiguration);
+        handleConnection(ws, getAgentKeys, serverConfiguration, {
+          secure: isSecureUpgradeRequest(request, serverConfiguration),
+          clientKey: getClientRateLimitKey(request as UpgradeRequest, serverConfiguration),
+        });
       });
     },
   };
+}
+
+/** What the upgrade request says about the transport, for enrollment hellos. */
+interface ConnectionContext {
+  secure: boolean;
+  clientKey: string;
 }
 
 function handleConnection(
   ws: WebSocketLike,
   keyStore: typeof agentKeys,
   serverConfiguration: Record<string, unknown>,
+  context: ConnectionContext,
 ): void {
   // Hello timeout: close if no hello arrives within 30s
   const helloTimer = setTimeout(() => {
@@ -548,7 +660,7 @@ function handleConnection(
     }
     helloHandled = true;
     clearTimeout(helloTimer);
-    void processHello(ws, raw, keyStore, serverConfiguration).catch((error: unknown) => {
+    void processHello(ws, raw, keyStore, serverConfiguration, context).catch((error: unknown) => {
       log.error(`Unexpected hello processing failure: ${getErrorMessage(error)}`);
       sendErrorAndClose(ws, 'internal-error', 'Internal server error', 1011);
     });
@@ -560,6 +672,7 @@ async function processHello(
   raw: unknown,
   keyStore: typeof agentKeys,
   serverConfiguration: Record<string, unknown>,
+  context: ConnectionContext,
 ): Promise<void> {
   // Step 1: Parse envelope
   let envelope: { type?: unknown; data?: Record<string, unknown> };
@@ -702,7 +815,33 @@ async function processHello(
   }
 
   // Step 5: Key lookup — generic error message to avoid key-existence oracle.
-  const keyRecord = keyStore.getKey(pubKeyId);
+  // An enrollment hello (dd:enroll) carries its own public key instead: the code
+  // is checked here without being spent, and the signature in step 9 is verified
+  // against enroll.publicKey, which is the proof of possession.
+  let enrollment: EnrollmentAttempt | undefined;
+  let keyRecord: agentKeys.AgentKeyRecord | null;
+  if (data.enroll !== undefined && data.enroll !== null) {
+    const begun = beginEnrollment({
+      enroll: data.enroll,
+      pubKeyId,
+      secure: context.secure,
+      clientKey: context.clientKey,
+      keyStore,
+    });
+    if ('rejection' in begun) {
+      sendErrorAndClose(
+        ws,
+        begun.rejection.code,
+        begun.rejection.message,
+        begun.rejection.closeCode,
+      );
+      return;
+    }
+    enrollment = begun.attempt;
+    keyRecord = begun.keyRecord;
+  } else {
+    keyRecord = keyStore.getKey(pubKeyId);
+  }
   if (!keyRecord) {
     sendErrorAndClose(ws, 'unknown-key', 'Unknown or revoked key', 1008);
     return;
@@ -812,11 +951,29 @@ async function processHello(
   // binding) grows nameToKeyId; a reconnect under an already-owned name reuses
   // its entry. Try pruning idle/dead bindings before refusing outright — this
   // mirrors the nonceCache "evict expired, recheck, then reject" pattern above.
-  if (existingBinding === undefined && nameToKeyId.size >= MAX_NAME_BINDINGS) {
-    pruneStaleNameBindings(Date.now());
-    if (nameToKeyId.size >= MAX_NAME_BINDINGS) {
-      sendErrorAndClose(ws, 'registry-full', 'Agent name registry is full; try again later', 1008);
+  if (existingBinding === undefined) {
+    // Per-key cap first: a single key must not be able to fill the shared
+    // registry (bindings of a valid key never expire on their own).
+    if (!reserveKeyNameSlot(pubKeyId, Date.now())) {
+      sendErrorAndClose(
+        ws,
+        'key-name-limit',
+        `Key ${pubKeyId} already owns the maximum of ${MAX_NAME_BINDINGS_PER_KEY} agent names`,
+        1008,
+      );
       return;
+    }
+    if (nameToKeyId.size >= MAX_NAME_BINDINGS) {
+      pruneStaleNameBindings(Date.now(), keyStore);
+      if (nameToKeyId.size >= MAX_NAME_BINDINGS) {
+        sendErrorAndClose(
+          ws,
+          'registry-full',
+          'Agent name registry is full; try again later',
+          1008,
+        );
+        return;
+      }
     }
   }
 
@@ -825,6 +982,22 @@ async function processHello(
     return;
   }
   inFlightAgents.add(agentName);
+  if (enrollment) {
+    // Spend the code and register the key in one step, only now that the
+    // signature and the agent name have both passed.
+    const refused = commitEnrollment({
+      attempt: enrollment,
+      pubKeyId,
+      agentName,
+      keyStore,
+      clientKey: context.clientKey,
+    });
+    if (refused) {
+      inFlightAgents.delete(agentName);
+      sendErrorAndClose(ws, refused.code, refused.message, refused.closeCode);
+      return;
+    }
+  }
   if (rotationParentId !== undefined) {
     try {
       if (keyStore.confirmRotationKey(pubKeyId, agentName) !== rotationParentId) {
@@ -843,7 +1016,11 @@ async function processHello(
     }
   }
   const bindingSeenAt = Date.now();
-  nameToKeyId.set(agentName, { keyId: pubKeyId, lastSeenAt: bindingSeenAt });
+  nameToKeyId.set(agentName, {
+    keyId: pubKeyId,
+    lastSeenAt: bindingSeenAt,
+    agentId: hello.agentId,
+  });
   // Write-through to the durable store so this binding survives a restart —
   // see the nameToKeyId doc comment and rehydrateNameBindings().
   if (rotationParentId !== undefined) {
@@ -876,6 +1053,10 @@ async function processHello(
     }
   }
 
+  // Step 10d: an agent that came back under a new display name no longer needs
+  // the binding for the old one. See releaseRenamedBindings().
+  releaseRenamedBindings(pubKeyId, hello.agentId, agentName);
+
   // Step 11: Send WELCOME
   const pollInterval = getPortwingPollInterval();
   const welcome = {
@@ -886,8 +1067,12 @@ async function processHello(
         drydockVersion: drydockVersion(),
         supportedProtocols: PROTOCOL_STRING,
         serverCompatLevel: SERVER_COMPAT_LEVEL,
+        // The agent confirms an enrolled key only on dd:enroll plus this flag.
+        ...(enrollment ? { enrolled: 'true' } : {}),
       },
-      capabilities: WELCOME_CAPABILITIES,
+      capabilities: enrollment
+        ? [...WELCOME_CAPABILITIES, ENROLL_CAPABILITY]
+        : WELCOME_CAPABILITIES,
     },
   };
   try {

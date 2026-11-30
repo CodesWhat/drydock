@@ -379,6 +379,30 @@ function getContainerNotificationKey(
 }
 
 /**
+ * The watcher_name key a recently-applied entry is filed under. `fullName` is
+ * not unique across hosts: the controller and every agent share the default
+ * `local` watcher name, so an agent-held container is qualified with its agent
+ * (`agent::watcher_name`). Otherwise one agent reporting a container with the
+ * same watcher and name as another host's workload could suppress that
+ * workload's notifications.
+ */
+function getContainerNameKey(
+  container: Pick<Container, 'name' | 'watcher' | 'agent'> | undefined,
+): string | undefined {
+  if (!container || typeof container.watcher !== 'string' || container.watcher === '') {
+    return undefined;
+  }
+  const name = fullName(container as Container);
+  return typeof container.agent === 'string' && container.agent !== ''
+    ? `${container.agent}::${name}`
+    : name;
+}
+
+function isSameAgent(left: Pick<Container, 'agent'>, right: Pick<Container, 'agent'>): boolean {
+  return (left.agent || undefined) === (right.agent || undefined);
+}
+
+/**
  * The key the maintenance-window deferral set is built on.
  *
  * Not `container.id`: a degenerate record with no id would put `undefined` in the set and
@@ -1647,6 +1671,13 @@ class Trigger<
           }
           this.log.debug(err);
           this.releaseEventDeliveryReservation(ruleId, container, reservationToken);
+          // The outbox replays notification intents. An action trigger (command,
+          // docker, ...) does something to the host, so a failed run is not
+          // queued: a retry would re-execute it without the scope or the
+          // admission checks the original dispatch went through.
+          if (this.getCategory() === 'action') {
+            return;
+          }
           enqueueOutboxEntry({
             eventName: ruleId,
             payload: { container },
@@ -1667,6 +1698,9 @@ class Trigger<
     const container = payload?.container;
     if (!container) {
       throw new Error(`Outbox entry ${entry.id} missing container payload`);
+    }
+    if (this.getCategory() === 'action') {
+      throw new Error(`Outbox entry ${entry.id} targets an action trigger and cannot be replayed`);
     }
     await this.trigger(container);
     this.clearSkip(container);
@@ -1690,12 +1724,18 @@ class Trigger<
 
     // Evict from digest buffer — container is already updated, no need to notify.
     let evictedBufferedUpdate = this.digestBufferStore.delete(notificationKey);
-    if (!evictedBufferedUpdate && containerName !== notificationKey) {
+    // The reported name is not agent-qualified, so it only reaches buffer
+    // entries of the container's own agent. An agent container is filed under
+    // its id, which the id delete above already covers.
+    if (!evictedBufferedUpdate && containerName !== notificationKey && !container?.agent) {
       evictedBufferedUpdate = this.digestBufferStore.delete(containerName);
     }
     if (!evictedBufferedUpdate) {
       for (const [bufferKey, bufferedContainer] of this.digestBuffer.entries()) {
-        if (fullName(bufferedContainer) === containerName) {
+        if (
+          fullName(bufferedContainer) === containerName &&
+          (!container || isSameAgent(bufferedContainer, container))
+        ) {
           this.digestBufferStore.delete(bufferKey);
           evictedBufferedUpdate = true;
         }
@@ -1740,10 +1780,7 @@ class Trigger<
     // container has NO id — which is not the case for fresh containers — so the
     // ID-keyed entry above would miss. Adding the name key (watcher_name) makes
     // the add and lookup symmetric across the recreate boundary.
-    const nameKey =
-      container && typeof container.watcher === 'string' && container.watcher !== ''
-        ? fullName(container)
-        : undefined;
+    const nameKey = getContainerNameKey(container);
     if (nameKey && nameKey !== notificationKey) {
       this.recentlyAppliedContainerKeys.set(nameKey, Date.now());
       this.log.debug(`Added name-key ${nameKey} to recently-applied suppression set`);
@@ -2348,10 +2385,7 @@ class Trigger<
       }
       this.recentlyAppliedContainerKeys.set(idKey, Date.now());
       // Also add the name key — matches handleContainerUpdateAppliedEvent exactly.
-      const nameKey =
-        container && typeof container.watcher === 'string' && container.watcher !== ''
-          ? fullName(container)
-          : undefined;
+      const nameKey = getContainerNameKey(container);
       if (nameKey && nameKey !== idKey) {
         this.recentlyAppliedContainerKeys.set(nameKey, Date.now());
       }
@@ -2427,10 +2461,7 @@ class Trigger<
     // with a NEW Docker ID. The primary key resolves to that new ID, which was
     // never added to the suppression map — only the OLD ID and the name-key were.
     // So we must also probe the name-based key when the primary probe misses.
-    const nameKey =
-      typeof container.watcher === 'string' && container.watcher !== ''
-        ? fullName(container)
-        : undefined;
+    const nameKey = getContainerNameKey(container);
 
     const matchedKey = this.recentlyAppliedContainerKeys.has(primaryKey)
       ? primaryKey
@@ -2466,10 +2497,7 @@ class Trigger<
     // Also derive the name-based key so post-recreate containers (which arrive
     // with a NEW Docker ID that was never added to the set) still clear the
     // name-keyed suppression entry that was paired with the old ID on insert.
-    const nameKey =
-      typeof container.watcher === 'string' && container.watcher !== ''
-        ? fullName(container)
-        : undefined;
+    const nameKey = getContainerNameKey(container);
 
     const hasIdKey = this.recentlyAppliedContainerKeys.has(key);
     const hasNameKey = nameKey !== undefined && this.recentlyAppliedContainerKeys.has(nameKey);

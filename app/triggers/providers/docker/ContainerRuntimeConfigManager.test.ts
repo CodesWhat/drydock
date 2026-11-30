@@ -1253,6 +1253,93 @@ describe('ContainerRuntimeConfigManager', () => {
       );
     });
 
+    test('getHookLabelProvenance looks up the image for a container whose only provenance-checked label is a gate-off label', () => {
+      const manager = createManager();
+      const log = createHookLog();
+      const spec = {
+        Name: '/app',
+        Image: 'sha256:image-a',
+        Config: { Labels: { 'dd.security.gate': ' OFF ', 'dd.watch': 'true' } },
+      };
+
+      expect(manager.getHookLabelProvenance(spec, { Labels: { maintainer: 'x' } }, log)).toEqual({
+        sourceImageLabels: { maintainer: 'x' },
+      });
+      expect(manager.getHookLabelProvenance(spec, undefined, log)).toEqual({
+        sourceImageLabels: undefined,
+      });
+      expect(log.warn).toHaveBeenCalledTimes(1);
+      expect(log.warn.mock.calls[0][0]).toContain('dd.security.gate');
+    });
+
+    test('getHookLabelProvenance ignores a gate-on label', () => {
+      const manager = createManager();
+
+      expect(
+        manager.getHookLabelProvenance(
+          { Image: 'sha256:image-a', Config: { Labels: { 'dd.security.gate': 'on' } } },
+          undefined,
+          createHookLog(),
+        ),
+      ).toBeUndefined();
+    });
+
+    test('sanitizeImageInheritedHookLabels drops a gate-off label the source image carries', () => {
+      const manager = createManager();
+      const log = createHookLog();
+
+      expect(
+        manager.sanitizeImageInheritedHookLabels(
+          { 'dd.watch': 'true', 'dd.security.gate': 'off' },
+          { sourceImageLabels: { 'dd.security.gate': ' OFF ' } },
+          log,
+        ),
+      ).toEqual({ 'dd.watch': 'true' });
+      expect(log.info).toHaveBeenCalledWith(
+        'Dropping hook label dd.security.gate from cloned container spec: it comes from the image the container was created from, not from the container',
+      );
+    });
+
+    test('sanitizeImageInheritedHookLabels drops a gate-off label when provenance is unknown', () => {
+      const manager = createManager();
+
+      expect(
+        manager.sanitizeImageInheritedHookLabels(
+          { 'dd.security.gate': 'off' },
+          { sourceImageLabels: undefined },
+          createHookLog(),
+        ),
+      ).toEqual({});
+    });
+
+    test('sanitizeImageInheritedHookLabels keeps an operator gate-off label and any gate-on label', () => {
+      const manager = createManager();
+      const offLabels = { 'dd.security.gate': 'off' };
+      const onLabels = { 'dd.security.gate': 'on' };
+
+      expect(
+        manager.sanitizeImageInheritedHookLabels(
+          offLabels,
+          { sourceImageLabels: { 'dd.security.gate': 'on' } },
+          createHookLog(),
+        ),
+      ).toBe(offLabels);
+      expect(
+        manager.sanitizeImageInheritedHookLabels(
+          onLabels,
+          { sourceImageLabels: { 'dd.security.gate': 'on' } },
+          createHookLog(),
+        ),
+      ).toBe(onLabels);
+      expect(
+        manager.sanitizeImageInheritedHookLabels(
+          onLabels,
+          { sourceImageLabels: undefined },
+          createHookLog(),
+        ),
+      ).toBe(onLabels);
+    });
+
     test('sanitizeImageInheritedHookLabels returns the same labels when there is nothing to drop', () => {
       const manager = createManager();
       const labels = { 'dd.watch': 'true', 'dd.hook.pre': 'echo operator' };

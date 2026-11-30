@@ -3,21 +3,11 @@ import { type FSWatcher, watch as fsWatch } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import Joi from 'joi';
-import JoiCronExpression from 'joi-cron-expression';
+import joiCron from '../../../util/joi-cron.js';
 
-const joi = JoiCronExpression(Joi);
+const joi = joiCron(Joi);
 
-import debounceImport from 'just-debounce';
 import cron, { type ScheduledTask } from 'node-cron';
-
-type DebounceFn = <T extends (...args: any[]) => void>(
-  fn: T,
-  delay: number,
-  atStart?: boolean,
-  guarantee?: boolean,
-) => (...args: Parameters<T>) => void;
-const debounceModule = debounceImport as unknown as { default?: DebounceFn };
-const debounce: DebounceFn = debounceModule.default || (debounceImport as unknown as DebounceFn);
 
 import * as event from '../../../event/index.js';
 import type { Container, ContainerReport } from '../../../model/container.js';
@@ -26,6 +16,7 @@ import { getWatchContainerGauge } from '../../../prometheus/watcher.js';
 import type { ComponentConfiguration } from '../../../registry/Component.js';
 import { isObservationMode } from '../../../runtime/observation-mode.js';
 import * as storeContainer from '../../../store/container.js';
+import debounce from '../../../util/debounce.js';
 import { getErrorMessage } from '../../../util/error.js';
 import Watcher from '../../Watcher.js';
 import { resolveEffectiveContainerTagPolicy } from '../docker/container-init.js';

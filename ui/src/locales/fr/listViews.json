@@ -12,6 +12,8 @@
     "clear": "Effacer",
     "fromDateLabel": "Date de début",
     "toDateLabel": "Date de fin",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Page {page} sur {totalPages} ({total} entrées)",
       "previousPage": "Page précédente",
@@ -132,7 +134,12 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Code d'enregistrement d'agent créé",
+      "agent-enroll-code-revoked": "Code d'enregistrement d'agent révoqué",
+      "agent-enroll-code-consumed": "Code d'enregistrement d'agent utilisé",
+      "agent-enroll-code-expired": "Code d'enregistrement d'agent expiré",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Conteneur",
@@ -193,6 +200,14 @@
         "name": "Conteneur en boucle de redémarrage",
         "description": "Lorsqu'un conteneur surveillé plante et redémarre en boucle"
       },
+      "auth-abuse": {
+        "name": "Échecs de connexion répétés",
+        "description": "Lorsque des échecs de connexion verrouillent un compte ou une adresse source"
+      },
+      "agent-version-mismatch": {
+        "name": "Version d'agent différente",
+        "description": "Lorsqu'un agent distant se connecte avec une version différente de celle de ce contrôleur"
+      },
       "maturity-cleared": {
         "name": "Maturité effacée",
         "description": "Quand une mise à jour retenue par la politique de maturité devient applicable"
@@ -250,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "Impossible de démarrer l’analyse.",
+    "scanFailures": {
+      "title": "Échec de l’analyse de sécurité"
+    },
     "scanProgressUnavailable": "La progression de l’analyse est indisponible. Les analyses acceptées sont peut-être encore en cours. Actualisez les résultats avant de lancer une autre analyse.",
     "loadingVulnerabilityData": "Chargement des données de vulnérabilité...",
     "runtimeLoadError": "Impossible de charger l'état runtime de la sécurité",

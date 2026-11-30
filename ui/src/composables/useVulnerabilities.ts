@@ -43,6 +43,13 @@ export interface ImageSummary {
   registryUrl?: string;
 }
 
+export interface ScanFailure {
+  image: string;
+  containerIds: string[];
+  error: string;
+  failedAt: string;
+}
+
 export interface ImageSummaryWithVulns extends ImageSummary {
   vulns: Vulnerability[];
 }
@@ -101,6 +108,7 @@ type ParsedOverviewVulnerabilities = {
   imageContainerMap: Record<string, string[]>;
   updateSummaryMap: Record<string, UpdateScanSummary>;
   latestScanAt: string | null;
+  scanFailures: ScanFailure[];
 };
 
 interface VulnerabilityStateRefs {
@@ -110,6 +118,7 @@ interface VulnerabilityStateRefs {
   latestSecurityScanAt: Ref<string | null>;
   totalContainerCount: Ref<number>;
   scannedContainerCount: Ref<number>;
+  scanFailures: Ref<ScanFailure[]>;
 }
 
 interface FetchVulnerabilityStateRefs extends VulnerabilityStateRefs {
@@ -194,11 +203,21 @@ function parseOverviewVulnerabilities(
     }
   }
 
+  const scanFailures = (Array.isArray(overview.scanFailures) ? overview.scanFailures : []).map(
+    (failure) => ({
+      image: failure.image || 'unknown',
+      containerIds: normalizeContainerIds(failure.containerIds),
+      error: failure.error,
+      failedAt: failure.failedAt,
+    }),
+  );
+
   return {
     vulnerabilities,
     imageContainerMap,
     updateSummaryMap,
     latestScanAt,
+    scanFailures,
   };
 }
 
@@ -407,6 +426,7 @@ function applyOverviewToState(overview: VulnerabilityOverview, state: Vulnerabil
   state.containerIdsByImage.value = parsedOverview.imageContainerMap;
   state.updateScanSummaries.value = parsedOverview.updateSummaryMap;
   state.latestSecurityScanAt.value = parsedOverview.latestScanAt;
+  state.scanFailures.value = parsedOverview.scanFailures;
 }
 
 function clearVulnerabilityState(state: VulnerabilityStateRefs) {
@@ -414,6 +434,7 @@ function clearVulnerabilityState(state: VulnerabilityStateRefs) {
   state.containerIdsByImage.value = {};
   state.updateScanSummaries.value = {};
   state.latestSecurityScanAt.value = null;
+  state.scanFailures.value = [];
   state.totalContainerCount.value = 0;
   state.scannedContainerCount.value = 0;
 }
@@ -456,6 +477,7 @@ export function useVulnerabilities({
   const updateScanSummaries = ref<Record<string, UpdateScanSummary>>({});
   const totalContainerCount = ref(0);
   const scannedContainerCount = ref(0);
+  const scanFailures = ref<ScanFailure[]>([]);
 
   const showSecFilters = ref(false);
   const secFilterSeverity = ref('all');
@@ -500,6 +522,7 @@ export function useVulnerabilities({
     latestSecurityScanAt,
     totalContainerCount,
     scannedContainerCount,
+    scanFailures,
   };
 
   const fetchVulnerabilities = createFetchVulnerabilities(
@@ -519,6 +542,7 @@ export function useVulnerabilities({
     latestSecurityScanAt,
     totalContainerCount,
     scannedContainerCount,
+    scanFailures,
     showSecFilters,
     secFilterSeverity,
     secFilterFix,

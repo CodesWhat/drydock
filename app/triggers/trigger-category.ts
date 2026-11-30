@@ -20,9 +20,11 @@ export function getTriggerCategoryForType(type: string): TriggerCategory {
 }
 
 /**
- * CI dispatch adapters are notification-category for labels and API scopes,
- * but each run starts a real pipeline that builds whatever image it is told
- * about, so a caller must not be able to describe that container.
+ * CI dispatch adapters (githubdispatch, gitlabpipeline) are notification-category
+ * for labels and `dd.notification.*` scoping, but each run starts a real pipeline
+ * under Drydock's own integration credential that builds whatever image it is told
+ * about. A caller must not be able to describe that container, and a manual fire is
+ * not a message test.
  */
 const CI_DISPATCH_TRIGGER_TYPES = new Set(['githubdispatch', 'gitlabpipeline']);
 
@@ -32,6 +34,19 @@ const CI_DISPATCH_TRIGGER_TYPES = new Set(['githubdispatch', 'gitlabpipeline']);
  * action provider plus the CI dispatch adapters (GHSA-46pm-mm9q-xv3c).
  */
 export function isStoreBoundTriggerType(type: string): boolean {
+  return (
+    getTriggerCategoryForType(type) === 'action' ||
+    CI_DISPATCH_TRIGGER_TYPES.has(type.toLowerCase())
+  );
+}
+
+/**
+ * Does firing this trigger by hand need the action API scope
+ * (`containers:update`) rather than `triggers:test`? True for every action
+ * provider and for the CI dispatch adapters. Deliberately separate from
+ * {@link getTriggerCategoryForType}, which drives label scoping.
+ */
+export function requiresActionScope(type: string): boolean {
   return (
     getTriggerCategoryForType(type) === 'action' ||
     CI_DISPATCH_TRIGGER_TYPES.has(type.toLowerCase())
