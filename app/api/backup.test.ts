@@ -669,7 +669,7 @@ describe('Backup Router', () => {
         id: 'c1',
         name: 'nginx',
         watcher: 'local',
-        image: { registry: { name: 'hub' } },
+        image: { registry: { name: 'hub', url: 'https://registry.example/v2' } },
       };
 
       mockGetContainer.mockReturnValue(container);
@@ -696,15 +696,18 @@ describe('Backup Router', () => {
         stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
         recreateContainer: vi.fn().mockResolvedValue(undefined),
       };
+      const getAuthPull = vi.fn().mockResolvedValue({});
       mockGetState.mockReturnValue({
         trigger: { 'docker.local': mockTrigger },
-        registry: { hub: { getAuthPull: vi.fn().mockResolvedValue({}) } },
+        registry: { hub: { getAuthPull } },
       });
 
       const req = createMockRequest({ params: { id: 'c1' } });
       const res = createMockResponse();
       await handler(req, res);
 
+      // The credential lookup names the registry the pull is about to go to.
+      expect(getAuthPull).toHaveBeenCalledWith({ registryUrl: 'https://registry.example/v2' });
       expect(mockTrigger.pullImage).toHaveBeenCalledTimes(1);
       expect(mockTrigger.pullImage).toHaveBeenCalledWith(
         {},

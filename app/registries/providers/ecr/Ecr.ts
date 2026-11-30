@@ -27,6 +27,11 @@ interface EcrAuthTokenFetchEntry {
   promise: Promise<string | undefined>;
 }
 
+// Authority a private ECR credential may be sent to:
+// <account>.dkr.ecr[-fips].<region>.amazonaws.com[.cn], captured region.
+const PRIVATE_ECR_ORIGIN_HOST_PATTERN =
+  /^[a-z0-9-]+\.dkr\.ecr(?:-fips)?\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?$/;
+
 class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
   private privateEcrAuthTokenCache?: EcrAuthTokenCacheEntry;
 
@@ -158,6 +163,38 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
     return fetchEntry.promise;
   }
 
+  /**
+   * True only when the request about to carry the private ECR credential goes
+   * over HTTPS, on the default port and without userinfo, to an ECR registry
+   * host in the configured region. Judges the parsed URL of the real request,
+   * never the stored registry string or any text outside the authority.
+   */
+  isApprovedPrivateEcrRequestUrl(requestUrl: unknown): boolean {
+    if (typeof requestUrl !== 'string') {
+      return false;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(requestUrl);
+    } catch {
+      return false;
+    }
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+      return false;
+    }
+    const hostMatch = PRIVATE_ECR_ORIGIN_HOST_PATTERN.exec(parsed.hostname);
+    const configuredRegion = this.configuration.region?.toLowerCase();
+    return (
+      hostMatch !== null && configuredRegion !== undefined && hostMatch[1] === configuredRegion
+    );
+  }
+
+  isPublicGalleryUrl(value: unknown): boolean {
+    return (
+      typeof value === 'string' && this.getRegistryHostname(value) === ECR_PUBLIC_GALLERY_HOSTNAME
+    );
+  }
+
   async authenticate(image, requestOptions) {
     const requestOptionsWithAuth = {
       ...requestOptions,
@@ -165,21 +202,14 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
         ...(requestOptions?.headers || {}),
       },
     };
-    // Private registry
-    if (this.configuration.accesskeyid) {
-      const tokenValue = await this.fetchPrivateEcrAuthToken();
-      return this.authenticateBasic(
-        requestOptionsWithAuth,
-        requireAuthString(
-          tokenValue,
-          `Unable to authenticate registry ${this.getId()}: ECR authorization token is missing`,
-        ),
-      );
-
-      // Public ECR gallery
-    } else if (
-      this.getRegistryHostname(image?.registry?.url ?? '') === ECR_PUBLIC_GALLERY_HOSTNAME
-    ) {
+    // A configured private credential also counts as "credentialed" when the
+    // registry is picked, so public gallery images can land here too. Judge
+    // that by the real request host, never the stored registry string.
+    const isPublicGallery = this.configuration.accesskeyid
+      ? this.isPublicGalleryUrl(requestOptions?.url)
+      : this.isPublicGalleryUrl(image?.registry?.url);
+    if (isPublicGallery) {
+      // Public ECR gallery, anonymous bearer exchange
       return this.authenticateBearerFromAuthUrl(
         requestOptionsWithAuth,
         'https://public.ecr.aws/token/',
@@ -189,11 +219,45 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
         'https://public.ecr.aws',
       );
     }
+    // Private registry
+    if (this.configuration.accesskeyid) {
+      // Stored registry URLs can come from an enrolled agent, so bind the
+      // credential to the actual request origin before it is even fetched.
+      if (!this.isApprovedPrivateEcrRequestUrl(requestOptions?.url)) {
+        throw new Error(
+          `Unable to authenticate registry ${this.getId()}: request target is not an approved ECR registry origin`,
+        );
+      }
+      const tokenValue = await this.fetchPrivateEcrAuthToken();
+      return this.authenticateBasic(
+        requestOptionsWithAuth,
+        requireAuthString(
+          tokenValue,
+          `Unable to authenticate registry ${this.getId()}: ECR authorization token is missing`,
+        ),
+      );
+    }
     return this.withTlsRequestOptions(requestOptionsWithAuth);
   }
 
-  async getAuthPull() {
+  /**
+   * Pull credentials for the private ECR registry. Every caller must name the
+   * registry URL the credential is about to be sent to: it has to pass the same
+   * origin check as authenticate() before the credential is even fetched, and
+   * a missing target is refused. Stored registry URLs can be agent-reported or
+   * come from an image label, so the pull path can't be trusted by default.
+   * Public gallery pulls are anonymous and get no credential.
+   */
+  async getAuthPull(target?: { registryUrl?: unknown }) {
     if (this.configuration.accesskeyid) {
+      if (this.isPublicGalleryUrl(target?.registryUrl)) {
+        return undefined;
+      }
+      if (!this.isApprovedPrivateEcrRequestUrl(target?.registryUrl)) {
+        throw new Error(
+          `Unable to authenticate registry ${this.getId()}: pull target is not an approved ECR registry origin`,
+        );
+      }
       const tokenValue = requireAuthString(
         await this.fetchPrivateEcrAuthToken(),
         `Unable to authenticate registry ${this.getId()}: ECR authorization token is missing`,

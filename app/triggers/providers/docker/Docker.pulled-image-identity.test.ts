@@ -425,6 +425,34 @@ test('createTriggerContext defers signature verification to the post-pull gate',
   expect(context.deferSignatureVerification).toBe(true);
 });
 
+test('createTriggerContext names the container registry url when it fetches pull credentials', async () => {
+  vi.spyOn(docker, 'getCurrentContainer').mockResolvedValue({ inspect: vi.fn() });
+  vi.spyOn(docker, 'inspectContainer').mockResolvedValue({
+    Name: '/container-name',
+    Id: '123',
+    State: { Running: false },
+    Config: {},
+    HostConfig: {},
+  });
+  const getAuthPull = vi.fn().mockResolvedValue(undefined);
+  const registryState = mockGetState();
+  mockGetState.mockReturnValue({
+    ...registryState,
+    registry: {
+      hub: {
+        getAuthPull,
+        getImageFullName: (image, tagOrDigest) =>
+          `${image.registry.url}/${image.name}:${tagOrDigest}`,
+        normalizeImage: (image) => image,
+      },
+    },
+  });
+
+  await docker.createTriggerContext(createTriggerContainer(), createLogContainer());
+
+  expect(getAuthPull).toHaveBeenCalledWith({ registryUrl: 'my-registry' });
+});
+
 test('a registry retag after the pull cannot change what gets scanned or deployed', async () => {
   mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
   mockScanImageForVulnerabilities.mockResolvedValue(createSecurityScanResult());

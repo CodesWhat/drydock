@@ -639,4 +639,42 @@ describe('api/container/shared', () => {
       expect(resolveCurrentImageScanTarget(container, getName).scanImage).toBe('repo/app:latest');
     });
   });
+
+  describe('resolveContainerRegistryAuth', () => {
+    const logger = { log: { warn: vi.fn() }, sanitizeLogParam: (v: unknown) => String(v) };
+    const container = {
+      id: 'c1',
+      image: { registry: { name: 'ecr.private', url: 'https://attacker.example/v2' } },
+    } as never;
+
+    test('passes the container registry url so the registry can bind the credential to it', async () => {
+      const getAuthPull = vi.fn().mockResolvedValue({ username: 'u', password: 'p' });
+
+      await expect(
+        sharedModule.resolveContainerRegistryAuth(
+          container,
+          { 'ecr.private': { getAuthPull } },
+          logger,
+        ),
+      ).resolves.toEqual({ username: 'u', password: 'p' });
+      expect(getAuthPull).toHaveBeenCalledWith({ registryUrl: 'https://attacker.example/v2' });
+    });
+
+    test('returns undefined and logs when the registry refuses the target', async () => {
+      const getAuthPull = vi
+        .fn()
+        .mockRejectedValue(new Error('not an approved ECR registry origin'));
+
+      await expect(
+        sharedModule.resolveContainerRegistryAuth(
+          container,
+          { 'ecr.private': { getAuthPull } },
+          logger,
+        ),
+      ).resolves.toBeUndefined();
+      expect(logger.log.warn).toHaveBeenCalledWith(
+        expect.stringContaining('not an approved ECR registry origin'),
+      );
+    });
+  });
 });

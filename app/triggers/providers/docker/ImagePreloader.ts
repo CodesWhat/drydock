@@ -63,7 +63,7 @@ interface PreloadLog {
 }
 
 interface PreloadRegistry {
-  getAuthPull: () => Promise<unknown>;
+  getAuthPull: (target?: { registryUrl?: unknown }) => Promise<unknown>;
   getImageFullName: (image: Container['image'], tagOrDigest: string) => string;
 }
 
@@ -359,7 +359,7 @@ export default class ImagePreloader {
         // Cleanup or an operator removed it: the entry no longer describes the host.
         this.settle(container, candidate, { ...record, status: 'pending' });
       }
-      const auth = await registry.getAuthPull();
+      const auth = await registry.getAuthPull({ registryUrl: container.image.registry.url });
       await this.host.pullImage(dockerApi, auth, image, this.host.log);
       this.settle(container, candidate, { ...record, status: 'done' });
     } catch (error: unknown) {

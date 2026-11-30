@@ -1396,6 +1396,7 @@ describe('Dockercompose Trigger', () => {
   test('updateContainerWithCompose should fetch auth when runtime context provides newImage without auth', async () => {
     trigger.configuration.dryrun = false;
     const container = makeContainer({ name: 'nginx' });
+    (container as any).image.registry.url = 'https://registry.example/v2';
     const pullImageSpy = vi.spyOn(trigger, 'pullImage').mockResolvedValue();
     const resolveRegistryManagerSpy = vi.spyOn(trigger, 'resolveRegistryManager');
     const getNewImageFullNameSpy = vi.spyOn(trigger, 'getNewImageFullName');
@@ -1415,6 +1416,9 @@ describe('Dockercompose Trigger', () => {
     expect(resolveRegistryManagerSpy).not.toHaveBeenCalled();
     expect(getNewImageFullNameSpy).not.toHaveBeenCalled();
     expect(registryGetAuthPull).toHaveBeenCalledTimes(1);
+    expect(registryGetAuthPull).toHaveBeenCalledWith({
+      registryUrl: 'https://registry.example/v2',
+    });
     expect(pullImageSpy).toHaveBeenCalledWith(
       runtimeContext.dockerApi,
       { from: 'registry-auth' },

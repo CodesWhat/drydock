@@ -29,6 +29,11 @@ interface RegistryManifest {
   softwareVersion?: string;
 }
 
+/** The registry URL a pull credential is about to be sent to. */
+interface RegistryPullTarget {
+  registryUrl?: unknown;
+}
+
 export interface RegistryLookupOptions {
   usePollCycleCache?: boolean;
 }
@@ -1172,7 +1177,9 @@ class Registry<
    * @returns {}
    */
 
-  async getAuthPull(): Promise<{ username?: string; password?: string } | undefined> {
+  async getAuthPull(
+    _target?: RegistryPullTarget,
+  ): Promise<{ username?: string; password?: string } | undefined> {
     return undefined;
   }
 
