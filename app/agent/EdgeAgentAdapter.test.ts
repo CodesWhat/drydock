@@ -2077,6 +2077,16 @@ describe('EdgeAgentAdapter — frame dispatch additional paths', () => {
     expect(ws.close).not.toHaveBeenCalled();
   });
 
+  test('a frame that decodes to JSON null logs warn and returns without throwing', async () => {
+    const { adapter, ws } = createAdapter();
+    adapter.activate();
+
+    expect(() => ws.emit('message', 'null')).not.toThrow();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(ws.close).not.toHaveBeenCalled();
+  });
+
   test('dd:watch_container_response is logged at debug', async () => {
     const { adapter, ws } = createAdapter();
     adapter.activate();

@@ -1928,6 +1928,31 @@ describe('getImageManifestDigest', () => {
     );
   });
 
+  test('should throw descriptive error for schemaVersion 1 with v1Compatibility that is not a JSON object', async () => {
+    for (const v1Compatibility of ['null', '42', '"text"']) {
+      const registryMocked = createMockedRegistry();
+      registryMocked.callRegistry = () => ({
+        schemaVersion: 1,
+        history: [{ v1Compatibility }],
+      });
+      await expect(registryMocked.getImageManifestDigest(imageInput())).rejects.toThrow(
+        'Failed to parse schemaVersion 1 manifest v1Compatibility',
+      );
+    }
+  });
+
+  test('should treat a manifest list whose manifests field is not an array as having no manifests', async () => {
+    const registryMocked = createMockedRegistry();
+    registryMocked.callRegistry = () => ({
+      schemaVersion: 2,
+      mediaType: 'application/vnd.docker.distribution.manifest.list.v2+json',
+      manifests: {},
+    });
+    await expect(registryMocked.getImageManifestDigest(imageInput())).rejects.toThrow(
+      'Unexpected error; no manifest found',
+    );
+  });
+
   test('should throw descriptive error for schemaVersion 1 with missing history array', async () => {
     const registryMocked = createMockedRegistry();
     registryMocked.callRegistry = () => ({

@@ -32,8 +32,30 @@ function getLineIndentationAtOffset(text: string, offset: number) {
   return text.slice(lineStart, offset);
 }
 
-function getPreferredChildIndentation(parentIndentation: string) {
-  return `${parentIndentation}  `;
+const DEFAULT_INDENT_STEP = 2;
+
+function getServiceChildIndentation(
+  composeFileText: string,
+  composeDoc: ComposeDocument,
+  serviceValueNode: unknown,
+  serviceIndentation: string,
+) {
+  // Prefer the indentation the file already uses for this service's own keys.
+  if (yaml.isMap(serviceValueNode)) {
+    const firstChildKey = serviceValueNode.items[0]?.key as { range?: number[] } | undefined;
+    if (firstChildKey?.range) {
+      return getLineIndentationAtOffset(composeFileText, firstChildKey.range[0]);
+    }
+  }
+  // No children to copy: reuse the step between the services key and its entries.
+  const servicesKey = yaml.isMap(composeDoc.contents)
+    ? (getMapPairByKey(composeDoc.contents, 'services')?.key as { range?: number[] } | undefined)
+    : undefined;
+  const servicesIndentation = servicesKey?.range
+    ? getLineIndentationAtOffset(composeFileText, servicesKey.range[0])
+    : '';
+  const step = serviceIndentation.length - servicesIndentation.length;
+  return `${serviceIndentation}${' '.repeat(step > 0 ? step : DEFAULT_INDENT_STEP)}`;
 }
 
 function getMapPairByKey(
@@ -118,7 +140,12 @@ function buildComposeServiceImageTextEdit(
 
   const serviceKeyOffset = servicePair.key!.range![0];
   const serviceIndentation = getLineIndentationAtOffset(composeFileText, serviceKeyOffset);
-  const imageIndentation = getPreferredChildIndentation(serviceIndentation);
+  const imageIndentation = getServiceChildIndentation(
+    composeFileText,
+    composeDoc,
+    serviceValueNode,
+    serviceIndentation,
+  );
   const lineBreakOffset = composeFileText.indexOf('\n', serviceKeyOffset);
 
   if (lineBreakOffset >= 0) {
