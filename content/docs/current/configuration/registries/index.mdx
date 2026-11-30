@@ -98,6 +98,10 @@ The `dd.registry.lookup.image` container label redirects tag and manifest querie
 
 Un-prefixed images (e.g. `nginx:1.0`) now default to `docker.io` for the registry URL.
 
+### Credentials for security scans
+
+Registry credentials are only passed to Update Bouncer and SBOM scans when the configured registry serves the container's own registry host and port. If a container's registry came from a lookup label or an agent and doesn't match the registry named on it, the scan runs without credentials and Drydock logs a warning. For a `custom` registry the host and port must equal the configured `URL`; partial or lookalike URLs no longer match.
+
 ### Locally built images (base image updates)
 
 An image you build on the host and never push has no registry copy, so Drydock normally skips the registry lookup for it and reports no update. Set `dd.registry.lookup.image` to the upstream base you built from and Drydock looks that image up instead. The tag of your local image is treated as the base version it was built from (for example a local `myapp:1.25.0` built `FROM nginx:1.25.0` with `dd.registry.lookup.image=library/nginx`), so a newer tag of the base is reported as an update. The pin gate and strict floating-alias rules do not apply to these images, because there is no registry digest to compare against. `dd.tag.include`, `dd.tag.exclude` and `dd.tag.transform` still apply.

@@ -258,6 +258,7 @@ describe('api/webhooks/registry', () => {
     expect(mockRunRegistryWebhookDispatch).toHaveBeenCalledWith(
       expect.objectContaining({
         references: [{ image: 'library/nginx', tag: 'latest' }],
+        provider: 'dockerhub',
         containers: expect.any(Array),
         watchers: expect.any(Object),
         markContainerFresh: markContainerFreshForScheduledPollSkip,

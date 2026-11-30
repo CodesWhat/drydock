@@ -1388,6 +1388,7 @@ describe('Container Router', () => {
           hub: {
             getImageFullName: vi.fn(() => 'my-registry/test/app:1.2.3'),
             getAuthPull: vi.fn(async () => ({ username: 'user', password: 'token' })),
+            match: vi.fn(() => true),
           },
         },
       });
@@ -1804,6 +1805,7 @@ describe('Container Router', () => {
           hub: {
             getImageFullName: vi.fn((image, tag) => `my-registry/${image.name}:${tag}`),
             getAuthPull: vi.fn(async () => ({ username: 'user', password: 'token' })),
+            match: vi.fn(() => true),
           },
         },
       });
@@ -1860,6 +1862,7 @@ describe('Container Router', () => {
           hub: {
             getImageFullName: vi.fn((image, tag) => `my-registry/${image.name}:${tag}`),
             getAuthPull: vi.fn(async () => ({ username: 'user', password: 'token' })),
+            match: vi.fn(() => true),
           },
         },
       });
@@ -1913,6 +1916,7 @@ describe('Container Router', () => {
           hub: {
             getImageFullName: vi.fn((image, tag) => `my-registry/${image.name}:${tag}`),
             getAuthPull: vi.fn(async () => ({ username: 'user', password: 'token' })),
+            match: vi.fn(() => true),
           },
         },
       });
@@ -1957,6 +1961,7 @@ describe('Container Router', () => {
           hub: {
             getImageFullName: vi.fn((image, tag) => `my-registry/${image.name}:${tag}`),
             getAuthPull: vi.fn(async () => ({ username: 'user', password: 'token' })),
+            match: vi.fn(() => true),
           },
         },
       });
@@ -2211,6 +2216,7 @@ describe('Container Router', () => {
           hub: {
             getImageFullName: vi.fn((image, tag) => `my-registry/${image.name}:${tag}`),
             getAuthPull: vi.fn(async () => ({ username: 'user', password: 'token' })),
+            match: vi.fn(() => true),
           },
         },
       });

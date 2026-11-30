@@ -8,6 +8,7 @@ type RegistryAuth = { username?: string; password?: string };
 interface RegistryComponentLike {
   getImageFullName?: (image: ContainerImage, tagOrDigest: string) => string;
   getAuthPull?: () => Promise<RegistryAuth | undefined>;
+  match?: (image: ContainerImage) => boolean;
 }
 
 interface ObjectWithDetails {
@@ -256,6 +257,20 @@ export function resolveCurrentImageScanTarget(
   return { displayImage, scanImage };
 }
 
+function registryComponentServesImage(
+  component: RegistryComponentLike,
+  image: ContainerImage,
+): boolean {
+  if (typeof component.match !== 'function') {
+    return false;
+  }
+  try {
+    return component.match(image) === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function resolveContainerRegistryAuth(
   container: Container,
   registryState: Record<string, RegistryComponentLike>,
@@ -270,6 +285,21 @@ export async function resolveContainerRegistryAuth(
   try {
     const containerRegistry = registryState[container.image.registry.name];
     if (containerRegistry && typeof containerRegistry.getAuthPull === 'function') {
+      // The scanner contacts the registry named by `image.registry.url`, while the
+      // credential comes from the component named by `image.registry.name`. Agent
+      // inventory and lookup mirrors can set the two independently, so only hand
+      // the credential over when that component actually serves the deployment
+      // registry. Anything it cannot vouch for scans anonymously.
+      if (!registryComponentServesImage(containerRegistry, container.image)) {
+        log.warn(
+          `Registry "${sanitizeLogParam(
+            container.image.registry.name,
+          )}" does not serve the image registry for container ${sanitizeLogParam(
+            container.id,
+          )}; scanning without registry credentials`,
+        );
+        return undefined;
+      }
       return await containerRegistry.getAuthPull();
     }
   } catch (error: unknown) {

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import Acr from '../../registries/providers/acr/Acr.js';
 import {
   _resetContainerScanStateForTesting,
   beginContainerScan,
@@ -14,6 +15,7 @@ import {
   redactContainersRuntimeEnv,
   redactRuntimeDetailsForStorage,
   resolveContainerImageFullName,
+  resolveContainerRegistryAuth,
   resolveCurrentImageScanTarget,
   toApiContainer,
   toApiContainers,
@@ -638,5 +640,106 @@ describe('api/container/shared', () => {
       const container = { image: { tag: { value: 'latest' } } } as never;
       expect(resolveCurrentImageScanTarget(container, getName).scanImage).toBe('repo/app:latest');
     });
+  });
+});
+
+describe('resolveContainerRegistryAuth', () => {
+  const deps = () => ({
+    log: { warn: vi.fn() },
+    sanitizeLogParam: (value: unknown) => String(value),
+  });
+  const makeAcr = () => {
+    const acr = new Acr();
+    acr.configuration = {
+      clientid: 'acr-client',
+      clientsecret: 'acr-secret',
+    } as never;
+    return acr;
+  };
+  const makeContainer = (registry: { name: string; url: string }) =>
+    ({
+      id: 'c1',
+      image: { registry, name: 'team/app', tag: { value: '1.0.0' } },
+    }) as never;
+
+  test('returns the credential when the registry component owns the deployment registry', async () => {
+    const acr = makeAcr();
+    const container = makeContainer({ name: 'acr.prod', url: 'myreg.azurecr.io' });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { 'acr.prod': acr }, deps()),
+    ).resolves.toEqual({ username: 'acr-client', password: 'acr-secret' });
+  });
+
+  test('withholds the credential when the stored registry URL belongs to another host', async () => {
+    const acr = makeAcr();
+    const getAuthPull = vi.spyOn(acr, 'getAuthPull');
+    const dependencies = deps();
+    const container = makeContainer({ name: 'acr.prod', url: 'https://attacker.example/v2' });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { 'acr.prod': acr }, dependencies),
+    ).resolves.toBeUndefined();
+    expect(getAuthPull).not.toHaveBeenCalled();
+    expect(dependencies.log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('does not serve the image registry'),
+    );
+  });
+
+  test('withholds the credential when a lookalike host only embeds the provider domain', async () => {
+    const acr = makeAcr();
+    const container = makeContainer({
+      name: 'acr.prod',
+      url: 'myreg.azurecr.io.attacker.example',
+    });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { 'acr.prod': acr }, deps()),
+    ).resolves.toBeUndefined();
+  });
+
+  test('withholds the credential when the component cannot report which registry it serves', async () => {
+    const getAuthPull = vi.fn(async () => ({ username: 'u', password: 'p' }));
+    const container = makeContainer({ name: 'bare', url: 'myreg.azurecr.io' });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { bare: { getAuthPull } }, deps()),
+    ).resolves.toBeUndefined();
+    expect(getAuthPull).not.toHaveBeenCalled();
+  });
+
+  test('withholds the credential when the component match check throws', async () => {
+    const getAuthPull = vi.fn(async () => ({ username: 'u', password: 'p' }));
+    const match = vi.fn(() => {
+      throw new Error('bad url');
+    });
+    const container = makeContainer({ name: 'broken', url: 'myreg.azurecr.io' });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { broken: { getAuthPull, match } }, deps()),
+    ).resolves.toBeUndefined();
+    expect(getAuthPull).not.toHaveBeenCalled();
+  });
+
+  test('returns undefined when no registry component is registered under the name', async () => {
+    const container = makeContainer({ name: 'missing', url: 'myreg.azurecr.io' });
+
+    await expect(resolveContainerRegistryAuth(container, {}, deps())).resolves.toBeUndefined();
+  });
+
+  test('logs and returns undefined when the credential lookup fails', async () => {
+    const dependencies = deps();
+    const failing = {
+      match: () => true,
+      getAuthPull: async () => {
+        throw new Error('vault down');
+      },
+    };
+    const container = makeContainer({ name: 'failing', url: 'myreg.azurecr.io' });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { failing }, dependencies),
+    ).resolves.toBeUndefined();
+    expect(dependencies.log.warn).toHaveBeenCalledWith(expect.stringContaining('vault down'));
   });
 });

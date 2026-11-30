@@ -8,6 +8,11 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Registry credentials are now bound to the registry they belong to. Update Bouncer, SBOM and fast-lane scans only receive a registry credential when the configured registry serves the image's own host and port, and a `custom` registry matches by host and port instead of a URL substring. A container whose registry comes from an agent or a lookup label and doesn't match scans without credentials.
+- Registry webhooks are now scoped to the provider that authenticated them. A payload only refreshes containers on that provider's registries, matched by registry host and repository path, so an equal repository path on another registry is no longer rechecked and no longer counted in the response.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

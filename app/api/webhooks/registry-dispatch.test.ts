@@ -98,7 +98,7 @@ describe('findContainersForImageReferences', () => {
     expect(findContainersForImageReferences([createContainer() as any], [])).toEqual([]);
   });
 
-  test('handles malformed or non-string registry hosts and still matches by image name', () => {
+  test('does not match a container whose registry host is malformed or not a string', () => {
     const containers = [
       createContainer({
         id: 'malformed-registry',
@@ -111,10 +111,20 @@ describe('findContainersForImageReferences', () => {
         },
       }),
       createContainer({
-        id: 'missing-name',
+        id: 'non-string-registry',
         image: {
           registry: {
             url: 42,
+          },
+          name: 'library/nginx',
+          tag: { value: 'latest' },
+        },
+      }),
+      createContainer({
+        id: 'missing-name',
+        image: {
+          registry: {
+            url: 'https://registry-1.docker.io/v2',
           },
           tag: { value: 'latest' },
         },
@@ -125,7 +135,7 @@ describe('findContainersForImageReferences', () => {
       { image: 'docker.io/library/nginx', tag: 'latest' },
     ]);
 
-    expect(matches.map((container) => container.id)).toStrictEqual(['malformed-registry']);
+    expect(matches).toStrictEqual([]);
   });
 
   test('normalizes bare registry hosts when protocol is missing', () => {
@@ -149,40 +159,218 @@ describe('findContainersForImageReferences', () => {
     expect(matches.map((container) => container.id)).toStrictEqual(['bare-host']);
   });
 
-  test('handles registry host fallback branches for unusual URL inputs', () => {
+  test('treats a container without a registry url as Docker Hub', () => {
     const containers = [
       createContainer({
-        id: 'file-url-host-fallback',
+        id: 'no-url',
+        image: { registry: {}, name: 'library/nginx', tag: { value: 'latest' } },
+      }),
+      createContainer({
+        id: 'blank-url',
+        image: { registry: { url: ' ' }, name: 'library/nginx', tag: { value: 'latest' } },
+      }),
+    ];
+
+    const matches = findContainersForImageReferences(containers as any, [
+      { image: 'nginx', tag: 'latest' },
+    ]);
+
+    expect(matches.map((container) => container.id)).toStrictEqual(['no-url', 'blank-url']);
+  });
+
+  test('does not match containers whose registry host cannot be resolved', () => {
+    const containers = [
+      createContainer({
+        id: 'file-url',
         image: {
-          registry: {
-            url: 'file:///tmp',
-          },
+          registry: { url: 'file:///tmp' },
           name: 'library/nginx',
           tag: { value: 'latest' },
         },
       }),
       createContainer({
-        id: 'slash-host-fallback',
+        id: 'empty-authority',
         image: {
-          registry: {
-            url: 'https:///',
-          },
+          registry: { url: 'https:///' },
           name: 'library/nginx',
           tag: { value: 'latest' },
         },
       }),
     ];
 
-    const matches = findContainersForImageReferences(containers as any, [
-      { image: 'library/nginx', tag: 'latest' },
-    ]);
+    expect(
+      findContainersForImageReferences(containers as any, [
+        { image: 'library/nginx', tag: 'latest' },
+      ]),
+    ).toStrictEqual([]);
+  });
 
-    expect(matches.map((container) => container.id)).toStrictEqual([
-      'file-url-host-fallback',
-      'slash-host-fallback',
-    ]);
+  describe('registry origin binding', () => {
+    const hubContainer = createContainer({
+      id: 'hub',
+      image: imageOn('https://registry-1.docker.io/v2', 'acme/app'),
+    });
+    const ghcrContainer = createContainer({
+      id: 'ghcr',
+      image: imageOn('https://ghcr.io', 'acme/app'),
+    });
+    const quayContainer = createContainer({
+      id: 'quay',
+      image: imageOn('https://quay.io', 'acme/app'),
+    });
+    const acrContainer = createContainer({
+      id: 'acr',
+      image: imageOn('https://myreg.azurecr.io/v2', 'acme/app'),
+    });
+    const ecrContainer = createContainer({
+      id: 'ecr',
+      image: imageOn('123456789012.dkr.ecr.us-east-1.amazonaws.com', 'acme/app'),
+    });
+    const harborContainer = createContainer({
+      id: 'harbor',
+      image: imageOn('https://harbor.example.com:8443', 'acme/app'),
+    });
+    const all = [
+      hubContainer,
+      ghcrContainer,
+      quayContainer,
+      acrContainer,
+      ecrContainer,
+      harborContainer,
+    ] as any[];
+    const ids = (matches: Array<{ id: string }>) => matches.map((container) => container.id);
+
+    test('equal repository paths on another registry are not matched without a provider', () => {
+      expect(ids(findContainersForImageReferences(all, [{ image: 'acme/app', tag: '1' }]))).toEqual(
+        ['hub'],
+      );
+      expect(
+        ids(findContainersForImageReferences(all, [{ image: 'ghcr.io/acme/app', tag: '1' }])),
+      ).toEqual(['ghcr']);
+    });
+
+    test('a Docker Hub webhook cannot refresh an equal path on another registry', () => {
+      expect(
+        ids(findContainersForImageReferences(all, [{ image: 'acme/app', tag: '1' }], 'dockerhub')),
+      ).toEqual(['hub']);
+    });
+
+    test('a GHCR webhook only reaches ghcr.io', () => {
+      expect(
+        ids(findContainersForImageReferences(all, [{ image: 'acme/app', tag: '1' }], 'ghcr')),
+      ).toEqual(['ghcr']);
+    });
+
+    test('a Quay webhook only reaches quay.io', () => {
+      expect(
+        ids(findContainersForImageReferences(all, [{ image: 'acme/app', tag: '1' }], 'quay')),
+      ).toEqual(['quay']);
+    });
+
+    test('an ACR webhook reaches azurecr.io registries only', () => {
+      expect(
+        ids(findContainersForImageReferences(all, [{ image: 'acme/app', tag: '1' }], 'acr')),
+      ).toEqual(['acr']);
+    });
+
+    test('an ECR webhook reaches AWS registries only', () => {
+      expect(
+        ids(findContainersForImageReferences(all, [{ image: 'acme/app', tag: '1' }], 'ecr')),
+      ).toEqual(['ecr']);
+      const publicGallery = createContainer({
+        id: 'gallery',
+        image: imageOn('public.ecr.aws', 'acme/app'),
+      });
+      expect(
+        ids(
+          findContainersForImageReferences(
+            [publicGallery as any],
+            [{ image: 'acme/app', tag: '1' }],
+            'ecr',
+          ),
+        ),
+      ).toEqual(['gallery']);
+    });
+
+    test('a Harbor webhook reaches self-hosted registries, not the public providers', () => {
+      expect(
+        ids(findContainersForImageReferences(all, [{ image: 'acme/app', tag: '1' }], 'harbor')),
+      ).toEqual(['harbor']);
+    });
+
+    test.each([
+      ['dockerhub', 'ghcr.io/acme/app'],
+      ['dockerhub', 'quay.io/acme/app'],
+      ['ghcr', 'docker.io/acme/app'],
+      ['quay', 'ghcr.io/acme/app'],
+      ['acr', 'myreg.example.com/acme/app'],
+      ['ecr', 'myreg.azurecr.io/acme/app'],
+      ['harbor', 'ghcr.io/acme/app'],
+    ] as const)('a %s webhook claiming %s is dropped', (provider, image) => {
+      expect(findContainersForImageReferences(all, [{ image, tag: '1' }], provider)).toEqual([]);
+    });
+
+    test('an explicit host inside the provider policy is honoured', () => {
+      expect(
+        ids(
+          findContainersForImageReferences(
+            all,
+            [{ image: 'myreg.azurecr.io/acme/app', tag: '1' }],
+            'acr',
+          ),
+        ),
+      ).toEqual(['acr']);
+      expect(
+        ids(
+          findContainersForImageReferences(
+            all,
+            [{ image: 'harbor.example.com:8443/acme/app', tag: '1' }],
+            'harbor',
+          ),
+        ),
+      ).toEqual(['harbor']);
+    });
+
+    test('a port mismatch on the same host does not match', () => {
+      expect(
+        findContainersForImageReferences(
+          all,
+          [{ image: 'harbor.example.com:9000/acme/app', tag: '1' }],
+          'harbor',
+        ),
+      ).toEqual([]);
+    });
+
+    test('references carrying tags or digests are matched by repository', () => {
+      expect(
+        ids(
+          findContainersForImageReferences(
+            all,
+            [
+              { image: 'ghcr.io/acme/app:1.2.3', tag: '1' },
+              { image: 'quay.io/acme/app@sha256:abc', tag: '1' },
+            ],
+            undefined,
+          ),
+        ),
+      ).toEqual(['ghcr', 'quay']);
+    });
+
+    test('an explicit host that is not a valid authority is dropped', () => {
+      expect(
+        findContainersForImageReferences(all, [{ image: 'bad_host.:/acme/app', tag: '1' }]),
+      ).toEqual([]);
+    });
+
+    test('a blank reference never matches', () => {
+      expect(findContainersForImageReferences(all, [{ image: '  ', tag: '1' }])).toEqual([]);
+    });
   });
 });
+
+function imageOn(url: string, name: string) {
+  return { registry: { url }, name, tag: { value: '1.0.0' } };
+}
 
 describe('runRegistryWebhookDispatch', () => {
   beforeEach(() => {
@@ -239,6 +427,30 @@ describe('runRegistryWebhookDispatch', () => {
       checksFailed: 1,
       watchersMissing: 0,
     });
+  });
+
+  test('a provider-scoped webhook triggers no check on another registry with the same path', async () => {
+    const hubContainer = createContainer({
+      id: 'hub',
+      image: imageOn('https://registry-1.docker.io/v2', 'acme/app'),
+    });
+    const ghcrContainer = createContainer({
+      id: 'ghcr',
+      image: imageOn('https://ghcr.io', 'acme/app'),
+    });
+    const watcher = { watchContainer: vi.fn().mockResolvedValue(undefined) };
+
+    const result = await runRegistryWebhookDispatch({
+      references: [{ image: 'acme/app', tag: 'latest' }],
+      provider: 'dockerhub',
+      containers: [hubContainer as any, ghcrContainer as any],
+      watchers: { 'docker.local': watcher as any },
+      markContainerFresh: vi.fn(),
+    });
+
+    expect(watcher.watchContainer).toHaveBeenCalledTimes(1);
+    expect(watcher.watchContainer).toHaveBeenCalledWith(hubContainer);
+    expect(result.containersMatched).toBe(1);
   });
 
   test('routes a container from a file watcher to the file watcher', async () => {

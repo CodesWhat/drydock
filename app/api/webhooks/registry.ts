@@ -97,6 +97,7 @@ async function processRegistryWebhook(req: Request, res: Response, expectedProvi
 
   const dispatchResult = await runRegistryWebhookDispatch({
     references: parseResult.references,
+    provider: parseResult.provider,
     containers: storeContainer.getContainers({}),
     watchers: registry.getState().watcher,
     markContainerFresh: markContainerFreshForScheduledPollSkip,
