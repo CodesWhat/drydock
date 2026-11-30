@@ -29,6 +29,7 @@ import {
   createAuthenticatedRouteRateLimitKeyGenerator,
   isIdentityAwareRateLimitKeyingEnabled,
 } from './rate-limit-key.js';
+import { refuseAnonymousEnrollment } from './anonymous-enrollment.js';
 import { refuseRecoveryAssuranceSession } from './recovery-assurance.js';
 import { SESSION_ONLY, scoped } from './route-scopes.js';
 
@@ -304,12 +305,19 @@ function describeWrite(outcome: ConfigWriteOutcome): string {
  * for every write, instead of a list of sections, is a rule that does not have
  * to be kept in step as sections gain secrets.
  *
+ * Anonymous access is refused for the same reason, and for every section: an
+ * `auth` account written into the file outlives the anonymous access that
+ * created it, as do the other secrets above.
+ *
  * Every handler that writes the file asks this first, before it reads the
  * section name or the body: the refusal is about who is asking. The reads do
  * not ask.
  */
 function refuseConfigurationWrite(req: PrincipalCarrier, res: Response): boolean {
-  return refuseRecoveryAssuranceSession(req, res, 'change the configuration file');
+  return (
+    refuseAnonymousEnrollment(req, res, 'change the configuration file') ||
+    refuseRecoveryAssuranceSession(req, res, 'change the configuration file')
+  );
 }
 
 const logger = log.child({ component: 'api-config' });
