@@ -16,7 +16,7 @@ interface ProviderHostPolicy {
 }
 
 /** The part of a registry component the origin policy relies on. */
-export interface RegistryOriginComponent {
+interface RegistryOriginComponent {
   type?: string;
   match?: (image: { registry: { url: string } }) => boolean;
 }
