@@ -14,10 +14,10 @@ const BRIDGE_REQUEST_TIMEOUT_REASON = 'request-timeout';
  * nothing in time (a dropped link, a restarting agent). Controller-observed,
  * so it carries no word on what Docker did.
  */
-export const AGENT_RESPONSE_TIMEOUT_CODE = 'response_timeout';
+const AGENT_RESPONSE_TIMEOUT_CODE = 'response_timeout';
 
 /** The `reason` PortwingDockerBridge puts in the JSON body of its 504 for a controller-side timeout. */
-export const BRIDGE_RESPONSE_TIMEOUT_REASON = 'response-timeout';
+const BRIDGE_RESPONSE_TIMEOUT_REASON = 'response-timeout';
 
 /** Portwing's stable code on an `error` frame or `stream_end` for a request the agent cancelled. */
 export const AGENT_REQUEST_CANCELLED_CODE = 'cancelled';
