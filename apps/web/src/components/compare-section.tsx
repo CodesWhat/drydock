@@ -40,7 +40,7 @@ const featureRows: FeatureRow[] = [
     drydock: "no",
     wud: "yes",
     arcane: "yes",
-    portainer: "yes",
+    portainer: "partial",
   },
 ];
 

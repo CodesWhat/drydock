@@ -114,7 +114,10 @@ test("homepage comparison covers WUD, Arcane and Portainer with no archived tool
     source,
     /label: "Lifecycle hooks \(pre\/post\)",\s*drydock: "yes",\s*wud: "yes",\s*arcane: "partial",\s*portainer: "no"/,
   );
-  assert.match(source, /label: "RBAC \/ multi-user roles \(Drydock: planned for v1\.9\)"/);
+  assert.match(
+    source,
+    /label: "RBAC \/ multi-user roles \(Drydock: planned for v1\.9\)",\s*drydock: "no",\s*wud: "yes",\s*arcane: "yes",\s*portainer: "partial"/,
+  );
 });
 
 test("homepage comparison leaves migration and not-yet-supported detail to the comparison pages", () => {

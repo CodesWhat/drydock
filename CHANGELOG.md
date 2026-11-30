@@ -8,6 +8,15 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Documentation
+
+- The homepage comparison table now compares Drydock with WUD, Arcane and Portainer instead of WUD, Diun and Watchtower, and lists RBAC as planned for v1.9. The README update-managers table no longer has the archived Watchtower column (all translations). The site's Watchtower comparison page, footer link and compare matrix row stay.
+
+### Build maintenance
+
+- Release signing now pins cosign v3.0.6 for image signatures. The cosign v3.1.4 default pulled in by the installer bump wrote Docker Hub signatures that the verify step could not find ([#1703](https://github.com/CodesWhat/drydock/pull/1703)).
+- CI and quality upkeep: the secrets scan ignores fake fixture keys ([#1701](https://github.com/CodesWhat/drydock/pull/1701)).
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
@@ -36,7 +45,6 @@ This candidate includes every rc.1 change. It adds image preloading for held upd
 
 ### Documentation
 
-- The homepage comparison table now compares Drydock with WUD, Arcane and Portainer instead of WUD, Diun and Watchtower, and lists RBAC as planned for v1.9. The Watchtower comparison page and its footer and matrix entries stay.
 - Refreshed the README and docs for 1.9: the trigger count is 23 with the GitHub Dispatch and GitLab Pipeline providers, the roadmap rows list RBAC and required upgrade stops under v1.9.0, and the Biome badge is 2.6. Fixed the broken cleanup Images link and the ContainerForge link, removed the retired `DD_TRIGGER_*` and `dd.trigger.*` rows from the live reference, documented `result.updateCandidates` and the totp-factor `managementAllowed` field, and added the combined `/api/v1/triggers` and bundled Trivy/cosign entries to the deprecation schedule ([#1693](https://github.com/CodesWhat/drydock/pull/1693)).
 - Added a Turkish README translation, `README.tr.md`, linked from the other READMEs. Thanks to @Burakceliks ([#1697](https://github.com/CodesWhat/drydock/pull/1697)).
 - Website docs for archived versions (v1.8, v1.7 and older) now canonicalise to themselves and are no longer disallowed in `robots.txt`, so searchers on the stable release land on docs that match it. Pages for lines with no GA release (v1.9, v1.8) show a pre-release notice linking to the matching v1.7 page, or the v1.7 docs root when there isn't one, and the structured-data `softwareHelp` now points at the stable docs. The 404 page also gets its own Twitter card, and docs and 404 share images carry dimensions, alt text and `og:locale` ([#1696](https://github.com/CodesWhat/drydock/pull/1696)).
@@ -44,8 +52,7 @@ This candidate includes every rc.1 change. It adds image preloading for held upd
 ### Build maintenance
 
 - Refresh reviewed dependencies, including Biome 2.6.8, Vite 8.3.8, ws 8.23.0, fast-xml-parser 5.12.1 and Playwright 1.65.1 with its matching browser image, plus verified GitHub Action pins ([#1673](https://github.com/CodesWhat/drydock/pull/1673), [#1674](https://github.com/CodesWhat/drydock/pull/1674), [#1675](https://github.com/CodesWhat/drydock/pull/1675), [#1676](https://github.com/CodesWhat/drydock/pull/1676)).
-- Release signing now pins cosign v3.0.6 for image signatures. The cosign v3.1.4 default pulled in by the installer bump wrote Docker Hub signatures that the verify step could not find ([#1703](https://github.com/CodesWhat/drydock/pull/1703)).
-- CI and quality upkeep: CodeQL now scans the GitHub Actions workflows, translation publishing no longer rewrites history, Codecov comparisons pass when the base has no report, the Portwing fleet soak follows Portwing 1.4 backpressure, the secrets scan ignores fake fixture keys, and auth, agent limiter, webhook and liveness tests are hardened ([#1664](https://github.com/CodesWhat/drydock/pull/1664), [#1665](https://github.com/CodesWhat/drydock/pull/1665), [#1679](https://github.com/CodesWhat/drydock/pull/1679), [#1681](https://github.com/CodesWhat/drydock/pull/1681), [#1683](https://github.com/CodesWhat/drydock/pull/1683), [#1701](https://github.com/CodesWhat/drydock/pull/1701)).
+- CI and quality upkeep: CodeQL now scans the GitHub Actions workflows, translation publishing no longer rewrites history, Codecov comparisons pass when the base has no report, the Portwing fleet soak follows Portwing 1.4 backpressure, and auth, agent limiter, webhook and liveness tests are hardened ([#1664](https://github.com/CodesWhat/drydock/pull/1664), [#1665](https://github.com/CodesWhat/drydock/pull/1665), [#1679](https://github.com/CodesWhat/drydock/pull/1679), [#1681](https://github.com/CodesWhat/drydock/pull/1681), [#1683](https://github.com/CodesWhat/drydock/pull/1683)).
 
 ## [1.9.0-rc.1] - 2026-11-20
 
