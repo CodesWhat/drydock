@@ -1,4 +1,5 @@
 import BaseRegistry, { type BaseRegistryConfiguration } from '../../BaseRegistry.js';
+import { getRegistryAuthority } from '../shared/registryAuthority.js';
 import { getSelfHostedBasicConfigurationSchema } from '../shared/selfHostedBasicConfigurationSchema.js';
 
 export interface CustomRegistryConfiguration extends BaseRegistryConfiguration {
@@ -22,12 +23,20 @@ class Custom<
   }
 
   /**
-   * Return true if image has no registry url.
+   * Return true when the image registry is the configured registry, compared by
+   * host and port. A substring comparison would let a partial or lookalike URL
+   * claim this registry and its credentials.
    * @param image the image
    * @returns {boolean}
    */
   match(image) {
-    return this.configuration.url.includes(image.registry.url);
+    const configuredUrl = this.configuration?.url;
+    const imageUrl = image?.registry?.url;
+    if (typeof configuredUrl !== 'string' || typeof imageUrl !== 'string') {
+      return false;
+    }
+    const configuredAuthority = getRegistryAuthority(configuredUrl);
+    return configuredAuthority !== '' && configuredAuthority === getRegistryAuthority(imageUrl);
   }
 
   /**

@@ -1,6 +1,7 @@
 import { i18n } from '../boot/i18n';
 import type { ApiComponentResponse } from '../types/api';
 import { extractCollectionData, readJsonResponse } from '../utils/api';
+import { redactUrlCredentialsDeep } from '../utils/url-credentials';
 import { withLastKnown } from './last-known';
 
 /**
@@ -82,7 +83,7 @@ function getRegistryProviderColor(provider: string) {
  * @returns {Promise<unknown>}
  */
 async function getAllRegistries() {
-  return withLastKnown('registries', async () => {
+  const registries = await withLastKnown('registries', async () => {
     const response = await fetch('/api/v1/registries', { credentials: 'include' });
     if (!response.ok) {
       throw new Error(
@@ -90,8 +91,10 @@ async function getAllRegistries() {
       );
     }
     const payload = await readJsonResponse(response);
-    return extractCollectionData<ApiComponentResponse>(payload);
+    return redactUrlCredentialsDeep(extractCollectionData<ApiComponentResponse>(payload));
   });
+  // A copy saved by an earlier build can still carry URL credentials.
+  return redactUrlCredentialsDeep(registries);
 }
 
 function buildRegistryDetailPath({ type, name, agent }: RegistryDetailPathOptions) {
@@ -110,7 +113,7 @@ async function getRegistry({ type, name, agent }: RegistryDetailPathOptions) {
   if (!response.ok) {
     throw new Error(`Failed to get registry: ${response.statusText}`);
   }
-  return readJsonResponse<ApiComponentResponse>(response);
+  return redactUrlCredentialsDeep(await readJsonResponse<ApiComponentResponse>(response));
 }
 
 export { getAllRegistries, getRegistry, getRegistryProviderColor, getRegistryProviderIcon };

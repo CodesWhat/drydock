@@ -246,6 +246,7 @@ type ContainerUpdateExecutorDependencies = {
     auth: unknown,
     newImage: string,
     logContainer: ContainerUpdateLogger,
+    container?: ContainerForUpdate,
   ) => Promise<void>;
   cloneContainer: (
     currentContainerSpec: ContainerSpecLike,
@@ -879,7 +880,7 @@ class ContainerUpdateExecutor {
     }
 
     try {
-      await this.pullImage(dockerApi, auth, newImage, logContainer);
+      await this.pullImage(dockerApi, auth, newImage, logContainer, container);
     } catch (pullError: unknown) {
       updateOperationStore.markOperationTerminal(operation.id, {
         status: 'failed',

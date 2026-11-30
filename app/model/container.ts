@@ -220,6 +220,11 @@ export interface ContainerUpdateOperationState {
 
 export type TriggerCategory = 'action' | 'notification';
 
+/** The candidate digest an operator approved from the approval queue (see `Container.approvedDigest`). */
+export interface ApprovedDigest {
+  digest: string;
+}
+
 export interface Container {
   id: string;
   name: string;
@@ -280,6 +285,13 @@ export interface Container {
   updateAge?: number;
   updateMaturityLevel?: 'hot' | 'mature' | 'established';
   updateOperation?: ContainerUpdateOperationState;
+  /**
+   * Never on the stored container record: the digest an operator approved from the approval
+   * queue, attached to the dispatched copy. That copy is also the queued operation's snapshot,
+   * which is how startup recovery gets it back. The post-pull check binds the install to this
+   * digest. Absent for a tag-only approval and every other update path.
+   */
+  approvedDigest?: ApprovedDigest;
   updateEligibility?: import('./update-eligibility.js').UpdateEligibility;
   // List-view badge counts (#219, design §4) — attached only by the container
   // list handler, derived from buildDependencyGraph over the whole fleet, not

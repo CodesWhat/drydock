@@ -2712,7 +2712,7 @@ describe('TOTP slice 4: factor-management API', () => {
       expect(listed.status).toBe(200);
     });
 
-    test('totp, password-only and OIDC sessions write a section, save through an editor and register agent keys; an admin API key writes and saves', async () => {
+    test('totp, password-only and OIDC sessions write a section, save through an editor and register agent keys; an admin API key saves but cannot write the auth section', async () => {
       const h = await boot();
       const password = await sessionCookie(h, TEST_USER, OTHER_PASSWORD);
       const oidc = await plant(
@@ -2734,9 +2734,10 @@ describe('TOTP slice 4: factor-management API', () => {
         expect((await saveThroughEditor(h, headers)).status, name).toBe(400);
         expect((await registerAgentKey(h, headers)).status, name).toBe(201);
       }
-      expect((await writeSection(h, 'auth', { Authorization: `Bearer ${key}` })).status).toBe(409);
+      // An API key can no longer write the auth section at all, so it never reaches the engine.
+      expect((await writeSection(h, 'auth', { Authorization: `Bearer ${key}` })).status).toBe(403);
       expect((await saveThroughEditor(h, { Authorization: `Bearer ${key}` })).status).toBe(400);
-      expect(sectionWrites).toEqual(['auth', 'auth', 'auth', 'auth']);
+      expect(sectionWrites).toEqual(['auth', 'auth', 'auth']);
       expect(agentKeyStore.listKeys()).toHaveLength(3);
 
       // An API key never could register an agent key; that refusal is unchanged.

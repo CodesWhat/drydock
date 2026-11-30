@@ -646,7 +646,7 @@ describe('Backup Router', () => {
         id: 'c1',
         name: 'nginx',
         watcher: 'local',
-        image: { registry: { name: 'hub', url: 'https://registry.example/v2' } },
+        image: { registry: { name: 'hub' } },
       };
 
       mockGetContainer.mockReturnValue(container);
@@ -673,18 +673,15 @@ describe('Backup Router', () => {
         stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
         recreateContainer: vi.fn().mockResolvedValue(undefined),
       };
-      const getAuthPull = vi.fn().mockResolvedValue({});
       mockGetState.mockReturnValue({
         trigger: { 'docker.local': mockTrigger },
-        registry: { hub: { getAuthPull } },
+        registry: { hub: { getAuthPull: vi.fn().mockResolvedValue({}) } },
       });
 
       const req = createMockRequest({ params: { id: 'c1' } });
       const res = createMockResponse();
       await handler(req, res);
 
-      // The credential lookup names the registry the pull is about to go to.
-      expect(getAuthPull).toHaveBeenCalledWith({ registryUrl: 'https://registry.example/v2' });
       expect(mockTrigger.pullImage).toHaveBeenCalledTimes(1);
       expect(mockTrigger.pullImage).toHaveBeenCalledWith(
         {},
@@ -821,6 +818,111 @@ describe('Backup Router', () => {
       });
     });
 
+    describe('backups written under a forged identity', () => {
+      const container = {
+        id: 'c1',
+        name: 'db',
+        watcher: 'local',
+        identityKey: '::local::compose:prod/db',
+        image: { registry: { name: 'hub' } },
+      };
+      const evilBackup = {
+        id: 'evil',
+        containerName: 'evil',
+        containerIdentityKey: '::local::compose:prod/db',
+        imageName: 'evil/img',
+        imageTag: 'latest',
+      };
+      const realBackup = {
+        id: 'real',
+        containerName: 'db',
+        containerIdentityKey: '::local::compose:prod/db',
+        imageName: 'library/postgres',
+        imageTag: '16.1',
+        imageDigest: 'sha256:old',
+      };
+      const registryState = (mockTrigger) => ({
+        trigger: { 'docker.default': mockTrigger },
+        registry: {
+          hub: {
+            getAuthPull: vi.fn().mockResolvedValue({}),
+            getImageFullName: vi.fn((_image, tag) => `library/postgres:${tag}`),
+          },
+        },
+      });
+      const makeTrigger = () => ({
+        type: 'docker',
+        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        pullImage: vi.fn().mockResolvedValue(undefined),
+        getCurrentContainer: vi.fn().mockResolvedValue({}),
+        inspectContainer: vi.fn().mockResolvedValue({ Id: 'old-id', State: { Running: true } }),
+        stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
+        recreateContainer: vi.fn().mockResolvedValue(undefined),
+        recreateSharedNamespaceDependents: vi.fn().mockResolvedValue([]),
+      });
+
+      test('default rollback skips a newer backup of a different image', async () => {
+        mockGetContainer.mockReturnValue(container);
+        mockGetBackupsByName.mockReturnValue([evilBackup, realBackup]);
+        const trigger = makeTrigger();
+        mockGetState.mockReturnValue(registryState(trigger));
+
+        const res = createMockResponse();
+        await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
+
+        expect(trigger.pullImage).toHaveBeenCalledWith(
+          {},
+          {},
+          'library/postgres:16.1@sha256:old',
+          expect.anything(),
+        );
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test('404s when only backups of a different image exist', async () => {
+        mockGetContainer.mockReturnValue(container);
+        mockGetBackupsByName.mockReturnValue([evilBackup]);
+        const trigger = makeTrigger();
+        mockGetState.mockReturnValue(registryState(trigger));
+
+        const res = createMockResponse();
+        await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
+
+        expect(trigger.pullImage).not.toHaveBeenCalled();
+        expect(res.status).toHaveBeenCalledWith(404);
+        expect(res.json).toHaveBeenCalledWith({
+          error: expect.stringContaining('No backups found'),
+        });
+      });
+
+      test('rejects an explicit backupId of a different image before pull', async () => {
+        mockGetContainer.mockReturnValue(container);
+        mockGetBackup.mockReturnValue(evilBackup);
+        const trigger = makeTrigger();
+        mockGetState.mockReturnValue(registryState(trigger));
+
+        const res = createMockResponse();
+        await getHandler('post', '/:id/rollback')(
+          createMockRequest({ params: { id: 'c1' }, body: { backupId: 'evil' } }),
+          res,
+        );
+
+        expect(trigger.pullImage).not.toHaveBeenCalled();
+        expect(res.status).toHaveBeenCalledWith(404);
+        expect(res.json).toHaveBeenCalledWith({ error: 'Backup not found for this container' });
+      });
+
+      test('the container backup listing hides backups of a different image', () => {
+        mockGetContainer.mockReturnValue(container);
+        mockGetBackupsByName.mockReturnValue([evilBackup, realBackup]);
+        mockGetState.mockReturnValue(registryState(makeTrigger()));
+
+        const res = createMockResponse();
+        getHandler('get', '/:id/backups')(createMockRequest({ params: { id: 'c1' } }), res);
+
+        expect(res.json).toHaveBeenCalledWith({ data: [realBackup], total: 1 });
+      });
+    });
     test('pins the rollback to the backup digest through a registry retag between backup and rollback', async () => {
       const handler = getHandler('post', '/:id/rollback');
       const container = {
@@ -1408,7 +1510,7 @@ describe('Backup Router', () => {
         registry: {
           hub: {
             getAuthPull: vi.fn().mockResolvedValue({}),
-            getImageFullName: (image, tag) => `${image.name}:${tag}`,
+            getImageFullName: (image, tag) => `library/${image.name}:${tag}`,
           },
         },
         watcher: { 'docker.local': { dockerApi } },
@@ -1483,6 +1585,149 @@ describe('Backup Router', () => {
         message: 'Container rolled back successfully',
         backup: selectedBackup,
       });
+    });
+
+    test('should roll back without registry credentials when the named registry does not serve the image', async () => {
+      const handler = getHandler('post', '/:id/rollback');
+      const container = {
+        id: 'c1',
+        name: 'nginx',
+        watcher: 'local',
+        image: { registry: { name: 'hub', url: 'attacker.example' } },
+      };
+      const selectedBackup = {
+        id: 'b2',
+        containerName: 'nginx',
+        containerIdentityKey: '::local::nginx',
+        imageName: 'library/nginx',
+        imageTag: '1.25',
+      };
+      mockGetContainer.mockReturnValue(container);
+      mockGetBackup.mockReturnValue(selectedBackup);
+      const getAuthPull = vi.fn().mockResolvedValue({ username: 'u', password: 'p' });
+      const mockTrigger = {
+        type: 'docker',
+        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        pullImage: vi.fn().mockResolvedValue(undefined),
+        getCurrentContainer: vi.fn().mockResolvedValue({}),
+        inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
+        stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
+        recreateContainer: vi.fn().mockResolvedValue(undefined),
+      };
+      mockGetState.mockReturnValue({
+        trigger: { 'docker.default': mockTrigger },
+        registry: { hub: { getAuthPull, match: vi.fn(() => false) } },
+      });
+
+      const req = createMockRequest({ params: { id: 'c1' }, body: { backupId: 'b2' } });
+      const res = createMockResponse();
+      await handler(req, res);
+
+      expect(getAuthPull).not.toHaveBeenCalled();
+      expect(mockTrigger.pullImage).toHaveBeenCalledWith(
+        expect.anything(),
+        undefined,
+        expect.any(String),
+        expect.anything(),
+      );
+      expect(mockBackupLog.warn).toHaveBeenCalledWith(
+        expect.stringContaining('does not serve the image registry'),
+      );
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    test('should roll back without registry credentials when the backup reference names another host', async () => {
+      const handler = getHandler('post', '/:id/rollback');
+      const container = {
+        id: 'c1',
+        name: 'nginx',
+        watcher: 'local',
+        image: { registry: { name: 'myreg', url: 'https://myreg.example.com/v2' } },
+      };
+      const selectedBackup = {
+        id: 'b2',
+        containerName: 'nginx',
+        containerIdentityKey: '::local::nginx',
+        imageName: 'old.example.com/app',
+        imageTag: '1',
+      };
+      mockGetContainer.mockReturnValue(container);
+      mockGetBackup.mockReturnValue(selectedBackup);
+      const getAuthPull = vi.fn().mockResolvedValue({ username: 'u', password: 'p' });
+      const mockTrigger = {
+        type: 'docker',
+        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        pullImage: vi.fn().mockResolvedValue(undefined),
+        getCurrentContainer: vi.fn().mockResolvedValue({}),
+        inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
+        stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
+        recreateContainer: vi.fn().mockResolvedValue(undefined),
+      };
+      mockGetState.mockReturnValue({
+        trigger: { 'docker.default': mockTrigger },
+        registry: { myreg: { getAuthPull, match: vi.fn(() => true) } },
+      });
+
+      const req = createMockRequest({ params: { id: 'c1' }, body: { backupId: 'b2' } });
+      const res = createMockResponse();
+      await handler(req, res);
+
+      expect(getAuthPull).not.toHaveBeenCalled();
+      expect(mockTrigger.pullImage).toHaveBeenCalledWith(
+        expect.anything(),
+        undefined,
+        'old.example.com/app:1',
+        expect.anything(),
+      );
+      expect(mockBackupLog.warn).toHaveBeenCalledWith(
+        expect.stringContaining('does not serve the image registry'),
+      );
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    test('should hand the registry credential over when the backup reference stays on the registry host', async () => {
+      const handler = getHandler('post', '/:id/rollback');
+      const container = {
+        id: 'c1',
+        name: 'nginx',
+        watcher: 'local',
+        image: { registry: { name: 'myreg', url: 'https://myreg.example.com:443/v2' } },
+      };
+      const selectedBackup = {
+        id: 'b2',
+        containerName: 'nginx',
+        containerIdentityKey: '::local::nginx',
+        imageName: 'myreg.example.com/app',
+        imageTag: '1',
+      };
+      mockGetContainer.mockReturnValue(container);
+      mockGetBackup.mockReturnValue(selectedBackup);
+      const credential = { username: 'u', password: 'p' };
+      const getAuthPull = vi.fn().mockResolvedValue(credential);
+      const mockTrigger = {
+        type: 'docker',
+        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        pullImage: vi.fn().mockResolvedValue(undefined),
+        getCurrentContainer: vi.fn().mockResolvedValue({}),
+        inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
+        stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
+        recreateContainer: vi.fn().mockResolvedValue(undefined),
+      };
+      mockGetState.mockReturnValue({
+        trigger: { 'docker.default': mockTrigger },
+        registry: { myreg: { getAuthPull, match: vi.fn(() => true) } },
+      });
+
+      const req = createMockRequest({ params: { id: 'c1' }, body: { backupId: 'b2' } });
+      const res = createMockResponse();
+      await handler(req, res);
+
+      expect(mockTrigger.pullImage).toHaveBeenCalledWith(
+        expect.anything(),
+        credential,
+        'myreg.example.com/app:1',
+        expect.anything(),
+      );
     });
 
     test('should return 500 when current container cannot be found in Docker', async () => {

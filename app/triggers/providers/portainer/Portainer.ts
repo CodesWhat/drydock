@@ -1298,7 +1298,13 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
       context.currentContainerSpec,
     );
 
-    await this.pullImage(context.dockerApi, context.auth, context.newImage, logContainer);
+    await this.pullImage(
+      context.dockerApi,
+      context.auth,
+      context.newImage,
+      logContainer,
+      container,
+    );
 
     // Pin the mutable repo:tag to the digest the pull actually fetched, exactly
     // as the Docker and Compose paths do, so the gate verifies and scans that

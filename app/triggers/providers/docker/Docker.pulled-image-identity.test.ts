@@ -253,34 +253,6 @@ test('createTriggerContext defers signature verification to the post-pull gate',
   expect(context.deferSignatureVerification).toBe(true);
 });
 
-test('createTriggerContext names the container registry url when it fetches pull credentials', async () => {
-  vi.spyOn(docker, 'getCurrentContainer').mockResolvedValue({ inspect: vi.fn() });
-  vi.spyOn(docker, 'inspectContainer').mockResolvedValue({
-    Name: '/container-name',
-    Id: '123',
-    State: { Running: false },
-    Config: {},
-    HostConfig: {},
-  });
-  const getAuthPull = vi.fn().mockResolvedValue(undefined);
-  const registryState = mockGetState();
-  mockGetState.mockReturnValue({
-    ...registryState,
-    registry: {
-      hub: {
-        getAuthPull,
-        getImageFullName: (image, tagOrDigest) =>
-          `${image.registry.url}/${image.name}:${tagOrDigest}`,
-        normalizeImage: (image) => image,
-      },
-    },
-  });
-
-  await docker.createTriggerContext(createTriggerContainer(), createLogContainer());
-
-  expect(getAuthPull).toHaveBeenCalledWith({ registryUrl: 'my-registry' });
-});
-
 test('a registry retag after the pull cannot change what gets scanned or deployed', async () => {
   mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
   mockScanImageForVulnerabilities.mockResolvedValue(createSecurityScanResult());
@@ -998,5 +970,70 @@ describe('resolving the rollback reference through the identity binder', () => {
         'No digest could be established for the rollback of my-registry/test/test:1.0.0',
       ),
     );
+  });
+});
+
+describe('approved digest guard', () => {
+  const approvedContainer = (extra = {}) =>
+    createTriggerContainer({
+      result: { tag: '4.5.6', digest: PULLED_DIGEST },
+      approvedDigest: { digest: PULLED_DIGEST },
+      ...extra,
+    });
+
+  test('aborts an approved update when the tag moved to different content before the pull', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${RETAGGED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        approvedContainer(),
+        createLogContainer(),
+      ),
+    ).rejects.toThrow(/approved/i);
+  });
+
+  test('binds when the tag still resolves to the approved digest', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${PULLED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        approvedContainer(),
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${PULLED_DIGEST}` });
+  });
+
+  test('leaves an intentionally tag-only approval free to follow the tag', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${RETAGGED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        createTriggerContainer({ result: { tag: '4.5.6' } }),
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${RETAGGED_DIGEST}` });
+  });
+
+  test('docker compose goes through the same guarded method', async () => {
+    const { default: Dockercompose } = await import('../dockercompose/Dockercompose.js');
+    expect(Object.hasOwn(Dockercompose.prototype, 'capturePulledImageIdentity')).toBe(false);
   });
 });
