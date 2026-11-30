@@ -838,6 +838,23 @@ describe('preference sync engine', () => {
       expect(preferences.appearance.radius).toBe('round');
     });
 
+    it('never leaves both grouping layouts on after a merge', async () => {
+      const { preferences, server } = await hydrated(1);
+      const onServer = structuredClone(server);
+      onServer.containers.groupByStack = false;
+      onServer.containers.groupByDependency = true;
+      mocks.updatePreferences.mockRejectedValueOnce(new mocks.ConflictError('stale'));
+      mocks.getPreferences.mockResolvedValue(response(onServer, 11, 2));
+
+      edit(preferences, (value) => {
+        value.containers.groupByStack = true;
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+
+      expect(preferences.containers.groupByDependency).toBe(true);
+      expect(preferences.containers.groupByStack).toBe(false);
+    });
+
     it('keeps the local edit and re-sends it when no base was ever recorded', async () => {
       const { sync, preferences } = await load();
       mocks.getPreferences.mockResolvedValue(response(null, 11, 0));

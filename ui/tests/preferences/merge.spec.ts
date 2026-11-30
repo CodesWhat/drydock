@@ -153,4 +153,63 @@ describe('mergePreferences', () => {
     const merged = mergePreferences(base, copy(), server);
     expect('columns' in merged).toBe(false);
   });
+  describe('mutually exclusive grouping flags', () => {
+    const grouping = (groupByStack: boolean, groupByDependency: boolean) => ({
+      containers: { groupByStack, groupByDependency, other: 1 },
+    });
+
+    it('keeps the server choice when each side turned on a different one', () => {
+      const merged = mergePreferences(
+        grouping(false, false),
+        grouping(true, false),
+        grouping(false, true),
+      );
+      expect(merged.containers).toEqual({
+        groupByStack: false,
+        groupByDependency: true,
+        other: 1,
+      });
+    });
+
+    it('keeps the server choice when the server turned on stack', () => {
+      const merged = mergePreferences(
+        grouping(false, false),
+        grouping(false, true),
+        grouping(true, false),
+      );
+      expect(merged.containers.groupByStack).toBe(true);
+      expect(merged.containers.groupByDependency).toBe(false);
+    });
+
+    it('turns dependency off when the server holds both flags on', () => {
+      const merged = mergePreferences(
+        grouping(false, false),
+        grouping(false, true),
+        grouping(true, true),
+      );
+      expect(merged.containers.groupByStack).toBe(true);
+      expect(merged.containers.groupByDependency).toBe(false);
+    });
+
+    it('keeps dependency when the server has no containers section', () => {
+      const merged = mergePreferences<Record<string, unknown>>({}, grouping(true, true), {});
+      expect(merged.containers).toEqual({
+        groupByStack: false,
+        groupByDependency: true,
+        other: 1,
+      });
+    });
+
+    it('leaves a valid merge and unrelated documents alone', () => {
+      const local = grouping(true, false);
+      expect(mergePreferences(grouping(false, false), local, grouping(false, false))).toEqual(
+        local,
+      );
+      expect(
+        mergePreferences({ containers: 'x' }, { containers: 'y' }, { containers: 'x' }),
+      ).toEqual({
+        containers: 'y',
+      });
+    });
+  });
 });

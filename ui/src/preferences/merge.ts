@@ -69,5 +69,33 @@ export function mergePreferences<T extends object>(base: T | undefined, local: T
   if (!base) {
     return local;
   }
-  return mergeValue(base, local, server) as T;
+  return enforceExclusiveGrouping(mergeValue(base, local, server), server) as T;
+}
+
+/**
+ * The container list is grouped by stack or by dependency, never both: the
+ * view's setters clear one when the other turns on. Merging each flag on its
+ * own can leave both on when two devices each turned on a different one, so
+ * after a merge only one survives. The server's choice wins, as it does for any
+ * other field both sides changed.
+ */
+function enforceExclusiveGrouping(merged: unknown, server: object): unknown {
+  if (!isPlainObject(merged) || !isPlainObject(merged.containers)) {
+    return merged;
+  }
+  const { containers } = merged;
+  if (containers.groupByStack !== true || containers.groupByDependency !== true) {
+    return merged;
+  }
+  const serverContainers = (server as { containers?: unknown }).containers;
+  const serverKeepsStack =
+    isPlainObject(serverContainers) && serverContainers.groupByStack === true;
+  return {
+    ...merged,
+    containers: {
+      ...containers,
+      groupByStack: serverKeepsStack,
+      groupByDependency: !serverKeepsStack,
+    },
+  };
 }
