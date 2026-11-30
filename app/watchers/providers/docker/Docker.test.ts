@@ -358,6 +358,62 @@ describe('Docker Watcher', () => {
       expect(() => docker.validateConfiguration(config)).toThrow(message);
     });
 
+    describe('ssh protocol', () => {
+      const sshConfig = {
+        host: 'remote.example',
+        protocol: 'ssh',
+        sshuser: 'drydock',
+        sshhostkey: `SHA256:${'A'.repeat(43)}`,
+        sshkeyfile: '/keys/id_ed25519',
+      };
+
+      test('accepts ssh settings and defaults the port to 22', () => {
+        expect(docker.validateConfiguration(sshConfig)).toMatchObject({ port: 22 });
+      });
+
+      test('keeps an explicit port for ssh', () => {
+        expect(docker.validateConfiguration({ ...sshConfig, port: 2222 })).toMatchObject({
+          port: 2222,
+        });
+      });
+
+      test('keeps the 2375 default for http', () => {
+        expect(docker.validateConfiguration({ host: 'h', protocol: 'http' })).toMatchObject({
+          port: 2375,
+        });
+      });
+
+      test.each(['sshuser', 'sshhostkey'])('requires %s for ssh', (key) => {
+        const config: Record<string, unknown> = { ...sshConfig };
+        delete config[key];
+        expect(() => docker.validateConfiguration(config)).toThrow(new RegExp(key));
+      });
+
+      test.each([
+        ['auth', { auth: { type: 'basic', user: 'u', password: 'p' } }],
+        ['cafile', { cafile: '/ca.pem' }],
+        ['certfile', { certfile: '/cert.pem' }],
+        ['keyfile', { keyfile: '/key.pem' }],
+      ])('rejects %s with ssh', (key, extra) => {
+        expect(() => docker.validateConfiguration({ ...sshConfig, ...extra })).toThrow(
+          new RegExp(key),
+        );
+      });
+
+      test.each([
+        'sshuser',
+        'sshhostkey',
+        'sshpassword',
+        'sshkeyfile',
+        'sshpassphrase',
+        'sshagent',
+      ])('rejects %s without protocol=ssh', (key) => {
+        expect(() => docker.validateConfiguration({ host: 'h', [key]: 'x' })).toThrow(
+          new RegExp(key),
+        );
+      });
+    });
+
     test.each(['watchdigest', 'watchatstart'])('should reject removed %s configuration', (key) => {
       expect(() => docker.validateConfiguration({ [key]: false })).toThrow(
         new RegExp(`${key}.*not allowed`, 'i'),
@@ -417,6 +473,14 @@ describe('Docker Watcher', () => {
           imgset: { service: { image: 'ghcr.io/team/service', tag: { ceiling: 'x' } } },
         }),
       ).toThrow();
+    });
+
+    test('accepts imgset tag.stops so a TAG_STOPS imgset does not reject the watcher', () => {
+      const validated = docker.validateConfiguration({
+        socket: '/var/run/docker.sock',
+        imgset: { nextcloud: { image: 'nextcloud', tag: { stops: '27,28,29' } } },
+      });
+      expect(validated.imgset.nextcloud.tag.stops).toBe('27,28,29');
     });
 
     test('should validate configuration with tag.pin.info override (#498)', async () => {
@@ -2053,6 +2117,33 @@ describe('Docker Watcher', () => {
       expect(masked.auth.oidc.clientsecret).not.toBe('super-secret');
       expect(masked.authblocked).toBe(false);
       expect(masked.authblockedreason).toBeUndefined();
+    });
+
+    test('should mask SSH credentials', async () => {
+      docker.configuration = {
+        socket: '/var/run/docker.sock',
+        protocol: 'ssh',
+        host: 'remote',
+        sshuser: 'deploy',
+        sshpassword: 'hunter2-password',
+        sshkeyfile: '/keys/id_ed25519',
+        sshpassphrase: 'key-passphrase',
+      };
+      const masked = docker.maskConfiguration();
+      const serialized = JSON.stringify(masked);
+      expect(serialized).not.toContain('hunter2-password');
+      expect(serialized).not.toContain('key-passphrase');
+      expect(masked.sshpassword).toBe(Docker.mask('hunter2-password'));
+      expect(masked.sshpassphrase).toBe(Docker.mask('key-passphrase'));
+      expect(masked.sshuser).toBe('deploy');
+      expect(masked.sshkeyfile).toBe('/keys/id_ed25519');
+    });
+
+    test('should leave absent SSH credentials undefined when masking', async () => {
+      docker.configuration = { socket: '/var/run/docker.sock' };
+      const masked = docker.maskConfiguration();
+      expect(masked.sshpassword).toBeUndefined();
+      expect(masked.sshpassphrase).toBeUndefined();
     });
 
     test('should expose blocked remote auth reason in masked configuration', async () => {

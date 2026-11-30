@@ -49,6 +49,7 @@ import {
 } from './rate-limit-key.js';
 import { DYNAMIC_SCOPE, SESSION_ONLY, scoped } from './route-scopes.js';
 import { broadcastScanCompleted, broadcastScanStarted } from './sse.js';
+import { getTriggerRunRateLimitOptions } from './trigger-run-rate-limit.js';
 
 const log = logger.child({ component: 'container' });
 const sbomStorage = createConfiguredSbomStorage();
@@ -332,6 +333,7 @@ export function init() {
     requireDestructiveActionConfirmation('container-delete'),
     scoped('admin', crudHandlers.deleteContainer),
   );
+  const triggerRunLimiter = rateLimit(getTriggerRunRateLimitOptions());
   router.get('/:id/triggers', scoped('read', triggerHandlers.getContainerTriggers));
   router.get('/:id/effective-policy', scoped('read', effectivePolicyHandler));
   // The one route whose required scope depends on a path parameter: a
@@ -339,10 +341,12 @@ export function init() {
   // trigger needs triggers:test. Resolved in the handler, not here.
   router.post(
     '/:id/triggers/:triggerType/:triggerName',
+    triggerRunLimiter,
     scoped(DYNAMIC_SCOPE, triggerHandlers.runTrigger),
   );
   router.post(
     '/:id/triggers/:triggerType/:triggerName/:triggerAgent',
+    triggerRunLimiter,
     scoped(DYNAMIC_SCOPE, triggerHandlers.runTrigger),
   );
   router.patch(
@@ -362,7 +366,7 @@ export function init() {
       validate: { xForwardedForHeader: false },
       ...identityAwareRateLimitOptions,
     }),
-    scoped(SESSION_ONLY, crudHandlers.revealContainerEnv),
+    scoped(SESSION_ONLY, crudHandlers.revealContainerEnv, { role: 'admin' }),
   );
   router.post(
     '/:id/scan',
