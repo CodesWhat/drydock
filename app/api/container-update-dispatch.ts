@@ -19,7 +19,7 @@ import type { Response } from 'express';
 import { getServerConfiguration } from '../configuration/index.js';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
-import type { Container } from '../model/container.js';
+import type { ApprovedDigest, Container } from '../model/container.js';
 import { getContainerActionsCounter } from '../prometheus/container-actions.js';
 import { requestContainerUpdate, UpdateRequestError } from '../updates/request-update.js';
 import { getErrorMessage } from '../util/error.js';
@@ -48,13 +48,21 @@ export function areContainerActionsEnabled(): boolean {
  * approval queue has a row to stamp with the operation id and an audit entry to record —
  * can act on the outcome before the response goes out, without either caller
  * reconstructing the other's status codes.
+ *
+ * An approval that names a digest passes it as `approvedDigest`: it rides on a copy of the
+ * container, never the stored one, so the install is held to the content that was approved.
+ * Without one the container is dispatched exactly as the Update button dispatches it.
  * @param container
+ * @param options
  */
 export async function dispatchManualContainerUpdate(
   container: Container,
+  options: { approvedDigest?: ApprovedDigest } = {},
 ): Promise<ContainerUpdateDispatchOutcome> {
   try {
-    const accepted = await requestContainerUpdate(container);
+    const accepted = await requestContainerUpdate(
+      options.approvedDigest ? { ...container, approvedDigest: options.approvedDigest } : container,
+    );
     getContainerActionsCounter()?.inc({ action: 'container-update' });
     return { kind: 'accepted', operationId: accepted.operationId };
   } catch (error: unknown) {

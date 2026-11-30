@@ -1389,6 +1389,7 @@ describe('Dockercompose Trigger', () => {
       runtimeContext.auth,
       runtimeContext.newImage,
       expect.anything(),
+      container,
     );
   });
 
@@ -1419,6 +1420,7 @@ describe('Dockercompose Trigger', () => {
       { from: 'registry-auth' },
       runtimeContext.newImage,
       expect.anything(),
+      container,
     );
   });
 

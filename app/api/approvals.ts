@@ -46,9 +46,10 @@ import {
   getApprovalCandidateRef,
 } from '../model/approval.js';
 import type { AuditEntry } from '../model/audit.js';
-import type { Container } from '../model/container.js';
+import type { ApprovedDigest, Container } from '../model/container.js';
 import { daysToMs } from '../model/maturity-policy.js';
 import { computeUpdateEligibility, getSoftBlockers } from '../model/update-eligibility.js';
+import { isImmutableDigest } from '../security/digest.js';
 import {
   type ApprovalPatch,
   type ApprovalStatusFilter,
@@ -451,6 +452,29 @@ function reserveApproval(
   return { previous, record: transition.record, container };
 }
 
+/**
+ * The digest an approval binds the dispatched update to. A row that names a digest was
+ * approved against that content, and reserving it already refused any container whose live
+ * digest differs, so the live digest is the approved one here. A tag-only row (minted while
+ * the digest lookup failed) approved a tag and has nothing to bind, and a ref that is only a
+ * tag standing in for a digest is mutable, so neither binds.
+ * @param record
+ * @param container
+ */
+function resolveApprovedDigest(
+  record: ApprovalRecord,
+  container: Container,
+): ApprovedDigest | undefined {
+  const digest = container.result?.digest;
+  if (!isImmutableDigest(record.candidateRef) || digest !== record.candidateRef) {
+    return undefined;
+  }
+  return { digest };
+}
+
+const AGENT_DIGEST_BOUND_APPROVAL_MESSAGE =
+  'This approval names an image digest, and an update on a remote agent cannot be held to one yet, so it was not dispatched.';
+
 function isFailure(value: ReservedApproval | DecisionFailure): value is DecisionFailure {
   return 'statusCode' in value;
 }
@@ -551,7 +575,15 @@ async function approveOne(
     return reserved;
   }
 
-  const outcome = await dispatchManualContainerUpdate(reserved.container);
+  const approvedDigest = resolveApprovedDigest(reserved.previous, reserved.container);
+  if (approvedDigest && reserved.container.agent) {
+    // The remote update payload carries no digest and the agent rebuilds the container from
+    // its own store, so the pull there would follow the mutable tag with nothing holding the
+    // install to the digest that was approved. Refuse rather than degrade silently.
+    restoreApproval(reserved.previous);
+    return failure(409, AGENT_DIGEST_BOUND_APPROVAL_MESSAGE);
+  }
+  const outcome = await dispatchManualContainerUpdate(reserved.container, { approvedDigest });
   if (outcome.kind === 'rejected') {
     restoreApproval(reserved.previous);
     return failure(outcome.statusCode, outcome.message);
