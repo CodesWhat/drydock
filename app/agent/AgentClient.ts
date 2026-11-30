@@ -797,15 +797,22 @@ export class AgentClient {
     this.log.warn(
       `Operator cleared the Portwing agent ID pin for ${this.name}${previous ? ` (was ${previous})` : ''}`,
     );
-    await this.resolveAudience();
-    if (this.audience === undefined && this.agentAuthFailure?.reason === 'signature-locked') {
-      // The agent still holds a v3 lock for this key and refuses the v2 read
-      // rediscovery needs. Leaving the pin cleared would strand the client on
-      // v2 and offline, so put the old state back and say what to do.
+    const resolution = await this.resolveAudience();
+    if (this.audience === undefined && !resolution.settled) {
+      // Rediscovery didn't get a definitive answer. If the agent still holds a
+      // v3 lock for this key, the v2 read it needs is refused; if it was just
+      // slow or unreachable, we can't tell. Leaving the pin cleared would strand
+      // the client on v2 either way, so put the old state back and say why.
       this.restoreAudiencePin(previous, previousFailure);
+      if (this.agentAuthFailure?.reason === 'signature-locked') {
+        throw new AudiencePinUnavailableError(
+          'locked',
+          `Agent ${this.name} refused the agent ID lookup, so its pin was kept: ${this.describeReason('signature-locked')} Then clear the pin again.`,
+        );
+      }
       throw new AudiencePinUnavailableError(
-        'locked',
-        `Agent ${this.name} refused the agent ID lookup, so its pin was kept: ${this.describeReason('signature-locked')} Then clear the pin again.`,
+        'unconfirmed',
+        `Agent ${this.name} could not confirm its agent ID (${resolution.detail}), so its pin was kept. Try clearing the pin again once the agent answers.`,
       );
     }
     return {
@@ -872,8 +879,12 @@ export class AgentClient {
    * - Pinned: sign v3, and stop signing if the agent reports another ID.
    * - Unpinned: read the ID with a v2-signed request, confirm a v3 request for
    *   that ID is accepted, then pin it. An agent without v3 stays on v2.
+   *
+   * Resolves `settled: false` (with the reason in `detail`) only when the check
+   * got no definitive answer; a v2 read that worked, a pin, a mismatch stop and
+   * a check overtaken by clearAudiencePin() are all settled.
    */
-  private async resolveAudience(): Promise<void> {
+  private async resolveAudience(): Promise<{ settled: boolean; detail?: string }> {
     const pinned = this.audience;
     const epoch = this.audienceEpoch;
     try {
@@ -882,36 +893,37 @@ export class AgentClient {
         if (info.agentId !== undefined && info.agentId !== pinned) {
           throw new AudienceMismatchError(this.name, pinned, info.agentId);
         }
-        return;
+        return { settled: true };
       }
       if (!info.v3 || info.agentId === undefined) {
         this.log.info(
           `Agent ${this.name} does not offer signature v3${info.v3Reason ? ` (${info.v3Reason})` : ''}; signing with v2`,
         );
-        return;
+        return { settled: true };
       }
       const confirmed = await this.fetchAgentInfo(info.agentId);
       if (confirmed.agentId !== undefined && confirmed.agentId !== info.agentId) {
         throw new AudienceMismatchError(this.name, info.agentId, confirmed.agentId);
       }
       if (epoch !== this.audienceEpoch) {
-        return;
+        return { settled: true };
       }
       getAudiencePinStore().set(this.name, info.agentId);
       this.audience = info.agentId;
       this.log.info(`Agent ${this.name} accepted signature v3; pinned agent ID ${info.agentId}`);
+      return { settled: true };
     } catch (error) {
       if (epoch !== this.audienceEpoch) {
-        return;
+        return { settled: true };
       }
       if (error instanceof AudienceMismatchError) {
         this.audienceFailure = error;
         this.log.error(error.message);
-      } else {
-        this.log.warn(
-          `Could not check the Portwing agent ID for ${this.name} (${this.describeFailure(error)})`,
-        );
+        return { settled: true };
       }
+      const detail = this.describeFailure(error);
+      this.log.warn(`Could not check the Portwing agent ID for ${this.name} (${detail})`);
+      return { settled: false, detail };
     }
   }
 
@@ -1125,7 +1137,9 @@ export class AgentClient {
       if (reason !== undefined) {
         this.recordAgentAuthFailure(reason);
       }
-    } else {
+    } else if (response.status !== 429 && response.status < 500) {
+      // Only a status the agent itself answers after its signature check says the
+      // refusal is over. A 429 or 5xx can come from a proxy in front of the agent.
       this.clearAgentAuthFailure();
     }
     if (

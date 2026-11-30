@@ -59,7 +59,7 @@ export class AudienceMismatchError extends Error {
 /** Why an agent has no audience pin to clear. */
 export class AudiencePinUnavailableError extends Error {
   constructor(
-    readonly code: 'unsupported' | 'configured' | 'locked',
+    readonly code: 'unsupported' | 'configured' | 'locked' | 'unconfirmed',
     message: string,
   ) {
     super(message);

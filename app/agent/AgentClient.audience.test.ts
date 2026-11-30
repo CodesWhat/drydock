@@ -491,6 +491,36 @@ describe('AgentClient signature v3 audience', () => {
       expect(client.authFailure?.reason).toBe('signature-locked');
     });
 
+    test.each([404, 204, 304])('a Docker API %i clears the recorded refusal', async (status) => {
+      const client = makeClient();
+      axios.mockResolvedValue({
+        status: 401,
+        headers: { 'x-portwing-reason': 'signature-locked' },
+        data: Buffer.alloc(0),
+      });
+      await client.requestDockerApi('GET', '/containers/json');
+      expect(client.authFailure).toBeDefined();
+      axios.mockResolvedValue({ status, headers: {}, data: Buffer.alloc(0) });
+      await client.requestDockerApi('GET', '/containers/json');
+      expect(client.authFailure).toBeUndefined();
+    });
+
+    test.each([429, 500, 502, 503, 504])(
+      'a Docker API %i from something in front of the agent leaves the recorded refusal alone',
+      async (status) => {
+        const client = makeClient();
+        axios.mockResolvedValue({
+          status: 401,
+          headers: { 'x-portwing-reason': 'signature-locked' },
+          data: Buffer.alloc(0),
+        });
+        await client.requestDockerApi('GET', '/containers/json');
+        axios.mockResolvedValue({ status, headers: {}, data: Buffer.alloc(0) });
+        await client.requestDockerApi('GET', '/containers/json');
+        expect(client.authFailure?.reason).toBe('signature-locked');
+      },
+    );
+
     test('an accepted info read clears a recorded refusal even when the stream stays down', async () => {
       const client = makeClient();
       axios.mockResolvedValueOnce({
@@ -618,6 +648,52 @@ describe('AgentClient signature v3 audience', () => {
         'GET',
         '/api/watchers/docker/local',
       );
+    });
+
+    test.each([
+      ['times out', () => Promise.reject(new Error('timeout of 5000ms exceeded'))],
+      ['answers 502 without a reason', () => Promise.resolve(info({}, 502))],
+    ])('clearing keeps the pin when the agent ID lookup %s', async (_label, answer) => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const client = makeClient();
+      axios.get.mockImplementation(answer);
+      const failure = await client.clearAudiencePin().catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(AudiencePinUnavailableError);
+      expect(failure).toMatchObject({ code: 'unconfirmed' });
+      expect((failure as Error).message).toContain('pin was kept');
+      expect(pinStore.set).toHaveBeenCalledWith('edge', AGENT_ID);
+      expect(client.audiencePin).toEqual({ agentId: AGENT_ID, source: 'pin' });
+      axios.get.mockResolvedValue({ data: {} });
+      await client.getWatcher('docker', 'local');
+      expectV3(
+        headersOfCall(axios.get.mock.calls.at(-1) as unknown[]),
+        AGENT_ID,
+        'GET',
+        '/api/watchers/docker/local',
+      );
+    });
+
+    test('an unconfirmed clear keeps the mismatch stop that was already in place', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const client = makeClient();
+      axios.get.mockResolvedValueOnce(info({ agentId: OTHER_ID, v3: true }));
+      axios.mockResolvedValue({ data: { on: vi.fn(), destroy: vi.fn() } });
+      client.startSse();
+      await vi.waitFor(() => expect(mockLog.error).toHaveBeenCalled());
+      axios.get.mockRejectedValue(new Error('socket hang up'));
+      await expect(client.clearAudiencePin()).rejects.toMatchObject({ code: 'unconfirmed' });
+      await expect(client.getWatcher('docker', 'local')).rejects.toBeInstanceOf(
+        AudienceMismatchError,
+      );
+      client.stop();
+    });
+
+    test('an unconfirmed clear with nothing pinned writes no pin', async () => {
+      const client = makeClient();
+      axios.get.mockRejectedValue(new Error('socket hang up'));
+      await expect(client.clearAudiencePin()).rejects.toMatchObject({ code: 'unconfirmed' });
+      expect(pinStore.set).not.toHaveBeenCalled();
+      expect(client.audiencePin).toBeUndefined();
     });
 
     test('a lock refusal with nothing pinned reports it and writes no pin', async () => {
