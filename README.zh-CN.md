@@ -11,7 +11,7 @@
 <a id="drydock"></a>
 <h1>drydock</h1>
 
-**容器镜像更新观察程序，23 个注册表、23 个通知和操作提供程序。**
+**容器镜像更新观察程序，27 个注册表、34 个通知和操作提供程序。**
 
 </div>
 
@@ -255,7 +255,7 @@ docker run -d \
 
 容器镜像悄然过时。基础镜像修补 CVE、应用程序剪切版本、标签移动。除非您手动监视每个注册表，否则正在运行的容器会落后，直到出现问题或被利用。
 
-大多数工具都会迫使人们做出权衡。自动更新程序（Ouroboros 等）在几乎没有可见性或控制的情况下拉取并重新启动，并且现在基本上不再维护。仪表板 (Portainer) 管理容器，但不是为更新智能而构建的。 Drydock 是**监控优先**：它会监控 23 个注册表，并在发生任何事情之前准确地告诉您发生了什么变化（主要、次要、补丁或摘要），然后仅在您允许时才采取行动。它比他们中的任何一个都走得更远。 Trivy/Grype 漏洞扫描阻止不安全更新，Cosign 验证签名，更新前映像备份在运行状况检查失败时自动回滚，分布式代理覆盖远程主机，23 个通知和操作集成形成闭环。完整的更新生命周期，带有 Web UI 和 REST API。
+大多数工具都会迫使人们做出权衡。自动更新程序（Ouroboros 等）在几乎没有可见性或控制的情况下拉取并重新启动，并且现在基本上不再维护。仪表板 (Portainer) 管理容器，但不是为更新智能而构建的。 Drydock 是**监控优先**：它会监控 27 个注册表，并在发生任何事情之前准确地告诉您发生了什么变化（主要、次要、补丁或摘要），然后仅在您允许时才采取行动。它比他们中的任何一个都走得更远。 Trivy/Grype 漏洞扫描阻止不安全更新，Cosign 验证签名，更新前映像备份在运行状况检查失败时自动回滚，分布式代理覆盖远程主机，34 个通知和操作集成形成闭环。完整的更新生命周期，带有 Web UI 和 REST API。
 
 <hr>
 
@@ -264,8 +264,8 @@ docker run -d \
 | |特色|描述 |
 | --- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 🔭  | **监控优先检测**             | 监视每个正在运行的容器，并在发生任何情况之前将每个可用更新分类为主要、次要、补丁或摘要。除非你这么说，否则一切都不会改变。                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| 📦  | **23 家注册提供商**          | Docker Hub、GHCR、ECR、ACR、GCR、GAR、GitLab、Quay、Harbor、Artifactory、Nexus 等 12 个。公共和私有、云和自托管，具有每个注册表 TLS 和身份验证。                                                                                                                                                                                                                                                                                                                                                      |
-| 🔔  | **23 个触发器**            | 19 个通知通道（Slack、Discord、Telegram、Teams、SMTP、MQTT、ntfy、GitHub Dispatch、GitLab Pipeline 等）以及 Docker、Docker Compose、Portainer 和命令操作，具有每个事件/提供商模板、实时预览、阈值过滤和批处理模式。                                                                                                                                                                                                                                                                                                                                                                                                |
+| 📦  | **27 家注册提供商**          | Docker Hub、GHCR、ECR、ACR、GCR、GAR、GitLab、Quay、Harbor、Artifactory、Nexus 等 16 个。公共和私有、云和自托管，具有每个注册表 TLS 和身份验证。                                                                                                                                                                                                                                                                                                                                                      |
+| 🔔  | **34 个触发器**            | 28 个通知通道（Slack、Discord、Telegram、Teams、SMTP、MQTT、ntfy 等）以及 Docker、Docker Compose、Portainer 和命令操作，具有每个事件/提供商模板、实时预览、阈值过滤和批处理模式。                                                                                                                                                                                                                                                                                                                                                                                                |
 | 🥊  | **Update Bouncer**     | Trivy/Grype 漏洞扫描可在部署之前阻止不安全的更新，并具有 Cosign 签名验证和 SBOM 生成功能（CycloneDX 和 SPDX）。                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ↩️  | **镜像备份和自动回滚**          | 预更新映像快照，具有可配置的保留、运行状况检查失败时自动回滚以及从 UI 中一键手动回滚。                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | 🪝  | **生命周期挂钩**             | 通过容器标签执行更新前和更新后的 shell 命令，并具有每个钩子超时和失败时中止控制。                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -283,17 +283,17 @@ docker run -d \
 
 <h2 align="center" id="supported-integrations">支持的集成</h2>
 
-### 注册表 (23)
+### 注册表 (27)
 
-Docker Hub · GHCR · ECR · ACR · GCR · GAR · GitLab · Quay · LSCR · Harbor · Artifactory · Nexus · Gitea · Forgejo · Codeberg · MAU · TrueForge · Custom · DOCR · DHI · IBM Cloud · Oracle Cloud · 阿里云
+Docker Hub · GHCR · ECR · ACR · GCR · GAR · GitLab · Quay · LSCR · Harbor · Artifactory · Nexus · Gitea · Forgejo · Codeberg · MAU · TrueForge · Custom · DOCR · DHI · IBM Cloud · Oracle Cloud · 阿里云 · Elastic · Linode · Scaleway · ProGet
 
 ### 行动 (4)
 
 Docker·Docker Compose·Portainer·Command
 
-### 通知 (19)
+### 通知 (28)
 
-Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram · GitHub Dispatch · GitLab Pipeline
+AMQP · Apprise · Bark · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NATS · NTFY · Opsgenie · PagerDuty · Prowl · Pushover · Rocket.Chat · Signal · Slack · SMTP · Telegram · Uptime Kuma · WhatsApp · XMPP · Zulip
 
 ### 身份验证
 
@@ -338,11 +338,11 @@ Trivy 或 Grype 支持的漏洞扫描会在部署之前阻止不安全的更新�
 <tr><td>生命周期钩子（更新前/后）</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>漏洞扫描</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>审计日志</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>RBAC / 多用户角色</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>RBAC / 多用户角色</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>OIDC / SSO 身份验证</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>触发器 / 通知渠道</td><td align="center">23</td><td align="center">33</td><td align="center">17</td></tr>
+<tr><td>触发器 / 通知渠道</td><td align="center">34</td><td align="center">33</td><td align="center">17</td></tr>
 <tr><td>MQTT / Home Assistant</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
-<tr><td>镜像仓库提供商</td><td align="center">23</td><td align="center">25</td><td align="center">⚠️</td></tr>
+<tr><td>镜像仓库提供商</td><td align="center">27</td><td align="center">25</td><td align="center">⚠️</td></tr>
 <tr><td>REST API</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
 <tr><td>用于 CI/CD 的 Webhook API</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
 <tr><td>受限范围的 API 令牌 / 密钥</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
@@ -382,11 +382,11 @@ Trivy 或 Grype 支持的漏洞扫描会在部署之前阻止不安全的更新�
 <tr><td>镜像备份与回滚</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>漏洞扫描</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td></tr>
 <tr><td>审计日志</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
-<tr><td>RBAC / 多用户角色</td><td align="center">❌</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
+<tr><td>RBAC / 多用户角色</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
 <tr><td>OIDC / SSO 身份验证</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>触发器 / 通知渠道</td><td align="center">23</td><td align="center">11+</td><td align="center">5</td><td align="center">15+</td></tr>
+<tr><td>触发器 / 通知渠道</td><td align="center">34</td><td align="center">11+</td><td align="center">5</td><td align="center">15+</td></tr>
 <tr><td>MQTT / Home Assistant</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td></tr>
-<tr><td>镜像仓库提供商</td><td align="center">23</td><td align="center">⚠️</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
+<tr><td>镜像仓库提供商</td><td align="center">27</td><td align="center">⚠️</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
 <tr><td>Prometheus 指标</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td></tr>
 <tr><td>分布式代理（远程）</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
 <tr><td>容器分组 / 堆栈</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">?</td></tr>
@@ -431,7 +431,7 @@ Drydock v1.6 不再在运行时加载 `WUD_*` 环境变量或 `wud.*` 标签。�
 | **v1.6.0** ✅ | 通知、策略与发布情报 | 每规则/每触发器通知模板，具有实时预览、通知铃声首选项、跨设备首选项同步、零依赖自定义仪表板网格 ([#281](https://github.com/CodesWhat/drydock/issues/281))、声明性更新策略 ([#320](https://github.com/CodesWhat/drydock/issues/320))、成熟稳定倒计时 + 即时候选人可见性 + 手动覆盖 ([#406](https://github.com/CodesWhat/drydock/discussions/406))、可操作更新状态面板和全局`notify` / `manual` / `auto` 更新模式 ([#325](https://github.com/CodesWhat/drydock/discussions/325))、观察者/imgset/容器标签策略继承以及堆叠当前 → 较新的固定标签可见性 ([#498](https://github.com/CodesWhat/drydock/issues/498))、标准化 44px 跨表、卡片和详细信息的源/发行说明/注册表资源操作([#295](https://github.com/CodesWhat/drydock/discussions/295))、运行状况事件通知 ([#198](https://github.com/CodesWhat/drydock/discussions/198))、双向 Home Assistant MQTT、响应式表/卡列表视图、通过命令或固定 Docker-worker 后端执行 Trivy、Grype 或两者扫描、扫描器资产拉取/热控制、堆外重复数据删除SBOM 存储、Trivy 长扫描正确性 ([#490](https://github.com/CodesWhat/drydock/issues/490))、触发分类迁移警告、v1.6 兼容性删除、文档/API 卫生以及 `/api` → `/api/v1` 迁移完成，并选择加入 wud-card/Homepage 兼容性填充程序 (`DD_COMPAT_WUDCARD`)。 |
 | **v1.7.0** ✅ | 智能更新和用户体验 | 依赖感知的更新排序（[#219](https://github.com/CodesWhat/drydock/discussions/219)）、每次操作更新策略（[#511](https://github.com/CodesWhat/drydock/discussions/511)）、统一的成熟度/更新时间时钟、可点击端口链接、键盘快捷键、PWA、深色主题对比度改进（WCAG 2.2）（[#850](https://github.com/CodesWhat/drydock/issues/850)、[#865](https://github.com/CodesWhat/drydock/discussions/865)）、`DD_TRIGGER_*` 删除（v1.5.0 弃用窗口结束）、从镜像中删除了 curl |
 | **v1.8.0** | 集群管理与实时配置 | **已在 v1.8.0-rc.17 中提供测试，GA 尚未发布：** SQLite 存储、审批队列、YAML 配置、限定范围的监视器/通知/操作策略编辑器及安全摘要模板、并行更新、选择性批量更新（[#232](https://github.com/CodesWhat/drydock/discussions/232)）、依赖顺序界面、镜像清单与清理、集群健康状态与清单刷新、可分享的标签分组、 仅用于通知的精确分组路由 ([#1251](https://github.com/CodesWhat/drydock/pull/1251))、带有限制性操作规则的持久分组策略、有效策略视图与编辑器、Drydock 对容器标签设置的覆盖、带恢复码的 TOTP 双因素登录、仅限制安装的维护窗口 ([#946](https://github.com/CodesWhat/drydock/discussions/946))、第一方身份验证、限定范围的 API 密钥 ([#469](https://github.com/CodesWhat/drydock/discussions/469))，以及 Home Assistant 更新进度与设备 ([#210](https://github.com/CodesWhat/drydock/discussions/210))。**待完成：** 更广泛的实时配置仍需确定设置归属。 |
-| **v1.9.0** | 策略深度与生态 | **已在 v1.9.0-rc.2 中提供测试，GA 尚未发布：** 按更新类型选择候选版本并设置运行版本上限、监视器包含/排除过滤器、审计操作者、过滤、导出与保留、OIDC 登录允许列表、容器状态告警（含代理和 Portwing）、无需 healthcheck 的回滚、拒绝整个次版本或主版本线、定时与阈值清理策略、安全快速通道、Home Assistant 发行摘要与按钮、GitHub dispatch 与 GitLab pipeline 重建触发器、文件监视器提供程序、静默时段与静音、根据其上游基础监控本地构建的镜像。**待完成：** 带用户管理和 OIDC 组映射的 RBAC、必经升级停靠点（已规划，尚未进入任何 RC）。 |
+| **v1.9.0** | 策略深度与生态 | **已在 v1.9.0-rc.2 中提供测试，GA 尚未发布：** 按更新类型选择候选版本并设置运行版本上限、监视器包含/排除过滤器、审计操作者、过滤、导出与保留、面向 Basic 和匿名访问的 viewer、operator、admin 角色、OIDC 登录允许列表、容器状态告警（含代理和 Portwing）、无需 healthcheck 的回滚、拒绝整个次版本或主版本线、定时与阈值清理策略、安全快速通道、Home Assistant 发行摘要与按钮、GitHub dispatch 与 GitLab pipeline 重建触发器、文件监视器提供程序、静默时段与静音、根据其上游基础监控本地构建的镜像、必经升级停靠点、带用户管理和 OIDC 组映射的 RBAC。 |
 | **v2.0+** | 平台扩展及其他 | Swarm 观察者、GitOps 同步、卷浏览器、健康门、金丝雀部署、Web 终端、LDAP/AD、通过其 Docker 兼容 API 提供的基础 Podman 支持、CLI、Wolfi 强化映像、套接字代理、Kubernetes（v3.x） |
 
 **发布与升级状态：** v1.7.1 是最新稳定版（2026-11-11 GA，由 v1.7.1-rc.7 晋升）。v1.9.0-rc.2 供自愿测试，已发布的 1.7 文档与当前的 1.9 文档分开保存。

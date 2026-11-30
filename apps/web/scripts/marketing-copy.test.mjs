@@ -21,6 +21,14 @@ test("the coverage claim stays scoped and the long scope note is not on the home
   assert.doesNotMatch(faqSource, /question: "[^"]*coverage/i);
 });
 
+test("hero proof counts match the feature card counts", () => {
+  const registries = siteContent.match(/title: "(\d+) Registries"/)?.[1];
+  const triggers = siteContent.match(/title: "(\d+) Triggers"/)?.[1];
+  assert.ok(registries && triggers);
+  assert.match(proofSource, new RegExp(`<b>${registries}</b> registries`));
+  assert.match(proofSource, new RegExp(`<b>${triggers}</b> triggers`));
+});
+
 test("hero H1 states the monitor-first stance and keeps a space between its lines", () => {
   const hero = readFileSync(new URL("../src/components/hero.tsx", import.meta.url), "utf8");
   assert.match(hero, /Know what changed <span>before anything updates<\/span>/);

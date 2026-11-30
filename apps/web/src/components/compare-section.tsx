@@ -16,32 +16,69 @@ interface FeatureRow {
   portainer: FeatureValue;
 }
 
-// Cells come from the per-competitor comparison route data (WUD, Arcane, Portainer).
+// Cells come from the cited competitor docs and Drydock code (compared 2026-11-27).
 const featureRows: FeatureRow[] = [
   { label: "Web UI / dashboard", drydock: "yes", wud: "yes", arcane: "yes", portainer: "yes" },
   {
-    label: "Image backup & rollback",
-    drydock: "yes",
-    wud: "partial",
-    arcane: "no",
-    portainer: "no",
-  },
-  { label: "Vulnerability scanning", drydock: "yes", wud: "no", arcane: "yes", portainer: "no" },
-  {
-    label: "Lifecycle hooks (pre/post)",
+    label: "Semver-aware updates",
     drydock: "yes",
     wud: "yes",
     arcane: "partial",
     portainer: "no",
   },
-  // Where others win. Drydock has no RBAC in any release yet; it is planned for v1.9.
   {
-    label: "RBAC / multi-user roles (Drydock: planned for v1.9)",
-    drydock: "no",
+    label: "Image backup & rollback",
+    drydock: "yes",
+    wud: "partial",
+    arcane: "no",
+    portainer: "partial",
+  },
+  {
+    label: "Vulnerability scanning",
+    drydock: "yes",
+    wud: "no",
+    arcane: "yes",
+    portainer: "partial",
+  },
+  {
+    label: "Distributed agents",
+    drydock: "yes",
+    wud: "partial",
+    arcane: "yes",
+    portainer: "yes",
+  },
+  {
+    label: "Pending-approval queue",
+    drydock: "yes",
+    wud: "no",
+    arcane: "no",
+    portainer: "no",
+  },
+  {
+    label: "Maintenance windows",
+    drydock: "yes",
+    wud: "no",
+    arcane: "no",
+    portainer: "no",
+  },
+  { label: "Audit log", drydock: "yes", wud: "no", arcane: "yes", portainer: "partial" },
+  // Drydock has three fixed roles since v1.9 (README matrix).
+  {
+    label: "RBAC / multi-user roles",
+    drydock: "yes",
     wud: "yes",
     arcane: "yes",
     portainer: "partial",
   },
+  // Where others win.
+  {
+    label: "Swarm / Kubernetes / Nomad",
+    drydock: "no",
+    wud: "partial",
+    arcane: "yes",
+    portainer: "yes",
+  },
+  { label: "One-shot CI mode", drydock: "yes", wud: "yes", arcane: "no", portainer: "no" },
 ];
 
 function ViewAllLink() {
@@ -76,7 +113,7 @@ export function CompareSection() {
         <SectionHeading
           eyebrow={`Why ${SITE_CONFIG.name}`}
           title="How we compare"
-          subtitle="How Drydock stacks up against WUD, Arcane and Portainer. Rows come from the comparison pages, including one where the others win."
+          subtitle="How Drydock stacks up against WUD, Arcane and Portainer. Every cell is sourced from each project's docs or code, and the rows where others win stay in."
           align="right"
         />
 

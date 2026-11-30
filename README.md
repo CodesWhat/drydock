@@ -11,7 +11,7 @@
 <a id="drydock"></a>
 <h1>drydock</h1>
 
-**Container image update watcher — 23 registries, 23 notification and action providers.**
+**Container image update watcher — 27 registries, 34 notification and action providers.**
 
 </div>
 
@@ -258,7 +258,7 @@ Fully interactive — real UI, mock data, no install required. Runs entirely in-
 
 Container images drift out of date silently. A base image patches a CVE, an app cuts a release, a tag moves. Unless you're watching every registry by hand, your running containers fall behind until something breaks or gets exploited.
 
-Most tools force a tradeoff. The auto-updaters (Ouroboros and similar) pull and restart with little visibility or control, and are now largely unmaintained. The dashboards (Portainer) manage containers but aren't built for update intelligence. Drydock is **monitor-first**: it watches 23 registries and tells you exactly what changed (major, minor, patch, or digest) before anything happens, then acts only when you let it. And it goes further than any of them. Trivy/Grype vulnerability scanning blocks unsafe updates, cosign verifies signatures, pre-update image backups roll back automatically on health-check failure, distributed agents cover remote hosts, and 23 notification and action integrations close the loop. The full update lifecycle, with a web UI and a REST API.
+Most tools force a tradeoff. The auto-updaters (Ouroboros and similar) pull and restart with little visibility or control, and are now largely unmaintained. The dashboards (Portainer) manage containers but aren't built for update intelligence. Drydock is **monitor-first**: it watches 27 registries and tells you exactly what changed (major, minor, patch, or digest) before anything happens, then acts only when you let it. And it goes further than any of them. Trivy/Grype vulnerability scanning blocks unsafe updates, cosign verifies signatures, pre-update image backups roll back automatically on health-check failure, distributed agents cover remote hosts, and 34 notification and action integrations close the loop. The full update lifecycle, with a web UI and a REST API.
 
 <hr>
 
@@ -267,8 +267,8 @@ Most tools force a tradeoff. The auto-updaters (Ouroboros and similar) pull and 
 | | Feature | Description |
 |---|---|---|
 | 🔭 | **Monitor-First Detection** | Watches every running container and classifies each available update as major, minor, patch, or digest before anything happens. Nothing changes until you say so. |
-| 📦 | **23 Registry Providers** | Docker Hub, GHCR, ECR, ACR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and 12 more. Public and private, cloud and self-hosted, with per-registry TLS and auth. |
-| 🔔 | **23 Triggers** | 19 notification channels (Slack, Discord, Telegram, Teams, SMTP, MQTT, ntfy, GitHub Dispatch, GitLab Pipeline, and more) plus Docker, Docker Compose, Portainer, and Command actions, with per-event/provider templates, live preview, threshold filtering, and batch mode. |
+| 📦 | **27 Registry Providers** | Docker Hub, GHCR, ECR, ACR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and 16 more. Public and private, cloud and self-hosted, with per-registry TLS and auth. |
+| 🔔 | **34 Triggers** | 28 notification channels (Slack, Discord, Telegram, Teams, SMTP, MQTT, ntfy, NATS, AMQP, and more) plus Docker, Docker Compose, Portainer, Command, GitHub Dispatch, and GitLab Pipeline actions, with per-event/provider templates, live preview, threshold filtering, and batch mode. |
 | 🥊 | **Update Bouncer** | Trivy/Grype vulnerability scanning blocks unsafe updates before they deploy, with cosign signature verification and SBOM generation (CycloneDX and SPDX). |
 | ↩️ | **Image Backup & Auto Rollback** | Pre-update image snapshots with configurable retention, automatic rollback on health-check failure, and one-click manual rollback from the UI. |
 | 🪝 | **Lifecycle Hooks** | Pre and post-update shell commands via container labels, with per-hook timeouts and abort-on-failure control. |
@@ -286,17 +286,17 @@ Most tools force a tradeoff. The auto-updaters (Ouroboros and similar) pull and 
 
 <h2 align="center" id="supported-integrations">Supported Integrations</h2>
 
-### Registries (23)
+### Registries (27)
 
-Docker Hub · GHCR · ECR · ACR · GCR · GAR · GitLab · Quay · LSCR · Harbor · Artifactory · Nexus · Gitea · Forgejo · Codeberg · MAU · TrueForge · Custom · DOCR · DHI · IBM Cloud · Oracle Cloud · Alibaba Cloud
+Docker Hub · GHCR · ECR · ACR · GCR · GAR · GitLab · Quay · LSCR · Harbor · Artifactory · Nexus · Gitea · Forgejo · Codeberg · MAU · TrueForge · Custom · DOCR · DHI · IBM Cloud · Oracle Cloud · Alibaba Cloud · Elastic · Linode · Scaleway · ProGet
 
 ### Actions (4)
 
 Docker · Docker Compose · Portainer · Command
 
-### Notifications (19)
+### Notifications (28)
 
-Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram · GitHub Dispatch · GitLab Pipeline
+AMQP · Apprise · Bark · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NATS · NTFY · Opsgenie · PagerDuty · Prowl · Pushover · Rocket.Chat · Signal · Slack · SMTP · Telegram · Uptime Kuma · WhatsApp · XMPP · Zulip
 
 ### Authentication
 
@@ -341,11 +341,11 @@ Trivy- or Grype-powered vulnerability scanning blocks unsafe updates before they
 <tr><td>Lifecycle hooks (pre/post)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>Vulnerability scanning</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>Audit log</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>RBAC / multi-user roles</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>RBAC / multi-user roles</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>OIDC / SSO authentication</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Trigger / notification channels</td><td align="center">23</td><td align="center">33</td><td align="center">17</td></tr>
+<tr><td>Trigger / notification channels</td><td align="center">34</td><td align="center">33</td><td align="center">17</td></tr>
 <tr><td>MQTT / Home Assistant</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
-<tr><td>Registry providers</td><td align="center">23</td><td align="center">25</td><td align="center">⚠️</td></tr>
+<tr><td>Registry providers</td><td align="center">27</td><td align="center">25</td><td align="center">⚠️</td></tr>
 <tr><td>REST API</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
 <tr><td>Webhook API for CI/CD</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
 <tr><td>Scoped API tokens / keys</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
@@ -385,11 +385,11 @@ Trivy- or Grype-powered vulnerability scanning blocks unsafe updates before they
 <tr><td>Image backup & rollback</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>Vulnerability scanning</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td></tr>
 <tr><td>Audit log</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
-<tr><td>RBAC / multi-user roles</td><td align="center">❌</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
+<tr><td>RBAC / multi-user roles</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
 <tr><td>OIDC / SSO authentication</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Trigger / notification channels</td><td align="center">23</td><td align="center">11+</td><td align="center">5</td><td align="center">15+</td></tr>
+<tr><td>Trigger / notification channels</td><td align="center">34</td><td align="center">11+</td><td align="center">5</td><td align="center">15+</td></tr>
 <tr><td>MQTT / Home Assistant</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td></tr>
-<tr><td>Registry providers</td><td align="center">23</td><td align="center">⚠️</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
+<tr><td>Registry providers</td><td align="center">27</td><td align="center">⚠️</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
 <tr><td>Prometheus metrics</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td></tr>
 <tr><td>Distributed agents (remote)</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
 <tr><td>Container grouping / stacks</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">?</td></tr>
@@ -434,7 +434,7 @@ High-level themes only; see [CHANGELOG.md](CHANGELOG.md) for per-release detail.
 | **v1.6.0** ✅ | Notifications, Policy & Release Intel | Per-rule/per-trigger notification templates with live preview, notification-bell preferences, cross-device preference sync, zero-dependency custom dashboard grid ([#281](https://github.com/CodesWhat/drydock/issues/281)), declarative update policy ([#320](https://github.com/CodesWhat/drydock/issues/320)), maturity stabilization countdown + immediate candidate visibility + manual override ([#406](https://github.com/CodesWhat/drydock/discussions/406)), actionable Update Status panel and global `notify` / `manual` / `auto` update mode ([#325](https://github.com/CodesWhat/drydock/discussions/325)), watcher/imgset/container tag-policy inheritance plus stacked current → newer pinned-tag visibility ([#498](https://github.com/CodesWhat/drydock/issues/498)), standardized 44px Source / release notes / registry resource actions across table, cards, and details ([#295](https://github.com/CodesWhat/drydock/discussions/295)), health-status event notifications ([#198](https://github.com/CodesWhat/drydock/discussions/198)), bidirectional Home Assistant MQTT, responsive table/card list views, Trivy/Grype/both scanning across command or pinned Docker-worker backends, scanner asset pull/warm controls, off-heap deduplicated SBOM storage, Trivy long-scan correctness ([#490](https://github.com/CodesWhat/drydock/issues/490)), trigger-taxonomy migration warnings, v1.6 compatibility removals, docs/API hygiene, and `/api` → `/api/v1` migration completion with an opt-in wud-card/Homepage compatibility shim (`DD_COMPAT_WUDCARD`). |
 | **v1.7.0** ✅ | Smart Updates & UX | Dependency-aware update ordering ([#219](https://github.com/CodesWhat/drydock/discussions/219)), per-action update policy ([#511](https://github.com/CodesWhat/drydock/discussions/511)), unified maturity/update-age clock, clickable port links, keyboard shortcuts, PWA, dark-theme contrast pass (WCAG 2.2) ([#850](https://github.com/CodesWhat/drydock/issues/850), [#865](https://github.com/CodesWhat/drydock/discussions/865)), `DD_TRIGGER_*` removal (end of the v1.5.0 deprecation window), curl removed from the image |
 | **v1.8.0** | Fleet Management & Live Config | **Available for testing in v1.8.0-rc.17; GA pending:** SQLite storage, approval queue, YAML config, scoped watcher/notification/action policy editors and security digest templates, concurrent updates, selective bulk updates ([#232](https://github.com/CodesWhat/drydock/discussions/232)), dependency-ordering UI, images inventory/prune, fleet health and inventory refresh, shareable label grouping, notification-only exact group routing ([#1251](https://github.com/CodesWhat/drydock/pull/1251)), persistent group policies with restrict-only action rules, an effective-policy view and a Settings editor, Drydock-side overrides for label-owned container settings, TOTP two-factor sign-in with recovery codes, install-only maintenance windows ([#946](https://github.com/CodesWhat/drydock/discussions/946)), first-party auth, scoped API keys ([#469](https://github.com/CodesWhat/drydock/discussions/469)), and Home Assistant update progress/devices ([#210](https://github.com/CodesWhat/drydock/discussions/210)). **Remaining:** broader live configuration needs ownership decisions. |
-| **v1.9.0** | Policy depth & Ecosystem | **Available for testing in v1.9.0-rc.2; GA pending:** per-update-type candidates and running-version ceilings, watcher include/exclude filters, audit actor, filter, export and retention, OIDC sign-in allowlist, container state alerts (including agents and Portwing), rollback without a healthcheck, rejecting a whole minor or major line, scheduled and threshold cleanup policy, security fast lane, Home Assistant release summary and buttons, GitHub dispatch and GitLab pipeline rebuild triggers, file watcher provider, quiet hours and silences, locally built images watched against their upstream base. **Remaining:** RBAC with user management and OIDC group mapping, required upgrade stops (planned, not yet in an RC). |
+| **v1.9.0** | Policy depth & Ecosystem | **Available for testing in v1.9.0-rc.2; GA pending:** per-update-type candidates and running-version ceilings, watcher include/exclude filters, audit actor, filter, export and retention, viewer, operator and admin roles for Basic and anonymous access, OIDC sign-in allowlist, container state alerts (including agents and Portwing), rollback without a healthcheck, rejecting a whole minor or major line, scheduled and threshold cleanup policy, security fast lane, Home Assistant release summary and buttons, GitHub dispatch and GitLab pipeline rebuild triggers, file watcher provider, quiet hours and silences, locally built images watched against their upstream base, required upgrade stops (`dd.tag.stops`), RBAC with user management and OIDC group mapping, four more registries (Elastic, Linode, ProGet, Scaleway) and eleven more notification providers, SSH access to remote Docker hosts, per-registry outbound proxy, sub-path hosting, OIDC ID-token algorithm and verified-email options. |
 | **v2.0+** | Platform Expansion & Beyond | Swarm watchers, GitOps sync, volume browser, health gates, canary deploys, web terminal, LDAP/AD, basic Podman support over its Docker-compatible API, CLI, Wolfi hardened image, socket proxy, Kubernetes (v3.x) |
 
 **Release and upgrade status:** v1.7.1 is the latest stable maintenance release (GA 2026-11-11, promoted from v1.7.1-rc.7). It includes container recreation fixes, environment-secret redaction and runtime security updates. Pin `codeswhat/drydock:1.7.1`, back up your store and upgrade traditional agents alongside the controller. The image retains its `1.7.1-rc.7` build identity because promotion reuses the tested bytes. v1.9.0-rc.2 is for opt-in testing, with the published 1.7 docs preserved separately from the active 1.9 docs.
