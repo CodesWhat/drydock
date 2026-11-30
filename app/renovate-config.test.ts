@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { resolveWorkspaceFile } from './test/workspace-file.js';
 
 interface RenovatePackageRule {
   automerge?: boolean;
@@ -11,7 +11,7 @@ interface RenovateConfig {
   packageRules?: RenovatePackageRule[];
 }
 
-const renovatePath = fileURLToPath(new URL('../renovate.json', import.meta.url));
+const renovatePath = resolveWorkspaceFile(import.meta.url, 'renovate.json');
 
 function loadRenovateConfig(): RenovateConfig {
   return JSON.parse(readFileSync(renovatePath, 'utf8')) as RenovateConfig;
