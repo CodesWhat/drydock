@@ -1167,7 +1167,7 @@ class Docker<
     const registry = this.resolveRegistryManager(container, logContainer, {
       allowAnonymousFallback: true,
     });
-    const auth = await registry.getAuthPull();
+    const auth = await registry.getAuthPull({ registryUrl: container.image.registry.url });
     try {
       await this.pullImage(dockerApi, auth, rollbackImage, logContainer);
     } catch (error: unknown) {
@@ -2586,7 +2586,7 @@ class Docker<
     });
 
     logContainer.debug(`Get ${container.image.registry.name} registry credentials`);
-    const auth = await registry.getAuthPull();
+    const auth = await registry.getAuthPull({ registryUrl: container.image.registry.url });
 
     const newImage = this.getNewImageFullName(registry, container);
     const currentContainer = await this.getCurrentContainer(dockerApi, container);

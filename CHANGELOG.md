@@ -10,6 +10,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Security
 
+- Private ECR authorization is now only attached to a request whose parsed URL is HTTPS, on the default port, without userinfo, and for an ECR registry host in the configured region. A registry URL taken from a stored or agent-reported container record that points anywhere else is refused before the ECR token is requested or sent. The same check now gates the pull credential handed to security scans, so a scan of a container whose stored registry URL is not an approved ECR host gets no ECR credential.
+- The ECR pull credential check is no longer opt-in. Every pull path (Docker and Docker Compose updates, rollback pulls and the manual rollback API) now passes the registry URL it pulls from, and a missing or unapproved target is refused before the credential is fetched.
+- Images from the public ECR gallery (`public.ecr.aws`) keep working when a private ECR instance is configured: they take the anonymous gallery token path and never receive the private credential.
 - Pin Alpine libexpat to 2.11.0-r0. Alpine replaced 2.10.0-r0 in the v3.24 repository, which broke every image build with a `libexpat-2.11.0-r0: breaks: world[libexpat=2.10.0-r0]` error.
 
 ## [1.8.0-rc.17] - 2026-11-21

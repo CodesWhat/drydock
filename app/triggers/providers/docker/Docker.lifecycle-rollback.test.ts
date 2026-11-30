@@ -270,6 +270,8 @@ describe('auto-rollback health monitor integration', () => {
     );
 
     expect(getAuthPull).toHaveBeenCalledTimes(1);
+    // The credential lookup names the registry it is about to be sent to.
+    expect(getAuthPull).toHaveBeenCalledWith({ registryUrl: 'my-registry' });
     expect(pullImageSpy).toHaveBeenCalledWith(
       dockerApi,
       { username: 'robot', password: 'secret' },

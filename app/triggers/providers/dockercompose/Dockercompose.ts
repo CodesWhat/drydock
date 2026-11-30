@@ -168,6 +168,7 @@ type RegistryImageContainerReference = {
   image: {
     registry: {
       name: string;
+      url?: string;
     };
     tag: {
       value: string;
@@ -2142,7 +2143,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const watcher = this.getWatcher(container);
     const { dockerApi } = watcher;
     const registry = getState().registry[container.image.registry.name];
-    const auth = await registry.getAuthPull();
+    const auth = await registry.getAuthPull({ registryUrl: container.image.registry.url });
     const newImage = this.getNewImageFullName(registry, container);
     return {
       dockerApi,
@@ -2747,7 +2748,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         const registry = this.resolveRegistryManager(runtimeContainer, logContainer, {
           allowAnonymousFallback: true,
         });
-        const auth = await registry.getAuthPull();
+        const auth = await registry.getAuthPull({
+          registryUrl: runtimeContainer.image.registry.url,
+        });
         await this.pullImage(dockerApi, auth, newImage, logContainer);
         // Resolved once for the service, from whichever replica happened to be
         // first, so this must not apply that replica's own binding policy: a
@@ -4266,7 +4269,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         newImage = this.getNewImageFullName(registry, container);
       }
       if (!skipPull && auth === undefined) {
-        auth = await registry.getAuthPull();
+        auth = await registry.getAuthPull({ registryUrl: container.image.registry.url });
       }
     }
     const currentContainer = await this.getCurrentContainer(dockerApi, container);
