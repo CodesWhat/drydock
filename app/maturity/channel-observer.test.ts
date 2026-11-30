@@ -1,9 +1,11 @@
 import { type Container, validate } from '../model/container.js';
+import { daysToMs, isMaturityGatePending } from '../model/maturity-policy.js';
 import * as channelHistory from '../store/channel-digest-history.js';
 import type { Database } from '../store/db/driver.js';
 import { createContainerFixture } from '../test/helpers.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import {
+  applyChannelMaturity,
   getChannelKeyForContainer,
   needsChannelHistory,
   observeChannelDigest,
@@ -273,5 +275,103 @@ describe('maturity/channel-observer', () => {
         needs_days: 37,
       });
     });
+  });
+});
+
+describe('maturity/channel-observer applyChannelMaturity', () => {
+  const DAY = daysToMs(1);
+
+  function scan(
+    digest: string,
+    anchor: string,
+    atMs: number,
+    overrides: Record<string, unknown> = {},
+  ) {
+    const container = createChannelContainer({
+      image: { digest: { watch: true, repo: anchor, value: anchor } },
+      result: { digest },
+      updateDetectedAt: new Date(atMs).toISOString(),
+      ...overrides,
+    });
+    applyChannelMaturity(container, { nowMs: atMs });
+    return container;
+  }
+
+  test('a burst of four same-day digests raises the count but not the head age, so the gate holds', () => {
+    scan('sha256:d0', 'sha256:d0', T0);
+    const detectedAt = T0 + DAY;
+    scan('sha256:d1', 'sha256:d0', detectedAt);
+    scan('sha256:d2', 'sha256:d0', detectedAt + 1000);
+    scan('sha256:d3', 'sha256:d0', detectedAt + 2000);
+    const container = scan('sha256:d4', 'sha256:d0', detectedAt + 3000, {
+      updateDetectedAt: new Date(detectedAt + 3000).toISOString(),
+    });
+
+    expect(container.result?.channelMaturity).toMatchObject({
+      source: 'channel',
+      channel: CHANNEL_KEY,
+      anchorDigest: 'sha256:d0',
+      successors: 4,
+      coldStart: false,
+      targetDigest: 'sha256:d4',
+    });
+    // 4 successors satisfy the count of 2, but the head is hours old against a 3 day gate.
+    expect(isMaturityGatePending(container, detectedAt + 4000)).toBe(true);
+    expect(isMaturityGatePending(container, detectedAt + 3 * DAY + 4000)).toBe(false);
+  });
+
+  test('a cold start holds, and the age fallback is the only way out', () => {
+    const container = scan('sha256:d1', 'sha256:never-seen', T0);
+
+    expect(container.result?.channelMaturity).toMatchObject({ coldStart: true, successors: 0 });
+    expect(isMaturityGatePending(container, T0 + 9 * DAY)).toBe(true);
+    expect(isMaturityGatePending(container, T0 + 10 * DAY)).toBe(false);
+  });
+
+  test('drops stale evidence a previous cycle or an agent left on a container that no longer needs it', () => {
+    const container = createChannelContainer({
+      result: {
+        channelMaturity: {
+          source: 'channel',
+          channel: 'stale',
+          successors: 9,
+          coldStart: false,
+          targetDigest: 'sha256:x',
+          targetFirstSeenAt: '2026-11-01T00:00:00.000Z',
+        },
+      },
+      updatePolicy: { maturityMode: 'all' },
+    });
+
+    applyChannelMaturity(container, { nowMs: T0 });
+
+    expect(container.result).not.toHaveProperty('channelMaturity');
+  });
+
+  test('does nothing for a container without a result', () => {
+    const container = { ...createChannelContainer(), result: undefined } as Container;
+
+    expect(() => applyChannelMaturity(container, { nowMs: T0 })).not.toThrow();
+    expect(container.result).toBeUndefined();
+  });
+
+  test('judges an ingested container by the controller policy it is given', () => {
+    const container = createChannelContainer({ updatePolicy: { maturityMode: 'all' } });
+
+    applyChannelMaturity(container, {
+      nowMs: T0,
+      updatePolicy: { maturityMode: 'mature', maturitySkipReleases: 2 },
+    });
+
+    expect(container.result?.channelMaturity).toMatchObject({ source: 'channel' });
+  });
+
+  test('sets nothing when the store is not wired to a database', () => {
+    channelHistory.clearCollectionForTesting();
+    const container = createChannelContainer();
+
+    applyChannelMaturity(container, { nowMs: T0 });
+
+    expect(container.result).not.toHaveProperty('channelMaturity');
   });
 });

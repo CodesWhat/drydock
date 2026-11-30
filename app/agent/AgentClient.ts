@@ -31,7 +31,7 @@ import {
 } from '../event/index.js';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
-import { observeChannelDigest } from '../maturity/channel-observer.js';
+import { applyChannelMaturity } from '../maturity/channel-observer.js';
 import { maybeEmitMaturityGateCleared } from '../maturity/gate-watch.js';
 import {
   type Container,
@@ -1440,9 +1440,7 @@ export class AgentClient {
     // Channel history is the controller's. An agent reports the head digest it saw; the
     // policy that decides whether to count it is the controller's stored one.
     try {
-      observeChannelDigest(
-        existing ? { ...container, updatePolicy: existing.updatePolicy } : container,
-      );
+      applyChannelMaturity(container, { updatePolicy: existing?.updatePolicy });
     } catch (error: unknown) {
       this.log.warn(
         `Unable to record channel digest history for ${sanitizeLogParam(container.name)} (${getErrorMessage(error)})`,

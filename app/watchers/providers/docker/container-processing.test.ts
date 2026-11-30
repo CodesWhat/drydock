@@ -17,7 +17,7 @@ vi.mock('../../../event/index.js', () => eventMocks);
 vi.mock('../../../maturity/gate-watch.js', () => maturityGateWatchMocks);
 
 const channelObserverMocks = vi.hoisted(() => ({
-  observeChannelDigest: vi.fn(),
+  applyChannelMaturity: vi.fn(),
 }));
 
 vi.mock('../../../maturity/channel-observer.js', () => channelObserverMocks);
@@ -325,7 +325,7 @@ describe('watchContainer renamed predecessor skip (DR-147)', () => {
 describe('watchContainer channel digest history (COMM-558-HISTORY)', () => {
   test('records the settled scan result before the report is mapped', async () => {
     const callOrder: string[] = [];
-    channelObserverMocks.observeChannelDigest.mockImplementation(() => {
+    channelObserverMocks.applyChannelMaturity.mockImplementation(() => {
       callOrder.push('observe');
     });
     const dependencies = createDependencies(vi.fn().mockResolvedValue({ tag: '1.3.0' }));
@@ -338,11 +338,11 @@ describe('watchContainer channel digest history (COMM-558-HISTORY)', () => {
     await watchContainer(container, dependencies);
 
     expect(callOrder).toEqual(['observe', 'report']);
-    expect(channelObserverMocks.observeChannelDigest).toHaveBeenCalledWith(container);
+    expect(channelObserverMocks.applyChannelMaturity).toHaveBeenCalledWith(container);
   });
 
   test('a history failure is logged and never fails the scan', async () => {
-    channelObserverMocks.observeChannelDigest.mockImplementation(() => {
+    channelObserverMocks.applyChannelMaturity.mockImplementation(() => {
       throw new Error('database is locked');
     });
     const warn = vi.fn();
@@ -366,6 +366,6 @@ describe('watchContainer channel digest history (COMM-558-HISTORY)', () => {
 
     await watchContainer(createValidatedContainer(), dependencies);
 
-    expect(channelObserverMocks.observeChannelDigest).not.toHaveBeenCalled();
+    expect(channelObserverMocks.applyChannelMaturity).not.toHaveBeenCalled();
   });
 });

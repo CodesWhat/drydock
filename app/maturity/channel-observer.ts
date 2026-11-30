@@ -22,7 +22,8 @@ import {
   resolveMaturityMinAgeDays,
   shouldCollectReleaseMaturity,
 } from '../model/maturity-policy.js';
-import { recordObservation } from '../store/channel-digest-history.js';
+import { getChannelHistory, recordObservation } from '../store/channel-digest-history.js';
+import { getChannelMaturityEvidence } from '../tag/channel-maturity.js';
 import { getImageForRegistryLookup } from '../watchers/providers/docker/docker-helpers.js';
 
 /** What the channel key is derived from, shared by the observer and the evidence lookup. */
@@ -94,4 +95,31 @@ export function observeChannelDigest(
     nowMs,
   );
   return channelKey;
+}
+
+/**
+ * Record this scan's head digest and set `result.channelMaturity` from the history,
+ * or clear it when the container does not need history. Run by the controller on
+ * every scanned or ingested container: evidence an agent computed against its own
+ * store, or a previous cycle left behind, never survives. `updatePolicy` overrides
+ * the container's own when the caller knows the controller's stored policy (agent
+ * ingest, where the report carries the agent's).
+ */
+export function applyChannelMaturity(
+  container: Container,
+  options: { updatePolicy?: Container['updatePolicy']; nowMs?: number } = {},
+): void {
+  const { result } = container;
+  if (!result) {
+    return;
+  }
+  delete result.channelMaturity;
+  const subject = options.updatePolicy
+    ? ({ ...container, updatePolicy: options.updatePolicy } as Container)
+    : container;
+  const channelKey = observeChannelDigest(subject, options.nowMs);
+  const history = channelKey === undefined ? undefined : getChannelHistory(channelKey);
+  if (history) {
+    result.channelMaturity = getChannelMaturityEvidence(history, container.image.digest?.value);
+  }
 }

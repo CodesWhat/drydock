@@ -136,10 +136,40 @@ describe('AgentClient ingest channel history', () => {
       headDigest: 'sha256:head2',
       headSeq: 2,
     });
+    // The running digest was never a head this install saw: a cold start, not a guess.
+    expect(storeContainer.getContainer('edge-tautulli')?.result?.channelMaturity).toMatchObject({
+      source: 'channel',
+      channel: CHANNEL_KEY,
+      coldStart: true,
+      successors: 0,
+      targetDigest: 'sha256:head2',
+    });
     expect(db.prepare('SELECT observer_key, anchor_digest FROM channel_observers').get()).toEqual({
       observer_key: `${AGENT_NAME}::local::tautulli`,
       anchor_digest: 'sha256:running',
     });
+  });
+
+  test('evidence an agent computed against its own store never survives ingest', async () => {
+    await client.processContainer(reported('sha256:head1'));
+    const withAgentEvidence = reported('sha256:head1');
+    withAgentEvidence.result = {
+      ...withAgentEvidence.result,
+      channelMaturity: {
+        source: 'channel',
+        channel: 'agent-local',
+        successors: 50,
+        coldStart: false,
+        targetDigest: 'sha256:head1',
+        targetFirstSeenAt: '2026-11-01T00:00:00.000Z',
+      },
+    };
+
+    await client.processContainer(withAgentEvidence);
+
+    expect(storeContainer.getContainer('edge-tautulli')?.result).not.toHaveProperty(
+      'channelMaturity',
+    );
   });
 
   test('a history write that fails never fails the ingest', async () => {
