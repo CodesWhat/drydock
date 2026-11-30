@@ -553,6 +553,90 @@ describe('maturity/channel-observer lag semantics', () => {
     },
   );
 
+  test('a held container no longer reports the head created date, so no update shows through it', async () => {
+    const day = (n: number) => new Date(T0 + n * DAY).toISOString();
+    const image = { created: day(0), digest: { watch: true, repo: 'sha256:d0', value: 'sha256:d0' } };
+    for (let n = 0; n <= 6; n += 1) {
+      await scan(`sha256:d${n}`, 'sha256:d0', T0 + n * DAY, {
+        image,
+        result: { digest: `sha256:d${n}`, created: day(n) },
+        updateDetectedAt: day(1),
+      });
+    }
+
+    const unconfirmed = await scan(
+      'sha256:d6',
+      'sha256:d0',
+      T0 + 12 * DAY,
+      { image, result: { digest: 'sha256:d6', created: day(6) }, updateDetectedAt: day(1) },
+      { probeManifest: vi.fn().mockRejectedValue(new Error('Request failed with status code 429')) },
+    );
+
+    expect(unconfirmed.result?.digest).toBe('sha256:d0');
+    expect(unconfirmed.result?.created).toBe(day(0));
+    expect(unconfirmed.result).not.toHaveProperty('publishedAt');
+    expect(unconfirmed.updateAvailable).toBe(false);
+    expect(
+      new Docker().getNewImageFullName(
+        {
+          getImageFullName: (img: Container['image'], tagOrDigest: string) =>
+            buildImageReference(img.registry.url, img.name, tagOrDigest),
+        },
+        unconfirmed,
+      ),
+    ).not.toContain('sha256:d6');
+  });
+
+  test('a container with nothing deep enough yet no longer reports the head created date', async () => {
+    const day = (n: number) => new Date(T0 + n * DAY).toISOString();
+    const image = { created: day(0), digest: { watch: true, repo: 'sha256:d0', value: 'sha256:d0' } };
+    await scan('sha256:d0', 'sha256:d0', T0, { image, result: { digest: 'sha256:d0', created: day(0) } });
+    const quiet = await scan('sha256:d2', 'sha256:d0', T0 + 4000, {
+      image,
+      result: { digest: 'sha256:d2', created: day(2) },
+      updateDetectedAt: day(0),
+    });
+
+    expect(quiet.result?.digest).toBe('sha256:d0');
+    expect(quiet.result?.created).toBe(day(0));
+    expect(quiet.updateAvailable).toBe(false);
+  });
+
+  test('a held container takes the publish date its own digest was recorded with', async () => {
+    const day = (n: number) => new Date(T0 + n * DAY).toISOString();
+    await scan('sha256:d0', 'sha256:d0', T0, {
+      result: { digest: 'sha256:d0', publishedAt: day(0), publishedAtTrusted: true },
+    });
+    const quiet = await scan('sha256:d2', 'sha256:d0', T0 + 4000, {
+      result: { digest: 'sha256:d2', publishedAt: day(2), publishedAtTrusted: true },
+    });
+
+    expect(quiet.result?.digest).toBe('sha256:d0');
+    expect(quiet.result).toMatchObject({ publishedAt: day(0), publishedAtTrusted: true });
+  });
+
+  test('a held container whose own digest has no recorded dates drops the head dates', async () => {
+    const day = (n: number) => new Date(T0 + n * DAY).toISOString();
+    await scan('sha256:d0', 'sha256:d0', T0);
+    const quiet = await scan('sha256:d2', 'sha256:d0', T0 + 4000, {
+      result: {
+        digest: 'sha256:d2',
+        created: day(2),
+        indexDigest: 'sha256:idx2',
+        softwareVersion: '2.0.0',
+        publishedAt: day(2),
+        publishedAtTrusted: true,
+      },
+    });
+
+    expect(quiet.result?.digest).toBe('sha256:d0');
+    expect(quiet.result).not.toHaveProperty('created');
+    expect(quiet.result).not.toHaveProperty('indexDigest');
+    expect(quiet.result).not.toHaveProperty('softwareVersion');
+    expect(quiet.result).not.toHaveProperty('publishedAt');
+    expect(quiet.result).not.toHaveProperty('publishedAtTrusted');
+  });
+
   test('a failed probe with no known own digest still falls back to the head under the hold gates', async () => {
     const noValueImage = { digest: { watch: true, repo: 'sha256:d0' } };
     const policy = {

@@ -144,7 +144,7 @@ export interface ApplyChannelMaturityOptions {
   probeManifest?: (digest: string) => Promise<boolean>;
 }
 
-function setOrDelete<K extends 'indexDigest' | 'created' | 'softwareVersion'>(
+function setOrDelete<K extends 'indexDigest' | 'created' | 'softwareVersion' | 'publishedAt'>(
   result: NonNullable<Container['result']>,
   key: K,
   value: string | undefined,
@@ -153,6 +153,31 @@ function setOrDelete<K extends 'indexDigest' | 'created' | 'softwareVersion'>(
     delete result[key];
   } else {
     result[key] = value;
+  }
+}
+
+/**
+ * Holds the candidate on the digest the container runs. Everything else on the result still
+ * describes the head (created date, publish date, version), and `hasRawUpdate` reads the
+ * created date, so those are rewritten from the anchor's own history entry, or dropped when
+ * the history never recorded it. Left alone they would keep the container showing an update,
+ * and the update action would pull the head by tag.
+ */
+function holdOnAnchor(
+  result: NonNullable<Container['result']>,
+  history: ChannelHistory,
+  anchorDigest: string,
+): void {
+  const anchor = history.entries.find((entry) => entry.digest === anchorDigest);
+  result.digest = anchorDigest;
+  setOrDelete(result, 'indexDigest', anchor?.indexDigest);
+  setOrDelete(result, 'created', anchor?.created);
+  setOrDelete(result, 'softwareVersion', anchor?.softwareVersion);
+  setOrDelete(result, 'publishedAt', anchor?.publishedAt);
+  if (anchor?.publishedAt === undefined) {
+    delete result.publishedAtTrusted;
+  } else {
+    result.publishedAtTrusted = anchor.publishedAtTrusted;
   }
 }
 
@@ -198,7 +223,7 @@ async function applyChannelLag(
     }
     if (unconfirmed && anchorDigest !== undefined) {
       // Stay where the container is and look again next scan, rather than offering the head.
-      result.digest = anchorDigest;
+      holdOnAnchor(result, history, anchorDigest);
       result.noUpdateReason = `Following ${container.image.tag.value} ${policy.maturitySkipReleases} digests behind its head: the target manifest could not be confirmed with the registry, will retry`;
       result.channelMaturity = getChannelLagEvidence(history, anchorDigest, undefined);
       return;
@@ -222,7 +247,7 @@ async function applyChannelLag(
     result.publishedAt = new Date(getChannelEntryClockStartMs(target, nowMs)).toISOString();
     result.publishedAtTrusted = true;
   } else if (anchorDigest !== undefined && history.entries.some((e) => e.digest === anchorDigest)) {
-    result.digest = anchorDigest;
+    holdOnAnchor(result, history, anchorDigest);
     result.noUpdateReason = `Following ${container.image.tag.value} ${policy.maturitySkipReleases} digests behind its head: no digest is old enough and deep enough yet`;
   }
   result.channelMaturity = getChannelLagEvidence(history, anchorDigest, target);
