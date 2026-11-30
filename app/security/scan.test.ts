@@ -2042,6 +2042,13 @@ test.each([
   ['-o=report.json', '-o'],
   ['-s', '-s'],
   ['-s=LOW', '-s'],
+  ['-ftemplate', '-f'],
+  ['-o/etc/drydock.yml', '-o'],
+  ['-sLOW', '-s'],
+  ['--template', '--template'],
+  ['--template=@x.tpl', '--template'],
+  ['-t', '-t'],
+  ['-t@x.tpl', '-t'],
 ])('rejects Trivy short alias %s for a protected option', async (argument, flag) => {
   mockGetSecurityConfiguration.mockReturnValue({
     ...createEnabledConfiguration(),
@@ -2088,6 +2095,22 @@ test('rejects Syft extra arguments that override a protected option', async () =
   expect(result.status).toBe('error');
   expect(result.error).toContain('Syft extra arguments cannot override -o');
 });
+
+test.each(['-ofile=/etc/drydock.yml', '-ospdx-json=/tmp/x'])(
+  'rejects attached Syft shorthand %s for a protected option',
+  async (argument) => {
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...createEnabledConfiguration(),
+      sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' },
+      syft: { ...createEnabledConfiguration().syft, extraArgs: [argument] },
+    });
+
+    const result = await generateImageSbom({ image: 'img:test' });
+
+    expect(result.status).toBe('error');
+    expect(result.error).toContain('Syft extra arguments cannot override -o');
+  },
+);
 
 test('rejects invalid Syft command paths before execution', async () => {
   mockGetSecurityConfiguration.mockReturnValue({

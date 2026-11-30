@@ -13,10 +13,12 @@ import {
   emitSecurityAlert,
   emitSelfUpdateStarting,
 } from '../../../event/index.js';
+import { sanitizeLogParam } from '../../../log/sanitize.js';
 import { deriveContainerIdentityKey, fullName } from '../../../model/container.js';
 import { getAuditCounter } from '../../../prometheus/audit.js';
 import { getRollbackCounter } from '../../../prometheus/rollback.js';
 import { buildImageReference, cleanRegistryUrl } from '../../../registries/image-reference.js';
+import { getPullAuthForReference } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
 import { getTrivyDatabaseStatus } from '../../../security/runtime.js';
@@ -1176,7 +1178,12 @@ class Docker<
     const registry = this.resolveRegistryManager(container, logContainer, {
       allowAnonymousFallback: true,
     });
-    const auth = await registry.getAuthPull();
+    const auth = await this.getPullAuthForReference(
+      registry,
+      container,
+      rollbackImage,
+      logContainer,
+    );
     try {
       await this.pullImage(dockerApi, auth, rollbackImage, logContainer);
     } catch (error: unknown) {
@@ -1678,6 +1685,21 @@ class Docker<
   }
 
   /**
+   * Pull credential for a reference this trigger is about to pull. The registry
+   * component was resolved from the container's stored registry, but the pull
+   * goes to the host the reference names, which an image name or a backup
+   * written under another registry can move. The credential only goes along
+   * when both land on the same host.
+   */
+  async getPullAuthForReference(registry, container, reference: string, logContainer) {
+    return getPullAuthForReference(registry, container.image, reference, () =>
+      logContainer.warn(
+        `Registry "${sanitizeLogParam(container.image?.registry?.name)}" does not serve the host of ${sanitizeLogParam(reference)}; pulling without registry credentials`,
+      ),
+    );
+  }
+
+  /**
    * Get image full name.
    * @param registry the registry
    * @param container the container
@@ -1825,7 +1847,22 @@ class Docker<
   }
 
   async buildHookConfig(container, context?, _runtimeContext?: unknown) {
-    return this.hookExecutor.resolveHookConfig(container, context);
+    return this.hookExecutor.resolveHookConfig(container, context, {
+      remoteWorkload: this.isRemoteWorkload(container),
+    });
+  }
+
+  /**
+   * True when the workload runs on an agent's host rather than this one: the
+   * container is agent-owned, or this trigger is the controller-side delegate
+   * of an agent. Anything this host executes or writes from such a workload's
+   * labels would be driven by the remote side.
+   */
+  isRemoteWorkload(container?: { agent?: unknown } | null): boolean {
+    return (
+      normalizeNonEmptyString(container?.agent) !== undefined ||
+      normalizeNonEmptyString(this.agent) !== undefined
+    );
   }
 
   recordAudit(action, container, status, details) {
@@ -2615,10 +2652,10 @@ class Docker<
       allowAnonymousFallback: true,
     });
 
-    logContainer.debug(`Get ${container.image.registry.name} registry credentials`);
-    const auth = await registry.getAuthPull();
-
     const newImage = this.getNewImageFullName(registry, container);
+
+    logContainer.debug(`Get ${container.image.registry.name} registry credentials`);
+    const auth = await this.getPullAuthForReference(registry, container, newImage, logContainer);
     const currentContainer = await this.getCurrentContainer(dockerApi, container);
 
     if (!currentContainer) {
@@ -2744,7 +2781,13 @@ class Docker<
             postPullHook,
           );
     /* v8 ignore next -- V8 mis-maps an import destructuring branch to this line */
-    if (updated && container.updateKind?.kind === 'tag') {
+    if (updated && container.updateKind?.kind === 'tag' && this.isRemoteWorkload(container)) {
+      // The compose file lives on the remote host, and its path and service
+      // come from labels the remote side reports. Never write a controller file.
+      logContainer.debug(
+        'Skipping compose file sync for a remote workload; the controller does not own its compose file',
+      );
+    } else if (updated && container.updateKind?.kind === 'tag') {
       await syncComposeFileTag({
         dockerApi: context.dockerApi,
         labels: context.currentContainerSpec?.Config?.Labels,

@@ -741,6 +741,7 @@ export const containerPaths = {
     successSchemaRef: '#/components/schemas/ContainerEnvResponse',
     errorResponses: {
       401: errorResponse('Authentication required'),
+      403: errorResponse('Anonymous access and API keys cannot reveal environment variables'),
       404: errorResponse('Container not found'),
       429: errorResponse('Too many requests'),
       500: errorResponse('Environment could not be read from Docker or the agent'),

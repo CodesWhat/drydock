@@ -48,6 +48,11 @@ type HookConfig = {
   hookEnv: Record<string, string>;
 };
 
+type HookConfigResolutionOptions = {
+  /** The workload is owned by an agent, including a Portwing controller-transport host. */
+  remoteWorkload?: boolean;
+};
+
 type HookExecutorDependencies = {
   runHook: (
     command: string,
@@ -198,9 +203,46 @@ class HookExecutor {
   async resolveHookConfig(
     container: HookContainer,
     context?: HookProvenanceContext,
+    options?: HookConfigResolutionOptions,
   ): Promise<HookConfig> {
+    if (options?.remoteWorkload) {
+      return this.resolveRemoteWorkloadHookConfig(container);
+    }
     const labels = await this.resolveTrustedHookLabels(container, context);
     return this.buildHookConfig(labels === container.labels ? container : { ...container, labels });
+  }
+
+  /**
+   * A workload owned by an agent (including a Portwing controller-transport
+   * host) is not the operator's to script on this host: its labels, and the
+   * image provenance behind them, come from the remote side. Its hook commands never become controller-local processes.
+   * The commands are dropped before the provenance check, so no label value is
+   * trusted whatever DD_HOOKS_ALLOW_IMAGE_LABELS says. A hook for such a
+   * workload has to run on the agent that owns it. A local watcher pointed at a
+   * remote TCP daemon is not agent-owned, so its hooks still run on this host.
+   */
+  private resolveRemoteWorkloadHookConfig(container: HookContainer): HookConfig {
+    const ignoredKeys = [...HOOK_COMMAND_LABEL_KEYS].filter((key) =>
+      Boolean(container.labels?.[key]),
+    );
+    if (ignoredKeys.length > 0 && isHooksExecutionEnabled()) {
+      const keys = ignoredKeys.join(', ');
+      this.getLogger()?.warn?.(
+        `Ignoring lifecycle hook labels (${keys}) on container ${container.name}: it runs on a remote host and its hooks are never executed on this controller.`,
+      );
+      // Keys only: the values are the untrusted commands being refused.
+      this.recordHookAudit(
+        'hook-label-ignored',
+        container,
+        'info',
+        `Ignored lifecycle hook labels (${keys}) on container ${container.name} (${container.id}): the workload is owned by a remote agent and its hooks are not run on the controller`,
+      );
+    }
+    return {
+      ...this.buildHookConfig(container),
+      hookPre: undefined,
+      hookPost: undefined,
+    };
   }
 
   private async resolveTrustedHookLabels(
