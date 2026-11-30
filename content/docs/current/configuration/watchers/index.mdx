@@ -1037,7 +1037,7 @@ If you're trying to restrict which containers a trigger can touch at all, set `A
 
 ### Override labels with the API
 
-On the v1.9.0-rc.2 candidate, Drydock can store its own value for nine label-owned fields: the display name and icon, `dd.depends_on` and `dd.depends_on.action`, and the notification and action include, exclude and auto routing. This is for changing a container's behavior when you can't or don't want to edit its Compose file or recreate it. Saving an override never edits a Compose file, calls Docker, recreates or restarts a container, or runs a trigger. The endpoints and request format are in the [Container API](/docs/api/container#label-overrides).
+Since v1.8.0-rc.1, Drydock can store its own value for nine label-owned fields: the display name and icon, `dd.depends_on` and `dd.depends_on.action`, and the notification and action include, exclude and auto routing. This is for changing a container's behavior when you can't or don't want to edit its Compose file or recreate it. Saving an override never edits a Compose file, calls Docker, recreates or restarts a container, or runs a trigger. The endpoints and request format are in the [Container API](/docs/api/container#label-overrides).
 
 Each field resolves on its own, from lowest to highest priority:
 

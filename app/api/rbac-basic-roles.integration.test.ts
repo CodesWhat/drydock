@@ -81,6 +81,8 @@ function createTestApp(store: SessionStore): Application {
   const app = express();
   app.use(express.json());
   app.use(
+    // Test-only session middleware over plain HTTP; no real credentials.
+    // lgtm[js/clear-text-cookie]
     session({
       name: 'dd.sid.test',
       secret: 'test-secret',
@@ -90,6 +92,8 @@ function createTestApp(store: SessionStore): Application {
     }),
   );
   app.use(restoreSessionPrincipal);
+  // Test harness route, not served in production.
+  // lgtm[js/missing-rate-limiting]
   app.post('/login', (req: Request, res: ExpressResponse) => {
     void authenticateRequest(req as AuthRequest).then((outcome) => {
       if (outcome === undefined || 'rejected' in outcome) {
@@ -102,6 +106,7 @@ function createTestApp(store: SessionStore): Application {
       });
     });
   });
+  // lgtm[js/missing-rate-limiting]
   app.use(requireAuthentication);
   // The scopes and floors the real routers declare for these routes.
   app.get('/containers', scoped('read', ok));

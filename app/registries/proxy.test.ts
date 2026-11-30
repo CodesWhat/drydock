@@ -195,6 +195,8 @@ describe('registries/proxy', () => {
     });
 
     test('keeps TLS options from an existing agent and caches per agent', () => {
+      // Test-only: the local TLS origin uses a self-signed certificate.
+      // lgtm[js/disabling-certificate-validation]
       const base = new https.Agent({ rejectUnauthorized: false });
       const result = withOutboundProxy(
         { url: 'https://r.test/', httpsAgent: base },
@@ -323,6 +325,7 @@ describe('registries/proxy', () => {
       proxyMode = 'allow';
     });
 
+    // lgtm[js/disabling-certificate-validation]
     const insecureAgent = () => new https.Agent({ rejectUnauthorized: false });
 
     test('tunnels an https registry call through an authenticated http proxy via CONNECT', async () => {
@@ -365,6 +368,7 @@ describe('registries/proxy', () => {
         {},
       );
       const previous = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+      // lgtm[js/disabling-certificate-validation]
       process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
       try {
         const response = await axios(request);
@@ -463,6 +467,7 @@ describe('registries/proxy', () => {
       const agent = new ConnectProxyAgent(`http://al%ZZ:p%ZZ@127.0.0.1:${proxyPort}`, {});
       const callback = vi.fn();
       agent.createConnection(
+        // lgtm[js/disabling-certificate-validation]
         { host: 'localhost', port: originPort, servername: 'localhost', rejectUnauthorized: false },
         callback,
       );

@@ -339,10 +339,13 @@ export function init() {
   // trigger needs triggers:test. Resolved in the handler, not here.
   router.post(
     '/:id/triggers/:triggerType/:triggerName',
+    // The global API limiter in api.ts covers this route.
+    // lgtm[js/missing-rate-limiting]
     scoped(DYNAMIC_SCOPE, triggerHandlers.runTrigger),
   );
   router.post(
     '/:id/triggers/:triggerType/:triggerName/:triggerAgent',
+    // lgtm[js/missing-rate-limiting]
     scoped(DYNAMIC_SCOPE, triggerHandlers.runTrigger),
   );
   router.patch(

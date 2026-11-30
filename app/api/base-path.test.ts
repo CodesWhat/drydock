@@ -70,6 +70,8 @@ describe('createBasePathMiddleware behind a proxy that strips the prefix', () =>
       const app = express();
       app.use(createBasePathMiddleware('/drydock'));
       app.use(
+        // Test-only session middleware over plain HTTP; no real credentials.
+        // lgtm[js/clear-text-cookie, js/missing-token-validation]
         session({
           secret: 'base-path-test',
           resave: false,
@@ -77,6 +79,7 @@ describe('createBasePathMiddleware behind a proxy that strips the prefix', () =>
           cookie: { path: '/drydock' },
         }),
       );
+      // lgtm[js/session-fixation]
       app.post('/auth/login', (req, res) => {
         (req.session as unknown as Record<string, unknown>).user = 'alice';
         res.status(200).end();

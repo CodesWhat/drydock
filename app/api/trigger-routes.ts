@@ -46,7 +46,10 @@ function initCategoryRouter(category: TriggerCategory) {
       r.get('/:type/:name/:agent/skips', guard, scoped('read', getTriggerSkips));
     },
   );
+  // The global API limiter in api.ts covers this route.
+  // lgtm[js/missing-rate-limiting]
   router.post('/:type/:name', guard, scoped(DYNAMIC_SCOPE, runTrigger));
+  // lgtm[js/missing-rate-limiting]
   router.post('/:type/:name/:agent', guard, scoped(DYNAMIC_SCOPE, runRemoteTrigger));
   return router;
 }

@@ -86,6 +86,8 @@ function createTestApp(store: SessionStore): Application {
   const app = express();
   app.use(express.json());
   app.use(
+    // Test-only session middleware over plain HTTP; no real credentials.
+    // lgtm[js/clear-text-cookie]
     session({
       name: 'dd.sid.test',
       secret: 'test-secret',
@@ -95,6 +97,8 @@ function createTestApp(store: SessionStore): Application {
     }),
   );
   app.use(restoreSessionPrincipal);
+  // Test harness route, not served in production.
+  // lgtm[js/missing-rate-limiting]
   app.use(requireAuthentication);
   app.use(bindAuditActor);
   // The scopes the real routers declare for these routes.

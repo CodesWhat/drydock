@@ -577,7 +577,10 @@ export async function runRemoteTrigger(req: Request<RunRemoteTriggerParams>, res
  */
 export function init() {
   const router = component.init('trigger', undefined, registerTriggerSkipRoutes);
+  // The global API limiter in api.ts covers this route.
+  // lgtm[js/missing-rate-limiting]
   router.post('/:type/:name', scoped(DYNAMIC_SCOPE, runTrigger));
+  // lgtm[js/missing-rate-limiting]
   router.post('/:type/:name/:agent', scoped(DYNAMIC_SCOPE, runRemoteTrigger));
   return router;
 }
