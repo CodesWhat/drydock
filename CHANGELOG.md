@@ -107,6 +107,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 - A Portwing key at its name cap can still reconnect under a name it already owns, and key rotation handoffs don't count against the cap. Only brand-new names are limited, and other keys can still enroll new agents while one key sits at its cap.
 - The server settings API (`GET /api/v1/server`) no longer returns the `DD_SERVER_METRICS_TOKEN` value. It now returns only `metrics.tokenConfigured`, and the response is built from an allowlist of settings. The UI offline cache moves to a new storage version and drops previously cached server settings. If the metrics token was ever exposed to read-scoped users or browsers, rotate it.
 - Release-notes lookups no longer use the GHCR registry credential for containers reported by a remote agent. An agent supplies its own image names and labels, so a GHCR image path in its inventory could previously select a repository for a lookup made with the controller's GHCR credential. Those lookups now use only `DD_RELEASE_NOTES_GITHUB_TOKEN`, if set.
+- The update webhook (`POST /api/v1/webhook/update/:containerName`) now honors `DD_SERVER_FEATURE_CONTAINERACTIONS=false` and returns 403 instead of queuing an update, matching the other container action endpoints.
+- The Home Assistant MQTT install command and "Update now" button now honor `DD_SERVER_FEATURE_CONTAINERACTIONS=false` and refuse to queue an update, instead of bypassing the switch.
 
 ## [1.9.0-rc.2] - 2026-11-29
 

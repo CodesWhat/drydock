@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { MqttClient } from 'mqtt';
 import { recordAuditEvent } from '../../../api/audit-events.js';
+import { areContainerActionsEnabled } from '../../../api/container-update-dispatch.js';
 import { providers as iconProviders, normalizeSlug } from '../../../api/icons/providers.js';
 import { getVersion } from '../../../configuration/index.js';
 import { deriveVersionIdentity } from '../../../configuration/version-identity.js';
@@ -615,6 +616,14 @@ class Hass {
       );
       return;
     }
+    // The server-wide `containeractions` switch gates every write to a container, so a
+    // broker publisher must not be able to queue an update once an operator turns it off.
+    if (!areContainerActionsEnabled()) {
+      this.log.warn(
+        `Ignoring hass install command for [${container.name}]: container actions are disabled`,
+      );
+      return;
+    }
     const rateLimitKey = this.getContainerId(container) ?? stateTopic;
     if (!this.commandRateLimiter.tryConsume(rateLimitKey)) {
       this.log.warn(`Ignoring hass command for [${container.name}]: rate limited`);
@@ -703,6 +712,16 @@ class Hass {
       await this.publishButtonResult(stateTopic, action, {
         status: 'refused',
         reason: 'Container is excluded from this trigger',
+      });
+      return;
+    }
+    if (action === 'update' && !areContainerActionsEnabled()) {
+      this.log.warn(
+        `Ignoring hass update button for [${container.name}]: container actions are disabled`,
+      );
+      await this.publishButtonResult(stateTopic, action, {
+        status: 'refused',
+        reason: 'Container actions are disabled',
       });
       return;
     }

@@ -36,8 +36,13 @@ vi.mock('../../../configuration/index.js', async (importOriginal) => {
 // #210 — recordAuditEvent is fully mocked (not spied) since the real
 // implementation writes to the LokiJS audit store, which is not wired up in
 // this unit-test environment.
-const { mockRecordAuditEvent } = vi.hoisted(() => ({
+const { mockRecordAuditEvent, mockAreContainerActionsEnabled } = vi.hoisted(() => ({
   mockRecordAuditEvent: vi.fn(),
+  mockAreContainerActionsEnabled: vi.fn(() => true),
+}));
+
+vi.mock('../../../api/container-update-dispatch.js', () => ({
+  areContainerActionsEnabled: mockAreContainerActionsEnabled,
 }));
 
 vi.mock('../../../api/audit-events.js', () => ({
@@ -3106,6 +3111,7 @@ describe('hass install commands (#210)', () => {
       // positive-path tests override with their own mockResolvedValue/
       // mockRejectedValue below.
       vi.spyOn(requestUpdateModule, 'requestContainerUpdate');
+      mockAreContainerActionsEnabled.mockReturnValue(true);
     });
 
     function seedContainer(overrides: Record<string, unknown> = {}) {
@@ -3142,6 +3148,20 @@ describe('hass install commands (#210)', () => {
         retain: false,
       });
       expect(requestUpdateModule.requestContainerUpdate).toHaveBeenCalledWith(container);
+    });
+
+    test('install command is ignored while container actions are disabled', async () => {
+      const container = seedContainer();
+      mockAreContainerActionsEnabled.mockReturnValue(false);
+      const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => {});
+      await fireCommandMessage(commandClientMock, commandTopicFor(container), 'install', {
+        retain: false,
+      });
+      expect(requestUpdateModule.requestContainerUpdate).not.toHaveBeenCalled();
+      expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('container actions are disabled'),
+      );
     });
 
     // ── Topic/payload guards ──────────────────────────────────────────────
