@@ -137,6 +137,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - A failed security scan (for example Grype hitting "no space left on device") is no longer easy to miss. It now logs at error level with the reason, a scheduled scan that fails on a container with a recent good result keeps that result and records the failure next to it (`security.scan.lastFailure`), the vulnerabilities overview API returns a `scanFailures` list, and the Security view shows an error banner naming each failed image and why ([#1698](https://github.com/CodesWhat/drydock/issues/1698)).
 
+- **Portwing edge-agent snippet pins 1.6.2.** The generated Portwing install snippet now uses `ghcr.io/codeswhat/portwing:1.6.2` instead of 1.3.0.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

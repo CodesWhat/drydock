@@ -48,7 +48,7 @@ describe('snippets', () => {
     expect(snippet).toContain("-e DRYDOCK_URL='https://dd.example.com'");
     expect(snippet).toContain("-e AGENT_NAME='it'\\''s-a-name'");
     expect(snippet).toContain('-e PRIVATE_KEY_FILE=/run/secrets/portwing_key');
-    expect(snippet.endsWith('ghcr.io/codeswhat/portwing:1.3.0')).toBe(true);
+    expect(snippet.endsWith('ghcr.io/codeswhat/portwing:1.6.2')).toBe(true);
   });
 
   it('fills the controller URL and agent name into the compose file', () => {
