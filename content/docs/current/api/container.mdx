@@ -96,7 +96,25 @@ The API exposes evidence as `result.releaseMaturity`: `{version, family, earlier
 
 Both fields follow the usual watcher → group → label → UI/API override precedence. Their Docker labels are `dd.updatePolicy.maturitySkipReleases` and `dd.updatePolicy.maturityReleaseFallbackDays`; watcher defaults are `DD_WATCHER_{watcher_name}_MATURITY_SKIP_RELEASES` and `DD_WATCHER_{watcher_name}_MATURITY_RELEASE_FALLBACK_DAYS`. An explicit `0` overrides an inherited value.
 
-Controller overrides remain on the controller. A new traditional agent can receive a collection-only hint during a controller watch request, without policy values. Older agents can ignore that hint; missing evidence holds the count gate unless its explicit age fallback has elapsed. A later report without evidence holds again. Portwing's controller-owned Docker transport uses the controller's native watcher. Historical digest counting for unversioned channels remains future work.
+Controller overrides remain on the controller. A new traditional agent can receive a collection-only hint during a controller watch request, without policy values. Older agents can ignore that hint; missing evidence holds the count gate unless its explicit age fallback has elapsed. A later report without evidence holds again. Portwing's controller-owned Docker transport uses the controller's native watcher.
+
+#### Channel digest counting (v1.9.0) {#channel-digest-counting}
+
+A floating tag with no concrete version, such as `:beta`, or `:latest` on an image with no version label, has no family to count releases in. With `maturityMode: mature` and `maturitySkipReleases` above `0`, Drydock counts distinct digests instead. It records the digest the tag resolves to on every scan, in first-observation order, and counts how many digests appeared on the channel after the one the container runs. The same two fields drive it, so there is nothing extra to set: `maturitySkipReleases: 3` holds the update until three newer digests have been observed, and `maturityReleaseFallbackDays` is the age escape.
+
+A channel is one tag at one registry for one platform (`linux/arm64` and `linux/amd64` are separate channels). Two containers on the same tag share one history, and it survives a container recreate and a Drydock restart. A tag that resolves to a concrete version is counted by family and never by digest. A digest-pinned reference is not a channel, and neither is a locally built image.
+
+The day gate and the count gate both have to pass. The day gate measures the age of the target, which is the head of the channel, so a burst of digests pushed in one day raises the count but leaves the head young and the update held. The count measures churn while you waited, not safety. The age of the head is what an attacker cannot speed up.
+
+Three limits are worth knowing:
+
+- **Scan gaps undercount.** Drydock polls on the watcher schedule, so a digest that was pushed and superseded between two scans is never seen. The count can only be too low, which only delays an update.
+- **Cold start.** History begins the first time Drydock scans the channel. A container whose running digest was never seen at the head of its channel has no anchor to count from, so the count is `0` and the update is held until the age fallback passes or the container moves onto a digest Drydock has seen. A container already on the head when history starts counts normally from there.
+- **A rollback is not a new release.** If the registry moves the tag back to a digest Drydock has seen before, no new entry is created and nothing is counted. The head age clock restarts, which is the conservative choice.
+
+The history is stored in the Drydock database, so the existing store backup covers it. It keeps the newest `2 * maturitySkipReleases + 4` digests of a channel (at least 16, at most 64), never drops the head or the digest a live container runs, drops entries first seen more than 90 days ago (longer when the policy's day gate or fallback is longer), and forgets a channel nobody has observed for 14 days.
+
+The API exposes the evidence as `result.channelMaturity`, only when `result.releaseMaturity` is absent: `{source: "channel", channel, anchorDigest, successors, coldStart, targetDigest, targetFirstSeenAt}`. The soft blocker is the same `maturity-releases-not-reached`. Its `details` carry `source` (`family` or `channel`), and for a channel also `channel`, `anchorDigest`, `successors` and `coldStart`, next to `requiredReleases`. `evidenceAvailable` is `false` on a cold start. Agent-reported containers are counted on the controller, which owns the history; an agent only reports the digest its scan saw, and any `channelMaturity` an agent sends is replaced.
 
 #### `publishedAt` source by registry
 

@@ -157,7 +157,7 @@
       "lastErrorLabel": "Último erro:",
       "noUpdateOperations": "Ainda não há operações de atualização registradas",
       "skipReleases": "Versões iniciais a ignorar",
-      "skipReleasesHint": "Ignora as primeiras N versões estáveis distintas de cada família: versão principal SemVer ou mês CalVer. 0 desativa esse filtro.",
+      "skipReleasesHint": "Ignora as primeiras N versões estáveis distintas de cada família: versão principal SemVer ou mês CalVer. 0 desativa esse filtro. Em uma tag flutuante sem versão, como :beta, contam-se os digests mais novos que o Drydock observou nessa tag.",
       "releaseFallbackDays": "Exceção por idade (dias)",
       "releaseFallbackHint": "Permite após esse número de dias se faltarem dados de versão ou a quantidade não for atingida. 0 desativa a exceção. A idade mínima continua valendo.",
       "releasePolicySummary": "Ignorar as primeiras {count} versões de cada família.",
@@ -550,7 +550,9 @@
         "editGroupPolicy": "Editar política de grupo"
       },
       "releaseMaturityCount": "Aguardando versões estáveis da família {family}: {count} de {required} versões anteriores disponíveis.",
-      "releaseMaturityUnavailable": "Os dados da versão candidata não estão disponíveis. As atualizações automáticas permanecem retidas."
+      "releaseMaturityUnavailable": "Os dados da versão candidata não estão disponíveis. As atualizações automáticas permanecem retidas.",
+      "releaseMaturityChannelCount": "Aguardando novos digests desta tag: {count} de {required} observados desde o que está em execução.",
+      "releaseMaturityChannelColdStart": "O Drydock ainda não viu na tag o digest em execução deste contêiner, então não é possível contar digests mais novos. As atualizações automáticas ficam retidas."
     },
     "maturityBadge": {
       "new": "Detectado há {duration}"

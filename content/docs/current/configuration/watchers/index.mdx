@@ -944,7 +944,7 @@ To fine-tune the behaviour of drydock _per container_, you can add labels on the
 | `dd.tag.pin.info` | ⚪ | Whether to compute informational newer-tag insight for a pinned tag. This never makes an update actionable. | `true`, `false` | Matching imgset → watcher default → `true` |
 | `dd.updatePolicy.maturityMode` | ⚪ | Declarative maturity gate for this container | `all`, `mature` | Watcher default → `all` |
 | `dd.updatePolicy.maturityMinAgeDays` | ⚪ | Declarative minimum image age for mature-only updates | integer (`1` to `365`) | Watcher default → `7` |
-| `dd.updatePolicy.maturitySkipReleases` | ⚪ | v1.8.0-rc.1: distinct earlier stable releases required in the candidate family | integer (`0` to `100`) | Watcher default → `0` |
+| `dd.updatePolicy.maturitySkipReleases` | ⚪ | v1.8.0-rc.1: distinct earlier stable releases required in the candidate family. v1.9.0: a floating tag with no version counts newer digests instead, see [channel digest counting](/docs/api/container#channel-digest-counting) | integer (`0` to `100`) | Watcher default → `0` |
 | `dd.updatePolicy.maturityReleaseFallbackDays` | ⚪ | v1.8.0-rc.1: explicit age fallback for the release-count gate | integer (`0` to `365`) | Watcher default → `0` |
 | `dd.updatePolicy.skipTags` | ⚪ | Declarative comma-separated list of remote tags to suppress | CSV tags | Empty list |
 | `dd.updatePolicy.skipDigests` | ⚪ | Declarative comma-separated list of remote digests to suppress | CSV digests | Empty list |

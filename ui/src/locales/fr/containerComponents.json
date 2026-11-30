@@ -157,7 +157,7 @@
       "lastErrorLabel": "Dernière erreur :",
       "noUpdateOperations": "Aucune opération de mise à jour enregistrée pour le moment",
       "skipReleases": "Versions initiales à ignorer",
-      "skipReleasesHint": "Ignore les N premières versions stables distinctes de chaque famille : version majeure SemVer ou mois CalVer. 0 désactive ce filtre.",
+      "skipReleasesHint": "Ignore les N premières versions stables distinctes de chaque famille : version majeure SemVer ou mois CalVer. 0 désactive ce filtre. Pour un tag flottant sans version, comme :beta, ce sont les nouveaux digests observés par Drydock sur ce tag qui sont comptés.",
       "releaseFallbackDays": "Exception selon l’âge (jours)",
       "releaseFallbackHint": "Autorise la mise à jour après ce nombre de jours si les données de version manquent ou si le nombre requis n’est pas atteint. 0 désactive cette exception. L’âge minimum reste applicable.",
       "releasePolicySummary": "Ignorer les {count} premières versions de chaque famille.",
@@ -550,7 +550,9 @@
         "editGroupPolicy": "Modifier la politique de groupe"
       },
       "releaseMaturityCount": "En attente de versions stables dans la famille {family} : {count} versions antérieures sur {required} sont disponibles.",
-      "releaseMaturityUnavailable": "Les données de version de ce candidat sont indisponibles. Les mises à jour automatiques restent en attente."
+      "releaseMaturityUnavailable": "Les données de version de ce candidat sont indisponibles. Les mises à jour automatiques restent en attente.",
+      "releaseMaturityChannelCount": "En attente de nouveaux digests sur ce tag : {count} sur {required} observés depuis celui en cours.",
+      "releaseMaturityChannelColdStart": "Drydock n'a pas encore vu sur son tag le digest utilisé par ce conteneur, les nouveaux digests ne peuvent donc pas être comptés. Les mises à jour automatiques restent en attente."
     },
     "maturityBadge": {
       "new": "Détecté il y a {duration}"

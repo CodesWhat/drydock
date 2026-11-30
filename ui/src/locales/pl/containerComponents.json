@@ -157,7 +157,7 @@
       "lastErrorLabel": "Ostatni błąd:",
       "noUpdateOperations": "Nie zarejestrowano jeszcze żadnych operacji aktualizacji",
       "skipReleases": "Początkowe wydania do pominięcia",
-      "skipReleasesHint": "Pomiń pierwszych N różnych stabilnych wydań w każdej rodzinie: głównej wersji SemVer lub miesiącu CalVer. 0 wyłącza tę blokadę.",
+      "skipReleasesHint": "Pomiń pierwszych N różnych stabilnych wydań w każdej rodzinie: głównej wersji SemVer lub miesiącu CalVer. 0 wyłącza tę blokadę. W przypadku tagu ruchomego bez wersji, np. :beta, liczone są zamiast tego nowsze digesty zaobserwowane przez Drydock na tym tagu.",
       "releaseFallbackDays": "Wyjątek według wieku (dni)",
       "releaseFallbackHint": "Zezwól po tylu dniach, gdy brakuje danych wydań lub nie osiągnięto wymaganej liczby. 0 wyłącza wyjątek. Minimalny wiek nadal obowiązuje.",
       "releasePolicySummary": "Pomiń pierwszych {count} wydań w każdej rodzinie.",
@@ -550,7 +550,9 @@
         "editGroupPolicy": "Edytuj zasady grupy"
       },
       "releaseMaturityCount": "Oczekiwanie na stabilne wydania w rodzinie {family}: dostępnych wcześniejszych wydań: {count} z {required}.",
-      "releaseMaturityUnavailable": "Dane wydania kandydata są niedostępne. Aktualizacje automatyczne pozostają wstrzymane."
+      "releaseMaturityUnavailable": "Dane wydania kandydata są niedostępne. Aktualizacje automatyczne pozostają wstrzymane.",
+      "releaseMaturityChannelCount": "Oczekiwanie na nowsze digesty tego tagu: zaobserwowano {count} z {required} od działającego.",
+      "releaseMaturityChannelColdStart": "Drydock nie widział jeszcze na tagu digestu, którego używa ten kontener, więc nie można policzyć nowszych digestów. Automatyczne aktualizacje są wstrzymane."
     },
     "maturityBadge": {
       "new": "Wykryto {duration} temu"

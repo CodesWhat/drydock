@@ -74,6 +74,63 @@ describe('deriveUpdateStatus', () => {
     expect(status.conditions[0].liftableAt).toBeUndefined();
   });
 
+  it('shows the observed digest count for a floating tag held by channel history', () => {
+    const status = deriveUpdateStatus(
+      input({
+        container: {
+          id: 'container-1',
+          name: 'tautulli',
+          newTag: 'beta',
+          updateEligibility: eligibility([
+            blocker({
+              reason: 'maturity-releases-not-reached',
+              severity: 'soft',
+              details: {
+                source: 'channel',
+                evidenceAvailable: true,
+                coldStart: false,
+                successors: 2,
+                requiredReleases: 3,
+              },
+            }),
+          ]),
+        },
+      }),
+    );
+    expect(status.conditions[0]).toMatchObject({
+      icon: 'uptime',
+      body: 'Waiting for newer digests on this tag: 2 of 3 observed since the one running.',
+    });
+  });
+
+  it('explains a channel cold start in its own words', () => {
+    const status = deriveUpdateStatus(
+      input({
+        container: {
+          id: 'container-1',
+          name: 'tautulli',
+          newTag: 'beta',
+          updateEligibility: eligibility([
+            blocker({
+              reason: 'maturity-releases-not-reached',
+              severity: 'soft',
+              details: {
+                source: 'channel',
+                evidenceAvailable: false,
+                coldStart: true,
+                successors: 0,
+                requiredReleases: 3,
+              },
+            }),
+          ]),
+        },
+      }),
+    );
+    expect(status.conditions[0].body).toBe(
+      'Drydock has not seen the digest this container runs on its tag yet, so newer digests cannot be counted. Automatic updates are held.',
+    );
+  });
+
   it('explains unavailable release evidence separately from an unmet count', () => {
     const status = deriveUpdateStatus(
       input({
