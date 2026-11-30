@@ -246,7 +246,11 @@ function resolveUpdateTrigger(
 }
 
 function getActiveUpdateOperationForContainer(container: Container) {
-  const byId = updateOperationStore.getActiveOperationByContainerId(container.id);
+  // Scoped to the container's own agent: container ids are only unique per
+  // host, so another agent's row naming this id must not block the update.
+  const byId = updateOperationStore.getActiveOperationByContainerId(container.id, {
+    agent: container.agent,
+  });
   if (byId) {
     return byId;
   }

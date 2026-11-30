@@ -5789,6 +5789,130 @@ test('handleContainerUpdateAppliedEvent should evict digest entries by container
   expect(triggerBatchSpy).not.toHaveBeenCalled();
 });
 
+describe('handleContainerUpdateAppliedEvent agent scoping', () => {
+  const makeContainer = (id: string, agent?: string, updateAvailable = true) => ({
+    id,
+    name: 'nginx',
+    watcher: 'local',
+    ...(agent ? { agent } : {}),
+    updateAvailable,
+    updateKind: { kind: 'tag', localValue: '1.0', remoteValue: '2.0' },
+  });
+
+  test('does not evict digest entries of the controller or another agent that share the fullName', async () => {
+    await trigger.handleContainerReportDigest({
+      container: makeContainer('controller-nginx'),
+      changed: true,
+    } as any);
+    await trigger.handleContainerReportDigest({
+      container: makeContainer('agent-a-nginx', 'agent-a'),
+      changed: true,
+    } as any);
+    expect(trigger.digestBuffer.size).toBe(2);
+
+    await trigger.handleContainerUpdateAppliedEvent({
+      containerName: 'local_nginx',
+      container: makeContainer('agent-b-nginx', 'agent-b', false),
+    } as any);
+
+    expect(Array.from(trigger.digestBuffer.keys()).sort()).toEqual([
+      'agent-a-nginx',
+      'controller-nginx',
+    ]);
+  });
+
+  test('does not evict an id-less buffered controller entry through an agent container name', async () => {
+    trigger.digestBuffer.set('local_nginx', {
+      name: 'nginx',
+      watcher: 'local',
+      updateAvailable: true,
+    } as any);
+
+    await trigger.handleContainerUpdateAppliedEvent({
+      containerName: 'local_nginx',
+      container: makeContainer('agent-b-nginx', 'agent-b', false),
+    } as any);
+
+    expect(trigger.digestBuffer.has('local_nginx')).toBe(true);
+  });
+
+  test('still evicts same-agent buffered entries that share the fullName', async () => {
+    trigger.digestBuffer.set('stale-b-key', makeContainer('stale-b-id', 'agent-b') as any);
+
+    await trigger.handleContainerUpdateAppliedEvent({
+      containerName: 'local_nginx',
+      container: makeContainer('agent-b-nginx', 'agent-b', false),
+    } as any);
+
+    expect(trigger.digestBuffer.has('stale-b-key')).toBe(false);
+  });
+
+  test('a controller update only evicts controller buffer entries sharing the fullName', async () => {
+    trigger.digestBuffer.set('stale-controller-key', makeContainer('stale-controller-id') as any);
+    trigger.digestBuffer.set('agent-a-nginx', makeContainer('agent-a-nginx', 'agent-a') as any);
+
+    await trigger.handleContainerUpdateAppliedEvent({
+      containerName: 'local_nginx',
+      container: makeContainer('controller-nginx', undefined, false),
+    } as any);
+
+    expect(Array.from(trigger.digestBuffer.keys())).toEqual(['agent-a-nginx']);
+  });
+
+  test('scopes the recently-applied name key to the agent', async () => {
+    await trigger.handleContainerUpdateAppliedEvent({
+      containerName: 'local_nginx',
+      container: makeContainer('agent-b-nginx', 'agent-b', false),
+    } as any);
+
+    const keys = (trigger as any).recentlyAppliedContainerKeys as Map<string, number>;
+    expect(keys.has('local_nginx')).toBe(false);
+
+    // Another agent's and the controller's same-named workloads are not suppressed.
+    expect(
+      (trigger as any).isSuppressedByRecentApplication(
+        makeContainer('controller-nginx-new'),
+        'Suppressing X for',
+      ),
+    ).toBe(false);
+    expect(
+      (trigger as any).isSuppressedByRecentApplication(
+        makeContainer('agent-a-nginx-new', 'agent-a'),
+        'Suppressing X for',
+      ),
+    ).toBe(false);
+    // The same agent's recreated workload (new id) still is.
+    expect(
+      (trigger as any).isSuppressedByRecentApplication(
+        makeContainer('agent-b-nginx-new', 'agent-b'),
+        'Suppressing X for',
+      ),
+    ).toBe(true);
+  });
+
+  test('lifts the agent-scoped name key when the same agent confirms the update', async () => {
+    await trigger.handleContainerUpdateAppliedEvent({
+      containerName: 'local_nginx',
+      container: makeContainer('agent-b-nginx', 'agent-b', false),
+    } as any);
+    const keys = (trigger as any).recentlyAppliedContainerKeys as Map<string, number>;
+    expect(keys.size).toBeGreaterThan(0);
+
+    (trigger as any).liftSuppressionIfConfirmed(
+      makeContainer('agent-a-nginx', 'agent-a', false),
+      'update confirmed',
+    );
+    expect(keys.has('agent-b::local_nginx')).toBe(true);
+
+    (trigger as any).liftSuppressionIfConfirmed(
+      makeContainer('agent-b-nginx', 'agent-b', false),
+      'update confirmed',
+    );
+
+    expect(keys.size).toBe(0);
+  });
+});
+
 test('handleContainerUpdateAppliedEvent should skip when rule disables trigger dispatch', async () => {
   const container = {
     watcher: 'local',

@@ -297,6 +297,8 @@ services:
 
 <Callout type="warning">This becomes required, not optional, if an agent watches the same daemon a controller-local watcher already watches: the controller's own socket, or a controller-local TCP watcher pointed at the agent's host. The controller's watcher wins every new container on that daemon, and the agent's report of it is refused with a warning logged once per scan cycle. Set `DD_LOCAL_WATCHER=false` on the controller and remove any `DD_WATCHER_LOCAL_*` keys from it, since an explicit local watcher registers whether or not the default one is disabled, or otherwise make sure only one side watches that daemon. If the controller-local watcher runs with `DD_WATCHER_{name}_WATCHEVENTS=false`, the controller only learns about new containers at its cron cadence, so a container created between scans on a shared daemon can be claimed by the agent until the controller's next scan, one more reason not to share a daemon.</Callout>
 
+<Callout type="info">An agent can only report update progress for its own containers. An update-operation, update-applied, update-failed or batch event that names a container id the controller files under another agent, or that one of the controller's own watchers is running, is dropped with a warning logged on the controller. An operation id echoed back by an agent is only matched to a row that belongs to that agent and that container; otherwise the event is filed under the agent's own scoped id.</Callout>
+
 ### Ed25519 request signing (standard-mode)
 
 By default the controller authenticates to each agent with a shared secret token (the `X-Dd-Agent-Secret` header). Setting `DD_AGENT_{name}_AUTHMODE=ed25519` switches that agent to **per-request Ed25519 signing** instead. Every request carries five headers:
