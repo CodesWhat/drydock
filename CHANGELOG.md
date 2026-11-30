@@ -8,6 +8,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.3] - 2026-11-30
+
 ### Added
 
 - **Roles for signed-in users (RBAC).** Every person now holds `viewer`, `operator` or `admin`, and the server enforces it on every `/api/v1` route through the same scope registry API keys use. Viewers read everything and keep their own preferences and two-factor setup. Operators can also watch, update, roll back, start, stop and restart, decide approvals and fire triggers. Admin covers everything else. Set `DD_AUTH_BASIC_<name>_ROLE` per Basic user and `DD_ANONYMOUS_AUTH_ROLE` for anonymous access. Anything unset is `admin`, so existing installs don't change. Roles are resolved per request, so a demotion applies to live sessions after a restart. An invalid role fails closed, and startup refuses a configuration where nobody is admin. Start, stop and restart move to a new `containers:control` API key scope, which `admin` keys already imply. OpenAPI operations now carry `x-drydock-min-role`. OIDC users stay `admin` until group mapping ships. The API key review after a recovery-code sign-in applies only to roles that can manage keys (admin), so a viewer or operator isn't held on a page they can't open.
@@ -3995,7 +3997,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.2...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.3...HEAD
+[1.9.0-rc.3]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.2...v1.9.0-rc.3
 [1.9.0-rc.2]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.1...v1.9.0-rc.2
 [1.9.0-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.15...v1.9.0-rc.1
 [1.8.0-rc.17]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.16...v1.8.0-rc.17
