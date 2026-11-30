@@ -12,7 +12,7 @@ import {
   removeOutboxEntry,
   requeueDeadLetterEntry,
 } from '../store/notification-outbox.js';
-import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
+import { requiresActionScope } from '../triggers/trigger-category.js';
 import { scrubAuthorizationHeaderValues } from '../util/auth-redaction.js';
 import { recordAuditEvent } from './audit-events.js';
 import { sendErrorResponse } from './error-response.js';
@@ -198,14 +198,17 @@ function getOutboxEntries(req: Request, res: Response) {
 
 /**
  * Whether replaying this entry would run an action trigger (command, docker,
- * dockercompose, portainer) rather than send a notification. An entry whose
- * trigger is no longer registered is treated as an action: its type can't be
- * confirmed, and the scope check should fail closed.
+ * dockercompose, portainer) or a CI rebuild provider (githubdispatch,
+ * gitlabpipeline) rather than send a notification. A retry hands the entry back
+ * to the outbox worker, which runs the trigger under Drydock's own credential, so
+ * it needs the same `containers:update` scope as firing the trigger by hand. An
+ * entry whose trigger is no longer registered is treated as an action: its type
+ * can't be confirmed, and the scope check should fail closed.
  */
 function isActionOutboxEntry(entry: NotificationOutboxEntry): boolean {
   const triggers = registry.getState().trigger as Record<string, { type?: unknown }> | undefined;
   const type = triggers?.[entry.triggerId]?.type;
-  return typeof type !== 'string' || getTriggerCategoryForType(type) === 'action';
+  return typeof type !== 'string' || requiresActionScope(type);
 }
 
 function retryOutboxEntry(req: Request<{ id: string }>, res: Response) {

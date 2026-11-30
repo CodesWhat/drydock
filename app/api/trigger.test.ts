@@ -138,6 +138,46 @@ describe('Trigger Router', () => {
       },
     );
 
+    // githubdispatch and gitlabpipeline stay notification providers for label
+    // scoping, but they start CI runs under Drydock's own credentials, so a
+    // triggers:test key must not be able to fire them.
+    const CI_REBUILD_TYPES = ['githubdispatch', 'gitlabpipeline'];
+
+    test.each(CI_REBUILD_TYPES)(
+      'a triggers:test-only key running a %s trigger gets 403 and dispatches nothing',
+      async (triggerType) => {
+        const res = createMockResponse();
+
+        await runTrigger(
+          keyRequest(['triggers:test'], { type: triggerType, name: 'rebuild' }),
+          res,
+        );
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'API key is missing the required scope',
+          details: { requiredScope: 'containers:update' },
+        });
+        expect(mockGetContainer).not.toHaveBeenCalled();
+      },
+    );
+
+    test.each(CI_REBUILD_TYPES)(
+      'the same refusal applies to the agent-qualified %s route, before the agent is resolved',
+      async (triggerType) => {
+        const handler = getRemoteTriggerHandler();
+        const res = createMockResponse();
+
+        await handler(
+          keyRequest(['triggers:test'], { type: triggerType, name: 'rebuild', agent: 'agent-1' }),
+          res,
+        );
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(agent.getAgent).not.toHaveBeenCalled();
+      },
+    );
+
     test.each(ACTION_TYPES)(
       'the same refusal applies to the agent-qualified %s route, before the agent is resolved',
       async (triggerType) => {
