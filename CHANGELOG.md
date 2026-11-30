@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- API keys can no longer write the `auth` section of the configuration file. `PUT /api/v1/config/auth` now answers `403` with `details.reason` set to `api-key-auth-configuration` for any API key, whatever its scopes, so a key can't add a sign-in account that outlives it. Sign in with a user session to change authentication configuration. Other sections stay within the `admin` scope.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

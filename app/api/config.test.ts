@@ -161,7 +161,6 @@ const OTHER_CALLERS: Array<[string, unknown]> = [
   ],
   ['an OIDC provider', { kind: 'session', username: 'scott', identity: { type: 'oidc' } }],
   ['a release before two-factor support', { kind: 'session', username: 'scott' }],
-  ['an API key holding admin', { kind: 'api-key', username: 'ci', scopes: ['admin'] }],
 ];
 
 // A request that throws if a handler reads its parameters or its body: the
@@ -1421,6 +1420,85 @@ describe('Config Router', () => {
           expect(res.status).toHaveBeenCalledWith(200);
         },
       );
+    });
+
+    describe('from an API key', () => {
+      const newAccount = { basic: { eve: { user: 'eve', hash: 'argon2id$...' } } };
+      const ADMIN_KEY = { kind: 'api-key', username: 'ci', scopes: ['admin'] };
+      const API_KEY_AUTH_REFUSAL = {
+        error:
+          'An API key cannot change the authentication configuration. Sign in with a user session and try again.',
+        details: { reason: 'api-key-auth-configuration' },
+      };
+
+      async function put(section: string, principal: unknown, body: unknown = newAccount) {
+        mockWriteConfigurationSection.mockResolvedValue(writtenOutcome());
+        configRouter.init();
+        const res = createResponse();
+        await getPutHandler('/:section')({ params: { section }, body, principal }, res);
+        return res;
+      }
+
+      // The identity section, spelled every way the engine resolves to `auth`:
+      // an admin key must not leave an account behind that outlives the key.
+      test.each([
+        ['auth'],
+        ['AUTH'],
+        [' Auth '],
+        ['\tauth\n'],
+      ])('cannot write the %j section: 403 with the reason, nothing written or audited', async (section) => {
+        const res = await put(section, ADMIN_KEY);
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(res.json).toHaveBeenCalledWith(API_KEY_AUTH_REFUSAL);
+        expect(mockWriteConfigurationSection).not.toHaveBeenCalled();
+        expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+        expect(
+          validateOpenApiJsonResponse({
+            path: '/api/v1/config/{section}',
+            method: 'put',
+            statusCode: '403',
+            payload: (res.json as any).mock.calls[0][0],
+          }),
+        ).toEqual({ valid: true, errors: [] });
+      });
+
+      test('a key that holds every scope is refused as well', async () => {
+        const res = await put('auth', {
+          kind: 'api-key',
+          username: 'ci',
+          scopes: ['admin', 'api-keys:manage'],
+        });
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(mockWriteConfigurationSection).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        ['server'],
+        ['notification'],
+        ['registry'],
+        ['watcher'],
+        ['action'],
+      ])('still writes the %j section', async (section) => {
+        const res = await put(section, ADMIN_KEY);
+
+        expect(mockWriteConfigurationSection).toHaveBeenCalledWith(section, newAccount);
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test('names that are not the auth section are left to the engine', async () => {
+        const res = await put('auth_basic_eve', ADMIN_KEY);
+
+        expect(mockWriteConfigurationSection).toHaveBeenCalledWith('auth_basic_eve', newAccount);
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test('a recovery-code session is still refused with the recovery reason first', async () => {
+        const res = await put('auth', RECOVERY_PRINCIPAL);
+
+        expect(res.json).toHaveBeenCalledWith(RECOVERY_REFUSAL);
+      });
     });
 
     test('a db-owned outcome refuses with 409 pointing at PATCH /api/v1/settings', async () => {

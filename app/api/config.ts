@@ -74,6 +74,7 @@ function buildFileField(): ConfigFileField {
 }
 
 const DD_ENV_KEY_PREFIX = 'DD_';
+const AUTH_SECTION = 'auth';
 
 /**
  * The inverse of `file/flatten.ts`'s `toEnvKey`: every underscore-delimited
@@ -312,6 +313,36 @@ function refuseConfigurationWrite(req: PrincipalCarrier, res: Response): boolean
   return refuseRecoveryAssuranceSession(req, res, 'change the configuration file');
 }
 
+/**
+ * An API key cannot write the `auth` section. That section holds the accounts
+ * and providers people sign in with, so a write is a new login that outlives
+ * the key: it never expires, is not revoked with the key, and is not bound by
+ * the key's scopes or the `api-keys:manage` split that stops a key minting
+ * itself a successor. A person signed in with a session can still write it.
+ *
+ * The name is resolved the way the writer resolves it (trimmed, lowercased), so
+ * ` AUTH ` is refused the same as `auth`. A name that is not a section at all,
+ * such as `auth_basic_eve`, is the writer's to answer with a 400: it never
+ * reaches the file. Asked after the recovery check, which refuses everything.
+ */
+function refuseApiKeyAuthConfigurationWrite(
+  req: Request<{ section: string }>,
+  res: Response,
+): boolean {
+  if (req.principal?.kind !== 'api-key') {
+    return false;
+  }
+  if (String(req.params.section).trim().toLowerCase() !== AUTH_SECTION) {
+    return false;
+  }
+  sendErrorResponse(res, 403, {
+    message:
+      'An API key cannot change the authentication configuration. Sign in with a user session and try again.',
+    details: { reason: 'api-key-auth-configuration' },
+  });
+  return true;
+}
+
 const logger = log.child({ component: 'api-config' });
 
 const UNWRITABLE_CONFIG_FILE_CODES = new Set(['EBUSY', 'EROFS', 'EACCES', 'EPERM']);
@@ -338,6 +369,9 @@ async function writeConfigurationSection(
   res: Response,
 ): Promise<void> {
   if (refuseConfigurationWrite(req, res)) {
+    return;
+  }
+  if (refuseApiKeyAuthConfigurationWrite(req, res)) {
     return;
   }
   try {
