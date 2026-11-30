@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Changed
+
+- CI and quality upkeep: the Portwing fleet soak no longer times out waiting for the slow-consumer reconnect. It kept the controller socket paused after Portwing evicted the connection, so the controller never saw the close and refused the replacement as already connected. The soak now resumes the socket once the write timeout shows in the agent log.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
