@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Docker and Docker Compose updates under an enforced maturity policy now check the pulled digest against the candidate that was admitted. If the tag resolves to a different digest after admission, the install is aborted before anything is renamed or recreated, an `auto-update-blocked` audit entry records it, and the new digest starts its own maturity window on the next scan.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

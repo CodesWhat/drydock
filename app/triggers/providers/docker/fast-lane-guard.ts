@@ -14,8 +14,19 @@ export class FastLaneDigestMismatchError extends Error {
   }
 }
 
+/**
+ * Raised when an update admitted under an enforced maturity policy would install a digest other
+ * than the candidate that cleared it. The install is aborted before anything is recreated.
+ */
+export class MaturityDigestMismatchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MaturityDigestMismatchError';
+  }
+}
+
 type FastLaneGuardContainer = Pick<Container, 'name' | 'image' | 'result' | 'securityFastLane'> &
-  Partial<Pick<Container, 'watcher' | 'agent'>>;
+  Partial<Pick<Container, 'watcher' | 'agent' | 'updatePolicy'>>;
 
 function pulledDigestOf(imageIdentity: string | undefined): string | undefined {
   const separatorIndex = imageIdentity?.lastIndexOf('@') ?? -1;
@@ -66,4 +77,70 @@ export function assertFastLaneDigest(
   throw new FastLaneDigestMismatchError(
     `Security fast lane: ${detail}. The update was not installed and will be re-evaluated on the next scan.`,
   );
+}
+
+/**
+ * Maturity is decided against the candidate the watcher recorded, but the update pulls by tag.
+ * If the tag moved after admission, the digest that arrives has not been through the maturity
+ * window at all: its own clock restarts on the next watch cycle (candidate identity changed).
+ * Abort here, after the pull and before anything is renamed or recreated, so the running
+ * deployment is left untouched.
+ *
+ * Only an enforced policy (`maturityMode: 'mature'`) and a real recorded digest are checked: a
+ * candidate with no immutable digest has nothing to bind to. A pull whose digest could not be
+ * determined is left to the post-pull identity binding policy, which already refuses or warns.
+ */
+function assertMaturityDigest(
+  container: FastLaneGuardContainer,
+  imageIdentity: string | undefined,
+): void {
+  if (container.updatePolicy?.maturityMode !== 'mature') {
+    return;
+  }
+  const admitted = container.result?.digest;
+  if (!isImmutableDigest(admitted)) {
+    return;
+  }
+  const pulled = pulledDigestOf(imageIdentity);
+  const indexDigest = container.result?.indexDigest;
+  if (
+    pulled === undefined ||
+    pulled === admitted ||
+    (isImmutableDigest(indexDigest) && pulled === indexDigest)
+  ) {
+    return;
+  }
+  const detail = `pulled digest ${pulled} is not the candidate ${admitted} that cleared the maturity policy`;
+  auditStore.insertAudit({
+    id: '',
+    timestamp: new Date().toISOString(),
+    action: 'auto-update-blocked',
+    containerName: fullName(container as Container),
+    containerImage: container.image?.name,
+    status: 'error',
+    details: `Maturity digest mismatch: ${detail}; install aborted`,
+  });
+  throw new MaturityDigestMismatchError(
+    `Maturity policy: ${detail}. The update was not installed and the new digest will be evaluated from the start of its own maturity window on the next scan.`,
+  );
+}
+
+/**
+ * Post-pull check that the digest that arrived is the candidate that was admitted, for the
+ * policies that admit a specific candidate: the security fast lane and the maturity gate.
+ * A caller that names the image itself (a rollback, a refresh) is deploying what it chose.
+ */
+export function assertAdmittedDigest(
+  container: FastLaneGuardContainer | undefined,
+  imageIdentity: string | undefined,
+  callerNamedImage: boolean,
+): void {
+  if (!container || callerNamedImage) {
+    return;
+  }
+  if (container.securityFastLane) {
+    assertFastLaneDigest(container, imageIdentity, callerNamedImage);
+    return;
+  }
+  assertMaturityDigest(container, imageIdentity);
 }
