@@ -9,9 +9,11 @@ import type {
 } from '../../../security/scan.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
+import { parseGateMode, SECURITY_GATE_LABEL } from './security-gate-label.js';
 import TriggerPipelineError from './TriggerPipelineError.js';
 
 const DEFAULT_SCAN_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24h
+const GATE_LABEL = SECURITY_GATE_LABEL;
 
 type SecurityContainer = Container;
 type SecurityState = SecurityContainer['security'];
@@ -125,6 +127,15 @@ type SecurityGateDependencies = {
   getScanIntervalMs?: () => number;
   pruneImage?: PruneImageFn;
   offloadSbom?: (sbom: SbomResult, subjectDigest?: string) => Promise<SbomResult>;
+  /**
+   * Labels of the image the running container was created from, read by image
+   * ID. Resolves undefined when they cannot be read. Without it a
+   * `dd.security.gate=off` label can't be shown to be the operator's, so it is
+   * ignored.
+   */
+  readRunningImageLabels?: (
+    container: SecurityContainer,
+  ) => Promise<Record<string, string> | undefined>;
 };
 
 type SecurityGateConstructorOptions = Omit<
@@ -135,6 +146,7 @@ type SecurityGateConstructorOptions = Omit<
   | 'getScanIntervalMs'
   | 'pruneImage'
   | 'offloadSbom'
+  | 'readRunningImageLabels'
 > & {
   recordSecurityAudit?: SecurityGateDependencies['recordSecurityAudit'];
   scanImageWithDedup?: SecurityGateDependencies['scanImageWithDedup'];
@@ -142,6 +154,7 @@ type SecurityGateConstructorOptions = Omit<
   getScanIntervalMs?: SecurityGateDependencies['getScanIntervalMs'];
   pruneImage?: SecurityGateDependencies['pruneImage'];
   offloadSbom?: SecurityGateDependencies['offloadSbom'];
+  readRunningImageLabels?: SecurityGateDependencies['readRunningImageLabels'];
 };
 
 const REQUIRED_SECURITY_GATE_DEPENDENCY_KEYS = [
@@ -212,6 +225,8 @@ class SecurityGate {
 
   offloadSbom: NonNullable<SecurityGateDependencies['offloadSbom']>;
 
+  readRunningImageLabels: NonNullable<SecurityGateDependencies['readRunningImageLabels']>;
+
   constructor(options: SecurityGateConstructorOptions) {
     const dependencies = resolveFunctionDependencies<SecurityGateDependencies>(options, {
       requiredKeys: REQUIRED_SECURITY_GATE_DEPENDENCY_KEYS,
@@ -245,6 +260,7 @@ class SecurityGate {
       pruneImage: options.pruneImage,
     };
     this.offloadSbom = options.offloadSbom ?? (async (sbom) => sbom);
+    this.readRunningImageLabels = options.readRunningImageLabels ?? (async () => undefined);
   }
 
   createSecurityFailure(code: SecurityFailureCode, message: string): TriggerPipelineError {
@@ -296,29 +312,63 @@ class SecurityGate {
   }
 
   getContainerGateModeOverride(container: SecurityContainer): 'on' | 'off' | undefined {
-    const labelRaw = container.labels?.['dd.security.gate'];
-    if (typeof labelRaw !== 'string') {
-      return undefined;
+    return parseGateMode(container.labels?.[GATE_LABEL]);
+  }
+
+  /**
+   * The per-container gate override that counts as the operator's. Docker
+   * merges an image's baked-in labels into every container created from it, so
+   * a `dd.security.gate=off` on the container can be the image publisher's
+   * rather than the operator's. An `off` is honored only when the image the
+   * container was created from, read by image ID, doesn't carry the same
+   * value. If that image can't be read, the label can't be attributed, so it is
+   * ignored too. `on` only tightens the gate and is always honored.
+   */
+  async resolveGateModeOverride(
+    container: SecurityContainer,
+    logContainer?: SecurityGateLogger,
+  ): Promise<'on' | 'off' | undefined> {
+    const labelMode = this.getContainerGateModeOverride(container);
+    if (labelMode !== 'off') {
+      return labelMode;
     }
 
-    const normalised = labelRaw.trim().toLowerCase();
-    return normalised === 'on' || normalised === 'off' ? normalised : undefined;
+    let imageLabels: Record<string, string> | undefined;
+    try {
+      imageLabels = await this.readRunningImageLabels(container);
+    } catch {
+      imageLabels = undefined;
+    }
+    if (imageLabels === undefined) {
+      logContainer?.warn(
+        `Ignoring ${GATE_LABEL}=off on container ${container.name}: the image it was created from could not be inspected, so it could not be established that the label is yours. The security gate stays on. Set DD_SECURITY_GATE_MODE=off to disable the gate globally.`,
+      );
+      return undefined;
+    }
+    if (parseGateMode(imageLabels[GATE_LABEL]) === 'off') {
+      logContainer?.warn(
+        `Ignoring ${GATE_LABEL}=off on container ${container.name}: it comes from the image, not the container. The security gate stays on. Set DD_SECURITY_GATE_MODE=off to disable the gate globally.`,
+      );
+      return undefined;
+    }
+    return 'off';
   }
 
   /**
    * Resolve the effective vulnerability-scan gate mode for this container.
-   * Container label `dd.security.gate=on|off` overrides the global
-   * `DD_SECURITY_GATE_MODE` setting; unrecognised values fall back to the
-   * global default ('on'). When the gate is on, the lifecycle scans first
-   * and blocks on configured block-severities. When off, the scan is
-   * skipped for this container — the operator has explicitly accepted
-   * unscanned updates.
+   * An operator-set container label `dd.security.gate=on|off` overrides the
+   * global `DD_SECURITY_GATE_MODE` setting; unrecognised values and labels
+   * baked into the image fall back to the global default ('on'). When the gate
+   * is on, the lifecycle scans first and blocks on configured block-severities.
+   * When off, the scan is skipped for this container: the operator has
+   * explicitly accepted unscanned updates.
    */
-  getEffectiveGateMode(
+  async getEffectiveGateMode(
     container: SecurityContainer,
     securityConfiguration: SecurityConfiguration,
-  ): 'on' | 'off' {
-    const labelMode = this.getContainerGateModeOverride(container);
+    logContainer?: SecurityGateLogger,
+  ): Promise<'on' | 'off'> {
+    const labelMode = await this.resolveGateModeOverride(container, logContainer);
     if (labelMode) {
       return labelMode;
     }
@@ -326,10 +376,10 @@ class SecurityGate {
   }
 
   getGateDisabledAuditDetails(
-    container: SecurityContainer,
+    labelMode: 'on' | 'off' | undefined,
     securityConfiguration: SecurityConfiguration,
   ): string {
-    if (this.getContainerGateModeOverride(container) === 'off') {
+    if (labelMode === 'off') {
       return 'Security scan skipped because dd.security.gate=off is set on the container';
     }
 
@@ -661,7 +711,8 @@ class SecurityGate {
       return;
     }
 
-    const gateMode = this.getEffectiveGateMode(container, securityConfiguration);
+    const labelMode = await this.resolveGateModeOverride(container, logContainer);
+    const gateMode = labelMode ?? securityConfiguration.gate?.mode ?? 'on';
     if (gateMode === 'off') {
       logContainer.info(
         'Security gate disabled for this container (dd.security.gate=off or DD_SECURITY_GATE_MODE=off); skipping scan',
@@ -670,7 +721,7 @@ class SecurityGate {
         'security-scan-skipped',
         container,
         'info',
-        this.getGateDisabledAuditDetails(container, securityConfiguration),
+        this.getGateDisabledAuditDetails(labelMode, securityConfiguration),
       );
       return;
     }

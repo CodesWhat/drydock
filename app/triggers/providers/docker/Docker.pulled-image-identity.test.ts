@@ -1022,29 +1022,112 @@ describe('disambiguating multiple RepoDigests for the same repository', () => {
 });
 
 describe('getRollbackIdentityBindingPolicy', () => {
-  test('reports required when the security policy requires signature verification', () => {
+  test('reports required when the security policy requires signature verification', async () => {
     mockGetSecurityConfiguration.mockReturnValue(
       createSecurityConfiguration(SIGNATURE_VERIFY_CONFIGURATION),
     );
     const container = createTriggerContainer();
 
-    expect(docker.getRollbackIdentityBindingPolicy(container)).toBe('required');
+    await expect(docker.getRollbackIdentityBindingPolicy(container)).resolves.toBe('required');
   });
 
-  test('reports optional under an availability policy of warn', () => {
+  test('reports optional under an availability policy of warn', async () => {
     mockGetSecurityConfiguration.mockReturnValue(
       createSecurityConfiguration({ availabilityPolicy: 'warn' }),
     );
     const container = createTriggerContainer();
 
-    expect(docker.getRollbackIdentityBindingPolicy(container)).toBe('optional');
+    await expect(docker.getRollbackIdentityBindingPolicy(container)).resolves.toBe('optional');
   });
 
-  test('reports disabled when the security gate itself is disabled', () => {
+  test('reports disabled when the security gate itself is disabled', async () => {
     mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration({ enabled: false }));
     const container = createTriggerContainer();
 
-    expect(docker.getRollbackIdentityBindingPolicy(container)).toBe('disabled');
+    await expect(docker.getRollbackIdentityBindingPolicy(container)).resolves.toBe('disabled');
+  });
+
+  describe('dd.security.gate=off on the container', () => {
+    test('reports disabled when the operator set the label', async () => {
+      mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+      vi.spyOn(docker, 'readRunningImageLabels').mockResolvedValue({});
+      const container = createTriggerContainer({ labels: { 'dd.security.gate': 'off' } });
+
+      await expect(docker.getRollbackIdentityBindingPolicy(container)).resolves.toBe('disabled');
+    });
+
+    test('keeps binding required when the running image bakes the label in', async () => {
+      mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+      vi.spyOn(docker, 'readRunningImageLabels').mockResolvedValue({ 'dd.security.gate': 'off' });
+      const container = createTriggerContainer({ labels: { 'dd.security.gate': 'off' } });
+
+      await expect(docker.getRollbackIdentityBindingPolicy(container)).resolves.toBe('required');
+    });
+
+    test('keeps binding required when the running image cannot be inspected', async () => {
+      mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+      vi.spyOn(docker, 'readRunningImageLabels').mockResolvedValue(undefined);
+      const container = createTriggerContainer({ labels: { 'dd.security.gate': 'off' } });
+
+      await expect(docker.getRollbackIdentityBindingPolicy(container)).resolves.toBe('required');
+    });
+  });
+});
+
+describe('readRunningImageLabels', () => {
+  function stubRunningContainer({ spec, imageConfig }) {
+    const dockerApi = { id: 'docker-api' };
+    vi.spyOn(docker, 'getWatcher').mockReturnValue({ dockerApi });
+    vi.spyOn(docker, 'getCurrentContainer').mockResolvedValue({ id: 'current' });
+    vi.spyOn(docker, 'inspectContainer').mockResolvedValue(spec);
+    const inspectImageConfig = vi
+      .spyOn(docker.runtimeConfigManager, 'inspectImageConfig')
+      .mockResolvedValue(imageConfig);
+    return { dockerApi, inspectImageConfig };
+  }
+
+  test('reads the labels of the image the container was created from, by image ID', async () => {
+    const { dockerApi, inspectImageConfig } = stubRunningContainer({
+      spec: { Image: 'sha256:running', Config: { Image: 'nginx:1.0.0' } },
+      imageConfig: { Labels: { 'dd.security.gate': 'off' } },
+    });
+
+    await expect(docker.readRunningImageLabels(createTriggerContainer())).resolves.toEqual({
+      'dd.security.gate': 'off',
+    });
+    expect(inspectImageConfig).toHaveBeenCalledWith(dockerApi, 'sha256:running', expect.anything());
+  });
+
+  test('treats an image without labels as one that bakes none', async () => {
+    stubRunningContainer({
+      spec: { Image: 'sha256:running' },
+      imageConfig: { Labels: null },
+    });
+
+    await expect(docker.readRunningImageLabels(createTriggerContainer())).resolves.toEqual({});
+  });
+
+  test('is undefined when the container spec carries no image ID', async () => {
+    const { inspectImageConfig } = stubRunningContainer({
+      spec: { Config: { Image: 'nginx:1.0.0' } },
+      imageConfig: { Labels: {} },
+    });
+
+    await expect(docker.readRunningImageLabels(createTriggerContainer())).resolves.toBeUndefined();
+    expect(inspectImageConfig).not.toHaveBeenCalled();
+  });
+
+  test('is undefined when the image cannot be inspected', async () => {
+    stubRunningContainer({ spec: { Image: 'sha256:gone' }, imageConfig: undefined });
+
+    await expect(docker.readRunningImageLabels(createTriggerContainer())).resolves.toBeUndefined();
+  });
+
+  test('is undefined when the container cannot be inspected', async () => {
+    vi.spyOn(docker, 'getWatcher').mockReturnValue({ dockerApi: {} });
+    vi.spyOn(docker, 'getCurrentContainer').mockResolvedValue(undefined);
+
+    await expect(docker.readRunningImageLabels(createTriggerContainer())).resolves.toBeUndefined();
   });
 });
 

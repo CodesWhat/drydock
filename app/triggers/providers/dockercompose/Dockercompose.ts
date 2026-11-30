@@ -2872,7 +2872,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       // whichever replica the service happened to resolve identity from: a
       // service mixing `dd.security.gate=off` replicas with gated ones must
       // not let one replica's label decide the others' outcome.
-      const bindingPolicy = this.getPostPullIdentityBindingPolicy(container);
+      const bindingPolicy = await this.getPostPullIdentityBindingPolicy(container);
       const policyOutcome = this.handleMissingPulledImageIdentity(
         container,
         bindingPolicy,
