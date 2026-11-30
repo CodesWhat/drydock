@@ -11,6 +11,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Security
 
 - The update webhook (`POST /api/v1/webhook/update/:containerName`) now honors `DD_SERVER_FEATURE_CONTAINERACTIONS=false` and returns 403 instead of queuing an update, matching the other container action endpoints.
+- The Home Assistant MQTT install command and "Update now" button now honor `DD_SERVER_FEATURE_CONTAINERACTIONS=false` and refuse to queue an update, instead of bypassing the switch.
 
 ## [1.9.0-rc.2] - 2026-11-29
 
