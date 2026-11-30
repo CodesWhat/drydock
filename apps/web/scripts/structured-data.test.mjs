@@ -254,5 +254,5 @@ test("archived docs versions are marked archived and versioned, the current docs
 
 test("the docs page passes archived-ness from the version list to the JSON-LD", () => {
   const source = read("../src/app/docs/[[...slug]]/page.tsx");
-  assert.match(source, /archived: versionSlug !== versions\[0\]\.slug/);
+  assert.match(source, /archived: versionSlug !== DOCS_VERSION/);
 });
