@@ -218,6 +218,22 @@ function redactStoredEnvAtRest(): void {
   }
 }
 
+/**
+ * v1.8 persisted credentials from a `user:pass@host` registry URL into
+ * `image.registry.url`. Strip them from stored rows. Idempotent and cheap, so it
+ * runs on every start (memory mode too) without a marker.
+ */
+function redactStoredRegistryUrlCredentials(): void {
+  try {
+    const { containers } = container.redactStoredRegistryUrls();
+    if (containers > 0) {
+      log.info(`Removed credentials from the registry URL of ${containers} stored containers`);
+    }
+  } catch (error: unknown) {
+    log.warn(`Could not strip credentials from stored registry URLs (${String(error)})`);
+  }
+}
+
 function createCollections(): void {
   agentKeys.createCollections(sqliteDb as Database);
   apiKey.createCollections(sqliteDb as Database);
@@ -257,6 +273,7 @@ function createCollections(): void {
   // Spec 7.3: after every collection and any first-start import, heal group-policy
   // snapshots a crash or a downgrade left stale. A no-op with zero policies.
   container.reconcileGroupPolicySnapshots();
+  redactStoredRegistryUrlCredentials();
   redactStoredEnvAtRest();
 }
 
