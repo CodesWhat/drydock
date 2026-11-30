@@ -176,14 +176,18 @@ function paginateFlattenedVulnerabilities(
 
 function readScanFailure(container: Container): { error: string; failedAt: string } | undefined {
   const scan = container.security?.scan;
-  // lastFailure is the newest failure: it can sit on a kept scan that is itself an error record.
-  if (scan?.lastFailure) {
-    return scan.lastFailure;
+  const errorRecord =
+    scan?.status === 'error'
+      ? { error: scan.error || UNKNOWN_SCAN_ERROR, failedAt: scan.scannedAt }
+      : undefined;
+  const lastFailure = scan?.lastFailure;
+  if (!lastFailure || !errorRecord) {
+    return lastFailure ?? errorRecord;
   }
-  if (scan?.status === 'error') {
-    return { error: scan.error || UNKNOWN_SCAN_ERROR, failedAt: scan.scannedAt };
-  }
-  return undefined;
+  // A kept scan can be an error record that also carries lastFailure: report the newer one.
+  return Date.parse(errorRecord.failedAt) > Date.parse(lastFailure.failedAt)
+    ? errorRecord
+    : lastFailure;
 }
 
 function collectScanFailure(
