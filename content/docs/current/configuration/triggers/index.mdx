@@ -43,7 +43,7 @@ Trigger references in an override are checked when you save: each must match a r
 
 ## Edit notification delivery policy in the UI
 
-The notification and action policy editors were introduced in v1.8.0-rc.1 and remain available in v1.9.0-rc.3 builds. They require a writable [configuration file](/docs/configuration/config-file).
+The notification and action policy editors were introduced in v1.8.0-rc.1 and remain available in v1.9.0-rc.4 builds. They require a writable [configuration file](/docs/configuration/config-file).
 
 Open a notification provider in **Triggers**, then choose **Edit notification policy**. The editor fetches a fresh configuration snapshot only when you open it or explicitly reload it. It edits `threshold`, `once`, `mode`, `securitymode`, `digestcron`, and `resolvenotifications`, plus `securitydigesttitle` and `securitydigestbody` when the server provides them. The two boolean fields use Yes/No choices and are saved as booleans, including `false`. Older servers retain the six-field editor with template controls unavailable.
 
@@ -357,7 +357,7 @@ Two more rules, both **disabled by default**.
 
 **`auth-abuse`** reuses the existing login lockout, so it needs no threshold of its own. Failed passwords and failed second-factor codes both count toward it. Tune it with `DD_AUTH_ACCOUNT_LOCKOUT_MAX_ATTEMPTS`, `DD_AUTH_IP_LOCKOUT_MAX_ATTEMPTS`, `DD_AUTH_LOCKOUT_WINDOW_MS` and `DD_AUTH_LOCKOUT_DURATION_MS` (see [authentication](/docs/configuration/authentications)). You get one alert when a lockout starts, not one per attempt while it holds. An account lockout names the username the same way the failed-login entry in the audit log does, and an address lockout names the address. Passwords and codes are never included. In templates, `event.scope` is `account` or `ip`, and `event.username`, `event.source`, `event.failedAttempts`, `event.windowSeconds` and `event.lockoutSeconds` describe it.
 
-**`agent-version-mismatch`** compares base releases, so `1.9.0-rc.3` matches `1.9.0`. An agent alerts once per mismatching version. It alerts again if it comes back on a different wrong version, and the state clears when it reconnects on a matching version. A patch-only difference is ignored unless you set `DD_ALERTS_AGENTVERSIONPATCH=true`. A version that is not valid semver (`unknown`, `local`) is skipped. In templates, `event.agentName`, `event.agentVersion`, `event.controllerVersion` and `event.difference` (`major`, `minor` or `patch`) are set.
+**`agent-version-mismatch`** compares base releases, so `1.9.0-rc.4` matches `1.9.0`. An agent alerts once per mismatching version. It alerts again if it comes back on a different wrong version, and the state clears when it reconnects on a matching version. A patch-only difference is ignored unless you set `DD_ALERTS_AGENTVERSIONPATCH=true`. A version that is not valid semver (`unknown`, `local`) is skipped. In templates, `event.agentName`, `event.agentVersion`, `event.controllerVersion` and `event.difference` (`major`, `minor` or `patch`) are set.
 
 | Env var | Required | Description | Supported values | Default value when missing |
 | --- | :---: | --- | --- | --- |
@@ -584,7 +584,7 @@ Inside `${...}` you can use:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.3
+    image: codeswhat/drydock:1.9.0-rc.4
     ...
     environment:
       - DD_NOTIFICATION_SMTP_GMAIL_SIMPLETITLE=Container $${container.name} can be updated
@@ -597,7 +597,7 @@ services:
 docker run \
   -e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLETITLE=Container ${container.name} can be updated' \
   -e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=Container ${container.name} can be updated from ${container.updateKind.localValue.substring(0, 15)} to ${container.updateKind.remoteValue.substring(0, 15)}' \
-  codeswhat/drydock:1.9.0-rc.3
+  codeswhat/drydock:1.9.0-rc.4
 ```
 </Tab>
 </Tabs>

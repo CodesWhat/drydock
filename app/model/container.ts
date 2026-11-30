@@ -137,6 +137,13 @@ export interface ContainerResult {
    * it onto container.error and strips it, so it is never persisted (#1590).
    */
   lookupError?: string;
+  /**
+   * Transient: the remote platform digest seen when every digest anchor failed to
+   * normalize and the tag was unchanged. watchContainer uses it to drop a stored
+   * digest verdict that is only this unresolved digest, then strips it, so it is
+   * never persisted.
+   */
+  unresolvedDigest?: string;
   releaseNotes?: ContainerReleaseNotes;
   // #498: pure information about the best newer same-family tag for a
   // container caught by the pin gate. Additive only — never consulted by

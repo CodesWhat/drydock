@@ -40,7 +40,7 @@ import {
 } from './docker-helpers.js';
 import { isLocallyBuiltImage } from './docker-image-origin.js';
 import { normalizeContainer } from './image-comparison.js';
-import { ACCESS_GRANT_LABELS } from './image-label-provenance.js';
+import { ACCESS_GRANT_LABELS, getInspectableImageRef } from './image-label-provenance.js';
 import { ddActionAuto } from './label.js';
 import {
   areRuntimeDetailsEqual,
@@ -81,6 +81,8 @@ export interface ContainerLabelOverrides {
 export type DockerContainerSummary = {
   Id: string;
   Image: string;
+  /** Image ID the container was created from; unlike `Image`, it never drifts to a re-pulled tag. */
+  ImageID?: string;
   Labels?: Record<string, string>;
   State?: string;
   Names?: string[];
@@ -389,7 +391,9 @@ async function refreshStoredContainerImageFields(
   backfillStoredTagPrecision(containerInStore);
 
   try {
-    const currentImage = await watcher.dockerApi.getImage(container.Image).inspect();
+    const currentImage = await watcher.dockerApi
+      .getImage(getInspectableImageRef(container))
+      .inspect();
     const referenceCandidates = getImageReferenceCandidates(
       containerInStore.image?.name,
       extractRegistryDomainForMatching(containerInStore.image?.registry?.url),
@@ -1074,7 +1078,11 @@ export async function addImageDetailsToContainerOrchestration(
     });
   }
 
-  const image = await inspectImageForContainer(watcher, containerId, container.Image);
+  const image = await inspectImageForContainer(
+    watcher,
+    containerId,
+    getInspectableImageRef(container),
+  );
   const containerInspect = await inspectDiscoveredContainer(watcher, containerId);
   const discovered = await buildDiscoveredContainer(
     watcher,

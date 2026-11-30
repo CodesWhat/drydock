@@ -27,6 +27,8 @@ vi.mock('../../../log/index.js', () => ({
   },
 }));
 
+import { validate } from '../../../model/container.js';
+import { createContainerFixture } from '../../../test/helpers.js';
 import { findNewVersion, normalizeContainer, probeManifestDigest } from './image-comparison.js';
 
 function createDigestOnlyContainer(overrides: Record<string, unknown> = {}) {
@@ -1278,6 +1280,192 @@ describe('image-comparison', () => {
       // getTags only returns the container's own current tag, so there is no
       // newer tag to fabricate — the tag-based result stands unchanged.
       expect(result.tag).toBe(container.image.tag.value);
+    });
+
+    test('an anchor equal to the remote index digest is a raw match: no normalize call, value takes the platform digest', async () => {
+      const getImageManifestDigest = vi.fn().mockResolvedValueOnce({
+        digest: 'sha256:platform',
+        indexDigest: 'sha256:index-b',
+        created: '2026-04-01T00:00:00.000Z',
+        version: 2,
+      });
+      mockRegistry(getImageManifestDigest);
+      const container = createMultiAnchorContainer({
+        image: {
+          id: 'image-1',
+          registry: { name: 'hub' },
+          name: 'library/postgres',
+          tag: { value: '16-alpine', semver: true, tagPrecision: 'floating' },
+          digest: {
+            watch: true,
+            repo: 'sha256:index-a',
+            repoDigests: ['sha256:index-a', 'sha256:index-b'],
+            value: 'sha256:index-b',
+          },
+        },
+      });
+
+      const result = await findNewVersion(container as never, log);
+
+      expect(getImageManifestDigest).toHaveBeenCalledTimes(1);
+      expect(container.image.digest.value).toBe('sha256:platform');
+      expect(container.image.digest.repo).toBe('sha256:index-b');
+      expect(result.digest).toBe('sha256:platform');
+      expect(result.indexDigest).toBe('sha256:index-b');
+      expect(result.lookupError).toBeUndefined();
+    });
+
+    test('registry-mixed RepoDigests (lscr/ghcr/docker.io) re-anchor to the index match with no ping-pong across cycles', async () => {
+      const repoDigests = ['sha256:lscr-index', 'sha256:ghcr-index', 'sha256:dockerio-index'];
+      const getImageManifestDigest = vi.fn().mockResolvedValue({
+        digest: 'sha256:platform',
+        indexDigest: 'sha256:dockerio-index',
+        version: 2,
+      });
+      mockRegistry(getImageManifestDigest);
+      const container = createMultiAnchorContainer({
+        image: {
+          id: 'image-1',
+          registry: { name: 'hub' },
+          name: 'library/postgres',
+          tag: { value: '16-alpine', semver: true, tagPrecision: 'floating' },
+          digest: { watch: true, repo: repoDigests[0], repoDigests, value: repoDigests[0] },
+        },
+      });
+
+      await findNewVersion(container as never, log);
+      expect(container.image.digest.repo).toBe('sha256:dockerio-index');
+      await findNewVersion(container as never, log);
+      expect(container.image.digest.repo).toBe('sha256:dockerio-index');
+
+      // Raw match every cycle: only the initial remote lookup is ever made.
+      expect(getImageManifestDigest).toHaveBeenCalledTimes(2);
+      expect(container.image.digest.value).toBe('sha256:platform');
+    });
+
+    test('an old and a new index on one image id re-anchor to the current index and stay there', async () => {
+      const getImageManifestDigest = vi.fn().mockResolvedValue({
+        digest: 'sha256:platform-new',
+        indexDigest: 'sha256:index-new',
+        version: 2,
+      });
+      mockRegistry(getImageManifestDigest);
+      const container = createMultiAnchorContainer({
+        image: {
+          id: 'image-1',
+          registry: { name: 'hub' },
+          name: 'library/postgres',
+          tag: { value: '16-alpine', semver: true, tagPrecision: 'floating' },
+          digest: {
+            watch: true,
+            repo: 'sha256:index-old',
+            repoDigests: ['sha256:index-old', 'sha256:index-new'],
+            value: 'sha256:index-old',
+          },
+        },
+      });
+
+      await findNewVersion(container as never, log);
+      const firstRepo = container.image.digest.repo;
+      await findNewVersion(container as never, log);
+
+      expect(firstRepo).toBe('sha256:index-new');
+      expect(container.image.digest.repo).toBe('sha256:index-new');
+      expect(getImageManifestDigest).toHaveBeenCalledTimes(2);
+    });
+
+    test('every anchor failing clears the remote digest and index so the index-vs-platform comparison cannot fire', async () => {
+      const getImageManifestDigest = vi
+        .fn()
+        .mockResolvedValueOnce({
+          digest: 'sha256:platform',
+          indexDigest: 'sha256:index-remote',
+          version: 2,
+        })
+        .mockRejectedValueOnce(new Error('anchor-a unauthorized'))
+        .mockRejectedValueOnce(new Error('anchor-b unauthorized'));
+      mockRegistry(getImageManifestDigest);
+      const container = createMultiAnchorContainer({
+        image: {
+          id: 'image-1',
+          registry: { name: 'hub' },
+          name: 'library/postgres',
+          tag: { value: '16-alpine', semver: true, tagPrecision: 'floating' },
+          digest: {
+            watch: true,
+            repo: 'sha256:anchor-a',
+            repoDigests: ['sha256:anchor-a', 'sha256:anchor-b'],
+            value: 'sha256:anchor-a',
+          },
+        },
+      });
+
+      const result = await findNewVersion(container as never, log);
+
+      expect(result.lookupError).toContain('anchor-b unauthorized');
+      expect(result.digest).toBeUndefined();
+      expect(result.indexDigest).toBeUndefined();
+
+      // End to end: a fresh container (no previous verdict) must not read the
+      // local index digest against the remote platform digest as an update.
+      const validated = validate(
+        createContainerFixture({
+          image: {
+            id: 'image-123456789',
+            registry: { name: 'registry', url: 'https://hub' },
+            name: 'library/postgres',
+            tag: { value: '16-alpine', semver: false },
+            digest: { watch: true, repo: 'sha256:anchor-a', value: container.image.digest.value },
+            architecture: 'amd64',
+            os: 'linux',
+          },
+          result: { tag: result.tag, digest: result.digest, indexDigest: result.indexDigest },
+        }),
+      );
+      expect(validated.updateAvailable).toBe(false);
+    });
+
+    test('every anchor failing keeps the newer tag candidate digest and index', async () => {
+      const getImageManifestDigest = vi
+        .fn()
+        .mockResolvedValueOnce({
+          digest: 'sha256:platform-16-2',
+          indexDigest: 'sha256:index-16-2',
+          version: 2,
+        })
+        .mockRejectedValueOnce(new Error('anchor-a unauthorized'))
+        .mockRejectedValueOnce(new Error('anchor-b unauthorized'));
+      mockGetState.mockReturnValue({
+        registry: {
+          hub: {
+            getTags: vi.fn().mockResolvedValue(['16.1.0', '16.2.0']),
+            getImageManifestDigest,
+            normalizeImage: identityNormalizeImage,
+          },
+        },
+      });
+      const container = createMultiAnchorContainer({
+        image: {
+          id: 'image-1',
+          registry: { name: 'hub' },
+          name: 'library/postgres',
+          tag: { value: '16.1.0', semver: true },
+          digest: {
+            watch: true,
+            repo: 'sha256:anchor-a',
+            repoDigests: ['sha256:anchor-a', 'sha256:anchor-b'],
+            value: 'sha256:anchor-a',
+          },
+        },
+      });
+
+      const result = await findNewVersion(container as never, log);
+
+      expect(result.tag).toBe('16.2.0');
+      expect(result.lookupError).toContain('anchor-b unauthorized');
+      // The tag moved, so the candidate's own digest identity stays intact.
+      expect(result.digest).toBe('sha256:platform-16-2');
+      expect(result.indexDigest).toBe('sha256:index-16-2');
     });
 
     test('(g) legacy container with no repoDigests field falls back to single-anchor comparison unchanged', async () => {

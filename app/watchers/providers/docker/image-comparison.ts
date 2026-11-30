@@ -286,8 +286,15 @@ async function handleDigestWatch(
 
   // Cheap path: a raw anchor already equal to the remote digest needs no
   // registry call at all — this also covers today's single-anchor case with
-  // no behavior change beyond skipping one now-redundant lookup.
-  const rawMatch = anchors.find((anchor) => anchor === result.digest);
+  // no behavior change beyond skipping one now-redundant lookup. Discovery
+  // seeds anchors with the RepoDigest, which is the manifest-list (index)
+  // digest, so an anchor equal to the remote index digest is the same raw
+  // match even though result.digest holds the platform digest.
+  const rawMatch = anchors.find(
+    (anchor) =>
+      anchor === result.digest ||
+      (remoteDigest.indexDigest !== undefined && anchor === remoteDigest.indexDigest),
+  );
   if (rawMatch !== undefined) {
     container.image.digest.value = result.digest;
     container.image.digest.repo = rawMatch;
@@ -323,8 +330,19 @@ async function handleDigestWatch(
 
   if (!hasNormalizedValue) {
     // Every candidate failed to normalize — propagate the failure so
-    // findNewVersion rejects and watchContainer keeps the previous cycle's
-    // verdict, rather than silently coercing a total failure into "no update".
+    // findNewVersion records it as lookupError, rather than silently coercing
+    // a total failure into "no update". When the tag is unchanged, clear the
+    // remote platform digest and its index first: digest.value is still the
+    // local index digest here, and comparing that against the platform digest
+    // would report a false update. The `!== undefined` guards in the container
+    // model then suppress the digest verdict, and watchContainer keeps any
+    // previous verdict. A newer tag already decides the verdict by itself, so
+    // its candidate digest stays for identity, approval and trigger consumers.
+    if (result.tag === container.image.tag.value) {
+      result.unresolvedDigest = result.digest;
+      delete result.digest;
+      delete result.indexDigest;
+    }
     throw lastError;
   }
 
