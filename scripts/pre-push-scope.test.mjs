@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { classifyChangedFiles, computeScope } from './pre-push-scope.mjs';
+import { classifyChangedFiles, computeScope, planWorkspaceTests } from './pre-push-scope.mjs';
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(scriptsDir, '..');
@@ -89,6 +89,49 @@ test('classifyChangedFiles runs the whole workspace for config and dependency ch
     app: 'none',
     ui: 'none',
   });
+});
+
+test('classifyChangedFiles maps repo-root files that app tests read to the app workspace', () => {
+  for (const file of [
+    'Dockerfile',
+    'Docker.entrypoint.sh',
+    'drydock.example.yml',
+    'renovate.json',
+  ]) {
+    assert.deepEqual(classifyChangedFiles([file]), { app: 'related', ui: 'none' }, file);
+  }
+  // Root inputs never downgrade a full run.
+  assert.equal(classifyChangedFiles(['Dockerfile', 'app/package.json']).app, 'full');
+  assert.equal(classifyChangedFiles(['app/package.json', 'Dockerfile']).app, 'full');
+  // The ui vitest setup file is a rerun trigger for every test.
+  assert.equal(classifyChangedFiles(['ui/tests/setup.ts']).ui, 'full');
+});
+
+test('planWorkspaceTests keeps other workspaces and rerun-trigger names out of vitest related', (t) => {
+  const cwd = createRepo(t);
+  mkdirSync(join(cwd, 'app/configuration'), { recursive: true });
+  writeFileSync(join(cwd, 'app/configuration/dockerfile-defaults.test.ts'), '');
+  writeFileSync(join(cwd, 'app/vitest.config.test.ts'), '');
+  const plan = planWorkspaceTests(
+    [
+      'app/tag/index.ts',
+      'package.json',
+      'apps/web/package.json',
+      'ui/src/x.ts',
+      'app/sub/package.json',
+      'app/vitest.config.test.ts',
+      'app/deleted.test.ts',
+      'Dockerfile',
+    ],
+    'app',
+    { cwd },
+  );
+  // A deleted file stays in `related` (it matches no importer) but can't be named to `run`.
+  assert.deepEqual(plan.related, ['tag/index.ts', 'deleted.test.ts']);
+  assert.deepEqual(plan.run.sort(), [
+    'configuration/dockerfile-defaults.test.ts',
+    'vitest.config.test.ts',
+  ]);
 });
 
 test('computeScope diffs against the merge base with the upstream dev line', (t) => {
@@ -171,17 +214,44 @@ function runTestsGate(cwd, { failIn = '' } = {}) {
   return { ...result, calls };
 }
 
-test('the tests gate runs vitest --changed only in touched workspaces, without coverage', (t) => {
+test('the tests gate runs vitest related only in touched workspaces, without coverage', (t) => {
   const cwd = createRepo(t);
-  const base = git(cwd, 'rev-parse', 'origin/dev/v1.9');
   commitFile(cwd, 'ui/b.ts');
   const result = runTestsGate(cwd);
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.deepEqual(result.calls, [
-    `ui: vitest run --changed ${base} --passWithNoTests --maxWorkers=1 --reporter=dot`,
+    'ui: vitest related b.ts --run --passWithNoTests --maxWorkers=1 --reporter=dot',
   ]);
   assert.match(result.stdout, /app: no changes, tests skipped/u);
   assert.doesNotMatch(result.calls.join('\n'), /coverage/u);
+});
+
+test('the tests gate ignores package.json changes outside the workspace', (t) => {
+  const cwd = createRepo(t);
+  commitFile(cwd, 'app/a.ts');
+  commitFile(cwd, 'package.json', '{}\n');
+  commitFile(cwd, 'apps/web/package.json', '{}\n');
+  const result = runTestsGate(cwd);
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.deepEqual(result.calls, [
+    'app: vitest related a.ts --run --passWithNoTests --maxWorkers=1 --reporter=dot',
+  ]);
+  assert.doesNotMatch(result.calls.join('\n'), /--changed/u);
+});
+
+test('the tests gate runs the app tests that read a changed repo-root file', (t) => {
+  const cwd = createRepo(t);
+  mkdirSync(join(cwd, 'app'), { recursive: true });
+  writeFileSync(join(cwd, 'app/renovate-config.test.ts'), '');
+  git(cwd, 'add', 'app/renovate-config.test.ts');
+  git(cwd, 'commit', '-q', '-m', 'add test');
+  git(cwd, 'update-ref', 'refs/remotes/origin/dev/v1.9', 'HEAD');
+  commitFile(cwd, 'renovate.json', '{}\n');
+  const result = runTestsGate(cwd);
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.deepEqual(result.calls, [
+    'app: vitest run renovate-config.test.ts --passWithNoTests --maxWorkers=1 --reporter=dot',
+  ]);
 });
 
 test('the tests gate runs a whole workspace suite for config changes and skips when nothing changed', (t) => {
@@ -223,7 +293,8 @@ test('pre-push runs scoped tests while CI keeps the full coverage suites', () =>
   }
 
   // The required "Quality: Test & Coverage" aggregate still needs the shards,
-  // and the shards run the full suites with coverage on every PR and push.
+  // and the shards run the full suites with coverage on every PR to main or dev/**
+  // and every push to main.
   const workflow = parse(readFileSync(join(repoRoot, '.github/workflows/ci-verify.yml'), 'utf8'));
   assert.deepEqual(workflow.jobs.test.needs, ['test-repo', 'test-app', 'test-ui']);
   assert.equal(workflow.jobs.test.name, 'Quality: Test & Coverage');

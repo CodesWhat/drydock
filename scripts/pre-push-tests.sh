@@ -37,16 +37,42 @@ for workspace in app ui; do
 		continue
 		;;
 	related)
+		related_files=()
+		run_files=()
+		while IFS=' ' read -r kind file; do
+			case "${kind}" in
+			related) related_files+=("${file}") ;;
+			run) run_files+=("${file}") ;;
+			esac
+		done < <(node scripts/pre-push-scope.mjs --files "${workspace}")
+		if [ ${#related_files[@]} -eq 0 ] && [ ${#run_files[@]} -eq 0 ]; then
+			echo "${workspace}: no testable changes, tests skipped"
+			continue
+		fi
 		echo "${workspace}: running tests related to changed files..."
-		args=(--changed "${base}" --passWithNoTests --maxWorkers=1)
 		;;
 	*)
 		echo "${workspace}: running the full suite (no coverage)..."
-		args=(--maxWorkers=1)
 		;;
 	esac
 
-	if (cd "${workspace}" && npx vitest run "${args[@]}" --reporter=dot >"${log_file}" 2>&1); then
+	if (
+		cd "${workspace}"
+		: >"${log_file}"
+		# errexit is off inside an `if` condition, so track failures by hand.
+		status=0
+		if [ "${mode}" = related ]; then
+			if [ ${#related_files[@]} -gt 0 ]; then
+				npx vitest related "${related_files[@]}" --run --passWithNoTests --maxWorkers=1 --reporter=dot >>"${log_file}" 2>&1 || status=1
+			fi
+			if [ ${#run_files[@]} -gt 0 ]; then
+				npx vitest run "${run_files[@]}" --passWithNoTests --maxWorkers=1 --reporter=dot >>"${log_file}" 2>&1 || status=1
+			fi
+		else
+			npx vitest run --maxWorkers=1 --reporter=dot >"${log_file}" 2>&1 || status=1
+		fi
+		exit "${status}"
+	); then
 		echo "${workspace}: tests passed"
 	else
 		echo "${workspace}: tests failed"

@@ -211,7 +211,7 @@ test('the pre-commit coverage hook stays retired', () => {
   // argument, so its `for f in "$@"` loop always saw an empty list and the
   // hook was a silent no-op on every commit. Commit-time checks are meant to
   // stay cheap, so the command and the script are gone rather than wired up;
-  // CI runs the full suite on every PR and push.
+  // CI runs the full suite on every PR to main or dev/** and every push to main.
   expect(loadLefthook()['pre-commit']?.commands?.coverage).toBeUndefined();
 });
 

@@ -7,8 +7,8 @@
 #   2. Scripts tests — node:test coverage for repository maintenance scripts
 #   3. Workflow tests — CI/workflow invariants outside the app suite
 #   4. Tests — scoped to workspaces changed since the push target's merge base
-#      (vitest --changed, no coverage). CI runs the full suites with the 100%
-#      thresholds.
+#      (vitest related, no coverage). CI runs the full suites with the
+#      coverage thresholds on PRs to main and dev/**.
 #   5. Build (sharded app+ui parallel) — tsc/vite only, no tests
 #   6. Zizmor (workflow security)
 #
@@ -132,8 +132,8 @@ pre-push:
     # Full suites and the 100% coverage thresholds run in CI (ci-verify.yml
     # test-app / test-ui), not on the pushing machine. A full local coverage
     # run failed under machine load (2026-11-30), so this step runs
-    # `vitest --changed <merge base>` only in the workspaces the branch
-    # touched. A config or dependency change in a workspace runs its whole
+    # `vitest related` on the files the branch changed, only in the
+    # workspaces it touched. A config or dependency change in a workspace runs its whole
     # suite without coverage. For the full coverage run and the
     # .coverage-gaps.json report, run ./scripts/pre-push-coverage.sh by hand.
     tests:

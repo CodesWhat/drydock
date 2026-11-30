@@ -227,7 +227,7 @@ By contributing, you agree that your contributions will be licensed under the [M
 | 8 | `workflow-tests` | GitHub Actions workflow invariant tests | Fail |
 | 9 | `typecheck-ui` | TypeScript and Vue SFC script/template checks via `vue-tsc` | Fail |
 | 10 | `web-scripts-test` | Marketing/docs site script tests when site files change | Fail |
-| 11 | `tests` | `vitest --changed` against the push target's merge base in the workspaces the branch touched, no coverage (CI runs the full suites with the thresholds) | Fail |
+| 11 | `tests` | `vitest related` on the files changed since the push target's merge base, in the workspaces the branch touched, no coverage (CI runs the full suites with the thresholds on PRs to `main` and `dev/**`) | Fail |
 | 12 | `build` | Sharded app+ui parallel tsc/vite (no tests) | Fail |
 | 13 | `docker-build` | Optional Docker image build when `DD_LOCAL_DOCKER=1` | Fail |
 | 14 | `zizmor` | GitHub Actions security scanning when `.github/workflows/*.yml` changes; installation required | Fail |
