@@ -36,6 +36,7 @@ This candidate includes every rc.1 change. It adds image preloading for held upd
 
 ### Documentation
 
+- The homepage comparison table now compares Drydock with WUD, Arcane and Portainer instead of WUD, Diun and Watchtower, and lists RBAC as planned for v1.9. The Watchtower comparison page and its footer and matrix entries stay.
 - Refreshed the README and docs for 1.9: the trigger count is 23 with the GitHub Dispatch and GitLab Pipeline providers, the roadmap rows list RBAC and required upgrade stops under v1.9.0, and the Biome badge is 2.6. Fixed the broken cleanup Images link and the ContainerForge link, removed the retired `DD_TRIGGER_*` and `dd.trigger.*` rows from the live reference, documented `result.updateCandidates` and the totp-factor `managementAllowed` field, and added the combined `/api/v1/triggers` and bundled Trivy/cosign entries to the deprecation schedule ([#1693](https://github.com/CodesWhat/drydock/pull/1693)).
 - Added a Turkish README translation, `README.tr.md`, linked from the other READMEs. Thanks to @Burakceliks ([#1697](https://github.com/CodesWhat/drydock/pull/1697)).
 - Website docs for archived versions (v1.8, v1.7 and older) now canonicalise to themselves and are no longer disallowed in `robots.txt`, so searchers on the stable release land on docs that match it. Pages for lines with no GA release (v1.9, v1.8) show a pre-release notice linking to the matching v1.7 page, or the v1.7 docs root when there isn't one, and the structured-data `softwareHelp` now points at the stable docs. The 404 page also gets its own Twitter card, and docs and 404 share images carry dimensions, alt text and `og:locale` ([#1696](https://github.com/CodesWhat/drydock/pull/1696)).
@@ -43,7 +44,6 @@ This candidate includes every rc.1 change. It adds image preloading for held upd
 ### Build maintenance
 
 - Refresh reviewed dependencies, including Biome 2.6.8, Vite 8.3.8, ws 8.23.0, fast-xml-parser 5.12.1 and Playwright 1.65.1 with its matching browser image, plus verified GitHub Action pins ([#1673](https://github.com/CodesWhat/drydock/pull/1673), [#1674](https://github.com/CodesWhat/drydock/pull/1674), [#1675](https://github.com/CodesWhat/drydock/pull/1675), [#1676](https://github.com/CodesWhat/drydock/pull/1676)).
-- Docker builds now compile the UI stage on the build platform instead of emulating it for each target architecture. The arm64 UI build hung under QEMU and timed out the first rc.1 release cut. The stage output is static and identical on every platform ([#1661](https://github.com/CodesWhat/drydock/pull/1661)).
 - Release signing now pins cosign v3.0.6 for image signatures. The cosign v3.1.4 default pulled in by the installer bump wrote Docker Hub signatures that the verify step could not find ([#1703](https://github.com/CodesWhat/drydock/pull/1703)).
 - CI and quality upkeep: CodeQL now scans the GitHub Actions workflows, translation publishing no longer rewrites history, Codecov comparisons pass when the base has no report, the Portwing fleet soak follows Portwing 1.4 backpressure, the secrets scan ignores fake fixture keys, and auth, agent limiter, webhook and liveness tests are hardened ([#1664](https://github.com/CodesWhat/drydock/pull/1664), [#1665](https://github.com/CodesWhat/drydock/pull/1665), [#1679](https://github.com/CodesWhat/drydock/pull/1679), [#1681](https://github.com/CodesWhat/drydock/pull/1681), [#1683](https://github.com/CodesWhat/drydock/pull/1683), [#1701](https://github.com/CodesWhat/drydock/pull/1701)).
 
@@ -80,7 +80,7 @@ This candidate includes every rc.1 change. It adds image preloading for held upd
 
 ### Fixed
 
-- Release builds no longer run the UI build under emulation on arm64. The Dockerfile's `ui-build` stage now runs on the build host's own platform, since the static assets it produces are the same for every architecture, which fixes the multi-arch release build timing out while vite hung under QEMU.
+- Release builds no longer run the UI build under emulation on arm64. The Dockerfile's `ui-build` stage now runs on the build host's own platform, since the static assets it produces are the same for every architecture, which fixes the multi-arch release build timing out while vite hung under QEMU ([#1661](https://github.com/CodesWhat/drydock/pull/1661)).
 - The image entrypoint's notices (the `group_add` GID line and the insecure-root warning) now go to stderr, so `scan` output on stdout stays valid JSON under those settings.
 - The OpenAPI schema for `PATCH /api/v1/containers/{id}/update-policy` now lists the `scope` field (`tag`, `minor` or `major`) that `skip-current` already accepted.
 - Portwing agents no longer get the "upgrade to 1.7.0" warning and Update agent badge, or an agent-version-mismatch alert. The minimum-version check now applies only to Drydock agents, since Portwing versions on its own line.
@@ -132,6 +132,49 @@ This candidate includes every rc.1 change. It adds image preloading for held upd
 ### Documentation
 
 - The getting started guide now says a fresh install starts in `manual` update mode and that action triggers default to `AUTO=oninclude`, so containers need a `dd.action.include` label before they auto-update. The combined example notes the socket proxy needs `POST=1` and `NETWORKS=1`, and the quickstart tells you to change the default `admin` / `password` after your first login.
+
+## [1.8.0-rc.17] - 2026-11-21
+
+> [!WARNING]
+> **Release candidate for opt-in testing. SQLite changes the on-disk store.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup imports existing JSON data into SQLite. Downgrading requires restoring the pre-upgrade snapshot; changes made only in SQLite are not carried back.
+
+This candidate includes every rc.16 change and fixes self-update through a TCP watcher or socket proxy (#1663). Its soak starts when this candidate is published.
+
+### Security
+
+- **Security:** Added OpenVEX `not_affected` statements for five High OpenSSL advisories on Alpine openssl 3.5.9-r1 with no Alpine fix yet (CVE-2026-124709, CVE-2026-107494, CVE-2026-121482, CVE-2026-84786, CVE-2026-107493). None are reachable in the image's built-in paths, so the Grype gate no longer flags them.
+
+### Fixed
+
+- Self-update is now detected when the watcher reaches the local Docker daemon over TCP, such as through a socket proxy. Drydock checks whether its own container lives on that daemon and uses the helper-container handoff when it does. If it cannot tell, it refuses the update instead of stopping itself with nothing to recreate it ([#1663](https://github.com/CodesWhat/drydock/issues/1663)).
+
+### Upgrade notes
+
+- TCP self-update requires the runtime hostname to match a container ID. If a custom or stale hostname only matches `Config.Hostname`, the update is refused as indeterminate. Recreate that container without a custom `hostname:` to restore the default Docker ID hostname. A daemon containing a host-UTS container is also indeterminate when no hostname matches, because that container can observe a changed host hostname. Remove `uts: host` from the Drydock service and recreate it to use the default Docker ID hostname.
+
+## [1.8.0-rc.16] - 2026-11-19
+
+> [!WARNING]
+> **Release candidate for opt-in testing. SQLite changes the on-disk store.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup imports existing JSON data into SQLite. Downgrading requires restoring the intended pre-upgrade JSON snapshot and any separate session file; changes made only in SQLite are not carried back. A fresh v1.8 installation has no pre-upgrade JSON snapshot. Start with a copy of your store and test containers.
+
+This candidate includes every rc.15 change and upgrade warning. It closes a trigger-alias scope bypass, scans the running digest instead of the mutable tag, pins Alpine openssl to 3.5.9-r1 and serves the getdrydock.com site statically. Its soak starts when this candidate is published.
+
+### Security
+
+- Update the base image to Node 24.22.3 (`node:24-alpine` digest `116b800c`, Alpine 3.24.4). Node 24.22.2 is affected by CVE-2026-123863, CVE-2026-123864, CVE-2026-123865, CVE-2026-123866, CVE-2026-123872, CVE-2026-123874 and CVE-2026-126051, all rated high and fixed in 24.22.3.
+- An API key with only the `triggers:test` scope could fire an agent's action trigger (`docker`, `dockercompose`, `portainer` or `command`) by putting the agent name in the type segment, for example `edge1.docker`, which skipped the update gate. The trigger routes now require the resolved trigger's type, name and agent to match the request path exactly, and check scope and dispatch against the trigger that was actually resolved.
+- Pin Alpine openssl to 3.5.9-r1. Alpine replaced 3.5.9-r0 in the v3.24 repository, which broke every image build with a `libcrypto3 breaks` error. The r1 package carries the upstream fixes for CVE-2026-107496, CVE-2026-88823, CVE-2026-95691 and CVE-2026-95692, so the earlier `not_affected` classification is replaced by a `fixed` OpenVEX statement scoped to 3.5.9-r1. Grype only has the NVD range (< 3.5.10) for these CVEs and would otherwise flag the patched Alpine package.
+- Scans of a container's running image now scan the pinned running digest instead of resolving the mutable tag, which could scan a newer image and store its result as the running one. That let the allow-no-worse update gate compare a candidate against its own scan and pass a worse update. The stored scan keeps the tag-form image. The SBOM endpoint also stops writing back a stale container snapshot after a long generation, so it no longer reverts newer state or brings back a removed container.
+- Pin minimatch in development and test tooling to `11.0.8` for GHSA-cf2h-pxjq-68xw (quadratic compilation of long wildcard patterns) and GHSA-hqmv-qgp3-jx75 (compiled-pattern cache memory exhaustion). The published RC15 runtime SBOM contains no minimatch; this updates the tooling used to build and test the project.
+
+### Fixed
+
+- The getdrydock.com site now prerenders every marketing and docs page at build instead of rendering each request on a function. A per-request CSP nonce had forced every page dynamic, which produced about 449,000 function invocations in 30 days against roughly 2,000 real pageviews, mostly bot crawls of old docs versions. The site now sends a static CSP header (scripts from the site and the analytics proxy, every other directive unchanged), `/api/search` is rate limited per IP, archived docs versions canonicalize to the current docs and are disallowed in robots.txt, and the sitemap lists only current pages.
+- The getdrydock.com site now honors Do Not Track and Global Privacy Control. When either signal is set the browser never loads PostHog, and any event that would still reach it is dropped. PostHog ignored its own `respect_dnt` setting in cookieless mode, so the check now lives in the site code.
+
+### Documentation
+
+- Recommend the latest supported Portwing v1.x release for new Standard enrollments, with a link to its security policy. Preserve v1.0.1 as the historical enrollment-fix minimum.
 
 ## [1.8.0-rc.15] - 2026-11-13
 

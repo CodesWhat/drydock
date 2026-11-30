@@ -38,6 +38,7 @@ const compareLinks: FooterLink[] = [
     "Dockhand",
     "Dozzle",
     "WUD",
+    "Watchtower",
     "Ouroboros",
   ].map((name) => ({ label: `${name} vs Drydock`, href: `/compare/${name.toLowerCase()}` })),
 ];
