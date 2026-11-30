@@ -368,7 +368,7 @@ function flattenedSectionKeys(section: string, body: unknown): string[] {
     return [];
   }
   try {
-    return Object.keys(flattenConfigTree({ [section]: body }));
+    return Object.keys(flattenConfigTree(Object.fromEntries([[section, body]])));
   } catch {
     return [];
   }
