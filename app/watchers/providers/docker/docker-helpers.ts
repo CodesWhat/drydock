@@ -4,6 +4,9 @@ import log from '../../../log/index.js';
 import type { Container, ContainerImage } from '../../../model/container.js';
 import { parse as parseSemver, transform as transformTag } from '../../../tag/index.js';
 import type { TagPrecision } from '../../../tag/precision.js';
+import { getErrorMessage as getSharedErrorMessage } from '../../../util/error.js';
+
+const UNKNOWN_CONTAINER_PROCESSING_ERROR = 'Unexpected container processing error';
 
 export interface ResolvedImgset {
   name: string;
@@ -12,8 +15,6 @@ export interface ResolvedImgset {
   transformTags?: string;
   tagFamily?: string;
   tagPinInfo?: boolean;
-  tagCeiling?: string;
-  tagStops?: string;
   linkTemplate?: string;
   displayName?: string;
   displayIcon?: string;
@@ -53,6 +54,10 @@ interface ImageWithRepoDigests {
 
 function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === 'object' && value !== null;
+}
+
+export function getErrorMessage(error: unknown, fallback = UNKNOWN_CONTAINER_PROCESSING_ERROR) {
+  return getSharedErrorMessage(error, fallback);
 }
 
 export function buildFallbackContainerReport(container: Container, message: string) {
@@ -221,7 +226,7 @@ function normalizeConfigStringValue(value: unknown) {
   return valueTrimmed === '' ? undefined : valueTrimmed;
 }
 
-function normalizeConfigBooleanValue(value: unknown) {
+export function normalizeConfigBooleanValue(value: unknown) {
   if (typeof value === 'boolean') {
     return value;
   }
@@ -371,8 +376,6 @@ export function getResolvedImgsetConfiguration(
     ]),
     tagFamily: getFirstConfigString(imgsetConfiguration, ['tag.family']),
     tagPinInfo: getFirstConfigBoolean(imgsetConfiguration, ['tag.pin.info']),
-    tagCeiling: getFirstConfigString(imgsetConfiguration, ['tag.ceiling']),
-    tagStops: getFirstConfigString(imgsetConfiguration, ['tag.stops']),
     linkTemplate: getFirstConfigString(imgsetConfiguration, ['link.template', 'linkTemplate']),
     displayName: getFirstConfigString(imgsetConfiguration, ['display.name', 'displayName']),
     displayIcon: getFirstConfigString(imgsetConfiguration, ['display.icon', 'displayIcon']),
@@ -541,6 +544,18 @@ export function getSemverTagFromInspectPath(
   }
   const parsedTag = parseSemver(transformTag(transformTags, tagValue));
   return parsedTag?.version;
+}
+
+/**
+ * Return true if container must be watched.
+ * @param watchLabelValue the value of the dd.watch label
+ * @param watchByDefault true if containers must be watched by default
+ * @returns {boolean}
+ */
+export function isContainerToWatch(watchLabelValue: string, watchByDefault: boolean) {
+  return watchLabelValue !== undefined && watchLabelValue !== ''
+    ? watchLabelValue.toLowerCase() === 'true'
+    : watchByDefault;
 }
 
 function isDockerHubDomain(domain?: string) {

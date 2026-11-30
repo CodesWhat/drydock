@@ -89,24 +89,6 @@ describe('recoverQueuedOperationsOnStartup', () => {
     expect(mockFindDockerTriggerForContainer).not.toHaveBeenCalled();
   });
 
-  test('leaves an interrupted rollback operation to the TTL sweep', async () => {
-    mockListActiveOperations.mockReturnValue([
-      {
-        id: 'op-rollback',
-        kind: 'rollback',
-        status: 'in-progress',
-        phase: 'rollback-started',
-        containerName: 'web',
-      },
-    ]);
-
-    await expect(recoverInProgressOperationsOnStartup()).resolves.toEqual({
-      reconciled: 0,
-      abandoned: 0,
-    });
-    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
-  });
-
   test('skips self-update operations entirely', () => {
     mockListActiveOperations.mockReturnValue([
       {
@@ -256,6 +238,39 @@ describe('recoverQueuedOperationsOnStartup', () => {
       { concurrency: 4 },
     );
     expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+  });
+
+  test('restores the digest an operator approved onto the recovered dispatch', () => {
+    const container = { id: 'c-1', name: 'web', watcher: 'local' };
+    const approvedDigest = { digest: `sha256:${'a'.repeat(64)}` };
+    const trigger = { type: 'docker', trigger: vi.fn() };
+    mockListActiveOperations.mockReturnValue([
+      {
+        id: 'op-approved',
+        status: 'queued',
+        containerId: 'c-1',
+        containerName: 'web',
+        container: { ...container, approvedDigest },
+      },
+    ]);
+    mockGetContainer.mockReturnValue(container);
+    mockFindDockerTriggerForContainer.mockReturnValue(trigger);
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 0 });
+
+    expect(mockDispatchAcceptedGroups).toHaveBeenCalledWith(
+      [
+        {
+          accepted: [
+            { container: { ...container, approvedDigest }, operationId: 'op-approved', trigger },
+          ],
+          dependencyContext: [],
+        },
+      ],
+      { concurrency: 4 },
+    );
+    // The stored container record itself is never given the transient digest.
+    expect(container).not.toHaveProperty('approvedDigest');
   });
 
   test('queued recovery does not fall back when the persisted provider is missing', () => {

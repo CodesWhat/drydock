@@ -8,8 +8,6 @@ import type { Logger } from 'pino';
 import { deriveVersionIdentity } from '../configuration/version-identity.js';
 import type {
   BatchUpdateCompletedEventPayload,
-  ContainerStateAlertEventPayload,
-  ContainerStateAlertKind,
   ContainerUpdateAppliedEventPayload,
   ContainerUpdateFailedEventPayload,
   SecurityAlertEventPayload,
@@ -23,7 +21,6 @@ import {
   emitBatchUpdateCompleted,
   emitContainerReport,
   emitContainerReports,
-  emitContainerStateAlert,
   emitContainerUpdateApplied,
   emitContainerUpdateFailed,
   emitSecurityAlert,
@@ -37,7 +34,6 @@ import {
   type ContainerReport,
   clearDetectedUpdateState,
   deriveContainerIdentityKey,
-  isRollbackContainerName,
 } from '../model/container.js';
 import {
   type ActiveContainerUpdateOperationStatus,
@@ -66,32 +62,13 @@ import { uuidv7 } from '../util/uuid.js';
 import { findControllerLocalWatcherClaimingContainerId } from '../watchers/controller-local-container-ids.js';
 import { InventoryRefreshOperationError } from '../watchers/inventory-refresh.js';
 import { resolveLookupImageFromContainerLabels } from '../watchers/providers/docker/container-init.js';
-import { isDrydockInitiatedStateChange } from '../watchers/providers/docker/container-state-alerts.js';
 import { normalizeContainer } from '../watchers/providers/docker/image-comparison.js';
-import {
-  AGENT_REQUEST_TIMEOUT_CODE,
-  AgentRequestTimeoutError,
-} from './AgentRequestTimeoutError.js';
 import { AgentInventoryRefresh } from './agent-inventory.js';
-import { checkAgentVersion } from './agent-version-alerts.js';
 import { type AgentWarning, getAgentWarnings } from './agent-warnings.js';
 import type { AgentAuthMode } from './components/Agent.js';
 import { usesControllerDockerTransport } from './controller-docker-transport.js';
-import type { EdgeAgentAdapter, EdgeRequestOptions } from './EdgeAgentAdapter.js';
-import { isValidAgentId, loadEd25519PrivateKey, signRequest } from './ed25519-signer.js';
-import {
-  AudienceMismatchError,
-  getAudiencePinStore,
-  parsePortwingInfo,
-} from './portwing-audience.js';
-import { PORTWING_CONTAINER_EVENT, PortwingStateAlerts } from './portwing-container-events.js';
-import {
-  CAPABILITY_REQUEST_TIMEOUT,
-  clampTimeoutHintMs,
-  controllerTimeoutForHint,
-  longRequestTimeoutHintMs,
-  TIMEOUT_HINT_HEADER,
-} from './portwing-request-timeout.js';
+import type { EdgeAgentAdapter } from './EdgeAgentAdapter.js';
+import { loadEd25519PrivateKey, signRequest } from './ed25519-signer.js';
 import { StandardKeyRotation } from './standard-key-rotation.js';
 import { createRotationRequest } from './standard-key-rotation-client.js';
 
@@ -121,9 +98,6 @@ export interface AgentClientConfig {
   signingkeyid?: string;
   // Required when authmode is 'ed25519': PEM-encoded PKCS#8 Ed25519 private key.
   signingkey?: string;
-  // Optional with authmode 'ed25519': the Portwing agent ID to sign for
-  // (signature v3). Overrides discovery from /_portwing/info.
-  audience?: string;
   rotationdir?: string;
 }
 
@@ -244,7 +218,6 @@ interface AgentRuntimeAckPayload {
   lastSeen?: unknown;
   logLevel?: unknown;
   pollInterval?: unknown;
-  capabilities?: unknown;
 }
 
 interface AgentSsePayload {
@@ -307,12 +280,6 @@ export const AGENT_SSE_IDLE_TIMEOUT_MS = 45_000;
 const SSE_HEARTBEAT_LINE = ': heartbeat';
 // Longer than any heartbeat line, so a trailing partial line never needs more.
 const SSE_PARTIAL_LINE_KEEP_CHARS = SSE_HEARTBEAT_LINE.length + 4;
-const CONTAINER_STATE_ALERT_KINDS: ReadonlySet<string> = new Set<ContainerStateAlertKind>([
-  'container-stopped',
-  'container-exited',
-  'container-oom-killed',
-  'container-restart-loop',
-]);
 const REMOTE_UPDATE_TRIGGER_TYPES = new Set(['docker', 'dockercompose']);
 
 function watcherSnapshotCacheKey(watcherType: string, watcherName: string): string {
@@ -401,12 +368,10 @@ function createConnectTrackingTransport(state: { connected: boolean }, timeoutMs
 export const AGENT_ENV_REVEAL_UNSUPPORTED_MESSAGE =
   'Env reveal needs the agent upgraded to this version';
 
-const PORTWING_ENV_REVEAL_UNSUPPORTED_MESSAGE = 'Env reveal is not supported for Portwing agents';
-
-/** The agent has no env route (older agent, or a Portwing agent). */
+/** The agent has no env route (older agent, or an edge connection). */
 export class AgentEnvRevealUnsupportedError extends Error {
-  constructor(message: string = AGENT_ENV_REVEAL_UNSUPPORTED_MESSAGE) {
-    super(message);
+  constructor() {
+    super(AGENT_ENV_REVEAL_UNSUPPORTED_MESSAGE);
     this.name = 'AgentEnvRevealUnsupportedError';
   }
 }
@@ -428,12 +393,6 @@ export class AgentClient {
   // Parsed once at construction when authmode is 'ed25519'; undefined in token mode.
   private readonly ed25519PrivateKey?: KeyObject;
   private readonly keyRotation?: StandardKeyRotation;
-  // Portwing signature v3 audience: the pinned agent ID this client signs for.
-  // Once set it is never cleared, so a client never falls back to v2 for an
-  // agent that has accepted v3 (see portwing-audience.ts).
-  private audience?: string;
-  // Set when signing must stop (agent ID mismatch, unreadable pin file).
-  private audienceFailure?: Error;
   private rotationRecovery?: Promise<void>;
   public isConnected: boolean;
   /**
@@ -466,7 +425,6 @@ export class AgentClient {
   private readonly inventory: AgentInventoryRefresh;
   private statsChangedTimer: ReturnType<typeof setTimeout> | undefined;
   private handshakeInProgress: Promise<void> | null = null;
-  private portwingStateAlerts?: PortwingStateAlerts;
   /**
    * Set by portwing-ws.ts immediately after EdgeAgentAdapter.activate() for
    * edge-mode connections. When present, container-op methods that have a
@@ -474,11 +432,6 @@ export class AgentClient {
    * against the (nonexistent) edge-agent-placeholder host.
    */
   public edgeAdapter?: EdgeAgentAdapter;
-  /**
-   * Capability strings a standard Portwing agent advertised in its `dd:ack`
-   * event. Replaced on every ack; empty until the first one arrives.
-   */
-  private agentCapabilities: ReadonlySet<string> = new Set();
 
   constructor(name: string, config: AgentClientConfig) {
     this.name = name;
@@ -490,7 +443,6 @@ export class AgentClient {
     this.axiosOptions = this.buildAxiosOptions();
     if (this.config.authmode === 'ed25519') {
       this.ed25519PrivateKey = this.loadSigningKey();
-      this.audience = this.loadAudience();
     }
     if (this.config.rotationdir) {
       if (this.config.authmode !== 'ed25519') {
@@ -670,113 +622,6 @@ export class AgentClient {
   }
 
   /**
-   * The audience this client starts with: the operator override
-   * (`DD_AGENT_<NAME>_AUDIENCE`) when set, else the pin saved after a previous
-   * v3 request was accepted. An unreadable pin file stops signing rather than
-   * letting the client quietly sign v2 for an agent that may be locked to v3.
-   */
-  private loadAudience(): string | undefined {
-    if (this.config.audience !== undefined) {
-      if (!isValidAgentId(this.config.audience)) {
-        throw new Error(
-          `Agent ${this.name} has an invalid audience: it must match ^[a-z0-9-]{1,64}$`,
-        );
-      }
-      return this.config.audience;
-    }
-    try {
-      return getAudiencePinStore().get(this.name);
-    } catch (error) {
-      this.audienceFailure = new Error(
-        `Agent ${this.name} signing is stopped: the Portwing audience pin file is unreadable (${getErrorMessage(error)}). Fix or remove it and restart Drydock.`,
-      );
-      return undefined;
-    }
-  }
-
-  /** The audience to sign for, or the reason signing has stopped. */
-  private getSigningAudience(): string | undefined {
-    if (this.audienceFailure) {
-      throw this.audienceFailure;
-    }
-    return this.audience;
-  }
-
-  private shouldCheckAudience(): boolean {
-    return (
-      this.config.authmode === 'ed25519' && !this.edgeAdapter && this.audienceFailure === undefined
-    );
-  }
-
-  /**
-   * Reads `GET /_portwing/info`, signed for `audience` when given (v3) and v2
-   * otherwise. A 401 carrying `audience-mismatch` for a pinned agent means a
-   * different agent now answers at this address.
-   */
-  private async fetchAgentInfo(audience: string | undefined) {
-    const response = await axios.get(`${this.baseUrl}/_portwing/info`, {
-      ...this.buildAuthenticatedRequestConfig('GET', '/_portwing/info', undefined, audience),
-      timeout: AGENT_REQUEST_TIMEOUT_MS,
-      maxRedirects: 0,
-      validateStatus: () => true,
-    });
-    const reason = response.headers?.['x-portwing-reason'];
-    if (audience !== undefined && reason === 'audience-mismatch') {
-      throw new AudienceMismatchError(this.name, audience, undefined);
-    }
-    if (response.status < 200 || response.status >= 300) {
-      throw new Error(
-        `info request failed with status ${response.status}${reason ? ` (${reason})` : ''}`,
-      );
-    }
-    return parsePortwingInfo(response.data);
-  }
-
-  /**
-   * Establishes (or re-checks) the signature v3 audience. Never rejects: a
-   * transient failure leaves the current signing mode alone, and only a
-   * confirmed agent ID mismatch stops signing.
-   *
-   * - Pinned: sign v3, and stop signing if the agent reports another ID.
-   * - Unpinned: read the ID with a v2-signed request, confirm a v3 request for
-   *   that ID is accepted, then pin it. An agent without v3 stays on v2.
-   */
-  private async resolveAudience(): Promise<void> {
-    const pinned = this.audience;
-    try {
-      const info = await this.fetchAgentInfo(pinned);
-      if (pinned !== undefined) {
-        if (info.agentId !== undefined && info.agentId !== pinned) {
-          throw new AudienceMismatchError(this.name, pinned, info.agentId);
-        }
-        return;
-      }
-      if (!info.v3 || info.agentId === undefined) {
-        this.log.info(
-          `Agent ${this.name} does not offer signature v3${info.v3Reason ? ` (${info.v3Reason})` : ''}; signing with v2`,
-        );
-        return;
-      }
-      const confirmed = await this.fetchAgentInfo(info.agentId);
-      if (confirmed.agentId !== undefined && confirmed.agentId !== info.agentId) {
-        throw new AudienceMismatchError(this.name, info.agentId, confirmed.agentId);
-      }
-      getAudiencePinStore().set(this.name, info.agentId);
-      this.audience = info.agentId;
-      this.log.info(`Agent ${this.name} accepted signature v3; pinned agent ID ${info.agentId}`);
-    } catch (error) {
-      if (error instanceof AudienceMismatchError) {
-        this.audienceFailure = error;
-        this.log.error(error.message);
-      } else {
-        this.log.warn(
-          `Could not check the Portwing agent ID for ${this.name} (${getErrorMessage(error)})`,
-        );
-      }
-    }
-  }
-
-  /**
    * Serializes a request body exactly the way axios's default
    * transformRequest serializes a plain object (JSON.stringify), so the
    * Ed25519 body hash matches the bytes actually placed on the wire. Returns
@@ -823,7 +668,6 @@ export class AgentClient {
     method: string,
     path: string,
     data?: unknown,
-    audience: string | undefined = this.getSigningAudience(),
   ): AxiosRequestConfig {
     const privateKey = this.keyRotation?.identity.privateKey ?? this.ed25519PrivateKey;
     const keyId = this.keyRotation?.identity.keyId ?? this.config.signingkeyid;
@@ -836,7 +680,6 @@ export class AgentClient {
       body: this.serializeBodyForSigning(data),
       keyId,
       privateKey,
-      audience,
     });
     return {
       ...this.axiosOptions,
@@ -885,9 +728,7 @@ export class AgentClient {
     if (!this.keyRotation || this.stopped) {
       throw new Error('Managed key rotation is not enabled or the agent is stopped');
     }
-    const request = createRotationRequest(this.baseUrl, this.axiosOptions, () =>
-      this.getSigningAudience(),
-    );
+    const request = createRotationRequest(this.baseUrl, this.axiosOptions);
     return action === 'abort' ? this.keyRotation.abort(request) : this.keyRotation.rotate(request);
   }
 
@@ -923,13 +764,9 @@ export class AgentClient {
           }
         }
       }
-      const hintMs = longRequestTimeoutHintMs(method, target);
-      // The adapter only puts the hint on the wire (and extends its timer)
-      // when the agent advertised dd:request-timeout.
-      const extra: [EdgeRequestOptions?] = hintMs === undefined ? [] : [{ timeoutMs: hintMs }];
       const response = await (isStreamingDockerTarget(target)
         ? this.edgeAdapter.sendStreamRequest(method, target, headers, edgeBody)
-        : this.edgeAdapter.sendRequest(method, target, headers, edgeBody, ...extra));
+        : this.edgeAdapter.sendRequest(method, target, headers, edgeBody));
       if (!response || typeof response !== 'object' || Array.isArray(response)) {
         throw new Error('Malformed Docker API response from edge agent');
       }
@@ -946,15 +783,6 @@ export class AgentClient {
 
     const authConfig = this.buildRequestConfig(method, target, body);
     const connectState = { connected: false };
-    // Never send the hint, or wait longer for the answer, unless the agent
-    // advertised dd:request-timeout in its ack.
-    const hintMs = this.agentCapabilities.has(CAPABILITY_REQUEST_TIMEOUT)
-      ? longRequestTimeoutHintMs(method, target)
-      : undefined;
-    const requestTimeoutMs =
-      hintMs === undefined
-        ? PORTWING_DOCKER_PROXY_INACTIVITY_TIMEOUT_MS
-        : controllerTimeoutForHint(hintMs);
     const response = await axios({
       ...authConfig,
       method,
@@ -963,16 +791,16 @@ export class AgentClient {
       headers: {
         ...headers,
         ...(authConfig.headers as Record<string, string> | undefined),
-        ...(hintMs === undefined
-          ? {}
-          : { [TIMEOUT_HINT_HEADER]: String(clampTimeoutHintMs(hintMs)) }),
       },
       responseType: 'arraybuffer',
-      timeout: requestTimeoutMs,
+      timeout: PORTWING_DOCKER_PROXY_INACTIVITY_TIMEOUT_MS,
       maxContentLength: MAX_DOCKER_PROXY_RESPONSE_BYTES,
       maxBodyLength: MAX_DOCKER_PROXY_RESPONSE_BYTES,
       maxRedirects: 0,
-      transport: createConnectTrackingTransport(connectState, requestTimeoutMs),
+      transport: createConnectTrackingTransport(
+        connectState,
+        PORTWING_DOCKER_PROXY_INACTIVITY_TIMEOUT_MS,
+      ),
       validateStatus: () => true,
     }).catch((error: unknown) => {
       if (typeof error === 'object' && error !== null) {
@@ -980,16 +808,9 @@ export class AgentClient {
       }
       throw error;
     });
-    const responseHeaders = normalizeDockerProxyHeaders(response.headers);
-    if (
-      response.status === 504 &&
-      responseHeaders['x-portwing-code'] === AGENT_REQUEST_TIMEOUT_CODE
-    ) {
-      throw new AgentRequestTimeoutError();
-    }
     return {
       statusCode: response.status,
-      headers: responseHeaders,
+      headers: normalizeDockerProxyHeaders(response.headers),
       body: normalizeDockerProxyBody(response.data),
     };
   }
@@ -1667,9 +1488,6 @@ export class AgentClient {
       }).catch((error: unknown) => {
         this.log.debug(`Failed to emit agent connected event (${getErrorMessage(error)})`);
       });
-      if (!this.isPortwing) {
-        checkAgentVersion(this.name, this.info.version);
-      }
     }
   }
 
@@ -1710,8 +1528,6 @@ export class AgentClient {
     }
     clearTimeout(this.statsChangedTimer);
     this.statsChangedTimer = undefined;
-    this.portwingStateAlerts?.dispose();
-    this.portwingStateAlerts = undefined;
   }
 
   private scheduleStatsChanged(): void {
@@ -1928,31 +1744,11 @@ export class AgentClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    if (this.shouldCheckAudience()) {
-      // resolveAudience() never rejects, so the stream always opens afterwards.
-      void this.resolveAudience().then(() => this.connectSse());
-      return;
-    }
-    this.connectSse();
-  }
-
-  private connectSse() {
-    if (this.stopped) {
-      return;
-    }
-    let authConfig: AxiosRequestConfig;
-    try {
-      authConfig = this.buildAuthenticatedRequestConfig('GET', '/api/events');
-    } catch (error: unknown) {
-      this.log.error(`SSE Connection not opened: ${getErrorMessage(error)}`);
-      this.scheduleReconnect();
-      return;
-    }
     axios({
       method: 'get',
       url: `${this.baseUrl}/api/events`,
       responseType: 'stream',
-      ...authConfig,
+      ...this.buildAuthenticatedRequestConfig('GET', '/api/events'),
     })
       .then((response) => {
         if (this.stopped) {
@@ -2018,32 +1814,13 @@ export class AgentClient {
     };
   }
 
-  /**
-   * Whether this agent is a Portwing agent rather than a Drydock agent: an edge
-   * connection, ed25519 request signing, or a controller-Docker-transport watcher.
-   * Portwing versions on their own line, so Drydock's minimum-version checks and
-   * Drydock-only agent routes (env reveal, agent log entries) do not apply.
-   */
-  get isPortwing(): boolean {
-    return (
-      this.edgeAdapter !== undefined ||
-      this.config.authmode === 'ed25519' ||
-      this.controllerDockerTransportWatchers.size > 0
-    );
-  }
-
   get warnings(): AgentWarning[] {
-    return this.isPortwing ? [] : getAgentWarnings(this.info);
+    return getAgentWarnings(this.info);
   }
 
   private handleAckEvent(data: unknown) {
     this.info = this.buildRuntimeInfoFromAck(data);
     const ackData = data as AgentRuntimeAckPayload;
-    this.agentCapabilities = new Set(
-      Array.isArray(ackData.capabilities)
-        ? ackData.capabilities.filter((value): value is string => typeof value === 'string')
-        : [],
-    );
     const { build } = this.info;
     const buildSuffix = build && build !== ackData.version ? `, build: ${build}` : '';
     this.log.info(`Agent ${this.name} connected (version: ${ackData.version}${buildSuffix})`);
@@ -2730,54 +2507,6 @@ export class AgentClient {
     return parsedPayload;
   }
 
-  /**
-   * Agents classify container state alerts where the Docker events are, so the controller
-   * only validates and relays. It still drops anything Drydock is replacing itself (the
-   * agent checks its own operations; this covers a controller-issued one) and rollback
-   * containers, so a stale or older-protocol payload cannot page for an update.
-   */
-  private parseContainerStateAlertPayload(
-    data: unknown,
-  ): ContainerStateAlertEventPayload | undefined {
-    const payload = toOptionalRecord(data);
-    if (
-      !payload ||
-      typeof payload.kind !== 'string' ||
-      !CONTAINER_STATE_ALERT_KINDS.has(payload.kind) ||
-      typeof payload.containerName !== 'string' ||
-      payload.containerName.length === 0
-    ) {
-      return undefined;
-    }
-    const snapshot = toOptionalRecord(payload.container) as unknown as Container | undefined;
-    const stored = snapshot ? storeContainer.getContainer(snapshot.id) : undefined;
-    const container =
-      stored?.agent === this.name
-        ? stored
-        : snapshot
-          ? { ...snapshot, agent: this.name }
-          : undefined;
-    if (!container) {
-      return undefined;
-    }
-    if (isRollbackContainerName(container.name) || isDrydockInitiatedStateChange(container)) {
-      return undefined;
-    }
-    return {
-      kind: payload.kind as ContainerStateAlertKind,
-      containerName: payload.containerName,
-      container,
-      ...(Number.isInteger(payload.exitCode) ? { exitCode: Number(payload.exitCode) } : {}),
-      ...(typeof payload.reason === 'string' ? { reason: payload.reason } : {}),
-      ...(Number.isFinite(payload.restartCount)
-        ? { restartCount: Number(payload.restartCount) }
-        : {}),
-      ...(Number.isFinite(payload.windowSeconds)
-        ? { windowSeconds: Number(payload.windowSeconds) }
-        : {}),
-    };
-  }
-
   private parseSecurityScanCycleCompleteEventPayload(
     data: unknown,
   ): SecurityScanCycleCompleteEventPayload | undefined {
@@ -2897,18 +2626,6 @@ export class AgentClient {
         }
         return;
       }
-      case 'dd:container-state-alert': {
-        const payload = this.parseContainerStateAlertPayload(data);
-        if (payload) {
-          await emitContainerStateAlert(payload);
-        }
-        return;
-      }
-      case PORTWING_CONTAINER_EVENT:
-        // Portwing sends this only when it advertises the dd:container-event capability.
-        this.portwingStateAlerts ??= new PortwingStateAlerts(this.name, this.log);
-        this.portwingStateAlerts.observe(data);
-        return;
       case 'dd:security-scan-cycle-complete': {
         const payload = this.parseSecurityScanCycleCompleteEventPayload(data);
         if (payload) {
@@ -3112,8 +2829,8 @@ export class AgentClient {
    * agent at the time of use.
    */
   async getContainerEnv(containerId: string): Promise<Array<{ key: string; value: string }>> {
-    if (this.isPortwing) {
-      throw new AgentEnvRevealUnsupportedError(PORTWING_ENV_REVEAL_UNSUPPORTED_MESSAGE);
+    if (this.edgeAdapter) {
+      throw new AgentEnvRevealUnsupportedError();
     }
     try {
       const target = `/api/containers/${encodeURIComponent(containerId)}/env`;

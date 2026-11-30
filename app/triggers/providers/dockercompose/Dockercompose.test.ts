@@ -1389,6 +1389,7 @@ describe('Dockercompose Trigger', () => {
       runtimeContext.auth,
       runtimeContext.newImage,
       expect.anything(),
+      container,
     );
   });
 
@@ -1419,6 +1420,58 @@ describe('Dockercompose Trigger', () => {
       { from: 'registry-auth' },
       runtimeContext.newImage,
       expect.anything(),
+      container,
+    );
+  });
+
+  test('createTriggerContext should pull without registry credentials when the named registry does not serve the image', async () => {
+    const getAuthPull = vi.fn().mockResolvedValue({ username: 'u', password: 'p' });
+    const match = vi.fn(() => false);
+    vi.mocked(getState).mockReturnValue({
+      registry: {
+        hub: {
+          getImageFullName: (image, tag) => `${image.name}:${tag}`,
+          getAuthPull,
+          match,
+        },
+      },
+      watcher: { 'docker.local': { dockerApi: mockDockerApi } },
+    } as never);
+    const container = makeContainer({ name: 'nginx' });
+    const logContainer = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
+
+    const context = await trigger.createTriggerContext(container, logContainer);
+
+    expect(match).toHaveBeenCalledWith(container.image);
+    expect(getAuthPull).not.toHaveBeenCalled();
+    expect(context.auth).toBeUndefined();
+    expect(logContainer.warn).toHaveBeenCalledWith(
+      expect.stringContaining('does not serve the image registry'),
+    );
+  });
+
+  test('createTriggerContext should pull without registry credentials when the pulled reference names another host', async () => {
+    const getAuthPull = vi.fn().mockResolvedValue({ username: 'u', password: 'p' });
+    vi.mocked(getState).mockReturnValue({
+      registry: {
+        hub: {
+          getImageFullName: (image, tag) => `LOCALHOST/${image.name}:${tag}`,
+          getAuthPull,
+          match: vi.fn(() => true),
+        },
+      },
+      watcher: { 'docker.local': { dockerApi: mockDockerApi } },
+    } as never);
+    const container = makeContainer({ name: 'nginx' });
+    const logContainer = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
+
+    const context = await trigger.createTriggerContext(container, logContainer);
+
+    expect(getAuthPull).not.toHaveBeenCalled();
+    expect(context.auth).toBeUndefined();
+    expect(context.newImage).toMatch(/^LOCALHOST\//);
+    expect(logContainer.warn).toHaveBeenCalledWith(
+      expect.stringContaining('pulling without registry credentials'),
     );
   });
 

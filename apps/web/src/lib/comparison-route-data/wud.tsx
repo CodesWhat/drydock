@@ -9,8 +9,8 @@ Language|TypeScript|TypeScript (full ESM)|tie
 Web UI|Yes|Yes (redesigned)|tie
 Auto-update containers|Yes|Yes|tie
 Docker Compose updates|Yes|Yes, with multi-network support|self
-Registry providers|25|27|self
-Trigger integrations|33 triggers|34 native trigger integrations|self
+Registry providers|25|23|competitor
+Trigger integrations|33 triggers|21 native trigger integrations|competitor
 Security scanning|None|Trivy + SBOM + cosign verification|self
 OIDC authentication|OIDC supported (Authelia, Auth0, Authentik)|Authelia, Auth0, Authentik|tie
 REST API|Yes|Yes (expanded)|self
@@ -27,7 +27,7 @@ Semver-aware updates|Yes|Yes|tie
 Container log viewer|None|Yes, with level filtering & auto-fetch|self
 Test framework|Jest|Vitest 4|self
 License|MIT|MIT|tie
-RBAC / multi-user roles|Yes (admin, read-write, read-only)|Yes (viewer, operator, admin, with OIDC group mapping)|tie
+RBAC / multi-user roles|Yes (admin, read-write, read-only)|No, single-tier authenticated access|competitor
 One-shot CI mode|Yes (--fail-on-update exit code)|No|competitor
 Swarm / Kubernetes / Nomad watchers|Partial (watch-only except Nomad)|No|competitor
 Scoped API tokens|Yes|Yes|tie
@@ -36,9 +36,9 @@ Scoped API tokens|Yes|Yes|tie
 git-branch|Migration Command|A built-in config migrate command previews, then rewrites your WUD_* variables and the supported wud.* labels to DD_* and dd.*. Review any wud.* label it leaves in place, such as wud.rollback.enable.
 shield|Security Scanning|Trivy vulnerability scanning, SBOM generation (CycloneDX & SPDX), cosign signature verification, and Update Bouncer to block vulnerable deploys — none of which WUD includes.
 network|Distributed Agents|Monitor remote Docker hosts via lightweight SSE-based agents with a centralized dashboard — no need to expose the Docker API over TCP. WUD supports multiple Docker hosts too, but requires the remote Docker API to be exposed over TCP or TLS.
-radio|27 Registry Providers|Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more, each with its own auth. WUD lists 25 providers (as of November 2026).
+radio|23 Registry Providers|Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more, each with its own auth. WUD lists 25 providers (as of November 2026), so this isn't a count win.
 rotate|Rollback & Backup|Pre-update image backups with configurable retention, plus automatic rollback on health check failure. WUD also rolls back a failed update on HEALTHCHECK but keeps no image backup.
-bell|Trigger Services|34 trigger integrations including Google Chat, Matrix, Mattermost, and Microsoft Teams (Adaptive Cards). WUD lists 33 (as of November 2026).
+bell|Trigger Services|21 trigger integrations including Google Chat, Matrix, Mattermost, and Microsoft Teams (Adaptive Cards). WUD lists 33 (as of November 2026).
 `,
   highlightIconMap: {
     "git-branch": GitBranch,
@@ -50,7 +50,7 @@ bell|Trigger Services|34 trigger integrations including Google Chat, Matrix, Mat
   },
   metadataTitle: "WUD Alternative: Drydock vs WUD",
   metadataDescription:
-    "Drydock and WUD compared. Drydock adds vulnerability scanning, image backup and rollback. WUD has a one-shot CI mode.",
+    "Drydock and WUD compared. Drydock adds vulnerability scanning, image backup and rollback. WUD has RBAC and a one-shot CI mode.",
   metadataKeywords: [
     "wud vs drydock",
     "what's up docker vs drydock",
@@ -74,7 +74,7 @@ bell|Trigger Services|34 trigger integrations including Google Chat, Matrix, Mat
       </strong>{" "}
       is the closest alternative to Drydock. Both watch your containers and update them on your
       terms. Drydock adds security scanning, distributed agents, audit logging, and rollback. WUD
-      has a one-shot CI mode.
+      has RBAC and a one-shot CI mode.
     </p>
   ),
   migrationTitle: "Coming from WUD?",

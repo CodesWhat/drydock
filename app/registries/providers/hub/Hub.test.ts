@@ -51,22 +51,6 @@ describe('Docker Hub Registry', () => {
     expect(hub.match({ registry: { url: 'notdocker.io' } })).toBe(false);
   });
 
-  test('should keep matching its own canonical url across repeated normalization (#1591)', async () => {
-    const once = hub.normalizeImage({ name: 'nginx', registry: { url: 'docker.io' } });
-    expect(once.registry.url).toBe('https://registry-1.docker.io/v2');
-    expect(hub.match(once)).toBe(true);
-    const twice = hub.normalizeImage(once);
-    expect(twice.registry.url).toBe('https://registry-1.docker.io/v2');
-    expect(twice.name).toBe('library/nginx');
-    expect(hub.match({ registry: { url: 'https://registry-1.docker.io' } })).toBe(true);
-  });
-
-  test('should still reject canonical-looking urls on other hosts (#1591)', async () => {
-    expect(hub.match({ registry: { url: 'https://ghcr.io/v2' } })).toBe(false);
-    expect(hub.match({ registry: { url: 'https://docker.io.attacker.com/v2' } })).toBe(false);
-    expect(hub.match({ registry: { url: 'https://evil-docker.io/v2' } })).toBe(false);
-  });
-
   test('should normalize image name for official images', async () => {
     const image = { name: 'nginx', registry: {} };
     const normalized = hub.normalizeImage(image);
@@ -134,6 +118,55 @@ describe('Docker Hub Registry', () => {
     expect(fullName).toBe('nginx:1.27.0');
   });
 
+  test('should keep a dotted first segment of the image name from becoming the registry host', async () => {
+    const image = {
+      name: 'evil.example.com/x',
+      registry: { url: 'https://registry-1.docker.io/v2' },
+    };
+    expect(hub.getImageFullName(image, '1.0')).toBe('docker.io/evil.example.com/x:1.0');
+    expect(hub.getImageFullName(image, `sha256:${'a'.repeat(64)}`)).toBe(
+      `docker.io/evil.example.com/x@sha256:${'a'.repeat(64)}`,
+    );
+    expect(
+      hub.getImageFullName({ name: 'localhost/x', registry: { url: 'docker.io' } }, '1.0'),
+    ).toBe('docker.io/localhost/x:1.0');
+    expect(
+      hub.getImageFullName({ name: 'host:5000/x', registry: { url: 'docker.io' } }, '1.0'),
+    ).toBe('docker.io/host:5000/x:1.0');
+  });
+
+  test('should keep an uppercase first segment of the image name from becoming the registry host', async () => {
+    for (const name of ['LOCALHOST/x', 'Evilhost/x', 'MyOrg/app']) {
+      expect(hub.getImageFullName({ name, registry: { url: 'docker.io' } }, '1.0')).toBe(
+        `docker.io/${name}:1.0`,
+      );
+    }
+    expect(hub.getImageFullName({ name: 'myorg/app', registry: { url: 'docker.io' } }, '1.0')).toBe(
+      'myorg/app:1.0',
+    );
+    expect(hub.getImageFullName({ name: 'Nginx', registry: { url: 'docker.io' } }, '1.0')).toBe(
+      'Nginx:1.0',
+    );
+  });
+
+  test('should only strip the leading hub host and library prefix from the reference', async () => {
+    expect(
+      hub.getImageFullName(
+        { name: 'user/library/app', registry: { url: 'https://registry-1.docker.io/v2' } },
+        '1.0',
+      ),
+    ).toBe('user/library/app:1.0');
+    expect(
+      hub.getImageFullName({ name: 'user/docker.io/app', registry: { url: 'docker.io' } }, '1.0'),
+    ).toBe('user/docker.io/app:1.0');
+    expect(
+      hub.getImageFullName(
+        { name: 'library/nginx', registry: { url: 'myPrivateRegistry' } },
+        '1.0',
+      ),
+    ).toBe('myPrivateRegistry/library/nginx:1.0');
+  });
+
   test('should initialize with token as password', async () => {
     const hubWithToken = new Hub();
     await hubWithToken.register('registry', 'hub', 'test', {
@@ -158,7 +191,6 @@ describe('Docker Hub Registry', () => {
       method: 'GET',
       url: 'https://auth.docker.io/token?service=registry.docker.io&scope=repository%3Alibrary%2Fnginx%3Apull&grant_type=password',
       maxRedirects: 0,
-      timeout: 30000,
       headers: {
         Accept: 'application/json',
         Authorization: 'Basic base64credentials',
@@ -182,7 +214,6 @@ describe('Docker Hub Registry', () => {
       method: 'GET',
       url: 'https://auth.docker.io/token?service=registry.docker.io&scope=repository%3Alibrary%2Fnginx%3Apull&grant_type=password',
       maxRedirects: 0,
-      timeout: 30000,
       headers: {
         Accept: 'application/json',
       },
@@ -208,7 +239,6 @@ describe('Docker Hub Registry', () => {
       method: 'GET',
       url: 'https://auth.docker.io/token?service=registry.docker.io&scope=repository%3Alibrary%2Fnginx%3Apull&grant_type=password',
       maxRedirects: 0,
-      timeout: 30000,
       headers: {
         Accept: 'application/json',
         Authorization: 'Basic base64credentials',
@@ -483,25 +513,5 @@ describe('Docker Hub Registry', () => {
 
   test('publishedAtIsPushDate is true on Hub', () => {
     expect(hub.publishedAtIsPushDate).toBe(true);
-  });
-
-  test('containers sharing an image and tag hit Docker Hub once per poll cycle', async () => {
-    const { default: axios } = await import('axios');
-    axios.mockResolvedValue({ data: { last_updated: '2026-03-01T12:34:56.000Z' } });
-    const image = { name: 'library/nginx', tag: { value: 'latest' } };
-    hub.startDigestCachePollCycle();
-
-    const results = await Promise.all([
-      hub.getImagePublishedAt(image, '1.26.0', { usePollCycleCache: true }),
-      hub.getImagePublishedAt(image, '1.26.0', { usePollCycleCache: true }),
-    ]);
-    await hub.getImagePublishedAt(image, '1.26.0', { usePollCycleCache: true });
-
-    expect(results).toEqual(['2026-03-01T12:34:56.000Z', '2026-03-01T12:34:56.000Z']);
-    expect(axios).toHaveBeenCalledTimes(1);
-
-    hub.endDigestCachePollCycle();
-    await hub.getImagePublishedAt(image, '1.26.0');
-    expect(axios).toHaveBeenCalledTimes(2);
   });
 });

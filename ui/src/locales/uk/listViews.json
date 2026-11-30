@@ -5,8 +5,6 @@
     "filterPlaceholder": "Фільтр за цільовим об'єктом або подією...",
     "onThisPage": "на цій сторінці",
     "containerFilterPlaceholder": "Назва контейнера...",
-    "actorFilterPlaceholder": "Користувач...",
-    "actorFilterLabel": "Фільтр за користувачем",
     "allEvents": "Всі події",
     "eventsSelected": "{count} подій вибрано",
     "clear": "Очистити",
@@ -18,19 +16,12 @@
       "nextPage": "Наступна сторінка"
     },
     "emptyFiltered": "Записи аудиту не відповідають вашим фільтрам",
-    "systemActor": "Система",
-    "exportError": "Не вдалося експортувати журнал аудиту",
-    "export": {
-      "csv": "Експорт CSV",
-      "json": "Експорт JSON"
-    },
     "columns": {
       "time": "Час",
       "event": "Подія",
       "target": "Об'єкт",
       "status": "Статус",
-      "details": "Деталі",
-      "actor": "Виконавець"
+      "details": "Деталі"
     },
     "card": {
       "time": "Час",
@@ -43,8 +34,7 @@
       "fromVersion": "З версії",
       "toVersion": "До версії",
       "trigger": "Тригер",
-      "details": "Деталі",
-      "actor": "Виконавець"
+      "details": "Деталі"
     },
     "status": {
       "success": "Успіх",
@@ -64,10 +54,6 @@
       "scanner-asset-warm-succeeded": "Підготовку сканера завершено",
       "scanner-asset-warm-failed": "Помилка підготовки сканера",
       "container-unhealthy": "Контейнер несправний",
-      "container-stopped": "Контейнер зупинено",
-      "container-exited": "Контейнер завершився",
-      "container-oom-killed": "Контейнер вбито через брак пам'яті",
-      "container-restart-loop": "Контейнер у циклі перезапусків",
       "env-reveal": "Змінні середовища показано",
       "debug-dump": "Дані налагодження завантажено",
       "config-read": "Конфігурацію прочитано",
@@ -109,7 +95,6 @@
       "update-applied-dryrun": "Оновлення попередньо переглянуто (dry run)",
       "update-failed": "Помилка оновлення",
       "auto-update-blocked": "Автооновлення заблоковано",
-      "security-fast-lane": "Швидка смуга безпеки",
       "update-policy-override-set": "Перевизначення політики оновлення встановлено",
       "update-policy-override-cleared": "Перевизначення політики оновлення очищено",
       "group-policy-set": "Політику групи встановлено",
@@ -123,16 +108,7 @@
       "notification-delivery-failed": "Помилка доставки сповіщення",
       "security-alert": "Попередження безпеки",
       "maturity-cleared": "Період очікування завершено",
-      "image-prune": "Очищення образу",
-      "cleanup": "Очищення",
-      "notification-silence-set": "Сповіщення заглушено",
-      "notification-silence-cleared": "Заглушення сповіщень знято",
-      "settings-updated": "Settings Updated",
-      "notification-rule-updated": "Notification Rule Updated",
-      "notification-outbox-updated": "Notification Outbox Updated",
-      "operation-cancelled": "Update Operation Cancelled",
-      "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "image-prune": "Очищення образу"
     },
     "target": {
       "container": "Контейнер",
@@ -176,22 +152,6 @@
       "container-unhealthy": {
         "name": "Контейнер несправний",
         "description": "Коли перевірка стану Docker контейнера переходить у стан \"unhealthy\""
-      },
-      "container-stopped": {
-        "name": "Контейнер зупинено",
-        "description": "Коли відстежуваний контейнер зупиняється"
-      },
-      "container-exited": {
-        "name": "Контейнер завершився",
-        "description": "Коли відстежуваний контейнер завершується з ненульовим кодом виходу"
-      },
-      "container-oom-killed": {
-        "name": "Контейнер вбито через брак пам'яті",
-        "description": "Коли ядро вбиває відстежуваний контейнер через брак пам'яті"
-      },
-      "container-restart-loop": {
-        "name": "Контейнер у циклі перезапусків",
-        "description": "Коли відстежуваний контейнер постійно падає та перезапускається"
       },
       "maturity-cleared": {
         "name": "Зрілості досягнуто",

@@ -31,13 +31,8 @@ The trigger will:
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_PRUNE` | ⚪ | If the old image must be pruned after upgrade | `true`, `false` | `false` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_DRYRUN` | ⚪ | When enabled, only pull the new image ahead of time | `true`, `false` | `false` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_BACKUPCOUNT` | ⚪ | Number of image backups to retain per container | Integer | `3` |
-| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_LIVENESSWINDOW` | ⚪ | Milliseconds to watch a recreated container that has no `HEALTHCHECK`, rolling back if it exits, is OOM-killed or restarts. `0` disables the watch | Integer | `0` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_AUTOREMOVETIMEOUT` | ⚪ | Wait timeout for container auto-removal (ms) | Integer | `10000` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_PULLTIMEOUT` | ⚪ | Maximum time allowed for an image pull and its progress stream (ms) | Positive integer | `600000` (10 min) |
-| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_PULLCONCURRENCY` | ⚪ | Max simultaneous image pulls per registry host across all Docker and Docker Compose actions in this process. Docker Hub aliases (`docker.io`, `index.docker.io`, `registry-1.docker.io`) count as one registry. See [Pull pacing](/docs/configuration/actions#pull-pacing) | Positive integer | `2` |
-| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_PRELOAD` | ⚪ | Download held update candidates ahead of time. `true` covers every container, `label` only containers with `dd.update.preload=true`. See [Image preload](/docs/configuration/actions#image-preload) | `true`, `false` or `label` | `false` |
-| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_PRELOADCONCURRENCY` | ⚪ | Max simultaneous preload pulls per Docker host | Positive integer | `1` |
-| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_PRELOADMAXCANDIDATES` | ⚪ | Max preloaded candidates kept per Docker host | Positive integer | `5` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_COMPOSEFILELABEL` | ⚪ | Container label name used to locate the compose file per container | Label name | `dd.compose.file` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_RECONCILIATIONMODE` | ⚪ | Compose/runtime reconciliation mode before lifecycle (`warn`, `block`, or `off`) | `warn`, `block`, `off` | `warn` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_DIGESTPINNING` | ⚪ | Write digest-pinned compose image references when a digest is available | `true`, `false` | `false` |
@@ -165,10 +160,6 @@ Container lifecycle hooks (`dd.hook.pre`, `dd.hook.post`, `dd.hook.pre.abort`, `
 
 Auto-rollback labels (`dd.rollback.auto`, `dd.rollback.window`, `dd.rollback.interval`) are supported. When a container becomes unhealthy after a compose-based update, Drydock automatically rolls back to the previous image. See [Docker trigger — Auto-Rollback](/docs/configuration/triggers/docker#auto-rollback).
 
-### File mode and ownership
-
-When Drydock rewrites a compose file it keeps the file's permissions and owner, so a `0600` file stays `0600` and a file owned by another user stays theirs. The `.back` copy gets the same mode and owner. Restoring the owner needs root or `CAP_CHOWN`. If Drydock can't change it (for example when it runs as a non-root user), it logs a warning and carries on with the update. The new file is then owned by the Drydock process user.
-
 ### Image Backup & Rollback
 
 Image backups are retained per container (controlled by the `BACKUPCOUNT` variable). You can roll back to any retained backup via the API. See [Docker trigger — Image Backup & Rollback](/docs/configuration/triggers/docker#image-backup--rollback).
@@ -222,7 +213,7 @@ Example using `group_add`:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.3
+    image: codeswhat/drydock:1.8.0-rc.18
     group_add:
       - "${COMPOSE_FILES_GID}"
     volumes:
@@ -243,7 +234,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.3
+    image: codeswhat/drydock:1.8.0-rc.18
     ...
     volumes:
     - /etc/my-services/docker-compose.yml:/drydock/docker-compose.yml
@@ -258,7 +249,7 @@ docker run \
   -v /etc/my-services/docker-compose.yml:/drydock/docker-compose.yml
   -e "DD_ACTION_DOCKERCOMPOSE_EXAMPLE_FILE=/drydock/docker-compose.yml" \
   ...
-  codeswhat/drydock:1.9.0-rc.3
+  codeswhat/drydock:1.8.0-rc.18
 ```
 </Tab>
 <Tab value="Label">

@@ -5,8 +5,6 @@
     "filterPlaceholder": "対象またはイベントで絞り込む...",
     "onThisPage": "このページ内",
     "containerFilterPlaceholder": "コンテナ名...",
-    "actorFilterPlaceholder": "ユーザー...",
-    "actorFilterLabel": "ユーザーで絞り込み",
     "allEvents": "全イベント",
     "eventsSelected": "{count} 件のイベントを選択",
     "clear": "クリア",
@@ -18,19 +16,12 @@
       "nextPage": "次のページ"
     },
     "emptyFiltered": "フィルターに一致する監査エントリがありません",
-    "systemActor": "システム",
-    "exportError": "監査ログのエクスポートに失敗しました",
-    "export": {
-      "csv": "CSVをエクスポート",
-      "json": "JSONをエクスポート"
-    },
     "columns": {
       "time": "時刻",
       "event": "イベント",
       "target": "対象",
       "status": "ステータス",
-      "details": "詳細",
-      "actor": "実行者"
+      "details": "詳細"
     },
     "card": {
       "time": "時刻",
@@ -43,8 +34,7 @@
       "fromVersion": "更新前バージョン",
       "toVersion": "更新後バージョン",
       "trigger": "トリガー",
-      "details": "詳細",
-      "actor": "実行者"
+      "details": "詳細"
     },
     "status": {
       "success": "成功",
@@ -64,10 +54,6 @@
       "scanner-asset-warm-succeeded": "スキャナーの準備に成功",
       "scanner-asset-warm-failed": "スキャナーの準備に失敗",
       "container-unhealthy": "コンテナが異常",
-      "container-stopped": "コンテナ停止",
-      "container-exited": "コンテナ終了",
-      "container-oom-killed": "コンテナがメモリ不足で強制終了",
-      "container-restart-loop": "コンテナの再起動ループ",
       "env-reveal": "環境変数を表示",
       "debug-dump": "デバッグデータをダウンロード",
       "config-read": "設定を読み取り",
@@ -109,7 +95,6 @@
       "update-applied-dryrun": "更新プレビュー済み（ドライラン）",
       "update-failed": "更新失敗",
       "auto-update-blocked": "自動更新ブロック",
-      "security-fast-lane": "セキュリティ優先レーン",
       "update-policy-override-set": "更新ポリシーの上書きを設定",
       "update-policy-override-cleared": "更新ポリシーの上書きを解除",
       "group-policy-set": "グループポリシーを設定",
@@ -123,16 +108,7 @@
       "notification-delivery-failed": "通知送信失敗",
       "security-alert": "セキュリティアラート",
       "maturity-cleared": "待機期間が終了",
-      "image-prune": "イメージプルーン",
-      "cleanup": "クリーンアップ",
-      "notification-silence-set": "通知のミュートを設定",
-      "notification-silence-cleared": "通知のミュートを解除",
-      "settings-updated": "Settings Updated",
-      "notification-rule-updated": "Notification Rule Updated",
-      "notification-outbox-updated": "Notification Outbox Updated",
-      "operation-cancelled": "Update Operation Cancelled",
-      "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "image-prune": "イメージプルーン"
     },
     "target": {
       "container": "コンテナ",
@@ -176,22 +152,6 @@
       "container-unhealthy": {
         "name": "コンテナ異常",
         "description": "コンテナの Docker ヘルスチェックが unhealthy 状態になったとき"
-      },
-      "container-stopped": {
-        "name": "コンテナ停止",
-        "description": "監視対象のコンテナが停止したとき"
-      },
-      "container-exited": {
-        "name": "コンテナ終了",
-        "description": "監視対象のコンテナが 0 以外の終了コードで終了したとき"
-      },
-      "container-oom-killed": {
-        "name": "コンテナがメモリ不足で強制終了",
-        "description": "メモリ不足により、カーネルが監視対象のコンテナを強制終了したとき"
-      },
-      "container-restart-loop": {
-        "name": "コンテナの再起動ループ",
-        "description": "監視対象のコンテナがクラッシュと再起動を繰り返しているとき"
       },
       "maturity-cleared": {
         "name": "成熟度クリア",

@@ -44,6 +44,7 @@ interface SelfUpdateOrchestratorDependencies {
     auth: unknown,
     newImage: string,
     logContainer: SelfUpdateLogger,
+    container?: SelfUpdateContainerRef,
   ) => Promise<void>;
   cloneContainer: (
     currentContainerSpec: SelfUpdateContainerSpec,
@@ -81,6 +82,7 @@ interface SelfUpdateOrchestratorConstructorOptions {
     auth: unknown,
     newImage: string,
     logContainer: SelfUpdateLogger,
+    container?: SelfUpdateContainerRef,
   ) => unknown;
   cloneContainer?: (
     currentContainerSpec: SelfUpdateContainerSpec,

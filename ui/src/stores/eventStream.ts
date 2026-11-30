@@ -1,6 +1,5 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
-import { withBasePath } from '../utils/base-path';
 
 export type SseBusEvent =
   | 'sse:connected'
@@ -184,7 +183,7 @@ export function createFixedRingBuffer<T>(capacity: number): FixedRingBuffer<T> {
 }
 
 export function createManagedEventSource(streamUrl: string): EventSource {
-  return new EventSource(withBasePath(streamUrl));
+  return new EventSource(streamUrl);
 }
 
 export const useEventStreamStore = defineStore('eventStream', () => {

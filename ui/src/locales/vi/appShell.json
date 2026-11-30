@@ -72,7 +72,6 @@
         "systemLogs": "Nhật ký hệ thống",
         "manageGroup": "Quản lý",
         "hosts": "Máy chủ",
-        "fleetHealth": "Trạng thái cụm",
         "registries": "Registry",
         "watchers": "Watcher",
         "images": "Image",
@@ -99,10 +98,7 @@
         "userMenu": "Menu người dùng",
         "profile": "Hồ sơ",
         "signOut": "Đăng xuất",
-        "userFallback": "Người dùng",
-        "roleViewer": "Người xem",
-        "roleOperator": "Người vận hành",
-        "roleAdmin": "Quản trị viên"
+        "userFallback": "Người dùng"
       },
       "about": {
         "title": "Drydock",
@@ -174,10 +170,6 @@
         "closeSearch": "Đóng tìm kiếm hoặc đóng hộp thoại",
         "showHelp": "Hiển thị trợ giúp này",
         "toggleSearch": "Bật/tắt tìm kiếm"
-      },
-      "permissionDenied": {
-        "title": "Không được phép",
-        "body": "Vai trò của bạn không cho phép thao tác này."
       }
     },
     "announcementBanner": {

@@ -398,10 +398,3 @@ test/mosquitto/config/mosquitto.dev/key.pem:private-key:1
 test/qa-agent-test.yml:generic-api-key:54
 test/qa-proxy-certs/key.pem:private-key:1
 test/server.key:private-key:1
-# Fake PagerDuty routing keys and Scaleway secret keys in test fixtures on the in-flight feat/v1.9-wave-1127 branch (#1694); the push-event --all scan reads every fetched branch.
-a396ad50f9ffe65df1fd1ce921aacf3f69b838dc:app/triggers/providers/pagerduty/Pagerduty.test.ts:generic-api-key:22
-a396ad50f9ffe65df1fd1ce921aacf3f69b838dc:app/triggers/providers/pagerduty/Pagerduty.test.ts:generic-api-key:58
-2255bc84a9d0e408424371e4e152da83d72a8d2c:app/registries/providers/scaleway/Scaleway.test.ts:generic-api-key:88
-2255bc84a9d0e408424371e4e152da83d72a8d2c:app/registries/providers/scaleway/Scaleway.test.ts:generic-api-key:89
-2255bc84a9d0e408424371e4e152da83d72a8d2c:app/registries/providers/scaleway/Scaleway.test.ts:generic-api-key:90
-2255bc84a9d0e408424371e4e152da83d72a8d2c:app/registries/providers/scaleway/Scaleway.test.ts:generic-api-key:96

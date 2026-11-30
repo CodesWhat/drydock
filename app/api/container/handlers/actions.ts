@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import {
+  AGENT_ENV_REVEAL_UNSUPPORTED_MESSAGE,
   AgentContainerNotFoundError,
   AgentEnvRevealUnsupportedError,
 } from '../../../agent/AgentClient.js';
@@ -11,6 +12,7 @@ import { formatContainerEnv } from '../../../watchers/providers/docker/runtime-d
 import { sendErrorResponse } from '../../error-response.js';
 import { buildPaginationLinks } from '../../pagination-links.js';
 import { sanitizePreviewErrorReason } from '../../preview-errors.js';
+import { isIdentityPrincipal } from '../../principal.js';
 import type {
   CrudHandlerContext,
   LocalContainerWatcher,
@@ -301,6 +303,15 @@ export function createWatchContainerHandler(context: CrudHandlerContext) {
 
 export function createRevealContainerEnvHandler(context: CrudHandlerContext) {
   return async function revealContainerEnv(req: Request, res: Response) {
+    // Anonymous access is a gate, not an identity: it names nobody to audit and
+    // the route is documented as reserved for a signed-in human. API keys are
+    // already turned away by the route's session-only scope.
+    const principal = req.principal;
+    if (!principal || !isIdentityPrincipal(principal) || principal.kind === 'api-key') {
+      sendErrorResponse(res, 403, 'Environment reveal requires a signed-in user');
+      return;
+    }
+
     if (!context.auditStore) {
       sendErrorResponse(res, 501, 'Environment reveal is not available');
       return;
@@ -322,7 +333,7 @@ export function createRevealContainerEnvHandler(context: CrudHandlerContext) {
       ) {
         sendErrorResponse(res, 404, 'Container not found');
       } else if (error instanceof AgentEnvRevealUnsupportedError) {
-        sendErrorResponse(res, 501, error.message);
+        sendErrorResponse(res, 501, AGENT_ENV_REVEAL_UNSUPPORTED_MESSAGE);
       } else if (error instanceof RevealWatcherMissingError) {
         sendErrorResponse(res, 500, error.message);
       } else {

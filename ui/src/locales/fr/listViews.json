@@ -5,8 +5,6 @@
     "filterPlaceholder": "Filtrer par cible ou événement...",
     "onThisPage": "sur cette page",
     "containerFilterPlaceholder": "Nom du conteneur...",
-    "actorFilterPlaceholder": "Utilisateur...",
-    "actorFilterLabel": "Filtrer par utilisateur",
     "allEvents": "Tous les événements",
     "eventsSelected": "{count} événements sélectionnés",
     "clear": "Effacer",
@@ -18,19 +16,12 @@
       "nextPage": "Page suivante"
     },
     "emptyFiltered": "Aucune entrée d'audit ne correspond à vos filtres",
-    "systemActor": "Système",
-    "exportError": "Échec de l'export du journal d'audit",
-    "export": {
-      "csv": "Exporter en CSV",
-      "json": "Exporter en JSON"
-    },
     "columns": {
       "time": "Heure",
       "event": "Événement",
       "target": "Cible",
       "status": "État",
-      "details": "Détails",
-      "actor": "Acteur"
+      "details": "Détails"
     },
     "card": {
       "time": "Heure",
@@ -43,8 +34,7 @@
       "fromVersion": "Version source",
       "toVersion": "Version cible",
       "trigger": "Trigger",
-      "details": "Détails",
-      "actor": "Acteur"
+      "details": "Détails"
     },
     "status": {
       "success": "Succès",
@@ -64,10 +54,6 @@
       "scanner-asset-warm-succeeded": "Préparation du scanner réussie",
       "scanner-asset-warm-failed": "Échec de la préparation du scanner",
       "container-unhealthy": "Conteneur défaillant",
-      "container-stopped": "Conteneur arrêté",
-      "container-exited": "Conteneur terminé",
-      "container-oom-killed": "Conteneur tué par manque de mémoire",
-      "container-restart-loop": "Conteneur en boucle de redémarrage",
       "env-reveal": "Variables d’environnement affichées",
       "debug-dump": "Données de débogage téléchargées",
       "config-read": "Configuration lue",
@@ -109,7 +95,6 @@
       "update-applied-dryrun": "Mise à jour prévisualisée (Dry Run)",
       "update-failed": "Échec de la mise à jour",
       "auto-update-blocked": "Mise à jour automatique bloquée",
-      "security-fast-lane": "Voie rapide de sécurité",
       "update-policy-override-set": "Substitution de la policy de mise à jour définie",
       "update-policy-override-cleared": "Substitution de la policy de mise à jour effacée",
       "group-policy-set": "Policy de groupe définie",
@@ -123,16 +108,7 @@
       "notification-delivery-failed": "Échec de l'envoi de notification",
       "security-alert": "Alerte de sécurité",
       "maturity-cleared": "Période de maturation écoulée",
-      "image-prune": "Nettoyage d'image",
-      "cleanup": "Nettoyage",
-      "notification-silence-set": "Mise en sourdine des notifications activée",
-      "notification-silence-cleared": "Mise en sourdine des notifications levée",
-      "settings-updated": "Settings Updated",
-      "notification-rule-updated": "Notification Rule Updated",
-      "notification-outbox-updated": "Notification Outbox Updated",
-      "operation-cancelled": "Update Operation Cancelled",
-      "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "image-prune": "Nettoyage d'image"
     },
     "target": {
       "container": "Conteneur",
@@ -176,22 +152,6 @@
       "container-unhealthy": {
         "name": "Conteneur défaillant",
         "description": "Lorsque le healthcheck Docker d'un conteneur passe à l'état « unhealthy »"
-      },
-      "container-stopped": {
-        "name": "Conteneur arrêté",
-        "description": "Lorsqu'un conteneur surveillé s'arrête"
-      },
-      "container-exited": {
-        "name": "Conteneur terminé",
-        "description": "Lorsqu'un conteneur surveillé se termine avec un code de sortie non nul"
-      },
-      "container-oom-killed": {
-        "name": "Conteneur tué par manque de mémoire",
-        "description": "Lorsque le noyau tue un conteneur surveillé faute de mémoire"
-      },
-      "container-restart-loop": {
-        "name": "Conteneur en boucle de redémarrage",
-        "description": "Lorsqu'un conteneur surveillé plante et redémarre en boucle"
       },
       "maturity-cleared": {
         "name": "Maturité effacée",

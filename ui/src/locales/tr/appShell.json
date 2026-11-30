@@ -72,7 +72,6 @@
         "systemLogs": "Sistem günlükleri",
         "manageGroup": "Yönet",
         "hosts": "Ana makineler",
-        "fleetHealth": "Filo durumu",
         "registries": "Kayıtlar",
         "watchers": "İzleyiciler",
         "images": "İmajlar",
@@ -99,10 +98,7 @@
         "userMenu": "Kullanıcı menüsü",
         "profile": "Profil",
         "signOut": "Oturumu kapat",
-        "userFallback": "Kullanıcı",
-        "roleViewer": "Görüntüleyici",
-        "roleOperator": "Operatör",
-        "roleAdmin": "Yönetici"
+        "userFallback": "Kullanıcı"
       },
       "about": {
         "title": "Drydock",
@@ -174,10 +170,6 @@
         "closeSearch": "Aramayı kapat veya iletişim kutularını kapat",
         "showHelp": "Bu yardımı göster",
         "toggleSearch": "Aramayı aç/kapat"
-      },
-      "permissionDenied": {
-        "title": "İzin verilmedi",
-        "body": "Rolünüz bu eyleme izin vermiyor."
       }
     },
     "announcementBanner": {

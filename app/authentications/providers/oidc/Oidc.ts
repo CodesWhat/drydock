@@ -9,7 +9,6 @@ import { v4 as uuid } from 'uuid';
 import type { AuthRequest } from '../../../api/auth-types.js';
 import type { Authenticator } from '../../../api/authenticator-chain.js';
 import type { AuthenticatedPrincipal } from '../../../api/principal.js';
-import type { Role } from '../../../api/roles.js';
 import { writeSessionPrincipal } from '../../../api/session-principal.js';
 import { ddEnvVars, getPublicUrl, getServerConfiguration } from '../../../configuration/index.js';
 import { sanitizeLogParam } from '../../../log/sanitize.js';
@@ -17,16 +16,8 @@ import { observeAuthLoginDuration, recordAuthLogin } from '../../../prometheus/a
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
 import { getErrorChainMessage } from '../../../util/error.js';
 import { enforceConcurrentSessionLimit } from '../../../util/session-limit.js';
-import { sleep } from '../../../util/sleep.js';
 import Authentication from '../Authentication.js';
-import { enforceOidcAccessPolicy, OidcAccessDeniedError } from './access-policy.js';
 import { type BearerBindingContext, verifyBearerBinding } from './bearer-binding.js';
-import {
-  highestConfiguredOidcRole,
-  isOidcRoleMappingConfigured,
-  OIDC_DEFAULT_ROLE_VALUES,
-  resolveOidcRole,
-} from './role-mapping.js';
 
 const OIDC_CHECKS_TTL_MS = 5 * 60 * 1000;
 const OIDC_MAX_PENDING_CHECKS = 5;
@@ -97,8 +88,6 @@ interface OidcSessionLike {
 
 interface OidcAuthenticatedUser {
   username: string;
-  /** Set only when group-to-role mapping is configured. */
-  role?: Role;
 }
 
 type OidcVerifyDone = (error: unknown, user?: OidcAuthenticatedUser | false) => void;
@@ -138,33 +127,7 @@ interface OidcConfiguration {
   timeout: number;
   bearer: boolean;
   beareraudiences?: string;
-  allowedemails?: string;
-  allowedemaildomains?: string;
-  requireemailverified?: boolean;
-  requiredgroup?: string;
-  groupclaim?: string;
-  admingroup?: string;
-  operatorgroup?: string;
-  viewergroup?: string;
-  defaultrole?: Role | 'none';
-  idtokensignedalg?: string;
 }
-
-const ID_TOKEN_SIGNED_ALGORITHMS = [
-  'RS256',
-  'RS384',
-  'RS512',
-  'PS256',
-  'PS384',
-  'PS512',
-  'ES256',
-  'ES384',
-  'ES512',
-  'EdDSA',
-  'HS256',
-  'HS384',
-  'HS512',
-] as const;
 
 const BEARER_DISABLED_WARNING_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -327,16 +290,23 @@ async function withOidcSessionLock<T>(sessionId: string, operation: () => Promis
   }, OIDC_SESSION_LOCK_STALE_TTL_MS);
   staleLockCleanupTimer.unref?.();
 
-  const previousLockWait = new AbortController();
+  let previousLockWaitTimer: ReturnType<typeof setTimeout> | undefined;
 
   try {
     await Promise.race([
       previousLock.catch(() => undefined),
-      sleep(OIDC_SESSION_LOCK_WAIT_TIMEOUT_MS, previousLockWait.signal).catch(() => undefined),
+      new Promise<void>((resolve) => {
+        previousLockWaitTimer = setTimeout(resolve, OIDC_SESSION_LOCK_WAIT_TIMEOUT_MS);
+        previousLockWaitTimer.unref?.();
+      }),
     ]);
     return await operation();
   } finally {
-    previousLockWait.abort();
+    /* v8 ignore start -- always assigned: Promise executor runs synchronously */
+    if (previousLockWaitTimer !== undefined) {
+      clearTimeout(previousLockWaitTimer);
+    }
+    /* v8 ignore stop */
     clearTimeout(staleLockCleanupTimer);
     releaseLock?.();
     if (oidcSessionLocks.get(sessionId) === nextLock) {
@@ -454,24 +424,6 @@ class Oidc extends Authentication<OidcConfiguration> {
       timeout: this.joi.number().greater(500).default(5000),
       bearer: this.joi.boolean().default(false),
       beareraudiences: this.joi.string().allow(''),
-      allowedemails: this.joi.string().allow(''),
-      allowedemaildomains: this.joi.string().allow(''),
-      requireemailverified: this.joi.boolean(),
-      requiredgroup: this.joi.string().allow(''),
-      groupclaim: this.joi.string(),
-      admingroup: this.joi.string().allow(''),
-      operatorgroup: this.joi.string().allow(''),
-      viewergroup: this.joi.string().allow(''),
-      // Fails registration on anything else: a typo must not guess a role.
-      defaultrole: this.joi
-        .string()
-        .trim()
-        .lowercase()
-        .valid(...OIDC_DEFAULT_ROLE_VALUES)
-        .messages({
-          'any.only': `"defaultrole" must be one of ${OIDC_DEFAULT_ROLE_VALUES.join(', ')}`,
-        }),
-      idtokensignedalg: this.joi.string().valid(...ID_TOKEN_SIGNED_ALGORITHMS),
     });
   }
 
@@ -504,26 +456,6 @@ class Oidc extends Authentication<OidcConfiguration> {
       bearer: this.configuration.bearer,
       ...(this.configuration.beareraudiences
         ? { beareraudiences: this.configuration.beareraudiences }
-        : {}),
-      ...(this.configuration.allowedemails
-        ? { allowedemails: this.configuration.allowedemails }
-        : {}),
-      ...(this.configuration.allowedemaildomains
-        ? { allowedemaildomains: this.configuration.allowedemaildomains }
-        : {}),
-      ...(this.configuration.requireemailverified ? { requireemailverified: true } : {}),
-      ...(this.configuration.requiredgroup
-        ? { requiredgroup: this.configuration.requiredgroup }
-        : {}),
-      ...(this.configuration.groupclaim ? { groupclaim: this.configuration.groupclaim } : {}),
-      ...(this.configuration.admingroup ? { admingroup: this.configuration.admingroup } : {}),
-      ...(this.configuration.operatorgroup
-        ? { operatorgroup: this.configuration.operatorgroup }
-        : {}),
-      ...(this.configuration.viewergroup ? { viewergroup: this.configuration.viewergroup } : {}),
-      ...(this.configuration.defaultrole ? { defaultrole: this.configuration.defaultrole } : {}),
-      ...(this.configuration.idtokensignedalg
-        ? { idtokensignedalg: this.configuration.idtokensignedalg }
         : {}),
     };
   }
@@ -585,12 +517,7 @@ class Oidc extends Authentication<OidcConfiguration> {
     this.client = await openidClient.discovery(
       discoveryUrl,
       this.configuration.clientid,
-      this.configuration.idtokensignedalg
-        ? {
-            client_secret: this.configuration.clientsecret,
-            id_token_signed_response_alg: this.configuration.idtokensignedalg,
-          }
-        : this.configuration.clientsecret,
+      this.configuration.clientsecret,
       openidClient.ClientSecretPost(this.configuration.clientsecret),
       discoveryOptions,
     );
@@ -688,12 +615,6 @@ class Oidc extends Authentication<OidcConfiguration> {
     return {
       id: this.getId(),
       persistsSession: false,
-      // Every OIDC user is admin until group-to-role mapping is configured.
-      grantedRole: {
-        role: highestConfiguredOidcRole(this.configuration) ?? 'viewer',
-        explicit: isOidcRoleMappingConfigured(this.configuration),
-      },
-      mapsRolesFromClaims: isOidcRoleMappingConfigured(this.configuration),
       authenticate: (req: AuthRequest) => this.authenticateBearer(req),
     };
   }
@@ -726,11 +647,7 @@ class Oidc extends Authentication<OidcConfiguration> {
           return;
         }
         this.log.debug('Bearer token validated');
-        resolve({
-          kind: 'oidc',
-          username: user.username,
-          ...(user.role === undefined ? {} : { role: user.role }),
-        });
+        resolve({ kind: 'oidc', username: user.username });
       });
     });
   }
@@ -887,16 +804,6 @@ class Oidc extends Authentication<OidcConfiguration> {
         throw new Error('Access token is missing from OIDC authorization response');
       }
 
-      // Resolve and gate the user before the session is regenerated or any
-      // principal is written, so a denied user never gets a session.
-      this.log.debug('Get user info');
-      const idTokenClaims = tokenSet.claims?.();
-      const user = await this.getUserFromAccessToken(
-        tokenSet.access_token,
-        idTokenClaims?.sub,
-        idTokenClaims as Record<string, unknown> | undefined,
-      );
-
       const rememberMePreference = req.session?.rememberMe;
       await this.persistCallbackSession(
         req,
@@ -905,6 +812,9 @@ class Oidc extends Authentication<OidcConfiguration> {
         callbackData.callbackState,
         rememberMePreference,
       );
+      this.log.debug('Get user info');
+      const expectedSub = tokenSet.claims?.()?.sub;
+      const user = await this.getUserFromAccessToken(tokenSet.access_token, expectedSub);
 
       await enforceConcurrentSessionLimit({
         username: user.username,
@@ -915,14 +825,6 @@ class Oidc extends Authentication<OidcConfiguration> {
 
       this.completeLogin(req, res, user, loginVerificationStartedAt);
     } catch (err: unknown) {
-      if (err instanceof OidcAccessDeniedError) {
-        this.log.warn(
-          `OIDC login denied by access policy for strategy ${this.getSessionKey()} (${err.reason})`,
-        );
-        this.recordLoginMetrics('invalid', loginVerificationStartedAt);
-        res.status(403).json({ error: 'Access denied' });
-        return;
-      }
       this.log.warn(`Error when logging the user [${sanitizeOidcErrorMessage(err)}]`);
       this.recordLoginMetrics('error', loginVerificationStartedAt);
       res.status(401).json({ error: 'Authentication failed' });
@@ -1085,12 +987,7 @@ class Oidc extends Authentication<OidcConfiguration> {
     loginVerificationStartedAt: bigint,
   ): void {
     this.log.debug('Persist the authenticated session');
-    const principal: AuthenticatedPrincipal = {
-      kind: 'oidc',
-      username: user.username,
-      providerId: this.getId(),
-      ...(user.role === undefined ? {} : { role: user.role }),
-    };
+    const principal: AuthenticatedPrincipal = { kind: 'oidc', username: user.username };
     writeSessionPrincipal(req as unknown as AuthRequest, principal);
     req.principal = principal;
 
@@ -1166,7 +1063,6 @@ class Oidc extends Authentication<OidcConfiguration> {
   async getUserFromAccessToken(
     accessToken: string,
     expectedSubject?: string,
-    idTokenClaims?: Record<string, unknown>,
   ): Promise<OidcAuthenticatedUser> {
     const openidClient = await this.getOpenIdClient();
     await this.ensureClientInitialized();
@@ -1179,12 +1075,8 @@ class Oidc extends Authentication<OidcConfiguration> {
       accessToken,
       subjectCheck,
     );
-    const claims = { ...idTokenClaims, ...userInfo };
-    enforceOidcAccessPolicy(this.configuration, claims);
-    const role = resolveOidcRole(this.configuration, claims);
     return {
       username: userInfo.email || userInfo.sub || 'unknown',
-      ...(role === undefined ? {} : { role }),
     };
   }
 }

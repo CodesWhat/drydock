@@ -5,8 +5,6 @@
     "filterPlaceholder": "Lọc theo mục tiêu hoặc sự kiện...",
     "onThisPage": "trên trang này",
     "containerFilterPlaceholder": "Tên container...",
-    "actorFilterPlaceholder": "Người dùng...",
-    "actorFilterLabel": "Lọc theo người dùng",
     "allEvents": "Tất cả sự kiện",
     "eventsSelected": "{count} sự kiện đã chọn",
     "clear": "Xóa",
@@ -18,19 +16,12 @@
       "nextPage": "Trang tiếp"
     },
     "emptyFiltered": "Không có mục kiểm tra nào khớp với bộ lọc của bạn",
-    "systemActor": "Hệ thống",
-    "exportError": "Không thể xuất nhật ký kiểm tra",
-    "export": {
-      "csv": "Xuất CSV",
-      "json": "Xuất JSON"
-    },
     "columns": {
       "time": "Thời gian",
       "event": "Sự kiện",
       "target": "Mục tiêu",
       "status": "Trạng thái",
-      "details": "Chi tiết",
-      "actor": "Người thực hiện"
+      "details": "Chi tiết"
     },
     "card": {
       "time": "Thời gian",
@@ -43,8 +34,7 @@
       "fromVersion": "Từ phiên bản",
       "toVersion": "Đến phiên bản",
       "trigger": "Trigger",
-      "details": "Chi tiết",
-      "actor": "Người thực hiện"
+      "details": "Chi tiết"
     },
     "status": {
       "success": "Thành công",
@@ -64,10 +54,6 @@
       "scanner-asset-warm-succeeded": "Đã chuẩn bị máy quét",
       "scanner-asset-warm-failed": "Chuẩn bị máy quét thất bại",
       "container-unhealthy": "Container không khỏe mạnh",
-      "container-stopped": "Container đã dừng",
-      "container-exited": "Container đã thoát",
-      "container-oom-killed": "Container bị hủy do hết bộ nhớ",
-      "container-restart-loop": "Container lặp khởi động lại",
       "env-reveal": "Đã hiển thị biến môi trường",
       "debug-dump": "Đã tải dữ liệu gỡ lỗi",
       "config-read": "Đã đọc cấu hình",
@@ -109,7 +95,6 @@
       "update-applied-dryrun": "Đã xem trước cập nhật (Dry Run)",
       "update-failed": "Cập nhật thất bại",
       "auto-update-blocked": "Tự động cập nhật bị chặn",
-      "security-fast-lane": "Làn nhanh bảo mật",
       "update-policy-override-set": "Đã đặt ghi đè chính sách cập nhật",
       "update-policy-override-cleared": "Đã xóa ghi đè chính sách cập nhật",
       "group-policy-set": "Đã đặt chính sách nhóm",
@@ -123,16 +108,7 @@
       "notification-delivery-failed": "Gửi thông báo thất bại",
       "security-alert": "Cảnh báo bảo mật",
       "maturity-cleared": "Đã hết thời gian chờ",
-      "image-prune": "Dọn dẹp Image",
-      "cleanup": "Dọn dẹp",
-      "notification-silence-set": "Đã tắt tiếng thông báo",
-      "notification-silence-cleared": "Đã bật lại tiếng thông báo",
-      "settings-updated": "Settings Updated",
-      "notification-rule-updated": "Notification Rule Updated",
-      "notification-outbox-updated": "Notification Outbox Updated",
-      "operation-cancelled": "Update Operation Cancelled",
-      "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "image-prune": "Dọn dẹp Image"
     },
     "target": {
       "container": "Container",
@@ -176,22 +152,6 @@
       "container-unhealthy": {
         "name": "Container không khỏe mạnh",
         "description": "Khi health check Docker của container chuyển sang trạng thái \"unhealthy\""
-      },
-      "container-stopped": {
-        "name": "Container đã dừng",
-        "description": "Khi một container được theo dõi dừng lại"
-      },
-      "container-exited": {
-        "name": "Container đã thoát",
-        "description": "Khi một container được theo dõi thoát với mã thoát khác không"
-      },
-      "container-oom-killed": {
-        "name": "Container bị hủy do hết bộ nhớ",
-        "description": "Khi nhân hệ điều hành hủy một container được theo dõi do hết bộ nhớ"
-      },
-      "container-restart-loop": {
-        "name": "Container lặp khởi động lại",
-        "description": "Khi một container được theo dõi liên tục gặp sự cố và khởi động lại"
       },
       "maturity-cleared": {
         "name": "Đã đạt độ chín",

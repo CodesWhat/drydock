@@ -9,11 +9,9 @@ import {
   requestStaleChunkReload,
 } from '@/bootstrap/stale-chunk-recovery';
 import { useApiKeyReview } from '@/composables/useApiKeyReview';
-import { can, setCurrentAuthority } from '@/composables/useCan';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { hydrateFromServer, syncAuthenticatedUser } from '@/preferences/sync';
 import { getUser } from '@/services/auth';
-import { getBasePath } from '@/utils/base-path';
 import { ROUTES } from './routes';
 
 const viewLoaders = {
@@ -25,7 +23,6 @@ const viewLoaders = {
   config: () => import('../views/ConfigView.vue'),
   registries: () => import('../views/RegistriesView.vue'),
   agents: () => import('../views/AgentsView.vue'),
-  fleet: () => import('../views/FleetHealthView.vue'),
   triggers: () => import('../views/TriggersView.vue'),
   watchers: () => import('../views/WatchersView.vue'),
   images: () => import('../views/ImagesView.vue'),
@@ -60,7 +57,6 @@ const routes: RouteRecordRaw[] = [
       createLazyRoute(ROUTES.CONFIG, 'config'),
       createLazyRoute(ROUTES.REGISTRIES, 'registries'),
       createLazyRoute(ROUTES.AGENTS, 'agents'),
-      createLazyRoute(ROUTES.FLEET, 'fleet'),
       createLazyRoute(ROUTES.TRIGGERS, 'triggers'),
       createLazyRoute(ROUTES.WATCHERS, 'watchers'),
       createLazyRoute(ROUTES.IMAGES, 'images'),
@@ -76,7 +72,7 @@ const routes: RouteRecordRaw[] = [
 ];
 
 const router = createRouter({
-  history: createWebHistory(getBasePath() ? `${getBasePath()}/` : import.meta.env.BASE_URL),
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes,
 });
 
@@ -109,8 +105,6 @@ function createLoginRedirect(to: RouteLocationNormalized) {
 
 interface AuthenticatedUser {
   username?: string;
-  role?: unknown;
-  scopes?: unknown;
   apiKeyReviewPending?: boolean;
 }
 
@@ -118,16 +112,6 @@ const API_KEY_REVIEW_LOCATION = { path: ROUTES.CONFIG, query: { tab: 'apiKeys' }
 
 function isApiKeyReviewRoute(to: RouteLocationNormalized): boolean {
   return to.path === ROUTES.CONFIG && to.query.tab === 'apiKeys';
-}
-
-const SELF_SERVICE_CONFIG_TABS = new Set(['appearance', 'profile']);
-
-function isAdminOnlyConfigRoute(to: RouteLocationNormalized): boolean {
-  if (to.path !== ROUTES.CONFIG) {
-    return false;
-  }
-  const tab = Array.isArray(to.query.tab) ? to.query.tab[0] : to.query.tab;
-  return !(typeof tab === 'string' && SELF_SERVICE_CONFIG_TABS.has(tab));
 }
 
 /**
@@ -141,11 +125,7 @@ async function applyAuthNavigationGuard(to: RouteLocationNormalized) {
   const user = (await getUser()) as AuthenticatedUser | undefined;
 
   if (user !== undefined) {
-    setCurrentAuthority(user);
-    // The review lives on the API keys tab, which needs `api-keys:manage`. A
-    // role without it could never finish the review, and holding it there
-    // would bounce off the admin-only settings redirect below forever.
-    const reviewPending = user.apiKeyReviewPending === true && can('api-keys:manage');
+    const reviewPending = user.apiKeyReviewPending === true;
     useApiKeyReview().setApiKeyReviewPending(reviewPending);
     if (user.username) {
       syncAuthenticatedUser(user.username);
@@ -159,11 +139,6 @@ async function applyAuthNavigationGuard(to: RouteLocationNormalized) {
       // Fire-and-forget — the preference fetch has no timeout, and navigation
       // must never block on it; hydrateFromServer swallows its own errors.
       void hydrateFromServer(user.username);
-    }
-    // Only an admin has settings to open. Profile and appearance are the
-    // user's own, so those stay reachable for every role.
-    if (isAdminOnlyConfigRoute(to) && !can('admin')) {
-      return { path: ROUTES.DASHBOARD };
     }
     // A `next` target would only bounce straight back to the review.
     return reviewPending ? true : validateAndGetNextRoute(to);

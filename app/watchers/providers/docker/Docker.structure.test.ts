@@ -61,14 +61,10 @@ import { expect, test } from 'vitest';
 // satisfies the helper's watcher shape, so no adapter cast is needed here;
 // the detection and compatibility-warning logic itself lives in
 // podman-detection.ts.
-// Bumped from 1837 for the ssh protocol (roadmap 15.3): the ssh* config
-// fields and their Joi rules. The option building lives in
-// docker-ssh-options.ts. Plus 3 lines for dd.tag.stops (1496), and 1 for the
-// imgset tag.stops schema key the watcher used to reject.
-test('Docker watcher implementation should stay under 1871 lines', () => {
+test('Docker watcher implementation should stay under 1837 lines', () => {
   const currentFile = fileURLToPath(import.meta.url);
   const dockerPath = path.resolve(path.dirname(currentFile), 'Docker.ts');
   const lineCount = fs.readFileSync(dockerPath, 'utf8').split('\n').length;
 
-  expect(lineCount).toBeLessThanOrEqual(1871);
+  expect(lineCount).toBeLessThanOrEqual(1837);
 });

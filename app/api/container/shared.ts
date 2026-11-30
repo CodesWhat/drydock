@@ -1,13 +1,17 @@
 import type { Container, ContainerImage } from '../../model/container.js';
 import { buildImageReference } from '../../registries/image-reference.js';
-import { withTransientScanState } from '../../security/scan-state.js';
+import {
+  referenceTargetsRegistry,
+  registryComponentServesImage,
+} from '../../registries/registry-binding.js';
 import { getErrorMessage, getErrorStatusCode } from '../../util/error.js';
 
 type RegistryAuth = { username?: string; password?: string };
 
 interface RegistryComponentLike {
   getImageFullName?: (image: ContainerImage, tagOrDigest: string) => string;
-  getAuthPull?: () => Promise<RegistryAuth | undefined>;
+  getAuthPull?: (target?: { registryUrl?: unknown }) => Promise<RegistryAuth | undefined>;
+  match?: (image: ContainerImage) => boolean;
 }
 
 interface ObjectWithDetails {
@@ -200,12 +204,9 @@ export function projectLabelOwnedForApi<T>(container: T): T {
     : ({ ...rest, labelOwnedSources: labelOwned.sources } as T);
 }
 
-/**
- * A container as the API serves it: runtime env classified, label-owned state
- * projected, and the in-memory scanning state overlaid while a scan runs.
- */
+/** A container as the API serves it: runtime env classified, label-owned state projected. */
 export function toApiContainer<T>(container: T): T {
-  return withTransientScanState(projectLabelOwnedForApi(classifyContainerRuntimeEnv(container)));
+  return projectLabelOwnedForApi(classifyContainerRuntimeEnv(container));
 }
 
 export function toApiContainers<T>(containers: T): T {
@@ -270,7 +271,33 @@ export async function resolveContainerRegistryAuth(
   try {
     const containerRegistry = registryState[container.image.registry.name];
     if (containerRegistry && typeof containerRegistry.getAuthPull === 'function') {
-      return await containerRegistry.getAuthPull();
+      // The scanner contacts the registry named by `image.registry.url`, while the
+      // credential comes from the component named by `image.registry.name`. Agent
+      // inventory and lookup mirrors can set the two independently, so only hand
+      // the credential over when that component actually serves the deployment
+      // registry. Anything it cannot vouch for scans anonymously.
+      //
+      // `match` only looks at `registry.url`, but the scanner contacts the host of
+      // the final reference, which also carries `image.name`. A name that opens
+      // with a host-looking segment would send the credential to that host, so
+      // the reference has to land on the same host as the stored url too.
+      if (
+        !registryComponentServesImage(containerRegistry, container.image) ||
+        !referenceTargetsRegistry(
+          resolveContainerImageFullName(container, registryState),
+          container.image.registry.url,
+        )
+      ) {
+        log.warn(
+          `Registry "${sanitizeLogParam(
+            container.image.registry.name,
+          )}" does not serve the image registry for container ${sanitizeLogParam(
+            container.id,
+          )}; scanning without registry credentials`,
+        );
+        return undefined;
+      }
+      return await containerRegistry.getAuthPull({ registryUrl: container.image.registry.url });
     }
   } catch (error: unknown) {
     log.warn(

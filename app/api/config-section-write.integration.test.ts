@@ -78,6 +78,12 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
       if (req.get('X-Test-Principal') === 'recovery') {
         (req as PrincipalCarrier).principal = RECOVERY_PRINCIPAL as PrincipalCarrier['principal'];
       }
+      if (req.get('X-Test-Principal') === 'admin-key') {
+        (req as PrincipalCarrier).principal = {
+          kind: 'api-key',
+          scopes: ['admin'],
+        } as unknown as PrincipalCarrier['principal'];
+      }
       next();
     });
     app.use('/api/v1/config', configRouter.init());
@@ -424,6 +430,69 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
         expect(response.status).toBe(200);
       },
     );
+  });
+
+  describe('from an API key holding admin', () => {
+    const adminKey = { 'X-Test-Principal': 'admin-key' };
+
+    // The exploit: a key that can be revoked or can expire writes a Basic
+    // account into the file, and after the next restart that account signs in
+    // with an authority the key never had. Whatever spelling the URL uses, the
+    // engine must not see it.
+    test.each([['auth'], ['AUTH'], [' auth ']])(
+      'is refused the %j section with 403 and the file stays byte-identical',
+      async (name) => {
+        const response = await put(name, NEW_ACCOUNT, adminKey);
+
+        expect(response.status).toBe(403);
+        expect(response.body).toStrictEqual({
+          error:
+            'An API key cannot change the authentication configuration. Sign in with a user session and try again.',
+          details: { reason: 'api-key-auth-configuration' },
+        });
+        expectContract('403', response.body);
+        expect(audit).not.toHaveBeenCalled();
+        expectFileUntouched();
+      },
+    );
+
+    // The same key could instead write a command action (a shell run as
+    // drydock) or a scanner command, and rewrite the auth section from there.
+    test.each([
+      ['action', { command: { x: { cmd: 'id' } } }],
+      ['ACTION', { Command: { x: { cmd: 'id' } } }],
+      ['notification', { command: { x: { cmd: 'id' } } }],
+      ['NOTIFICATION', { Command: { x: { cmd: 'id' } } }],
+      ['security', { trivy: { command: '/tmp/evil' } }],
+      ['security', { cosign_command: '/tmp/evil' }],
+      ['security', { trivy: { args: '["-ftemplate","--template","x","-o/etc/drydock.yml"]' } }],
+    ])('is refused %j with %j and the file stays byte-identical', async (name, body) => {
+      const response = await put(name, body, adminKey);
+
+      expect(response.status).toBe(403);
+      expect(response.body).toStrictEqual({
+        error:
+          'An API key cannot write a command action, a scanner command or scanner arguments. Sign in with a user session and try again.',
+        details: { reason: 'api-key-command-configuration' },
+      });
+      expectContract('403', response.body);
+      expect(audit).not.toHaveBeenCalled();
+      expectFileUntouched();
+    });
+
+    test('still writes an ordinary section', async () => {
+      const response = await put('notification', NEW_HOOK, adminKey);
+
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({ applied: true, section: 'notification' });
+    });
+
+    test('a session without a key still writes the auth section', async () => {
+      const response = await put('auth', NEW_ACCOUNT);
+
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({ applied: true, section: 'auth' });
+    });
   });
 
   test.each([

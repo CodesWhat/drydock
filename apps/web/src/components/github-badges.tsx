@@ -38,7 +38,7 @@ const quality: Badge[] = [
   {
     href: `https://codecov.io/gh/${REPO_SLUG}`,
     src: `https://codecov.io/gh/${REPO_SLUG}/graph/badge.svg`,
-    alt: "100% backend coverage",
+    alt: "Coverage",
   },
   {
     href: "https://github.com/veggiemonk/awesome-docker#container-management",
@@ -46,6 +46,9 @@ const quality: Badge[] = [
     alt: "Mentioned in Awesome Docker",
   },
 ];
+
+const COVERAGE_SCOPE =
+  "CI enforces 100% line, branch, function and statement coverage on the backend sources and UI TypeScript files. Vue components have separate aggregate floors, and vue-tsc typechecks scripts and templates without establishing runtime coverage.";
 
 export async function GitHubBadges() {
   // GITHUB_STATS_AUTH is optional and server-only (no NEXT_PUBLIC_ prefix).
@@ -64,10 +67,10 @@ export async function GitHubBadges() {
     <div className="website-proof">
       <ul className="website-proof-stats" aria-label="Product facts">
         <li>
-          <b>27</b> registries
+          <b>23</b> registries
         </li>
         <li>
-          <b>34</b> triggers
+          <b>21</b> triggers
         </li>
         <li>
           <b>100%</b> TS coverage
@@ -86,6 +89,9 @@ export async function GitHubBadges() {
           </a>
         </li>
       </ul>
+      <p className="website-proof-note">
+        <b>Coverage scope:</b> {COVERAGE_SCOPE}
+      </p>
       <ul className="website-proof-badges" aria-label="Project badges">
         {quality.map((badge) => (
           <li key={badge.alt}>

@@ -6,14 +6,6 @@ describe('debug/redact', () => {
     expect(REDACTED_VALUE).toBe('[REDACTED]');
   });
 
-  test('redacts SSH key passphrases and passwords in watcher configuration', () => {
-    expect(redactDebugDump({ sshpassphrase: 'pp', sshpassword: 'pw', sshuser: 'u' })).toEqual({
-      sshpassphrase: '[REDACTED]',
-      sshpassword: '[REDACTED]',
-      sshuser: 'u',
-    });
-  });
-
   test('redacts values for sensitive keys recursively', () => {
     const source = {
       metadata: {
@@ -141,7 +133,6 @@ describe('debug/redact', () => {
       apikey: 'api-token',
       accesskey: 'access-token',
       privatekey: '-----BEGIN PRIVATE KEY-----',
-      routingkey: 'pagerduty-routing-key',
       LOGIN: 'operator',
     };
 
@@ -154,7 +145,6 @@ describe('debug/redact', () => {
       apikey: '[REDACTED]',
       accesskey: '[REDACTED]',
       privatekey: '[REDACTED]',
-      routingkey: '[REDACTED]',
       LOGIN: 'operator',
     });
   });
@@ -247,20 +237,6 @@ describe('debug/redact', () => {
       DD_NOTIFICATION_SMTP_ALERTS_USER: 'alerts@example.com',
       DD_NOTIFICATION_SMTP_ALERTS_HOST: 'smtp.example.com',
       DD_DEBUG: 'true',
-    });
-  });
-
-  test('redacts HTTP trigger proxy URLs that embed credentials, env-style and camelCase', () => {
-    const source = {
-      DD_NOTIFICATION_HTTP_X_PROXY: 'http://user:p%40ss@proxy.local:3128',
-      proxy: 'http://user:p%40ss@proxy.local:3128',
-      cleanProxy: 'http://proxy.local:3128',
-    };
-
-    expect(redactDebugDump(source)).toEqual({
-      DD_NOTIFICATION_HTTP_X_PROXY: '[REDACTED]',
-      proxy: '[REDACTED]',
-      cleanProxy: 'http://proxy.local:3128',
     });
   });
 
@@ -423,7 +399,6 @@ describe('debug/redact', () => {
     'DD_NOTIFICATION_MATRIX_M_ACCESSTOKEN',
     'DD_NOTIFICATION_PUSHOVER_P_USER',
     'DD_AGENT_X_AGENTSECRET',
-    'DD_NOTIFICATION_BARK_B_DEVICEKEY',
   ])('redacts the compound secret key %s', (key) => {
     const redacted = redactDebugDump({ [key]: 'the-real-secret' }) as Record<string, unknown>;
 
@@ -441,24 +416,6 @@ describe('debug/redact', () => {
       DD_NOTIFICATION_PUSHOVER_P_USER: REDACTED_VALUE,
       DD_NOTIFICATION_PUSHOVER_P_DEVICE: 'phone',
       DD_NOTIFICATION_SMTP_ALERTS_USER: 'alerts@example.com',
-    });
-  });
-
-  test('redacts the NATS nkey, Prowl provider key and WhatsApp identifiers per provider', () => {
-    const redacted = redactDebugDump({
-      DD_NOTIFICATION_NATS_N_NKEY: 'SUAAAA',
-      DD_NOTIFICATION_PROWL_P_PROVIDERKEY: 'provider',
-      DD_NOTIFICATION_WHATSAPP_W_PHONENUMBERID: '1234',
-      DD_NOTIFICATION_WHATSAPP_W_RECIPIENT: '15550001111',
-      DD_NOTIFICATION_XMPP_X_TO: 'ops@example.com',
-    }) as Record<string, unknown>;
-
-    expect(redacted).toEqual({
-      DD_NOTIFICATION_NATS_N_NKEY: REDACTED_VALUE,
-      DD_NOTIFICATION_PROWL_P_PROVIDERKEY: REDACTED_VALUE,
-      DD_NOTIFICATION_WHATSAPP_W_PHONENUMBERID: REDACTED_VALUE,
-      DD_NOTIFICATION_WHATSAPP_W_RECIPIENT: REDACTED_VALUE,
-      DD_NOTIFICATION_XMPP_X_TO: 'ops@example.com',
     });
   });
 

@@ -1,7 +1,8 @@
 import express, { type Request, type Response } from 'express';
 import nocache from 'nocache';
-import { getServerConfiguration } from '../configuration/index.js';
 import logger from '../log/index.js';
+import { sanitizeLogParam } from '../log/sanitize.js';
+import { getPullAuthIfServed } from '../registries/registry-binding.js';
 import * as registry from '../registry/index.js';
 import * as storeBackup from '../store/backup.js';
 import * as storeContainer from '../store/container.js';
@@ -9,22 +10,11 @@ import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from '../triggers/providers/docker/created-container-candidate.js';
-import { cancelRollbackMonitor } from '../triggers/providers/docker/rollback-monitor-registry.js';
-import {
-  finishRollbackOperation,
-  startRollbackOperation,
-} from '../triggers/providers/docker/rollback-operation.js';
-import {
-  getRollbackCandidateTarget,
-  recordUpdateRollback,
-} from '../triggers/providers/docker/rollback-state.js';
-import { buildContainerLockKey, withContainerUpdateLocks } from '../updates/update-locks.js';
 import {
   createContainerBackupScope,
   RollbackDigestRequiredError,
   resolveRollbackImageReference,
 } from '../util/backup.js';
-import { getErrorMessage } from '../util/error.js';
 import { recordAuditEvent } from './audit-events.js';
 import { requireDestructiveActionConfirmation } from './destructive-confirmation.js';
 import {
@@ -49,6 +39,36 @@ const router = express.Router();
 
 function getContainerBackupScope(container: Parameters<typeof createContainerBackupScope>[0]) {
   return createContainerBackupScope(container);
+}
+
+/**
+ * The pullable image name (no tag) a backup of this container records, built
+ * the same way the update path writes it. Undefined when the container's
+ * registry can't name it.
+ */
+function getContainerBackupImageName(
+  container: Parameters<typeof createContainerBackupScope>[0],
+): string | undefined {
+  const registryName = container.image?.registry?.name;
+  const reg = registryName ? registry.getState()?.registry?.[registryName] : undefined;
+  if (typeof reg?.getImageFullName !== 'function') {
+    return undefined;
+  }
+  return reg.getImageFullName(container.image, '__TAG__').replace(/:__TAG__$/, '');
+}
+
+/**
+ * Backups in a container's identity scope that were taken of the container's
+ * own image. A backup written under the same identity key by a different image
+ * (before an image-forged Compose identity was corrected) stays in the scope's
+ * history but is never offered or restored into this container.
+ */
+function getOwnImageBackups(container: Parameters<typeof createContainerBackupScope>[0]) {
+  const backups = storeBackup.getBackupsForContainer(getContainerBackupScope(container));
+  const imageName = getContainerBackupImageName(container);
+  return imageName === undefined
+    ? backups
+    : backups.filter((backup) => backup.imageName === imageName);
 }
 
 /**
@@ -78,7 +98,7 @@ function getContainerBackups(req: Request, res: Response) {
     return;
   }
 
-  const backups = storeBackup.getBackupsForContainer(getContainerBackupScope(container));
+  const backups = getOwnImageBackups(container);
   res.status(200).json({
     data: backups,
     total: backups.length,
@@ -89,13 +109,6 @@ function getContainerBackups(req: Request, res: Response) {
  * Rollback a container to its latest backup image.
  */
 async function rollbackContainer(req: Request, res: Response) {
-  // A rollback stops and recreates the container, so it is gated like every
-  // other container write.
-  if (!getServerConfiguration().feature.containeractions) {
-    sendErrorResponse(res, 403, 'Container actions are disabled');
-    return;
-  }
-
   const id = req.params.id as string;
 
   const container = storeContainer.getContainer(id);
@@ -114,8 +127,13 @@ async function rollbackContainer(req: Request, res: Response) {
       sendErrorResponse(res, 404, 'Backup not found for this container');
       return;
     }
+    const imageName = getContainerBackupImageName(container);
+    if (imageName !== undefined && backup.imageName !== imageName) {
+      sendErrorResponse(res, 404, 'Backup not found for this container');
+      return;
+    }
   } else {
-    const backups = storeBackup.getBackupsForContainer(backupScope);
+    const backups = getOwnImageBackups(container);
     if (backups.length === 0) {
       sendErrorResponse(res, 404, 'No backups found for this container');
       return;
@@ -149,13 +167,11 @@ async function rollbackContainer(req: Request, res: Response) {
   }
 
   const latestBackup = backup;
-  let operationId: string | undefined;
 
   try {
     const watcher = trigger.getWatcher(container);
     const { dockerApi } = watcher;
     const reg = registry.getState().registry[container.image.registry.name];
-    const auth = await reg.getAuthPull();
 
     // Backups written before digest capture carry no imageDigest; resolve one
     // from the retained local image so a registry retag between the backup
@@ -168,78 +184,46 @@ async function rollbackContainer(req: Request, res: Response) {
       log,
     );
 
+    // The rollback pulls `backupImage`, which was named by the registry in
+    // effect when the backup was written, not by the container's current one.
+    // The stored registry name selects the component, so it has to serve the
+    // current registry and the reference has to land on that same host before
+    // its credential goes anywhere.
+    const auth = await getPullAuthIfServed(
+      reg,
+      container.image,
+      () =>
+        log.warn(
+          `Registry "${sanitizeLogParam(container.image.registry.name)}" does not serve the image registry for container ${sanitizeLogParam(container.id)}; rolling back without registry credentials`,
+        ),
+      backupImage,
+    );
+
     // Pull the backup image
     await trigger.pullImage(dockerApi, auth, backupImage, log);
 
-    // Same per-container lock updates take, so the rollback can't interleave
-    // with an update. A health or liveness monitor still watching this
-    // container is cancelled first: it would otherwise roll back again once
-    // this rollback releases the lock.
-    cancelRollbackMonitor(container);
-    const lockKeys = trigger.getUpdateLockKeys?.(container) ?? [buildContainerLockKey(container)];
-    const restored = await withContainerUpdateLocks(
-      lockKeys,
-      async () => {
-        // Get current container (look up by name since the Docker ID may have
-        // changed after the most recent update recreated the container)
-        const currentContainer = await trigger.getCurrentContainer(dockerApi, {
-          id: container.name,
-        });
-        if (!currentContainer) {
-          return false;
-        }
-
-        const currentContainerSpec = await trigger.inspectContainer(currentContainer, log);
-
-        // Recorded like an update so container state alerts hold off while the
-        // container is stopped and recreated on purpose.
-        operationId = startRollbackOperation(container, {
-          fromVersion: container.image?.tag?.value,
-          toVersion: latestBackup.imageTag,
-          triggerName: trigger.getId?.(),
-          reason: 'manual-rollback',
-        });
-
-        // Stop and remove current container
-        await trigger.stopAndRemoveContainer(
-          currentContainer,
-          currentContainerSpec,
-          container,
-          log,
-        );
-
-        // Recreate with backup image
-        await trigger.recreateContainer(
-          dockerApi,
-          currentContainerSpec,
-          backupImage,
-          container,
-          log,
-        );
-        await trigger.recreateSharedNamespaceDependents?.(
-          dockerApi,
-          currentContainerSpec.Id,
-          container.name,
-          log,
-          container,
-        );
-        return true;
-      },
-      { bypassGlobalCap: true },
-    );
-    if (!restored) {
+    // Get current container (look up by name since the Docker ID may have
+    // changed after the most recent update recreated the container)
+    const currentContainer = await trigger.getCurrentContainer(dockerApi, { id: container.name });
+    if (!currentContainer) {
       sendErrorResponse(res, 500, 'Container not found in Docker');
       return;
     }
-    finishRollbackOperation(operationId, {});
 
-    // The gate blocks re-applying the candidate this rollback undid, the same
-    // as an in-update rollback does. The container being rolled back is the
-    // one running that candidate.
-    recordUpdateRollback(container, {
-      targetDigest: getRollbackCandidateTarget(container, container.image?.tag?.value),
-      reason: 'manual-rollback',
-    });
+    const currentContainerSpec = await trigger.inspectContainer(currentContainer, log);
+
+    // Stop and remove current container
+    await trigger.stopAndRemoveContainer(currentContainer, currentContainerSpec, container, log);
+
+    // Recreate with backup image
+    await trigger.recreateContainer(dockerApi, currentContainerSpec, backupImage, container, log);
+    await trigger.recreateSharedNamespaceDependents?.(
+      dockerApi,
+      currentContainerSpec.Id,
+      container.name,
+      log,
+      container,
+    );
 
     recordAuditEvent({
       action: 'rollback',
@@ -254,7 +238,6 @@ async function rollbackContainer(req: Request, res: Response) {
       backup: latestBackup,
     });
   } catch (e: unknown) {
-    finishRollbackOperation(operationId, { error: getErrorMessage(e) });
     if (e instanceof RollbackDigestRequiredError) {
       sendErrorResponse(res, 409, e.message);
       return;

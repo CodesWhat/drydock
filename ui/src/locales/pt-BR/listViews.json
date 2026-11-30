@@ -5,8 +5,6 @@
     "filterPlaceholder": "Filtrar por alvo ou evento...",
     "onThisPage": "nesta página",
     "containerFilterPlaceholder": "Nome do contêiner...",
-    "actorFilterPlaceholder": "Usuário...",
-    "actorFilterLabel": "Filtrar por usuário",
     "allEvents": "Todos os eventos",
     "eventsSelected": "{count} eventos selecionados",
     "clear": "Limpar",
@@ -18,19 +16,12 @@
       "nextPage": "Próxima página"
     },
     "emptyFiltered": "Nenhuma entrada de auditoria corresponde aos filtros",
-    "systemActor": "Sistema",
-    "exportError": "Falha ao exportar o registro de auditoria",
-    "export": {
-      "csv": "Exportar CSV",
-      "json": "Exportar JSON"
-    },
     "columns": {
       "time": "Hora",
       "event": "Evento",
       "target": "Alvo",
       "status": "Status",
-      "details": "Detalhes",
-      "actor": "Autor"
+      "details": "Detalhes"
     },
     "card": {
       "time": "Hora",
@@ -43,8 +34,7 @@
       "fromVersion": "Versão origem",
       "toVersion": "Versão destino",
       "trigger": "Trigger",
-      "details": "Detalhes",
-      "actor": "Autor"
+      "details": "Detalhes"
     },
     "status": {
       "success": "Sucesso",
@@ -64,10 +54,6 @@
       "scanner-asset-warm-succeeded": "Preparação do scanner concluída",
       "scanner-asset-warm-failed": "Falha na preparação do scanner",
       "container-unhealthy": "Contêiner não saudável",
-      "container-stopped": "Contêiner parado",
-      "container-exited": "Contêiner encerrado",
-      "container-oom-killed": "Contêiner encerrado por falta de memória",
-      "container-restart-loop": "Contêiner em loop de reinicialização",
       "env-reveal": "Variáveis de ambiente exibidas",
       "debug-dump": "Dados de depuração baixados",
       "config-read": "Configuração lida",
@@ -109,7 +95,6 @@
       "update-applied-dryrun": "Atualização pré-visualizada (Dry Run)",
       "update-failed": "Atualização falhou",
       "auto-update-blocked": "Atualização automática bloqueada",
-      "security-fast-lane": "Via rápida de segurança",
       "update-policy-override-set": "Substituição de policy de atualização definida",
       "update-policy-override-cleared": "Substituição de policy de atualização removida",
       "group-policy-set": "Policy de grupo definida",
@@ -123,16 +108,7 @@
       "notification-delivery-failed": "Falha ao entregar notificação",
       "security-alert": "Alerta de segurança",
       "maturity-cleared": "Período de maturação concluído",
-      "image-prune": "Limpeza de imagem",
-      "cleanup": "Limpeza",
-      "notification-silence-set": "Silenciamento de notificações definido",
-      "notification-silence-cleared": "Silenciamento de notificações removido",
-      "settings-updated": "Settings Updated",
-      "notification-rule-updated": "Notification Rule Updated",
-      "notification-outbox-updated": "Notification Outbox Updated",
-      "operation-cancelled": "Update Operation Cancelled",
-      "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "image-prune": "Limpeza de imagem"
     },
     "target": {
       "container": "Contêiner",
@@ -176,22 +152,6 @@
       "container-unhealthy": {
         "name": "Contêiner com problema",
         "description": "Quando o health check do Docker de um contêiner entra no estado \"unhealthy\""
-      },
-      "container-stopped": {
-        "name": "Contêiner parado",
-        "description": "Quando um contêiner monitorado para"
-      },
-      "container-exited": {
-        "name": "Contêiner encerrado",
-        "description": "Quando um contêiner monitorado encerra com um código de saída diferente de zero"
-      },
-      "container-oom-killed": {
-        "name": "Contêiner encerrado por falta de memória",
-        "description": "Quando o kernel encerra um contêiner monitorado por falta de memória"
-      },
-      "container-restart-loop": {
-        "name": "Contêiner em loop de reinicialização",
-        "description": "Quando um contêiner monitorado falha e reinicia repetidamente"
       },
       "maturity-cleared": {
         "name": "Maturidade liberada",

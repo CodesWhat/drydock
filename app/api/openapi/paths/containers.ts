@@ -638,13 +638,6 @@ export const containerPaths = {
                 },
                 kind: { type: 'string', enum: ['tag', 'digest'] },
                 value: { type: 'string' },
-                scope: {
-                  type: 'string',
-                  enum: ['tag', 'minor', 'major'],
-                  default: 'tag',
-                  description:
-                    'For skip-current: skip the exact tag, or the whole minor (X.Y) or major (X) line. Line scopes are refused for digest updates and non-semver tags.',
-                },
                 days: { type: 'number' },
                 snoozeUntil: { type: 'string', format: 'date-time' },
                 mode: { type: 'string', enum: ['all', 'mature'] },
@@ -748,6 +741,7 @@ export const containerPaths = {
     successSchemaRef: '#/components/schemas/ContainerEnvResponse',
     errorResponses: {
       401: errorResponse('Authentication required'),
+      403: errorResponse('Anonymous access and API keys cannot reveal environment variables'),
       404: errorResponse('Container not found'),
       429: errorResponse('Too many requests'),
       500: errorResponse('Environment could not be read from Docker or the agent'),

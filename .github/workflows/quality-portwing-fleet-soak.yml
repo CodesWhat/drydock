@@ -17,7 +17,6 @@ on:
       - 'app/api/container/log-stream.ts'
       - 'app/configuration/**'
       - 'scripts/portwing-fleet-soak.mjs'
-      - 'scripts/lib/slow-consumer-reconnect.mjs'
   schedule:
     - cron: '45 7 * * 0'
 
@@ -36,12 +35,11 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
         with:
           egress-policy: block
           allowed-endpoints: >
             github.com:443
-            release-assets.githubusercontent.com:443
             registry.npmjs.org:443
             nodejs.org:443
             *.actions.githubusercontent.com:443
@@ -78,9 +76,6 @@ jobs:
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
         with:
           go-version-file: portwing/go.mod
-          cache-dependency-path: |
-            portwing/go.mod
-            portwing/go.sum
 
       - name: Install and build Drydock
         working-directory: drydock/app

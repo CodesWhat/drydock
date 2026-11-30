@@ -9,7 +9,6 @@ const translatedReadmes = [
   'README.fr.md',
   'README.pl.md',
   'README.pt-BR.md',
-  'README.tr.md',
   'README.zh-CN.md',
 ];
 const allReadmes = ['README.md', ...translatedReadmes];
@@ -47,11 +46,6 @@ const localizedSurfaceFragments: Record<
     featureTableHeader: '| | Recurso | Descrição |',
     builtWithHeading: '<h2 align="center" id="built-with">Construído com</h2>',
     communityQaHeading: '### Controle de qualidade da comunidade',
-  },
-  'README.tr.md': {
-    featureTableHeader: '| | Özellik | Açıklama |',
-    builtWithHeading: '<h2 align="center" id="built-with">Kullanılan Teknolojiler</h2>',
-    communityQaHeading: '### Topluluk Kalite Güvencesi (QA)',
   },
   'README.zh-CN.md': {
     featureTableHeader: '| |特色|描述 |',
@@ -93,9 +87,9 @@ const requiredFragments = [
   '[`GOVERNANCE.md`](GOVERNANCE.md)',
   '[`SECURITY-ASSURANCE.md`](SECURITY-ASSURANCE.md)',
   '[`SECURITY.md`](SECURITY.md)',
-  'https://www.star-history.com/?repos=CodesWhat%2Fdrydock&type=timeline&legend=top-left',
-  'https://api.star-history.com/chart?repos=CodesWhat/drydock&type=timeline&theme=dark&legend=top-left',
-  'https://api.star-history.com/chart?repos=CodesWhat/drydock&type=timeline&legend=top-left',
+  'https://www.star-history.com/#CodesWhat/drydock&type=timeline&legend=top-left',
+  'https://api.star-history.com/svg?repos=CodesWhat/drydock&type=timeline&theme=dark&legend=top-left',
+  'https://api.star-history.com/svg?repos=CodesWhat/drydock&type=timeline&legend=top-left',
 ];
 
 describe.each(translatedReadmes)('%s', (readme) => {
@@ -109,7 +103,7 @@ describe.each(translatedReadmes)('%s', (readme) => {
 
   test('carries the security and SQLite RC migration warnings', () => {
     expect(content.match(/^> \[!WARNING\]$/gm)).toHaveLength(2);
-    expect(content).toContain('1.9.0-rc.3');
+    expect(content).toContain('1.8.0-rc.18');
     expect(content).toContain('SQLite');
     expect(content).toContain('`401`');
     expect(content).toContain('`503`');
@@ -163,13 +157,13 @@ describe.each(allReadmes)('%s star history', (readme) => {
     // charts again. Both theme variants must be wired into the actual <picture>
     // sources and fallback <img>, not merely mentioned somewhere in the file.
     expect(content).toContain(
-      'href="https://www.star-history.com/?repos=CodesWhat%2Fdrydock&type=timeline&legend=top-left"',
+      'href="https://www.star-history.com/#CodesWhat/drydock&type=timeline&legend=top-left"',
     );
     expect(content).toMatch(
-      /<source media="\(prefers-color-scheme: dark\)" srcset="https:\/\/api\.star-history\.com\/chart\?repos=CodesWhat\/drydock&type=timeline&theme=dark&legend=top-left"/,
+      /<source media="\(prefers-color-scheme: dark\)" srcset="https:\/\/api\.star-history\.com\/svg\?repos=CodesWhat\/drydock&type=timeline&theme=dark&legend=top-left"/,
     );
     expect(content).toMatch(
-      /<img[^>]*src="https:\/\/api\.star-history\.com\/chart\?repos=CodesWhat\/drydock&type=timeline&legend=top-left"/,
+      /<img[^>]*src="https:\/\/api\.star-history\.com\/svg\?repos=CodesWhat\/drydock&type=timeline&legend=top-left"/,
     );
     // The committed-SVG chart, the self-hosted route and Warpchart are all
     // retired. The self-hosted route is forbidden in any attribute (src/href),

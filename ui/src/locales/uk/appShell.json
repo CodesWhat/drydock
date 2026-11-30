@@ -72,7 +72,6 @@
         "systemLogs": "Системні журнали",
         "manageGroup": "Керування",
         "hosts": "Хости",
-        "fleetHealth": "Стан парку",
         "registries": "Реєстри",
         "watchers": "Спостерігачі",
         "images": "Образи",
@@ -99,10 +98,7 @@
         "userMenu": "Меню користувача",
         "profile": "Профіль",
         "signOut": "Вийти",
-        "userFallback": "Користувач",
-        "roleViewer": "Спостерігач",
-        "roleOperator": "Оператор",
-        "roleAdmin": "Адміністратор"
+        "userFallback": "Користувач"
       },
       "about": {
         "title": "Drydock",
@@ -174,10 +170,6 @@
         "closeSearch": "Закрити пошук або закрити діалогові вікна",
         "showHelp": "Показати цю довідку",
         "toggleSearch": "Перемкнути пошук"
-      },
-      "permissionDenied": {
-        "title": "Не дозволено",
-        "body": "Ваша роль не дозволяє цю дію."
       }
     },
     "announcementBanner": {

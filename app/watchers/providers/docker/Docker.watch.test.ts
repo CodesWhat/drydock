@@ -62,6 +62,7 @@ import mockParse from 'parse-docker-image-name';
 import * as mockPrometheus from '../../../prometheus/watcher.js';
 import * as mockTag from '../../../tag/index.js';
 import * as containerInit from './container-init.js';
+import * as dockerHelpers from './docker-helpers.js';
 import * as maintenance from './maintenance.js';
 
 const mockAxios = axios as Mocked<typeof axios>;
@@ -765,24 +766,6 @@ describe('Docker Watcher', () => {
       expect(event.emitWatcherSnapshot).not.toHaveBeenCalled();
     });
 
-    test('flags the scan as incomplete when container enumeration fails or drops containers', async () => {
-      docker.log = createMockLog(['warn']);
-      docker.getContainers = vi.fn().mockRejectedValue(new Error('Docker unavailable'));
-      await docker.watch();
-      expect(docker.lastScanIncomplete).toBe(true);
-
-      docker.getContainers = vi.fn().mockImplementation(async (diagnostics) => {
-        diagnostics.enrichmentErrors = 1;
-        return [];
-      });
-      await docker.watch();
-      expect(docker.lastScanIncomplete).toBe(true);
-
-      docker.getContainers = vi.fn().mockResolvedValue([]);
-      await docker.watch();
-      expect(docker.lastScanIncomplete).toBe(false);
-    });
-
     test('should NOT emit watcher snapshot when per-container enrichment drops containers (issue #386)', async () => {
       docker.log = createMockLog(['warn']);
       docker.getContainers = vi.fn().mockImplementation(async (diagnostics) => {
@@ -1474,8 +1457,9 @@ describe('Docker Watcher', () => {
       expect(diagnostics.enrichmentErrors).toBe(2);
     });
 
-    test('should fall back to the shared unknown-error message when image detail fetch error has empty message', async () => {
-      {
+    test('should fallback to stringified error when image detail fetch error has empty message', async () => {
+      const getErrorMessageSpy = vi.spyOn(dockerHelpers, 'getErrorMessage').mockReturnValue('');
+      try {
         mockDockerApi.listContainers.mockResolvedValue([
           { Id: '1', Labels: { 'dd.watch': 'true' }, Names: ['/test1'] },
         ]);
@@ -1486,10 +1470,12 @@ describe('Docker Watcher', () => {
         const result = await docker.getContainers();
 
         expect(docker.log.warn).toHaveBeenCalledWith(
-          expect.stringContaining('test1: Failed to fetch image detail (unknown error)'),
+          expect.stringContaining('test1: Failed to fetch image detail ([object Object])'),
         );
         // Non-Error thrown value is wrapped into an Error and excluded from result
         expect(result).toEqual([]);
+      } finally {
+        getErrorMessageSpy.mockRestore();
       }
     });
 
