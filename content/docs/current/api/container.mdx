@@ -116,6 +116,16 @@ The history is stored in the Drydock database, so the existing store backup cove
 
 The API exposes the evidence as `result.channelMaturity`, only when `result.releaseMaturity` is absent: `{source: "channel", channel, anchorDigest, successors, coldStart, targetDigest, targetFirstSeenAt}`. The soft blocker is the same `maturity-releases-not-reached`. Its `details` carry `source` (`family` or `channel`), and for a channel also `channel`, `anchorDigest`, `successors` and `coldStart`, next to `requiredReleases`. `evidenceAvailable` is `false` on a cold start. Agent-reported containers are counted on the controller, which owns the history; an agent only reports the digest its scan saw, and any `channelMaturity` an agent sends is replaced.
 
+##### Run N digests behind the head (`dd.channel.lag`) {#channel-lag}
+
+Holding the head until enough digests have piled up measures churn, not safety. If you want the container to trail the head, set the label `dd.channel.lag=true` next to `maturityMode: mature` and a `maturitySkipReleases` of at least `1`. Drydock then moves the update candidate off the head. It picks the newest digest newer than the one you run that has `maturitySkipReleases` digests observed after it and is older than `maturityMinAgeDays`, and it pulls that digest. `maturityReleaseFallbackDays` also qualifies a digest that has aged past it, whatever follows. Until one qualifies the container stays where it is, with a `noUpdateReason` saying so, and nothing is offered. It never moves to a digest older than the one you run.
+
+The container is created from a digest-pinned reference, which is how every Drydock update already runs, and the tag stays the tag. A Docker Compose file keeps `image: repo:tag`. Only `digestPinning` writes a digest into it. On the next scan the container is judged from the digest it now runs, so it is only offered a digest that qualifies from there, never the head by default.
+
+An old digest stays pullable only as long as the registry keeps it. Docker Hub and GHCR keep untagged manifests unless the publisher prunes them, but neither guarantees it. Before a scan on this machine offers a target the tag no longer points at, Drydock asks the registry for that manifest. If it is gone, or the registry cannot be reached, it does not guess: that scan falls back to the head under the normal gates, so the day gate still applies to the head and an unaged head is never applied. The evidence then carries `lagDegraded: true` and no `lag`. A container reported by an agent is not probed from the controller; a manifest that has gone missing there fails the pull before anything is replaced.
+
+With `dd.channel.lag`, `result.digest` and its dates describe the target, not the head, and `result.channelMaturity` carries `lag: true`, `headDigest` and the target's `successors`. The label is read from the container, so it works for agent containers too. It has no group, API or UI setting yet.
+
 #### `publishedAt` source by registry
 
 The source of `result.publishedAt` — and whether it is trusted for the policy gate — depends on the registry:

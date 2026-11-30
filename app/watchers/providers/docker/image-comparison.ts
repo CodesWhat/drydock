@@ -366,6 +366,29 @@ async function resolveAliasReleaseMaturity(
   }
 }
 
+/**
+ * Whether the registry still serves the manifest `digest` of this container's lookup image.
+ * A tag move can leave an old digest untagged, and a registry is free to drop untagged
+ * manifests, so a lag target is only adopted while this holds. Any failure reads as gone.
+ */
+export async function probeManifestDigest(
+  container: Container,
+  digest: string,
+  options: RegistryLookupOptions = {},
+): Promise<boolean> {
+  try {
+    const registryProvider = getRegistry(container.image.registry.name);
+    await registryProvider.getImageManifestDigest(
+      getImageForRegistryQuery(container.image, registryProvider),
+      digest,
+      options,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface FindNewVersionOptions {
   pinInfoEnabled?: boolean;
   collectReleaseMaturity?: boolean;

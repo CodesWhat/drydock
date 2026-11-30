@@ -27,7 +27,7 @@ vi.mock('../../../log/index.js', () => ({
   },
 }));
 
-import { findNewVersion, normalizeContainer } from './image-comparison.js';
+import { findNewVersion, normalizeContainer, probeManifestDigest } from './image-comparison.js';
 
 function createDigestOnlyContainer(overrides: Record<string, unknown> = {}) {
   return {
@@ -66,6 +66,53 @@ function createManifestLookup(version = 1) {
 function identityNormalizeImage<T>(image: T): T {
   return image;
 }
+
+describe('probeManifestDigest', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const container = () =>
+    ({
+      image: {
+        id: 'image-1',
+        registry: { name: 'hub' },
+        name: 'library/postgres',
+        tag: { value: 'beta', semver: false },
+        digest: { watch: true, repo: 'sha256:local' },
+      },
+    }) as never;
+
+  test('is true while the registry serves the digest, asked of the lookup image', async () => {
+    const getImageManifestDigest = vi.fn().mockResolvedValue({ digest: 'sha256:old' });
+    mockGetState.mockReturnValue({
+      registry: { hub: { normalizeImage: identityNormalizeImage, getImageManifestDigest } },
+    });
+
+    await expect(probeManifestDigest(container(), 'sha256:old')).resolves.toBe(true);
+
+    expect(getImageManifestDigest).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'library/postgres' }),
+      'sha256:old',
+      {},
+    );
+  });
+
+  test('is false when the registry no longer has the manifest', async () => {
+    const getImageManifestDigest = vi.fn().mockRejectedValue(new Error('manifest unknown'));
+    mockGetState.mockReturnValue({
+      registry: { hub: { normalizeImage: identityNormalizeImage, getImageManifestDigest } },
+    });
+
+    await expect(probeManifestDigest(container(), 'sha256:old')).resolves.toBe(false);
+  });
+
+  test('is false when no registry is configured for the container', async () => {
+    mockGetState.mockReturnValue({ registry: {} });
+
+    await expect(probeManifestDigest(container(), 'sha256:old')).resolves.toBe(false);
+  });
+});
 
 describe('image-comparison', () => {
   beforeEach(() => {

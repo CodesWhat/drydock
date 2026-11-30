@@ -338,7 +338,9 @@ describe('watchContainer channel digest history (COMM-558-HISTORY)', () => {
     await watchContainer(container, dependencies);
 
     expect(callOrder).toEqual(['observe', 'report']);
-    expect(channelObserverMocks.applyChannelMaturity).toHaveBeenCalledWith(container);
+    expect(channelObserverMocks.applyChannelMaturity).toHaveBeenCalledWith(container, {
+      probeManifest: undefined,
+    });
   });
 
   test('a history failure is logged and never fails the scan', async () => {
@@ -356,6 +358,29 @@ describe('watchContainer channel digest history (COMM-558-HISTORY)', () => {
       'Unable to record channel digest history (database is locked)',
     );
     expect(eventMocks.emitContainerReport).toHaveBeenCalledTimes(1);
+  });
+
+  test('lets a lag container ask the registry whether a target manifest is still served', async () => {
+    const probeChannelManifest = vi.fn().mockResolvedValue(true);
+    const dependencies = {
+      ...createDependencies(vi.fn().mockResolvedValue({ tag: '1.3.0' })),
+      probeChannelManifest,
+    };
+    const container = createValidatedContainer();
+
+    await watchContainer(container, dependencies);
+
+    const { probeManifest } = channelObserverMocks.applyChannelMaturity.mock.calls[0][1];
+    await expect(probeManifest('sha256:target')).resolves.toBe(true);
+    expect(probeChannelManifest).toHaveBeenCalledWith(container, 'sha256:target');
+  });
+
+  test('records nothing when this cycle failed to look the container up', async () => {
+    const dependencies = createDependencies(vi.fn().mockRejectedValue(new Error('registry down')));
+
+    await watchContainer(createValidatedContainer(), dependencies);
+
+    expect(channelObserverMocks.applyChannelMaturity).not.toHaveBeenCalled();
   });
 
   test('does not record for a stale scan', async () => {

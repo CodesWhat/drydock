@@ -13,18 +13,31 @@
  * counted by family and never double counted), and its result carries the head
  * digest of the very tag it follows. A result for a different tag (a semver
  * update was found) describes another stream, not this channel.
+ *
+ * Lag semantics (`dd.channel.lag=true`, slice S5) moves the update candidate off the head.
  */
 
 import { computeChannelRetentionNeeds, deriveChannelKey } from '../model/channel-key.js';
 import { type Container, deriveContainerIdentityKey } from '../model/container.js';
 import {
+  daysToMs,
   parseMaturityReleaseFallbackDays,
   resolveMaturityMinAgeDays,
   shouldCollectReleaseMaturity,
 } from '../model/maturity-policy.js';
-import { getChannelHistory, recordObservation } from '../store/channel-digest-history.js';
-import { getChannelMaturityEvidence } from '../tag/channel-maturity.js';
+import {
+  type ChannelHistory,
+  getChannelHistory,
+  recordObservation,
+} from '../store/channel-digest-history.js';
+import {
+  getChannelEntryClockStartMs,
+  getChannelLagEvidence,
+  getChannelMaturityEvidence,
+  selectChannelLagTarget,
+} from '../tag/channel-maturity.js';
 import { getImageForRegistryLookup } from '../watchers/providers/docker/docker-helpers.js';
+import { ddChannelLag } from '../watchers/providers/docker/label.js';
 
 /** What the channel key is derived from, shared by the observer and the evidence lookup. */
 export function getChannelKeyForContainer(container: Container): string | undefined {
@@ -97,18 +110,111 @@ export function observeChannelDigest(
   return channelKey;
 }
 
+/** True when the container opted in to lag semantics with `dd.channel.lag=true`. */
+export function isChannelLagEnabled(container: Container): boolean {
+  return container.labels?.[ddChannelLag]?.trim().toLowerCase() === 'true';
+}
+
+export interface ApplyChannelMaturityOptions {
+  /**
+   * The controller's stored policy, when the container in hand carries another one (agent
+   * ingest: the report carries the agent's own).
+   */
+  updatePolicy?: Container['updatePolicy'];
+  nowMs?: number;
+  /**
+   * Whether the registry still serves a digest. Lag semantics adopts a digest the tag has
+   * moved off, which a registry may have dropped. Absent where the controller cannot ask
+   * (agent ingest), where a missing manifest fails the pull before anything is replaced.
+   */
+  probeManifest?: (digest: string) => Promise<boolean>;
+}
+
+function setOrDelete<K extends 'indexDigest' | 'created' | 'softwareVersion'>(
+  result: NonNullable<Container['result']>,
+  key: K,
+  value: string | undefined,
+): void {
+  if (value === undefined) {
+    delete result[key];
+  } else {
+    result[key] = value;
+  }
+}
+
+/**
+ * Lag semantics. Moves the update candidate off the head onto the newest digest that is
+ * old enough and has enough digests after it, or onto the digest the container already
+ * runs while none qualifies, so nothing is offered. The target carries its own dates:
+ * the age it was measured against becomes the candidate's trusted clock, so the day gate
+ * the rest of the pipeline applies agrees with the selection made here.
+ */
+async function applyChannelLag(
+  container: Container,
+  subject: Container,
+  history: ChannelHistory,
+  options: ApplyChannelMaturityOptions,
+  nowMs: number,
+): Promise<void> {
+  const result = container.result!;
+  const anchorDigest = container.image.digest?.value;
+  const policy = subject.updatePolicy!;
+  const target = selectChannelLagTarget(
+    history,
+    anchorDigest,
+    {
+      required: policy.maturitySkipReleases!,
+      minAgeMs: daysToMs(resolveMaturityMinAgeDays(policy.maturityMinAgeDays)),
+      fallbackMs: daysToMs(
+        parseMaturityReleaseFallbackDays(policy.maturityReleaseFallbackDays) ?? 0,
+      ),
+    },
+    nowMs,
+  );
+
+  if (target !== undefined && target.digest !== history.headDigest && options.probeManifest) {
+    let available = false;
+    try {
+      available = await options.probeManifest(target.digest);
+    } catch {
+      // An unreachable registry reads like a dropped manifest: do not adopt on a guess.
+    }
+    if (!available) {
+      // Fall back to the head under the hold gates: the day gate still measures its age.
+      result.channelMaturity = {
+        ...getChannelMaturityEvidence(history, anchorDigest),
+        lagDegraded: true,
+      };
+      return;
+    }
+  }
+
+  if (target !== undefined) {
+    result.digest = target.digest;
+    setOrDelete(result, 'indexDigest', target.indexDigest);
+    setOrDelete(result, 'created', target.created);
+    setOrDelete(result, 'softwareVersion', target.softwareVersion);
+    result.publishedAt = new Date(getChannelEntryClockStartMs(target, nowMs)).toISOString();
+    result.publishedAtTrusted = true;
+  } else if (anchorDigest !== undefined && history.entries.some((e) => e.digest === anchorDigest)) {
+    result.digest = anchorDigest;
+    result.noUpdateReason = `Following ${container.image.tag.value} ${policy.maturitySkipReleases} digests behind its head: no digest is old enough and deep enough yet`;
+  }
+  result.channelMaturity = getChannelLagEvidence(history, anchorDigest, target);
+}
+
 /**
  * Record this scan's head digest and set `result.channelMaturity` from the history,
  * or clear it when the container does not need history. Run by the controller on
  * every scanned or ingested container: evidence an agent computed against its own
- * store, or a previous cycle left behind, never survives. `updatePolicy` overrides
- * the container's own when the caller knows the controller's stored policy (agent
- * ingest, where the report carries the agent's).
+ * store, or a previous cycle left behind, never survives. With `dd.channel.lag` it
+ * also moves the update candidate to the lag target (see `applyChannelLag`), which may need to
+ * ask the registry, so only that path returns a promise: the common one stays synchronous.
  */
 export function applyChannelMaturity(
   container: Container,
-  options: { updatePolicy?: Container['updatePolicy']; nowMs?: number } = {},
-): void {
+  options: ApplyChannelMaturityOptions = {},
+): void | Promise<void> {
   const { result } = container;
   if (!result) {
     return;
@@ -117,9 +223,14 @@ export function applyChannelMaturity(
   const subject = options.updatePolicy
     ? ({ ...container, updatePolicy: options.updatePolicy } as Container)
     : container;
-  const channelKey = observeChannelDigest(subject, options.nowMs);
+  const nowMs = options.nowMs ?? Date.now();
+  const channelKey = observeChannelDigest(subject, nowMs);
   const history = channelKey === undefined ? undefined : getChannelHistory(channelKey);
-  if (history) {
-    result.channelMaturity = getChannelMaturityEvidence(history, container.image.digest?.value);
+  if (!history) {
+    return;
   }
+  if (isChannelLagEnabled(subject)) {
+    return applyChannelLag(container, subject, history, options, nowMs);
+  }
+  result.channelMaturity = getChannelMaturityEvidence(history, container.image.digest?.value);
 }

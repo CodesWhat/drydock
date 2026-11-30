@@ -44,6 +44,11 @@ interface WatchContainerDependencies {
     watchStartedAtMs?: number,
   ) => ContainerReport;
   /**
+   * Whether the registry still serves a digest of this container's image. Only a container on
+   * lag semantics asks (`dd.channel.lag`); without it the lag target is trusted.
+   */
+  probeChannelManifest?: (container: Container, digest: string) => Promise<boolean>;
+  /**
    * When true, emit a single-element `emitContainerReports` event in addition to
    * `emitContainerReport`. Set this for standalone single-container scans (e.g. API
    * `POST /:id/watch`) so that batch-mode triggers also fire — the bulk `watch()` path
@@ -254,6 +259,7 @@ async function runContainerWatch(
     log,
     findNewVersion,
     mapContainerToContainerReport,
+    probeChannelManifest,
     emitBatchEvent = false,
     isScanStale,
     isRenamedPredecessorOfReplacement,
@@ -328,7 +334,15 @@ async function runContainerWatch(
   }
 
   try {
-    applyChannelMaturity(containerWithResult);
+    // A failed lookup keeps the last good verdict (and its channel evidence): this cycle
+    // observed nothing, so there is no head digest to record.
+    if (containerWithResult.error === undefined) {
+      await applyChannelMaturity(containerWithResult, {
+        probeManifest: probeChannelManifest
+          ? (digest) => probeChannelManifest(containerWithResult, digest)
+          : undefined,
+      });
+    }
   } catch (error: unknown) {
     // History is advisory input to the maturity gate: failing to record it holds the
     // gate (no evidence), it must never fail the scan.

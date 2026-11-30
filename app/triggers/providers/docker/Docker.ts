@@ -1774,6 +1774,17 @@ class Docker<
     const currentRef = container.image.tag.value;
     const isDigestPinned = typeof currentRef === 'string' && currentRef.startsWith('sha256:');
 
+    // Lag adoption (`dd.channel.lag`): the digest to run is a specific, older one the tag no
+    // longer points at, so pulling the tag would fetch the head. Pull that digest, and let the
+    // bound identity after the pull keep the tag in what the container records.
+    if (
+      container.result?.channelMaturity?.lag === true &&
+      container.updateKind.kind === 'digest' &&
+      typeof container.updateKind.remoteValue === 'string'
+    ) {
+      return registry.getImageFullName(container.image, container.updateKind.remoteValue);
+    }
+
     // Digest updates usually re-pull the same tag, but digest-pinned refs need
     // the new remote digest to move off the currently pinned image.
     const tagOrDigest =

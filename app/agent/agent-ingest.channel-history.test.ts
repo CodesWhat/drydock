@@ -172,6 +172,63 @@ describe('AgentClient ingest channel history', () => {
     );
   });
 
+  test('a report from a failed agent scan records nothing and drops the evidence it carried', async () => {
+    await client.processContainer(reported('sha256:head1'));
+    setMaturePolicy();
+    const failed = {
+      ...reported('sha256:head2'),
+      error: { message: 'registry down' },
+    } as Container;
+    failed.result = {
+      ...failed.result,
+      channelMaturity: {
+        source: 'channel',
+        channel: 'agent-local',
+        successors: 50,
+        coldStart: false,
+        targetDigest: 'sha256:head2',
+        targetFirstSeenAt: '2026-11-01T00:00:00.000Z',
+      },
+    };
+
+    await client.processContainer(failed);
+
+    expect(channelHistory.getChannelHistory(CHANNEL_KEY)).toBeUndefined();
+    expect(storeContainer.getContainer('edge-tautulli')?.result).not.toHaveProperty(
+      'channelMaturity',
+    );
+  });
+
+  test('a lag container reported by an agent is moved onto its target by the controller', async () => {
+    const lagReport = (headDigest: string) =>
+      ({
+        ...reported(headDigest),
+        labels: { 'dd.channel.lag': 'true' },
+      }) as Container;
+    await client.processContainer(lagReport('sha256:running'));
+    setMaturePolicy();
+    await client.processContainer(lagReport('sha256:running'));
+    await client.processContainer(lagReport('sha256:head2'));
+
+    // Nothing is old enough yet, so the container stays on the digest it runs.
+    expect(storeContainer.getContainer('edge-tautulli')?.result).toMatchObject({
+      digest: 'sha256:running',
+      channelMaturity: { lag: true, headDigest: 'sha256:head2' },
+    });
+  });
+
+  test('a failed agent scan that reported no result at all is ingested untouched', async () => {
+    const failed = {
+      ...reported('sha256:head1'),
+      error: { message: 'registry down' },
+    } as Container;
+    delete failed.result;
+
+    await expect(client.processContainer(failed)).resolves.toBeDefined();
+
+    expect(channelHistory.getChannelHistory(CHANNEL_KEY)).toBeUndefined();
+  });
+
   test('a history write that fails never fails the ingest', async () => {
     await client.processContainer(reported('sha256:head1'));
     setMaturePolicy();

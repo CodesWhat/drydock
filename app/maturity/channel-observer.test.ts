@@ -1,12 +1,15 @@
 import { type Container, validate } from '../model/container.js';
 import { daysToMs, isMaturityGatePending } from '../model/maturity-policy.js';
+import { buildImageReference } from '../registries/image-reference.js';
 import * as channelHistory from '../store/channel-digest-history.js';
 import type { Database } from '../store/db/driver.js';
 import { createContainerFixture } from '../test/helpers.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
+import Docker from '../triggers/providers/docker/Docker.js';
 import {
   applyChannelMaturity,
   getChannelKeyForContainer,
+  isChannelLagEnabled,
   needsChannelHistory,
   observeChannelDigest,
 } from './channel-observer.js';
@@ -281,7 +284,7 @@ describe('maturity/channel-observer', () => {
 describe('maturity/channel-observer applyChannelMaturity', () => {
   const DAY = daysToMs(1);
 
-  function scan(
+  async function scan(
     digest: string,
     anchor: string,
     atMs: number,
@@ -293,17 +296,17 @@ describe('maturity/channel-observer applyChannelMaturity', () => {
       updateDetectedAt: new Date(atMs).toISOString(),
       ...overrides,
     });
-    applyChannelMaturity(container, { nowMs: atMs });
+    await applyChannelMaturity(container, { nowMs: atMs });
     return container;
   }
 
-  test('a burst of four same-day digests raises the count but not the head age, so the gate holds', () => {
-    scan('sha256:d0', 'sha256:d0', T0);
+  test('a burst of four same-day digests raises the count but not the head age, so the gate holds', async () => {
+    await scan('sha256:d0', 'sha256:d0', T0);
     const detectedAt = T0 + DAY;
-    scan('sha256:d1', 'sha256:d0', detectedAt);
-    scan('sha256:d2', 'sha256:d0', detectedAt + 1000);
-    scan('sha256:d3', 'sha256:d0', detectedAt + 2000);
-    const container = scan('sha256:d4', 'sha256:d0', detectedAt + 3000, {
+    await scan('sha256:d1', 'sha256:d0', detectedAt);
+    await scan('sha256:d2', 'sha256:d0', detectedAt + 1000);
+    await scan('sha256:d3', 'sha256:d0', detectedAt + 2000);
+    const container = await scan('sha256:d4', 'sha256:d0', detectedAt + 3000, {
       updateDetectedAt: new Date(detectedAt + 3000).toISOString(),
     });
 
@@ -320,15 +323,15 @@ describe('maturity/channel-observer applyChannelMaturity', () => {
     expect(isMaturityGatePending(container, detectedAt + 3 * DAY + 4000)).toBe(false);
   });
 
-  test('a cold start holds, and the age fallback is the only way out', () => {
-    const container = scan('sha256:d1', 'sha256:never-seen', T0);
+  test('a cold start holds, and the age fallback is the only way out', async () => {
+    const container = await scan('sha256:d1', 'sha256:never-seen', T0);
 
     expect(container.result?.channelMaturity).toMatchObject({ coldStart: true, successors: 0 });
     expect(isMaturityGatePending(container, T0 + 9 * DAY)).toBe(true);
     expect(isMaturityGatePending(container, T0 + 10 * DAY)).toBe(false);
   });
 
-  test('drops stale evidence a previous cycle or an agent left on a container that no longer needs it', () => {
+  test('drops stale evidence a previous cycle or an agent left on a container that no longer needs it', async () => {
     const container = createChannelContainer({
       result: {
         channelMaturity: {
@@ -343,22 +346,22 @@ describe('maturity/channel-observer applyChannelMaturity', () => {
       updatePolicy: { maturityMode: 'all' },
     });
 
-    applyChannelMaturity(container, { nowMs: T0 });
+    await applyChannelMaturity(container, { nowMs: T0 });
 
     expect(container.result).not.toHaveProperty('channelMaturity');
   });
 
-  test('does nothing for a container without a result', () => {
+  test('does nothing for a container without a result', async () => {
     const container = { ...createChannelContainer(), result: undefined } as Container;
 
-    expect(() => applyChannelMaturity(container, { nowMs: T0 })).not.toThrow();
+    expect(applyChannelMaturity(container, { nowMs: T0 })).toBeUndefined();
     expect(container.result).toBeUndefined();
   });
 
-  test('judges an ingested container by the controller policy it is given', () => {
+  test('judges an ingested container by the controller policy it is given', async () => {
     const container = createChannelContainer({ updatePolicy: { maturityMode: 'all' } });
 
-    applyChannelMaturity(container, {
+    await applyChannelMaturity(container, {
       nowMs: T0,
       updatePolicy: { maturityMode: 'mature', maturitySkipReleases: 2 },
     });
@@ -366,12 +369,218 @@ describe('maturity/channel-observer applyChannelMaturity', () => {
     expect(container.result?.channelMaturity).toMatchObject({ source: 'channel' });
   });
 
-  test('sets nothing when the store is not wired to a database', () => {
+  test('stamps the observation with the current time unless the caller gives one', async () => {
+    const container = createChannelContainer();
+
+    await applyChannelMaturity(container);
+
+    expect(container.result?.channelMaturity).toMatchObject({ source: 'channel' });
+    const seen = Date.parse(container.result?.channelMaturity?.targetFirstSeenAt ?? '');
+    expect(Math.abs(Date.now() - seen)).toBeLessThan(5000);
+  });
+
+  test('sets nothing when the store is not wired to a database', async () => {
     channelHistory.clearCollectionForTesting();
     const container = createChannelContainer();
 
-    applyChannelMaturity(container, { nowMs: T0 });
+    await applyChannelMaturity(container, { nowMs: T0 });
 
     expect(container.result).not.toHaveProperty('channelMaturity');
+  });
+});
+
+describe('maturity/channel-observer lag semantics', () => {
+  const DAY = daysToMs(1);
+  const LAG_LABELS = { 'dd.channel.lag': 'true' };
+
+  async function scan(
+    digest: string,
+    anchor: string,
+    atMs: number,
+    overrides: Record<string, unknown> = {},
+    options: Parameters<typeof applyChannelMaturity>[1] = {},
+  ) {
+    const container = createChannelContainer({
+      labels: LAG_LABELS,
+      image: { digest: { watch: true, repo: anchor, value: anchor } },
+      result: { digest },
+      updatePolicy: {
+        maturitySkipReleases: 2,
+        maturityMinAgeDays: 3,
+        maturityReleaseFallbackDays: undefined,
+      },
+      ...overrides,
+    });
+    await applyChannelMaturity(container, { nowMs: atMs, ...options });
+    return container;
+  }
+
+  /** The container runs d0. A new digest becomes head each day; the last scan is on day 6. */
+  async function runWeek(overrides: Record<string, unknown> = {}, options = {}) {
+    let container: Container | undefined;
+    for (let day = 0; day <= 6; day += 1) {
+      container = await scan(`sha256:d${day}`, 'sha256:d0', T0 + day * DAY, overrides, options);
+    }
+    return container as Container;
+  }
+
+  test('reads the opt-in from the dd.channel.lag label', () => {
+    expect(isChannelLagEnabled(createChannelContainer({ labels: LAG_LABELS }))).toBe(true);
+    expect(
+      isChannelLagEnabled(createChannelContainer({ labels: { 'dd.channel.lag': ' TRUE ' } })),
+    ).toBe(true);
+    expect(
+      isChannelLagEnabled(createChannelContainer({ labels: { 'dd.channel.lag': 'false' } })),
+    ).toBe(false);
+    expect(
+      isChannelLagEnabled({ ...createChannelContainer(), labels: undefined } as Container),
+    ).toBe(false);
+  });
+
+  test('moves the update candidate off the head onto the newest digest that is deep and old enough', async () => {
+    const container = await runWeek();
+
+    // d3 has d4, d5 and d6 after it and is 3 days old; d4 has only two after it and is 2 days old.
+    expect(container.result).toMatchObject({
+      digest: 'sha256:d3',
+      publishedAt: new Date(T0 + 3 * DAY).toISOString(),
+      publishedAtTrusted: true,
+      channelMaturity: {
+        lag: true,
+        headDigest: 'sha256:d6',
+        targetDigest: 'sha256:d3',
+        successors: 3,
+        anchorDigest: 'sha256:d0',
+        coldStart: false,
+      },
+    });
+    expect(container.updateKind).toMatchObject({ kind: 'digest', remoteValue: 'sha256:d3' });
+    // The target satisfies both gates by construction, so the shared gate agrees.
+    expect(isMaturityGatePending(container, T0 + 6 * DAY)).toBe(false);
+  });
+
+  test('the update action pulls the target by digest while the tag stays what the container follows', async () => {
+    const container = await runWeek();
+    const registry = {
+      getImageFullName: (image: Container['image'], tagOrDigest: string) =>
+        buildImageReference(image.registry.url, image.name, tagOrDigest),
+    };
+
+    expect(new Docker().getNewImageFullName(registry, container)).toBe(
+      'registry-1.docker.io/tautulli/tautulli@sha256:d3',
+    );
+    expect(container.image.tag.value).toBe('beta');
+  });
+
+  test('carries the target digest dates and drops what only described the head', async () => {
+    const day = (n: number) => new Date(T0 + n * DAY).toISOString();
+    await scan('sha256:d0', 'sha256:d0', T0);
+    await scan('sha256:d1', 'sha256:d0', T0 + DAY, {
+      result: {
+        digest: 'sha256:d1',
+        indexDigest: 'sha256:idx1',
+        created: day(1),
+        softwareVersion: '1.0.1',
+      },
+    });
+    for (let n = 2; n <= 6; n += 1) {
+      await scan(`sha256:d${n}`, 'sha256:d0', T0 + n * DAY);
+    }
+    const container = await scan(
+      'sha256:d7',
+      'sha256:d0',
+      T0 + 7 * DAY,
+      { result: { digest: 'sha256:d7', created: day(7), softwareVersion: '9.9.9' } },
+      {},
+    );
+
+    // d4 is the newest with two digests after it and three days of age.
+    expect(container.result?.digest).toBe('sha256:d4');
+    expect(container.result).not.toHaveProperty('indexDigest');
+    expect(container.result).not.toHaveProperty('created');
+    expect(container.result).not.toHaveProperty('softwareVersion');
+  });
+
+  test('adopts a target only while the registry still serves its manifest', async () => {
+    const probeManifest = vi.fn().mockResolvedValue(true);
+
+    const container = await runWeek({}, { probeManifest });
+
+    expect(probeManifest).toHaveBeenLastCalledWith('sha256:d3');
+    expect(container.result?.digest).toBe('sha256:d3');
+    expect(container.result?.channelMaturity).not.toHaveProperty('lagDegraded');
+  });
+
+  test.each([
+    ['a dropped manifest', () => vi.fn().mockResolvedValue(false)],
+    ['an unreachable registry', () => vi.fn().mockRejectedValue(new Error('ECONNRESET'))],
+  ])(
+    '%s falls back to the head under the hold gates and never applies an unaged head',
+    async (_label, makeProbe) => {
+      const container = await runWeek(
+        { updateDetectedAt: new Date(T0 + 6 * DAY).toISOString() },
+        { probeManifest: makeProbe() },
+      );
+
+      expect(container.result?.digest).toBe('sha256:d6');
+      expect(container.result?.channelMaturity).toMatchObject({
+        lagDegraded: true,
+        targetDigest: 'sha256:d6',
+        successors: 6,
+      });
+      expect(container.result?.channelMaturity).not.toHaveProperty('lag');
+      // d6 is under a day old against the 3 day gate, so the update stays held.
+      expect(isMaturityGatePending(container, T0 + 6 * DAY)).toBe(true);
+      expect(isMaturityGatePending(container, T0 + 9 * DAY)).toBe(false);
+    },
+  );
+
+  test('offers nothing while no digest qualifies, and says why', async () => {
+    await scan('sha256:d0', 'sha256:d0', T0);
+    const quiet = await scan('sha256:d2', 'sha256:d0', T0 + 4000);
+
+    expect(quiet.result?.digest).toBe('sha256:d0');
+    expect(quiet.result?.noUpdateReason).toContain('2 digests behind its head');
+    expect(quiet.updateAvailable).toBe(false);
+  });
+
+  test('a cold start keeps the head as the candidate, held by its evidence', async () => {
+    const container = await scan('sha256:d1', 'sha256:unseen', T0);
+
+    expect(container.result?.digest).toBe('sha256:d1');
+    expect(container.result?.channelMaturity).toMatchObject({ lag: true, coldStart: true });
+    expect(container.result).not.toHaveProperty('noUpdateReason');
+  });
+
+  test('the age fallback adopts an aged head without probing a manifest the tag still serves', async () => {
+    const probeManifest = vi.fn().mockResolvedValue(true);
+    const policy = {
+      maturitySkipReleases: 2,
+      maturityMinAgeDays: 3,
+      maturityReleaseFallbackDays: 5,
+    };
+    await scan('sha256:d0', 'sha256:d0', T0);
+    await scan('sha256:d1', 'sha256:d0', T0 + DAY, { updatePolicy: policy });
+    const container = await scan(
+      'sha256:d1',
+      'sha256:d0',
+      T0 + 10 * DAY,
+      { updatePolicy: policy },
+      { probeManifest },
+    );
+
+    expect(container.result?.digest).toBe('sha256:d1');
+    expect(container.result?.channelMaturity).toMatchObject({
+      lag: true,
+      targetDigest: 'sha256:d1',
+    });
+    expect(probeManifest).not.toHaveBeenCalled();
+  });
+
+  test('lag evidence is dropped and the head restored when the label is removed', async () => {
+    const container = await runWeek({ labels: {} });
+
+    expect(container.result?.digest).toBe('sha256:d6');
+    expect(container.result?.channelMaturity).not.toHaveProperty('lag');
   });
 });

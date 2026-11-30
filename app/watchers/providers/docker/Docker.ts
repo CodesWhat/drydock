@@ -133,6 +133,7 @@ import {
   type FindNewVersionOptions,
   findNewVersion as findNewVersionState,
   normalizeContainer,
+  probeManifestDigest,
 } from './image-comparison.js';
 import {
   ddDisplayIcon,
@@ -1686,6 +1687,11 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     parsedImage: Parameters<typeof getMatchingImgsetConfigurationState>[0],
   ) {
     return getMatchingImgsetConfigurationState(parsedImage, this.configuration.imgset);
+  }
+
+  /** Whether the registry still serves the manifest `digest` (a lag target a tag has moved off). */
+  async probeChannelManifest(container: Container, digest: string): Promise<boolean> {
+    return probeManifestDigest(container, digest);
   }
 
   /**

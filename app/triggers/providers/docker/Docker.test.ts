@@ -2524,6 +2524,44 @@ test('getNewImageFullName should use tag value for digest updates', () => {
   expect(result).toBe('my-registry/test/test:nginx-prod');
 });
 
+test('getNewImageFullName pulls the lag target by digest instead of the moving tag', () => {
+  const mockRegistry = {
+    getImageFullName: vi.fn(
+      (image, tagOrDigest) => `${image.registry.url}/${image.name}:${tagOrDigest}`,
+    ),
+  };
+  const lagContainer = {
+    image: {
+      name: 'test/test',
+      tag: { value: 'beta' },
+      registry: { url: 'my-registry' },
+    },
+    result: { digest: 'sha256:target', channelMaturity: { lag: true } },
+    updateKind: { kind: 'digest', remoteValue: 'sha256:target' },
+  };
+
+  docker.getNewImageFullName(mockRegistry, lagContainer);
+
+  expect(mockRegistry.getImageFullName).toHaveBeenCalledWith(lagContainer.image, 'sha256:target');
+});
+
+test('getNewImageFullName keeps pulling the tag for a channel container without lag', () => {
+  const mockRegistry = {
+    getImageFullName: vi.fn(
+      (image, tagOrDigest) => `${image.registry.url}/${image.name}:${tagOrDigest}`,
+    ),
+  };
+  const holdContainer = {
+    image: { name: 'test/test', tag: { value: 'beta' }, registry: { url: 'my-registry' } },
+    result: { digest: 'sha256:head', channelMaturity: { lag: false } },
+    updateKind: { kind: 'digest', remoteValue: 'sha256:head' },
+  };
+
+  expect(docker.getNewImageFullName(mockRegistry, holdContainer)).toBe(
+    'my-registry/test/test:beta',
+  );
+});
+
 test('getNewImageFullName should use remote digest for digest-pinned updates', () => {
   const mockRegistry = {
     getImageFullName: vi.fn(

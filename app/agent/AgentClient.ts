@@ -1440,7 +1440,16 @@ export class AgentClient {
     // Channel history is the controller's. An agent reports the head digest it saw; the
     // policy that decides whether to count it is the controller's stored one.
     try {
-      applyChannelMaturity(container, { updatePolicy: existing?.updatePolicy });
+      if (container.error === undefined) {
+        const pending = applyChannelMaturity(container, { updatePolicy: existing?.updatePolicy });
+        if (pending !== undefined) {
+          await pending;
+        }
+      } else if (container.result) {
+        // The agent's scan failed, so it observed no head digest this cycle, and the evidence it
+        // sent was counted against its own store, not the controller's.
+        delete container.result.channelMaturity;
+      }
     } catch (error: unknown) {
       this.log.warn(
         `Unable to record channel digest history for ${sanitizeLogParam(container.name)} (${getErrorMessage(error)})`,
