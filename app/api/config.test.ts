@@ -538,6 +538,42 @@ describe('Config Router', () => {
   );
 
   test.each(['/', '/:section'])(
+    'redacts GitLab pipeline variable values under ordinary names: %s',
+    (route) => {
+      Object.assign(mockDdEnvVars, {
+        DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_STAGING_DEPLOY: 'gitlab-variable-sentinel',
+        DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_REGION: 'gitlab-variable-sentinel-2',
+        DD_NOTIFICATION_GITLABPIPELINE_CI_REF: 'release-branch',
+      });
+      configRouter.init();
+      const res = createResponse();
+      getHandler(route)({ params: { section: 'notification' } }, res);
+      expect(res.status).toHaveBeenCalledWith(200);
+      const serialized = JSON.stringify(res.json.mock.calls[0][0]);
+      expect(serialized).not.toContain('gitlab-variable-sentinel');
+      expect(serialized).toContain('release-branch');
+      expect(serialized).toContain('"staging"');
+    },
+  );
+
+  test.each(['/', '/:section'])(
+    'redacts GitLab pipeline variables under a mixed-case provider or collection segment: %s',
+    (route) => {
+      Object.assign(mockDdEnvVars, {
+        DD_NOTIFICATION_GitlabPipeline_CI_VARIABLES_FOO: 'gitlab-segment-sentinel-a',
+        DD_NOTIFICATION_GITLABPIPELINE_CI_VariAbles_BAR: 'gitlab-segment-sentinel-b',
+        DD_NOTIFICATION_gitlabPIPELINE_CI_VARIABLES_BAZ: 'gitlab-segment-sentinel-c',
+      });
+      configRouter.init();
+      const res = createResponse();
+      getHandler(route)({ params: { section: 'notification' } }, res);
+      expect(res.status).toHaveBeenCalledWith(200);
+      const serialized = JSON.stringify(res.json.mock.calls[0][0]);
+      expect(serialized).not.toContain('gitlab-segment-sentinel');
+    },
+  );
+
+  test.each(['/', '/:section'])(
     'redacts credentials embedded in an HTTP trigger proxy URL: %s',
     (route) => {
       Object.assign(mockDdEnvVars, {

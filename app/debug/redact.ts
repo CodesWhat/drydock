@@ -1,4 +1,8 @@
-import { hasUrlCredentials, isSensitiveEnvEntry } from '../api/container/shared.js';
+import {
+  hasUrlCredentials,
+  isGitlabPipelineVariableKey,
+  isSensitiveEnvEntry,
+} from '../api/container/shared.js';
 
 export const REDACTED_VALUE = '[REDACTED]';
 
@@ -81,6 +85,11 @@ function isSensitiveKey(key: string): boolean {
     return true;
   }
   if (tokens.some((token) => SENSITIVE_KEY_SEGMENTS.has(token))) {
+    return true;
+  }
+  // Case-independent: the loader accepts `..._VARIABLES_region` from the
+  // environment, and every pipeline variable is masked whatever it is named.
+  if (isGitlabPipelineVariableKey(key)) {
     return true;
   }
   if (!isEnvStyleKey(key)) {
