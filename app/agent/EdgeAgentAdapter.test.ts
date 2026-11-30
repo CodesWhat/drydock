@@ -4455,6 +4455,43 @@ describe('EdgeAgentAdapter — pending state frame budget', () => {
     await adapter.onDisconnect();
   });
 
+  test('a queued frame owns exactly its counted bytes instead of pinning the socket read it arrived in', async () => {
+    const { adapter, ws, client } = createAdapter();
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+
+    // ws hands out a view into the (up to 64 KiB) socket read the frame arrived in.
+    const frame = Buffer.from(
+      JSON.stringify({ type: 'dd:container_removed', data: { id: 'queued' } }),
+    );
+    const socketRead = Buffer.alloc(64 * 1024);
+    frame.copy(socketRead, 1024);
+    const view = socketRead.subarray(1024, 1024 + frame.byteLength);
+    expect(view.buffer.byteLength).toBe(64 * 1024);
+    ws.emit('message', view);
+
+    const held = [
+      ...(adapter as unknown as { pendingStateFrames: Set<Record<string, unknown>> })
+        .pendingStateFrames,
+    ];
+    expect(held).toHaveLength(2);
+    const queued = held[1].raw as Buffer;
+    expect(Buffer.isBuffer(queued)).toBe(true);
+    expect(queued.buffer).not.toBe(socketRead.buffer);
+    expect(queued.buffer.byteLength).toBe(queued.byteLength);
+    expect(queued.byteLength).toBe(held[1].bytes);
+
+    // Mutating the original read must not change what the FIFO later parses.
+    socketRead.fill(0);
+    blocked.finish();
+    const handleEvent = (client as unknown as { handleEvent: ReturnType<typeof vi.fn> })
+      .handleEvent;
+    await vi.waitFor(() => expect(handleEvent).toHaveBeenCalledTimes(1));
+    await adapter.onDisconnect();
+  });
+
   test('a queued frame does not keep its parsed payload alive while it waits', async () => {
     v8.setFlagsFromString('--expose-gc');
     const gc = vm.runInNewContext('gc') as () => void;

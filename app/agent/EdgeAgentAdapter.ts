@@ -162,6 +162,18 @@ function getRawFrameByteLength(raw: unknown): number {
   return Buffer.isBuffer(raw) ? raw.byteLength : Buffer.byteLength(String(raw));
 }
 
+// ws delivers a message as a view into the socket read it arrived in (up to
+// ~64 KiB), so keeping the view alive pins the whole read. Copy into an
+// ArrayBuffer sized to the frame (Buffer.from(buf) can land in the shared pool)
+// so the retained heap is exactly the counted bytes.
+function copyRawFrame(raw: unknown): unknown {
+  if (!Buffer.isBuffer(raw)) {
+    return raw;
+  }
+  const copy = Uint8Array.prototype.slice.call(raw) as Uint8Array;
+  return Buffer.from(copy.buffer, copy.byteOffset, copy.byteLength);
+}
+
 export interface EdgeAgentAdapterOptions {
   keyId?: string;
   capabilities?: string[];
@@ -428,10 +440,13 @@ export class EdgeAgentAdapter {
   private enqueueOrderedFrame(type: string, raw: unknown): Promise<void> {
     // The parsed object was only needed to route and validate the frame; the
     // queue keeps the raw bytes so retained heap equals counted bytes.
-    const pending = this.admitStateFrame(type, raw, getRawFrameByteLength(raw));
+    const bytes = getRawFrameByteLength(raw);
+    const pending = this.admitStateFrame(type, raw, bytes);
     if (!pending) {
       return Promise.resolve();
     }
+    // Copy only once admitted: a refused frame is dropped with its connection.
+    pending.raw = copyRawFrame(raw);
     const frameTask = this.orderedStateFrameChain.then(async () => {
       // A frame admitted just before teardown has had its payload released
       // by onDisconnect(), so it is inert when it reaches the head of the queue.
