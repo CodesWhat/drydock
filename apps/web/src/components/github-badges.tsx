@@ -64,7 +64,7 @@ export async function GitHubBadges() {
     <div className="website-proof">
       <ul className="website-proof-stats" aria-label="Product facts">
         <li>
-          <b>23</b> registries
+          <b>27</b> registries
         </li>
         <li>
           <b>34</b> triggers
