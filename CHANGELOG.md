@@ -12,6 +12,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - The QA stack in `test/qa-compose.yml` now publishes its ports on `127.0.0.1` by default (set `DD_PLAYWRIGHT_BIND` to choose another address) and no longer ships fixed login credentials. `scripts/qa-credentials.mjs` generates a random password and hash for each launch, and the Playwright launcher and CI workflows load them before starting the stack. The stack also no longer enables the webhook API with the checked-in bearer value `test-token-12345`, which could trigger container updates without a login.
 - `test/qa-proxy-compose.yml` and `test/qa-traefik-compose.yml` get the same treatment: loopback-only ports (including the Traefik dashboard) and a per-launch admin hash from `scripts/qa-credentials.mjs` instead of the checked-in `admin` password.
+- `test/ci-compose.yml` (the stack `scripts/run-load-test.sh` starts) binds to `127.0.0.1` by default (`DD_LOAD_TEST_BIND` overrides) and takes a per-run admin hash and session secret instead of the checked-in `admin:password` login. The runner generates them with `scripts/qa-credentials.mjs` and hands Artillery a matching `DD_LOAD_TEST_AUTH_HEADER`. `test/migration-test-compose.yml` publishes its mock OIDC provider and both controllers on `127.0.0.1` by default (`DD_MIGRATION_BIND` overrides).
 
 ## [1.9.0-rc.2] - 2026-11-29
 

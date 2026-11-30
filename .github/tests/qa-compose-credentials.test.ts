@@ -90,6 +90,74 @@ describe.each(['test/qa-proxy-compose.yml', 'test/qa-traefik-compose.yml'])(
   },
 );
 
+describe('migration test stack', () => {
+  const migration = yaml.parse(read('test/migration-test-compose.yml')) as QaCompose;
+
+  test('publishes no host port on every interface', () => {
+    // The drydock service mounts the Docker socket read-write as root and signs
+    // in through mock-oidc, which issues a login for any username, so both
+    // published ports must stay on the loopback address.
+    const wildcard = Object.entries(migration.services).flatMap(([name, service]) =>
+      (service.ports ?? [])
+        .filter((port) => port.replaceAll(/\$\{[^}]*\}/gu, 'v').split(':').length < 3)
+        .map((port) => `${name}: ${port}`),
+    );
+    expect(wildcard).toEqual([]);
+  });
+
+  test('defaults every published port to loopback', () => {
+    const ports = Object.values(migration.services).flatMap((service) => service.ports ?? []);
+    expect(ports.length).toBeGreaterThan(0);
+    for (const port of ports) {
+      expect(port).toMatch(/^\$\{DD_MIGRATION_BIND:-127\.0\.0\.1\}:/u);
+    }
+  });
+});
+
+describe('load-test stack', () => {
+  const ci = yaml.parse(read('test/ci-compose.yml')) as QaCompose;
+  const ciDrydock = ci.services.drydock;
+  const ciEnv = (name: string) =>
+    ciDrydock.environment?.find((item) => item.startsWith(`${name}=`))?.slice(name.length + 1);
+
+  test('publishes the controller on loopback unless a bind address is chosen', () => {
+    // It mounts the Docker socket and runs as root, so a bare "3000:3000" would
+    // hand LAN hosts a controller.
+    expect(ciDrydock.ports).toEqual([
+      '${DD_LOAD_TEST_BIND:-127.0.0.1}:${DD_LOAD_TEST_PORT:-3000}:3000',
+    ]);
+  });
+
+  test('ships no checked-in password hash or session secret', () => {
+    const source = read('test/ci-compose.yml');
+    expect(source).not.toMatch(/argon2id\$\$/u);
+    expect(source).not.toContain('ci-load-test-secret');
+  });
+
+  test.each([
+    ['DD_AUTH_BASIC_ADMIN_HASH', 'DD_LOAD_TEST_ADMIN_HASH'],
+    ['DD_SESSION_SECRET', 'DD_LOAD_TEST_SESSION_SECRET'],
+  ])('%s comes from the per-run %s and refuses to start without it', (name, variable) => {
+    expect(ciEnv(name)).toMatch(new RegExp(`^\\$\\{${variable}:\\?[^}]+\\}$`, 'u'));
+  });
+
+  test('the Artillery configs and processor carry no checked-in login', () => {
+    for (const file of ['test/test.yml', 'test/test-behavior.yml']) {
+      expect(read(file)).not.toContain('YWRtaW46cGFzc3dvcmQ=');
+      expect(read(file)).toContain('$processEnvironment.DD_LOAD_TEST_AUTH_HEADER');
+    }
+    expect(read('test/load-test.processor.cjs')).not.toContain('YWRtaW46cGFzc3dvcmQ=');
+  });
+
+  test('the runner generates credentials before it touches the stack', () => {
+    const script = read('scripts/run-load-test.sh');
+    const generate = script.indexOf('qa-credentials.mjs');
+    expect(generate).toBeGreaterThan(-1);
+    expect(generate).toBeLessThan(script.indexOf('-f "${COMPOSE_FILE}" up'));
+    expect(script).not.toContain('admin:password');
+  });
+});
+
 describe('QA credential consumers', () => {
   test('the Playwright helpers carry no fallback password', () => {
     const helpers = read('e2e/playwright/helpers/test-helpers.ts');
