@@ -12,6 +12,47 @@ import { scoped } from './route-scopes.js';
 const router = express.Router();
 const log = logger.child({ component: 'server' });
 
+// Read-scoped clients can call GET /api/v1/server, so the response is built from
+// this allowlist instead of the internal configuration object. A field added to
+// the server schema stays private until it is listed here on purpose.
+const PUBLIC_SERVER_SETTING_KEYS = [
+  'enabled',
+  'port',
+  'cors',
+  'compression',
+  'ui',
+  'feature',
+  'cookie',
+  'trustproxy',
+  'session',
+  'ratelimit',
+] as const;
+
+function pickPublicServerSettings(serverConfig: Record<string, any>) {
+  const settings: Record<string, unknown> = {};
+  for (const key of PUBLIC_SERVER_SETTING_KEYS) {
+    if (serverConfig[key] !== undefined) {
+      settings[key] = serverConfig[key];
+    }
+  }
+  const { tls, metrics } = serverConfig;
+  if (tls !== undefined) {
+    // Key and cert are filesystem paths or PEM material: never returned.
+    settings.tls =
+      tls && typeof tls === 'object'
+        ? (({ key, cert, ...safeTlsConfig }) => safeTlsConfig)(tls)
+        : tls;
+  }
+  if (metrics !== undefined) {
+    // The dedicated scrape bearer is reusable at /metrics, so only report that one is set.
+    settings.metrics = {
+      auth: metrics?.auth,
+      tokenConfigured: typeof metrics?.token === 'string' && metrics.token.length > 0,
+    };
+  }
+  return settings;
+}
+
 /**
  * Get store infos.
  * @param req
@@ -21,16 +62,10 @@ async function getServer(req, res) {
   const serverConfig = getServerConfiguration();
   const webhookConfig = getWebhookConfiguration();
   const curlHealthcheckOverride = await getCurlHealthcheckOverrideCompatibility();
-  const { tls, ...serverConfigWithoutTls } = serverConfig;
-  const sanitizedTlsConfig =
-    tls && typeof tls === 'object'
-      ? (({ key, cert, ...safeTlsConfig }) => safeTlsConfig)(tls)
-      : tls;
 
   res.status(200).json({
     configuration: {
-      ...serverConfigWithoutTls,
-      tls: sanitizedTlsConfig,
+      ...pickPublicServerSettings(serverConfig),
       webhook: {
         enabled: webhookConfig.enabled,
       },

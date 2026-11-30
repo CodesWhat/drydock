@@ -149,6 +149,55 @@ describe('Server Router', () => {
     expect(payload.configuration.tls).not.toHaveProperty('cert');
   });
 
+  test('should not disclose the dedicated Prometheus scrape credential to read-scoped clients', async () => {
+    const { getServerConfiguration } = await import('../configuration/index.js');
+    const sentinel = 'sentinel-scrape-credential-0123456789';
+    vi.mocked(getServerConfiguration).mockReturnValueOnce({
+      port: 3000,
+      cors: {},
+      enabled: true,
+      feature: { delete: true },
+      tls: {},
+      metrics: { auth: true, token: sentinel },
+      unexpectedSecret: sentinel,
+    });
+    const router = serverRouter.init();
+
+    const routeHandler = router.get.mock.calls[0][1];
+    const mockRes = {
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn(),
+    };
+
+    await routeHandler({}, mockRes);
+
+    const payload = mockRes.json.mock.calls[0][0];
+    expect(JSON.stringify(payload)).not.toContain(sentinel);
+    expect(payload.configuration.metrics).toEqual({ auth: true, tokenConfigured: true });
+  });
+
+  test('should report no dedicated metrics credential when none is configured', async () => {
+    const { getServerConfiguration } = await import('../configuration/index.js');
+    vi.mocked(getServerConfiguration).mockReturnValueOnce({
+      port: 3000,
+      enabled: true,
+      tls: {},
+      metrics: { auth: false, token: '' },
+    });
+    const router = serverRouter.init();
+
+    const routeHandler = router.get.mock.calls[0][1];
+    const mockRes = {
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn(),
+    };
+
+    await routeHandler({}, mockRes);
+
+    const payload = mockRes.json.mock.calls[0][0];
+    expect(payload.configuration.metrics).toEqual({ auth: false, tokenConfigured: false });
+  });
+
   test('should preserve non-object tls values as-is', async () => {
     const { getServerConfiguration } = await import('../configuration/index.js');
     vi.mocked(getServerConfiguration).mockReturnValueOnce({

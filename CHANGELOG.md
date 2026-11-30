@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- The server settings API (`GET /api/v1/server`) no longer returns the `DD_SERVER_METRICS_TOKEN` value. It now returns only `metrics.tokenConfigured`, and the response is built from an allowlist of settings. The UI offline cache moves to a new storage version and drops previously cached server settings. If the metrics token was ever exposed to read-scoped users or browsers, rotate it.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
