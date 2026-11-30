@@ -105,6 +105,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Portwing agent names stay bound to their key while that key is still valid. When the name registry was full, an offline agent's name could be evicted after 24 hours idle and then claimed by a different registered key. Eviction now only removes names whose owning key is revoked or unknown, and a full registry refuses new names with `registry-full` instead.
 - A single Portwing key can no longer fill the whole agent name registry. Names bound to a valid key never expire, so one compromised or churning key could take every slot and lock other agents out of new names. Each key is now capped at 100 bound names. At the cap it can only reuse its own oldest name that has been idle for 24 hours and isn't connected, and otherwise new names are refused with `key-name-limit`.
 - A Portwing key at its name cap can still reconnect under a name it already owns, and key rotation handoffs don't count against the cap. Only brand-new names are limited, and other keys can still enroll new agents while one key sits at its cap.
+- The server settings API (`GET /api/v1/server`) no longer returns the `DD_SERVER_METRICS_TOKEN` value. It now returns only `metrics.tokenConfigured`, and the response is built from an allowlist of settings. The UI offline cache moves to a new storage version and drops previously cached server settings. If the metrics token was ever exposed to read-scoped users or browsers, rotate it.
 
 ## [1.9.0-rc.2] - 2026-11-29
 
