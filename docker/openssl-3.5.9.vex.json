@@ -171,6 +171,44 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "PEM_X509_INFO_read_bio_ex frees a caller-supplied stack on failure. The CA loaders in curl (lib/vtls/openssl.c) and OpenSSL (crypto/x509/by_file.c) pass a NULL stack, and Node uses PEM_read_bio_X509_AUX, so the existing-stack failure branch is never used. This statement covers the built-in image paths only. Operator-configured Command actions or explicitly trusted image hooks that run arbitrary programs are outside it. Only Alpine openssl, libssl3 and libcrypto3 3.5.9-r1 are covered; no other revision is. Reassess if the image adds an OpenSSL consumer or the package revision changes."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-35190"
+      },
+      "products": [
+        {
+          "@id": "pkg:apk/alpine/openssl@3.5.9-r1"
+        },
+        {
+          "@id": "pkg:apk/alpine/libssl3@3.5.9-r1"
+        },
+        {
+          "@id": "pkg:apk/alpine/libcrypto3@3.5.9-r1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "A TLS 1.3 server configured with Suite B can misbehave. Drydock never configures a TLS 1.3 server with Suite B. Node uses its own bundled OpenSSL, and the system libraries only serve git and curl clients. This statement covers the built-in image paths only. Operator-configured Command actions or explicitly trusted image hooks that run arbitrary programs are outside it. Only Alpine openssl, libssl3 and libcrypto3 3.5.9-r1 are covered; no other revision is. Reassess if the image adds an OpenSSL consumer or the package revision changes."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-95690"
+      },
+      "products": [
+        {
+          "@id": "pkg:apk/alpine/openssl@3.5.9-r1"
+        },
+        {
+          "@id": "pkg:apk/alpine/libssl3@3.5.9-r1"
+        },
+        {
+          "@id": "pkg:apk/alpine/libcrypto3@3.5.9-r1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "A DTLS flaw. The image has no DTLS use anywhere. This statement covers the built-in image paths only. Operator-configured Command actions or explicitly trusted image hooks that run arbitrary programs are outside it. Only Alpine openssl, libssl3 and libcrypto3 3.5.9-r1 are covered; no other revision is. Reassess if the image adds an OpenSSL consumer or the package revision changes."
     }
   ]
 }

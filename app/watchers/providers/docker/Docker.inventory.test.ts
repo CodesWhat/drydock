@@ -17,6 +17,7 @@ let docker: Docker;
 let list: ReturnType<typeof vi.fn>;
 let inspect: ReturnType<typeof vi.fn>;
 let imageInspect: ReturnType<typeof vi.fn>;
+let getImage: ReturnType<typeof vi.fn>;
 let unsubscribe: Array<() => void>;
 
 function summary(id = 'new', name = 'service') {
@@ -59,10 +60,11 @@ beforeEach(() => {
     Architecture: 'amd64',
     Os: 'linux',
   });
+  getImage = vi.fn(() => ({ inspect: imageInspect }));
   docker.dockerApi = {
     listContainers: list,
     getContainer: (id: string) => ({ inspect: () => inspect(id) }),
-    getImage: () => ({ inspect: imageInspect }),
+    getImage,
   } as unknown as Dockerode;
   vi.spyOn(docker, 'ensureRemoteAuthHeaders').mockResolvedValue(undefined);
   vi.spyOn(registry, 'getState').mockReturnValue({ registry: {}, watcher: {} } as ReturnType<
@@ -563,6 +565,18 @@ test('reports new image inspection failure and retains the last-known source inv
   const result = await docker.refreshInventory();
   expect(result.errors).toContainEqual({ phase: 'image', id: 'new', message: 'image unavailable' });
   expect(store.getContainer('known')).toBeDefined();
+});
+
+test('inspects a new container image by its ImageID when the summary carries one', async () => {
+  list.mockResolvedValue([{ ...summary(), ImageID: 'sha256:running-image-id' }]);
+  await docker.refreshInventory();
+  expect(getImage).toHaveBeenCalledWith('sha256:running-image-id');
+  expect(getImage).not.toHaveBeenCalledWith('nginx:1.0.0');
+});
+
+test('inspects a new container image by its Image name when the summary has no ImageID', async () => {
+  await docker.refreshInventory();
+  expect(getImage).toHaveBeenCalledWith('nginx:1.0.0');
 });
 
 test('skips Podman infrastructure rows without an image', async () => {

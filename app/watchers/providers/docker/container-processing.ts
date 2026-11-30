@@ -252,6 +252,16 @@ export async function watchContainer(
   }
 }
 
+/**
+ * A stored digest that equals the remote digest of an unchanged tag, which no
+ * local anchor could be matched against, is a false verdict from before the
+ * anchors were checked. Restoring it would keep the update showing forever.
+ */
+function withoutDigestVerdict(result: ContainerResult): ContainerResult {
+  const { digest: _digest, indexDigest: _indexDigest, ...rest } = result;
+  return rest;
+}
+
 async function runContainerWatch(
   container: Container,
   {
@@ -290,12 +300,17 @@ async function runContainerWatch(
     containerWithResult.result = comparison;
     const lookupError = comparison?.lookupError;
     if (lookupError !== undefined) {
+      const { unresolvedDigest } = comparison;
       delete comparison.lookupError;
+      delete comparison.unresolvedDigest;
       containerWithResult.error = { message: lookupError };
       // A failed lookup (e.g. digest watch) must not erase the last good verdict (#1590).
       // A newer tag found this cycle comes from the tag list and stands as is.
       if (previousResult !== undefined && comparison.tag === container.image.tag.value) {
-        containerWithResult.result = previousResult;
+        containerWithResult.result =
+          unresolvedDigest !== undefined && previousResult.digest === unresolvedDigest
+            ? withoutDigestVerdict(previousResult)
+            : previousResult;
       }
     }
     await enrichWithinBudget(containerWithResult, logContainer, watchSeq, isScanStale);

@@ -76,6 +76,19 @@ export async function resolveOperatorAccessLabels(
   }
 }
 
+/**
+ * The reference to inspect for a container's image. The summary `Image` is the
+ * tag the container was created with, so after a pull without a recreate it
+ * resolves to the newly pulled image rather than the one actually running.
+ * `ImageID` pins the running image; fall back to `Image` when it is absent.
+ * The image name is still parsed from `Image` / `Config.Image`.
+ */
+export function getInspectableImageRef(container: { Image: string; ImageID?: unknown }): string {
+  return typeof container.ImageID === 'string' && container.ImageID !== ''
+    ? container.ImageID
+    : container.Image;
+}
+
 interface ContainerSummaryWithImage {
   Image: string;
   Labels?: Record<string, string>;
@@ -94,11 +107,7 @@ export function getOperatorAccessLabels(
     log: { warn: (message: string) => void };
   },
 ): Promise<Record<string, string>> {
-  const imageRef =
-    typeof container.ImageID === 'string' && container.ImageID !== ''
-      ? container.ImageID
-      : container.Image;
-  return resolveOperatorAccessLabels(container.Labels || {}, imageRef, {
+  return resolveOperatorAccessLabels(container.Labels || {}, getInspectableImageRef(container), {
     getImage: (ref) => watcher.dockerApi.getImage(ref),
     warn: (message) => watcher.log.warn(message),
   });

@@ -3,7 +3,8 @@
 # This fails a PR into main whose title, body or commit messages hold a GitHub
 # closing keyword (the commits build the squash message).
 # A sync PR head has main as its first parent, so BASE..HEAD would walk all of
-# dev; there the guard scans only the sync commit's own message.
+# dev; there (same-repository heads only) the guard scans only the sync
+# commit's own message. The checker itself runs from the base commit.
 # `edited` re-runs it when the body is rewritten to clear the finding. Not a
 # required check, so it adds no required context on main.
 name: Closing Keywords Guard
@@ -41,21 +42,30 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           printf '%s\n' "${PR_TITLE}" > "${RUNNER_TEMP}/pr-title.txt"
           printf '%s\n' "${PR_BODY}" > "${RUNNER_TEMP}/pr-body.txt"
           # A dev -> main sync head is a merge whose first parent is the PR base.
           # BASE..HEAD would then walk every dev commit since the branch cut, so
-          # scan only the sync commit's own message.
+          # scan only the sync commit's own message. That shortcut is only for
+          # same-repository heads (only maintainers can push those, whatever
+          # the branch is called: release/, sync/ and others have all been
+          # used): a fork controls its commit topology, so a fork PR always
+          # gets the full BASE..HEAD scan.
           head_parents="$({ git rev-list --parents -n 1 "${HEAD_SHA}" || true; })"
           read -r -a head_parts <<< "${head_parents}"
           first_parent="$({ git rev-parse "${HEAD_SHA}^1" 2>/dev/null || true; })"
-          if [ "${#head_parts[@]}" -gt 2 ] && [ "${first_parent}" = "${BASE_SHA}" ]; then
+          if [ "${HEAD_REPO}" = "${GITHUB_REPOSITORY}" ] \
+            && [ "${#head_parts[@]}" -gt 2 ] && [ "${first_parent}" = "${BASE_SHA}" ]; then
             git log -1 --format=%B "${HEAD_SHA}" > "${RUNNER_TEMP}/pr-commits.txt"
           else
             git log --format=%B "${BASE_SHA}..${HEAD_SHA}" > "${RUNNER_TEMP}/pr-commits.txt"
           fi
-          node scripts/closing-keywords.mjs \
+          # Run the checker from the base commit, not the PR checkout, so the PR
+          # can't rewrite the rules it is judged by.
+          git show "${BASE_SHA}:scripts/closing-keywords.mjs" > "${RUNNER_TEMP}/closing-keywords.mjs"
+          node "${RUNNER_TEMP}/closing-keywords.mjs" \
             "PR title=${RUNNER_TEMP}/pr-title.txt" \
             "PR body=${RUNNER_TEMP}/pr-body.txt" \
             "PR commits=${RUNNER_TEMP}/pr-commits.txt"

@@ -1,6 +1,7 @@
 import { validate } from '../../../model/container.js';
 import { createContainerFixture } from '../../../test/helpers.js';
 import { watchContainer } from './container-processing.js';
+import { findNewVersion } from './image-comparison.js';
 import { enrichContainerWithReleaseNotes } from './release-notes-enrichment.js';
 
 const eventMocks = vi.hoisted(() => ({
@@ -12,7 +13,18 @@ const maturityGateWatchMocks = vi.hoisted(() => ({
   maybeEmitMaturityGateCleared: vi.fn().mockResolvedValue(false),
 }));
 
+const registryMocks = vi.hoisted(() => ({
+  getState: vi.fn(),
+}));
+
 vi.mock('../../../event/index.js', () => eventMocks);
+
+vi.mock('../../../registry/index.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../registry/index.js')>();
+  return { ...actual, getState: registryMocks.getState };
+});
+
+vi.mock('../../../tag/suggest.js', () => ({ suggest: vi.fn().mockReturnValue(null) }));
 
 vi.mock('../../../maturity/gate-watch.js', () => maturityGateWatchMocks);
 
@@ -243,6 +255,99 @@ describe('watchContainer lookup error handling (#1590)', () => {
       'no configured registry matches registry.example.com',
     );
     expect(report.container.result).toEqual({ tag: '1.3.0' });
+  });
+});
+
+describe('watchContainer digest lookup failure with unresolvable local anchors', () => {
+  // These run the real findNewVersion against a stubbed registry, so they cover
+  // handleDigestWatch clearing the remote digest when every anchor fails to normalize.
+  function mockEveryAnchorFailing() {
+    const getImageManifestDigest = vi
+      .fn()
+      .mockResolvedValueOnce({
+        digest: 'sha256:platform',
+        indexDigest: 'sha256:index-remote',
+        version: 2,
+      })
+      .mockRejectedValue(new Error('anchor manifest unknown'));
+    registryMocks.getState.mockReturnValue({
+      registry: {
+        registry: {
+          getTags: vi.fn().mockResolvedValue(['16-alpine']),
+          getImageManifestDigest,
+          normalizeImage: <T>(image: T) => image,
+        },
+      },
+    });
+  }
+
+  function createDigestWatchedContainer(result?: Record<string, unknown>) {
+    return createValidatedContainer({
+      image: {
+        id: 'image-123456789',
+        registry: { name: 'registry', url: 'https://hub' },
+        name: 'library/postgres',
+        tag: { value: '16-alpine', semver: true, tagPrecision: 'floating' },
+        digest: {
+          watch: true,
+          repo: 'sha256:anchor-a',
+          repoDigests: ['sha256:anchor-a', 'sha256:anchor-b'],
+          value: 'sha256:anchor-a',
+        },
+        architecture: 'amd64',
+        os: 'linux',
+      },
+      tagFamily: 'strict',
+      result,
+    });
+  }
+
+  test('a fresh container shows no update and carries the error when every anchor failed to normalize', async () => {
+    mockEveryAnchorFailing();
+    const container = createDigestWatchedContainer(undefined);
+    const dependencies = createDependencies(findNewVersion);
+
+    const report = await watchContainer(container, dependencies);
+
+    expect(report.container.error?.message).toBe('anchor manifest unknown');
+    expect(report.container.result?.digest).toBeUndefined();
+    expect(report.container.result?.indexDigest).toBeUndefined();
+    expect(report.container.updateAvailable).toBe(false);
+  });
+
+  test('a previous update verdict is kept when every anchor failed to normalize', async () => {
+    mockEveryAnchorFailing();
+    const previous = { tag: '16-alpine', digest: 'sha256:platform-newer' };
+    const container = createDigestWatchedContainer(previous);
+    const dependencies = createDependencies(findNewVersion);
+
+    const report = await watchContainer(container, dependencies);
+
+    expect(report.container.error?.message).toBe('anchor manifest unknown');
+    expect(report.container.result).toEqual(previous);
+    expect(report.container.updateAvailable).toBe(true);
+  });
+
+  test('a stored false digest verdict for an unchanged remote is dropped when every anchor failed to normalize', async () => {
+    mockEveryAnchorFailing();
+    // Stored by an earlier build: the remote platform digest of an unchanged image
+    // against a local digest.value that never normalized.
+    const previous = {
+      tag: '16-alpine',
+      digest: 'sha256:platform',
+      indexDigest: 'sha256:index-remote',
+    };
+    const container = createDigestWatchedContainer(previous);
+    const dependencies = createDependencies(findNewVersion);
+
+    const report = await watchContainer(container, dependencies);
+
+    expect(report.container.error?.message).toBe('anchor manifest unknown');
+    expect(report.container.result?.tag).toBe('16-alpine');
+    expect(report.container.result?.digest).toBeUndefined();
+    expect(report.container.result?.indexDigest).toBeUndefined();
+    expect(report.container.result).not.toHaveProperty('unresolvedDigest');
+    expect(report.container.updateAvailable).toBe(false);
   });
 });
 
