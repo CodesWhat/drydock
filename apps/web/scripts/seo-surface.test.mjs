@@ -24,22 +24,25 @@ test("sitemap lists only current docs and omits request-time lastmod", () => {
 test("sitemap dates docs pages from the build manifest, not the request", () => {
   const source = read("../src/app/sitemap.ts");
   assert.match(source, /seo-generated\.json/);
-  assert.match(
-    source,
-    /resolveLastModified\(page\.url, generated\.docsLastmod, generated\.builtAt\)/,
-  );
+  assert.match(source, /resolveLastModified\(page\.url, generated\.docsLastmod\)/);
+  assert.doesNotMatch(source, /builtAt/);
 });
 
-test("resolveLastModified prefers the git date and falls back to the build time", () => {
+test("resolveLastModified returns the git date, and nothing for an undated URL", () => {
   const manifest = { "/docs/v9/quickstart": "2026-02-02T00:00:00.000Z" };
   assert.equal(
-    resolveLastModified("/docs/v9/quickstart", manifest, "2026-04-04T00:00:00.000Z").toISOString(),
+    resolveLastModified("/docs/v9/quickstart", manifest)?.toISOString(),
     "2026-02-02T00:00:00.000Z",
   );
-  assert.equal(
-    resolveLastModified("/docs/v9/other", manifest, "2026-04-04T00:00:00.000Z").toISOString(),
-    "2026-04-04T00:00:00.000Z",
-  );
+  // A shallow clone or no git gives an empty manifest. Stamping the build time
+  // would move every URL on each deploy, so the lastmod is left out instead.
+  assert.equal(resolveLastModified("/docs/v9/other", manifest), undefined);
+  assert.equal(resolveLastModified("/docs/v9/quickstart", {}), undefined);
+});
+
+test("a docs page with no date has no lastModified key in the sitemap entry", () => {
+  const source = read("../src/app/sitemap.ts");
+  assert.match(source, /\.\.\.\(lastModified \? \{ lastModified \} : \{\}\)/);
 });
 
 test("the SEO artifacts are generated before dev, build and fumadocs, and stay out of git", () => {

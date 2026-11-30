@@ -9,17 +9,18 @@ import { source } from "@/lib/source";
 // Only the current docs version is listed. Archived versions stay reachable
 // but are not submitted, so they don't compete with the current pages. lastModified
 // comes from the build-time manifest (scripts/seo-artifacts.mjs): the git commit date
-// of each page's source mdx, or the build time when git history isn't available.
+// of each page's source mdx. When git history isn't usable (a shallow clone, no git)
+// the manifest has no dates and lastModified is left out, never stamped with the build time.
 const isCurrentDocsPage = (url: string) => url === DOCS_ROOT || url.startsWith(`${DOCS_ROOT}/`);
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const docPages = source
     .getPages()
     .filter((page) => isCurrentDocsPage(page.url))
-    .map((page) => ({
-      url: `${BASE_URL}${page.url}`,
-      lastModified: resolveLastModified(page.url, generated.docsLastmod, generated.builtAt),
-    }));
+    .map((page) => {
+      const lastModified = resolveLastModified(page.url, generated.docsLastmod);
+      return { url: `${BASE_URL}${page.url}`, ...(lastModified ? { lastModified } : {}) };
+    });
 
   const comparePages = getComparisonRouteSlugs().map((slug) => ({
     url: `${BASE_URL}/compare/${slug}`,
