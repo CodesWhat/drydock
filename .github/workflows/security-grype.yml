@@ -68,7 +68,10 @@ jobs:
       - name: Restore Grype policy from the PR base
         # Same rule as ci-verify.yml's grype-image: the PR supplies the
         # lockfiles under scan, not the policy that judges them.
-        if: github.event_name == 'pull_request'
+        # Fork PRs only: a same-repository PR comes from a maintainer, and it has
+        # to be able to land new triage policy (a VEX document or ignore rule) in
+        # the PR that clears a new finding, or the required check can't go green.
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BASE_REF: ${{ github.base_ref }}

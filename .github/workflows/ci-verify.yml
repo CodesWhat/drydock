@@ -337,7 +337,10 @@ jobs:
         # it. Replace the whole .github/codeql tree with the base commit's
         # (pull_request only; other events run already-trusted content). The
         # analyzed source stays at the PR revision.
-        if: github.event_name == 'pull_request'
+        # Fork PRs only: a same-repository PR comes from a maintainer, and it has
+        # to be able to land new triage policy (a VEX document or ignore rule) in
+        # the PR that clears a new finding, or the required check can't go green.
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BASE_REF: ${{ github.base_ref }}
@@ -1476,7 +1479,10 @@ jobs:
         # A PR must not carry the ignore rules and VEX statements used to judge
         # its own image. Restore .grype.yaml and docker/*.vex.json from the
         # base commit; the scanned image stays the one this PR built.
-        if: github.event_name == 'pull_request'
+        # Fork PRs only: a same-repository PR comes from a maintainer, and it has
+        # to be able to land new triage policy (a VEX document or ignore rule) in
+        # the PR that clears a new finding, or the required check can't go green.
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BASE_REF: ${{ github.base_ref }}

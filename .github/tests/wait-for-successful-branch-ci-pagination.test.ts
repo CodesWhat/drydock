@@ -34,11 +34,18 @@ type Run = {
   status: string;
   conclusion: string | null;
   html_url: string;
+  created_at?: string;
 };
 
 let nextId = 1;
-function run(event: string, conclusion: string | null, headSha = TARGET_SHA): Run {
+function run(
+  event: string,
+  conclusion: string | null,
+  headSha = TARGET_SHA,
+  createdAt?: string,
+): Run {
   return {
+    ...(createdAt ? { created_at: createdAt } : {}),
     id: nextId++,
     head_sha: headSha,
     event,
@@ -66,6 +73,11 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 echo "$url" >> "\${PAGES_DIR}/requests.log"
+case "$url" in
+  */commits/*)
+    if [ -f "\${PAGES_DIR}/commit.json" ]; then cp "\${PAGES_DIR}/commit.json" "$out"; else printf '{}' > "$out"; fi
+    exit 0 ;;
+esac
 page="\${url##*page=}"
 file="\${PAGES_DIR}/page-\${page}.json"
 if [ -f "$file" ]; then body="$(cat "$file")"; else body='{"workflow_runs":[]}'; fi
@@ -78,7 +90,11 @@ interface PollResult {
   requests: string[];
 }
 
-function poll(pages: Run[][], extraEnv: Record<string, string> = {}): PollResult {
+function poll(
+  pages: Run[][],
+  extraEnv: Record<string, string> = {},
+  commitDate?: string,
+): PollResult {
   const workdir = mkdtempSync(join(tmpdir(), 'wait-for-ci-pagination-'));
   try {
     const stubDir = join(workdir, 'bin');
@@ -92,6 +108,12 @@ function poll(pages: Run[][], extraEnv: Record<string, string> = {}): PollResult
         JSON.stringify({ total_count: 999, workflow_runs: runs }),
       );
     });
+    if (commitDate) {
+      writeFileSync(
+        join(pagesDir, 'commit.json'),
+        JSON.stringify({ commit: { committer: { date: commitDate } } }),
+      );
+    }
     const scriptPath = join(workdir, 'poll.sh');
     writeFileSync(scriptPath, pollStep?.run ?? 'exit 99');
 
@@ -125,7 +147,10 @@ function poll(pages: Run[][], extraEnv: Record<string, string> = {}): PollResult
 
     let requests: string[] = [];
     try {
-      requests = readFileSync(join(pagesDir, 'requests.log'), 'utf8').trim().split('\n');
+      requests = readFileSync(join(pagesDir, 'requests.log'), 'utf8')
+        .trim()
+        .split('\n')
+        .filter((url) => url.includes('/runs?'));
     } catch {
       requests = [];
     }
@@ -209,6 +234,83 @@ test('only push runs on the target SHA count, whatever page they are on', () => 
   ];
 
   const result = poll([pageOne, pageTwo]);
+
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain('Timed out waiting for successful');
+});
+
+// R1-02: runs for a SHA cannot predate its commit, so paging stops at the commit date
+// and a definitive failure is reported even when the history is deeper than max-pages.
+const COMMIT_DATE = '2026-11-20T12:00:00Z';
+const newerRun = (event: string, conclusion: string | null, headSha = TARGET_SHA) =>
+  run(event, conclusion, headSha, '2026-11-25T00:00:00Z');
+const olderFiller = (count: number) =>
+  Array.from({ length: count }, () =>
+    run('pull_request', 'success', 'f'.repeat(40), '2026-06-01T00:00:00Z'),
+  );
+const newerFiller = (count: number) =>
+  Array.from({ length: count }, () =>
+    run('pull_request', 'success', 'f'.repeat(40), '2026-11-26T00:00:00Z'),
+  );
+
+test('R1-02: reports a definitive failure even when the history is deeper than max-pages', () => {
+  const pageOne = [newerRun('push', 'failure'), ...newerFiller(PAGE_SIZE - 1)];
+  // Page two is entirely older than the commit, so nothing further down can match.
+  const result = poll(
+    [pageOne, olderFiller(PAGE_SIZE), olderFiller(PAGE_SIZE)],
+    { MAX_PAGES: '3' },
+    COMMIT_DATE,
+  );
+
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain('completed without success');
+  expect(result.stdout).not.toContain('Timed out waiting');
+  expect(result.requests).toHaveLength(2);
+});
+
+test('R1-02: stops at the commit date instead of reading every page', () => {
+  const result = poll(
+    [[newerRun('push', 'failure'), ...olderFiller(PAGE_SIZE - 1)], olderFiller(PAGE_SIZE)],
+    {},
+    COMMIT_DATE,
+  );
+
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain('completed without success');
+  expect(result.requests).toHaveLength(1);
+});
+
+test('R1-02: pages that are still newer than the commit keep the walk going', () => {
+  const result = poll(
+    [
+      [newerRun('push', 'failure'), ...newerFiller(PAGE_SIZE - 1)],
+      [newerRun('push', 'success'), ...newerFiller(PAGE_SIZE - 1)],
+    ],
+    {},
+    COMMIT_DATE,
+  );
+
+  expect(result.status).toBe(0);
+  expect(result.requests).toHaveLength(2);
+});
+
+test('R1-02: a day of grace keeps runs created slightly before the committer date in range', () => {
+  const justBefore = run('push', 'success', TARGET_SHA, '2026-11-19T18:00:00Z');
+  const result = poll(
+    [
+      [newerRun('push', 'failure'), ...newerFiller(PAGE_SIZE - 1)],
+      [justBefore, ...olderFiller(PAGE_SIZE - 1)],
+    ],
+    {},
+    COMMIT_DATE,
+  );
+
+  expect(result.status).toBe(0);
+});
+
+test('R1-02: without a readable commit date the walk is bounded by max-pages alone', () => {
+  const pageOne = [newerRun('push', 'failure'), ...olderFiller(PAGE_SIZE - 1)];
+  const result = poll([pageOne, olderFiller(PAGE_SIZE)], { MAX_PAGES: '2' });
 
   expect(result.status).toBe(1);
   expect(result.stdout).toContain('Timed out waiting for successful');

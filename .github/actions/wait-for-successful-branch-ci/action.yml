@@ -90,6 +90,25 @@ runs:
         max_pages="${MAX_PAGES:-30}"
         runs_file="${RUNNER_TEMP}/workflow-runs.json"
 
+        # A run for TARGET_SHA cannot predate the commit, and the listing is
+        # newest-first, so a page whose oldest run is older than the commit means
+        # nothing further down can match. That ends the walk early (usually on
+        # page one or two) and lets a definitive failure be reported even when the
+        # workflow has more than max-pages of history. A day of grace covers
+        # committer clock skew. Without a readable commit date the walk is bounded
+        # only by max-pages.
+        commit_file="${RUNNER_TEMP}/target-commit.json"
+        commit_cutoff=
+        if { curl -fsSL \
+            --connect-timeout 20 --max-time 60 --retry 3 --retry-max-time 180 --retry-all-errors \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            --output "${commit_file}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/commits/${TARGET_SHA}" || true; } 2>/dev/null; then
+          commit_cutoff="$({ jq -r '(.commit.committer.date // empty) | select(type == "string")
+            | (fromdateiso8601 - 86400) | todateiso8601' "${commit_file}" 2>/dev/null || true; })"
+        fi
+
         for attempt in $(seq 1 "${MAX_ATTEMPTS}"); do
           # Normal cuts only accept push-triggered runs: ci-verify.yml's push
           # trigger covers main only, so a main-HEAD SHA always has one to find.
@@ -132,6 +151,13 @@ runs:
               exhausted=true
               break
             fi
+            if [ -n "${commit_cutoff}" ]; then
+              oldest_created="$(echo "${runs_json}" | jq -r '[(.workflow_runs // [])[].created_at | select(type == "string")] | min // empty')"
+              if [ -n "${oldest_created}" ] && [[ "${oldest_created}" < "${commit_cutoff}" ]]; then
+                exhausted=true
+                break
+              fi
+            fi
             page=$((page + 1))
           done
 
@@ -144,7 +170,8 @@ runs:
             exit 0
           fi
 
-          # Only call the evidence failed once every page has been read: a
+          # Only call the evidence failed once every page that could hold this
+          # SHA has been read (short page, or one older than the commit): a
           # successful rerun may still be further down the listing.
           if [ "${exhausted}" = "true" ] && [ "${completed_count}" -gt 0 ] && [ "${in_progress_count}" -eq 0 ]; then
             echo "::error::${workflow_name} branch push runs for ${TARGET_SHA} completed without success."

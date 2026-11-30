@@ -69,12 +69,7 @@ describe('closing keywords guard commit range', () => {
       },
     }).trim();
 
-  const runStep = (
-    cwd: string,
-    baseSha: string,
-    headSha: string,
-    head: { repo?: string; ref?: string } = {},
-  ) => {
+  const runStep = (cwd: string, baseSha: string, headSha: string, head: { repo?: string } = {}) => {
     const runnerTemp = mkdtempSync(join(tmpdir(), 'ckg-run-'));
     execFileSync('bash', ['-eo', 'pipefail', '-c', commitScript], {
       cwd,
@@ -86,7 +81,6 @@ describe('closing keywords guard commit range', () => {
         BASE_SHA: baseSha,
         HEAD_SHA: headSha,
         HEAD_REPO: head.repo ?? 'CodesWhat/drydock',
-        HEAD_REF: head.ref ?? 'release/v1.9-rc2-main',
         GITHUB_REPOSITORY: 'CodesWhat/drydock',
       },
     });
@@ -139,22 +133,25 @@ describe('closing keywords guard commit range', () => {
   test('fork PR with sync topology still gets the full BASE..HEAD scan', () => {
     const { dir, main, sync } = makeSyncShape();
 
-    const text = runStep(dir, main, sync, {
-      repo: 'someone/drydock',
-      ref: 'release/v1.9-rc2-main',
-    });
+    const text = runStep(dir, main, sync, { repo: 'someone/drydock' });
     expect(text).toContain('Fixes #1');
     expect(text).toContain('Closes #2');
   });
 
-  test('same-repository branch outside the release promotion naming gets the full scan', () => {
+  test('R1-03: the shortcut does not depend on the head branch name', () => {
+    // sync/v1.8-rc15-source (#1587), sync/v1.8-tooling-support-closeout (#1594) and
+    // release/refresh-legacy-files-main (#1678) are real same-repo sync heads that a
+    // release/vX.Y-* allowlist would have sent to the full BASE..HEAD scan.
+    expect(guard?.env).not.toHaveProperty('HEAD_REF');
+    expect(guard?.run).not.toContain('HEAD_REF');
     const { dir, main, sync } = makeSyncShape();
 
-    const text = runStep(dir, main, sync, { ref: 'feat/v1.9-something' });
-    expect(text).toContain('Fixes #1');
+    const text = runStep(dir, main, sync);
+    expect(text).toContain('chore: sync dev');
+    expect(text).not.toMatch(/Fixes #1|Closes #2/);
   });
 
-  test('a release promotion branch that is not shaped like a sync gets the full scan', () => {
+  test('a same-repository head that is not shaped like a sync gets the full scan', () => {
     const { dir, commit } = makeRepo();
     const base = commit('chore: root');
     commit('fix: one\n\nFixes #7');
@@ -199,7 +196,6 @@ describe('closing keywords guard commit range', () => {
         BASE_SHA: base,
         HEAD_SHA: head,
         HEAD_REPO: 'someone/drydock',
-        HEAD_REF: 'fix/neuter',
         GITHUB_REPOSITORY: 'CodesWhat/drydock',
       };
       let status = 0;

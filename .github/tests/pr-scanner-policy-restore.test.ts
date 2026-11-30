@@ -26,6 +26,11 @@ function stepNamed(job: WorkflowJob | undefined, name: string): WorkflowStep {
   return step as WorkflowStep;
 }
 
+// R1-01: only fork PRs get restored policy. A same-repository PR is a maintainer's
+// and must be able to land new VEX documents or ignore rules in its own PR.
+const FORK_ONLY =
+  "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository";
+
 const codeqlRestore = () =>
   stepNamed(loadWorkflow(ciVerifyPath).jobs?.codeql, 'Restore CodeQL policy from the PR base');
 const imageRestore = () =>
@@ -85,7 +90,7 @@ describe('GHA-01 workflow wiring', () => {
     expect(names.indexOf('Restore CodeQL policy from the PR base')).toBeLessThan(
       names.indexOf('Initialize CodeQL'),
     );
-    expect(codeqlRestore().if).toBe("github.event_name == 'pull_request'");
+    expect(codeqlRestore().if).toBe(FORK_ONLY);
     expect(codeqlRestore().env).toMatchObject({
       BASE_SHA: '${{ github.event.pull_request.base.sha }}',
       BASE_REF: '${{ github.base_ref }}',
@@ -98,7 +103,7 @@ describe('GHA-01 workflow wiring', () => {
     expect(names.indexOf('Restore Grype policy from the PR base')).toBeLessThan(
       names.indexOf('Run Grype vulnerability scanner'),
     );
-    expect(imageRestore().if).toBe("github.event_name == 'pull_request'");
+    expect(imageRestore().if).toBe(FORK_ONLY);
     expect(stepNamed(job, 'Run Grype vulnerability scanner').env?.GRYPE_CONFIG).toBe(
       '${{ github.workspace }}/.grype.yaml',
     );
@@ -110,10 +115,19 @@ describe('GHA-01 workflow wiring', () => {
     expect(names.indexOf('Restore Grype policy from the PR base')).toBeLessThan(
       names.indexOf('Run Grype across the repository (npm lockfiles)'),
     );
-    expect(depsRestore().if).toBe("github.event_name == 'pull_request'");
+    expect(depsRestore().if).toBe(FORK_ONLY);
     expect(
       stepNamed(job, 'Run Grype across the repository (npm lockfiles)').env?.GRYPE_CONFIG,
     ).toBe('${{ github.workspace }}/.grype.yaml');
+  });
+
+  test('R1-01: all three restores skip same-repository PRs so maintainers can land new policy', () => {
+    for (const step of [codeqlRestore(), imageRestore(), depsRestore()]) {
+      expect(step.if).toContain(
+        'github.event.pull_request.head.repo.full_name != github.repository',
+      );
+      expect(step.if).not.toMatch(/\|\|/);
+    }
   });
 
   test('every VEX document .grype.yaml references lives where the restore step covers it', () => {
