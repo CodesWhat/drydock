@@ -44,7 +44,7 @@ interface AppendedContainerScanData {
   scannedAt: string;
 }
 
-export interface SecurityScanFailure {
+interface SecurityScanFailure {
   image: string;
   containerIds: string[];
   error: string;
