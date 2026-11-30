@@ -451,11 +451,13 @@ export async function init() {
   });
   const isRateLimited = (key: string) => !sharedLimiter.consume(key);
   // The Portwing gateway gets its own bucket so edge-agent connection churn and
-  // log-stream upgrades never spend each other's budget. Agents reconnect on a
-  // backoff, so this is looser per address than the shared limiter.
+  // log-stream upgrades never spend each other's budget. It is keyed by socket
+  // address, so a fleet behind one NAT or proxy shares it: 3000 per 15 minutes
+  // is three times the old shared ceiling, which leaves room for a few hundred
+  // agents reconnecting on a backoff. Failed hellos are budgeted separately.
   const portwingLimiter = createFixedWindowRateLimiter({
     windowMs: 15 * 60 * 1000,
-    max: 600,
+    max: 3000,
   });
   const isPortwingRateLimited = (key: string) => !portwingLimiter.consume(key);
   attachContainerLogStreamWebSocketServer({

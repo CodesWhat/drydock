@@ -854,6 +854,21 @@ test('release notes schema should accept http and https urls', () => {
   }
 });
 
+test.each([
+  'HTTPS://github.com/acme/service/releases/tag/v1.0',
+  'https://github.com/acme/service/releases/tag/v1.0-β',
+  'https://github.com/acme/service/releases/tag/v1 0',
+])('validate should strip stored release notes the schema would reject (%s)', (url) => {
+  const containerValidated = container.validate({
+    ...createValidContainer(),
+    currentReleaseNotes: releaseNotesWithUrl(url),
+    result: { tag: '1.1.0', releaseNotes: releaseNotesWithUrl(url) },
+  });
+
+  expect(containerValidated.currentReleaseNotes).toBeUndefined();
+  expect(containerValidated.result?.releaseNotes).toBeUndefined();
+});
+
 test('validate should strip release notes with a non-http url instead of failing to load', () => {
   const base = createValidContainer();
   const containerValidated = container.validate({

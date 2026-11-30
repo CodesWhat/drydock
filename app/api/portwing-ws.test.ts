@@ -4419,7 +4419,7 @@ describe('hello failure budget per address', () => {
     expect(frame.type).toBe('welcome');
   });
 
-  test('a failing hello from a spent address is closed as rate-limited', async () => {
+  test('a failing hello from a spent address closes with its real reject code', async () => {
     const { record, keyId } = signedRecord();
     const bundle = createGateway(record);
     for (let i = 0; i < PORTWING_HELLO_MAX_FAILURES_PER_ADDRESS; i += 1) {
@@ -4428,9 +4428,9 @@ describe('hello failure budget per address', () => {
 
     const ws = await failBadSignature(bundle, keyId);
 
-    const frame = JSON.parse(ws.sentMessages[0]) as { data: { code: string } };
-    expect(frame.data.code).toBe('rate-limited');
-    expect(ws.close).toHaveBeenCalledWith(1008, 'rate-limited');
+    expect(ws.close).toHaveBeenCalledWith(1008, 'bad-signature');
+    expect(ws.close).not.toHaveBeenCalledWith(1008, 'rate-limited');
+    expect(ws.sentMessages).toEqual([]);
   });
 
   test('parse-error and unknown-key closes are charged to the budget', async () => {
@@ -4457,7 +4457,8 @@ describe('hello failure budget per address', () => {
     ws.emit('message', 'not json');
     await new Promise((r) => setTimeout(r, 0));
 
-    expect(ws.close).toHaveBeenCalledWith(1008, 'rate-limited');
+    expect(ws.close).toHaveBeenCalledWith(1008, 'parse-error');
+    expect(ws.sentMessages).toEqual([]);
   });
 
   test('another address keeps its own budget', async () => {
@@ -4475,9 +4476,10 @@ describe('hello failure budget per address', () => {
     await new Promise((r) => setTimeout(r, 0));
 
     expect(ws.close).toHaveBeenCalledWith(1008, 'bad-signature');
+    expect(ws.sentMessages).not.toEqual([]);
   });
 
-  test('the pre-upgrade gate is keyed by the forwarded client when trust proxy is on', () => {
+  test('the pre-upgrade gate stays on the socket address even when trust proxy is on', () => {
     const isRateLimited = vi.fn(() => false);
     const mockWsServer = {
       handleUpgrade: vi.fn((_r: unknown, _s: unknown, _h: unknown, cb: (ws: MockWs) => void) =>
@@ -4496,7 +4498,7 @@ describe('hello failure budget per address', () => {
 
     gateway.handleUpgrade(request, createMockSocket() as unknown as Socket, Buffer.alloc(0));
 
-    expect(isRateLimited).toHaveBeenCalledWith('ip:192.0.2.77');
+    expect(isRateLimited).toHaveBeenCalledWith('ip:127.0.0.1');
   });
 
   test('the pre-upgrade gate ignores forwarded headers when trust proxy is off', () => {

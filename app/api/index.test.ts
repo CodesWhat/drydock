@@ -443,10 +443,16 @@ describe('API Index', () => {
 
     // Exhausting the Portwing bucket for one address leaves the log streams alone.
     let portwingLimited = false;
+    let admitted = 0;
     for (let i = 0; i < 100_000 && !portwingLimited; i += 1) {
       portwingLimited = portwingIsRateLimited('ip:203.0.113.5');
+      if (!portwingLimited) {
+        admitted += 1;
+      }
     }
     expect(portwingLimited).toBe(true);
+    // Never tighter than the shared 1000 per 15 minutes it used to sit behind.
+    expect(admitted).toBeGreaterThanOrEqual(1000);
     expect(logStreamIsRateLimited('ip:203.0.113.5')).toBe(false);
   });
 

@@ -536,14 +536,17 @@ export const containerReleaseNotesSchema = joi.object({
   provider: joi.string().valid('github', 'gitlab', 'gitea').required(),
 });
 
-const HTTP_URL_PATTERN = /^https?:\/\//i;
+const releaseNotesUrlSchema = containerReleaseNotesSchema.extract('url');
 
 function hasSafeReleaseNotesUrl(notes: unknown): boolean {
   if (!notes || typeof notes !== 'object') {
     return true;
   }
   const url = (notes as { url?: unknown }).url;
-  return typeof url !== 'string' || HTTP_URL_PATTERN.test(url);
+  if (url === undefined) {
+    return true;
+  }
+  return releaseNotesUrlSchema.validate(url).error === undefined;
 }
 
 /**

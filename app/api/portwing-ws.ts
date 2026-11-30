@@ -41,6 +41,7 @@ import {
 } from './portwing-enrollment.js';
 import {
   getClientRateLimitKey,
+  getDefaultRateLimitKey,
   isOriginAllowed,
   isSecureUpgradeRequest,
   type UpgradeRequest,
@@ -469,8 +470,8 @@ function sendErrorAndClose(
  *
  * The pre-upgrade limiter only counts connections. This is the other half:
  * parse errors, unknown keys and bad signatures are charged to the address that
- * sent them, and once an address has spent its budget those failures close as
- * rate-limited. The budget never refuses an upgrade or a hello that verifies,
+ * sent them, and once an address has spent its budget those failures close
+ * without an error frame. The budget never refuses an upgrade or a hello that verifies,
  * so one address spamming bad frames cannot lock out an agent behind the same
  * NAT or proxy.
  */
@@ -517,7 +518,7 @@ function chargeHelloFailure(clientKey: string, nowMs: number): void {
 /**
  * Close a hello that failed authentication-shaped checks (parse-error,
  * unknown-key, bad-signature) and charge it to the sender's address. A spent
- * address gets a rate-limited close instead of the specific code.
+ * address gets a bare close with the same code and no error frame.
  */
 function rejectUnauthenticatedHello(
   ws: WebSocketLike,
@@ -530,7 +531,9 @@ function rejectUnauthenticatedHello(
   const spent = isHelloFailureBudgetSpent(context.clientKey, nowMs);
   chargeHelloFailure(context.clientKey, nowMs);
   if (spent) {
-    sendErrorAndClose(ws, 'rate-limited', 'Too many failed hello attempts', 1008);
+    // Same terminal close code the agent already treats as final, without the
+    // error frame.
+    ws.close(closeCode, code);
     return;
   }
   sendErrorAndClose(ws, code, message, closeCode);
@@ -685,8 +688,13 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
       }
 
       // Step 3: Rate limit
+      // The connection gate is keyed on the socket address, never a forwarded
+      // header: with trust proxy on, a forged X-Forwarded-For could otherwise
+      // mint a fresh key per connection. The forwarded client is used only for
+      // the per-address failed-hello budget below.
+      const socketKey = getDefaultRateLimitKey(request as UpgradeRequest);
       const clientKey = getClientRateLimitKey(request as UpgradeRequest, serverConfiguration);
-      if (isRateLimited(clientKey)) {
+      if (isRateLimited(socketKey)) {
         writeUpgradeError(socket, 429, 'Too Many Requests');
         return;
       }
