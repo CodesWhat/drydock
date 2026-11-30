@@ -1838,7 +1838,22 @@ class Docker<
   }
 
   async buildHookConfig(container, context?, _runtimeContext?: unknown) {
-    return this.hookExecutor.resolveHookConfig(container, context);
+    return this.hookExecutor.resolveHookConfig(container, context, {
+      remoteWorkload: this.isRemoteWorkload(container),
+    });
+  }
+
+  /**
+   * True when the workload runs on an agent's host rather than this one: the
+   * container is agent-owned, or this trigger is the controller-side delegate
+   * of an agent. Anything this host executes or writes from such a workload's
+   * labels would be driven by the remote side.
+   */
+  isRemoteWorkload(container?: { agent?: unknown } | null): boolean {
+    return (
+      normalizeNonEmptyString(container?.agent) !== undefined ||
+      normalizeNonEmptyString(this.agent) !== undefined
+    );
   }
 
   recordAudit(action, container, status, details) {
@@ -2736,7 +2751,13 @@ class Docker<
             postPullHook,
           );
     /* v8 ignore next -- V8 mis-maps an import destructuring branch to this line */
-    if (updated && container.updateKind?.kind === 'tag') {
+    if (updated && container.updateKind?.kind === 'tag' && this.isRemoteWorkload(container)) {
+      // The compose file lives on the remote host, and its path and service
+      // come from labels the remote side reports. Never write a controller file.
+      logContainer.debug(
+        'Skipping compose file sync for a remote workload; the controller does not own its compose file',
+      );
+    } else if (updated && container.updateKind?.kind === 'tag') {
       await syncComposeFileTag({
         dockerApi: context.dockerApi,
         labels: context.currentContainerSpec?.Config?.Labels,
