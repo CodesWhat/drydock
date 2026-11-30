@@ -5,7 +5,18 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** [v1.7.1](/docs/v1.7/updates) is the stable maintenance release. v1.8.0-rc.17 is an opt-in testing candidate that fixes self-update through TCP watchers and socket proxies. Its soak begins when published; it is not v1.8 GA.</Callout>
+<Callout type="warn">**Current release status:** [v1.7.1](/docs/v1.7/updates) is the stable maintenance release. v1.8.0-rc.18 is an opt-in testing candidate with registry credential, approval and anonymous-access security fixes. Its soak begins when published; it is not v1.8 GA.</Callout>
+
+## v1.8.0-rc.18 Highlights - November 30, 2026
+
+<Callout type="warn">**Testing candidate, not v1.8 GA.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup migrates JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot; changes made only in SQLite do not carry back. Read [storage migration](/docs/configuration/storage#upgrade-from-json) first.</Callout>
+
+- **Registry credentials stay with their registry.** Scans, updates, rollbacks and backup restores only get a registry credential when the configured registry serves the image's own host and port. Private ECR authorization is only sent to an approved ECR host in the configured region, on every pull path.
+- **Registry URLs can't carry credentials.** Registry `url` options now reject a `user:password@` section, and URL credentials are stripped from logs, APIs and the browser cache. Move any embedded credential to the dedicated options and rotate it.
+- **Approved digests are held.** An update approved from the queue installs the digest that was approved, even if the tag moved afterwards.
+- **Anonymous access can't create lasting credentials.** API key creation, Edge agent key registration, configuration writes and the environment reveal endpoint now refuse anonymous requests. API keys can no longer write the `auth` section or command settings.
+- **Compose identity comes from the container.** Compose project and service labels baked into an image are ignored, and remote agent containers no longer run controller-side hooks or Compose file sync.
+- RC18 includes every rc.17 change below. See the [changelog](https://github.com/CodesWhat/drydock/blob/main/CHANGELOG.md) for the full list. Its soak starts at publication. For production, use [v1.7.1](/docs/v1.7/updates).
 
 ## v1.8.0-rc.17 Highlights - November 21, 2026
 
