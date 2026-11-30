@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import yaml from 'yaml';
 import { buildDependencyGraph, topologicalSort } from '../../../dependencies/dependency-graph.js';
+import { sanitizeLogParam } from '../../../log/sanitize.js';
 import {
   type Container,
   type ContainerImage,
@@ -10,6 +11,7 @@ import {
   LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE,
 } from '../../../model/container.js';
 import type Registry from '../../../registries/Registry.js';
+import { getPullAuthIfServed } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath, resolveConfiguredPathWithinBase } from '../../../runtime/paths.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
@@ -2148,7 +2150,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const watcher = this.getWatcher(container);
     const { dockerApi } = watcher;
     const registry = getState().registry[container.image.registry.name];
-    const auth = await registry.getAuthPull();
+    const auth = await getPullAuthIfServed(registry, container.image, () =>
+      logContainer.warn(
+        `Registry "${sanitizeLogParam(container.image.registry.name)}" does not serve the image registry; pulling without registry credentials`,
+      ),
+    );
     const newImage = this.getNewImageFullName(registry, container);
     return {
       dockerApi,

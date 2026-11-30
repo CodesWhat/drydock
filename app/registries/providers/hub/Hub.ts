@@ -110,11 +110,26 @@ class Hub extends Custom<HubRegistryConfiguration> {
   }
 
   getImageFullName(image: ContainerImage, tagOrDigest: string) {
-    let fullName = super.getImageFullName(image, tagOrDigest);
-    fullName = fullName.replaceAll('registry-1.docker.io/', '');
-    fullName = fullName.replaceAll('docker.io/', '');
-    fullName = fullName.replaceAll('library/', '');
-    return fullName;
+    // Strip only the Hub host and the `library/` namespace from the front. The
+    // image name is untrusted, so a segment inside it must not be rewritten or
+    // left to read as the registry host.
+    const hubPrefix = /^(?:registry-1\.docker\.io|index\.docker\.io|docker\.io)\//;
+    const fullName = super.getImageFullName(image, tagOrDigest);
+    const isHubReference = hubPrefix.test(fullName);
+    let reference = fullName.replace(hubPrefix, '');
+    if (isHubReference) {
+      reference = reference.replace(/^library\//, '');
+      const firstSegment = reference.split('/')[0];
+      if (
+        reference.includes('/') &&
+        (firstSegment.includes('.') || firstSegment.includes(':') || firstSegment === 'localhost')
+      ) {
+        // Hub namespaces never hold a dot or a port, so a name like this would
+        // be read as a registry host. Spell the Hub host out instead.
+        reference = `docker.io/${reference}`;
+      }
+    }
+    return reference;
   }
 
   async getImagePublishedAt(

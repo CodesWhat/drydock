@@ -1,5 +1,9 @@
 import type { Container, ContainerImage } from '../../model/container.js';
 import { buildImageReference } from '../../registries/image-reference.js';
+import {
+  referenceTargetsRegistry,
+  registryComponentServesImage,
+} from '../../registries/registry-binding.js';
 import { withTransientScanState } from '../../security/scan-state.js';
 import { getErrorMessage, getErrorStatusCode } from '../../util/error.js';
 
@@ -257,20 +261,6 @@ export function resolveCurrentImageScanTarget(
   return { displayImage, scanImage };
 }
 
-function registryComponentServesImage(
-  component: RegistryComponentLike,
-  image: ContainerImage,
-): boolean {
-  if (typeof component.match !== 'function') {
-    return false;
-  }
-  try {
-    return component.match(image) === true;
-  } catch {
-    return false;
-  }
-}
-
 export async function resolveContainerRegistryAuth(
   container: Container,
   registryState: Record<string, RegistryComponentLike>,
@@ -290,7 +280,18 @@ export async function resolveContainerRegistryAuth(
       // inventory and lookup mirrors can set the two independently, so only hand
       // the credential over when that component actually serves the deployment
       // registry. Anything it cannot vouch for scans anonymously.
-      if (!registryComponentServesImage(containerRegistry, container.image)) {
+      //
+      // `match` only looks at `registry.url`, but the scanner contacts the host of
+      // the final reference, which also carries `image.name`. A name that opens
+      // with a host-looking segment would send the credential to that host, so
+      // the reference has to land on the same host as the stored url too.
+      if (
+        !registryComponentServesImage(containerRegistry, container.image) ||
+        !referenceTargetsRegistry(
+          resolveContainerImageFullName(container, registryState),
+          container.image.registry.url,
+        )
+      ) {
         log.warn(
           `Registry "${sanitizeLogParam(
             container.image.registry.name,

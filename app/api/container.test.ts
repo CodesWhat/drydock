@@ -1386,7 +1386,7 @@ describe('Container Router', () => {
         trigger: {},
         registry: {
           hub: {
-            getImageFullName: vi.fn(() => 'my-registry/test/app:1.2.3'),
+            getImageFullName: vi.fn(() => 'my-registry.example/test/app:1.2.3'),
             getAuthPull: vi.fn(async () => ({ username: 'user', password: 'token' })),
             match: vi.fn(() => true),
           },
@@ -1395,7 +1395,7 @@ describe('Container Router', () => {
       storeContainer.getContainer.mockReturnValue({
         id: 'c1',
         image: {
-          registry: { name: 'hub', url: 'my-registry' },
+          registry: { name: 'hub', url: 'my-registry.example' },
           name: 'test/app',
           tag: { value: '1.2.3' },
         },
@@ -1407,7 +1407,7 @@ describe('Container Router', () => {
       await handler({ params: { id: 'c1' }, query: { format: 'spdx-json' } }, res);
       expect(mockGenerateImageSbom).toHaveBeenCalledWith(
         expect.objectContaining({
-          image: 'my-registry/test/app:1.2.3',
+          image: 'my-registry.example/test/app:1.2.3',
           auth: { username: 'user', password: 'token' },
           formats: ['spdx-json'],
         }),
@@ -1803,7 +1803,7 @@ describe('Container Router', () => {
         trigger: {},
         registry: {
           hub: {
-            getImageFullName: vi.fn((image, tag) => `my-registry/${image.name}:${tag}`),
+            getImageFullName: vi.fn((image, tag) => `my-registry.example/${image.name}:${tag}`),
             getAuthPull: vi.fn(async () => ({ username: 'user', password: 'token' })),
             match: vi.fn(() => true),
           },
@@ -1812,7 +1812,7 @@ describe('Container Router', () => {
       storeContainer.getContainer.mockReturnValue({
         id: 'c1',
         image: {
-          registry: { name: 'hub', url: 'my-registry' },
+          registry: { name: 'hub', url: 'my-registry.example' },
           name: 'test/app',
           tag: { value: '1.2.3' },
         },
@@ -1831,14 +1831,14 @@ describe('Container Router', () => {
       expect(mockBroadcastScanStarted).toHaveBeenCalledWith('c1');
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledWith(
         expect.objectContaining({
-          image: 'my-registry/test/app:1.2.3',
+          image: 'my-registry.example/test/app:1.2.3',
           auth: { username: 'user', password: 'token' },
         }),
       );
       expect(storeContainer.updateContainer).toHaveBeenCalledWith(
         expect.objectContaining({
           security: expect.objectContaining({
-            scan: { ...scanResult, image: 'my-registry/test/app:1.2.3' },
+            scan: { ...scanResult, image: 'my-registry.example/test/app:1.2.3' },
           }),
         }),
       );

@@ -14,6 +14,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Registry webhooks are now scoped to the provider that authenticated them. A payload only refreshes containers on that provider's registries, matched by registry host and repository path, so an equal repository path on another registry is no longer rechecked and no longer counted in the response.
 - A registry webhook for `acr`, `ecr` or `harbor` now only reaches the registries your configured components of that type serve, instead of every Azure, AWS or unclaimed host. A Harbor webhook no longer refreshes images on `lscr.io`, `gcr.io` or any other registry you didn't configure as Harbor.
 - Private ECR no longer matches a URL that only ends in an ECR hostname in its path or query, and ECR, DOCR, Mau and Trueforge registries keep their credentials for containers stored with the normalized `https://<host>/v2` URL.
+- A registry credential now only goes to the host the pull reference actually names. Docker Hub no longer lets a dotted first segment of an image name become the registry host (the reference is spelled `docker.io/<name>` instead), the scan credential check compares the final reference host against the stored registry URL, and a Docker or Compose update, preload or rollback no longer hands a component's pull credential to an image whose registry URL it doesn't serve. A lookup label that points a container at a credentialed registry no longer carries that registry's credential to the deploy host.
 
 ## [1.9.0-rc.2] - 2026-11-29
 

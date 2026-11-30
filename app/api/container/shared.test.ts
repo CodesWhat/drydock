@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import Acr from '../../registries/providers/acr/Acr.js';
 import Docr from '../../registries/providers/docr/Docr.js';
 import Ecr from '../../registries/providers/ecr/Ecr.js';
+import Hub from '../../registries/providers/hub/Hub.js';
 import {
   _resetContainerScanStateForTesting,
   beginContainerScan,
@@ -749,6 +750,60 @@ describe('resolveContainerRegistryAuth', () => {
       resolveContainerRegistryAuth(container, { broken: { getAuthPull, match } }, deps()),
     ).resolves.toBeUndefined();
     expect(getAuthPull).not.toHaveBeenCalled();
+  });
+
+  describe('hub credential and the final reference host', () => {
+    const makeHub = () => {
+      const hub = new Hub();
+      hub.configuration = {
+        url: 'https://registry-1.docker.io',
+        login: 'me',
+        password: 'hubsecret',
+      } as never;
+      return hub;
+    };
+    const hostileContainer = (url: string) =>
+      ({
+        id: 'c1',
+        image: {
+          registry: { name: 'hub.private', url },
+          name: 'evil.example.com/x',
+          tag: { value: '1.0' },
+        },
+      }) as never;
+
+    test('keeps the hub credential on a docker.io reference for a dotted first segment', async () => {
+      const hub = makeHub();
+      const registryState = { 'hub.private': hub };
+      const container = hostileContainer('docker.io');
+
+      expect(resolveContainerImageFullName(container, registryState)).toBe(
+        'docker.io/evil.example.com/x:1.0',
+      );
+      await expect(resolveContainerRegistryAuth(container, registryState, deps())).resolves.toEqual(
+        { username: 'me', password: 'hubsecret' },
+      );
+    });
+
+    test('withholds the credential when the reference host differs from the registry url host', async () => {
+      const getAuthPull = vi.fn(async () => ({ username: 'me', password: 'hubsecret' }));
+      const dependencies = deps();
+      const component = {
+        match: () => true,
+        getAuthPull,
+        // A component that does not anchor the host, like Hub used to.
+        getImageFullName: (image: { name: string }, tag: string) => `${image.name}:${tag}`,
+      };
+      const container = hostileContainer('https://registry-1.docker.io/v2');
+
+      await expect(
+        resolveContainerRegistryAuth(container, { 'hub.private': component }, dependencies),
+      ).resolves.toBeUndefined();
+      expect(getAuthPull).not.toHaveBeenCalled();
+      expect(dependencies.log.warn).toHaveBeenCalledWith(
+        expect.stringContaining('does not serve the image registry'),
+      );
+    });
   });
 
   test('returns undefined when no registry component is registered under the name', async () => {

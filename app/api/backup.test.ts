@@ -1669,6 +1669,55 @@ describe('Backup Router', () => {
       });
     });
 
+    test('should roll back without registry credentials when the named registry does not serve the image', async () => {
+      const handler = getHandler('post', '/:id/rollback');
+      const container = {
+        id: 'c1',
+        name: 'nginx',
+        watcher: 'local',
+        image: { registry: { name: 'hub', url: 'attacker.example' } },
+      };
+      const selectedBackup = {
+        id: 'b2',
+        containerName: 'nginx',
+        containerIdentityKey: '::local::nginx',
+        imageName: 'library/nginx',
+        imageTag: '1.25',
+      };
+      mockGetContainer.mockReturnValue(container);
+      mockGetBackup.mockReturnValue(selectedBackup);
+      const getAuthPull = vi.fn().mockResolvedValue({ username: 'u', password: 'p' });
+      const mockTrigger = {
+        type: 'docker',
+        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        pullImage: vi.fn().mockResolvedValue(undefined),
+        getCurrentContainer: vi.fn().mockResolvedValue({}),
+        inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
+        stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
+        recreateContainer: vi.fn().mockResolvedValue(undefined),
+      };
+      mockGetState.mockReturnValue({
+        trigger: { 'docker.default': mockTrigger },
+        registry: { hub: { getAuthPull, match: vi.fn(() => false) } },
+      });
+
+      const req = createMockRequest({ params: { id: 'c1' }, body: { backupId: 'b2' } });
+      const res = createMockResponse();
+      await handler(req, res);
+
+      expect(getAuthPull).not.toHaveBeenCalled();
+      expect(mockTrigger.pullImage).toHaveBeenCalledWith(
+        expect.anything(),
+        undefined,
+        expect.any(String),
+        expect.anything(),
+      );
+      expect(mockBackupLog.warn).toHaveBeenCalledWith(
+        expect.stringContaining('does not serve the image registry'),
+      );
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
     test('should return 500 when current container cannot be found in Docker', async () => {
       const handler = getHandler('post', '/:id/rollback');
       const container = {
