@@ -1441,27 +1441,25 @@ describe('Config Router', () => {
 
       // The identity section, spelled every way the engine resolves to `auth`:
       // an admin key must not leave an account behind that outlives the key.
-      test.each([
-        ['auth'],
-        ['AUTH'],
-        [' Auth '],
-        ['\tauth\n'],
-      ])('cannot write the %j section: 403 with the reason, nothing written or audited', async (section) => {
-        const res = await put(section, ADMIN_KEY);
+      test.each([['auth'], ['AUTH'], [' Auth '], ['\tauth\n']])(
+        'cannot write the %j section: 403 with the reason, nothing written or audited',
+        async (section) => {
+          const res = await put(section, ADMIN_KEY);
 
-        expect(res.status).toHaveBeenCalledWith(403);
-        expect(res.json).toHaveBeenCalledWith(API_KEY_AUTH_REFUSAL);
-        expect(mockWriteConfigurationSection).not.toHaveBeenCalled();
-        expect(mockRecordAuditEvent).not.toHaveBeenCalled();
-        expect(
-          validateOpenApiJsonResponse({
-            path: '/api/v1/config/{section}',
-            method: 'put',
-            statusCode: '403',
-            payload: (res.json as any).mock.calls[0][0],
-          }),
-        ).toEqual({ valid: true, errors: [] });
-      });
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(res.json).toHaveBeenCalledWith(API_KEY_AUTH_REFUSAL);
+          expect(mockWriteConfigurationSection).not.toHaveBeenCalled();
+          expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+          expect(
+            validateOpenApiJsonResponse({
+              path: '/api/v1/config/{section}',
+              method: 'put',
+              statusCode: '403',
+              payload: (res.json as any).mock.calls[0][0],
+            }),
+          ).toEqual({ valid: true, errors: [] });
+        },
+      );
 
       test('a key that holds every scope is refused as well', async () => {
         const res = await put('auth', {
@@ -1474,18 +1472,15 @@ describe('Config Router', () => {
         expect(mockWriteConfigurationSection).not.toHaveBeenCalled();
       });
 
-      test.each([
-        ['server'],
-        ['notification'],
-        ['registry'],
-        ['watcher'],
-        ['action'],
-      ])('still writes the %j section', async (section) => {
-        const res = await put(section, ADMIN_KEY);
+      test.each([['server'], ['notification'], ['registry'], ['watcher'], ['action']])(
+        'still writes the %j section',
+        async (section) => {
+          const res = await put(section, ADMIN_KEY);
 
-        expect(mockWriteConfigurationSection).toHaveBeenCalledWith(section, newAccount);
-        expect(res.status).toHaveBeenCalledWith(200);
-      });
+          expect(mockWriteConfigurationSection).toHaveBeenCalledWith(section, newAccount);
+          expect(res.status).toHaveBeenCalledWith(200);
+        },
+      );
 
       const COMMAND_REFUSAL = {
         error:
@@ -1518,22 +1513,25 @@ describe('Config Router', () => {
         ['security', { syft: { args: '["-o","x"]' } }],
         ['security', { grype: { args: '["-o","x"]' } }],
         ['security', { trivy_args: '--template x' }],
-      ])('cannot write %j with %j: 403 with the reason, nothing written or audited', async (section, body) => {
-        const res = await put(section, ADMIN_KEY, body);
+      ])(
+        'cannot write %j with %j: 403 with the reason, nothing written or audited',
+        async (section, body) => {
+          const res = await put(section, ADMIN_KEY, body);
 
-        expect(res.status).toHaveBeenCalledWith(403);
-        expect(res.json).toHaveBeenCalledWith(COMMAND_REFUSAL);
-        expect(mockWriteConfigurationSection).not.toHaveBeenCalled();
-        expect(mockRecordAuditEvent).not.toHaveBeenCalled();
-        expect(
-          validateOpenApiJsonResponse({
-            path: '/api/v1/config/{section}',
-            method: 'put',
-            statusCode: '403',
-            payload: (res.json as any).mock.calls[0][0],
-          }),
-        ).toEqual({ valid: true, errors: [] });
-      });
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(res.json).toHaveBeenCalledWith(COMMAND_REFUSAL);
+          expect(mockWriteConfigurationSection).not.toHaveBeenCalled();
+          expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+          expect(
+            validateOpenApiJsonResponse({
+              path: '/api/v1/config/{section}',
+              method: 'put',
+              statusCode: '403',
+              payload: (res.json as any).mock.calls[0][0],
+            }),
+          ).toEqual({ valid: true, errors: [] });
+        },
+      );
 
       test.each([
         ['action', { docker: { local: { prune: 'true' } } }],

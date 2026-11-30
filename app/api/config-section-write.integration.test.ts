@@ -439,23 +439,22 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
     // account into the file, and after the next restart that account signs in
     // with an authority the key never had. Whatever spelling the URL uses, the
     // engine must not see it.
-    test.each([
-      ['auth'],
-      ['AUTH'],
-      [' auth '],
-    ])('is refused the %j section with 403 and the file stays byte-identical', async (name) => {
-      const response = await put(name, NEW_ACCOUNT, adminKey);
+    test.each([['auth'], ['AUTH'], [' auth ']])(
+      'is refused the %j section with 403 and the file stays byte-identical',
+      async (name) => {
+        const response = await put(name, NEW_ACCOUNT, adminKey);
 
-      expect(response.status).toBe(403);
-      expect(response.body).toStrictEqual({
-        error:
-          'An API key cannot change the authentication configuration. Sign in with a user session and try again.',
-        details: { reason: 'api-key-auth-configuration' },
-      });
-      expectContract('403', response.body);
-      expect(audit).not.toHaveBeenCalled();
-      expectFileUntouched();
-    });
+        expect(response.status).toBe(403);
+        expect(response.body).toStrictEqual({
+          error:
+            'An API key cannot change the authentication configuration. Sign in with a user session and try again.',
+          details: { reason: 'api-key-auth-configuration' },
+        });
+        expectContract('403', response.body);
+        expect(audit).not.toHaveBeenCalled();
+        expectFileUntouched();
+      },
+    );
 
     // The same key could instead write a command action (a shell run as
     // drydock) or a scanner command, and rewrite the auth section from there.
