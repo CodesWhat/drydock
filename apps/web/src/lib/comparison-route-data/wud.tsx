@@ -27,7 +27,7 @@ Semver-aware updates|Yes|Yes|tie
 Container log viewer|None|Yes, with level filtering & auto-fetch|self
 Test framework|Jest|Vitest 4|self
 License|MIT|MIT|tie
-RBAC / multi-user roles|Yes (admin, read-write, read-only)|No, single-tier authenticated access|competitor
+RBAC / multi-user roles|Yes (admin, read-write, read-only)|No today. Planned for v1.9 (not yet in a release)|competitor
 One-shot CI mode|Yes (--fail-on-update exit code)|No|competitor
 Swarm / Kubernetes / Nomad watchers|Partial (watch-only except Nomad)|No|competitor
 Scoped API tokens|Yes|Yes|tie

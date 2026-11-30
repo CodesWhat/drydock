@@ -106,16 +106,18 @@ test("hero shows stable first and links the RC to its migration warning", () => 
   assert.match(siteConfig.SITE_CONFIG.version, /rc/);
 });
 
-test("homepage comparison swaps Portainer for WUD and takes its cells from the README matrix", () => {
+test("homepage comparison covers WUD, Arcane and Portainer with no archived tools", () => {
   const source = read("../src/components/compare-section.tsx");
-  assert.match(source, /const tools = \[SITE_CONFIG\.name, "WUD", "Diun", "Watchtower"\]/);
-  assert.doesNotMatch(source, /Portainer/);
+  assert.match(source, /const tools = \[SITE_CONFIG\.name, "WUD", "Arcane", "Portainer"\]/);
+  assert.doesNotMatch(source, /Watchtower|Diun/);
   assert.match(
     source,
-    /label: "Distributed agents",\s*drydock: "yes",\s*wud: "partial",\s*diun: "no",\s*watchtower: "partial"/,
+    /label: "Lifecycle hooks \(pre\/post\)",\s*drydock: "yes",\s*wud: "yes",\s*arcane: "partial",\s*portainer: "no"/,
   );
-  assert.match(source, /label: "RBAC \/ multi-user roles", drydock: "no", wud: "yes"/);
-  assert.match(source, /archived December 2025/);
+  assert.match(
+    source,
+    /label: "RBAC \/ multi-user roles \(Drydock: planned for v1\.9\)",\s*drydock: "no",\s*wud: "yes",\s*arcane: "yes",\s*portainer: "partial"/,
+  );
 });
 
 test("homepage comparison leaves migration and not-yet-supported detail to the comparison pages", () => {
