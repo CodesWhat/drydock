@@ -218,7 +218,7 @@ test('authenticate should set httpsAgent when insecure=true', async () => {
 });
 
 test('getAuthCredentials should return base64 creds when set in configuration', async () => {
-  custom.configuration.auth = 'dXNlcm5hbWU6cGFzc3dvcmQ=';
+  custom.configuration.auth = Buffer.from('username:password').toString('base64');
   expect(custom.getAuthCredentials()).toEqual('dXNlcm5hbWU6cGFzc3dvcmQ=');
 });
 
