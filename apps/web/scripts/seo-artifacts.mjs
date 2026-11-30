@@ -3,7 +3,7 @@
 // Build-time SEO artifacts. Runs after sync-docs and writes two gitignored files:
 //
 //   src/lib/seo-generated.json  per-page docs lastmod (from git commit dates of the
-//                               source mdx) plus the build time used as the fallback.
+//                               source mdx) plus the build time, which nothing reads.
 //   public/llms-full.txt        the current docs version as one plain-text file.
 //
 // Both are produced here rather than at request time so the sitemap route and the
@@ -220,10 +220,28 @@ function docsUrlForSource(relativePath, urlPrefix) {
 }
 
 /**
+ * Fetches the full history into a shallow clone so collectDocsLastmod can trust it. Vercel's
+ * git integration clones shallow, which would otherwise leave every docs URL undated.
+ * Returns true when the repo has full history afterwards, false when it can't be deepened
+ * (no git, no remote, offline), in which case lastmod is simply left out.
+ */
+export function deepenShallowClone(repoRoot) {
+  try {
+    if (git(repoRoot, ["rev-parse", "--is-shallow-repository"]).trim() === "false") {
+      return true;
+    }
+    git(repoRoot, ["fetch", "--quiet", "--unshallow"]);
+    return git(repoRoot, ["rev-parse", "--is-shallow-repository"]).trim() === "false";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Maps each docs URL to the ISO date of the newest commit that touched its source mdx
  * (the changelog page takes CHANGELOG.md's date). Returns {} when git history can't be
  * trusted: not a checkout, git missing, or a shallow clone, where every file would report
- * the boundary commit. The sitemap falls back to build time for any URL not in the map.
+ * the boundary commit. The sitemap leaves lastmod out for any URL not in the map.
  */
 export function collectDocsLastmod({ repoRoot, sourceDir, urlPrefix }) {
   let log;
@@ -275,7 +293,11 @@ export function generateSeoArtifacts({
   baseUrl,
   site,
   now = new Date(),
+  deepen = false,
 }) {
+  if (deepen) {
+    deepenShallowClone(repoRoot);
+  }
   const urlPrefix = `/docs/${version.slug}`;
   const docsLastmod = collectDocsLastmod({
     repoRoot,
@@ -322,12 +344,16 @@ async function run() {
     version: versions[0],
     baseUrl: BASE_URL,
     site: SITE_CONFIG,
+    // Vercel's checkout is shallow; deepen it so docs pages get real dates in production.
+    deepen: Boolean(process.env.VERCEL),
   });
   console.log(
     `Generated llms-full.txt (${result.pages} pages) and ${result.lastmod} docs lastmod dates`,
   );
   if (result.lastmod === 0) {
-    console.warn("No git history for docs lastmod; the sitemap will use the build time");
+    console.warn(
+      "No git history for docs lastmod; the sitemap will leave lastmod out of docs pages",
+    );
   }
 }
 

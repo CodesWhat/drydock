@@ -10,6 +10,7 @@ import {
   cleanMdxForText,
   collectDocPages,
   collectDocsLastmod,
+  deepenShallowClone,
   generateSeoArtifacts,
   parseFrontmatter,
 } from "./seo-artifacts.mjs";
@@ -315,6 +316,54 @@ test("collectDocsLastmod returns nothing for a shallow clone, where dates would 
     rmSync(origin, { recursive: true, force: true });
     rmSync(parent, { recursive: true, force: true });
   }
+});
+
+test("deepenShallowClone fetches full history so a shallow build checkout gets real dates", () => {
+  const origin = tempDir("seo-deepen-origin-");
+  const parent = tempDir("seo-deepen-clone-");
+  try {
+    initRepo(origin);
+    put(origin, "content/docs/current/index.mdx", DOC("Home"));
+    put(origin, "content/docs/current/other.mdx", DOC("Other"));
+    commit(origin, "first", "2026-01-01T00:00:00Z");
+    put(origin, "content/docs/current/index.mdx", DOC("Home", "Edit."));
+    commit(origin, "second", "2026-02-02T00:00:00Z");
+    const clone = join(parent, "clone");
+    git(parent, ["clone", "-q", "--depth", "1", `file://${origin}`, clone]);
+    const options = { repoRoot: clone, sourceDir: "content/docs/current", urlPrefix: "/docs/v9" };
+
+    assert.deepEqual(collectDocsLastmod(options), {});
+    assert.equal(deepenShallowClone(clone), true);
+    assert.deepEqual(collectDocsLastmod(options), {
+      "/docs/v9": "2026-02-02T00:00:00.000Z",
+      "/docs/v9/other": "2026-01-01T00:00:00.000Z",
+    });
+  } finally {
+    rmSync(origin, { recursive: true, force: true });
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("deepenShallowClone leaves a full checkout alone and reports an unusable one", () => {
+  const repo = tempDir("seo-deepen-full-");
+  const dir = tempDir("seo-deepen-nogit-");
+  try {
+    initRepo(repo);
+    put(repo, "a.txt", "a");
+    commit(repo, "first", "2026-01-01T00:00:00Z");
+    assert.equal(deepenShallowClone(repo), true);
+    assert.equal(deepenShallowClone(dir), false);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the generator no longer describes a build-time lastmod fallback", () => {
+  const source = readFileSync(new URL("./seo-artifacts.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /build time used as the fallback/u);
+  assert.doesNotMatch(source, /use the build time/u);
+  assert.doesNotMatch(source, /falls back to build time/u);
 });
 
 test("collectDocsLastmod returns nothing outside a git checkout", () => {
