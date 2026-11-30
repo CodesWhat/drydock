@@ -111,7 +111,7 @@ Authentication checks the whole chain too, not just the key presented. A key sto
 
 That's what makes a leaked automation key recoverable in one call. It also means a key minted by a human session — which has no parent — is never taken out by someone else's revocation.
 
-Open event streams go with it. A `/api/v1/events/ui` connection authenticates once and then stays open, so revoking a key closes every stream it or any of its children had running, and an expired key's streams are closed at the next send rather than delivered to. A stream can't outlive the credential that opened it, down to the event.
+Open streams go with it. A `/api/v1/events/ui` connection or a container or fleet stats stream (`/api/v1/containers/{id}/stats/stream`, `/api/v1/stats/summary/stream`) authenticates once and then stays open, so revoking a key closes every stream it or any of its children had running. An expired key's event stream is closed at the next send rather than delivered to, and a stats stream is closed within about 15 seconds of the key expiring. A stream can't outlive the credential that opened it.
 
 Two refusals go with it:
 

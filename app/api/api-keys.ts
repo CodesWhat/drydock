@@ -55,6 +55,7 @@ import type { PaginationLinks } from './pagination-links.js';
 import type { AuthenticatedPrincipal } from './principal.js';
 import { refuseRecoveryAssuranceSession } from './recovery-assurance.js';
 import { API_KEYS_MANAGE_SCOPE, API_SCOPES, hasApiKeyScope, scoped } from './route-scopes.js';
+import { closeStreamsForRevokedApiKeys } from './session-streams.js';
 import { closeSseClientsForRevokedApiKeys } from './sse.js';
 
 const router = express.Router();
@@ -485,8 +486,10 @@ function revokeKey(req: Request, res: Response): void {
 
   // An SSE stream authenticates once and then stays open, so revocation has to
   // reach the connections as well as the store. The whole cascade goes over,
-  // because a child's stream is just as dead as the parent's.
+  // because a child's stream is just as dead as the parent's. The stats streams
+  // keep no registry of their own, so they are closed through the shared one.
   closeSseClientsForRevokedApiKeys(result.revokedKeyIds);
+  closeStreamsForRevokedApiKeys(result.revokedKeyIds);
 
   res.status(200).json({
     keyId: result.keyId,
