@@ -353,8 +353,8 @@ drydock sends stdin the same way with `exec_input` (`execId`, base64 `data`) and
 | Clock skew window | ±60 seconds |
 | Nonce format | 32 lowercase hex characters |
 | Max frame payload | 16 MB |
-| Pending state frames per connection | 256 frames / 32 MiB |
-| Pending state frames across all edge connections | 128 MiB |
+| Pending state frames per connection | 4096 frames / 32 MiB |
+| Pending state frames across all edge connections | 128 MiB (the connection holding the most is closed first) |
 | Hello timeout | 30 seconds |
 | Ping interval / pong-miss threshold | 30 seconds / 2 missed cycles (60 s of silence) |
 

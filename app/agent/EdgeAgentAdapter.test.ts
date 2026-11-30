@@ -17,6 +17,7 @@ import { AgentResponseTooLargeError } from './AgentResponseTooLargeError.js';
 import { checkAgentVersion } from './agent-version-alerts.js';
 import {
   buildEdgeSentinelConfig,
+  DEFAULT_STATE_FRAME_BUDGET,
   EdgeAgentAdapter,
   type EdgeAgentAdapterOptions,
   type HelloMessage,
@@ -4346,6 +4347,110 @@ describe('EdgeAgentAdapter — pending state frame budget', () => {
     expect(polite.ws.close).not.toHaveBeenCalled();
     blocked.finish();
     await settle();
+  });
+
+  test('a shared-budget overflow evicts the heaviest holder, not the peer whose frame crossed it', async () => {
+    const shared = { maxBytes: 4096, maxGlobalBytes: 9000 };
+    const hostiles = ['a', 'b', 'c'].map((agentId) =>
+      createAdapter({ agentId: `hostile-${agentId}` }, { stateFrameBudget: shared }),
+    );
+    for (const hostile of hostiles) {
+      hostile.adapter.activate();
+      const blocked = blockComponentSync(hostile.client);
+      sendFrame(hostile.ws, 'dd:component_sync', { watchers: [], triggers: [] });
+      await vi.waitFor(() => expect(blocked.started()).toBe(true));
+      // Each hostile stays under its own cap but together they fill the shared budget.
+      sendFrame(hostile.ws, 'dd:container_sync', { containers: [{ id: 'h'.repeat(2800) }] });
+      expect(hostile.ws.close).not.toHaveBeenCalled();
+    }
+    const polite = createAdapter({ agentId: 'polite' }, { stateFrameBudget: shared });
+    polite.adapter.activate();
+
+    sendFrame(polite.ws, 'dd:container_sync', { containers: [{ id: 'p'.repeat(1000) }] });
+
+    expect(polite.ws.close).not.toHaveBeenCalled();
+    expect(
+      hostiles.filter((hostile) => vi.mocked(hostile.ws.close).mock.calls.length > 0),
+    ).toHaveLength(1);
+    await vi.waitFor(() =>
+      expect(
+        (polite.client as unknown as { handleContainerSync: ReturnType<typeof vi.fn> })
+          .handleContainerSync,
+      ).toHaveBeenCalledOnce(),
+    );
+    for (const hostile of hostiles) {
+      await hostile.adapter.onDisconnect();
+    }
+    await polite.adapter.onDisconnect();
+  });
+
+  test('the peer that crosses the shared budget is cut off when it is itself the heaviest holder', async () => {
+    const shared = { maxGlobalBytes: 6000 };
+    const light = createAdapter({ agentId: 'light' }, { stateFrameBudget: shared });
+    const heavy = createAdapter({ agentId: 'heavy' }, { stateFrameBudget: shared });
+    light.adapter.activate();
+    heavy.adapter.activate();
+    const blockedLight = blockComponentSync(light.client);
+    const blockedHeavy = blockComponentSync(heavy.client);
+    sendFrame(light.ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    sendFrame(heavy.ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blockedLight.started() && blockedHeavy.started()).toBe(true));
+    sendFrame(light.ws, 'dd:container_sync', { containers: [{ id: 'l'.repeat(500) }] });
+    sendFrame(heavy.ws, 'dd:container_sync', { containers: [{ id: 'h'.repeat(3000) }] });
+
+    sendFrame(heavy.ws, 'dd:container_sync', { containers: [{ id: 'h'.repeat(3000) }] });
+
+    expect(heavy.ws.close).toHaveBeenCalledWith(1008, 'state-queue-overflow');
+    expect(light.ws.close).not.toHaveBeenCalled();
+    blockedLight.finish();
+    blockedHeavy.finish();
+    await settle();
+    await light.adapter.onDisconnect();
+  });
+
+  test('the default frame limit tolerates a restart burst of hundreds of queued frames', async () => {
+    const { adapter, ws, client } = createAdapter();
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    for (let i = 0; i < 1000; i += 1) {
+      sendFrame(ws, 'dd:container_updated', { container: { id: `c${i}` } });
+    }
+    expect(ws.close).not.toHaveBeenCalled();
+    expect(DEFAULT_STATE_FRAME_BUDGET.maxFrames).toBeGreaterThanOrEqual(4096);
+    blocked.finish();
+    const handleEvent = (client as unknown as { handleEvent: ReturnType<typeof vi.fn> })
+      .handleEvent;
+    await vi.waitFor(() => expect(handleEvent).toHaveBeenCalledTimes(1000));
+    await adapter.onDisconnect();
+  });
+
+  test('queued frames retain raw bytes, not parsed objects, and are parsed when they reach the head', async () => {
+    const { adapter, ws, client } = createAdapter();
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    sendFrame(ws, 'dd:container_sync', { containers: [{ id: 'queued' }] });
+
+    const held = [
+      ...(adapter as unknown as { pendingStateFrames: Set<Record<string, unknown>> })
+        .pendingStateFrames,
+    ];
+    expect(held).toHaveLength(2);
+    for (const entry of held) {
+      expect(entry).not.toHaveProperty('data');
+    }
+    // The head frame is in flight and has dropped its raw copy; the queued one still holds raw bytes.
+    expect(held[0].raw).toBeUndefined();
+    expect(typeof held[1].raw === 'string' || Buffer.isBuffer(held[1].raw)).toBe(true);
+
+    blocked.finish();
+    const containerSync = (client as unknown as { handleContainerSync: ReturnType<typeof vi.fn> })
+      .handleContainerSync;
+    await vi.waitFor(() => expect(containerSync).toHaveBeenCalledWith([{ id: 'queued' }]));
+    await adapter.onDisconnect();
   });
 
   test('drained frames release their budget so a steady peer is never cut off', async () => {

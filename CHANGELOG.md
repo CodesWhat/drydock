@@ -10,7 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Security
 
-- Hardened memory use on the controller and on standard agents against oversized log requests and fast edge agents. A standard agent now reads container logs as a bounded stream, caps the requested line count, stops reading when the 16 MiB download limit is reached or the controller drops the request, and reports the size error back to the controller. The controller also bounds how many state frames it will hold for a single edge connection and across all of them, and closes a connection (`state-queue-overflow`) whose backlog passes the limit, releasing the queued work.
+- Hardened memory use on the controller and on standard agents against oversized log requests and fast edge agents. A standard agent now reads container logs as a bounded stream, caps the requested line count, stops reading when the 16 MiB download limit is reached or the controller drops the request, and reports the size error back to the controller. The controller also bounds how many state frames it will hold for a single edge connection and across all of them, and closes a connection (`state-queue-overflow`) whose backlog passes the limit, releasing the queued work. Queued frames are kept as raw bytes and parsed when they reach the head of the queue, so the byte limits match real memory use. The frame-count limit is 4096 so a large host restarting does not trip it, and when the shared budget fills it is the connection holding the most queued bytes that gets closed, so one misbehaving agent can't starve the rest.
 
 ## [1.9.0-rc.2] - 2026-11-29
 
