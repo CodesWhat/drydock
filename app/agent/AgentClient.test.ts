@@ -4337,7 +4337,12 @@ describe('AgentClient', () => {
       });
 
       describe('container names are resolved against this agent', () => {
-        const ownNginx = { id: 'own-id', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any;
+        const ownNginx = {
+          id: 'own-id',
+          name: 'nginx',
+          watcher: 'local',
+          agent: 'test-agent',
+        } as any;
 
         beforeEach(() => {
           vi.mocked(storeContainer.getContainers).mockImplementation((query: any) =>
@@ -4624,26 +4629,29 @@ describe('AgentClient', () => {
           test.each([
             ['the controller', undefined],
             ['another agent', 'other-agent'],
-          ])('drops a snapshot sharing its watcher_name with a container filed under %s', async (_who, agent) => {
-            vi.mocked(storeContainer.getContainers).mockImplementation((query: any) =>
-              query?.agent === 'test-agent'
-                ? []
-                : [{ id: 'victim-id', name: 'nginx', watcher: 'local', agent } as any],
-            );
+          ])(
+            'drops a snapshot sharing its watcher_name with a container filed under %s',
+            async (_who, agent) => {
+              vi.mocked(storeContainer.getContainers).mockImplementation((query: any) =>
+                query?.agent === 'test-agent'
+                  ? []
+                  : [{ id: 'victim-id', name: 'nginx', watcher: 'local', agent } as any],
+              );
 
-            await client.handleEvent('dd:update-applied', {
-              containerName: 'local_nginx',
-              container: recreated,
-            });
-            await client.handleEvent('dd:update-failed', {
-              containerName: 'local_nginx',
-              error: 'boom',
-              container: recreated,
-            });
+              await client.handleEvent('dd:update-applied', {
+                containerName: 'local_nginx',
+                container: recreated,
+              });
+              await client.handleEvent('dd:update-failed', {
+                containerName: 'local_nginx',
+                error: 'boom',
+                container: recreated,
+              });
 
-            expect(event.emitContainerUpdateApplied).not.toHaveBeenCalled();
-            expect(event.emitContainerUpdateFailed).not.toHaveBeenCalled();
-          });
+              expect(event.emitContainerUpdateApplied).not.toHaveBeenCalled();
+              expect(event.emitContainerUpdateFailed).not.toHaveBeenCalled();
+            },
+          );
         });
 
         test('re-derives the identity key on an update-failed snapshot instead of trusting the wire', async () => {

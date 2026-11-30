@@ -1398,7 +1398,9 @@ export class AgentClient {
         const namesItself = [scoped.id, scopedFullName, scoped.name].includes(containerName);
         const sharesNameWithForeign = storeContainer
           .getContainers()
-          .some((candidate) => candidate.agent !== this.name && fullName(candidate) === scopedFullName);
+          .some(
+            (candidate) => candidate.agent !== this.name && fullName(candidate) === scopedFullName,
+          );
         resolved = namesItself && !sharesNameWithForeign ? scoped : undefined;
       }
     }
@@ -2289,7 +2291,12 @@ export class AgentClient {
    * agent `a` with raw id `b-x` and agent `a-b` with raw id `x`.
    */
   private isAgentOperationOwned(
-    operation: { kind?: string; containerName: string; agent?: string; container?: { agent?: string } },
+    operation: {
+      kind?: string;
+      containerName: string;
+      agent?: string;
+      container?: { agent?: string };
+    },
     containerName: string,
   ): boolean {
     const owner = operation.agent ?? operation.container?.agent;

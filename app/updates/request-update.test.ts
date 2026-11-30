@@ -490,16 +490,19 @@ describe('request-update', () => {
   test.each([
     ['an agent container', 'agent-b'],
     ['a controller-local container', undefined],
-  ])('requestContainerUpdate scopes the active-operation id lookup to the container agent for %s', async (_label, agent) => {
-    mockGetActiveOperationByContainerId.mockReturnValue(undefined);
-    mockGetActiveOperationByContainerIdentity.mockReturnValue(undefined);
+  ])(
+    'requestContainerUpdate scopes the active-operation id lookup to the container agent for %s',
+    async (_label, agent) => {
+      mockGetActiveOperationByContainerId.mockReturnValue(undefined);
+      mockGetActiveOperationByContainerIdentity.mockReturnValue(undefined);
 
-    await requestContainerUpdate(createContainer({ id: 'victim-id', agent }), {
-      trigger: { type: 'docker', agent, trigger: vi.fn(), getId: () => 'docker.update' },
-    });
+      await requestContainerUpdate(createContainer({ id: 'victim-id', agent }), {
+        trigger: { type: 'docker', agent, trigger: vi.fn(), getId: () => 'docker.update' },
+      });
 
-    expect(mockGetActiveOperationByContainerId).toHaveBeenCalledWith('victim-id', { agent });
-  });
+      expect(mockGetActiveOperationByContainerId).toHaveBeenCalledWith('victim-id', { agent });
+    },
+  );
 
   test('requestContainerUpdate rejects with 409 when getActiveOperationByContainerId returns a queued operation', async () => {
     mockGetActiveOperationByContainerId.mockReturnValue({ id: 'op-existing', status: 'queued' });
