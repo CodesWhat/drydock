@@ -16,6 +16,15 @@ import {
   parseFrontmatter,
 } from "./seo-artifacts.mjs";
 
+// A git hook (pre-push) exports GIT_DIR and friends, which would point every
+// scratch-repo git call at the real checkout. Drop them so the tests behave the
+// same under lefthook as they do from a plain shell.
+for (const name of Object.keys(process.env)) {
+  if (name.startsWith("GIT_") && !name.startsWith("GIT_CONFIG")) {
+    delete process.env[name];
+  }
+}
+
 function tempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix));
 }
