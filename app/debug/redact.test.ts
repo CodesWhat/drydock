@@ -433,6 +433,36 @@ describe('debug/redact', () => {
     });
   });
 
+  test('redacts every GitLab pipeline variable value, whatever its name, and keeps the name', () => {
+    const redacted = redactDebugDump({
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_STAGING_DEPLOY: 'gitlab-variable-sentinel-a',
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_REGION: 'gitlab-variable-sentinel-b',
+      DD_ACTION_GITLABPIPELINE_CI_VARIABLES_REGION: 'gitlab-variable-sentinel-c',
+      DD_NOTIFICATION_GITLABPIPELINE_VARIABLES_VARIABLES_FOO: 'gitlab-variable-sentinel-d',
+      DD_NOTIFICATION_GITLABPIPELINE_CI_REF: 'main',
+      DD_NOTIFICATION_GITLABPIPELINE_VARIABLES_REF: 'release',
+      DD_NOTIFICATION_HTTP_CI_VARIABLES_REGION: 'ordinary-http-variable',
+      env: [
+        { key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_REGION', value: 'pair-sentinel' },
+        { key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_REF', value: 'main' },
+      ],
+    }) as Record<string, unknown>;
+
+    expect(redacted).toEqual({
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_STAGING_DEPLOY: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_REGION: REDACTED_VALUE,
+      DD_ACTION_GITLABPIPELINE_CI_VARIABLES_REGION: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_VARIABLES_VARIABLES_FOO: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_CI_REF: 'main',
+      DD_NOTIFICATION_GITLABPIPELINE_VARIABLES_REF: 'release',
+      DD_NOTIFICATION_HTTP_CI_VARIABLES_REGION: 'ordinary-http-variable',
+      env: [
+        { key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_REGION', value: REDACTED_VALUE },
+        { key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_REF', value: 'main' },
+      ],
+    });
+  });
+
   test('redacts provider-specific notification credentials without hiding ordinary URL flags', () => {
     const redacted = redactDebugDump({
       DD_NOTIFICATION_APPRISE_LOCAL_URLS: 'slack://TokenA/TokenB/TokenC',

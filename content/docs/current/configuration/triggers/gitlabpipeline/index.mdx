@@ -26,7 +26,7 @@ By default it fires only for a base image update of a locally built image: a con
 
 <Callout type="info">This trigger also supports the [common configuration variables](/docs/configuration/triggers/#common-trigger-configuration). Its message templates are not used: the request carries the pipeline variables below.</Callout>
 
-<Callout type="info">Requests have the outbound HTTP timeout (30 seconds by default, `DD_OUTBOUND_HTTP_TIMEOUT_MS`) and do not follow redirects. A failure or timeout is logged like any other trigger failure with the HTTP status and the GitLab error message. The trigger token and the values of configured variables never appear in logs or in the configuration API.</Callout>
+<Callout type="info">Requests have the outbound HTTP timeout (30 seconds by default, `DD_OUTBOUND_HTTP_TIMEOUT_MS`) and do not follow redirects. A failure or timeout is logged like any other trigger failure with the HTTP status and the GitLab error message. The trigger token and the values of configured variables never appear in logs, the configuration API or the debug dump.</Callout>
 
 ## Request
 

@@ -58,6 +58,23 @@ function isEnvStyleKey(key: string): boolean {
   return key.includes('_') && key === key.toUpperCase();
 }
 
+// `DD_NOTIFICATION_GITLABPIPELINE_<name>_VARIABLES_<variable>`: the provider
+// masks every configured pipeline variable, because they carry deploy keys and
+// registry passwords under names no key rule could guess. The flat env key is
+// the only shape the configuration view and the dump see, so the provider's
+// whole `variables` collection is classified here. The segment right after the
+// provider is the trigger name, which may itself be "variables", so the
+// collection marker is looked for past it, with a variable name after it.
+function isGitlabPipelineVariableKey(tokens: string[]): boolean {
+  const provider = tokens.indexOf('gitlabpipeline');
+  if (provider === -1) {
+    return false;
+  }
+  return tokens.some(
+    (token, index) => token === 'variables' && index > provider + 1 && index < tokens.length - 1,
+  );
+}
+
 function isProviderSpecificSensitiveEnvField(tokens: string[]): boolean {
   const field = tokens.at(-1);
   if (field === undefined) {
@@ -83,7 +100,7 @@ function isSensitiveKey(key: string): boolean {
   if (tokens.some((token) => ENV_SENSITIVE_KEY_SEGMENTS.has(token))) {
     return true;
   }
-  return isProviderSpecificSensitiveEnvField(tokens);
+  return isProviderSpecificSensitiveEnvField(tokens) || isGitlabPipelineVariableKey(tokens);
 }
 
 /**
