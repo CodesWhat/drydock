@@ -25,9 +25,9 @@ export const AGENT_CODE_HEADER = 'x-portwing-code';
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const MIN_REQUEST_TIMEOUT_HINT_MS = 1_000;
-export const MAX_REQUEST_TIMEOUT_HINT_MS = 900_000;
+const MAX_REQUEST_TIMEOUT_HINT_MS = 900_000;
 /** The controller timer outlives the agent's, so the agent's coded error wins the race. */
-export const REQUEST_TIMER_MARGIN_MS = 5_000;
+const REQUEST_TIMER_MARGIN_MS = 5_000;
 /** Docker waits `t` seconds before killing, then needs time to finish the stop. */
 const STOP_DEADLINE_MARGIN_MS = 15_000;
 
