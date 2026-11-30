@@ -869,6 +869,71 @@ describe('redactStoredRuntimeEnv', () => {
   });
 });
 
+describe('redactStoredRegistryUrls', () => {
+  function seedWithRegistryUrl(id: string, url: string): void {
+    const fixture = createContainerFixture({ id });
+    seedContainer({
+      ...fixture,
+      image: {
+        ...fixture.image,
+        registry: { ...fixture.image.registry, name: 'custom.private', url },
+      },
+    });
+  }
+
+  test('strips userinfo that v1.8 persisted in image.registry.url and leaves clean rows alone', () => {
+    seedWithRegistryUrl('legacy', 'https://ci-user:s3cr3t-pass@registry.example.com:5000/v2');
+    seedWithRegistryUrl('clean', 'https://registry.example.com:5000/v2');
+
+    expect(container.redactStoredRegistryUrls()).toEqual({ containers: 1 });
+
+    const stored = JSON.stringify(db.prepare('SELECT image FROM containers').all());
+    expect(stored).not.toContain('s3cr3t-pass');
+    expect(stored).not.toContain('ci-user');
+    expect(container.getContainerRaw('legacy').image.registry.url).toBe(
+      'https://registry.example.com:5000/v2',
+    );
+    expect(container.getContainer('legacy').image.registry.url).toBe(
+      'https://registry.example.com:5000/v2',
+    );
+    expect(container.getContainersRaw().find((c) => c.id === 'legacy')?.image.registry.url).toBe(
+      'https://registry.example.com:5000/v2',
+    );
+    expect(container.getContainerRaw('clean').image.registry.url).toBe(
+      'https://registry.example.com:5000/v2',
+    );
+  });
+
+  test('is idempotent', () => {
+    seedWithRegistryUrl('legacy', 'https://u:p@registry.example.com/v2');
+
+    expect(container.redactStoredRegistryUrls()).toEqual({ containers: 1 });
+    expect(container.redactStoredRegistryUrls()).toEqual({ containers: 0 });
+  });
+
+  test('leaves a row alone when an @ elsewhere in the image does not come from the url', () => {
+    const fixture = createContainerFixture({ id: 'digest-pinned' });
+    seedContainer({
+      ...fixture,
+      image: {
+        ...fixture.image,
+        name: 'library/app@sha256',
+        registry: { ...fixture.image.registry, url: 'https://registry.example.com/v2' },
+      },
+    });
+
+    expect(container.redactStoredRegistryUrls()).toEqual({ containers: 0 });
+  });
+
+  test('skips rows whose image has no registry url string', () => {
+    seedContainer(createContainerFixture({ id: 'plain' }));
+    for (const image of ['{"name":"a@b"}', 'null', '{"name":"a@b","registry":{"url":42}}']) {
+      db.prepare('UPDATE containers SET image = ? WHERE id = ?').run(image, 'plain');
+      expect(container.redactStoredRegistryUrls()).toEqual({ containers: 0 });
+    }
+  });
+});
+
 test('updateContainer should reject incoming details when env is missing', async () => {
   seedContainer(
     createContainerFixture({

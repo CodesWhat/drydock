@@ -191,4 +191,22 @@ describe('getSelfHostedBasicConfigurationSchema', () => {
       }).error,
     ).toBeDefined();
   });
+
+  // Test fixture credentials - not real secrets
+  test.each([
+    'https://ci-user:s3cr3t-pass@registry.acme.com',
+    'https://ci-user@registry.acme.com',
+    'http://:s3cr3t-pass@registry.acme.com:5000',
+    'HTTPS:/ci-user:s3cr3t-pass@registry.acme.com',
+    'HTTPS:ci-user:s3cr3t-pass@registry.acme.com',
+    'HTTP:ci-user:s3cr3t-pass@registry.acme.com:5000',
+    'alice:s3cr3t-pass@registry.acme.com:5000',
+    'alice:s3cr3t-pass@registry.acme.com',
+  ])('rejects url carrying userinfo %s', (url) => {
+    const schema = getSelfHostedBasicConfigurationSchema(Joi);
+    const { error } = schema.validate({ url });
+    expect(error).toBeDefined();
+    expect(error?.message).toContain('must not contain credentials');
+    expect(error?.message).not.toContain('s3cr3t-pass');
+  });
 });

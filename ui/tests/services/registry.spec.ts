@@ -4,6 +4,7 @@ import {
   getRegistryProviderColor,
   getRegistryProviderIcon,
 } from '@/services/registry';
+import { readLastKnown, saveLastKnown } from '@/utils/last-known';
 
 // Mock fetch globally
 global.fetch = vi.fn();
@@ -143,6 +144,89 @@ describe('Registry Service', () => {
 
       const registries = await getAllRegistries();
       expect(registries).toEqual([]);
+    });
+
+    describe('url credentials', () => {
+      // Test fixture credentials - not real secrets
+      const credentialUrl = 'https://ci-user:s3cr3t-pass@registry.example.com:5000';
+      const cleanUrl = 'https://registry.example.com:5000';
+
+      beforeEach(() => {
+        localStorage.clear();
+      });
+
+      it('strips url credentials from the result and from the stored last-known copy', async () => {
+        vi.mocked(fetch).mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            data: [{ name: 'private', type: 'custom', configuration: { url: credentialUrl } }],
+          }),
+        } as any);
+
+        const registries = await getAllRegistries();
+
+        expect(registries).toEqual([
+          { name: 'private', type: 'custom', configuration: { url: cleanUrl } },
+        ]);
+        expect(readLastKnown('registries')?.data).toEqual(registries);
+        expect(JSON.stringify(localStorage)).not.toContain('s3cr3t-pass');
+      });
+
+      it('strips scheme-less url credentials from the result and the stored copy', async () => {
+        vi.mocked(fetch).mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            data: [
+              {
+                name: 'private',
+                type: 'custom',
+                configuration: { url: 'alice:s3cr3t-pass@registry.example.com:5000' },
+              },
+            ],
+          }),
+        } as any);
+
+        const registries = await getAllRegistries();
+
+        expect(registries).toEqual([
+          {
+            name: 'private',
+            type: 'custom',
+            configuration: { url: 'registry.example.com:5000' },
+          },
+        ]);
+        expect(JSON.stringify(localStorage)).not.toContain('s3cr3t-pass');
+        expect(JSON.stringify(localStorage)).not.toContain('alice');
+      });
+
+      it('strips url credentials from a last-known copy saved by an earlier build', async () => {
+        saveLastKnown('registries', [
+          { name: 'private', type: 'custom', configuration: { url: credentialUrl } },
+        ]);
+        vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+        const registries = await getAllRegistries();
+
+        expect(registries).toEqual([
+          { name: 'private', type: 'custom', configuration: { url: cleanUrl } },
+        ]);
+      });
+
+      it('strips url credentials from a registry detail response', async () => {
+        vi.mocked(fetch).mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            id: 'custom.private',
+            type: 'custom',
+            name: 'private',
+            configuration: { url: credentialUrl },
+          }),
+        } as any);
+
+        const result = await getRegistry({ type: 'custom', name: 'private' });
+
+        expect(result.configuration).toEqual({ url: cleanUrl });
+      });
     });
 
     it('throws when fetching registries fails', async () => {
