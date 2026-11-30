@@ -273,3 +273,33 @@ test('normalizeImage should spread registry fields onto a new object (not empty 
   // URL is still overwritten
   expect(normalized.registry.url).toBe('http://localhost:5000/v2');
 });
+
+const matchRegistry = new Custom();
+matchRegistry.configuration = {
+  login: TEST_LOGIN,
+  password: TEST_PASSWORD,
+  url: 'http://localhost:5000',
+};
+
+test.each([
+  ['a substring of the configured url', 'localhost'],
+  ['a different port on the configured host', 'localhost:5001'],
+  ['a scheme-only fragment', 'http'],
+  ['an empty url', ''],
+  ['a host that only embeds the configured authority', 'localhost:5000.attacker.example'],
+])('match should return false when registry url is %s', async (_label, url) => {
+  expect(matchRegistry.match({ registry: { url } })).toBe(false);
+});
+
+test('match should compare the configured and image authorities regardless of scheme or path', async () => {
+  expect(matchRegistry.match({ registry: { url: 'https://localhost:5000/v2' } })).toBe(true);
+  expect(matchRegistry.match({ registry: { url: 'LOCALHOST:5000' } })).toBe(true);
+});
+
+test('match should return false when no url is configured or the image has no registry url', async () => {
+  const unconfigured = new Custom();
+  unconfigured.configuration = {} as never;
+  expect(unconfigured.match({ registry: { url: 'localhost:5000' } })).toBe(false);
+  expect(matchRegistry.match({ registry: {} })).toBe(false);
+  expect(matchRegistry.match({})).toBe(false);
+});

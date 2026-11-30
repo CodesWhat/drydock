@@ -17,6 +17,7 @@ import type {
 } from '../event/index.js';
 import * as container from '../model/container.js';
 import { toPositiveInteger } from '../util/parse.js';
+import { stripUrlCredentials } from '../util/url-credentials.js';
 
 const { validate: validateContainer } = container;
 
@@ -2434,6 +2435,37 @@ export function redactStoredRuntimeEnv(): { containers: number; values: number }
     invalidateContainersCache();
   }
   return { containers, values };
+}
+
+/**
+ * Startup cleanup for rows v1.8 wrote with credentials still in `image.registry.url`
+ * (a self-hosted registry configured as `https://user:pass@host`). Stored rows never
+ * pass back through `normalizeContainer`, so without this the userinfo keeps reaching
+ * the containers API, SSE, metrics and UI caches. Idempotent: only rows whose URL
+ * changes are rewritten, and no lifecycle event is emitted.
+ */
+export function redactStoredRegistryUrls(): { containers: number } {
+  const rows = db.prepare("SELECT id, image FROM containers WHERE image LIKE '%@%'").all();
+  const update = db.prepare('UPDATE containers SET image = ? WHERE id = ?');
+  let containers = 0;
+  for (const row of rows) {
+    const image = fromStoredJson<{ registry?: { url?: unknown } }>(row.image as string);
+    const url = image?.registry?.url;
+    if (image?.registry === undefined || typeof url !== 'string') {
+      continue;
+    }
+    const stripped = stripUrlCredentials(url);
+    if (stripped === url) {
+      continue;
+    }
+    image.registry.url = stripped;
+    update.run(toStoredJson(image), row.id);
+    containers += 1;
+  }
+  if (containers > 0) {
+    invalidateContainersCache();
+  }
+  return { containers };
 }
 
 function countNewlyRedactedEnvValues(details: unknown): number {

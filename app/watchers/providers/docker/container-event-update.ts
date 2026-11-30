@@ -6,6 +6,7 @@ import {
 import { toDeclaredProjection } from '../../../model/label-owned.js';
 import { getErrorMessage } from '../../../util/error.js';
 
+import { omitComposeLabelsMissingFrom } from './compose-label-provenance.js';
 import {
   canonicalizeContainerName,
   getContainerDisplayName,
@@ -300,7 +301,11 @@ export function updateContainerFromInspect(
 
   const labelsFromInspect = dockerContainerInspect.Config?.Labels;
   const labelsCurrent = containerFound.labels || {};
-  const labelsToApply = labelsFromInspect || labelsCurrent;
+  // Inspect merges the image's labels in; the watcher already dropped the Compose
+  // ones that came from the image, so an event must not put them back.
+  const labelsToApply = labelsFromInspect
+    ? omitComposeLabelsMissingFrom(labelsFromInspect, containerFound.labels)
+    : labelsCurrent;
   const labelsChanged = !areLabelsEqual(labelsCurrent, labelsToApply);
 
   const customDisplayNameFromLabel = dependencies.getCustomDisplayNameFromLabels(labelsToApply);
