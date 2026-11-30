@@ -17,7 +17,7 @@
 // passes fine," that is exactly the blind spot it exists to close.
 
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -186,6 +186,9 @@ const SCAN_STEPS_BY_JOB: Record<string, string> = {
   'dast-demo': 'Run ZAP baseline scan',
 };
 
+const PROBE_SCRIPT = 'scripts/dast-vercel-challenge-probe.sh';
+const probeScriptPath = fileURLToPath(new URL(`../../${PROBE_SCRIPT}`, import.meta.url));
+
 test.each(Object.entries(SCAN_STEPS_BY_JOB))(
   '%s runs the challenge preflight before its scan step',
   (jobId, scanStepName) => {
@@ -196,11 +199,18 @@ test.each(Object.entries(SCAN_STEPS_BY_JOB))(
     expect(preflightIndex).toBeGreaterThan(-1);
     expect(scanIndex).toBeGreaterThan(preflightIndex);
     expect(steps[preflightIndex]?.id).toBe('preflight');
-    expect(steps[preflightIndex]?.run).toContain('x-vercel-mitigated');
-    expect(steps[preflightIndex]?.run).toContain('::warning::');
-    expect(steps[preflightIndex]?.run).toContain('GITHUB_STEP_SUMMARY');
+    // One shared script, not a per-job copy, so the three jobs can't drift.
+    expect(steps[preflightIndex]?.run?.trim()).toBe(`bash ${PROBE_SCRIPT}`);
   },
 );
+
+test('the probe script checks the challenge header and reports through the Actions channels', () => {
+  const script = readFileSync(probeScriptPath, 'utf8');
+  expect(script).toContain('x-vercel-mitigated');
+  expect(script).toContain('::warning::');
+  expect(script).toContain('GITHUB_STEP_SUMMARY');
+  expect(script).toContain('GITHUB_OUTPUT');
+});
 
 test('every step after the preflight is gated on the challenge result', () => {
   const workflow = loadWorkflow();
@@ -252,7 +262,7 @@ test('the ZAP scans throttle the spider and the active scanner', () => {
   expect(baseline).toMatch(/-config spider\.thread=\d+/u);
 });
 
-describe('preflight script behavior', () => {
+describe('probe script behavior', () => {
   const execFileAsync = promisify(execFile);
   let server: Server;
   let baseUrl: string;
@@ -279,23 +289,37 @@ describe('preflight script behavior', () => {
     rmSync(workDir, { recursive: true, force: true });
   });
 
-  async function runPreflight(path: string) {
-    const script = getWorkflowStep(ZAP_JOB, PREFLIGHT_STEP)?.run ?? '';
+  async function runProbe(
+    targetUrl: string,
+    extraEnv: Record<string, string> = {},
+  ): Promise<{ code: number; stdout: string; output: string; summary: string }> {
     const output = join(workDir, 'github-output');
     const summary = join(workDir, 'step-summary');
     writeFileSync(output, '');
     writeFileSync(summary, '');
 
-    const { stdout } = await execFileAsync('bash', ['-c', script], {
-      env: {
-        ...process.env,
-        TARGET_URL: `${baseUrl}${path}`,
-        TARGET_LABEL: 'ZAP full scan (test)',
-        GITHUB_OUTPUT: output,
-        GITHUB_STEP_SUMMARY: summary,
-      },
-    });
+    let code = 0;
+    let stdout = '';
+    try {
+      ({ stdout } = await execFileAsync('bash', [probeScriptPath], {
+        env: {
+          ...process.env,
+          TARGET_URL: targetUrl,
+          TARGET_LABEL: 'ZAP full scan (test)',
+          PROBE_RETRY_DELAY: '0',
+          GITHUB_EVENT_NAME: 'schedule',
+          GITHUB_OUTPUT: output,
+          GITHUB_STEP_SUMMARY: summary,
+          ...extraEnv,
+        },
+      }));
+    } catch (error) {
+      const failure = error as { code?: number; stdout?: string };
+      code = failure.code ?? 1;
+      stdout = failure.stdout ?? '';
+    }
     return {
+      code,
       stdout,
       output: readFileSync(output, 'utf8'),
       summary: readFileSync(summary, 'utf8'),
@@ -303,8 +327,9 @@ describe('preflight script behavior', () => {
   }
 
   test('a 429 response marks the run challenged, warns and writes a skip summary', async () => {
-    const result = await runPreflight('/rate-limited');
+    const result = await runProbe(`${baseUrl}/rate-limited`);
 
+    expect(result.code).toBe(0);
     expect(result.output).toContain('challenged=true');
     expect(result.stdout).toContain('::warning::');
     expect(result.summary).toContain('skipped');
@@ -312,17 +337,120 @@ describe('preflight script behavior', () => {
   });
 
   test('x-vercel-mitigated: challenge on a 200 marks the run challenged', async () => {
-    const result = await runPreflight('/mitigated');
+    const result = await runProbe(`${baseUrl}/mitigated`);
 
     expect(result.output).toContain('challenged=true');
     expect(result.summary).toContain('x-vercel-mitigated=challenge');
   });
 
   test('a normal response lets the scan run', async () => {
-    const result = await runPreflight('/ok');
+    const result = await runProbe(`${baseUrl}/ok`);
 
+    expect(result.code).toBe(0);
     expect(result.output).toContain('challenged=false');
     expect(result.stdout).not.toContain('::warning::');
     expect(result.summary).toBe('');
+  });
+
+  test('a challenge on a manual dispatch run fails instead of passing green', async () => {
+    const result = await runProbe(`${baseUrl}/rate-limited`, {
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+    });
+
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain('::error::');
+    // The outputs are still written so the gated steps below stay skipped.
+    expect(result.output).toContain('challenged=true');
+    expect(result.summary).toContain('skipped');
+  });
+
+  test('an unreachable target warns and lets the scan run', async () => {
+    const result = await runProbe('http://127.0.0.1:1/');
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('::warning::');
+    expect(result.output).toContain('challenged=false');
+  });
+
+  test('the post-scan phase flags a challenge as an error without failing the probe step', async () => {
+    const result = await runProbe(`${baseUrl}/rate-limited`, {
+      PROBE_PHASE: 'postscan',
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+    });
+
+    expect(result.code).toBe(0);
+    expect(result.output).toContain('challenged=true');
+    expect(result.stdout).toContain('::error::');
+    expect(result.summary).toContain('post-scan challenge');
+  });
+
+  test('the post-scan phase stays quiet on a normal response', async () => {
+    const result = await runProbe(`${baseUrl}/ok`, { PROBE_PHASE: 'postscan' });
+
+    expect(result.output).toContain('challenged=false');
+    expect(result.stdout).not.toContain('::error::');
+    expect(result.summary).toBe('');
+  });
+});
+
+// --- Nuclei post-scan guard ---------------------------------------------------
+//
+// The preflight probes once, before the scan. If the firewall lets that through
+// and then challenges Nuclei's traffic, Nuclei writes an empty report, which the
+// gate used to read as "No medium+ findings detected". The post-scan probe makes
+// the gate refuse an empty report while the site is challenging.
+
+describe('Nuclei post-scan challenge guard', () => {
+  const GATE_STEP = 'Enforce Nuclei severity gate (medium+)';
+  const POSTSCAN_STEP = 'Post-scan, re-check for Vercel firewall challenge';
+
+  test('a post-scan probe runs between the Nuclei scan and the severity gate', () => {
+    const steps = loadWorkflow().jobs?.[NUCLEI_JOB]?.steps ?? [];
+    const scanIndex = steps.findIndex((step) => step.name === 'Run Nuclei scan');
+    const postscanIndex = steps.findIndex((step) => step.name === POSTSCAN_STEP);
+    const gateIndex = steps.findIndex((step) => step.name === GATE_STEP);
+
+    expect(postscanIndex).toBeGreaterThan(scanIndex);
+    expect(gateIndex).toBeGreaterThan(postscanIndex);
+    expect(steps[postscanIndex]?.id).toBe('postscan');
+    expect(steps[postscanIndex]?.run?.trim()).toBe(`bash ${PROBE_SCRIPT}`);
+    expect(steps[postscanIndex]?.env?.PROBE_PHASE).toBe('postscan');
+    expect(steps[postscanIndex]?.env?.TARGET_URL).toBe('https://getdrydock.com');
+    expect(steps[postscanIndex]?.if).toContain('always()');
+    expect(steps[postscanIndex]?.if).toContain(NOT_CHALLENGED);
+  });
+
+  test('the gate fails on a post-scan challenge before it reads the report', () => {
+    const gate = getWorkflowStep(NUCLEI_JOB, GATE_STEP);
+
+    expect(gate?.env?.POSTSCAN_CHALLENGED).toBe('${{ steps.postscan.outputs.challenged }}');
+    const run = gate?.run ?? '';
+    expect(run.indexOf('POSTSCAN_CHALLENGED')).toBeGreaterThan(-1);
+    expect(run.indexOf('POSTSCAN_CHALLENGED')).toBeLessThan(run.indexOf('[ ! -f "${report}" ]'));
+  });
+
+  test.each([
+    ['true', 1],
+    ['false', 0],
+  ])('with POSTSCAN_CHALLENGED=%s an empty report exits %i', async (challenged, expectedCode) => {
+    const dir = mkdtempSync(join(tmpdir(), 'dast-gate-'));
+    try {
+      mkdirSync(join(dir, 'artifacts/dast'), { recursive: true });
+      writeFileSync(join(dir, 'artifacts/dast/nuclei-report.json'), '');
+      const run = getWorkflowStep(NUCLEI_JOB, GATE_STEP)?.run ?? '';
+
+      let code = 0;
+      try {
+        await promisify(execFile)('bash', ['-c', run], {
+          cwd: dir,
+          env: { ...process.env, SCAN_OUTCOME: 'success', POSTSCAN_CHALLENGED: challenged },
+        });
+      } catch (error) {
+        code = (error as { code?: number }).code ?? 1;
+      }
+      expect(code).toBe(expectedCode);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

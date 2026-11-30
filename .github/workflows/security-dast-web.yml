@@ -61,50 +61,7 @@ jobs:
         env:
           TARGET_URL: https://getdrydock.com
           TARGET_LABEL: ZAP full scan (getdrydock.com)
-        run: |
-          set -uo pipefail
-
-          # The Vercel firewall (owned by ops, do not change it from here)
-          # answers some scanner traffic with a 429 challenge page carrying
-          # `x-vercel-mitigated: challenge`. ZAP exits 2 on those pages and
-          # Nuclei writes an empty report that the severity gate reads as
-          # "no findings". A scan of a challenge page proves nothing, so
-          # detect it first and skip the scan instead of reporting a result.
-          headers="$(mktemp)"
-          status="000"
-
-          for _ in 1 2 3; do
-            status="$(curl -sS -o /dev/null -D "${headers}" --max-time 30 \
-              -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36" \
-              -w '%{http_code}' "${TARGET_URL}" 2>/dev/null)" || status="000"
-            if [ "${status}" != "000" ]; then
-              break
-            fi
-            sleep 5
-          done
-
-          mitigated="$({ grep -i '^x-vercel-mitigated:' "${headers}" || true; } | head -n 1 | tr -d '\r' | cut -d: -f2- | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
-          rm -f "${headers}"
-
-          if [ "${status}" = "000" ]; then
-            echo "::warning::Preflight could not reach ${TARGET_URL} after 3 attempts; running the scan anyway."
-          fi
-
-          if [ "${status}" = "429" ] || [ "${mitigated}" = "challenge" ]; then
-            reason="HTTP ${status}, x-vercel-mitigated=${mitigated:-none}"
-            echo "::warning::${TARGET_LABEL} scan skipped: ${TARGET_URL} served a Vercel firewall challenge (${reason}). Scan results would not reflect the site, so the scan, report and SARIF steps are skipped. The firewall is owned by ops."
-            {
-              echo "### DAST: ${TARGET_LABEL} (skipped)"
-              echo "- Scan skipped because of a Vercel firewall challenge."
-              echo "- Target: ${TARGET_URL}"
-              echo "- Preflight response: ${reason}"
-              echo "- No report or SARIF was produced, so this run says nothing about the site. Ask ops about the firewall rules for this scanner."
-            } >> "${GITHUB_STEP_SUMMARY}"
-            echo "challenged=true" >> "${GITHUB_OUTPUT}"
-          else
-            echo "Preflight OK: ${TARGET_URL} answered HTTP ${status} with no challenge."
-            echo "challenged=false" >> "${GITHUB_OUTPUT}"
-          fi
+        run: bash scripts/dast-vercel-challenge-probe.sh
 
       - name: Run ZAP full scan
         if: steps.preflight.outputs.challenged != 'true'
@@ -235,50 +192,7 @@ jobs:
         env:
           TARGET_URL: https://getdrydock.com
           TARGET_LABEL: Nuclei (getdrydock.com)
-        run: |
-          set -uo pipefail
-
-          # The Vercel firewall (owned by ops, do not change it from here)
-          # answers some scanner traffic with a 429 challenge page carrying
-          # `x-vercel-mitigated: challenge`. ZAP exits 2 on those pages and
-          # Nuclei writes an empty report that the severity gate reads as
-          # "no findings". A scan of a challenge page proves nothing, so
-          # detect it first and skip the scan instead of reporting a result.
-          headers="$(mktemp)"
-          status="000"
-
-          for _ in 1 2 3; do
-            status="$(curl -sS -o /dev/null -D "${headers}" --max-time 30 \
-              -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36" \
-              -w '%{http_code}' "${TARGET_URL}" 2>/dev/null)" || status="000"
-            if [ "${status}" != "000" ]; then
-              break
-            fi
-            sleep 5
-          done
-
-          mitigated="$({ grep -i '^x-vercel-mitigated:' "${headers}" || true; } | head -n 1 | tr -d '\r' | cut -d: -f2- | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
-          rm -f "${headers}"
-
-          if [ "${status}" = "000" ]; then
-            echo "::warning::Preflight could not reach ${TARGET_URL} after 3 attempts; running the scan anyway."
-          fi
-
-          if [ "${status}" = "429" ] || [ "${mitigated}" = "challenge" ]; then
-            reason="HTTP ${status}, x-vercel-mitigated=${mitigated:-none}"
-            echo "::warning::${TARGET_LABEL} scan skipped: ${TARGET_URL} served a Vercel firewall challenge (${reason}). Scan results would not reflect the site, so the scan, report and SARIF steps are skipped. The firewall is owned by ops."
-            {
-              echo "### DAST: ${TARGET_LABEL} (skipped)"
-              echo "- Scan skipped because of a Vercel firewall challenge."
-              echo "- Target: ${TARGET_URL}"
-              echo "- Preflight response: ${reason}"
-              echo "- No report or SARIF was produced, so this run says nothing about the site. Ask ops about the firewall rules for this scanner."
-            } >> "${GITHUB_STEP_SUMMARY}"
-            echo "challenged=true" >> "${GITHUB_OUTPUT}"
-          else
-            echo "Preflight OK: ${TARGET_URL} answered HTTP ${status} with no challenge."
-            echo "challenged=false" >> "${GITHUB_OUTPUT}"
-          fi
+        run: bash scripts/dast-vercel-challenge-probe.sh
 
       - name: Create Nuclei report directory
         if: always() && steps.preflight.outputs.challenged != 'true'
@@ -299,14 +213,33 @@ jobs:
             -sarif-export artifacts/dast/nuclei-report.sarif
             -silent
 
+      # The preflight only probes once, before the scan. A firewall that lets
+      # that request through and then challenges Nuclei's traffic leaves an
+      # empty report the gate can't tell from "scanned clean", so probe again
+      # and let the gate refuse an empty report when the site is challenging.
+      - name: Post-scan, re-check for Vercel firewall challenge
+        id: postscan
+        if: always() && steps.preflight.outputs.challenged != 'true'
+        env:
+          TARGET_URL: https://getdrydock.com
+          TARGET_LABEL: Nuclei (getdrydock.com)
+          PROBE_PHASE: postscan
+        run: bash scripts/dast-vercel-challenge-probe.sh
+
       - name: Enforce Nuclei severity gate (medium+)
         if: always() && steps.preflight.outputs.challenged != 'true'
         env:
           SCAN_OUTCOME: ${{ steps.nuclei_scan.outcome }}
+          POSTSCAN_CHALLENGED: ${{ steps.postscan.outputs.challenged }}
         run: |
           set -euo pipefail
 
           report="artifacts/dast/nuclei-report.json"
+
+          if [ "${POSTSCAN_CHALLENGED}" = "true" ]; then
+            echo "The Vercel firewall is challenging getdrydock.com, so this scan may have hit challenge pages and an empty report is not a clean result."
+            exit 1
+          fi
 
           if [ ! -f "${report}" ]; then
             echo "Nuclei did not produce a JSON report."
@@ -489,50 +422,7 @@ jobs:
         env:
           TARGET_URL: https://demo.getdrydock.com
           TARGET_LABEL: ZAP baseline (demo.getdrydock.com)
-        run: |
-          set -uo pipefail
-
-          # The Vercel firewall (owned by ops, do not change it from here)
-          # answers some scanner traffic with a 429 challenge page carrying
-          # `x-vercel-mitigated: challenge`. ZAP exits 2 on those pages and
-          # Nuclei writes an empty report that the severity gate reads as
-          # "no findings". A scan of a challenge page proves nothing, so
-          # detect it first and skip the scan instead of reporting a result.
-          headers="$(mktemp)"
-          status="000"
-
-          for _ in 1 2 3; do
-            status="$(curl -sS -o /dev/null -D "${headers}" --max-time 30 \
-              -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36" \
-              -w '%{http_code}' "${TARGET_URL}" 2>/dev/null)" || status="000"
-            if [ "${status}" != "000" ]; then
-              break
-            fi
-            sleep 5
-          done
-
-          mitigated="$({ grep -i '^x-vercel-mitigated:' "${headers}" || true; } | head -n 1 | tr -d '\r' | cut -d: -f2- | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
-          rm -f "${headers}"
-
-          if [ "${status}" = "000" ]; then
-            echo "::warning::Preflight could not reach ${TARGET_URL} after 3 attempts; running the scan anyway."
-          fi
-
-          if [ "${status}" = "429" ] || [ "${mitigated}" = "challenge" ]; then
-            reason="HTTP ${status}, x-vercel-mitigated=${mitigated:-none}"
-            echo "::warning::${TARGET_LABEL} scan skipped: ${TARGET_URL} served a Vercel firewall challenge (${reason}). Scan results would not reflect the site, so the scan, report and SARIF steps are skipped. The firewall is owned by ops."
-            {
-              echo "### DAST: ${TARGET_LABEL} (skipped)"
-              echo "- Scan skipped because of a Vercel firewall challenge."
-              echo "- Target: ${TARGET_URL}"
-              echo "- Preflight response: ${reason}"
-              echo "- No report or SARIF was produced, so this run says nothing about the site. Ask ops about the firewall rules for this scanner."
-            } >> "${GITHUB_STEP_SUMMARY}"
-            echo "challenged=true" >> "${GITHUB_OUTPUT}"
-          else
-            echo "Preflight OK: ${TARGET_URL} answered HTTP ${status} with no challenge."
-            echo "challenged=false" >> "${GITHUB_OUTPUT}"
-          fi
+        run: bash scripts/dast-vercel-challenge-probe.sh
 
       - name: Run ZAP baseline scan
         if: steps.preflight.outputs.challenged != 'true'
