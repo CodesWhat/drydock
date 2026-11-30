@@ -49,7 +49,7 @@ type HookConfig = {
 };
 
 type HookConfigResolutionOptions = {
-  /** The workload runs on a remote daemon or agent rather than this host. */
+  /** The workload is owned by an agent, including a Portwing controller-transport host. */
   remoteWorkload?: boolean;
 };
 
@@ -213,12 +213,13 @@ class HookExecutor {
   }
 
   /**
-   * A workload on a remote daemon or agent is not the operator's to script on
-   * this host: its labels, and the image provenance behind them, come from the
-   * remote side. Its hook commands never become controller-local processes.
+   * A workload owned by an agent (including a Portwing controller-transport
+   * host) is not the operator's to script on this host: its labels, and the
+   * image provenance behind them, come from the remote side. Its hook commands never become controller-local processes.
    * The commands are dropped before the provenance check, so no label value is
    * trusted whatever DD_HOOKS_ALLOW_IMAGE_LABELS says. A hook for such a
-   * workload has to run on the agent that owns it.
+   * workload has to run on the agent that owns it. A local watcher pointed at a
+   * remote TCP daemon is not agent-owned, so its hooks still run on this host.
    */
   private resolveRemoteWorkloadHookConfig(container: HookContainer): HookConfig {
     const ignoredKeys = [...HOOK_COMMAND_LABEL_KEYS].filter((key) =>

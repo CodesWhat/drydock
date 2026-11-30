@@ -10,7 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Security
 
-- Docker updates that run on the controller for a remote Portwing-managed host no longer start lifecycle hook commands on the controller, and no longer edit controller-local Compose files, based on labels reported by the remote workload. Hook labels on agent-owned containers are ignored and recorded in the audit log by label name only, and Compose file sync only applies to containers on the host Drydock runs on. Hooks for a remote host run from a Drydock agent on that host.
+- Docker updates that run on the controller for a remote Portwing-managed host no longer start lifecycle hook commands on the controller, and no longer edit controller-local Compose files, based on labels reported by the remote workload. Hook labels on agent-owned containers are ignored and recorded in the audit log by label name only, and Compose file sync only applies to containers on the host Drydock runs on. Hooks for those hosts run from a Drydock agent on that host. Containers from a local watcher pointed at a remote TCP daemon are not agent-owned, so they still run hooks and Compose sync on the Drydock host.
 
 ## [1.9.0-rc.2] - 2026-11-29
 
