@@ -1,4 +1,5 @@
 import * as event from '../../../event/index.js';
+import { observeChannelDigest } from '../../../maturity/channel-observer.js';
 import { maybeEmitMaturityGateCleared } from '../../../maturity/gate-watch.js';
 import {
   type Container,
@@ -324,6 +325,14 @@ async function runContainerWatch(
   if (isRenamedPredecessorOfReplacement?.(containerWithResult)) {
     logContainer.debug('Skipping the renamed predecessor of a replacement');
     return { container: containerWithResult, changed: false };
+  }
+
+  try {
+    observeChannelDigest(containerWithResult);
+  } catch (error: unknown) {
+    // History is advisory input to the maturity gate: failing to record it holds the
+    // gate (no evidence), it must never fail the scan.
+    logContainer.warn(`Unable to record channel digest history (${getErrorMessage(error)})`);
   }
 
   const containerReport = mapContainerToContainerReport(containerWithResult, watchStartedAtMs);
