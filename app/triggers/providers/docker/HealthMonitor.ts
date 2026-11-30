@@ -80,7 +80,9 @@ interface TriggerInstanceLike {
     logContainer: { info: (msg: string) => void; warn: (msg: string) => void },
     options?: { preferredDigest: string | null },
   ) => Promise<{ imageIdentity?: string; skipSecurityGate?: boolean }>;
-  getRollbackIdentityBindingPolicy?: (container: unknown) => 'required' | 'optional' | 'disabled';
+  getRollbackIdentityBindingPolicy?: (
+    container: unknown,
+  ) => 'required' | 'optional' | 'disabled' | Promise<'required' | 'optional' | 'disabled'>;
 }
 
 interface HealthMonitorOptions {

@@ -1363,7 +1363,7 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
     // bare tag elsewhere does not change what that reference resolves to.
     // Optional/disabled policies keep today's unpinned redeploy unless the
     // operator has enabled `digestPinning` themselves.
-    const bindingPolicy = this.getPostPullIdentityBindingPolicy(container);
+    const bindingPolicy = await this.getPostPullIdentityBindingPolicy(container);
     if (this.configuration.digestPinning === true || bindingPolicy === 'required') {
       this.applyPortainerDigestPin(resolved, binding.imageIdentity, bindingPolicy, logContainer);
     }

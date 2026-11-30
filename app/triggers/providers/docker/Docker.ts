@@ -819,6 +819,7 @@ class Docker<
           return status?.updatedAt;
         },
         getScanIntervalMs: () => getSchedulerScanIntervalMs(),
+        readRunningImageLabels: (container) => this.readRunningImageLabels(container),
         offloadSbom: async (sbom, subjectDigest) => {
           if (isMemoryStore()) {
             return sbom;
@@ -844,6 +845,37 @@ class Docker<
       });
     }
     return this.securityGate;
+  }
+
+  /**
+   * Labels of the image the running container was created from, read by image
+   * ID. A tag can't stand in: a same-tag pull has already moved it to the
+   * candidate image by the time the security gate asks. Undefined when the
+   * container or the image can't be inspected.
+   */
+  async readRunningImageLabels(container): Promise<Record<string, string> | undefined> {
+    try {
+      const { dockerApi } = this.getWatcher(container);
+      const spec = await this.inspectContainer(
+        await this.getCurrentContainer(dockerApi, container),
+        this.log,
+      );
+      const imageId = spec?.Image;
+      if (!imageId) {
+        return undefined;
+      }
+      const imageConfig = await this.runtimeConfigManager.inspectImageConfig(
+        dockerApi,
+        imageId,
+        this.log,
+      );
+      if (!imageConfig) {
+        return undefined;
+      }
+      return imageConfig.Labels ?? {};
+    } catch {
+      return undefined;
+    }
   }
 
   isContainerNotFoundError(error: unknown) {
@@ -2399,7 +2431,8 @@ class Docker<
     // failure mode; each container then applies its own policy to that result.
     bindingPolicyOverride?: 'required' | 'optional' | 'disabled',
   ): Promise<PulledImageIdentityOutcome> {
-    const bindingPolicy = bindingPolicyOverride ?? this.getPostPullIdentityBindingPolicy(container);
+    const bindingPolicy =
+      bindingPolicyOverride ?? (await this.getPostPullIdentityBindingPolicy(container));
     if (typeof dockerApi.getImage !== 'function') {
       return this.handleMissingPulledImageIdentity(
         container,
@@ -2662,7 +2695,9 @@ class Docker<
     );
   }
 
-  protected getPostPullIdentityBindingPolicy(container): 'required' | 'optional' | 'disabled' {
+  protected async getPostPullIdentityBindingPolicy(
+    container,
+  ): Promise<'required' | 'optional' | 'disabled'> {
     const securityGate = this.getSecurityGate() as {
       securityConfig?: {
         getSecurityConfiguration?: () => {
@@ -2681,7 +2716,7 @@ class Docker<
           signature?: { verify?: boolean };
           gate?: { mode?: string };
         },
-      ) => string;
+      ) => Promise<string>;
     };
     const securityConfiguration = securityGate.securityConfig?.getSecurityConfiguration?.();
     if (!securityConfiguration || securityConfiguration.enabled !== true) {
@@ -2696,7 +2731,7 @@ class Docker<
     if (securityConfiguration.signature?.verify === true) {
       return 'required';
     }
-    if (securityGate.getEffectiveGateMode?.(container, securityConfiguration) === 'off') {
+    if ((await securityGate.getEffectiveGateMode?.(container, securityConfiguration)) === 'off') {
       return 'disabled';
     }
     return securityConfiguration.availabilityPolicy === 'warn' ? 'optional' : 'required';
@@ -2709,7 +2744,7 @@ class Docker<
    * decision to know whether an unresolvable rollback digest should refuse
    * the rollback or fall back to the mutable tag with a warning.
    */
-  getRollbackIdentityBindingPolicy(container): 'required' | 'optional' | 'disabled' {
+  async getRollbackIdentityBindingPolicy(container): Promise<'required' | 'optional' | 'disabled'> {
     return this.getPostPullIdentityBindingPolicy(container);
   }
 

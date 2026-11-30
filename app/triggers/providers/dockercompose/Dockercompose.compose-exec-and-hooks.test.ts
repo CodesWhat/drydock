@@ -885,7 +885,7 @@ describe('Dockercompose Trigger', () => {
     ).toContain('nginx');
   });
 
-  test('post-pull identity binding should disable the gate when security execution is unavailable', () => {
+  test('post-pull identity binding should disable the gate when security execution is unavailable', async () => {
     const securityGate = trigger.getSecurityGate() as any;
     vi.spyOn(securityGate.securityConfig, 'getSecurityConfiguration').mockReturnValue({
       enabled: true,
@@ -895,10 +895,12 @@ describe('Dockercompose Trigger', () => {
     });
     vi.spyOn(securityGate, 'shouldRunSecurityGate').mockReturnValue(false);
 
-    expect((trigger as any).getPostPullIdentityBindingPolicy(makeContainer())).toBe('disabled');
+    await expect((trigger as any).getPostPullIdentityBindingPolicy(makeContainer())).resolves.toBe(
+      'disabled',
+    );
   });
 
-  test('post-pull identity binding should disable the gate when its effective mode is off', () => {
+  test('post-pull identity binding should disable the gate when its effective mode is off', async () => {
     const securityGate = trigger.getSecurityGate() as any;
     vi.spyOn(securityGate.securityConfig, 'getSecurityConfiguration').mockReturnValue({
       enabled: true,
@@ -906,9 +908,11 @@ describe('Dockercompose Trigger', () => {
       signature: { verify: false },
       gate: { mode: 'on' },
     });
-    vi.spyOn(securityGate, 'getEffectiveGateMode').mockReturnValue('off');
+    vi.spyOn(securityGate, 'getEffectiveGateMode').mockResolvedValue('off');
 
-    expect((trigger as any).getPostPullIdentityBindingPolicy(makeContainer())).toBe('disabled');
+    await expect((trigger as any).getPostPullIdentityBindingPolicy(makeContainer())).resolves.toBe(
+      'disabled',
+    );
   });
 
   test('compose-file-once runtime updates should preserve requested context without a preflight context', async () => {

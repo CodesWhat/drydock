@@ -68,7 +68,7 @@ services:
 | `DD_SECURITY_SCAN_BATCH_TIMEOUT` | ⚪ | Total scheduled scan batch timeout in milliseconds (`0` disables timeout) | integer (`>=0`) | `1800000` |
 | `DD_SECURITY_SCAN_DIGEST_CACHE_MAX_ENTRIES` | ⚪ | Max in-memory digest scan cache entries (LRU eviction -- least recently used entries are removed when the limit is reached) | integer (`>0`) | `DD_DEFAULT_CACHE_MAX_ENTRIES` (`500`) |
 | `DD_SECURITY_SCAN_NOTIFICATIONS` | ⚪ | When `true`, findings from **scheduled** (cron) scans are routed through notification triggers. On-demand scans always notify. | `true` / `false` | `false` |
-| `DD_SECURITY_GATE_MODE` | ⚪ | Override the security gate globally. `off` disables the gate for all containers (audit row still fires); `on` enables normal gating. Per-container label `dd.security.gate=off` also works but only for that container. | `on`, `off` | `on` |
+| `DD_SECURITY_GATE_MODE` | ⚪ | Override the security gate globally. `off` disables the gate for all containers (audit row still fires); `on` enables normal gating. A `dd.security.gate=off` label you set on a container also works, but only for that container. A label baked into the image doesn't count (see [Per-container gate label](#per-container-gate-label)). | `on`, `off` | `on` |
 | `DD_SECURITY_GATE_RELATIVE` | ⚪ | When an absolute severity threshold would block a candidate, allow it only if every severity count is less than or equal to the current image's saved scan. Missing, failed, or stale current-image scans remain blocked. | `true` / `false` | `false` |
 | `DD_SECURITY_PRUNE_ONBLOCK` | ⚪ | Prune a pulled candidate image when Update Bouncer blocks it | `true` / `false` | `true` |
 
@@ -185,6 +185,14 @@ services:
 ```
 
 The comparison is fail-closed. A relative pass requires a successful saved scan for the exact running image. If that scan is missing, failed, belongs to an older image, or any severity count increased, the normal absolute block remains in force. The candidate scan is persisted with `relativeGate.decision`, `relativeGate.reason`, and the current summary used for a successful comparison, so API clients and audit logs can explain why the update passed.
+
+## Per-container gate label
+
+`dd.security.gate=off` on a container skips the vulnerability scan for that container's updates. Set it where you define the container (Compose `labels:`, `docker run --label`). `dd.security.gate=on` keeps the gate on for a container even when `DD_SECURITY_GATE_MODE=off`.
+
+Docker copies an image's `LABEL` instructions into every container created from it, so a `dd.security.gate=off` on a container can come from the image's publisher rather than from you. Before it skips a scan, drydock reads the labels of the image the container was created from. It ignores the `off` label, scans the update and logs a warning when the image carries `dd.security.gate=off` too, or when drydock can't read that image. A label you set on the container with the value the image carries can't be told apart from the image's, so it is ignored as well. To skip scans for that container anyway, set `DD_SECURITY_GATE_MODE=off`, which turns the gate off for every container.
+
+Replacing a container leaves an image-baked `dd.security.gate=off` out of the new container's labels, so an update can't turn it into a label the container sets itself. Signature verification doesn't read this label and is unaffected.
 
 ## Blocked candidate cleanup
 

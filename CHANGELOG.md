@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- A `dd.security.gate=off` label baked into a container's image no longer skips the vulnerability scan for that container's updates. Drydock now reads the labels of the image the container was created from, by image ID, and only honors an `off` label the image doesn't carry. If the image can't be read, the update is scanned and a warning is logged. The same label is no longer copied onto a replacement container, and the pulled-image identity check follows the same decision. Set the label on the container itself, or use `DD_SECURITY_GATE_MODE=off` to turn the gate off for every container. Signature verification is unchanged.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
