@@ -119,6 +119,7 @@ import {
   AgentContainerNotFoundError,
   AgentEnvRevealUnsupportedError,
 } from './AgentClient.js';
+import { AgentResponseTooLargeError } from './AgentResponseTooLargeError.js';
 import { EdgeAgentAdapter } from './EdgeAgentAdapter.js';
 import { bodySha256Hex, buildCanonicalMessage, EMPTY_BODY_SHA256_HEX } from './ed25519-signer.js';
 
@@ -5696,6 +5697,23 @@ describe('AgentClient', () => {
       await expect(
         client.getContainerLogs('c1', { tail: 100, since: 0, timestamps: true }),
       ).rejects.toThrow('logs failed');
+    });
+
+    test('maps an agent 413 to a response-too-large error', async () => {
+      axios.get.mockRejectedValue({
+        message: 'Request failed with status code 413',
+        response: { status: 413, data: { error: 'Container log download exceeds 16 MiB' } },
+      });
+      await expect(
+        client.getContainerLogs('c1', { tail: 100, since: 0, timestamps: true }),
+      ).rejects.toBeInstanceOf(AgentResponseTooLargeError);
+    });
+
+    test('maps an axios body-size abort to a response-too-large error', async () => {
+      axios.get.mockRejectedValue(new Error('maxContentLength size of 16777216 exceeded'));
+      await expect(
+        client.getContainerLogs('c1', { tail: 100, since: 0, timestamps: true }),
+      ).rejects.toBeInstanceOf(AgentResponseTooLargeError);
     });
 
     test('should encode containerId to prevent path traversal', async () => {

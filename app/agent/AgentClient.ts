@@ -72,6 +72,7 @@ import {
   AGENT_REQUEST_TIMEOUT_CODE,
   AgentRequestTimeoutError,
 } from './AgentRequestTimeoutError.js';
+import { AgentResponseTooLargeError } from './AgentResponseTooLargeError.js';
 import { AgentInventoryRefresh } from './agent-inventory.js';
 import { checkAgentVersion } from './agent-version-alerts.js';
 import { type AgentWarning, getAgentWarnings } from './agent-warnings.js';
@@ -417,6 +418,14 @@ export class AgentContainerNotFoundError extends Error {
     super('Container not found on agent');
     this.name = 'AgentContainerNotFoundError';
   }
+}
+
+function isAgentLogSizeLimitError(error: unknown): boolean {
+  const failure = error as { response?: { status?: number }; message?: unknown } | undefined;
+  return (
+    failure?.response?.status === 413 ||
+    (typeof failure?.message === 'string' && /maxContentLength/i.test(failure.message))
+  );
 }
 
 export class AgentClient {
@@ -3101,6 +3110,11 @@ export class AgentClient {
       );
       return response.data;
     } catch (error: unknown) {
+      // The agent refuses an oversized history with 413, and axios aborts a body
+      // past the buffered limit. Both mean "too large", not a failed agent.
+      if (isAgentLogSizeLimitError(error)) {
+        throw new AgentResponseTooLargeError();
+      }
       this.log.error(`Error fetching container logs from agent: ${getErrorMessage(error)}`);
       throw error;
     }
