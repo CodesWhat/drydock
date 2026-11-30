@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- CI: the Secrets check no longer scans every branch's history on push runs. A push to `main` scans only the pushed commits (`before..sha`), and a new branch or force push falls back to the merge-base with the default branch. Pull requests already scanned only their own range. The scheduled and manual runs still sweep full history.
+
 ## [1.9.0-rc.3] - 2026-11-30
 
 ### Added
