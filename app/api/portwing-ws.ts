@@ -147,26 +147,35 @@ const inFlightAgents = new Set<string>();
 // memory the same way nonceCache is bounded: a hard size cap plus admission-time
 // pruning of bindings that are both stale (idle past NAME_BINDING_STALE_MS) and
 // not currently backing a live connection (checked via getAgent so an active
-// agent's own binding is never evicted out from under it). Age alone must never
-// release stable ownership.
+// agent's own binding is never evicted out from under it) and whose owning key
+// is no longer active. Age and cap pressure alone must never release a name
+// whose key is still valid, or another registered key could claim it. When the
+// map is full of such bindings, new names are refused with registry-full.
 const nameToKeyId = new Map<string, { keyId: string; lastSeenAt: number }>();
 // Hard cap on distinct name bindings, matching nonceCache's cap in spirit.
 const MAX_NAME_BINDINGS = 10_000;
 // A binding idle longer than this (no hello seen under its name) becomes
 // eligible for eviction only when a brand-new name would exceed
 // MAX_NAME_BINDINGS, provided the name isn't currently backing a live
-// connection.
+// connection AND its owning key is no longer active (revoked or unknown).
 const NAME_BINDING_STALE_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Evict name bindings that are both idle past NAME_BINDING_STALE_MS and not
- * currently backing a live agent connection. Called opportunistically when a
- * new binding would push the map over MAX_NAME_BINDINGS. Every eviction here is
- * also write-through'd to the durable store so the two never drift.
+ * Evict name bindings that are idle past NAME_BINDING_STALE_MS, not currently
+ * backing a live agent connection, and owned by a key that is no longer active
+ * (revoked or unknown to the key store). A binding whose key is still valid is
+ * never evicted: releasing it would let any other registered key claim the name
+ * and receive the original agent's name-routed traffic. Called opportunistically
+ * when a new binding would push the map over MAX_NAME_BINDINGS. Every eviction
+ * here is also write-through'd to the durable store so the two never drift.
  */
-function pruneStaleNameBindings(nowMs: number): void {
+function pruneStaleNameBindings(nowMs: number, keyStore: typeof agentKeys): void {
   for (const [name, binding] of nameToKeyId.entries()) {
-    if (nowMs - binding.lastSeenAt > NAME_BINDING_STALE_MS && !getAgent(name)) {
+    if (
+      nowMs - binding.lastSeenAt > NAME_BINDING_STALE_MS &&
+      !getAgent(name) &&
+      !keyStore.getKey(binding.keyId)
+    ) {
       nameToKeyId.delete(name);
       nameBindingsStore.deleteBinding(name);
     }
@@ -180,7 +189,7 @@ function pruneStaleNameBindings(nowMs: number): void {
  *
  * Rehydration preserves every durable binding regardless of age. Stable name
  * ownership is released only by explicit key revocation, or by cap-pressure
- * eviction while admitting a brand-new name.
+ * eviction of a binding whose owning key is no longer active.
  */
 function rehydrateNameBindings(): void {
   for (const record of nameBindingsStore.listBindings()) {
@@ -813,7 +822,7 @@ async function processHello(
   // its entry. Try pruning idle/dead bindings before refusing outright — this
   // mirrors the nonceCache "evict expired, recheck, then reject" pattern above.
   if (existingBinding === undefined && nameToKeyId.size >= MAX_NAME_BINDINGS) {
-    pruneStaleNameBindings(Date.now());
+    pruneStaleNameBindings(Date.now(), keyStore);
     if (nameToKeyId.size >= MAX_NAME_BINDINGS) {
       sendErrorAndClose(ws, 'registry-full', 'Agent name registry is full; try again later', 1008);
       return;

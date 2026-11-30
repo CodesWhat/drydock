@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Portwing agent names stay bound to their key while that key is still valid. When the name registry was full, an offline agent's name could be evicted after 24 hours idle and then claimed by a different registered key. Eviction now only removes names whose owning key is revoked or unknown, and a full registry refuses new names with `registry-full` instead.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
