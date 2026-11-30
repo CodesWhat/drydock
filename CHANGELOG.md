@@ -135,6 +135,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - The HTTP notification payload for an update-available event now includes `updateEligibility`, the same object the container API returns, so a receiver can see whether the update is blocked, manual or auto through `actionPolicy.state`. `actionPolicy` is left out when no compatible action trigger exists, and `imagePreload` rides along when a preload exists. Other events (update-applied, update-failed, security alerts, agent and auth events) keep their payload unchanged ([#1692](https://github.com/CodesWhat/drydock/issues/1692)).
 
+- A failed security scan (for example Grype hitting "no space left on device") is no longer easy to miss. It now logs at error level with the reason, a scheduled scan that fails on a container with a recent good result keeps that result and records the failure next to it (`security.scan.lastFailure`), the vulnerabilities overview API returns a `scanFailures` list, and the Security view shows an error banner naming each failed image and why ([#1698](https://github.com/CodesWhat/drydock/issues/1698)).
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

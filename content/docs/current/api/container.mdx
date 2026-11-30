@@ -641,7 +641,7 @@ curl http://drydock:3000/api/v1/containers/security/vulnerabilities
 | `limit` | integer | `0` | Maximum number of vulnerability rows to return before regrouping them by image (`0` means unbounded; max `200`) |
 | `offset` | integer | `0` | Number of vulnerability rows to skip before regrouping them by image |
 
-The response includes total and scanned container counts, the latest scan timestamp, pagination metadata, and an `images` array where each entry groups vulnerabilities by image name with container IDs and an optional update severity summary.
+The response includes total and scanned container counts, the latest scan timestamp, pagination metadata, an `images` array where each entry groups vulnerabilities by image name with container IDs and an optional update severity summary, and a `scanFailures` array listing failed scans.
 
 ### Response fields
 
@@ -656,6 +656,9 @@ The response includes total and scanned container counts, the latest scan timest
 | `hasMore` | boolean | Whether another page is available |
 | `_links` | object | Pagination links, present when `limit` is greater than `0` |
 | `images` | array | Vulnerabilities grouped back under image names after pagination |
+| `scanFailures` | array | Containers whose latest scan failed, grouped by image and failure reason. Each entry has `image`, `containerIds`, `error` and `failedAt`. Empty when nothing failed |
+
+A scheduled scan that fails on a container with a recent good result keeps that result and records the failure on it as `security.scan.lastFailure` (`failedAt` and `error`). `scanFailures` reports that failure, or the stored error when the scan itself failed. The next successful scan replaces the record and clears it.
 
 ## Get latest vulnerability scan result
 

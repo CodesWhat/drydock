@@ -356,6 +356,23 @@ export const containerPaths = {
                 additionalProperties: false,
               },
             },
+            scanFailures: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  image: { type: 'string' },
+                  containerIds: {
+                    type: 'array',
+                    items: { type: 'string' },
+                  },
+                  error: { type: 'string' },
+                  failedAt: { type: 'string' },
+                },
+                required: ['image', 'containerIds', 'error', 'failedAt'],
+                additionalProperties: false,
+              },
+            },
           },
           required: [
             'totalContainers',
@@ -366,6 +383,7 @@ export const containerPaths = {
             'offset',
             'hasMore',
             'images',
+            'scanFailures',
           ],
           additionalProperties: false,
         }),

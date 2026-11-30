@@ -442,6 +442,10 @@ const containerSecurityScanSchema = joi.object({
     currentSummary: containerSecuritySummarySchema,
   }),
   error: joi.string(),
+  lastFailure: joi.object({
+    failedAt: joi.string().isoDate().required(),
+    error: joi.string().required(),
+  }),
 });
 
 const containerSecuritySignatureSchema = joi.object({

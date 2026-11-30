@@ -1919,6 +1919,7 @@ describe('api/container/crud', () => {
         limit: 0,
         offset: 0,
         hasMore: false,
+        scanFailures: [],
         images: [
           {
             image: 'nginx',
@@ -1998,6 +1999,7 @@ describe('api/container/crud', () => {
         limit: 0,
         offset: 0,
         hasMore: false,
+        scanFailures: [],
         images: [
           {
             image: 'nginx',
@@ -2076,6 +2078,7 @@ describe('api/container/crud', () => {
           self: '/api/v1/containers/security/vulnerabilities?limit=1&offset=1',
           next: '/api/v1/containers/security/vulnerabilities?limit=1&offset=2',
         },
+        scanFailures: [],
         images: [
           {
             image: 'nginx',
