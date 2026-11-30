@@ -37,7 +37,9 @@ on:
     branches: [main, 'dev/**']
 
 concurrency:
-  group: e2e-playwright-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  # Full ref, not the head branch name: fork branch names collide, and a
+  # collision would cancel an unrelated run's required check.
+  group: e2e-playwright-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions: {}
@@ -68,11 +70,11 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      runtime: ${{ steps.filter.outputs.runtime }}
+      runtime: ${{ steps.filter.outputs.runtime == 'true' || steps.filter-self.outputs.filter == 'true' }}
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -87,6 +89,18 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Restore path filter from the PR base
+        # The classifier must not read routing rules the PR itself rewrote. Take
+        # the filter file from the event's base commit; the changed-file list
+        # still comes from the PR. Downstream jobs keep running the PR revision.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "${BASE_SHA}"
+          git checkout "${BASE_SHA}" -- .github/filters/runtime.yml
+
       - name: Filter paths
         id: filter
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
@@ -95,6 +109,17 @@ jobs:
           # Shared with ci-verify.yml so Cucumber and Playwright short-circuit
           # symmetrically on pure docs/changelog edits.
           filters: .github/filters/runtime.yml
+
+      - name: Detect path filter edits
+        id: filter-self
+        # A PR that edits the filter itself runs every consumer, so a proposed
+        # routing change is exercised before it can narrow its own checks.
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
+        with:
+          filters: |
+            filter:
+              - '.github/filters/runtime.yml'
 
   playwright:
     name: "E2E: Playwright"
@@ -113,13 +138,13 @@ jobs:
       # eliminates the cdn.playwright.dev runtime dependency that used to
       # cause cold-cache install failures whenever the GitHub Actions
       # runner image rotated and dropped its pre-baked browser.
-      # Pinned by digest as well as tag so a mutated/republished :v1.65.0-noble
+      # Pinned by digest as well as tag so a mutated/republished :v1.65.1-noble
       # tag cannot silently change the image we pull and run.
-      PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe
+      PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: audit
 
@@ -200,6 +225,22 @@ jobs:
           retry_wait_seconds: 30
           command: docker pull "$PLAYWRIGHT_IMAGE"
 
+      # The QA stack mounts the Docker socket, so its Basic accounts get fresh
+      # random passwords per run instead of values committed to the repo.
+      - name: Generate QA credentials
+        run: |
+          set -euo pipefail
+          # Random Basic-auth passwords for this run only, never checked in.
+          credentials="$(mktemp)"
+          node scripts/qa-credentials.mjs --format=dotenv >"${credentials}"
+          while IFS='=' read -r key value; do
+            case "${key}" in
+              *_PASSWORD) echo "::add-mask::${value}" ;;
+            esac
+          done <"${credentials}"
+          cat "${credentials}" >>"${GITHUB_ENV}"
+          rm -f "${credentials}"
+
       # Retry registry failures before starting containers. Reuse completed pulls
       # and the exact local QA build, then keep startup outside the retry boundary.
       - name: Pull QA fixture images
@@ -251,6 +292,8 @@ jobs:
             -e CI=true \
             -e PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
             -e HOME=/tmp \
+            -e DD_QA_ADMIN_PASSWORD \
+            -e DD_QA_TOTP_PASSWORD \
             -v "${{ github.workspace }}:/work" \
             -w /work/e2e \
             "$PLAYWRIGHT_IMAGE" \

@@ -3,21 +3,36 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readWorkspaceFile, resolveWorkspaceFile } from '../test/workspace-file.js';
 
 describe('Dockerfile release defaults', () => {
   test('release image defaults DD_LOG_FORMAT to text', () => {
-    const dockerfile = fs.readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
+    const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
 
     expect(dockerfile).toMatch(/FROM base AS release\s+ENV DD_LOG_FORMAT=text/u);
   });
 
   test('release image builds from the digest-pinned Node base image', () => {
-    const dockerfile = fs.readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
+    const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
 
     expect(dockerfile).toContain(
       'FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS base',
     );
+  });
+
+  test('ui-build stage runs on the build platform with the same pinned index digest as base', () => {
+    // The UI output is static assets, so arm64 images must not compile it under
+    // QEMU (v1.9.0-rc.1 release-cut timed out with vite hung at rendering chunks).
+    const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
+    const baseDigest = /^FROM (node:24-alpine@sha256:[0-9a-f]{64}) AS base$/mu.exec(
+      dockerfile,
+    )?.[1];
+    const uiFrom = /^FROM --platform=\$BUILDPLATFORM (\S+) AS ui-build$/mu.exec(dockerfile);
+
+    expect(baseDigest).toBeDefined();
+    expect(uiFrom?.[1]).toBe(baseDigest);
+    expect(dockerfile).toMatch(/COPY --from=ui-build \/home\/node\/ui\/dist\/ \.\/ui/u);
+    expect(dockerfile).toMatch(/FROM base AS app-build/u);
   });
 
   test('base image pins are image index digests, not per-platform manifests', () => {
@@ -25,7 +40,7 @@ describe('Dockerfile release defaults', () => {
     // arm64 stage built on an amd64 rootfs and shipped x86-64 binaries under
     // an arm64 label. scripts/check-dockerfile-base-indexes.sh enforces this
     // against the registry; this asserts the intent stays written down.
-    const dockerfile = fs.readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
+    const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
 
     expect(dockerfile).toContain(
       'FROM alpine:3.24@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b AS healthcheck-build',
@@ -44,7 +59,7 @@ describe('Dockerfile release defaults', () => {
   });
 
   test('release image bundles neither Trivy nor cosign', () => {
-    const dockerfile = fs.readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
+    const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
 
     expect(dockerfile).not.toContain('trivy-bin');
     expect(dockerfile).not.toContain('aquasec/trivy');
@@ -54,25 +69,22 @@ describe('Dockerfile release defaults', () => {
   });
 
   test('release image pins the available Alpine tzdata revision', () => {
-    const dockerfile = fs.readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
+    const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
 
     expect(dockerfile).toContain('tzdata=2026f-r0');
     expect(dockerfile).not.toContain('tzdata=2026c-r0');
   });
 
   test('release image creates the persistent store with owner-only permissions', () => {
-    const dockerfile = fs.readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
-    const entrypoint = fs.readFileSync(
-      new URL('../../Docker.entrypoint.sh', import.meta.url),
-      'utf8',
-    );
+    const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
+    const entrypoint = readWorkspaceFile(import.meta.url, 'Docker.entrypoint.sh');
 
     expect(dockerfile).toContain('mkdir -m 0700 /store');
     expect(entrypoint).toMatch(/^umask 077$/mu);
   });
 
   test('release image strips root from every /etc/group member list', () => {
-    const dockerfile = fs.readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
+    const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
     const releaseStage = dockerfile.slice(dockerfile.indexOf('FROM base AS release'));
     const baseStage = dockerfile.slice(
       dockerfile.indexOf('AS base'),
@@ -86,7 +98,7 @@ describe('Dockerfile release defaults', () => {
 });
 
 describe('Docker.entrypoint.sh group_add preservation', () => {
-  const entrypointPath = fileURLToPath(new URL('../../Docker.entrypoint.sh', import.meta.url));
+  const entrypointPath = resolveWorkspaceFile(import.meta.url, 'Docker.entrypoint.sh');
   let dir: string;
 
   const writeStub = (name: string, body: string) => {
@@ -151,6 +163,23 @@ describe('Docker.entrypoint.sh group_add preservation', () => {
     expect(result.status).toBe(0);
     expect(calls).toEqual([expect.stringMatching(/^su-exec node /u)]);
     expect(result.stdout).not.toContain('Preserving');
+    expect(result.stderr).not.toContain('Preserving');
+  });
+
+  test('writes the insecure root warning to stderr so scan output stays clean', () => {
+    writeStub('node', 'echo "node $*"');
+    const result = spawnSync('bash', [entrypointPath, 'node', 'dist/index.js', 'scan'], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${path.join(dir, 'bin')}:${process.env.PATH}`,
+        DD_RUN_AS_ROOT: 'true',
+        DD_ALLOW_INSECURE_ROOT: 'true',
+      },
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('node dist/index.js scan\n');
+    expect(result.stderr).toContain('WARNING: insecure root mode enabled');
   });
 
   test('skips node primary GID', () => {
@@ -164,13 +193,15 @@ describe('Docker.entrypoint.sh group_add preservation', () => {
 
     expect(calls).toEqual([expect.stringMatching(/^su-exec node /u)]);
     expect(result.stdout).not.toContain('Preserving');
+    expect(result.stderr).not.toContain('Preserving');
   });
 
   test('adds node to the root group for a group_add of 0', () => {
     const { result, calls } = run({ groups: '0 0' });
 
     expect(calls).toEqual(['addgroup node root', expect.stringMatching(/^su-exec node /u)]);
-    expect(result.stdout).toContain('Preserving group_add supplementary GIDs for node: 0');
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('Preserving group_add supplementary GIDs for node: 0');
   });
 
   test('creates a named group for a group_add GID with no entry', () => {
@@ -182,7 +213,8 @@ describe('Docker.entrypoint.sh group_add preservation', () => {
       'addgroup node dd-gid-4242',
       expect.stringMatching(/^su-exec node /u),
     ]);
-    expect(result.stdout).toContain('node: 0 4242');
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('node: 0 4242');
   });
 
   test('keeps the docker socket group alongside group_add GIDs', async () => {

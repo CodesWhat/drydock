@@ -7,10 +7,11 @@
   "description": "Drydock - Open source container update monitoring",
   "private": true,
   "scripts": {
-    "dev": "npm run check:analytics-routes && npm run sync:docs && next dev",
-    "build": "npm run check:analytics-routes && npm run sync:docs && next build",
+    "dev": "npm run check:analytics-routes && npm run sync:docs && npm run generate:seo && next dev",
+    "build": "npm run check:analytics-routes && npm run sync:docs && npm run generate:seo && next build",
     "start": "next start",
     "sync:docs": "node scripts/sync-docs.mjs",
+    "generate:seo": "node scripts/seo-artifacts.mjs",
     "sync:analytics-routes": "node scripts/analytics-routes.mjs",
     "check:analytics-routes": "node scripts/analytics-routes.mjs --check",
     "lint": "biome check .",
@@ -22,7 +23,7 @@
     "type-check": "tsc --noEmit",
     "test:scripts": "node --test scripts/*.test.mjs",
     "vercel-build": "npm run build",
-    "postinstall": "npm run sync:docs && fumadocs-mdx"
+    "postinstall": "npm run sync:docs && npm run generate:seo && fumadocs-mdx"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.4",
@@ -42,7 +43,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",
-    "@playwright/test": "1.65.0",
+    "@playwright/test": "1.65.1",
     "@tailwindcss/postcss": "4.3.5",
     "@types/node": "25.9.9",
     "@types/react": "19.3.0",

@@ -124,6 +124,91 @@ afterEach(() => {
 });
 
 describe('docker image details orchestration module', () => {
+  describe('image inspection by image ID', () => {
+    test('discovery inspects the summary ImageID, not the Image name, and still parses the name from Image', async () => {
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+      const { watcher } = createWatcher();
+      const helpers = createHelpers();
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ ImageID: 'sha256:running-image-id' }),
+        {},
+        helpers as any,
+      );
+
+      expect(watcher.dockerApi.getImage).toHaveBeenCalledWith('sha256:running-image-id');
+      expect(watcher.dockerApi.getImage).not.toHaveBeenCalledWith('ghcr.io/acme/service:latest');
+      expect(helpers.resolveImageName).toHaveBeenCalledWith(
+        'ghcr.io/acme/service:latest',
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    test('discovery falls back to the Image name when the summary has no ImageID', async () => {
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+      const { watcher } = createWatcher();
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer(),
+        {},
+        createHelpers() as any,
+      );
+
+      expect(watcher.dockerApi.getImage).toHaveBeenCalledWith('ghcr.io/acme/service:latest');
+    });
+
+    test('refresh after a pull without recreate inspects the running ImageID, so the stored digest stays old and the update is reported', async () => {
+      const containerInStore = {
+        id: 'container-1',
+        name: 'service',
+        error: undefined,
+        details: { ports: [], volumes: [], env: [] },
+        image: {
+          id: 'sha256:running-image-id',
+          name: 'acme/service',
+          registry: { name: 'ghcr', url: 'https://ghcr.io/v2' },
+          tag: { value: 'latest', semver: false },
+          digest: { repo: 'sha256:index-old', value: 'sha256:index-old', watch: true },
+          created: '2025-01-01T00:00:00.000Z',
+        },
+      };
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+
+      const { watcher } = createWatcher();
+      // Inspecting by name would resolve to the freshly pulled image; by ID it is the running one.
+      watcher.dockerApi.getImage.mockImplementation((ref: string) => ({
+        inspect: vi.fn().mockResolvedValue(
+          ref === 'sha256:running-image-id'
+            ? {
+                Id: 'sha256:running-image-id',
+                RepoDigests: ['ghcr.io/acme/service@sha256:index-old'],
+                Created: '2025-01-01T00:00:00.000Z',
+              }
+            : {
+                Id: 'sha256:pulled-image-id',
+                RepoDigests: ['ghcr.io/acme/service@sha256:index-new'],
+                Created: '2026-02-01T00:00:00.000Z',
+              },
+        ),
+      }));
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ ImageID: 'sha256:running-image-id' }),
+        {},
+        createHelpers() as any,
+      );
+
+      expect(watcher.dockerApi.getImage).toHaveBeenCalledWith('sha256:running-image-id');
+      expect(containerInStore.image.id).toBe('sha256:running-image-id');
+      expect(containerInStore.image.digest.repo).toBe('sha256:index-old');
+      expect(containerInStore.image.digest.value).toBe('sha256:index-old');
+    });
+  });
+
   test('recomputes the digest default for an already persisted container', async () => {
     configuration.ddEnvVars.DD_DEFAULTS_WATCH_DIGEST = 'false';
     const stored = createErroredStoredContainer({ repo: 'sha256:new', value: 'sha256:new' });
@@ -1568,6 +1653,112 @@ describe('docker image details orchestration module', () => {
     expect(containerInStore.status).toBe('running');
   });
 
+  describe('image-inherited update grants on a container already in the store', () => {
+    function storedWithInheritedGrant(overrides: Record<string, unknown> = {}) {
+      return {
+        id: 'container-1',
+        name: 'service',
+        displayName: 'service',
+        status: 'running',
+        health: 'healthy',
+        details: { ports: [], volumes: [], env: [] },
+        labels: {
+          'dd.watch': 'true',
+          'dd.action.include': 'docker.local',
+          'dd.action.auto': 'docker.local',
+        },
+        actionTriggerInclude: 'docker.local',
+        actionTriggerAuto: 'docker.local',
+        triggerInclude: 'docker.local',
+        image: {
+          id: 'image-old',
+          name: 'acme/service',
+          registry: { name: 'ghcr', url: 'ghcr.io' },
+          tag: { value: 'latest', semver: false },
+          digest: { repo: 'sha256:old', value: 'sha256:old', watch: false },
+          created: '2025-01-01T00:00:00.000Z',
+        },
+        ...overrides,
+      };
+    }
+
+    async function refresh(stored: Record<string, unknown>, summaryLabels: Record<string, string>) {
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(stored as any);
+      const updateContainerFields = vi
+        .spyOn(storeContainer, 'updateContainerFields')
+        .mockReturnValue(undefined);
+      const { watcher, inspectContainer } = createWatcher();
+      inspectContainer.mockRejectedValue(new Error('gone'));
+      const result = await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Labels: summaryLabels }),
+        {},
+        createHelpers() as any,
+      );
+      return { result, updateContainerFields };
+    }
+
+    test('drops a stored grant the filtered labels no longer carry and persists the filtered labels', async () => {
+      const { result, updateContainerFields } = await refresh(storedWithInheritedGrant(), {
+        'dd.watch': 'true',
+      });
+
+      expect(result).toMatchObject({
+        actionTriggerInclude: undefined,
+        actionTriggerAuto: undefined,
+        triggerInclude: undefined,
+        labels: { 'dd.watch': 'true' },
+      });
+      expect(updateContainerFields).toHaveBeenCalledWith(
+        'container-1',
+        expect.objectContaining({
+          actionTriggerInclude: undefined,
+          actionTriggerAuto: undefined,
+          triggerInclude: undefined,
+          labels: { 'dd.watch': 'true' },
+        }),
+        undefined,
+        { labelOwned: 'declared' },
+      );
+    });
+
+    test('keeps a grant the operator set on the container itself', async () => {
+      const operatorLabels = {
+        'dd.watch': 'true',
+        'dd.action.include': 'docker.local',
+        'dd.action.auto': 'docker.local',
+      };
+      const { result, updateContainerFields } = await refresh(
+        storedWithInheritedGrant(),
+        operatorLabels,
+      );
+
+      expect(result).toMatchObject({
+        actionTriggerInclude: 'docker.local',
+        actionTriggerAuto: 'docker.local',
+      });
+      expect(updateContainerFields).not.toHaveBeenCalled();
+    });
+
+    test('replaces stale stored labels even when the derived fields were already cleared', async () => {
+      const { updateContainerFields } = await refresh(
+        storedWithInheritedGrant({
+          actionTriggerInclude: undefined,
+          actionTriggerAuto: undefined,
+          triggerInclude: undefined,
+        }),
+        { 'dd.watch': 'true' },
+      );
+
+      expect(updateContainerFields).toHaveBeenCalledWith(
+        'container-1',
+        expect.objectContaining({ labels: { 'dd.watch': 'true' } }),
+        undefined,
+        { labelOwned: 'declared' },
+      );
+    });
+  });
+
   test('refreshes cached container name from Docker summary when it changes', async () => {
     const containerInStore = {
       id: 'container-1',
@@ -2136,6 +2327,49 @@ describe('docker image details orchestration module', () => {
       expect(containerInStore.image.digest.repo).toBe('sha256:second');
       expect(containerInStore.image.digest.value).toBe('sha256:remote');
       expect(containerInStore.image.digest.repoDigests).toEqual(['sha256:first', 'sha256:second']);
+    });
+
+    test('refresh: a recreate on the same image id with an accumulated RepoDigest keeps the verified anchor and value', async () => {
+      const containerInStore = {
+        id: 'container-1',
+        name: 'service',
+        error: undefined,
+        details: { ports: [], volumes: [], env: [] },
+        image: {
+          id: 'image-same',
+          name: 'acme/service',
+          registry: { name: 'ghcr', url: 'https://ghcr.io/v2' },
+          tag: { value: 'latest', semver: false },
+          digest: { repo: 'sha256:index-old', value: 'sha256:platform', watch: true },
+          created: '2025-01-01T00:00:00.000Z',
+        },
+      };
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+
+      const { watcher, inspectImage } = createWatcher();
+      // A later pull of the same tag attached a second index digest to the same image id.
+      inspectImage.mockResolvedValue({
+        Id: 'image-same',
+        RepoDigests: [
+          'ghcr.io/acme/service@sha256:index-new',
+          'ghcr.io/acme/service@sha256:index-old',
+        ],
+        Created: '2025-01-01T00:00:00.000Z',
+      });
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ ImageID: 'image-same' }),
+        {},
+        createHelpers() as any,
+      );
+
+      expect(containerInStore.image.digest.repo).toBe('sha256:index-old');
+      expect(containerInStore.image.digest.value).toBe('sha256:platform');
+      expect(containerInStore.image.digest.repoDigests).toEqual([
+        'sha256:index-new',
+        'sha256:index-old',
+      ]);
     });
 
     test('refresh: a malformed http(s) registry.url degrades to unmatched candidates instead of throwing', async () => {

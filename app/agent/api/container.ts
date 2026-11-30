@@ -1,4 +1,12 @@
 import type { Request, Response } from 'express';
+import {
+  CONTAINER_LOG_TOO_LARGE_MESSAGE,
+  ContainerLogPayloadTooLargeError,
+  getBoundedLocalDockerLogs,
+  type LocalDockerContainerApi,
+  MAX_CONTAINER_LOG_DOWNLOAD_BYTES,
+  MAX_CONTAINER_LOG_DOWNLOAD_LINES,
+} from '../../api/container/logs.js';
 import { sendErrorResponse } from '../../api/error-response.js';
 import { getServerConfiguration } from '../../configuration/index.js';
 import logger from '../../log/index.js';
@@ -12,16 +20,8 @@ const log = logger.child({ component: 'agent-api-container' });
 
 type AgentDockerWatcher = {
   dockerApi: {
-    getContainer: (name: string) => {
+    getContainer: (name: string) => LocalDockerContainerApi & {
       inspect: () => Promise<{ Config?: { Env?: unknown } }>;
-      logs: (options: {
-        stdout: boolean;
-        stderr: boolean;
-        tail: number;
-        since: number;
-        timestamps: boolean;
-        follow: boolean;
-      }) => Promise<Buffer | string>;
     };
   };
 };
@@ -49,7 +49,7 @@ export function getContainers(req: Request, res: Response) {
  * Demultiplex Docker stream output.
  * Docker uses an 8-byte header per frame: [streamType(1), padding(3), size(4BE)].
  */
-function demuxDockerStream(buffer: Buffer | string): string {
+function demuxDockerStream(buffer: Buffer | string | Uint8Array): string {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   const lines: string[] = [];
   let offset = 0;
@@ -77,7 +77,12 @@ export async function getContainerLogs(req: Request, res: Response) {
     return;
   }
 
-  const tail = Number.parseInt(req.query.tail as string, 10) || 100;
+  // Same line ceiling as the controller's download route, so an agent never reads
+  // more history than the controller would accept.
+  const tail = Math.min(
+    MAX_CONTAINER_LOG_DOWNLOAD_LINES,
+    Math.max(0, Number.parseInt(req.query.tail as string, 10) || 100),
+  );
   const since = Number.parseInt(req.query.since as string, 10) || 0;
   const timestamps = req.query.timestamps !== 'false';
 
@@ -88,13 +93,28 @@ export async function getContainerLogs(req: Request, res: Response) {
     return;
   }
 
+  // Cancel the Docker read when the controller drops the request.
+  const abortController = new AbortController();
+  res.on('close', () => abortController.abort());
+
   try {
-    const logsBuffer = await watcher.dockerApi
-      .getContainer(container.name)
-      .logs({ stdout: true, stderr: true, tail, since, timestamps, follow: false });
+    const logsBuffer = await getBoundedLocalDockerLogs(
+      watcher.dockerApi.getContainer(container.name),
+      container.name,
+      { stdout: true, stderr: true, tail, since, timestamps, follow: false },
+      abortController.signal,
+    );
+    if (Buffer.byteLength(logsBuffer) > MAX_CONTAINER_LOG_DOWNLOAD_BYTES) {
+      sendErrorResponse(res, 413, CONTAINER_LOG_TOO_LARGE_MESSAGE);
+      return;
+    }
     const logs = demuxDockerStream(logsBuffer);
     res.status(200).json({ logs });
   } catch (error: unknown) {
+    if (error instanceof ContainerLogPayloadTooLargeError) {
+      sendErrorResponse(res, 413, CONTAINER_LOG_TOO_LARGE_MESSAGE);
+      return;
+    }
     const message = getErrorMessage(error);
     log.error(
       `Error fetching container logs for ${sanitizeLogParam(id)} (${sanitizeLogParam(message)})`,

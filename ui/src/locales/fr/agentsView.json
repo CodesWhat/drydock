@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Mettre à jour l'agent",
-        "hookLabelsTrusted": "Cet agent exécute une version antérieure à 1.7.0 et fait encore confiance aux labels de hook de cycle de vie intégrés aux images. Mettez-le à jour vers 1.7.0 ou plus récent."
+        "hookLabelsTrusted": "Cet agent exécute une version antérieure à 1.7.0 et fait encore confiance aux labels de hook de cycle de vie intégrés aux images. Mettez-le à jour vers 1.7.0 ou plus récent.",
+        "refused": "Refusé"
       }
     },
     "detail": {
@@ -86,6 +87,132 @@
         "dockerSocket": "Socket Docker",
         "lastSeen": "Dernière activité",
         "never": "jamais"
+      },
+      "signing": {
+        "title": "Signature des requêtes",
+        "agentId": "ID de l'agent",
+        "sourcePin": "Épinglé par Drydock",
+        "sourceConfig": "Défini par la configuration",
+        "clearButton": "Effacer l'épingle",
+        "clearHeader": "Effacer l'épingle de l'ID de l'agent",
+        "clearMessage": "Drydock oubliera l'ID d'agent épinglé pour {name} et épinglera l'agent qui répond maintenant à son adresse. Ne le fais que si tu as remplacé l'agent volontairement.",
+        "cleared": "Épingle effacée pour {name}.",
+        "clearError": "Impossible d'effacer l'épingle de l'ID de l'agent",
+        "forbidden": "Seul un administrateur connecté avec une session normale peut effacer une épingle.",
+        "refused": "L'agent a refusé la dernière requête"
+      }
+    },
+    "edgeKeys": {
+      "toggle": "Clés d'agents edge",
+      "hide": "Masquer les clés d'agents edge",
+      "title": "Clés d'agents edge",
+      "description": "Enregistrez la clé publique d'un agent edge Portwing pour qu'il puisse se connecter à ce contrôleur. Seules les clés publiques sont stockées, rien de secret n'est donc affiché ici.",
+      "registerButton": "Enregistrer une clé",
+      "loading": "Chargement des clés...",
+      "empty": "Aucune clé d'agent edge enregistrée",
+      "loadError": "Échec du chargement des clés d'agents edge",
+      "forbidden": "La gestion des clés d'agents edge nécessite une session administrateur connectée. Les clés d'API et les connexions de récupération ne le permettent pas.",
+      "registered": "{label} enregistrée sous la clé {keyId}.",
+      "revokeButton": "Révoquer",
+      "errors": {
+        "register": "Échec de l'enregistrement de la clé",
+        "revoke": "Échec de la révocation de la clé"
+      },
+      "columns": {
+        "label": "Libellé",
+        "keyId": "ID de clé",
+        "created": "Créée",
+        "status": "Statut"
+      },
+      "status": {
+        "active": "Active",
+        "revoked": "Révoquée"
+      },
+      "form": {
+        "title": "Enregistrer une clé d'agent edge",
+        "label": "Libellé",
+        "labelPlaceholder": "edge-host-01",
+        "pubkey": "Clé publique",
+        "pubkeyPlaceholder": "ed25519 kPGd2xqT8vWzN4cRfYbLmJhQ5sUaE7nVwXyZ0AB1CdE= edge-host-01",
+        "pubkeyHint": "Collez la clé base64 de 44 caractères ou la ligne complète affichée par portwing keygen -pub-from.",
+        "submit": "Enregistrer",
+        "invalidKey": "La clé publique doit être en base64 et faire exactement 32 octets une fois décodée."
+      },
+      "revoke": {
+        "header": "Révoquer la clé",
+        "message": "Révoquer {label} ? Son agent est déconnecté immédiatement et ne pourra plus se reconnecter.",
+        "accept": "Révoquer"
+      },
+      "snippet": {
+        "show": "Afficher l'extrait de l'agent",
+        "hide": "Masquer l'extrait de l'agent",
+        "title": "Configuration de l'agent",
+        "description": "Générez la paire de clés sur l'hôte de l'agent avec portwing keygen, enregistrez ici sa clé publique, puis démarrez l'agent avec l'un de ces extraits.",
+        "controllerUrl": "URL du contrôleur",
+        "agentName": "Nom de l'agent",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "copy": "Copier",
+        "copied": "Copié"
+      }
+    },
+    "enrollment": {
+      "title": "Codes d'enregistrement",
+      "description": "Générez un code à usage unique pour qu'un nouvel agent Portwing crée et enregistre sa propre clé au premier démarrage. Le code n'est affiché qu'une fois et seul son hash est conservé.",
+      "mintButton": "Générer un code",
+      "loading": "Chargement des codes...",
+      "empty": "Aucun code d'enregistrement",
+      "loadError": "Échec du chargement des codes d'enregistrement",
+      "forbidden": "La gestion des codes d'enregistrement nécessite une session administrateur connectée. Les clés d'API et les connexions de récupération ne peuvent pas le faire.",
+      "errors": {
+        "mint": "Échec de la génération du code",
+        "revoke": "Échec de la révocation du code"
+      },
+      "columns": {
+        "label": "Libellé",
+        "codeId": "ID du code",
+        "expires": "Expire",
+        "status": "Statut",
+        "usedBy": "Utilisé par"
+      },
+      "status": {
+        "pending": "En attente",
+        "consumed": "Utilisé",
+        "expired": "Expiré",
+        "revoked": "Révoquée"
+      },
+      "revokeButton": "Révoquer",
+      "form": {
+        "title": "Générer un code d'enregistrement",
+        "label": "Libellé",
+        "labelPlaceholder": "edge-host-01",
+        "expiry": "Expire après",
+        "expiry1h": "1 heure",
+        "expiry24h": "24 heures",
+        "expiry3d": "3 jours",
+        "expiry7d": "7 jours",
+        "submit": "Générer"
+      },
+      "reveal": {
+        "title": "Code d'enregistrement",
+        "warning": "Copiez ce code maintenant. Il n'est affiché qu'une fois et ne pourra plus être récupéré.",
+        "copy": "Copier",
+        "copied": "Copié",
+        "dismiss": "Terminé"
+      },
+      "revoke": {
+        "header": "Révoquer le code",
+        "message": "Révoquer {label} ? Il ne pourra plus servir à enregistrer un agent.",
+        "accept": "Révoquer"
+      },
+      "snippet": {
+        "title": "Configuration de l'agent avec ce code",
+        "description": "Démarrez l'agent avec l'une de ces options. Il génère sa propre clé au premier démarrage et la garde dans le volume d'état, il n'y a donc rien à enregistrer à la main.",
+        "controllerUrl": "URL du contrôleur",
+        "agentName": "Nom de l'agent",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "plaintext": "Cette URL de contrôleur est en clair, le code circule donc sans chiffrement. L'enregistrement par ce biais nécessite ALLOW_INSECURE_EDGE_URL et ALLOW_INSECURE_ENROLLMENT sur l'agent (déjà dans les extraits) et DD_PORTWING_ALLOW_INSECURE_ENROLLMENT et DD_PORTWING_ALLOW_INSECURE_EDGE_URL sur ce contrôleur."
       }
     }
   }

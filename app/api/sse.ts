@@ -7,6 +7,7 @@ import type {
   BatchUpdateCompletedEventPayload,
   ContainerHealthTransitionEventPayload,
   ContainerLifecycleEventPayload,
+  ContainerStateAlertEventPayload,
   ContainerUpdateAppliedEvent,
   ContainerUpdateAppliedEventPayload,
   ContainerUpdateFailedEventPayload,
@@ -22,6 +23,7 @@ import {
   registerContainerAdded,
   registerContainerHealthTransition,
   registerContainerRemoved,
+  registerContainerStateAlert,
   registerContainerUpdateApplied,
   registerContainerUpdated,
   registerContainerUpdateFailed,
@@ -29,11 +31,13 @@ import {
   registerUpdateOperationChanged,
 } from '../event/index.js';
 import log from '../log/index.js';
+import { onContainerScanStateChange, withTransientScanState } from '../security/scan-state.js';
 import { findApiKeyById, isApiKeyExpired } from '../store/api-key.js';
+import { getContainerRaw } from '../store/container.js';
 import { scrubAuthorizationHeaderValues } from '../util/auth-redaction.js';
 import { hashToken } from '../util/crypto.js';
 import { stripContainerDetailOnlySecurityFields } from './container/container-projection.js';
-import { projectLabelOwnedForApi } from './container/shared.js';
+import { projectLabelOwnedForApi, redactContainerRuntimeEnv } from './container/shared.js';
 import { sendErrorResponse } from './error-response.js';
 import { scoped } from './route-scopes.js';
 import {
@@ -80,6 +84,7 @@ const ALLOWED_CONTAINER_EVENT_NAMES = new Set<string>([
   'dd:agent-stats-changed',
   'dd:container-added',
   'dd:container-unhealthy',
+  'dd:container-state-alert',
   'dd:container-removed',
   'dd:container-updated',
   'dd:resync-required',
@@ -919,7 +924,9 @@ function projectContainerLifecyclePayload(
   if (!payload || typeof payload !== 'object') {
     return payload;
   }
-  const projected = projectLabelOwnedForApi(stripContainerDetailOnlySecurityFields(payload));
+  const projected = withTransientScanState(
+    projectLabelOwnedForApi(stripContainerDetailOnlySecurityFields(payload)),
+  );
   if (!projected.security) {
     return { ...projected };
   }
@@ -961,6 +968,31 @@ function buildApprovalSsePayload(payload: ApprovalEventPayload): Record<string, 
     containerName: payload.containerName.slice(0, APPROVAL_SSE_TEXT_MAX_LENGTH),
     decision: payload.decision,
     pendingCount: payload.pendingCount,
+  };
+}
+
+/**
+ * Wire payload for `dd:container-state-alert`. Like the approval frame it is built by naming
+ * scalars, so the container snapshot (env, vulnerabilities, SBOM) never reaches a client.
+ * The UI only uses the event to refetch the audit-backed bell, and the identity fields are
+ * bounded because an agent supplies them and they ride the replay ring.
+ */
+function buildContainerStateAlertSsePayload(
+  payload: ContainerStateAlertEventPayload,
+): Record<string, unknown> {
+  const containerId = payload.container?.id;
+  return {
+    kind: payload.kind,
+    containerName: payload.containerName.slice(0, APPROVAL_SSE_TEXT_MAX_LENGTH),
+    ...(typeof containerId === 'string'
+      ? { containerId: containerId.slice(0, APPROVAL_SSE_TEXT_MAX_LENGTH) }
+      : {}),
+    ...(payload.exitCode !== undefined ? { exitCode: payload.exitCode } : {}),
+    ...(payload.reason !== undefined
+      ? { reason: payload.reason.slice(0, APPROVAL_SSE_TEXT_MAX_LENGTH) }
+      : {}),
+    ...(payload.restartCount !== undefined ? { restartCount: payload.restartCount } : {}),
+    ...(payload.windowSeconds !== undefined ? { windowSeconds: payload.windowSeconds } : {}),
   };
 }
 
@@ -1006,10 +1038,39 @@ export function init(): express.Router {
       );
     }),
   );
+  // Scan start and end ride the existing container-updated event so the UI can show a
+  // scanning state without a new channel. The change is announced straight to SSE clients
+  // rather than through the internal event bus, so MQTT, Prometheus, agents and the audit
+  // log never see a lifecycle update for what is only a transient in-memory flag.
+  trackEventListenerDeregistration(
+    onContainerScanStateChange((containerId) => {
+      const container = getContainerRaw(containerId);
+      if (!container) {
+        return;
+      }
+      broadcastContainerEvent(
+        'dd:container-updated',
+        enrichContainerLifecyclePayloadWithEligibility(
+          projectContainerLifecyclePayload(redactContainerRuntimeEnv(container)),
+        ),
+      );
+    }),
+  );
   trackEventListenerDeregistration(
     registerContainerHealthTransition(
       (payload: ContainerHealthTransitionEventPayload) => {
         broadcastContainerEvent('dd:container-unhealthy', payload);
+      },
+      { id: 'sse', order: 1000 },
+    ),
+  );
+  trackEventListenerDeregistration(
+    registerContainerStateAlert(
+      (payload: ContainerStateAlertEventPayload) => {
+        broadcastContainerEvent(
+          'dd:container-state-alert',
+          buildContainerStateAlertSsePayload(payload),
+        );
       },
       { id: 'sse', order: 1000 },
     ),

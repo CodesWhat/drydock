@@ -17,6 +17,7 @@ let docker: Docker;
 let list: ReturnType<typeof vi.fn>;
 let inspect: ReturnType<typeof vi.fn>;
 let imageInspect: ReturnType<typeof vi.fn>;
+let getImage: ReturnType<typeof vi.fn>;
 let unsubscribe: Array<() => void>;
 
 function summary(id = 'new', name = 'service') {
@@ -59,10 +60,11 @@ beforeEach(() => {
     Architecture: 'amd64',
     Os: 'linux',
   });
+  getImage = vi.fn(() => ({ inspect: imageInspect }));
   docker.dockerApi = {
     listContainers: list,
     getContainer: (id: string) => ({ inspect: () => inspect(id) }),
-    getImage: () => ({ inspect: imageInspect }),
+    getImage,
   } as unknown as Dockerode;
   vi.spyOn(docker, 'ensureRemoteAuthHeaders').mockResolvedValue(undefined);
   vi.spyOn(registry, 'getState').mockReturnValue({ registry: {}, watcher: {} } as ReturnType<
@@ -523,6 +525,18 @@ test('removes explicit watch exclusions and does not discover unwatched containe
   expect(imageInspect).not.toHaveBeenCalled();
 });
 
+test('applies the watcher container filters to inventory refresh', async () => {
+  seed('known');
+  docker.configuration = {
+    ...docker.configuration,
+    containers: { exclude: '^service$' },
+  } as typeof docker.configuration;
+  list.mockResolvedValue([summary('known'), summary('new')]);
+  const result = await docker.refreshInventory();
+  expect(result).toMatchObject({ containers: [], removedIds: ['known'], errors: [] });
+  expect(imageInspect).not.toHaveBeenCalled();
+});
+
 test('refreshes effective Swarm labels without overwriting operator policy overrides', async () => {
   seed('new', { updatePolicyOverrides: { snoozeUntil: '2027-01-01T00:00:00.000Z' } });
   inspect.mockResolvedValue({
@@ -551,6 +565,18 @@ test('reports new image inspection failure and retains the last-known source inv
   const result = await docker.refreshInventory();
   expect(result.errors).toContainEqual({ phase: 'image', id: 'new', message: 'image unavailable' });
   expect(store.getContainer('known')).toBeDefined();
+});
+
+test('inspects a new container image by its ImageID when the summary carries one', async () => {
+  list.mockResolvedValue([{ ...summary(), ImageID: 'sha256:running-image-id' }]);
+  await docker.refreshInventory();
+  expect(getImage).toHaveBeenCalledWith('sha256:running-image-id');
+  expect(getImage).not.toHaveBeenCalledWith('nginx:1.0.0');
+});
+
+test('inspects a new container image by its Image name when the summary has no ImageID', async () => {
+  await docker.refreshInventory();
+  expect(getImage).toHaveBeenCalledWith('nginx:1.0.0');
 });
 
 test('skips Podman infrastructure rows without an image', async () => {
@@ -777,4 +803,33 @@ test('defers a same-identity replacement when its old record cannot be safely re
   expect(result.authoritative).toBe(false);
   expect(store.getContainer('old')).toBeDefined();
   expect(store.getContainer('new')).toBeUndefined();
+});
+
+test('reads the image by ID, not the moved tag, when the listing omits a stored container', async () => {
+  seed('known');
+  list.mockResolvedValue([]);
+  inspect.mockResolvedValue({
+    ...inspection('known'),
+    Image: 'sha256:v1',
+    Config: { Image: 'nginx:latest', Labels: { 'dd.action.include': 'local' } },
+  });
+  const labelsByRef: Record<string, Record<string, string>> = {
+    'sha256:v1': { 'dd.action.include': 'local' },
+    'nginx:latest': {},
+  };
+  docker.dockerApi.getImage = vi.fn().mockImplementation((ref: string) => ({
+    inspect: vi.fn().mockResolvedValue({
+      Id: 'image-new',
+      RepoTags: ['nginx:1.0.0'],
+      RepoDigests: ['nginx@sha256:abc'],
+      Architecture: 'amd64',
+      Os: 'linux',
+      Config: { Labels: labelsByRef[ref] },
+    }),
+  })) as unknown as Dockerode['getImage'];
+  const result = await docker.refreshInventory();
+  expect(docker.dockerApi.getImage).toHaveBeenCalledWith('sha256:v1');
+  const refreshed = result.containers.find((container) => container.id === 'known');
+  expect(refreshed).toBeDefined();
+  expect(refreshed?.labels?.['dd.action.include']).toBeUndefined();
 });

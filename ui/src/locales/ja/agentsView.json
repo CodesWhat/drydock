@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "エージェント要更新",
-        "hookLabelsTrusted": "このエージェントは 1.7.0 より前のバージョンで、イメージに組み込まれたライフサイクルフックのラベルを今も信頼します。1.7.0 以降にアップグレードしてください。"
+        "hookLabelsTrusted": "このエージェントは 1.7.0 より前のバージョンで、イメージに組み込まれたライフサイクルフックのラベルを今も信頼します。1.7.0 以降にアップグレードしてください。",
+        "refused": "拒否"
       }
     },
     "detail": {
@@ -86,6 +87,132 @@
         "dockerSocket": "Docker ソケット",
         "lastSeen": "最終確認",
         "never": "なし"
+      },
+      "signing": {
+        "title": "リクエスト署名",
+        "agentId": "エージェントID",
+        "sourcePin": "Drydockが固定",
+        "sourceConfig": "設定で指定",
+        "clearButton": "固定を解除",
+        "clearHeader": "エージェントIDの固定を解除",
+        "clearMessage": "Drydockは{name}に固定したエージェントIDを破棄し、現在そのアドレスで応答しているエージェントを固定します。エージェントを意図的に置き換えた場合のみ実行してください。",
+        "cleared": "{name}の固定を解除しました。",
+        "clearError": "エージェントIDの固定を解除できませんでした",
+        "forbidden": "固定を解除できるのは、通常のセッションでサインインした管理者のみです。",
+        "refused": "エージェントが直前のリクエストを拒否しました"
+      }
+    },
+    "edgeKeys": {
+      "toggle": "エッジエージェントキー",
+      "hide": "エッジエージェントキーを隠す",
+      "title": "エッジエージェントキー",
+      "description": "Portwing エッジエージェントの公開鍵を登録すると、このコントローラーに接続できるようになります。保存されるのは公開鍵だけなので、ここに秘密情報は表示されません。",
+      "registerButton": "キーを登録",
+      "loading": "キーを読み込み中...",
+      "empty": "登録済みのエッジエージェントキーはありません",
+      "loadError": "エッジエージェントキーの読み込みに失敗しました",
+      "forbidden": "エッジエージェントキーの管理には、ログイン済みの管理者セッションが必要です。API キーやリカバリーログインでは操作できません。",
+      "registered": "{label} をキー {keyId} として登録しました。",
+      "revokeButton": "失効",
+      "errors": {
+        "register": "キーの登録に失敗しました",
+        "revoke": "キーの失効に失敗しました"
+      },
+      "columns": {
+        "label": "ラベル",
+        "keyId": "キー ID",
+        "created": "作成日時",
+        "status": "ステータス"
+      },
+      "status": {
+        "active": "有効",
+        "revoked": "失効済み"
+      },
+      "form": {
+        "title": "エッジエージェントキーを登録",
+        "label": "ラベル",
+        "labelPlaceholder": "edge-host-01",
+        "pubkey": "公開鍵",
+        "pubkeyPlaceholder": "ed25519 kPGd2xqT8vWzN4cRfYbLmJhQ5sUaE7nVwXyZ0AB1CdE= edge-host-01",
+        "pubkeyHint": "44 文字の base64 キー、または portwing keygen -pub-from が出力する行全体を貼り付けてください。",
+        "submit": "登録",
+        "invalidKey": "公開鍵は base64 で、デコード後にちょうど 32 バイトである必要があります。"
+      },
+      "revoke": {
+        "header": "キーを失効",
+        "message": "{label} を失効しますか？ そのエージェントは今すぐ切断され、再接続できなくなります。",
+        "accept": "失効"
+      },
+      "snippet": {
+        "show": "エージェントのスニペットを表示",
+        "hide": "エージェントのスニペットを隠す",
+        "title": "エージェントのセットアップ",
+        "description": "エージェントのホストで portwing keygen を使ってキーペアを生成し、公開鍵をここに登録してから、次のいずれかでエージェントを起動してください。",
+        "controllerUrl": "コントローラー URL",
+        "agentName": "エージェント名",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "copy": "コピー",
+        "copied": "コピーしました"
+      }
+    },
+    "enrollment": {
+      "title": "登録コード",
+      "description": "新しい Portwing エージェントが初回起動時に自分のキーを作成して登録できるよう、使い捨てコードを発行します。コードは一度だけ表示され、ハッシュのみが保存されます。",
+      "mintButton": "コードを発行",
+      "loading": "コードを読み込み中...",
+      "empty": "登録コードはありません",
+      "loadError": "登録コードを読み込めませんでした",
+      "forbidden": "登録コードの管理には、サインイン済みの管理者セッションが必要です。API キーや復旧用ログインでは操作できません。",
+      "errors": {
+        "mint": "コードを発行できませんでした",
+        "revoke": "コードを無効化できませんでした"
+      },
+      "columns": {
+        "label": "ラベル",
+        "codeId": "コード ID",
+        "expires": "有効期限",
+        "status": "ステータス",
+        "usedBy": "使用したエージェント"
+      },
+      "status": {
+        "pending": "未使用",
+        "consumed": "使用済み",
+        "expired": "期限切れ",
+        "revoked": "失効済み"
+      },
+      "revokeButton": "失効",
+      "form": {
+        "title": "登録コードを発行",
+        "label": "ラベル",
+        "labelPlaceholder": "edge-host-01",
+        "expiry": "有効期間",
+        "expiry1h": "1 時間",
+        "expiry24h": "24 時間",
+        "expiry3d": "3 日",
+        "expiry7d": "7 日",
+        "submit": "発行"
+      },
+      "reveal": {
+        "title": "登録コード",
+        "warning": "このコードは今すぐコピーしてください。表示されるのは一度だけで、後から取得できません。",
+        "copy": "コピー",
+        "copied": "コピーしました",
+        "dismiss": "完了"
+      },
+      "revoke": {
+        "header": "コードを無効化",
+        "message": "{label} を無効化しますか？ このコードではエージェントを登録できなくなります。",
+        "accept": "失効"
+      },
+      "snippet": {
+        "title": "このコードでのエージェント設定",
+        "description": "次のいずれかでエージェントを起動します。初回起動時に自分のキーを生成して状態ボリュームに保存するため、手動で登録するものはありません。",
+        "controllerUrl": "コントローラー URL",
+        "agentName": "エージェント名",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "plaintext": "このコントローラー URL は平文のため、コードがそのまま送信されます。この URL で登録するには、エージェント側の ALLOW_INSECURE_EDGE_URL と ALLOW_INSECURE_ENROLLMENT（スニペットに含まれています）と、このコントローラー側の DD_PORTWING_ALLOW_INSECURE_ENROLLMENT と DD_PORTWING_ALLOW_INSECURE_EDGE_URL が必要です。"
       }
     }
   }

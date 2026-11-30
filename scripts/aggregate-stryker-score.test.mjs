@@ -45,7 +45,7 @@ function runScript(args) {
   });
 }
 
-test('allows partial aggregation when missing reports are explicitly allowed', () => {
+test('allows partial aggregation when missing reports stay within --max-missing', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-score-'));
   const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
   const summaryOut = path.join(tmpDir, 'artifacts', 'aggregate', 'summary.json');
@@ -58,7 +58,8 @@ test('allows partial aggregation when missing reports are explicitly allowed', (
     inputDir,
     '--expected-count',
     '2',
-    '--allow-missing',
+    '--max-missing',
+    '2',
     '--summary-out',
     summaryOut,
     '--score-out',
@@ -69,6 +70,9 @@ test('allows partial aggregation when missing reports are explicitly allowed', (
 
   const summary = JSON.parse(fs.readFileSync(summaryOut, 'utf8'));
   assert.equal(summary.expectedReportCount, 2);
+  assert.equal(summary.shardsRun, 1);
+  assert.equal(summary.shardsTotal, 2);
+  assert.equal(summary.isAcceptable, true);
   assert.equal(summary.missingReportCount, 1);
   assert.equal(summary.isComplete, false);
   assert.equal(summary.mutationReportCount, 1);
@@ -90,7 +94,8 @@ test('markdown summary calls out partial aggregates', () => {
     inputDir,
     '--expected-count',
     '3',
-    '--allow-missing',
+    '--max-missing',
+    '2',
     '--summary-out',
     summaryOut,
     '--score-out',
@@ -102,11 +107,12 @@ test('markdown summary calls out partial aggregates', () => {
   const summarize = runScript(['--summarize', summaryOut]);
 
   assert.equal(summarize.status, 0, summarize.stderr);
+  assert.match(summarize.stdout, /Shards run: 1 \/ 3\./);
   assert.match(summarize.stdout, /Reports aggregated: 1 \/ 3 expected\./);
   assert.match(summarize.stdout, /Status: PARTIAL \(2 reports missing\)\./);
 });
 
-test('writes a partial summary when no reports are available but missing reports are allowed', () => {
+test('fails but still writes a summary when no reports are available', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-empty-'));
   const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
   const summaryOut = path.join(tmpDir, 'artifacts', 'aggregate', 'summary.json');
@@ -119,7 +125,78 @@ test('writes a partial summary when no reports are available but missing reports
     inputDir,
     '--expected-count',
     '4',
-    '--allow-missing',
+    '--max-missing',
+    '4',
+    '--summary-out',
+    summaryOut,
+    '--score-out',
+    scoreOut,
+  ]);
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /No mutation\.json files found/);
+
+  const summary = JSON.parse(fs.readFileSync(summaryOut, 'utf8'));
+  assert.equal(summary.mutationReportCount, 0);
+  assert.equal(summary.shardsRun, 0);
+  assert.equal(summary.shardsTotal, 4);
+  assert.equal(summary.expectedReportCount, 4);
+  assert.equal(summary.missingReportCount, 4);
+  assert.equal(summary.isComplete, false);
+  assert.equal(summary.isAcceptable, false);
+  assert.equal(summary.totals.mutationScore, 0);
+});
+
+test('fails when more shards are missing than --max-missing allows', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-toomany-'));
+  const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
+  const summaryOut = path.join(tmpDir, 'artifacts', 'aggregate', 'summary.json');
+  const scoreOut = path.join(tmpDir, 'artifacts', 'aggregate', 'mutation-score.json');
+
+  createMutationReport(inputDir, 'mutation-report-app-ops-1', ['Killed', 'Survived']);
+
+  const result = runScript([
+    '--input',
+    inputDir,
+    '--expected-count',
+    '4',
+    '--max-missing',
+    '2',
+    '--summary-out',
+    summaryOut,
+    '--score-out',
+    scoreOut,
+  ]);
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Only 1 of 4 shards produced a mutation report/);
+
+  const summary = JSON.parse(fs.readFileSync(summaryOut, 'utf8'));
+  assert.equal(summary.missingReportCount, 3);
+  assert.equal(summary.isAcceptable, false);
+
+  const summarize = runScript(['--summarize', summaryOut]);
+  assert.equal(summarize.status, 0, summarize.stderr);
+  assert.match(summarize.stdout, /Shards run: 1 \/ 4\./);
+  assert.match(summarize.stdout, /Status: FAILED \(3 reports missing, more than the 2 allowed\)\./);
+});
+
+test('exactly --max-missing missing shards is still accepted', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-edge-'));
+  const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
+  const summaryOut = path.join(tmpDir, 'artifacts', 'aggregate', 'summary.json');
+  const scoreOut = path.join(tmpDir, 'artifacts', 'aggregate', 'mutation-score.json');
+
+  createMutationReport(inputDir, 'mutation-report-a', ['Killed']);
+  createMutationReport(inputDir, 'mutation-report-b', ['Survived']);
+
+  const result = runScript([
+    '--input',
+    inputDir,
+    '--expected-count',
+    '4',
+    '--max-missing',
+    '2',
     '--summary-out',
     summaryOut,
     '--score-out',
@@ -127,11 +204,45 @@ test('writes a partial summary when no reports are available but missing reports
   ]);
 
   assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Aggregated 2\/4 shards\./);
+});
 
-  const summary = JSON.parse(fs.readFileSync(summaryOut, 'utf8'));
-  assert.equal(summary.mutationReportCount, 0);
-  assert.equal(summary.expectedReportCount, 4);
-  assert.equal(summary.missingReportCount, 4);
-  assert.equal(summary.isComplete, false);
-  assert.equal(summary.totals.mutationScore, 0);
+test('fails by default when any expected report is missing', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-strict-'));
+  const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
+
+  createMutationReport(inputDir, 'mutation-report-a', ['Killed']);
+
+  const result = runScript([
+    '--input',
+    inputDir,
+    '--expected-count',
+    '2',
+    '--summary-out',
+    path.join(tmpDir, 'summary.json'),
+    '--score-out',
+    path.join(tmpDir, 'score.json'),
+  ]);
+
+  assert.notEqual(result.status, 0);
+});
+
+test('rejects --max-missing without --expected-count', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-noexp-'));
+  const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
+  createMutationReport(inputDir, 'mutation-report-a', ['Killed']);
+
+  const result = runScript([
+    '--input',
+    inputDir,
+    '--max-missing',
+    '2',
+    '--summary-out',
+    path.join(tmpDir, 'summary.json'),
+    '--score-out',
+    path.join(tmpDir, 'score.json'),
+  ]);
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /--max-missing requires --expected-count/);
 });

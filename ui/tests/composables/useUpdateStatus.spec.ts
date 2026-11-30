@@ -74,6 +74,63 @@ describe('deriveUpdateStatus', () => {
     expect(status.conditions[0].liftableAt).toBeUndefined();
   });
 
+  it('shows the observed digest count for a floating tag held by channel history', () => {
+    const status = deriveUpdateStatus(
+      input({
+        container: {
+          id: 'container-1',
+          name: 'tautulli',
+          newTag: 'beta',
+          updateEligibility: eligibility([
+            blocker({
+              reason: 'maturity-releases-not-reached',
+              severity: 'soft',
+              details: {
+                source: 'channel',
+                evidenceAvailable: true,
+                coldStart: false,
+                successors: 2,
+                requiredReleases: 3,
+              },
+            }),
+          ]),
+        },
+      }),
+    );
+    expect(status.conditions[0]).toMatchObject({
+      icon: 'uptime',
+      body: 'Waiting for newer digests on this tag: 2 of 3 observed since the one running.',
+    });
+  });
+
+  it('explains a channel cold start in its own words', () => {
+    const status = deriveUpdateStatus(
+      input({
+        container: {
+          id: 'container-1',
+          name: 'tautulli',
+          newTag: 'beta',
+          updateEligibility: eligibility([
+            blocker({
+              reason: 'maturity-releases-not-reached',
+              severity: 'soft',
+              details: {
+                source: 'channel',
+                evidenceAvailable: false,
+                coldStart: true,
+                successors: 0,
+                requiredReleases: 3,
+              },
+            }),
+          ]),
+        },
+      }),
+    );
+    expect(status.conditions[0].body).toBe(
+      'Drydock has not seen the digest this container runs on its tag yet, so newer digests cannot be counted. Automatic updates are held.',
+    );
+  });
+
   it('explains unavailable release evidence separately from an unmet count', () => {
     const status = deriveUpdateStatus(
       input({
@@ -902,6 +959,74 @@ describe('deriveUpdateStatus', () => {
         }),
       );
       expect(status.conditions[0].action?.kind).toBe('external');
+    });
+
+    it('marks a security fast lane candidate without turning it into a blocker', () => {
+      const fastLane: UpdateEligibility = {
+        ...eligibility(),
+        securityFastLane: {
+          fixedIds: ['CVE-2026-1', 'GHSA-aaaa'],
+          fixedCount: 5,
+          fixedCritical: 1,
+          fixedHigh: 4,
+          bypassedHolds: ['snoozed'],
+        },
+      };
+      const status = deriveUpdateStatus(
+        input({ mode: 'auto', container: groupContainer(fastLane) }),
+      );
+
+      expect(status.state).toBe('ready');
+      expect(status.conditions).toHaveLength(1);
+      expect(status.conditions[0]).toMatchObject({
+        reason: 'security-fast-lane',
+        severity: 'soft',
+        tone: 'info',
+        icon: 'security',
+        heading: 'Security fast lane',
+        body: "Fixes 5 critical or high vulnerabilities in the running image (CVE-2026-1, GHSA-aaaa, …). Snooze, maturity and maintenance window holds don't apply.",
+      });
+    });
+
+    it('lists every fixed ID without an ellipsis when none were cut', () => {
+      const status = deriveUpdateStatus(
+        input({
+          container: groupContainer({
+            ...eligibility(),
+            securityFastLane: {
+              fixedIds: ['CVE-1'],
+              fixedCount: 1,
+              fixedCritical: 1,
+              fixedHigh: 0,
+              bypassedHolds: [],
+            },
+          }),
+        }),
+      );
+      expect(status.conditions[0].body).toContain('(CVE-1).');
+    });
+
+    it('does not show the marker when there is no update to explain', () => {
+      const status = deriveUpdateStatus(
+        input({
+          container: {
+            id: 'c',
+            name: 'nginx',
+            newTag: null,
+            updateEligibility: {
+              ...eligibility(),
+              securityFastLane: {
+                fixedIds: ['CVE-1'],
+                fixedCount: 1,
+                fixedCritical: 1,
+                fixedHigh: 0,
+                bypassedHolds: [],
+              },
+            },
+          },
+        }),
+      );
+      expect(status.conditions).toHaveLength(0);
     });
 
     const groupManual: UpdateEligibility = {

@@ -1054,7 +1054,9 @@ describe('Container Actions Router', () => {
       const res = createMockResponse();
       await handler(req, res);
 
-      expect(updateOperationStore.getActiveOperationByContainerId).toHaveBeenCalledWith('c1');
+      expect(updateOperationStore.getActiveOperationByContainerId).toHaveBeenCalledWith('c1', {
+        agent: undefined,
+      });
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Container update already in progress',
@@ -1086,7 +1088,9 @@ describe('Container Actions Router', () => {
       const res = createMockResponse();
       await handler(req, res);
 
-      expect(updateOperationStore.getActiveOperationByContainerId).toHaveBeenCalledWith('c1');
+      expect(updateOperationStore.getActiveOperationByContainerId).toHaveBeenCalledWith('c1', {
+        agent: undefined,
+      });
       // No identityKey on the container fixture, so the identity-scoped lookup
       // is called with undefined — the guard inside it then never matches.
       expect(updateOperationStore.getActiveOperationByContainerIdentity).toHaveBeenCalledWith(
@@ -1128,7 +1132,9 @@ describe('Container Actions Router', () => {
       const res = createMockResponse();
       await handler(req, res);
 
-      expect(updateOperationStore.getActiveOperationByContainerId).toHaveBeenCalledWith('c1');
+      expect(updateOperationStore.getActiveOperationByContainerId).toHaveBeenCalledWith('c1', {
+        agent: undefined,
+      });
       // No identityKey on the container fixture, so the identity-scoped lookup
       // is called with undefined — the guard inside it then never matches.
       expect(updateOperationStore.getActiveOperationByContainerIdentity).toHaveBeenCalledWith(

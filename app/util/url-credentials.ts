@@ -15,7 +15,6 @@ const URL_USERINFO_PATTERN = /^([a-z][a-z0-9+.-]*:[/\\]*)[^/\\?#]*@/i;
  * the one opaque scheme where `name@host` is an address rather than credentials.
  */
 const SCHEMELESS_USERINFO_PATTERN = /^(\s*)[^/\\?#]*@/;
-const URL_LIKE_KEY_PATTERN = /url|uri|host|endpoint|registry|server|domain/i;
 const HTTP_SCHEME_PATTERN = /^\s*(?:https?:|mailto:)/i;
 
 function hasSchemelessUserinfo(value: string): boolean {
@@ -41,12 +40,12 @@ function hasParsedUserinfo(value: string): boolean {
   }
 }
 
-export function hasUrlCredentials(value: string, allowSchemeless = true): boolean {
-  return hasParsedUserinfo(value) || (allowSchemeless && hasSchemelessUserinfo(value));
+export function hasUrlCredentials(value: string): boolean {
+  return hasParsedUserinfo(value) || hasSchemelessUserinfo(value);
 }
 
-export function stripUrlCredentials(value: string, allowSchemeless = true): string {
-  if (!hasUrlCredentials(value, allowSchemeless)) {
+export function stripUrlCredentials(value: string): string {
+  if (!hasUrlCredentials(value)) {
     return value;
   }
   if (!hasParsedUserinfo(value)) {
@@ -54,7 +53,7 @@ export function stripUrlCredentials(value: string, allowSchemeless = true): stri
   }
   // Textual strip keeps the rest of the value byte for byte (no normalised trailing slash).
   const stripped = value.replace(URL_USERINFO_PATTERN, '$1');
-  if (!hasUrlCredentials(stripped, allowSchemeless)) {
+  if (!hasUrlCredentials(stripped)) {
     return stripped;
   }
   // The parser found userinfo the textual form missed (e.g. leading whitespace it ignores).
@@ -66,24 +65,36 @@ export function stripUrlCredentials(value: string, allowSchemeless = true): stri
 }
 
 /**
- * Return a copy of `value` with userinfo stripped from every string it contains. Anything that
- * is not a string, array or plain object comes back unchanged.
+ * An email address (`name@host`, no scheme, port, password or path). Registry configuration
+ * carries them in fields like a service account's `clientemail`, where the part before the `@` is
+ * an identity to show, not userinfo to strip.
  */
-export function redactUrlCredentialsDeep(value: unknown, urlLikeKey = false): unknown {
+const EMAIL_SHAPED_PATTERN = /^[^\s:/\\?#@]+@[^\s:/\\?#@]+$/;
+
+/** Option names that hold a URL or host, where an `@` really does introduce userinfo. */
+const URL_OPTION_NAME_PATTERN = /url|uri|host|endpoint/i;
+
+/**
+ * Return a copy of `value` with userinfo stripped from every string it contains. Anything that
+ * is not a string, array or plain object comes back unchanged. An email-shaped string is kept
+ * unless it sits under an option whose name says it holds a URL or host.
+ */
+export function redactUrlCredentialsDeep(value: unknown, optionName?: string): unknown {
   if (typeof value === 'string') {
-    // Scheme-less `name@host` is only read as credentials under URL-like keys, so an email
-    // field such as a service account address is left alone.
-    return stripUrlCredentials(value, urlLikeKey);
+    if (
+      EMAIL_SHAPED_PATTERN.test(value) &&
+      !(optionName !== undefined && URL_OPTION_NAME_PATTERN.test(optionName))
+    ) {
+      return value;
+    }
+    return stripUrlCredentials(value);
   }
   if (Array.isArray(value)) {
-    return value.map((entry) => redactUrlCredentialsDeep(entry, urlLikeKey));
+    return value.map((entry) => redactUrlCredentialsDeep(entry, optionName));
   }
   if (value !== null && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [
-        key,
-        redactUrlCredentialsDeep(entry, URL_LIKE_KEY_PATTERN.test(key)),
-      ]),
+      Object.entries(value).map(([key, entry]) => [key, redactUrlCredentialsDeep(entry, key)]),
     );
   }
   return value;

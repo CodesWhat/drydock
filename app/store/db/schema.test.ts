@@ -39,6 +39,10 @@ describe('store/db/schema', () => {
     expect(tableNames(db)).toEqual(
       [
         ...INITIAL_SCHEMA_TABLES,
+        'agent_enrollment_codes',
+        'channel_digest_history',
+        'channel_head',
+        'channel_observers',
         'container_label_overrides',
         'group_policies',
         ...TOTP_TABLES,
@@ -141,7 +145,7 @@ describe('store/db/schema', () => {
       .prepare("SELECT name, sql FROM sqlite_schema WHERE name LIKE 'audit_%'")
       .all()
       .map((row) => String(row.sql));
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     expect(rows.every((sql) => sql.includes('timestamp_ms DESC'))).toBe(true);
   });
 

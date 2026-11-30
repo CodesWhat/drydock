@@ -16,10 +16,24 @@ interface ServerAvailabilityResult {
   healthy: boolean;
 }
 
+// The QA stack's passwords are random per launch (scripts/qa-credentials.mjs),
+// so there is deliberately no fallback value to guess.
+function requireEnv(...names: string[]): string {
+  for (const name of names) {
+    const value = process.env[name];
+    if (value) {
+      return value;
+    }
+  }
+  throw new Error(
+    `Missing ${names.join(' or ')}. Load the per-launch QA credentials first: eval "$(node scripts/qa-credentials.mjs)"`,
+  );
+}
+
 function getCredentials(): Credentials {
   return {
     username: process.env.DD_USERNAME || 'admin',
-    password: process.env.DD_PASSWORD || 'admin',
+    password: requireEnv('DD_QA_ADMIN_PASSWORD', 'DD_PASSWORD'),
   };
 }
 
@@ -148,4 +162,5 @@ export {
   isServerAvailable,
   loginWithBasicAuth,
   registerServerAvailabilityCheck,
+  requireEnv,
 };

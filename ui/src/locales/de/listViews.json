@@ -5,23 +5,34 @@
     "filterPlaceholder": "Nach Ziel oder Ereignis filtern...",
     "onThisPage": "auf dieser Seite",
     "containerFilterPlaceholder": "Containername...",
+    "actorFilterPlaceholder": "Benutzer...",
+    "actorFilterLabel": "Nach Benutzer filtern",
     "allEvents": "Alle Ereignisse",
     "eventsSelected": "{count} Ereignisse ausgewählt",
     "clear": "Löschen",
     "fromDateLabel": "Von Datum",
     "toDateLabel": "Bis Datum",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Seite {page} von {totalPages} ({total} Einträge)",
       "previousPage": "Vorherige Seite",
       "nextPage": "Nächste Seite"
     },
     "emptyFiltered": "Keine Audit-Einträge passen zu deinen Filtern",
+    "systemActor": "System",
+    "exportError": "Audit-Protokoll konnte nicht exportiert werden",
+    "export": {
+      "csv": "CSV exportieren",
+      "json": "JSON exportieren"
+    },
     "columns": {
       "time": "Zeit",
       "event": "Ereignis",
       "target": "Ziel",
       "status": "Status",
-      "details": "Details"
+      "details": "Details",
+      "actor": "Akteur"
     },
     "card": {
       "time": "Zeit",
@@ -34,7 +45,8 @@
       "fromVersion": "Von Version",
       "toVersion": "Zu Version",
       "trigger": "Trigger",
-      "details": "Details"
+      "details": "Details",
+      "actor": "Akteur"
     },
     "status": {
       "success": "Erfolg",
@@ -54,6 +66,10 @@
       "scanner-asset-warm-succeeded": "Scanner-Vorbereitung erfolgreich",
       "scanner-asset-warm-failed": "Scanner-Vorbereitung fehlgeschlagen",
       "container-unhealthy": "Container nicht funktionsfähig",
+      "container-stopped": "Container gestoppt",
+      "container-exited": "Container beendet",
+      "container-oom-killed": "Container wegen OOM beendet",
+      "container-restart-loop": "Container im Neustart-Loop",
       "env-reveal": "Umgebungsvariablen angezeigt",
       "debug-dump": "Debug-Daten heruntergeladen",
       "config-read": "Konfiguration gelesen",
@@ -95,6 +111,7 @@
       "update-applied-dryrun": "Update in Vorschau angezeigt (Dry Run)",
       "update-failed": "Update fehlgeschlagen",
       "auto-update-blocked": "Automatisches Update blockiert",
+      "security-fast-lane": "Sicherheits-Schnellspur",
       "update-policy-override-set": "Update-Policy-Override gesetzt",
       "update-policy-override-cleared": "Update-Policy-Override entfernt",
       "group-policy-set": "Gruppen-Policy gesetzt",
@@ -108,7 +125,21 @@
       "notification-delivery-failed": "Benachrichtigung fehlgeschlagen",
       "security-alert": "Sicherheitswarnung",
       "maturity-cleared": "Reifezeit abgelaufen",
-      "image-prune": "Image-Bereinigung"
+      "image-prune": "Image-Bereinigung",
+      "cleanup": "Bereinigung",
+      "notification-silence-set": "Benachrichtigungs-Stummschaltung gesetzt",
+      "notification-silence-cleared": "Benachrichtigungs-Stummschaltung aufgehoben",
+      "settings-updated": "Settings Updated",
+      "notification-rule-updated": "Notification Rule Updated",
+      "notification-outbox-updated": "Notification Outbox Updated",
+      "operation-cancelled": "Update Operation Cancelled",
+      "agent-key-changed": "Agent Key Changed",
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Agent-Registrierungscode erstellt",
+      "agent-enroll-code-revoked": "Agent-Registrierungscode widerrufen",
+      "agent-enroll-code-consumed": "Agent-Registrierungscode verwendet",
+      "agent-enroll-code-expired": "Agent-Registrierungscode abgelaufen",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Container",
@@ -152,6 +183,30 @@
       "container-unhealthy": {
         "name": "Container fehlerhaft",
         "description": "Wenn der Docker-Healthcheck eines Containers in den Status „unhealthy“ wechselt"
+      },
+      "container-stopped": {
+        "name": "Container gestoppt",
+        "description": "Wenn ein überwachter Container stoppt"
+      },
+      "container-exited": {
+        "name": "Container beendet",
+        "description": "Wenn ein überwachter Container mit einem Exit-Code ungleich null endet"
+      },
+      "container-oom-killed": {
+        "name": "Container wegen OOM beendet",
+        "description": "Wenn der Kernel einen überwachten Container wegen Speichermangels beendet"
+      },
+      "container-restart-loop": {
+        "name": "Container im Neustart-Loop",
+        "description": "Wenn ein überwachter Container immer wieder abstürzt und neu startet"
+      },
+      "auth-abuse": {
+        "name": "Wiederholte fehlgeschlagene Anmeldungen",
+        "description": "Wenn fehlgeschlagene Anmeldungen ein Konto oder eine Quelladresse sperren"
+      },
+      "agent-version-mismatch": {
+        "name": "Agent-Versionskonflikt",
+        "description": "Wenn sich ein Remote-Agent mit einer anderen Version als dieser Controller verbindet"
       },
       "maturity-cleared": {
         "name": "Reife aufgehoben",
@@ -210,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "Der Scan konnte nicht gestartet werden.",
+    "scanFailures": {
+      "title": "Sicherheitsscan fehlgeschlagen"
+    },
     "scanProgressUnavailable": "Der Scanfortschritt ist nicht verfügbar. Angenommene Scans laufen möglicherweise noch. Aktualisieren Sie die Ergebnisse, bevor Sie einen weiteren Scan starten.",
     "loadingVulnerabilityData": "Schwachstellendaten werden geladen...",
     "runtimeLoadError": "Sicherheits-Runtime-Status konnte nicht geladen werden",

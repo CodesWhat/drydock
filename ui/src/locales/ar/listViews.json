@@ -5,23 +5,34 @@
     "filterPlaceholder": "تصفية حسب الهدف أو الحدث...",
     "onThisPage": "في هذه الصفحة",
     "containerFilterPlaceholder": "اسم الحاوية...",
+    "actorFilterPlaceholder": "المستخدم...",
+    "actorFilterLabel": "التصفية حسب المستخدم",
     "allEvents": "جميع الأحداث",
     "eventsSelected": "{count} أحداث محددة",
     "clear": "مسح",
     "fromDateLabel": "من تاريخ",
     "toDateLabel": "إلى تاريخ",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "الصفحة {page} من {totalPages} ({total} إدخال)",
       "previousPage": "الصفحة السابقة",
       "nextPage": "الصفحة التالية"
     },
     "emptyFiltered": "لا توجد إدخالات تدقيق تطابق عوامل التصفية",
+    "systemActor": "النظام",
+    "exportError": "تعذّر تصدير سجل التدقيق",
+    "export": {
+      "csv": "تصدير CSV",
+      "json": "تصدير JSON"
+    },
     "columns": {
       "time": "الوقت",
       "event": "الحدث",
       "target": "الهدف",
       "status": "الحالة",
-      "details": "التفاصيل"
+      "details": "التفاصيل",
+      "actor": "المنفّذ"
     },
     "card": {
       "time": "الوقت",
@@ -34,7 +45,8 @@
       "fromVersion": "من الإصدار",
       "toVersion": "إلى الإصدار",
       "trigger": "المشغّل",
-      "details": "التفاصيل"
+      "details": "التفاصيل",
+      "actor": "المنفّذ"
     },
     "status": {
       "success": "نجاح",
@@ -54,6 +66,10 @@
       "scanner-asset-warm-succeeded": "نجح تجهيز الماسح",
       "scanner-asset-warm-failed": "فشل تجهيز الماسح",
       "container-unhealthy": "حاوية غير سليمة",
+      "container-stopped": "تم إيقاف الحاوية",
+      "container-exited": "انتهت الحاوية",
+      "container-oom-killed": "تم إنهاء الحاوية بسبب نفاد الذاكرة",
+      "container-restart-loop": "الحاوية في حلقة إعادة تشغيل",
       "env-reveal": "تم إظهار متغيرات البيئة",
       "debug-dump": "تم تنزيل بيانات التصحيح",
       "config-read": "تمت قراءة الإعدادات",
@@ -95,6 +111,7 @@
       "update-applied-dryrun": "تمت معاينة التحديث (تشغيل تجريبي)",
       "update-failed": "فشل التحديث",
       "auto-update-blocked": "التحديث التلقائي محظور",
+      "security-fast-lane": "المسار السريع الأمني",
       "update-policy-override-set": "تم تعيين تجاوز سياسة التحديث",
       "update-policy-override-cleared": "تم مسح تجاوز سياسة التحديث",
       "group-policy-set": "تم تعيين سياسة المجموعة",
@@ -108,7 +125,21 @@
       "notification-delivery-failed": "فشل تسليم الإشعار",
       "security-alert": "تنبيه أمني",
       "maturity-cleared": "انتهت فترة الانتظار",
-      "image-prune": "تنظيف الصورة"
+      "image-prune": "تنظيف الصورة",
+      "cleanup": "التنظيف",
+      "notification-silence-set": "تم كتم الإشعارات",
+      "notification-silence-cleared": "أُلغي كتم الإشعارات",
+      "settings-updated": "Settings Updated",
+      "notification-rule-updated": "Notification Rule Updated",
+      "notification-outbox-updated": "Notification Outbox Updated",
+      "operation-cancelled": "Update Operation Cancelled",
+      "agent-key-changed": "Agent Key Changed",
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "تم إنشاء رمز تسجيل الوكيل",
+      "agent-enroll-code-revoked": "تم إبطال رمز تسجيل الوكيل",
+      "agent-enroll-code-consumed": "تم استخدام رمز تسجيل الوكيل",
+      "agent-enroll-code-expired": "انتهت صلاحية رمز تسجيل الوكيل",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "الحاوية",
@@ -152,6 +183,30 @@
       "container-unhealthy": {
         "name": "الحاوية غير سليمة",
         "description": "عندما يدخل فحص الحالة الصحية لـ Docker الخاص بالحاوية في حالة غير سليمة"
+      },
+      "container-stopped": {
+        "name": "تم إيقاف الحاوية",
+        "description": "عندما تتوقف حاوية مراقبة"
+      },
+      "container-exited": {
+        "name": "انتهت الحاوية",
+        "description": "عندما تنتهي حاوية مراقبة برمز خروج غير صفري"
+      },
+      "container-oom-killed": {
+        "name": "تم إنهاء الحاوية بسبب نفاد الذاكرة",
+        "description": "عندما تنهي النواة حاوية مراقبة بسبب نفاد الذاكرة"
+      },
+      "container-restart-loop": {
+        "name": "الحاوية في حلقة إعادة تشغيل",
+        "description": "عندما تتعطل حاوية مراقبة وتعيد التشغيل باستمرار"
+      },
+      "auth-abuse": {
+        "name": "محاولات تسجيل دخول فاشلة متكررة",
+        "description": "عندما تؤدي محاولات تسجيل الدخول الفاشلة إلى قفل حساب أو عنوان مصدر"
+      },
+      "agent-version-mismatch": {
+        "name": "عدم تطابق إصدار الوكيل",
+        "description": "عندما يتصل وكيل بعيد بإصدار مختلف عن إصدار وحدة التحكم هذه"
       },
       "maturity-cleared": {
         "name": "اكتمل النضج",
@@ -210,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "تعذّر بدء الفحص.",
+    "scanFailures": {
+      "title": "فشل الفحص الأمني"
+    },
     "scanProgressUnavailable": "تقدّم الفحص غير متاح. قد تكون الفحوصات المقبولة لا تزال قيد التشغيل. حدّث النتائج قبل بدء فحص آخر.",
     "loadingVulnerabilityData": "جارٍ تحميل بيانات الثغرات...",
     "runtimeLoadError": "فشل تحميل حالة وقت تشغيل الأمان",

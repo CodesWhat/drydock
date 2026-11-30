@@ -5,23 +5,34 @@
     "filterPlaceholder": "Filtruj według celu lub zdarzenia...",
     "onThisPage": "na tej stronie",
     "containerFilterPlaceholder": "Nazwa kontenera...",
+    "actorFilterPlaceholder": "Użytkownik...",
+    "actorFilterLabel": "Filtruj według użytkownika",
     "allEvents": "Wszystkie wydarzenia",
     "eventsSelected": "Wybrano zdarzenia {count}",
     "clear": "Wyczyść",
     "fromDateLabel": "Od daty",
     "toDateLabel": "Do tej pory",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Strona {page} z {totalPages} (wpisy {total})",
       "previousPage": "Poprzednia strona",
       "nextPage": "Następna strona"
     },
     "emptyFiltered": "Żadne wpisy audytu nie pasują do wybranych filtrów",
+    "systemActor": "System",
+    "exportError": "Nie udało się wyeksportować dziennika audytu",
+    "export": {
+      "csv": "Eksportuj CSV",
+      "json": "Eksportuj JSON"
+    },
     "columns": {
       "time": "Czas",
       "event": "Wydarzenie",
       "target": "Cel",
       "status": "Stan",
-      "details": "Szczegóły"
+      "details": "Szczegóły",
+      "actor": "Wykonawca"
     },
     "card": {
       "time": "Czas",
@@ -34,7 +45,8 @@
       "fromVersion": "Z wersji",
       "toVersion": "Do wersji",
       "trigger": "Wyzwalacz",
-      "details": "Szczegóły"
+      "details": "Szczegóły",
+      "actor": "Wykonawca"
     },
     "status": {
       "success": "Sukces",
@@ -54,6 +66,10 @@
       "scanner-asset-warm-succeeded": "Przygotowano skaner",
       "scanner-asset-warm-failed": "Przygotowanie skanera nie powiodło się",
       "container-unhealthy": "Kontener w złym stanie",
+      "container-stopped": "Kontener zatrzymany",
+      "container-exited": "Kontener zakończył działanie",
+      "container-oom-killed": "Kontener zabity z powodu braku pamięci",
+      "container-restart-loop": "Kontener w pętli restartów",
       "env-reveal": "Wyświetlono zmienne środowiskowe",
       "debug-dump": "Pobrano dane diagnostyczne",
       "config-read": "Odczytano konfigurację",
@@ -95,6 +111,7 @@
       "update-applied-dryrun": "Podgląd aktualizacji (dry run)",
       "update-failed": "Aktualizacja nie powiodła się",
       "auto-update-blocked": "Automatyczna aktualizacja zablokowana",
+      "security-fast-lane": "Szybka ścieżka bezpieczeństwa",
       "update-policy-override-set": "Ustawiono nadpisanie polityki aktualizacji",
       "update-policy-override-cleared": "Wyczyszczono nadpisanie polityki aktualizacji",
       "group-policy-set": "Ustawiono politykę grupy",
@@ -108,7 +125,21 @@
       "notification-delivery-failed": "Dostarczenie powiadomienia nie powiodło się",
       "security-alert": "Alert bezpieczeństwa",
       "maturity-cleared": "Okres oczekiwania zakończony",
-      "image-prune": "Czyszczenie obrazu"
+      "image-prune": "Czyszczenie obrazu",
+      "cleanup": "Czyszczenie",
+      "notification-silence-set": "Wyciszono powiadomienia",
+      "notification-silence-cleared": "Zdjęto wyciszenie powiadomień",
+      "settings-updated": "Settings Updated",
+      "notification-rule-updated": "Notification Rule Updated",
+      "notification-outbox-updated": "Notification Outbox Updated",
+      "operation-cancelled": "Update Operation Cancelled",
+      "agent-key-changed": "Agent Key Changed",
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Utworzono kod rejestracyjny agenta",
+      "agent-enroll-code-revoked": "Unieważniono kod rejestracyjny agenta",
+      "agent-enroll-code-consumed": "Użyto kodu rejestracyjnego agenta",
+      "agent-enroll-code-expired": "Wygasł kod rejestracyjny agenta",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Kontener",
@@ -152,6 +183,30 @@
       "container-unhealthy": {
         "name": "Kontener niesprawny",
         "description": "Gdy kontrola stanu Docker kontenera przejdzie w stan \"unhealthy\""
+      },
+      "container-stopped": {
+        "name": "Kontener zatrzymany",
+        "description": "Gdy monitorowany kontener zostanie zatrzymany"
+      },
+      "container-exited": {
+        "name": "Kontener zakończył działanie",
+        "description": "Gdy monitorowany kontener zakończy działanie z niezerowym kodem wyjścia"
+      },
+      "container-oom-killed": {
+        "name": "Kontener zabity z powodu braku pamięci",
+        "description": "Gdy jądro zabije monitorowany kontener z powodu braku pamięci"
+      },
+      "container-restart-loop": {
+        "name": "Kontener w pętli restartów",
+        "description": "Gdy monitorowany kontener ciągle się zawiesza i restartuje"
+      },
+      "auth-abuse": {
+        "name": "Powtarzające się nieudane logowania",
+        "description": "Gdy nieudane logowania blokują konto lub adres źródłowy"
+      },
+      "agent-version-mismatch": {
+        "name": "Niezgodność wersji agenta",
+        "description": "Gdy zdalny agent łączy się w innej wersji niż ten kontroler"
       },
       "maturity-cleared": {
         "name": "Dojrzałość wyczyszczona",
@@ -210,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "Nie udało się rozpocząć skanowania.",
+    "scanFailures": {
+      "title": "Skanowanie bezpieczeństwa nie powiodło się"
+    },
     "scanProgressUnavailable": "Postęp skanowania jest niedostępny. Przyjęte skanowania mogą nadal trwać. Odśwież wyniki przed rozpoczęciem kolejnego skanowania.",
     "loadingVulnerabilityData": "Ładowanie danych o lukach w zabezpieczeniach...",
     "runtimeLoadError": "Nie udało się załadować stanu środowiska wykonawczego zabezpieczeń",

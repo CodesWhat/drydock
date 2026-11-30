@@ -356,6 +356,23 @@ export const containerPaths = {
                 additionalProperties: false,
               },
             },
+            scanFailures: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  image: { type: 'string' },
+                  containerIds: {
+                    type: 'array',
+                    items: { type: 'string' },
+                  },
+                  error: { type: 'string' },
+                  failedAt: { type: 'string' },
+                },
+                required: ['image', 'containerIds', 'error', 'failedAt'],
+                additionalProperties: false,
+              },
+            },
           },
           required: [
             'totalContainers',
@@ -366,6 +383,7 @@ export const containerPaths = {
             'offset',
             'hasMore',
             'images',
+            'scanFailures',
           ],
           additionalProperties: false,
         }),
@@ -638,6 +656,13 @@ export const containerPaths = {
                 },
                 kind: { type: 'string', enum: ['tag', 'digest'] },
                 value: { type: 'string' },
+                scope: {
+                  type: 'string',
+                  enum: ['tag', 'minor', 'major'],
+                  default: 'tag',
+                  description:
+                    'For skip-current: skip the exact tag, or the whole minor (X.Y) or major (X) line. Line scopes are refused for digest updates and non-semver tags.',
+                },
                 days: { type: 'number' },
                 snoozeUntil: { type: 'string', format: 'date-time' },
                 mode: { type: 'string', enum: ['all', 'mature'] },
@@ -728,7 +753,11 @@ export const containerPaths = {
         }),
         400: errorResponse('Unsupported SBOM format'),
         401: errorResponse('Authentication required'),
+        403: errorResponse(
+          'API key is missing the containers:watch scope needed to generate an SBOM',
+        ),
         404: errorResponse('Container not found'),
+        429: errorResponse('Too many concurrent security scans in progress'),
         503: errorResponse('Security scanner is not configured'),
         500: errorResponse('SBOM generation failed'),
       },

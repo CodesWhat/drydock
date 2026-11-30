@@ -1,5 +1,6 @@
 import { type IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
+import proxyaddr from 'proxy-addr';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import type { AuthenticatedPrincipal } from './principal.js';
@@ -81,6 +82,31 @@ function getSocketOriginProtocol(request: IncomingMessage): 'http:' | 'https:' |
     return undefined;
   }
   return socket.encrypted === true ? 'https:' : 'http:';
+}
+
+/**
+ * Whether the upgrade request reached us over TLS.
+ *
+ * Forwarded headers count only when trust proxy is enabled, the same rule
+ * isOriginAllowed applies, so a client cannot claim https by sending
+ * `X-Forwarded-Proto` to a controller that is not behind a proxy. With trust
+ * proxy on and no usable forwarded protocol the answer is the socket's, which
+ * is plaintext behind a TLS-terminating proxy that forwards nothing: that case
+ * fails closed.
+ */
+export function isSecureUpgradeRequest(
+  request: IncomingMessage,
+  serverConfiguration?: Record<string, unknown>,
+): boolean {
+  const trustProxy = serverConfiguration !== undefined && isTrustProxyEnabled(serverConfiguration);
+  if (trustProxy) {
+    const forwarded = getFirstForwardedValue(request.headers['x-forwarded-proto']);
+    const normalized = forwarded === undefined ? undefined : normalizeForwardedProtocol(forwarded);
+    if (normalized !== undefined) {
+      return normalized === 'https:';
+    }
+  }
+  return getSocketOriginProtocol(request) === 'https:';
 }
 
 /**
@@ -227,6 +253,55 @@ export function getDefaultRateLimitKey(request: UpgradeRequest): string {
     return 'ip:unknown';
   }
   return `ip:${ipAddress}`;
+}
+
+/**
+ * The trust function Express builds from its `trust proxy` setting, so a
+ * WebSocket upgrade resolves the client the same way an HTTP request does.
+ */
+function compileTrust(
+  trustproxy: boolean | number | string,
+): (address: string, hop: number) => boolean {
+  if (typeof trustproxy === 'number') {
+    return (_address, hop) => hop < trustproxy;
+  }
+  if (typeof trustproxy === 'string') {
+    return proxyaddr.compile(trustproxy.split(',').map((entry) => entry.trim()));
+  }
+  return () => true;
+}
+
+/**
+ * Rate-limit key for the client behind the connection. With trust proxy off
+ * it is the socket address. With it on, the forwarded client address, so every
+ * caller behind one reverse proxy does not share the proxy's bucket. An
+ * unusable trust setting falls back to the socket address.
+ */
+export function getClientRateLimitKey(
+  request: UpgradeRequest,
+  serverConfiguration?: Record<string, unknown>,
+): string {
+  if (serverConfiguration !== undefined && isTrustProxyEnabled(serverConfiguration)) {
+    const socketAddress = request.socket?.remoteAddress;
+    if (typeof socketAddress === 'string' && socketAddress.trim().length > 0) {
+      try {
+        const forwarded = proxyaddr(
+          {
+            headers: request.headers,
+            connection: { remoteAddress: socketAddress },
+            socket: { remoteAddress: socketAddress },
+          },
+          compileTrust(serverConfiguration.trustproxy as boolean | number | string),
+        );
+        if (forwarded) {
+          return `ip:${forwarded}`;
+        }
+      } catch {
+        // A malformed trust list or forwarded header falls back to the socket.
+      }
+    }
+  }
+  return getDefaultRateLimitKey(request);
 }
 
 const DEFAULT_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;

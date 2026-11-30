@@ -31,6 +31,11 @@ describe('containerPaths', () => {
       ],
       description: 'Override field to revert; omit to revert all declarative policy overrides.',
     });
+    expect(schema.properties.scope).toMatchObject({
+      type: 'string',
+      enum: ['tag', 'minor', 'major'],
+      default: 'tag',
+    });
     expect(schema.properties.minAgeDays).toEqual({
       type: 'integer',
       minimum: 1,
@@ -409,6 +414,8 @@ describe('containerPaths', () => {
     expect(sbomPath.get.responses[503]).toStrictEqual(
       errorResponse('Security scanner is not configured'),
     );
+    expect(sbomPath.get.responses[403]).toBeDefined();
+    expect(sbomPath.get.responses[429]).toBeDefined();
   });
 
   test('security vulnerability overview documents pagination inputs and metadata', () => {
@@ -429,6 +436,25 @@ describe('containerPaths', () => {
     expect(responseSchema.required).toEqual(
       expect.arrayContaining(['total', 'limit', 'offset', 'hasMore']),
     );
+  });
+
+  test('security vulnerability overview documents scanFailures', () => {
+    const path = containerPaths['/api/v1/containers/security/vulnerabilities'];
+    const responseSchema = path.get.responses[200].content['application/json'].schema;
+    const failureItem = responseSchema.properties.scanFailures.items;
+
+    expect(responseSchema.properties.scanFailures.type).toBe('array');
+    expect(responseSchema.required).toContain('scanFailures');
+    expect(Object.keys(failureItem.properties).sort()).toEqual([
+      'containerIds',
+      'error',
+      'failedAt',
+      'image',
+    ]);
+    expect(failureItem.required).toEqual(
+      expect.arrayContaining(['image', 'containerIds', 'error', 'failedAt']),
+    );
+    expect(failureItem.additionalProperties).toBe(false);
   });
 
   test('container log download documents timestamps query parameter', () => {

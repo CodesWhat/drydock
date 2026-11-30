@@ -153,12 +153,14 @@ test('security-actions calls the reusable go-ci workflow-security gate', () => {
 
   expect(job?.name).toBe('Security: Actions');
   expect(job?.uses).toBe(
-    'CodesWhat/.github/.github/workflows/go-ci.yml@47820bd85d49eb6cd0a935c31789c7d7ce037401',
+    'CodesWhat/.github/.github/workflows/go-ci.yml@684a6b931e7802f1985e2cb4f6ea0c95861988e3',
   );
   expect(job?.with?.['run-workflow-security']).toBe(true);
   expect(job?.with?.['workflow-security-egress-policy']).toBe('block');
+  // zizmor-action v0.8.1 (pinned by go-ci.yml at 684a6b9) installs zizmor from PyPI
+  // instead of pulling a ghcr image, so block mode allows GitHub and PyPI only.
   expect(job?.with?.['workflow-security-allowed-endpoints']).toBe(
-    'ghcr.io:443 github.com:443 pkg-containers.githubusercontent.com:443',
+    'github.com:443 pypi.org:443 files.pythonhosted.org:443',
   );
   // drydock is Go-less, so both Go jobs go-ci.yml gained must stay disabled.
   expect(job?.with?.['run-test']).toBe(false);
@@ -209,7 +211,7 @@ test('the pre-commit coverage hook stays retired', () => {
   // argument, so its `for f in "$@"` loop always saw an empty list and the
   // hook was a silent no-op on every commit. Commit-time checks are meant to
   // stay cheap, so the command and the script are gone rather than wired up;
-  // pre-push coverage already runs the full suite on every push.
+  // CI runs the full suite on every PR to main or dev/** and every push to main.
   expect(loadLefthook()['pre-commit']?.commands?.coverage).toBeUndefined();
 });
 
@@ -344,35 +346,48 @@ test('a pull request cannot weaken the secrets gate that scans it', () => {
   );
 });
 
-test('the secrets git-history scan is scoped to base..HEAD on pull_request and full history otherwise', () => {
-  // DR-51: the "Scan secrets" step used to run `gitleaks git --log-opts="--all"`
-  // unconditionally, so a pull_request scanned every commit ever pushed to any
-  // branch in the repo under the base branch's ignore file. An unannotated
-  // fixture on any other open branch failed Secrets on every PR, and a branch
-  // could never fix its own finding by editing its own history. Scoping the
-  // pull_request scan to `origin/<base>..HEAD` fixes that; push/schedule/
-  // workflow_dispatch/workflow_call keep scanning full history, since head and
-  // base are the same trust domain there.
+test('the secrets git-history scan is scoped per event and only the sweep scans full history', () => {
+  // The step used to run `gitleaks git --log-opts="--all"` with fetch-depth 0,
+  // so any pushed branch carrying a flagged fixture failed Secrets on every
+  // unrelated PR and push until that branch was deleted. pull_request scans
+  // origin/<base>..HEAD, push scans before..sha, and schedule/dispatch keep
+  // the full --all sweep.
   const scanStep = getWorkflowStep('secrets', 'Scan secrets');
 
   expect(scanStep).toMatchObject({
     env: {
       BASE_REF: '${{ github.base_ref }}',
-      SCAN_SECRETS_LOG_OPTS:
-        "${{ github.event_name == 'pull_request' && format('origin/{0}..HEAD', github.base_ref) || '--all' }}",
+      DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
+      PUSH_BEFORE: '${{ github.event.before }}',
+      PUSH_SHA: '${{ github.sha }}',
     },
   });
 
   const run = scanStep?.run ?? '';
+  // SHAs and refs come through env, never inline expressions inside run:.
+  expect(run).not.toContain('${{');
   expect(run).toContain('set -euo pipefail');
-  // origin/<base> isn't a local ref after the job's fetch-depth: 0 checkout
-  // (that only unshallows the ref under test, not every other branch), so the
-  // step fetches it into refs/remotes/origin/<base> before delegating to the
-  // script -- otherwise `origin/${BASE_REF}..HEAD` wouldn't resolve.
-  expect(run).toContain('if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then');
+  // Default is the full sweep (schedule, workflow_dispatch, anything else).
+  expect(run).toContain("log_opts='--all'");
+
+  // pull_request: origin/<base> isn't a local ref after the fetch-depth: 0
+  // checkout, so it is fetched before the range is used.
+  expect(run).toContain('pull_request)');
   expect(run).toContain(
     'git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"',
   );
+  expect(run).toContain('log_opts="origin/${BASE_REF}..HEAD"');
+
+  // push: before..sha, with a fallback for all-zero or unreachable before.
+  expect(run).toContain('push)');
+  expect(run).toContain('log_opts="${PUSH_BEFORE}..${PUSH_SHA}"');
+  expect(run).toContain('[[ "${PUSH_BEFORE}" =~ ^0+$ ]]');
+  expect(run).toContain('git cat-file -e "${PUSH_BEFORE}^{commit}"');
+  expect(run).toContain('log_opts="${merge_base}..${PUSH_SHA}"');
+  // The fallible merge-base is guarded inside the command substitution.
+  expect(run).toContain('{ git merge-base "${PUSH_SHA}" "origin/${DEFAULT_BRANCH}" || true; }');
+
+  expect(run).toContain('export SCAN_SECRETS_LOG_OPTS="${log_opts}"');
   expect(run).toContain('scripts/scan-secrets.sh');
 });
 
@@ -720,7 +735,7 @@ test('test suites are sharded and a final job keeps the required check name', ()
     expect(workflow.jobs?.[jobId]?.name).not.toBe('Quality: Test & Coverage');
   }
 
-  // Shards run the same commands the pre-push coverage gate runs, so the
+  // Shards run the full suites with coverage, so the
   // per-workspace 100% thresholds stay enforced where the tests execute.
   expect(getWorkflowStep('test-app', 'Run app tests')).toMatchObject({
     run: 'npm test',
@@ -832,4 +847,53 @@ test('CodeQL scans workflow sources separately from JavaScript custom queries', 
     readFileSync(new URL('../codeql/codeql-actions.yml', import.meta.url), 'utf8'),
   );
   expect(config.queries).toEqual([{ uses: 'security-extended' }]);
+});
+
+test('Codecov records explicit comparisons and fresh app/UI report ownership', () => {
+  const source = () => readFileSync(new URL('../../codecov.yml', import.meta.url), 'utf8');
+  expect(source).not.toThrow();
+  const config = yaml.parse(source());
+  for (const kind of ['project', 'patch']) {
+    expect(config.coverage.status[kind].default).toEqual({
+      target: 'auto',
+      threshold: 0,
+      informational: false,
+      if_not_found: 'success',
+      if_ci_failed: 'error',
+    });
+  }
+  expect(config.codecov.notify.after_n_builds).toBe(2);
+  expect(config.codecov.require_ci_to_pass).toBe(true);
+  expect(config.flags).toEqual({
+    app: { paths: ['app/'], carryforward: false },
+    ui: { paths: ['ui/'], carryforward: false },
+  });
+});
+
+test('fleet soak covers helper edits and nested Go setup inputs', () => {
+  const workflow = yaml.parse(
+    readFileSync(new URL('../workflows/quality-portwing-fleet-soak.yml', import.meta.url), 'utf8'),
+  );
+  expect(workflow.on.pull_request.paths).toContain('scripts/lib/slow-consumer-reconnect.mjs');
+  const steps = workflow.jobs['fleet-soak'].steps;
+  const setupGo = steps.find((step: { uses?: string }) =>
+    step.uses?.startsWith('actions/setup-go@'),
+  );
+  expect(setupGo.with['cache-dependency-path']?.trim().split(/\s+/)).toEqual([
+    'portwing/go.mod',
+    'portwing/go.sum',
+  ]);
+  const harden = steps.find((step: { name?: string }) => step.name === 'Harden Runner');
+  expect(harden.with['egress-policy']).toBe('block');
+  expect(harden.with['allowed-endpoints'].split(/\s+/)).toContain(
+    'release-assets.githubusercontent.com:443',
+  );
+});
+
+test('dependency review egress allows the deps.dev and Scorecard APIs', () => {
+  const step = getWorkflowStep('dependency-review', 'Harden Runner');
+  expect(step?.with?.['egress-policy']).toBe('block');
+  const endpoints = String(step?.with?.['allowed-endpoints']).trim().split(/\s+/);
+  expect(endpoints).toContain('api.deps.dev:443');
+  expect(endpoints).toContain('api.securityscorecards.dev:443');
 });

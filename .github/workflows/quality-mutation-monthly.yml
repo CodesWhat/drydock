@@ -183,7 +183,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -280,13 +280,14 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     environment: mutation
-    continue-on-error: true
+    # No continue-on-error here: the shards are advisory, but this job is the one that says
+    # whether enough of them actually ran. Failing it is how a broken matrix gets noticed.
     env:
       STRYKER_DASHBOARD_API_KEY: ${{ secrets.STRYKER_DASHBOARD_API_KEY }}
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -350,13 +351,14 @@ jobs:
 
       - name: Aggregate shard scores
         run: |
-          # --allow-missing: a single crashed/flaky shard must not block the
-          # dashboard publish for a whole month. Partial data still publishes;
-          # the summary records how many shards were missing.
+          # --max-missing 2: one or two crashed/flaky shards must not block the
+          # dashboard publish for a whole month. Partial data still publishes and
+          # the summary states shards run / shards total. More than 2 missing, or
+          # no reports at all, fails this job.
           node scripts/aggregate-stryker-score.mjs \
             --input artifacts/mutation \
             --expected-count 27 \
-            --allow-missing \
+            --max-missing 2 \
             --summary-out artifacts/aggregate/summary.json \
             --score-out artifacts/aggregate/mutation-score.json
 

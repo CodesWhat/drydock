@@ -25,7 +25,7 @@ Grype is the recommended scanner. The image ships no scanner binaries, so with t
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.18
+    image: codeswhat/drydock:1.9.0-rc.4
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH
@@ -61,13 +61,14 @@ services:
 | `DD_SECURITY_TRIVY_ARGS` | ⚪ | Additional Trivy arguments as a JSON string array. Output, timeout, server, scanner, and severity flags cannot be overridden. | JSON string array | `[]` |
 | `DD_SECURITY_TRIVY_IMAGE_SRC` | ⚪ | Override Trivy's image source order. Any value Trivy accepts (e.g. `remote`, `docker`, or comma-separated `remote,docker`). When unset, Trivy uses its default source order (`docker`, `containerd`, `podman`, `remote`) and falls back to a registry pull when the local daemon is unreachable. | string | empty (Trivy auto-detects) |
 | `DD_SECURITY_TRIVY_WORKER_IMAGE` | ⚪ | Digest-pinned Trivy worker used when Trivy runs in a worker | OCI image pinned with `@sha256:` | release-pinned Trivy image |
+| `DD_SECURITY_FASTLANE` | ⚪ | Opt every container without a `dd.security.fastlane` label in to the [security fast lane](/docs/configuration/security/fast-lane), which lets an update that fixes critical or high vulnerabilities skip the maturity, snooze and maintenance window holds. | `true`, `false` | `false` |
 | `DD_SECURITY_SCAN_CRON` | ⚪ | Cron expression for scheduled background security scans | cron expression | disabled |
 | `DD_SECURITY_SCAN_JITTER` | ⚪ | Random jitter delay (ms) before each scheduled scan starts | integer (`>=0`) | `60000` |
 | `DD_SECURITY_SCAN_CONCURRENCY` | ⚪ | Max digest scans processed in parallel during scheduled scans | integer (`>=1`) | `4` |
 | `DD_SECURITY_SCAN_BATCH_TIMEOUT` | ⚪ | Total scheduled scan batch timeout in milliseconds (`0` disables timeout) | integer (`>=0`) | `1800000` |
 | `DD_SECURITY_SCAN_DIGEST_CACHE_MAX_ENTRIES` | ⚪ | Max in-memory digest scan cache entries (LRU eviction -- least recently used entries are removed when the limit is reached) | integer (`>0`) | `DD_DEFAULT_CACHE_MAX_ENTRIES` (`500`) |
 | `DD_SECURITY_SCAN_NOTIFICATIONS` | ⚪ | When `true`, findings from **scheduled** (cron) scans are routed through notification triggers. On-demand scans always notify. | `true` / `false` | `false` |
-| `DD_SECURITY_GATE_MODE` | ⚪ | Override the security gate globally. `off` disables the gate for all containers (audit row still fires); `on` enables normal gating. Per-container label `dd.security.gate=off` also works but only for that container. | `on`, `off` | `on` |
+| `DD_SECURITY_GATE_MODE` | ⚪ | Override the security gate globally. `off` disables the gate for all containers (audit row still fires); `on` enables normal gating. A `dd.security.gate=off` label you set on a container also works, but only for that container. A label baked into the image doesn't count (see [Per-container gate label](#per-container-gate-label)). | `on`, `off` | `on` |
 | `DD_SECURITY_GATE_RELATIVE` | ⚪ | When an absolute severity threshold would block a candidate, allow it only if every severity count is less than or equal to the current image's saved scan. Missing, failed, or stale current-image scans remain blocked. | `true` / `false` | `false` |
 | `DD_SECURITY_PRUNE_ONBLOCK` | ⚪ | Prune a pulled candidate image when Update Bouncer blocks it | `true` / `false` | `true` |
 
@@ -87,7 +88,7 @@ Each worker runs with a read-only root filesystem, all Linux capabilities droppe
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.18
+    image: codeswhat/drydock:1.9.0-rc.4
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_AVAILABILITY_POLICY=block
@@ -108,6 +109,8 @@ If Docker refuses to create or attach the worker (for example a socket proxy tha
 2. `DD_SECURITY_BACKEND=remote` with `DD_SECURITY_TRIVY_SERVER`.
 3. A Trivy binary you mount yourself, set with `DD_SECURITY_TRIVY_COMMAND`.
 
+A proxy in front of the Docker API must also allow long-lived attach connections. The worker stays attached for the whole scan, which can run several minutes with no traffic, and a proxy idle timeout (HAProxy `timeout client` and `timeout server`, for example) can cut it. Drydock reads the worker's output from the container logs after it exits, so a cut connection is normally harmless, but the proxy must also allow the logs endpoint. Raise the proxy timeouts if scans report incomplete scanner output or a closed attach stream.
+
 ### Mounted binary (local CLI)
 
 Use this when you supply a `trivy` binary inside the Drydock container.
@@ -117,7 +120,7 @@ Use this when you supply a `trivy` binary inside the Drydock container.
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.18
+    image: codeswhat/drydock:1.9.0-rc.4
     environment:
       - DD_SECURITY_SCANNER=trivy
       - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH
@@ -142,7 +145,7 @@ services:
     command: server --listen 0.0.0.0:4954
 
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.18
+    image: codeswhat/drydock:1.9.0-rc.4
     depends_on:
       - trivy
     environment:
@@ -162,7 +165,7 @@ Set `DD_SECURITY_BLOCK_SEVERITY=NONE` to run vulnerability scans without blockin
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.18
+    image: codeswhat/drydock:1.9.0-rc.4
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_BLOCK_SEVERITY=NONE
@@ -182,6 +185,14 @@ services:
 ```
 
 The comparison is fail-closed. A relative pass requires a successful saved scan for the exact running image. If that scan is missing, failed, belongs to an older image, or any severity count increased, the normal absolute block remains in force. The candidate scan is persisted with `relativeGate.decision`, `relativeGate.reason`, and the current summary used for a successful comparison, so API clients and audit logs can explain why the update passed.
+
+## Per-container gate label
+
+`dd.security.gate=off` on a container skips the vulnerability scan for that container's updates. Set it where you define the container (Compose `labels:`, `docker run --label`). `dd.security.gate=on` keeps the gate on for a container even when `DD_SECURITY_GATE_MODE=off`.
+
+Docker copies an image's `LABEL` instructions into every container created from it, so a `dd.security.gate=off` on a container can come from the image's publisher rather than from you. Before it skips a scan, drydock reads the labels of the image the container was created from. It ignores the `off` label, scans the update and logs a warning when the image carries `dd.security.gate=off` too, or when drydock can't read that image. A label you set on the container with the value the image carries can't be told apart from the image's, so it is ignored as well. To skip scans for that container anyway, set `DD_SECURITY_GATE_MODE=off`, which turns the gate off for every container.
+
+Replacing a container leaves an image-baked `dd.security.gate=off` out of the new container's labels, so an update can't turn it into a label the container sets itself. Signature verification doesn't read this label and is unaffected.
 
 ## Blocked candidate cleanup
 
@@ -212,7 +223,7 @@ When enabled, candidate images are verified with [cosign](https://docs.sigstore.
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.18
+    image: codeswhat/drydock:1.9.0-rc.4
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_VERIFY_SIGNATURES=true
@@ -227,7 +238,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.18
+    image: codeswhat/drydock:1.9.0-rc.4
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_VERIFY_SIGNATURES=true
@@ -254,7 +265,7 @@ When enabled, Trivy or Syft generates Software Bill of Materials (SBOM) document
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.18
+    image: codeswhat/drydock:1.9.0-rc.4
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_SBOM_ENABLED=true
@@ -284,7 +295,7 @@ Transient scanner failures (daemon timeout, registry outage) no longer overwrite
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.18
+    image: codeswhat/drydock:1.9.0-rc.4
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_SCAN_CRON=0 3 * * *   # every day at 3 AM
@@ -306,6 +317,12 @@ You can trigger a security scan without waiting for the next scheduled cycle.
 Real-time progress is broadcast via SSE events `dd:scan-started` and `dd:scan-completed`. Each scan cycle (cron, on-demand single, or bulk) carries a stable `cycleId` (UUID v7). When the cycle finishes, a `dd:security-scan-cycle-complete` event is emitted with `{ cycleId, scannedCount, alertCount, startedAt, completedAt }`.
 
 The `cycleId` is used by digest-mode notification triggers to group all findings from one scan cycle into a single summary notification instead of one per container.
+
+## Long-running scans
+
+Scanner and cosign commands that run longer than 30 seconds log a progress line every 30 seconds, for example `Trivy: still scanning registry.example.com/app:1.2.3 (60s)`. The line stops as soon as the command exits, fails or times out.
+
+While a scan of a container runs, Drydock marks it with `securityScanState: "scanning"` and sends a `dd:container-updated` SSE event, so the container list shows a **Scanning** chip on the row. The flag is held in memory only. It clears when the scan finishes, fails or times out, and it is gone after a restart. The same flag shows up in `GET /api/v1/containers` for a scan that is running when the page loads. This covers scheduled, on-demand and bulk scans. The pre-update scan of a candidate image does not mark the running container, because that scan describes the new image and the update has its own progress phase.
 
 ## Security view update button
 
@@ -417,7 +434,7 @@ Digest templates use the same safe `${…}` interpolation as every other trigger
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.18
+    image: codeswhat/drydock:1.9.0-rc.4
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH

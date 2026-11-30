@@ -79,6 +79,8 @@ test('slow-consumer phases use backpressure and observed eviction budgets', asyn
   assert.match(source, /await observeSlowConsumerReconnect\(/);
   assert.match(source, /hasWriteTimeout:/);
   assert.match(source, /EVICTION_RECONNECT_WAIT_MS = 45_000/);
+  assert.match(source, /EVICTION_REPLACEMENT_WAIT_MS = 30_000/);
+  assert.match(source, /reconnectTimeoutMs: EVICTION_REPLACEMENT_WAIT_MS/);
   assert.match(source, /backpressurePauses: 0/);
   assert.match(source, /backpressureResumed: 0/);
   assert.match(source, /'short pause backpressured without reconnect'/);

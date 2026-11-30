@@ -7,7 +7,7 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 ![logo](/docs/assets/configuration/registries/trueforge/trueforge.png)
 
-The [TrueForge](https://trueforge.org/) registry lets you configure integration for [ContainerForge](https://trueforge.org/truetech/containerforge/)-project containers.
+The [TrueForge](https://trueforge.org/) registry lets you configure integration for [ContainerForge](https://containerforge.org)-project containers.
 
 Drydock automatically detects TrueForge registries by matching `oci.trueforge.org` hostnames.
 
@@ -28,7 +28,7 @@ Drydock automatically detects TrueForge registries by matching `oci.trueforge.or
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.8.0-rc.18
+    image: codeswhat/drydock:1.9.0-rc.4
     ...
     environment:
       - DD_REGISTRY_TRUEFORGE_PRIVATE_USERNAME=myusername
@@ -42,7 +42,7 @@ docker run \
   -e DD_REGISTRY_TRUEFORGE_PRIVATE_USERNAME="myusername" \
   -e DD_REGISTRY_TRUEFORGE_PRIVATE_TOKEN="xxxxx" \
   ...
-  codeswhat/drydock:1.8.0-rc.18
+  codeswhat/drydock:1.9.0-rc.4
 ```
 </Tab>
 </Tabs>

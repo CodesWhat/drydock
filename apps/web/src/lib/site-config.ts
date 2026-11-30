@@ -17,16 +17,16 @@ export const SITE_CONFIG = {
   /** Brand name shown in the header, footer, and metadata. */
   name: "Drydock",
   /** Current release version shown in the hero badge. */
-  version: "1.8.0-rc.18",
+  version: "1.9.0-rc.4",
   /** Latest stable release, shown next to the RC in the hero. */
   stableVersion: "1.7.1",
   /** Short product tagline used in page titles and OG metadata. */
   tagline: "Container Update Monitoring",
   /** Default page title: carries the search-intent phrase ("Docker", "self-hosted"). */
   title: "Drydock: Self-Hosted Docker Container Update Monitor",
-  /** Default meta / OpenGraph / Twitter / JSON-LD description. Counts match the README (23 registries, 21 triggers). */
+  /** Default meta / OpenGraph / Twitter / JSON-LD description. Counts match the README (27 registries, 34 triggers). */
   description:
-    "Open source Docker container update manager. Checks 23 registries for newer image versions, then notifies you or applies updates through 21 triggers.",
+    "Open source Docker container update manager. Checks 27 registries for newer image versions, then notifies you or applies updates through 34 triggers.",
   /** Production domain (no protocol, no trailing slash). */
   domain: "getdrydock.com",
   /** GitHub owner/org. */
@@ -70,6 +70,23 @@ export const REPO_SLUG = `${SITE_CONFIG.githubOwner}/${SITE_CONFIG.githubRepo}`;
  */
 export const DOCS_VERSION: string = versions[0].slug;
 export const DOCS_ROOT = `/docs/${DOCS_VERSION}`;
+/**
+ * Docs line of the latest stable release, derived from SITE_CONFIG.stableVersion
+ * ("1.7.1" -> "v1.7"). Lines listed before it in the versions config have no GA
+ * release yet, so their pages carry a pre-release notice pointing back here.
+ */
+export const STABLE_DOCS_VERSION: string = (() => {
+  const [major, minor] = SITE_CONFIG.stableVersion.split(".");
+  return `v${major}.${minor}`;
+})();
+export const STABLE_DOCS_ROOT = `/docs/${STABLE_DOCS_VERSION}`;
+
+/** True when the docs line is newer than the latest stable line. */
+export function isPreReleaseDocsLine(slug: string): boolean {
+  const index = versions.findIndex((v) => v.slug === slug);
+  const stableIndex = versions.findIndex((v) => v.slug === STABLE_DOCS_VERSION);
+  return index !== -1 && stableIndex !== -1 && index < stableIndex;
+}
 /** Canonical GitHub repository URL. */
 export const GITHUB_URL = `https://github.com/${REPO_SLUG}`;
 /** GitHub releases page. */

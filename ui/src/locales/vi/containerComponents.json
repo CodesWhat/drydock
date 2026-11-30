@@ -157,7 +157,7 @@
       "lastErrorLabel": "Lỗi cuối:",
       "noUpdateOperations": "Chưa có thao tác cập nhật nào được ghi lại",
       "skipReleases": "Số bản phát hành đầu cần bỏ qua",
-      "skipReleasesHint": "Bỏ qua N bản phát hành ổn định khác nhau đầu tiên trong mỗi họ: phiên bản chính SemVer hoặc tháng CalVer. 0 tắt điều kiện này.",
+      "skipReleasesHint": "Bỏ qua N bản phát hành ổn định khác nhau đầu tiên trong mỗi họ: phiên bản chính SemVer hoặc tháng CalVer. 0 tắt điều kiện này. Với thẻ trôi nổi không có phiên bản, như :beta, hệ thống đếm các digest mới hơn mà Drydock đã thấy trên thẻ đó.",
       "releaseFallbackDays": "Ngoại lệ theo tuổi (ngày)",
       "releaseFallbackHint": "Cho phép sau số ngày này nếu thiếu dữ liệu phát hành hoặc chưa đủ số lượng. 0 tắt ngoại lệ. Tuổi tối thiểu vẫn được áp dụng.",
       "releasePolicySummary": "Bỏ qua {count} bản phát hành đầu tiên trong mỗi họ.",
@@ -457,6 +457,9 @@
     "updateInsight": {
       "tooltip": "Đã có phiên bản mới hơn: {tag}. Tag này đã được ghim, drydock sẽ không tự động cập nhật."
     },
+    "updateCandidates": {
+      "title": "Ứng viên theo loại cập nhật"
+    },
     "eligibilityBadges": {
       "securityBlocked": "Bị chặn do bảo mật",
       "rolledBack": "Đã khôi phục",
@@ -481,6 +484,7 @@
       "maturityClockPublished": "Bản ứng viên được phát hành {date} — còn {count} ngày nữa để đạt tối thiểu {minDays} ngày",
       "maturityClockDetected": "Bản ứng viên được phát hiện {date} — còn {count} ngày nữa để đạt tối thiểu {minDays} ngày",
       "groupManualOnly": "Chính sách nhóm '{group}' chỉ cho phép cập nhật thủ công. Drydock sẽ không tự động áp dụng bản cập nhật này.",
+      "securityFastLane": "Sửa {count} lỗ hổng mức nghiêm trọng hoặc cao trong image đang chạy ({ids}). Hoãn, thời gian chín và khung bảo trì không áp dụng.",
       "updateAvailableRuleDisabled": "Quy tắc thông báo Update Available đang tắt và nó cũng điều khiển các bản cập nhật tự động. Hãy bật nó tại Settings > Notifications > Update Available để Drydock tự áp dụng bản cập nhật này.",
       "updateButton": "Cập nhật ngay",
       "blockedButton": "Cập nhật bị chặn",
@@ -527,6 +531,7 @@
         "update-available-rule-disabled": "Quy tắc Update Available đang tắt",
         "group-notify-only": "Nhóm chỉ cho phép thông báo",
         "group-manual-only": "Nhóm yêu cầu cập nhật thủ công",
+        "security-fast-lane": "Làn nhanh bảo mật",
         "dry-run-trigger": "Cấu hình trigger ở chế độ dry-run",
         "maturity-releases-not-reached": "Chính sách độ chín đang chờ"
       },
@@ -545,7 +550,9 @@
         "editGroupPolicy": "Chỉnh sửa chính sách nhóm"
       },
       "releaseMaturityCount": "Đang chờ bản phát hành ổn định trong họ {family}: có {count} trong số {required} bản phát hành trước đó.",
-      "releaseMaturityUnavailable": "Không có dữ liệu phát hành cho bản ứng viên. Các cập nhật tự động vẫn bị giữ lại."
+      "releaseMaturityUnavailable": "Không có dữ liệu phát hành cho bản ứng viên. Các cập nhật tự động vẫn bị giữ lại.",
+      "releaseMaturityChannelCount": "Đang chờ các digest mới hơn của thẻ này: đã thấy {count} trên {required} kể từ digest đang chạy.",
+      "releaseMaturityChannelColdStart": "Drydock chưa thấy digest mà container này đang chạy trên thẻ của nó, nên không thể đếm các digest mới hơn. Cập nhật tự động đang bị giữ lại."
     },
     "maturityBadge": {
       "new": "Phát hiện {duration} trước"

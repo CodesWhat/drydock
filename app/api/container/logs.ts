@@ -1,6 +1,7 @@
 import { gzipSync } from 'node:zlib';
 import type { Request, Response } from 'express';
 import type { AgentClient } from '../../agent/AgentClient.js';
+import { AgentResponseTooLargeError } from '../../agent/AgentResponseTooLargeError.js';
 import { getOutboundHttpTimeoutMs } from '../../configuration/runtime-defaults.js';
 import logger from '../../log/index.js';
 import { sanitizeLogParam } from '../../log/sanitize.js';
@@ -16,7 +17,7 @@ interface LogStoreContainerApi {
   getContainer: (id: string) => Container | undefined;
 }
 
-interface LocalDockerContainerApi {
+export interface LocalDockerContainerApi {
   modem?: {
     dial: (
       options: {
@@ -54,7 +55,7 @@ interface ParsedContainerLogQuery {
   timestamps: boolean;
 }
 
-interface LocalDockerLogsOptions {
+export interface LocalDockerLogsOptions {
   stdout: boolean;
   stderr: boolean;
   tail: number;
@@ -72,11 +73,11 @@ interface LogHandlerDependencies {
 
 const log = logger.child({ component: 'api-container-logs' });
 const CONTAINER_LOG_ERROR_MESSAGE = 'Unable to fetch container logs';
-const MAX_CONTAINER_LOG_DOWNLOAD_LINES = 10_000;
-const MAX_CONTAINER_LOG_DOWNLOAD_BYTES = 16 * 1024 * 1024;
-const CONTAINER_LOG_TOO_LARGE_MESSAGE = 'Container log download exceeds 16 MiB';
+export const MAX_CONTAINER_LOG_DOWNLOAD_LINES = 10_000;
+export const MAX_CONTAINER_LOG_DOWNLOAD_BYTES = 16 * 1024 * 1024;
+export const CONTAINER_LOG_TOO_LARGE_MESSAGE = 'Container log download exceeds 16 MiB';
 
-class ContainerLogPayloadTooLargeError extends Error {}
+export class ContainerLogPayloadTooLargeError extends Error {}
 
 export function isLocalDockerWatcherApi(value: unknown): value is LocalDockerWatcherApi {
   if (!value || typeof value !== 'object') {
@@ -161,10 +162,17 @@ function isLocalDockerLogStream(value: unknown): value is LocalDockerLogStream {
   );
 }
 
-async function getBoundedLocalDockerLogs(
+/**
+ * Reads a container's logs from the local Docker daemon as a stream, counting
+ * bytes as they arrive and cancelling the read once the download limit is
+ * crossed (or when `signal` aborts), so an oversized history is never held in
+ * memory in full.
+ */
+export async function getBoundedLocalDockerLogs(
   dockerContainer: LocalDockerContainerApi,
   containerId: string,
   options: LocalDockerLogsOptions,
+  signal?: AbortSignal,
 ): Promise<Buffer | string | Uint8Array> {
   const modem = dockerContainer.modem;
   if (!modem) {
@@ -180,6 +188,7 @@ async function getBoundedLocalDockerLogs(
       }
       settled = true;
       clearTimeout(timeoutHandle);
+      signal?.removeEventListener('abort', handleAbort);
       action();
     };
     const handleTimeout = () => {
@@ -187,6 +196,15 @@ async function getBoundedLocalDockerLogs(
       stream?.destroy?.();
     };
     const timeoutHandle = setTimeout(handleTimeout, getOutboundHttpTimeoutMs());
+    const handleAbort = () => {
+      settle(() => reject(new Error('Docker log read cancelled')));
+      stream?.destroy?.();
+    };
+    if (signal?.aborted) {
+      handleAbort();
+      return;
+    }
+    signal?.addEventListener('abort', handleAbort, { once: true });
 
     modem.dial(
       {
@@ -356,6 +374,10 @@ async function handleAgentContainerLogs({
       logs,
     });
   } catch (error: unknown) {
+    if (error instanceof AgentResponseTooLargeError) {
+      sendErrorResponse(res, 413, CONTAINER_LOG_TOO_LARGE_MESSAGE);
+      return true;
+    }
     log.warn(`Error fetching logs from agent (${sanitizeLogParam(getErrorMessage(error), 500)})`);
     sendErrorResponse(res, 500, CONTAINER_LOG_ERROR_MESSAGE);
   }

@@ -3,6 +3,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { ROUTES } from '../router/routes';
+import AgentEdgeKeysPanel from '../components/agents/AgentEdgeKeysPanel.vue';
+import AgentEnrollmentCodesPanel from '../components/agents/AgentEnrollmentCodesPanel.vue';
 import AgentDetailConfigTab from '../components/agents/AgentDetailConfigTab.vue';
 import AgentDetailLogsTab from '../components/agents/AgentDetailLogsTab.vue';
 import AgentDetailOverviewTab from '../components/agents/AgentDetailOverviewTab.vue';
@@ -40,6 +42,9 @@ interface Agent {
   version?: string;
   build?: string;
   hookLabelsTrusted: boolean;
+  portwing: boolean;
+  audiencePin?: { agentId: string; source: 'pin' | 'config' };
+  authFailure?: { reason: string; message: string; at: string };
   uptime?: string;
   logLevel?: string;
   pollInterval?: string;
@@ -62,6 +67,7 @@ const { isMobile, windowNarrow: isCompact } = useBreakpoints();
 const router = useRouter();
 let activeAgentStatusListener: EventListener | null = null;
 
+const showEdgeKeys = ref(false);
 const loading = ref(true);
 const error = ref<string | null>(null);
 const agentsData = ref<Agent[]>([]);
@@ -174,6 +180,9 @@ async function fetchAgents() {
       version: typeof a.version === 'string' ? a.version : undefined,
       build: distinctBuild(a.version, a.build),
       hookLabelsTrusted: a.warnings?.includes('hook-labels-trusted') ?? false,
+      portwing: a.portwing === true,
+      audiencePin: a.audiencePin,
+      authFailure: a.authFailure,
       uptime: Number.isFinite(a.uptimeSeconds) ? formatUptime(Number(a.uptimeSeconds)) : undefined,
       logLevel: typeof a.logLevel === 'string' ? a.logLevel : undefined,
       pollInterval: typeof a.pollInterval === 'string' ? a.pollInterval : undefined,
@@ -427,9 +436,12 @@ const selectedAgent = ref<Agent | null>(null);
 const agentPanelOpen = ref(false);
 const agentDetailTab = ref('overview');
 
+// Portwing agents have no Drydock log route, so their detail panel has no Logs tab.
 const agentDetailTabs = computed(() => [
   { id: 'overview', label: t('agentsView.detail.tabs.overview'), icon: 'info' },
-  { id: 'logs', label: t('agentsView.detail.tabs.logs'), icon: 'logs' },
+  ...(selectedAgent.value?.portwing
+    ? []
+    : [{ id: 'logs', label: t('agentsView.detail.tabs.logs'), icon: 'logs' }]),
   { id: 'config', label: t('agentsView.detail.tabs.config'), icon: 'config' },
 ]);
 
@@ -631,6 +643,9 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
               <AppBadge :tone="row.status === 'connected' ? 'success' : 'danger'" size="xs" class="hidden md:inline-flex">
                 {{ agentStatusLabel(row.status) }}
               </AppBadge>
+              <AppBadge v-if="row.authFailure" tone="warning" size="xs" class="ml-1.5" data-testid="agent-auth-refused-badge" v-tooltip.top="row.authFailure.message">
+                {{ t('agentsView.list.warnings.refused') }}
+              </AppBadge>
             </template>
             <template #cell-containers="{ row }">
               <span class="font-bold" style="color: var(--dd-success);">{{ row.containers.running }}</span>
@@ -709,6 +724,12 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
             </template>
           </DataTable>
 
+          <AppButton variant="outlined" size="sm" class="mt-4" data-testid="edge-keys-toggle" @click="showEdgeKeys = !showEdgeKeys">
+            {{ showEdgeKeys ? t('agentsView.edgeKeys.hide') : t('agentsView.edgeKeys.toggle') }}
+          </AppButton>
+          <AgentEdgeKeysPanel v-if="showEdgeKeys" />
+          <AgentEnrollmentCodesPanel v-if="showEdgeKeys" />
+
     <template #panel>
         <!-- Detail panel -->
         <DetailPanel
@@ -748,6 +769,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
               :resource-fields="getResourceFields(selectedAgent)"
               :system-fields="getSystemFields(selectedAgent)"
               @view-containers="router.push({ path: ROUTES.CONTAINERS, query: { filterServer: selectedAgent.name } })"
+              @pin-cleared="fetchAgents()"
             />
 
             <AgentDetailLogsTab

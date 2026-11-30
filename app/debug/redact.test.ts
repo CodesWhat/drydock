@@ -6,6 +6,14 @@ describe('debug/redact', () => {
     expect(REDACTED_VALUE).toBe('[REDACTED]');
   });
 
+  test('redacts SSH key passphrases and passwords in watcher configuration', () => {
+    expect(redactDebugDump({ sshpassphrase: 'pp', sshpassword: 'pw', sshuser: 'u' })).toEqual({
+      sshpassphrase: '[REDACTED]',
+      sshpassword: '[REDACTED]',
+      sshuser: 'u',
+    });
+  });
+
   test('redacts values for sensitive keys recursively', () => {
     const source = {
       metadata: {
@@ -133,6 +141,7 @@ describe('debug/redact', () => {
       apikey: 'api-token',
       accesskey: 'access-token',
       privatekey: '-----BEGIN PRIVATE KEY-----',
+      routingkey: 'pagerduty-routing-key',
       LOGIN: 'operator',
     };
 
@@ -145,6 +154,7 @@ describe('debug/redact', () => {
       apikey: '[REDACTED]',
       accesskey: '[REDACTED]',
       privatekey: '[REDACTED]',
+      routingkey: '[REDACTED]',
       LOGIN: 'operator',
     });
   });
@@ -237,6 +247,20 @@ describe('debug/redact', () => {
       DD_NOTIFICATION_SMTP_ALERTS_USER: 'alerts@example.com',
       DD_NOTIFICATION_SMTP_ALERTS_HOST: 'smtp.example.com',
       DD_DEBUG: 'true',
+    });
+  });
+
+  test('redacts HTTP trigger proxy URLs that embed credentials, env-style and camelCase', () => {
+    const source = {
+      DD_NOTIFICATION_HTTP_X_PROXY: 'http://user:p%40ss@proxy.local:3128',
+      proxy: 'http://user:p%40ss@proxy.local:3128',
+      cleanProxy: 'http://proxy.local:3128',
+    };
+
+    expect(redactDebugDump(source)).toEqual({
+      DD_NOTIFICATION_HTTP_X_PROXY: '[REDACTED]',
+      proxy: '[REDACTED]',
+      cleanProxy: 'http://proxy.local:3128',
     });
   });
 
@@ -399,6 +423,7 @@ describe('debug/redact', () => {
     'DD_NOTIFICATION_MATRIX_M_ACCESSTOKEN',
     'DD_NOTIFICATION_PUSHOVER_P_USER',
     'DD_AGENT_X_AGENTSECRET',
+    'DD_NOTIFICATION_BARK_B_DEVICEKEY',
   ])('redacts the compound secret key %s', (key) => {
     const redacted = redactDebugDump({ [key]: 'the-real-secret' }) as Record<string, unknown>;
 
@@ -416,6 +441,94 @@ describe('debug/redact', () => {
       DD_NOTIFICATION_PUSHOVER_P_USER: REDACTED_VALUE,
       DD_NOTIFICATION_PUSHOVER_P_DEVICE: 'phone',
       DD_NOTIFICATION_SMTP_ALERTS_USER: 'alerts@example.com',
+    });
+  });
+
+  test('redacts the NATS nkey, Prowl provider key and WhatsApp identifiers per provider', () => {
+    const redacted = redactDebugDump({
+      DD_NOTIFICATION_NATS_N_NKEY: 'SUAAAA',
+      DD_NOTIFICATION_PROWL_P_PROVIDERKEY: 'provider',
+      DD_NOTIFICATION_WHATSAPP_W_PHONENUMBERID: '1234',
+      DD_NOTIFICATION_WHATSAPP_W_RECIPIENT: '15550001111',
+      DD_NOTIFICATION_XMPP_X_TO: 'ops@example.com',
+    }) as Record<string, unknown>;
+
+    expect(redacted).toEqual({
+      DD_NOTIFICATION_NATS_N_NKEY: REDACTED_VALUE,
+      DD_NOTIFICATION_PROWL_P_PROVIDERKEY: REDACTED_VALUE,
+      DD_NOTIFICATION_WHATSAPP_W_PHONENUMBERID: REDACTED_VALUE,
+      DD_NOTIFICATION_WHATSAPP_W_RECIPIENT: REDACTED_VALUE,
+      DD_NOTIFICATION_XMPP_X_TO: 'ops@example.com',
+    });
+  });
+
+  test('redacts every GitLab pipeline variable value, whatever its name, and keeps the name', () => {
+    const redacted = redactDebugDump({
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_STAGING_DEPLOY: 'gitlab-variable-sentinel-a',
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_REGION: 'gitlab-variable-sentinel-b',
+      DD_ACTION_GITLABPIPELINE_CI_VARIABLES_REGION: 'gitlab-variable-sentinel-c',
+      DD_NOTIFICATION_GITLABPIPELINE_VARIABLES_VARIABLES_FOO: 'gitlab-variable-sentinel-d',
+      DD_NOTIFICATION_GITLABPIPELINE_CI_REF: 'main',
+      DD_NOTIFICATION_GITLABPIPELINE_VARIABLES_REF: 'release',
+      DD_NOTIFICATION_HTTP_CI_VARIABLES_REGION: 'ordinary-http-variable',
+      env: [
+        { key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_REGION', value: 'pair-sentinel' },
+        { key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_REF', value: 'main' },
+      ],
+    }) as Record<string, unknown>;
+
+    expect(redacted).toEqual({
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_STAGING_DEPLOY: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_REGION: REDACTED_VALUE,
+      DD_ACTION_GITLABPIPELINE_CI_VARIABLES_REGION: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_VARIABLES_VARIABLES_FOO: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_CI_REF: 'main',
+      DD_NOTIFICATION_GITLABPIPELINE_VARIABLES_REF: 'release',
+      DD_NOTIFICATION_HTTP_CI_VARIABLES_REGION: 'ordinary-http-variable',
+      env: [
+        { key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_REGION', value: REDACTED_VALUE },
+        { key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_REF', value: 'main' },
+      ],
+    });
+  });
+
+  test('redacts GitLab pipeline variable values set under a lowercase or mixed-case name', () => {
+    const redacted = redactDebugDump({
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_region: 'gitlab-case-sentinel-a',
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_Deploy: 'gitlab-case-sentinel-b',
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_FOO: 'gitlab-case-sentinel-c',
+      DD_ACTION_GITLABPIPELINE_CI_VARIABLES_stagingDeploy: 'gitlab-case-sentinel-d',
+      DD_NOTIFICATION_GITLABPIPELINE_CI_ref: 'main',
+      DD_NOTIFICATION_HTTP_CI_VARIABLES_region: 'ordinary-http-variable',
+      env: [{ key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_region', value: 'pair-sentinel' }],
+    }) as Record<string, unknown>;
+
+    expect(redacted).toEqual({
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_region: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_Deploy: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_FOO: REDACTED_VALUE,
+      DD_ACTION_GITLABPIPELINE_CI_VARIABLES_stagingDeploy: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_CI_ref: 'main',
+      DD_NOTIFICATION_HTTP_CI_VARIABLES_region: 'ordinary-http-variable',
+      env: [{ key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_region', value: REDACTED_VALUE }],
+    });
+  });
+
+  test('redacts GitLab pipeline variables set under a mixed-case provider or collection segment', () => {
+    const redacted = redactDebugDump({
+      DD_NOTIFICATION_GitlabPipeline_CI_VARIABLES_FOO: 'gitlab-segment-sentinel-a',
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VariAbles_BAR: 'gitlab-segment-sentinel-b',
+      DD_NOTIFICATION_gitlabPIPELINE_CI_VARIABLES_BAZ: 'gitlab-segment-sentinel-c',
+      DD_ACTION_GitLabPipeline_CI_Variables_Qux: 'gitlab-segment-sentinel-d',
+      DD_NOTIFICATION_GitlabPipeline_CI_REF: 'main',
+    }) as Record<string, unknown>;
+
+    expect(redacted).toEqual({
+      DD_NOTIFICATION_GitlabPipeline_CI_VARIABLES_FOO: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VariAbles_BAR: REDACTED_VALUE,
+      DD_NOTIFICATION_gitlabPIPELINE_CI_VARIABLES_BAZ: REDACTED_VALUE,
+      DD_ACTION_GitLabPipeline_CI_Variables_Qux: REDACTED_VALUE,
+      DD_NOTIFICATION_GitlabPipeline_CI_REF: 'main',
     });
   });
 

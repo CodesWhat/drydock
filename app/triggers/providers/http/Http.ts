@@ -1,5 +1,6 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
 import axios, { type AddressFamily, type AxiosRequestConfig, type LookupAddress } from 'axios';
+import { enrichContainerLifecyclePayloadWithEligibility } from '../../../api/sse-container-enrichment.js';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
 import {
   failClosedAuth,
@@ -13,6 +14,10 @@ interface HttpRequestOptions extends Omit<AxiosRequestConfig, 'proxy'> {
   proxy?: {
     host: string;
     port: number;
+    auth?: {
+      username: string;
+      password: string;
+    };
   };
 }
 
@@ -209,6 +214,18 @@ interface HttpConfiguration extends TriggerConfiguration {
 }
 
 /**
+ * Percent-decode a proxy URL credential, keeping the raw component when it
+ * holds a malformed escape (for example "%zz") instead of throwing.
+ */
+function decodeProxyCredential(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/**
  * HTTP Trigger implementation
  */
 class Http extends Trigger<HttpConfiguration> {
@@ -222,10 +239,41 @@ class Http extends Trigger<HttpConfiguration> {
 
     const defaultProxyPort = proxyUrl.protocol === 'https:' ? 443 : 80;
     const proxyPort = proxyUrl.port ? Number.parseInt(proxyUrl.port, 10) : defaultProxyPort;
-    return {
+    const proxyConfiguration: NonNullable<HttpRequestOptions['proxy']> = {
       host: proxyUrl.hostname,
       port: proxyPort,
     };
+    if (proxyUrl.username || proxyUrl.password) {
+      proxyConfiguration.auth = {
+        username: decodeProxyCredential(proxyUrl.username),
+        password: decodeProxyCredential(proxyUrl.password),
+      };
+    }
+    return proxyConfiguration;
+  }
+
+  /**
+   * Replace any userinfo in a proxy URL with a placeholder. Rebuilt from the
+   * parsed parts so the original string, raw or decoded, never reaches the
+   * result. An unparseable value is redacted whole.
+   */
+  private static maskProxyUrl(proxy: string): string {
+    let parsed: URL;
+    try {
+      parsed = new URL(proxy);
+    } catch {
+      return '[REDACTED]';
+    }
+    // A value like "user:pw@host" parses as an opaque `user:` scheme with no
+    // host, so the secret would ride through untouched. Treat it as malformed.
+    if (!parsed.host) {
+      return '[REDACTED]';
+    }
+    if (!parsed.username && !parsed.password) {
+      return proxy;
+    }
+    const path = parsed.pathname === '/' ? '' : parsed.pathname;
+    return `${parsed.protocol}//[REDACTED]@${parsed.host}${path}${parsed.search}${parsed.hash}`;
   }
 
   /**
@@ -286,6 +334,9 @@ class Http extends Trigger<HttpConfiguration> {
    */
   maskConfiguration() {
     const { auth, ...rest } = this.configuration;
+    if (typeof rest.proxy === 'string') {
+      rest.proxy = Http.maskProxyUrl(rest.proxy);
+    }
     if (!auth) {
       return { ...rest } as HttpConfiguration;
     }
@@ -311,7 +362,21 @@ class Http extends Trigger<HttpConfiguration> {
    * @returns {Promise<void>}
    */
   async trigger(container) {
-    return this.sendHttpRequest(container);
+    return this.sendHttpRequest(this.withUpdateEligibility(container));
+  }
+
+  /**
+   * Attach the same `updateEligibility` the container API reports (including
+   * `actionPolicy.state` when a compatible action trigger exists) so receivers can see why
+   * an update is or isn't actionable. Only update-available payloads are enriched: anything
+   * carrying a `notificationEvent` (update-applied, security-alert, the synthesized agent
+   * and auth events, ...) passes through unchanged, as do payloads that aren't containers.
+   */
+  private withUpdateEligibility(container) {
+    if (container && typeof container === 'object' && 'notificationEvent' in container) {
+      return container;
+    }
+    return enrichContainerLifecyclePayloadWithEligibility(container);
   }
 
   /**
@@ -333,7 +398,9 @@ class Http extends Trigger<HttpConfiguration> {
         containers,
       });
     }
-    return this.sendHttpRequest(containers);
+    return this.sendHttpRequest(
+      containers.map((container) => this.withUpdateEligibility(container)),
+    );
   }
 
   async sendHttpRequest(body) {

@@ -1,19 +1,23 @@
 import express, { type Request, type Response } from 'express';
 import nocache from 'nocache';
+import { sanitizeLogParam } from '../log/sanitize.js';
 import type {
   NotificationOutboxEntry,
   NotificationOutboxEntryStatus,
 } from '../model/notification-outbox.js';
+import * as registry from '../registry/index.js';
 import {
   findAllOutboxEntries,
   getOutboxEntry,
   removeOutboxEntry,
   requeueDeadLetterEntry,
 } from '../store/notification-outbox.js';
+import { requiresActionScope } from '../triggers/trigger-category.js';
 import { scrubAuthorizationHeaderValues } from '../util/auth-redaction.js';
+import { recordAuditEvent } from './audit-events.js';
 import { sendErrorResponse } from './error-response.js';
 import { sanitizeApiError } from './helpers.js';
-import { scoped } from './route-scopes.js';
+import { enforceApiKeyScope, scoped } from './route-scopes.js';
 
 const router = express.Router();
 
@@ -192,14 +196,44 @@ function getOutboxEntries(req: Request, res: Response) {
   }
 }
 
+/**
+ * Whether replaying this entry would run an action trigger (command, docker,
+ * dockercompose, portainer) or a CI rebuild provider (githubdispatch,
+ * gitlabpipeline) rather than send a notification. A retry hands the entry back
+ * to the outbox worker, which runs the trigger under Drydock's own credential, so
+ * it needs the same `containers:update` scope as firing the trigger by hand. An
+ * entry whose trigger is no longer registered is treated as an action: its type
+ * can't be confirmed, and the scope check should fail closed.
+ */
+function isActionOutboxEntry(entry: NotificationOutboxEntry): boolean {
+  const triggers = registry.getState().trigger as Record<string, { type?: unknown }> | undefined;
+  const type = triggers?.[entry.triggerId]?.type;
+  return typeof type !== 'string' || requiresActionScope(type);
+}
+
 function retryOutboxEntry(req: Request<{ id: string }>, res: Response) {
   try {
     const { id } = req.params;
+    // Retrying re-runs the trigger, and the route's `triggers:test` scope only
+    // covers notification providers. Re-running an action takes the same scope
+    // as running it directly (`containers:update`).
+    const existing = getOutboxEntry(id);
+    if (existing && isActionOutboxEntry(existing)) {
+      if (!enforceApiKeyScope(req, res, 'containers:update')) {
+        return;
+      }
+    }
     const requeued = requeueDeadLetterEntry(id);
     if (!requeued) {
       sendErrorResponse(res, 404, 'Outbox entry not found or not in dead-letter status');
       return;
     }
+    recordAuditEvent({
+      action: 'notification-outbox-updated',
+      status: 'success',
+      containerName: 'notifications',
+      details: `retried entry=${sanitizeLogParam(id)}`,
+    });
     res.status(200).json(sanitizeOutboxEntryForResponse(requeued));
   } catch (e: unknown) {
     sendErrorResponse(res, 500, sanitizeApiError(e));
@@ -215,6 +249,12 @@ function deleteOutboxEntry(req: Request<{ id: string }>, res: Response) {
       return;
     }
     removeOutboxEntry(id);
+    recordAuditEvent({
+      action: 'notification-outbox-updated',
+      status: 'success',
+      containerName: 'notifications',
+      details: `deleted entry=${sanitizeLogParam(id)}`,
+    });
     res.status(204).send();
   } catch (e: unknown) {
     sendErrorResponse(res, 500, sanitizeApiError(e));
@@ -225,6 +265,6 @@ export function init() {
   router.use(nocache());
   router.get('/', scoped('read', getOutboxEntries));
   router.post('/:id/retry', scoped('triggers:test', retryOutboxEntry));
-  router.delete('/:id', scoped('triggers:test', deleteOutboxEntry));
+  router.delete('/:id', scoped('admin', deleteOutboxEntry));
   return router;
 }

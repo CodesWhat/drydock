@@ -11,8 +11,8 @@ services:
       - --providers.file.filename=/etc/traefik/dynamic.yml
       - --entrypoints.websecure.address=:443
     ports:
-      - "8443:443"
-      - "8080:8080"   # Traefik dashboard
+      - "${DD_PLAYWRIGHT_BIND:-127.0.0.1}:8443:443"
+      - "${DD_PLAYWRIGHT_BIND:-127.0.0.1}:8080:8080"   # Traefik dashboard
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./qa-proxy-certs:/certs:ro
@@ -40,7 +40,8 @@ services:
       - DD_ACTION_DOCKERCOMPOSE_QA_FILE=/drydock/qa-compose.yml
       - DD_ACTION_DOCKERCOMPOSE_QA_AUTO=false
       - DD_AUTH_BASIC_ADMIN_USER=admin
-      - "DD_AUTH_BASIC_ADMIN_HASH=argon2id$$65536$$3$$4$$zUAK9+ktVWNHyQdv3SaOSgMv3T02F1Zj8D+t1un7D98=$$KEmn6d94w03YxIlw7U7l/ikD9lW+H3IC1N7xbAhOB9yKofA3HoxUBmuvBawvShhv337zDv4+g9hobNWeQEWwkQ=="
+      # Random per launch: eval "$(node scripts/qa-credentials.mjs)" first.
+      - "DD_AUTH_BASIC_ADMIN_HASH=${DD_QA_ADMIN_HASH:?DD_QA_ADMIN_HASH is unset, load scripts/qa-credentials.mjs output first}"
       - DD_SESSION_SECRET=qa-test-session-secret
       # Required for reverse proxy
       - DD_SERVER_TRUSTPROXY=1

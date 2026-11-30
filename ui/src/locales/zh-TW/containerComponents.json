@@ -157,7 +157,7 @@
       "lastErrorLabel": "最後錯誤：",
       "noUpdateOperations": "暫無更新操作記錄",
       "skipReleases": "略過的初始版本數",
-      "skipReleasesHint": "略過每個系列最初 N 個不同的穩定版。系列指 SemVer 主要版本或 CalVer 年月。0 表示停用此條件。",
+      "skipReleasesHint": "略過每個系列最初 N 個不同的穩定版。系列指 SemVer 主要版本或 CalVer 年月。0 表示停用此條件。 對於沒有版本的浮動標籤（例如 :beta），則改為統計 Drydock 在該標籤上觀察到的較新摘要。",
       "releaseFallbackDays": "按時間放行（天）",
       "releaseFallbackHint": "若缺少發行資訊或未達所需數量，則在這些天數後放行。0 表示停用此例外。最短等待天數仍適用。",
       "releasePolicySummary": "略過每個系列最初的 {count} 個版本。",
@@ -457,6 +457,9 @@
     "updateInsight": {
       "tooltip": "有更新版本可用：{tag}。此 Tag 已固定，drydock 不會自動更新。"
     },
+    "updateCandidates": {
+      "title": "依更新類型列出的候選版本"
+    },
     "eligibilityBadges": {
       "securityBlocked": "安全阻止",
       "rolledBack": "已回滾",
@@ -481,6 +484,7 @@
       "maturityClockPublished": "候選版本於 {date} 發布 — 距達到 {minDays} 天最低要求還有 {count} 天",
       "maturityClockDetected": "候選版本於 {date} 被偵測到 — 距達到 {minDays} 天最低要求還有 {count} 天",
       "groupManualOnly": "群組政策「{group}」僅允許手動更新。Drydock 不會自動套用此更新。",
+      "securityFastLane": "修復執行中映像的 {count} 個嚴重或高風險漏洞（{ids}）。延後、成熟期和維護時段的限制不適用。",
       "updateAvailableRuleDisabled": "Update Available 通知規則已關閉，它同時控制自動更新。請在 Settings > Notifications > Update Available 中開啟，Drydock 才會自動套用此更新。",
       "updateButton": "立即更新",
       "blockedButton": "更新已阻止",
@@ -527,6 +531,7 @@
         "update-available-rule-disabled": "Update Available 規則已關閉",
         "group-notify-only": "群組僅允許通知",
         "group-manual-only": "群組要求手動更新",
+        "security-fast-lane": "安全快速通道",
         "dry-run-trigger": "觸發器設定處於 dry-run 模式",
         "maturity-releases-not-reached": "成熟度策略等待中"
       },
@@ -545,7 +550,9 @@
         "editGroupPolicy": "編輯群組政策"
       },
       "releaseMaturityCount": "正在等待版本系列 {family} 的穩定版：已確認 {count} 個較早版本，需要 {required} 個。",
-      "releaseMaturityUnavailable": "無法取得候選版本的發行資訊。自動更新仍處於保留狀態。"
+      "releaseMaturityUnavailable": "無法取得候選版本的發行資訊。自動更新仍處於保留狀態。",
+      "releaseMaturityChannelCount": "正在等待此標籤的較新摘要：自目前執行的摘要之後已觀察到 {count} / {required} 個。",
+      "releaseMaturityChannelColdStart": "Drydock 尚未在其標籤上見過此容器正在執行的摘要，因此無法統計較新的摘要。自動更新已暫緩。"
     },
     "maturityBadge": {
       "new": "{duration}前偵測到"

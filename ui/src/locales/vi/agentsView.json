@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Cập nhật agent",
-        "hookLabelsTrusted": "Agent này chạy phiên bản cũ hơn 1.7.0 và vẫn tin các nhãn hook vòng đời được nhúng trong image. Hãy nâng cấp lên 1.7.0 trở lên."
+        "hookLabelsTrusted": "Agent này chạy phiên bản cũ hơn 1.7.0 và vẫn tin các nhãn hook vòng đời được nhúng trong image. Hãy nâng cấp lên 1.7.0 trở lên.",
+        "refused": "Bị từ chối"
       }
     },
     "detail": {
@@ -86,6 +87,132 @@
         "dockerSocket": "Docker Socket",
         "lastSeen": "Lần cuối thấy",
         "never": "chưa bao giờ"
+      },
+      "signing": {
+        "title": "Ký yêu cầu",
+        "agentId": "ID agent",
+        "sourcePin": "Drydock đã ghim",
+        "sourceConfig": "Đặt bằng cấu hình",
+        "clearButton": "Xóa ghim",
+        "clearHeader": "Xóa ghim ID agent",
+        "clearMessage": "Drydock sẽ quên ID agent đã ghim cho {name} và ghim agent đang trả lời tại địa chỉ của nó. Chỉ làm vậy nếu bạn cố ý thay agent.",
+        "cleared": "Đã xóa ghim cho {name}.",
+        "clearError": "Không thể xóa ghim ID agent",
+        "forbidden": "Chỉ quản trị viên đăng nhập bằng phiên thông thường mới xóa được ghim.",
+        "refused": "Agent đã từ chối yêu cầu gần nhất"
+      }
+    },
+    "edgeKeys": {
+      "toggle": "Khóa agent edge",
+      "hide": "Ẩn khóa agent edge",
+      "title": "Khóa agent edge",
+      "description": "Đăng ký khóa công khai của một agent edge Portwing để nó có thể kết nối tới bộ điều khiển này. Chỉ khóa công khai được lưu, nên ở đây không hiển thị gì bí mật.",
+      "registerButton": "Đăng ký khóa",
+      "loading": "Đang tải khóa...",
+      "empty": "Chưa có khóa agent edge nào được đăng ký",
+      "loadError": "Không tải được khóa agent edge",
+      "forbidden": "Quản lý khóa agent edge cần một phiên quản trị viên đã đăng nhập. Khóa API và đăng nhập khôi phục không làm được việc này.",
+      "registered": "Đã đăng ký {label} với khóa {keyId}.",
+      "revokeButton": "Thu hồi",
+      "errors": {
+        "register": "Không đăng ký được khóa",
+        "revoke": "Không thu hồi được khóa"
+      },
+      "columns": {
+        "label": "Nhãn",
+        "keyId": "ID khóa",
+        "created": "Ngày tạo",
+        "status": "Trạng thái"
+      },
+      "status": {
+        "active": "Đang hoạt động",
+        "revoked": "Đã thu hồi"
+      },
+      "form": {
+        "title": "Đăng ký khóa agent edge",
+        "label": "Nhãn",
+        "labelPlaceholder": "edge-host-01",
+        "pubkey": "Khóa công khai",
+        "pubkeyPlaceholder": "ed25519 kPGd2xqT8vWzN4cRfYbLmJhQ5sUaE7nVwXyZ0AB1CdE= edge-host-01",
+        "pubkeyHint": "Dán khóa base64 dài 44 ký tự hoặc cả dòng do portwing keygen -pub-from in ra.",
+        "submit": "Đăng ký",
+        "invalidKey": "Khóa công khai phải ở dạng base64 và giải mã thành đúng 32 byte."
+      },
+      "revoke": {
+        "header": "Thu hồi khóa",
+        "message": "Thu hồi {label}? Agent của khóa này bị ngắt ngay và không thể kết nối lại.",
+        "accept": "Thu hồi"
+      },
+      "snippet": {
+        "show": "Hiện đoạn mã agent",
+        "hide": "Ẩn đoạn mã agent",
+        "title": "Thiết lập agent",
+        "description": "Tạo cặp khóa trên máy agent bằng portwing keygen, đăng ký khóa công khai tại đây, rồi khởi chạy agent bằng một trong các đoạn mã này.",
+        "controllerUrl": "URL bộ điều khiển",
+        "agentName": "Tên agent",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "copy": "Sao chép",
+        "copied": "Đã sao chép"
+      }
+    },
+    "enrollment": {
+      "title": "Mã đăng ký",
+      "description": "Tạo một mã dùng một lần để agent Portwing mới tự tạo và đăng ký khóa của nó ở lần khởi động đầu tiên. Mã chỉ hiển thị một lần và chỉ lưu giá trị băm.",
+      "mintButton": "Tạo mã",
+      "loading": "Đang tải mã...",
+      "empty": "Chưa có mã đăng ký",
+      "loadError": "Không thể tải mã đăng ký",
+      "forbidden": "Quản lý mã đăng ký cần phiên quản trị viên đã đăng nhập. Khóa API và đăng nhập khôi phục không làm được việc này.",
+      "errors": {
+        "mint": "Không thể tạo mã",
+        "revoke": "Không thể thu hồi mã"
+      },
+      "columns": {
+        "label": "Nhãn",
+        "codeId": "ID mã",
+        "expires": "Hết hạn",
+        "status": "Trạng thái",
+        "usedBy": "Được dùng bởi"
+      },
+      "status": {
+        "pending": "Đang chờ",
+        "consumed": "Đã dùng",
+        "expired": "Đã hết hạn",
+        "revoked": "Đã thu hồi"
+      },
+      "revokeButton": "Thu hồi",
+      "form": {
+        "title": "Tạo mã đăng ký",
+        "label": "Nhãn",
+        "labelPlaceholder": "edge-host-01",
+        "expiry": "Hết hạn sau",
+        "expiry1h": "1 giờ",
+        "expiry24h": "24 giờ",
+        "expiry3d": "3 ngày",
+        "expiry7d": "7 ngày",
+        "submit": "Tạo"
+      },
+      "reveal": {
+        "title": "Mã đăng ký",
+        "warning": "Hãy sao chép mã này ngay. Mã chỉ hiển thị một lần và không thể lấy lại sau đó.",
+        "copy": "Sao chép",
+        "copied": "Đã sao chép",
+        "dismiss": "Xong"
+      },
+      "revoke": {
+        "header": "Thu hồi mã",
+        "message": "Thu hồi {label}? Mã này sẽ không thể dùng để đăng ký agent nữa.",
+        "accept": "Thu hồi"
+      },
+      "snippet": {
+        "title": "Thiết lập agent với mã này",
+        "description": "Khởi động agent bằng một trong các cách sau. Agent tự tạo khóa của riêng nó ở lần khởi động đầu và lưu trong volume trạng thái, nên không cần đăng ký thủ công.",
+        "controllerUrl": "URL bộ điều khiển",
+        "agentName": "Tên agent",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "plaintext": "URL bộ điều khiển này không mã hóa, nên mã được truyền ở dạng rõ. Đăng ký qua nó cần ALLOW_INSECURE_EDGE_URL và ALLOW_INSECURE_ENROLLMENT trên agent (đã có sẵn trong các đoạn mẫu) và DD_PORTWING_ALLOW_INSECURE_ENROLLMENT cùng DD_PORTWING_ALLOW_INSECURE_EDGE_URL trên bộ điều khiển này."
       }
     }
   }

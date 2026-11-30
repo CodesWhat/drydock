@@ -1,4 +1,5 @@
 import * as event from '../../../event/index.js';
+import { applyChannelMaturity } from '../../../maturity/channel-observer.js';
 import { maybeEmitMaturityGateCleared } from '../../../maturity/gate-watch.js';
 import {
   type Container,
@@ -8,8 +9,10 @@ import {
   fullName,
 } from '../../../model/container.js';
 import * as storeContainer from '../../../store/container.js';
-import { getErrorMessage } from './docker-helpers.js';
+import { getErrorMessage } from '../../../util/error.js';
 import { enrichContainerWithReleaseNotes } from './release-notes-enrichment.js';
+
+const UNKNOWN_CONTAINER_PROCESSING_ERROR = 'Unexpected container processing error';
 
 export interface DockerContainerWatchOptions {
   refreshImageDetails?: boolean;
@@ -40,6 +43,11 @@ interface WatchContainerDependencies {
     containerWithResult: Container,
     watchStartedAtMs?: number,
   ) => ContainerReport;
+  /**
+   * Whether the registry still serves a digest of this container's image. Only a container on
+   * lag semantics asks (`dd.channel.lag`); without it the lag target is trusted.
+   */
+  probeChannelManifest?: (container: Container, digest: string) => Promise<boolean>;
   /**
    * When true, emit a single-element `emitContainerReports` event in addition to
    * `emitContainerReport`. Set this for standalone single-container scans (e.g. API
@@ -244,6 +252,16 @@ export async function watchContainer(
   }
 }
 
+/**
+ * A stored digest that equals the remote digest of an unchanged tag, which no
+ * local anchor could be matched against, is a false verdict from before the
+ * anchors were checked. Restoring it would keep the update showing forever.
+ */
+function withoutDigestVerdict(result: ContainerResult): ContainerResult {
+  const { digest: _digest, indexDigest: _indexDigest, ...rest } = result;
+  return rest;
+}
+
 async function runContainerWatch(
   container: Container,
   {
@@ -251,6 +269,7 @@ async function runContainerWatch(
     log,
     findNewVersion,
     mapContainerToContainerReport,
+    probeChannelManifest,
     emitBatchEvent = false,
     isScanStale,
     isRenamedPredecessorOfReplacement,
@@ -277,10 +296,26 @@ async function runContainerWatch(
   logContainer.debug('Start watching');
 
   try {
-    containerWithResult.result = await findNewVersion(container, logContainer);
+    const comparison = await findNewVersion(container, logContainer);
+    containerWithResult.result = comparison;
+    const lookupError = comparison?.lookupError;
+    if (lookupError !== undefined) {
+      const { unresolvedDigest } = comparison;
+      delete comparison.lookupError;
+      delete comparison.unresolvedDigest;
+      containerWithResult.error = { message: lookupError };
+      // A failed lookup (e.g. digest watch) must not erase the last good verdict (#1590).
+      // A newer tag found this cycle comes from the tag list and stands as is.
+      if (previousResult !== undefined && comparison.tag === container.image.tag.value) {
+        containerWithResult.result =
+          unresolvedDigest !== undefined && previousResult.digest === unresolvedDigest
+            ? withoutDigestVerdict(previousResult)
+            : previousResult;
+      }
+    }
     await enrichWithinBudget(containerWithResult, logContainer, watchSeq, isScanStale);
   } catch (e: unknown) {
-    const errorMessage = getErrorMessage(e);
+    const errorMessage = getErrorMessage(e, UNKNOWN_CONTAINER_PROCESSING_ERROR);
     logContainer.warn(`Error when processing (${errorMessage})`);
     logContainer.debug(e);
     containerWithResult.error = {
@@ -311,6 +346,22 @@ async function runContainerWatch(
   if (isRenamedPredecessorOfReplacement?.(containerWithResult)) {
     logContainer.debug('Skipping the renamed predecessor of a replacement');
     return { container: containerWithResult, changed: false };
+  }
+
+  try {
+    // A failed lookup keeps the last good verdict (and its channel evidence): this cycle
+    // observed nothing, so there is no head digest to record.
+    if (containerWithResult.error === undefined) {
+      await applyChannelMaturity(containerWithResult, {
+        probeManifest: probeChannelManifest
+          ? (digest) => probeChannelManifest(containerWithResult, digest)
+          : undefined,
+      });
+    }
+  } catch (error: unknown) {
+    // History is advisory input to the maturity gate: failing to record it holds the
+    // gate (no evidence), it must never fail the scan.
+    logContainer.warn(`Unable to record channel digest history (${getErrorMessage(error)})`);
   }
 
   const containerReport = mapContainerToContainerReport(containerWithResult, watchStartedAtMs);

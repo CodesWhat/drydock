@@ -35,14 +35,14 @@ vi.mock('../../../release-notes/index.js', () => ({
 // Mock all dependencies
 vi.mock('dockerode');
 vi.mock('node-cron');
-vi.mock('just-debounce');
+vi.mock('../../../util/debounce.js');
 vi.mock('../../../event');
 vi.mock('../../../store/container');
 vi.mock('../../../registry');
 vi.mock('../../../model/container');
 vi.mock('../../../tag');
 vi.mock('../../../prometheus/watcher');
-vi.mock('parse-docker-image-name');
+vi.mock('../../../util/parse-image-name.js');
 vi.mock('node:fs');
 vi.mock('axios');
 // Partial: isScanGatedByMaintenanceWindow stays real so the maintenancewindowscope
@@ -56,13 +56,12 @@ vi.mock('./maintenance.js', async (importOriginal) => ({
 
 import axios from 'axios';
 import mockDockerode from 'dockerode';
-import mockDebounce from 'just-debounce';
 import mockCron from 'node-cron';
-import mockParse from 'parse-docker-image-name';
 import * as mockPrometheus from '../../../prometheus/watcher.js';
 import * as mockTag from '../../../tag/index.js';
+import mockDebounce from '../../../util/debounce.js';
+import mockParse from '../../../util/parse-image-name.js';
 import * as containerInit from './container-init.js';
-import * as dockerHelpers from './docker-helpers.js';
 import * as maintenance from './maintenance.js';
 
 const mockAxios = axios as Mocked<typeof axios>;
@@ -766,6 +765,24 @@ describe('Docker Watcher', () => {
       expect(event.emitWatcherSnapshot).not.toHaveBeenCalled();
     });
 
+    test('flags the scan as incomplete when container enumeration fails or drops containers', async () => {
+      docker.log = createMockLog(['warn']);
+      docker.getContainers = vi.fn().mockRejectedValue(new Error('Docker unavailable'));
+      await docker.watch();
+      expect(docker.lastScanIncomplete).toBe(true);
+
+      docker.getContainers = vi.fn().mockImplementation(async (diagnostics) => {
+        diagnostics.enrichmentErrors = 1;
+        return [];
+      });
+      await docker.watch();
+      expect(docker.lastScanIncomplete).toBe(true);
+
+      docker.getContainers = vi.fn().mockResolvedValue([]);
+      await docker.watch();
+      expect(docker.lastScanIncomplete).toBe(false);
+    });
+
     test('should NOT emit watcher snapshot when per-container enrichment drops containers (issue #386)', async () => {
       docker.log = createMockLog(['warn']);
       docker.getContainers = vi.fn().mockImplementation(async (diagnostics) => {
@@ -1457,9 +1474,8 @@ describe('Docker Watcher', () => {
       expect(diagnostics.enrichmentErrors).toBe(2);
     });
 
-    test('should fallback to stringified error when image detail fetch error has empty message', async () => {
-      const getErrorMessageSpy = vi.spyOn(dockerHelpers, 'getErrorMessage').mockReturnValue('');
-      try {
+    test('should fall back to the shared unknown-error message when image detail fetch error has empty message', async () => {
+      {
         mockDockerApi.listContainers.mockResolvedValue([
           { Id: '1', Labels: { 'dd.watch': 'true' }, Names: ['/test1'] },
         ]);
@@ -1470,12 +1486,10 @@ describe('Docker Watcher', () => {
         const result = await docker.getContainers();
 
         expect(docker.log.warn).toHaveBeenCalledWith(
-          expect.stringContaining('test1: Failed to fetch image detail ([object Object])'),
+          expect.stringContaining('test1: Failed to fetch image detail (unknown error)'),
         );
         // Non-Error thrown value is wrapped into an Error and excluded from result
         expect(result).toEqual([]);
-      } finally {
-        getErrorMessageSpy.mockRestore();
       }
     });
 

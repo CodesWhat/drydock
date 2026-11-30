@@ -194,8 +194,10 @@ describe('portwingPaths', () => {
     });
   });
 
-  test('portwingPaths exports exactly the two expected path keys', () => {
+  test('portwingPaths exports exactly the expected path keys', () => {
     expect(Object.keys(portwingPaths)).toStrictEqual([
+      '/api/v1/portwing/enrollment-codes',
+      '/api/v1/portwing/enrollment-codes/{codeId}',
       '/api/v1/portwing/keys',
       '/api/v1/portwing/keys/{keyId}',
     ]);
@@ -237,5 +239,51 @@ describe('portwingPaths', () => {
         404: errorResponse('No active key found with the given keyId'),
       },
     });
+  });
+});
+
+describe('portwingPaths enrollment codes', () => {
+  const collection = portwingPaths['/api/v1/portwing/enrollment-codes'];
+  const item = portwingPaths['/api/v1/portwing/enrollment-codes/{codeId}'];
+
+  test('lists, mints and revokes with distinct operation ids', () => {
+    expect([
+      collection.get.operationId,
+      collection.post.operationId,
+      item.delete.operationId,
+    ]).toStrictEqual([
+      'listPortwingEnrollmentCodes',
+      'createPortwingEnrollmentCode',
+      'revokePortwingEnrollmentCode',
+    ]);
+  });
+
+  test('the mint response carries the one-time code and the listing never does', () => {
+    const minted = collection.post.responses[201].content['application/json'].schema;
+    expect(minted.required).toContain('code');
+    expect(minted.properties.code.pattern).toBe('^dde_[0-9a-f]{12}_[A-Za-z0-9_-]{22}$');
+    const listed = collection.get.responses[200].content['application/json'].schema.items;
+    expect(listed.properties).not.toHaveProperty('code');
+    expect(listed.properties.status.enum).toStrictEqual([
+      'pending',
+      'consumed',
+      'expired',
+      'revoked',
+    ]);
+  });
+
+  test('the request body bounds the label and lifetime to the contract', () => {
+    const body = collection.post.requestBody.content['application/json'].schema;
+    expect(body.required).toStrictEqual(['label']);
+    expect(body.properties.expiresInHours).toMatchObject({ maximum: 168, default: 24 });
+  });
+
+  test('documents the status codes the router answers', () => {
+    expect(Object.keys(collection.post.responses).map(Number)).toStrictEqual([
+      201, 400, 401, 403, 409,
+    ]);
+    expect(Object.keys(item.delete.responses).map(Number)).toStrictEqual([
+      204, 400, 401, 403, 404, 409,
+    ]);
   });
 });

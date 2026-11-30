@@ -3,7 +3,8 @@ import { defineComponent, nextTick } from 'vue';
 import { i18n, setI18nLocale } from '@/boot/i18n';
 import { VIEW_TABLE_COLUMN_KEYS } from '@/preferences/schema';
 import { preferences, resetPreferences } from '@/preferences/store';
-import { getAuditLog } from '@/services/audit';
+import { exportAuditLog, getAuditLog } from '@/services/audit';
+import { downloadTextFile } from '@/utils/download-text';
 import AuditView from '@/views/AuditView.vue';
 import { BACKEND_AUDIT_ACTIONS } from '../helpers/audit-actions';
 import { dataViewStubs } from '../helpers/data-view-stubs';
@@ -19,6 +20,11 @@ vi.mock('vue-router', () => ({
 
 vi.mock('@/services/audit', () => ({
   getAuditLog: vi.fn(),
+  exportAuditLog: vi.fn(),
+}));
+
+vi.mock('@/utils/download-text', () => ({
+  downloadTextFile: vi.fn(() => true),
 }));
 
 vi.mock('@/composables/useBreakpoints', () => ({
@@ -65,6 +71,7 @@ const stubs: Record<string, any> = {
           </button>
           <slot name="cell-timestamp" :row="row" />
           <slot name="cell-action" :row="row" />
+          <slot name="cell-actor" :row="row" />
           <slot name="cell-containerName" :row="row" />
           <slot name="cell-status" :row="row" />
           <slot name="cell-details" :row="row" />
@@ -581,8 +588,8 @@ describe('AuditView', () => {
       expect(mockGetAuditLog).toHaveBeenCalledWith({
         page: 1,
         limit: 50,
-        from: '2026-01-01',
-        to: '2026-01-31',
+        from: new Date(2026, 0, 1, 0, 0, 0, 0).toISOString(),
+        to: new Date(2026, 0, 31, 23, 59, 59, 999).toISOString(),
       });
       expect((wrapper.find('input[name="from-date"]').element as HTMLInputElement).value).toBe(
         '2026-01-01',
@@ -797,9 +804,72 @@ describe('AuditView', () => {
       expect(mockGetAuditLog).toHaveBeenLastCalledWith({
         page: 1,
         limit: 50,
-        from: '2026-01-01',
-        to: '2026-01-31',
+        from: new Date(2026, 0, 1, 0, 0, 0, 0).toISOString(),
+        to: new Date(2026, 0, 31, 23, 59, 59, 999).toISOString(),
       });
+    });
+
+    it('does not send a request for a range that ends before it starts, and says why', async () => {
+      mockGetAuditLog.mockResolvedValue({ entries: [makeEntry()], total: 1 });
+      const wrapper = await mountAuditView();
+      mockGetAuditLog.mockClear();
+
+      await wrapper.find('input[name="from-date"]').setValue('2026-02-10');
+      await flushPromises();
+      await wrapper.find('input[name="to-date"]').setValue('2026-02-01');
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('The start date is after the end date');
+      expect(mockGetAuditLog).toHaveBeenCalledTimes(1);
+      expect(mockGetAuditLog).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from: new Date(2026, 1, 10, 0, 0, 0, 0).toISOString() }),
+      );
+    });
+
+    it('does not export a backwards range', async () => {
+      mockRoute.query = { from: '2026-02-10', to: '2026-02-01' };
+      mockGetAuditLog.mockResolvedValue({ entries: [], total: 0 });
+      const wrapper = await mountAuditView();
+
+      await wrapper.get('[data-test="audit-export-csv"]').trigger('click');
+      await flushPromises();
+
+      expect(exportAuditLog).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain('The start date is after the end date');
+    });
+
+    it('goes back to page 1 when a filter changes while on a later page', async () => {
+      mockRoute.query = { page: '3' };
+      mockGetAuditLog.mockResolvedValue({ entries: [makeEntry()], total: 500 });
+      const wrapper = await mountAuditView();
+      expect(mockGetAuditLog).toHaveBeenLastCalledWith(expect.objectContaining({ page: 3 }));
+
+      await wrapper.find('input[name="actor"]').setValue('alice');
+      await flushPromises();
+      expect(mockGetAuditLog).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, actor: 'alice' }),
+      );
+
+      mockGetAuditLog.mockClear();
+      await wrapper.find('input[name="container-name"]').setValue('redis');
+      await flushPromises();
+      expect(mockGetAuditLog).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, actor: 'alice', container: 'redis' }),
+      );
+    });
+
+    it('shows how long entries are kept once the list says', async () => {
+      mockGetAuditLog.mockResolvedValue({ entries: [makeEntry()], total: 1, retentionDays: 90 });
+      const wrapper = await mountAuditView();
+      expect(wrapper.get('[data-test="audit-retention"]').text()).toBe(
+        'Audit entries are kept for 90 days',
+      );
+    });
+
+    it('shows no retention note when the server did not report one', async () => {
+      mockGetAuditLog.mockResolvedValue({ entries: [makeEntry()], total: 1 });
+      const wrapper = await mountAuditView();
+      expect(wrapper.find('[data-test="audit-retention"]').exists()).toBe(false);
     });
 
     it('refetches data when container filter changes', async () => {
@@ -844,6 +914,118 @@ describe('AuditView', () => {
         page: 1,
         limit: 50,
       });
+    });
+  });
+
+  describe('actor', () => {
+    it('shows the actor, and System for an automated entry', async () => {
+      mockGetAuditLog.mockResolvedValue({
+        entries: [makeEntry({ id: 'a', actor: 'alice' }), makeEntry({ id: 'b' })],
+        total: 2,
+      });
+      const wrapper = await mountAuditView();
+      const rows = wrapper.findAll('.data-table-row');
+      expect(rows[0].text()).toContain('alice');
+      expect(rows[1].text()).toContain('System');
+      expect(wrapper.find('.dt-header[data-col-key="actor"]').text()).toBe('Actor');
+    });
+
+    it('shows the actor in the detail panel, defaulting to System', async () => {
+      mockGetAuditLog.mockResolvedValue({
+        entries: [makeEntry({ actor: 'alice' }), makeEntry({ id: 'b' })],
+        total: 2,
+      });
+      const wrapper = await mountAuditView();
+      await wrapper.get('.row-click-first').trigger('click');
+      expect(wrapper.get('.detail-content').text()).toContain('alice');
+      await wrapper.get('.row-click-second').trigger('click');
+      expect(wrapper.get('.detail-content').text()).toContain('System');
+    });
+
+    it('sends the actor filter to the service, trimmed, and refetches on change', async () => {
+      const wrapper = await mountAuditView();
+      await wrapper.get('input[name="actor"]').setValue('  alice ');
+      await flushPromises();
+      expect(mockGetAuditLog).toHaveBeenLastCalledWith({ page: 1, limit: 50, actor: 'alice' });
+    });
+
+    it('does not send a whitespace-only actor filter', async () => {
+      const wrapper = await mountAuditView();
+      await wrapper.get('input[name="actor"]').setValue('   ');
+      await flushPromises();
+      expect(mockGetAuditLog).toHaveBeenLastCalledWith({ page: 1, limit: 50 });
+    });
+
+    it('initializes the actor filter from the route query and clears it with the other filters', async () => {
+      mockRoute.query = { actor: ' bob ' };
+      const wrapper = await mountAuditView();
+      expect(mockGetAuditLog).toHaveBeenLastCalledWith({ page: 1, limit: 50, actor: 'bob' });
+      expect((wrapper.get('input[name="actor"]').element as HTMLInputElement).value).toBe('bob');
+
+      const clearButton = wrapper.findAll('button').find((button) => button.text() === 'Clear');
+      await clearButton?.trigger('click');
+      await flushPromises();
+      expect((wrapper.get('input[name="actor"]').element as HTMLInputElement).value).toBe('');
+      expect(mockGetAuditLog).toHaveBeenLastCalledWith({ page: 1, limit: 50 });
+    });
+  });
+
+  describe('export', () => {
+    it.each([
+      ['csv', 'audit-export-csv', 'Export CSV'],
+      ['json', 'audit-export-json', 'Export JSON'],
+    ] as const)(
+      'exports %s with the active server-side filters and saves the file',
+      async (format, testId, label) => {
+        mockRoute.query = { actor: 'alice', container: 'web', action: 'update-failed' };
+        vi.mocked(exportAuditLog).mockResolvedValue({ filename: `audit.${format}`, text: 'body' });
+        const wrapper = await mountAuditView();
+        const button = wrapper.get(`[data-test="${testId}"]`);
+        expect(button.text()).toBe(label);
+
+        await button.trigger('click');
+        await flushPromises();
+
+        expect(exportAuditLog).toHaveBeenCalledWith(format, {
+          action: 'update-failed',
+          container: 'web',
+          actor: 'alice',
+        });
+        expect(downloadTextFile).toHaveBeenCalledWith(`audit.${format}`, 'body');
+        expect(wrapper.text()).not.toContain('Failed to export audit log');
+      },
+    );
+
+    it('shows an error when the export request fails', async () => {
+      vi.mocked(exportAuditLog).mockRejectedValue(new Error('nope'));
+      const wrapper = await mountAuditView();
+      await wrapper.get('[data-test="audit-export-csv"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.text()).toContain('Failed to export audit log');
+      expect(downloadTextFile).not.toHaveBeenCalled();
+    });
+
+    it('shows an error when the browser cannot save the file', async () => {
+      vi.mocked(exportAuditLog).mockResolvedValue({ filename: 'a.csv', text: 'x' });
+      vi.mocked(downloadTextFile).mockReturnValueOnce(false);
+      const wrapper = await mountAuditView();
+      await wrapper.get('[data-test="audit-export-json"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.text()).toContain('Failed to export audit log');
+    });
+
+    it('ignores a second click while an export is running', async () => {
+      const pending = Promise.withResolvers<{ filename: string; text: string }>();
+      vi.mocked(exportAuditLog).mockReturnValue(pending.promise);
+      const wrapper = await mountAuditView();
+      const button = wrapper.get('[data-test="audit-export-csv"]');
+      await button.trigger('click');
+      await button.trigger('click');
+      expect(exportAuditLog).toHaveBeenCalledTimes(1);
+      expect(button.attributes('disabled')).toBeDefined();
+      pending.resolve({ filename: 'a.csv', text: 'x' });
+      await flushPromises();
+      expect(button.attributes('disabled')).toBeUndefined();
     });
   });
 

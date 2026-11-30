@@ -311,6 +311,33 @@ describe('the failed-attempt budget', () => {
     expect(await statusOfFailureFrom('203.0.113.10')).toBe(401);
   });
 
+  test('keeps a valid key working from an address whose failure budget is spent', async () => {
+    const created = mintKey();
+    for (let attempt = 0; attempt <= API_KEY_AUTH_MAX_FAILURES_PER_SOURCE; attempt += 1) {
+      await failFrom('203.0.113.14');
+    }
+    expect(await statusOfFailureFrom('203.0.113.14')).toBe(429);
+
+    const outcome = await apiKeyAuthenticator.authenticate(
+      request(`Bearer ${created.apiKey}`, '203.0.113.14'),
+    );
+
+    expect(isAuthenticationRejection(outcome)).toBe(false);
+    expect(outcome).toMatchObject({ kind: 'api-key', keyId: created.record.keyId });
+    // The address stays throttled for credentials that do not verify.
+    expect(await statusOfFailureFrom('203.0.113.14')).toBe(429);
+  });
+
+  test('still refuses and audits an invalid credential once the budget is spent', async () => {
+    for (let attempt = 0; attempt <= API_KEY_AUTH_MAX_FAILURES_PER_SOURCE; attempt += 1) {
+      await failFrom('203.0.113.15');
+    }
+    mockRecordApiKeyAuthFailureAuditEvent.mockClear();
+
+    expect(await statusOfFailureFrom('203.0.113.15')).toBe(429);
+    expect(mockRecordApiKeyAuthFailureAuditEvent).toHaveBeenCalledTimes(1);
+  });
+
   test('budgets one address at a time, so a spray cannot lock out a neighbour', async () => {
     for (let attempt = 0; attempt <= API_KEY_AUTH_MAX_FAILURES_PER_SOURCE; attempt += 1) {
       await failFrom('203.0.113.11');

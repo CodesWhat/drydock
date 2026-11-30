@@ -5,23 +5,34 @@
     "filterPlaceholder": "Фильтр по цели или событию...",
     "onThisPage": "на этой странице",
     "containerFilterPlaceholder": "Имя контейнера...",
+    "actorFilterPlaceholder": "Пользователь...",
+    "actorFilterLabel": "Фильтр по пользователю",
     "allEvents": "Все события",
     "eventsSelected": "Выбрано событий: {count}",
     "clear": "Очистить",
     "fromDateLabel": "С даты",
     "toDateLabel": "По дату",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Страница {page} из {totalPages} ({total} записей)",
       "previousPage": "Предыдущая страница",
       "nextPage": "Следующая страница"
     },
     "emptyFiltered": "Нет записей аудита, соответствующих фильтрам",
+    "systemActor": "Система",
+    "exportError": "Не удалось экспортировать журнал аудита",
+    "export": {
+      "csv": "Экспорт CSV",
+      "json": "Экспорт JSON"
+    },
     "columns": {
       "time": "Время",
       "event": "Событие",
       "target": "Цель",
       "status": "Статус",
-      "details": "Детали"
+      "details": "Детали",
+      "actor": "Исполнитель"
     },
     "card": {
       "time": "Время",
@@ -34,7 +45,8 @@
       "fromVersion": "Из версии",
       "toVersion": "В версию",
       "trigger": "Триггер",
-      "details": "Детали"
+      "details": "Детали",
+      "actor": "Исполнитель"
     },
     "status": {
       "success": "Успешно",
@@ -54,6 +66,10 @@
       "scanner-asset-warm-succeeded": "Подготовка сканера завершена",
       "scanner-asset-warm-failed": "Ошибка подготовки сканера",
       "container-unhealthy": "Контейнер неисправен",
+      "container-stopped": "Контейнер остановлен",
+      "container-exited": "Контейнер завершился",
+      "container-oom-killed": "Контейнер убит из-за нехватки памяти",
+      "container-restart-loop": "Контейнер в цикле перезапусков",
       "env-reveal": "Переменные окружения показаны",
       "debug-dump": "Отладочные данные скачаны",
       "config-read": "Конфигурация прочитана",
@@ -95,6 +111,7 @@
       "update-applied-dryrun": "Предпросмотр обновления (dry run)",
       "update-failed": "Ошибка обновления",
       "auto-update-blocked": "Автообновление заблокировано",
+      "security-fast-lane": "Быстрая полоса безопасности",
       "update-policy-override-set": "Переопределение политики обновления задано",
       "update-policy-override-cleared": "Переопределение политики обновления очищено",
       "group-policy-set": "Политика группы задана",
@@ -108,7 +125,21 @@
       "notification-delivery-failed": "Ошибка доставки уведомления",
       "security-alert": "Предупреждение безопасности",
       "maturity-cleared": "Период ожидания завершён",
-      "image-prune": "Очистка образа"
+      "image-prune": "Очистка образа",
+      "cleanup": "Очистка",
+      "notification-silence-set": "Уведомления заглушены",
+      "notification-silence-cleared": "Заглушение уведомлений снято",
+      "settings-updated": "Settings Updated",
+      "notification-rule-updated": "Notification Rule Updated",
+      "notification-outbox-updated": "Notification Outbox Updated",
+      "operation-cancelled": "Update Operation Cancelled",
+      "agent-key-changed": "Agent Key Changed",
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Код регистрации агента создан",
+      "agent-enroll-code-revoked": "Код регистрации агента отозван",
+      "agent-enroll-code-consumed": "Код регистрации агента использован",
+      "agent-enroll-code-expired": "Срок кода регистрации агента истёк",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Контейнер",
@@ -152,6 +183,30 @@
       "container-unhealthy": {
         "name": "Контейнер нездоров",
         "description": "Когда проверка состояния Docker контейнера переходит в состояние \"unhealthy\""
+      },
+      "container-stopped": {
+        "name": "Контейнер остановлен",
+        "description": "Когда отслеживаемый контейнер останавливается"
+      },
+      "container-exited": {
+        "name": "Контейнер завершился",
+        "description": "Когда отслеживаемый контейнер завершается с ненулевым кодом выхода"
+      },
+      "container-oom-killed": {
+        "name": "Контейнер убит из-за нехватки памяти",
+        "description": "Когда ядро убивает отслеживаемый контейнер из-за нехватки памяти"
+      },
+      "container-restart-loop": {
+        "name": "Контейнер в цикле перезапусков",
+        "description": "Когда отслеживаемый контейнер постоянно падает и перезапускается"
+      },
+      "auth-abuse": {
+        "name": "Повторяющиеся неудачные входы",
+        "description": "Когда неудачные попытки входа блокируют учётную запись или адрес источника"
+      },
+      "agent-version-mismatch": {
+        "name": "Несовпадение версии агента",
+        "description": "Когда удалённый агент подключается с версией, отличной от версии этого контроллера"
       },
       "maturity-cleared": {
         "name": "Зрелость снята",
@@ -210,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "Не удалось начать сканирование.",
+    "scanFailures": {
+      "title": "Не удалось выполнить сканирование безопасности"
+    },
     "scanProgressUnavailable": "Сведения о ходе сканирования недоступны. Принятые сканирования могут ещё выполняться. Обновите результаты перед запуском нового сканирования.",
     "loadingVulnerabilityData": "Загрузка данных об уязвимостях...",
     "runtimeLoadError": "Не удалось загрузить статус среды выполнения проверки безопасности",

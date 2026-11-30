@@ -9,6 +9,8 @@ import {
 
 const APPROVED = `sha256:${'a'.repeat(64)}`;
 const MOVED = `sha256:${'b'.repeat(64)}`;
+const INDEX = `sha256:${'c'.repeat(64)}`;
+const STALE_INDEX = `sha256:${'d'.repeat(64)}`;
 
 function approved(...args: [approvedDigest?: unknown]) {
   const approvedDigest = args.length > 0 ? args[0] : { digest: APPROVED };
@@ -50,6 +52,29 @@ describe('assertApprovedDigest', () => {
     expect(() => assertApprovedDigest(approved(), 'registry/acme/web:2.0.0', false)).toThrow(
       ApprovedDigestMismatchError,
     );
+  });
+
+  describe('multi-arch approvals', () => {
+    const multiArch = () => approved({ digest: APPROVED, indexDigest: INDEX });
+
+    test('rejects the manifest list digest, which proves nothing about the entry the daemon picked', () => {
+      expect(() =>
+        assertApprovedDigest(multiArch(), `registry/acme/web:2.0.0@${INDEX}`, false),
+      ).toThrow(ApprovedDigestMismatchError);
+      expect(mocks.insertAudit).toHaveBeenCalledTimes(1);
+    });
+
+    test('accepts the approved platform digest', () => {
+      expect(() =>
+        assertApprovedDigest(multiArch(), `registry/acme/web:2.0.0@${APPROVED}`, false),
+      ).not.toThrow();
+    });
+
+    test('rejects an index digest from an older candidate', () => {
+      expect(() =>
+        assertApprovedDigest(multiArch(), `registry/acme/web:2.0.0@${STALE_INDEX}`, false),
+      ).toThrow(ApprovedDigestMismatchError);
+    });
   });
 
   test('ignores a tag-only approval, which names no digest to bind', () => {

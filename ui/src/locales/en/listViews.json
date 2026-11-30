@@ -5,23 +5,34 @@
     "filterPlaceholder": "Filter by target or event...",
     "onThisPage": "on this page",
     "containerFilterPlaceholder": "Container name...",
+    "actorFilterPlaceholder": "User...",
+    "actorFilterLabel": "Filter by user",
     "allEvents": "All events",
     "eventsSelected": "{count} events selected",
     "clear": "Clear",
     "fromDateLabel": "From date",
     "toDateLabel": "To date",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Page {page} of {totalPages} ({total} entries)",
       "previousPage": "Previous page",
       "nextPage": "Next page"
     },
     "emptyFiltered": "No audit entries match your filters",
+    "systemActor": "System",
+    "exportError": "Failed to export audit log",
+    "export": {
+      "csv": "Export CSV",
+      "json": "Export JSON"
+    },
     "columns": {
       "time": "Time",
       "event": "Event",
       "target": "Target",
       "status": "Status",
-      "details": "Details"
+      "details": "Details",
+      "actor": "Actor"
     },
     "card": {
       "time": "Time",
@@ -34,7 +45,8 @@
       "fromVersion": "From Version",
       "toVersion": "To Version",
       "trigger": "Trigger",
-      "details": "Details"
+      "details": "Details",
+      "actor": "Actor"
     },
     "status": {
       "success": "Success",
@@ -54,6 +66,10 @@
       "scanner-asset-warm-succeeded": "Scanner Warm-up Succeeded",
       "scanner-asset-warm-failed": "Scanner Warm-up Failed",
       "container-unhealthy": "Container Unhealthy",
+      "container-stopped": "Container Stopped",
+      "container-exited": "Container Exited",
+      "container-oom-killed": "Container OOM Killed",
+      "container-restart-loop": "Container Restart Loop",
       "env-reveal": "Environment Revealed",
       "debug-dump": "Debug Dump Downloaded",
       "config-read": "Configuration Read",
@@ -95,6 +111,7 @@
       "update-applied-dryrun": "Update Previewed (Dry Run)",
       "update-failed": "Update Failed",
       "auto-update-blocked": "Auto-Update Blocked",
+      "security-fast-lane": "Security Fast Lane",
       "update-policy-override-set": "Update Policy Override Set",
       "update-policy-override-cleared": "Update Policy Override Cleared",
       "group-policy-set": "Group Policy Set",
@@ -108,7 +125,21 @@
       "notification-delivery-failed": "Notification Delivery Failed",
       "security-alert": "Security Alert",
       "maturity-cleared": "Maturity Cleared",
-      "image-prune": "Image Prune"
+      "image-prune": "Image Prune",
+      "cleanup": "Cleanup",
+      "notification-silence-set": "Notification Silence Set",
+      "notification-silence-cleared": "Notification Silence Cleared",
+      "settings-updated": "Settings Updated",
+      "notification-rule-updated": "Notification Rule Updated",
+      "notification-outbox-updated": "Notification Outbox Updated",
+      "operation-cancelled": "Update Operation Cancelled",
+      "agent-key-changed": "Agent Key Changed",
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Agent Enrollment Code Created",
+      "agent-enroll-code-revoked": "Agent Enrollment Code Revoked",
+      "agent-enroll-code-consumed": "Agent Enrollment Code Used",
+      "agent-enroll-code-expired": "Agent Enrollment Code Expired",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Container",
@@ -152,6 +183,30 @@
       "container-unhealthy": {
         "name": "Container Unhealthy",
         "description": "When a container's Docker health check enters the unhealthy state"
+      },
+      "container-stopped": {
+        "name": "Container Stopped",
+        "description": "When a watched container stops"
+      },
+      "container-exited": {
+        "name": "Container Exited",
+        "description": "When a watched container exits with a non-zero exit code"
+      },
+      "container-oom-killed": {
+        "name": "Container OOM Killed",
+        "description": "When the kernel kills a watched container for running out of memory"
+      },
+      "container-restart-loop": {
+        "name": "Container Restart Loop",
+        "description": "When a watched container keeps crashing and restarting"
+      },
+      "auth-abuse": {
+        "name": "Repeated Failed Logins",
+        "description": "When failed logins lock out an account or a source address"
+      },
+      "agent-version-mismatch": {
+        "name": "Agent Version Mismatch",
+        "description": "When a remote agent connects on a different version than this controller"
       },
       "maturity-cleared": {
         "name": "Maturity Cleared",
@@ -210,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "Failed to start the scan.",
+    "scanFailures": {
+      "title": "Security scan failed"
+    },
     "scanProgressUnavailable": "Scan progress is unavailable. Accepted scans may still be running. Refresh the results before starting another scan.",
     "loadingVulnerabilityData": "Loading vulnerability data...",
     "runtimeLoadError": "Failed to load security runtime status",

@@ -84,11 +84,20 @@ interface AggregatedSecurityImage {
   vulnerabilities: AggregatedSecurityVulnerability[];
 }
 
+interface AggregatedSecurityScanFailure {
+  image: string;
+  containerIds: string[];
+  error: string;
+  failedAt: string;
+}
+
 interface SecurityVulnerabilityOverview {
   totalContainers: number;
   scannedContainers: number;
   latestScannedAt: string | null;
   images: AggregatedSecurityImage[];
+  /** Absent on servers that predate scan failure reporting. */
+  scanFailures?: AggregatedSecurityScanFailure[];
 }
 
 interface ContainerTriggerRequest {

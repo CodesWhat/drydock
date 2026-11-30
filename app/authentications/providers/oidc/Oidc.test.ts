@@ -6,6 +6,7 @@ import session from 'express-session';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { ClientSecretPost, Configuration } from 'openid-client';
 import { setRememberMe } from '../../../api/auth-remember-me.js';
+import { createBasePathMiddleware } from '../../../api/base-path.js';
 import { requireSameOriginForMutations } from '../../../api/csrf.js';
 import * as configuration from '../../../configuration/index.js';
 
@@ -25,6 +26,20 @@ vi.mock('../../../store/totp.js', () => ({
 vi.mock('../../../prometheus/auth.js', () => ({
   recordAuthLogin: mockRecordAuthLogin,
   observeAuthLoginDuration: mockObserveAuthLoginDuration,
+}));
+
+// util/sleep uses node:timers/promises when given a signal, which fake timers
+// don't control. Route it through the global setTimeout so these tests can
+// still drive the lock wait deadline.
+vi.mock('../../../util/sleep.js', () => ({
+  sleep: (ms: number, signal?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, ms);
+      signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      });
+    }),
 }));
 
 vi.mock('undici', async (importOriginal) => {
@@ -111,7 +126,7 @@ function failSessionPersistence(session: any, message: string) {
 /** Assert the callback persisted the identity under the session user key. */
 function expectPersistedUser(session: any, username: string) {
   expect(session.passport).toEqual({
-    user: JSON.stringify({ v: 2, kind: 'oidc', username }),
+    user: JSON.stringify({ v: 2, kind: 'oidc', username, providerId: oidc.getId() }),
   });
 }
 
@@ -351,6 +366,24 @@ describe('getAuthenticator / authenticateBearer', () => {
 
     expect(authenticator.id).toBe('oidc.default');
     expect(authenticator.persistsSession).toBe(false);
+    // Every OIDC user is admin until group-to-role mapping exists.
+    expect(authenticator.grantedRole).toStrictEqual({ role: 'admin', explicit: false });
+    expect(authenticator.mapsRolesFromClaims).toBe(false);
+  });
+
+  test('declares the highest role its group mapping can grant', () => {
+    oidc.configuration = { ...configurationValid, bearer: true, operatorgroup: 'ops' };
+    const authenticator = oidc.getAuthenticator(createAuthenticatorApp());
+
+    expect(authenticator.grantedRole).toStrictEqual({ role: 'operator', explicit: true });
+    expect(authenticator.mapsRolesFromClaims).toBe(true);
+  });
+
+  test('a mapping that grants no role at all declares viewer so startup still checks admin', () => {
+    oidc.configuration = { ...configurationValid, bearer: true, defaultrole: 'none' };
+    const authenticator = oidc.getAuthenticator(createAuthenticatorApp());
+
+    expect(authenticator.grantedRole).toStrictEqual({ role: 'viewer', explicit: true });
   });
 
   test('wires the redirect and callback routes exactly as the strategy did', () => {
@@ -1451,6 +1484,38 @@ test('callback should fall back to slash redirect when public url is empty', asy
     getPublicUrlSpy.mockRestore();
   }
 });
+
+test.each([
+  ['forwards the prefix', '/drydock'],
+  ['strips the prefix', ''],
+])(
+  'callback keeps the base path in the token exchange URL when the proxy %s',
+  async (_shape, upstreamPrefix) => {
+    mockSuccessfulGrant(openidClientMock);
+    const getPublicUrlSpy = vi
+      .spyOn(configuration, 'getPublicUrl')
+      .mockReturnValue('https://dd.example.com/drydock');
+
+    try {
+      const session = createSessionWithPending({ 'valid-state': createPendingCheck() });
+      const req = createCallbackReq(
+        `${upstreamPrefix}/auth/oidc/default/cb?code=abc&state=valid-state`,
+        session,
+      );
+      req.url = req.originalUrl;
+      createBasePathMiddleware('/drydock')(req, {} as never, () => {});
+
+      await oidc.callback(req, createRes());
+
+      const callbackUrl = openidClientMock.authorizationCodeGrant.mock.calls[0][1] as URL;
+      expect(callbackUrl.href).toBe(
+        'https://dd.example.com/drydock/auth/oidc/default/cb?code=abc&state=valid-state',
+      );
+    } finally {
+      getPublicUrlSpy.mockRestore();
+    }
+  },
+);
 
 test('callback should return 401 when login fails with error', async () => {
   mockSuccessfulGrant(openidClientMock);
@@ -4241,5 +4306,445 @@ describe('bearer token binding', () => {
         beareraudiences: 'api://drydock',
       }).error,
     ).toBeUndefined();
+  });
+});
+
+describe('callback access policy', () => {
+  function runCallback(
+    config: Record<string, unknown>,
+    userInfo: Record<string, unknown>,
+    idClaims?: Record<string, unknown>,
+  ) {
+    oidc.configuration = { ...configurationValid, ...config };
+    openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({
+      access_token: 'access-token',
+      claims: () => ({ sub: 'sub-1', ...idClaims }),
+    });
+    openidClientMock.fetchUserInfo = vi.fn().mockResolvedValue({ sub: 'sub-1', ...userInfo });
+    const session: any = createSessionWithPending({ 'valid-state': createPendingCheck() });
+    session.regenerate = vi.fn((done) => done());
+    const req = createCallbackReq('/auth/oidc/default/cb?code=abc&state=valid-state', session);
+    const res = createRes();
+    return oidc.callback(req, res).then(() => ({ req, res, session }));
+  }
+
+  function expectDenied({ res, session }: any) {
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({ error: 'Access denied' });
+    expect(res.redirect).not.toHaveBeenCalled();
+    expect(session.regenerate).not.toHaveBeenCalled();
+    expect(session.passport).toBeUndefined();
+    expect(mockRecordAuthLogin).toHaveBeenCalledWith('invalid', 'oidc');
+    const logged = JSON.stringify(oidc.log.warn.mock.calls);
+    expect(logged).toContain('denied by access policy');
+    expect(logged).not.toContain('access-token');
+    expect(logged).not.toContain('user@example.com');
+  }
+
+  test('behaves as before when no policy option is set', async () => {
+    const result = await runCallback({}, { email: 'user@example.com' });
+    expectPersistedUser(result.session, 'user@example.com');
+    expect(result.res.redirect).toHaveBeenCalled();
+  });
+
+  test('allows an allowlisted email', async () => {
+    const result = await runCallback(
+      { allowedemails: 'USER@example.com' },
+      { email: 'user@example.com', email_verified: true },
+    );
+    expectPersistedUser(result.session, 'user@example.com');
+    expect(result.res.redirect).toHaveBeenCalled();
+  });
+
+  test('allows an allowlisted domain', async () => {
+    const result = await runCallback(
+      { allowedemaildomains: 'example.com' },
+      { email: 'user@example.com', email_verified: true },
+    );
+    expect(result.res.redirect).toHaveBeenCalled();
+  });
+
+  test('denies an allowlisted domain when the IdP omits email_verified', async () => {
+    expectDenied(
+      await runCallback({ allowedemaildomains: 'example.com' }, { email: 'user@example.com' }),
+    );
+  });
+
+  test('allowunverifiedemail admits an allowlisted domain when the IdP omits email_verified', async () => {
+    const result = await runCallback(
+      { allowedemaildomains: 'example.com', allowunverifiedemail: true },
+      { email: 'user@example.com' },
+    );
+    expect(result.res.redirect).toHaveBeenCalled();
+  });
+
+  test('does not pair a userinfo email with email_verified from the id token', async () => {
+    expectDenied(
+      await runCallback(
+        { allowedemails: 'admin@example.com' },
+        { email: 'admin@example.com' },
+        { email: 'attacker@evil.test', email_verified: true },
+      ),
+    );
+  });
+
+  test('keeps the id token email_verified when userinfo repeats the same email', async () => {
+    const result = await runCallback(
+      { allowedemails: 'user@example.com' },
+      { email: 'user@example.com' },
+      { email: 'user@example.com', email_verified: true },
+    );
+    expect(result.res.redirect).toHaveBeenCalled();
+  });
+
+  test('keeps the id token email and email_verified when userinfo has no email', async () => {
+    const result = await runCallback(
+      { allowedemails: 'user@example.com' },
+      {},
+      { email: 'user@example.com', email_verified: true },
+    );
+    expect(result.res.redirect).toHaveBeenCalled();
+  });
+
+  test('denies an email that is not allowlisted without creating a session', async () => {
+    expectDenied(
+      await runCallback({ allowedemails: 'other@example.com' }, { email: 'user@example.com' }),
+    );
+  });
+
+  test('denies an unverified email', async () => {
+    expectDenied(
+      await runCallback(
+        { allowedemaildomains: 'example.com' },
+        { email: 'user@example.com', email_verified: false },
+      ),
+    );
+  });
+
+  test('denies when the required group claim is missing', async () => {
+    expectDenied(await runCallback({ requiredgroup: 'dd' }, { email: 'user@example.com' }));
+  });
+
+  test('allows a required group from an array claim', async () => {
+    const result = await runCallback(
+      { requiredgroup: 'dd' },
+      { email: 'user@example.com', groups: ['a', 'dd'] },
+    );
+    expect(result.res.redirect).toHaveBeenCalled();
+  });
+
+  test('allows a required group from a string claim on a custom claim name', async () => {
+    const result = await runCallback(
+      { requiredgroup: 'dd', groupclaim: 'roles' },
+      { email: 'user@example.com', roles: 'a,dd' },
+    );
+    expect(result.res.redirect).toHaveBeenCalled();
+  });
+
+  test('denies when the group is not in the claim', async () => {
+    expectDenied(
+      await runCallback({ requiredgroup: 'dd' }, { email: 'user@example.com', groups: ['x'] }),
+    );
+  });
+
+  test('reads the group claim from the id token when userinfo omits it', async () => {
+    const result = await runCallback(
+      { requiredgroup: 'dd' },
+      { email: 'user@example.com' },
+      { groups: ['dd'] },
+    );
+    expect(result.res.redirect).toHaveBeenCalled();
+  });
+
+  test('schema accepts allowunverifiedemail and leaves it unset by default', () => {
+    const { error, value } = oidc.getConfigurationSchema().validate(configurationValid);
+    expect(error).toBeUndefined();
+    expect(value.allowunverifiedemail).toBeUndefined();
+    expect(
+      oidc.getConfigurationSchema().validate({ ...configurationValid, allowunverifiedemail: true })
+        .error,
+    ).toBeUndefined();
+  });
+
+  test('maskConfiguration keeps the policy fields readable', () => {
+    oidc.configuration = {
+      ...configurationValid,
+      allowedemails: 'a@b.test',
+      allowedemaildomains: 'b.test',
+      allowunverifiedemail: true,
+      requiredgroup: 'dd',
+      groupclaim: 'roles',
+      requireemailverified: true,
+    };
+    expect(oidc.maskConfiguration()).toMatchObject({
+      allowunverifiedemail: true,
+      requireemailverified: true,
+      allowedemails: 'a@b.test',
+      allowedemaildomains: 'b.test',
+      requiredgroup: 'dd',
+      groupclaim: 'roles',
+    });
+  });
+
+  test('bearer verify rejects a user the policy denies', async () => {
+    oidc.configuration = { ...configurationValid, requiredgroup: 'dd' };
+    vi.spyOn(oidc, 'verifyBearerAccessToken').mockResolvedValue({ subject: 'sub-1' } as never);
+    openidClientMock.fetchUserInfo = vi
+      .fn()
+      .mockResolvedValue({ sub: 'sub-1', email: 'user@example.com' });
+    const done = vi.fn();
+    await oidc.verify('access-token', done);
+    expect(done).toHaveBeenCalledWith(null, false);
+  });
+});
+
+describe('group-to-role mapping', () => {
+  function runLogin(
+    config: Record<string, unknown>,
+    userInfo: Record<string, unknown>,
+    idClaims?: Record<string, unknown>,
+  ) {
+    oidc.configuration = { ...configurationValid, ...config };
+    openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({
+      access_token: 'access-token',
+      claims: () => ({ sub: 'sub-1', ...idClaims }),
+    });
+    openidClientMock.fetchUserInfo = vi
+      .fn()
+      .mockResolvedValue({ sub: 'sub-1', email: 'user@example.com', ...userInfo });
+    const session: any = createSessionWithPending({ 'valid-state': createPendingCheck() });
+    session.regenerate = vi.fn((done) => done());
+    const req = createCallbackReq('/auth/oidc/default/cb?code=abc&state=valid-state', session);
+    const res = createRes();
+    return oidc.callback(req, res).then(() => ({ req, res, session }));
+  }
+
+  function storedRole(session: any): unknown {
+    return JSON.parse(session.passport.user).role;
+  }
+
+  test('stores no role when nothing is mapped, so the user stays admin', async () => {
+    const { session } = await runLogin({}, { groups: ['anything'] });
+    expectPersistedUser(session, 'user@example.com');
+  });
+
+  test('the highest matching role wins', async () => {
+    const config = { admingroup: 'dd-admins', operatorgroup: 'dd-ops', viewergroup: 'dd-view' };
+    expect(
+      storedRole((await runLogin(config, { groups: ['dd-view', 'dd-ops', 'dd-admins'] })).session),
+    ).toBe('admin');
+    expect(storedRole((await runLogin(config, { groups: ['dd-view', 'dd-ops'] })).session)).toBe(
+      'operator',
+    );
+    expect(storedRole((await runLogin(config, { groups: ['dd-view'] })).session)).toBe('viewer');
+  });
+
+  test('an unmatched user gets viewer when groups are mapped and no default is set', async () => {
+    const { session } = await runLogin({ admingroup: 'dd-admins' }, { groups: ['other'] });
+    expect(storedRole(session)).toBe('viewer');
+  });
+
+  test('an unmatched user gets the configured default role', async () => {
+    const { session } = await runLogin(
+      { admingroup: 'dd-admins', defaultrole: 'operator' },
+      { groups: ['other'] },
+    );
+    expect(storedRole(session)).toBe('operator');
+  });
+
+  test('a default role alone applies to everyone', async () => {
+    const { session } = await runLogin({ defaultrole: 'viewer' }, { groups: ['dd-admins'] });
+    expect(storedRole(session)).toBe('viewer');
+  });
+
+  test('a default role of none denies an unmatched user without a session', async () => {
+    const { res, session } = await runLogin(
+      { admingroup: 'dd-admins', defaultrole: 'none' },
+      { groups: ['other'] },
+    );
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.redirect).not.toHaveBeenCalled();
+    expect(session.regenerate).not.toHaveBeenCalled();
+    expect(session.passport).toBeUndefined();
+  });
+
+  test('a default role of none still admits a matching user', async () => {
+    const { session } = await runLogin(
+      { operatorgroup: 'dd-ops', defaultrole: 'none' },
+      { groups: ['dd-ops'] },
+    );
+    expect(storedRole(session)).toBe('operator');
+  });
+
+  test('group names are case sensitive', async () => {
+    const { session } = await runLogin({ admingroup: 'DD-Admins' }, { groups: ['dd-admins'] });
+    expect(storedRole(session)).toBe('viewer');
+  });
+
+  test('a group claim can be a string and a variable can list several groups', async () => {
+    const { session } = await runLogin({ operatorgroup: 'ops, sre' }, { groups: 'dev sre' });
+    expect(storedRole(session)).toBe('operator');
+  });
+
+  test('reads the claim named by groupclaim, from the ID token too', async () => {
+    const { session } = await runLogin(
+      { admingroup: 'dd-admins', groupclaim: 'roles' },
+      {},
+      { roles: ['dd-admins'] },
+    );
+    expect(storedRole(session)).toBe('admin');
+  });
+
+  test('a role change shows up on the next login', async () => {
+    const config = { admingroup: 'dd-admins' };
+    expect(storedRole((await runLogin(config, { groups: ['dd-admins'] })).session)).toBe('admin');
+    expect(storedRole((await runLogin(config, { groups: [] })).session)).toBe('viewer');
+  });
+
+  test('puts the role on the principal of the login', async () => {
+    const { req } = await runLogin({ admingroup: 'dd-admins' }, { groups: [] });
+    expect(req.principal).toEqual({
+      kind: 'oidc',
+      username: 'user@example.com',
+      providerId: oidc.getId(),
+      role: 'viewer',
+    });
+  });
+
+  test('a bearer token carries the mapped role', async () => {
+    oidc.configuration = { ...configurationValid, bearer: true, operatorgroup: 'ops' };
+    vi.spyOn(oidc, 'verifyBearerAccessToken').mockResolvedValue({ subject: 'sub-1' } as never);
+    openidClientMock.fetchUserInfo = vi
+      .fn()
+      .mockResolvedValue({ sub: 'sub-1', email: 'user@example.com', groups: ['ops'] });
+
+    await expect(
+      oidc.authenticateBearer({ headers: { authorization: 'Bearer abc' } }),
+    ).resolves.toEqual({ kind: 'oidc', username: 'user@example.com', role: 'operator' });
+  });
+
+  test('a bearer token with no matching group and a default of none is rejected', async () => {
+    oidc.configuration = {
+      ...configurationValid,
+      bearer: true,
+      operatorgroup: 'ops',
+      defaultrole: 'none',
+    };
+    vi.spyOn(oidc, 'verifyBearerAccessToken').mockResolvedValue({ subject: 'sub-1' } as never);
+    openidClientMock.fetchUserInfo = vi
+      .fn()
+      .mockResolvedValue({ sub: 'sub-1', email: 'user@example.com', groups: [] });
+
+    await expect(
+      oidc.authenticateBearer({ headers: { authorization: 'Bearer abc' } }),
+    ).resolves.toBeUndefined();
+  });
+
+  test('requiredgroup still runs before the mapping', async () => {
+    const { res } = await runLogin(
+      { requiredgroup: 'dd', admingroup: 'dd-admins' },
+      { groups: ['dd-admins'] },
+    );
+    expect(res.status).toHaveBeenCalledWith(403);
+  });
+
+  test('the schema accepts the mapping, in any case for the default role', () => {
+    const result = oidc.getConfigurationSchema().validate({
+      ...configurationValid,
+      admingroup: 'a',
+      operatorgroup: 'b',
+      viewergroup: 'c',
+      defaultrole: ' None ',
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.value.defaultrole).toBe('none');
+  });
+
+  test('the schema rejects a default role that is not a role', () => {
+    const result = oidc.getConfigurationSchema().validate({
+      ...configurationValid,
+      defaultrole: 'root',
+    });
+    expect(result.error?.message).toContain('"defaultrole" must be one of');
+  });
+
+  test('maskConfiguration reports the mapping', () => {
+    oidc.configuration = {
+      ...configurationValid,
+      admingroup: 'a',
+      operatorgroup: 'b',
+      viewergroup: 'c',
+      defaultrole: 'viewer',
+    };
+    expect(oidc.maskConfiguration()).toEqual(
+      expect.objectContaining({
+        admingroup: 'a',
+        operatorgroup: 'b',
+        viewergroup: 'c',
+        defaultrole: 'viewer',
+      }),
+    );
+  });
+});
+
+describe('idtokensignedalg', () => {
+  const withPublicUrl = <T>(fn: () => T): T => {
+    const previous = configuration.ddEnvVars.DD_PUBLIC_URL;
+    configuration.ddEnvVars.DD_PUBLIC_URL = 'https://dd.example.com';
+    try {
+      return fn();
+    } finally {
+      if (previous === undefined) {
+        delete configuration.ddEnvVars.DD_PUBLIC_URL;
+      } else {
+        configuration.ddEnvVars.DD_PUBLIC_URL = previous;
+      }
+    }
+  };
+
+  test('accepts ES256 and leaves it unset by default', () => {
+    withPublicUrl(() => {
+      expect(
+        oidc.validateConfiguration({ ...configurationValid, idtokensignedalg: 'ES256' } as any)
+          .idtokensignedalg,
+      ).toBe('ES256');
+      expect(oidc.validateConfiguration(configurationValid as any).idtokensignedalg).toBe(
+        undefined,
+      );
+    });
+  });
+
+  test('rejects unsupported algorithms', () => {
+    withPublicUrl(() => {
+      expect(() =>
+        oidc.validateConfiguration({ ...configurationValid, idtokensignedalg: 'none' } as any),
+      ).toThrow();
+    });
+  });
+
+  test('maskConfiguration exposes the configured algorithm', () => {
+    oidc.configuration = { ...configurationValid, idtokensignedalg: 'ES256' } as any;
+    expect(oidc.maskConfiguration().idtokensignedalg).toBe('ES256');
+  });
+
+  test('discovery passes id_token_signed_response_alg client metadata', async () => {
+    oidc.configuration = { ...configurationValid, idtokensignedalg: 'ES256' } as any;
+    openidClientMock.discovery = vi.fn().mockResolvedValue({});
+    openidClientMock.buildEndSessionUrl = vi.fn().mockReturnValue(new URL('https://idp/logout'));
+    oidc.client = undefined;
+    await oidc.initAuthentication();
+    expect(openidClientMock.discovery.mock.calls[0][2]).toEqual({
+      client_secret: 'secret',
+      id_token_signed_response_alg: 'ES256',
+    });
+  });
+
+  test('discovery keeps the plain client secret when unset', async () => {
+    oidc.configuration = { ...configurationValid } as any;
+    openidClientMock.discovery = vi.fn().mockResolvedValue({});
+    openidClientMock.buildEndSessionUrl = vi.fn().mockReturnValue(new URL('https://idp/logout'));
+    oidc.client = undefined;
+    await oidc.initAuthentication();
+    expect(openidClientMock.discovery.mock.calls[0][2]).toBe('secret');
   });
 });

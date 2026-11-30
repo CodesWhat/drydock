@@ -13,6 +13,30 @@ export interface AuditEntry {
   triggerName?: string;
   status: 'success' | 'error' | 'info';
   details?: string;
+  actor?: string;
+}
+
+const DATE_INPUT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * The instant a picked calendar day starts (`from`) or ends (`to`) in the
+ * viewer's own timezone, as an ISO timestamp the audit API takes exactly. A bare
+ * date sent as-is would mean the UTC day, which is the wrong 24 hours for anyone
+ * not on UTC. Returns undefined for anything that is not a real calendar date.
+ */
+export function auditDateBound(date: string, bound: 'from' | 'to'): string | undefined {
+  const match = DATE_INPUT_PATTERN.exec(date);
+  if (!match) return undefined;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const local =
+    bound === 'from'
+      ? new Date(year, month - 1, day, 0, 0, 0, 0)
+      : new Date(year, month - 1, day, 23, 59, 59, 999);
+  // Date rolls 2026-02-31 over into March; a day that didn't survive is not a day.
+  if (local.getFullYear() !== year || local.getMonth() !== month - 1 || local.getDate() !== day) {
+    return undefined;
+  }
+  return local.toISOString();
 }
 
 export function statusColor(status: string): string {
@@ -59,6 +83,7 @@ export function actionIcon(action: string): string {
   if (action.includes('notification-delivery-failed')) return 'xmark';
   if (action.includes('security-alert')) return 'security';
   if (action.includes('agent-disconnect')) return 'network';
+  if (action === 'container-exited' || action === 'container-oom-killed') return 'xmark';
   if (action.includes('rollback') || action === 'auto-rollback') return 'restart';
   if (action.includes('restart')) return 'restart';
   if (action.includes('start')) return 'play';

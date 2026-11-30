@@ -1,4 +1,8 @@
-import { describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+
+const { mockRecordAuthzDenial } = vi.hoisted(() => ({ mockRecordAuthzDenial: vi.fn() }));
+vi.mock('./authz-denial.js', () => ({ recordAuthzDenial: mockRecordAuthzDenial }));
+
 import { requireSameOriginForMutations } from './csrf.js';
 
 /**
@@ -987,5 +991,115 @@ describe('CSRF middleware', () => {
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
     expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+  });
+
+  describe('cookie-free unsafe requests', () => {
+    function run(headers: Record<string, string | undefined>, cookie?: string) {
+      const req = createReq({
+        method: 'POST',
+        protocol: 'https',
+        headers: {
+          host: 'drydock.example.com',
+          ...(cookie === undefined ? {} : { cookie }),
+          ...headers,
+        },
+      });
+      const res = createRes();
+      const next = vi.fn();
+      requireSameOriginForMutations(req as any, res as any, next);
+      return { res, next };
+    }
+
+    test.each([undefined, '   '])(
+      'rejects cross-site Fetch Metadata even with cookie %j',
+      (cookie) => {
+        const { res, next } = run({ 'sec-fetch-site': 'cross-site' }, cookie);
+        expect(next).not.toHaveBeenCalled();
+        expect(res.status).toHaveBeenCalledWith(403);
+      },
+    );
+
+    test.each([undefined, '   '])('rejects a mismatched Origin with cookie %j', (cookie) => {
+      const { res, next } = run({ origin: 'https://evil.example.com' }, cookie);
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(403);
+    });
+
+    test.each([
+      ['invalid Origin', { origin: 'not a url' }],
+      ['null Origin', { origin: 'null' }],
+      ['empty Origin', { origin: '' }],
+      ['mismatched Referer', { referer: 'https://evil.example.com/page' }],
+      ['unparseable Referer', { referer: '::' }],
+    ])('rejects %s without cookies', (_name, headers) => {
+      const { res, next } = run(headers);
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(403);
+    });
+
+    test('allows a matching Origin without cookies', () => {
+      const { res, next } = run({
+        origin: 'https://drydock.example.com',
+        'sec-fetch-site': 'same-origin',
+      });
+      expect(next).toHaveBeenCalled();
+      expect(res.status).not.toHaveBeenCalled();
+    });
+
+    test('allows header-free CLI and integration requests', () => {
+      const { res, next } = run({});
+      expect(next).toHaveBeenCalled();
+      expect(res.status).not.toHaveBeenCalled();
+    });
+
+    test('leaves safe methods unchanged', () => {
+      const req = createReq({
+        method: 'GET',
+        protocol: 'https',
+        headers: { host: 'drydock.example.com', 'sec-fetch-site': 'cross-site' },
+      });
+      const res = createRes();
+      const next = vi.fn();
+      requireSameOriginForMutations(req as any, res as any, next);
+      expect(next).toHaveBeenCalled();
+    });
+  });
+});
+
+describe('CSRF denial audit', () => {
+  beforeEach(() => {
+    mockRecordAuthzDenial.mockClear();
+  });
+
+  function run(headers: Record<string, string>, method = 'POST') {
+    const req = createReq({ method, protocol: 'https', headers });
+    const res = createRes();
+    const next = vi.fn();
+    requireSameOriginForMutations(req as never, res as never, next);
+    return { req, res, next };
+  }
+
+  test('records a denial for a cross-site fetch', () => {
+    const { req, res } = run({ host: 'drydock.example.com', 'sec-fetch-site': 'cross-site' });
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(mockRecordAuthzDenial).toHaveBeenCalledWith(req, { scope: 'csrf' });
+  });
+
+  test('records a denial for an origin that does not match', () => {
+    const { req, res } = run({ host: 'drydock.example.com', origin: 'https://evil.example' });
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(mockRecordAuthzDenial).toHaveBeenCalledWith(req, { scope: 'csrf' });
+  });
+
+  test('records nothing for a request that passes', () => {
+    const { next } = run({ host: 'drydock.example.com', origin: 'https://drydock.example.com' });
+    expect(next).toHaveBeenCalled();
+    expect(mockRecordAuthzDenial).not.toHaveBeenCalled();
+  });
+
+  test('records nothing for a header-free client or a safe method', () => {
+    run({});
+    run({ host: 'drydock.example.com', 'sec-fetch-site': 'cross-site' }, 'GET');
+    expect(mockRecordAuthzDenial).not.toHaveBeenCalled();
   });
 });

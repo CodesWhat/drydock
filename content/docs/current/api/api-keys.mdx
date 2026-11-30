@@ -47,11 +47,13 @@ Responses:
 | --- | --- |
 | `201` | Created — the body carries the credential |
 | `400` | Unknown scope, missing name, or an invalid expiry |
-| `403` | The calling key lacks `api-keys:manage`, the request exceeds its scope or expiry ceiling, or the calling session signed in with a recovery code |
+| `403` | The calling key lacks `api-keys:manage`, the request exceeds its scope or expiry ceiling, the calling session signed in with a recovery code, or the caller is anonymous (`details.reason` is `anonymous-enrollment`) |
 
 When the caller is itself a key, two ceilings apply. It can't grant a scope it doesn't hold, and it can't mint a key that outlives it. A session isn't subject to either.
 
 One rule applies to sessions instead. A session that signed in with a two-factor recovery code can't create a key: the request gets a `403` whose `details.reason` is `recovery-assurance`. A key keeps working after the factor is reset, so creating one needs a sign-in with a code from the authenticator app. That session can still list and revoke keys.
+
+Anonymous access can't create a key either. With `DD_ANONYMOUS_AUTH_CONFIRM=true` the request gets a `403` whose `details.reason` is `anonymous-enrollment`, because a key outlives the switch back to authenticated access and needs a named issuer. Listing and revoking still work.
 
 ## List API keys
 

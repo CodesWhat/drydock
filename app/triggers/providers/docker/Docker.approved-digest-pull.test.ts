@@ -4,6 +4,7 @@ import {
   docker,
   registerCommonDockerBeforeEach,
 } from './Docker.test.helpers.js';
+import { resetPullPacing } from './pull-pacing.js';
 
 registerCommonDockerBeforeEach();
 
@@ -22,10 +23,12 @@ function dockerApiWithTag() {
 }
 
 beforeEach(() => {
+  resetPullPacing();
   (docker.pullImage as unknown as { mockRestore?: () => void }).mockRestore?.();
 });
 
 afterEach(() => {
+  resetPullPacing();
   docker.configuration = { ...configurationValid };
 });
 
@@ -34,7 +37,7 @@ test('pulls a digest-bound approval by its digest, then points the tag at that i
   const logContainer = createMockLog('info', 'warn', 'debug');
 
   await docker.pullImage(dockerApi, undefined, 'registry/acme/web:2.0.0', logContainer, {
-    approvedDigest: { digest: APPROVED },
+    approvedDigest: { digest: APPROVED, indexDigest: `sha256:${'c'.repeat(64)}` },
   });
 
   expect(dockerApi.pull).toHaveBeenCalledTimes(1);

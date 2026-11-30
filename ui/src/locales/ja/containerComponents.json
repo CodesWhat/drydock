@@ -157,7 +157,7 @@
       "lastErrorLabel": "最後のエラー：",
       "noUpdateOperations": "更新操作の記録がまだありません",
       "skipReleases": "スキップする初期リリース数",
-      "skipReleasesHint": "各ファミリーの最初の N 個の異なる安定版をスキップします。ファミリーは SemVer のメジャーバージョン、または CalVer の年月です。0 でこの条件を無効にします。",
+      "skipReleasesHint": "各ファミリーの最初の N 個の異なる安定版をスキップします。ファミリーは SemVer のメジャーバージョン、または CalVer の年月です。0 でこの条件を無効にします。 :beta のようにバージョンを持たない可変タグでは、代わりに Drydock がそのタグで観測した新しいダイジェストを数えます。",
       "releaseFallbackDays": "経過日数による例外（日）",
       "releaseFallbackHint": "リリース情報がない場合や必要数に達しない場合、この日数が経過すると許可します。0 で例外を無効にします。最小経過日数の条件は引き続き適用されます。",
       "releasePolicySummary": "各ファミリーの最初の {count} リリースをスキップします。",
@@ -457,6 +457,9 @@
     "updateInsight": {
       "tooltip": "新しいバージョンが利用可能です: {tag}。この Tag は固定済みのため、drydock は自動的に更新しません。"
     },
+    "updateCandidates": {
+      "title": "更新タイプ別の候補"
+    },
     "eligibilityBadges": {
       "securityBlocked": "セキュリティによりブロック",
       "rolledBack": "ロールバック済み",
@@ -481,6 +484,7 @@
       "maturityClockPublished": "候補は {date} に公開されました — {minDays} 日の最低期間まであと {count} 日",
       "maturityClockDetected": "候補は {date} に検出されました — {minDays} 日の最低期間まであと {count} 日",
       "groupManualOnly": "グループポリシー '{group}' は手動更新のみを許可しています。Drydock はこの更新を自動では適用しません。",
+      "securityFastLane": "実行中のイメージの重大または高レベルの脆弱性を {count} 件修正します ({ids})。スヌーズ、成熟期間、メンテナンスウィンドウの保留は適用されません。",
       "updateAvailableRuleDisabled": "Update Available 通知ルールがオフです。このルールは自動更新も制御します。Drydock がこの更新を自動で適用するには、Settings > Notifications > Update Available でオンにしてください。",
       "updateButton": "今すぐ更新",
       "blockedButton": "更新はブロックされています",
@@ -527,6 +531,7 @@
         "update-available-rule-disabled": "Update Available ルールがオフです",
         "group-notify-only": "グループは通知のみ許可しています",
         "group-manual-only": "グループは手動更新を必須にしています",
+        "security-fast-lane": "セキュリティ優先レーン",
         "dry-run-trigger": "トリガー構成がドライランモードです",
         "maturity-releases-not-reached": "成熟度ポリシー待機中"
       },
@@ -545,7 +550,9 @@
         "editGroupPolicy": "グループポリシーを編集"
       },
       "releaseMaturityCount": "ファミリー {family} の安定版を待機中です。必要な先行リリース {required} 件のうち {count} 件が利用可能です。",
-      "releaseMaturityUnavailable": "候補のリリース情報を取得できません。自動更新を保留しています。"
+      "releaseMaturityUnavailable": "候補のリリース情報を取得できません。自動更新を保留しています。",
+      "releaseMaturityChannelCount": "このタグの新しいダイジェストを待機中です。実行中のものより後に観測された数は {required} 件中 {count} 件です。",
+      "releaseMaturityChannelColdStart": "このコンテナが実行しているダイジェストをタグ上でまだ確認できていないため、新しいダイジェストを数えられません。自動更新を保留しています。"
     },
     "maturityBadge": {
       "new": "{duration}前に検出"

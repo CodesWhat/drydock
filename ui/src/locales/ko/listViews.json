@@ -5,23 +5,34 @@
     "filterPlaceholder": "대상 또는 이벤트로 필터...",
     "onThisPage": "이 페이지에서",
     "containerFilterPlaceholder": "컨테이너 이름...",
+    "actorFilterPlaceholder": "사용자...",
+    "actorFilterLabel": "사용자별 필터",
     "allEvents": "전체 이벤트",
     "eventsSelected": "{count}개 이벤트 선택됨",
     "clear": "초기화",
     "fromDateLabel": "시작 날짜",
     "toDateLabel": "종료 날짜",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "{totalPages}페이지 중 {page}페이지 ({total}개 항목)",
       "previousPage": "이전 페이지",
       "nextPage": "다음 페이지"
     },
     "emptyFiltered": "필터와 일치하는 감사 항목이 없습니다",
+    "systemActor": "시스템",
+    "exportError": "감사 로그를 내보내지 못했습니다",
+    "export": {
+      "csv": "CSV 내보내기",
+      "json": "JSON 내보내기"
+    },
     "columns": {
       "time": "시간",
       "event": "이벤트",
       "target": "대상",
       "status": "상태",
-      "details": "상세 정보"
+      "details": "상세 정보",
+      "actor": "수행자"
     },
     "card": {
       "time": "시간",
@@ -34,7 +45,8 @@
       "fromVersion": "이전 버전",
       "toVersion": "새 버전",
       "trigger": "트리거",
-      "details": "상세 정보"
+      "details": "상세 정보",
+      "actor": "수행자"
     },
     "status": {
       "success": "성공",
@@ -54,6 +66,10 @@
       "scanner-asset-warm-succeeded": "스캐너 준비 성공",
       "scanner-asset-warm-failed": "스캐너 준비 실패",
       "container-unhealthy": "컨테이너 비정상",
+      "container-stopped": "컨테이너 중지됨",
+      "container-exited": "컨테이너 종료됨",
+      "container-oom-killed": "컨테이너 메모리 부족으로 종료됨",
+      "container-restart-loop": "컨테이너 재시작 반복",
       "env-reveal": "환경 변수 표시됨",
       "debug-dump": "디버그 데이터 다운로드됨",
       "config-read": "설정 읽음",
@@ -95,6 +111,7 @@
       "update-applied-dryrun": "업데이트 미리보기됨(드라이런)",
       "update-failed": "업데이트 실패",
       "auto-update-blocked": "자동 업데이트 차단됨",
+      "security-fast-lane": "보안 패스트 레인",
       "update-policy-override-set": "업데이트 정책 재정의 설정됨",
       "update-policy-override-cleared": "업데이트 정책 재정의 해제됨",
       "group-policy-set": "그룹 정책 설정됨",
@@ -108,7 +125,21 @@
       "notification-delivery-failed": "알림 전송 실패",
       "security-alert": "보안 경고",
       "maturity-cleared": "대기 기간 종료",
-      "image-prune": "이미지 정리"
+      "image-prune": "이미지 정리",
+      "cleanup": "정리",
+      "notification-silence-set": "알림 음소거 설정됨",
+      "notification-silence-cleared": "알림 음소거 해제됨",
+      "settings-updated": "Settings Updated",
+      "notification-rule-updated": "Notification Rule Updated",
+      "notification-outbox-updated": "Notification Outbox Updated",
+      "operation-cancelled": "Update Operation Cancelled",
+      "agent-key-changed": "Agent Key Changed",
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "에이전트 등록 코드 생성됨",
+      "agent-enroll-code-revoked": "에이전트 등록 코드 폐기됨",
+      "agent-enroll-code-consumed": "에이전트 등록 코드 사용됨",
+      "agent-enroll-code-expired": "에이전트 등록 코드 만료됨",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "컨테이너",
@@ -152,6 +183,30 @@
       "container-unhealthy": {
         "name": "컨테이너 비정상",
         "description": "컨테이너의 Docker 헬스체크가 unhealthy 상태가 될 때"
+      },
+      "container-stopped": {
+        "name": "컨테이너 중지됨",
+        "description": "감시 중인 컨테이너가 중지될 때"
+      },
+      "container-exited": {
+        "name": "컨테이너 종료됨",
+        "description": "감시 중인 컨테이너가 0이 아닌 종료 코드로 종료될 때"
+      },
+      "container-oom-killed": {
+        "name": "컨테이너 메모리 부족으로 종료됨",
+        "description": "메모리 부족으로 커널이 감시 중인 컨테이너를 강제 종료할 때"
+      },
+      "container-restart-loop": {
+        "name": "컨테이너 재시작 반복",
+        "description": "감시 중인 컨테이너가 계속 충돌하고 다시 시작될 때"
+      },
+      "auth-abuse": {
+        "name": "반복된 로그인 실패",
+        "description": "로그인 실패로 계정 또는 소스 주소가 잠길 때"
+      },
+      "agent-version-mismatch": {
+        "name": "에이전트 버전 불일치",
+        "description": "원격 에이전트가 이 컨트롤러와 다른 버전으로 연결될 때"
       },
       "maturity-cleared": {
         "name": "성숙도 해제됨",
@@ -210,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "검사를 시작하지 못했습니다.",
+    "scanFailures": {
+      "title": "보안 검사에 실패했습니다"
+    },
     "scanProgressUnavailable": "검사 진행 상황을 확인할 수 없습니다. 접수된 검사가 아직 실행 중일 수 있습니다. 다른 검사를 시작하기 전에 결과를 새로 고치세요.",
     "loadingVulnerabilityData": "취약성 데이터 불러오는 중...",
     "runtimeLoadError": "보안 런타임 상태를 불러오지 못했습니다",

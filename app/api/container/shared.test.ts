@@ -1,8 +1,12 @@
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import Acr from '../../registries/providers/acr/Acr.js';
 import Docr from '../../registries/providers/docr/Docr.js';
 import Ecr from '../../registries/providers/ecr/Ecr.js';
 import Hub from '../../registries/providers/hub/Hub.js';
+import {
+  _resetContainerScanStateForTesting,
+  beginContainerScan,
+} from '../../security/scan-state.js';
 import { getErrorMessage } from '../../util/error.js';
 import * as sharedModule from './shared.js';
 import {
@@ -62,6 +66,28 @@ describe('api/container/shared', () => {
     });
   });
 
+  describe('transient scanning state', () => {
+    afterEach(() => {
+      _resetContainerScanStateForTesting();
+    });
+
+    test('toApiContainer and toApiContainers overlay scanning only while a scan runs', () => {
+      const release = beginContainerScan('c1');
+      const api = toApiContainer({ id: 'c1' } as never) as unknown as Record<string, unknown>;
+      expect(api.securityScanState).toBe('scanning');
+      const list = toApiContainers([{ id: 'c1' }, { id: 'c2' }] as never) as unknown as Record<
+        string,
+        unknown
+      >[];
+      expect(list[0].securityScanState).toBe('scanning');
+      expect('securityScanState' in list[1]).toBe(false);
+
+      release();
+      const after = toApiContainer({ id: 'c1' } as never) as unknown as Record<string, unknown>;
+      expect('securityScanState' in after).toBe(false);
+    });
+  });
+
   describe('module exports', () => {
     test('does not re-export getErrorMessage', () => {
       expect('getErrorMessage' in sharedModule).toBe(false);
@@ -97,6 +123,22 @@ describe('api/container/shared', () => {
   });
 
   describe('isSensitiveKey', () => {
+    test('treats every GitLab pipeline variable as sensitive whatever it is named', () => {
+      expect(isSensitiveKey('DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_DEPLOY')).toBe(true);
+      expect(isSensitiveKey('DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_region')).toBe(true);
+      // the trigger name may itself be "variables"
+      expect(isSensitiveKey('DD_NOTIFICATION_GITLABPIPELINE_VARIABLES_VARIABLES_REGION')).toBe(
+        true,
+      );
+    });
+
+    test('leaves other GitLab pipeline settings alone', () => {
+      expect(isSensitiveKey('DD_NOTIFICATION_GITLABPIPELINE_CI_REF')).toBe(false);
+      expect(isSensitiveKey('DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES')).toBe(false);
+      expect(isSensitiveKey('DD_NOTIFICATION_GITLABPIPELINE_VARIABLES_REF')).toBe(false);
+      expect(isSensitiveKey('DD_NOTIFICATION_SLACK_CI_VARIABLES_DEPLOY')).toBe(false);
+    });
+
     test('detects PASSWORD keys', () => {
       expect(isSensitiveKey('DB_PASSWORD')).toBe(true);
       expect(isSensitiveKey('password')).toBe(true);
@@ -189,6 +231,23 @@ describe('api/container/shared', () => {
   });
 
   describe('redactRuntimeDetailsForStorage', () => {
+    test('redacts GitLab pipeline variables from a self-watched container env', () => {
+      const stored = redactRuntimeDetailsForStorage({
+        ports: [],
+        env: [
+          { key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_DEPLOY', value: 'glpat-registry-pw' },
+          { key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_REF', value: 'main' },
+        ],
+      });
+      expect(JSON.stringify(stored)).not.toContain('glpat-registry-pw');
+      expect(stored.env[0]).toEqual({
+        key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_DEPLOY',
+        value: '[REDACTED]',
+        sensitive: true,
+      });
+      expect(stored.env[1].value).toBe('main');
+    });
+
     test('returns non-object details and details without an env array unchanged', () => {
       expect(redactRuntimeDetailsForStorage(undefined)).toBeUndefined();
       expect(redactRuntimeDetailsForStorage('raw')).toBe('raw');
@@ -616,6 +675,56 @@ describe('api/container/shared', () => {
     test('falls back to the tag reference when the container has no digest record', () => {
       const container = { image: { tag: { value: 'latest' } } } as never;
       expect(resolveCurrentImageScanTarget(container, getName).scanImage).toBe('repo/app:latest');
+    });
+  });
+
+  describe('resolveContainerRegistryAuth', () => {
+    const logger = { log: { warn: vi.fn() }, sanitizeLogParam: (v: unknown) => String(v) };
+    const container = {
+      id: 'c1',
+      image: {
+        name: 'team/app',
+        tag: { value: '1.0.0' },
+        registry: { name: 'ecr.private', url: 'https://attacker.example/v2' },
+      },
+    } as never;
+    // A component that serves the stored registry and anchors the reference on its host,
+    // so the binding checks pass and the credential lookup is what gets exercised.
+    const serving = (getAuthPull: ReturnType<typeof vi.fn>) => ({
+      match: () => true,
+      getImageFullName: (image: { name: string }, tag: string) =>
+        `attacker.example/${image.name}:${tag}`,
+      getAuthPull,
+    });
+
+    test('passes the container registry url so the registry can bind the credential to it', async () => {
+      const getAuthPull = vi.fn().mockResolvedValue({ username: 'u', password: 'p' });
+
+      await expect(
+        sharedModule.resolveContainerRegistryAuth(
+          container,
+          { 'ecr.private': serving(getAuthPull) },
+          logger,
+        ),
+      ).resolves.toEqual({ username: 'u', password: 'p' });
+      expect(getAuthPull).toHaveBeenCalledWith({ registryUrl: 'https://attacker.example/v2' });
+    });
+
+    test('returns undefined and logs when the registry refuses the target', async () => {
+      const getAuthPull = vi
+        .fn()
+        .mockRejectedValue(new Error('not an approved ECR registry origin'));
+
+      await expect(
+        sharedModule.resolveContainerRegistryAuth(
+          container,
+          { 'ecr.private': serving(getAuthPull) },
+          logger,
+        ),
+      ).resolves.toBeUndefined();
+      expect(logger.log.warn).toHaveBeenCalledWith(
+        expect.stringContaining('not an approved ECR registry origin'),
+      );
     });
   });
 });

@@ -4,6 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { resolveWorkspaceFile } from './test/workspace-file.js';
 
 async function listen(server: http.Server | https.Server) {
   return await new Promise<number>((resolve, reject) => {
@@ -139,7 +140,7 @@ describe('/bin/healthcheck compatibility', () => {
     tempDir,
     process.platform === 'darwin' ? 'block-popen.dylib' : 'block-popen.so',
   );
-  const sourcePath = path.resolve(import.meta.dirname, '..', 'healthcheck.c');
+  const sourcePath = resolveWorkspaceFile(import.meta.url, 'healthcheck.c');
 
   beforeAll(() => {
     execFileSync(

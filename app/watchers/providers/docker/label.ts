@@ -30,11 +30,30 @@ export const ddTagFamily = 'dd.tag.family';
  */
 export const ddTagPinInfo = 'dd.tag.pin.info';
 
+/**
+ * Running-version ceiling: 'major' stays inside the running major, 'minor' inside the running major.minor.
+ */
+export const ddTagCeiling = 'dd.tag.ceiling';
+
+/**
+ * Required upgrade stops: comma-separated versions the update path must pass
+ * through one at a time (for example "27,28,29" for Nextcloud).
+ */
+export const ddTagStops = 'dd.tag.stops';
+
 export const ddUpdatePolicyMaturityMode = 'dd.updatePolicy.maturityMode';
 export const ddUpdatePolicyMaturityMinAgeDays = 'dd.updatePolicy.maturityMinAgeDays';
 export const ddUpdatePolicyMaturitySkipReleases = 'dd.updatePolicy.maturitySkipReleases';
 export const ddUpdatePolicyMaturityReleaseFallbackDays =
   'dd.updatePolicy.maturityReleaseFallbackDays';
+/**
+ * Opt in to lag semantics on a floating tag with no concrete version: follow the newest digest
+ * that has `maturitySkipReleases` digests after it and is older than the day gate, instead of
+ * holding the head. The container then runs a digest-pinned reference while its compose
+ * `image:` keeps the tag.
+ */
+export const ddChannelLag = 'dd.channel.lag';
+
 export const ddUpdatePolicySkipTags = 'dd.updatePolicy.skipTags';
 export const ddUpdatePolicySkipDigests = 'dd.updatePolicy.skipDigests';
 

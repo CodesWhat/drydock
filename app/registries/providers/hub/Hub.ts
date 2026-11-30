@@ -1,7 +1,11 @@
 import axios, { type AxiosRequestConfig } from 'axios';
 import type { ContainerImage } from '../../../model/container.js';
-import { getRegistryRequestTimeoutMs } from '../../configuration.js';
+import {
+  getRegistryRequestTimeoutMs,
+  REGISTRY_METADATA_MAX_RESPONSE_BYTES,
+} from '../../configuration.js';
 import { withRetry } from '../../http-retry.js';
+import type { RegistryLookupOptions } from '../../Registry.js';
 import { isDockerHostSegment } from '../../registry-binding.js';
 import { acquireToken, getBucketForUrl } from '../../token-bucket.js';
 import Custom, { type CustomRegistryConfiguration } from '../custom/Custom.js';
@@ -64,8 +68,8 @@ class Hub extends Custom<HubRegistryConfiguration> {
       return true;
     }
     // normalizeImage() rewrites the url to its canonical form
-    // (https://registry-1.docker.io/v2); match must accept that form too, or a
-    // Hub container would lose its credential once the binding check runs.
+    // (https://registry-1.docker.io/v2); match must accept that form too so a
+    // second normalization pass keeps the hub provider (#1591).
     const registryHost = registryUrl.replace(/^https:\/\//, '').replace(/\/v2\/?$/, '');
     return (
       registryHost === 'docker.io' ||
@@ -130,12 +134,24 @@ class Hub extends Custom<HubRegistryConfiguration> {
     return reference;
   }
 
-  async getImagePublishedAt(image: ContainerImage, tag?: string): Promise<string | undefined> {
+  async getImagePublishedAt(
+    image: ContainerImage,
+    tag?: string,
+    options?: RegistryLookupOptions,
+  ): Promise<string | undefined> {
     const tagToLookup = typeof tag === 'string' && tag.length > 0 ? tag : image.tag?.value;
     if (typeof image.name !== 'string' || image.name.length === 0 || !tagToLookup) {
       return undefined;
     }
+    return this.memoizePublishedAt(image, tagToLookup, options, () =>
+      this.fetchImagePublishedAt(image, tagToLookup),
+    );
+  }
 
+  private async fetchImagePublishedAt(
+    image: ContainerImage,
+    tagToLookup: string,
+  ): Promise<string | undefined> {
     const metadataUrl = `https://hub.docker.com/v2/repositories/${image.name}/tags/${encodeURIComponent(
       tagToLookup,
     )}`;
@@ -143,6 +159,7 @@ class Hub extends Custom<HubRegistryConfiguration> {
       method: 'GET',
       url: metadataUrl,
       maxRedirects: 0,
+      maxContentLength: REGISTRY_METADATA_MAX_RESPONSE_BYTES,
       timeout: getRegistryRequestTimeoutMs(),
       headers: {
         Accept: 'application/json',
@@ -151,7 +168,7 @@ class Hub extends Custom<HubRegistryConfiguration> {
     const response = await withRetry<HubTagMetadataResponse>(
       async () => {
         await acquireToken(getBucketForUrl(metadataUrl));
-        const result = await axios<HubTagMetadataResponse>(request);
+        const result = await axios<HubTagMetadataResponse>(this.applyOutboundProxy(request));
         return {
           status: result.status,
           headers: result.headers as Record<string, string | undefined>,

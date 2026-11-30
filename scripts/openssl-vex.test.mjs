@@ -19,6 +19,8 @@ const notAffected = {
   'CVE-2026-121482': /CRL/,
   'CVE-2026-84786': /DANE/,
   'CVE-2026-107493': /PEM_X509_INFO_read_bio_ex/,
+  'CVE-2026-35190': /Suite B/,
+  'CVE-2026-95690': /DTLS/,
 };
 
 const allProducts = [
@@ -27,7 +29,7 @@ const allProducts = [
   { '@id': 'pkg:apk/alpine/libcrypto3@3.5.9-r1' },
 ];
 
-test('the OpenSSL classification covers exactly the nine advisories', () => {
+test('the OpenSSL classification covers exactly the eleven advisories', () => {
   assert.deepEqual(
     document.statements.map((statement) => statement.vulnerability.name).sort(),
     [...Object.keys(reasons), ...Object.keys(notAffected)].sort(),

@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
+import { resolveWorkspaceFile } from '../test/workspace-file.js';
 import { runConfigCommandIfRequested } from './config-cli.js';
 
 function createIoCollector() {
@@ -38,7 +38,7 @@ afterAll(() => {
   }
 });
 
-const EXAMPLE_FILE_PATH = fileURLToPath(new URL('../../drydock.example.yml', import.meta.url));
+const EXAMPLE_FILE_PATH = resolveWorkspaceFile(import.meta.url, 'drydock.example.yml');
 
 describe('runConfigCommandIfRequested: dispatch', () => {
   test('returns null when argv[0] is not "config"', async () => {

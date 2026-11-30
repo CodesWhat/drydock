@@ -89,6 +89,24 @@ describe('recoverQueuedOperationsOnStartup', () => {
     expect(mockFindDockerTriggerForContainer).not.toHaveBeenCalled();
   });
 
+  test('leaves an interrupted rollback operation to the TTL sweep', async () => {
+    mockListActiveOperations.mockReturnValue([
+      {
+        id: 'op-rollback',
+        kind: 'rollback',
+        status: 'in-progress',
+        phase: 'rollback-started',
+        containerName: 'web',
+      },
+    ]);
+
+    await expect(recoverInProgressOperationsOnStartup()).resolves.toEqual({
+      reconciled: 0,
+      abandoned: 0,
+    });
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+  });
+
   test('skips self-update operations entirely', () => {
     mockListActiveOperations.mockReturnValue([
       {
@@ -242,7 +260,10 @@ describe('recoverQueuedOperationsOnStartup', () => {
 
   test('restores the digest an operator approved onto the recovered dispatch', () => {
     const container = { id: 'c-1', name: 'web', watcher: 'local' };
-    const approvedDigest = { digest: `sha256:${'a'.repeat(64)}` };
+    const approvedDigest = {
+      digest: `sha256:${'a'.repeat(64)}`,
+      indexDigest: `sha256:${'b'.repeat(64)}`,
+    };
     const trigger = { type: 'docker', trigger: vi.fn() };
     mockListActiveOperations.mockReturnValue([
       {

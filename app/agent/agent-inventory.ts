@@ -47,6 +47,8 @@ const PATCH_FIELDS = [
   'transformTags',
   'tagFamily',
   'tagPinInfo',
+  'tagCeiling',
+  'tagStops',
   'linkTemplate',
   'portLabel',
   'actionTriggerInclude',

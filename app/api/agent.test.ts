@@ -3,10 +3,13 @@ import path from 'node:path';
 import { createMockRequest, createMockResponse } from '../test/helpers.js';
 import * as containerSummary from '../util/container-summary.js';
 
-const { mockRouter, mockGetAgent } = vi.hoisted(() => ({
-  mockRouter: { get: vi.fn(), post: vi.fn() },
+const { mockRouter, mockGetAgent, mockRecordAuditEvent } = vi.hoisted(() => ({
+  mockRecordAuditEvent: vi.fn(),
+  mockRouter: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
   mockGetAgent: vi.fn(),
 }));
+
+vi.mock('./audit-events.js', () => ({ recordAuditEvent: mockRecordAuditEvent }));
 
 vi.mock('express', () => ({
   default: { Router: vi.fn(() => mockRouter) },
@@ -23,6 +26,7 @@ vi.mock('../store/container.js', () => ({
 }));
 
 import { getAgents } from '../agent/index.js';
+import { AudiencePinUnavailableError } from '../agent/portwing-audience.js';
 import { getContainersForStats } from '../store/container.js';
 import * as agentRouter from './agent.js';
 
@@ -52,7 +56,9 @@ describe('Agent Router', () => {
     'allows a normal authenticated session to %s a managed key',
     async (action) => {
       const rotateSigningKey = vi.fn().mockResolvedValue({ current_key_id: '0123456789abcdef' });
+      mockRecordAuditEvent.mockClear();
       mockGetAgent.mockReturnValue({
+        name: 'remote',
         rotateSigningKey,
         getSigningKeyRotationStatus: () => ({ enabled: true }),
       });
@@ -72,6 +78,12 @@ describe('Agent Router', () => {
       );
       expect(rotateSigningKey).toHaveBeenCalledWith(action);
       expect(response.json).toHaveBeenCalledWith({ current_key_id: '0123456789abcdef' });
+      expect(mockRecordAuditEvent).toHaveBeenCalledWith({
+        action: 'agent-key-changed',
+        status: 'success',
+        containerName: 'remote',
+        details: `signing key ${action}`,
+      });
     },
   );
 
@@ -282,6 +294,7 @@ describe('Agent Router', () => {
           uptimeSeconds: 3600,
           lastSeen: '2026-02-28T10:00:00.000Z',
           warnings: ['hook-labels-trusted'],
+          portwing: false,
           containers: { total: 3, running: 2, stopped: 1, updatesAvailable: 0 },
           images: 2,
         },
@@ -290,6 +303,7 @@ describe('Agent Router', () => {
           host: 'remote',
           port: 4000,
           connected: false,
+          portwing: false,
           containers: { total: 0, running: 0, stopped: 0, updatesAvailable: 0 },
           images: 0,
         },
@@ -297,6 +311,39 @@ describe('Agent Router', () => {
       total: 2,
     });
     expect(getContainersForStats).toHaveBeenCalledTimes(1);
+  });
+
+  test('lists the pinned agent ID and the latest refusal reason', () => {
+    const authFailure = {
+      reason: 'signature-locked',
+      message: 'signature-locked: explained',
+      at: '2026-11-29T10:00:00.000Z',
+    };
+    getAgents.mockReturnValue([
+      {
+        name: 'agent-1',
+        config: { host: 'localhost', port: 3000 },
+        isConnected: false,
+        info: {},
+        isPortwing: true,
+        audiencePin: { agentId: 'agent-a', source: 'pin' },
+        authFailure,
+      },
+    ]);
+    getContainersForStats.mockReturnValue([]);
+    agentRouter.init();
+    const handler = mockRouter.get.mock.calls.find((c) => c[0] === '/')[1];
+    const res = createResponse();
+    handler({}, res);
+    expect(res.json).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          audiencePin: { agentId: 'agent-a', source: 'pin' },
+          authFailure,
+        }),
+      ],
+      total: 1,
+    });
   });
 
   test('should fetch containers once for agent list stats', () => {
@@ -545,6 +592,20 @@ describe('Agent Log Entries Route', () => {
 
     expect(res.status).toHaveBeenCalledWith(404);
     expect(res.json).toHaveBeenCalledWith({ error: 'Agent not found' });
+  });
+
+  test('should return 501 for Portwing agents, which have no Drydock log route', async () => {
+    mockGetAgent.mockReturnValue({ isConnected: true, isPortwing: true, getLogEntries: vi.fn() });
+
+    const req = createMockRequest({ params: { name: 'agent-1' } });
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(501);
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Agent log entries are not supported for Portwing agents',
+    });
   });
 
   test('should return 503 when agent is not connected', async () => {
@@ -1048,5 +1109,102 @@ describe('Agent Log Entries Route', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'Failed to fetch logs from agent',
     });
+  });
+});
+
+describe('Agent audience pin route', () => {
+  function getHandler() {
+    agentRouter.init();
+    const handler = mockRouter.delete.mock.calls.find((c) => c[0] === '/:name/audience-pin')?.[1];
+    expect(handler).toBeTypeOf('function');
+    return handler;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test('clears the pin, audits it and reports the old and new agent ID', async () => {
+    const clearAudiencePin = vi
+      .fn()
+      .mockResolvedValue({ previous: 'agent-a', audience: 'agent-b' });
+    mockGetAgent.mockReturnValue({ name: 'remote', clearAudiencePin });
+    const response = createResponse();
+    await getHandler()(
+      { params: { name: 'remote' }, principal: { kind: 'session', username: 'operator' } },
+      response,
+    );
+    expect(response.status).toHaveBeenCalledWith(200);
+    expect(response.json).toHaveBeenCalledWith({
+      cleared: true,
+      previous: 'agent-a',
+      audience: 'agent-b',
+    });
+    expect(mockRecordAuditEvent).toHaveBeenCalledWith({
+      action: 'agent-key-changed',
+      status: 'success',
+      containerName: 'remote',
+      details: 'Portwing agent ID pin cleared',
+    });
+  });
+
+  test('reports cleared false when there was no pin', async () => {
+    mockGetAgent.mockReturnValue({
+      name: 'remote',
+      clearAudiencePin: vi.fn().mockResolvedValue({}),
+    });
+    const response = createResponse();
+    await getHandler()({ params: { name: 'remote' } }, response);
+    expect(response.json).toHaveBeenCalledWith({ cleared: false });
+  });
+
+  test('answers 404 for an unknown agent', async () => {
+    mockGetAgent.mockReturnValue(undefined);
+    const response = createResponse();
+    await getHandler()({ params: { name: 'nope' } }, response);
+    expect(response.status).toHaveBeenCalledWith(404);
+    expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  test('answers 409 with the reason when the agent has no clearable pin', async () => {
+    mockGetAgent.mockReturnValue({
+      name: 'remote',
+      clearAudiencePin: vi
+        .fn()
+        .mockRejectedValue(new AudiencePinUnavailableError('configured', 'set by config')),
+    });
+    const response = createResponse();
+    await getHandler()({ params: { name: 'remote' } }, response);
+    expect(response.status).toHaveBeenCalledWith(409);
+    expect(response.json).toHaveBeenCalledWith(expect.objectContaining({ error: 'set by config' }));
+    expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  test('answers 500 without leaking the failure when the pin file cannot be changed', async () => {
+    mockGetAgent.mockReturnValue({
+      name: 'remote',
+      clearAudiencePin: vi.fn().mockRejectedValue(new Error('EACCES /store/secret-path')),
+    });
+    const response = createResponse();
+    await getHandler()({ params: { name: 'remote' } }, response);
+    expect(response.status).toHaveBeenCalledWith(500);
+    expect(JSON.stringify(response.json.mock.calls)).not.toContain('secret-path');
+  });
+
+  test('refuses a recovery-assurance session before looking anything up', async () => {
+    const response = createResponse();
+    await getHandler()(
+      {
+        params: { name: 'remote' },
+        principal: {
+          kind: 'session',
+          username: 'operator',
+          identity: { type: 'local', assurance: 'recovery' },
+        },
+      },
+      response,
+    );
+    expect(response.status).toHaveBeenCalledWith(403);
+    expect(mockGetAgent).not.toHaveBeenCalled();
   });
 });
