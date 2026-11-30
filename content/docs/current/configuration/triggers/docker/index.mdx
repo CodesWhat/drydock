@@ -156,6 +156,14 @@ This is a best-effort operation — if the compose file is not writable or canno
 
 Compose file sync is skipped for containers owned by an agent, including Portwing controller-transport hosts: the compose file lives on the remote host and the controller never reads or writes it. A watcher pointed at a remote Docker daemon with `DD_WATCHER_<name>_HOST=tcp://...` is not agent-owned, so compose sync still reads and rewrites the reported path on the Drydock host.
 
+Drydock only syncs a compose file when it can tie it to the container being updated:
+
+- The compose labels must come from Compose itself. Labels baked into the image are ignored, because anyone can publish an image that names another project's compose file and service.
+- The file must sit inside a path Drydock has mounted, after symlinks are resolved. When Drydock can't read its own mounts, this check is skipped.
+- The service's current `image:` must be the same repository as the updated image. A service with no literal `image:` (a `build:` service, or an image built from a `${VARIABLE}`) is left alone.
+
+When any check fails, the container update still succeeds, the compose file is left untouched and a warning is logged.
+
 <Callout type="info">If you manage compose-based containers with the [Docker Compose trigger](/docs/configuration/triggers/docker-compose) instead, that trigger handles compose file updates natively and this sync is not needed.</Callout>
 
 ## Self-Update

@@ -173,6 +173,31 @@ export function updateComposeServiceImageInText(
   return applyComposeTextEdits(composeFileText, [composeTextEdit]);
 }
 
+/**
+ * The literal `image` value of one compose service, or undefined when the
+ * service is missing, is not a map or has no scalar image.
+ */
+export function getComposeServiceImageFromText(
+  composeFileText: string,
+  serviceName: string,
+  composeDoc: ComposeDocument | null = null,
+): string | undefined {
+  const doc = composeDoc || parseComposeDocument(composeFileText);
+  const servicesNode = doc.get('services', true);
+  if (!yaml.isMap(servicesNode)) {
+    return undefined;
+  }
+  const serviceValueNode = getMapPairByKey(servicesNode, serviceName)?.value;
+  if (!yaml.isMap(serviceValueNode)) {
+    return undefined;
+  }
+  const imageValueNode = getMapPairByKey(serviceValueNode, 'image')?.value;
+  if (!yaml.isScalar(imageValueNode) || typeof imageValueNode.value !== 'string') {
+    return undefined;
+  }
+  return imageValueNode.value;
+}
+
 export function updateComposeServiceImagesInText(
   composeFileText: string,
   serviceImageUpdates: Map<string, string>,

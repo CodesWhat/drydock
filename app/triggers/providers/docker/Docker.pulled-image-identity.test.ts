@@ -463,6 +463,82 @@ test('createTriggerContext names the container registry url when it fetches pull
   expect(getAuthPull).toHaveBeenCalledWith({ registryUrl: 'registry.example.com' });
 });
 
+describe('createTriggerContext image label provenance', () => {
+  beforeEach(() => {
+    vi.spyOn(docker, 'getCurrentContainer').mockResolvedValue({ inspect: vi.fn() });
+  });
+
+  function mockSpec(spec: Record<string, unknown>) {
+    vi.spyOn(docker, 'inspectContainer').mockResolvedValue({
+      Name: '/container-name',
+      Id: '123',
+      State: { Running: false },
+      Config: {},
+      HostConfig: {},
+      ...spec,
+    });
+  }
+
+  test('captures the labels baked into the running image', async () => {
+    mockSpec({ Image: 'sha256:running' });
+    const inspect = vi.fn().mockResolvedValue({
+      Config: { Labels: { 'com.docker.compose.service': 'db' } },
+    });
+    const getImage = vi.fn().mockReturnValue({ inspect });
+    vi.spyOn(docker, 'getWatcher').mockReturnValue({ dockerApi: { getImage } } as any);
+
+    const context = await docker.createTriggerContext(
+      createTriggerContainer(),
+      createLogContainer(),
+    );
+
+    expect(getImage).toHaveBeenCalledWith('sha256:running');
+    expect(context.currentImageLabels).toEqual({ 'com.docker.compose.service': 'db' });
+  });
+
+  test('treats an image without labels as having none', async () => {
+    mockSpec({ Config: { Image: 'nginx:1' } });
+    const getImage = vi
+      .fn()
+      .mockReturnValue({ inspect: vi.fn().mockResolvedValue({ Config: { Labels: null } }) });
+    vi.spyOn(docker, 'getWatcher').mockReturnValue({ dockerApi: { getImage } } as any);
+
+    const context = await docker.createTriggerContext(
+      createTriggerContainer(),
+      createLogContainer(),
+    );
+
+    expect(getImage).toHaveBeenCalledWith('nginx:1');
+    expect(context.currentImageLabels).toEqual({});
+  });
+
+  test('leaves the labels unknown when the image cannot be inspected', async () => {
+    mockSpec({ Image: 'sha256:gone' });
+    const getImage = vi
+      .fn()
+      .mockReturnValue({ inspect: vi.fn().mockRejectedValue(new Error('no such image')) });
+    vi.spyOn(docker, 'getWatcher').mockReturnValue({ dockerApi: { getImage } } as any);
+
+    const context = await docker.createTriggerContext(
+      createTriggerContainer(),
+      createLogContainer(),
+    );
+
+    expect(context.currentImageLabels).toBeUndefined();
+  });
+
+  test('leaves the labels unknown when the container has no image reference', async () => {
+    mockSpec({});
+
+    const context = await docker.createTriggerContext(
+      createTriggerContainer(),
+      createLogContainer(),
+    );
+
+    expect(context.currentImageLabels).toBeUndefined();
+  });
+});
+
 test('a registry retag after the pull cannot change what gets scanned or deployed', async () => {
   mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
   mockScanImageForVulnerabilities.mockResolvedValue(createSecurityScanResult());

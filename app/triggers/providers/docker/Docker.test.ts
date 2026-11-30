@@ -7954,6 +7954,28 @@ describe('performContainerUpdate compose file sync', () => {
     }
   });
 
+  test('should pass the captured image labels to compose sync', async () => {
+    const executeUpdateSpy = vi.spyOn(docker, 'executeContainerUpdate').mockResolvedValue(true);
+
+    const context = {
+      currentContainerSpec: {
+        Config: { Labels: { 'com.docker.compose.service': 'web' } },
+      },
+      currentImageLabels: { 'com.docker.compose.service': 'db' },
+      newImage: 'myapp:v2',
+    };
+    const container = { updateKind: { kind: 'tag', localValue: 'v1', remoteValue: 'v2' } };
+    const logContainer = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
+
+    await docker.performContainerUpdate(context, container, logContainer);
+
+    expect(mockSyncComposeFileTag).toHaveBeenCalledWith(
+      expect.objectContaining({ imageLabels: { 'com.docker.compose.service': 'db' } }),
+    );
+
+    executeUpdateSpy.mockRestore();
+  });
+
   test('should not call syncComposeFileTag for digest updates', async () => {
     const executeUpdateSpy = vi.spyOn(docker, 'executeContainerUpdate').mockResolvedValue(true);
 

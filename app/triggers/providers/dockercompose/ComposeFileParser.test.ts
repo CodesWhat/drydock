@@ -1,6 +1,9 @@
 import fs from 'node:fs/promises';
 import yaml from 'yaml';
-import ComposeFileParser, { updateComposeServiceImageInText } from './ComposeFileParser.js';
+import ComposeFileParser, {
+  getComposeServiceImageFromText,
+  updateComposeServiceImageInText,
+} from './ComposeFileParser.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal();
@@ -14,6 +17,35 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     readFile: vi.fn().mockResolvedValue(Buffer.from('')),
     stat: vi.fn().mockResolvedValue({ mtimeMs: Date.now() }),
   };
+});
+
+describe('getComposeServiceImageFromText', () => {
+  const compose = [
+    'services:',
+    '  web:',
+    '    image: "nginx:1.0.0"',
+    '  built:',
+    '    build: .',
+    '  bare:',
+    '  numeric:',
+    '    image: 123',
+    '',
+  ].join('\n');
+
+  test('returns the literal image of a service', () => {
+    expect(getComposeServiceImageFromText(compose, 'web')).toBe('nginx:1.0.0');
+  });
+
+  test.each(['missing', 'built', 'bare', 'numeric'])(
+    'returns undefined for service %s',
+    (serviceName) => {
+      expect(getComposeServiceImageFromText(compose, serviceName)).toBeUndefined();
+    },
+  );
+
+  test('returns undefined when there is no services map', () => {
+    expect(getComposeServiceImageFromText('name: demo\n', 'web')).toBeUndefined();
+  });
 });
 
 describe('ComposeFileParser', () => {
