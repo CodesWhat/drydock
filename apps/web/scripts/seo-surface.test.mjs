@@ -53,8 +53,8 @@ test("site title and description carry the search phrase and the README counts",
   assert.match(siteConfig.SITE_CONFIG.title, /Docker/);
   assert.match(siteConfig.SITE_CONFIG.title, /Self-Hosted/);
   assert.match(siteConfig.SITE_CONFIG.description, /Docker/);
-  assert.match(siteConfig.SITE_CONFIG.description, /23 registries/);
-  assert.match(siteConfig.SITE_CONFIG.description, /23 triggers/);
+  assert.match(siteConfig.SITE_CONFIG.description, /27 registries/);
+  assert.match(siteConfig.SITE_CONFIG.description, /34 triggers/);
   assert.ok(siteConfig.SITE_CONFIG.description.length <= 160);
   const structured = read("../src/lib/structured-data.ts");
   assert.match(structured, /description: SITE_CONFIG\.description/);
@@ -106,16 +106,32 @@ test("hero shows stable first and links the RC to its migration warning", () => 
   assert.match(siteConfig.SITE_CONFIG.version, /rc/);
 });
 
-test("homepage comparison swaps Portainer for WUD and takes its cells from the README matrix", () => {
+test("homepage comparison is Drydock, WUD, Arcane and Portainer with sourced cells", () => {
   const source = read("../src/components/compare-section.tsx");
-  assert.match(source, /const tools = \[SITE_CONFIG\.name, "WUD", "Diun", "Watchtower"\]/);
-  assert.doesNotMatch(source, /Portainer/);
+  assert.match(source, /const tools = \[SITE_CONFIG\.name, "WUD", "Arcane", "Portainer"\]/);
+  assert.doesNotMatch(source, /Diun|diun/);
+  assert.doesNotMatch(source, /watchtower: "|Archived/);
   assert.match(
     source,
-    /label: "Distributed agents",\s*drydock: "yes",\s*wud: "partial",\s*diun: "no",\s*watchtower: "partial"/,
+    /label: "Distributed agents",\s*drydock: "yes",\s*wud: "partial",\s*arcane: "yes",\s*portainer: "yes"/,
   );
-  assert.match(source, /label: "RBAC \/ multi-user roles", drydock: "no", wud: "yes"/);
-  assert.match(source, /archived December 2025/);
+  assert.match(
+    source,
+    /label: "Vulnerability scanning",\s*drydock: "yes",\s*wud: "no",\s*arcane: "yes",\s*portainer: "partial"/,
+  );
+  assert.match(
+    source,
+    /label: "RBAC \/ multi-user roles",\s*drydock: "yes",\s*wud: "yes",\s*arcane: "yes",\s*portainer: "partial"/,
+  );
+  for (const label of [
+    "Pending-approval queue",
+    "Maintenance windows",
+    "Audit log",
+    "Swarm / Kubernetes / Nomad",
+    "One-shot CI mode",
+  ]) {
+    assert.ok(source.includes(`label: "${label}"`), `${label} row`);
+  }
 });
 
 test("homepage comparison leaves migration and not-yet-supported detail to the comparison pages", () => {
@@ -158,7 +174,7 @@ test("roadmap does not claim static-image monitoring shipped and matches the REA
   const v17 = roadmap.find((m) => m.version === "v1.7.0");
   assert.doesNotMatch(v17.items.join(" "), /static-image|Image cleanup/i);
   assert.doesNotMatch(v17.title, /latest stable/i);
-  assert.ok(roadmap.some((m) => m.version === "v1.9.0-rc.2" && m.status === "next"));
+  assert.ok(roadmap.some((m) => m.version === "v1.9.0-rc.3" && m.status === "next"));
   assert.ok(roadmap.some((m) => m.version === "v2.0+"));
   for (const gone of ["v2.1.0", "v2.2.0", "v2.3.0", "v2.4.0", "v3.0.0", "v3.1.0"]) {
     assert.ok(!roadmap.some((m) => m.version === gone), `${gone} is collapsed into v2.0+`);
@@ -188,10 +204,16 @@ test("WUD appears only as a competitor: no fork or derived-from wording in the s
 
 test("competitor pages don't contradict the README matrix", () => {
   const wud = read("../src/lib/comparison-route-data/wud.tsx");
-  assert.match(wud, /Registry providers\|25\|23\|competitor/);
-  assert.match(wud, /Trigger integrations\|33 triggers\|[^|]*\|competitor/);
+  assert.match(wud, /Registry providers\|25\|27\|self/);
+  assert.match(wud, /Trigger integrations\|33 triggers\|[^|]*\|self/);
   assert.match(wud, /Lifecycle hooks\|Yes[^|]*\|[^|]*\|tie/);
-  assert.match(wud, /RBAC \/ multi-user roles\|Yes[^|]*\|[^|]*\|competitor/);
+  assert.match(wud, /RBAC \/ multi-user roles\|Yes[^|]*\|Yes[^|]*\|tie/);
+  for (const page of ["wud", "arcane", "portainer", "dozzle"]) {
+    assert.doesNotMatch(
+      read(`../src/lib/comparison-route-data/${page}.tsx`),
+      /single-tier authenticated access|RBAC\|[^|]*\|Planned\||has no RBAC/,
+    );
+  }
   assert.doesNotMatch(wud, /11 more registries|None of these exist in WUD|Lifecycle hooks\|None/);
   const dozzle = read("../src/lib/comparison-route-data/dozzle.tsx");
   assert.doesNotMatch(

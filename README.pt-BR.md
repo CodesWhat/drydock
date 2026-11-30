@@ -11,7 +11,7 @@
 <a id="drydock"></a>
 <h1>drydock</h1>
 
-**Observador de atualização de imagem de contêiner, 23 registros, 23 provedores de notificação e ação.**
+**Observador de atualização de imagem de contêiner, 27 registros, 34 provedores de notificação e ação.**
 
 </div>
 
@@ -27,7 +27,7 @@
   <a href="https://codecov.io/gh/CodesWhat/drydock"><img src="https://codecov.io/gh/CodesWhat/drydock/graph/badge.svg" alt="Coverage"></a>
   <br>
   <a href="https://hub.docker.com/r/codeswhat/drydock"><img src="https://img.shields.io/docker/pulls/codeswhat/drydock?logo=docker&logoColor=white&label=Docker+Hub" alt="Docker Hub pulls"></a>
-  <a href="https://github.com/CodesWhat/drydock/stargazers"><img src="https://img.shields.io/github/stars/CodesWhat/drydock?style=flat" alt="Stars"></a>
+  <a href="https://github.com/CodesWhat/drydock"><img src="https://img.shields.io/github/stars/CodesWhat/drydock?style=flat" alt="Stars"></a>
   <a href="https://github.com/veggiemonk/awesome-docker#container-management"><img src="https://awesome.re/mentioned-badge.svg" alt="Mentioned in Awesome Docker"></a>
   <a href="https://crowdin.com/project/drydock"><img src="https://badges.crowdin.net/drydock/localized.svg" alt="Crowdin localization"></a>
   <a href="https://github.com/sponsors/CodesWhat"><img src="https://img.shields.io/badge/Sponsor-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor"></a>
@@ -36,7 +36,7 @@
 <hr>
 
 > [!WARNING]
-> **v1.9.0-rc.2 é uma versão de teste opcional.** Pare o Drydock e faça uma cópia de todo o diretório de dados antes de testar. A primeira inicialização importa os dados JSON para SQLite. Voltar a uma versão anterior exige restaurar a cópia prévia; alterações feitas apenas no SQLite não são transferidas de volta. Consulte [migração e descontinuações](DEPRECATIONS.md).
+> **v1.9.0-rc.3 é uma versão de teste opcional.** Pare o Drydock e faça uma cópia de todo o diretório de dados antes de testar. A primeira inicialização importa os dados JSON para SQLite. Voltar a uma versão anterior exige restaurar a cópia prévia; alterações feitas apenas no SQLite não são transferidas de volta. Consulte [migração e descontinuações](DEPRECATIONS.md).
 
 <!-- separate release and upgrade alerts -->
 
@@ -255,7 +255,7 @@ Totalmente interativo – UI real, dados simulados, sem necessidade de instalaç
 
 As imagens dos contêineres ficam desatualizadas silenciosamente. Uma imagem base corrige um CVE, um aplicativo corta uma versão, uma tag se move. A menos que você observe cada registro manualmente, seus contêineres em execução ficarão para trás até que algo quebre ou seja explorado.
 
-A maioria das ferramentas força uma compensação. Os atualizadores automáticos (Watchtower, Ouroboros) puxam e reiniciam com pouca visibilidade ou controle e agora não recebem manutenção. Os painéis (Portainer) gerenciam contêineres, mas não foram criados para inteligência de atualização. Drydock é **monitorar primeiro**: ele monitora 23 registros e informa exatamente o que mudou (principal, secundário, patch ou resumo) antes que algo aconteça, e então age apenas quando você permite. E vai além de qualquer um deles. A verificação de vulnerabilidades Trivy/Grype bloqueia atualizações inseguras, o Cosign verifica assinaturas, os backups de imagem pré-atualização são revertidos automaticamente em caso de falha na verificação de integridade, os agentes distribuídos cobrem hosts remotos e 23 integrações de notificação e ação fecham o ciclo. O ciclo de vida completo da atualização, com uma UI web e uma API REST.
+A maioria das ferramentas força uma compensação. Os atualizadores automáticos (Ouroboros e similares) puxam e reiniciam com pouca visibilidade ou controle e agora não recebem manutenção. Os painéis (Portainer) gerenciam contêineres, mas não foram criados para inteligência de atualização. Drydock é **monitorar primeiro**: ele monitora 27 registros e informa exatamente o que mudou (principal, secundário, patch ou resumo) antes que algo aconteça, e então age apenas quando você permite. E vai além de qualquer um deles. A verificação de vulnerabilidades Trivy/Grype bloqueia atualizações inseguras, o Cosign verifica assinaturas, os backups de imagem pré-atualização são revertidos automaticamente em caso de falha na verificação de integridade, os agentes distribuídos cobrem hosts remotos e 34 integrações de notificação e ação fecham o ciclo. O ciclo de vida completo da atualização, com uma UI web e uma API REST.
 
 <hr>
 
@@ -264,8 +264,8 @@ A maioria das ferramentas força uma compensação. Os atualizadores automático
 | | Recurso | Descrição |
 | --- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 🔭  | **Detecção que prioriza o monitoramento**  | Observa cada contêiner em execução e classifica cada atualização disponível como principal, secundária, patch ou resumo antes que algo aconteça. Nada muda até que você diga.                                                                                                                                                                                                                                                                                                                                                                |
-| 📦  | **23 provedores de registro**              | Docker Hub, GHCR, ECR, ACR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus e mais 12. Público e privado, em nuvem e auto-hospedado, com TLS e autenticação por registro.                                                                                                                                                                                                                                                                                                                                                                 |
-| 🔔  | **23 gatilhos**                            | 19 canais de notificação (Slack, Discord, Telegram, Teams, SMTP, MQTT, ntfy, GitHub Dispatch, GitLab Pipeline e mais) além de Docker, Docker Compose, Portainer e ações de comando, com modelos por evento/provedor, visualização ao vivo, filtragem de limite e modo em lote.                                                                                                                                                                                                                                                                                                         |
+| 📦  | **27 provedores de registro**              | Docker Hub, GHCR, ECR, ACR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus e mais 16. Público e privado, em nuvem e auto-hospedado, com TLS e autenticação por registro.                                                                                                                                                                                                                                                                                                                                                                 |
+| 🔔  | **34 gatilhos**                            | 28 canais de notificação (Slack, Discord, Telegram, Teams, SMTP, MQTT, ntfy, NATS, AMQP e mais) além de Docker, Docker Compose, Portainer e ações de comando, com modelos por evento/provedor, visualização ao vivo, filtragem de limite e modo em lote.                                                                                                                                                                                                                                                                                                         |
 | 🥊  | **Update Bouncer**                         | A verificação de vulnerabilidades Trivy/Grype bloqueia atualizações inseguras antes de serem implantadas, com verificação da assinatura Cosign e geração de SBOM (CycloneDX e SPDX).                                                                                                                                                                                                                                                                                                                                                      |
 | ↩️  | **Backup de imagem e reversão automática** | Instantâneos de imagem pré-atualizados com retenção configurável, reversão automática em caso de falha na verificação de integridade e reversão manual com um clique na interface do usuário.                                                                                                                                                                                                                                                                                                                                                                |
 | 🪝  | **Ganchos de ciclo de vida**               | Comandos shell pré e pós-atualização por meio de rótulos de contêiner, com tempos limite por gancho e controle de aborto em caso de falha.                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -283,17 +283,17 @@ A maioria das ferramentas força uma compensação. Os atualizadores automático
 
 <h2 align="center" id="supported-integrations">Integrações suportadas</h2>
 
-### Registros (23)
+### Registros (27)
 
-Docker Hub · GHCR · ECR · ACR · GCR · GAR · GitLab · Quay · LSCR · Harbor · Artifactory · Nexus · Gitea · Forgejo · Codeberg · MAU · TrueForge · Personalizado · DOCR · DHI · IBM Cloud · Oracle Cloud · Alibaba Cloud
+Docker Hub · GHCR · ECR · ACR · GCR · GAR · GitLab · Quay · LSCR · Harbor · Artifactory · Nexus · Gitea · Forgejo · Codeberg · MAU · TrueForge · Personalizado · DOCR · DHI · IBM Cloud · Oracle Cloud · Alibaba Cloud · Elastic · Linode · Scaleway · ProGet
 
 ### Ações (4)
 
 Docker · Docker Compose · Portainer · Command
 
-### Notificações (19)
+### Notificações (28)
 
-Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram · GitHub Dispatch · GitLab Pipeline
+AMQP · Apprise · Bark · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NATS · NTFY · Opsgenie · PagerDuty · Prowl · Pushover · Rocket.Chat · Signal · Slack · SMTP · Telegram · Uptime Kuma · WhatsApp · XMPP · Zulip
 
 ### Autenticação
 
@@ -310,7 +310,7 @@ A verificação de vulnerabilidades com tecnologia Trivy ou Grype bloqueia atual
 <details>
 <summary><strong>Como o drydock se compara a outras ferramentas de atualização de contêiner?</strong></summary>
 
-> ✅ = suportado &nbsp; ❌ = não suportado &nbsp; ⚠️ = parcial/limitado &nbsp; ? = não confirmado &nbsp; † = arquivado, não é mais mantido
+> ✅ = suportado &nbsp; ❌ = não suportado &nbsp; ⚠️ = parcial/limitado &nbsp; ? = não confirmado
 
 <h4 align="center">Gerenciadores de atualização</h4>
 
@@ -321,44 +321,41 @@ A verificação de vulnerabilidades com tecnologia Trivy ou Grype bloqueia atual
 <th width="17%" align="center">drydock</th>
 <th width="17%" align="center">WUD</th>
 <th width="17%" align="center">Diun</th>
-<th width="17%" align="center"><em>Watchtower&nbsp;†</em></th>
 </tr>
 </thead>
 <tbody>
-<tr><td>Mantido ativamente</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Interface web / painel</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Atualização automática de contêineres</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td></tr>
-<tr><td>Atualizações do Docker Compose</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">⚠️</td></tr>
-<tr><td>Atualizações compatíveis com SemVer</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
-<tr><td>Monitoramento de digest</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Filtragem por limite de atualização (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Ordem de atualização com base em dependências</td><td align="center">⚠️</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Watchers de Swarm / Kubernetes / Nomad</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Fila de aprovações pendentes (v1.8 RC)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Backup e reversão de imagens</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Hooks de ciclo de vida (pré/pós)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td></tr>
-<tr><td>Verificação de vulnerabilidades</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Log de auditoria</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>RBAC / funções multiusuário</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Autenticação OIDC / SSO</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Canais de gatilho / notificação</td><td align="center">23</td><td align="center">33</td><td align="center">17</td><td align="center">~20</td></tr>
-<tr><td>MQTT / Home Assistant</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
-<tr><td>Provedores de registro</td><td align="center">23</td><td align="center">25</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
-<tr><td>API REST</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
-<tr><td>API de webhook para CI/CD</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td><td align="center">✅</td></tr>
-<tr><td>Tokens / chaves de API com escopo</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Modo de execução única (executa e encerra)</td><td align="center">❌</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Métricas do Prometheus</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Agentes distribuídos (remotos)</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td><td align="center">⚠️</td></tr>
-<tr><td>Agrupamento de contêineres / stacks</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Iniciar/parar/reiniciar/atualizar contêineres</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Visualizador de logs</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>Mantido ativamente</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
+<tr><td>Interface web / painel</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Atualização automática de contêineres</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Atualizações do Docker Compose</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Atualizações compatíveis com SemVer</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
+<tr><td>Monitoramento de digest</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
+<tr><td>Filtragem por limite de atualização (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Ordem de atualização com base em dependências</td><td align="center">⚠️</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>Watchers de Swarm / Kubernetes / Nomad</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">✅</td></tr>
+<tr><td>Fila de aprovações pendentes (v1.8 RC)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>Backup e reversão de imagens</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
+<tr><td>Hooks de ciclo de vida (pré/pós)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Verificação de vulnerabilidades</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>Log de auditoria</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>RBAC / funções multiusuário</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Autenticação OIDC / SSO</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Canais de gatilho / notificação</td><td align="center">34</td><td align="center">33</td><td align="center">17</td></tr>
+<tr><td>MQTT / Home Assistant</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
+<tr><td>Provedores de registro</td><td align="center">27</td><td align="center">25</td><td align="center">⚠️</td></tr>
+<tr><td>API REST</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
+<tr><td>API de webhook para CI/CD</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
+<tr><td>Tokens / chaves de API com escopo</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Modo de execução única (executa e encerra)</td><td align="center">❌</td><td align="center">✅</td><td align="center">✅</td></tr>
+<tr><td>Métricas do Prometheus</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
+<tr><td>Agentes distribuídos (remotos)</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
+<tr><td>Agrupamento de contêineres / stacks</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Iniciar/parar/reiniciar/atualizar contêineres</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
+<tr><td>Visualizador de logs</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
 </tbody>
 </table>
 
-> O WUD 9.0 a 9.5 (setembro a outubro de 2026) adicionou RBAC com as funções administrador, leitura e escrita e somente leitura, tokens de API pessoais com escopo, SQLite, watchers de Swarm, Kubernetes e Nomad (somente observação, exceto Nomad), um modo de execução única para CI, hooks pre/post e de ciclo de vida com exec, reversão automática em falha de HEALTHCHECK e webhooks de registro autenticados. Marcas parciais: a reversão do WUD desfaz uma atualização que falha no HEALTHCHECK, mas não guarda backup da imagem, seus webhooks são verificações por push do registro e não uma API geral de CI, e seu botão de atualização manual cobre apenas atualizações. Apenas o modo de execução única do WUD controla a CI por códigos de saída (`--fail-on-update`); o Diun executa uma vez e encerra quando não há agendamento, e o Watchtower faz o mesmo com `--run-once`, mas nenhum retorna código de saída baseado em atualizações. A API HTTP do Watchtower usa um único token compartilhado, portanto não tem tokens com escopo.
->
-> O Watchtower foi arquivado em dezembro de 2025 e sua última versão foi a v1.7.1 (novembro de 2023). Um fork comunitário não oficial, nicholas-fedor/watchtower, continua sendo lançado ativamente.
+> O WUD 9.0 a 9.5 (setembro a outubro de 2026) adicionou RBAC com as funções administrador, leitura e escrita e somente leitura, tokens de API pessoais com escopo, SQLite, watchers de Swarm, Kubernetes e Nomad (somente observação, exceto Nomad), um modo de execução única para CI, hooks pre/post e de ciclo de vida com exec, reversão automática em falha de HEALTHCHECK e webhooks de registro autenticados. Marcas parciais: a reversão do WUD desfaz uma atualização que falha no HEALTHCHECK, mas não guarda backup da imagem, seus webhooks são verificações por push do registro e não uma API geral de CI, e seu botão de atualização manual cobre apenas atualizações. Apenas o modo de execução única do WUD controla a CI por códigos de saída (`--fail-on-update`); o Diun executa uma vez e encerra quando não há agendamento, mas não retorna código de saída baseado em atualizações.
 
 <h4 align="center">Plataformas de gerenciamento</h4>
 
@@ -385,11 +382,11 @@ A verificação de vulnerabilidades com tecnologia Trivy ou Grype bloqueia atual
 <tr><td>Backup e reversão de imagens</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>Verificação de vulnerabilidades</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td></tr>
 <tr><td>Log de auditoria</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
-<tr><td>RBAC / funções multiusuário</td><td align="center">❌</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
+<tr><td>RBAC / funções multiusuário</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
 <tr><td>Autenticação OIDC / SSO</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Canais de gatilho / notificação</td><td align="center">23</td><td align="center">11+</td><td align="center">5</td><td align="center">15+</td></tr>
+<tr><td>Canais de gatilho / notificação</td><td align="center">34</td><td align="center">11+</td><td align="center">5</td><td align="center">15+</td></tr>
 <tr><td>MQTT / Home Assistant</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td></tr>
-<tr><td>Provedores de registro</td><td align="center">23</td><td align="center">⚠️</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
+<tr><td>Provedores de registro</td><td align="center">27</td><td align="center">⚠️</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
 <tr><td>Métricas do Prometheus</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td></tr>
 <tr><td>Agentes distribuídos (remotos)</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
 <tr><td>Agrupamento de contêineres / stacks</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">?</td></tr>
@@ -433,17 +430,17 @@ Apenas temas gerais; consulte [CHANGELOG.md](CHANGELOG.md) para detalhes de cada
 | **v1.5.2** ✅ | Confiabilidade de políticas e tags fixadas    | Retenção de política de maturidade/pular/suspender segura para recreação, detecção de reconstrução de resumo de tag fixada e insights informativos da mesma família, limpeza de candidato a reversão, prevenção de cascata de reversão, preservação de MAC explícito e comportamento de salto de registro de imagem local                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | **v1.6.0** ✅ | Notificações, Política e Liberação Intel      | Modelos de notificação por regra/por acionador com visualização ao vivo, preferências de sino de notificação, sincronização de preferências entre dispositivos, grade de painel personalizada de dependência zero ([#281](https://github.com/CodesWhat/drydock/issues/281)), política de atualização declarativa ([#320](https://github.com/CodesWhat/drydock/issues/320)), contagem regressiva de estabilização de maturidade + visibilidade imediata do candidato + substituição manual ([#406](https://github.com/CodesWhat/drydock/discussions/406)), painel de status de atualização acionável e global Modo de atualização `notify` / `manual` / `auto` ([#325](https://github.com/CodesWhat/drydock/discussions/325)), herança de política de tag de observador/imgset/container mais corrente empilhada → visibilidade de tag fixada mais recente ([#498](https://github.com/CodesWhat/drydock/issues/498)), fonte padronizada de 44px / notas de lançamento / ações de recurso de registro em tabela, cartões e detalhes ([#295](https://github.com/CodesWhat/drydock/discussions/295)), notificações de eventos de status de integridade ([#198](https://github.com/CodesWhat/drydock/discussions/198)), Home Assistant MQTT bidirecional, visualizações responsivas de tabela/lista de cartões, Trivy/Grype/ambas verificações em back-ends de comando ou de Docker-worker fixados, controles de extração/aquecimento de ativos do scanner, desduplicação off-heap Armazenamento SBOM, correção de varredura longa Trivy ([#490](https://github.com/CodesWhat/drydock/issues/490)), avisos de migração de taxonomia de gatilho, remoções de compatibilidade v1.6, higiene de documentos/API e conclusão de migração `/api` → `/api/v1` com um shim de compatibilidade wud-card/página inicial opcional (`DD_COMPAT_WUDCARD`). |
 | **v1.7.0** ✅ | Atualizações inteligentes e UX | Ordenação de atualizações com reconhecimento de dependência ([#219](https://github.com/CodesWhat/drydock/discussions/219)), política de atualização por ação ([#511](https://github.com/CodesWhat/drydock/discussions/511)), relógio unificado de maturidade/idade de atualização, links de porta clicáveis, atalhos de teclado, PWA, ajuste de contraste do tema escuro (WCAG 2.2) ([#850](https://github.com/CodesWhat/drydock/issues/850), [#865](https://github.com/CodesWhat/drydock/discussions/865)), remoção de `DD_TRIGGER_*` (fim da janela de descontinuação da v1.5.0), curl removido da imagem |
-| **v1.8.0** | Gestão de frota e configuração ao vivo | **Disponível para testes na v1.8.0-rc.16; GA pendente:** SQLite, fila de aprovação, configuração YAML, editores limitados de políticas de observadores/notificações/ações e modelos de resumos de segurança, atualizações paralelas e em massa seletivas ([#232](https://github.com/CodesWhat/drydock/discussions/232)), interface de dependências, inventário e limpeza de imagens, integridade da frota e atualização do inventário, agrupamento por rótulos compartilhável, roteamento por grupo exato apenas para notificações ([#1251](https://github.com/CodesWhat/drydock/pull/1251)), políticas persistentes de grupo com restrições de ações, visualização e editor da política efetiva, ajustes do Drydock sobre configurações de contêiner definidas por rótulos, login TOTP com códigos de recuperação, janelas de manutenção apenas para instalações ([#946](https://github.com/CodesWhat/drydock/discussions/946)), autenticação própria, chaves API com escopo limitado ([#469](https://github.com/CodesWhat/drydock/discussions/469)) e progresso/dispositivos do Home Assistant ([#210](https://github.com/CodesWhat/drydock/discussions/210)). **Pendente:** A configuração ao vivo ampliada precisa de decisões sobre quem controla os ajustes. |
-| **v1.9.0** | Profundidade de políticas e ecossistema | **Disponível para testes na v1.9.0-rc.2; GA pendente:** candidatos por tipo de atualização e limites da versão em execução, filtros de inclusão/exclusão do watcher, ator, filtro, exportação e retenção de auditoria, lista de permissões de login OIDC, alertas de estado de contêineres (incluindo agentes e Portwing), rollback sem healthcheck, rejeição de uma linha minor ou major inteira, política de limpeza agendada e por limite, via rápida de segurança, resumo de versão e botões do Home Assistant, triggers de rebuild do GitHub dispatch e GitLab pipeline, provedor de watcher por arquivo, horário silencioso e silenciamentos, imagens criadas localmente monitoradas em relação à sua base upstream, paradas de atualização obrigatórias, RBAC com gerenciamento de usuários e mapeamento de grupos OIDC. |
+| **v1.8.0** | Gestão de frota e configuração ao vivo | **Disponível para testes na v1.8.0-rc.17; GA pendente:** SQLite, fila de aprovação, configuração YAML, editores limitados de políticas de observadores/notificações/ações e modelos de resumos de segurança, atualizações paralelas e em massa seletivas ([#232](https://github.com/CodesWhat/drydock/discussions/232)), interface de dependências, inventário e limpeza de imagens, integridade da frota e atualização do inventário, agrupamento por rótulos compartilhável, roteamento por grupo exato apenas para notificações ([#1251](https://github.com/CodesWhat/drydock/pull/1251)), políticas persistentes de grupo com restrições de ações, visualização e editor da política efetiva, ajustes do Drydock sobre configurações de contêiner definidas por rótulos, login TOTP com códigos de recuperação, janelas de manutenção apenas para instalações ([#946](https://github.com/CodesWhat/drydock/discussions/946)), autenticação própria, chaves API com escopo limitado ([#469](https://github.com/CodesWhat/drydock/discussions/469)) e progresso/dispositivos do Home Assistant ([#210](https://github.com/CodesWhat/drydock/discussions/210)). **Pendente:** A configuração ao vivo ampliada precisa de decisões sobre quem controla os ajustes. |
+| **v1.9.0** | Profundidade de políticas e ecossistema | **Disponível para testes na v1.9.0-rc.3; GA pendente:** candidatos por tipo de atualização e limites da versão em execução, filtros de inclusão/exclusão do watcher, ator, filtro, exportação e retenção de auditoria, funções viewer, operator e admin para acesso Basic e anônimo, lista de permissões de login OIDC, alertas de estado de contêineres (incluindo agentes e Portwing), rollback sem healthcheck, rejeição de uma linha minor ou major inteira, política de limpeza agendada e por limite, via rápida de segurança, resumo de versão e botões do Home Assistant, triggers de rebuild do GitHub dispatch e GitLab pipeline, provedor de watcher por arquivo, horário silencioso e silenciamentos, imagens criadas localmente monitoradas em relação à sua base upstream, paradas de atualização obrigatórias, RBAC com gerenciamento de usuários e mapeamento de grupos OIDC. |
 | **v2.0+** | Expansão da plataforma e muito mais | Observadores Swarm, sincronização GitOps, navegador de volume, gates de saúde, implementações canary, terminal web, LDAP/AD, suporte básico ao Podman por meio de sua API compatível com Docker, CLI, imagem reforçada Wolfi, proxy de soquete, Kubernetes (v3.x) |
 
-**Status de versões e atualização:** a v1.7.1 é a versão estável mais recente (GA em 11/11/2026, promovida da v1.7.1-rc.7). A v1.9.0-rc.2 é para testes opcionais, e a documentação 1.7 publicada é mantida separada da documentação 1.9 ativa.
+**Status de versões e atualização:** a v1.7.1 é a versão estável mais recente (GA em 11/11/2026, promovida da v1.7.1-rc.7). A v1.9.0-rc.3 é para testes opcionais, e a documentação 1.7 publicada é mantida separada da documentação 1.9 ativa.
 
 **Compatibilidade:** a v1.7 remove entradas legadas de triggers, o curl e `/api/auth/methods`. A v1.8 altera a identidade das entidades MQTT e a resposta antiga de `/auth/strategies`. `PUT /api/v1/settings` continua disponível até a API v2; sua data `Sunset` não autoriza remover um método da API v1 congelada. `/api/auth/status` continua com suporte.
 
 **Rotação do Portwing:** o controlador do Drydock oferece rotação em etapas desde v1.8.0-rc.1. O [guia de compatibilidade publicado do Portwing v1.2.0](https://github.com/CodesWhat/portwing/blob/v1.2.0/COMPATIBILITY.md#controller-assisted-rotation) inclui Portwing v1.x estável, a partir de v1.0, com Drydock v1.8.0-rc.1 ou posterior da linha v1.8. São necessários armazenamento gerenciado de chaves e a configuração e capacidades específicas de cada modo. Um `202` de edge significa aguardando reconexão, não rotação concluída. Para novas inscrições Standard, use a versão mais recente com suporte do Portwing v1.x indicada na [política de segurança](https://github.com/CodesWhat/portwing/security/policy). A correção de inscrição foi publicada pela primeira vez na v1.0.1.
 
-**Requisitos pendentes da comunidade:** Atualizações e reinicializações de dependências entre hosts ([#219](https://github.com/CodesWhat/drydock/discussions/219)) não foram implementadas. A maturidade por contagem de versões ([#558](https://github.com/CodesWhat/drydock/discussions/558)) inclui na v1.9.0-rc.2, disponível para testes, a lógica de famílias de versões, uma alternativa opcional por idade e verificação limitada de digests para aliases com versão. A contagem histórica de digests de canais sem versão continua pendente. A ordenação no mesmo host não atende aos hosts remotos. O monitoramento de imagens criadas localmente em relação à sua base upstream, com triggers de rebuild, está disponível para testes na v1.9.0-rc.2 ([#897](https://github.com/CodesWhat/drydock/discussions/897)). O padrão de digests do processo ([#657](https://github.com/CodesWhat/drydock/discussions/657)) está disponível para testes na v1.9.0-rc.2 por meio de `DD_DEFAULTS_WATCH_DIGEST`; cada agente é configurado separadamente. Estas entradas não prometem datas de lançamento.
+**Requisitos pendentes da comunidade:** Atualizações e reinicializações de dependências entre hosts ([#219](https://github.com/CodesWhat/drydock/discussions/219)) não foram implementadas. A maturidade por contagem de versões ([#558](https://github.com/CodesWhat/drydock/discussions/558)) inclui na v1.9.0-rc.3, disponível para testes, a lógica de famílias de versões, uma alternativa opcional por idade e verificação limitada de digests para aliases com versão. A contagem histórica de digests de canais sem versão continua pendente. A ordenação no mesmo host não atende aos hosts remotos. O monitoramento de imagens criadas localmente em relação à sua base upstream, com triggers de rebuild, está disponível para testes na v1.9.0-rc.3 ([#897](https://github.com/CodesWhat/drydock/discussions/897)). O padrão de digests do processo ([#657](https://github.com/CodesWhat/drydock/discussions/657)) está disponível para testes na v1.9.0-rc.3 por meio de `DD_DEFAULTS_WATCH_DIGEST`; cada agente é configurado separadamente. Estas entradas não prometem datas de lançamento.
 
 </details>
 

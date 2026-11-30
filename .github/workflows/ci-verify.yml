@@ -485,11 +485,15 @@ jobs:
           egress-policy: block
           # api.deps.dev: dependency-review-action fetches changed-package
           # metadata there, but only on PRs that actually change dependencies,
-          # so the gap stays invisible on dependency-neutral PRs.
+          # so the gap stays invisible on dependency-neutral PRs. The action
+          # also fetches OpenSSF Scorecard data from api.securityscorecards.dev
+          # for added packages; with that host blocked the step hangs until the
+          # job timeout instead of failing.
           allowed-endpoints: >
             github.com:443
             api.github.com:443
             api.deps.dev:443
+            api.securityscorecards.dev:443
             *.actions.githubusercontent.com:443
           disable-sudo: true
 

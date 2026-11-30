@@ -21,6 +21,14 @@ test("the coverage claim stays scoped and the long scope note is not on the home
   assert.doesNotMatch(faqSource, /question: "[^"]*coverage/i);
 });
 
+test("hero proof counts match the feature card counts", () => {
+  const registries = siteContent.match(/title: "(\d+) Registries"/)?.[1];
+  const triggers = siteContent.match(/title: "(\d+) Triggers"/)?.[1];
+  assert.ok(registries && triggers);
+  assert.match(proofSource, new RegExp(`<b>${registries}</b> registries`));
+  assert.match(proofSource, new RegExp(`<b>${triggers}</b> triggers`));
+});
+
 test("hero H1 states the monitor-first stance and keeps a space between its lines", () => {
   const hero = readFileSync(new URL("../src/components/hero.tsx", import.meta.url), "utf8");
   assert.match(hero, /Know what changed <span>before anything updates<\/span>/);
@@ -46,7 +54,7 @@ test("features section leads with the lifecycle and lists Update Bouncer and app
 });
 
 test("v1.8 roadmap identifies an opt-in candidate without claiming GA", () => {
-  const milestone = siteContent.match(/version: "v1\.8\.0-rc\.16",([\s\S]*?)(?=\n {2}\},)/)?.[1];
+  const milestone = siteContent.match(/version: "v1\.8\.0-rc\.17",([\s\S]*?)(?=\n {2}\},)/)?.[1];
   assert.ok(milestone, "v1.8 must have a roadmap entry");
   assert.match(milestone, /title: "[^"]*RC[^"]*testing only/i);
   assert.match(milestone, /Landed:.*drydock\.yml/);
@@ -57,7 +65,7 @@ test("v1.8 roadmap identifies an opt-in candidate without claiming GA", () => {
 });
 
 test("v1.9 roadmap identifies an opt-in candidate without claiming GA", () => {
-  const milestone = siteContent.match(/version: "v1\.9\.0-rc\.2",([\s\S]*?)(?=\n {2}\},)/)?.[1];
+  const milestone = siteContent.match(/version: "v1\.9\.0-rc\.3",([\s\S]*?)(?=\n {2}\},)/)?.[1];
   assert.ok(milestone, "v1.9 must have a roadmap entry");
   assert.match(milestone, /title: "[^"]*RC[^"]*testing only/i);
   assert.match(milestone, /Landed:.*ceilings/);
@@ -67,7 +75,7 @@ test("v1.9 roadmap identifies an opt-in candidate without claiming GA", () => {
 
 test("roadmap HEAD follows the active RC while retaining older candidates", () => {
   assert.equal(typeof marketing.getRoadmapHead, "function");
-  assert.equal(marketing.getRoadmapHead().version, "v1.9.0-rc.2");
+  assert.equal(marketing.getRoadmapHead().version, "v1.9.0-rc.3");
   assert.equal(marketing.roadmap.find((item) => item.version === "v1.7.0").status, "released");
   assert.equal(
     marketing.getRoadmapHead(marketing.roadmap.filter((item) => item.status === "released"))
