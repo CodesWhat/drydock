@@ -43,7 +43,7 @@ const log = logger.child({ component: 'portwing-enrollment' });
 export const ENROLL_CAPABILITY = 'dd:enroll';
 
 /** Audit rows about enrollment codes are not about a container. */
-export const ENROLLMENT_AUDIT_SENTINEL = 'agent-enrollment';
+const ENROLLMENT_AUDIT_SENTINEL = 'agent-enrollment';
 
 // The agent's contract for `enroll.code` and `enroll.publicKey`.
 const ENROLL_CODE_MIN_LENGTH = 20;

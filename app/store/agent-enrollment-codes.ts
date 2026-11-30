@@ -30,16 +30,16 @@ import type { Database, Row } from './db/driver.js';
 
 const log = logger.child({ component: 'store.agent-enrollment-codes' });
 
-export const ENROLLMENT_CODE_PREFIX = 'dde_';
+const ENROLLMENT_CODE_PREFIX = 'dde_';
 /** 6 random bytes rendered as 12 lowercase hex characters. */
 export const ENROLLMENT_CODE_ID_BYTES = 6;
 /** 16 random bytes: the 128-bit floor the contract asks for. */
-export const ENROLLMENT_CODE_SECRET_BYTES = 16;
+const ENROLLMENT_CODE_SECRET_BYTES = 16;
 /** The shape a well-formed code has. */
 export const ENROLLMENT_CODE_PATTERN = /^dde_([0-9a-f]{12})_([A-Za-z0-9_-]{22})$/;
-export const ENROLLMENT_CODE_DEFAULT_TTL_HOURS = 24;
-export const ENROLLMENT_CODE_MAX_TTL_HOURS = 24 * 7;
-export const ENROLLMENT_CODE_LABEL_MAX_LENGTH = 64;
+const ENROLLMENT_CODE_DEFAULT_TTL_HOURS = 24;
+const ENROLLMENT_CODE_MAX_TTL_HOURS = 24 * 7;
+const ENROLLMENT_CODE_LABEL_MAX_LENGTH = 64;
 /** Unspent codes an admin can hold at once, so the table cannot grow without bound. */
 export const ENROLLMENT_CODE_MAX_PENDING = 100;
 /** Spent, revoked and expired rows stay readable for the audit trail, then go. */
@@ -50,7 +50,7 @@ const HOUR_MS = 60 * 60 * 1000;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
-export type EnrollmentCodeStatus = 'pending' | 'consumed' | 'expired' | 'revoked';
+type EnrollmentCodeStatus = 'pending' | 'consumed' | 'expired' | 'revoked';
 
 export interface EnrollmentCodeRecord {
   /** 12 lowercase hex: primary key, safe to log and to show in the UI. */
