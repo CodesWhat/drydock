@@ -12,7 +12,7 @@
 //
 // none     no files in the workspace changed
 // related  run `vitest related` on the workspace's changed files (tests that
-//          import one) plus the tests that read repo-root files
+//          import one) plus the guard tests that read the changed files with fs
 // full     run the whole workspace suite without coverage (config or
 //          dependency change, or the base could not be resolved)
 //
@@ -34,10 +34,19 @@ export const WORKSPACES = ['app', 'ui'];
 const GLOBAL_WORKSPACE_FILES =
   /^(package(-lock)?\.json|vitest\.[^/]+|vite\.config\.[^/]+|tsconfig[^/]*\.json|biome\.jsonc?|tests\/setup\.ts)$/u;
 
-// Some app tests read repo-root files with fs instead of importing them, so
-// vitest's module graph never links a root edit to them. Each root input maps
-// to the app tests that guard it.
-const ROOT_INPUT_TESTS = [
+// Static guard tests read files with fs (a repo-root file, a source tree, a
+// locale catalog) instead of importing them, so vitest's module graph never
+// links an edit to them and `vitest related` skips them. Each entry names the
+// tests that guard an input. `input` is matched against the repo-relative path
+// of every changed file, `tests` are relative to `workspace` and may be a
+// directory (vitest filters match by substring). A new guard test that reads
+// files with fs needs an entry here. The test file checks every path exists.
+const UI_SRC_CODE = /^ui\/src\/(?!locales\/).+\.(vue|ts|css)$/u;
+const UI_LOCALES = /^ui\/src\/locales\//u;
+const APP_SOURCE = /^app\/(?!.*\.test\.ts$).+\.ts$/u;
+
+export const GUARDED_INPUTS = [
+  // repo-root files read by app tests
   {
     input: /^(Dockerfile|Docker\.entrypoint\.sh)$/u,
     workspace: 'app',
@@ -48,7 +57,78 @@ const ROOT_INPUT_TESTS = [
     workspace: 'app',
     tests: ['configuration/config-cli.test.ts', 'configuration/file/example.test.ts'],
   },
+  {
+    input: /^content\/docs\/current\/configuration\/config-file\/index\.mdx$/u,
+    workspace: 'app',
+    tests: ['configuration/file/example.test.ts'],
+  },
   { input: /^renovate\.json$/u, workspace: 'app', tests: ['renovate-config.test.ts'] },
+  { input: /^healthcheck\.c$/u, workspace: 'app', tests: ['healthcheck.binary.test.ts'] },
+  // app source scanned by app tests
+  { input: APP_SOURCE, workspace: 'app', tests: ['configuration/index.test.ts'] },
+  {
+    input: /^app\/(registries|triggers|watchers|authentications)\/providers\//u,
+    workspace: 'app',
+    tests: ['registry/provider-tests.test.ts'],
+  },
+  {
+    input: /^app\/api\/.+\.ts$/u,
+    workspace: 'app',
+    tests: ['api/error-response-consistency.test.ts'],
+  },
+  { input: /^app\/agent\/.+\.ts$/u, workspace: 'app', tests: ['approvals/reconcile.test.ts'] },
+  {
+    input: /^app\/watchers\/providers\/docker\/Docker\.ts$/u,
+    workspace: 'app',
+    tests: ['watchers/providers/docker/Docker.structure.test.ts'],
+  },
+  // ui source read by an app test
+  {
+    input: /^ui\/src\/preferences\/index\.ts$/u,
+    workspace: 'app',
+    tests: ['api/preferences.test.ts'],
+  },
+  // files outside ui read by ui tests
+  {
+    input: /^(crowdin\.yml|\.github\/workflows\/i18n-crowdin\.yml)$/u,
+    workspace: 'ui',
+    tests: ['tests/boot/crowdin-config.spec.ts'],
+  },
+  {
+    input: /^apps\/demo\/public\/mockServiceWorker\.js$/u,
+    workspace: 'ui',
+    tests: ['tests/security/mockServiceWorker-origin-check.spec.ts'],
+  },
+  {
+    input: /^app\/triggers\/providers\/trigger-threshold\.ts$/u,
+    workspace: 'ui',
+    tests: ['tests/services/notification-editor.spec.ts'],
+  },
+  // ui source and assets scanned by ui tests
+  { input: UI_LOCALES, workspace: 'ui', tests: ['tests/i18n/'] },
+  {
+    input: UI_SRC_CODE,
+    workspace: 'ui',
+    tests: [
+      'tests/i18n/no-raw-text.spec.ts',
+      'tests/i18n/used-keys-exist.spec.ts',
+      'tests/architecture/',
+      'tests/components/ButtonStandard.spec.ts',
+      'tests/components/ComponentImports.spec.ts',
+      'tests/components/DataTableColumnSizingStandard.spec.ts',
+      'tests/components/StatusPresentationStandard.spec.ts',
+      'tests/components/TypographyStandard.spec.ts',
+      'tests/layouts/rtl-logical-classes.spec.ts',
+      'tests/theme/',
+      'tests/style.spec.ts',
+    ],
+  },
+  {
+    input: /^ui\/src\/(icons\.ts|boot\/icon-bundle\.json)$/u,
+    workspace: 'ui',
+    tests: ['tests/boot/icon-bundle.spec.ts'],
+  },
+  { input: /^ui\/index\.html$/u, workspace: 'ui', tests: ['tests/config/index-html.spec.ts'] },
 ];
 
 // Vitest's default forceRerunTriggers (`**/package.json/**` and
@@ -58,8 +138,8 @@ const ROOT_INPUT_TESTS = [
 const RERUN_TRIGGER_NAME = /^(package\.json|(vitest|vite)\.config\..*)$/u;
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/u;
 
-function rootInputTests(file, workspace) {
-  return ROOT_INPUT_TESTS.filter(
+function guardTests(file, workspace) {
+  return GUARDED_INPUTS.filter(
     (entry) => entry.workspace === workspace && entry.input.test(file),
   ).flatMap((entry) => entry.tests);
 }
@@ -68,7 +148,7 @@ export function classifyChangedFiles(files) {
   const modes = Object.fromEntries(WORKSPACES.map((workspace) => [workspace, 'none']));
   for (const file of files) {
     for (const workspace of WORKSPACES) {
-      if (modes[workspace] === 'none' && rootInputTests(file, workspace).length > 0) {
+      if (modes[workspace] === 'none' && guardTests(file, workspace).length > 0) {
         modes[workspace] = 'related';
       }
     }
@@ -163,7 +243,7 @@ export function planWorkspaceTests(files, workspace, { cwd = process.cwd() } = {
   const related = new Set();
   const run = new Set();
   for (const file of files) {
-    for (const test of rootInputTests(file, workspace)) {
+    for (const test of guardTests(file, workspace)) {
       run.add(test);
     }
     if (!file.startsWith(prefix)) {

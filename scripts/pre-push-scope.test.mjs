@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,7 +15,12 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { classifyChangedFiles, computeScope, planWorkspaceTests } from './pre-push-scope.mjs';
+import {
+  classifyChangedFiles,
+  computeScope,
+  GUARDED_INPUTS,
+  planWorkspaceTests,
+} from './pre-push-scope.mjs';
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(scriptsDir, '..');
@@ -105,6 +111,46 @@ test('classifyChangedFiles maps repo-root files that app tests read to the app w
   assert.equal(classifyChangedFiles(['app/package.json', 'Dockerfile']).app, 'full');
   // The ui vitest setup file is a rerun trigger for every test.
   assert.equal(classifyChangedFiles(['ui/tests/setup.ts']).ui, 'full');
+});
+
+test('classifyChangedFiles maps files that guard tests read outside the module graph', () => {
+  assert.deepEqual(classifyChangedFiles(['healthcheck.c']), { app: 'related', ui: 'none' });
+  assert.deepEqual(
+    classifyChangedFiles(['content/docs/current/configuration/config-file/index.mdx']),
+    { app: 'related', ui: 'none' },
+  );
+  for (const file of ['crowdin.yml', '.github/workflows/i18n-crowdin.yml', 'ui/index.html']) {
+    assert.deepEqual(classifyChangedFiles([file]), { app: 'none', ui: 'related' }, file);
+  }
+  assert.deepEqual(classifyChangedFiles(['ui/src/preferences/index.ts']), {
+    app: 'related',
+    ui: 'related',
+  });
+});
+
+test('planWorkspaceTests names the guard tests behind a changed source file', () => {
+  const plan = (file, workspace) =>
+    planWorkspaceTests([file], workspace, { cwd: join(import.meta.dirname, '..') }).run;
+  assert.deepEqual(plan('healthcheck.c', 'app'), ['healthcheck.binary.test.ts']);
+  assert.deepEqual(plan('app/api/container.ts', 'app'), [
+    'configuration/index.test.ts',
+    'api/error-response-consistency.test.ts',
+  ]);
+  assert.deepEqual(plan('crowdin.yml', 'ui'), ['tests/boot/crowdin-config.spec.ts']);
+  assert.deepEqual(plan('ui/src/locales/fr/common.json', 'ui'), ['tests/i18n/']);
+  assert.ok(plan('ui/src/components/Foo.vue', 'ui').includes('tests/i18n/no-raw-text.spec.ts'));
+  assert.deepEqual(plan('ui/src/locales/fr/common.json', 'app'), []);
+});
+
+test('every guard test named in GUARDED_INPUTS exists', () => {
+  for (const { workspace, tests } of GUARDED_INPUTS) {
+    for (const guard of tests) {
+      assert.ok(
+        existsSync(join(import.meta.dirname, '..', workspace, guard)),
+        `${workspace}/${guard}`,
+      );
+    }
+  }
 });
 
 test('planWorkspaceTests keeps other workspaces and rerun-trigger names out of vitest related', (t) => {

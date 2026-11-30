@@ -10,7 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Changed
 
-- The pre-push hook no longer runs the full app and ui coverage suites. It runs `vitest related` on the files changed since the push target's merge base, only in the workspaces the branch touched (a `package.json` elsewhere in the diff no longer widens it, and root files that app tests read, like `Dockerfile` and `renovate.json`, run their tests), and a package or test-config change in a workspace runs that workspace's whole suite without coverage. CI still runs both full suites with the configured thresholds on every pull request to `main` or `dev/**` and every push to `main`, so the required `Quality: Test & Coverage` check is unchanged. `./scripts/pre-push-coverage.sh` is still there for a full local coverage run and the gap report.
+- The pre-push hook no longer runs the full app and ui coverage suites. It runs `vitest related` on the files changed since the push target's merge base, only in the workspaces the branch touched (a `package.json` elsewhere in the diff no longer widens it, and files that guard tests read with `fs` instead of importing, like `Dockerfile`, `renovate.json`, `healthcheck.c`, `crowdin.yml`, the ui locales and the source trees the static checks scan, run those tests), and a package or test-config change in a workspace runs that workspace's whole suite without coverage. CI still runs both full suites with the configured thresholds on every pull request to `main` or `dev/**` and every push to `main`, so the required `Quality: Test & Coverage` check is unchanged. `./scripts/pre-push-coverage.sh` is still there for a full local coverage run and the gap report.
 
 ## [1.9.0-rc.2] - 2026-11-29
 
