@@ -347,6 +347,55 @@ describe('POST /keys from a session that signed in with a recovery code', () => 
   });
 });
 
+describe('POST /keys from an anonymous principal', () => {
+  const validBody = () => ({
+    pubkeyBase64: generateEd25519RawPubkey().toString('base64'),
+    label: 'agent',
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test('is refused with 403 and the reason, and no key is registered', () => {
+    const res = createMockResponse();
+
+    capturedHandlers.postKeys!(
+      createMockRequest({
+        body: validBody(),
+        principal: { kind: 'anonymous', username: 'anonymous' },
+      }),
+      res,
+    );
+
+    expect(mockSendErrorResponse).toHaveBeenCalledTimes(1);
+    expect(mockSendErrorResponse).toHaveBeenCalledWith(res, 403, {
+      message: 'Anonymous access cannot register agent keys. Sign in as a named user and try again.',
+      details: { reason: 'anonymous-enrollment' },
+    });
+    expect(mockAgentKeys.addKey).not.toHaveBeenCalled();
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  test('is refused before the body is looked at, so a malformed one is the same 403', () => {
+    const res = createMockResponse();
+
+    capturedHandlers.postKeys!(
+      createMockRequest({
+        body: { label: 7 },
+        principal: { kind: 'anonymous', username: 'anonymous' },
+      }),
+      res,
+    );
+
+    expect(mockSendErrorResponse).toHaveBeenCalledWith(
+      res,
+      403,
+      expect.objectContaining({ details: { reason: 'anonymous-enrollment' } }),
+    );
+  });
+});
+
 describe('DELETE /keys/:keyId', () => {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- API key creation and Edge agent key registration now return `403` (`details.reason` is `anonymous-enrollment`) when the request comes from anonymous access, so a credential that outlives a switch to authenticated access needs a named issuer. Listing and revoking are unchanged. If you ran with `DD_ANONYMOUS_AUTH_CONFIRM=true` on an earlier version, review your API keys and Edge agent keys and revoke any you don't recognise.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

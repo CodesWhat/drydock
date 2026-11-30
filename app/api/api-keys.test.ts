@@ -1095,6 +1095,54 @@ describe('revocation', () => {
   });
 });
 
+describe('an anonymous principal', () => {
+  const anonymousRequest = (overrides: Record<string, unknown> = {}) =>
+    createMockRequest({
+      principal: { kind: 'anonymous', username: 'anonymous' },
+      ...overrides,
+    });
+
+  test('cannot mint a key: 403 with the reason, and nothing is stored or audited', () => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      anonymousRequest({ body: { name: 'persist', scopes: ['admin'], expiresAt: null } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(bodyOf(res)).toStrictEqual({
+      error: 'Anonymous access cannot create API keys. Sign in as a named user and try again.',
+      details: { reason: 'anonymous-enrollment' },
+    });
+    expect(apiKeyStore.listApiKeys()).toStrictEqual([]);
+    expect(mockRecordCreated).not.toHaveBeenCalled();
+  });
+
+  test('is refused before the body is looked at, so a malformed one is the same 403', () => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(anonymousRequest({ body: { scopes: 'not-an-array' } }), res);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(bodyOf(res).details).toStrictEqual({ reason: 'anonymous-enrollment' });
+  });
+
+  test('can still list keys and revoke one, so an operator can clean up', () => {
+    const existing = mint('ci', ['read']);
+    const listRes = createMockResponse();
+    handlerFor('get', '/')(anonymousRequest(), listRes);
+    expect(listRes.status).toHaveBeenCalledWith(200);
+
+    const revokeRes = createMockResponse();
+    handlerFor('delete', '/:keyId')(
+      anonymousRequest({ params: { keyId: existing.record.keyId } }),
+      revokeRes,
+    );
+    expect(revokeRes.status).toHaveBeenCalledWith(200);
+  });
+});
+
 describe('principal fallbacks', () => {
   test('attributes a creation with no principal to an unknown user', () => {
     const res = createMockResponse();
