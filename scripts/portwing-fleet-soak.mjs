@@ -38,6 +38,7 @@ const DEFAULTS = {
 const BACKPRESSURE_PAUSE_MS = 3500;
 const BACKPRESSURE_RESUME_WAIT_MS = 20_000;
 const EVICTION_RECONNECT_WAIT_MS = 45_000;
+const EVICTION_REPLACEMENT_WAIT_MS = 30_000;
 
 function fail(message) {
   throw new Error(`fleet-soak: ${message}`);
@@ -492,8 +493,10 @@ async function run() {
   }
   backpressureStream?.cancel?.();
 
-  // Keep the stream paused until a write timeout actually evicts it. Startup
-  // and socket-buffer fill must not consume a fixed pause's writeWait budget.
+  // Keep the stream paused until a write timeout actually evicts it, then
+  // resume so the controller can read the close and release the agent name
+  // for the replacement connection. Startup and socket-buffer fill must not
+  // consume a fixed pause's writeWait budget.
   const slowAgentLog = join(runDirectory, `${slowAgentName}.log`);
   const logOffset = statSync(slowAgentLog).size;
   const reconnectedSlowAgent = await observeSlowConsumerReconnect({
@@ -507,6 +510,7 @@ async function run() {
     hasWriteTimeout: () =>
       observedWriteTimeout(readFileSync(slowAgentLog).subarray(logOffset).toString('utf8')),
     timeoutMs: EVICTION_RECONNECT_WAIT_MS,
+    reconnectTimeoutMs: EVICTION_REPLACEMENT_WAIT_MS,
   });
   evidence.phases.slowConsumerReconnects = reconnectedSlowAgent ? 1 : 0;
   evidence.phases.reconnectsObserved += 1;
