@@ -43,6 +43,12 @@ vi.mock('@/services/portwing-key', () => ({
   revokePortwingKey: vi.fn(),
 }));
 
+vi.mock('@/services/portwing-enrollment', () => ({
+  listPortwingEnrollmentCodes: vi.fn().mockResolvedValue([]),
+  mintPortwingEnrollmentCode: vi.fn(),
+  revokePortwingEnrollmentCode: vi.fn(),
+}));
+
 vi.mock('@/services/log', () => ({
   getLogEntries: vi.fn(),
 }));
@@ -819,13 +825,16 @@ describe('AgentsView', () => {
     expect(wrapper.get('.agent-card-filter').attributes('data-hide-view-toggle')).toBe('false');
   });
 
-  it('toggles the edge agent keys panel', async () => {
+  it('toggles the edge agent keys and enrollment code panels together', async () => {
     const wrapper = await mountAgentsView();
     expect(wrapper.find('[data-testid="edge-keys-panel"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="enrollment-panel"]').exists()).toBe(false);
     await wrapper.get('[data-testid="edge-keys-toggle"]').trigger('click');
     await flushPromises();
     expect(wrapper.find('[data-testid="edge-keys-panel"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="enrollment-panel"]').exists()).toBe(true);
     await wrapper.get('[data-testid="edge-keys-toggle"]').trigger('click');
     expect(wrapper.find('[data-testid="edge-keys-panel"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="enrollment-panel"]').exists()).toBe(false);
   });
 });

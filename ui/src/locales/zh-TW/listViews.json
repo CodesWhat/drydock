@@ -132,7 +132,11 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "代理程式註冊碼已建立",
+      "agent-enroll-code-revoked": "代理程式註冊碼已撤銷",
+      "agent-enroll-code-consumed": "代理程式註冊碼已使用",
+      "agent-enroll-code-expired": "代理程式註冊碼已過期"
     },
     "target": {
       "container": "容器",

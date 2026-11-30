@@ -132,7 +132,11 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Aracı kayıt kodu oluşturuldu",
+      "agent-enroll-code-revoked": "Aracı kayıt kodu iptal edildi",
+      "agent-enroll-code-consumed": "Aracı kayıt kodu kullanıldı",
+      "agent-enroll-code-expired": "Aracı kayıt kodunun süresi doldu"
     },
     "target": {
       "container": "Kapsayıcı",

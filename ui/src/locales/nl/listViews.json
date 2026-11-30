@@ -132,7 +132,11 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Agent-registratiecode aangemaakt",
+      "agent-enroll-code-revoked": "Agent-registratiecode ingetrokken",
+      "agent-enroll-code-consumed": "Agent-registratiecode gebruikt",
+      "agent-enroll-code-expired": "Agent-registratiecode verlopen"
     },
     "target": {
       "container": "Container",

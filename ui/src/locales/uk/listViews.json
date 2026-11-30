@@ -132,7 +132,11 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Код реєстрації агента створено",
+      "agent-enroll-code-revoked": "Код реєстрації агента відкликано",
+      "agent-enroll-code-consumed": "Код реєстрації агента використано",
+      "agent-enroll-code-expired": "Строк дії коду реєстрації агента минув"
     },
     "target": {
       "container": "Контейнер",

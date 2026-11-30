@@ -11,6 +11,7 @@
 import logger from '../../log/index.js';
 import type { Database } from './driver.js';
 import {
+  AGENT_ENROLLMENT_CODES_SQL,
   AUDIT_ACTOR_ROLE_SQL,
   AUDIT_ACTOR_SQL,
   INITIAL_SCHEMA_SQL,
@@ -67,6 +68,9 @@ export const UI_PREFERENCES_REVISION_MIGRATION_VERSION = 17;
 
 /** Nullable audit.actor_role column (RBAC audit attribution of the acting role). */
 export const AUDIT_ACTOR_ROLE_MIGRATION_VERSION = 18;
+
+/** Admin-minted Portwing edge enrollment codes (dd:enroll controller side). */
+export const AGENT_ENROLLMENT_CODES_MIGRATION_VERSION = 19;
 
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -272,6 +276,11 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
     version: AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
     note: 'add audit.actor_role (RBAC audit attribution of the acting role)',
     sql: AUDIT_ACTOR_ROLE_SQL,
+  },
+  {
+    version: AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
+    note: 'add agent_enrollment_codes for single-use Portwing edge enrollment (dd:enroll)',
+    sql: AGENT_ENROLLMENT_CODES_SQL,
   },
 ];
 

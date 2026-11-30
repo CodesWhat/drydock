@@ -37,7 +37,29 @@ export function normalizeControllerUrl(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
 
-export function buildDockerRunSnippet(controllerUrl: string, agentName: string): string {
+/** True for an `http://` or `ws://` controller URL, which carries an enrollment code in clear. */
+export function isPlaintextControllerUrl(url: string): boolean {
+  return /^(?:http|ws):\/\//i.test(url.trim());
+}
+
+export interface SnippetOptions {
+  /**
+   * A freshly minted enrollment code. The snippet then lets the agent generate
+   * its own key on first start instead of mounting a pre-registered one.
+   */
+  enrollCode?: string;
+}
+
+/** The agent refuses to enroll over a plaintext URL unless both of these are set. */
+const INSECURE_ENROLL_ENV = ['ALLOW_INSECURE_EDGE_URL=true', 'ALLOW_INSECURE_ENROLLMENT=true'];
+
+export function buildDockerRunSnippet(
+  controllerUrl: string,
+  agentName: string,
+  options: SnippetOptions = {},
+): string {
+  const { enrollCode } = options;
+  const insecure = enrollCode !== undefined && isPlaintextControllerUrl(controllerUrl);
   return [
     'docker run -d \\',
     '  --name portwing \\',
@@ -51,15 +73,26 @@ export function buildDockerRunSnippet(controllerUrl: string, agentName: string):
     '  -v /var/run/docker.sock:/var/run/docker.sock:ro \\',
     '  -v portwing-stacks:/data/stacks \\',
     '  -v portwing-state:/data/credentials \\',
-    '  -v "$PWD/portwing_ed25519.pem:/run/secrets/portwing_key:ro" \\',
+    ...(enrollCode === undefined
+      ? ['  -v "$PWD/portwing_ed25519.pem:/run/secrets/portwing_key:ro" \\']
+      : []),
     `  -e DRYDOCK_URL=${shellQuote(normalizeControllerUrl(controllerUrl))} \\`,
-    '  -e PRIVATE_KEY_FILE=/run/secrets/portwing_key \\',
+    ...(enrollCode === undefined
+      ? ['  -e PRIVATE_KEY_FILE=/run/secrets/portwing_key \\']
+      : [`  -e ENROLL_CODE=${shellQuote(enrollCode)} \\`]),
+    ...(insecure ? INSECURE_ENROLL_ENV.map((entry) => `  -e ${entry} \\`) : []),
     `  -e AGENT_NAME=${shellQuote(agentName)} \\`,
     `  ${PORTWING_IMAGE}`,
   ].join('\n');
 }
 
-export function buildComposeSnippet(controllerUrl: string, agentName: string): string {
+export function buildComposeSnippet(
+  controllerUrl: string,
+  agentName: string,
+  options: SnippetOptions = {},
+): string {
+  const { enrollCode } = options;
+  const insecure = enrollCode !== undefined && isPlaintextControllerUrl(controllerUrl);
   return [
     'services:',
     '  portwing:',
@@ -81,14 +114,21 @@ export function buildComposeSnippet(controllerUrl: string, agentName: string): s
     '      - portwing-state:/data/credentials',
     '    environment:',
     `      - DRYDOCK_URL=${JSON.stringify(normalizeControllerUrl(controllerUrl)).slice(1, -1)}`,
-    '      - PRIVATE_KEY_FILE=/run/secrets/portwing_key',
+    ...(enrollCode === undefined
+      ? ['      - PRIVATE_KEY_FILE=/run/secrets/portwing_key']
+      : [`      - ENROLL_CODE=${JSON.stringify(enrollCode).slice(1, -1)}`]),
+    ...(insecure ? INSECURE_ENROLL_ENV.map((entry) => `      - ${entry}`) : []),
     `      - AGENT_NAME=${JSON.stringify(agentName).slice(1, -1)}`,
-    '    secrets:',
-    '      - portwing_key',
-    '',
-    'secrets:',
-    '  portwing_key:',
-    '    file: ./portwing_ed25519.pem',
+    ...(enrollCode === undefined
+      ? [
+          '    secrets:',
+          '      - portwing_key',
+          '',
+          'secrets:',
+          '  portwing_key:',
+          '    file: ./portwing_ed25519.pem',
+        ]
+      : []),
     '',
     'volumes:',
     '  portwing-stacks:',

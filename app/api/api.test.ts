@@ -118,6 +118,7 @@ vi.mock('../configuration/index.js', async (importOriginal) => {
   };
 });
 vi.mock('./portwing', mockInit);
+vi.mock('./portwing-enrollment-codes', mockInit);
 vi.mock('./totp-factor', mockInit);
 
 describe('API Router', () => {
@@ -687,6 +688,8 @@ describe('API Router', () => {
     const useCalls = isolatedRouter.use.mock.calls;
     const portwingMount = useCalls.find((c) => c[0] === '/portwing');
     expect(portwingMount).toBeDefined();
+    const enrollmentMount = useCalls.find((c) => c[0] === '/portwing/enrollment-codes');
+    expect(enrollmentMount).toBeDefined();
   });
 
   test('should not mount /portwing router when DD_EXPERIMENTAL_PORTWING is disabled', async () => {
@@ -699,5 +702,6 @@ describe('API Router', () => {
     const useCalls = isolatedRouter.use.mock.calls;
     const portwingMount = useCalls.find((c) => c[0] === '/portwing');
     expect(portwingMount).toBeUndefined();
+    expect(useCalls.find((c) => c[0] === '/portwing/enrollment-codes')).toBeUndefined();
   });
 });

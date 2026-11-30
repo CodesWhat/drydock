@@ -36,6 +36,7 @@ import { withRouteScopes } from './openapi-scopes.js';
 import * as operationRouter from './operation.js';
 import { createOuterApiRateLimitKeyGenerator } from './outer-api-rate-limit-key.js';
 import * as portwingRouter from './portwing.js';
+import * as portwingEnrollmentCodesRouter from './portwing-enrollment-codes.js';
 import * as preferencesRouter from './preferences.js';
 import * as previewRouter from './preview.js';
 import { getPrincipal } from './principal.js';
@@ -287,6 +288,7 @@ export function init(): express.Router {
   // default after edge graduation and can be disabled explicitly for emergency
   // rollback with DD_EXPERIMENTAL_PORTWING=false.
   if (getExperimentalPortwingEnabled()) {
+    mountRouter(router, '/portwing/enrollment-codes', portwingEnrollmentCodesRouter.init());
     mountRouter(router, '/portwing', portwingRouter.init());
   }
 

@@ -132,7 +132,11 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "エージェント登録コードを作成",
+      "agent-enroll-code-revoked": "エージェント登録コードを無効化",
+      "agent-enroll-code-consumed": "エージェント登録コードを使用",
+      "agent-enroll-code-expired": "エージェント登録コードの期限切れ"
     },
     "target": {
       "container": "コンテナ",

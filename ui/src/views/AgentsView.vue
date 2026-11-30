@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { ROUTES } from '../router/routes';
 import AgentEdgeKeysPanel from '../components/agents/AgentEdgeKeysPanel.vue';
+import AgentEnrollmentCodesPanel from '../components/agents/AgentEnrollmentCodesPanel.vue';
 import AgentDetailConfigTab from '../components/agents/AgentDetailConfigTab.vue';
 import AgentDetailLogsTab from '../components/agents/AgentDetailLogsTab.vue';
 import AgentDetailOverviewTab from '../components/agents/AgentDetailOverviewTab.vue';
@@ -720,6 +721,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
             {{ showEdgeKeys ? t('agentsView.edgeKeys.hide') : t('agentsView.edgeKeys.toggle') }}
           </AppButton>
           <AgentEdgeKeysPanel v-if="showEdgeKeys" />
+          <AgentEnrollmentCodesPanel v-if="showEdgeKeys" />
 
     <template #panel>
         <!-- Detail panel -->

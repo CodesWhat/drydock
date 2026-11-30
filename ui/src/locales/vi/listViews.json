@@ -132,7 +132,11 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Đã tạo mã đăng ký agent",
+      "agent-enroll-code-revoked": "Đã thu hồi mã đăng ký agent",
+      "agent-enroll-code-consumed": "Đã dùng mã đăng ký agent",
+      "agent-enroll-code-expired": "Mã đăng ký agent đã hết hạn"
     },
     "target": {
       "container": "Container",

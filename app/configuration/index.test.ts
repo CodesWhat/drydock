@@ -3791,6 +3791,30 @@ describe('replaceSecrets – secret file hardening', () => {
   });
 });
 
+describe.each([
+  ['getPortwingAllowInsecureEnrollment', 'DD_PORTWING_ALLOW_INSECURE_ENROLLMENT'],
+  ['getPortwingAllowInsecureEdgeUrl', 'DD_PORTWING_ALLOW_INSECURE_EDGE_URL'],
+] as const)('%s', (getter, envName) => {
+  afterEach(() => {
+    delete configuration.ddEnvVars[envName];
+  });
+
+  test('defaults to false', () => {
+    delete configuration.ddEnvVars[envName];
+    expect(configuration[getter]()).toBe(false);
+  });
+
+  test.each(['true', ' TRUE '])('is true for %j', (value) => {
+    configuration.ddEnvVars[envName] = value;
+    expect(configuration[getter]()).toBe(true);
+  });
+
+  test.each(['false', '1', 'yes', ''])('is false for %j', (value) => {
+    configuration.ddEnvVars[envName] = value;
+    expect(configuration[getter]()).toBe(false);
+  });
+});
+
 describe('getPortwingAuthorizedKeysPath', () => {
   // The only other exercise of this getter (store/index.test.ts) mocks it
   // rather than calling through, so it's otherwise uncovered when this file

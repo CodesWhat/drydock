@@ -558,3 +558,31 @@ CREATE INDEX audit_actor_timestamp ON audit(actor, timestamp_ms DESC);
 export const AUDIT_ACTOR_ROLE_SQL = `
 ALTER TABLE audit ADD COLUMN actor_role TEXT;
 `;
+
+/**
+ * Migration 19: admin-minted Portwing edge enrollment codes (`dd:enroll`).
+ *
+ * `code_hash` is base64(sha256(secret half of the code)); the plaintext exists
+ * once, in the response that minted it. `consumed_*` records which key and agent
+ * name used the code so a spent row stays readable as an audit trail, and
+ * `expiry_recorded_at` marks the expiry audit row as written so each lapsed code
+ * is audited exactly once.
+ */
+export const AGENT_ENROLLMENT_CODES_SQL = `
+CREATE TABLE agent_enrollment_codes (
+  code_id            TEXT PRIMARY KEY,
+  code_hash          TEXT NOT NULL,
+  label              TEXT NOT NULL,
+  created_at         TEXT NOT NULL,
+  created_by         TEXT NOT NULL,
+  expires_at         TEXT NOT NULL,
+  revoked_at         TEXT,
+  revoked_by         TEXT,
+  consumed_at        TEXT,
+  consumed_key_id    TEXT,
+  consumed_agent_name TEXT,
+  expiry_recorded_at TEXT
+) STRICT;
+
+CREATE INDEX agent_enrollment_codes_expires_at ON agent_enrollment_codes(expires_at);
+`;
