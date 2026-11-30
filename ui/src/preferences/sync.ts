@@ -7,6 +7,7 @@ import {
 } from '../services/preferences';
 import { errorMessage } from '../utils/error';
 import { applyFontSize } from './font-size';
+import { mergePreferences, sameValue } from './merge';
 import { migrate } from './migrate';
 import { applyRadius } from './radius';
 import type { PreferencesSchema } from './schema';
@@ -39,45 +40,11 @@ let syncSessionId = 0;
 // moved on (a retried PATCH whose response was lost, an edit on another device).
 let knownRevision = 0;
 // The server document as of knownRevision. It is the common ancestor for the
-// section-level merge after a stale write.
+// field-level merge after a stale write.
 let serverBase: PreferencesSchema | undefined;
 
 function snapshotPreferences(): PreferencesSchema {
   return JSON.parse(JSON.stringify(preferences));
-}
-
-function sameValue(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
-/**
- * Three-way merge by top-level section. A section edited only here keeps the
- * local value, a section edited on the server (or on both sides) takes the
- * server value. Without a base (an edit made before hydration finished, or
- * after it failed) nothing can be attributed to either side, and the pending
- * local edit is the one thing known to be wanted, so the local blob wins, as
- * it did before writes carried a revision.
- */
-function mergeSections(
-  base: PreferencesSchema | undefined,
-  local: PreferencesSchema,
-  server: PreferencesSchema,
-): PreferencesSchema {
-  if (!base) {
-    return local;
-  }
-  const merged: Record<string, unknown> = { ...server };
-  const baseRecord = base as unknown as Record<string, unknown>;
-  const localRecord = local as unknown as Record<string, unknown>;
-  const serverRecord = server as unknown as Record<string, unknown>;
-  for (const key of Object.keys(serverRecord)) {
-    const editedLocally = !sameValue(localRecord[key], baseRecord[key]);
-    const editedOnServer = !sameValue(serverRecord[key], baseRecord[key]);
-    if (editedLocally && !editedOnServer) {
-      merged[key] = localRecord[key];
-    }
-  }
-  return merged as unknown as PreferencesSchema;
 }
 
 /**
@@ -270,8 +237,8 @@ function clearSyncFlushTimer(): void {
 
 /**
  * A write made against an older revision was refused. Re-fetch the server
- * document, merge by section (this device's own edits survive unless the server
- * changed the same section), adopt the new revision, and re-queue whatever the
+ * document, merge by field (this device's own edits survive unless the server
+ * changed the same field), adopt the new revision, and re-queue whatever the
  * server doesn't have yet.
  */
 async function resolveRevisionConflict(writingSessionId: number): Promise<void> {
@@ -292,7 +259,7 @@ async function resolveRevisionConflict(writingSessionId: number): Promise<void> 
     queueRetryWrite();
     return;
   }
-  const merged = mergeSections(serverBase, snapshotPreferences(), server);
+  const merged = mergePreferences(serverBase, snapshotPreferences(), server);
   await applyServerMerge(merged);
   serverBase = structuredClone(server);
   if (!sameValue(merged, server)) {
