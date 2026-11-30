@@ -12,6 +12,9 @@ vi.mock('../../log/index.js', () => ({
   },
 }));
 
+import Acr from '../../registries/providers/acr/Acr.js';
+import Ecr from '../../registries/providers/ecr/Ecr.js';
+import Harbor from '../../registries/providers/harbor/Harbor.js';
 import {
   findContainersForImageReferences,
   runRegistryWebhookDispatch,
@@ -239,6 +242,13 @@ describe('findContainersForImageReferences', () => {
       harborContainer,
     ] as any[];
     const ids = (matches: Array<{ id: string }>) => matches.map((container) => container.id);
+    // Registry components as the registry state holds them: real match()
+    // semantics, keyed by component id.
+    const registries = {
+      'acr.main': typed(new Acr(), 'acr'),
+      'ecr.main': typed(new Ecr(), 'ecr'),
+      'harbor.main': configuredHarbor('https://harbor.example.com:8443'),
+    } as any;
 
     test('equal repository paths on another registry are not matched without a provider', () => {
       expect(ids(findContainersForImageReferences(all, [{ image: 'acme/app', tag: '1' }]))).toEqual(
@@ -269,13 +279,27 @@ describe('findContainersForImageReferences', () => {
 
     test('an ACR webhook reaches azurecr.io registries only', () => {
       expect(
-        ids(findContainersForImageReferences(all, [{ image: 'acme/app', tag: '1' }], 'acr')),
+        ids(
+          findContainersForImageReferences(
+            all,
+            [{ image: 'acme/app', tag: '1' }],
+            'acr',
+            registries,
+          ),
+        ),
       ).toEqual(['acr']);
     });
 
     test('an ECR webhook reaches AWS registries only', () => {
       expect(
-        ids(findContainersForImageReferences(all, [{ image: 'acme/app', tag: '1' }], 'ecr')),
+        ids(
+          findContainersForImageReferences(
+            all,
+            [{ image: 'acme/app', tag: '1' }],
+            'ecr',
+            registries,
+          ),
+        ),
       ).toEqual(['ecr']);
       const publicGallery = createContainer({
         id: 'gallery',
@@ -287,6 +311,7 @@ describe('findContainersForImageReferences', () => {
             [publicGallery as any],
             [{ image: 'acme/app', tag: '1' }],
             'ecr',
+            registries,
           ),
         ),
       ).toEqual(['gallery']);
@@ -294,7 +319,14 @@ describe('findContainersForImageReferences', () => {
 
     test('a Harbor webhook reaches self-hosted registries, not the public providers', () => {
       expect(
-        ids(findContainersForImageReferences(all, [{ image: 'acme/app', tag: '1' }], 'harbor')),
+        ids(
+          findContainersForImageReferences(
+            all,
+            [{ image: 'acme/app', tag: '1' }],
+            'harbor',
+            registries,
+          ),
+        ),
       ).toEqual(['harbor']);
     });
 
@@ -307,7 +339,9 @@ describe('findContainersForImageReferences', () => {
       ['ecr', 'myreg.azurecr.io/acme/app'],
       ['harbor', 'ghcr.io/acme/app'],
     ] as const)('a %s webhook claiming %s is dropped', (provider, image) => {
-      expect(findContainersForImageReferences(all, [{ image, tag: '1' }], provider)).toEqual([]);
+      expect(
+        findContainersForImageReferences(all, [{ image, tag: '1' }], provider, registries),
+      ).toEqual([]);
     });
 
     test('an explicit host inside the provider policy is honoured', () => {
@@ -317,6 +351,7 @@ describe('findContainersForImageReferences', () => {
             all,
             [{ image: 'myreg.azurecr.io/acme/app', tag: '1' }],
             'acr',
+            registries,
           ),
         ),
       ).toEqual(['acr']);
@@ -326,9 +361,75 @@ describe('findContainersForImageReferences', () => {
             all,
             [{ image: 'harbor.example.com:8443/acme/app', tag: '1' }],
             'harbor',
+            registries,
           ),
         ),
       ).toEqual(['harbor']);
+    });
+
+    test('an unqualified Harbor payload never reaches hosted registries outside the configured Harbor', () => {
+      const hosted = [
+        ['lscr', 'https://lscr.io/v2', 'linuxserver/app'],
+        ['gcr', 'https://gcr.io/v2', 'acme/app'],
+        ['gar', 'https://us-docker.pkg.dev/v2', 'acme/app'],
+        ['gitlab', 'https://registry.gitlab.com/v2', 'acme/app'],
+        ['ibm', 'https://us.icr.io/v2', 'acme/app'],
+      ].map(([id, url, name]) => createContainer({ id, image: imageOn(url, name) }));
+      expect(
+        findContainersForImageReferences(
+          [...hosted, harborContainer] as any[],
+          [
+            { image: 'linuxserver/app', tag: '1' },
+            { image: 'acme/app', tag: '1' },
+          ],
+          'harbor',
+          registries,
+        ).map((container) => container.id),
+      ).toEqual(['harbor']);
+    });
+
+    test('a Harbor webhook reaches nothing when no Harbor registry is configured', () => {
+      expect(
+        findContainersForImageReferences(
+          all,
+          [{ image: 'acme/app', tag: '1' }],
+          'harbor',
+          {} as any,
+        ),
+      ).toEqual([]);
+      expect(
+        findContainersForImageReferences(all, [{ image: 'acme/app', tag: '1' }], 'harbor'),
+      ).toEqual([]);
+    });
+
+    test('an ACR or ECR webhook reaches nothing without a configured component of its own type', () => {
+      const references = [{ image: 'acme/app', tag: '1' }];
+      expect(
+        findContainersForImageReferences(all, references, 'acr', {
+          'ecr.main': typed(new Ecr(), 'ecr'),
+        } as any),
+      ).toEqual([]);
+      expect(
+        findContainersForImageReferences(all, references, 'ecr', {
+          'acr.main': typed(new Acr(), 'acr'),
+        } as any),
+      ).toEqual([]);
+      expect(findContainersForImageReferences(all, references, 'acr', {} as any)).toEqual([]);
+      expect(findContainersForImageReferences(all, references, 'ecr')).toEqual([]);
+    });
+
+    test('a component whose match throws serves nothing', () => {
+      expect(
+        findContainersForImageReferences(all, [{ image: 'acme/app', tag: '1' }], 'harbor', {
+          'harbor.main': {
+            type: 'harbor',
+            match: () => {
+              throw new Error('boom');
+            },
+          },
+          'harbor.noop': { type: 'harbor' },
+        } as any),
+      ).toEqual([]);
     });
 
     test('a port mismatch on the same host does not match', () => {
@@ -337,6 +438,7 @@ describe('findContainersForImageReferences', () => {
           all,
           [{ image: 'harbor.example.com:9000/acme/app', tag: '1' }],
           'harbor',
+          registries,
         ),
       ).toEqual([]);
     });
@@ -367,6 +469,18 @@ describe('findContainersForImageReferences', () => {
     });
   });
 });
+
+function typed<T extends { type: string }>(component: T, type: string): T {
+  component.type = type;
+  return component;
+}
+
+function configuredHarbor(url: string) {
+  const harbor = new Harbor();
+  harbor.type = 'harbor';
+  harbor.configuration = { url } as any;
+  return harbor;
+}
 
 function imageOn(url: string, name: string) {
   return { registry: { url }, name, tag: { value: '1.0.0' } };
@@ -450,6 +564,31 @@ describe('runRegistryWebhookDispatch', () => {
 
     expect(watcher.watchContainer).toHaveBeenCalledTimes(1);
     expect(watcher.watchContainer).toHaveBeenCalledWith(hubContainer);
+    expect(result.containersMatched).toBe(1);
+  });
+
+  test('passes the configured registries through to origin matching', async () => {
+    const harbor = createContainer({
+      id: 'harbor',
+      image: imageOn('https://harbor.example.com:8443', 'acme/app'),
+    });
+    const lscr = createContainer({
+      id: 'lscr',
+      image: imageOn('https://lscr.io/v2', 'acme/app'),
+    });
+    const watcher = { watchContainer: vi.fn().mockResolvedValue(undefined) };
+
+    const result = await runRegistryWebhookDispatch({
+      references: [{ image: 'acme/app', tag: 'latest' }],
+      provider: 'harbor',
+      registries: { 'harbor.main': configuredHarbor('https://harbor.example.com:8443') } as any,
+      containers: [harbor as any, lscr as any],
+      watchers: { 'docker.local': watcher as any },
+      markContainerFresh: vi.fn(),
+    });
+
+    expect(watcher.watchContainer).toHaveBeenCalledTimes(1);
+    expect(watcher.watchContainer).toHaveBeenCalledWith(harbor);
     expect(result.containersMatched).toBe(1);
   });
 

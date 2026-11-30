@@ -14,32 +14,58 @@ interface ProviderHostPolicy {
   allows: (host: string) => boolean;
 }
 
-const isAwsRegistryHost = (host: string) =>
-  host === 'public.ecr.aws' ||
-  host.endsWith('.amazonaws.com') ||
-  host.endsWith('.amazonaws.com.cn');
+/** The part of a registry component the origin policy relies on. */
+export interface RegistryOriginComponent {
+  type?: string;
+  match?: (image: { registry: { url: string } }) => boolean;
+}
 
+export type RegistryOriginComponents = Record<string, RegistryOriginComponent>;
+
+/** Providers whose own host is fixed, so the policy needs no configured registry. */
 const HOSTED_PROVIDER_POLICIES = {
   dockerhub: { defaultHost: DOCKER_HUB_HOST, allows: (host) => host === DOCKER_HUB_HOST },
   ghcr: { defaultHost: 'ghcr.io', allows: (host) => host === 'ghcr.io' },
   quay: { defaultHost: 'quay.io', allows: (host) => host === 'quay.io' },
-  acr: { allows: (host) => host.endsWith('.azurecr.io') },
-  ecr: { allows: isAwsRegistryHost },
 } satisfies Record<string, ProviderHostPolicy>;
+
+/** Providers that cover whichever registries the operator configured a component for. */
+type ConfiguredProvider = Exclude<RegistryWebhookProvider, keyof typeof HOSTED_PROVIDER_POLICIES>;
+const CONFIGURED_PROVIDERS: readonly ConfiguredProvider[] = ['acr', 'ecr', 'harbor'];
+
+function componentServesHost(component: RegistryOriginComponent, host: string): boolean {
+  if (typeof component.match !== 'function') {
+    return false;
+  }
+  try {
+    // Containers store the provider-normalized registry URL, so ask in that form.
+    return component.match({ registry: { url: `https://${host}/v2` } }) === true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * A webhook credential is issued for one registry provider, so a payload it
- * authenticates can only name repositories on that provider's registries.
- * Harbor is self-hosted and says nothing about its host, so it covers every
- * registry that no hosted provider owns.
+ * authenticates can only name repositories on that provider's registries. Hub,
+ * GHCR and Quay each own one host. ACR, ECR and Harbor span many hosts, and a
+ * Harbor payload does not even name its own, so they cover exactly the hosts
+ * of the registry components of that type the operator configured. A host
+ * family or a catch-all would let one provider's credential refresh another
+ * registry's containers.
  */
-const PROVIDER_HOST_POLICIES: Record<RegistryWebhookProvider, ProviderHostPolicy> = {
-  ...HOSTED_PROVIDER_POLICIES,
-  harbor: {
-    allows: (host) =>
-      !Object.values(HOSTED_PROVIDER_POLICIES).some((policy) => policy.allows(host)),
-  },
-};
+function getProviderHostPolicy(
+  provider: RegistryWebhookProvider,
+  registries: RegistryOriginComponents | undefined,
+): ProviderHostPolicy {
+  if (!CONFIGURED_PROVIDERS.includes(provider as ConfiguredProvider)) {
+    return HOSTED_PROVIDER_POLICIES[provider as keyof typeof HOSTED_PROVIDER_POLICIES];
+  }
+  const components = Object.values(registries ?? {}).filter(
+    (component) => component?.type === provider,
+  );
+  return { allows: (host) => components.some((component) => componentServesHost(component, host)) };
+}
 
 /** Canonical `host[:port]` of a registry URL or bare host, with Docker Hub aliases folded together. */
 function normalizeRegistryHost(value: string): string | undefined {
@@ -77,9 +103,8 @@ function stripTagAndDigest(image: string): string {
 
 function canonicalizeReference(
   reference: RegistryWebhookReference,
-  provider: RegistryWebhookProvider | undefined,
+  policy: ProviderHostPolicy | undefined,
 ): CanonicalReference | undefined {
-  const policy = provider ? PROVIDER_HOST_POLICIES[provider] : undefined;
   const segments = stripTagAndDigest(reference.image.trim().toLowerCase()).split('/');
   const hasExplicitHost = segments.length > 1 && looksLikeRegistryHost(segments[0]);
 
@@ -138,19 +163,22 @@ function referenceMatchesImage(
  * Match stored containers to webhook references by registry origin and
  * repository path. A reference only matches an image on the same registry, so
  * an equal path on another registry is never refreshed. With a `provider`, the
- * reference is also limited to that provider's registries.
+ * reference is also limited to that provider's registries, which for ACR, ECR
+ * and Harbor means the configured `registries` components of that type.
  */
 export function findContainersForImageReferences(
   containers: Container[],
   references: RegistryWebhookReference[],
   provider?: RegistryWebhookProvider,
+  registries?: RegistryOriginComponents,
 ): Container[] {
   if (containers.length === 0 || references.length === 0) {
     return [];
   }
 
+  const policy = provider ? getProviderHostPolicy(provider, registries) : undefined;
   const canonicalReferences = references
-    .map((reference) => canonicalizeReference(reference, provider))
+    .map((reference) => canonicalizeReference(reference, policy))
     .filter((reference): reference is CanonicalReference => reference !== undefined);
 
   const matchedContainers = new Map<string, Container>();

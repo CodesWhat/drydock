@@ -48,6 +48,7 @@ const {
         watchContainer: vi.fn().mockResolvedValue(undefined),
       },
     },
+    registry: {},
     trigger: {},
   })),
 }));
@@ -259,6 +260,7 @@ describe('api/webhooks/registry', () => {
       expect.objectContaining({
         references: [{ image: 'library/nginx', tag: 'latest' }],
         provider: 'dockerhub',
+        registries: {},
         containers: expect.any(Array),
         watchers: expect.any(Object),
         markContainerFresh: markContainerFreshForScheduledPollSkip,

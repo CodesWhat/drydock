@@ -95,11 +95,13 @@ async function processRegistryWebhook(req: Request, res: Response, expectedProvi
     return;
   }
 
+  const registryState = registry.getState();
   const dispatchResult = await runRegistryWebhookDispatch({
     references: parseResult.references,
     provider: parseResult.provider,
+    registries: registryState.registry,
     containers: storeContainer.getContainers({}),
-    watchers: registry.getState().watcher,
+    watchers: registryState.watcher,
     markContainerFresh: markContainerFreshForScheduledPollSkip,
   });
 

@@ -5,6 +5,7 @@ import { getErrorMessage } from '../../util/error.js';
 import type { RegistryWebhookReference } from './parsers/types.js';
 import {
   findContainersForImageReferences,
+  type RegistryOriginComponents,
   type RegistryWebhookProvider,
 } from './registry-origin.js';
 
@@ -25,6 +26,7 @@ export interface RegistryWebhookDispatchResult {
 interface RunRegistryWebhookDispatchInput {
   references: RegistryWebhookReference[];
   provider?: RegistryWebhookProvider;
+  registries?: RegistryOriginComponents;
   containers: Container[];
   watchers: Record<string, RegistryWebhookWatcher>;
   markContainerFresh: (containerId: string) => void;
@@ -43,11 +45,17 @@ function resolveWatcherIdForContainer(container: Container): string {
 export async function runRegistryWebhookDispatch({
   references,
   provider,
+  registries,
   containers,
   watchers,
   markContainerFresh,
 }: RunRegistryWebhookDispatchInput): Promise<RegistryWebhookDispatchResult> {
-  const matchingContainers = findContainersForImageReferences(containers, references, provider);
+  const matchingContainers = findContainersForImageReferences(
+    containers,
+    references,
+    provider,
+    registries,
+  );
 
   let checksTriggered = 0;
   let checksFailed = 0;

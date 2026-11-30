@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import Acr from '../../registries/providers/acr/Acr.js';
+import Docr from '../../registries/providers/docr/Docr.js';
+import Ecr from '../../registries/providers/ecr/Ecr.js';
 import {
   _resetContainerScanStateForTesting,
   beginContainerScan,
@@ -696,6 +698,34 @@ describe('resolveContainerRegistryAuth', () => {
     await expect(
       resolveContainerRegistryAuth(container, { 'acr.prod': acr }, deps()),
     ).resolves.toBeUndefined();
+  });
+
+  test.each([
+    ['https://123456789012.dkr.ecr.us-east-1.amazonaws.com/v2', true],
+    ['https://evil.example/x.123456789012.dkr.ecr.us-east-1.amazonaws.com', false],
+    ['https://evil.example/?123456789012.dkr.ecr.us-east-1.amazonaws.com', false],
+  ])('ECR credential for stored url %s is handed over: %s', async (url, expected) => {
+    const ecr = new Ecr();
+    vi.spyOn(ecr, 'getAuthPull').mockResolvedValue({ username: 'AWS', password: 'secret' });
+    const container = makeContainer({ name: 'ecr.private', url });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { 'ecr.private': ecr }, deps()),
+    ).resolves.toEqual(expected ? { username: 'AWS', password: 'secret' } : undefined);
+  });
+
+  test('Docr keeps its credential for the stored, provider-normalized registry URL', async () => {
+    const docr = new Docr();
+    docr.configuration = { url: 'https://registry.digitalocean.com' } as never;
+    vi.spyOn(docr, 'getAuthPull').mockResolvedValue({ username: 'doctl', password: 'secret' });
+    const container = makeContainer({
+      name: 'docr.private',
+      url: 'https://registry.digitalocean.com/v2',
+    });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { 'docr.private': docr }, deps()),
+    ).resolves.toEqual({ username: 'doctl', password: 'secret' });
   });
 
   test('withholds the credential when the component cannot report which registry it serves', async () => {
