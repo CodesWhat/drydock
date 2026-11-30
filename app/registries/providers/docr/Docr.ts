@@ -39,14 +39,7 @@ class Docr extends Custom<DocrRegistryConfiguration> {
   }
 
   match(image) {
-    const url = image?.registry?.url;
-    if (typeof url !== 'string') {
-      return false;
-    }
-    return (
-      url === 'registry.digitalocean.com' ||
-      (url.endsWith('.registry.digitalocean.com') && /^[a-zA-Z0-9.-]+$/.test(url))
-    );
+    return this.matchRegistryHost(image, 'registry.digitalocean.com');
   }
 }
 

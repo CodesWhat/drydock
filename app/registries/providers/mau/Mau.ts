@@ -50,13 +50,7 @@ class Mau extends Gitlab<MauRegistryConfiguration> {
    * @returns {boolean}
    */
   match(image) {
-    const url = image?.registry?.url;
-    if (typeof url !== 'string') {
-      return false;
-    }
-    return (
-      url === 'dock.mau.dev' || (url.endsWith('.dock.mau.dev') && /^[a-zA-Z0-9.-]+$/.test(url))
-    );
+    return this.matchRegistryHost(image, 'dock.mau.dev');
   }
 
   /**

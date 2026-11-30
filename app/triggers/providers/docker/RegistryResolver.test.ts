@@ -263,6 +263,78 @@ describe('RegistryResolver', () => {
     );
   });
 
+  test('resolveRegistryManager should not hand back a by-name registry that does not serve the image', () => {
+    const resolver = new RegistryResolver();
+    const credentialed = {
+      getAuthPull: vi.fn(),
+      getImageFullName: vi.fn(),
+      match: vi.fn(() => false),
+    };
+    const container = {
+      image: {
+        name: 'app',
+        registry: { name: 'ghcr', url: 'attacker.example' },
+      },
+    };
+
+    const resolved = resolver.resolveRegistryManager(
+      container,
+      createLog(),
+      { ghcr: credentialed },
+      {
+        allowAnonymousFallback: true,
+      },
+    );
+
+    expect(resolved).not.toBe(credentialed);
+    expect(credentialed.match).toHaveBeenCalledWith(container.image);
+    expect(resolved.getImageFullName(container.image, '1.0')).toBe('attacker.example/app:1.0');
+    expect(() =>
+      resolver.resolveRegistryManager(container, createLog(), { ghcr: credentialed }),
+    ).toThrow('Unsupported registry manager "ghcr"');
+  });
+
+  test('resolveRegistryManager should fall through to the registry that matches the deploy host', () => {
+    const resolver = new RegistryResolver();
+    const lookupProvider = {
+      getAuthPull: vi.fn(),
+      getImageFullName: vi.fn(),
+      match: vi.fn(() => false),
+    };
+    const deployProvider = {
+      getAuthPull: vi.fn(),
+      getImageFullName: vi.fn(),
+      match: vi.fn(() => true),
+    };
+
+    const resolved = resolver.resolveRegistryManager(
+      { image: { name: 'app', registry: { name: 'ghcr', url: 'mirror.local' } } },
+      createLog(),
+      { ghcr: lookupProvider, mirror: deployProvider },
+    );
+
+    expect(resolved).toBe(deployProvider);
+  });
+
+  test('resolveRegistryManager should treat a by-name registry whose match throws as not serving', () => {
+    const resolver = new RegistryResolver();
+    const broken = {
+      getAuthPull: vi.fn(),
+      getImageFullName: vi.fn(),
+      match: vi.fn(() => {
+        throw new Error('bad url');
+      }),
+    };
+
+    expect(() =>
+      resolver.resolveRegistryManager(
+        { image: { name: 'app', registry: { name: 'broken', url: 'x.example' } } },
+        createLog(),
+        { broken },
+      ),
+    ).toThrow('Unsupported registry manager "broken"');
+  });
+
   test('resolveRegistryManager should support symbol-valued registry names', () => {
     const resolver = new RegistryResolver();
     const registryKey = Symbol.for('hub');
