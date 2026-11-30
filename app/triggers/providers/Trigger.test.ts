@@ -6175,6 +6175,58 @@ test('handleSecurityAlertEvent should enqueue an outbox entry when trigger fails
   );
 });
 
+test.each(['command', 'docker', 'dockercompose', 'portainer'])(
+  'a failing %s action trigger is never queued in the notification outbox',
+  async (type) => {
+    const { enqueueOutboxEntry } = await import('../../store/notification-outbox.js');
+    (enqueueOutboxEntry as unknown as { mockClear: () => void }).mockClear();
+    trigger.type = type;
+    trigger.name = 'update';
+    const container = {
+      id: 'c-outbox-action',
+      watcher: 'local',
+      name: 'container1',
+      updateAvailable: true,
+      updateKind: { kind: 'tag', semverDiff: 'major' },
+    };
+    storeContainer.getContainers.mockReturnValue([container]);
+    vi.spyOn(trigger, 'trigger').mockRejectedValue(new Error('command exited 1'));
+    // The update-applied lifecycle path is the one that can reach a command
+    // trigger (it does not set notificationTriggersOnly).
+
+    await trigger.handleContainerUpdateAppliedEvent('local_container1');
+    for (let i = 0; i < 6; i += 1) {
+      await Promise.resolve();
+    }
+
+    expect(enqueueOutboxEntry).not.toHaveBeenCalled();
+  },
+);
+
+test.each(['command', 'docker', 'dockercompose', 'portainer'])(
+  'dispatchOutboxEntry refuses to replay a %s action trigger from a stale outbox entry',
+  async (type) => {
+    trigger.type = type;
+    const triggerSpy = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+    await expect(
+      trigger.dispatchOutboxEntry({
+        id: 'entry-action',
+        eventName: 'update-applied',
+        payload: { container: { id: 'c-1', name: 'web', watcher: 'local' } },
+        triggerId: trigger.getId(),
+        attempts: 0,
+        maxAttempts: 5,
+        nextAttemptAt: new Date().toISOString(),
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      }),
+    ).rejects.toThrow(/action trigger/);
+
+    expect(triggerSpy).not.toHaveBeenCalled();
+  },
+);
+
 test('dispatchOutboxEntry delegates to trigger() with the payload container', async () => {
   const triggerSpy = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
   const container = { id: 'c-1', name: 'web', watcher: 'local' };

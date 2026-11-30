@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Retrying a queued notification now requires the same scope as running its trigger. A failed `command`, `docker`, `dockercompose` or `portainer` action is no longer queued in the notification outbox, and the outbox refuses to replay one. Retrying an entry whose trigger is an action, or is no longer registered, needs `containers:update` on top of `triggers:test`.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

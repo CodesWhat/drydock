@@ -7,7 +7,9 @@ const {
   mockGetOutboxEntry,
   mockRequeueDeadLetterEntry,
   mockRemoveOutboxEntry,
+  mockGetState,
 } = vi.hoisted(() => ({
+  mockGetState: vi.fn(() => ({ trigger: {} as Record<string, unknown> })),
   mockRouter: {
     use: vi.fn(),
     get: vi.fn(),
@@ -122,6 +124,8 @@ vi.mock('../store/notification-outbox', () => ({
   requeueDeadLetterEntry: mockRequeueDeadLetterEntry,
   removeOutboxEntry: mockRemoveOutboxEntry,
 }));
+
+vi.mock('../registry/index.js', () => ({ getState: mockGetState }));
 
 vi.mock('../log/index.js', () => ({
   default: { child: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() }) },
@@ -490,6 +494,101 @@ describe('Notification Outbox Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Outbox entry not found or not in dead-letter status',
+      });
+    });
+
+    describe('action-category triggers', () => {
+      const commandEntry = {
+        id: 'entry-cmd',
+        eventName: 'update-applied',
+        payload: { container: { id: 'c1' } },
+        triggerId: 'command.deploy',
+        attempts: 5,
+        maxAttempts: 5,
+        nextAttemptAt: '2026-01-01T00:00:00.000Z',
+        status: 'dead-letter',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      };
+
+      function retryHandler() {
+        outboxRouter.init();
+        return mockRouter.post.mock.calls.find((c) => c[0] === '/:id/retry')[1];
+      }
+
+      function apiKeyRequest(scopes: string[], id = 'entry-cmd') {
+        return {
+          params: { id },
+          principal: { kind: 'api-key', keyId: 'abcdef012345', name: 'ci', scopes },
+        };
+      }
+
+      const defaultGetOutboxEntry = mockGetOutboxEntry.getMockImplementation();
+      const defaultRequeue = mockRequeueDeadLetterEntry.getMockImplementation();
+
+      afterEach(() => {
+        mockGetOutboxEntry.mockImplementation(defaultGetOutboxEntry);
+        mockRequeueDeadLetterEntry.mockImplementation(defaultRequeue);
+        mockGetState.mockReturnValue({ trigger: {} });
+      });
+
+      beforeEach(() => {
+        mockGetOutboxEntry.mockImplementation((id: string) =>
+          id === 'entry-cmd' ? commandEntry : defaultGetOutboxEntry?.(id),
+        );
+        mockRequeueDeadLetterEntry.mockImplementation((id: string) =>
+          id === 'entry-cmd'
+            ? { ...commandEntry, attempts: 0, status: 'pending' }
+            : defaultRequeue?.(id),
+        );
+        mockGetState.mockReturnValue({ trigger: { 'command.deploy': { type: 'command' } } });
+      });
+
+      test.each([
+        ['command', 'command.deploy'],
+        ['docker', 'docker.local'],
+        ['dockercompose', 'dockercompose.stack'],
+        ['portainer', 'portainer.main'],
+      ])(
+        'a triggers:test-only key gets 403 retrying a %s entry and nothing is requeued',
+        (type, triggerId) => {
+          mockGetOutboxEntry.mockImplementation(() => ({ ...commandEntry, triggerId }));
+          mockGetState.mockReturnValue({ trigger: { [triggerId]: { type } } });
+          const res = createMockResponse();
+
+          retryHandler()(apiKeyRequest(['triggers:test']), res);
+
+          expect(res.status).toHaveBeenCalledWith(403);
+          expect(mockRequeueDeadLetterEntry).not.toHaveBeenCalled();
+        },
+      );
+
+      test('a key holding containers:update and triggers:test can retry a command entry', () => {
+        const res = createMockResponse();
+
+        retryHandler()(apiKeyRequest(['triggers:test', 'containers:update']), res);
+
+        expect(mockRequeueDeadLetterEntry).toHaveBeenCalledWith('entry-cmd');
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test('fails closed when the entry trigger is no longer registered', () => {
+        mockGetState.mockReturnValue({ trigger: {} });
+        const res = createMockResponse();
+
+        retryHandler()(apiKeyRequest(['triggers:test']), res);
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(mockRequeueDeadLetterEntry).not.toHaveBeenCalled();
+      });
+
+      test('a triggers:test-only key can still retry a notification entry', () => {
+        mockGetState.mockReturnValue({ trigger: { 'slack.ops': { type: 'slack' } } });
+        const res = createMockResponse();
+
+        retryHandler()(apiKeyRequest(['triggers:test'], 'entry-1'), res);
+
+        expect(mockRequeueDeadLetterEntry).toHaveBeenCalledWith('entry-1');
+        expect(res.status).toHaveBeenCalledWith(200);
       });
     });
 
