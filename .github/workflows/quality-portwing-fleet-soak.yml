@@ -25,7 +25,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: portwing-fleet-soak-${{ github.head_ref || github.ref_name }}
+  # Full ref, not the head branch name: fork branch names collide, and a
+  # collision would cancel an unrelated run.
+  group: portwing-fleet-soak-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
