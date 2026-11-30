@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- The QA stack in `test/qa-compose.yml` now publishes its ports on `127.0.0.1` by default (set `DD_PLAYWRIGHT_BIND` to choose another address) and no longer ships fixed login credentials. `scripts/qa-credentials.mjs` generates a random password and hash for each launch, and the Playwright launcher and CI workflows load them before starting the stack.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

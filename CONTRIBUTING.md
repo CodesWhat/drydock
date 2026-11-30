@@ -78,7 +78,8 @@ npm run lint:fix                        # Auto-fix formatting
 
 ```bash
 docker build -t drydock:dev .
-docker compose -f test/qa-compose.yml up -d   # Starts on port 3333
+eval "$(node scripts/qa-credentials.mjs)"   # random admin password, printed as DD_QA_ADMIN_PASSWORD
+docker compose -f test/qa-compose.yml up -d   # Starts on 127.0.0.1:3333 (DD_PLAYWRIGHT_BIND widens it)
 ```
 
 You don't need to run the full test suite, coverage gates, or e2e tests locally. Just make sure your code builds (`npm run build`), UI changes pass `npm run typecheck`, and your specific tests pass. The UI build bundles code without type-checking it. The maintainer handles the rest.
