@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Build maintenance
+
+- The Secrets job no longer needs commit-pinned `.gitleaksignore` entries for the fake PagerDuty routing key and Scaleway secret key in the provider unit tests. `.gitleaks.toml` now allowlists those two test files and those exact fake values, so squash merges and release syncs stop re-triggering the finding.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
