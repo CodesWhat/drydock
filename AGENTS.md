@@ -93,7 +93,7 @@ Configuration uses `DD_` environment variables nested via underscores (e.g. `DD_
 
 **100% line/branch/function/statement coverage remains enforced for configured backend sources and UI `src/**/*.ts`.** UI coverage also includes every `src/**/*.vue`, including unimported SFCs, with separate aggregate floors: statements 87.54%, branches 81.57%, functions 84.39%, lines 87.89%. These floors capture the measured baseline and are raised explicitly after verified improvements; they are not per-component 100% claims. Existing exclusions for typecheck fixtures, declarations, types directories and dependencies remain. SFC metrics include script and generated-template mappings; `npm run typecheck` separately checks scripts and templates. Passing typecheck does not establish runtime coverage or mutation quality. The thresholds are hard gates. External contributors aren't expected to meet them; the maintainer brings PRs up to the configured thresholds during merge.
 
-When coverage fails, read the Vitest threshold diagnostic and `.coverage-gaps.json` (gitignored, written by `scripts/coverage-gaps.mjs`) for files, uncovered lines and branch ids parsed from `lcov.info`. The gap file is an uncovered-source inventory, not a list of individual SFC threshold failures.
+When coverage fails (in CI, or in a manual `./scripts/pre-push-coverage.sh` run), read the Vitest threshold diagnostic and `.coverage-gaps.json` (gitignored, written by `scripts/coverage-gaps.mjs`) for files, uncovered lines and branch ids parsed from `lcov.info`. The gap file is an uncovered-source inventory, not a list of individual SFC threshold failures.
 
 ## Commit convention
 
@@ -117,7 +117,7 @@ Add `!` before the colon (`feat(api)!: drop v1 tokens`), or a `BREAKING CHANGE:`
 
 ## Pre-push checks (Lefthook)
 
-`git push` runs a piped (sequential, fail-fast) pipeline that takes about **5 minutes end to end**. In order:
+`git push` runs a piped (sequential, fail-fast) pipeline. Full suites and the 100% coverage thresholds run in CI, not locally, so the hook only tests what the branch changed. In order:
 
 1. `clean-tree` — rejects uncommitted changes (CI only ever sees committed state)
 2. `ts-nocheck` — checks for `@ts-nocheck` directives against the allowlist
@@ -129,12 +129,12 @@ Add `!` before the colon (`feat(api)!: drop v1 tokens`), or a `BREAKING CHANGE:`
 8. `workflow-tests` — `npm run test:workflows` (CI/workflow invariants, outside the app suite)
 9. `typecheck-ui` — `npm run typecheck --prefix ui`
 10. `web-scripts-test` — `npm run test:scripts --prefix apps/web`, only when a push touches `apps/web/**`
-11. `coverage` — sharded `app`+`ui` parallel vitest with the configured thresholds above (takes roughly **210 seconds**); on failure writes `.coverage-gaps.json`
-12. `build` — sharded `app`+`ui` parallel `tsc`/`vite`, no tests (they already ran in step 11)
+11. `tests` — `./scripts/pre-push-tests.sh`: `vitest --changed <merge base>` in each of `app` and `ui` that the branch touched, no coverage. The base is the merge base with the push target (the upstream when it is `main` or a `dev/vX.Y` line, else the newest `origin/dev/vX.Y`, else `origin/main`; override with `DD_PREPUSH_BASE_REF`). A change to a workspace's `package.json`, lockfile, vitest/vite/tsconfig/biome config runs that workspace's whole suite, still without coverage, and an unresolvable base runs both. The logic lives in `scripts/pre-push-scope.mjs`
+12. `build` — sharded `app`+`ui` parallel `tsc`/`vite`, no tests
 13. `docker-build` — optional, only when `DD_LOCAL_DOCKER=1`
 14. `zizmor` — GitHub Actions workflow security scan, only when `.github/workflows/*.yml` changed; fails if `zizmor` is not installed
 
-Coverage runs before build so tests execute exactly once per push, and a coverage failure surfaces before a slower build failure would bury it.
+The scoped tests run before build so a test failure surfaces before a slower build failure would bury it. No required check is weakened: `ci-verify.yml` runs `test-app` (`npm test`) and `test-ui` (`npm run test:unit`) unconditionally on every PR and push with the full 100% thresholds, and the required `Quality: Test & Coverage` check fails unless both pass. For the full coverage run and the `.coverage-gaps.json` gap report locally, run `./scripts/pre-push-coverage.sh [app|ui|all]` by hand (not on a loaded machine).
 
 **E2E (Cucumber) and Playwright are intentionally not in pre-push.** They run in `ci-verify.yml`/`e2e-playwright.yml` on the same commit a few minutes later, and are too slow and Docker-stateful for every local push. Run them directly first if you want the signal locally: `scripts/run-e2e-tests.sh` and `scripts/run-playwright-qa.sh` (referenced from `lefthook.yml`).
 

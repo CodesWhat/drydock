@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Changed
+
+- The pre-push hook no longer runs the full app and ui coverage suites. It runs `vitest --changed` against the push target's merge base, only in the workspaces the branch touched, and a package or test-config change in a workspace runs that workspace's whole suite without coverage. CI still runs both full suites with the 100% thresholds on every pull request and push, so the required `Quality: Test & Coverage` check is unchanged. `./scripts/pre-push-coverage.sh` is still there for a full local coverage run and the gap report.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

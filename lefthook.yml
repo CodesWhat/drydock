@@ -6,7 +6,9 @@
 #   1. Lint gate (~20s) — catches formatting/lint before burning CPU
 #   2. Scripts tests — node:test coverage for repository maintenance scripts
 #   3. Workflow tests — CI/workflow invariants outside the app suite
-#   4. Coverage (sharded app+ui parallel) — tests run here, gap report on fail
+#   4. Tests — scoped to workspaces changed since the push target's merge base
+#      (vitest --changed, no coverage). CI runs the full suites with the 100%
+#      thresholds.
 #   5. Build (sharded app+ui parallel) — tsc/vite only, no tests
 #   6. Zizmor (workflow security)
 #
@@ -16,10 +18,9 @@
 # local push. If you need to run them locally before pushing, invoke
 # scripts/run-e2e-tests.sh and scripts/run-playwright-qa.sh directly.
 #
-# Coverage runs BEFORE build because it's the most common failure mode and
-# it already exercises the code. Splitting it out of the build step means
-# tests run exactly once per push instead of once embedded in build-and-test
-# plus again if we ever add a standalone coverage gate.
+# Tests run BEFORE build because they're the most common failure mode.
+# Splitting them out of the build step means the scoped tests run exactly once
+# per push. Full-suite coverage is CI-only (see the tests step below).
 #
 # Dependency / container CVE scanning (Grype) is CI-only — see
 # security-grype.yml (PR + weekly). govulncheck-style call-graph scanning
@@ -127,17 +128,22 @@ pre-push:
       priority: 10
       timeout: 60s
 
-    # ── Coverage: sharded app+ui parallel, configured thresholds ────
-    # Runs tests with coverage. On failure, writes .coverage-gaps.json
-    # with exact files + uncovered lines/branches (parsed from lcov.info).
-    # Honors DD_COVERAGE_FAIL_FAST=1 for sequential first-failure mode.
-    coverage:
-      run: ./scripts/pre-push-coverage.sh
+    # ── Tests: scoped to what the branch changed, no coverage ───────
+    # Full suites and the 100% coverage thresholds run in CI (ci-verify.yml
+    # test-app / test-ui), not on the pushing machine. A full local coverage
+    # run failed under machine load (2026-11-30), so this step runs
+    # `vitest --changed <merge base>` only in the workspaces the branch
+    # touched. A config or dependency change in a workspace runs its whole
+    # suite without coverage. For the full coverage run and the
+    # .coverage-gaps.json report, run ./scripts/pre-push-coverage.sh by hand.
+    tests:
+      run: ./scripts/pre-push-tests.sh
       priority: 11
       timeout: 10m
 
     # ── Build: sharded app+ui parallel, no tests ─────────────────────
-    # Tests already ran in the coverage step, so this is tsc/vite only.
+    # Tests ran in the scoped tests step (and run in full in CI), so this
+    # is tsc/vite only.
     build:
       run: ./scripts/pre-push-build.sh
       priority: 12

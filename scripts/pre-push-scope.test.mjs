@@ -1,0 +1,236 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
+import { classifyChangedFiles, computeScope } from './pre-push-scope.mjs';
+
+const scriptsDir = dirname(fileURLToPath(import.meta.url));
+const repoRoot = join(scriptsDir, '..');
+
+function git(cwd, ...args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+}
+
+// A repo whose origin/dev/v1.9 ref points at one base commit, with a feature
+// branch checked out on top of it.
+function createRepo(t, { targetRefs = ['origin/dev/v1.9'] } = {}) {
+  const cwd = mkdtempSync(join(tmpdir(), 'drydock-pre-push-scope-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  git(cwd, 'init', '-q', '-b', 'main');
+  git(cwd, 'config', 'user.email', 'test@example.com');
+  git(cwd, 'config', 'user.name', 'Test');
+  git(cwd, 'config', 'commit.gpgsign', 'false');
+  mkdirSync(join(cwd, 'app'));
+  mkdirSync(join(cwd, 'ui'));
+  writeFileSync(join(cwd, 'app/a.ts'), 'export const a = 1;\n');
+  writeFileSync(join(cwd, 'ui/b.ts'), 'export const b = 1;\n');
+  git(cwd, 'add', '-A');
+  git(cwd, 'commit', '-q', '-m', 'base');
+  for (const ref of targetRefs) {
+    git(cwd, 'update-ref', `refs/remotes/${ref}`, 'HEAD');
+  }
+  git(cwd, 'switch', '-q', '-c', 'feat/x');
+  return cwd;
+}
+
+function commitFile(cwd, path, content = 'changed\n') {
+  mkdirSync(dirname(join(cwd, path)), { recursive: true });
+  writeFileSync(join(cwd, path), content);
+  git(cwd, 'add', path);
+  git(cwd, 'commit', '-q', '-m', `edit ${path}`);
+}
+
+test('classifyChangedFiles marks only workspaces that changed', () => {
+  assert.deepEqual(classifyChangedFiles([]), { app: 'none', ui: 'none' });
+  assert.deepEqual(classifyChangedFiles(['app/api/x.ts', 'README.md', 'scripts/y.mjs']), {
+    app: 'related',
+    ui: 'none',
+  });
+  assert.deepEqual(classifyChangedFiles(['ui/src/Foo.vue']), { app: 'none', ui: 'related' });
+  assert.deepEqual(classifyChangedFiles(['app/x.ts', 'ui/src/Foo.vue']), {
+    app: 'related',
+    ui: 'related',
+  });
+});
+
+test('classifyChangedFiles runs the whole workspace for config and dependency changes', () => {
+  for (const file of [
+    'package.json',
+    'package-lock.json',
+    'vitest.config.ts',
+    'vitest.coverage-provider.ts',
+    'vite.config.ts',
+    'tsconfig.json',
+    'tsconfig.build.json',
+    'biome.json',
+  ]) {
+    assert.equal(classifyChangedFiles([`app/${file}`]).app, 'full', file);
+    assert.equal(classifyChangedFiles([`ui/${file}`]).ui, 'full', file);
+  }
+  // full wins over related regardless of order.
+  assert.equal(classifyChangedFiles(['app/x.ts', 'app/package.json']).app, 'full');
+  assert.equal(classifyChangedFiles(['app/package.json', 'app/x.ts']).app, 'full');
+  // Nested files with a config-like name are ordinary source.
+  assert.equal(classifyChangedFiles(['app/sub/package.json']).app, 'related');
+  // A workspace-looking prefix is not a workspace.
+  assert.deepEqual(classifyChangedFiles(['application/x.ts', 'uix/y.ts']), {
+    app: 'none',
+    ui: 'none',
+  });
+});
+
+test('computeScope diffs against the merge base with the upstream dev line', (t) => {
+  const cwd = createRepo(t);
+  const base = git(cwd, 'rev-parse', 'origin/dev/v1.9');
+  commitFile(cwd, 'app/a.ts');
+  commitFile(cwd, 'README.md');
+  assert.deepEqual(computeScope({ cwd }), { base, app: 'related', ui: 'none' });
+});
+
+test('computeScope picks the newest origin/dev line when there is no upstream', (t) => {
+  const cwd = createRepo(t, { targetRefs: ['origin/dev/v1.9', 'origin/dev/v1.10', 'origin/main'] });
+  commitFile(cwd, 'ui/b.ts');
+  const scope = computeScope({ cwd });
+  assert.equal(scope.base, git(cwd, 'rev-parse', 'origin/dev/v1.10'));
+  assert.equal(scope.ui, 'related');
+  assert.equal(scope.app, 'none');
+});
+
+test('computeScope falls back to origin/main when no dev line exists', (t) => {
+  const cwd = createRepo(t, { targetRefs: ['origin/main'] });
+  commitFile(cwd, 'app/package.json', '{}\n');
+  assert.deepEqual(computeScope({ cwd }), {
+    base: git(cwd, 'rev-parse', 'origin/main'),
+    app: 'full',
+    ui: 'none',
+  });
+});
+
+test('computeScope honors an explicit base ref override', (t) => {
+  const cwd = createRepo(t, { targetRefs: ['origin/dev/v1.9'] });
+  commitFile(cwd, 'app/a.ts');
+  const midpoint = git(cwd, 'rev-parse', 'HEAD');
+  commitFile(cwd, 'ui/b.ts');
+  assert.deepEqual(computeScope({ cwd, override: midpoint }), {
+    base: midpoint,
+    app: 'none',
+    ui: 'related',
+  });
+});
+
+test('computeScope runs everything when the push target cannot be resolved', (t) => {
+  const cwd = createRepo(t, { targetRefs: [] });
+  commitFile(cwd, 'README.md');
+  assert.deepEqual(computeScope({ cwd }), { base: '', app: 'full', ui: 'full' });
+  assert.deepEqual(computeScope({ cwd, override: 'origin/nope' }), {
+    base: '',
+    app: 'full',
+    ui: 'full',
+  });
+});
+
+// Runs scripts/pre-push-tests.sh in a throwaway repo with a fake npx on PATH
+// that records the vitest arguments and the workspace it ran in.
+function runTestsGate(cwd, { failIn = '' } = {}) {
+  const gateScripts = join(cwd, 'scripts');
+  mkdirSync(gateScripts, { recursive: true });
+  for (const file of ['pre-push-scope.mjs', 'pre-push-tests.sh']) {
+    copyFileSync(join(scriptsDir, file), join(gateScripts, file));
+  }
+  const bin = join(cwd, '.fake-bin');
+  mkdirSync(bin);
+  const record = join(cwd, 'npx-calls.log');
+  writeFileSync(
+    join(bin, 'npx'),
+    `#!/bin/sh\nprintf '%s: %s\\n' "$(basename "$PWD")" "$*" >> "${record}"\n[ "$(basename "$PWD")" = "$DD_FAKE_FAIL_IN" ] && exit 1\nexit 0\n`,
+  );
+  chmodSync(join(bin, 'npx'), 0o755);
+  const result = spawnSync('bash', ['scripts/pre-push-tests.sh'], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, DD_FAKE_FAIL_IN: failIn },
+  });
+  let calls = [];
+  try {
+    calls = readFileSync(record, 'utf8').trim().split('\n');
+  } catch {
+    calls = [];
+  }
+  return { ...result, calls };
+}
+
+test('the tests gate runs vitest --changed only in touched workspaces, without coverage', (t) => {
+  const cwd = createRepo(t);
+  const base = git(cwd, 'rev-parse', 'origin/dev/v1.9');
+  commitFile(cwd, 'ui/b.ts');
+  const result = runTestsGate(cwd);
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.deepEqual(result.calls, [
+    `ui: vitest run --changed ${base} --passWithNoTests --maxWorkers=1 --reporter=dot`,
+  ]);
+  assert.match(result.stdout, /app: no changes, tests skipped/u);
+  assert.doesNotMatch(result.calls.join('\n'), /coverage/u);
+});
+
+test('the tests gate runs a whole workspace suite for config changes and skips when nothing changed', (t) => {
+  const cwd = createRepo(t);
+  commitFile(cwd, 'app/vitest.config.ts');
+  const changed = runTestsGate(cwd);
+  assert.equal(changed.status, 0, changed.stderr + changed.stdout);
+  assert.deepEqual(changed.calls, ['app: vitest run --maxWorkers=1 --reporter=dot']);
+
+  const untouched = createRepo(t);
+  commitFile(untouched, 'README.md');
+  const skipped = runTestsGate(untouched);
+  assert.equal(skipped.status, 0, skipped.stderr + skipped.stdout);
+  assert.deepEqual(skipped.calls, []);
+});
+
+test('the tests gate fails the push when a related suite fails', (t) => {
+  const cwd = createRepo(t);
+  commitFile(cwd, 'app/a.ts');
+  commitFile(cwd, 'ui/b.ts');
+  const result = runTestsGate(cwd, { failIn: 'app' });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stdout, /Tests failed in: app/u);
+  // ui still runs so one push reports every failing workspace.
+  assert.equal(result.calls.length, 2);
+});
+
+test('pre-push runs scoped tests while CI keeps the full coverage suites', () => {
+  const lefthook = parse(readFileSync(join(repoRoot, 'lefthook.yml'), 'utf8'));
+  const prePush = lefthook['pre-push'].commands;
+  assert.equal(prePush.tests.run, './scripts/pre-push-tests.sh');
+  assert.equal(prePush.coverage, undefined);
+  for (const command of Object.values(prePush)) {
+    assert.doesNotMatch(command.run, /pre-push-coverage\.sh/u);
+  }
+  // The static steps stay in the hook.
+  for (const step of ['biome', 'knip', 'typecheck-ui', 'workflow-tests', 'scripts-test']) {
+    assert.ok(prePush[step], `${step} must stay in pre-push`);
+  }
+
+  // The required "Quality: Test & Coverage" aggregate still needs the shards,
+  // and the shards run the full suites with coverage on every PR and push.
+  const workflow = parse(readFileSync(join(repoRoot, '.github/workflows/ci-verify.yml'), 'utf8'));
+  assert.deepEqual(workflow.jobs.test.needs, ['test-repo', 'test-app', 'test-ui']);
+  assert.equal(workflow.jobs.test.name, 'Quality: Test & Coverage');
+  const step = (job, name) => workflow.jobs[job].steps.find((entry) => entry.name === name);
+  for (const job of ['test-app', 'test-ui']) {
+    assert.equal(workflow.jobs[job].if, undefined, `${job} must not be conditional`);
+  }
+  assert.equal(step('test-app', 'Run app tests').run, 'npm test');
+  assert.match(step('test-ui', 'Run ui tests').run, /npm run test:unit -- --maxWorkers=1/u);
+});
