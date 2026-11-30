@@ -485,6 +485,24 @@ describe('debug/redact', () => {
     });
   });
 
+  test('redacts GitLab pipeline variables set under a mixed-case provider or collection segment', () => {
+    const redacted = redactDebugDump({
+      DD_NOTIFICATION_GitlabPipeline_CI_VARIABLES_FOO: 'gitlab-segment-sentinel-a',
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VariAbles_BAR: 'gitlab-segment-sentinel-b',
+      DD_NOTIFICATION_gitlabPIPELINE_CI_VARIABLES_BAZ: 'gitlab-segment-sentinel-c',
+      DD_ACTION_GitLabPipeline_CI_Variables_Qux: 'gitlab-segment-sentinel-d',
+      DD_NOTIFICATION_GitlabPipeline_CI_REF: 'main',
+    }) as Record<string, unknown>;
+
+    expect(redacted).toEqual({
+      DD_NOTIFICATION_GitlabPipeline_CI_VARIABLES_FOO: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VariAbles_BAR: REDACTED_VALUE,
+      DD_NOTIFICATION_gitlabPIPELINE_CI_VARIABLES_BAZ: REDACTED_VALUE,
+      DD_ACTION_GitLabPipeline_CI_Variables_Qux: REDACTED_VALUE,
+      DD_NOTIFICATION_GitlabPipeline_CI_REF: 'main',
+    });
+  });
+
   test('redacts provider-specific notification credentials without hiding ordinary URL flags', () => {
     const redacted = redactDebugDump({
       DD_NOTIFICATION_APPRISE_LOCAL_URLS: 'slack://TokenA/TokenB/TokenC',

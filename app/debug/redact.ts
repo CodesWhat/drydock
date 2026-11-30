@@ -65,13 +65,22 @@ function isEnvStyleKey(key: string): boolean {
 // whole `variables` collection is classified here. The segment right after the
 // provider is the trigger name, which may itself be "variables", so the
 // collection marker is looked for past it, with a variable name after it.
-function isGitlabPipelineVariableKey(tokens: string[]): boolean {
-  const provider = tokens.indexOf('gitlabpipeline');
+// Segments follow the trigger loader, which lowercases the key and splits on
+// `_` only. getKeyTokens() also splits on camelCase, so a mixed-case
+// `GitlabPipeline` or `VariAbles` segment would load as a live variable while
+// the tokens read `gitlab`, `pipeline`.
+function isGitlabPipelineVariableKey(key: string): boolean {
+  const segments = key
+    .toLowerCase()
+    .split('_')
+    .filter((segment) => segment.length > 0);
+  const provider = segments.indexOf('gitlabpipeline');
   if (provider === -1) {
     return false;
   }
-  return tokens.some(
-    (token, index) => token === 'variables' && index > provider + 1 && index < tokens.length - 1,
+  return segments.some(
+    (segment, index) =>
+      segment === 'variables' && index > provider + 1 && index < segments.length - 1,
   );
 }
 
@@ -96,7 +105,7 @@ function isSensitiveKey(key: string): boolean {
   }
   // Case-independent: the loader accepts `..._VARIABLES_region` from the
   // environment, and every pipeline variable is masked whatever it is named.
-  if (isGitlabPipelineVariableKey(tokens)) {
+  if (isGitlabPipelineVariableKey(key)) {
     return true;
   }
   if (!isEnvStyleKey(key)) {
