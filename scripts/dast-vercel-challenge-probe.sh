@@ -14,9 +14,10 @@
 #   PROBE_PHASE   "preflight" (default) or "postscan"
 #
 # Writes `challenged=true|false` to $GITHUB_OUTPUT. In the preflight phase a
-# challenge on a manual workflow_dispatch run also exits 1, so a person who
-# asked for a scan is never handed a green run that scanned nothing. Scheduled
-# runs stay green with a warning and a skip summary.
+# challenge exits 1 on every trigger, scheduled runs included. The weekly run
+# is this workflow's only automatic signal, so a green run that scanned nothing
+# would read as healthy forever. The red run stands as the incident until ops
+# exempts the scanner traffic at the Vercel firewall.
 set -uo pipefail
 
 : "${TARGET_URL:?TARGET_URL is required}"
@@ -60,19 +61,16 @@ if [ "${status}" = "429" ] || [ "${mitigated}" = "challenge" ]; then
     exit 0
   fi
 
-  echo "::warning::${label} scan skipped: ${TARGET_URL} served a Vercel firewall challenge (${reason}). Scan results would not reflect the site, so the scan, report and SARIF steps are skipped. The firewall is owned by ops."
+  echo "::error::${label} scan skipped: ${TARGET_URL} served a Vercel firewall challenge (${reason}). Scan results would not reflect the site, so the scan, report and SARIF steps are skipped and this run fails. The firewall is owned by ops, who need to exempt the scanner traffic."
   {
     echo "### DAST: ${label} (skipped)"
     echo "- Scan skipped because of a Vercel firewall challenge."
     echo "- Target: ${TARGET_URL}"
     echo "- Probe response: ${reason}"
-    echo "- No report or SARIF was produced, so this run says nothing about the site. Ask ops about the firewall rules for this scanner."
+    echo "- No report or SARIF was produced, so this run says nothing about the site, and the run is failed on purpose so it can't read as healthy. Ops owns the Vercel firewall and needs to exempt this scanner's traffic."
   } >> "${summary}"
 
-  if [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ]; then
-    echo "::error::${label}: a manual run was requested but the scan could not run because of the Vercel firewall challenge."
-    exit 1
-  fi
+  exit 1
 else
   echo "Probe OK (${phase}): ${TARGET_URL} answered HTTP ${status} with no challenge."
   echo "challenged=false" >> "${output}"
