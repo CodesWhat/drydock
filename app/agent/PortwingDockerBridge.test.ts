@@ -3,6 +3,7 @@ import Dockerode from 'dockerode';
 import { describe, expect, test, vi } from 'vitest';
 import {
   AGENT_RESPONSE_TIMEOUT_MESSAGE,
+  AgentConnectionLostError,
   AgentRequestTimeoutError,
   AgentResponseTimeoutError,
 } from './AgentRequestTimeoutError.js';
@@ -341,6 +342,26 @@ describe('PortwingDockerBridge', () => {
     const requestDockerApi = vi
       .fn()
       .mockRejectedValue(new AgentResponseTimeoutError('Request abc timed out after 80000ms'));
+    const bridge = new PortwingDockerBridge({ requestDockerApi });
+    const endpoint = await bridge.start();
+
+    try {
+      const response = await fetch(`${endpoint.baseUrl}/v1.44/containers/a/stop?t=60`, {
+        method: 'POST',
+        headers: { authorization: endpoint.authorization },
+      });
+      expect(response.status).toBe(504);
+      expect(await response.json()).toEqual({
+        message: AGENT_RESPONSE_TIMEOUT_MESSAGE,
+        reason: 'response-timeout',
+      });
+    } finally {
+      await bridge.stop();
+    }
+  });
+
+  test('answers a connection that dropped after the request was sent with response-timeout and 504', async () => {
+    const requestDockerApi = vi.fn().mockRejectedValue(new AgentConnectionLostError());
     const bridge = new PortwingDockerBridge({ requestDockerApi });
     const endpoint = await bridge.start();
 

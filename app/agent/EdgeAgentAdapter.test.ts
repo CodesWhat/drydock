@@ -16,9 +16,12 @@ import * as registry from '../registry/index.js';
 import * as ids from '../util/uuid.js';
 import { AgentClient } from './AgentClient.js';
 import {
+  AGENT_CONNECTION_LOST_MESSAGE,
+  AgentConnectionLostError,
   AgentRequestCancelledError,
   AgentRequestTimeoutError,
   AgentResponseTimeoutError,
+  isAgentResponseTimeoutError,
 } from './AgentRequestTimeoutError.js';
 import { AgentResponseTooLargeError } from './AgentResponseTooLargeError.js';
 import { checkAgentVersion } from './agent-version-alerts.js';
@@ -791,15 +794,48 @@ describe('EdgeAgentAdapter — disconnect cleanup', () => {
     vi.clearAllMocks();
   });
 
-  test('onDisconnect rejects all pending requests', async () => {
+  test('onDisconnect rejects a request already sent with the typed connection-lost error', async () => {
     const { adapter } = createAdapter();
     adapter.activate();
 
-    const p1 = adapter.sendRequest('GET', '/api/test').catch((err: Error) => err.message);
+    const stop = adapter.sendRequest('POST', '/containers/a/stop?t=60').catch((err) => err);
 
     await adapter.onDisconnect();
 
-    expect(await p1).toMatch(/connection closed/);
+    const error = await stop;
+    expect(error).toBeInstanceOf(AgentConnectionLostError);
+    expect(error).toBeInstanceOf(AgentResponseTimeoutError);
+    expect(isAgentResponseTimeoutError(error)).toBe(true);
+    expect(error.message).toBe(AGENT_CONNECTION_LOST_MESSAGE);
+  });
+
+  test('a stream-keyed request in flight rejects with the typed connection-lost error', async () => {
+    const { adapter } = createAdapter();
+    adapter.activate();
+    const requestId = 'stream-req';
+    const pending = new Promise((resolve, reject) => {
+      (adapter as any).pendingRequests.set(`stream:${requestId}`, {
+        resolve,
+        reject,
+        timer: setTimeout(() => {}, 60_000),
+      });
+    }).catch((err) => err);
+
+    await adapter.onDisconnect();
+
+    expect(await pending).toBeInstanceOf(AgentConnectionLostError);
+  });
+
+  test('a request made after disconnect stays a plain connection closed error', async () => {
+    const { adapter } = createAdapter();
+    adapter.activate();
+    await adapter.onDisconnect();
+
+    const error = await adapter.sendRequest('POST', '/containers/a/stop').catch((err) => err);
+
+    expect(error).not.toBeInstanceOf(AgentConnectionLostError);
+    expect(isAgentResponseTimeoutError(error)).toBe(false);
+    expect(error.message).toBe('connection closed');
   });
 
   test('onDisconnect clears all exec sessions and sends exec_end for each (O5)', async () => {
@@ -1388,11 +1424,11 @@ describe('EdgeAgentAdapter — requestContainerLogs', () => {
     const { adapter } = createAdapter();
     adapter.activate();
 
-    const logPromise = adapter.requestContainerLogs('c-disc').catch((err: Error) => err.message);
+    const logPromise = adapter.requestContainerLogs('c-disc').catch((err: Error) => err);
 
     await adapter.onDisconnect();
 
-    expect(await logPromise).toMatch(/connection closed/);
+    expect(await logPromise).toBeInstanceOf(AgentConnectionLostError);
   });
 });
 
@@ -1946,11 +1982,11 @@ describe('EdgeAgentAdapter — deleteContainer', () => {
     const { adapter } = createAdapter();
     adapter.activate();
 
-    const deletePromise = adapter.deleteContainer('c-disc').catch((err: Error) => err.message);
+    const deletePromise = adapter.deleteContainer('c-disc').catch((err: Error) => err);
 
     await adapter.onDisconnect();
 
-    expect(await deletePromise).toMatch(/connection closed/);
+    expect(await deletePromise).toBeInstanceOf(AgentConnectionLostError);
   });
 
   test('handleContainerDeleteResponse with no containerId is a no-op', async () => {
@@ -3214,6 +3250,28 @@ describe('EdgeAgentAdapter — ping/pong liveness', () => {
     vi.useRealTimers();
   });
 
+  test('a pong-miss teardown rejects a sent request with the typed connection-lost error', async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, ws } = createAdapter();
+      const adapter = new EdgeAgentAdapter(client, ws, { capabilities: ['dd:request-timeout'] });
+      adapter.activate();
+      // A long hint keeps the request's own timer from firing before the
+      // second missed pong cycle.
+      const stop = adapter
+        .sendRequest('POST', '/containers/a/stop?t=600', {}, undefined, { timeoutMs: 900_000 })
+        .catch((err) => err);
+
+      vi.advanceTimersByTime(30_000 * 2);
+
+      const error = await stop;
+      expect(error).toBeInstanceOf(AgentConnectionLostError);
+      expect(isAgentResponseTimeoutError(error)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('does not close the connection when the agent replies with pong every cycle', async () => {
     vi.useFakeTimers();
     const { adapter, ws } = createAdapter();
@@ -4096,6 +4154,28 @@ describe('upload interruption and resource limits', () => {
     expect(ws.sentMessages.some((s) => JSON.parse(s).type === 'stream_end')).toBe(false);
     expect(adapter['uploadingBytes']).toBe(0);
   });
+  test('disconnect mid-upload stays a plain error because the agent never got the whole body', async () => {
+    const { adapter } = uploadAdapter();
+    const promise = adapter.sendRequest('POST', '/build', {}, Buffer.from([255])).catch((e) => e);
+    await adapter['onDisconnect']();
+    const error = await promise;
+    expect(error).not.toBeInstanceOf(AgentConnectionLostError);
+    expect(error.message).toBe('connection closed');
+  });
+  test('disconnect after the upload was fully written rejects with the typed connection-lost error', async () => {
+    const { adapter, callbacks } = uploadAdapter();
+    const promise = adapter.sendRequest('POST', '/build', {}, Buffer.from([255])).catch((e) => e);
+    // Ack the request frame, the one data chunk and the terminal stream_end.
+    for (let i = 0; i < 3; i += 1) {
+      callbacks.shift()?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    expect(adapter['pendingRequests'].size).toBe(1);
+    await adapter['onDisconnect']();
+    expect(await promise).toBeInstanceOf(AgentConnectionLostError);
+    expect(adapter['uploadingBytes']).toBe(0);
+  });
   test('disconnect rejects upload and late callbacks cannot write', async () => {
     const { adapter, ws, callbacks } = uploadAdapter();
     const promise = adapter.sendRequest('POST', '/build', {}, Buffer.from([255]));
@@ -4798,7 +4878,7 @@ describe('EdgeAgentAdapter — abort signal, stream edge cases and shutdown', ()
       adapter.shutdown();
 
       expect(ws.close).toHaveBeenCalledWith(1001, 'controller shutting down');
-      expect(((await pending) as Error).message).toBe('connection closed');
+      expect(await pending).toBeInstanceOf(AgentConnectionLostError);
       // No per-request dd:cancel on shutdown: the connection close cancels everything.
       expect(frames(ws).some((f) => f.type === 'dd:cancel')).toBe(false);
       await adapter.onDisconnect();

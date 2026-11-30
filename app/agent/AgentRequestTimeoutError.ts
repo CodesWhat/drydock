@@ -53,6 +53,25 @@ export class AgentResponseTimeoutError extends Error {
   }
 }
 
+export const AGENT_CONNECTION_LOST_MESSAGE =
+  'The connection to the agent dropped before it answered. The action may still have completed, so check the container state before retrying.';
+
+/**
+ * The agent connection closed after the request frame was written and before
+ * any answer arrived. It is a sibling of the response timeout (same code, so
+ * isAgentResponseTimeoutError and the 504 `response-timeout` mapping apply):
+ * the controller can't know whether the agent ran the action, so it must not
+ * be reported as an unreachable agent. A request that never reached the agent
+ * stays a plain Error.
+ */
+export class AgentConnectionLostError extends AgentResponseTimeoutError {
+  constructor() {
+    super();
+    this.message = AGENT_CONNECTION_LOST_MESSAGE;
+    this.name = 'AgentConnectionLostError';
+  }
+}
+
 export class AgentRequestCancelledError extends Error {
   readonly code = AGENT_REQUEST_CANCELLED_CODE;
 

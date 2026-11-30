@@ -17,6 +17,7 @@ import type { AgentClient, AgentClientConfig } from './AgentClient.js';
 import {
   AGENT_REQUEST_CANCELLED_CODE,
   AGENT_REQUEST_TIMEOUT_CODE,
+  AgentConnectionLostError,
   AgentRequestCancelledError,
   AgentRequestTimeoutError,
   AgentResponseTimeoutError,
@@ -85,6 +86,10 @@ interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
   timer: ReturnType<typeof setTimeout>;
+  // True while a request body upload is still being written. The agent only
+  // acts once it has the whole body, so a disconnect before then is a plain
+  // failure rather than a "may have completed" one.
+  uploading?: boolean;
   // Stream accumulation fields (set by handleResponse / handleStream for stream: keys)
   statusCode?: number;
   headers?: Record<string, string>;
@@ -1688,6 +1693,7 @@ export class EdgeAgentAdapter {
       };
       this.pendingRequests.set(pendingKey, {
         timer,
+        uploading: true,
         resolve: (value) => {
           signal?.removeEventListener('abort', onAbort);
           release();
@@ -1720,7 +1726,11 @@ export class EdgeAgentAdapter {
         try {
           this.ws.send(JSON.stringify(frame), (error) => {
             if (terminal && !error) {
-              this.pendingRequests.get(pendingKey)?.timer.refresh();
+              const entry = this.pendingRequests.get(pendingKey);
+              if (entry) {
+                entry.timer.refresh();
+                entry.uploading = false;
+              }
               release();
               return;
             }
@@ -1881,10 +1891,18 @@ export class EdgeAgentAdapter {
       this.containerSyncWarnTimer = undefined;
     }
 
-    // Reject all pending requests
+    // Reject all pending requests. Every entry is registered immediately before
+    // its request frame is written (a failed write removes it again), so the
+    // agent has been sent the request and may have acted on it. Say that with
+    // the typed error so a stop/restart that finished isn't reported as an
+    // unreachable agent. Only an upload still sending its body never got the
+    // agent the whole request, and stays a plain error. Requests refused before
+    // sending (`disconnected` guards) never get an entry at all.
     for (const [requestId, pending] of this.pendingRequests.entries()) {
       clearTimeout(pending.timer);
-      pending.reject(new Error('connection closed'));
+      pending.reject(
+        pending.uploading ? new Error('connection closed') : new AgentConnectionLostError(),
+      );
       this.pendingRequests.delete(requestId);
     }
     this.containerRequestQueues.clear();

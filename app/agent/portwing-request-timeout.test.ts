@@ -1,5 +1,7 @@
 import {
+  AGENT_CONNECTION_LOST_MESSAGE,
   AGENT_REQUEST_CANCELLED_CODE,
+  AgentConnectionLostError,
   AgentRequestCancelledError,
   AgentRequestTimeoutError,
   AgentResponseTimeoutError,
@@ -80,6 +82,21 @@ describe('AgentResponseTimeoutError', () => {
   test('is not an agent-reported request timeout', () => {
     expect(isAgentRequestTimeoutError(new AgentResponseTimeoutError())).toBe(false);
     expect(isAgentResponseTimeoutError(new AgentRequestTimeoutError())).toBe(false);
+  });
+});
+
+describe('AgentConnectionLostError', () => {
+  test('is a response timeout with its own message about the dropped connection', () => {
+    const lost = new AgentConnectionLostError();
+    expect(lost).toBeInstanceOf(AgentResponseTimeoutError);
+    expect(lost.code).toBe('response_timeout');
+    expect(lost.name).toBe('AgentConnectionLostError');
+    expect(lost.message).toBe(AGENT_CONNECTION_LOST_MESSAGE);
+    expect(lost.message).toBe(
+      'The connection to the agent dropped before it answered. The action may still have completed, so check the container state before retrying.',
+    );
+    expect(isAgentResponseTimeoutError(lost)).toBe(true);
+    expect(isAgentRequestTimeoutError(lost)).toBe(false);
   });
 });
 
