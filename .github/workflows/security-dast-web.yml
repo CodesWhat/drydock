@@ -478,10 +478,12 @@ jobs:
         run: npm run build
         working-directory: apps/demo
 
+      # Serves dist with the headers and SPA rewrite from vercel.json, so the
+      # scan sees what the deployed demo sends (vite preview would not).
       - name: Start demo on localhost
         run: |
           set -euo pipefail
-          setsid nohup npx vite preview --host 127.0.0.1 --port 3000 --strictPort > "${RUNNER_TEMP}/demo-preview.log" 2>&1 &
+          setsid nohup node scripts/serve-dist.mjs > "${RUNNER_TEMP}/demo-preview.log" 2>&1 &
           for _ in $(seq 1 30); do
             if curl --silent --fail --max-time 10 --output /dev/null http://127.0.0.1:3000/; then
               echo "Demo is up on http://127.0.0.1:3000"

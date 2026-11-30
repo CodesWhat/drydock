@@ -254,6 +254,13 @@ test('the demo job builds apps/demo from source before starting it', () => {
   expect(names.indexOf('Start demo on localhost')).toBeGreaterThan(names.indexOf('Build demo'));
 });
 
+test('the demo is served with its vercel.json headers, not a bare preview server', () => {
+  const run = getWorkflowStep(DEMO_JOB, 'Start demo on localhost')?.run ?? '';
+
+  expect(run).toContain('scripts/serve-dist.mjs');
+  expect(run).not.toContain('vite preview');
+});
+
 test('the ZAP scans keep the pinned image digest and the public-site rules file', () => {
   for (const [jobId, stepName] of [
     [ZAP_JOB, 'Run ZAP full scan'],
