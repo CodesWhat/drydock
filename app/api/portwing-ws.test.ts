@@ -4479,6 +4479,30 @@ describe('hello failure budget per address', () => {
     expect(ws.sentMessages).not.toEqual([]);
   });
 
+  test('the per-address budget table stays bounded and keeps admitting new addresses', async () => {
+    const bundle = createGateway(null);
+    const realNow = Date.now();
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(realNow);
+    try {
+      // More distinct addresses than the table holds, all inside one window:
+      // the oldest entries are dropped instead of refusing the newcomers.
+      for (let i = 0; i < 1005; i += 1) {
+        const ws = connect(bundle, {}, `10.${Math.floor(i / 250)}.${i % 250}.1`);
+        ws.emit('message', 'not json');
+        await new Promise((r) => setTimeout(r, 0));
+        expect(ws.close).toHaveBeenCalledWith(1008, 'parse-error');
+      }
+      // Once the windows lapse, a full table of expired entries is swept.
+      nowSpy.mockReturnValue(realNow + 61_000);
+      const ws = connect(bundle, {}, '198.51.100.77');
+      ws.emit('message', 'not json');
+      await new Promise((r) => setTimeout(r, 0));
+      expect(ws.close).toHaveBeenCalledWith(1008, 'parse-error');
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
   test('the pre-upgrade gate stays on the socket address even when trust proxy is on', () => {
     const isRateLimited = vi.fn(() => false);
     const mockWsServer = {

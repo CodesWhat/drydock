@@ -869,6 +869,20 @@ test.each([
   expect(containerValidated.result?.releaseNotes).toBeUndefined();
 });
 
+test('validate should reject a non-object container', () => {
+  expect(() => container.validate(undefined)).toThrow();
+  expect(() => container.validate(null)).toThrow();
+});
+
+test('validate should still reject release notes that carry no url', () => {
+  expect(() =>
+    container.validate({
+      ...createValidContainer(),
+      currentReleaseNotes: { ...releaseNotesWithUrl('https://example.com'), url: undefined },
+    }),
+  ).toThrow();
+});
+
 test('validate should strip release notes with a non-http url instead of failing to load', () => {
   const base = createValidContainer();
   const containerValidated = container.validate({
