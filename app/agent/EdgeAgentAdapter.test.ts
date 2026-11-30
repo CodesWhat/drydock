@@ -5,6 +5,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { WebSocketServer } from 'ws';
 /**
  * Tests for EdgeAgentAdapter frame dispatch.
@@ -4445,6 +4447,45 @@ describe('EdgeAgentAdapter — pending state frame budget', () => {
     // The head frame is in flight and has dropped its raw copy; the queued one still holds raw bytes.
     expect(held[0].raw).toBeUndefined();
     expect(typeof held[1].raw === 'string' || Buffer.isBuffer(held[1].raw)).toBe(true);
+
+    blocked.finish();
+    const containerSync = (client as unknown as { handleContainerSync: ReturnType<typeof vi.fn> })
+      .handleContainerSync;
+    await vi.waitFor(() => expect(containerSync).toHaveBeenCalledWith([{ id: 'queued' }]));
+    await adapter.onDisconnect();
+  });
+
+  test('a queued frame does not keep its parsed payload alive while it waits', async () => {
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc') as () => void;
+    const { adapter, ws, client } = createAdapter();
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+
+    const parsedRefs: WeakRef<object>[] = [];
+    const realParse = JSON.parse;
+    JSON.parse = ((text: string, reviver?: (k: string, v: unknown) => unknown) => {
+      const value = realParse(text, reviver);
+      if (value && typeof value === 'object') {
+        parsedRefs.push(new WeakRef(value));
+      }
+      return value;
+    }) as typeof JSON.parse;
+    try {
+      sendFrame(ws, 'dd:container_sync', { containers: [{ id: 'queued' }] });
+    } finally {
+      JSON.parse = realParse;
+    }
+    expect(parsedRefs.length).toBeGreaterThan(0);
+
+    // WeakRef targets live until the end of the current job, so collect after a macrotask.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    gc();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    gc();
+    expect(parsedRefs.map((ref) => ref.deref())).toEqual(parsedRefs.map(() => undefined));
 
     blocked.finish();
     const containerSync = (client as unknown as { handleContainerSync: ReturnType<typeof vi.fn> })

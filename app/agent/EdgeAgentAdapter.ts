@@ -379,7 +379,7 @@ export class EdgeAgentAdapter {
     this.teardown(closeCode, errorCode);
   }
 
-  private async onMessage(raw: unknown): Promise<void> {
+  private onMessage(raw: unknown): Promise<void> {
     // Bug 3, leg 1 (frame dispatch): a torn-down adapter must be inert even if
     // a frame arrives after onDisconnect() has already run — e.g. one buffered
     // in the close window of the forced-disconnect path in
@@ -389,56 +389,71 @@ export class EdgeAgentAdapter {
     // in handleContainerSync()) on an adapter this name may no longer even
     // own.
     if (this.disconnected) {
-      return;
+      return Promise.resolve();
     }
 
+    const frame = this.parseFrame(raw);
+    if (!frame) {
+      return Promise.resolve();
+    }
+
+    // Deliberately not async: an async function that awaits the FIFO keeps its
+    // locals (the parsed frame) alive in the suspended activation, so every
+    // queued frame would retain its parsed payload on top of the counted raw
+    // bytes. Ordered frames hand off only `type` and the raw bytes.
+    if (ORDERED_STATE_FRAME_TYPES.has(frame.type)) {
+      return this.enqueueOrderedFrame(frame.type, raw);
+    }
+
+    return this.dispatchFrame(frame.type, frame.data);
+  }
+
+  private parseFrame(raw: unknown): PortwingFrame | undefined {
     let frame: PortwingFrame;
     try {
       frame = JSON.parse(String(raw)) as PortwingFrame;
     } catch {
       log.warn(`${this.agentName}: non-JSON frame received`);
-      return;
+      return undefined;
     }
 
     const { type, data } = frame;
     if (typeof type !== 'string' || !data || typeof data !== 'object') {
       log.warn(`${this.agentName}: malformed frame (type=${String(type)})`);
-      return;
+      return undefined;
     }
+    return frame;
+  }
 
-    if (ORDERED_STATE_FRAME_TYPES.has(type)) {
-      // The parsed object above was only needed to route and validate the
-      // frame; the queue keeps the raw bytes so retained heap equals counted bytes.
-      const pending = this.admitStateFrame(type, raw, getRawFrameByteLength(raw));
-      if (!pending) {
+  private enqueueOrderedFrame(type: string, raw: unknown): Promise<void> {
+    // The parsed object was only needed to route and validate the frame; the
+    // queue keeps the raw bytes so retained heap equals counted bytes.
+    const pending = this.admitStateFrame(type, raw, getRawFrameByteLength(raw));
+    if (!pending) {
+      return Promise.resolve();
+    }
+    const frameTask = this.orderedStateFrameChain.then(async () => {
+      // A frame admitted just before teardown has had its payload released
+      // by onDisconnect(), so it is inert when it reaches the head of the queue.
+      if (pending.released) {
         return;
       }
-      const frameTask = this.orderedStateFrameChain.then(async () => {
-        // A frame admitted just before teardown has had its payload released
-        // by onDisconnect(), so it is inert when it reaches the head of the queue.
-        if (pending.released) {
-          return;
-        }
-        try {
-          const queued = JSON.parse(String(pending.raw)) as PortwingFrame;
-          pending.raw = undefined;
-          await this.dispatchFrame(type, queued.data);
-        } finally {
-          pending.raw = undefined;
-          this.releaseStateFrame(pending);
-        }
-      });
-      // Contain failures so one bad component/snapshot/event frame cannot
-      // poison the FIFO. Attaching the rejection handler immediately also
-      // prevents unhandled-rejection windows in the WebSocket callback.
-      this.orderedStateFrameChain = frameTask.catch((err: unknown) => {
-        log.error(`Frame handling error on ${this.agentName}: ${getErrorMessage(err)}`);
-      });
-      await this.orderedStateFrameChain;
-      return;
-    }
-
-    await this.dispatchFrame(type, data);
+      try {
+        const queued = JSON.parse(String(pending.raw)) as PortwingFrame;
+        pending.raw = undefined;
+        await this.dispatchFrame(type, queued.data);
+      } finally {
+        pending.raw = undefined;
+        this.releaseStateFrame(pending);
+      }
+    });
+    // Contain failures so one bad component/snapshot/event frame cannot
+    // poison the FIFO. Attaching the rejection handler immediately also
+    // prevents unhandled-rejection windows in the WebSocket callback.
+    this.orderedStateFrameChain = frameTask.catch((err: unknown) => {
+      log.error(`Frame handling error on ${this.agentName}: ${getErrorMessage(err)}`);
+    });
+    return this.orderedStateFrameChain;
   }
 
   /**
