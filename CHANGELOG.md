@@ -12,6 +12,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - CI: the Secrets check no longer scans every branch's history on push runs. A push to `main` scans only the pushed commits (`before..sha`), and a new branch or force push falls back to the merge-base with the default branch. Pull requests already scanned only their own range. The scheduled and manual runs still sweep full history.
 
+### Security
+
+- OIDC email and domain allowlists (`ALLOWEDEMAILS`, `ALLOWEDEMAILDOMAINS`) now require the IdP to send `email_verified: true`. Before, an email that arrived without an `email_verified` claim was accepted, and a verification claim from the ID token could be combined with a different email from userinfo. A provider that omits the claim for directory-controlled addresses can opt back in with `DD_AUTH_OIDC_{auth_name}_ALLOWUNVERIFIEDEMAIL=true`; an explicit `email_verified: false` is always denied.
+
 ## [1.9.0-rc.3] - 2026-11-30
 
 ### Added
