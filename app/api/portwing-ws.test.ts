@@ -20,8 +20,10 @@ import {
   fillNameBindingsForTesting,
   fillNonceCacheForTesting,
   fillNoncesPerKeyForTesting,
+  hasNameBindingForTesting,
   hasNonceForTesting,
   injectDrydockVersionForTesting,
+  MAX_NAME_BINDINGS_PER_KEY,
   nameBindingsSizeForTesting,
   nonceCacheSizeForTesting,
   noncesPerKeySizeForTesting,
@@ -269,10 +271,11 @@ function createGateway(
     isRateLimited?: () => boolean;
     getAgent?: () => unknown;
     keyStore?: typeof persistedAgentKeys;
+    getKey?: (keyId: string) => AgentKeyRecord | null;
   } = {},
 ) {
   const mockKeyStore = {
-    getKey: vi.fn(() => keyRecord),
+    getKey: vi.fn(options.getKey ?? (() => keyRecord)),
     addKey: vi.fn(),
     revokeKey: vi.fn(),
     listKeys: vi.fn(() => []),
@@ -1974,7 +1977,12 @@ describe('name binding registry cap (memory-exhaustion regression)', () => {
     clearLiveSessionsForTesting();
   });
 
-  async function helloAsNewAgent(nonce: string, agentName: string, agentId: string) {
+  async function helloAsNewAgent(
+    nonce: string,
+    agentName: string,
+    agentId: string,
+    getKeyForOthers?: (keyId: string) => AgentKeyRecord | null,
+  ) {
     const { privateKey, pubkeyBase64, keyId } = generateKeyPair();
     const record: AgentKeyRecord = {
       keyId,
@@ -1985,7 +1993,11 @@ describe('name binding registry cap (memory-exhaustion regression)', () => {
     };
     const ts = Math.floor(Date.now() / 1000);
     const sig = signHello(privateKey, ts, nonce);
-    const { gateway, getUpgradedWs } = createGateway(record);
+    const { gateway, getUpgradedWs } = createGateway(record, {
+      getKey: getKeyForOthers
+        ? (id: string) => (id === keyId ? record : getKeyForOthers(id))
+        : undefined,
+    });
     gateway.handleUpgrade(
       createRequest('/api/portwing/ws'),
       createMockSocket() as unknown as Socket,
@@ -2021,7 +2033,7 @@ describe('name binding registry cap (memory-exhaustion regression)', () => {
     expect(ws.close).toHaveBeenCalledWith(1008, 'registry-full');
   });
 
-  test('evicts idle bindings past the cap and admits a new name once space is freed', async () => {
+  test('evicts idle bindings whose key is no longer active past the cap and admits a new name', async () => {
     // 24h + 1s in the past — past NAME_BINDING_STALE_MS and not backing a live
     // agent (getAgent defaults to () => undefined in this file's manager mock).
     fillBindingsAtCap(Date.now() - (24 * 60 * 60 * 1000 + 1_000));
@@ -2031,12 +2043,87 @@ describe('name binding registry cap (memory-exhaustion regression)', () => {
       'c0000000000000000000000000000002',
       'freshly-admitted-agent',
       'freshly-admitted-agent-id',
+      () => null,
     );
 
     const welcome = JSON.parse(ws.sentMessages[0]) as { type: string };
     expect(welcome.type).toBe('welcome');
     // The idle fillers were pruned, freeing room for exactly the one new binding.
     expect(nameBindingsSizeForTesting()).toBe(1);
+  });
+
+  test('does not release an offline agent name whose key is still valid, even at cap (name takeover)', async () => {
+    // Victim key owns 'victim-agent', has been offline > 24h, and is NOT revoked.
+    // The registry is full of other idle bindings under still-valid keys. An
+    // attacker holding a different registered key must not be able to trigger
+    // eviction of the victim's binding and then claim its name.
+    const staleAt = Date.now() - (24 * 60 * 60 * 1000 + 1_000);
+    const victim = generateKeyPair();
+    const victimRecord: AgentKeyRecord = {
+      keyId: victim.keyId,
+      pubkey: victim.pubkeyBase64,
+      label: 'victim',
+      createdAt: new Date().toISOString(),
+      revokedAt: null,
+    };
+    const bindings = new Map<string, { keyId: string; lastSeenAt: number }>();
+    bindings.set('victim-agent', { keyId: victim.keyId, lastSeenAt: staleAt });
+    for (let i = 0; i < 9_999; i++) {
+      bindings.set(`filler-agent-${i}`, { keyId: `filler-key-${i}`, lastSeenAt: staleAt });
+    }
+    fillNameBindingsForTesting(bindings);
+    const stillValid = (id: string): AgentKeyRecord | null =>
+      id === victim.keyId ? victimRecord : { ...victimRecord, keyId: id };
+
+    // Step 1: attacker forces cap pressure with a brand-new name.
+    const pressure = await helloAsNewAgent(
+      'c0000000000000000000000000000010',
+      'attacker-pressure-agent',
+      'attacker-pressure-id',
+      stillValid,
+    );
+    const pressureFrame = JSON.parse(pressure.sentMessages[0]) as {
+      type: string;
+      data: { code: string };
+    };
+    expect(pressureFrame.data.code).toBe('registry-full');
+
+    // Step 2: attacker claims the victim's name under its own valid key.
+    const claim = await helloAsNewAgent(
+      'c0000000000000000000000000000011',
+      'victim-agent',
+      'attacker-claim-id',
+      stillValid,
+    );
+    const claimFrame = JSON.parse(claim.sentMessages[0]) as {
+      type: string;
+      data: { code: string };
+    };
+    expect(claimFrame.type).toBe('error');
+    expect(claimFrame.data.code).toMatch(/agent-name-claimed|registry-full/);
+
+    // Victim's binding is intact.
+    expect(nameBindingsSizeForTesting()).toBe(10_000);
+
+    // And the original owner can still reconnect under its name.
+    const ts = Math.floor(Date.now() / 1000);
+    const nonce = 'c0000000000000000000000000000012';
+    const { gateway, getUpgradedWs } = createGateway(victimRecord);
+    gateway.handleUpgrade(
+      createRequest('/api/portwing/ws'),
+      createMockSocket() as unknown as Socket,
+      Buffer.alloc(0),
+    );
+    const victimWs = getUpgradedWs()!;
+    sendMessageToGateway(
+      victimWs,
+      buildHello(victim.keyId, ts, nonce, signHello(victim.privateKey, ts, nonce), {
+        agentId: 'victim-agent-id',
+        agentName: 'victim-agent',
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    expect((JSON.parse(victimWs.sentMessages[0]) as { type: string }).type).toBe('welcome');
   });
 
   test('does not evict idle-by-timestamp bindings that are still backing a live agent', async () => {
@@ -2103,6 +2190,132 @@ describe('name binding registry cap (memory-exhaustion regression)', () => {
     const welcome = JSON.parse(ws.sentMessages[0]) as { type: string };
     expect(welcome.type).toBe('welcome');
     expect(nameBindingsSizeForTesting()).toBe(10_000);
+  });
+});
+
+describe('per-key name binding cap (one key cannot fill the registry)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    clearNonceCacheForTesting();
+    clearLiveSessionsForTesting();
+  });
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  async function helloWithKey(
+    nonce: string,
+    agentName: string,
+    bindings: Map<string, { keyId: string; lastSeenAt: number }>,
+  ) {
+    const { privateKey, pubkeyBase64, keyId } = generateKeyPair();
+    const record: AgentKeyRecord = {
+      keyId,
+      pubkey: pubkeyBase64,
+      label: 'test',
+      createdAt: new Date().toISOString(),
+      revokedAt: null,
+    };
+    for (const [name, binding] of bindings) {
+      if (binding.keyId === 'self') {
+        bindings.set(name, { ...binding, keyId });
+      }
+    }
+    fillNameBindingsForTesting(bindings);
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = signHello(privateKey, ts, nonce);
+    const { gateway, getUpgradedWs } = createGateway(record);
+    gateway.handleUpgrade(
+      createRequest('/api/portwing/ws'),
+      createMockSocket() as unknown as Socket,
+      Buffer.alloc(0),
+    );
+    const ws = getUpgradedWs()!;
+    sendMessageToGateway(
+      ws,
+      buildHello(keyId, ts, nonce, sig, { agentId: `${agentName}-id`, agentName }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    return ws;
+  }
+
+  function selfBindings(count: number, lastSeenAt: (i: number) => number) {
+    const bindings = new Map<string, { keyId: string; lastSeenAt: number }>();
+    for (let i = 0; i < count; i++) {
+      bindings.set(`self-agent-${i}`, { keyId: 'self', lastSeenAt: lastSeenAt(i) });
+    }
+    return bindings;
+  }
+
+  test('refuses a brand-new name once the key owns the per-key maximum of fresh bindings', async () => {
+    const ws = await helloWithKey(
+      'd0000000000000000000000000000001',
+      'one-too-many',
+      selfBindings(MAX_NAME_BINDINGS_PER_KEY, () => Date.now()),
+    );
+
+    const errorFrame = JSON.parse(ws.sentMessages[0]) as { type: string; data: { code: string } };
+    expect(errorFrame.type).toBe('error');
+    expect(errorFrame.data.code).toBe('key-name-limit');
+    expect(ws.close).toHaveBeenCalledWith(1008, 'key-name-limit');
+    expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY);
+  });
+
+  test('a key at its cap does not block a different key from claiming new names', async () => {
+    const bindings = new Map<string, { keyId: string; lastSeenAt: number }>();
+    for (let i = 0; i < MAX_NAME_BINDINGS_PER_KEY; i++) {
+      bindings.set(`hog-agent-${i}`, { keyId: 'hog-key', lastSeenAt: Date.now() });
+    }
+    const ws = await helloWithKey('d0000000000000000000000000000002', 'other-key-agent', bindings);
+
+    expect((JSON.parse(ws.sentMessages[0]) as { type: string }).type).toBe('welcome');
+    expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY + 1);
+  });
+
+  test('at its cap a key reclaims its own oldest idle binding instead of growing', async () => {
+    const stale = Date.now() - (DAY_MS + 1_000);
+    // Binding 3 is the oldest idle one; the rest are fresher (but one more is also stale).
+    const bindings = selfBindings(MAX_NAME_BINDINGS_PER_KEY, (i) =>
+      i === 3 ? stale - 5_000 : i === 4 ? stale : Date.now(),
+    );
+    const ws = await helloWithKey(
+      'd0000000000000000000000000000003',
+      'replacement-agent',
+      bindings,
+    );
+
+    expect((JSON.parse(ws.sentMessages[0]) as { type: string }).type).toBe('welcome');
+    expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY);
+    // Only the single oldest idle binding was released.
+    expect(hasNameBindingForTesting('self-agent-3')).toBe(false);
+    expect(hasNameBindingForTesting('self-agent-4')).toBe(true);
+    expect(hasNameBindingForTesting('replacement-agent')).toBe(true);
+  });
+
+  test('never reclaims one of its own bindings that still backs a live agent', async () => {
+    const stale = Date.now() - (DAY_MS + 1_000);
+    const { getAgent } = await import('../agent/manager.js');
+    vi.mocked(getAgent).mockReturnValue({ name: 'live' } as unknown as ReturnType<typeof getAgent>);
+
+    const ws = await helloWithKey(
+      'd0000000000000000000000000000004',
+      'no-room-agent',
+      selfBindings(MAX_NAME_BINDINGS_PER_KEY, () => stale),
+    );
+
+    const errorFrame = JSON.parse(ws.sentMessages[0]) as { type: string; data: { code: string } };
+    expect(errorFrame.data.code).toBe('key-name-limit');
+    expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY);
+  });
+
+  test('a reconnect under an already-owned name is admitted when the key is at its cap', async () => {
+    const ws = await helloWithKey(
+      'd0000000000000000000000000000005',
+      'self-agent-7',
+      selfBindings(MAX_NAME_BINDINGS_PER_KEY, () => Date.now()),
+    );
+
+    expect((JSON.parse(ws.sentMessages[0]) as { type: string }).type).toBe('welcome');
+    expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY);
   });
 });
 
@@ -3703,7 +3916,7 @@ describe('name-bindings persistence (identity binding survives a restart)', () =
     expect(nameBindingsStore.listBindings()).toHaveLength(1);
   });
 
-  test('evicts idle persisted bindings at cap and does not rehydrate them after restart', async () => {
+  test('evicts idle persisted bindings of inactive keys at cap and does not rehydrate them after restart', async () => {
     db = createPersistentDb();
     nameBindingsStore.createCollections(db);
 
@@ -3713,7 +3926,10 @@ describe('name-bindings persistence (identity binding survives a restart)', () =
 
     const newcomer = generateKeyPair();
     const newcomerRecord = makeKeyRecord(newcomer.keyId, newcomer.pubkeyBase64);
-    const { gateway: gw1, getUpgradedWs: getWs1 } = createGateway(newcomerRecord);
+    // Idle bindings are only evictable when their owning key is revoked/unknown.
+    const { gateway: gw1, getUpgradedWs: getWs1 } = createGateway(newcomerRecord, {
+      getKey: (id) => (id === newcomer.keyId ? newcomerRecord : null),
+    });
 
     const bindings = new Map<string, { keyId: string; lastSeenAt: number }>();
     for (let i = 0; i < 9_999; i++) {
