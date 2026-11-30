@@ -17,7 +17,7 @@
 // passes fine," that is exactly the blind spot it exists to close.
 
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -438,6 +438,17 @@ describe('Nuclei post-scan challenge guard', () => {
     expect(run.indexOf('POSTSCAN_CHALLENGED')).toBeLessThan(run.indexOf('[ ! -f "${report}" ]'));
   });
 
+  test('a challenged scan never uploads SARIF, so code scanning alerts are not auto-closed', () => {
+    const gate = getWorkflowStep(NUCLEI_JOB, GATE_STEP);
+    expect(gate?.id).toBe('nuclei_gate');
+
+    const guard = "steps.nuclei_gate.outputs.challenged != 'true'";
+    expect(getWorkflowStep(NUCLEI_JOB, 'Prepare Nuclei SARIF report')?.if).toContain(guard);
+    expect(getWorkflowStep(NUCLEI_JOB, 'Upload Nuclei SARIF to code scanning')?.if).toContain(
+      guard,
+    );
+  });
+
   test.each([
     ['true', 1],
     ['false', 0],
@@ -452,7 +463,12 @@ describe('Nuclei post-scan challenge guard', () => {
       try {
         await promisify(execFile)('bash', ['-c', run], {
           cwd: dir,
-          env: { ...process.env, SCAN_OUTCOME: 'success', POSTSCAN_CHALLENGED: challenged },
+          env: {
+            ...process.env,
+            SCAN_OUTCOME: 'success',
+            POSTSCAN_CHALLENGED: challenged,
+            GITHUB_OUTPUT: join(dir, 'gate-output'),
+          },
         });
       } catch (error) {
         code = (error as { code?: number }).code ?? 1;
@@ -468,7 +484,7 @@ describe('Nuclei post-scan challenge guard', () => {
       `[t1] Dumped HTTP request for https://getdrydock.com/a\n\n\nGET /a HTTP/1.1\nHost: getdrydock.com\n\n\n` +
       `[t1] Dumped HTTP response https://getdrydock.com/a\n\nHTTP/2 ${status}\n${extra}\n\nbody\n`;
 
-    async function runGate(responses: string | null): Promise<number> {
+    async function runGate(responses: string | null, outputs?: { value: string }): Promise<number> {
       const dir = mkdtempSync(join(tmpdir(), 'dast-gate-'));
       try {
         mkdirSync(join(dir, 'artifacts/dast'), { recursive: true });
@@ -481,14 +497,24 @@ describe('Nuclei post-scan challenge guard', () => {
           );
         }
         const run = getWorkflowStep(NUCLEI_JOB, GATE_STEP)?.run ?? '';
+        const outputFile = join(dir, 'gate-output');
         try {
           await promisify(execFile)('bash', ['-c', run], {
             cwd: dir,
-            env: { ...process.env, SCAN_OUTCOME: 'success', POSTSCAN_CHALLENGED: 'false' },
+            env: {
+              ...process.env,
+              SCAN_OUTCOME: 'success',
+              POSTSCAN_CHALLENGED: 'false',
+              GITHUB_OUTPUT: outputFile,
+            },
           });
           return 0;
         } catch (error) {
           return (error as { code?: number }).code ?? 1;
+        } finally {
+          if (outputs) {
+            outputs.value = existsSync(outputFile) ? readFileSync(outputFile, 'utf8') : '';
+          }
         }
       } finally {
         rmSync(dir, { recursive: true, force: true });
@@ -503,6 +529,16 @@ describe('Nuclei post-scan challenge guard', () => {
 
     test('a challenge header on a 200 response fails the gate', async () => {
       expect(await runGate(responseDump('200', 'X-Vercel-Mitigated: challenge'))).toBe(1);
+    });
+
+    test('a challenged response sets the challenged output, a clean scan does not', async () => {
+      const challenged = { value: '' };
+      expect(await runGate(responseDump('429'), challenged)).toBe(1);
+      expect(challenged.value).toContain('challenged=true');
+
+      const clean = { value: '' };
+      expect(await runGate(responseDump('200'), clean)).toBe(0);
+      expect(clean.value).not.toContain('challenged=true');
     });
 
     test('an empty report with only normal responses stored passes', async () => {

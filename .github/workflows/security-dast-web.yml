@@ -231,6 +231,7 @@ jobs:
         run: bash scripts/dast-vercel-challenge-probe.sh
 
       - name: Enforce Nuclei severity gate (medium+)
+        id: nuclei_gate
         if: always() && steps.preflight.outputs.challenged != 'true'
         env:
           SCAN_OUTCOME: ${{ steps.nuclei_scan.outcome }}
@@ -242,6 +243,7 @@ jobs:
 
           if [ "${POSTSCAN_CHALLENGED}" = "true" ]; then
             echo "The Vercel firewall is challenging getdrydock.com, so this scan may have hit challenge pages and an empty report is not a clean result."
+            echo "challenged=true" >> "${GITHUB_OUTPUT}"
             exit 1
           fi
 
@@ -252,6 +254,7 @@ jobs:
             echo "Nuclei responses stored: ${total_responses}, challenged (429 or x-vercel-mitigated): ${challenged_responses}"
             if [ "${challenged_responses}" -gt 0 ]; then
               echo "The Vercel firewall challenged Nuclei's traffic during the scan, so the report does not reflect the site and an empty report is not a clean result."
+              echo "challenged=true" >> "${GITHUB_OUTPUT}"
               exit 1
             fi
           fi
@@ -287,9 +290,12 @@ jobs:
             exit 1
           fi
 
+      # A challenged scan leaves an empty or partial report. Uploading it under
+      # this category would make code scanning auto-close every open Nuclei
+      # alert, so the gate's challenged flag keeps both SARIF steps off.
       - name: Prepare Nuclei SARIF report
         id: nuclei_sarif
-        if: always() && steps.preflight.outputs.challenged != 'true'
+        if: always() && steps.preflight.outputs.challenged != 'true' && steps.nuclei_gate.outputs.challenged != 'true'
         env:
           SCAN_OUTCOME: ${{ steps.nuclei_scan.outcome }}
         run: |
@@ -337,7 +343,7 @@ jobs:
           echo "upload=true" >> "${GITHUB_OUTPUT}"
 
       - name: Upload Nuclei SARIF to code scanning
-        if: always() && steps.preflight.outputs.challenged != 'true' && steps.nuclei_sarif.outputs.upload == 'true'
+        if: always() && steps.preflight.outputs.challenged != 'true' && steps.nuclei_gate.outputs.challenged != 'true' && steps.nuclei_sarif.outputs.upload == 'true'
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           sarif_file: artifacts/dast/nuclei-report.sarif
