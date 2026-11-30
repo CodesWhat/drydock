@@ -12,6 +12,8 @@
     "clear": "초기화",
     "fromDateLabel": "시작 날짜",
     "toDateLabel": "종료 날짜",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "{totalPages}페이지 중 {page}페이지 ({total}개 항목)",
       "previousPage": "이전 페이지",
@@ -132,7 +134,8 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "컨테이너",

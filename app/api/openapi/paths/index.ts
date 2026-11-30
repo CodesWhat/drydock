@@ -769,18 +769,25 @@ export const openApiPaths = {
           name: 'from',
           in: 'query',
           required: false,
-          schema: { type: 'string', format: 'date-time' },
+          description:
+            'Start of the range, inclusive. A timestamp is taken exactly; a bare date (`2026-11-29`) starts at 00:00 UTC that day. An unreadable value, or a `from` after `to`, is a 400.',
+          schema: { type: 'string' },
         },
         {
           name: 'to',
           in: 'query',
           required: false,
-          schema: { type: 'string', format: 'date-time' },
+          description:
+            'End of the range, inclusive. A timestamp is taken exactly; a bare date (`2026-11-29`) runs to the end of that UTC day.',
+          schema: { type: 'string' },
         },
       ],
       responses: {
-        200: jsonResponse('Audit entries page', { $ref: '#/components/schemas/PaginatedResult' }),
-        400: errorResponse('Invalid audit query parameter'),
+        200: jsonResponse(
+          'Audit entries page, with `retentionDays`: how many days entries are kept (`DD_AUDIT_RETENTION_DAYS`)',
+          { $ref: '#/components/schemas/PaginatedResult' },
+        ),
+        400: errorResponse('Invalid audit query parameter or date range'),
         401: errorResponse('Authentication required'),
       },
     },
@@ -805,25 +812,29 @@ export const openApiPaths = {
           name: 'from',
           in: 'query',
           required: false,
-          schema: { type: 'string', format: 'date-time' },
+          description:
+            'Start of the range, inclusive. A timestamp is taken exactly; a bare date (`2026-11-29`) starts at 00:00 UTC that day. An unreadable value, or a `from` after `to`, is a 400.',
+          schema: { type: 'string' },
         },
         {
           name: 'to',
           in: 'query',
           required: false,
-          schema: { type: 'string', format: 'date-time' },
+          description:
+            'End of the range, inclusive. A timestamp is taken exactly; a bare date (`2026-11-29`) runs to the end of that UTC day.',
+          schema: { type: 'string' },
         },
       ],
       responses: {
         200: {
           description:
-            'Every matching entry, newest first, capped at 100000 rows. CSV cells that start with =, +, - or @ are prefixed with an apostrophe.',
+            'Every matching entry, newest first, capped at 100000 rows (`X-Total-Count` carries the full match count and `X-Audit-Export-Truncated: true` is set when the cap cut the file short). CSV cells that start with =, +, - or @ are prefixed with an apostrophe.',
           content: {
             'text/csv': { schema: { type: 'string' } },
             'application/json': { schema: { $ref: '#/components/schemas/GenericArray' } },
           },
         },
-        400: errorResponse('Invalid audit query parameter'),
+        400: errorResponse('Invalid audit query parameter or date range'),
         401: errorResponse('Authentication required'),
       },
     },

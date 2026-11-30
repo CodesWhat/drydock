@@ -12,6 +12,8 @@
     "clear": "清除",
     "fromDateLabel": "開始日期",
     "toDateLabel": "結束日期",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "第 {page} 頁，共 {totalPages} 頁（{total} 條記錄）",
       "previousPage": "上一頁",
@@ -132,7 +134,8 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "容器",

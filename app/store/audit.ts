@@ -17,14 +17,18 @@ import crypto from 'node:crypto';
 import logger from '../log/index.js';
 import type { AuditEntry } from '../model/audit.js';
 import { daysToMs } from '../model/maturity-policy.js';
-import { toPositiveInteger } from '../util/parse.js';
-import { getAuditActor, getAuditActorRole } from './audit-actor.js';
+import { getAuditActor, getAuditActorRole, noteAuditErrorRow } from './audit-actor.js';
+import { resolveAuditDateRange } from './audit-range.js';
+import {
+  DEFAULT_AUDIT_RETENTION_DAYS,
+  getAuditRetentionDays,
+  MAX_AUDIT_RETENTION_DAYS,
+  readAuditRetention,
+} from './audit-retention.js';
 import type { Database, Row, SqlBinding } from './db/driver.js';
 
 const log = logger.child({ component: 'store.audit' });
 
-const DEFAULT_AUDIT_RETENTION_DAYS = 30;
-const MAX_AUDIT_RETENTION_DAYS = 3650;
 /** Query value that selects rows with no human or key behind them. */
 const SYSTEM_ACTOR = 'system';
 const AUDIT_PRUNE_INSERT_INTERVAL = 100;
@@ -45,41 +49,9 @@ type GetAuditEntriesQuery = {
   limit?: number;
 };
 
-/**
- * Days to keep audit rows, from DD_AUDIT_RETENTION_DAYS. Anything that is not a
- * whole number from 1 to 3650 falls back to the 30-day default, so a typo can't
- * silently disable pruning or wipe the log. `invalid` lets startup say so once.
- */
-function readRetention(): { days: number; invalid: boolean } {
-  const rawValue = process.env.DD_AUDIT_RETENTION_DAYS;
-  if (rawValue === undefined || rawValue.trim() === '') {
-    return { days: DEFAULT_AUDIT_RETENTION_DAYS, invalid: false };
-  }
-  const days = toPositiveInteger(rawValue, Number.NaN);
-  if (Number.isNaN(days) || days > MAX_AUDIT_RETENTION_DAYS) {
-    return { days: DEFAULT_AUDIT_RETENTION_DAYS, invalid: true };
-  }
-  return { days, invalid: false };
-}
-
-function getAuditRetentionDays(): number {
-  return readRetention().days;
-}
-
 function toTimestampMs(timestamp: string): number {
   const parsed = Date.parse(timestamp);
   return Number.isNaN(parsed) ? 0 : parsed;
-}
-
-function parseQueryTimestamp(value?: string): number | undefined {
-  if (!value) {
-    return undefined;
-  }
-  return Date.parse(value);
-}
-
-function hasInvalidDateRange(fromDate?: number, toDate?: number): boolean {
-  return Number.isNaN(fromDate) || Number.isNaN(toDate);
 }
 
 function optionalString(value: unknown): string | undefined {
@@ -182,7 +154,7 @@ function startPeriodicPruneTimer() {
 export function createCollections(database: Database): void {
   db = database;
   auditInsertsSincePrune = 0;
-  if (readRetention().invalid) {
+  if (readAuditRetention().invalid) {
     log.warn(
       `Invalid DD_AUDIT_RETENTION_DAYS value; expected a whole number of days from 1 to ${MAX_AUDIT_RETENTION_DAYS}, using ${DEFAULT_AUDIT_RETENTION_DAYS}`,
     );
@@ -233,6 +205,9 @@ export function insertAudit(entry: AuditEntry): AuditEntry {
       entryToSave.actor ?? null,
       entryToSave.actorRole ?? null,
     );
+    if (entryToSave.status === 'error') {
+      noteAuditErrorRow();
+    }
     auditInsertsSincePrune += 1;
     if (auditInsertsSincePrune >= AUDIT_PRUNE_INSERT_INTERVAL) {
       pruneOldEntries(getAuditRetentionDays());
@@ -255,13 +230,12 @@ export function getAuditEntries(query: GetAuditEntriesQuery = {}): {
     return { entries: [], total: 0 };
   }
 
-  const fromDate = parseQueryTimestamp(query.from);
-  const toDate = parseQueryTimestamp(query.to);
-  if (hasInvalidDateRange(fromDate, toDate)) {
+  const range = resolveAuditDateRange(query.from, query.to);
+  if (range.error) {
     return { entries: [], total: 0 };
   }
 
-  const { clause, params } = buildWhereClause(query, fromDate, toDate);
+  const { clause, params } = buildWhereClause(query, range.fromMs, range.toMs);
   // COUNT(*) always returns exactly one row with a numeric count, even when
   // nothing matches, so there is no undefined-row or nullish-count case to
   // fall back from.

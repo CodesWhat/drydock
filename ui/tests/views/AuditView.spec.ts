@@ -588,8 +588,8 @@ describe('AuditView', () => {
       expect(mockGetAuditLog).toHaveBeenCalledWith({
         page: 1,
         limit: 50,
-        from: '2026-01-01',
-        to: '2026-01-31',
+        from: new Date(2026, 0, 1, 0, 0, 0, 0).toISOString(),
+        to: new Date(2026, 0, 31, 23, 59, 59, 999).toISOString(),
       });
       expect((wrapper.find('input[name="from-date"]').element as HTMLInputElement).value).toBe(
         '2026-01-01',
@@ -804,9 +804,72 @@ describe('AuditView', () => {
       expect(mockGetAuditLog).toHaveBeenLastCalledWith({
         page: 1,
         limit: 50,
-        from: '2026-01-01',
-        to: '2026-01-31',
+        from: new Date(2026, 0, 1, 0, 0, 0, 0).toISOString(),
+        to: new Date(2026, 0, 31, 23, 59, 59, 999).toISOString(),
       });
+    });
+
+    it('does not send a request for a range that ends before it starts, and says why', async () => {
+      mockGetAuditLog.mockResolvedValue({ entries: [makeEntry()], total: 1 });
+      const wrapper = await mountAuditView();
+      mockGetAuditLog.mockClear();
+
+      await wrapper.find('input[name="from-date"]').setValue('2026-02-10');
+      await flushPromises();
+      await wrapper.find('input[name="to-date"]').setValue('2026-02-01');
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('The start date is after the end date');
+      expect(mockGetAuditLog).toHaveBeenCalledTimes(1);
+      expect(mockGetAuditLog).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from: new Date(2026, 1, 10, 0, 0, 0, 0).toISOString() }),
+      );
+    });
+
+    it('does not export a backwards range', async () => {
+      mockRoute.query = { from: '2026-02-10', to: '2026-02-01' };
+      mockGetAuditLog.mockResolvedValue({ entries: [], total: 0 });
+      const wrapper = await mountAuditView();
+
+      await wrapper.get('[data-test="audit-export-csv"]').trigger('click');
+      await flushPromises();
+
+      expect(exportAuditLog).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain('The start date is after the end date');
+    });
+
+    it('goes back to page 1 when a filter changes while on a later page', async () => {
+      mockRoute.query = { page: '3' };
+      mockGetAuditLog.mockResolvedValue({ entries: [makeEntry()], total: 500 });
+      const wrapper = await mountAuditView();
+      expect(mockGetAuditLog).toHaveBeenLastCalledWith(expect.objectContaining({ page: 3 }));
+
+      await wrapper.find('input[name="actor"]').setValue('alice');
+      await flushPromises();
+      expect(mockGetAuditLog).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, actor: 'alice' }),
+      );
+
+      mockGetAuditLog.mockClear();
+      await wrapper.find('input[name="container-name"]').setValue('redis');
+      await flushPromises();
+      expect(mockGetAuditLog).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, actor: 'alice', container: 'redis' }),
+      );
+    });
+
+    it('shows how long entries are kept once the list says', async () => {
+      mockGetAuditLog.mockResolvedValue({ entries: [makeEntry()], total: 1, retentionDays: 90 });
+      const wrapper = await mountAuditView();
+      expect(wrapper.get('[data-test="audit-retention"]').text()).toBe(
+        'Audit entries are kept for 90 days',
+      );
+    });
+
+    it('shows no retention note when the server did not report one', async () => {
+      mockGetAuditLog.mockResolvedValue({ entries: [makeEntry()], total: 1 });
+      const wrapper = await mountAuditView();
+      expect(wrapper.find('[data-test="audit-retention"]').exists()).toBe(false);
     });
 
     it('refetches data when container filter changes', async () => {

@@ -19,6 +19,15 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Website sitemap: docs pages now carry a `lastmod` taken from the git commit date of their source MDX (the changelog page uses `CHANGELOG.md`), so crawlers can tell which pages changed. Where git history isn't usable, such as a shallow clone, the page gets no `lastmod` rather than a misleading build-time stamp. Before this only 1 of 119 URLs had one.
 - Website sitemap: docs pages now carry a `lastmod` taken from the git commit date of their source MDX (the changelog page uses `CHANGELOG.md`), so crawlers can tell which pages changed. The Vercel build deepens its shallow checkout first so production gets real dates. Where history still isn't usable, the page gets no `lastmod` rather than a misleading build-time stamp. Before this only 1 of 119 URLs had one.
 
+### Added
+
+- Audit log: failure paths now leave rows. A POST, PUT, PATCH or DELETE that ends in a 5xx with no error row of its own writes a `request-failed` entry (actor, role, method, path and status; once a minute per actor and route), and a browser request refused by the same-origin check writes an `auth-denied` entry with `scope=csrf` and counts in `drydock_authz_denied_total{scope="csrf"}`. Failures that already audit themselves (updates, rollbacks, container actions, image prune, cleanup, config writes, webhooks, logins) are not written twice.
+- Audit log: the list response carries `retentionDays` (the effective `DD_AUDIT_RETENTION_DAYS`) and the Audit view shows it under the table. An export cut short by the 100,000-row cap sets `X-Audit-Export-Truncated: true`. New tests drive the export end to end: the JSON parses back to the stored entries and the CSV reads back cell for cell, formula guard aside.
+
+### Fixed
+
+- Audit log date filters: a `to` given as a bare date (`to=2026-11-29`) now covers that whole UTC day instead of stopping at its midnight and dropping everything from the day you picked. The Audit view sends your local day boundaries, so the days you pick are your days. An unreadable `from` or `to`, or a `from` after the `to`, now answers 400 instead of an empty page, and the view says so instead of sending it. Changing the user, container or date filter on a later page goes back to page 1 instead of landing on an empty page.
+
 ## [1.9.0-rc.3] - 2026-11-30
 
 ### Added

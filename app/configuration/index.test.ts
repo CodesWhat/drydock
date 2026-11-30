@@ -3974,7 +3974,7 @@ const DIRECT_ENV_READER_FILES = [
   'registries/providers/ghcr/Ghcr.ts',
   'security/scan.ts',
   'stats/config.ts',
-  'store/audit.ts',
+  'store/audit-retention.ts',
   'store/container.ts',
   'store/update-operation.ts',
   'triggers/hooks/HookRunner.ts',

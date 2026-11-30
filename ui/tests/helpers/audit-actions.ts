@@ -78,6 +78,7 @@ const backendAuditActions = {
   'operation-cancelled': true,
   'agent-key-changed': true,
   'auth-denied': true,
+  'request-failed': true,
 } satisfies Record<AuditEntry['action'], true>;
 
 export const BACKEND_AUDIT_ACTIONS = Object.keys(backendAuditActions);

@@ -12,6 +12,8 @@
     "clear": "Wissen",
     "fromDateLabel": "Vanaf datum",
     "toDateLabel": "Tot op heden",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Pagina {page} van {totalPages} ({total} vermeldingen)",
       "previousPage": "Vorige pagina",
@@ -132,7 +134,8 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Container",

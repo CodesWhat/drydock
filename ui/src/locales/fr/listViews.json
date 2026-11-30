@@ -12,6 +12,8 @@
     "clear": "Effacer",
     "fromDateLabel": "Date de début",
     "toDateLabel": "Date de fin",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Page {page} sur {totalPages} ({total} entrées)",
       "previousPage": "Page précédente",
@@ -132,7 +134,8 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Conteneur",

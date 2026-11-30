@@ -12,21 +12,19 @@ import { sanitizeLogParam } from '../log/sanitize.js';
 import { recordAuthzDenied } from '../prometheus/auth.js';
 import { getAuditActorForRequest } from './audit-actor.js';
 import { recordAuditEvent } from './audit-events.js';
+import { _resetAuditThrottleForTests, shouldAuditWithinWindow } from './audit-throttle.js';
 import type { PrincipalCarrier } from './principal.js';
 import { resolvePrincipalRole } from './principal-role.js';
 
 const log = logger.child({ component: 'authz-denial' });
 
-const DENIAL_AUDIT_WINDOW_MS = 60_000;
-const MAX_TRACKED_DENIALS = 1000;
 /** Role label for a request authenticated with an API key, which has scopes and no role. */
 export const API_KEY_ROLE_LABEL = 'api-key';
-
-const lastAuditedAt = new Map<string, number>();
 
 interface RequestLike extends PrincipalCarrier {
   method?: string;
   baseUrl?: string;
+  originalUrl?: string;
   route?: { path?: unknown };
 }
 
@@ -37,29 +35,18 @@ export interface AuthzDenial {
   requiredRole?: string;
 }
 
-function routeOf(req: RequestLike): string {
-  const routePath = typeof req.route?.path === 'string' ? req.route.path : '';
-  return `${req.method ?? 'UNKNOWN'} ${req.baseUrl ?? ''}${routePath === '/' ? '' : routePath}`;
-}
-
-function shouldAudit(key: string, now: number): boolean {
-  const last = lastAuditedAt.get(key);
-  if (last !== undefined && now - last < DENIAL_AUDIT_WINDOW_MS) {
-    return false;
+/**
+ * The route a request was matched to, as `METHOD /mount/:param`. A refusal that
+ * happens before routing (the same-origin check) has no matched route yet, so it
+ * falls back to the request path with the query string dropped.
+ */
+export function routeOf(req: RequestLike): string {
+  const method = req.method ?? 'UNKNOWN';
+  if (typeof req.route?.path === 'string') {
+    return `${method} ${req.baseUrl ?? ''}${req.route.path === '/' ? '' : req.route.path}`;
   }
-  if (lastAuditedAt.size >= MAX_TRACKED_DENIALS) {
-    for (const [trackedKey, at] of lastAuditedAt) {
-      if (now - at >= DENIAL_AUDIT_WINDOW_MS) {
-        lastAuditedAt.delete(trackedKey);
-      }
-    }
-    if (lastAuditedAt.size >= MAX_TRACKED_DENIALS) {
-      // Every tracked entry is still inside its window; drop the oldest.
-      lastAuditedAt.delete(lastAuditedAt.keys().next().value as string);
-    }
-  }
-  lastAuditedAt.set(key, now);
-  return true;
+  const path = (req.originalUrl ?? req.baseUrl ?? '').split('?')[0];
+  return `${method} ${path}`;
 }
 
 /**
@@ -80,7 +67,7 @@ export function recordAuthzDenial(
 
   const actor = getAuditActorForRequest(req);
   const route = routeOf(req as RequestLike);
-  if (!shouldAudit(`${actor ?? ''}\u0000${route}`, now)) {
+  if (!shouldAuditWithinWindow(`denied\u0000${actor ?? ''}\u0000${route}`, now)) {
     return;
   }
   const roleDetail = role ?? API_KEY_ROLE_LABEL;
@@ -101,5 +88,5 @@ export function recordAuthzDenial(
 }
 
 export function _resetAuthzDenialStateForTests(): void {
-  lastAuditedAt.clear();
+  _resetAuditThrottleForTests();
 }

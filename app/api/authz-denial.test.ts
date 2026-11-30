@@ -90,6 +90,44 @@ describe('recordAuthzDenial', () => {
     );
   });
 
+  test('names a refusal that happens before routing by its path, without the query string', () => {
+    recordAuthzDenial(
+      {
+        principal: { kind: 'anonymous', username: 'vera', role: 'viewer' },
+        method: 'POST',
+        originalUrl: '/api/v1/containers/abc/update?x=1',
+      } as never,
+      { scope: 'csrf' },
+    );
+    expect(mockRecordAuditEvent.mock.calls[0][0].details).toBe(
+      'POST /api/v1/containers/abc/update; scope=csrf; role=viewer',
+    );
+  });
+
+  test('falls back to the mount path when there is no matched route or original url', () => {
+    recordAuthzDenial(
+      {
+        principal: { kind: 'anonymous', username: 'a', role: 'viewer' },
+        method: 'PUT',
+        baseUrl: '/api/v1/x',
+      } as never,
+      { scope: 'csrf' },
+    );
+    expect(mockRecordAuditEvent.mock.calls[0][0].details).toContain('PUT /api/v1/x;');
+  });
+
+  test('names a matched route that has no mount path', () => {
+    recordAuthzDenial(
+      {
+        principal: { kind: 'anonymous', username: 'a', role: 'viewer' },
+        method: 'POST',
+        route: { path: '/:id/stop' },
+      } as never,
+      { scope: 'admin' },
+    );
+    expect(mockRecordAuditEvent.mock.calls[0][0].details).toContain('POST /:id/stop;');
+  });
+
   test('audits a denial with no named actor and no role', () => {
     recordAuthzDenial({ method: 'GET' } as never, { scope: 'admin' });
     const event = mockRecordAuditEvent.mock.calls[0][0];

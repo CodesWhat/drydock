@@ -12,6 +12,8 @@
     "clear": "Xóa",
     "fromDateLabel": "Từ ngày",
     "toDateLabel": "Đến ngày",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Trang {page}/{totalPages} ({total} mục)",
       "previousPage": "Trang trước",
@@ -132,7 +134,8 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "auth-denied": "Access Denied",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Container",
