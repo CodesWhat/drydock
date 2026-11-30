@@ -346,35 +346,48 @@ test('a pull request cannot weaken the secrets gate that scans it', () => {
   );
 });
 
-test('the secrets git-history scan is scoped to base..HEAD on pull_request and full history otherwise', () => {
-  // DR-51: the "Scan secrets" step used to run `gitleaks git --log-opts="--all"`
-  // unconditionally, so a pull_request scanned every commit ever pushed to any
-  // branch in the repo under the base branch's ignore file. An unannotated
-  // fixture on any other open branch failed Secrets on every PR, and a branch
-  // could never fix its own finding by editing its own history. Scoping the
-  // pull_request scan to `origin/<base>..HEAD` fixes that; push/schedule/
-  // workflow_dispatch/workflow_call keep scanning full history, since head and
-  // base are the same trust domain there.
+test('the secrets git-history scan is scoped per event and only the sweep scans full history', () => {
+  // The step used to run `gitleaks git --log-opts="--all"` with fetch-depth 0,
+  // so any pushed branch carrying a flagged fixture failed Secrets on every
+  // unrelated PR and push until that branch was deleted. pull_request scans
+  // origin/<base>..HEAD, push scans before..sha, and schedule/dispatch keep
+  // the full --all sweep.
   const scanStep = getWorkflowStep('secrets', 'Scan secrets');
 
   expect(scanStep).toMatchObject({
     env: {
       BASE_REF: '${{ github.base_ref }}',
-      SCAN_SECRETS_LOG_OPTS:
-        "${{ github.event_name == 'pull_request' && format('origin/{0}..HEAD', github.base_ref) || '--all' }}",
+      DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
+      PUSH_BEFORE: '${{ github.event.before }}',
+      PUSH_SHA: '${{ github.sha }}',
     },
   });
 
   const run = scanStep?.run ?? '';
+  // SHAs and refs come through env, never inline expressions inside run:.
+  expect(run).not.toContain('${{');
   expect(run).toContain('set -euo pipefail');
-  // origin/<base> isn't a local ref after the job's fetch-depth: 0 checkout
-  // (that only unshallows the ref under test, not every other branch), so the
-  // step fetches it into refs/remotes/origin/<base> before delegating to the
-  // script -- otherwise `origin/${BASE_REF}..HEAD` wouldn't resolve.
-  expect(run).toContain('if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then');
+  // Default is the full sweep (schedule, workflow_dispatch, anything else).
+  expect(run).toContain("log_opts='--all'");
+
+  // pull_request: origin/<base> isn't a local ref after the fetch-depth: 0
+  // checkout, so it is fetched before the range is used.
+  expect(run).toContain('pull_request)');
   expect(run).toContain(
     'git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"',
   );
+  expect(run).toContain('log_opts="origin/${BASE_REF}..HEAD"');
+
+  // push: before..sha, with a fallback for all-zero or unreachable before.
+  expect(run).toContain('push)');
+  expect(run).toContain('log_opts="${PUSH_BEFORE}..${PUSH_SHA}"');
+  expect(run).toContain('[[ "${PUSH_BEFORE}" =~ ^0+$ ]]');
+  expect(run).toContain('git cat-file -e "${PUSH_BEFORE}^{commit}"');
+  expect(run).toContain('log_opts="${merge_base}..${PUSH_SHA}"');
+  // The fallible merge-base is guarded inside the command substitution.
+  expect(run).toContain('{ git merge-base "${PUSH_SHA}" "origin/${DEFAULT_BRANCH}" || true; }');
+
+  expect(run).toContain('export SCAN_SECRETS_LOG_OPTS="${log_opts}"');
   expect(run).toContain('scripts/scan-secrets.sh');
 });
 
