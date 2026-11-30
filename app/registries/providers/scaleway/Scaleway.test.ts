@@ -85,21 +85,21 @@ describe('Scaleway registry', () => {
 
 describe('Scaleway secretkey', () => {
   test('accepts secretkey configuration and masks it', () => {
-    const registry = createRegistry({ secretkey: 'sck-12345678' });
-    expect(registry.validateConfiguration({ secretkey: 'sck-12345678' })).toStrictEqual({
-      secretkey: 'sck-12345678',
+    const registry = createRegistry({ secretkey: 'test-key-placeholder' });
+    expect(registry.validateConfiguration({ secretkey: 'test-key-placeholder' })).toStrictEqual({
+      secretkey: 'test-key-placeholder',
     });
-    expect((registry.maskConfiguration() as any).secretkey).not.toBe('sck-12345678');
+    expect((registry.maskConfiguration() as any).secretkey).not.toBe('test-key-placeholder');
   });
 
   test('init maps secretkey to nologin basic credentials', async () => {
-    const registry = createRegistry({ secretkey: 'sck-12345678' });
+    const registry = createRegistry({ secretkey: 'test-key-placeholder' });
     registry.init();
     expect(registry.configuration.login).toBe('nologin');
-    expect(registry.configuration.password).toBe('sck-12345678');
+    expect(registry.configuration.password).toBe('test-key-placeholder');
     const result = await registry.authenticate({} as any, { headers: {} });
     expect((result.headers as any).Authorization).toBe(
-      `Basic ${Buffer.from('nologin:sck-12345678').toString('base64')}`,
+      `Basic ${Buffer.from('nologin:test-key-placeholder').toString('base64')}`,
     );
   });
 

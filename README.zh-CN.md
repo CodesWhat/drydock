@@ -1,6 +1,6 @@
 <div align="center">
 
-<p><a href="README.md">English</a> · <a href="README.es.md">Español</a> · <a href="README.pl.md">Polski</a> · <strong>简体中文</strong> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a></p>
+<p><a href="README.md">English</a> · <a href="README.es.md">Español</a> · <a href="README.pl.md">Polski</a> · <strong>简体中文</strong> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.tr.md">Türkçe</a></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/whale-logo-dark.png" />
@@ -8,6 +8,7 @@
   <img src="docs/assets/whale-logo.png" alt="drydock" width="220">
 </picture>
 
+<a id="drydock"></a>
 <h1>drydock</h1>
 
 **容器镜像更新观察程序，27 个注册表、34 个通知和操作提供程序。**
@@ -35,7 +36,7 @@
 <hr>
 
 > [!WARNING]
-> **v1.9.0-rc.1 是需主动选择的测试版本。** 测试前请停止 Drydock 并备份整个存储目录。首次启动会将 JSON 数据导入 SQLite。降级需要恢复升级前的备份，仅写入 SQLite 的更改不会迁回。请参阅[迁移与弃用说明](DEPRECATIONS.md)。
+> **v1.9.0-rc.2 是需主动选择的测试版本。** 测试前请停止 Drydock 并备份整个存储目录。首次启动会将 JSON 数据导入 SQLite。降级需要恢复升级前的备份，仅写入 SQLite 的更改不会迁回。请参阅[迁移与弃用说明](DEPRECATIONS.md)。
 
 <!-- separate release and upgrade alerts -->
 
@@ -433,16 +434,16 @@ Drydock v1.6 不再在运行时加载 `WUD_*` 环境变量或 `wud.*` 标签。�
 | **v1.6.0** ✅ | 通知、策略与发布情报 | 每规则/每触发器通知模板，具有实时预览、通知铃声首选项、跨设备首选项同步、零依赖自定义仪表板网格 ([#281](https://github.com/CodesWhat/drydock/issues/281))、声明性更新策略 ([#320](https://github.com/CodesWhat/drydock/issues/320))、成熟稳定倒计时 + 即时候选人可见性 + 手动覆盖 ([#406](https://github.com/CodesWhat/drydock/discussions/406))、可操作更新状态面板和全局`notify` / `manual` / `auto` 更新模式 ([#325](https://github.com/CodesWhat/drydock/discussions/325))、观察者/imgset/容器标签策略继承以及堆叠当前 → 较新的固定标签可见性 ([#498](https://github.com/CodesWhat/drydock/issues/498))、标准化 44px 跨表、卡片和详细信息的源/发行说明/注册表资源操作([#295](https://github.com/CodesWhat/drydock/discussions/295))、运行状况事件通知 ([#198](https://github.com/CodesWhat/drydock/discussions/198))、双向 Home Assistant MQTT、响应式表/卡列表视图、通过命令或固定 Docker-worker 后端执行 Trivy、Grype 或两者扫描、扫描器资产拉取/热控制、堆外重复数据删除SBOM 存储、Trivy 长扫描正确性 ([#490](https://github.com/CodesWhat/drydock/issues/490))、触发分类迁移警告、v1.6 兼容性删除、文档/API 卫生以及 `/api` → `/api/v1` 迁移完成，并选择加入 wud-card/Homepage 兼容性填充程序 (`DD_COMPAT_WUDCARD`)。 |
 | **v1.7.0** ✅ | 智能更新和用户体验 | 依赖感知的更新排序（[#219](https://github.com/CodesWhat/drydock/discussions/219)）、每次操作更新策略（[#511](https://github.com/CodesWhat/drydock/discussions/511)）、统一的成熟度/更新时间时钟、可点击端口链接、键盘快捷键、PWA、深色主题对比度改进（WCAG 2.2）（[#850](https://github.com/CodesWhat/drydock/issues/850)、[#865](https://github.com/CodesWhat/drydock/discussions/865)）、`DD_TRIGGER_*` 删除（v1.5.0 弃用窗口结束）、从镜像中删除了 curl |
 | **v1.8.0** | 集群管理与实时配置 | **已在 v1.8.0-rc.16 中提供测试，GA 尚未发布：** SQLite 存储、审批队列、YAML 配置、限定范围的监视器/通知/操作策略编辑器及安全摘要模板、并行更新、选择性批量更新（[#232](https://github.com/CodesWhat/drydock/discussions/232)）、依赖顺序界面、镜像清单与清理、集群健康状态与清单刷新、可分享的标签分组、 仅用于通知的精确分组路由 ([#1251](https://github.com/CodesWhat/drydock/pull/1251))、带有限制性操作规则的持久分组策略、有效策略视图与编辑器、Drydock 对容器标签设置的覆盖、带恢复码的 TOTP 双因素登录、仅限制安装的维护窗口 ([#946](https://github.com/CodesWhat/drydock/discussions/946))、第一方身份验证、限定范围的 API 密钥 ([#469](https://github.com/CodesWhat/drydock/discussions/469))，以及 Home Assistant 更新进度与设备 ([#210](https://github.com/CodesWhat/drydock/discussions/210))。**待完成：** 更广泛的实时配置仍需确定设置归属。 |
-| **v1.9.0** | 策略深度与生态 | **已在 v1.9.0-rc.1 中提供测试，GA 尚未发布：** 按更新类型选择候选版本并设置运行版本上限、监视器包含/排除过滤器、审计操作者、过滤、导出与保留、面向 Basic 和匿名访问的 viewer、operator、admin 角色、OIDC 登录允许列表、容器状态告警（含代理和 Portwing）、无需 healthcheck 的回滚、拒绝整个次版本或主版本线、定时与阈值清理策略、安全快速通道、Home Assistant 发行摘要与按钮、GitHub dispatch 与 GitLab pipeline 重建触发器、文件监视器提供程序、静默时段与静音、根据其上游基础监控本地构建的镜像。 |
-| **v2.0+** | 平台扩展及其他 | Swarm/Kubernetes 观察者、GitOps 同步、卷浏览器、健康门、金丝雀部署、Web 终端、LDAP/AD、通过其 Docker 兼容 API 提供的基础 Podman 支持、CLI、Wolfi 强化映像、套接字代理 |
+| **v1.9.0** | 策略深度与生态 | **已在 v1.9.0-rc.2 中提供测试，GA 尚未发布：** 按更新类型选择候选版本并设置运行版本上限、监视器包含/排除过滤器、审计操作者、过滤、导出与保留、面向 Basic 和匿名访问的 viewer、operator、admin 角色、OIDC 登录允许列表、容器状态告警（含代理和 Portwing）、无需 healthcheck 的回滚、拒绝整个次版本或主版本线、定时与阈值清理策略、安全快速通道、Home Assistant 发行摘要与按钮、GitHub dispatch 与 GitLab pipeline 重建触发器、文件监视器提供程序、静默时段与静音、根据其上游基础监控本地构建的镜像、必经升级停靠点、带用户管理和 OIDC 组映射的 RBAC。 |
+| **v2.0+** | 平台扩展及其他 | Swarm 观察者、GitOps 同步、卷浏览器、健康门、金丝雀部署、Web 终端、LDAP/AD、通过其 Docker 兼容 API 提供的基础 Podman 支持、CLI、Wolfi 强化映像、套接字代理、Kubernetes（v3.x） |
 
-**发布与升级状态：** v1.7.1 是最新稳定版（2026-11-11 GA，由 v1.7.1-rc.7 晋升）。v1.9.0-rc.1 供自愿测试，已发布的 1.7 文档与当前的 1.9 文档分开保存。
+**发布与升级状态：** v1.7.1 是最新稳定版（2026-11-11 GA，由 v1.7.1-rc.7 晋升）。v1.9.0-rc.2 供自愿测试，已发布的 1.7 文档与当前的 1.9 文档分开保存。
 
 **兼容性：** v1.7 移除了旧版触发器输入、curl 和 `/api/auth/methods`。v1.8 更改了 MQTT 实体标识和旧的 `/auth/strategies` 响应。`PUT /api/v1/settings` 在 API v2 之前保持可用；其 `Sunset` 日期不允许从冻结的 v1 API 中移除方法。`/api/auth/status` 仍受支持。
 
 **Portwing 轮换：** Drydock 控制器自 v1.8.0-rc.1 起支持分阶段轮换。[Portwing v1.2.0 已发布的兼容性指南](https://github.com/CodesWhat/portwing/blob/v1.2.0/COMPATIBILITY.md#controller-assisted-rotation)列出了稳定版 Portwing v1.x（从 v1.0 起）与 Drydock v1.8 系列中 v1.8.0-rc.1 及以上版本的配合使用要求。必须配置托管密钥存储，并满足相应连接模式的配置和能力要求。边缘端返回 `202` 表示等待重新连接，并非轮换已完成。 新的 Standard 注册应使用 [安全策略](https://github.com/CodesWhat/portwing/security/policy)中列出的、仍受支持的最新 Portwing v1.x 版本。注册问题的修复首次发布于 v1.0.1。
 
-**尚未完成的社区需求：** 跨主机依赖更新和重启（[#219](https://github.com/CodesWhat/drydock/discussions/219)）尚未实现。基于发布数量的成熟度判断（[#558](https://github.com/CodesWhat/drydock/discussions/558)）的版本家族核心逻辑已在 v1.9.0-rc.1 中提供测试，包括可选的按时间回退以及对带版本别名的有限摘要验证；无版本通道的历史摘要计数仍待实现。同一主机上的依赖排序不满足远程主机需求。根据上游基础监控本地构建的镜像（含重建触发器）已在 v1.9.0-rc.1 中提供测试（[#897](https://github.com/CodesWhat/drydock/discussions/897)）。进程级摘要检查默认设置（[#657](https://github.com/CodesWhat/drydock/discussions/657)）已在 v1.9.0-rc.1 中提供测试，通过 `DD_DEFAULTS_WATCH_DIGEST` 使用，每个代理需单独配置。这些条目均不承诺具体发布日期。
+**尚未完成的社区需求：** 跨主机依赖更新和重启（[#219](https://github.com/CodesWhat/drydock/discussions/219)）尚未实现。基于发布数量的成熟度判断（[#558](https://github.com/CodesWhat/drydock/discussions/558)）的版本家族核心逻辑已在 v1.9.0-rc.2 中提供测试，包括可选的按时间回退以及对带版本别名的有限摘要验证；无版本通道的历史摘要计数仍待实现。同一主机上的依赖排序不满足远程主机需求。根据上游基础监控本地构建的镜像（含重建触发器）已在 v1.9.0-rc.2 中提供测试（[#897](https://github.com/CodesWhat/drydock/discussions/897)）。进程级摘要检查默认设置（[#657](https://github.com/CodesWhat/drydock/discussions/657)）已在 v1.9.0-rc.2 中提供测试，通过 `DD_DEFAULTS_WATCH_DIGEST` 使用，每个代理需单独配置。这些条目均不承诺具体发布日期。
 
 </details>
 
@@ -470,7 +471,7 @@ Drydock v1.6 不再在运行时加载 `WUD_*` 环境变量或 `wud.*` 标签。�
 [![Vue 3](https://img.shields.io/badge/Vue_3-42b883?logo=vuedotjs&logoColor=fff)](https://vuejs.org/)
 [![Express 5](https://img.shields.io/badge/Express_5-000?logo=express&logoColor=fff)](https://expressjs.com/)
 [![Vitest](https://img.shields.io/badge/Vitest_4-6E9F18?logo=vitest&logoColor=fff)](https://vitest.dev/)
-[![Biome](https://img.shields.io/badge/Biome_2.5-60a5fa?logo=biome&logoColor=fff)](https://biomejs.dev/)
+[![Biome](https://img.shields.io/badge/Biome_2.6-60a5fa?logo=biome&logoColor=fff)](https://biomejs.dev/)
 [![Node 24](https://img.shields.io/badge/Node_24_Alpine-339933?logo=nodedotjs&logoColor=fff)](https://nodejs.org/)
 [![Anthropic](https://img.shields.io/badge/Anthropic-CC785C?style=flat&logo=anthropic&logoColor=white)](https://claude.ai/)
 [![OpenAI](https://img.shields.io/badge/OpenAI-10A37F?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU%2BT3BlbkFJPC90aXRsZT48cGF0aCBmaWxsPSIjZmZmZmZmIiBkPSJNMjIuMjgxOSA5LjgyMTFhNS45ODQ3IDUuOTg0NyAwIDAgMC0uNTE1Ny00LjkxMDggNi4wNDYyIDYuMDQ2MiAwIDAgMC02LjUwOTgtMi45QTYuMDY1MSA2LjA2NTEgMCAwIDAgNC45ODA3IDQuMTgxOGE1Ljk4NDcgNS45ODQ3IDAgMCAwLTMuOTk3NyAyLjkgNi4wNDYyIDYuMDQ2MiAwIDAgMCAuNzQyNyA3LjA5NjYgNS45OCA1Ljk4IDAgMCAwIC41MTEgNC45MTA3IDYuMDUxIDYuMDUxIDAgMCAwIDYuNTE0NiAyLjkwMDFBNS45ODQ3IDUuOTg0NyAwIDAgMCAxMy4yNTk5IDI0YTYuMDU1NyA2LjA1NTcgMCAwIDAgNS43NzE4LTQuMjA1OCA1Ljk4OTQgNS45ODk0IDAgMCAwIDMuOTk3Ny0yLjkwMDEgNi4wNTU3IDYuMDU1NyAwIDAgMC0uNzQ3NS03LjA3Mjl6bS05LjAyMiAxMi42MDgxYTQuNDc1NSA0LjQ3NTUgMCAwIDEtMi44NzY0LTEuMDQwOGwuMTQxOS0uMDgwNCA0Ljc3ODMtMi43NTgyYS43OTQ4Ljc5NDggMCAwIDAgLjM5MjctLjY4MTN2LTYuNzM2OWwyLjAyIDEuMTY4NmEuMDcxLjA3MSAwIDAgMSAuMDM4LjA1MnY1LjU4MjZhNC41MDQgNC41MDQgMCAwIDEtNC40OTQ1IDQuNDk0NHptLTkuNjYwNy00LjEyNTRhNC40NzA4IDQuNDcwOCAwIDAgMS0uNTM0Ni0zLjAxMzdsLjE0Mi4wODUyIDQuNzgzIDIuNzU4MmEuNzcxMi43NzEyIDAgMCAwIC43ODA2IDBsNS44NDI4LTMuMzY4NXYyLjMzMjRhLjA4MDQuMDgwNCAwIDAgMS0uMDMzMi4wNjE1TDkuNzQgMTkuOTUwMmE0LjQ5OTIgNC40OTkyIDAgMCAxLTYuMTQwOC0xLjY0NjR6TTIuMzQwOCA3Ljg5NTZhNC40ODUgNC40ODUgMCAwIDEgMi4zNjU1LTEuOTcyOFYxMS42YS43NjY0Ljc2NjQgMCAwIDAgLjM4NzkuNjc2NWw1LjgxNDQgMy4zNTQzLTIuMDIwMSAxLjE2ODVhLjA3NTcuMDc1NyAwIDAgMS0uMDcxIDBsLTQuODMwMy0yLjc4NjVBNC41MDQgNC41MDQgMCAwIDEgMi4zNDA4IDcuODcyem0xNi41OTYzIDMuODU1OEwxMy4xMDM4IDguMzY0IDE1LjExOTIgNy4yYS4wNzU3LjA3NTcgMCAwIDEgLjA3MSAwbDQuODMwMyAyLjc5MTNhNC40OTQ0IDQuNDk0NCAwIDAgMS0uNjc2NSA4LjEwNDJ2LTUuNjc3MmEuNzkuNzkgMCAwIDAtLjQwNy0uNjY3em0yLjAxMDctMy4wMjMxbC0uMTQyLS4wODUyLTQuNzczNS0yLjc4MThhLjc3NTkuNzc1OSAwIDAgMC0uNzg1NCAwTDkuNDA5IDkuMjI5N1Y2Ljg5NzRhLjA2NjIuMDY2MiAwIDAgMSAuMDI4NC0uMDYxNWw0LjgzMDMtMi43ODY2YTQuNDk5MiA0LjQ5OTIgMCAwIDEgNi42ODAyIDQuNjZ6TTguMzA2NSAxMi44NjNsLTIuMDItMS4xNjM4YS4wODA0LjA4MDQgMCAwIDEtLjAzOC0uMDU2N1Y2LjA3NDJhNC40OTkyIDQuNDk5MiAwIDAgMSA3LjM3NTctMy40NTM3bC0uMTQyLjA4MDVMOC43MDQgNS40NTlhLjc5NDguNzk0OCAwIDAgMC0uMzkyNy42ODEzem0xLjA5NzYtMi4zNjU0bDIuNjAyLTEuNDk5OCAyLjYwNjkgMS40OTk4djIuOTk5NGwtMi41OTc0IDEuNDk5Ny0yLjYwNjctMS40OTk3WiIvPjwvc3ZnPg%3D%3D)](https://openai.com)

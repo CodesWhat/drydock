@@ -119,7 +119,7 @@ export const features: Feature[] = [
     color: "text-lime-500 dark:text-lime-400",
     bg: "bg-lime-100 dark:bg-lime-900/50",
     description:
-      "Hold updates for a human to approve before anything runs. Available in the v1.8 release candidate.",
+      "Hold updates for a human to approve before anything runs. Available in the v1.9 release candidate.",
     category: "operations",
   },
   {
@@ -347,6 +347,19 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
+    version: "v1.7.1",
+    title: "Maintenance & security fixes (GA 2026-11-11)",
+    emoji: "\u{1F512}",
+    status: "released",
+    dotColor:
+      "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
+    items: [
+      "Container recreation fixes",
+      "Environment-secret redaction",
+      "Runtime security updates",
+    ],
+  },
+  {
     version: "v1.8.0-rc.16",
     title: "Fleet Management & SQLite (RC, testing only)",
     emoji: "\u{2699}️",
@@ -362,7 +375,7 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.9.0-rc.1",
+    version: "v1.9.0-rc.2",
     title: "Policy depth & Ecosystem (RC, testing only)",
     emoji: "\u{1F9ED}",
     status: "next",

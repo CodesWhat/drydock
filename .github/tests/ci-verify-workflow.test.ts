@@ -153,12 +153,14 @@ test('security-actions calls the reusable go-ci workflow-security gate', () => {
 
   expect(job?.name).toBe('Security: Actions');
   expect(job?.uses).toBe(
-    'CodesWhat/.github/.github/workflows/go-ci.yml@47820bd85d49eb6cd0a935c31789c7d7ce037401',
+    'CodesWhat/.github/.github/workflows/go-ci.yml@684a6b931e7802f1985e2cb4f6ea0c95861988e3',
   );
   expect(job?.with?.['run-workflow-security']).toBe(true);
   expect(job?.with?.['workflow-security-egress-policy']).toBe('block');
+  // zizmor-action v0.8.1 (pinned by go-ci.yml at 684a6b9) installs zizmor from PyPI
+  // instead of pulling a ghcr image, so block mode allows GitHub and PyPI only.
   expect(job?.with?.['workflow-security-allowed-endpoints']).toBe(
-    'ghcr.io:443 github.com:443 pkg-containers.githubusercontent.com:443',
+    'github.com:443 pypi.org:443 files.pythonhosted.org:443',
   );
   // drydock is Go-less, so both Go jobs go-ci.yml gained must stay disabled.
   expect(job?.with?.['run-test']).toBe(false);

@@ -19,7 +19,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(axios.post).mockResolvedValue({ data: { status: 'success' } });
   pagerduty.configuration = pagerduty.validateConfiguration({
-    routingkey: 'abcdef1234567890',
+    routingkey: 'test-key-placeholder',
   });
 });
 
@@ -55,7 +55,7 @@ test('trigger should post a trigger event with container details', async () => {
   expect(axios.post).toHaveBeenCalledWith(
     'https://events.pagerduty.com/v2/enqueue',
     {
-      routing_key: 'abcdef1234567890',
+      routing_key: 'test-key-placeholder',
       event_action: 'trigger',
       payload: {
         summary: 'New tag found for container database',

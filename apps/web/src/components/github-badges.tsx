@@ -67,7 +67,7 @@ export async function GitHubBadges() {
           <b>23</b> registries
         </li>
         <li>
-          <b>26</b> triggers
+          <b>34</b> triggers
         </li>
         <li>
           <b>100%</b> TS coverage

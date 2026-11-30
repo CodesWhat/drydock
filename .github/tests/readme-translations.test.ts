@@ -9,6 +9,7 @@ const translatedReadmes = [
   'README.fr.md',
   'README.pl.md',
   'README.pt-BR.md',
+  'README.tr.md',
   'README.zh-CN.md',
 ];
 const allReadmes = ['README.md', ...translatedReadmes];
@@ -46,6 +47,11 @@ const localizedSurfaceFragments: Record<
     featureTableHeader: '| | Recurso | Descrição |',
     builtWithHeading: '<h2 align="center" id="built-with">Construído com</h2>',
     communityQaHeading: '### Controle de qualidade da comunidade',
+  },
+  'README.tr.md': {
+    featureTableHeader: '| | Özellik | Açıklama |',
+    builtWithHeading: '<h2 align="center" id="built-with">Kullanılan Teknolojiler</h2>',
+    communityQaHeading: '### Topluluk Kalite Güvencesi (QA)',
   },
   'README.zh-CN.md': {
     featureTableHeader: '| |特色|描述 |',
@@ -103,7 +109,7 @@ describe.each(translatedReadmes)('%s', (readme) => {
 
   test('carries the security and SQLite RC migration warnings', () => {
     expect(content.match(/^> \[!WARNING\]$/gm)).toHaveLength(2);
-    expect(content).toContain('1.9.0-rc.1');
+    expect(content).toContain('1.9.0-rc.2');
     expect(content).toContain('SQLite');
     expect(content).toContain('`401`');
     expect(content).toContain('`503`');

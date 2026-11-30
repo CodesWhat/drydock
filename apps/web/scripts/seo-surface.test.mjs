@@ -174,7 +174,7 @@ test("roadmap does not claim static-image monitoring shipped and matches the REA
   const v17 = roadmap.find((m) => m.version === "v1.7.0");
   assert.doesNotMatch(v17.items.join(" "), /static-image|Image cleanup/i);
   assert.doesNotMatch(v17.title, /latest stable/i);
-  assert.ok(roadmap.some((m) => m.version === "v1.9.0-rc.1" && m.status === "next"));
+  assert.ok(roadmap.some((m) => m.version === "v1.9.0-rc.2" && m.status === "next"));
   assert.ok(roadmap.some((m) => m.version === "v2.0+"));
   for (const gone of ["v2.1.0", "v2.2.0", "v2.3.0", "v2.4.0", "v3.0.0", "v3.1.0"]) {
     assert.ok(!roadmap.some((m) => m.version === gone), `${gone} is collapsed into v2.0+`);
@@ -221,4 +221,43 @@ test("competitor pages don't contradict the README matrix", () => {
     /Image update detection\|No\||Auto-update containers\|No\||doesn't manage container updates|doesn't monitor for image updates/,
   );
   assert.doesNotMatch(read("../src/lib/comparison-route-data/diun.tsx"), /REST API\|None/);
+});
+
+test("the stable docs line is derived from SITE_CONFIG.stableVersion", () => {
+  const [major, minor] = siteConfig.SITE_CONFIG.stableVersion.split(".");
+  assert.equal(siteConfig.STABLE_DOCS_VERSION, `v${major}.${minor}`);
+  assert.equal(siteConfig.STABLE_DOCS_ROOT, `/docs/${siteConfig.STABLE_DOCS_VERSION}`);
+  assert.ok(versions.some((v) => v.slug === siteConfig.STABLE_DOCS_VERSION));
+});
+
+test("only lines newer than the stable line count as pre-release", () => {
+  const stableIndex = versions.findIndex((v) => v.slug === siteConfig.STABLE_DOCS_VERSION);
+  for (const [index, v] of versions.entries()) {
+    assert.equal(siteConfig.isPreReleaseDocsLine(v.slug), index < stableIndex, v.slug);
+  }
+  assert.equal(siteConfig.isPreReleaseDocsLine("v9.9"), false);
+});
+
+test("docs pages self-canonicalise and show the pre-release notice", () => {
+  const source = read("../src/app/docs/[[...slug]]/page.tsx");
+  assert.match(source, /const canonical = url;/);
+  assert.doesNotMatch(source, /isArchived|currentCounterpart/);
+  assert.match(source, /isPreReleaseDocsLine\(versionSlug\)/);
+  assert.match(source, /getDocsPage\(\[STABLE_DOCS_VERSION, \.\.\.rest\]\)/);
+  assert.match(source, /stableCounterpart\?\.url \?\? STABLE_DOCS_ROOT/);
+});
+
+test("docs og images carry dimensions, alt text and locale", () => {
+  const source = read("../src/app/docs/[[...slug]]/page.tsx");
+  const openGraph = source.match(/openGraph: \{[\s\S]*?\n {4}\},/)?.[0] ?? "";
+  assert.match(openGraph, /width: 1200, height: 630, alt:/);
+  assert.match(openGraph, /locale: SITE_CONFIG\.locale/);
+});
+
+test("the 404 page has its own twitter card, not the homepage's", () => {
+  const source = read("../src/app/not-found.tsx");
+  const twitter = source.match(/twitter: \{[\s\S]*?\n {2}\},/)?.[0] ?? "";
+  assert.match(twitter, /title: `Page Not Found/);
+  assert.match(twitter, /images:/);
+  assert.match(source, /locale: SITE_CONFIG\.locale/);
 });
