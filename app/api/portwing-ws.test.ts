@@ -2202,7 +2202,11 @@ describe('per-key name binding cap (one key cannot fill the registry)', () => {
 
   const DAY_MS = 24 * 60 * 60 * 1000;
 
-  async function helloWithKey(nonce: string, agentName: string, bindings: Map<string, { keyId: string; lastSeenAt: number }>) {
+  async function helloWithKey(
+    nonce: string,
+    agentName: string,
+    bindings: Map<string, { keyId: string; lastSeenAt: number }>,
+  ) {
     const { privateKey, pubkeyBase64, keyId } = generateKeyPair();
     const record: AgentKeyRecord = {
       keyId,
@@ -2273,7 +2277,11 @@ describe('per-key name binding cap (one key cannot fill the registry)', () => {
     const bindings = selfBindings(MAX_NAME_BINDINGS_PER_KEY, (i) =>
       i === 3 ? stale - 5_000 : i === 4 ? stale : Date.now(),
     );
-    const ws = await helloWithKey('d0000000000000000000000000000003', 'replacement-agent', bindings);
+    const ws = await helloWithKey(
+      'd0000000000000000000000000000003',
+      'replacement-agent',
+      bindings,
+    );
 
     expect((JSON.parse(ws.sentMessages[0]) as { type: string }).type).toBe('welcome');
     expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY);
