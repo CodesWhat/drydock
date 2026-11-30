@@ -47,6 +47,10 @@ describe('redactUrlCredentialsDeep', () => {
     expect(redactUrlCredentialsDeep({ url: input })).toEqual({ url: expected });
   });
 
+  it('strips scheme-less userinfo even when the https-prefixed form is not a parseable url', () => {
+    expect(redactUrlCredentialsDeep('alice:s3cret@[bad-host')).toBe('[bad-host');
+  });
+
   it('keeps a scheme-less url whose at sign is only in the path', () => {
     expect(redactUrlCredentialsDeep('registry.example.com:5000/a@b')).toBe(
       'registry.example.com:5000/a@b',
