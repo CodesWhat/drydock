@@ -10,7 +10,7 @@ type RegistryAuth = { username?: string; password?: string };
 
 interface RegistryComponentLike {
   getImageFullName?: (image: ContainerImage, tagOrDigest: string) => string;
-  getAuthPull?: () => Promise<RegistryAuth | undefined>;
+  getAuthPull?: (target?: { registryUrl?: unknown }) => Promise<RegistryAuth | undefined>;
   match?: (image: ContainerImage) => boolean;
 }
 
@@ -297,7 +297,7 @@ export async function resolveContainerRegistryAuth(
         );
         return undefined;
       }
-      return await containerRegistry.getAuthPull();
+      return await containerRegistry.getAuthPull({ registryUrl: container.image.registry.url });
     }
   } catch (error: unknown) {
     log.warn(

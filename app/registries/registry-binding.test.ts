@@ -89,6 +89,14 @@ describe('registry-binding', () => {
     const image = { registry: { name: 'x', url: 'https://ghcr.io/v2' } } as never;
     const credential = { username: 'u', password: 'p' };
 
+    test('names the stored registry url so the registry can bind its credential to it', async () => {
+      const getAuthPull = vi.fn().mockResolvedValue(credential);
+      await getPullAuthIfServed({ match: () => true, getAuthPull }, image);
+      await getPullAuthForReference({ getAuthPull }, image, 'ghcr.io/org/app:1.0');
+      expect(getAuthPull).toHaveBeenNthCalledWith(1, { registryUrl: 'https://ghcr.io/v2' });
+      expect(getAuthPull).toHaveBeenNthCalledWith(2, { registryUrl: 'https://ghcr.io/v2' });
+    });
+
     test('hands over the credential when the component serves the image', async () => {
       const getAuthPull = vi.fn().mockResolvedValue(credential);
       await expect(getPullAuthIfServed({ match: () => true, getAuthPull }, image)).resolves.toBe(

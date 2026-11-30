@@ -5,7 +5,7 @@ type RegistryAuth = { username?: string; password?: string };
 
 interface RegistryComponentCandidate {
   match?: (image: ContainerImage) => boolean;
-  getAuthPull?: () => Promise<RegistryAuth | undefined>;
+  getAuthPull?: (target?: { registryUrl?: unknown }) => Promise<RegistryAuth | undefined>;
 }
 
 const DOCKER_HUB_AUTHORITY = 'docker.io';
@@ -117,7 +117,7 @@ export async function getPullAuthIfServed(
     onWithheld?.();
     return undefined;
   }
-  return component.getAuthPull?.();
+  return component.getAuthPull?.({ registryUrl: image.registry?.url });
 }
 
 /**
@@ -135,5 +135,5 @@ export async function getPullAuthForReference(
     onWithheld?.();
     return undefined;
   }
-  return component.getAuthPull?.();
+  return component.getAuthPull?.({ registryUrl: image.registry?.url });
 }
