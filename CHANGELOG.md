@@ -10,6 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Security
 
+- Registry credentials are now bound to the registry they belong to. Scans, updates, rollbacks and backup restores only receive a registry credential when the configured registry serves the image's own host and port, and the pull reference lands on that same host. A `custom` registry matches by host and port instead of a URL substring, private ECR no longer matches a URL that only ends in an ECR hostname in its path or query, and Docker Hub no longer lets a dotted first segment of an image name become the registry host. A container whose registry comes from an agent or a lookup label and doesn't match pulls and scans without credentials.
 - Pin Alpine libexpat to 2.11.0-r0. Alpine replaced 2.10.0-r0 in the v3.24 repository, which broke every image build with a `libexpat-2.11.0-r0: breaks: world[libexpat=2.10.0-r0]` error.
 
 ## [1.8.0-rc.17] - 2026-11-21

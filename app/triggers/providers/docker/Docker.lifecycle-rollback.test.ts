@@ -242,6 +242,16 @@ describe('auto-rollback health monitor integration', () => {
     });
   }
 
+  function createHostedTriggerContainer() {
+    return createTriggerContainer({
+      image: {
+        name: 'test/test',
+        registry: { name: 'hub', url: 'https://registry.example.com/v2' },
+        tag: { value: '1.0.0' },
+      },
+    });
+  }
+
   function createImageInspectApi(inspect) {
     return { pull: vi.fn(), getImage: vi.fn().mockReturnValue({ inspect }) };
   }
@@ -264,8 +274,8 @@ describe('auto-rollback health monitor integration', () => {
     // rather than the tag it was recorded under (DR-110).
     await docker.pullRollbackImage(
       dockerApi,
-      'my-registry/test/test:1.0.0@sha256:kept',
-      createTriggerContainer(),
+      'registry.example.com/test/test:1.0.0@sha256:kept',
+      createHostedTriggerContainer(),
       logContainer,
     );
 
@@ -273,8 +283,36 @@ describe('auto-rollback health monitor integration', () => {
     expect(pullImageSpy).toHaveBeenCalledWith(
       dockerApi,
       { username: 'robot', password: 'secret' },
-      'my-registry/test/test:1.0.0@sha256:kept',
+      'registry.example.com/test/test:1.0.0@sha256:kept',
       logContainer,
+    );
+  });
+
+  test('pullRollbackImage should pull anonymously when the backup reference names another host', async () => {
+    const getAuthPull = vi.fn().mockResolvedValue({ username: 'robot', password: 'secret' });
+    stubRollbackRegistry(getAuthPull);
+    const pullImageSpy = vi.spyOn(docker, 'pullImage').mockResolvedValue(undefined);
+    const logContainer = createMockLog('info', 'warn', 'debug');
+    const dockerApi = createImageInspectApi(vi.fn().mockRejectedValue(createNotFoundError()));
+
+    // The backup was written under a registry the container has since left, so
+    // the credential of the registry it is stored under must not go there.
+    await docker.pullRollbackImage(
+      dockerApi,
+      'old.example.com/test/test:1.0.0@sha256:kept',
+      createHostedTriggerContainer(),
+      logContainer,
+    );
+
+    expect(getAuthPull).not.toHaveBeenCalled();
+    expect(pullImageSpy).toHaveBeenCalledWith(
+      dockerApi,
+      undefined,
+      'old.example.com/test/test:1.0.0@sha256:kept',
+      logContainer,
+    );
+    expect(logContainer.warn).toHaveBeenCalledWith(
+      expect.stringContaining('pulling without registry credentials'),
     );
   });
 
@@ -317,15 +355,15 @@ describe('auto-rollback health monitor integration', () => {
 
     await docker.pullRollbackImage(
       dockerApi,
-      'my-registry/test/test:1.0.0@sha256:kept',
-      createTriggerContainer(),
+      'registry.example.com/test/test:1.0.0@sha256:kept',
+      createHostedTriggerContainer(),
       logContainer,
     );
 
     expect(pullImageSpy).toHaveBeenCalledWith(
       dockerApi,
       { username: 'robot', password: 'secret' },
-      'my-registry/test/test:1.0.0@sha256:kept',
+      'registry.example.com/test/test:1.0.0@sha256:kept',
       logContainer,
     );
     expect(logContainer.info).not.toHaveBeenCalledWith(expect.stringContaining('skipping pull'));

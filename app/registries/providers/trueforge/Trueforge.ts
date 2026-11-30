@@ -41,14 +41,7 @@ class Trueforge extends Quay {
    */
 
   match(image: TrueforgeImageLike): boolean {
-    const url = image?.registry?.url;
-    if (typeof url !== 'string') {
-      return false;
-    }
-    return (
-      url === 'oci.trueforge.org' ||
-      (url.endsWith('.oci.trueforge.org') && /^[a-zA-Z0-9.-]+$/.test(url))
-    );
+    return this.matchRegistryHost(image as Pick<ContainerImage, 'registry'>, 'oci.trueforge.org');
   }
 
   /**
