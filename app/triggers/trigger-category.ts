@@ -36,8 +36,7 @@ const CI_REBUILD_TRIGGER_TYPES = new Set(['githubdispatch', 'gitlabpipeline']);
  */
 export function requiresActionScope(type: string): boolean {
   return (
-    getTriggerCategoryForType(type) === 'action' ||
-    CI_REBUILD_TRIGGER_TYPES.has(type.toLowerCase())
+    getTriggerCategoryForType(type) === 'action' || CI_REBUILD_TRIGGER_TYPES.has(type.toLowerCase())
   );
 }
 

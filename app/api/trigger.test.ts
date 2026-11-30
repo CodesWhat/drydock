@@ -140,7 +140,10 @@ describe('Trigger Router', () => {
       async (triggerType) => {
         const res = createMockResponse();
 
-        await runTrigger(keyRequest(['triggers:test'], { type: triggerType, name: 'rebuild' }), res);
+        await runTrigger(
+          keyRequest(['triggers:test'], { type: triggerType, name: 'rebuild' }),
+          res,
+        );
 
         expect(res.status).toHaveBeenCalledWith(403);
         expect(res.json).toHaveBeenCalledWith({

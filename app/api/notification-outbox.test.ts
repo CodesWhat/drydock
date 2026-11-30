@@ -581,7 +581,9 @@ describe('Notification Outbox Router', () => {
       });
 
       test('classifies by the registered trigger type when it is registered', () => {
-        mockGetOutboxEntry.mockReturnValueOnce(deadLetterEntry('entry-ci', 'slack.docker') as never);
+        mockGetOutboxEntry.mockReturnValueOnce(
+          deadLetterEntry('entry-ci', 'slack.docker') as never,
+        );
         mockGetState.mockImplementation(() => ({ trigger: { 'slack.docker': { type: 'slack' } } }));
         mockRequeueDeadLetterEntry.mockReturnValueOnce({
           ...deadLetterEntry('entry-ci', 'slack.docker'),

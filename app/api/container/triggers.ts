@@ -10,10 +10,7 @@ import {
   getNotificationSkipsForContainer,
 } from '../../triggers/notification-skips.js';
 import Trigger from '../../triggers/providers/Trigger.js';
-import {
-  getTriggerCategoryForType,
-  requiresActionScope,
-} from '../../triggers/trigger-category.js';
+import { getTriggerCategoryForType, requiresActionScope } from '../../triggers/trigger-category.js';
 import { requestContainerUpdate, UpdateRequestError } from '../../updates/request-update.js';
 import type { ApiComponent } from '../component.js';
 import {
