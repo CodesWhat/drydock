@@ -11,6 +11,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Security
 
 - Portwing agent names stay bound to their key while that key is still valid. When the name registry was full, an offline agent's name could be evicted after 24 hours idle and then claimed by a different registered key. Eviction now only removes names whose owning key is revoked or unknown, and a full registry refuses new names with `registry-full` instead.
+- A single Portwing key can no longer fill the whole agent name registry. Names bound to a valid key never expire, so one compromised or churning key could take every slot and lock other agents out of new names. Each key is now capped at 100 bound names. At the cap it can only reuse its own oldest name that has been idle for 24 hours and isn't connected, and otherwise new names are refused with `key-name-limit`.
 
 ## [1.9.0-rc.2] - 2026-11-29
 

@@ -20,8 +20,10 @@ import {
   fillNameBindingsForTesting,
   fillNonceCacheForTesting,
   fillNoncesPerKeyForTesting,
+  hasNameBindingForTesting,
   hasNonceForTesting,
   injectDrydockVersionForTesting,
+  MAX_NAME_BINDINGS_PER_KEY,
   nameBindingsSizeForTesting,
   nonceCacheSizeForTesting,
   noncesPerKeySizeForTesting,
@@ -2188,6 +2190,124 @@ describe('name binding registry cap (memory-exhaustion regression)', () => {
     const welcome = JSON.parse(ws.sentMessages[0]) as { type: string };
     expect(welcome.type).toBe('welcome');
     expect(nameBindingsSizeForTesting()).toBe(10_000);
+  });
+});
+
+describe('per-key name binding cap (one key cannot fill the registry)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    clearNonceCacheForTesting();
+    clearLiveSessionsForTesting();
+  });
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  async function helloWithKey(nonce: string, agentName: string, bindings: Map<string, { keyId: string; lastSeenAt: number }>) {
+    const { privateKey, pubkeyBase64, keyId } = generateKeyPair();
+    const record: AgentKeyRecord = {
+      keyId,
+      pubkey: pubkeyBase64,
+      label: 'test',
+      createdAt: new Date().toISOString(),
+      revokedAt: null,
+    };
+    for (const [name, binding] of bindings) {
+      if (binding.keyId === 'self') {
+        bindings.set(name, { ...binding, keyId });
+      }
+    }
+    fillNameBindingsForTesting(bindings);
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = signHello(privateKey, ts, nonce);
+    const { gateway, getUpgradedWs } = createGateway(record);
+    gateway.handleUpgrade(
+      createRequest('/api/portwing/ws'),
+      createMockSocket() as unknown as Socket,
+      Buffer.alloc(0),
+    );
+    const ws = getUpgradedWs()!;
+    sendMessageToGateway(
+      ws,
+      buildHello(keyId, ts, nonce, sig, { agentId: `${agentName}-id`, agentName }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    return ws;
+  }
+
+  function selfBindings(count: number, lastSeenAt: (i: number) => number) {
+    const bindings = new Map<string, { keyId: string; lastSeenAt: number }>();
+    for (let i = 0; i < count; i++) {
+      bindings.set(`self-agent-${i}`, { keyId: 'self', lastSeenAt: lastSeenAt(i) });
+    }
+    return bindings;
+  }
+
+  test('refuses a brand-new name once the key owns the per-key maximum of fresh bindings', async () => {
+    const ws = await helloWithKey(
+      'd0000000000000000000000000000001',
+      'one-too-many',
+      selfBindings(MAX_NAME_BINDINGS_PER_KEY, () => Date.now()),
+    );
+
+    const errorFrame = JSON.parse(ws.sentMessages[0]) as { type: string; data: { code: string } };
+    expect(errorFrame.type).toBe('error');
+    expect(errorFrame.data.code).toBe('key-name-limit');
+    expect(ws.close).toHaveBeenCalledWith(1008, 'key-name-limit');
+    expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY);
+  });
+
+  test('a key at its cap does not block a different key from claiming new names', async () => {
+    const bindings = new Map<string, { keyId: string; lastSeenAt: number }>();
+    for (let i = 0; i < MAX_NAME_BINDINGS_PER_KEY; i++) {
+      bindings.set(`hog-agent-${i}`, { keyId: 'hog-key', lastSeenAt: Date.now() });
+    }
+    const ws = await helloWithKey('d0000000000000000000000000000002', 'other-key-agent', bindings);
+
+    expect((JSON.parse(ws.sentMessages[0]) as { type: string }).type).toBe('welcome');
+    expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY + 1);
+  });
+
+  test('at its cap a key reclaims its own oldest idle binding instead of growing', async () => {
+    const stale = Date.now() - (DAY_MS + 1_000);
+    // Binding 3 is the oldest idle one; the rest are fresher (but one more is also stale).
+    const bindings = selfBindings(MAX_NAME_BINDINGS_PER_KEY, (i) =>
+      i === 3 ? stale - 5_000 : i === 4 ? stale : Date.now(),
+    );
+    const ws = await helloWithKey('d0000000000000000000000000000003', 'replacement-agent', bindings);
+
+    expect((JSON.parse(ws.sentMessages[0]) as { type: string }).type).toBe('welcome');
+    expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY);
+    // Only the single oldest idle binding was released.
+    expect(hasNameBindingForTesting('self-agent-3')).toBe(false);
+    expect(hasNameBindingForTesting('self-agent-4')).toBe(true);
+    expect(hasNameBindingForTesting('replacement-agent')).toBe(true);
+  });
+
+  test('never reclaims one of its own bindings that still backs a live agent', async () => {
+    const stale = Date.now() - (DAY_MS + 1_000);
+    const { getAgent } = await import('../agent/manager.js');
+    vi.mocked(getAgent).mockReturnValue({ name: 'live' } as unknown as ReturnType<typeof getAgent>);
+
+    const ws = await helloWithKey(
+      'd0000000000000000000000000000004',
+      'no-room-agent',
+      selfBindings(MAX_NAME_BINDINGS_PER_KEY, () => stale),
+    );
+
+    const errorFrame = JSON.parse(ws.sentMessages[0]) as { type: string; data: { code: string } };
+    expect(errorFrame.data.code).toBe('key-name-limit');
+    expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY);
+  });
+
+  test('a reconnect under an already-owned name is admitted when the key is at its cap', async () => {
+    const ws = await helloWithKey(
+      'd0000000000000000000000000000005',
+      'self-agent-7',
+      selfBindings(MAX_NAME_BINDINGS_PER_KEY, () => Date.now()),
+    );
+
+    expect((JSON.parse(ws.sentMessages[0]) as { type: string }).type).toBe('welcome');
+    expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY);
   });
 });
 

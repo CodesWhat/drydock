@@ -159,6 +159,48 @@ const MAX_NAME_BINDINGS = 10_000;
 // MAX_NAME_BINDINGS, provided the name isn't currently backing a live
 // connection AND its owning key is no longer active (revoked or unknown).
 const NAME_BINDING_STALE_MS = 24 * 60 * 60 * 1000;
+// Per-key cap on name bindings. Bindings of a still-valid key never expire, so
+// without this one compromised (or churning) key could fill all
+// MAX_NAME_BINDINGS slots and lock every other agent out of new names until an
+// admin finds and revokes it. A key at its cap may only reclaim its OWN oldest
+// binding that is idle past NAME_BINDING_STALE_MS and not backing a live agent;
+// otherwise the new name is refused with key-name-limit.
+export const MAX_NAME_BINDINGS_PER_KEY = 100;
+
+/**
+ * Make room for one more binding under keyId. Returns true when keyId is under
+ * its per-key cap, or when its oldest idle, non-live binding was released to
+ * stay at the cap. Only the requesting key's own bindings are ever touched.
+ * Evictions are write-through'd to the durable store.
+ */
+function reserveKeyNameSlot(keyId: string, nowMs: number): boolean {
+  let owned = 0;
+  let oldestName: string | undefined;
+  let oldestSeenAt = Infinity;
+  for (const [name, binding] of nameToKeyId.entries()) {
+    if (binding.keyId !== keyId) {
+      continue;
+    }
+    owned += 1;
+    if (
+      nowMs - binding.lastSeenAt > NAME_BINDING_STALE_MS &&
+      binding.lastSeenAt < oldestSeenAt &&
+      !getAgent(name)
+    ) {
+      oldestName = name;
+      oldestSeenAt = binding.lastSeenAt;
+    }
+  }
+  if (owned < MAX_NAME_BINDINGS_PER_KEY) {
+    return true;
+  }
+  if (oldestName === undefined) {
+    return false;
+  }
+  nameToKeyId.delete(oldestName);
+  nameBindingsStore.deleteBinding(oldestName);
+  return true;
+}
 
 /**
  * Evict name bindings that are idle past NAME_BINDING_STALE_MS, not currently
@@ -351,6 +393,11 @@ export function fillNameBindingsForTesting(
   for (const [name, binding] of bindings) {
     nameToKeyId.set(name, binding);
   }
+}
+
+/** Exposed for tests: whether a name currently has a binding. */
+export function hasNameBindingForTesting(name: string): boolean {
+  return nameToKeyId.has(name);
 }
 
 /** Exposed for tests: current size of the name→key binding map. */
@@ -821,11 +868,29 @@ async function processHello(
   // binding) grows nameToKeyId; a reconnect under an already-owned name reuses
   // its entry. Try pruning idle/dead bindings before refusing outright — this
   // mirrors the nonceCache "evict expired, recheck, then reject" pattern above.
-  if (existingBinding === undefined && nameToKeyId.size >= MAX_NAME_BINDINGS) {
-    pruneStaleNameBindings(Date.now(), keyStore);
-    if (nameToKeyId.size >= MAX_NAME_BINDINGS) {
-      sendErrorAndClose(ws, 'registry-full', 'Agent name registry is full; try again later', 1008);
+  if (existingBinding === undefined) {
+    // Per-key cap first: a single key must not be able to fill the shared
+    // registry (bindings of a valid key never expire on their own).
+    if (!reserveKeyNameSlot(pubKeyId, Date.now())) {
+      sendErrorAndClose(
+        ws,
+        'key-name-limit',
+        `Key ${pubKeyId} already owns the maximum of ${MAX_NAME_BINDINGS_PER_KEY} agent names`,
+        1008,
+      );
       return;
+    }
+    if (nameToKeyId.size >= MAX_NAME_BINDINGS) {
+      pruneStaleNameBindings(Date.now(), keyStore);
+      if (nameToKeyId.size >= MAX_NAME_BINDINGS) {
+        sendErrorAndClose(
+          ws,
+          'registry-full',
+          'Agent name registry is full; try again later',
+          1008,
+        );
+        return;
+      }
     }
   }
 
