@@ -135,6 +135,14 @@ const ROUTES: Record<string, Classification> = {
     exempt: 'Renders a template preview. Nothing is sent or stored.',
   },
   'api/operation.ts POST /:id/cancel': at('api/operation.ts', 'operation-cancelled'),
+  'api/portwing-enrollment-codes.ts POST /': at(
+    'api/portwing-enrollment.ts',
+    'agent-enroll-code-created',
+  ),
+  'api/portwing-enrollment-codes.ts DELETE /:codeId': at(
+    'api/portwing-enrollment.ts',
+    'agent-enroll-code-revoked',
+  ),
   'api/portwing.ts POST /keys': at('api/portwing.ts', 'agent-key-changed'),
   'api/portwing.ts DELETE /keys/:keyId': at('api/portwing.ts', 'agent-key-changed'),
   'api/preferences.ts PATCH /': {
