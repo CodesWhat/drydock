@@ -107,7 +107,9 @@ interface SelfUpdateOrchestratorConstructorOptions {
     context: SelfUpdateExecutionContext,
     container: SelfUpdateContainerRef,
   ) => Promise<SelfUpdateObservedHelperRuntime>;
-  resolveHelperImage?: (container: SelfUpdateContainerRef) => string | undefined;
+  resolveHelperImage?: (
+    container: SelfUpdateContainerRef,
+  ) => string | undefined | Promise<string | undefined>;
   touchOperation?: (operationId: string) => void;
 }
 
@@ -153,7 +155,9 @@ class SelfUpdateOrchestrator {
 
   private readonly selfUpdateClassifications = new WeakMap<object, SelfUpdateClassification>();
 
-  resolveHelperImage?: (container: SelfUpdateContainerRef) => string | undefined;
+  resolveHelperImage?: (
+    container: SelfUpdateContainerRef,
+  ) => string | undefined | Promise<string | undefined>;
 
   touchOperation?: (operationId: string) => void;
 

@@ -76,7 +76,7 @@ interface SelfUpdateTransitionDependencies {
   createOperationId: () => string;
   resolveFinalizeUrl: () => string;
   resolveFinalizeSecret: (operationId: string) => string;
-  resolveHelperImage?: () => string | undefined;
+  resolveHelperImage?: () => string | undefined | Promise<string | undefined>;
   // touchOperation refreshes updatedAt immediately before the helper is spawned so the
   // grace window for the post-restart finalize is measured from after the (potentially
   // slow) image pull, not from prepare time.
@@ -463,7 +463,7 @@ async function executeSelfUpdateTransition(
   const helperDockerApi = observedHelperRuntime?.dockerApi ?? dockerApi;
   const finalizeUrl = dependencies.resolveFinalizeUrl();
   const finalizeSecret = dependencies.resolveFinalizeSecret(selfUpdateOperationId);
-  const helperImage = dependencies.resolveHelperImage?.() ?? newImage;
+  const helperImage = (await dependencies.resolveHelperImage?.()) ?? newImage;
 
   let hostConfig: SelfUpdateHelperContainerCreateOptions['HostConfig'];
   if (observedHelperRuntime) {

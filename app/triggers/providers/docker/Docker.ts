@@ -167,6 +167,20 @@ function normalizeNonEmptyString(value: unknown): string | undefined {
   return normalized === '' ? undefined : normalized;
 }
 
+function isSameDockerContainerId(left: unknown, right: string): boolean {
+  if (typeof left !== 'string' || !left) {
+    return false;
+  }
+  if (left === right) {
+    return true;
+  }
+  return (
+    /^[a-f0-9]{12,64}$/i.test(left) &&
+    /^[a-f0-9]{12,64}$/i.test(right) &&
+    (left.startsWith(right) || right.startsWith(left))
+  );
+}
+
 function isDirectLocalDockerWatcher(
   registryId: string,
   watcher: unknown,
@@ -596,13 +610,11 @@ class Docker<
         this.resolveObservedHelperRuntime(context, container),
       finalizeObservedHelperOperation: (operationId, status, lastError) =>
         this.finalizeObservedHelperOperation(operationId, status, lastError),
-      resolveHelperImage: (container) => {
+      resolveHelperImage: async (container) => {
         if (this.isSelfUpdate(container)) {
           return undefined;
         }
-        const drydockContainer = storeContainer
-          .getContainers()
-          .find((c) => c.image?.name === 'drydock' || c.image?.name?.endsWith('/drydock'));
+        const drydockContainer = await this.findControllerHelperContainer();
         if (!drydockContainer) {
           return undefined;
         }
@@ -2115,6 +2127,32 @@ class Docker<
       container,
       localRuntime.identity,
     );
+  }
+
+  /**
+   * Pick the store row for this controller's own container, used as the source
+   * of the infrastructure-update helper image. Agent-reported rows are never
+   * eligible: an agent controls its rows' image metadata, and the helper runs
+   * on the local daemon. The row is matched by the controller's own container
+   * id. When that id can't be resolved, a single local drydock-named row is
+   * accepted; several candidates are ambiguous, so none is chosen.
+   */
+  async findControllerHelperContainer() {
+    const localDrydockRows = storeContainer
+      .getContainers()
+      .filter(
+        (c) => !c.agent && (c.image?.name === 'drydock' || c.image?.name?.endsWith('/drydock')),
+      );
+    let selfId = '';
+    try {
+      selfId = (await this.resolveAuthoritativeLocalDockerRuntime())?.identity.id.trim() ?? '';
+    } catch {
+      selfId = '';
+    }
+    if (!selfId) {
+      return localDrydockRows.length === 1 ? localDrydockRows[0] : undefined;
+    }
+    return localDrydockRows.find((c) => isSameDockerContainerId(c.id, selfId));
   }
 
   async resolveAuthoritativeLocalDockerRuntime(): Promise<AuthoritativeLocalDockerRuntime | null> {

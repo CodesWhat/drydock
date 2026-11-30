@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Infrastructure updates now take the helper container's image from Drydock's own container instead of the first Drydock-named container in the inventory. Containers reported by remote agents are no longer considered, and when Drydock can't identify its own container the helper image is left unresolved unless exactly one local candidate exists.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
