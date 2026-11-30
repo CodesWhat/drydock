@@ -26,8 +26,8 @@ import {
   buildDiscoveredContainer,
   type DockerContainerInspectPayload,
   type DockerContainerSummary,
-  getInspectableImageRef,
 } from './docker-image-details-orchestration.js';
+import { getInspectableImageRef } from './image-label-provenance.js';
 import { ddWatch } from './label.js';
 
 export interface DockerInventoryWatcher
@@ -277,7 +277,7 @@ async function refreshDockerInventory(
         ...(summary || {
           Id: id,
           Image: String(inspected.Config?.Image || ''),
-          ImageID: inspected.Image,
+          ImageID: typeof inspected.Image === 'string' ? inspected.Image : undefined,
         }),
         Labels: inspected.Config?.Labels as Record<string, string> | undefined,
       });

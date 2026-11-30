@@ -155,3 +155,14 @@ describe('image label provenance for update access labels', () => {
     });
   });
 });
+
+describe('getInspectableImageRef', () => {
+  test('prefers the image ID and falls back to the image reference', async () => {
+    const { getInspectableImageRef } = await import('./image-label-provenance.js');
+    expect(getInspectableImageRef({ Image: 'nginx:latest', ImageID: 'sha256:abc' })).toBe(
+      'sha256:abc',
+    );
+    expect(getInspectableImageRef({ Image: 'nginx:latest', ImageID: '' })).toBe('nginx:latest');
+    expect(getInspectableImageRef({ Image: 'nginx:latest' })).toBe('nginx:latest');
+  });
+});

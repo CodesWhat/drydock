@@ -40,7 +40,7 @@ import {
 } from './docker-helpers.js';
 import { isLocallyBuiltImage } from './docker-image-origin.js';
 import { normalizeContainer } from './image-comparison.js';
-import { ACCESS_GRANT_LABELS } from './image-label-provenance.js';
+import { ACCESS_GRANT_LABELS, getInspectableImageRef } from './image-label-provenance.js';
 import { ddActionAuto } from './label.js';
 import {
   areRuntimeDetailsEqual,
@@ -89,19 +89,6 @@ export type DockerContainerSummary = {
   Ports?: unknown;
   Mounts?: unknown;
 };
-
-/**
- * The reference to inspect for a container's image. The summary `Image` is the
- * tag the container was created with, so after a pull without a recreate it
- * resolves to the newly pulled image rather than the one actually running.
- * `ImageID` pins the running image; fall back to `Image` when it is absent.
- * The image name is still parsed from `Image` / `Config.Image`.
- */
-export function getInspectableImageRef(
-  container: Pick<DockerContainerSummary, 'Image' | 'ImageID'>,
-) {
-  return container.ImageID || container.Image;
-}
 
 export interface DockerContainerInspectPayload {
   Config?: {
