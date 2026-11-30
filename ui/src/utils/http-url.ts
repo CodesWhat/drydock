@@ -1,0 +1,4 @@
+/** True for an absolute http(s) URL, the only schemes a release-note link may use. */
+export function isHttpUrl(value: unknown): value is string {
+  return typeof value === 'string' && /^https?:\/\//i.test(value.trim());
+}

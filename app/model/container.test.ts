@@ -826,6 +826,47 @@ test('model should accept sourceRepo and releaseNotes metadata', async () => {
   });
 });
 
+const releaseNotesWithUrl = (url: string) => ({
+  title: 'v1.1.0',
+  body: 'Release body',
+  url,
+  publishedAt: '2026-03-01T00:00:00.000Z',
+  provider: 'github',
+});
+
+test.each(['javascript:alert(1)', 'data:text/html,hi', 'ftp://example.com/notes', 'not a url'])(
+  'release notes schema should reject url %s',
+  (url) => {
+    expect(
+      container.containerReleaseNotesSchema.validate(releaseNotesWithUrl(url)).error,
+    ).toBeDefined();
+  },
+);
+
+test('release notes schema should accept http and https urls', () => {
+  for (const url of [
+    'http://example.com/notes',
+    'https://github.com/acme/service/releases/tag/v1',
+  ]) {
+    expect(
+      container.containerReleaseNotesSchema.validate(releaseNotesWithUrl(url)).error,
+    ).toBeUndefined();
+  }
+});
+
+test('validate should strip release notes with a non-http url instead of failing to load', () => {
+  const base = createValidContainer();
+  const containerValidated = container.validate({
+    ...base,
+    currentReleaseNotes: releaseNotesWithUrl('data:text/html,hi'),
+    result: { tag: '1.1.0', releaseNotes: releaseNotesWithUrl('javascript:alert(1)') },
+  });
+
+  expect(containerValidated.currentReleaseNotes).toBeUndefined();
+  expect(containerValidated.result?.releaseNotes).toBeUndefined();
+  expect(containerValidated.result?.tag).toBe('1.1.0');
+});
+
 test.each([
   [
     'updatePolicy.maturityMode',

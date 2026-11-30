@@ -524,6 +524,52 @@ export const containerGroupPolicyActionsSchema = joi.object({
 const UPDATE_POLICY_SOURCE_VALUES = ['env', 'group', 'label', 'override'];
 
 // Container data schema
+/** Release notes link out to the forge, so the url is limited to http(s). */
+export const containerReleaseNotesSchema = joi.object({
+  title: joi.string().required(),
+  body: joi.string().required(),
+  url: joi
+    .string()
+    .uri({ scheme: ['http', 'https'] })
+    .required(),
+  publishedAt: joi.string().isoDate().required(),
+  provider: joi.string().valid('github', 'gitlab', 'gitea').required(),
+});
+
+const HTTP_URL_PATTERN = /^https?:\/\//i;
+
+function hasSafeReleaseNotesUrl(notes: unknown): boolean {
+  if (!notes || typeof notes !== 'object') {
+    return true;
+  }
+  const url = (notes as { url?: unknown }).url;
+  return typeof url !== 'string' || HTTP_URL_PATTERN.test(url);
+}
+
+/**
+ * Drop release notes whose url is not http(s) before validation. A container
+ * stored before the scheme restriction must still load, so this strips rather
+ * than rejects; the notes are re-fetched on the next watch.
+ */
+function stripUnsafeReleaseNotes(container: unknown): unknown {
+  if (!container || typeof container !== 'object') {
+    return container;
+  }
+  const source = container as Record<string, unknown>;
+  const result = source.result as Record<string, unknown> | undefined;
+  const dropCurrent = !hasSafeReleaseNotesUrl(source.currentReleaseNotes);
+  const dropUpdate =
+    !!result && typeof result === 'object' && !hasSafeReleaseNotesUrl(result.releaseNotes);
+  if (!dropCurrent && !dropUpdate) {
+    return container;
+  }
+  return {
+    ...source,
+    ...(dropCurrent ? { currentReleaseNotes: undefined } : {}),
+    ...(dropUpdate ? { result: { ...result, releaseNotes: undefined } } : {}),
+  };
+}
+
 const schema = joi.object({
   id: joi.string().min(1).required(),
   name: joi.string().min(1).required(),
@@ -700,13 +746,7 @@ const schema = joi.object({
     publishedAtTrusted: joi.boolean(),
     link: joi.string(),
     noUpdateReason: joi.string().min(1),
-    releaseNotes: joi.object({
-      title: joi.string().required(),
-      body: joi.string().required(),
-      url: joi.string().required(),
-      publishedAt: joi.string().isoDate().required(),
-      provider: joi.string().valid('github', 'gitlab', 'gitea').required(),
-    }),
+    releaseNotes: containerReleaseNotesSchema,
     updateInsight: joi.object({
       tag: joi.string().min(1).required(),
       kind: joi.string().valid('major', 'minor', 'patch').required(),
@@ -738,13 +778,7 @@ const schema = joi.object({
   resultChanged: joi.function(),
   labels: joi.object(),
   sourceRepo: joi.string(),
-  currentReleaseNotes: joi.object({
-    title: joi.string().required(),
-    body: joi.string().required(),
-    url: joi.string().required(),
-    publishedAt: joi.string().isoDate().required(),
-    provider: joi.string().valid('github', 'gitlab', 'gitea').required(),
-  }),
+  currentReleaseNotes: containerReleaseNotesSchema,
   details: joi.object({
     ports: joi.array().items(joi.string()).required(),
     volumes: joi.array().items(joi.string()).required(),
@@ -1275,10 +1309,11 @@ export function validate(container: unknown): Container {
     container && typeof container === 'object'
       ? (container as { health?: unknown }).health
       : undefined;
-  const containerToValidate =
+  const healthChecked =
     rawHealth !== undefined && normalizeContainerHealth(rawHealth) === undefined
       ? { ...(container as Record<string, unknown>), health: undefined }
       : container;
+  const containerToValidate = stripUnsafeReleaseNotes(healthChecked);
   const validation = schema.validate(containerToValidate, { allowUnknown: true });
   if (validation.error) {
     throw new Error(`Error when validating container properties ${validation.error}`);
