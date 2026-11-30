@@ -229,13 +229,15 @@ An agent started with `ENROLL_CODE` and no `PRIVATE_KEY_FILE` sends the normal [
 In order, Drydock then:
 
 1. Parses the block, then refuses a plaintext connection unless both insecure opt-ins are set (below).
-2. Applies the failed-attempt limit, then looks the code up by its `codeId` and compares the secret in constant time.
+2. Applies the failed-attempt limit, checks that `pubKeyId` matches the supplied key, then looks the code up by its `codeId` and compares the secret in constant time.
 3. Checks the code's state, verifies the signature with the supplied key, and checks the agent name is not bound to another key.
 4. Only then spends the code and registers the key, in one transaction. The key is registered under the code's label, and the agent name binds to it, as for any first hello.
 
 Verify comes before consume, so a hello that fails its signature, or that asks for a name another key owns, does not burn a valid code. Two concurrent hellos with one code cannot both win: exactly one spends it and the other gets `enroll-code-used`. If registering the key fails, the spend is rolled back.
 
 On success the `welcome` carries `dd:enroll` in `capabilities` and `config.enrolled` set to `"true"`, which is what lets the agent confirm its key and stop sending the code. A lost `welcome` is safe: when the same key sends the same code again, Drydock treats it as a normal hello for an already registered key, not as `enroll-code-used`. If that key was revoked in the meantime the answer is `unknown-key`, like any revoked key. A different key presenting a spent code always gets `enroll-code-used`.
+
+The same goes for a key that is already registered and active. If the welcome was lost and you minted a second code, the agent's hello with that code and that key is answered as a normal hello, with `dd:enroll` and `config.enrolled`, and the second code stays unspent. You can revoke it.
 
 ### Rejections
 
@@ -247,13 +249,13 @@ An enrollment hello that fails is answered with an `error` frame in place of `we
 | `enroll-code-expired` | The code lapsed unused | Stops |
 | `enroll-code-used` | Another key already spent the code | Stops |
 | `enroll-code-revoked` | An admin revoked it | Stops |
-| `enroll-key-invalid` | Bad `publicKey`, `pubKeyId` that is not its hash, or a key that is already registered | Stops |
+| `enroll-key-invalid` | Bad `publicKey`, `pubKeyId` that is not its hash, or a `keyId` already registered to a different public key | Stops |
 | `enroll-disabled` | Plaintext enrollment is not allowed on this controller | Stops |
 | `enroll-rate-limited` | Too many failed attempts from this address or against this code | Retries with backoff |
 
 A terminal rejection keeps the key the agent generated, so a fresh code reuses it. `agent-name-claimed`, `agent-already-connected` and the other hello errors apply to enrollment hellos too, and none of them spends the code.
 
-Failed enrollment attempts are limited to 10 per address and 10 per `codeId` in any 10 minute window. A successful enrollment does not count.
+Failed enrollment attempts are limited to 10 per client address and 10 per `codeId` in any 10 minute window. Only a hello that presents a code it can't prove it holds (an unknown `codeId` or a wrong secret) counts as a failure. A `pubKeyId` mismatch, an expired, revoked or spent code, and a successful enrollment do not. The `codeId` limit only stops further wrong guesses: a hello with the right secret is never refused because of it. Behind a reverse proxy, set `DD_SERVER_TRUSTPROXY` so the address is the forwarded client and not the proxy, which would otherwise put every agent in one bucket.
 
 ### Plaintext enrollment
 

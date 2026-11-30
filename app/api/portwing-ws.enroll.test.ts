@@ -412,12 +412,16 @@ describe('enrollment hello', () => {
       expectRejected(await sendHello(connect(), badCode), 'enroll-code-invalid');
     });
 
-    test('a key that is already registered is enroll-key-invalid and the code survives', async () => {
+    test('a key that is already registered gets a normal welcome, so a fresh code can finish a lost enrollment', async () => {
       const minted = mint();
       const key = newKey();
       agentKeys.addKey(key.raw, 'manual');
-      expectRejected(await sendHello(connect(), helloFor(key, minted.code)), 'enroll-key-invalid');
+      const frame = await sendHello(connect(), helloFor(key, minted.code));
+      expect(frame.type).toBe('welcome');
+      expect(frame.data.capabilities).toEqual(['edge-response-body-b64', 'dd:enroll']);
+      expect((frame.data.config as Record<string, unknown>).enrolled).toBe('true');
       expect(enrollmentCodes.listEnrollmentCodes()[0].status).toBe('pending');
+      expect(agentKeys.listKeys()).toHaveLength(1);
     });
 
     test('a store failure while committing closes with 1011 and frees the name reservation', async () => {
@@ -451,6 +455,66 @@ describe('enrollment hello', () => {
         helloFor(newKey(), minted.code),
       );
       expect(other.type).toBe('welcome');
+    });
+
+    test('behind a trusted proxy the limit is per forwarded client, not per proxy socket', async () => {
+      const minted = mint();
+      const serverConfiguration = { trustproxy: 1 };
+      const via = (client: string) =>
+        connect({
+          remoteAddress: '10.0.0.1',
+          headers: { 'x-forwarded-for': client },
+          serverConfiguration,
+        });
+      for (let index = 0; index < 10; index += 1) {
+        expectRejected(
+          await sendHello(
+            via('203.0.113.5'),
+            helloFor(newKey(), 'dde_ffffffffffff_AAAAAAAAAAAAAAAAAAAAAA'),
+          ),
+          'enroll-code-invalid',
+        );
+      }
+      expectRejected(
+        await sendHello(via('203.0.113.5'), helloFor(newKey(), minted.code)),
+        'enroll-rate-limited',
+      );
+      const legit = await sendHello(via('198.51.100.7'), helloFor(newKey(), minted.code));
+      expect(legit.type).toBe('welcome');
+    });
+
+    test('hellos that only fail the pubKeyId check never lock out a real enrollment', async () => {
+      const minted = mint();
+      for (let index = 0; index < 12; index += 1) {
+        const key = newKey();
+        expectRejected(
+          await sendHello(
+            connect(),
+            helloFor(key, 'dde_ffffffffffff_AAAAAAAAAAAAAAAAAAAAAA', {
+              pubKeyId: '0123456789abcdef',
+            }),
+          ),
+          'enroll-key-invalid',
+        );
+      }
+      const frame = await sendHello(connect(), helloFor(newKey(), minted.code));
+      expect(frame.type).toBe('welcome');
+    });
+
+    test('someone who knows only a code id cannot lock the real code', async () => {
+      const minted = mint();
+      const forged = `dde_${minted.record.codeId}_AAAAAAAAAAAAAAAAAAAAAA`;
+      for (let index = 0; index < 10; index += 1) {
+        expectRejected(
+          await sendHello(
+            connect({ remoteAddress: `10.1.0.${index + 1}` }),
+            helloFor(newKey(), forged),
+          ),
+          'enroll-code-invalid',
+        );
+      }
+      const frame = await sendHello(connect(), helloFor(newKey(), minted.code));
+      expect(frame.type).toBe('welcome');
     });
   });
 

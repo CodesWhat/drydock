@@ -170,21 +170,22 @@ describe('EnrollmentAttemptLimiter', () => {
   test('limits a client after the configured failures and frees it after the window', () => {
     const limiter = new EnrollmentAttemptLimiter(3, 1000);
     for (let index = 0; index < 3; index += 1) {
-      expect(limiter.isLimited('a', undefined, index)).toBe(false);
+      expect(limiter.isClientLimited('a', index)).toBe(false);
       limiter.recordFailure('a', undefined, index);
     }
-    expect(limiter.isLimited('a', undefined, 10)).toBe(true);
-    expect(limiter.isLimited('b', undefined, 10)).toBe(false);
-    expect(limiter.isLimited('a', undefined, 1500)).toBe(false);
+    expect(limiter.isClientLimited('a', 10)).toBe(true);
+    expect(limiter.isClientLimited('b', 10)).toBe(false);
+    expect(limiter.isClientLimited('a', 1500)).toBe(false);
   });
 
   test('limits a code id across different clients', () => {
     const limiter = new EnrollmentAttemptLimiter(2, 1000);
     limiter.recordFailure('a', 'code-1', 0);
     limiter.recordFailure('b', 'code-1', 1);
-    expect(limiter.isLimited('c', 'code-1', 2)).toBe(true);
-    expect(limiter.isLimited('c', 'code-2', 2)).toBe(false);
-    expect(limiter.isLimited('c', undefined, 2)).toBe(false);
+    expect(limiter.isCodeLimited('code-1', 2)).toBe(true);
+    expect(limiter.isCodeLimited('code-2', 2)).toBe(false);
+    expect(limiter.isCodeLimited(undefined, 2)).toBe(false);
+    expect(limiter.isClientLimited('c', 2)).toBe(false);
   });
 
   test('drops the oldest tracked entry at capacity', () => {
@@ -192,17 +193,18 @@ describe('EnrollmentAttemptLimiter', () => {
     limiter.recordFailure('a', 'c1', 0);
     limiter.recordFailure('b', 'c2', 1);
     limiter.recordFailure('c', 'c3', 2);
-    expect(limiter.isLimited('a', undefined, 3)).toBe(false);
-    expect(limiter.isLimited('b', undefined, 3)).toBe(true);
-    expect(limiter.isLimited('x', 'c1', 3)).toBe(false);
-    expect(limiter.isLimited('x', 'c3', 3)).toBe(true);
+    expect(limiter.isClientLimited('a', 3)).toBe(false);
+    expect(limiter.isClientLimited('b', 3)).toBe(true);
+    expect(limiter.isCodeLimited('c1', 3)).toBe(false);
+    expect(limiter.isCodeLimited('c3', 3)).toBe(true);
   });
 
   test('clear forgets everything', () => {
     const limiter = new EnrollmentAttemptLimiter(1, 1000);
     limiter.recordFailure('a', 'c1', 0);
     limiter.clear();
-    expect(limiter.isLimited('a', 'c1', 1)).toBe(false);
+    expect(limiter.isClientLimited('a', 1)).toBe(false);
+    expect(limiter.isCodeLimited('c1', 1)).toBe(false);
   });
 
   test('uses the real clock and the default limits', () => {
@@ -210,7 +212,7 @@ describe('EnrollmentAttemptLimiter', () => {
     for (let index = 0; index < ENROLL_ATTEMPT_LIMIT; index += 1) {
       limiter.recordFailure('a', undefined);
     }
-    expect(limiter.isLimited('a', undefined)).toBe(true);
+    expect(limiter.isClientLimited('a')).toBe(true);
     expect(ENROLL_ATTEMPT_WINDOW_MS).toBe(10 * 60 * 1000);
   });
 });
@@ -221,7 +223,7 @@ describe('beginEnrollment', () => {
     const { key, result } = begin(minted.code);
     expect(result).toMatchObject({
       ok: true,
-      attempt: { codeId: minted.record.codeId, alreadyConsumed: false, label: 'prod-edge' },
+      attempt: { codeId: minted.record.codeId, keyRegistered: false, label: 'prod-edge' },
       keyRecord: { keyId: key.keyId, pubkey: key.base64, label: 'prod-edge', revokedAt: null },
     });
     expect(agentKeys.getKey(key.keyId)).toBeNull();
@@ -276,7 +278,7 @@ describe('beginEnrollment', () => {
     const retry = begin(minted.code, first.key);
     expect(retry.result).toMatchObject({
       ok: true,
-      attempt: { alreadyConsumed: true, label: 'prod-edge' },
+      attempt: { keyRegistered: true, label: 'prod-edge' },
       keyRecord: { keyId: first.key.keyId },
     });
     expect(commit(attemptOf(retry.result), first.key)).toBeUndefined();
@@ -290,6 +292,40 @@ describe('beginEnrollment', () => {
     commit(attemptOf(first.result), first.key);
     agentKeys.revokeKey(first.key.keyId);
     expect(rejectionOf(begin(minted.code, first.key).result).code).toBe('unknown-key');
+  });
+
+  test('a key that is already active is a normal hello and the fresh code is not spent', () => {
+    const minted = mint('second-code');
+    const key = newKey();
+    agentKeys.addKey(key.raw, 'manual');
+    const { result } = begin(minted.code, key);
+    expect(result).toMatchObject({
+      ok: true,
+      attempt: { keyRegistered: true, codeId: minted.record.codeId },
+      keyRecord: { keyId: key.keyId, label: 'manual' },
+    });
+    expect(commit(attemptOf(result), key)).toBeUndefined();
+    expect(enrollmentCodes.listEnrollmentCodes(T0)[0].status).toBe('pending');
+    expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  test('an active key whose stored public key differs from the supplied one is enroll-key-invalid', () => {
+    const minted = mint();
+    const key = newKey();
+    const otherKey = newKey();
+    const keyStore = {
+      ...agentKeys,
+      getKey: () => ({
+        keyId: key.keyId,
+        pubkey: otherKey.base64,
+        label: 'x',
+        createdAt: T0.toISOString(),
+        revokedAt: null,
+      }),
+    } as unknown as typeof agentKeys;
+    const { result } = begin(minted.code, key, { keyStore });
+    expect(rejectionOf(result).code).toBe('enroll-key-invalid');
+    expect(enrollmentCodes.listEnrollmentCodes(T0)[0].status).toBe('pending');
   });
 
   describe('transport policy', () => {
@@ -343,15 +379,43 @@ describe('beginEnrollment', () => {
       });
     });
 
-    test('limits a code id across clients', () => {
+    test('a pubKeyId mismatch costs nothing, so it cannot lock out a real enrollment', () => {
+      const minted = mint();
+      for (let index = 0; index < ENROLL_ATTEMPT_LIMIT + 2; index += 1) {
+        expect(
+          rejectionOf(
+            begin(`dde_ffffffffffff_${FORGED_TAIL}`, newKey(), { pubKeyId: '0123456789abcdef' })
+              .result,
+          ).code,
+        ).toBe('enroll-key-invalid');
+      }
+      expect(begin(minted.code).result).toMatchObject({ ok: true });
+    });
+
+    test('wrong secrets for a code id lock out more wrong secrets, never the real holder', () => {
       const minted = mint();
       const forged = `dde_${minted.record.codeId}_${FORGED_TAIL}`;
       for (let index = 0; index < ENROLL_ATTEMPT_LIMIT; index += 1) {
-        begin(forged, newKey(), { clientKey: `10.0.1.${index}` });
+        expect(
+          rejectionOf(begin(forged, newKey(), { clientKey: `10.0.1.${index}` }).result).code,
+        ).toBe('enroll-code-invalid');
       }
-      expect(rejectionOf(begin(minted.code, newKey(), { clientKey: '10.0.9.9' }).result).code).toBe(
+      expect(rejectionOf(begin(forged, newKey(), { clientKey: '10.0.9.8' }).result).code).toBe(
         'enroll-rate-limited',
       );
+      expect(begin(minted.code, newKey(), { clientKey: '10.0.9.9' }).result).toMatchObject({
+        ok: true,
+      });
+    });
+
+    test('a state rejection from a caller that knows the secret does not count', () => {
+      const revoked = mint('revoked');
+      enrollmentCodes.revokeEnrollmentCode(revoked.record.codeId, 'user:admin', T0);
+      const minted = mint();
+      for (let index = 0; index < ENROLL_ATTEMPT_LIMIT + 2; index += 1) {
+        expect(rejectionOf(begin(revoked.code).result).code).toBe('enroll-code-revoked');
+      }
+      expect(begin(minted.code).result).toMatchObject({ ok: true });
     });
 
     test('does not count a successful attempt', () => {

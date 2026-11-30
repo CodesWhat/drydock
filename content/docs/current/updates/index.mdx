@@ -9,7 +9,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 ## v1.9.0-rc.2 Highlights - November 29, 2026
 
-<Callout type="warn">**Testing candidate, not v1.9 GA.** Back up the complete store directory before upgrading from v1.8. 1.9 applies store schema migrations 15, 16 and 17 on first start, and v1.8 refuses a database with a newer schema, so downgrading needs the pre-upgrade backup. Read [storage migration](/docs/configuration/storage#upgrade-from-json) first.</Callout>
+<Callout type="warn">**Testing candidate, not v1.9 GA.** Back up the complete store directory before upgrading from v1.8. 1.9 applies store schema migrations 15 and 16 on first start, and v1.8 refuses a database with a newer schema, so downgrading needs the pre-upgrade backup. Read [storage migration](/docs/configuration/storage#upgrade-from-json) first.</Callout>
 
 - **Image preload.** Docker and Docker Compose actions can download a held update's image ahead of time with the `PRELOAD` option, so approval or the maintenance window only has to recreate the container. See the [Docker action docs](/docs/configuration/actions).
 - **Self-update through TCP watchers.** Self-update now finds its own container through a TCP watcher or socket proxy and uses the helper handoff. If identity cannot be established, it refuses the update instead of stopping the container.
@@ -19,7 +19,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 ## v1.9.0-rc.1 Highlights - November 20, 2026
 
-<Callout type="warn">**Testing candidate, not v1.9 GA.** Back up the complete store directory before upgrading from v1.8. 1.9 applies store schema migrations 15, 16 and 17 on first start, and v1.8 refuses a database with a newer schema, so downgrading needs the pre-upgrade backup. Read [storage migration](/docs/configuration/storage#upgrade-from-json) first.</Callout>
+<Callout type="warn">**Testing candidate, not v1.9 GA.** Back up the complete store directory before upgrading from v1.8. 1.9 applies store schema migrations 15 and 16 on first start, and v1.8 refuses a database with a newer schema, so downgrading needs the pre-upgrade backup. Read [storage migration](/docs/configuration/storage#upgrade-from-json) first.</Callout>
 
 - **Rebuild triggers for locally built images.** The GitHub Dispatch and GitLab Pipeline triggers ask your CI to rebuild an image when its upstream base has a newer tag. Set `dd.registry.lookup.image` on a locally built container to watch it against its base.
 - **File watcher.** A watcher can read a static list of images from a YAML file with `DD_WATCHER_{name}_PROVIDER=file` instead of watching a Docker host.

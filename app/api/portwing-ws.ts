@@ -40,6 +40,7 @@ import {
   stopEnrollmentExpirySweeper,
 } from './portwing-enrollment.js';
 import {
+  getClientRateLimitKey,
   getDefaultRateLimitKey,
   isOriginAllowed,
   isSecureUpgradeRequest,
@@ -533,7 +534,7 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
       webSocketServer.handleUpgrade(request, socket, head, (ws: WebSocketLike) => {
         handleConnection(ws, getAgentKeys, serverConfiguration, {
           secure: isSecureUpgradeRequest(request, serverConfiguration),
-          clientKey: getDefaultRateLimitKey(request as UpgradeRequest),
+          clientKey: getClientRateLimitKey(request as UpgradeRequest, serverConfiguration),
         });
       });
     },

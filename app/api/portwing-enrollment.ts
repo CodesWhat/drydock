@@ -106,7 +106,8 @@ export function parseEnrollBlock(value: unknown): ParsedEnrollBlock {
 
 /**
  * Failed-attempt limiter for enrollment hellos: per client (IP) and per code
- * id. A failure is any hello that did not enroll or re-confirm. Entries are
+ * id. A failure is a hello that presented a code it could not prove it holds
+ * (unknown code id or wrong secret). Entries are
  * bounded; at capacity the oldest is dropped so an attacker rotating sources
  * cannot grow the map, and only ever forgets old state.
  */
@@ -130,10 +131,11 @@ export class EnrollmentAttemptLimiter {
     return kept;
   }
 
-  isLimited(client: string, codeId: string | undefined, now = Date.now()): boolean {
-    if (this.recent(this.byClient, client, now).length >= this.limit) {
-      return true;
-    }
+  isClientLimited(client: string, now = Date.now()): boolean {
+    return this.recent(this.byClient, client, now).length >= this.limit;
+  }
+
+  isCodeLimited(codeId: string | undefined, now = Date.now()): boolean {
     return codeId !== undefined && this.recent(this.byCode, codeId, now).length >= this.limit;
   }
 
@@ -175,11 +177,22 @@ function deriveKeyId(raw: Buffer): string {
 /** Everything a successful beginEnrollment() hands back to the hello flow. */
 export interface EnrollmentAttempt {
   codeId: string;
-  /** True when a lost `welcome` is being retried: the key is already registered. */
-  alreadyConsumed: boolean;
+  /**
+   * True when the key is already registered, so the hello is a normal one and
+   * nothing is spent: a lost `welcome` retried with its spent code, or a key
+   * that is active when a fresh code arrives.
+   */
+  keyRegistered: boolean;
   publicKey: Buffer;
   /** Label the key is registered under: the code's label. */
   label: string;
+}
+
+function rateLimited(): { ok: false; rejection: EnrollRejection } {
+  return {
+    ok: false,
+    rejection: reject('enroll-rate-limited', 'Too many enrollment attempts. Retry later.'),
+  };
 }
 
 export type BeginEnrollmentResult =
@@ -224,60 +237,92 @@ export function beginEnrollment(input: {
 
   const presentedCodeId = ENROLLMENT_CODE_PATTERN.exec(parsed.code)?.[1];
   const nowMs = now.getTime();
-  if (attemptLimiter.isLimited(input.clientKey, presentedCodeId, nowMs)) {
+  if (attemptLimiter.isClientLimited(input.clientKey, nowMs)) {
+    return rateLimited();
+  }
+
+  // A pubKeyId that does not match the key needs no secret to send, so it is
+  // refused without counting against anyone.
+  if (deriveKeyId(parsed.publicKey) !== input.pubKeyId) {
     return {
       ok: false,
-      rejection: reject('enroll-rate-limited', 'Too many enrollment attempts. Retry later.'),
+      rejection: reject('enroll-key-invalid', 'pubKeyId does not match the enrollment public key'),
     };
-  }
-  const fail = (rejection: EnrollRejection): BeginEnrollmentResult => {
-    attemptLimiter.recordFailure(input.clientKey, presentedCodeId, nowMs);
-    return { ok: false, rejection };
-  };
-
-  if (deriveKeyId(parsed.publicKey) !== input.pubKeyId) {
-    return fail(reject('enroll-key-invalid', 'pubKeyId does not match the enrollment public key'));
   }
 
   auditExpiredEnrollmentCodes(now);
   const lookup = lookupEnrollmentCode(parsed.code, now);
   switch (lookup.kind) {
     case 'invalid':
-      return fail(reject('enroll-code-invalid', 'Invalid enrollment code'));
+      // Only a caller that cannot prove it holds the secret counts as a
+      // failure. The per-code bucket stops further guesses at a code id but is
+      // never consulted for a hello that presented the right secret, so
+      // knowing a code id is not enough to lock its holder out.
+      if (attemptLimiter.isCodeLimited(presentedCodeId, nowMs)) {
+        return rateLimited();
+      }
+      attemptLimiter.recordFailure(input.clientKey, presentedCodeId, nowMs);
+      return { ok: false, rejection: reject('enroll-code-invalid', 'Invalid enrollment code') };
     case 'expired':
       log.info({ codeId: lookup.codeId }, 'Enrollment hello presented an expired code');
-      return fail(reject('enroll-code-expired', 'Enrollment code has expired'));
+      return { ok: false, rejection: reject('enroll-code-expired', 'Enrollment code has expired') };
     case 'revoked':
       log.info({ codeId: lookup.codeId }, 'Enrollment hello presented a revoked code');
-      return fail(reject('enroll-code-revoked', 'Enrollment code was revoked'));
+      return { ok: false, rejection: reject('enroll-code-revoked', 'Enrollment code was revoked') };
     case 'consumed': {
       if (lookup.consumedKeyId !== input.pubKeyId) {
         log.info({ codeId: lookup.codeId }, 'Enrollment hello presented a code another key spent');
-        return fail(reject('enroll-code-used', 'Enrollment code was already used'));
+        return {
+          ok: false,
+          rejection: reject('enroll-code-used', 'Enrollment code was already used'),
+        };
       }
       // A lost welcome: the same key is retrying. It is a normal hello for a
       // registered key, and a revoked key falls to unknown-key like any other.
       const existing = input.keyStore.getKey(input.pubKeyId);
       if (!existing) {
-        return fail(reject('unknown-key', 'Unknown or revoked key'));
+        return { ok: false, rejection: reject('unknown-key', 'Unknown or revoked key') };
       }
       return {
         ok: true,
         attempt: {
           codeId: lookup.codeId,
-          alreadyConsumed: true,
+          keyRegistered: true,
           publicKey: parsed.publicKey,
           label: existing.label,
         },
         keyRecord: existing,
       };
     }
-    default:
+    default: {
+      // The key is already active (the welcome was lost and the operator
+      // minted a second code). Following the agent's "retry with a fresh code"
+      // hint can never succeed otherwise, so it is a normal hello and the new
+      // code is left unspent.
+      const active = input.keyStore.getKey(input.pubKeyId);
+      if (active) {
+        if (active.pubkey !== parsed.publicKeyBase64) {
+          return {
+            ok: false,
+            rejection: reject('enroll-key-invalid', 'This key is already registered'),
+          };
+        }
+        return {
+          ok: true,
+          attempt: {
+            codeId: lookup.codeId,
+            keyRegistered: true,
+            publicKey: parsed.publicKey,
+            label: active.label,
+          },
+          keyRecord: active,
+        };
+      }
       return {
         ok: true,
         attempt: {
           codeId: lookup.codeId,
-          alreadyConsumed: false,
+          keyRegistered: false,
           publicKey: parsed.publicKey,
           label: lookup.label,
         },
@@ -289,6 +334,7 @@ export function beginEnrollment(input: {
           revokedAt: null,
         },
       };
+    }
   }
 }
 
@@ -311,7 +357,7 @@ export function commitEnrollment(input: {
   clientKey: string;
 }): EnrollRejection | undefined {
   const { attempt } = input;
-  if (attempt.alreadyConsumed) {
+  if (attempt.keyRegistered) {
     return undefined;
   }
   try {
