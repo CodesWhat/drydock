@@ -27,6 +27,11 @@ interface EcrAuthTokenFetchEntry {
   promise: Promise<string | undefined>;
 }
 
+// Authority a private ECR credential may be sent to:
+// <account>.dkr.ecr[-fips].<region>.amazonaws.com[.cn], captured region.
+const PRIVATE_ECR_ORIGIN_HOST_PATTERN =
+  /^[a-z0-9-]+\.dkr\.ecr(?:-fips)?\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?$/;
+
 class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
   private privateEcrAuthTokenCache?: EcrAuthTokenCacheEntry;
 
@@ -158,6 +163,32 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
     return fetchEntry.promise;
   }
 
+  /**
+   * True only when the request about to carry the private ECR credential goes
+   * over HTTPS, on the default port and without userinfo, to an ECR registry
+   * host in the configured region. Judges the parsed URL of the real request,
+   * never the stored registry string or any text outside the authority.
+   */
+  isApprovedPrivateEcrRequestUrl(requestUrl: unknown): boolean {
+    if (typeof requestUrl !== 'string') {
+      return false;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(requestUrl);
+    } catch {
+      return false;
+    }
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+      return false;
+    }
+    const hostMatch = PRIVATE_ECR_ORIGIN_HOST_PATTERN.exec(parsed.hostname);
+    const configuredRegion = this.configuration.region?.toLowerCase();
+    return (
+      hostMatch !== null && configuredRegion !== undefined && hostMatch[1] === configuredRegion
+    );
+  }
+
   async authenticate(image, requestOptions) {
     const requestOptionsWithAuth = {
       ...requestOptions,
@@ -167,6 +198,13 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
     };
     // Private registry
     if (this.configuration.accesskeyid) {
+      // Stored registry URLs can come from an enrolled agent, so bind the
+      // credential to the actual request origin before it is even fetched.
+      if (!this.isApprovedPrivateEcrRequestUrl(requestOptions?.url)) {
+        throw new Error(
+          `Unable to authenticate registry ${this.getId()}: request target is not an approved ECR registry origin`,
+        );
+      }
       const tokenValue = await this.fetchPrivateEcrAuthToken();
       return this.authenticateBasic(
         requestOptionsWithAuth,

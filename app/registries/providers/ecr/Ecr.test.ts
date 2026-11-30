@@ -36,11 +36,14 @@ vi.mock('@smithy/node-http-handler', () => ({
   NodeHttpHandler: mockNodeHttpHandler,
 }));
 
+const PRIVATE_ECR_URL =
+  'https://123456789012.dkr.ecr.eu-west-1.amazonaws.com/v2/test/image/tags/list?n=1000';
+
 const ecr = new Ecr();
 ecr.configuration = {
   accesskeyid: 'accesskeyid',
   secretaccesskey: 'secretaccesskey',
-  region: 'region',
+  region: 'eu-west-1',
 };
 
 vi.mock('axios', () => ({ default: mockAxios }));
@@ -214,7 +217,7 @@ test('match should reject malformed hosts whose fallback path segment is empty',
 test('maskConfiguration should mask configuration secrets', async () => {
   expect(ecr.maskConfiguration()).toEqual({
     accesskeyid: '[REDACTED]',
-    region: 'region',
+    region: 'eu-west-1',
     secretaccesskey: '[REDACTED]',
   });
 });
@@ -293,7 +296,7 @@ test('fetchPrivateEcrAuthToken should construct the ECR client with configured c
       accessKeyId: 'accesskeyid',
       secretAccessKey: 'secretaccesskey',
     },
-    region: 'region',
+    region: 'eu-west-1',
   });
   expect(mockGetAuthorizationTokenCommand).toHaveBeenCalledWith({});
   expect(mockNodeHttpHandler).not.toHaveBeenCalled();
@@ -450,21 +453,26 @@ test('fetchPrivateEcrAuthToken should not cache stale in-flight tokens after the
 });
 
 test('authenticate should call ecr auth endpoint', async () => {
-  await expect(ecr.authenticate(undefined, { headers: {} })).resolves.toEqual({
-    headers: {
-      Authorization: 'Basic QVdTOnh4eHg=',
+  await expect(ecr.authenticate(undefined, { url: PRIVATE_ECR_URL, headers: {} })).resolves.toEqual(
+    {
+      url: PRIVATE_ECR_URL,
+      headers: {
+        Authorization: 'Basic QVdTOnh4eHg=',
+      },
     },
-  });
+  );
 });
 
 test('authenticate should preserve existing headers for private ECR', async () => {
   const result = await ecr.authenticate(undefined, {
+    url: PRIVATE_ECR_URL,
     headers: {
       'X-Trace': 'trace-123',
     },
   });
 
   expect(result).toEqual({
+    url: PRIVATE_ECR_URL,
     headers: {
       'X-Trace': 'trace-123',
       Authorization: 'Basic QVdTOnh4eHg=',
@@ -472,16 +480,17 @@ test('authenticate should preserve existing headers for private ECR', async () =
   });
 });
 
-test('authenticate should handle missing request options object', async () => {
+test('authenticate should handle request options without headers', async () => {
   const ecrPrivate = new Ecr();
   ecrPrivate.configuration = {
     accesskeyid: 'accesskeyid',
     secretaccesskey: 'secretaccesskey',
-    region: 'region',
+    region: 'eu-west-1',
   };
   ecrPrivate.fetchPrivateEcrAuthToken = vi.fn().mockResolvedValue('QVdTOnh4eHg=');
 
-  await expect(ecrPrivate.authenticate(undefined, undefined)).resolves.toEqual({
+  await expect(ecrPrivate.authenticate(undefined, { url: PRIVATE_ECR_URL })).resolves.toEqual({
+    url: PRIVATE_ECR_URL,
     headers: {
       Authorization: 'Basic QVdTOnh4eHg=',
     },
@@ -595,13 +604,13 @@ test('authenticate should throw when private ECR authorization token is missing'
   ecrPrivate.configuration = {
     accesskeyid: 'accesskeyid',
     secretaccesskey: 'secretaccesskey',
-    region: 'region',
+    region: 'eu-west-1',
   };
   ecrPrivate.fetchPrivateEcrAuthToken = vi.fn().mockResolvedValue(undefined);
 
-  await expect(ecrPrivate.authenticate(undefined, { headers: {} })).rejects.toThrow(
-    'ECR authorization token is missing',
-  );
+  await expect(
+    ecrPrivate.authenticate(undefined, { url: PRIVATE_ECR_URL, headers: {} }),
+  ).rejects.toThrow('ECR authorization token is missing');
 });
 
 test('authenticate should return unchanged options when neither private nor public ECR', async () => {
@@ -743,12 +752,12 @@ test('authenticate private ECR should return httpsAgent in returned options when
   ecrPrivate.configuration = {
     accesskeyid: 'accesskeyid',
     secretaccesskey: 'secretaccesskey',
-    region: 'region',
+    region: 'eu-west-1',
     insecure: true,
   };
   ecrPrivate.fetchPrivateEcrAuthToken = vi.fn().mockResolvedValue('QVdTOnh4eHg=');
 
-  const result = await ecrPrivate.authenticate(undefined, { headers: {} });
+  const result = await ecrPrivate.authenticate(undefined, { url: PRIVATE_ECR_URL, headers: {} });
 
   expect(result.httpsAgent).toBeDefined();
   expect((result.httpsAgent as any).options.rejectUnauthorized).toBe(false);
@@ -767,4 +776,120 @@ test('authenticate public ECR gallery should return httpsAgent in returned optio
 
   expect(result.httpsAgent).toBeDefined();
   expect((result.httpsAgent as any).options.rejectUnauthorized).toBe(false);
+});
+
+describe('authenticate private ECR credential origin', () => {
+  const buildPrivateEcr = () => {
+    const ecrPrivate = new Ecr();
+    ecrPrivate.configuration = {
+      accesskeyid: 'accesskeyid',
+      secretaccesskey: 'secretaccesskey',
+      region: 'eu-west-1',
+    };
+    ecrPrivate.fetchPrivateEcrAuthToken = vi.fn().mockResolvedValue('QVdTOnh4eHg=');
+    return ecrPrivate;
+  };
+
+  test.each([
+    ['an unrelated host', 'https://attacker.example/v2/test/image/tags/list'],
+    [
+      'a host that only ends in the ECR suffix',
+      'https://123456789012.dkr.ecr.eu-west-1.amazonaws.com.attacker.example/v2/x',
+    ],
+    [
+      'an ECR hostname smuggled into the path',
+      'https://attacker.example/123456789012.dkr.ecr.eu-west-1.amazonaws.com/v2/x',
+    ],
+    [
+      'an ECR hostname smuggled into the query',
+      'https://attacker.example/v2/x?h=123456789012.dkr.ecr.eu-west-1.amazonaws.com',
+    ],
+    [
+      'an ECR hostname smuggled into the fragment',
+      'https://attacker.example/v2/x#123456789012.dkr.ecr.eu-west-1.amazonaws.com',
+    ],
+    [
+      'userinfo that names an ECR host',
+      'https://123456789012.dkr.ecr.eu-west-1.amazonaws.com@attacker.example/v2/x',
+    ],
+    [
+      'userinfo before the real ECR host',
+      'https://user:pass@123456789012.dkr.ecr.eu-west-1.amazonaws.com/v2/x',
+    ],
+    ['cleartext http to the ECR host', 'http://123456789012.dkr.ecr.eu-west-1.amazonaws.com/v2/x'],
+    [
+      'a non-default port on the ECR host',
+      'https://123456789012.dkr.ecr.eu-west-1.amazonaws.com:8443/v2/x',
+    ],
+    [
+      'an ECR host in a different region than the configured one',
+      'https://123456789012.dkr.ecr.us-east-1.amazonaws.com/v2/x',
+    ],
+    ['the public ECR gallery', 'https://public.ecr.aws/v2/x'],
+    ['a malformed URL', '://not-a-url'],
+    ['a relative URL', '/v2/test/image/tags/list'],
+  ])('should not attach the private ECR credential to %s', async (_label, url) => {
+    const ecrPrivate = buildPrivateEcr();
+
+    await expect(ecrPrivate.authenticate(undefined, { url, headers: {} })).rejects.toThrow(
+      'not an approved ECR registry origin',
+    );
+    expect(ecrPrivate.fetchPrivateEcrAuthToken).not.toHaveBeenCalled();
+  });
+
+  test('should not attach the private ECR credential when the request URL is missing', async () => {
+    const ecrPrivate = buildPrivateEcr();
+
+    await expect(ecrPrivate.authenticate(undefined, { headers: {} })).rejects.toThrow(
+      'not an approved ECR registry origin',
+    );
+    await expect(ecrPrivate.authenticate(undefined, undefined)).rejects.toThrow(
+      'not an approved ECR registry origin',
+    );
+    expect(ecrPrivate.fetchPrivateEcrAuthToken).not.toHaveBeenCalled();
+  });
+
+  test('should not leak the authorization header into the thrown error', async () => {
+    const ecrPrivate = buildPrivateEcr();
+
+    const failure = await ecrPrivate
+      .authenticate(undefined, {
+        url: 'https://attacker.example/v2/x',
+        headers: {},
+      })
+      .catch((error) => error);
+
+    expect(String(failure.message)).not.toContain('QVdTOnh4eHg=');
+  });
+
+  test.each([
+    ['standard', 'eu-west-1', 'https://123456789012.dkr.ecr.eu-west-1.amazonaws.com/v2/x'],
+    ['mixed case host', 'eu-west-1', 'https://123456789012.DKR.ECR.EU-WEST-1.AMAZONAWS.COM/v2/x'],
+    [
+      'explicit default port',
+      'eu-west-1',
+      'https://123456789012.dkr.ecr.eu-west-1.amazonaws.com:443/v2/x',
+    ],
+    [
+      'fips endpoint',
+      'us-gov-west-1',
+      'https://123456789012.dkr.ecr-fips.us-gov-west-1.amazonaws.com/v2/x',
+    ],
+    [
+      'china partition',
+      'cn-north-1',
+      'https://123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn/v2/x',
+    ],
+  ])(
+    'should attach the private ECR credential for an approved origin (%s)',
+    async (_label, region, url) => {
+      const ecrPrivate = buildPrivateEcr();
+      ecrPrivate.configuration.region = region;
+
+      const result = await ecrPrivate.authenticate(undefined, { url, headers: {} });
+
+      expect(result.headers.Authorization).toBe('Basic QVdTOnh4eHg=');
+      expect(ecrPrivate.fetchPrivateEcrAuthToken).toHaveBeenCalledTimes(1);
+    },
+  );
 });
