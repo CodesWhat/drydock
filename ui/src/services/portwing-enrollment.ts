@@ -2,7 +2,7 @@ import { i18n } from '../boot/i18n';
 import { readJsonResponse } from '../utils/api';
 import { ApiError } from '../utils/error';
 
-export type PortwingEnrollmentStatus = 'pending' | 'consumed' | 'expired' | 'revoked';
+type PortwingEnrollmentStatus = 'pending' | 'consumed' | 'expired' | 'revoked';
 
 /** A single-use edge enrollment code. Only a digest is stored, so no secret is ever listed. */
 export interface PortwingEnrollmentCode {
