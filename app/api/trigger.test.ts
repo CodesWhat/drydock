@@ -321,6 +321,73 @@ describe('Trigger Router', () => {
       expect(res.json).toHaveBeenCalledWith({ operationId: expect.any(String) });
     });
 
+    describe('maturity admission from the controller (agent side)', () => {
+      const ADMITTED = `sha256:${'a'.repeat(64)}`;
+
+      function arrange() {
+        const mockTrigger = {
+          type: 'docker',
+          name: 'update',
+          trigger: vi.fn().mockResolvedValue(undefined),
+          getId: () => 'docker.update',
+        };
+        registry.getState.mockReturnValue({ trigger: { 'docker.update': mockTrigger } });
+        const stored = {
+          id: 'c1',
+          name: 'nginx',
+          image: { name: 'nginx' },
+          updateAvailable: true,
+        };
+        mockGetContainer.mockReturnValue(stored);
+        const spy = vi
+          .spyOn(requestUpdate, 'requestContainerUpdate')
+          .mockResolvedValue({ operationId: 'op-1' } as never);
+        return { stored, spy };
+      }
+
+      test('hands the update request a copy of the stored container carrying the admission', async () => {
+        const { stored, spy } = arrange();
+        const res = createMockResponse();
+        res.locals.maturityAdmission = { digest: ADMITTED };
+
+        await runTrigger({ params: { type: 'docker', name: 'update' }, body: { id: 'c1' } }, res);
+
+        const requested = spy.mock.calls[0][0];
+        spy.mockRestore();
+        expect(requested).toStrictEqual({ ...stored, maturityAdmission: { digest: ADMITTED } });
+        expect(requested).not.toBe(stored);
+        expect(stored).not.toHaveProperty('maturityAdmission');
+        expect(res.status).toHaveBeenCalledWith(202);
+      });
+
+      test('drops an admission that is not a real digest', async () => {
+        const { stored, spy } = arrange();
+        const res = createMockResponse();
+        res.locals.maturityAdmission = { digest: 'latest' };
+
+        await runTrigger({ params: { type: 'docker', name: 'update' }, body: { id: 'c1' } }, res);
+
+        expect(spy.mock.calls[0][0]).toBe(stored);
+        spy.mockRestore();
+      });
+
+      test('ignores an admission a caller put in the request body', async () => {
+        const { stored, spy } = arrange();
+        const res = createMockResponse();
+
+        await runTrigger(
+          {
+            params: { type: 'docker', name: 'update' },
+            body: { id: 'c1', maturityAdmission: { digest: ADMITTED } },
+          },
+          res,
+        );
+
+        expect(spy.mock.calls[0][0]).toBe(stored);
+        spy.mockRestore();
+      });
+    });
+
     test('should honor caller-supplied operationId in body (#289)', async () => {
       const mockTrigger = {
         type: 'docker',

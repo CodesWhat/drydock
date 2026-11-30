@@ -11,6 +11,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Security
 
 - Docker and Docker Compose updates under an enforced maturity policy now check the pulled digest against the candidate that was admitted. If the tag resolves to a different digest after admission, the install is aborted before anything is renamed or recreated, an `auto-update-blocked` audit entry records it, and the new digest starts its own maturity window on the next scan.
+- The maturity digest check now also covers agent-hosted containers and every replica of a compose-file-once service. The controller sends the admitted digest with a remote update, and the agent binds its pull to it instead of its own record, so a tag that moves after admission no longer installs unaged on a Standard agent even when the maturity policy is a controller override or group policy. Compose-file-once now checks each replica against its own policy and candidate before the compose file is rewritten, not just the first.
 
 ## [1.9.0-rc.2] - 2026-11-29
 

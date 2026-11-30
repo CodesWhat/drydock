@@ -8,6 +8,7 @@ import { sanitizeLogParam } from '../../log/sanitize.js';
 import type { Container } from '../../model/container.js';
 import * as registry from '../../registry/index.js';
 import * as storeContainer from '../../store/container.js';
+import { parseMaturityAdmission } from '../../triggers/providers/docker/maturity-admission.js';
 import { getTriggerCategoryForType } from '../../triggers/trigger-category.js';
 import { getErrorMessageProperty } from '../../util/error.js';
 
@@ -36,6 +37,16 @@ export function getTriggers(req: Request, res: Response) {
 export async function runTrigger(req: TriggerRequest, res: Response) {
   if (req.body?.agent) {
     delete req.body.agent;
+  }
+  // The controller's maturity admission rides in the body, but the shared handler serves the
+  // controller's own caller-facing route too. Hand it over out of band, so only this
+  // agent-only route can supply one, and never as part of the container being run.
+  if (req.body && 'maturityAdmission' in req.body) {
+    const maturityAdmission = parseMaturityAdmission(req.body.maturityAdmission);
+    delete req.body.maturityAdmission;
+    if (maturityAdmission) {
+      res.locals = { ...res.locals, maturityAdmission };
+    }
   }
   return triggerApi.runTrigger(req, res);
 }
@@ -82,7 +93,10 @@ export async function runTriggerBatch(req: TriggerRequest, res: Response) {
           unknownIds.push(String(id));
           continue;
         }
-        storedContainers.push(stored);
+        // The controller's maturity admission applies to this run only, so it goes on a copy
+        // of the stored row, never the row itself.
+        const maturityAdmission = parseMaturityAdmission(requested.maturityAdmission);
+        storedContainers.push(maturityAdmission ? { ...stored, maturityAdmission } : stored);
         if (typeof requested.operationId === 'string' && requested.operationId.length > 0) {
           operationIds.set(stored.id, requested.operationId);
         }

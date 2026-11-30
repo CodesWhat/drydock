@@ -80,6 +80,33 @@ describe('agent API trigger', () => {
       await triggerApi.runTrigger(req, res);
       expect(apiTrigger.runTrigger).toHaveBeenCalledWith(req, res);
     });
+
+    describe('maturity admission', () => {
+      const ADMITTED = `sha256:${'a'.repeat(64)}`;
+
+      test('moves a valid admission out of the body and onto the response locals', async () => {
+        req.body = { id: 'c1', maturityAdmission: { digest: ADMITTED, extra: 'x' } };
+        res.locals = {};
+        await triggerApi.runTrigger(req, res);
+        expect(req.body.maturityAdmission).toBeUndefined();
+        expect(res.locals.maturityAdmission).toStrictEqual({ digest: ADMITTED });
+        expect(apiTrigger.runTrigger).toHaveBeenCalledWith(req, res);
+      });
+
+      test('creates the locals when the response has none', async () => {
+        req.body = { id: 'c1', maturityAdmission: { digest: ADMITTED } };
+        await triggerApi.runTrigger(req, res);
+        expect(res.locals.maturityAdmission).toStrictEqual({ digest: ADMITTED });
+      });
+
+      test('drops a malformed admission instead of forwarding it', async () => {
+        req.body = { id: 'c1', maturityAdmission: { digest: 'latest' } };
+        res.locals = {};
+        await triggerApi.runTrigger(req, res);
+        expect(req.body.maturityAdmission).toBeUndefined();
+        expect(res.locals.maturityAdmission).toBeUndefined();
+      });
+    });
   });
 
   describe('runTriggerBatch', () => {
@@ -130,6 +157,35 @@ describe('agent API trigger', () => {
       expect(passed[0]).toBe(storedC1);
       expect(passed[0].labels['dd.hook.pre']).toBeUndefined();
       expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    describe('maturity admission', () => {
+      const ADMITTED = `sha256:${'a'.repeat(64)}`;
+
+      test('attaches the body admission to a copy of the stored container', async () => {
+        req.params = { type: 'docker', name: 'update' };
+        req.body = [{ id: 'c1', maturityAdmission: { digest: ADMITTED } }, { id: 'c2' }];
+        const storedC1 = { id: 'c1', labels: {} };
+        const storedC2 = { id: 'c2', labels: {} };
+        storeContainer.getContainer.mockImplementation((id) => (id === 'c1' ? storedC1 : storedC2));
+        const mockTrigger = mockTriggerWith();
+        await triggerApi.runTriggerBatch(req, res);
+        const passed = mockTrigger.triggerBatch.mock.calls[0][0];
+        expect(passed[0]).toStrictEqual({ ...storedC1, maturityAdmission: { digest: ADMITTED } });
+        expect(passed[0]).not.toBe(storedC1);
+        expect(storedC1).not.toHaveProperty('maturityAdmission');
+        expect(passed[1]).toBe(storedC2);
+      });
+
+      test('ignores a malformed admission', async () => {
+        req.params = { type: 'docker', name: 'update' };
+        req.body = [{ id: 'c1', maturityAdmission: { digest: 'latest' } }];
+        const storedC1 = { id: 'c1', labels: {} };
+        storeContainer.getContainer.mockReturnValue(storedC1);
+        const mockTrigger = mockTriggerWith();
+        await triggerApi.runTriggerBatch(req, res);
+        expect(mockTrigger.triggerBatch.mock.calls[0][0][0]).toBe(storedC1);
+      });
     });
 
     test('should return 404 and run nothing when any id is unknown', async () => {

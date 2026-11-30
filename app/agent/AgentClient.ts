@@ -60,6 +60,7 @@ import { offloadSbomDocuments } from '../security/sbom-migration.js';
 import type { SbomStorage } from '../security/sbom-storage.js';
 import * as storeContainer from '../store/container.js';
 import * as updateOperationStore from '../store/update-operation.js';
+import { resolveMaturityAdmission } from '../triggers/providers/docker/maturity-admission.js';
 import { getRequestedOperationId } from '../triggers/providers/docker/update-runtime-context.js';
 import { getErrorMessage } from '../util/error.js';
 import { uuidv7 } from '../util/uuid.js';
@@ -2780,13 +2781,20 @@ export class AgentClient {
       //
       // Thread the controller's operationId so the agent can reuse the
       // existing row rather than creating a new one (fixes #289).
+      //
+      // Under an enforced maturity policy the controller admitted one candidate digest, but
+      // the agent re-reads its own record, which can hold a different policy or a digest its
+      // watcher rescanned since. The admitted digest travels with the update so the agent's
+      // post-pull check binds to the candidate that actually cleared.
       let payload: Record<string, unknown> | Container;
       if (REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType)) {
         const operationId = getRequestedOperationId(container, runtimeContext);
+        const maturityAdmission = resolveMaturityAdmission(container);
         payload = {
           id: container.id,
           name: container.name,
           ...(operationId !== undefined ? { operationId } : {}),
+          ...(maturityAdmission ? { maturityAdmission } : {}),
         };
       } else {
         payload = toAgentPayload(container);
@@ -2827,15 +2835,25 @@ export class AgentClient {
     try {
       // For update-trigger types, attach per-container operationIds so the agent
       // can reuse controller-issued rows rather than minting new ones (#289).
+      const isUpdateTrigger = REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType);
+      // The admitted digest travels with each update so the agent binds its pull to it.
+      const withMaturityAdmission = (declared: Container, source: Container): Container => {
+        const maturityAdmission = resolveMaturityAdmission(source);
+        return maturityAdmission ? { ...declared, maturityAdmission } : declared;
+      };
       let body: unknown;
-      if (REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType) && runtimeContext !== undefined) {
+      if (isUpdateTrigger && runtimeContext !== undefined) {
         body = containers.map((container) => {
           const operationId = getRequestedOperationId(container, runtimeContext);
-          const declared = toAgentPayload(container);
+          const declared = withMaturityAdmission(toAgentPayload(container), container);
           return operationId !== undefined ? { ...declared, operationId } : declared;
         });
       } else {
-        const projected = containers.map(toAgentPayload);
+        const projected = containers.map((container) =>
+          isUpdateTrigger
+            ? withMaturityAdmission(toAgentPayload(container), container)
+            : toAgentPayload(container),
+        );
         body = projected.every((payload, index) => payload === containers[index])
           ? containers
           : projected;

@@ -26,7 +26,7 @@ export class MaturityDigestMismatchError extends Error {
 }
 
 type FastLaneGuardContainer = Pick<Container, 'name' | 'image' | 'result' | 'securityFastLane'> &
-  Partial<Pick<Container, 'watcher' | 'agent' | 'updatePolicy'>>;
+  Partial<Pick<Container, 'watcher' | 'agent' | 'updatePolicy' | 'maturityAdmission'>>;
 
 function pulledDigestOf(imageIdentity: string | undefined): string | undefined {
   const separatorIndex = imageIdentity?.lastIndexOf('@') ?? -1;
@@ -86,23 +86,29 @@ export function assertFastLaneDigest(
  * Abort here, after the pull and before anything is renamed or recreated, so the running
  * deployment is left untouched.
  *
- * Only an enforced policy (`maturityMode: 'mature'`) and a real recorded digest are checked: a
- * candidate with no immutable digest has nothing to bind to. A pull whose digest could not be
- * determined is left to the post-pull identity binding policy, which already refuses or warns.
+ * Only an enforced policy (`maturityMode: 'mature'`, or an admission the controller attached)
+ * and a real recorded digest are checked: a candidate with no immutable digest has nothing to
+ * bind to. A pull whose digest could not be determined is left to the post-pull identity
+ * binding policy, which already refuses or warns.
  */
 function assertMaturityDigest(
   container: FastLaneGuardContainer,
   imageIdentity: string | undefined,
 ): void {
-  if (container.updatePolicy?.maturityMode !== 'mature') {
+  // An agent-hosted container carries the controller's admission, which is the decision that
+  // actually cleared the candidate: the agent's own record can hold a different policy (the
+  // controller's override and group layers never reach it) or a digest its watcher rescanned
+  // after admission. Without one, the container's own policy and recorded candidate decide.
+  const admission = container.maturityAdmission;
+  if (admission === undefined && container.updatePolicy?.maturityMode !== 'mature') {
     return;
   }
-  const admitted = container.result?.digest;
+  const admitted = admission ? admission.digest : container.result?.digest;
   if (!isImmutableDigest(admitted)) {
     return;
   }
   const pulled = pulledDigestOf(imageIdentity);
-  const indexDigest = container.result?.indexDigest;
+  const indexDigest = admission ? admission.indexDigest : container.result?.indexDigest;
   if (
     pulled === undefined ||
     pulled === admitted ||
@@ -140,7 +146,11 @@ export function assertAdmittedDigest(
   }
   if (container.securityFastLane) {
     assertFastLaneDigest(container, imageIdentity, callerNamedImage);
-    return;
+    // The fast lane lifts the maturity hold on the container's own record. A controller
+    // admission is a separate decision about a specific candidate, so it is still checked.
+    if (container.maturityAdmission === undefined) {
+      return;
+    }
   }
   assertMaturityDigest(container, imageIdentity);
 }

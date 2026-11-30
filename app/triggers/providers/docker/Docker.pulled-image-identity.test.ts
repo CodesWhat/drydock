@@ -214,6 +214,51 @@ describe('maturity digest guard', () => {
   });
 });
 
+describe('maturity digest guard on an agent', () => {
+  // The agent's own record has no maturity policy and a candidate its watcher already
+  // rescanned to the moved tag; only the controller's admission names the digest that cleared.
+  const admittedOnController = (overrides = {}) =>
+    createTriggerContainer({
+      result: { tag: '4.5.6', digest: RETAGGED_DIGEST },
+      maturityAdmission: { digest: PULLED_DIGEST },
+      ...overrides,
+    });
+
+  test('aborts when the pull is not the digest the controller admitted', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${RETAGGED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        admittedOnController(),
+        createLogContainer(),
+      ),
+    ).rejects.toThrow(/Maturity policy: pulled digest/);
+  });
+
+  test('binds normally when the pull is the admitted digest', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${PULLED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        admittedOnController(),
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${PULLED_DIGEST}` });
+  });
+});
+
 test('keeps the operator tag when rebinding a Docker Hub short reference', async () => {
   mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
   const dockerApi = createImageApi({

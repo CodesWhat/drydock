@@ -237,3 +237,88 @@ describe('assertAdmittedDigest (maturity gate)', () => {
     ).toThrow(FastLaneDigestMismatchError);
   });
 });
+
+describe('assertAdmittedDigest (controller maturity admission on an agent)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  // The agent's own record knows nothing of the controller's override or group policy, and its
+  // watcher may have rescanned since: its recorded candidate can already be the moved tag.
+  const agentRecord = (overrides: Record<string, unknown> = {}) =>
+    ({
+      name: 'web',
+      watcher: 'local',
+      agent: 'edge1',
+      image: { name: 'acme/web' },
+      result: { tag: '2.0.0', digest: RETAGGED },
+      maturityAdmission: { digest: QUALIFIED },
+      ...overrides,
+    }) as never;
+
+  test('aborts when the tag moved after the controller admitted the candidate, with no local policy', () => {
+    expect(() =>
+      assertAdmittedDigest(agentRecord(), `registry/acme/web:2.0.0@${RETAGGED}`, false),
+    ).toThrow(MaturityDigestMismatchError);
+    expect(mocks.insertAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'auto-update-blocked',
+        details: `Maturity digest mismatch: pulled digest ${RETAGGED} is not the candidate ${QUALIFIED} that cleared the maturity policy; install aborted`,
+      }),
+    );
+  });
+
+  test('aborts even when the agent rescanned and its own mature policy now agrees with the moved tag', () => {
+    expect(() =>
+      assertAdmittedDigest(
+        agentRecord({ updatePolicy: { maturityMode: 'mature' } }),
+        `registry/acme/web:2.0.0@${RETAGGED}`,
+        false,
+      ),
+    ).toThrow(MaturityDigestMismatchError);
+  });
+
+  test('lets the install through when the pulled digest is the admitted one', () => {
+    expect(() =>
+      assertAdmittedDigest(agentRecord(), `registry/acme/web:2.0.0@${QUALIFIED}`, false),
+    ).not.toThrow();
+    expect(mocks.insertAudit).not.toHaveBeenCalled();
+  });
+
+  test('accepts the admitted manifest list digest and rejects a stale one', () => {
+    const admitted = agentRecord({ maturityAdmission: { digest: QUALIFIED, indexDigest: INDEX } });
+    expect(() =>
+      assertAdmittedDigest(admitted, `registry/acme/web:2.0.0@${INDEX}`, false),
+    ).not.toThrow();
+    expect(() =>
+      assertAdmittedDigest(admitted, `registry/acme/web:2.0.0@${STALE_INDEX}`, false),
+    ).toThrow(MaturityDigestMismatchError);
+  });
+
+  test('does not borrow the agent record index digest for the admitted candidate', () => {
+    expect(() =>
+      assertAdmittedDigest(
+        agentRecord({
+          result: { tag: '2.0.0', digest: RETAGGED, indexDigest: STALE_INDEX },
+        }),
+        `registry/acme/web:2.0.0@${STALE_INDEX}`,
+        false,
+      ),
+    ).toThrow(MaturityDigestMismatchError);
+  });
+
+  test('does nothing when the caller named the image itself', () => {
+    expect(() =>
+      assertAdmittedDigest(agentRecord(), `registry/acme/web:2.0.0@${RETAGGED}`, true),
+    ).not.toThrow();
+  });
+
+  test('a fast-laned agent container is still checked against the controller admission', () => {
+    const laned = agentRecord({
+      securityFastLane: { fixedIds: ['CVE-1'], fixedCount: 1, fixedCritical: 1, fixedHigh: 0 },
+      result: { tag: '2.0.0', digest: RETAGGED },
+    });
+    // The fast lane check compares against the agent record, so it passes for RETAGGED.
+    expect(() => assertAdmittedDigest(laned, `registry/acme/web:2.0.0@${RETAGGED}`, false)).toThrow(
+      MaturityDigestMismatchError,
+    );
+  });
+});

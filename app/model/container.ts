@@ -106,6 +106,13 @@ export interface ContainerImage {
   softwareVersion?: string;
 }
 
+/** The candidate digest an enforced maturity policy admitted (see `Container.maturityAdmission`). */
+export interface MaturityAdmission {
+  digest: string;
+  /** Digest of the manifest list the platform digest was picked from. */
+  indexDigest?: string;
+}
+
 export interface ContainerResult {
   tag?: string;
   suggestedTag?: string;
@@ -324,6 +331,12 @@ export interface Container {
    * set, snooze and maturity no longer suppress `updateAvailable`.
    */
   securityFastLane?: SecurityFastLane;
+  /**
+   * Transient, never stored: the candidate the controller admitted under an enforced maturity
+   * policy, attached to an agent's in-flight copy so the post-pull check binds to it instead
+   * of the agent's own record.
+   */
+  maturityAdmission?: MaturityAdmission;
   updateRollback?: ContainerUpdateRollbackState;
   image: ContainerImage;
   result?: ContainerResult;
