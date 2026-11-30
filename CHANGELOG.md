@@ -8,6 +8,11 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- API key authentication no longer lets failed attempts from a shared address block a working key. Once an address has spent its failed-attempt budget, only credentials that fail verification are refused with `429`; a valid key from the same address still authenticates, and the budget, audit rows and per-key rate limit are unchanged.
+- Synced UI preferences are now reserved for signed-in users. `GET` and `PATCH /api/v1/preferences` answer `403` to an API key, so a key's display name can no longer select a user's preference record.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

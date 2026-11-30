@@ -908,7 +908,7 @@ export const openApiPaths = {
       responses: {
         200: jsonResponse('Preferences payload', { $ref: '#/components/schemas/Preferences' }),
         401: errorResponse('Authentication required'),
-        403: errorResponse('Sync is not available in anonymous mode'),
+        403: errorResponse('Sync is not available in anonymous mode or to API keys'),
       },
     },
     patch: {
@@ -936,7 +936,7 @@ export const openApiPaths = {
         200: jsonResponse('Updated preferences', { $ref: '#/components/schemas/Preferences' }),
         400: errorResponse('Invalid preferences payload'),
         401: errorResponse('Authentication required'),
-        403: errorResponse('Sync is not available in anonymous mode'),
+        403: errorResponse('Sync is not available in anonymous mode or to API keys'),
         409: errorResponse('Preferences API version mismatch (apiVersion !== supported version)'),
         413: errorResponse(
           'Payload exceeds the global 256kb request body limit applied to all mutating /api/v1/* routes (app/api/api.ts) — no per-route override exists for this endpoint',
