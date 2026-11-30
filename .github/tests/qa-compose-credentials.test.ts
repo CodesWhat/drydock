@@ -45,6 +45,14 @@ describe('QA stack exposure', () => {
     expect(read('test/qa-compose.yml')).not.toMatch(/argon2id\$\$/u);
   });
 
+  test('leaves the webhook API off so no fixed bearer secret can drive updates', () => {
+    // /api/webhook/update/:name authenticates on a bearer value alone and the
+    // socket is mounted, so a checked-in secret there is a no-password update path.
+    const names = (drydock.environment ?? []).map((item) => item.split('=')[0]);
+    expect(names.filter((name) => name.startsWith('DD_SERVER_WEBHOOK'))).toEqual([]);
+    expect(read('test/qa-compose.yml')).not.toContain('test-token-12345');
+  });
+
   test.each([
     ['DD_AUTH_BASIC_ADMIN_HASH', 'DD_QA_ADMIN_HASH'],
     ['DD_AUTH_BASIC_TOTPE2E_HASH', 'DD_QA_TOTP_HASH'],

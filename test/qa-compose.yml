@@ -60,8 +60,6 @@ services:
       # peer is never loopback and the HTTPS-or-local gate would refuse enrollment.
       # Test-only stack on plain HTTP, so take the operator opt-in.
       - DD_AUTH_TOTP_ALLOWHTTP=true
-      - DD_SERVER_WEBHOOK_ENABLED=true
-      - DD_SERVER_WEBHOOK_TOKEN=test-token-12345
       # The complete Playwright release gate intentionally exercises dozens
       # of authenticated flows and icon loads against one short-lived QA process.
       # Give that synthetic suite its own budgets without changing production defaults.
