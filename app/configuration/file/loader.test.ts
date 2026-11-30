@@ -113,14 +113,16 @@ describe('loadConfigFile', () => {
 
     test('resolves a relative DD_CONFIG_FILE against the current working directory', async () => {
       const tempDir = makeTempDir('drydock-config-relative-');
-      const originalCwd = process.cwd();
       try {
-        writeFile(tempDir, 'drydock.yml', 'server:\n  port: 4002\n');
-        process.chdir(tempDir);
-        const result = await loadConfigFile({ DD_CONFIG_FILE: 'drydock.yml' });
+        const absolutePath = writeFile(tempDir, 'drydock.yml', 'server:\n  port: 4002\n');
+        // A path relative to the real cwd, so the loader has to resolve it against cwd. No
+        // process.chdir(): Node refuses it in worker threads, which is where Stryker's vitest
+        // runner executes tests.
+        const relativePath = path.relative(process.cwd(), absolutePath);
+        expect(path.isAbsolute(relativePath)).toBe(false);
+        const result = await loadConfigFile({ DD_CONFIG_FILE: relativePath });
         expect(result).toStrictEqual({ DD_SERVER_PORT: '4002' });
       } finally {
-        process.chdir(originalCwd);
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
     });

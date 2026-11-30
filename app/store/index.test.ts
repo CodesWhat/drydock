@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isMainThread } from 'node:worker_threads';
 import * as store from './index.js';
 
 // vi.hoisted ensures these are available when vi.mock factories execute (hoisted above imports)
@@ -309,13 +310,36 @@ function storeScopedLog(logger: { child: ReturnType<typeof vi.fn> }) {
 
 describe('Store Module', () => {
   const originalUmask = process.umask();
+  let umaskStub: { mockRestore: () => void } | undefined;
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    if (!isMainThread) {
+      // Node refuses to set the umask from a worker thread ("Setting process.umask() is not
+      // supported in workers"), and that is where Stryker's vitest runner executes tests. Swap in
+      // a stub that tracks the mask so `store.init()` and the assertion below still exercise the
+      // real contract: init sets 0o077 and a later read observes it. On the main thread
+      // (`npm test`) the real process.umask() is used.
+      let currentUmask = originalUmask;
+      umaskStub = vi.spyOn(process, 'umask').mockImplementation(((mask?: string | number) => {
+        const previous = currentUmask;
+        if (mask !== undefined) {
+          currentUmask = typeof mask === 'string' ? Number.parseInt(mask, 8) : mask;
+        }
+        return previous;
+      }) as typeof process.umask);
+    }
+  });
+
+  afterEach(() => {
+    umaskStub?.mockRestore();
+    umaskStub = undefined;
   });
 
   afterAll(() => {
-    process.umask(originalUmask);
+    if (isMainThread) {
+      process.umask(originalUmask);
+    }
   });
 
   test('should initialize store successfully', async () => {

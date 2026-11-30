@@ -9,7 +9,7 @@ function usage(message) {
     console.error('');
   }
   console.error(
-    'Usage: node scripts/aggregate-stryker-score.mjs --input <dir> [--expected-count <n>] [--allow-missing] --summary-out <file> --score-out <file>',
+    'Usage: node scripts/aggregate-stryker-score.mjs --input <dir> [--expected-count <n>] [--max-missing <n>] --summary-out <file> --score-out <file>',
   );
   console.error('       node scripts/aggregate-stryker-score.mjs --summarize <summary.json>');
   process.exit(1);
@@ -20,8 +20,10 @@ function summarizeToMarkdown(summaryPath) {
   const totals = summary.totals;
   const expectedLabel =
     summary.expectedReportCount != null ? ` / ${summary.expectedReportCount} expected` : '';
+  const shardsTotalLabel = summary.shardsTotal != null ? ` / ${summary.shardsTotal}` : '';
   const lines = [
     '### Aggregate Mutation Score',
+    `- Shards run: ${summary.shardsRun ?? summary.mutationReportCount}${shardsTotalLabel}.`,
     `- Reports aggregated: ${summary.mutationReportCount}${expectedLabel}.`,
     `- Mutation score: ${totals.mutationScore.toFixed(2)}%.`,
     `- Detected / valid: ${totals.detected} / ${totals.valid}.`,
@@ -30,7 +32,13 @@ function summarizeToMarkdown(summaryPath) {
     `- Ignored: ${totals.ignored}.`,
   ];
   if (summary.isComplete === false && summary.missingReportCount > 0) {
-    lines.push(`- Status: PARTIAL (${summary.missingReportCount} reports missing).`);
+    const detail =
+      summary.isAcceptable === false
+        ? `${summary.missingReportCount} reports missing, more than the ${summary.maxMissing} allowed`
+        : `${summary.missingReportCount} reports missing`;
+    lines.push(`- Status: ${summary.isAcceptable === false ? 'FAILED' : 'PARTIAL'} (${detail}).`);
+  } else if (summary.mutationReportCount === 0) {
+    lines.push('- Status: FAILED (no mutation reports found).');
   }
   console.log(lines.join('\n'));
 }
@@ -51,6 +59,9 @@ function setParsedArg(args, arg, value) {
     case '--input':
       args.input = value;
       return;
+    case '--max-missing':
+      args.maxMissing = Number.parseInt(value, 10);
+      return;
     case '--score-out':
       args.scoreOut = value;
       return;
@@ -67,9 +78,9 @@ function setParsedArg(args, arg, value) {
 
 function parseArgs(argv) {
   const args = {
-    allowMissing: false,
     expectedCount: null,
     input: null,
+    maxMissing: 0,
     scoreOut: null,
     summarize: null,
     summaryOut: null,
@@ -77,11 +88,6 @@ function parseArgs(argv) {
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === '--allow-missing') {
-      args.allowMissing = true;
-      continue;
-    }
-
     if (!arg.startsWith('--')) {
       usage(`Unknown argument: ${arg}`);
     }
@@ -104,6 +110,14 @@ function parseArgs(argv) {
     (!Number.isInteger(args.expectedCount) || args.expectedCount < 1)
   ) {
     usage('--expected-count must be a positive integer');
+  }
+
+  if (!Number.isInteger(args.maxMissing) || args.maxMissing < 0) {
+    usage('--max-missing must be a non-negative integer');
+  }
+
+  if (args.maxMissing > 0 && args.expectedCount === null) {
+    usage('--max-missing requires --expected-count');
   }
 
   return args;
@@ -244,19 +258,6 @@ function main() {
   }
 
   const mutationReports = collectMutationReports(inputPath);
-  if (mutationReports.length === 0 && !args.allowMissing) {
-    throw new Error(`No mutation.json files found under ${inputPath}`);
-  }
-
-  if (
-    args.expectedCount !== null &&
-    mutationReports.length !== args.expectedCount &&
-    !args.allowMissing
-  ) {
-    throw new Error(
-      `Expected ${args.expectedCount} mutation reports under ${inputPath}, but found ${mutationReports.length}`,
-    );
-  }
 
   const totals = createCounts();
   const reports = mutationReports.map((reportPath) => {
@@ -282,15 +283,23 @@ function main() {
   const missingReportCount =
     args.expectedCount !== null ? Math.max(args.expectedCount - mutationReports.length, 0) : 0;
 
+  // Zero reports is always a failure; otherwise up to --max-missing shards may be absent
+  // (a crashed or flaky shard must not block the dashboard publish for a whole month).
+  const isAcceptable = mutationReports.length > 0 && missingReportCount <= args.maxMissing;
+
   const summaryOutput = {
     generatedAt: new Date().toISOString(),
     input: inputPath,
     mutationReportCount: mutationReports.length,
+    shardsRun: mutationReports.length,
     ...(args.expectedCount !== null && {
       expectedReportCount: args.expectedCount,
+      shardsTotal: args.expectedCount,
       missingReportCount,
+      maxMissing: args.maxMissing,
       isComplete: missingReportCount === 0,
     }),
+    isAcceptable,
     totals,
     reports,
   };
@@ -305,9 +314,22 @@ function main() {
   fs.writeFileSync(summaryOutPath, `${JSON.stringify(summaryOutput, null, 2)}\n`);
   fs.writeFileSync(scoreOutPath, `${JSON.stringify(scoreOutput, null, 2)}\n`);
 
+  const shardsLabel =
+    args.expectedCount !== null
+      ? `${mutationReports.length}/${args.expectedCount} shards`
+      : `${mutationReports.length} reports`;
   console.log(
-    `Aggregated ${mutationReports.length} reports. Mutation score ${totals.mutationScore.toFixed(2)} (${totals.detected}/${totals.valid}).`,
+    `Aggregated ${shardsLabel}. Mutation score ${totals.mutationScore.toFixed(2)} (${totals.detected}/${totals.valid}).`,
   );
+
+  if (mutationReports.length === 0) {
+    throw new Error(`No mutation.json files found under ${inputPath}`);
+  }
+  if (missingReportCount > args.maxMissing) {
+    throw new Error(
+      `Only ${mutationReports.length} of ${args.expectedCount} shards produced a mutation report (${missingReportCount} missing, at most ${args.maxMissing} allowed) under ${inputPath}`,
+    );
+  }
 }
 
 main();
