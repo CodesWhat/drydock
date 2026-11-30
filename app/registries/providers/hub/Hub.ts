@@ -3,6 +3,7 @@ import type { ContainerImage } from '../../../model/container.js';
 import { getRegistryRequestTimeoutMs } from '../../configuration.js';
 import { withRetry } from '../../http-retry.js';
 import type { RegistryLookupOptions } from '../../Registry.js';
+import { isDockerHostSegment } from '../../registry-binding.js';
 import { acquireToken, getBucketForUrl } from '../../token-bucket.js';
 import Custom, { type CustomRegistryConfiguration } from '../custom/Custom.js';
 import { getTokenAuthConfigurationSchema } from '../shared/tokenAuthConfigurationSchema.js';
@@ -120,12 +121,10 @@ class Hub extends Custom<HubRegistryConfiguration> {
     if (isHubReference) {
       reference = reference.replace(/^library\//, '');
       const firstSegment = reference.split('/')[0];
-      if (
-        reference.includes('/') &&
-        (firstSegment.includes('.') || firstSegment.includes(':') || firstSegment === 'localhost')
-      ) {
-        // Hub namespaces never hold a dot or a port, so a name like this would
-        // be read as a registry host. Spell the Hub host out instead.
+      if (reference.includes('/') && isDockerHostSegment(firstSegment)) {
+        // Hub namespaces never hold a dot, a port or an uppercase letter, so a
+        // name like this would be read as a registry host. Spell the Hub host
+        // out instead.
         reference = `docker.io/${reference}`;
       }
     }

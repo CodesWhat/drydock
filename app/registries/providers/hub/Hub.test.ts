@@ -151,6 +151,20 @@ describe('Docker Hub Registry', () => {
     ).toBe('docker.io/host:5000/x:1.0');
   });
 
+  test('should keep an uppercase first segment of the image name from becoming the registry host', async () => {
+    for (const name of ['LOCALHOST/x', 'Evilhost/x', 'MyOrg/app']) {
+      expect(hub.getImageFullName({ name, registry: { url: 'docker.io' } }, '1.0')).toBe(
+        `docker.io/${name}:1.0`,
+      );
+    }
+    expect(hub.getImageFullName({ name: 'myorg/app', registry: { url: 'docker.io' } }, '1.0')).toBe(
+      'myorg/app:1.0',
+    );
+    expect(hub.getImageFullName({ name: 'Nginx', registry: { url: 'docker.io' } }, '1.0')).toBe(
+      'Nginx:1.0',
+    );
+  });
+
   test('should only strip the leading hub host and library prefix from the reference', async () => {
     expect(
       hub.getImageFullName(

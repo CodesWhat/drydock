@@ -2150,12 +2150,16 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const watcher = this.getWatcher(container);
     const { dockerApi } = watcher;
     const registry = getState().registry[container.image.registry.name];
-    const auth = await getPullAuthIfServed(registry, container.image, () =>
-      logContainer.warn(
-        `Registry "${sanitizeLogParam(container.image.registry.name)}" does not serve the image registry; pulling without registry credentials`,
-      ),
-    );
     const newImage = this.getNewImageFullName(registry, container);
+    const auth = await getPullAuthIfServed(
+      registry,
+      container.image,
+      () =>
+        logContainer.warn(
+          `Registry "${sanitizeLogParam(container.image.registry.name)}" does not serve the image registry; pulling without registry credentials`,
+        ),
+      newImage,
+    );
     return {
       dockerApi,
       registry,
@@ -2779,7 +2783,12 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         const registry = this.resolveRegistryManager(runtimeContainer, logContainer, {
           allowAnonymousFallback: true,
         });
-        const auth = await registry.getAuthPull();
+        const auth = await this.getPullAuthForReference(
+          registry,
+          runtimeContainer,
+          newImage,
+          logContainer,
+        );
         await this.pullImage(dockerApi, auth, newImage, logContainer);
         // Resolved once for the service, from whichever replica happened to be
         // first, so this must not apply that replica's own binding policy: a
@@ -4351,7 +4360,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         newImage = this.getNewImageFullName(registry, container);
       }
       if (!skipPull && auth === undefined) {
-        auth = await registry.getAuthPull();
+        auth = await this.getPullAuthForReference(registry, container, newImage, logContainer);
       }
     }
     const currentContainer = await this.getCurrentContainer(dockerApi, container);

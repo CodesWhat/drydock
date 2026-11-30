@@ -16,20 +16,34 @@ function canonicalAuthority(authority: string): string {
 }
 
 /**
+ * Whether the first path segment of a reference is a registry host, by the
+ * Docker rule (`splitDockerDomain`): it holds a dot or a port, is `localhost`,
+ * or has an uppercase letter. Anything else lives on Docker Hub.
+ */
+export function isDockerHostSegment(segment: string): boolean {
+  return (
+    segment.includes('.') ||
+    segment.includes(':') ||
+    segment === 'localhost' ||
+    segment !== segment.toLowerCase()
+  );
+}
+
+/**
  * The registry a container engine or scanner contacts for an image reference,
- * following the Docker rule: the first path segment is a host when it holds a
- * dot or a port, or is `localhost`. Anything else lives on Docker Hub. Image
- * names are not trusted to keep a dotted first segment out of that position.
+ * following the Docker rule in {@link isDockerHostSegment}. Image names are not
+ * trusted to keep a host-looking first segment out of that position. The
+ * segment is classified with its case intact, because uppercase is itself what
+ * makes Docker read it as a host, and returned lowercased since host names are
+ * case-insensitive.
  */
 export function getReferenceAuthority(reference: string): string {
   const slashIndex = reference.indexOf('/');
   if (slashIndex === -1) {
     return DOCKER_HUB_AUTHORITY;
   }
-  const firstSegment = reference.slice(0, slashIndex).toLowerCase();
-  const isHost =
-    firstSegment.includes('.') || firstSegment.includes(':') || firstSegment === 'localhost';
-  return isHost ? firstSegment : DOCKER_HUB_AUTHORITY;
+  const firstSegment = reference.slice(0, slashIndex);
+  return isDockerHostSegment(firstSegment) ? firstSegment.toLowerCase() : DOCKER_HUB_AUTHORITY;
 }
 
 /**
@@ -37,15 +51,23 @@ export function getReferenceAuthority(reference: string): string {
  * stored `registry.url` names. Binding a credential to `registry.url` is not
  * enough on its own: the reference is built from the image name too, and a
  * name that starts with a host-looking segment moves the pull elsewhere.
+ *
+ * Both sides go through `getRegistryAuthority`, so an explicit default port
+ * (`:443` on https, `:80` on http) is the same host as the bare name.
  */
 export function referenceTargetsRegistry(reference: string, registryUrl: string): boolean {
-  const registryAuthority =
-    typeof registryUrl === 'string' && registryUrl.trim() !== ''
-      ? getRegistryAuthority(registryUrl.trim())
-      : DOCKER_HUB_AUTHORITY;
-  return (
-    canonicalAuthority(getReferenceAuthority(reference)) === canonicalAuthority(registryAuthority)
+  const hasRegistryUrl = typeof registryUrl === 'string' && registryUrl.trim() !== '';
+  const trimmedUrl = hasRegistryUrl ? registryUrl.trim() : '';
+  const registryAuthority = hasRegistryUrl
+    ? getRegistryAuthority(trimmedUrl)
+    : DOCKER_HUB_AUTHORITY;
+  // The reference carries no scheme, so judge its default port by the scheme
+  // the stored registry url uses.
+  const scheme = /^http:\/\//i.test(trimmedUrl) ? 'http' : 'https';
+  const referenceAuthority = getRegistryAuthority(
+    `${scheme}://${getReferenceAuthority(reference)}`,
   );
+  return canonicalAuthority(referenceAuthority) === canonicalAuthority(registryAuthority);
 }
 
 /**
@@ -76,14 +98,40 @@ export function registryComponentServesImage(
 
 /**
  * Pull credential for an image, handed over only when the component serves the
- * image's registry. Anything it cannot vouch for pulls anonymously.
+ * image's registry. Anything it cannot vouch for pulls anonymously. Pass the
+ * `reference` that is actually going to be pulled when it is known: it can name
+ * a different host than `registry.url` (a backup written under another
+ * registry, a host-looking image name), and the credential follows the
+ * reference, not the stored url.
  */
 export async function getPullAuthIfServed(
   component: RegistryComponentCandidate,
   image: ContainerImage,
   onWithheld?: () => void,
+  reference?: string,
 ): Promise<RegistryAuth | undefined> {
-  if (!registryComponentServesImage(component, image, { requireMatch: false })) {
+  if (
+    !registryComponentServesImage(component, image, { requireMatch: false }) ||
+    (reference !== undefined && !referenceTargetsRegistry(reference, image.registry?.url))
+  ) {
+    onWithheld?.();
+    return undefined;
+  }
+  return component.getAuthPull?.();
+}
+
+/**
+ * Pull credential for a component the caller already resolved against the
+ * image (by name or by `match`), handed over only when the reference being
+ * pulled lands on that image's registry host.
+ */
+export async function getPullAuthForReference(
+  component: RegistryComponentCandidate,
+  image: ContainerImage,
+  reference: string,
+  onWithheld?: () => void,
+): Promise<RegistryAuth | undefined> {
+  if (!referenceTargetsRegistry(reference, image.registry?.url)) {
     onWithheld?.();
     return undefined;
   }

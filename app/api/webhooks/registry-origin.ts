@@ -1,5 +1,6 @@
 import type { Container } from '../../model/container.js';
 import { getRegistryAuthority } from '../../registries/providers/shared/registryAuthority.js';
+import { getImageForRegistryLookup } from '../../watchers/providers/docker/docker-helpers.js';
 import type { RegistryWebhookParseResult, RegistryWebhookReference } from './parsers/types.js';
 
 const DOCKER_HUB_HOST = 'docker.io';
@@ -49,10 +50,12 @@ function componentServesHost(component: RegistryOriginComponent, host: string): 
  * A webhook credential is issued for one registry provider, so a payload it
  * authenticates can only name repositories on that provider's registries. Hub,
  * GHCR and Quay each own one host. ACR, ECR and Harbor span many hosts, and a
- * Harbor payload does not even name its own, so they cover exactly the hosts
- * of the registry components of that type the operator configured. A host
- * family or a catch-all would let one provider's credential refresh another
- * registry's containers.
+ * Harbor payload does not even name its own, so they cover the hosts that a
+ * registry component of that type the operator configured matches. For Harbor
+ * that is the configured URL. ACR and ECR components record no login server
+ * or account, so their `match` accepts the whole Azure or AWS host family and
+ * so does the policy. A catch-all would let one provider's credential refresh
+ * another registry's containers.
  */
 function getProviderHostPolicy(
   provider: RegistryWebhookProvider,
@@ -125,15 +128,14 @@ function canonicalizeReference(
   return path === '' ? undefined : { host, path, policy };
 }
 
-function getContainerCanonicalImage(
-  container: Container,
+function toCanonicalImage(
+  imageName: unknown,
+  registryUrl: unknown,
 ): { host: string; path: string } | undefined {
-  const imageName = container.image?.name;
   if (typeof imageName !== 'string' || imageName.trim() === '') {
     return undefined;
   }
-  const registryUrl = container.image?.registry?.url;
-  // A container without a registry url is pulled from Docker Hub.
+  // An image without a registry url is pulled from Docker Hub.
   const isBlank =
     registryUrl == null || (typeof registryUrl === 'string' && registryUrl.trim() === '');
   let host: string | undefined = DOCKER_HUB_HOST;
@@ -144,6 +146,31 @@ function getContainerCanonicalImage(
     return undefined;
   }
   return { host, path: normalizeRepositoryPath(imageName, host) };
+}
+
+/**
+ * The registry identities a container answers to: where it is deployed from
+ * (`registry.url` + `name`) and, when a lookup label sends its tag lookups to
+ * another registry or repository, that one too. A push webhook for the lookup
+ * repository is the event that makes the container's candidate change.
+ */
+function getContainerCanonicalImages(container: Container): { host: string; path: string }[] {
+  const images: { host: string; path: string }[] = [];
+  const deployed = toCanonicalImage(container.image?.name, container.image?.registry?.url);
+  if (deployed) {
+    images.push(deployed);
+  }
+  if (container.image?.registry) {
+    const lookup = getImageForRegistryLookup(container.image);
+    const lookupImage = toCanonicalImage(lookup.name, lookup.registry?.url);
+    if (
+      lookupImage &&
+      !images.some((image) => image.host === lookupImage.host && image.path === lookupImage.path)
+    ) {
+      images.push(lookupImage);
+    }
+  }
+  return images;
 }
 
 function referenceMatchesImage(
@@ -183,8 +210,10 @@ export function findContainersForImageReferences(
 
   const matchedContainers = new Map<string, Container>();
   for (const container of containers) {
-    const image = getContainerCanonicalImage(container);
-    if (image && canonicalReferences.some((reference) => referenceMatchesImage(reference, image))) {
+    const matches = getContainerCanonicalImages(container).some((image) =>
+      canonicalReferences.some((reference) => referenceMatchesImage(reference, image)),
+    );
+    if (matches) {
       matchedContainers.set(container.id, container);
     }
   }

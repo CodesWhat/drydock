@@ -157,14 +157,6 @@ async function rollbackContainer(req: Request, res: Response) {
     const watcher = trigger.getWatcher(container);
     const { dockerApi } = watcher;
     const reg = registry.getState().registry[container.image.registry.name];
-    // The rollback pulls from the registry the container was deployed from. The
-    // stored registry name selects the component, so it has to serve that registry
-    // before its credential goes anywhere.
-    const auth = await getPullAuthIfServed(reg, container.image, () =>
-      log.warn(
-        `Registry "${sanitizeLogParam(container.image.registry.name)}" does not serve the image registry for container ${sanitizeLogParam(container.id)}; rolling back without registry credentials`,
-      ),
-    );
 
     // Backups written before digest capture carry no imageDigest; resolve one
     // from the retained local image so a registry retag between the backup
@@ -175,6 +167,21 @@ async function rollbackContainer(req: Request, res: Response) {
       container,
       latestBackup,
       log,
+    );
+
+    // The rollback pulls `backupImage`, which was named by the registry in
+    // effect when the backup was written, not by the container's current one.
+    // The stored registry name selects the component, so it has to serve the
+    // current registry and the reference has to land on that same host before
+    // its credential goes anywhere.
+    const auth = await getPullAuthIfServed(
+      reg,
+      container.image,
+      () =>
+        log.warn(
+          `Registry "${sanitizeLogParam(container.image.registry.name)}" does not serve the image registry for container ${sanitizeLogParam(container.id)}; rolling back without registry credentials`,
+        ),
+      backupImage,
     );
 
     // Pull the backup image

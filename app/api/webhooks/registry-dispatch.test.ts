@@ -464,6 +464,106 @@ describe('findContainersForImageReferences', () => {
       ).toEqual([]);
     });
 
+    test('an ACR webhook covers the whole azurecr.io host family, since the component records no login server', () => {
+      const vendor = createContainer({
+        id: 'vendor',
+        image: imageOn('https://vendor.azurecr.io/v2', 'acme/app'),
+      }) as any;
+      expect(
+        ids(
+          findContainersForImageReferences(
+            [acrContainer, vendor, ghcrContainer] as any[],
+            [{ image: 'acme/app', tag: '1' }],
+            'acr',
+            registries,
+          ),
+        ),
+      ).toEqual(['acr', 'vendor']);
+    });
+
+    test('an image without a registry record is treated as Docker Hub', () => {
+      const bare = createContainer({
+        id: 'bare',
+        image: { name: 'acme/app', tag: { value: '1.0.0' } },
+      }) as any;
+      expect(
+        ids(findContainersForImageReferences([bare], [{ image: 'acme/app', tag: '1' }])),
+      ).toEqual(['bare']);
+    });
+
+    test('a lookup-label mirror is refreshed by the registry its tags come from', () => {
+      const mirror = createContainer({
+        id: 'mirror',
+        image: {
+          registry: { url: 'https://registry.example.com/v2', lookupImage: 'acme/app' },
+          name: 'acme/app',
+          tag: { value: '1.0.0' },
+        },
+      }) as any;
+      expect(
+        ids(
+          findContainersForImageReferences(
+            [mirror],
+            [{ image: 'acme/app', tag: '1' }],
+            'dockerhub',
+          ),
+        ),
+      ).toEqual(['mirror']);
+      expect(
+        ids(findContainersForImageReferences([mirror], [{ image: 'acme/app', tag: '1' }])),
+      ).toEqual(['mirror']);
+      // The deploy registry still matches on its own host.
+      expect(
+        ids(
+          findContainersForImageReferences(
+            [mirror],
+            [{ image: 'registry.example.com/acme/app', tag: '1' }],
+          ),
+        ),
+      ).toEqual(['mirror']);
+    });
+
+    test('a lookup mirror is not refreshed through a provider that does not own its lookup registry', () => {
+      const mirror = createContainer({
+        id: 'mirror',
+        image: {
+          registry: { url: 'https://registry.example.com/v2', lookupImage: 'acme/app' },
+          name: 'acme/app',
+          tag: { value: '1.0.0' },
+        },
+      }) as any;
+      expect(
+        findContainersForImageReferences([mirror], [{ image: 'acme/app', tag: '1' }], 'ghcr'),
+      ).toEqual([]);
+    });
+
+    test('a lookup image on another host is matched by that host and path', () => {
+      const mirror = createContainer({
+        id: 'mirror',
+        image: {
+          registry: { url: 'https://registry.example.com/v2', lookupImage: 'ghcr.io/org/tool' },
+          name: 'internal/tool',
+          tag: { value: '1.0.0' },
+        },
+      }) as any;
+      expect(
+        ids(
+          findContainersForImageReferences(
+            [mirror],
+            [{ image: 'ghcr.io/org/tool', tag: '1' }],
+            'ghcr',
+          ),
+        ),
+      ).toEqual(['mirror']);
+      expect(
+        findContainersForImageReferences(
+          [mirror],
+          [{ image: 'internal/tool', tag: '1' }],
+          'dockerhub',
+        ),
+      ).toEqual([]);
+    });
+
     test('a blank reference never matches', () => {
       expect(findContainersForImageReferences(all, [{ image: '  ', tag: '1' }])).toEqual([]);
     });
