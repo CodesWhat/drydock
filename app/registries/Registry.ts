@@ -27,7 +27,7 @@ interface RegistryManifest {
 }
 
 /** The registry URL a pull credential is about to be sent to. */
-export interface RegistryPullTarget {
+interface RegistryPullTarget {
   registryUrl?: unknown;
 }
 
