@@ -8,6 +8,13 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.8.0-rc.18] - 2026-11-30
+
+> [!WARNING]
+> **Release candidate for opt-in testing. SQLite changes the on-disk store.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup imports existing JSON data into SQLite. Downgrading requires restoring the pre-upgrade snapshot; changes made only in SQLite are not carried back.
+
+This candidate includes every rc.17 change plus security fixes for registry credential routing, ECR authorization, digest-bound approvals, anonymous-access writes and Compose identity. Its soak starts when this candidate is published.
+
 ### Security
 
 - Private ECR authorization is now only attached to a request whose parsed URL is HTTPS, on the default port, without userinfo, and for an ECR registry host in the configured region. A registry URL taken from a stored or agent-reported container record that points anywhere else is refused before the ECR token is requested or sent. The same check now gates the pull credential handed to security scans, so a scan of a container whose stored registry URL is not an approved ECR host gets no ECR credential.
@@ -24,7 +31,6 @@ Historical entry dates retain their original changelog headings; exact publicati
 - A container no longer takes its Compose project and service from `com.docker.compose.*` labels that its image bakes in. Docker merges image labels into the container's, so an image could claim another service's project and service, share its identity and so its rollback history, update policy and overrides. Compose labels with the same value as the image's own are now ignored, including on containers already stored, which are corrected on the next watch cycle. A container that was only keyed this way falls back to its watcher and name.
 - A Compose service running an image built by `docker compose build` keeps its Compose identity. The build stamps the same project and service labels onto the image, so a container Compose created is recognised by its container-only labels (config hash, container number) and its labels are kept. Rollback no longer offers or restores a backup recorded for a different image than the container's own, so backups an image-forged identity left in a service's history can't be restored into it.
 - Docker updates that run on the controller for a remote Portwing-managed host no longer start lifecycle hook commands on the controller, and no longer edit controller-local Compose files, based on labels reported by the remote workload. Hook labels on agent-owned containers are ignored and recorded in the audit log by label name only, and Compose file sync only applies to containers on the host Drydock runs on. Hooks for those hosts run from a Drydock agent on that host. Containers from a local watcher pointed at a remote TCP daemon are not agent-owned, so they still run hooks and Compose sync on the Drydock host.
-
 - Registry URLs can no longer carry credentials. The `url` option of the custom, Artifactory, Codeberg, Forgejo, Gitea, Harbor and Nexus registries, and the `url` and `authurl` options of the GitLab and Mau registries, now reject a `user:password@` section and name the login, password, auth and token options as the place for credentials. As a second layer, registry configuration is stripped of any URL credentials before it is written to the startup log, returned by the registry and debug APIs, or kept in the browser's last-known cache, and credentials already stored in a container's registry URL are removed at startup. A registry whose URL still carries credentials needs them moved to the dedicated options, and any credential that was embedded in a URL should be rotated.
 
 ## [1.8.0-rc.17] - 2026-11-21
@@ -3841,7 +3847,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.17...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.18...HEAD
+[1.8.0-rc.18]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.17...v1.8.0-rc.18
 [1.8.0-rc.17]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.16...v1.8.0-rc.17
 [1.8.0-rc.16]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.15...v1.8.0-rc.16
 [1.8.0-rc.15]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.14...v1.8.0-rc.15
