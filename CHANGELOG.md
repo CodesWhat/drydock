@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- CI: the Secrets check no longer scans every branch's history on push runs. A push to `main` scans only the pushed commits (`before..sha`), and a new branch or force push falls back to the merge-base with the default branch. Pull requests already scanned only their own range. The scheduled and manual runs still sweep full history.
+
 ### Security
 
 - API key creation and Edge agent key registration now return `403` (`details.reason` is `anonymous-enrollment`) when the request comes from anonymous access, so a credential that outlives a switch to authenticated access needs a named issuer. Listing and revoking are unchanged. If you ran with `DD_ANONYMOUS_AUTH_CONFIRM=true` on an earlier version, review your API keys and Edge agent keys and revoke any you don't recognise.
