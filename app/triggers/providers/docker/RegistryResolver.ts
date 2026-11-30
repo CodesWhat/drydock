@@ -1,3 +1,5 @@
+import { sanitizeLogParam } from '../../../log/sanitize.js';
+import { registryComponentServesImage } from '../../../registries/registry-binding.js';
 import TriggerPipelineError from './TriggerPipelineError.js';
 
 type RegistryState = Record<PropertyKey, unknown>;
@@ -301,6 +303,17 @@ class RegistryResolver {
     );
   }
 
+  private serves(registryManager, container, logContainer): boolean {
+    // A component without `match` is a test double: every real registry defines it.
+    if (registryComponentServesImage(registryManager, container?.image, { requireMatch: false })) {
+      return true;
+    }
+    logContainer?.warn?.(
+      `Registry "${sanitizeLogParam(container?.image?.registry?.name)}" does not serve the image registry; ignoring it for this image`,
+    );
+    return false;
+  }
+
   resolveRegistryManager(
     container,
     logContainer,
@@ -320,7 +333,11 @@ class RegistryResolver {
     };
 
     const byName = this.findRegistryManagerByName(registryState, registryLookupOptions);
-    if (byName) {
+    // The name selects a component, and its credential is handed to whatever the
+    // pull reference names. `registry.name` and `registry.url` are set
+    // independently (agent inventory, lookup-label mirrors), so a component that
+    // does not serve the deployment registry is not the manager for this image.
+    if (byName && this.serves(byName, container, logContainer)) {
       return byName;
     }
 
