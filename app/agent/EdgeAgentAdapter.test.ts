@@ -4576,6 +4576,17 @@ describe('EdgeAgentAdapter — request timeout hint and cancel capabilities', ()
 describe('EdgeAgentAdapter — abort signal, stream edge cases and shutdown', () => {
   afterEach(() => vi.useRealTimers());
 
+  function lateAbortSignal() {
+    const listeners: Array<() => void> = [];
+    const signal = {
+      aborted: false,
+      reason: undefined,
+      addEventListener: (_event: string, listener: () => void) => listeners.push(listener),
+      removeEventListener: () => {},
+    } as unknown as AbortSignal;
+    return { signal, fire: () => listeners.forEach((listener) => listener()) };
+  }
+
   function capAdapter(capabilities: string[]) {
     const { client, ws } = createAdapter();
     const adapter = new EdgeAgentAdapter(client, ws, { capabilities });
@@ -4748,6 +4759,16 @@ describe('EdgeAgentAdapter — abort signal, stream edge cases and shutdown', ()
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  test('an abort listener that fires after the request settled does nothing', async () => {
+    const { adapter, ws } = capAdapter(['dd:cancel']);
+    const { signal, fire } = lateAbortSignal();
+    const result = adapter.sendRequest('GET', '/containers/json', {}, undefined, { signal });
+    await reply(adapter, 'response', { requestId: frames(ws)[0].data.requestId, statusCode: 200 });
+    await result;
+    fire();
+    expect(frames(ws).filter((f) => f.type === 'dd:cancel')).toHaveLength(0);
+  });
+
   test('abort never sends dd:cancel to an agent that did not advertise it', async () => {
     const { adapter, ws } = capAdapter([]);
     const controller = new AbortController();
@@ -4796,6 +4817,20 @@ describe('EdgeAgentAdapter — abort signal, stream edge cases and shutdown', ()
       });
       return { adapter, ws, callbacks };
     }
+
+    test('an abort listener that fires after the upload settled does nothing', async () => {
+      const { adapter, ws, callbacks } = uploadAdapter();
+      const { signal, fire } = lateAbortSignal();
+      const result = adapter.sendRequest('POST', '/images/load', {}, Buffer.from([1]), { signal });
+      callbacks.forEach((cb) => cb());
+      await reply(adapter, 'response', {
+        requestId: frames(ws)[0].data.requestId,
+        statusCode: 200,
+      });
+      await result;
+      fire();
+      expect(frames(ws).filter((f) => f.type === 'dd:cancel')).toHaveLength(0);
+    });
 
     test('abort during the upload drops it and sends dd:cancel', async () => {
       const { adapter, ws } = uploadAdapter();
