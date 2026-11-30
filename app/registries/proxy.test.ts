@@ -195,18 +195,15 @@ describe('registries/proxy', () => {
     });
 
     test('keeps TLS options from an existing agent and caches per agent', () => {
-      // Test-only: the local TLS origin uses a self-signed certificate.
-      // lgtm[js/disabling-certificate-validation]
-      const base = new https.Agent({ rejectUnauthorized: false });
+      const base = new https.Agent({ ca: 'test-ca', servername: 'r.test' });
       const result = withOutboundProxy(
         { url: 'https://r.test/', httpsAgent: base },
         'http://p:1',
         {},
       );
       expect(
-        (result.httpsAgent as unknown as { options: { rejectUnauthorized: boolean } }).options
-          .rejectUnauthorized,
-      ).toBe(false);
+        (result.httpsAgent as unknown as { options: https.AgentOptions }).options,
+      ).toMatchObject({ ca: 'test-ca', servername: 'r.test' });
       expect(result.httpsAgent).not.toBe(base);
     });
 
@@ -257,6 +254,8 @@ describe('registries/proxy', () => {
           certPath,
           '-subj',
           '/CN=localhost',
+          '-addext',
+          'subjectAltName=DNS:localhost,IP:127.0.0.1',
           '-days',
           '1',
         ],
@@ -325,12 +324,13 @@ describe('registries/proxy', () => {
       proxyMode = 'allow';
     });
 
-    // lgtm[js/disabling-certificate-validation]
-    const insecureAgent = () => new https.Agent({ rejectUnauthorized: false });
+    // Trusts the test's own self-signed certificate rather than skipping verification.
+    const testCa = () => fs.readFileSync(path.join(tmpDir, 'cert.pem'));
+    const trustedAgent = () => new https.Agent({ ca: testCa() });
 
     test('tunnels an https registry call through an authenticated http proxy via CONNECT', async () => {
       const request = withOutboundProxy(
-        { url: `https://localhost:${originPort}/v2/`, httpsAgent: insecureAgent() },
+        { url: `https://localhost:${originPort}/v2/`, httpsAgent: trustedAgent() },
         `http://alice:s%3Acret@127.0.0.1:${proxyPort}`,
         {},
       );
@@ -363,23 +363,19 @@ describe('registries/proxy', () => {
       });
       const tlsProxyPort = await listen(tlsProxy);
       const request = withOutboundProxy(
-        { url: `https://localhost:${originPort}/`, httpsAgent: insecureAgent() },
+        { url: `https://localhost:${originPort}/`, httpsAgent: trustedAgent() },
         `https://127.0.0.1:${tlsProxyPort}`,
         {},
       );
-      const previous = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
-      // lgtm[js/disabling-certificate-validation]
-      process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+      // The CONNECT request to an https proxy goes through the global agent.
+      const previousCa = https.globalAgent.options.ca;
+      https.globalAgent.options.ca = testCa();
       try {
         const response = await axios(request);
         expect(response.data).toEqual({ ok: true });
         expect(connectRequests).toHaveLength(1);
       } finally {
-        if (previous === undefined) {
-          delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
-        } else {
-          process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous;
-        }
+        https.globalAgent.options.ca = previousCa;
         (request.httpsAgent as https.Agent).destroy();
         await close(tlsProxy);
       }
@@ -387,7 +383,7 @@ describe('registries/proxy', () => {
 
     test('uses the global environment proxy for https targets', async () => {
       const request = withOutboundProxy(
-        { url: `https://localhost:${originPort}/`, httpsAgent: insecureAgent() },
+        { url: `https://localhost:${originPort}/`, httpsAgent: trustedAgent() },
         undefined,
         { DD_HTTPS_PROXY: `http://127.0.0.1:${proxyPort}` },
       );
@@ -397,7 +393,7 @@ describe('registries/proxy', () => {
 
     test('NO_PROXY skips the proxy', async () => {
       const request = withOutboundProxy(
-        { url: `https://localhost:${originPort}/`, httpsAgent: insecureAgent() },
+        { url: `https://localhost:${originPort}/`, httpsAgent: trustedAgent() },
         `http://127.0.0.1:${proxyPort}`,
         { NO_PROXY: 'localhost' },
       );
@@ -409,7 +405,7 @@ describe('registries/proxy', () => {
     test('rejects with a credential free message when the proxy refuses CONNECT', async () => {
       proxyMode = 'deny';
       const request = withOutboundProxy(
-        { url: `https://localhost:${originPort}/`, httpsAgent: insecureAgent() },
+        { url: `https://localhost:${originPort}/`, httpsAgent: trustedAgent() },
         `http://alice:hunter2@127.0.0.1:${proxyPort}`,
         {},
       );
@@ -425,7 +421,7 @@ describe('registries/proxy', () => {
       const silentPort = await listen(silent);
       try {
         const request = withOutboundProxy(
-          { url: `https://localhost:${originPort}/`, httpsAgent: insecureAgent(), timeout: 100 },
+          { url: `https://localhost:${originPort}/`, httpsAgent: trustedAgent(), timeout: 100 },
           `http://alice:hunter2@127.0.0.1:${silentPort}`,
           {},
         );
@@ -442,7 +438,7 @@ describe('registries/proxy', () => {
       const deadPort = await listen(unused);
       await close(unused);
       const request = withOutboundProxy(
-        { url: `https://localhost:${originPort}/`, httpsAgent: insecureAgent() },
+        { url: `https://localhost:${originPort}/`, httpsAgent: trustedAgent() },
         `http://alice:hunter2@127.0.0.1:${deadPort}`,
         {},
       );
@@ -467,8 +463,7 @@ describe('registries/proxy', () => {
       const agent = new ConnectProxyAgent(`http://al%ZZ:p%ZZ@127.0.0.1:${proxyPort}`, {});
       const callback = vi.fn();
       agent.createConnection(
-        // lgtm[js/disabling-certificate-validation]
-        { host: 'localhost', port: originPort, servername: 'localhost', rejectUnauthorized: false },
+        { host: 'localhost', port: originPort, servername: 'localhost', ca: testCa() },
         callback,
       );
       await vi.waitFor(() => expect(callback).toHaveBeenCalledWith(null, expect.anything()));
@@ -499,9 +494,7 @@ describe('registries/proxy', () => {
     );
 
     test('supports ipv6 literal targets in the CONNECT authority', async () => {
-      const agent = new ConnectProxyAgent(`http://127.0.0.1:${proxyPort}`, {
-        rejectUnauthorized: false,
-      });
+      const agent = new ConnectProxyAgent(`http://127.0.0.1:${proxyPort}`, { ca: testCa() });
       const callback = vi.fn();
       agent.createConnection({ host: '::1', port: 1 }, callback);
       await vi.waitFor(() => expect(connectRequests).toHaveLength(1));

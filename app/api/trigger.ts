@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import joi from 'joi';
 import * as agent from '../agent/index.js';
 import logger from '../log/index.js';
@@ -23,6 +24,7 @@ import { sendErrorResponse } from './error-response.js';
 import { sanitizePreviewErrorReason } from './preview-errors.js';
 import { DYNAMIC_SCOPE, enforceAccess, scoped } from './route-scopes.js';
 import { doesTriggerMatchRoute } from './trigger-identity.js';
+import { getTriggerRunRateLimitOptions, type TriggerRunLimiter } from './trigger-run-rate-limit.js';
 import { registerTriggerSkipRoutes } from './trigger-skips.js';
 
 const log = logger.child({ component: 'trigger' });
@@ -577,10 +579,8 @@ export async function runRemoteTrigger(req: Request<RunRemoteTriggerParams>, res
  */
 export function init() {
   const router = component.init('trigger', undefined, registerTriggerSkipRoutes);
-  // The global API limiter in api.ts covers this route.
-  // lgtm[js/missing-rate-limiting]
-  router.post('/:type/:name', scoped(DYNAMIC_SCOPE, runTrigger));
-  // lgtm[js/missing-rate-limiting]
-  router.post('/:type/:name/:agent', scoped(DYNAMIC_SCOPE, runRemoteTrigger));
+  const runLimiter = rateLimit(getTriggerRunRateLimitOptions()) as TriggerRunLimiter;
+  router.post('/:type/:name', runLimiter, scoped(DYNAMIC_SCOPE, runTrigger));
+  router.post('/:type/:name/:agent', runLimiter, scoped(DYNAMIC_SCOPE, runRemoteTrigger));
   return router;
 }

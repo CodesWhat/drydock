@@ -12,6 +12,7 @@
 import { argon2Sync, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import express, { type Application, type Response as ExpressResponse, type Request } from 'express';
+import rateLimit from 'express-rate-limit';
 import session from 'express-session';
 
 const { mockGetState } = vi.hoisted(() => ({ mockGetState: vi.fn() }));
@@ -87,7 +88,6 @@ function createTestApp(store: SessionStore): Application {
   app.use(express.json());
   app.use(
     // Test-only session middleware over plain HTTP; no real credentials.
-    // lgtm[js/clear-text-cookie]
     session({
       name: 'dd.sid.test',
       secret: 'test-secret',
@@ -97,8 +97,16 @@ function createTestApp(store: SessionStore): Application {
     }),
   );
   app.use(restoreSessionPrincipal);
-  // Test harness route, not served in production.
-  // lgtm[js/missing-rate-limiting]
+  // The real API mounts express-rate-limit ahead of these routes; mirror it.
+  app.use(
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: 1000,
+      standardHeaders: true,
+      legacyHeaders: false,
+      validate: { xForwardedForHeader: false },
+    }),
+  );
   app.use(requireAuthentication);
   app.use(bindAuditActor);
   // The scopes the real routers declare for these routes.

@@ -68,21 +68,26 @@ describe('createBasePathMiddleware behind a proxy that strips the prefix', () =>
 
     beforeAll(async () => {
       const app = express();
+      // Stands in for the TLS-terminating reverse proxy that serves the sub-path.
+      app.set('trust proxy', 'loopback');
       app.use(createBasePathMiddleware('/drydock'));
       app.use(
-        // Test-only session middleware over plain HTTP; no real credentials.
-        // lgtm[js/clear-text-cookie, js/missing-token-validation]
         session({
           secret: 'base-path-test',
           resave: false,
           saveUninitialized: false,
-          cookie: { path: '/drydock' },
+          cookie: { path: '/drydock', secure: true, httpOnly: true, sameSite: 'strict' },
         }),
       );
-      // lgtm[js/session-fixation]
-      app.post('/auth/login', (req, res) => {
-        (req.session as unknown as Record<string, unknown>).user = 'alice';
-        res.status(200).end();
+      app.post('/auth/login', (req, res, next) => {
+        req.session.regenerate((error) => {
+          if (error) {
+            next(error);
+            return;
+          }
+          (req.session as unknown as Record<string, unknown>).user = 'alice';
+          res.status(200).end();
+        });
       });
       app.get('/api/v1/me', (req, res) => {
         res.json({ user: (req.session as unknown as Record<string, unknown>)?.user ?? null });
@@ -98,11 +103,16 @@ describe('createBasePathMiddleware behind a proxy that strips the prefix', () =>
     });
 
     test('keeps the signed-in session on the next request', async () => {
-      const login = await fetch(`${origin}${upstreamPrefix}/auth/login`, { method: 'POST' });
+      const login = await fetch(`${origin}${upstreamPrefix}/auth/login`, {
+        method: 'POST',
+        headers: { 'x-forwarded-proto': 'https' },
+      });
       const setCookie = login.headers.get('set-cookie');
       expect(setCookie).toContain('Path=/drydock');
       const cookie = (setCookie ?? '').split(';')[0];
-      const me = await fetch(`${origin}${upstreamPrefix}/api/v1/me`, { headers: { cookie } });
+      const me = await fetch(`${origin}${upstreamPrefix}/api/v1/me`, {
+        headers: { cookie, 'x-forwarded-proto': 'https' },
+      });
       await expect(me.json()).resolves.toEqual({ user: 'alice' });
     });
   });
