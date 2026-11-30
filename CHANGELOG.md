@@ -73,6 +73,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - Release signing now pins cosign v3.0.6 for image signatures. The cosign v3.1.4 default pulled in by the installer bump wrote Docker Hub signatures that the verify step could not find ([#1703](https://github.com/CodesWhat/drydock/pull/1703)).
 - CI and quality upkeep: the secrets scan ignores fake fixture keys ([#1701](https://github.com/CodesWhat/drydock/pull/1701)).
+- API keys can no longer write the `auth` section of the configuration file. `PUT /api/v1/config/auth` now answers `403` with `details.reason` set to `api-key-auth-configuration` for any API key, whatever its scopes, so a key can't add a sign-in account that outlives it. Sign in with a user session to change authentication configuration. Other sections stay within the `admin` scope.
+- API keys can no longer write a command through the configuration file either. `PUT /api/v1/config/:section` now answers `403` with `details.reason` set to `api-key-command-configuration` when the body sets a command action (`action.command.*`), a scanner `command` (`security.<provider>.command`) or scanner `args` (`security.<provider>.args`), because a shell run as drydock, or a scanner told to write its output over `drydock.yml`, could rewrite the `auth` section and keep a login after the key is gone. Other keys in those sections, and every write from a user session, are unchanged. Trivy and Syft extra arguments now also refuse a short flag with its value attached (`-ftemplate`, `-o/path`) and Trivy refuses `--template` and `-t`, so the protected output options can't be reached through shorthand.
 
 ## [1.9.0-rc.2] - 2026-11-29
 
