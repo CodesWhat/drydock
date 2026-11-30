@@ -494,6 +494,7 @@ describe('Notification Outbox Router', () => {
     });
 
     test('still lets an API key holding only triggers:test retry a dead-letter entry', () => {
+      mockGetState.mockReturnValue({ trigger: { 'slack.ops': { type: 'slack' } } });
       outboxRouter.init();
       const handler = mockRouter.post.mock.calls.find((c) => c[0] === '/:id/retry')[1];
       const res = createMockResponse();
