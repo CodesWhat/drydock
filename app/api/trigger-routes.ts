@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import logger from '../log/index.js';
 import type { TriggerCategory } from '../model/container.js';
 import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
@@ -6,6 +7,7 @@ import * as component from './component.js';
 import { sendErrorResponse } from './error-response.js';
 import { DYNAMIC_SCOPE, scoped } from './route-scopes.js';
 import { runRemoteTrigger, runTrigger } from './trigger.js';
+import { getTriggerRunRateLimitOptions, type TriggerRunLimiter } from './trigger-run-rate-limit.js';
 import { getTriggerSkips } from './trigger-skips.js';
 
 const log = logger.child({ component: 'trigger-routes' });
@@ -46,8 +48,9 @@ function initCategoryRouter(category: TriggerCategory) {
       r.get('/:type/:name/:agent/skips', guard, scoped('read', getTriggerSkips));
     },
   );
-  router.post('/:type/:name', guard, scoped(DYNAMIC_SCOPE, runTrigger));
-  router.post('/:type/:name/:agent', guard, scoped(DYNAMIC_SCOPE, runRemoteTrigger));
+  const runLimiter = rateLimit(getTriggerRunRateLimitOptions()) as TriggerRunLimiter;
+  router.post('/:type/:name', guard, runLimiter, scoped(DYNAMIC_SCOPE, runTrigger));
+  router.post('/:type/:name/:agent', guard, runLimiter, scoped(DYNAMIC_SCOPE, runRemoteTrigger));
   return router;
 }
 

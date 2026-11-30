@@ -5,7 +5,17 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** [v1.7.1](/docs/v1.7/updates) is the stable maintenance release. v1.9.0-rc.2 is an opt-in testing candidate of the v1.9 line that adds image preloading for held updates and fixes self-update through TCP watchers. It begins its own soak when published; it is not v1.9 GA. [v1.8](/docs/v1.8/updates) remains a release candidate line.</Callout>
+<Callout type="warn">**Current release status:** [v1.7.1](/docs/v1.7/updates) is the stable maintenance release. v1.9.0-rc.3 is an opt-in testing candidate of the v1.9 line that adds roles for signed-in users, sub-path hosting and required upgrade stops. It begins its own soak when published; it is not v1.9 GA. [v1.8](/docs/v1.8/updates) remains a release candidate line.</Callout>
+
+## v1.9.0-rc.3 Highlights - November 30, 2026
+
+<Callout type="warn">**Testing candidate, not v1.9 GA.** Back up the complete store directory before upgrading from v1.8 or an earlier 1.9 candidate. rc.3 applies store schema migrations 17 and 18 on first start (15 and 16 too when coming from v1.8), and an older build refuses a database with a newer schema, so downgrading needs the pre-upgrade backup. Read [storage migration](/docs/configuration/storage#upgrade-from-json) first.</Callout>
+
+- **Roles for signed-in users.** Every user is a `viewer`, `operator` or `admin`, enforced on every `/api/v1` route. OIDC groups can map to roles, the audit log records the role behind each action and every denial, and the UI hides controls your role can't use. See [roles](/docs/configuration/authentications/roles).
+- **Sub-path hosting.** `DD_SERVER_BASEPATH=/drydock` serves the UI, API, streams, session cookie and OIDC callback under a sub-path behind a reverse proxy. See the [server docs](/docs/configuration/server).
+- **Required upgrade stops.** `dd.tag.stops` keeps an update from skipping a required intermediate version, so Nextcloud can go one major at a time. See the [watcher labels](/docs/configuration/watchers).
+- **More providers.** Elastic, Linode, Scaleway and ProGet registries (27 in total), eleven new notification providers including PagerDuty, Opsgenie, Signal, Zulip, NATS and AMQP, Docker watchers over SSH, and outbound HTTP(S) proxies for registries.
+- RC3 includes every rc.2 change below. Manual trigger runs are now capped at 60 per minute per caller. Every change is listed in the [changelog](/docs/changelog). For production, use [v1.7.1](/docs/v1.7/updates).
 
 ## v1.9.0-rc.2 Highlights - November 29, 2026
 

@@ -320,10 +320,12 @@ describe('Container Router', () => {
       expect(router.get).toHaveBeenCalledWith('/:id/effective-policy', expect.any(Function));
       expect(router.post).toHaveBeenCalledWith(
         '/:id/triggers/:triggerType/:triggerName',
+        'rate-limit-middleware',
         expect.any(Function),
       );
       expect(router.post).toHaveBeenCalledWith(
         '/:id/triggers/:triggerType/:triggerName/:triggerAgent',
+        'rate-limit-middleware',
         expect.any(Function),
       );
       expect(router.patch).toHaveBeenCalledWith('/:id/update-policy', expect.any(Function));
@@ -384,9 +386,16 @@ describe('Container Router', () => {
       expect(rateLimitOptions.validate).toEqual({ xForwardedForHeader: false });
     });
 
+    test('should cap manual trigger runs per caller', () => {
+      containerRouter.init();
+      expect(rateLimit.mock.calls[1][0]).toEqual(
+        expect.objectContaining({ windowMs: 60_000, max: 60 }),
+      );
+    });
+
     test('should enforce strict rate limit on env reveal endpoint', () => {
       containerRouter.init();
-      const envRevealRateLimitOptions = rateLimit.mock.calls[1][0];
+      const envRevealRateLimitOptions = rateLimit.mock.calls[2][0];
       expect(envRevealRateLimitOptions).toEqual(
         expect.objectContaining({
           windowMs: 60_000,
@@ -405,16 +414,13 @@ describe('Container Router', () => {
 
       containerRouter.init();
 
-      expect(rateLimit.mock.calls[1][0]).toEqual(
-        expect.objectContaining({
-          keyGenerator,
-        }),
-      );
-      expect(rateLimit.mock.calls[2][0]).toEqual(
-        expect.objectContaining({
-          keyGenerator,
-        }),
-      );
+      for (const call of rateLimit.mock.calls.slice(1)) {
+        expect(call[0]).toEqual(
+          expect.objectContaining({
+            keyGenerator,
+          }),
+        );
+      }
     });
 
     test('should wire stats collector dependencies to store and registry state', () => {

@@ -13,6 +13,58 @@ Historical entry dates retain their original changelog headings; exact publicati
 - API key creation and Edge agent key registration now return `403` (`details.reason` is `anonymous-enrollment`) when the request comes from anonymous access, so a credential that outlives a switch to authenticated access needs a named issuer. Listing and revoking are unchanged. If you ran with `DD_ANONYMOUS_AUTH_CONFIRM=true` on an earlier version, review your API keys and Edge agent keys and revoke any you don't recognise.
 - Writing the configuration file (`PUT /api/v1/config/:section` and the watcher, notification and action editors) now returns `403` (`details.reason` is `anonymous-enrollment`) when the request comes from anonymous access. A Basic account or other secret written into the file by anonymous access would keep working after you turned anonymous access off. Reading the configuration is unchanged.
 
+## [1.9.0-rc.3] - 2026-11-30
+
+### Added
+
+- **Roles for signed-in users (RBAC).** Every person now holds `viewer`, `operator` or `admin`, and the server enforces it on every `/api/v1` route through the same scope registry API keys use. Viewers read everything and keep their own preferences and two-factor setup. Operators can also watch, update, roll back, start, stop and restart, decide approvals and fire triggers. Admin covers everything else. Set `DD_AUTH_BASIC_<name>_ROLE` per Basic user and `DD_ANONYMOUS_AUTH_ROLE` for anonymous access. Anything unset is `admin`, so existing installs don't change. Roles are resolved per request, so a demotion applies to live sessions after a restart. An invalid role fails closed, and startup refuses a configuration where nobody is admin. Start, stop and restart move to a new `containers:control` API key scope, which `admin` keys already imply. OpenAPI operations now carry `x-drydock-min-role`. OIDC users stay `admin` until group mapping ships. The API key review after a recovery-code sign-in applies only to roles that can manage keys (admin), so a viewer or operator isn't held on a page they can't open.
+- **OIDC group-to-role mapping.** `DD_AUTH_OIDC_{auth_name}_ADMINGROUP`, `_OPERATORGROUP`, `_VIEWERGROUP` and `_DEFAULTROLE` map identity-provider groups to the viewer, operator and admin roles. The highest matching role wins, an unmatched user gets `DEFAULTROLE` (`viewer` when groups are mapped, otherwise `admin`), and `none` refuses the login. The role is stored in the session at login and worked out on every bearer request. OIDC sessions from before a mapping was set on their provider are signed out so they can't keep admin. Each session records the provider that signed it in, so a provider without a mapping keeps its sessions while another one maps groups, and a pre-1.9 session that never recorded a provider is signed out once any provider maps groups.
+- **RBAC audit trail** — audit entries now record the role the actor held (`actorRole`, also a column in the audit export). A request refused for lack of a role or scope writes an `auth-denied` audit entry (throttled to one per actor and route per minute) and increments `drydock_authz_denied_total{scope,role}`. The Roles docs page, audit API docs and monitoring docs cover it.
+- UI: controls your role can't use are now hidden, including the container side panel, full-page view, row menu, dashboard and security update buttons. A viewer sees no update, rollback, scan, snooze, approve or reject buttons and no Settings entry, an operator keeps those but not Settings, and the user menu shows your role. `GET /auth/user` now returns `role` and `scopes`, and a role-denied 403 shows a "Not allowed" toast.
+- Audit log: settings updates, notification rule edits, notification outbox retry/delete, update-operation cancels and agent key add/revoke/rotate now write audit rows, and a route inventory test fails when any new POST/PUT/PATCH/DELETE endpoint has neither an audit row nor a justified exemption.
+- Container state alerts (stopped, exited, OOM killed, restart loop) now appear in the audit log and can show in the notification bell, and the notification editor shows translated names and descriptions for them.
+- OIDC: new `DD_AUTH_OIDC_{name}_IDTOKENSIGNEDALG` option sets `id_token_signed_response_alg` so IdPs that sign ID tokens with ES256 (or other non-RS256 algorithms) can log in. Validated against a JOSE allowlist; default behaviour is unchanged. Idea from WUD.
+- OIDC: new opt-in `DD_AUTH_OIDC_{name}_REQUIREEMAILVERIFIED=true` denies sign-in when an email or domain allowlist is set and the IdP sends no `email_verified` claim. Default is unchanged (a missing claim is still accepted).
+- Four new registry providers: Elastic (`docker.elastic.co`), Linode, Scaleway (`scw.cloud`) and self-hosted ProGet. Each matches only its own hosts (no suffix or lookalike spoofing), supports anonymous bearer and credentialed auth, and masks secrets. Elastic, Linode and Scaleway are enabled anonymously by default, so registries go from 23 to 27.
+- Native notification providers for PagerDuty (Events API v2), Opsgenie, Signal (signal-cli-rest-api), Zulip and Uptime Kuma push monitors, configured with `DD_NOTIFICATION_{PAGERDUTY,OPSGENIE,SIGNAL,ZULIP,UPTIMEKUMA}_*`. Each supports single and batch templates, masks its secrets in configuration output, and uses the outbound HTTP timeout.
+- Docker watchers can reach a remote host over SSH with `DD_WATCHER_<name>_PROTOCOL=ssh` (runs `docker system dial-stdio` on the host). It needs `SSHUSER`, a pinned `SSHHOSTKEY` SHA-256 fingerprint, and a key file, agent or password. A host key mismatch refuses the connection. Requirements are documented on the watchers page, and the SSH password and key passphrase are redacted in debug dumps and masked in `GET /api/v1/watchers`.
+- Six new native notification providers: Bark, Prowl, WhatsApp (Cloud API), XMPP, AMQP (RabbitMQ) and NATS, configured with `DD_NOTIFICATION_<TYPE>_<NAME>_*`. Each has outbound timeouts where HTTP is used, batch and single templates, secret masking in config output and debug dumps, and a docs page under Actions & Notifications. AMQP listens for broker-side channel errors, so a refused `assertExchange` logs a warning instead of stopping Drydock, and XMPP stops its client after a failed send so it doesn't keep reconnecting.
+- Registries: outbound HTTP(S) proxy support. Set `DD_REGISTRY_{type}_{name}_PROXY` per registry, or `DD_HTTPS_PROXY` / `DD_HTTP_PROXY` / `DD_NO_PROXY` globally (falling back to the standard `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`, then an http(s) `ALL_PROXY`). A proxy that never answers CONNECT fails the request after the registry request timeout. HTTPS registries go through an HTTP CONNECT tunnel, so authenticating proxies work with the registry's CA, mTLS and insecure settings intact. Proxy credentials are masked in the registration log and API config output.
+- **Sub-path hosting (`DD_SERVER_BASEPATH`)** — set `DD_SERVER_BASEPATH=/drydock` to serve the UI, API, SSE/WebSocket streams, session cookie and OIDC callback under a sub-path behind a reverse proxy; works whether the proxy forwards or strips the prefix. Nginx and Traefik examples are in the server configuration docs. ([Discussion #1524](https://github.com/CodesWhat/drydock/discussions/1524))
+- Required upgrade stops: `dd.tag.stops=27,28,29` (or an imgset `TAG_STOPS`) keeps updates from jumping past the next stop the running version hasn't reached, so Nextcloud can go one major at a time and GitLab through its required versions. Composes with `dd.tag.ceiling` (#1496). An imgset `TAG_STOPS` no longer fails watcher validation.
+
+### Changed
+
+- Website: the homepage comparison table now compares Drydock with WUD, Arcane and Portainer (Diun and Watchtower leave the homepage; their /compare pages stay, and the Watchtower page doubles as a migration guide). It adds approval-queue, maintenance-window, audit-log, Swarm/Kubernetes/Nomad and one-shot CI rows. The trigger count shown on the site and docs now matches the README (26).
+- Website: archived docs versions (v1.3 to v1.8) now emit JSON-LD marked as archived (`creativeWorkStatus: "Archived"` plus an `isPartOf` pointing at the versioned docs root), while the current docs keep unversioned-status markup.
+- Internal cleanup: one shared `getErrorMessage` (the docker-helpers copy is gone), the session-lock waits in basic auth and OIDC now use abortable `sleep`, and the demo app no longer registers `DELETE /api/v1/icons/cache` twice.
+- Manual trigger runs (`POST /api/v1/actions/...`, `/notification-triggers/...`, the legacy `/triggers/...` and `/containers/:id/triggers/...`) are now capped at 60 per minute per caller and answer `429` past that, on top of the outer API limit.
+
+### Fixed
+
+- **Synced preferences no longer lose an edit to a replayed write.** `PATCH /api/v1/preferences` now takes the document `revision` and answers `409 PREFERENCES_REVISION_STALE` when it is behind. This covers a write that committed but whose response was lost, followed by an edit on another device. The UI re-fetches, merges by section and retries. An edit made before the first fetch finished keeps its local value. `GET` and `PATCH` responses carry the new `revision` field, and omitting it on `PATCH` keeps the old unconditional write.
+- Security fast lane: a replica whose running scan is newer than the remembered candidate scan now gets its own fresh candidate scan instead of being marked attempted and left waiting for its next running-scan change.
+- Image pruning after a digest update no longer removes the previous image when a retained rollback backup records that digest, so the rollback no longer fails on a missing image.
+- Auto-rollback health monitoring no longer logs "container is healthy" at the end of its window when every inspect failed or the healthcheck was still starting. The log now reports the real outcome (inspect failed, still starting, healthy, or never reported a status).
+- Portwing agents: long Docker operations (stop/restart with a long `t`, wait, image load, archive upload, prune) no longer hit the fixed 30 s request cap when the agent advertises `dd:request-timeout`. Drydock sends a per-request timeout hint and waits hint + 5 s, maps the agent's `request_timeout` error (and a Standard 504 with `X-Portwing-Code: request_timeout`) to a typed error whose message says the operation may still have completed, and sends `dd:cancel` from Edge request timeouts and aborts when the agent advertises it.
+- Registries: manifests whose body omits `mediaType` no longer fail with "no manifest found". The type is inferred from the response Content-Type, then from the body shape (`manifests[]` is an index, `config` plus `layers` is a single manifest).
+- Compose file updates keep the file's mode and owner. Drydock now copies permissions and ownership onto the temp file before the atomic rename, and onto the `.back` copy. A chown failure (non-root) logs a warning and doesn't block the update.
+- Recreating a container now reconciles its Healthcheck against the new image field by field. A healthcheck inherited from the old image follows the new image (or is dropped if the new image has none), while fields you set yourself, including an explicit NONE, are kept. Rollback restores the old image's default the same way.
+
+### Security
+
+- The trigger run routes (`/api/v1/triggers`, `/api/v1/actions` and `/api/v1/notification-triggers`, local and agent-qualified) no longer run actions on a container described in the request body. `command` and the CI dispatch providers (`githubdispatch`, `gitlabpipeline`) now take only the `id` from the body and run on the stored container, returning 404 when it's unknown and 409 when the agent doesn't match. The agent-side single and batch routes re-read their own store the same way. A notification test-fire keeps a bounded simulated container: `labels` and other unknown keys are dropped and strings are capped at 2048 characters. Hardening ported from WUD GHSA-46pm-mm9q-xv3c.
+- Agents using Ed25519 request signing now sign Portwing signature v3, which binds each request to the agent's own ID. A request captured for one agent can no longer replay on another agent that trusts the same controller key. Drydock reads the ID from /_portwing/info, confirms the agent accepts v3, pins it per agent, never falls back to v2 once pinned, and stops signing if the agent's ID changes. `DD_AGENT_{name}_AUDIENCE` sets the ID explicitly. Needs Portwing 1.1.0 or newer. Rolling back to 1.8 needs `portwing signature-lock clear <keyID>` on the agents first.
+
+### Documentation
+
+- The homepage comparison table now compares Drydock with WUD, Arcane and Portainer instead of WUD, Diun and Watchtower. The README update-managers table no longer has the archived Watchtower column (all translations). The site's Watchtower comparison page, footer link and compare matrix row stay.
+
+### Build maintenance
+
+- Release signing now pins cosign v3.0.6 for image signatures. The cosign v3.1.4 default pulled in by the installer bump wrote Docker Hub signatures that the verify step could not find ([#1703](https://github.com/CodesWhat/drydock/pull/1703)).
+- CI and quality upkeep: the secrets scan ignores fake fixture keys ([#1701](https://github.com/CodesWhat/drydock/pull/1701)).
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
@@ -83,7 +135,7 @@ This candidate includes every rc.1 change. It adds image preloading for held upd
 
 ### Fixed
 
-- Release builds no longer run the UI build under emulation on arm64. The Dockerfile's `ui-build` stage now runs on the build host's own platform, since the static assets it produces are the same for every architecture, which fixes the multi-arch release build timing out while vite hung under QEMU.
+- Release builds no longer run the UI build under emulation on arm64. The Dockerfile's `ui-build` stage now runs on the build host's own platform, since the static assets it produces are the same for every architecture, which fixes the multi-arch release build timing out while vite hung under QEMU ([#1661](https://github.com/CodesWhat/drydock/pull/1661)).
 - The image entrypoint's notices (the `group_add` GID line and the insecure-root warning) now go to stderr, so `scan` output on stdout stays valid JSON under those settings.
 - The OpenAPI schema for `PATCH /api/v1/containers/{id}/update-policy` now lists the `scope` field (`tag`, `minor` or `major`) that `skip-current` already accepted.
 - Portwing agents no longer get the "upgrade to 1.7.0" warning and Update agent badge, or an agent-version-mismatch alert. The minimum-version check now applies only to Drydock agents, since Portwing versions on its own line.
@@ -135,6 +187,49 @@ This candidate includes every rc.1 change. It adds image preloading for held upd
 ### Documentation
 
 - The getting started guide now says a fresh install starts in `manual` update mode and that action triggers default to `AUTO=oninclude`, so containers need a `dd.action.include` label before they auto-update. The combined example notes the socket proxy needs `POST=1` and `NETWORKS=1`, and the quickstart tells you to change the default `admin` / `password` after your first login.
+
+## [1.8.0-rc.17] - 2026-11-21
+
+> [!WARNING]
+> **Release candidate for opt-in testing. SQLite changes the on-disk store.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup imports existing JSON data into SQLite. Downgrading requires restoring the pre-upgrade snapshot; changes made only in SQLite are not carried back.
+
+This candidate includes every rc.16 change and fixes self-update through a TCP watcher or socket proxy (#1663). Its soak starts when this candidate is published.
+
+### Security
+
+- **Security:** Added OpenVEX `not_affected` statements for five High OpenSSL advisories on Alpine openssl 3.5.9-r1 with no Alpine fix yet (CVE-2026-124709, CVE-2026-107494, CVE-2026-121482, CVE-2026-84786, CVE-2026-107493). None are reachable in the image's built-in paths, so the Grype gate no longer flags them.
+
+### Fixed
+
+- Self-update is now detected when the watcher reaches the local Docker daemon over TCP, such as through a socket proxy. Drydock checks whether its own container lives on that daemon and uses the helper-container handoff when it does. If it cannot tell, it refuses the update instead of stopping itself with nothing to recreate it ([#1663](https://github.com/CodesWhat/drydock/issues/1663)).
+
+### Upgrade notes
+
+- TCP self-update requires the runtime hostname to match a container ID. If a custom or stale hostname only matches `Config.Hostname`, the update is refused as indeterminate. Recreate that container without a custom `hostname:` to restore the default Docker ID hostname. A daemon containing a host-UTS container is also indeterminate when no hostname matches, because that container can observe a changed host hostname. Remove `uts: host` from the Drydock service and recreate it to use the default Docker ID hostname.
+
+## [1.8.0-rc.16] - 2026-11-19
+
+> [!WARNING]
+> **Release candidate for opt-in testing. SQLite changes the on-disk store.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup imports existing JSON data into SQLite. Downgrading requires restoring the intended pre-upgrade JSON snapshot and any separate session file; changes made only in SQLite are not carried back. A fresh v1.8 installation has no pre-upgrade JSON snapshot. Start with a copy of your store and test containers.
+
+This candidate includes every rc.15 change and upgrade warning. It closes a trigger-alias scope bypass, scans the running digest instead of the mutable tag, pins Alpine openssl to 3.5.9-r1 and serves the getdrydock.com site statically. Its soak starts when this candidate is published.
+
+### Security
+
+- Update the base image to Node 24.22.3 (`node:24-alpine` digest `116b800c`, Alpine 3.24.4). Node 24.22.2 is affected by CVE-2026-123863, CVE-2026-123864, CVE-2026-123865, CVE-2026-123866, CVE-2026-123872, CVE-2026-123874 and CVE-2026-126051, all rated high and fixed in 24.22.3.
+- An API key with only the `triggers:test` scope could fire an agent's action trigger (`docker`, `dockercompose`, `portainer` or `command`) by putting the agent name in the type segment, for example `edge1.docker`, which skipped the update gate. The trigger routes now require the resolved trigger's type, name and agent to match the request path exactly, and check scope and dispatch against the trigger that was actually resolved.
+- Pin Alpine openssl to 3.5.9-r1. Alpine replaced 3.5.9-r0 in the v3.24 repository, which broke every image build with a `libcrypto3 breaks` error. The r1 package carries the upstream fixes for CVE-2026-107496, CVE-2026-88823, CVE-2026-95691 and CVE-2026-95692, so the earlier `not_affected` classification is replaced by a `fixed` OpenVEX statement scoped to 3.5.9-r1. Grype only has the NVD range (< 3.5.10) for these CVEs and would otherwise flag the patched Alpine package.
+- Scans of a container's running image now scan the pinned running digest instead of resolving the mutable tag, which could scan a newer image and store its result as the running one. That let the allow-no-worse update gate compare a candidate against its own scan and pass a worse update. The stored scan keeps the tag-form image. The SBOM endpoint also stops writing back a stale container snapshot after a long generation, so it no longer reverts newer state or brings back a removed container.
+- Pin minimatch in development and test tooling to `11.0.8` for GHSA-cf2h-pxjq-68xw (quadratic compilation of long wildcard patterns) and GHSA-hqmv-qgp3-jx75 (compiled-pattern cache memory exhaustion). The published RC15 runtime SBOM contains no minimatch; this updates the tooling used to build and test the project.
+
+### Fixed
+
+- The getdrydock.com site now prerenders every marketing and docs page at build instead of rendering each request on a function. A per-request CSP nonce had forced every page dynamic, which produced about 449,000 function invocations in 30 days against roughly 2,000 real pageviews, mostly bot crawls of old docs versions. The site now sends a static CSP header (scripts from the site and the analytics proxy, every other directive unchanged), `/api/search` is rate limited per IP, archived docs versions canonicalize to the current docs and are disallowed in robots.txt, and the sitemap lists only current pages.
+- The getdrydock.com site now honors Do Not Track and Global Privacy Control. When either signal is set the browser never loads PostHog, and any event that would still reach it is dropped. PostHog ignored its own `respect_dnt` setting in cookieless mode, so the check now lives in the site code.
+
+### Documentation
+
+- Recommend the latest supported Portwing v1.x release for new Standard enrollments, with a link to its security policy. Preserve v1.0.1 as the historical enrollment-fix minimum.
 
 ## [1.8.0-rc.15] - 2026-11-13
 
@@ -3907,9 +4002,12 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.2...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.3...HEAD
+[1.9.0-rc.3]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.2...v1.9.0-rc.3
 [1.9.0-rc.2]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.1...v1.9.0-rc.2
 [1.9.0-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.15...v1.9.0-rc.1
+[1.8.0-rc.17]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.16...v1.8.0-rc.17
+[1.8.0-rc.16]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.15...v1.8.0-rc.16
 [1.8.0-rc.15]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.14...v1.8.0-rc.15
 [1.8.0-rc.14]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.13...v1.8.0-rc.14
 [1.8.0-rc.13]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.12...v1.8.0-rc.13

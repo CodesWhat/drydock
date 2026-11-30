@@ -70,7 +70,7 @@ export const features: Feature[] = [
   },
   {
     icon: Radio,
-    title: "23 Registries",
+    title: "27 Registries",
     color: "text-purple-500 dark:text-purple-400",
     bg: "bg-purple-100 dark:bg-purple-900/50",
     description:
@@ -79,7 +79,7 @@ export const features: Feature[] = [
   },
   {
     icon: Bell,
-    title: "23 Triggers",
+    title: "34 Triggers",
     color: "text-amber-500 dark:text-amber-400",
     bg: "bg-amber-100 dark:bg-amber-900/50",
     description:
@@ -360,7 +360,7 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.8.0-rc.16",
+    version: "v1.8.0-rc.17",
     title: "Fleet Management & SQLite (RC, testing only)",
     emoji: "\u{2699}️",
     status: "next",
@@ -375,7 +375,7 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.9.0-rc.2",
+    version: "v1.9.0-rc.3",
     title: "Policy depth & Ecosystem (RC, testing only)",
     emoji: "\u{1F9ED}",
     status: "next",
@@ -400,7 +400,7 @@ export const roadmap: Milestone[] = [
       "Swarm and Kubernetes watchers",
       "GitOps sync",
       "Health gates and canary deploys",
-      "RBAC and LDAP/AD",
+      "LDAP/AD",
     ],
   },
 ];

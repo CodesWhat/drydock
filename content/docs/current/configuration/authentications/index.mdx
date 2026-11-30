@@ -71,6 +71,16 @@ environment:
 
 Anonymous access can't create credentials that would outlive it. Creating an API key or registering an Edge agent key returns `403` with `details.reason` set to `anonymous-enrollment`, so those need a named user. If you ran anonymous access on an earlier version, review your API keys and Edge agent keys and revoke any you don't recognise.
 
+### `DD_ANONYMOUS_AUTH_ROLE`
+
+The [role](/docs/configuration/authentications/roles) an anonymous visitor holds: `admin`, `operator` or `viewer`. Unset is `admin`, which is what anonymous access has always granted. Set `viewer` for a read-only dashboard. An invalid value turns anonymous access off rather than guessing.
+
+```yaml
+environment:
+  - DD_ANONYMOUS_AUTH_CONFIRM=true
+  - DD_ANONYMOUS_AUTH_ROLE=viewer
+```
+
 ### Behavior matrix
 
 | Scenario | Result |
@@ -80,7 +90,7 @@ Anonymous access can't create credentials that would outlive it. Creating an API
 | Upgrade, no auth configured, no `DD_ANONYMOUS_AUTH_CONFIRM` | Starts fail-closed — protected API requests return `401`; auth discovery/status stays public; `/health` returns `503` |
 | Upgrade, `DD_ANONYMOUS_AUTH_CONFIRM=true` | Anonymous access allowed |
 
-Drydock identifies an existing installation from its saved application metadata. In v1.9.0-rc.2 builds this record lives in SQLite and is carried across by the one-time JSON import; the presence of `dd.json` alone does not determine whether an installation is an upgrade. Both upgrades and fresh installs require configured authentication or explicit anonymous-access confirmation.
+Drydock identifies an existing installation from its saved application metadata. In v1.9.0-rc.3 builds this record lives in SQLite and is carried across by the one-time JSON import; the presence of `dd.json` alone does not determine whether an installation is an upgrade. Both upgrades and fresh installs require configured authentication or explicit anonymous-access confirmation.
 
 ### Upgrading
 
