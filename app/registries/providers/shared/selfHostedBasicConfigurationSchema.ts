@@ -1,4 +1,5 @@
 import type Joi from 'joi';
+import { getRegistryUrlSchema } from './registryUrlSchema.js';
 
 export function getSelfHostedBasicConfigurationSchema(joi: typeof Joi): Joi.ObjectSchema {
   const authSchema = joi.alternatives().try(joi.string().base64(), joi.string().valid(''));
@@ -6,7 +7,7 @@ export function getSelfHostedBasicConfigurationSchema(joi: typeof Joi): Joi.Obje
   return joi
     .object()
     .keys({
-      url: joi.string().uri().required(),
+      url: getRegistryUrlSchema(joi).required(),
       login: joi.string(),
       password: joi.string(),
       auth: authSchema,

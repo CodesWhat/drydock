@@ -34,6 +34,21 @@ test('validatedConfiguration should initialize when configuration is valid', asy
   });
 });
 
+test.each([
+  ['url', { url: 'https://ci-user:s3cr3t-pass@dock.mau.dev' }],
+  ['authurl', { authurl: 'https://ci-user:s3cr3t-pass@dock.mau.dev' }],
+])('validatedConfiguration should reject %s carrying userinfo', async (_field, override) => {
+  // Test fixture credentials - not real secrets
+  let message = '';
+  try {
+    mau.validateConfiguration({ token: TEST_TOKEN, ...override });
+  } catch (error: any) {
+    message = error.message;
+  }
+  expect(message).toContain('must not contain credentials');
+  expect(message).not.toContain('s3cr3t-pass');
+});
+
 test('maskConfiguration should mask token', async () => {
   expect(mau.maskConfiguration()).toEqual({
     url: 'https://dock.mau.dev',

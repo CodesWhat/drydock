@@ -47,6 +47,10 @@ Pick whatever label is meaningful for you — `PRIVATE`, `WORK`, `MYCO` all work
 <Callout type="info">By default, without any further configuration, drydock handles _out-of-the-box_ public images hosted on
 ALICR, Codeberg, DHI, DOCR, ECR (public.ecr.aws), GAR, GCR, GHCR, HUB, IBMCR, LSCR, MAU, OCIR, QUAY, TrueForge</Callout>
 
+<Callout type="warn" title="No credentials in registry URLs">
+Registry `URL` and `AUTHURL` values must not contain a `user:password@` section. Drydock rejects them at startup, because a URL is echoed in logs and API responses. Put credentials in the registry's own options (`LOGIN` and `PASSWORD`, `AUTH`, or `TOKEN`), which are redacted. Rotate any credential that was previously embedded in a URL.
+</Callout>
+
 ## Registry routing
 
 When multiple instances of the same registry type are configured (one anonymous and one credentialed), drydock gives explicit priority to credentialed instances. The previous silent anonymous fallback on 401/403 is removed — an auth rejection now surfaces as an actionable "Check failed" badge in the UI instead of silently retrying as a public caller.
