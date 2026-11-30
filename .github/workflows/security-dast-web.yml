@@ -56,7 +56,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Preflight, detect Vercel firewall challenge
+        id: preflight
+        env:
+          TARGET_URL: https://getdrydock.com
+          TARGET_LABEL: ZAP full scan (getdrydock.com)
+        run: bash scripts/dast-vercel-challenge-probe.sh
+
       - name: Run ZAP full scan
+        if: steps.preflight.outputs.challenged != 'true'
         uses: zaproxy/action-full-scan@3c58388149901b9a03b7718852c5ba889646c27c  # v0.13.0
         with:
           target: https://getdrydock.com
@@ -73,26 +81,35 @@ jobs:
           # "Max rule duration" options). 10 + 35 leaves ~15 minutes for
           # startup, the passive scan and the report inside the 60-minute
           # job. The workflow test pins that arithmetic.
+          #
+          # The remaining -config values throttle the traffic so the site's
+          # rate limiting and bot rules are less likely to trip mid-scan:
+          # spider.thread caps spider concurrency, scanner.hostPerScan and
+          # scanner.threadPerHost cap active-scan concurrency, and
+          # scanner.delayInMs waits between active-scan requests (ZAP marks it
+          # deprecated in favour of the Network add-on's rate limiting but
+          # still honours it; the delay only lengthens the scan, which the
+          # maxScanDurationInMins cap above already bounds).
           cmd_options: >-
             -m 10
-            -z "-config scanner.maxScanDurationInMins=35 -config scanner.maxRuleDurationInMins=5"
+            -z "-config scanner.maxScanDurationInMins=35 -config scanner.maxRuleDurationInMins=5 -config spider.thread=2 -config scanner.hostPerScan=1 -config scanner.threadPerHost=2 -config scanner.delayInMs=200"
 
       - name: Convert ZAP JSON report to SARIF
-        if: always() && hashFiles('report_json.json') != ''
+        if: always() && steps.preflight.outputs.challenged != 'true' && hashFiles('report_json.json') != ''
         run: |
           node scripts/zap-json-to-sarif.mjs \
             --input=report_json.json \
             --output=artifacts/zap/zap-web-getdrydock.sarif
 
       - name: Upload ZAP SARIF
-        if: always() && hashFiles('artifacts/zap/zap-web-getdrydock.sarif') != ''
+        if: always() && steps.preflight.outputs.challenged != 'true' && hashFiles('artifacts/zap/zap-web-getdrydock.sarif') != ''
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           sarif_file: artifacts/zap/zap-web-getdrydock.sarif
           category: zap-web-getdrydock
 
       - name: Upload ZAP HTML report
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dast-zap-getdrydock-html-${{ github.run_id }}-${{ github.run_attempt }}
@@ -101,7 +118,7 @@ jobs:
           retention-days: 30
 
       - name: Summarize ZAP findings
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         run: |
           set -uo pipefail
 
@@ -170,13 +187,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Preflight, detect Vercel firewall challenge
+        id: preflight
+        env:
+          TARGET_URL: https://getdrydock.com
+          TARGET_LABEL: Nuclei (getdrydock.com)
+        run: bash scripts/dast-vercel-challenge-probe.sh
+
       - name: Create Nuclei report directory
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         run: mkdir -p artifacts/dast
 
       - name: Run Nuclei scan
         id: nuclei_scan
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         continue-on-error: true
         uses: projectdiscovery/nuclei-action@cc153d0541e1adf8a42bbe31c0a4fb2376147538  # v3.1.1
         with:
@@ -187,16 +211,53 @@ jobs:
             -type http
             -json-export artifacts/dast/nuclei-report.json
             -sarif-export artifacts/dast/nuclei-report.sarif
+            -store-resp
+            -store-resp-dir artifacts/dast/nuclei-responses
             -silent
 
+      # The preflight only probes once, before the scan. A firewall that lets
+      # that request through and then challenges Nuclei's traffic leaves an
+      # empty report the gate can't tell from "scanned clean". Two checks cover
+      # it: probe again here, and the gate counts challenged responses in the
+      # responses Nuclei stored during the scan (-store-resp), which catches a
+      # challenge that has already lifted by the time this probe runs.
+      - name: Post-scan, re-check for Vercel firewall challenge
+        id: postscan
+        if: always() && steps.preflight.outputs.challenged != 'true'
+        env:
+          TARGET_URL: https://getdrydock.com
+          TARGET_LABEL: Nuclei (getdrydock.com)
+          PROBE_PHASE: postscan
+        run: bash scripts/dast-vercel-challenge-probe.sh
+
       - name: Enforce Nuclei severity gate (medium+)
-        if: always()
+        id: nuclei_gate
+        if: always() && steps.preflight.outputs.challenged != 'true'
         env:
           SCAN_OUTCOME: ${{ steps.nuclei_scan.outcome }}
+          POSTSCAN_CHALLENGED: ${{ steps.postscan.outputs.challenged }}
         run: |
           set -euo pipefail
 
           report="artifacts/dast/nuclei-report.json"
+
+          if [ "${POSTSCAN_CHALLENGED}" = "true" ]; then
+            echo "The Vercel firewall is challenging getdrydock.com, so this scan may have hit challenge pages and an empty report is not a clean result."
+            echo "challenged=true" >> "${GITHUB_OUTPUT}"
+            exit 1
+          fi
+
+          responses_dir="artifacts/dast/nuclei-responses"
+          if [ -d "${responses_dir}" ]; then
+            total_responses="$({ grep -rhE '^\[.*\] Dumped HTTP response' "${responses_dir}" || true; } | wc -l | tr -d '[:space:]')"
+            challenged_responses="$({ grep -rhiE '^(HTTP/[0-9.]+ 429|x-vercel-mitigated: *challenge)' "${responses_dir}" || true; } | wc -l | tr -d '[:space:]')"
+            echo "Nuclei responses stored: ${total_responses}, challenged (429 or x-vercel-mitigated): ${challenged_responses}"
+            if [ "${challenged_responses}" -gt 0 ]; then
+              echo "The Vercel firewall challenged Nuclei's traffic during the scan, so the report does not reflect the site and an empty report is not a clean result."
+              echo "challenged=true" >> "${GITHUB_OUTPUT}"
+              exit 1
+            fi
+          fi
 
           if [ ! -f "${report}" ]; then
             echo "Nuclei did not produce a JSON report."
@@ -229,9 +290,12 @@ jobs:
             exit 1
           fi
 
+      # A challenged scan leaves an empty or partial report. Uploading it under
+      # this category would make code scanning auto-close every open Nuclei
+      # alert, so the gate's challenged flag keeps both SARIF steps off.
       - name: Prepare Nuclei SARIF report
         id: nuclei_sarif
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true' && steps.nuclei_gate.outputs.challenged != 'true'
         env:
           SCAN_OUTCOME: ${{ steps.nuclei_scan.outcome }}
         run: |
@@ -279,14 +343,14 @@ jobs:
           echo "upload=true" >> "${GITHUB_OUTPUT}"
 
       - name: Upload Nuclei SARIF to code scanning
-        if: always() && steps.nuclei_sarif.outputs.upload == 'true'
+        if: always() && steps.preflight.outputs.challenged != 'true' && steps.nuclei_gate.outputs.challenged != 'true' && steps.nuclei_sarif.outputs.upload == 'true'
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           sarif_file: artifacts/dast/nuclei-report.sarif
           category: nuclei-web-getdrydock
 
       - name: Upload Nuclei reports
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dast-nuclei-getdrydock-report-${{ github.run_id }}-${{ github.run_attempt }}
@@ -297,7 +361,7 @@ jobs:
           retention-days: 30
 
       - name: Summarize Nuclei findings
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         run: |
           set -uo pipefail
 
@@ -374,7 +438,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Preflight, detect Vercel firewall challenge
+        id: preflight
+        env:
+          TARGET_URL: https://demo.getdrydock.com
+          TARGET_LABEL: ZAP baseline (demo.getdrydock.com)
+        run: bash scripts/dast-vercel-challenge-probe.sh
+
       - name: Run ZAP baseline scan
+        if: steps.preflight.outputs.challenged != 'true'
         uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25  # v0.15.0
         with:
           target: https://demo.getdrydock.com
@@ -382,23 +454,27 @@ jobs:
           rules_file_name: .zap/rules-public-site.tsv
           allow_issue_writing: false
           fail_action: true
+          # Same spider throttle as the full scan above. The baseline has no
+          # active scan, so there is no scanner.* setting to apply.
+          cmd_options: >-
+            -z "-config spider.thread=2"
 
       - name: Convert ZAP JSON report to SARIF
-        if: always() && hashFiles('report_json.json') != ''
+        if: always() && steps.preflight.outputs.challenged != 'true' && hashFiles('report_json.json') != ''
         run: |
           node scripts/zap-json-to-sarif.mjs \
             --input=report_json.json \
             --output=artifacts/zap/zap-web-demo-baseline.sarif
 
       - name: Upload ZAP SARIF
-        if: always() && hashFiles('artifacts/zap/zap-web-demo-baseline.sarif') != ''
+        if: always() && steps.preflight.outputs.challenged != 'true' && hashFiles('artifacts/zap/zap-web-demo-baseline.sarif') != ''
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           sarif_file: artifacts/zap/zap-web-demo-baseline.sarif
           category: zap-web-demo-baseline
 
       - name: Upload ZAP HTML report
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dast-zap-demo-html-${{ github.run_id }}-${{ github.run_attempt }}
@@ -407,7 +483,7 @@ jobs:
           retention-days: 30
 
       - name: Summarize ZAP findings
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         run: |
           set -uo pipefail
 
