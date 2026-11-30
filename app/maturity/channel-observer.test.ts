@@ -637,6 +637,66 @@ describe('maturity/channel-observer lag semantics', () => {
     expect(quiet.result).not.toHaveProperty('publishedAtTrusted');
   });
 
+  test('an unconfirmed probe for an own digest the history never saw still drops the head dates and holds', async () => {
+    const day = (n: number) => new Date(T0 + n * DAY).toISOString();
+    const policy = {
+      maturitySkipReleases: 2,
+      maturityMinAgeDays: 3,
+      maturityReleaseFallbackDays: 5,
+    };
+    const image = {
+      created: day(0),
+      digest: { watch: true, repo: 'sha256:cold', value: 'sha256:cold' },
+    };
+    // The history only ever sees d1..d6, never the digest the container runs.
+    for (let n = 1; n <= 6; n += 1) {
+      await scan(`sha256:d${n}`, 'sha256:cold', T0 + n * DAY, {
+        image,
+        updatePolicy: policy,
+        result: { digest: `sha256:d${n}`, created: day(n) },
+        updateDetectedAt: day(1),
+      });
+    }
+
+    const held = await scan(
+      'sha256:d6',
+      'sha256:cold',
+      T0 + 9 * DAY,
+      {
+        image,
+        updatePolicy: policy,
+        result: {
+          digest: 'sha256:d6',
+          created: day(6),
+          indexDigest: 'sha256:idx6',
+          softwareVersion: '6.0.0',
+          publishedAt: day(6),
+          publishedAtTrusted: true,
+        },
+        updateDetectedAt: day(1),
+      },
+      { probeManifest: vi.fn().mockRejectedValue(new Error('Request failed with status code 429')) },
+    );
+
+    expect(held.result?.digest).toBe('sha256:cold');
+    expect(held.result?.noUpdateReason).toContain('could not be confirmed');
+    expect(held.result).not.toHaveProperty('created');
+    expect(held.result).not.toHaveProperty('indexDigest');
+    expect(held.result).not.toHaveProperty('softwareVersion');
+    expect(held.result).not.toHaveProperty('publishedAt');
+    expect(held.result).not.toHaveProperty('publishedAtTrusted');
+    expect(held.updateAvailable).toBe(false);
+    expect(
+      new Docker().getNewImageFullName(
+        {
+          getImageFullName: (img: Container['image'], tagOrDigest: string) =>
+            buildImageReference(img.registry.url, img.name, tagOrDigest),
+        },
+        held,
+      ),
+    ).not.toContain('sha256:d6');
+  });
+
   test('a failed probe with no known own digest still falls back to the head under the hold gates', async () => {
     const noValueImage = { digest: { watch: true, repo: 'sha256:d0' } };
     const policy = {
