@@ -908,7 +908,7 @@ export const openApiPaths = {
       responses: {
         200: jsonResponse('Preferences payload', { $ref: '#/components/schemas/Preferences' }),
         401: errorResponse('Authentication required'),
-        403: errorResponse('Sync is not available in anonymous mode'),
+        403: errorResponse('Sync is not available in anonymous mode or to API keys'),
       },
     },
     patch: {
@@ -940,7 +940,7 @@ export const openApiPaths = {
         200: jsonResponse('Updated preferences', { $ref: '#/components/schemas/Preferences' }),
         400: errorResponse('Invalid preferences payload'),
         401: errorResponse('Authentication required'),
-        403: errorResponse('Sync is not available in anonymous mode'),
+        403: errorResponse('Sync is not available in anonymous mode or to API keys'),
         409: errorResponse(
           'Either PREFERENCES_API_VERSION_MISMATCH (apiVersion !== supported version) or PREFERENCES_REVISION_STALE (revision is behind the stored document; body carries currentRevision, re-fetch, merge and retry)',
         ),

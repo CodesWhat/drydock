@@ -99,6 +99,47 @@ describe('preferences router', () => {
     expect(getStored).not.toHaveBeenCalled();
   });
 
+  it.each([{ scopes: ['read'] }, { scopes: ['read', 'admin'] }])(
+    'does not let an API key named after a user read that user record',
+    ({ scopes }) => {
+      const res = createMockResponse();
+      handler('get')(
+        {
+          principal: {
+            kind: 'api-key',
+            username: 'alice',
+            keyId: 'abc123def456',
+            scopes,
+            parentKeyId: null,
+          },
+        },
+        res,
+      );
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(getStored).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not let an admin API key named after a user replace that user record', () => {
+    const res = createMockResponse();
+    handler('patch')(
+      {
+        principal: {
+          kind: 'api-key',
+          username: 'alice',
+          keyId: 'abc123def456',
+          scopes: ['admin'],
+          parentKeyId: null,
+        },
+        body: { apiVersion: 1, schemaVersion: 11, preferences: { theme: 'pwned' } },
+      },
+      res,
+    );
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(replaceStored).not.toHaveBeenCalled();
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
   it('replaces preferences, broadcasts, and returns an OpenAPI-valid response', () => {
     const res = createMockResponse();
     const body = { apiVersion: 1, schemaVersion: 11, preferences: record.preferences };

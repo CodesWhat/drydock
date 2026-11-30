@@ -141,7 +141,7 @@ Each key gets its own rate-limit bucket, keyed on the key rather than the client
 
 That holds for the pre-authentication IP limit too. It runs before anything has verified the credential, so it splits its bucket on the key id in the header alone — but only when the id is one this instance issued. A made-up id falls back to the address bucket, so a spray is charged as one caller rather than handed a fresh budget per request.
 
-Failed key authentications are capped separately, at 30 a minute per client address, answered with `429`. Successful requests are never charged, so a working integration can't be throttled by it no matter how often it polls.
+Failed key authentications are capped separately, at 30 a minute per client address, answered with `429`. Successful requests are never charged, and once an address has spent its budget only credentials that fail to verify are refused. A working integration sharing an address with a misconfigured client keeps working, no matter how often it polls.
 
 Set a per-key ceiling when you create the key to give a chatty integration less room than the server-wide limit. Leave it unset and the global limit applies.
 
