@@ -25,7 +25,7 @@ import {
 } from '../store/audit-actor.js';
 import { getAuditActorForRequest, getAuditRoleForRequest } from './audit-actor.js';
 import { recordAuditEvent } from './audit-events.js';
-import { shouldAuditWithinWindow, throttleRouteOf } from './audit-throttle.js';
+import { shouldAuditWithinWindow, trackThrottleRoute } from './audit-throttle.js';
 
 const log = logger.child({ component: 'request-failure-audit' });
 
@@ -37,10 +37,10 @@ function targetOf(req: Request): string {
   return `${req.method} ${sanitizeLogParam(path)}`;
 }
 
-function recordFailedRequest(req: Request, statusCode: number): void {
+function recordFailedRequest(req: Request, statusCode: number, routeKey: string): void {
   const actor = getAuditActorForRequest(req);
   const target = targetOf(req);
-  if (!shouldAuditWithinWindow(`failed\u0000${actor ?? ''}\u0000${throttleRouteOf(req)}`)) {
+  if (!shouldAuditWithinWindow(`failed\u0000${actor ?? ''}\u0000${routeKey}`)) {
     return;
   }
   const role = getAuditRoleForRequest(req);
@@ -71,20 +71,39 @@ export function auditFailedMutations(req: Request, res: Response, next: NextFunc
     return;
   }
   const scope: AuditRequestScope = { errorRows: 0 };
+  const routeKey = trackThrottleRoute(req);
   let settled = false;
-  // `close` fires after `finish` on a normal response, and on its own when the
-  // connection is torn down first, so listening to both covers a client or proxy
-  // that hangs up on a response that already ended in a 5xx.
   const settle = () => {
     if (settled) {
       return;
     }
     settled = true;
     if (res.statusCode >= 500 && scope.errorRows === 0) {
-      recordFailedRequest(req, res.statusCode);
+      recordFailedRequest(req, res.statusCode, routeKey());
     }
   };
   res.once('finish', settle);
-  res.once('close', settle);
+  // `close` fires after `finish` on a normal response. It fires on its own when
+  // the client or a proxy hangs up first, and Node never emits `finish` for a
+  // response ended after that. A 5xx already set is settled at once. Otherwise
+  // the handler is still running, so settle when it ends the response, by which
+  // point a thrown error has been turned into its 500.
+  res.once('close', () => {
+    if (settled) {
+      return;
+    }
+    if (res.statusCode >= 500 || typeof res.end !== 'function') {
+      settle();
+      return;
+    }
+    const end = res.end;
+    res.end = function patchedEnd(this: Response, ...args: unknown[]) {
+      try {
+        return (end as (...a: unknown[]) => Response).apply(this, args);
+      } finally {
+        settle();
+      }
+    } as typeof res.end;
+  });
   runWithAuditRequestScope(scope, next);
 }

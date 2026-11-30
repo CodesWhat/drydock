@@ -24,8 +24,18 @@ function fakeRequest(overrides: Record<string, unknown> = {}): Request {
 }
 
 function fakeResponse(): Response & EventEmitter {
-  return Object.assign(new EventEmitter(), { statusCode: 200 }) as unknown as Response &
-    EventEmitter;
+  return Object.assign(new EventEmitter(), {
+    statusCode: 200,
+    end: vi.fn(),
+  }) as unknown as Response & EventEmitter;
+}
+
+/** Plays what the router does: set the matched route while inside its mount, then restore the mount. */
+function matchRoute(req: Request, baseUrl: string, path: string): void {
+  const record = req as unknown as { baseUrl?: string; route?: unknown };
+  record.baseUrl = baseUrl;
+  record.route = { path };
+  record.baseUrl = '';
 }
 
 function serve(
@@ -162,6 +172,79 @@ describe('auditFailedMutations', () => {
     serve(fakeRequest({ baseUrl: '/api/v1', originalUrl: '/api/v1/a' }), fakeResponse(), 500);
     serve(fakeRequest({ baseUrl: '/api/v1', originalUrl: '/api/v1/b' }), fakeResponse(), 500);
     expect(mockRecordAuditEvent).toHaveBeenCalledTimes(1);
+  });
+
+  test('keys the throttle on the mount the route matched in, even after the router restores it', () => {
+    const first = fakeRequest({ method: 'DELETE', originalUrl: '/api/v1/groups/x' });
+    const res1 = fakeResponse();
+    auditFailedMutations(first, res1, () => matchRoute(first, '/api/v1/groups', '/:id'));
+    res1.statusCode = 500;
+    res1.emit('finish');
+
+    const second = fakeRequest({ method: 'DELETE', originalUrl: '/api/v1/silences/y' });
+    const res2 = fakeResponse();
+    auditFailedMutations(second, res2, () => matchRoute(second, '/api/v1/silences', '/:id'));
+    res2.statusCode = 500;
+    res2.emit('finish');
+
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(2);
+
+    // Same mount and pattern with another id is still one slot.
+    const third = fakeRequest({ method: 'DELETE', originalUrl: '/api/v1/groups/z' });
+    const res3 = fakeResponse();
+    auditFailedMutations(third, res3, () => matchRoute(third, '/api/v1/groups', '/:id'));
+    res3.statusCode = 500;
+    res3.emit('finish');
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(2);
+  });
+
+  test('writes a row when the client hangs up first and the handler then fails', () => {
+    const res = fakeResponse();
+    auditFailedMutations(fakeRequest(), res, vi.fn());
+    res.emit('close');
+    expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+
+    res.statusCode = 500;
+    res.end();
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(1);
+    expect(mockRecordAuditEvent.mock.calls[0][0].details).toMatch(/status=500$/);
+  });
+
+  test('writes one row when end is called more than once after the client hung up', () => {
+    const res = fakeResponse();
+    auditFailedMutations(fakeRequest(), res, vi.fn());
+    res.emit('close');
+    res.statusCode = 500;
+    res.end();
+    res.end();
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not audit a handler that succeeds after the client hung up', () => {
+    const res = fakeResponse();
+    auditFailedMutations(fakeRequest(), res, vi.fn());
+    res.emit('close');
+    res.statusCode = 200;
+    res.end();
+    expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  test('keeps the original end behavior and result when it wraps end after a close', () => {
+    const res = fakeResponse();
+    const originalEnd = res.end as unknown as ReturnType<typeof vi.fn>;
+    originalEnd.mockReturnValue('ended');
+    auditFailedMutations(fakeRequest(), res, vi.fn());
+    res.emit('close');
+    expect(res.end('body')).toBe('ended');
+    expect(originalEnd).toHaveBeenCalledWith('body');
+  });
+
+  test('does not wrap end when the response object has none', () => {
+    const res = fakeResponse();
+    (res as unknown as { end?: unknown }).end = undefined;
+    auditFailedMutations(fakeRequest(), res, vi.fn());
+    expect(() => res.emit('close')).not.toThrow();
+    expect(mockRecordAuditEvent).not.toHaveBeenCalled();
   });
 
   test('writes the row when the connection closes before the response finishes', () => {

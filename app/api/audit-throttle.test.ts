@@ -3,6 +3,7 @@ import {
   _resetAuditThrottleForTests,
   shouldAuditWithinWindow,
   throttleRouteOf,
+  trackThrottleRoute,
 } from './audit-throttle.js';
 
 describe('shouldAuditWithinWindow', () => {
@@ -65,5 +66,25 @@ describe('throttleRouteOf', () => {
 
   test('ignores a non-string route path', () => {
     expect(throttleRouteOf({ method: 'POST', route: { path: /x/ } })).toBe('POST ');
+  });
+});
+
+describe('trackThrottleRoute', () => {
+  test('keeps the mount the route was matched in after the router restores it', () => {
+    const req: { method: string; baseUrl: string; route?: { path: string } } = {
+      method: 'DELETE',
+      baseUrl: '',
+    };
+    const keyOf = trackThrottleRoute(req);
+    req.baseUrl = '/api/v1/groups';
+    req.route = { path: '/:id' };
+    req.baseUrl = '';
+    expect(keyOf()).toBe('DELETE /api/v1/groups/:id');
+    expect(req.route).toEqual({ path: '/:id' });
+  });
+
+  test('uses what the request already carried when nothing is matched later', () => {
+    const req = { method: 'POST', baseUrl: '/api/v1', route: { path: '/x' } };
+    expect(trackThrottleRoute(req)()).toBe('POST /api/v1/x');
   });
 });

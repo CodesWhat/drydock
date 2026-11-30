@@ -32,6 +32,8 @@ const PEOPLE: Record<string, { username: string; role: string }> = {
   otto: { username: 'otto', role: 'operator' },
 };
 
+let slowRelease: Promise<void> = Promise.resolve();
+
 function createTestApp(): Application {
   const app = express();
   app.use(express.json());
@@ -71,6 +73,19 @@ function createTestApp(): Application {
     throw new Error('boom');
   });
   app.use('/items', nested);
+  // Two routers with the same route pattern, both of which throw.
+  for (const mount of ['/groups', '/silences']) {
+    const router = express.Router();
+    router.delete('/:id', () => {
+      throw new Error('boom');
+    });
+    app.use(mount, router);
+  }
+  // Waits for the test to release it, then throws, so a client can hang up first.
+  app.post('/slow-failure', async () => {
+    await slowRelease;
+    throw new Error('boom');
+  });
   app.post('/bad-input', (_req: Request, res: ExpressResponse) => {
     res.status(400).json({ error: 'nope' });
   });
@@ -364,6 +379,46 @@ describe('audit log over HTTP', () => {
       await send('POST', '/items/b2/update', asOtto);
       await send('POST', '/items/c3/update', asOtto);
       expect(rows('request-failed')).toHaveLength(1);
+    });
+
+    test('failures on different mounts that share a route pattern each get a row', async () => {
+      await send('DELETE', '/groups/x', asOtto);
+      await send('DELETE', '/silences/y', asOtto);
+      await send('DELETE', '/silences/z', asOtto);
+      expect(
+        rows('request-failed')
+          .map((entry) => entry.details)
+          .sort(),
+      ).toEqual(['DELETE /groups/x; status=500', 'DELETE /silences/y; status=500']);
+    });
+
+    test('a client that hangs up before the handler fails still gets the failure audited', async () => {
+      let release: () => void = () => undefined;
+      slowRelease = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const closed = new Promise<void>((resolve) => {
+        const request = http.request(
+          url('/slow-failure'),
+          { method: 'POST', headers: asOtto },
+          () => undefined,
+        );
+        request.on('error', () => resolve());
+        request.end();
+        setTimeout(() => {
+          request.destroy();
+          resolve();
+        }, 50);
+      });
+      await closed;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      release();
+      for (let i = 0; i < 50 && rows('request-failed').length === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(rows('request-failed')).toEqual([
+        expect.objectContaining({ details: 'POST /slow-failure; status=500' }),
+      ]);
     });
 
     test('cross-site refusals aimed at made-up paths share one throttle slot', async () => {

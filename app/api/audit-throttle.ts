@@ -29,6 +29,32 @@ export function throttleRouteOf(req: RouteLike): string {
   return `${method} ${mount}${pattern}`;
 }
 
+/**
+ * Follows the route a request matches as it goes through the routers, and
+ * returns a function that gives its throttle key at any later point.
+ *
+ * Reading `baseUrl` and `route` when the response finishes isn't enough: when a
+ * handler throws, the error reaches the global handler after the router has put
+ * `baseUrl` back to the outer mount while `route` still holds the inner route,
+ * so every `DELETE /:id` in the API would share one key. The router assigns
+ * `req.route` while `baseUrl` is still the mount the route matched in, so the
+ * mount is captured on that assignment.
+ */
+export function trackThrottleRoute(req: RouteLike): () => string {
+  let route = req.route;
+  let baseUrl = req.baseUrl;
+  Object.defineProperty(req, 'route', {
+    configurable: true,
+    enumerable: true,
+    get: () => route,
+    set: (matched: RouteLike['route']) => {
+      route = matched;
+      baseUrl = req.baseUrl;
+    },
+  });
+  return () => throttleRouteOf({ method: req.method, baseUrl, route });
+}
+
 const lastAuditedAt = new Map<string, number>();
 
 /**
