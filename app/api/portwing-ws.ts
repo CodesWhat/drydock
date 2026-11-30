@@ -41,7 +41,6 @@ import {
 } from './portwing-enrollment.js';
 import {
   getClientRateLimitKey,
-  getDefaultRateLimitKey,
   isOriginAllowed,
   isSecureUpgradeRequest,
   type UpgradeRequest,
@@ -316,6 +315,7 @@ export function clearNonceCacheForTesting(): void {
   }
   stopEnrollmentExpirySweeper();
   resetEnrollmentLimiterForTesting();
+  helloFailureBudgets.clear();
 }
 
 /** Exposed for tests to reset the live-session registry. */
@@ -462,6 +462,78 @@ function sendErrorAndClose(
     // best effort
   }
   ws.close(closeCode, code);
+}
+
+/**
+ * Failed-hello budget, per client address, per window.
+ *
+ * The pre-upgrade limiter only counts connections. This is the other half:
+ * parse errors, unknown keys and bad signatures are charged to the address that
+ * sent them, and once an address has spent its budget those failures close as
+ * rate-limited. The budget never refuses an upgrade or a hello that verifies,
+ * so one address spamming bad frames cannot lock out an agent behind the same
+ * NAT or proxy.
+ */
+const PORTWING_HELLO_FAILURE_WINDOW_MS = 60 * 1000;
+export const PORTWING_HELLO_MAX_FAILURES_PER_ADDRESS = 30;
+const HELLO_FAILURE_ADDRESS_LIMIT = 1000;
+
+const helloFailureBudgets = new Map<string, { windowStartedAtMs: number; failures: number }>();
+
+function isHelloFailureBudgetSpent(clientKey: string, nowMs: number): boolean {
+  const budget = helloFailureBudgets.get(clientKey);
+  if (
+    budget === undefined ||
+    nowMs - budget.windowStartedAtMs >= PORTWING_HELLO_FAILURE_WINDOW_MS
+  ) {
+    return false;
+  }
+  return budget.failures >= PORTWING_HELLO_MAX_FAILURES_PER_ADDRESS;
+}
+
+function chargeHelloFailure(clientKey: string, nowMs: number): void {
+  const budget = helloFailureBudgets.get(clientKey);
+  if (budget !== undefined && nowMs - budget.windowStartedAtMs < PORTWING_HELLO_FAILURE_WINDOW_MS) {
+    budget.failures += 1;
+    return;
+  }
+  if (helloFailureBudgets.size >= HELLO_FAILURE_ADDRESS_LIMIT) {
+    for (const [key, entry] of helloFailureBudgets) {
+      if (nowMs - entry.windowStartedAtMs >= PORTWING_HELLO_FAILURE_WINDOW_MS) {
+        helloFailureBudgets.delete(key);
+      }
+    }
+    // Still full of live windows: drop the oldest. Re-inserting below keeps
+    // Map order oldest-first.
+    while (helloFailureBudgets.size >= HELLO_FAILURE_ADDRESS_LIMIT) {
+      const oldest = helloFailureBudgets.keys().next().value as string;
+      helloFailureBudgets.delete(oldest);
+    }
+  }
+  helloFailureBudgets.delete(clientKey);
+  helloFailureBudgets.set(clientKey, { windowStartedAtMs: nowMs, failures: 1 });
+}
+
+/**
+ * Close a hello that failed authentication-shaped checks (parse-error,
+ * unknown-key, bad-signature) and charge it to the sender's address. A spent
+ * address gets a rate-limited close instead of the specific code.
+ */
+function rejectUnauthenticatedHello(
+  ws: WebSocketLike,
+  context: ConnectionContext,
+  code: string,
+  message: string,
+  closeCode: number,
+): void {
+  const nowMs = Date.now();
+  const spent = isHelloFailureBudgetSpent(context.clientKey, nowMs);
+  chargeHelloFailure(context.clientKey, nowMs);
+  if (spent) {
+    sendErrorAndClose(ws, 'rate-limited', 'Too many failed hello attempts', 1008);
+    return;
+  }
+  sendErrorAndClose(ws, code, message, closeCode);
 }
 
 // Server version reported in the welcome frame — the canonical getVersion()
@@ -613,7 +685,8 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
       }
 
       // Step 3: Rate limit
-      if (isRateLimited(getDefaultRateLimitKey(request as UpgradeRequest))) {
+      const clientKey = getClientRateLimitKey(request as UpgradeRequest, serverConfiguration);
+      if (isRateLimited(clientKey)) {
         writeUpgradeError(socket, 429, 'Too Many Requests');
         return;
       }
@@ -622,7 +695,7 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
       webSocketServer.handleUpgrade(request, socket, head, (ws: WebSocketLike) => {
         handleConnection(ws, getAgentKeys, serverConfiguration, {
           secure: isSecureUpgradeRequest(request, serverConfiguration),
-          clientKey: getClientRateLimitKey(request as UpgradeRequest, serverConfiguration),
+          clientKey,
         });
       });
     },
@@ -679,7 +752,7 @@ async function processHello(
   try {
     envelope = JSON.parse(String(raw)) as { type?: unknown; data?: Record<string, unknown> };
   } catch {
-    sendErrorAndClose(ws, 'parse-error', 'Failed to parse hello frame', 1008);
+    rejectUnauthenticatedHello(ws, context, 'parse-error', 'Failed to parse hello frame', 1008);
     return;
   }
 
@@ -691,7 +764,7 @@ async function processHello(
 
   const data = envelope.data;
   if (!data || typeof data !== 'object') {
-    sendErrorAndClose(ws, 'parse-error', 'Missing hello data', 1008);
+    rejectUnauthenticatedHello(ws, context, 'parse-error', 'Missing hello data', 1008);
     return;
   }
 
@@ -706,7 +779,7 @@ async function processHello(
     hello.agentId.length > 64 ||
     !/^[a-zA-Z0-9_-]+$/.test(hello.agentId)
   ) {
-    sendErrorAndClose(ws, 'parse-error', 'Invalid agentId', 1008);
+    rejectUnauthenticatedHello(ws, context, 'parse-error', 'Invalid agentId', 1008);
     return;
   }
 
@@ -802,7 +875,13 @@ async function processHello(
   // Ed25519 base64url signatures are exactly 86 chars; 200 is a generous ceiling.
   // This prevents a large Buffer.from() allocation from attacker-controlled input.
   if (signature.length > 200) {
-    sendErrorAndClose(ws, 'bad-signature', 'Ed25519 signature verification failed', 1008);
+    rejectUnauthenticatedHello(
+      ws,
+      context,
+      'bad-signature',
+      'Ed25519 signature verification failed',
+      1008,
+    );
     return;
   }
 
@@ -810,7 +889,7 @@ async function processHello(
   // keyId must be exactly 16 lowercase hex chars; reject anything else to prevent
   // log injection, arbitrary-length DB queries, and key-oracle probing.
   if (!KEY_ID_PATTERN.test(pubKeyId)) {
-    sendErrorAndClose(ws, 'unknown-key', 'Unknown or revoked key', 1008);
+    rejectUnauthenticatedHello(ws, context, 'unknown-key', 'Unknown or revoked key', 1008);
     return;
   }
 
@@ -843,7 +922,7 @@ async function processHello(
     keyRecord = keyStore.getKey(pubKeyId);
   }
   if (!keyRecord) {
-    sendErrorAndClose(ws, 'unknown-key', 'Unknown or revoked key', 1008);
+    rejectUnauthenticatedHello(ws, context, 'unknown-key', 'Unknown or revoked key', 1008);
     return;
   }
 
@@ -897,7 +976,13 @@ async function processHello(
   }
 
   if (!signatureOk) {
-    sendErrorAndClose(ws, 'bad-signature', 'Ed25519 signature verification failed', 1008);
+    rejectUnauthenticatedHello(
+      ws,
+      context,
+      'bad-signature',
+      'Ed25519 signature verification failed',
+      1008,
+    );
     return;
   }
 
