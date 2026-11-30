@@ -131,12 +131,16 @@ describe('publish-crowdin.sh branch handling', () => {
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_SYSTEM: '/dev/null',
   };
+  // Git hooks export GIT_DIR and friends; drop them so the fixtures use their own repos.
+  const baseEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
+  );
   const tempDirs: string[] = [];
 
   function git(cwd: string, ...args: string[]): string {
     return execFileSync('git', args, {
       cwd,
-      env: { ...process.env, ...gitEnv },
+      env: { ...baseEnv, ...gitEnv },
       encoding: 'utf8',
     }).trim();
   }
@@ -175,7 +179,7 @@ describe('publish-crowdin.sh branch handling', () => {
     return spawnSync('bash', [publishScript], {
       cwd: fixture.work,
       env: {
-        ...process.env,
+        ...baseEnv,
         ...gitEnv,
         PATH: `${fixture.bin}:${process.env.PATH}`,
         BASE_BRANCH: 'dev/v1.9',
