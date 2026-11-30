@@ -269,6 +269,13 @@ export function isFileSourcedContainer(container: { id?: unknown } | undefined |
   return typeof container?.id === 'string' && container.id.startsWith(FILE_CONTAINER_ID_PREFIX);
 }
 
+/** The candidate digest an operator approved from the approval queue (see `Container.approvedDigest`). */
+export interface ApprovedDigest {
+  digest: string;
+  /** Digest of the manifest list the platform digest was picked from. */
+  indexDigest?: string;
+}
+
 export interface Container {
   id: string;
   name: string;
@@ -338,6 +345,12 @@ export interface Container {
   updateAge?: number;
   updateMaturityLevel?: 'hot' | 'mature' | 'established';
   updateOperation?: ContainerUpdateOperationState;
+  /**
+   * Transient, never stored: the digest an operator approved from the approval queue, attached
+   * to the in-flight copy that is dispatched. The pull is by tag, so the post-pull check binds
+   * the install to this digest. Absent for a tag-only approval and every other update path.
+   */
+  approvedDigest?: ApprovedDigest;
   updateEligibility?: import('./update-eligibility.js').UpdateEligibility;
   // Attached by the container API only, never persisted: state of the optional background
   // download of this container's held update candidate (absent means none).

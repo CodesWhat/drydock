@@ -748,6 +748,64 @@ describe('POST /:id/approve', () => {
     expect(body).toStrictEqual({ message: 'Container update accepted', operationId: 'op-1' });
   });
 
+  describe('digest-backed approvals', () => {
+    const DIGEST = `sha256:${'a'.repeat(64)}`;
+    const INDEX_DIGEST = `sha256:${'c'.repeat(64)}`;
+
+    test('binds the approved digest to the dispatched update', async () => {
+      mockGetApprovalById.mockReturnValue(createRecord({ candidateRef: DIGEST }));
+      mockGetContainer.mockReturnValue(
+        createContainer({ result: { tag: '1.2.4', digest: DIGEST } } as Partial<Container>),
+      );
+
+      await callDecision('/:id/approve');
+
+      expect(mockRequestContainerUpdate).toHaveBeenCalledTimes(1);
+      expect(mockRequestContainerUpdate.mock.calls[0][0]).toMatchObject({
+        id: 'container-1',
+        approvedDigest: { digest: DIGEST },
+      });
+    });
+
+    test('carries the manifest list digest of a multi-arch candidate', async () => {
+      mockGetApprovalById.mockReturnValue(createRecord({ candidateRef: DIGEST }));
+      mockGetContainer.mockReturnValue(
+        createContainer({
+          result: { tag: '1.2.4', digest: DIGEST, indexDigest: INDEX_DIGEST },
+        } as Partial<Container>),
+      );
+
+      await callDecision('/:id/approve');
+
+      expect(mockRequestContainerUpdate.mock.calls[0][0].approvedDigest).toStrictEqual({
+        digest: DIGEST,
+        indexDigest: INDEX_DIGEST,
+      });
+    });
+
+    test('does not bind a tag-only row, which approved a tag and no digest', async () => {
+      mockGetApprovalById.mockReturnValue(createRecord());
+      mockGetContainer.mockReturnValue(
+        createContainer({ result: { tag: '1.2.4', digest: DIGEST } } as Partial<Container>),
+      );
+
+      await callDecision('/:id/approve');
+
+      expect(mockRequestContainerUpdate.mock.calls[0][0]).not.toHaveProperty('approvedDigest');
+    });
+
+    test('does not bind a row whose digest is only a tag standing in for one', async () => {
+      mockGetApprovalById.mockReturnValue(createRecord({ candidateRef: 'sha256:abc' }));
+      mockGetContainer.mockReturnValue(
+        createContainer({ result: { tag: '1.2.4', digest: 'sha256:abc' } } as Partial<Container>),
+      );
+
+      await callDecision('/:id/approve');
+
+      expect(mockRequestContainerUpdate.mock.calls[0][0]).not.toHaveProperty('approvedDigest');
+    });
+  });
+
   test('reserves the row before it dispatches anything', async () => {
     let reservedBeforeDispatch = false;
     mockRequestContainerUpdate.mockImplementation(() => {

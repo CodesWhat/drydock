@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- An update approved from the approval queue is now held to the digest that was approved. The update pulls by tag, so a publisher who moved the tag after approval could get different content installed than the operator saw. Drydock now compares the pulled digest with the approved one, accepting the platform digest or the manifest list digest of a multi-arch image, and aborts the install with an audit entry before the running container is touched when they differ. A tag-only approval is unchanged, and containers on remote agents don't carry the approved digest yet.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

@@ -50,6 +50,7 @@ import { sleep } from '../../../util/sleep.js';
 import { getDockerWatcherSourceKey } from '../../../watchers/providers/docker/container-init.js';
 import { runHook } from '../../hooks/HookRunner.js';
 import Trigger, { type TriggerConfiguration } from '../Trigger.js';
+import { assertApprovedDigest } from './approved-digest-guard.js';
 import ContainerRuntimeConfigManager from './ContainerRuntimeConfigManager.js';
 import ContainerUpdateExecutor from './ContainerUpdateExecutor.js';
 import { syncComposeFileTag } from './compose-file-sync.js';
@@ -2381,6 +2382,8 @@ class Docker<
     );
     // A fast-laned update qualified one candidate digest but pulls by tag.
     assertFastLaneDigest(container, outcome.imageIdentity, options !== undefined);
+    // An approval that named a digest holds the install to that digest, whatever the tag is now.
+    assertApprovedDigest(container, outcome.imageIdentity, options !== undefined);
     return outcome;
   }
 

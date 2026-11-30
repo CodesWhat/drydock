@@ -50,11 +50,12 @@ import {
   isSameApprovalCandidate,
 } from '../model/approval.js';
 import type { AuditEntry } from '../model/audit.js';
-import type { Container } from '../model/container.js';
+import type { ApprovedDigest, Container } from '../model/container.js';
 import { daysToMs } from '../model/maturity-policy.js';
 import { isRejectScope, type RejectScope } from '../model/skip-scope.js';
 import { computeUpdateEligibility, getSoftBlockers } from '../model/update-eligibility.js';
 import * as registry from '../registry/index.js';
+import { isImmutableDigest } from '../security/digest.js';
 import {
   type ApprovalPatch,
   type ApprovalStatusFilter,
@@ -500,6 +501,28 @@ function reserveApproval(
   return { previous, record: transition.record, container };
 }
 
+/**
+ * The digest an approval binds the dispatched update to. A row that names a digest was
+ * approved against that content, and reserving it already refused any container whose live
+ * digest differs, so the live digest is the approved one here. The update still pulls by tag,
+ * so this travels with the dispatch for the post-pull check to hold the install to it. A
+ * tag-only row (minted while the digest lookup failed) approved a tag and has nothing to
+ * bind, and a ref that is only a tag standing in for a digest is mutable, so neither binds.
+ * @param record
+ * @param container
+ */
+function resolveApprovedDigest(
+  record: ApprovalRecord,
+  container: Container,
+): ApprovedDigest | undefined {
+  const digest = container.result?.digest;
+  if (!isImmutableDigest(record.candidateRef) || digest !== record.candidateRef) {
+    return undefined;
+  }
+  const indexDigest = container.result?.indexDigest;
+  return isImmutableDigest(indexDigest) ? { digest, indexDigest } : { digest };
+}
+
 function isFailure(value: ReservedApproval | DecisionFailure): value is DecisionFailure {
   return 'statusCode' in value;
 }
@@ -602,7 +625,8 @@ async function approveOne(
     return reserved;
   }
 
-  const outcome = await dispatchManualContainerUpdate(reserved.container);
+  const approvedDigest = resolveApprovedDigest(reserved.previous, reserved.container);
+  const outcome = await dispatchManualContainerUpdate(reserved.container, { approvedDigest });
   if (outcome.kind === 'rejected') {
     restoreApproval(reserved.previous);
     return failure(outcome.statusCode, outcome.message);
