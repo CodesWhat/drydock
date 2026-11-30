@@ -876,3 +876,11 @@ test('fleet soak covers helper edits and nested Go setup inputs', () => {
     'release-assets.githubusercontent.com:443',
   );
 });
+
+test('dependency review egress allows the deps.dev and Scorecard APIs', () => {
+  const step = getWorkflowStep('dependency-review', 'Harden Runner');
+  expect(step?.with?.['egress-policy']).toBe('block');
+  const endpoints = String(step?.with?.['allowed-endpoints']).trim().split(/\s+/);
+  expect(endpoints).toContain('api.deps.dev:443');
+  expect(endpoints).toContain('api.securityscorecards.dev:443');
+});

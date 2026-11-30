@@ -29,7 +29,7 @@ const key = { kind: 'api-key', keyId: 'abcdef012345', name: 'ci', scopes: ['trig
 
 function route(path: string) {
   const call = mockRouter.post.mock.calls.find((c) => c[0] === path);
-  return { guard: call[1], handler: call[2] };
+  return { guard: call[1], handler: call.at(-1) };
 }
 
 describe('notification-triggers route with an aliased action', () => {
