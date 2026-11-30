@@ -155,9 +155,6 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - Release signing now pins cosign v3.0.6 for image signatures. The cosign v3.1.4 default pulled in by the installer bump wrote Docker Hub signatures that the verify step could not find ([#1703](https://github.com/CodesWhat/drydock/pull/1703)).
 - CI and quality upkeep: the secrets scan ignores fake fixture keys ([#1701](https://github.com/CodesWhat/drydock/pull/1701)).
-||||||| parent of de8e03a8b (fix(security): add VEX for two OpenSSL CVEs and ignore ZAP CORS on public site)
-||||||| parent of 803ae8481 (build(deps): refresh @smithy/core and @ungap/structured-clone locks)
-||||||| parent of 5fb64ac16 (fix(watcher): stop false digest updates and inspect images by image ID)
 
 ## [1.9.0-rc.2] - 2026-11-29
 
