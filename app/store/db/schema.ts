@@ -558,3 +558,50 @@ CREATE INDEX audit_actor_timestamp ON audit(actor, timestamp_ms DESC);
 export const AUDIT_ACTOR_ROLE_SQL = `
 ALTER TABLE audit ADD COLUMN actor_role TEXT;
 `;
+
+/**
+ * Migration 19: the digest history behind floating tags (COMM-558-HISTORY).
+ *
+ * A channel is the stream of platform digests behind one floating tag at one
+ * registry. `channel_digest_history` is that stream in first-observation order
+ * (`seq`), `channel_head` points at the digest the tag resolved to last time,
+ * and `channel_observers` records which containers read the channel and which
+ * digest each one runs, so pruning never drops an anchor a live container still
+ * points at and an abandoned channel can be dropped after a quiet period.
+ * Nothing here is keyed by container: two containers on one tag share one
+ * history, and it outlives a recreate.
+ */
+export const CHANNEL_DIGEST_HISTORY_SQL = `
+CREATE TABLE channel_digest_history (
+  channel_key          TEXT NOT NULL,
+  digest               TEXT NOT NULL,
+  seq                  INTEGER NOT NULL CHECK (seq >= 1),
+  index_digest         TEXT,
+  first_seen_at        TEXT NOT NULL,
+  last_seen_at         TEXT NOT NULL,
+  created              TEXT,
+  published_at         TEXT,
+  published_at_trusted INTEGER NOT NULL DEFAULT 0,
+  software_version     TEXT,
+  PRIMARY KEY (channel_key, digest)
+) STRICT;
+CREATE UNIQUE INDEX channel_digest_history_seq ON channel_digest_history(channel_key, seq);
+
+CREATE TABLE channel_head (
+  channel_key  TEXT PRIMARY KEY,
+  head_digest  TEXT NOT NULL,
+  head_seq     INTEGER NOT NULL CHECK (head_seq >= 1),
+  last_scan_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE channel_observers (
+  channel_key     TEXT NOT NULL,
+  observer_key    TEXT NOT NULL,
+  anchor_digest   TEXT,
+  needs_entries   INTEGER NOT NULL CHECK (needs_entries >= 0),
+  needs_days      INTEGER NOT NULL CHECK (needs_days >= 0),
+  last_seen_at    TEXT NOT NULL,
+  PRIMARY KEY (channel_key, observer_key)
+) STRICT;
+CREATE INDEX channel_observers_last_seen ON channel_observers(last_seen_at);
+`;

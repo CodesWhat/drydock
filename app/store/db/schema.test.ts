@@ -39,6 +39,9 @@ describe('store/db/schema', () => {
     expect(tableNames(db)).toEqual(
       [
         ...INITIAL_SCHEMA_TABLES,
+        'channel_digest_history',
+        'channel_head',
+        'channel_observers',
         'container_label_overrides',
         'group_policies',
         ...TOTP_TABLES,
