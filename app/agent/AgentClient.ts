@@ -37,6 +37,7 @@ import {
   type ContainerReport,
   clearDetectedUpdateState,
   deriveContainerIdentityKey,
+  fullName,
   isRollbackContainerName,
 } from '../model/container.js';
 import {
@@ -1344,6 +1345,32 @@ export class AgentClient {
     return false;
   }
 
+  /**
+   * Resolve the container name an agent reported in an update-applied or
+   * update-failed event to one of the containers filed under this agent. The
+   * controller's notification handlers otherwise look the name up across the
+   * whole store (an id or `watcher_name`, whichever agent holds it), so an
+   * unresolved name would let an agent evict buffered updates, clear
+   * notification history or suppress notifications for another agent's or the
+   * controller's own container. The caller forwards the returned container so
+   * that lookup never runs. Undefined means the event is dropped.
+   */
+  private resolveOwnContainerForEvent(
+    eventName: string,
+    containerName: string,
+  ): Container | undefined {
+    const owned = storeContainer.getContainers({ agent: this.name });
+    const container =
+      owned.find((candidate) => candidate.id === containerName) ??
+      owned.find((candidate) => fullName(candidate) === containerName);
+    if (!container) {
+      this.log.warn(
+        `Ignoring ${eventName} from agent ${this.name}: ${sanitizeLogParam(containerName)} is not one of its containers`,
+      );
+    }
+    return container;
+  }
+
   private canIngestAuthoritativeContainer(container: Container): boolean {
     const rejection = this.getAuthoritativeIngestRejection(container);
     if (rejection) {
@@ -2159,10 +2186,9 @@ export class AgentClient {
       // up after a recreate (closes the same race as #385 for multi-agent deployments).
       ...(payload.container && typeof payload.container === 'object'
         ? {
-            container: {
-              ...(payload.container as Container),
-              agent: this.name,
-            },
+            container: this.scopeReportedContainerSnapshot(
+              payload.container as Record<string, unknown>,
+            ),
           }
         : {}),
     };
@@ -2760,7 +2786,10 @@ export class AgentClient {
         return;
       case 'dd:update-applied':
         if (typeof data === 'string' && data.length > 0) {
-          await emitContainerUpdateApplied(data);
+          const ownContainer = this.resolveOwnContainerForEvent('dd:update-applied', data);
+          if (ownContainer) {
+            await emitContainerUpdateApplied({ containerName: data, container: ownContainer });
+          }
         } else if (isContainerUpdateAppliedEventPayload(data)) {
           if (
             this.referencesForeignContainer('dd:update-applied', [
@@ -2775,6 +2804,13 @@ export class AgentClient {
           if (operationId) {
             return;
           }
+          const ownContainer = this.resolveOwnContainerForEvent(
+            'dd:update-applied',
+            data.containerName,
+          );
+          if (!ownContainer) {
+            return;
+          }
           const batchId = toNonEmptyString(data.batchId);
           await emitContainerUpdateApplied({
             ...(batchId ? { batchId: this.toAgentScopedId(batchId) } : {}),
@@ -2784,7 +2820,7 @@ export class AgentClient {
                 ? this.scopeReportedContainerSnapshot(
                     data.container as unknown as Record<string, unknown>,
                   )
-                : undefined,
+                : ownContainer,
             ...(data.phase === 'dryrun' ? { phase: 'dryrun' } : {}),
           });
         }
@@ -2800,7 +2836,16 @@ export class AgentClient {
         ) {
           const terminalized = this.maybeMarkAgentOperationFailedFromFailedPayload(payload);
           if (!terminalized) {
-            await emitContainerUpdateFailed(payload);
+            const ownContainer = this.resolveOwnContainerForEvent(
+              'dd:update-failed',
+              payload.containerName,
+            );
+            if (ownContainer) {
+              await emitContainerUpdateFailed({
+                ...payload,
+                container: payload.container ?? ownContainer,
+              });
+            }
           }
         }
         return;
