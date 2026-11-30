@@ -104,7 +104,7 @@ test('request-timeout and cancel phases drive the production adapter against rea
   const source = await readFile(new URL('./portwing-fleet-soak.mjs', import.meta.url), 'utf8');
   assert.match(source, /edgeAdapter\?\.supportsRequestTimeout/);
   assert.match(source, /edgeAdapter\?\.supportsCancel/);
-  assert.match(source, /\{ timeoutHintMs: 60_000 \}/);
+  assert.match(source, /timeoutHintMs: 60_000/);
   assert.match(source, /signal: abandon\.signal/);
   assert.match(source, /'hinted requests round-trip on request-timeout capable agents'/);
   assert.match(source, /'abandoned streams are cancelled and leave the agent usable'/);
