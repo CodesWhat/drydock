@@ -152,6 +152,8 @@ When the Docker trigger updates a container that was originally started via Dock
 
 This is a best-effort operation — if the compose file is not writable or cannot be resolved, the container update still succeeds and a warning is logged.
 
+Compose file sync only applies to containers on the host Drydock itself runs on. For containers owned by a remote agent, including Portwing-managed hosts whose Docker updates run on the controller, the compose file lives on the remote host and the controller never reads or writes it, so no sync happens.
+
 <Callout type="info">If you manage compose-based containers with the [Docker Compose trigger](/docs/configuration/triggers/docker-compose) instead, that trigger handles compose file updates natively and this sync is not needed.</Callout>
 
 ## Self-Update
