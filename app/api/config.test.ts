@@ -1501,6 +1501,9 @@ describe('Config Router', () => {
       test.each([
         ['action', { command: { x: { cmd: 'id' } } }],
         ['ACTION', { Command: { x: { cmd: 'id' } } }],
+        ['notification', { command: { x: { cmd: 'id' } } }],
+        ['NOTIFICATION', { Command: { x: { cmd: 'id' } } }],
+        [' notification ', { COMMAND: { x: { cmd: 'id' } } }],
         [' action ', { COMMAND: { x: { cmd: 'id' } } }],
         ['action', { command_x: { cmd: 'id' } }],
         ['action', { command: { x: { cmd: { _file: '/run/secrets/cmd' } } } }],
@@ -1535,7 +1538,7 @@ describe('Config Router', () => {
       test.each([
         ['action', { docker: { local: { prune: 'true' } } }],
         ['security', { scanner: 'trivy', trivy: { timeout: 30000 } }],
-        ['notification', { command: { x: { cmd: 'id' } } }],
+        ['notification', { slack: { x: { token: 'abc' } } }],
         ['action', { dockercompose: { x: { file: '/c.yml' } } }],
       ])('still writes %j with %j', async (section, body) => {
         const res = await put(section, ADMIN_KEY, body);
