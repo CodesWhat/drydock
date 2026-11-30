@@ -56,11 +56,11 @@ vi.mock('./maintenance.js', async (importOriginal) => ({
 
 import axios from 'axios';
 import mockDockerode from 'dockerode';
-import mockDebounce from '../../../util/debounce.js';
 import mockCron from 'node-cron';
-import mockParse from '../../../util/parse-image-name.js';
 import * as mockPrometheus from '../../../prometheus/watcher.js';
 import * as mockTag from '../../../tag/index.js';
+import mockDebounce from '../../../util/debounce.js';
+import mockParse from '../../../util/parse-image-name.js';
 import * as containerInit from './container-init.js';
 import * as maintenance from './maintenance.js';
 

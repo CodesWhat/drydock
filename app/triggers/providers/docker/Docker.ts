@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
-import parse from '../../../util/parse-image-name.js';
 import { getSelfUpdateFinalizeSecretForOperation } from '../../../api/internal-self-update.js';
 import {
   getSecurityConfiguration,
@@ -46,6 +45,7 @@ import { Semaphore } from '../../../updates/lock-primitives.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { createContainerBackupScope } from '../../../util/backup.js';
 import { getErrorMessage } from '../../../util/error.js';
+import parse from '../../../util/parse-image-name.js';
 import { sleep } from '../../../util/sleep.js';
 import { getDockerWatcherSourceKey } from '../../../watchers/providers/docker/container-init.js';
 import { runHook } from '../../hooks/HookRunner.js';

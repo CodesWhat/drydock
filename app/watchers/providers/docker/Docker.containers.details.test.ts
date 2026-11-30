@@ -1375,7 +1375,9 @@ describe('Docker Watcher', () => {
         validateImpl: (c) => c,
       });
       const realParse = (
-        await vi.importActual<typeof import('../../../util/parse-image-name.js')>('../../../util/parse-image-name.js')
+        await vi.importActual<typeof import('../../../util/parse-image-name.js')>(
+          '../../../util/parse-image-name.js',
+        )
       ).default;
       hMockParse.mockImplementation(realParse);
 

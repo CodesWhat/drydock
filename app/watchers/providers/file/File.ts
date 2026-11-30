@@ -16,8 +16,8 @@ import type { ComponentConfiguration } from '../../../registry/Component.js';
 import { isObservationMode } from '../../../runtime/observation-mode.js';
 import * as storeContainer from '../../../store/container.js';
 import debounce from '../../../util/debounce.js';
-import joiCron from '../../../util/joi-cron.js';
 import { getErrorMessage } from '../../../util/error.js';
+import joiCron from '../../../util/joi-cron.js';
 import Watcher from '../../Watcher.js';
 import { resolveEffectiveContainerTagPolicy } from '../docker/container-init.js';
 import {

@@ -7,10 +7,13 @@ describe('parse image name', () => {
   describe('valid references', () => {
     test.each([
       ['alpine', { path: 'alpine' }],
-      ['alpine@sha256:aaaaf56b44807c64d294e6c8059b479f35350b454492398225034174808d1726', {
-        path: 'alpine',
-        digest: 'sha256:aaaaf56b44807c64d294e6c8059b479f35350b454492398225034174808d1726',
-      }],
+      [
+        'alpine@sha256:aaaaf56b44807c64d294e6c8059b479f35350b454492398225034174808d1726',
+        {
+          path: 'alpine',
+          digest: 'sha256:aaaaf56b44807c64d294e6c8059b479f35350b454492398225034174808d1726',
+        },
+      ],
       ['registry:2', { path: 'registry', tag: '2' }],
       ['jpetazzo/pxe', { path: 'jpetazzo/pxe' }],
       ['jpetazzo/pxe:latest', { path: 'jpetazzo/pxe', tag: 'latest' }],

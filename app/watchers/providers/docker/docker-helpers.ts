@@ -1,9 +1,8 @@
-import parse from '../../../util/parse-image-name.js';
-
 import log from '../../../log/index.js';
 import type { Container, ContainerImage } from '../../../model/container.js';
 import { parse as parseSemver, transform as transformTag } from '../../../tag/index.js';
 import type { TagPrecision } from '../../../tag/precision.js';
+import parse from '../../../util/parse-image-name.js';
 
 export interface ResolvedImgset {
   name: string;

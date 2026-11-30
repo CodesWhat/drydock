@@ -4,9 +4,6 @@ import Joi from 'joi';
 const joi = joiCron(Joi);
 
 import cron, { type ScheduledTask } from 'node-cron';
-import parse from '../../../util/parse-image-name.js';
-import { getDockerMaturityConfigurationSchema, withStoredSkipTags } from './update-policy.js';
-
 import * as event from '../../../event/index.js';
 import log from '../../../log/index.js';
 import { type Container, type ContainerReport, fullName } from '../../../model/container.js';
@@ -25,8 +22,9 @@ import { isObservationMode } from '../../../runtime/observation-mode.js';
 import { failClosedAuth } from '../../../security/auth.js';
 import * as storeContainer from '../../../store/container.js';
 import debounce from '../../../util/debounce.js';
-import joiCron from '../../../util/joi-cron.js';
 import { getErrorMessage } from '../../../util/error.js';
+import joiCron from '../../../util/joi-cron.js';
+import parse from '../../../util/parse-image-name.js';
 import { sleep } from '../../../util/sleep.js';
 import {
   forgetControllerLocalEnumeration,
@@ -168,6 +166,7 @@ import {
 } from './oidc.js';
 import { detectPodmanCompatibility } from './podman-detection.js';
 import { filterBySegmentCount, getCurrentPrefix, getFirstDigitIndex } from './tag-candidates.js';
+import { getDockerMaturityConfigurationSchema, withStoredSkipTags } from './update-policy.js';
 import {
   allSettledWithDockerWatchConcurrency,
   mapWithDockerWatchConcurrency,
