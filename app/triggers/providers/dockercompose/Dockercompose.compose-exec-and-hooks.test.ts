@@ -796,6 +796,83 @@ describe('Dockercompose Trigger', () => {
     );
   });
 
+  describe('compose-file-once maturity digest guard', () => {
+    const ADMITTED = `sha256:${'a'.repeat(64)}`;
+    const MOVED = `sha256:${'b'.repeat(64)}`;
+    const pinnedTo = (digest: string) => `nginx:1.1.0@${digest}`;
+
+    const replica = (name: string, overrides: Record<string, unknown> = {}) =>
+      makeContainer({
+        name,
+        result: { tag: '1.1.0', digest: ADMITTED },
+        ...overrides,
+      });
+
+    test('refuses a replica whose own maturity policy admitted a digest the shared pull is not', async () => {
+      vi.spyOn(trigger, 'createTriggerContext').mockResolvedValue({} as any);
+      const verifySpy = vi.spyOn(trigger, 'verifySignaturePreUpdate').mockResolvedValue();
+      const scanSpy = vi.spyOn(trigger, 'scanAndGatePostPull').mockResolvedValue();
+
+      // Replica 0 enforces nothing, so the service-level pull-time check on it passed. The
+      // second replica carries an override of its own and was admitted at ADMITTED.
+      await expect(
+        (trigger as any).runComposeFileOncePostPullGate(
+          replica('nginx-2', { updatePolicy: { maturityMode: 'mature' } }),
+          { service: 'nginx', runtimeContext: { imageIdentity: pinnedTo(MOVED) } },
+        ),
+      ).rejects.toThrow(/Maturity policy: pulled digest/);
+      expect(verifySpy).not.toHaveBeenCalled();
+      expect(scanSpy).not.toHaveBeenCalled();
+    });
+
+    test('lets a replica through when the shared pull is the digest it was admitted at', async () => {
+      vi.spyOn(trigger, 'createTriggerContext').mockResolvedValue({} as any);
+      vi.spyOn(trigger, 'verifySignaturePreUpdate').mockResolvedValue();
+      vi.spyOn(trigger, 'scanAndGatePostPull').mockResolvedValue();
+
+      await expect(
+        (trigger as any).runComposeFileOncePostPullGate(
+          replica('nginx-2', { updatePolicy: { maturityMode: 'mature' } }),
+          { service: 'nginx', runtimeContext: { imageIdentity: pinnedTo(ADMITTED) } },
+        ),
+      ).resolves.toBe(false);
+    });
+
+    test('does not hold a replica without an enforced maturity policy', async () => {
+      vi.spyOn(trigger, 'createTriggerContext').mockResolvedValue({} as any);
+      vi.spyOn(trigger, 'verifySignaturePreUpdate').mockResolvedValue();
+      vi.spyOn(trigger, 'scanAndGatePostPull').mockResolvedValue();
+
+      await expect(
+        (trigger as any).runComposeFileOncePostPullGate(replica('nginx-1'), {
+          service: 'nginx',
+          runtimeContext: { imageIdentity: pinnedTo(MOVED) },
+        }),
+      ).resolves.toBe(false);
+    });
+
+    test('terminalizes the operation of the refused replica', async () => {
+      vi.spyOn(trigger, 'createTriggerContext').mockResolvedValue({} as any);
+      const terminalSpy = vi
+        .spyOn(updateOperationStore, 'markOperationTerminal')
+        .mockReturnValue({} as any);
+
+      await expect(
+        (trigger as any).runComposeFileOncePostPullGate(
+          replica('nginx-2', { updatePolicy: { maturityMode: 'mature' } }),
+          {
+            service: 'nginx',
+            runtimeContext: { operationId: 'op-replica-2', imageIdentity: pinnedTo(MOVED) },
+          },
+        ),
+      ).rejects.toThrow(/Maturity policy/);
+      expect(terminalSpy).toHaveBeenCalledWith(
+        'op-replica-2',
+        expect.objectContaining({ status: 'failed', phase: 'failed' }),
+      );
+    });
+  });
+
   test('compose-file-once post-pull gate should update operation phase while scanning', async () => {
     const updateOperationSpy = vi
       .spyOn(updateOperationStore, 'updateOperation')

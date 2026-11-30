@@ -4962,6 +4962,77 @@ describe('AgentClient', () => {
       expect(postedPayload).toStrictEqual({ id: 'c1', name: 'calibre' });
     });
 
+    describe('maturity admission', () => {
+      const ADMITTED = `sha256:${'a'.repeat(64)}`;
+      const ADMITTED_INDEX = `sha256:${'c'.repeat(64)}`;
+      const mature = (result: Record<string, unknown> = { tag: '2.0.0', digest: ADMITTED }) => ({
+        id: 'c1',
+        name: 'web',
+        updatePolicy: { maturityMode: 'mature' },
+        result,
+      });
+
+      test('sends the admitted digest with a docker update so the agent can bind the pull to it', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTrigger(mature(), 'docker', 'update');
+        const [, postedPayload] = axios.post.mock.calls[0];
+        expect(postedPayload).toStrictEqual({
+          id: 'c1',
+          name: 'web',
+          maturityAdmission: { digest: ADMITTED },
+        });
+      });
+
+      test('sends the admitted digest with a dockercompose update, index digest included', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTrigger(
+          mature({ tag: '2.0.0', digest: ADMITTED, indexDigest: ADMITTED_INDEX }),
+          'dockercompose',
+          'update',
+          { operationId: 'op-1' },
+        );
+        const [, postedPayload] = axios.post.mock.calls[0];
+        expect(postedPayload).toStrictEqual({
+          id: 'c1',
+          name: 'web',
+          operationId: 'op-1',
+          maturityAdmission: { digest: ADMITTED, indexDigest: ADMITTED_INDEX },
+        });
+      });
+
+      test('sends the admitted digest with a portainer update, the same as docker', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTrigger(mature(), 'portainer', 'update', { operationId: 'op-1' });
+        const [, postedPayload] = axios.post.mock.calls[0];
+        expect(postedPayload).toStrictEqual({
+          id: 'c1',
+          name: 'web',
+          operationId: 'op-1',
+          maturityAdmission: { digest: ADMITTED },
+        });
+      });
+
+      test('sends nothing extra when maturity is not enforced', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTrigger(
+          { ...mature(), updatePolicy: { maturityMode: 'all' } },
+          'docker',
+          'update',
+        );
+        expect(axios.post.mock.calls[0][1]).toStrictEqual({ id: 'c1', name: 'web' });
+      });
+
+      test('sends nothing for a candidate with no real digest', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTrigger(
+          mature({ tag: '2.0.0', digest: 'latest' }),
+          'docker',
+          'update',
+        );
+        expect(axios.post.mock.calls[0][1]).toStrictEqual({ id: 'c1', name: 'web' });
+      });
+    });
+
     test('should post only id and name for dockercompose update triggers', async () => {
       axios.post.mockResolvedValue({ data: {} });
       const container = {
@@ -5236,6 +5307,58 @@ describe('AgentClient', () => {
       await client.runRemoteTriggerBatch(containers, 'docker', 'update');
       const [, postedBody] = axios.post.mock.calls[0];
       expect(postedBody).toBe(containers);
+    });
+
+    describe('maturity admission', () => {
+      const ADMITTED = `sha256:${'a'.repeat(64)}`;
+      const matureContainer = (id: string) => ({
+        id,
+        name: `app-${id}`,
+        updatePolicy: { maturityMode: 'mature' },
+        result: { tag: '2.0.0', digest: ADMITTED },
+      });
+
+      test('embeds each admitted digest alongside its operationId', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTriggerBatch(
+          [matureContainer('c1'), { id: 'c2', name: 'plain' }],
+          'dockercompose',
+          'update',
+          { operationIds: { c1: 'op-1', c2: 'op-2' } },
+        );
+        const [, postedBody] = axios.post.mock.calls[0];
+        expect(postedBody[0]).toHaveProperty('operationId', 'op-1');
+        expect(postedBody[0]).toHaveProperty('maturityAdmission', { digest: ADMITTED });
+        expect(postedBody[1]).not.toHaveProperty('maturityAdmission');
+      });
+
+      test('embeds each admitted digest in a portainer batch', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTriggerBatch(
+          [matureContainer('c1'), { id: 'c2', name: 'plain' }],
+          'portainer',
+          'update',
+          { operationIds: { c1: 'op-1', c2: 'op-2' } },
+        );
+        const [, postedBody] = axios.post.mock.calls[0];
+        expect(postedBody[0]).toHaveProperty('operationId', 'op-1');
+        expect(postedBody[0]).toHaveProperty('maturityAdmission', { digest: ADMITTED });
+        expect(postedBody[1]).not.toHaveProperty('maturityAdmission');
+      });
+
+      test('embeds the admitted digest even when there is no runtimeContext', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTriggerBatch([matureContainer('c1')], 'docker', 'update');
+        const [, postedBody] = axios.post.mock.calls[0];
+        expect(postedBody[0]).toHaveProperty('maturityAdmission', { digest: ADMITTED });
+      });
+
+      test('does not attach an admission to a notification batch', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTriggerBatch([matureContainer('c1')], 'slack', 'notify');
+        const [, postedBody] = axios.post.mock.calls[0];
+        expect(postedBody[0]).not.toHaveProperty('maturityAdmission');
+      });
     });
 
     describe('overrides never flow to agents', () => {

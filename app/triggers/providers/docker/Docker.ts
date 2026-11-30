@@ -61,7 +61,7 @@ import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from './created-container-candidate.js';
-import { assertFastLaneDigest } from './fast-lane-guard.js';
+import { assertAdmittedDigest } from './fast-lane-guard.js';
 import { startHealthMonitor } from './HealthMonitor.js';
 import HookExecutor from './HookExecutor.js';
 import ImagePreloader, {
@@ -2513,8 +2513,9 @@ class Docker<
       options,
       bindingPolicyOverride,
     );
-    // A fast-laned update qualified one candidate digest but pulls by tag.
-    assertFastLaneDigest(container, outcome.imageIdentity, options !== undefined);
+    // Fast-lane and maturity admission each qualified one candidate digest, but the update
+    // pulls by tag, so the digest that arrived must be that candidate.
+    assertAdmittedDigest(container, outcome.imageIdentity, options !== undefined);
     // An approval that named a digest holds the install to that digest, whatever the tag is now.
     assertApprovedDigest(container, outcome.imageIdentity, options !== undefined);
     return outcome;

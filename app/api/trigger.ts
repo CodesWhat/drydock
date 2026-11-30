@@ -8,6 +8,7 @@ import { type Container, isFileSourcedContainer } from '../model/container.js';
 import * as registry from '../registry/index.js';
 import * as storeContainer from '../store/container.js';
 import { clearNotificationSkip } from '../triggers/notification-skips.js';
+import { parseMaturityAdmission } from '../triggers/providers/docker/maturity-admission.js';
 import Trigger from '../triggers/providers/Trigger.js';
 import {
   getTriggerCategoryForType,
@@ -400,10 +401,15 @@ async function runLocalTrigger(
   try {
     if (UPDATE_TRIGGER_TYPES.has(triggerToRun.type.toLowerCase())) {
       const operationId = requestBody.operationId;
-      const accepted = await requestContainerUpdate(containerToTrigger, {
-        trigger: triggerToRun as { type: string; trigger: typeof triggerToRun.trigger },
-        ...(operationId !== undefined ? { operationId } : {}),
-      });
+      // Only the agent route puts an admission on the response; a request body never does.
+      const maturityAdmission = parseMaturityAdmission(res.locals?.maturityAdmission);
+      const accepted = await requestContainerUpdate(
+        maturityAdmission ? { ...containerToTrigger, maturityAdmission } : containerToTrigger,
+        {
+          trigger: triggerToRun as { type: string; trigger: typeof triggerToRun.trigger },
+          ...(operationId !== undefined ? { operationId } : {}),
+        },
+      );
       log.info(
         `Accepted update trigger ${sanitizeLogParam(triggerType)}.${sanitizeLogParam(triggerName)} (container=${sanitizeLogParam(containerToTrigger.id)})`,
       );

@@ -32,6 +32,7 @@ import Docker, {
   type DockerContainerHandle,
   type DockerTriggerConfiguration,
 } from '../docker/Docker.js';
+import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
 import type { PostPullHookOptions } from '../docker/UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from '../docker/update-runtime-context.js';
 import ComposeFileLockManager from './ComposeFileLockManager.js';
@@ -2887,6 +2888,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     }
     const gateContext = imageIdentity ? { ...context, newImage: imageIdentity } : context;
     try {
+      // The service pulled once and its pull-time check only saw the first replica. Every
+      // replica is admitted under its own policy and candidate (a per-container override can
+      // enforce maturity on one and not another), so each one confirms the shared pull is the
+      // digest it was admitted at, before the compose file is rewritten.
+      assertAdmittedDigest(container, imageIdentity, false);
       await this.verifySignaturePreUpdate(gateContext, container, logContainer);
       await this.scanAndGatePostPull(gateContext, container, logContainer, {
         setPhase: (phase) => {
