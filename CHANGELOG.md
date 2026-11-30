@@ -10,7 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Security
 
-- An update approved from the approval queue is now held to the digest that was approved. The update pulls by tag, so a publisher who moved the tag after approval could get different content installed than the operator saw. Drydock now compares the pulled digest with the approved one, accepting the platform digest or the manifest list digest of a multi-arch image, and aborts the install with an audit entry before the running container is touched when they differ. A tag-only approval is unchanged, and containers on remote agents don't carry the approved digest yet.
+- An update approved from the approval queue is now held to the digest that was approved. The update pulls by tag, so a publisher who moved the tag after approval could get different content installed than the operator saw. Drydock now compares the pulled digest with the approved one, accepting the platform digest or the manifest list digest of a multi-arch image, and aborts the install with an audit entry before the running container is touched when they differ. The manifest list digest is only recorded once its bytes hash to that digest and list the approved platform digest, so a registry header or a tag that moved between lookups can't bind an approval to an index that never held the approved content. The approved digest also survives a restart while the update waits in the queue. A tag-only approval is unchanged. A digest-bound approval for a container on a remote agent is refused with a 409 and nothing is dispatched, because the agent can't hold the install to the digest yet.
 
 ## [1.9.0-rc.2] - 2026-11-29
 

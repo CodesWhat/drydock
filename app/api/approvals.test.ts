@@ -783,6 +783,39 @@ describe('POST /:id/approve', () => {
       });
     });
 
+    test('refuses a digest-bound approval for a container on a remote agent and puts the row back', async () => {
+      const record = createRecord({ candidateRef: DIGEST });
+      mockGetApprovalById.mockReturnValue(record);
+      mockGetContainer.mockReturnValue(
+        createContainer({
+          agent: 'edge-1',
+          result: { tag: '1.2.4', digest: DIGEST },
+        } as Partial<Container>),
+      );
+
+      const { status, body } = await callDecision('/:id/approve');
+
+      expect(status).toBe(409);
+      expect(body.error).toMatch(/remote agent/);
+      expect(mockRequestContainerUpdate).not.toHaveBeenCalled();
+      expect(mockRestoreApproval).toHaveBeenCalledWith(record);
+    });
+
+    test('still dispatches a tag-only approval for a container on a remote agent', async () => {
+      mockGetApprovalById.mockReturnValue(createRecord());
+      mockGetContainer.mockReturnValue(
+        createContainer({
+          agent: 'edge-1',
+          result: { tag: '1.2.4', digest: DIGEST },
+        } as Partial<Container>),
+      );
+
+      const { status } = await callDecision('/:id/approve');
+
+      expect(status).toBe(202);
+      expect(mockRequestContainerUpdate).toHaveBeenCalledTimes(1);
+    });
+
     test('does not bind a tag-only row, which approved a tag and no digest', async () => {
       mockGetApprovalById.mockReturnValue(createRecord());
       mockGetContainer.mockReturnValue(

@@ -523,6 +523,9 @@ function resolveApprovedDigest(
   return isImmutableDigest(indexDigest) ? { digest, indexDigest } : { digest };
 }
 
+const AGENT_DIGEST_BOUND_APPROVAL_MESSAGE =
+  'This approval names an image digest, and an update on a remote agent cannot be held to one yet, so it was not dispatched.';
+
 function isFailure(value: ReservedApproval | DecisionFailure): value is DecisionFailure {
   return 'statusCode' in value;
 }
@@ -626,6 +629,13 @@ async function approveOne(
   }
 
   const approvedDigest = resolveApprovedDigest(reserved.previous, reserved.container);
+  if (approvedDigest && reserved.container.agent) {
+    // The remote update payload carries no digest and the agent rebuilds the container from
+    // its own store, so the pull there would follow the mutable tag with nothing holding the
+    // install to the digest that was approved. Refuse rather than degrade silently.
+    restoreApproval(reserved.previous);
+    return failure(409, AGENT_DIGEST_BOUND_APPROVAL_MESSAGE);
+  }
   const outcome = await dispatchManualContainerUpdate(reserved.container, { approvedDigest });
   if (outcome.kind === 'rejected') {
     restoreApproval(reserved.previous);

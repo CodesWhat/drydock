@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import log from '../log/index.js';
 import { getRegistryRequestTimeoutMs } from './configuration.js';
 
@@ -1267,15 +1268,34 @@ describe('getImageManifestDigest', () => {
   describe('manifest list (index) digest', () => {
     const LIST_ONLY_ACCEPT =
       'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json';
-    const INDEX = `sha256:${'1'.repeat(64)}`;
     const PLATFORM = `sha256:${'2'.repeat(64)}`;
+    const NESTED = `sha256:${'3'.repeat(64)}`;
+    const OTHER = `sha256:${'4'.repeat(64)}`;
     const v2 = 'application/vnd.docker.distribution.manifest.v2+json';
+    const sha256Of = (bytes: Buffer) =>
+      `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+    const listBytes = (entryDigest: string) =>
+      Buffer.from(
+        JSON.stringify(manifestListResponse([platformManifest('amd64', 'linux', entryDigest, v2)])),
+      );
+    const INDEX = sha256Of(listBytes(PLATFORM));
 
-    function multiArchRegistry(indexHeader: unknown, options: { legacy?: boolean } = {}) {
+    function multiArchRegistry(
+      indexHeader: unknown,
+      options: {
+        legacy?: boolean;
+        indexBytes?: unknown;
+        indexFetchError?: Error;
+      } = {},
+    ) {
       const registryMocked = createMockedRegistry();
-      const calls: Array<{ method?: string; url: string }> = [];
+      const calls: Array<{ method?: string; url: string; accept?: string }> = [];
       registryMocked.callRegistry = (callOptions) => {
-        calls.push({ method: callOptions.method, url: callOptions.url });
+        calls.push({
+          method: callOptions.method,
+          url: callOptions.url,
+          accept: callOptions.headers.Accept,
+        });
         if (callOptions.headers.Accept === ALL_MANIFEST_ACCEPT) {
           return manifestListResponse([
             platformManifest(
@@ -1287,8 +1307,12 @@ describe('getImageManifestDigest', () => {
           ]);
         }
         if (callOptions.headers.Accept === LIST_ONLY_ACCEPT) {
-          if (indexHeader instanceof Error) throw indexHeader;
-          return { headers: { 'docker-content-digest': indexHeader } };
+          if (callOptions.method === 'head') {
+            if (indexHeader instanceof Error) throw indexHeader;
+            return { headers: { 'docker-content-digest': indexHeader } };
+          }
+          if (options.indexFetchError) throw options.indexFetchError;
+          return { data: 'indexBytes' in options ? options.indexBytes : listBytes(PLATFORM) };
         }
         if (callOptions.url?.includes('/blobs/')) return {};
         return { headers: { 'docker-content-digest': PLATFORM } };
@@ -1324,19 +1348,84 @@ describe('getImageManifestDigest', () => {
       expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
     });
 
-    test('a digest reference is its own list digest and costs no extra request', async () => {
+    test('a digest reference is its own list digest and costs no extra HEAD', async () => {
       const { registryMocked, calls } = multiArchRegistry('should-not-be-read');
       const result = await registryMocked.getImageManifestDigest(imageInput(), INDEX);
       expect(result.indexDigest).toBe(INDEX);
-      expect(calls.some((call) => call.accept === LIST_ONLY_ACCEPT)).toBe(false);
+      expect(calls.some((call) => call.method === 'head' && call.accept === LIST_ONLY_ACCEPT)).toBe(
+        false,
+      );
+    });
+
+    test('does not trust an index digest from a header when that index never listed the platform', async () => {
+      // The header names an index the registry prepared; the bytes under that digest are
+      // genuine (they hash to it) but list a different platform manifest.
+      const hostile = listBytes(OTHER);
+      const { registryMocked } = multiArchRegistry(sha256Of(hostile), { indexBytes: hostile });
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+    });
+
+    test('does not trust an index digest whose bytes do not hash to it', async () => {
+      // The registry answers for the digest with a list that does name the platform, but the
+      // bytes are not the content that digest addresses.
+      const { registryMocked } = multiArchRegistry(`sha256:${'9'.repeat(64)}`);
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+    });
+
+    test('reads an index served as a typed array view', async () => {
+      const bytes = listBytes(PLATFORM);
+      const { registryMocked } = multiArchRegistry(INDEX, {
+        indexBytes: new Uint8Array(bytes),
+      });
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result.indexDigest).toBe(INDEX);
+    });
+
+    test('reads an index served as an ArrayBuffer', async () => {
+      const bytes = listBytes(PLATFORM);
+      const { registryMocked } = multiArchRegistry(INDEX, {
+        indexBytes: new Uint8Array(bytes).buffer,
+      });
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result.indexDigest).toBe(INDEX);
+    });
+
+    test.each([
+      ['a body that is not bytes', { manifests: [] }],
+      ['bytes that are not JSON', Buffer.from('not json')],
+      ['a list with no manifests array', Buffer.from('{}')],
+    ])('leaves the index digest unknown for %s', async (_label, indexBytes) => {
+      const header = Buffer.isBuffer(indexBytes) ? sha256Of(indexBytes) : INDEX;
+      const { registryMocked } = multiArchRegistry(header, { indexBytes });
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+    });
+
+    test('leaves the index digest unknown when the index cannot be fetched by digest', async () => {
+      const { registryMocked } = multiArchRegistry(INDEX, {
+        indexFetchError: new Error('blocked'),
+      });
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
     });
 
     test('keeps the outer list digest when the matched entry is itself an index', async () => {
       const registryMocked = createMockedRegistry();
-      const NESTED = `sha256:${'3'.repeat(64)}`;
+      const outerBytes = Buffer.from(
+        JSON.stringify(
+          manifestListResponse([
+            platformManifest('amd64', 'linux', NESTED, 'application/vnd.oci.image.index.v1+json'),
+          ]),
+        ),
+      );
+      const outerDigest = sha256Of(outerBytes);
       registryMocked.callRegistry = (callOptions) => {
         if (callOptions.headers.Accept === LIST_ONLY_ACCEPT) {
-          return { headers: { 'docker-content-digest': INDEX } };
+          return callOptions.method === 'head'
+            ? { headers: { 'docker-content-digest': outerDigest } }
+            : { data: outerBytes };
         }
         if (callOptions.url.endsWith('/manifests/tag')) {
           return manifestListResponse([
@@ -1349,7 +1438,7 @@ describe('getImageManifestDigest', () => {
         return { headers: { 'docker-content-digest': PLATFORM } };
       };
       const result = await registryMocked.getImageManifestDigest(imageInput());
-      expect(result).toMatchObject({ digest: PLATFORM, indexDigest: INDEX });
+      expect(result).toMatchObject({ digest: PLATFORM, indexDigest: outerDigest });
     });
 
     test('a single-arch manifest has no index digest', async () => {
