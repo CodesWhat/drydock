@@ -4230,3 +4230,154 @@ test('managed Edge rotation uses correlated RPC and closes the current tunnel on
     bindings.clearCollectionForTesting();
   }
 });
+
+describe('EdgeAgentAdapter — pending state frame budget', () => {
+  function blockComponentSync(client: unknown) {
+    let finish: (() => void) | undefined;
+    (
+      client as { handleComponentSync: ReturnType<typeof vi.fn> }
+    ).handleComponentSync.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    return {
+      started: () => finish !== undefined,
+      finish: () => finish?.(),
+    };
+  }
+
+  async function settle() {
+    for (let i = 0; i < 5; i += 1) {
+      await Promise.resolve();
+    }
+  }
+
+  test('a peer that floods ordered frames behind a slow handler is cut off at the frame limit', async () => {
+    const { adapter, ws, client } = createAdapter(undefined, {
+      stateFrameBudget: { maxFrames: 3 },
+    });
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+    const handleEvent = (client as unknown as { handleEvent: ReturnType<typeof vi.fn> })
+      .handleEvent;
+
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    sendFrame(ws, 'dd:container_added', { container: { id: 'a' } });
+    sendFrame(ws, 'dd:container_added', { container: { id: 'b' } });
+    // The in-flight sync plus two queued frames fill the limit of three; the next is refused.
+    sendFrame(ws, 'dd:container_added', { container: { id: 'c' } });
+
+    expect(ws.close).toHaveBeenCalledWith(1008, 'state-queue-overflow');
+    expect(JSON.parse(ws.sentMessages.at(-1) as string)).toMatchObject({
+      type: 'error',
+      data: { code: 'state-queue-overflow' },
+    });
+
+    blocked.finish();
+    await settle();
+    expect(handleEvent).not.toHaveBeenCalled();
+  });
+
+  test('a peer that floods ordered frames is cut off at the byte limit', async () => {
+    const { adapter, ws, client } = createAdapter(undefined, {
+      stateFrameBudget: { maxBytes: 1024 },
+    });
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    sendFrame(ws, 'dd:container_sync', { containers: [{ id: 'x'.repeat(2048) }] });
+
+    expect(ws.close).toHaveBeenCalledWith(1008, 'state-queue-overflow');
+    blocked.finish();
+    await settle();
+    expect(
+      (client as unknown as { handleContainerSync: ReturnType<typeof vi.fn> }).handleContainerSync,
+    ).not.toHaveBeenCalled();
+  });
+
+  test('the byte limit counts binary frames the same as text frames', async () => {
+    const { adapter, ws, client } = createAdapter(undefined, {
+      stateFrameBudget: { maxBytes: 1024 },
+    });
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    ws.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({
+          type: 'dd:container_added',
+          data: { container: { id: 'y'.repeat(2048) } },
+        }),
+      ),
+    );
+    expect(ws.close).toHaveBeenCalledWith(1008, 'state-queue-overflow');
+    blocked.finish();
+    await settle();
+  });
+
+  test('one peer over the shared budget does not stop an unrelated peer being served', async () => {
+    const shared = { maxGlobalBytes: 4096 };
+    const hostile = createAdapter(undefined, { stateFrameBudget: shared });
+    const polite = createAdapter({ agentId: 'other' }, { stateFrameBudget: shared });
+    hostile.adapter.activate();
+    polite.adapter.activate();
+    const blocked = blockComponentSync(hostile.client);
+    sendFrame(hostile.ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    sendFrame(hostile.ws, 'dd:container_sync', { containers: [{ id: 'z'.repeat(3000) }] });
+    expect(hostile.ws.close).not.toHaveBeenCalled();
+    sendFrame(hostile.ws, 'dd:container_sync', { containers: [{ id: 'z'.repeat(3000) }] });
+    expect(hostile.ws.close).toHaveBeenCalledWith(1008, 'state-queue-overflow');
+
+    sendFrame(polite.ws, 'dd:container_sync', { containers: [{ id: 'ok' }] });
+    await vi.waitFor(() =>
+      expect(
+        (polite.client as unknown as { handleContainerSync: ReturnType<typeof vi.fn> })
+          .handleContainerSync,
+      ).toHaveBeenCalledOnce(),
+    );
+    expect(polite.ws.close).not.toHaveBeenCalled();
+    blocked.finish();
+    await settle();
+  });
+
+  test('drained frames release their budget so a steady peer is never cut off', async () => {
+    const { adapter, ws, client } = createAdapter(undefined, {
+      stateFrameBudget: { maxFrames: 2 },
+    });
+    adapter.activate();
+    const containerSync = (client as unknown as { handleContainerSync: ReturnType<typeof vi.fn> })
+      .handleContainerSync;
+    for (let i = 0; i < 6; i += 1) {
+      sendFrame(ws, 'dd:container_sync', { containers: [] });
+      await vi.waitFor(() => expect(containerSync).toHaveBeenCalledTimes(i + 1));
+    }
+    expect(ws.close).not.toHaveBeenCalled();
+  });
+
+  test('a disconnect releases the pending budget held by queued frames', async () => {
+    const shared = { maxGlobalBytes: 4096 };
+    const first = createAdapter(undefined, { stateFrameBudget: shared });
+    first.adapter.activate();
+    const blocked = blockComponentSync(first.client);
+    sendFrame(first.ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    sendFrame(first.ws, 'dd:container_sync', { containers: [{ id: 'q'.repeat(3000) }] });
+    await first.adapter.onDisconnect();
+
+    // The queued 3 KB frame is released at disconnect, not when the slow handler finishes.
+    const second = createAdapter({ agentId: 'second' }, { stateFrameBudget: shared });
+    second.adapter.activate();
+    sendFrame(second.ws, 'dd:container_sync', { containers: [{ id: 'r'.repeat(3000) }] });
+    expect(second.ws.close).not.toHaveBeenCalled();
+    blocked.finish();
+    await settle();
+  });
+});

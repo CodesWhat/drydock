@@ -353,8 +353,12 @@ drydock sends stdin the same way with `exec_input` (`execId`, base64 `data`) and
 | Clock skew window | ±60 seconds |
 | Nonce format | 32 lowercase hex characters |
 | Max frame payload | 16 MB |
+| Pending state frames per connection | 256 frames / 32 MiB |
+| Pending state frames across all edge connections | 128 MiB |
 | Hello timeout | 30 seconds |
 | Ping interval / pong-miss threshold | 30 seconds / 2 missed cycles (60 s of silence) |
+
+State frames (`dd:component_sync`, `dd:container_sync`, `dd:container_added`, `dd:container_updated`, `dd:container_removed`, `dd:container_event`) are handled one at a time in order. If an edge agent sends them faster than drydock can process them and the unprocessed backlog passes the limits above, drydock sends an error frame with code `state-queue-overflow`, closes the connection with code 1008 and drops the queued frames. The agent reconnects and resyncs as usual.
 
 ### Error frames
 

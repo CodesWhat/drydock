@@ -117,10 +117,49 @@ export type WebSocketLike = {
   off?: (event: string, listener: (...args: unknown[]) => void) => void;
 };
 
+/**
+ * Caps on ordered state frames that are accepted but not yet handled. A frame
+ * is retained as a parsed object until the FIFO reaches it, so a peer that
+ * sends faster than the controller can process would otherwise grow memory
+ * without bound even though each frame is individually capped by the socket
+ * `maxPayload`. Bytes are the raw frame size, a floor for the parsed cost.
+ */
+export interface StateFrameBudget {
+  /** Pending ordered frames per connection. */
+  maxFrames: number;
+  /** Raw bytes of pending ordered frames per connection. */
+  maxBytes: number;
+  /** Raw bytes of pending ordered frames across every Edge connection. */
+  maxGlobalBytes: number;
+}
+
+export const DEFAULT_STATE_FRAME_BUDGET: StateFrameBudget = {
+  maxFrames: 256,
+  maxBytes: 32 * 1024 * 1024,
+  maxGlobalBytes: 128 * 1024 * 1024,
+};
+
+export const STATE_QUEUE_OVERFLOW_CODE = 'state-queue-overflow';
+
+// Raw bytes held by pending ordered frames across every Edge connection.
+let globalPendingStateBytes = 0;
+
+interface PendingStateFrame {
+  type: string;
+  data: Record<string, unknown> | undefined;
+  bytes: number;
+  released: boolean;
+}
+
+function getRawFrameByteLength(raw: unknown): number {
+  return Buffer.isBuffer(raw) ? raw.byteLength : Buffer.byteLength(String(raw));
+}
+
 export interface EdgeAgentAdapterOptions {
   keyId?: string;
   capabilities?: string[];
   reconnected?: boolean;
+  stateFrameBudget?: Partial<StateFrameBudget>;
 }
 
 const log = logger.child({ component: 'edge-agent-adapter' });
@@ -178,6 +217,9 @@ export class EdgeAgentAdapter {
   private readonly closeListener: () => void;
   private readonly errorListener: (err: unknown) => void;
   private orderedStateFrameChain: Promise<void> = Promise.resolve();
+  private readonly stateFrameBudget: StateFrameBudget;
+  private readonly pendingStateFrames = new Set<PendingStateFrame>();
+  private pendingStateBytes = 0;
 
   constructor(client: AgentClient, ws: WebSocketLike, options: EdgeAgentAdapterOptions = {}) {
     this.supportsRequestBodyStream =
@@ -185,6 +227,7 @@ export class EdgeAgentAdapter {
     this.client = client;
     this.ws = ws;
     this.agentName = client.name;
+    this.stateFrameBudget = { ...DEFAULT_STATE_FRAME_BUDGET, ...options.stateFrameBudget };
     if (options.keyId && options.capabilities?.includes('edge-key-rotation')) {
       this.keyRotation = new EdgeKeyRotationController(
         this.agentName,
@@ -357,7 +400,24 @@ export class EdgeAgentAdapter {
     }
 
     if (ORDERED_STATE_FRAME_TYPES.has(type)) {
-      const frameTask = this.orderedStateFrameChain.then(() => this.dispatchFrame(type, data));
+      const pending = this.admitStateFrame(type, data, getRawFrameByteLength(raw));
+      if (!pending) {
+        return;
+      }
+      const frameTask = this.orderedStateFrameChain.then(async () => {
+        const pendingData = pending.data;
+        // A frame admitted just before teardown has had its payload released
+        // by onDisconnect(), so it is inert when it reaches the head of the queue.
+        if (!pendingData) {
+          return;
+        }
+        try {
+          await this.dispatchFrame(type, pendingData);
+        } finally {
+          pending.data = undefined;
+          this.releaseStateFrame(pending);
+        }
+      });
       // Contain failures so one bad component/snapshot/event frame cannot
       // poison the FIFO. Attaching the rejection handler immediately also
       // prevents unhandled-rejection windows in the WebSocket callback.
@@ -371,13 +431,46 @@ export class EdgeAgentAdapter {
     await this.dispatchFrame(type, data);
   }
 
-  private async dispatchFrame(type: string, data: Record<string, unknown>): Promise<void> {
-    // A frame may have been admitted to the ordered queue immediately before
-    // teardown. Re-check liveness when it reaches the head of the queue.
-    if (this.disconnected) {
+  /**
+   * Admit one ordered state frame to the FIFO, or cut the peer off when its
+   * pending frames exceed the per-connection or shared budget. Returns the
+   * queue entry, or undefined when the connection was terminated.
+   */
+  private admitStateFrame(
+    type: string,
+    data: Record<string, unknown>,
+    bytes: number,
+  ): PendingStateFrame | undefined {
+    const budget = this.stateFrameBudget;
+    if (
+      this.pendingStateFrames.size + 1 > budget.maxFrames ||
+      this.pendingStateBytes + bytes > budget.maxBytes ||
+      globalPendingStateBytes + bytes > budget.maxGlobalBytes
+    ) {
+      log.warn(
+        `Edge agent ${this.agentName} exceeded the pending state frame budget (${this.pendingStateFrames.size} frames, ${this.pendingStateBytes} bytes); closing connection`,
+      );
+      this.terminate(STATE_QUEUE_OVERFLOW_CODE, 'Too many unprocessed state frames', 1008);
+      return undefined;
+    }
+    const pending: PendingStateFrame = { type, data, bytes, released: false };
+    this.pendingStateFrames.add(pending);
+    this.pendingStateBytes += bytes;
+    globalPendingStateBytes += bytes;
+    return pending;
+  }
+
+  private releaseStateFrame(pending: PendingStateFrame): void {
+    if (pending.released) {
       return;
     }
+    pending.released = true;
+    this.pendingStateFrames.delete(pending);
+    this.pendingStateBytes -= pending.bytes;
+    globalPendingStateBytes -= pending.bytes;
+  }
 
+  private async dispatchFrame(type: string, data: Record<string, unknown>): Promise<void> {
     // Translate underscore to hyphen for AgentClient event names where applicable
     const agentEventName = type.replace(/_/g, '-');
 
@@ -1481,6 +1574,13 @@ export class EdgeAgentAdapter {
       return;
     }
     this.disconnected = true;
+
+    // Queued ordered frames are dead work now: drop their payloads and budget
+    // immediately instead of when the FIFO eventually drains.
+    for (const pending of this.pendingStateFrames) {
+      pending.data = undefined;
+      this.releaseStateFrame(pending);
+    }
 
     if (this.pingInterval !== undefined) {
       clearInterval(this.pingInterval);

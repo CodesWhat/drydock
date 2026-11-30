@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, describe, expect, test } from 'vitest';
@@ -46,6 +47,7 @@ describe('agent API container', () => {
       status: vi.fn().mockReturnThis(),
       json: vi.fn(),
       sendStatus: vi.fn(),
+      on: vi.fn(),
     };
   });
 
@@ -317,6 +319,113 @@ describe('agent API container', () => {
       expect(mockDockerContainer.logs).toHaveBeenCalledWith(
         expect.objectContaining({ timestamps: true }),
       );
+    });
+  });
+
+  describe('getContainerLogs bounds', () => {
+    function mockWatcherWith(dockerContainer: Record<string, unknown>) {
+      storeContainer.getContainer.mockReturnValue({
+        id: 'c1',
+        name: 'noisy',
+        watcher: 'local',
+      });
+      registry.getState.mockReturnValue({
+        watcher: {
+          'docker.local': {
+            dockerApi: { getContainer: vi.fn().mockReturnValue(dockerContainer) },
+          },
+        },
+        trigger: {},
+      });
+      req.params.id = 'c1';
+      req.query = {};
+    }
+
+    function dockerFrame(text: string) {
+      const payload = Buffer.from(text, 'utf-8');
+      const header = Buffer.alloc(8);
+      header[0] = 1;
+      header.writeUInt32BE(payload.length, 4);
+      return Buffer.concat([header, payload]);
+    }
+
+    test('streams an oversized history and cancels the Docker read at the byte limit', async () => {
+      const dockerStream = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+      const dial = vi.fn((_options, callback) => callback(null, dockerStream));
+      const logs = vi.fn();
+      mockWatcherWith({ modem: { dial }, logs });
+
+      const handling = containerApi.getContainerLogs(req, res);
+      await vi.waitFor(() => expect(dial).toHaveBeenCalledTimes(1));
+      dockerStream.emit('data', Buffer.alloc(8 * 1024 * 1024));
+      dockerStream.emit('data', Buffer.alloc(8 * 1024 * 1024));
+      dockerStream.emit('data', Buffer.alloc(1));
+      dockerStream.emit('data', Buffer.from('ignored after overflow'));
+      await handling;
+
+      expect(dockerStream.destroy).toHaveBeenCalledOnce();
+      expect(logs).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(413);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container log download exceeds 16 MiB' });
+    });
+
+    test('returns a bounded streamed history', async () => {
+      const dockerStream = new EventEmitter();
+      const dial = vi.fn((_options, callback) => callback(null, dockerStream));
+      mockWatcherWith({ modem: { dial }, logs: vi.fn() });
+
+      const handling = containerApi.getContainerLogs(req, res);
+      await vi.waitFor(() => expect(dial).toHaveBeenCalledTimes(1));
+      dockerStream.emit('data', dockerFrame('streamed line\n'));
+      dockerStream.emit('end');
+      await handling;
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({ logs: 'streamed line\n' });
+    });
+
+    test('caps the requested tail at the download line limit', async () => {
+      const dockerContainer = { logs: vi.fn().mockResolvedValue(Buffer.alloc(0)) };
+      mockWatcherWith(dockerContainer);
+      req.query = { tail: '99999999' };
+
+      await containerApi.getContainerLogs(req, res);
+
+      expect(dockerContainer.logs).toHaveBeenCalledWith(expect.objectContaining({ tail: 10_000 }));
+    });
+
+    test('keeps the default tail for a missing or negative value', async () => {
+      const dockerContainer = { logs: vi.fn().mockResolvedValue(Buffer.alloc(0)) };
+      mockWatcherWith(dockerContainer);
+      req.query = { tail: '-5' };
+
+      await containerApi.getContainerLogs(req, res);
+
+      expect(dockerContainer.logs).toHaveBeenCalledWith(expect.objectContaining({ tail: 0 }));
+    });
+
+    test('rejects an oversized buffered response from a Docker client without a stream', async () => {
+      mockWatcherWith({ logs: vi.fn().mockResolvedValue(Buffer.alloc(16 * 1024 * 1024 + 1)) });
+
+      await containerApi.getContainerLogs(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(413);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container log download exceeds 16 MiB' });
+    });
+
+    test('cancels the Docker read when the controller drops the request', async () => {
+      const dockerStream = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+      const dial = vi.fn((_options, callback) => callback(null, dockerStream));
+      mockWatcherWith({ modem: { dial }, logs: vi.fn() });
+
+      const handling = containerApi.getContainerLogs(req, res);
+      await vi.waitFor(() => expect(dial).toHaveBeenCalledTimes(1));
+      const closeHandler = res.on.mock.calls.find(([event]) => event === 'close')?.[1];
+      closeHandler();
+      await handling;
+
+      expect(dockerStream.destroy).toHaveBeenCalledOnce();
+      expect(res.status).toHaveBeenCalledWith(500);
     });
   });
 

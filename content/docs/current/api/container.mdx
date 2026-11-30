@@ -732,6 +732,8 @@ curl "http://drydock:3000/api/v1/containers/{id}/logs?tail=1000&stdout=true&stde
 
 Returns 200 with the log text (Content-Disposition: attachment), 404 if the container is not found, 413 if the log payload exceeds 16 MiB, or 500 on failure.
 
+The 16 MiB limit also applies on the agent. A standard agent reads the history as a stream and stops at the limit instead of collecting the whole log first, and it caps `tail` at 10000 lines, so an oversized request fails fast with 413 and the agent never holds the full history in memory.
+
 ## Stream container logs (WebSocket)
 
 Opens a WebSocket connection for real-time container log streaming. The server demultiplexes Docker's binary stream format and sends individual JSON frames.
