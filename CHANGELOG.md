@@ -19,6 +19,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Security
 
 - OIDC email and domain allowlists (`ALLOWEDEMAILS`, `ALLOWEDEMAILDOMAINS`) now require the IdP to send `email_verified: true`. Before, an email that arrived without an `email_verified` claim was accepted, and a verification claim from the ID token could be combined with a different email from userinfo. A provider that omits the claim for directory-controlled addresses can opt back in with `DD_AUTH_OIDC_{auth_name}_ALLOWUNVERIFIEDEMAIL=true`; an explicit `email_verified: false` is always denied.
+- API key creation and Edge agent key registration now return `403` (`details.reason` is `anonymous-enrollment`) when the request comes from anonymous access, so a credential that outlives a switch to authenticated access needs a named issuer. Listing and revoking are unchanged. If you ran with `DD_ANONYMOUS_AUTH_CONFIRM=true` on an earlier version, review your API keys and Edge agent keys and revoke any you don't recognise.
+- Writing the configuration file (`PUT /api/v1/config/:section` and the watcher, notification and action editors) now returns `403` (`details.reason` is `anonymous-enrollment`) when the request comes from anonymous access. A Basic account or other secret written into the file by anonymous access would keep working after you turned anonymous access off. Reading the configuration is unchanged.
 
 ## [1.9.0-rc.3] - 2026-11-30
 

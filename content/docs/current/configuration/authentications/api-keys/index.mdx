@@ -127,6 +127,10 @@ A key that holds `api-keys:manage` can create more keys, but only within its own
 
 If your account has two-factor authentication and you signed in with a recovery code, that session can list and revoke keys but can't create one. A key keeps working after the second factor is reset, so a sign-in that only proved a recovery code isn't allowed to leave a new one behind. Sign in with a code from your authenticator app to create keys again.
 
+## Anonymous access
+
+With [anonymous access](/docs/configuration/authentications#anonymous-access) enabled, nobody is identified, so nobody can create a key. The request gets a `403` whose `details.reason` is `anonymous-enrollment`. A key keeps working after anonymous access is switched off, so it has to come from a named user. Anonymous access can still list and revoke keys. If you ran anonymous access on an earlier version, review the key list for keys you don't recognise and revoke them.
+
 ## Rate limiting
 
 Each key gets its own rate-limit bucket, keyed on the key rather than the client IP. Several integrations behind one reverse proxy therefore don't share a budget. The bucket is earned by the whole credential, not the id in it, so a request presenting an id Drydock never issued and a request presenting a real id with the wrong secret are charged the same address budget and read back identical `RateLimit` headers.
