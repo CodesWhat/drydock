@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Agent lifecycle events are now scoped to the agent that sent them. An agent can no longer update or terminalize another workload's update operation by echoing its operation id, or name a container id owned by another agent or by the controller's own watchers in an update-operation, update-applied, update-failed or batch event. Reported container snapshots always carry the sending agent's scope and an identity key derived from it, and the duplicate-update check ignores operations another agent filed under the same container id.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

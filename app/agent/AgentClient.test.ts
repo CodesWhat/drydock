@@ -3572,6 +3572,7 @@ describe('AgentClient', () => {
         if (id === 'agent-test-agent-remote-op-race') {
           return {
             id: 'agent-test-agent-remote-op-race',
+            agent: 'test-agent',
             containerName: 'tautulli',
             status: 'in-progress',
             phase: 'pulling',
@@ -3748,7 +3749,7 @@ describe('AgentClient', () => {
     });
 
     test('should stamp fresh active agent operation rows with derived identity', async () => {
-      vi.mocked(storeContainer.getContainer).mockReturnValueOnce({
+      vi.mocked(storeContainer.getContainer).mockReturnValue({
         id: 'c1',
         name: 'local_nginx',
         watcher: 'local',
@@ -3796,6 +3797,7 @@ describe('AgentClient', () => {
         id === 'agent-test-agent-remote-op-versions-existing'
           ? ({
               id,
+              agent: 'test-agent',
               containerName: 'local_nginx',
               status: 'queued',
               phase: 'queued',
@@ -3864,6 +3866,7 @@ describe('AgentClient', () => {
         if (id === 'agent-test-agent-remote-op-existing') {
           return {
             id: 'agent-test-agent-remote-op-existing',
+            agent: 'test-agent',
             containerName: 'local_nginx',
             status: 'in-progress',
             phase: 'pulling',
@@ -3939,6 +3942,7 @@ describe('AgentClient', () => {
         if (id === 'agent-test-agent-remote-op-existing-minimal') {
           return {
             id: 'agent-test-agent-remote-op-existing-minimal',
+            agent: 'test-agent',
             containerName: 'local_nginx',
             status: 'queued',
             phase: 'queued',
@@ -3975,6 +3979,7 @@ describe('AgentClient', () => {
         if (id === 'agent-test-agent-remote-op-already-terminal') {
           return {
             id: 'agent-test-agent-remote-op-already-terminal',
+            agent: 'test-agent',
             containerName: 'local_nginx',
             status: 'failed',
             phase: 'failed',
@@ -4000,6 +4005,7 @@ describe('AgentClient', () => {
         if (id === 'agent-test-agent-remote-op-terminal') {
           return {
             id: 'agent-test-agent-remote-op-terminal',
+            agent: 'test-agent',
             containerName: 'local_nginx',
             status: 'in-progress',
             phase: 'new-started',
@@ -4052,6 +4058,318 @@ describe('AgentClient', () => {
       expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
     });
 
+    describe('lifecycle events are scoped to the emitting agent', () => {
+      const foreignContainer = (id: string, agent: string | null = 'other-agent') =>
+        ({ id, name: 'victim', watcher: 'local', agent: agent ?? undefined }) as any;
+      const ownedRow = (overrides: Record<string, unknown> = {}) =>
+        ({
+          id: 'victim-op',
+          kind: 'container-update',
+          containerName: 'victim',
+          agent: 'other-agent',
+          status: 'in-progress',
+          phase: 'pulling',
+          ...overrides,
+        }) as any;
+
+      test('does not update or terminalize an operation owned by another agent through its raw id', async () => {
+        vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) =>
+          id === 'victim-op' ? ownedRow() : undefined,
+        );
+
+        await client.handleEvent('dd:update-operation-changed', {
+          operationId: 'victim-op',
+          containerName: 'victim',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
+        await client.handleEvent('dd:update-operation-changed', {
+          operationId: 'victim-op',
+          containerName: 'victim',
+          status: 'failed',
+          phase: 'failed',
+        });
+
+        expect(updateOperationStore.updateOperation).not.toHaveBeenCalledWith(
+          'victim-op',
+          expect.anything(),
+        );
+        expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalledWith(
+          'victim-op',
+          expect.anything(),
+        );
+        // The attacker's own report lands in its own agent-scoped row instead.
+        expect(updateOperationStore.insertOperation).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 'agent-test-agent-victim-op', agent: 'test-agent' }),
+        );
+      });
+
+      test('does not terminalize a foreign operation through update-applied or update-failed', async () => {
+        vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) =>
+          id === 'victim-op' ? ownedRow() : undefined,
+        );
+
+        await client.handleEvent('dd:update-applied', {
+          operationId: 'victim-op',
+          containerName: 'victim',
+        });
+        await client.handleEvent('dd:update-failed', {
+          operationId: 'victim-op',
+          containerName: 'victim',
+          error: 'boom',
+        });
+
+        expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalledWith(
+          'victim-op',
+          expect.anything(),
+        );
+        expect(updateOperationStore.updateOperation).not.toHaveBeenCalledWith(
+          'victim-op',
+          expect.anything(),
+        );
+      });
+
+      test('accepts a controller-issued row whose agent is carried by its container snapshot', async () => {
+        vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) =>
+          id === 'controller-op'
+            ? ownedRow({
+                id: 'controller-op',
+                agent: undefined,
+                container: { id: 'c1', agent: 'test-agent' },
+              })
+            : undefined,
+        );
+
+        await client.handleEvent('dd:update-operation-changed', {
+          operationId: 'controller-op',
+          containerName: 'victim',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
+
+        expect(updateOperationStore.updateOperation).toHaveBeenCalledWith(
+          'controller-op',
+          expect.objectContaining({ phase: 'pulling' }),
+        );
+      });
+
+      test.each([
+        ['another agent row sharing the scoped id', { agent: 'test-agent-x' }],
+        ['a row for a different container', { containerName: 'other-container' }],
+        ['a non-update operation kind', { kind: 'rollback' }],
+        ['a row with no owning agent', { agent: undefined }],
+      ])('rejects %s', async (_label, overrides) => {
+        // Scoped-id collision: both the raw and the scoped form resolve to the foreign row.
+        vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) =>
+          id === 'victim-op' || id === 'agent-test-agent-victim-op'
+            ? ownedRow({ id, ...overrides })
+            : undefined,
+        );
+
+        await client.handleEvent('dd:update-operation-changed', {
+          operationId: 'victim-op',
+          containerName: 'victim',
+          status: 'in-progress',
+        });
+        await client.handleEvent('dd:update-operation-changed', {
+          operationId: 'victim-op',
+          containerName: 'victim',
+          status: 'failed',
+        });
+        await client.handleEvent('dd:update-failed', {
+          operationId: 'victim-op',
+          containerName: 'victim',
+          error: 'boom',
+        });
+
+        expect(updateOperationStore.updateOperation).not.toHaveBeenCalled();
+        expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+        expect(updateOperationStore.insertOperation).not.toHaveBeenCalled();
+        expect(event.emitContainerUpdateFailed).not.toHaveBeenCalled();
+      });
+
+      test('drops operation events naming a container id owned by another agent', async () => {
+        vi.mocked(storeContainer.getContainer).mockImplementation((id) =>
+          id === 'victim-id' ? foreignContainer('victim-id') : undefined,
+        );
+
+        await client.handleEvent('dd:update-operation-changed', {
+          operationId: 'attacker-op',
+          containerName: 'victim',
+          containerId: 'victim-id',
+          status: 'in-progress',
+        });
+        await client.handleEvent('dd:update-operation-changed', {
+          operationId: 'attacker-op-2',
+          containerName: 'victim',
+          newContainerId: 'victim-id',
+          status: 'in-progress',
+        });
+        await client.handleEvent('dd:update-operation-changed', {
+          operationId: 'attacker-op-3',
+          containerName: 'victim',
+          status: 'in-progress',
+          container: { id: 'victim-id', name: 'victim', watcher: 'local' },
+        });
+
+        expect(updateOperationStore.insertOperation).not.toHaveBeenCalled();
+        expect(updateOperationStore.updateOperation).not.toHaveBeenCalled();
+        expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+        expect(mockLogChild.warn).toHaveBeenCalledWith(
+          expect.stringContaining('owned by other-agent'),
+        );
+      });
+
+      test('drops events naming a container id owned by the controller', async () => {
+        vi.mocked(storeContainer.getContainer).mockImplementation((id) =>
+          id === 'local-id' ? foreignContainer('local-id', null) : undefined,
+        );
+
+        await client.handleEvent('dd:update-operation-changed', {
+          operationId: 'attacker-op',
+          containerName: 'victim',
+          containerId: 'local-id',
+          status: 'in-progress',
+        });
+
+        expect(updateOperationStore.insertOperation).not.toHaveBeenCalled();
+        expect(mockLogChild.warn).toHaveBeenCalledWith(
+          expect.stringContaining('owned by controller'),
+        );
+      });
+
+      test('drops events naming a container id the controller local watcher is running', async () => {
+        recordControllerLocalEnumeration(controllerLocalWatcher, ['controller-host-id']);
+
+        await client.handleEvent('dd:update-operation-changed', {
+          operationId: 'attacker-op',
+          containerName: 'victim',
+          containerId: 'controller-host-id',
+          status: 'in-progress',
+        });
+
+        expect(updateOperationStore.insertOperation).not.toHaveBeenCalled();
+        expect(mockLogChild.warn).toHaveBeenCalledWith(expect.stringContaining('docker.local'));
+      });
+
+      test('drops update-applied and update-failed events naming a foreign container id', async () => {
+        vi.mocked(storeContainer.getContainer).mockImplementation((id) =>
+          id === 'victim-id' ? foreignContainer('victim-id') : undefined,
+        );
+
+        await client.handleEvent('dd:update-applied', {
+          operationId: 'attacker-op',
+          containerName: 'victim',
+          container: { id: 'victim-id', name: 'victim', watcher: 'local' },
+        });
+        await client.handleEvent('dd:update-applied', {
+          containerName: 'victim',
+          containerId: 'victim-id',
+        });
+        await client.handleEvent('dd:update-applied', {
+          containerName: 'victim',
+          newContainerId: 'victim-id',
+        });
+        await client.handleEvent('dd:update-failed', {
+          operationId: 'attacker-op',
+          containerName: 'victim',
+          containerId: 'victim-id',
+          error: 'boom',
+        });
+        await client.handleEvent('dd:update-failed', {
+          containerName: 'victim',
+          error: 'boom',
+          container: { id: 'victim-id', name: 'victim', watcher: 'local' },
+        });
+
+        expect(updateOperationStore.insertOperation).not.toHaveBeenCalled();
+        expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+        expect(event.emitContainerUpdateApplied).not.toHaveBeenCalled();
+        expect(event.emitContainerUpdateFailed).not.toHaveBeenCalled();
+      });
+
+      test('drops batch completions naming a foreign container id', async () => {
+        vi.mocked(storeContainer.getContainer).mockImplementation((id) =>
+          id === 'victim-id' ? foreignContainer('victim-id') : undefined,
+        );
+
+        await client.handleEvent('dd:batch-update-completed', {
+          batchId: 'b1',
+          total: 1,
+          succeeded: 1,
+          failed: 0,
+          durationMs: 10,
+          items: [
+            {
+              operationId: 'attacker-op',
+              containerId: 'victim-id',
+              containerName: 'victim',
+              status: 'succeeded',
+            },
+          ],
+        });
+
+        expect(event.emitBatchUpdateCompleted).not.toHaveBeenCalled();
+      });
+
+      test('resolves batch item operation ids to the agent scope when the raw id is foreign', async () => {
+        vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) =>
+          id === 'victim-op' ? ownedRow() : undefined,
+        );
+
+        await client.handleEvent('dd:batch-update-completed', {
+          batchId: 'b1',
+          total: 1,
+          succeeded: 1,
+          failed: 0,
+          durationMs: 10,
+          items: [{ operationId: 'victim-op', containerName: 'victim', status: 'succeeded' }],
+        });
+
+        expect(event.emitBatchUpdateCompleted).toHaveBeenCalledWith(
+          expect.objectContaining({
+            items: [expect.objectContaining({ operationId: 'agent-test-agent-victim-op' })],
+          }),
+        );
+      });
+
+      test('never trusts an identity key carried by a reported container snapshot', async () => {
+        await client.handleEvent('dd:update-operation-changed', {
+          operationId: 'attacker-op',
+          containerName: 'victim',
+          status: 'in-progress',
+          container: {
+            id: 'new-id',
+            name: 'victim',
+            watcher: 'local',
+            identityKey: 'other-agent::local::victim',
+          },
+        });
+
+        expect(updateOperationStore.insertOperation).toHaveBeenCalledWith(
+          expect.objectContaining({
+            container: expect.objectContaining({
+              agent: 'test-agent',
+              identityKey: 'test-agent::local::victim',
+            }),
+          }),
+        );
+      });
+
+      test('drops a forged identity key from a snapshot that cannot derive its own', async () => {
+        await client.handleEvent('dd:update-operation-changed', {
+          operationId: 'attacker-op',
+          containerName: 'victim',
+          status: 'in-progress',
+          container: { id: 'new-id', name: 'victim', identityKey: 'other-agent::local::victim' },
+        });
+
+        const inserted = vi.mocked(updateOperationStore.insertOperation).mock.calls[0][0] as any;
+        expect(inserted.container.identityKey).toBeUndefined();
+        expect(inserted.container.agent).toBe('test-agent');
+      });
+    });
+
     test('should ignore impossible operation statuses defensively', () => {
       (client as any).applyAgentUpdateOperationChanged({
         operationId: 'remote-op-impossible',
@@ -4072,6 +4390,7 @@ describe('AgentClient', () => {
         if (id === 'agent-test-agent-remote-op-terminal') {
           return {
             id: 'agent-test-agent-remote-op-terminal',
+            agent: 'test-agent',
             containerName: 'local_nginx',
             status: 'succeeded',
             phase: 'succeeded',
@@ -7117,8 +7436,10 @@ describe('AgentClient', () => {
       vi.mocked(updateOperationStore.getOperationById).mockReturnValue({
         id: 'uuid-controller-1',
         status: 'queued',
+        containerName: 'tautulli',
+        container: { agent: 'test-agent' },
       } as any);
-      const result = (client as any).resolveAgentOperationId('uuid-controller-1');
+      const result = (client as any).resolveAgentOperationId('uuid-controller-1', 'tautulli');
       expect(result).toBe('uuid-controller-1');
       expect(updateOperationStore.getOperationById).toHaveBeenCalledWith('uuid-controller-1');
     });
@@ -7239,6 +7560,7 @@ describe('AgentClient', () => {
         id: 'uuid-controller-1',
         status: 'queued',
         containerName: 'tautulli',
+        container: { agent: 'test-agent' },
       };
       vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) => {
         if (id === 'uuid-controller-1') return controllerRow as any;
@@ -7263,6 +7585,7 @@ describe('AgentClient', () => {
         id: 'uuid-controller-trigger',
         status: 'in-progress',
         containerName: 'tautulli',
+        container: { agent: 'test-agent' },
         triggerName: 'test-agent.docker.update',
       };
       vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) => {
@@ -7289,6 +7612,7 @@ describe('AgentClient', () => {
         id: 'uuid-controller-1',
         status: 'in-progress',
         containerName: 'tautulli',
+        container: { agent: 'test-agent' },
       };
       vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) => {
         if (id === 'uuid-controller-1') return controllerRow as any;
@@ -7311,6 +7635,7 @@ describe('AgentClient', () => {
         id: 'uuid-controller-terminal-trigger',
         status: 'in-progress',
         containerName: 'tautulli',
+        container: { agent: 'test-agent' },
         triggerName: 'test-agent.docker.update',
       };
       vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) => {
@@ -7380,6 +7705,7 @@ describe('AgentClient', () => {
         id: 'uuid-controller-1',
         status: 'in-progress',
         containerName: 'tautulli',
+        container: { agent: 'test-agent' },
       };
       vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) => {
         if (id === 'uuid-controller-1') return controllerRow as any;
@@ -7413,6 +7739,7 @@ describe('AgentClient', () => {
         id: 'uuid-controller-1',
         status: 'in-progress',
         containerName: 'tautulli',
+        container: { agent: 'test-agent' },
       };
       vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) => {
         if (id === 'uuid-controller-1') return controllerRow as any;
@@ -7532,6 +7859,8 @@ describe('AgentClient', () => {
         if (id === 'agent-test-agent-with-phase') {
           return {
             id: 'agent-test-agent-with-phase',
+            agent: 'test-agent',
+            containerName: 'nginx',
             status: 'in-progress',
             phase: 'pulling',
           } as any;
@@ -7557,7 +7886,12 @@ describe('AgentClient', () => {
       // falls back to the scoped form (no controller row at the raw id).
       vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) => {
         if (id === 'agent-test-agent-with-error') {
-          return { id: 'agent-test-agent-with-error', status: 'in-progress' } as any;
+          return {
+            id: 'agent-test-agent-with-error',
+            agent: 'test-agent',
+            containerName: 'nginx',
+            status: 'in-progress',
+          } as any;
         }
         return undefined;
       });
@@ -7843,7 +8177,12 @@ describe('AgentClient', () => {
       // incorrectly prepend agent-test-agent- and double-scope it.
       vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) => {
         if (id === 'uuid-controller-issued')
-          return { id: 'uuid-controller-issued', status: 'queued' } as any;
+          return {
+            id: 'uuid-controller-issued',
+            containerName: 'nginx',
+            container: { agent: 'test-agent' },
+            status: 'queued',
+          } as any;
         return undefined;
       });
 
@@ -8583,6 +8922,7 @@ describe('AgentClient', () => {
         if (id === 'agent-test-agent-op-no-cid') {
           return {
             id: 'agent-test-agent-op-no-cid',
+            agent: 'test-agent',
             containerName: 'nginx',
             status: 'queued',
             phase: 'queued',
@@ -8607,6 +8947,7 @@ describe('AgentClient', () => {
         if (id === 'agent-test-agent-op-no-ncid') {
           return {
             id: 'agent-test-agent-op-no-ncid',
+            agent: 'test-agent',
             containerName: 'nginx',
             status: 'in-progress',
             phase: 'pulling',
@@ -8632,6 +8973,8 @@ describe('AgentClient', () => {
     test('markOperationTerminal call omits containerId key when undefined', () => {
       vi.mocked(updateOperationStore.getOperationById).mockReturnValue({
         id: 'agent-test-agent-term-no-cid',
+        agent: 'test-agent',
+        containerName: 'nginx',
         status: 'in-progress',
       } as any);
 
@@ -8650,6 +8993,8 @@ describe('AgentClient', () => {
     test('markOperationTerminal call omits newContainerId key when undefined', () => {
       vi.mocked(updateOperationStore.getOperationById).mockReturnValue({
         id: 'agent-test-agent-term-no-ncid',
+        agent: 'test-agent',
+        containerName: 'nginx',
         status: 'in-progress',
       } as any);
 
@@ -8667,6 +9012,8 @@ describe('AgentClient', () => {
     test('markOperationTerminal call includes containerId when provided', () => {
       vi.mocked(updateOperationStore.getOperationById).mockReturnValue({
         id: 'agent-test-agent-term-with-cid',
+        agent: 'test-agent',
+        containerName: 'nginx',
         status: 'in-progress',
       } as any);
 

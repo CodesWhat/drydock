@@ -1267,6 +1267,27 @@ export class AgentClient {
       return `Ignoring authoritative container ingest without an id from agent ${this.name}`;
     }
 
+    const conflict = this.getContainerIdOwnershipConflict(containerId);
+    if (conflict?.kind === 'controller-watcher') {
+      return `Ignoring authoritative container ingest for ${sanitizeLogParam(containerId)} from agent ${this.name}: the controller's own watcher ${sanitizeLogParam(conflict.watcherId)} is currently running that container id`;
+    }
+    if (conflict?.kind === 'owned') {
+      return `Ignoring authoritative container ingest for ${sanitizeLogParam(containerId)} from agent ${this.name}: container is owned by ${sanitizeLogParam(conflict.owner)}`;
+    }
+    return undefined;
+  }
+
+  /**
+   * Decide whether a container id belongs to something other than this agent.
+   * Shared by bulk ingestion and by lifecycle events, so an agent can neither
+   * claim nor write update state for a container it does not own.
+   */
+  private getContainerIdOwnershipConflict(
+    containerId: string,
+  ):
+    | { kind: 'controller-watcher'; watcherId: string }
+    | { kind: 'owned'; owner: string }
+    | undefined {
     const existing = storeContainer.getContainer(containerId);
     if (!existing) {
       // No store row yet, so ownership has to be decided on evidence outside
@@ -1282,15 +1303,45 @@ export class AgentClient {
       // called `local`, so a name check refused every genuine agent
       // container instead (DR-106).
       const claimingWatcherId = findControllerLocalWatcherClaimingContainerId(containerId);
-      if (claimingWatcherId) {
-        return `Ignoring authoritative container ingest for ${sanitizeLogParam(containerId)} from agent ${this.name}: the controller's own watcher ${sanitizeLogParam(claimingWatcherId)} is currently running that container id`;
-      }
-      return undefined;
+      return claimingWatcherId
+        ? { kind: 'controller-watcher', watcherId: claimingWatcherId }
+        : undefined;
     }
     if (existing.agent !== this.name) {
-      return `Ignoring authoritative container ingest for ${sanitizeLogParam(containerId)} from agent ${this.name}: container is owned by ${sanitizeLogParam(existing.agent ?? 'controller')}`;
+      return { kind: 'owned', owner: existing.agent ?? 'controller' };
     }
     return undefined;
+  }
+
+  /**
+   * Lifecycle events (update-operation-changed, update-applied, update-failed,
+   * batch-update-completed) feed the controller's shared operation store, which
+   * the duplicate-update guard and the UI read by container id. An agent may
+   * only name containers it owns: an id the store files under another agent or
+   * the controller, or one of the controller's own watchers is running, drops
+   * the whole event instead of writing a record against that workload.
+   */
+  private referencesForeignContainer(
+    eventName: string,
+    containerIds: Array<string | undefined>,
+  ): boolean {
+    for (const containerId of containerIds) {
+      if (typeof containerId !== 'string' || containerId.length === 0) {
+        continue;
+      }
+      const conflict = this.getContainerIdOwnershipConflict(containerId);
+      if (conflict) {
+        const holder =
+          conflict.kind === 'owned'
+            ? `owned by ${sanitizeLogParam(conflict.owner)}`
+            : `currently run by the controller's own watcher ${sanitizeLogParam(conflict.watcherId)}`;
+        this.log.warn(
+          `Ignoring ${eventName} from agent ${this.name}: container ${sanitizeLogParam(containerId)} is ${holder}`,
+        );
+        return true;
+      }
+    }
+    return false;
   }
 
   private canIngestAuthoritativeContainer(container: Container): boolean {
@@ -2151,13 +2202,60 @@ export class AgentClient {
    * that id directly so the existing row is updated in place.  Otherwise fall
    * back to the agent-scoped form for backwards compatibility with older agents
    * that do not echo controller ids.  (Fixes #289.)
+   *
+   * The raw id is only honoured when the existing row belongs to this agent and
+   * to the reported container. A row owned by anything else (another agent,
+   * the controller's own watcher, a different container) is not this agent's to
+   * address, so the event falls back to the agent-scoped id and cannot reach it.
    */
-  private resolveAgentOperationId(rawOperationId: string): string {
+  private resolveAgentOperationId(rawOperationId: string, containerName: string): string {
     const existing = updateOperationStore.getOperationById(rawOperationId);
-    if (existing) {
+    if (existing && this.isAgentOperationOwned(existing, containerName)) {
       return rawOperationId;
     }
     return this.toAgentScopedId(rawOperationId);
+  }
+
+  /**
+   * An operation row is this agent's when it is a container-update row for the
+   * reported container filed under this agent, either directly (rows the agent
+   * client inserted) or through the container snapshot a controller-issued row
+   * carries. The scoped id format alone is not proof: `agent-a-b-x` is both
+   * agent `a` with raw id `b-x` and agent `a-b` with raw id `x`.
+   */
+  private isAgentOperationOwned(
+    operation: { kind?: string; containerName: string; agent?: string; container?: { agent?: string } },
+    containerName: string,
+  ): boolean {
+    const owner = operation.agent ?? operation.container?.agent;
+    return (
+      owner === this.name &&
+      operation.containerName === containerName &&
+      (operation.kind === undefined || operation.kind === 'container-update')
+    );
+  }
+
+  /**
+   * Stamp a reported container snapshot with this agent's scope. The agent name
+   * is never taken from the wire, and neither is the identity key: the store
+   * files and looks up operations by it, so a reported key could point at a
+   * workload on another host. It is re-derived from the scoped agent name.
+   */
+  private scopeReportedContainerSnapshot(container: Record<string, unknown>) {
+    const scoped = { ...container, agent: this.name } as unknown as Container;
+    const identityKey = deriveContainerIdentityKey(scoped);
+    if (identityKey === undefined) {
+      delete scoped.identityKey;
+    } else {
+      scoped.identityKey = identityKey;
+    }
+    return scoped;
+  }
+
+  private warnForeignOperation(operationId: string): void {
+    this.log.warn(
+      `Ignoring lifecycle event from agent ${this.name}: operation ${sanitizeLogParam(operationId)} belongs to another workload`,
+    );
   }
 
   private parseAgentUpdateOperationChangedPayload(
@@ -2199,7 +2297,11 @@ export class AgentClient {
         : {}),
       /* v8 ignore next 3 -- container object payloads are optional agent event metadata. */
       ...(toOptionalRecord(payload.container) !== undefined
-        ? { container: { ...toOptionalRecord(payload.container), agent: this.name } }
+        ? {
+            container: this.scopeReportedContainerSnapshot(
+              toOptionalRecord(payload.container) as Record<string, unknown>,
+            ) as unknown as Record<string, unknown>,
+          }
         : {}),
     };
   }
@@ -2255,7 +2357,7 @@ export class AgentClient {
         : undefined;
 
     return {
-      id: this.resolveAgentOperationId(payload.operationId),
+      id: this.resolveAgentOperationId(payload.operationId, payload.containerName),
       kind: 'container-update' as const,
       containerName: payload.containerName,
       ...(this.qualifyAgentTriggerName(payload.triggerName) !== undefined
@@ -2281,9 +2383,13 @@ export class AgentClient {
     containerId?: string;
     newContainerId?: string;
     container?: Record<string, unknown>;
-  }): string {
-    const operationId = this.resolveAgentOperationId(payload.operationId);
+  }): string | undefined {
+    const operationId = this.resolveAgentOperationId(payload.operationId, payload.containerName);
     const existing = updateOperationStore.getOperationById(operationId);
+    if (existing && !this.isAgentOperationOwned(existing, payload.containerName)) {
+      this.warnForeignOperation(operationId);
+      return undefined;
+    }
     if (!existing) {
       updateOperationStore.insertOperation({
         ...this.buildAgentOperationBase(payload),
@@ -2301,8 +2407,12 @@ export class AgentClient {
   }
 
   private applyAgentUpdateOperationChanged(payload: AgentUpdateOperationChangedPayload): void {
-    const operationId = this.resolveAgentOperationId(payload.operationId);
+    const operationId = this.resolveAgentOperationId(payload.operationId, payload.containerName);
     const existing = updateOperationStore.getOperationById(operationId);
+    if (existing && !this.isAgentOperationOwned(existing, payload.containerName)) {
+      this.warnForeignOperation(operationId);
+      return;
+    }
     const base = this.buildAgentOperationBase(payload);
 
     if (isActiveContainerUpdateOperationStatus(payload.status)) {
@@ -2370,6 +2480,9 @@ export class AgentClient {
     container?: Record<string, unknown>;
   }): void {
     const operationId = this.ensureAgentOperationForTerminal(payload);
+    if (operationId === undefined) {
+      return;
+    }
     const existing = updateOperationStore.getOperationById(operationId);
     if (existing && isTerminalContainerUpdateOperationStatus(existing.status)) {
       return;
@@ -2403,7 +2516,9 @@ export class AgentClient {
     const containerId = toOptionalString(container?.id);
     const agentContainer =
       payload.container && typeof payload.container === 'object'
-        ? { ...payload.container, agent: this.name }
+        ? (this.scopeReportedContainerSnapshot(
+            payload.container as unknown as Record<string, unknown>,
+          ) as unknown as Record<string, unknown>)
         : undefined;
     this.markAgentOperationTerminal({
       operationId: remoteOperationId,
@@ -2413,7 +2528,7 @@ export class AgentClient {
       phase: payload.phase === 'dryrun' ? 'dryrun' : 'succeeded',
       ...(agentContainer !== undefined ? { container: agentContainer } : {}),
     });
-    return this.resolveAgentOperationId(remoteOperationId);
+    return this.resolveAgentOperationId(remoteOperationId, payload.containerName);
   }
 
   private maybeMarkAgentOperationFailedFromFailedPayload(
@@ -2425,7 +2540,9 @@ export class AgentClient {
     }
     const agentContainer =
       payload.container && typeof payload.container === 'object'
-        ? { ...payload.container, agent: this.name }
+        ? (this.scopeReportedContainerSnapshot(
+            payload.container as unknown as Record<string, unknown>,
+          ) as unknown as Record<string, unknown>)
         : undefined;
     this.markAgentOperationTerminal({
       operationId: remoteOperationId,
@@ -2473,7 +2590,7 @@ export class AgentClient {
         return undefined;
       }
       items.push({
-        operationId: this.resolveAgentOperationId(operationId),
+        operationId: this.resolveAgentOperationId(operationId, containerName),
         containerId: toOptionalString(itemPayload.containerId) ?? '',
         containerName,
         status: itemPayload.status,
@@ -2645,6 +2762,15 @@ export class AgentClient {
         if (typeof data === 'string' && data.length > 0) {
           await emitContainerUpdateApplied(data);
         } else if (isContainerUpdateAppliedEventPayload(data)) {
+          if (
+            this.referencesForeignContainer('dd:update-applied', [
+              data.containerId,
+              data.newContainerId,
+              data.container?.id,
+            ])
+          ) {
+            return;
+          }
           const operationId = this.maybeMarkAgentOperationSucceededFromAppliedPayload(data);
           if (operationId) {
             return;
@@ -2655,10 +2781,9 @@ export class AgentClient {
             containerName: data.containerName,
             container:
               data.container && typeof data.container === 'object'
-                ? {
-                    ...data.container,
-                    agent: this.name,
-                  }
+                ? this.scopeReportedContainerSnapshot(
+                    data.container as unknown as Record<string, unknown>,
+                  )
                 : undefined,
             ...(data.phase === 'dryrun' ? { phase: 'dryrun' } : {}),
           });
@@ -2666,7 +2791,13 @@ export class AgentClient {
         return;
       case 'dd:update-failed': {
         const payload = this.parseUpdateFailedEventPayload(data);
-        if (payload) {
+        if (
+          payload &&
+          !this.referencesForeignContainer('dd:update-failed', [
+            payload.containerId,
+            payload.container?.id,
+          ])
+        ) {
           const terminalized = this.maybeMarkAgentOperationFailedFromFailedPayload(payload);
           if (!terminalized) {
             await emitContainerUpdateFailed(payload);
@@ -2676,14 +2807,27 @@ export class AgentClient {
       }
       case 'dd:update-operation-changed': {
         const payload = this.parseAgentUpdateOperationChangedPayload(data);
-        if (payload) {
+        if (
+          payload &&
+          !this.referencesForeignContainer('dd:update-operation-changed', [
+            payload.containerId,
+            payload.newContainerId,
+            toOptionalString(payload.container?.id),
+          ])
+        ) {
           this.applyAgentUpdateOperationChanged(payload);
         }
         return;
       }
       case 'dd:batch-update-completed': {
         const payload = this.parseBatchUpdateCompletedPayload(data);
-        if (payload) {
+        if (
+          payload &&
+          !this.referencesForeignContainer(
+            'dd:batch-update-completed',
+            payload.items.map((item) => item.containerId),
+          )
+        ) {
           await emitBatchUpdateCompleted(payload);
         }
         return;
