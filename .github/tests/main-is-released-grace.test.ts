@@ -1,10 +1,16 @@
 import { execFileSync } from 'node:child_process';
+
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { getWorkflowStep, loadWorkflow } from './workflow-test-utils';
+
+// Git hooks export GIT_DIR and friends. Drop them so the temp repos below stay isolated.
+const baseEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
+);
 
 const workflowPath = fileURLToPath(new URL('../workflows/main-is-released.yml', import.meta.url));
 
@@ -47,7 +53,7 @@ describe('grace window verdict', () => {
     return execFileSync('git', args, {
       cwd: repo,
       encoding: 'utf8',
-      env: { ...process.env, ...env },
+      env: { ...baseEnv, ...env },
     });
   }
 
@@ -63,7 +69,7 @@ describe('grace window verdict', () => {
     execFileSync('bash', ['-c', script], {
       cwd: repo,
       encoding: 'utf8',
-      env: { ...process.env, GRACE_HOURS: '48', GITHUB_OUTPUT: outputFile },
+      env: { ...baseEnv, GRACE_HOURS: '48', GITHUB_OUTPUT: outputFile },
     });
     return readFileSync(outputFile, 'utf8').trim();
   }
