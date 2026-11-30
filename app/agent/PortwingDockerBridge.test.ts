@@ -1,7 +1,11 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import Dockerode from 'dockerode';
 import { describe, expect, test, vi } from 'vitest';
-import { AgentRequestTimeoutError } from './AgentRequestTimeoutError.js';
+import {
+  AGENT_RESPONSE_TIMEOUT_MESSAGE,
+  AgentRequestTimeoutError,
+  AgentResponseTimeoutError,
+} from './AgentRequestTimeoutError.js';
 import { PortwingDockerBridge } from './PortwingDockerBridge.js';
 
 type Deferred<T> = {
@@ -328,6 +332,45 @@ describe('PortwingDockerBridge', () => {
       const body = await response.text();
       expect(body).toContain('Portwing Docker transport failed');
       expect(body).not.toContain('secret upstream detail');
+    } finally {
+      await bridge.stop();
+    }
+  });
+
+  test('answers a controller-side response timeout with its own reason, 504 and message', async () => {
+    const requestDockerApi = vi
+      .fn()
+      .mockRejectedValue(new AgentResponseTimeoutError('Request abc timed out after 80000ms'));
+    const bridge = new PortwingDockerBridge({ requestDockerApi });
+    const endpoint = await bridge.start();
+
+    try {
+      const response = await fetch(`${endpoint.baseUrl}/v1.44/containers/a/stop?t=60`, {
+        method: 'POST',
+        headers: { authorization: endpoint.authorization },
+      });
+      expect(response.status).toBe(504);
+      expect(await response.json()).toEqual({
+        message: AGENT_RESPONSE_TIMEOUT_MESSAGE,
+        reason: 'response-timeout',
+      });
+    } finally {
+      await bridge.stop();
+    }
+  });
+
+  test('keeps an agent-reported request timeout on request-timeout', async () => {
+    const requestDockerApi = vi.fn().mockRejectedValue(new AgentRequestTimeoutError());
+    const bridge = new PortwingDockerBridge({ requestDockerApi });
+    const endpoint = await bridge.start();
+
+    try {
+      const response = await fetch(`${endpoint.baseUrl}/v1.44/containers/a/stop?t=60`, {
+        method: 'POST',
+        headers: { authorization: endpoint.authorization },
+      });
+      expect(response.status).toBe(504);
+      expect((await response.json()).reason).toBe('request-timeout');
     } finally {
       await bridge.stop();
     }

@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import axios from 'axios';
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { AgentRequestTimeoutError } from './AgentRequestTimeoutError.js';
+import { AgentRequestTimeoutError, AgentResponseTimeoutError } from './AgentRequestTimeoutError.js';
 import { checkAgentVersion } from './agent-version-alerts.js';
 
 vi.mock('axios');
@@ -12074,6 +12074,71 @@ describe('AgentClient', () => {
 
         expect(failure).toBeInstanceOf(AgentRequestTimeoutError);
         expect(failure.message).toContain('may still have completed');
+      });
+
+      const connectThenTimeOut = async () => {
+        const http = await import('node:http');
+        const server = http.createServer((_req, res) => res.end('ok'));
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const { port } = server.address() as { port: number };
+        axios.mockImplementationOnce(async (config: any) => {
+          await new Promise<void>((resolve, reject) => {
+            const req = config.transport.request(
+              { protocol: 'http:', hostname: '127.0.0.1', port, path: '/', agent: false },
+              (res: any) => {
+                res.resume();
+                res.on('end', resolve);
+              },
+            );
+            req.on('error', reject);
+            req.end();
+          });
+          throw Object.assign(new Error('timeout of 80000ms exceeded'), { code: 'ECONNABORTED' });
+        });
+        return server;
+      };
+
+      test('a controller timeout on a hinted call is a response timeout, not an agent one', async () => {
+        await ack(['dd:request-timeout']);
+        const server = await connectThenTimeOut();
+        try {
+          const failure = await client
+            .requestDockerApi('POST', '/v1.44/containers/a/stop?t=60')
+            .catch((e) => e);
+          expect(failure).toBeInstanceOf(AgentResponseTimeoutError);
+          expect(failure).not.toBeInstanceOf(AgentRequestTimeoutError);
+          expect(failure.message).toContain('timed out after 80000ms');
+          expect(failure.message).toContain('No response from the agent in time');
+        } finally {
+          server.closeAllConnections();
+          await new Promise((resolve) => server.close(resolve));
+        }
+      });
+
+      test('a controller timeout without a hint keeps the plain transport error', async () => {
+        await ack(['dd:request-timeout']);
+        const server = await connectThenTimeOut();
+        try {
+          const failure = await client.requestDockerApi('GET', '/v1.44/info').catch((e) => e);
+          expect(failure).not.toBeInstanceOf(AgentResponseTimeoutError);
+          expect(failure.code).toBe('ECONNABORTED');
+          expect(failure.requestConnected).toBe(true);
+        } finally {
+          server.closeAllConnections();
+          await new Promise((resolve) => server.close(resolve));
+        }
+      });
+
+      test('an unconnected hinted timeout stays an unreachable-agent failure', async () => {
+        await ack(['dd:request-timeout']);
+        axios.mockRejectedValueOnce(
+          Object.assign(new Error('timeout of 80000ms exceeded'), { code: 'ECONNABORTED' }),
+        );
+        const failure = await client
+          .requestDockerApi('POST', '/v1.44/containers/a/stop?t=60')
+          .catch((e) => e);
+        expect(failure).not.toBeInstanceOf(AgentResponseTimeoutError);
+        expect(failure.requestConnected).toBe(false);
       });
 
       test('a plain 504 or another code on a 504 is passed through unchanged', async () => {

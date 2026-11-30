@@ -18,6 +18,7 @@ import { AgentClient } from './AgentClient.js';
 import {
   AgentRequestCancelledError,
   AgentRequestTimeoutError,
+  AgentResponseTimeoutError,
 } from './AgentRequestTimeoutError.js';
 import { AgentResponseTooLargeError } from './AgentResponseTooLargeError.js';
 import { checkAgentVersion } from './agent-version-alerts.js';
@@ -764,6 +765,22 @@ describe('EdgeAgentAdapter — frame dispatch', () => {
 
     vi.advanceTimersByTime(31_000);
     await expect(requestPromise).rejects.toThrow(/timed out/);
+
+    vi.useRealTimers();
+  });
+
+  test('sendRequest controller timeout is a response timeout, not an agent request timeout', async () => {
+    vi.useFakeTimers();
+    const { adapter } = createAdapter();
+    adapter.activate();
+
+    const requestPromise = adapter.sendRequest('GET', '/api/test');
+
+    vi.advanceTimersByTime(31_000);
+    const error = await requestPromise.catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AgentResponseTimeoutError);
+    expect(error).not.toBeInstanceOf(AgentRequestTimeoutError);
+    expect((error as Error).message).toMatch(/^Request .* timed out after 30000ms\. No response/);
 
     vi.useRealTimers();
   });
@@ -4010,7 +4027,7 @@ describe('upload interruption and resource limits', () => {
     vi.useFakeTimers();
     const { adapter, ws, callbacks } = uploadAdapter();
     const promise = adapter.sendRequest('POST', '/build', {}, Buffer.from([255]));
-    const rejected = expect(promise).rejects.toThrow('timed out');
+    const rejected = expect(promise).rejects.toBeInstanceOf(AgentResponseTimeoutError);
     await vi.advanceTimersByTimeAsync(30000);
     await rejected;
     callbacks.shift()?.();
@@ -4345,7 +4362,9 @@ describe('EdgeAgentAdapter — request timeout hint and cancel capabilities', ()
     );
     const error = await promise.catch((e: unknown) => e);
     expect(error).toBeInstanceOf(AgentRequestTimeoutError);
+    expect(error).not.toBeInstanceOf(AgentResponseTimeoutError);
     expect((error as Error).message).toContain('may still have completed');
+    expect((error as Error).message).toContain('The agent timed out waiting for Docker');
     expect((error as AgentRequestTimeoutError).code).toBe('request_timeout');
   });
 
@@ -4536,8 +4555,10 @@ describe('EdgeAgentAdapter — abort signal, stream edge cases and shutdown', ()
     await vi.advanceTimersByTimeAsync(30_001);
 
     for (const error of await Promise.all(outcomes)) {
-      expect(error).toBeInstanceOf(AgentRequestTimeoutError);
+      expect(error).toBeInstanceOf(AgentResponseTimeoutError);
+      expect(error).not.toBeInstanceOf(AgentRequestTimeoutError);
       expect((error as Error).message).toMatch(/Stream request .* timed out after 30000ms/);
+      expect((error as Error).message).toContain('No response from the agent in time');
     }
     expect(frames(ws).filter((f) => f.type === 'dd:cancel')).toHaveLength(3);
     expect(adapter['pendingRequests'].size).toBe(0);

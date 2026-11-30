@@ -417,8 +417,15 @@ export function closeAllEdgeSessions(): number {
 
 const SHUTDOWN_SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
 let shutdownHandlersRegistered = false;
+// Set once a shutdown signal arrives. Sockets upgraded or handshakes finishing
+// after that point would otherwise slip past closeAllEdgeSessions() and linger
+// until the process dies.
+let shuttingDown = false;
+const SHUTDOWN_CLOSE_CODE = 1001;
+const SHUTDOWN_CLOSE_REASON = 'controller shutting down';
 
 function closeEdgeSessionsOnShutdown(): void {
+  shuttingDown = true;
   const closed = closeAllEdgeSessions();
   if (closed > 0) {
     log.info(`Closed ${closed} edge agent session(s) for controller shutdown`);
@@ -441,6 +448,7 @@ export function unregisterShutdownHandlersForTesting(): void {
     process.off(signal, closeEdgeSessionsOnShutdown);
   }
   shutdownHandlersRegistered = false;
+  shuttingDown = false;
 }
 
 /** Exposed for tests to pre-fill the nonce cache (e.g. to test the >10,000 eviction path). */
@@ -652,6 +660,13 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
         return;
       }
 
+      // A controller on its way out takes no new agents; they reconnect to
+      // the next process instead of landing in a session nobody will close.
+      if (shuttingDown) {
+        writeUpgradeError(socket, 503, 'Service Unavailable');
+        return;
+      }
+
       // Step 2: Origin check (CSRF guard)
       if (!isOriginAllowed(request, serverConfiguration)) {
         writeUpgradeError(socket, 403, 'Forbidden');
@@ -666,6 +681,10 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
 
       // Upgrade the HTTP connection to WebSocket
       webSocketServer.handleUpgrade(request, socket, head, (ws: WebSocketLike) => {
+        if (shuttingDown) {
+          ws.close(SHUTDOWN_CLOSE_CODE, SHUTDOWN_CLOSE_REASON);
+          return;
+        }
         handleConnection(ws, getAgentKeys, serverConfiguration, {
           secure: isSecureUpgradeRequest(request, serverConfiguration),
           clientKey: getClientRateLimitKey(request as UpgradeRequest, serverConfiguration),
@@ -1097,6 +1116,15 @@ async function processHello(
       sendErrorAndClose(ws, 'internal-error', 'could not persist name binding', 1011);
       return;
     }
+  }
+
+  // Shutdown may have started while this hello was in flight (the save above
+  // awaits). Close the socket before welcoming it, so no session outlives the
+  // sweep in closeAllEdgeSessions().
+  if (shuttingDown) {
+    inFlightAgents.delete(agentName);
+    ws.close(SHUTDOWN_CLOSE_CODE, SHUTDOWN_CLOSE_REASON);
+    return;
   }
 
   // Step 10d: an agent that came back under a new display name no longer needs

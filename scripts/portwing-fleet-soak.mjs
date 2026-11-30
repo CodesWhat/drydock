@@ -16,6 +16,12 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  abandonStreamsThenRequest,
+  capabilityPhaseResult,
+  hintedRoundTrip,
+  logHasConcurrencyRejection,
+} from './lib/cancel-phase.mjs';
 import { cleanupFleetAgents } from './lib/cleanup-fleet-agents.mjs';
 import {
   observedWriteTimeout,
@@ -281,6 +287,7 @@ const evidence = {
     hintedRequests: 0,
     cancelledStreams: 0,
     requestsAfterCancel: 0,
+    agentConcurrencyRejections: 0,
   },
   resources: {
     controllerHeap: {},
@@ -457,9 +464,10 @@ async function run() {
   // dd:request-timeout and dd:cancel against real Portwing processes. The
   // mock Docker has no stop or wait route, so the 60 s stop and 90 s wait cases
   // need slow routes there first; until then this covers what it can serve: a
-  // hinted round trip, and an abandoned event stream that must be cancelled
-  // on the agent and leave it usable. An older binary that advertises neither
-  // capability passes both checks trivially, and the counts say so.
+  // hinted round trip, and more abandoned event streams in sequence than the
+  // agent admits at once. Each must be cancelled on the agent to free its slot,
+  // so a follow-up request only succeeds if cancel works. The pinned binary
+  // advertises both capabilities, so the assertions below demand every agent.
   const hintCapableAgents = getAgents().filter(
     (agent) => agent.edgeAdapter?.supportsRequestTimeout,
   );
@@ -467,34 +475,22 @@ async function run() {
   evidence.phases.requestTimeoutCapableAgents = hintCapableAgents.length;
   evidence.phases.cancelCapableAgents = cancelCapableAgents.length;
   for (const agent of hintCapableAgents) {
-    const response = await agent.edgeAdapter.sendRequest('GET', '/containers/json', {}, undefined, {
-      timeoutMs: 60_000,
-    });
-    if (response?.statusCode === 200) {
+    if (await hintedRoundTrip(agent.edgeAdapter)) {
       evidence.phases.hintedRequests += 1;
     }
   }
   for (const agent of cancelCapableAgents) {
-    const adapter = agent.edgeAdapter;
-    const abandon = new AbortController();
-    const stream = adapter
-      .sendStreamRequest('GET', '/events', {}, undefined, { signal: abandon.signal })
-      .catch((error) => error);
-    await waitFor(`event stream header on ${agent.name}`, () =>
-      [...adapter.pendingRequests.values()].some((pending) => pending.statusCode === 200),
-    );
-    abandon.abort();
-    const outcome = await stream;
-    await waitFor(
-      `cancelled stream to leave no pending request on ${agent.name}`,
-      () => adapter.pendingRequests.size === 0,
-    );
-    if (outcome?.name === 'AbortError') {
-      evidence.phases.cancelledStreams += 1;
-    }
-    const after = await adapter.sendRequest('GET', '/containers/json', {}, undefined);
-    if (after?.statusCode === 200) {
+    const { cancelled, followUpServed } = await abandonStreamsThenRequest({
+      adapter: agent.edgeAdapter,
+      name: agent.name,
+      waitFor,
+    });
+    evidence.phases.cancelledStreams += cancelled;
+    if (followUpServed) {
       evidence.phases.requestsAfterCancel += 1;
+    }
+    if (logHasConcurrencyRejection(readFileSync(join(runDirectory, `${agent.name}.log`), 'utf8'))) {
+      evidence.phases.agentConcurrencyRejections += 1;
     }
   }
 
@@ -630,16 +626,19 @@ async function run() {
     evidence.phases.execOutputFrames >= options.agents * options.execPerAgent,
     `${evidence.phases.execOutputFrames} output frames across ${evidence.phases.execSessionsStarted} sessions`,
   );
+  const capability = capabilityPhaseResult({
+    phases: evidence.phases,
+    agents: options.agents,
+  });
   recordAssertion(
-    'hinted requests round-trip on request-timeout capable agents',
-    evidence.phases.hintedRequests === evidence.phases.requestTimeoutCapableAgents,
-    `${evidence.phases.hintedRequests}/${evidence.phases.requestTimeoutCapableAgents} agents advertising dd:request-timeout`,
+    'hinted requests round-trip on every agent',
+    capability.hint,
+    `${evidence.phases.hintedRequests} hinted, ${evidence.phases.requestTimeoutCapableAgents} agents advertising dd:request-timeout, ${options.agents} agents`,
   );
   recordAssertion(
-    'abandoned streams are cancelled and leave the agent usable',
-    evidence.phases.cancelledStreams === evidence.phases.cancelCapableAgents &&
-      evidence.phases.requestsAfterCancel === evidence.phases.cancelCapableAgents,
-    `${evidence.phases.cancelledStreams} cancelled, ${evidence.phases.requestsAfterCancel} served afterwards, ${evidence.phases.cancelCapableAgents} agents advertising dd:cancel`,
+    'abandoned streams are cancelled and leave every agent usable',
+    capability.cancel,
+    `${evidence.phases.cancelledStreams} cancelled, ${evidence.phases.requestsAfterCancel} served afterwards, ${evidence.phases.agentConcurrencyRejections} agents hit the concurrency limit, ${evidence.phases.cancelCapableAgents} agents advertising dd:cancel, ${options.agents} agents`,
   );
   recordAssertion(
     'short pause backpressured without reconnect',

@@ -866,7 +866,7 @@ curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d
 
 This operation stops a running container. Requires `DD_SERVER_FEATURE_CONTAINERACTIONS` to be enabled.
 
-For a container on a Portwing agent, the call returns `504` with `details.reason` set to `request-timeout` when the agent ran out of time on the Docker call. The container may still have stopped, so check its state before retrying. See [Long Docker operations over Portwing](/docs/configuration/agents#long-docker-operations-over-portwing). The same applies to start and restart.
+For a container on a Portwing agent, the call returns `504` with `details.reason` set to `request-timeout` when the agent ran out of time on the Docker call. The container may still have stopped, so check its state before retrying. If Drydock stops hearing from the agent instead (a dropped link during a restart, for example), the call returns `504` with `details.reason` set to `response-timeout` and a message that no response came back in time. Check the container's state before retrying in that case too. See [Long Docker operations over Portwing](/docs/configuration/agents#long-docker-operations-over-portwing). The same applies to start, restart and rollback.
 
 ```bash
 curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d7ec88b28e32303bbc4a5f192e851165b816/stop

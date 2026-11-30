@@ -74,6 +74,7 @@ import { normalizeContainer } from '../watchers/providers/docker/image-compariso
 import {
   AGENT_REQUEST_TIMEOUT_CODE,
   AgentRequestTimeoutError,
+  AgentResponseTimeoutError,
 } from './AgentRequestTimeoutError.js';
 import { AgentResponseTooLargeError } from './AgentResponseTooLargeError.js';
 import { AgentInventoryRefresh } from './agent-inventory.js';
@@ -1182,6 +1183,15 @@ export class AgentClient {
     }).catch((error: unknown) => {
       if (typeof error === 'object' && error !== null) {
         (error as { requestConnected?: boolean }).requestConnected = connectState.connected;
+      }
+      // Our own timer fired on a connected, hinted call: the agent went quiet
+      // (a restart, a dropped link), which says nothing about Docker.
+      if (
+        hintMs !== undefined &&
+        connectState.connected &&
+        (error as { code?: unknown } | null)?.code === 'ECONNABORTED'
+      ) {
+        throw new AgentResponseTimeoutError(`Docker request timed out after ${requestTimeoutMs}ms`);
       }
       throw error;
     });

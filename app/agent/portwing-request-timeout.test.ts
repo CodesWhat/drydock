@@ -2,7 +2,9 @@ import {
   AGENT_REQUEST_CANCELLED_CODE,
   AgentRequestCancelledError,
   AgentRequestTimeoutError,
+  AgentResponseTimeoutError,
   isAgentRequestTimeoutError,
+  isAgentResponseTimeoutError,
 } from './AgentRequestTimeoutError.js';
 import {
   clampTimeoutHintMs,
@@ -60,6 +62,27 @@ describe('AgentRequestTimeoutError', () => {
   });
 });
 
+describe('AgentResponseTimeoutError', () => {
+  test('says the controller heard nothing and the action may still have completed', () => {
+    const bare = new AgentResponseTimeoutError();
+    expect(bare.code).toBe('response_timeout');
+    expect(bare.name).toBe('AgentResponseTimeoutError');
+    expect(bare.message).toBe(
+      'No response from the agent in time. The action may still have completed, so check the container state before retrying.',
+    );
+    expect(bare.message).not.toContain('Docker');
+    const withDetail = new AgentResponseTimeoutError('Request abc timed out after 30000ms');
+    expect(withDetail.message).toMatch(
+      /^Request abc timed out after 30000ms\. No response from the agent in time\./,
+    );
+  });
+
+  test('is not an agent-reported request timeout', () => {
+    expect(isAgentRequestTimeoutError(new AgentResponseTimeoutError())).toBe(false);
+    expect(isAgentResponseTimeoutError(new AgentRequestTimeoutError())).toBe(false);
+  });
+});
+
 describe('AgentRequestCancelledError', () => {
   test('carries the stable cancelled code', () => {
     const cancelled = new AgentRequestCancelledError();
@@ -85,6 +108,25 @@ describe('isAgentRequestTimeoutError', () => {
     [undefined, false],
   ])('isAgentRequestTimeoutError(%o) is %s', (error, expected) => {
     expect(isAgentRequestTimeoutError(error)).toBe(expected);
+  });
+});
+
+describe('isAgentResponseTimeoutError', () => {
+  test.each([
+    [new AgentResponseTimeoutError(), true],
+    [Object.assign(new Error('x'), { code: 'response_timeout' }), true],
+    [Object.assign(new Error('x'), { json: { reason: 'response_timeout' } }), true],
+    [Object.assign(new Error('x'), { json: { reason: 'response-timeout' } }), true],
+    [Object.assign(new Error('x'), { json: { reason: 'request-timeout' } }), false],
+    [Object.assign(new Error('x'), { json: { reason: 'timeout' } }), false],
+    [Object.assign(new Error('x'), { json: null }), false],
+    [Object.assign(new Error('x'), { json: 'response_timeout' }), false],
+    [new Error('response_timeout'), false],
+    ['response_timeout', false],
+    [null, false],
+    [undefined, false],
+  ])('isAgentResponseTimeoutError(%o) is %s', (error, expected) => {
+    expect(isAgentResponseTimeoutError(error)).toBe(expected);
   });
 });
 

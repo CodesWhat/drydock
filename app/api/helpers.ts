@@ -2,7 +2,9 @@ import type { Response } from 'express';
 import type { Logger } from 'pino';
 import {
   AGENT_REQUEST_TIMEOUT_MESSAGE,
+  AGENT_RESPONSE_TIMEOUT_MESSAGE,
   isAgentRequestTimeoutError,
+  isAgentResponseTimeoutError,
 } from '../agent/AgentRequestTimeoutError.js';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
@@ -89,6 +91,13 @@ export function handleContainerActionError({
     sendErrorResponse(res, 504, {
       message: AGENT_REQUEST_TIMEOUT_MESSAGE,
       details: { reason: 'request-timeout' },
+    });
+  } else if (isAgentResponseTimeoutError(error)) {
+    // The controller heard nothing back (a restarting agent, a dropped link),
+    // so the action may or may not have run. Same 504 family, distinct reason.
+    sendErrorResponse(res, 504, {
+      message: AGENT_RESPONSE_TIMEOUT_MESSAGE,
+      details: { reason: 'response-timeout' },
     });
   } else {
     sendErrorResponse(res, 500, CONTAINER_ACTION_ERROR_MESSAGE);

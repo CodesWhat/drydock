@@ -19,6 +19,7 @@ import {
   AGENT_REQUEST_TIMEOUT_CODE,
   AgentRequestCancelledError,
   AgentRequestTimeoutError,
+  AgentResponseTimeoutError,
 } from './AgentRequestTimeoutError.js';
 import {
   AGENT_RESPONSE_TOO_LARGE_CODE,
@@ -1041,7 +1042,7 @@ export class EdgeAgentAdapter {
       this.pendingRequests.delete(streamKey);
       this.sendCancel(requestId, 'timeout');
       pending.reject(
-        new AgentRequestTimeoutError(
+        new AgentResponseTimeoutError(
           `Stream request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`,
         ),
       );
@@ -1579,7 +1580,9 @@ export class EdgeAgentAdapter {
       const timer = setTimeout(() => {
         this.pendingRequests.delete(requestId);
         this.sendCancel(requestId, 'timeout');
-        settle.reject(new Error(`Request ${requestId} timed out after ${timeoutMs}ms`));
+        settle.reject(
+          new AgentResponseTimeoutError(`Request ${requestId} timed out after ${timeoutMs}ms`),
+        );
       }, timeoutMs);
 
       this.pendingRequests.set(requestId, { ...settle, timer });
@@ -1666,7 +1669,10 @@ export class EdgeAgentAdapter {
         this.pendingRequests.delete(pendingKey);
         // dd:cancel is a strict superset of the upload-only request-cancelled.
         const cancelSent = this.sendCancel(requestId, 'timeout');
-        fail(new Error(`Request ${requestId} timed out after ${timeoutMs}ms`), cancelSent);
+        fail(
+          new AgentResponseTimeoutError(`Request ${requestId} timed out after ${timeoutMs}ms`),
+          cancelSent,
+        );
       }, timeoutMs);
       const onAbort = () => {
         const entry = this.pendingRequests.get(pendingKey);
