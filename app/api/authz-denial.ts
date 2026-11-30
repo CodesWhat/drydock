@@ -44,7 +44,7 @@ export interface AuthzDenial {
  * happens before routing (the same-origin check) has no matched route yet, so it
  * falls back to the request path with the query string dropped.
  */
-export function routeOf(req: RequestLike): string {
+function routeOf(req: RequestLike): string {
   const method = req.method ?? 'UNKNOWN';
   if (typeof req.route?.path === 'string') {
     return `${method} ${req.baseUrl ?? ''}${req.route.path === '/' ? '' : req.route.path}`;

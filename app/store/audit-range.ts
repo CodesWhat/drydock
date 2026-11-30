@@ -10,7 +10,7 @@
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export type AuditDateRangeError = 'from' | 'to' | 'range';
+type AuditDateRangeError = 'from' | 'to' | 'range';
 
 export interface AuditDateRange {
   /** Set when the range is unusable; the bounds are then absent. */
