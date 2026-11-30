@@ -1269,7 +1269,6 @@ describe('getImageManifestDigest', () => {
     const LIST_ONLY_ACCEPT =
       'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json';
     const PLATFORM = `sha256:${'2'.repeat(64)}`;
-    const NESTED = `sha256:${'3'.repeat(64)}`;
     const OTHER = `sha256:${'4'.repeat(64)}`;
     const v2 = 'application/vnd.docker.distribution.manifest.v2+json';
     const sha256Of = (bytes: Buffer) =>
@@ -1366,6 +1365,22 @@ describe('getImageManifestDigest', () => {
       expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
     });
 
+    test('does not trust an index that lists the approved digest under another platform', async () => {
+      // A genuine, correctly hashed index that lists the platform digest, but for a platform
+      // this host does not use. A pull on this host would install the entry for its own platform.
+      const hostile = Buffer.from(
+        JSON.stringify(
+          manifestListResponse([
+            platformManifest('s390x', 'linux', PLATFORM, v2),
+            platformManifest('amd64', 'linux', OTHER, v2),
+          ]),
+        ),
+      );
+      const { registryMocked } = multiArchRegistry(sha256Of(hostile), { indexBytes: hostile });
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+    });
+
     test('does not trust an index digest whose bytes do not hash to it', async () => {
       // The registry answers for the digest with a list that does name the platform, but the
       // bytes are not the content that digest addresses.
@@ -1411,34 +1426,89 @@ describe('getImageManifestDigest', () => {
       expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
     });
 
-    test('keeps the outer list digest when the matched entry is itself an index', async () => {
-      const registryMocked = createMockedRegistry();
+    describe('when the matched entry is itself an index', () => {
+      const indexMedia = 'application/vnd.oci.image.index.v1+json';
+      const nestedBytes = (entryDigest: string, arch = 'amd64') =>
+        Buffer.from(
+          JSON.stringify(manifestListResponse([platformManifest(arch, 'linux', entryDigest, v2)])),
+        );
+      const goodNested = nestedBytes(PLATFORM);
+      const nestedDigest = sha256Of(goodNested);
       const outerBytes = Buffer.from(
         JSON.stringify(
-          manifestListResponse([
-            platformManifest('amd64', 'linux', NESTED, 'application/vnd.oci.image.index.v1+json'),
-          ]),
+          manifestListResponse([platformManifest('amd64', 'linux', nestedDigest, indexMedia)]),
         ),
       );
       const outerDigest = sha256Of(outerBytes);
-      registryMocked.callRegistry = (callOptions) => {
-        if (callOptions.headers.Accept === LIST_ONLY_ACCEPT) {
-          return callOptions.method === 'head'
-            ? { headers: { 'docker-content-digest': outerDigest } }
-            : { data: outerBytes };
-        }
-        if (callOptions.url.endsWith('/manifests/tag')) {
-          return manifestListResponse([
-            platformManifest('amd64', 'linux', NESTED, 'application/vnd.oci.image.index.v1+json'),
-          ]);
-        }
-        if (callOptions.url.endsWith(`/manifests/${NESTED}`) && callOptions.method !== 'head') {
-          return manifestListResponse([platformManifest('amd64', 'linux', PLATFORM, v2)]);
-        }
-        return { headers: { 'docker-content-digest': PLATFORM } };
-      };
-      const result = await registryMocked.getImageManifestDigest(imageInput());
-      expect(result).toMatchObject({ digest: PLATFORM, indexDigest: outerDigest });
+
+      // servedNested is what the registry answers to the platform lookup; verifiedNested is what
+      // it answers when the same digest is fetched again as raw bytes.
+      function nestedRegistry(servedNested: Buffer, verifiedNested: Buffer) {
+        const registryMocked = createMockedRegistry();
+        registryMocked.callRegistry = (callOptions) => {
+          const isHead = callOptions.method === 'head';
+          if (callOptions.headers.Accept === LIST_ONLY_ACCEPT) {
+            if (isHead) return { headers: { 'docker-content-digest': outerDigest } };
+            return {
+              data: callOptions.url.endsWith(`/manifests/${nestedDigest}`)
+                ? verifiedNested
+                : outerBytes,
+            };
+          }
+          if (callOptions.url.endsWith('/manifests/tag')) {
+            return JSON.parse(outerBytes.toString('utf8'));
+          }
+          if (callOptions.url.endsWith(`/manifests/${nestedDigest}`) && !isHead) {
+            return JSON.parse(servedNested.toString('utf8'));
+          }
+          return { headers: { 'docker-content-digest': PLATFORM } };
+        };
+        return registryMocked;
+      }
+
+      test('keeps the outer list digest when every list on the way hashes to the digest it was fetched by', async () => {
+        const registryMocked = nestedRegistry(goodNested, goodNested);
+        const result = await registryMocked.getImageManifestDigest(imageInput());
+        expect(result).toMatchObject({ digest: PLATFORM, indexDigest: outerDigest });
+      });
+
+      test('does not record the index digest when the nested index bytes do not hash to its digest', async () => {
+        // The platform lookup was answered with a body that lists PLATFORM, but the nested
+        // index the daemon would see under that digest is different content.
+        const registryMocked = nestedRegistry(goodNested, nestedBytes(OTHER));
+        const result = await registryMocked.getImageManifestDigest(imageInput());
+        expect(result).not.toHaveProperty('indexDigest');
+      });
+
+      test('does not record the index digest when the nested index lists the digest under another platform', async () => {
+        const wrongPlatform = nestedBytes(PLATFORM, 's390x');
+        const outer = Buffer.from(
+          JSON.stringify(
+            manifestListResponse([
+              platformManifest('amd64', 'linux', sha256Of(wrongPlatform), indexMedia),
+            ]),
+          ),
+        );
+        const registryMocked = createMockedRegistry();
+        registryMocked.callRegistry = (callOptions) => {
+          const isHead = callOptions.method === 'head';
+          if (callOptions.headers.Accept === LIST_ONLY_ACCEPT) {
+            if (isHead) return { headers: { 'docker-content-digest': sha256Of(outer) } };
+            return {
+              data: callOptions.url.endsWith(`/manifests/${sha256Of(wrongPlatform)}`)
+                ? wrongPlatform
+                : outer,
+            };
+          }
+          if (callOptions.url.endsWith('/manifests/tag')) return JSON.parse(outer.toString('utf8'));
+          if (!isHead && callOptions.url.endsWith(`/manifests/${sha256Of(wrongPlatform)}`)) {
+            return manifestListResponse([platformManifest('amd64', 'linux', PLATFORM, v2)]);
+          }
+          return { headers: { 'docker-content-digest': PLATFORM } };
+        };
+        const result = await registryMocked.getImageManifestDigest(imageInput());
+        expect(result).not.toHaveProperty('indexDigest');
+      });
     });
 
     test('a single-arch manifest has no index digest', async () => {
