@@ -2734,6 +2734,11 @@ class Docker<
     }
 
     const currentContainerSpec = await this.inspectContainer(currentContainer, logContainer);
+    const currentImageLabels = await this.inspectImageLabels(
+      dockerApi,
+      currentContainerSpec?.Image ?? currentContainerSpec?.Config?.Image,
+      logContainer,
+    );
     return {
       dockerApi,
       registry,
@@ -2750,7 +2755,34 @@ class Docker<
       deferPreRuntimeUpdateLifecycle: true,
       currentContainer,
       currentContainerSpec,
+      currentImageLabels,
     };
+  }
+
+  /**
+   * Labels baked into an image, captured before the update replaces the
+   * container. Container inspect merges these into `Config.Labels`, so the
+   * compose file sync needs them to tell labels Compose set on the container
+   * apart from labels an image author chose. Returns undefined when the image
+   * cannot be inspected, which makes the sync skip rather than trust the labels.
+   */
+  async inspectImageLabels(
+    dockerApi,
+    imageRef: string | undefined,
+    logContainer,
+  ): Promise<Record<string, string> | undefined> {
+    if (!imageRef) {
+      return undefined;
+    }
+    try {
+      const imageInspect = await dockerApi.getImage(imageRef).inspect();
+      return imageInspect?.Config?.Labels ?? {};
+    } catch (e: unknown) {
+      logContainer.debug(
+        `Unable to inspect image ${imageRef} for compose label provenance (${getErrorMessage(e)})`,
+      );
+      return undefined;
+    }
   }
 
   insertContainerImageBackup(context, container) {
@@ -2855,6 +2887,7 @@ class Docker<
       await syncComposeFileTag({
         dockerApi: context.dockerApi,
         labels: context.currentContainerSpec?.Config?.Labels,
+        imageLabels: context.currentImageLabels,
         newImage: context.newImage,
         logContainer,
       });

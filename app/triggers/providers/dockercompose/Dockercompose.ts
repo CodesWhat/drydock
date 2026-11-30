@@ -2142,6 +2142,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         deferPreRuntimeUpdateLifecycle: true,
         currentContainer: null,
         currentContainerSpec: null,
+        currentImageLabels: undefined,
       };
     }
 
@@ -2159,6 +2160,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       deferPreRuntimeUpdateLifecycle: true,
       currentContainer: null,
       currentContainerSpec: null,
+      currentImageLabels: undefined,
     };
   }
 

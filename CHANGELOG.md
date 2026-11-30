@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Compose file sync now only writes a file when the compose labels were set on the container by Compose, not baked into its image. It also requires the file to sit inside a path Drydock has mounted (symlinks resolved) and the service's current image to be the same repository as the updated image. Before, an image could name another project's compose file and service and have that service's image rewritten after a tag update.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
