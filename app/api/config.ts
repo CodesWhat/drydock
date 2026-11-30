@@ -76,12 +76,18 @@ function buildFileField(): ConfigFileField {
 
 const DD_ENV_KEY_PREFIX = 'DD_';
 const AUTH_SECTION = 'auth';
-// The env keys a write would produce that run a program: a command action
-// (`DD_ACTION_COMMAND_<NAME>_CMD`, a `/bin/sh -c` run as drydock) and a scanner
-// `command` (`DD_SECURITY_<PROVIDER>_COMMAND`, an exec path). Matched on the
+// The env keys a write would produce that run a program or steer one: a command
+// action (`DD_ACTION_COMMAND_<NAME>_CMD`, a `/bin/sh -c` run as drydock), a
+// scanner `command` (`DD_SECURITY_<PROVIDER>_COMMAND`, an exec path) and scanner
+// `args` (`DD_SECURITY_<PROVIDER>_ARGS`, extra flags that can make the scanner
+// write a file such as drydock.yml with `--template` or `-o`). Matched on the
 // flattened key, not the body's spelling, so `Command`, `command_x` and a
 // `_file` marker land on the same pattern the writer's own flattening does.
-const COMMAND_EXECUTION_ENV_KEYS = [/^DD_ACTION_COMMAND(_|$)/, /^DD_SECURITY_(.+_)?COMMAND(_|$)/];
+const COMMAND_EXECUTION_ENV_KEYS = [
+  /^DD_ACTION_COMMAND(_|$)/,
+  /^DD_SECURITY_(.+_)?COMMAND(_|$)/,
+  /^DD_SECURITY_(.+_)?ARGS(_|$)/,
+];
 
 /**
  * The inverse of `file/flatten.ts`'s `toEnvKey`: every underscore-delimited
@@ -366,9 +372,10 @@ function flattenedSectionKeys(section: string, body: unknown): string[] {
 /**
  * An API key cannot write a section body that runs a program. A command action
  * runs through `/bin/sh -c` with drydock's privileges and a scanner `command`
- * is an exec path, both reloadable or read at the next scan, so either one lets
- * a key rewrite drydock.yml's `auth` section from the shell and keep a login
- * after the key is gone: the same outcome the `auth` refusal above stops.
+ * is an exec path, both reloadable or read at the next scan, and scanner `args`
+ * can point a scanner's output at a file (`-o`, `--template`), so any of them lets
+ * a key rewrite drydock.yml's `auth` section and keep a login after the key is
+ * gone: the same outcome the `auth` refusal above stops.
  * Docker and compose actions, scanner timeouts and every other key in these
  * sections stay writable. A person signed in with a session can write them all.
  */
@@ -388,7 +395,7 @@ function refuseApiKeyCommandConfigurationWrite(
   }
   sendErrorResponse(res, 403, {
     message:
-      'An API key cannot write a command action or a scanner command. Sign in with a user session and try again.',
+      'An API key cannot write a command action, a scanner command or scanner arguments. Sign in with a user session and try again.',
     details: { reason: 'api-key-command-configuration' },
   });
   return true;

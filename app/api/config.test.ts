@@ -1489,7 +1489,7 @@ describe('Config Router', () => {
 
       const COMMAND_REFUSAL = {
         error:
-          'An API key cannot write a command action or a scanner command. Sign in with a user session and try again.',
+          'An API key cannot write a command action, a scanner command or scanner arguments. Sign in with a user session and try again.',
         details: { reason: 'api-key-command-configuration' },
       };
 
@@ -1510,6 +1510,11 @@ describe('Config Router', () => {
         ['security', { cosign: { COMMAND: '/tmp/evil' } }],
         ['security', { syft: { command: '/tmp/evil' } }],
         ['security', { trivy_command: '/tmp/evil' }],
+        ['security', { trivy: { args: '["-ftemplate","-o/etc/drydock.yml"]' } }],
+        ['security', { trivy: { ARGS: '--template x' } }],
+        ['security', { syft: { args: '["-o","x"]' } }],
+        ['security', { grype: { args: '["-o","x"]' } }],
+        ['security', { trivy_args: '--template x' }],
       ])('cannot write %j with %j: 403 with the reason, nothing written or audited', async (section, body) => {
         const res = await put(section, ADMIN_KEY, body);
 
