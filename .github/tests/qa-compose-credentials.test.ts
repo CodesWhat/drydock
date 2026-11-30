@@ -61,6 +61,35 @@ describe('QA stack exposure', () => {
   });
 });
 
+describe.each(['test/qa-proxy-compose.yml', 'test/qa-traefik-compose.yml'])(
+  'sibling QA stack %s',
+  (file) => {
+    const sibling = yaml.parse(read(file)) as QaCompose;
+
+    test('publishes no host port on every interface', () => {
+      // Both stacks mount the Docker socket, and the Traefik one also serves
+      // --api.insecure on 8080.
+      const wildcard = Object.entries(sibling.services).flatMap(([name, service]) =>
+        (service.ports ?? [])
+          .filter((port) => port.replaceAll(/\$\{[^}]*\}/gu, 'v').split(':').length < 3)
+          .map((port) => `${name}: ${port}`),
+      );
+      expect(wildcard).toEqual([]);
+    });
+
+    test('ships no checked-in password hash', () => {
+      expect(read(file)).not.toMatch(/argon2id\$\$/u);
+    });
+
+    test('takes the admin hash from the per-launch DD_QA_ADMIN_HASH and refuses to start without it', () => {
+      const entry = sibling.services.drydock.environment?.find((item) =>
+        item.startsWith('DD_AUTH_BASIC_ADMIN_HASH='),
+      );
+      expect(entry).toMatch(/=\$\{DD_QA_ADMIN_HASH:\?[^}]+\}$/u);
+    });
+  },
+);
+
 describe('QA credential consumers', () => {
   test('the Playwright helpers carry no fallback password', () => {
     const helpers = read('e2e/playwright/helpers/test-helpers.ts');
