@@ -91,7 +91,7 @@ individually rather than claiming a blanket policy:
 
 | Path | Timeout | Redirects refused | Response size capped | Metadata/link-local address refused |
 | --- | --- | --- | --- | --- |
-| Registry auth and manifests (`app/registries/`) | yes | yes | no | no |
+| Registry auth and manifests (`app/registries/`) | yes | yes | yes | no |
 | HTTP trigger (`app/triggers/providers/http/`) | yes | yes | no | yes |
 | Agent Docker proxy (`app/agent/`) | yes | yes | yes | no |
 | Icon fetch (`app/api/icons/`) | yes | no | yes | no |

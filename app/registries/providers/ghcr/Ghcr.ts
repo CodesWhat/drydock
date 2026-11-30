@@ -1,7 +1,10 @@
 import axios from 'axios';
 import { toPositiveInteger } from '../../../util/parse.js';
 import BaseRegistry, { type BaseRegistryConfiguration } from '../../BaseRegistry.js';
-import { getRegistryRequestTimeoutMs } from '../../configuration.js';
+import {
+  getRegistryRequestTimeoutMs,
+  REGISTRY_METADATA_MAX_RESPONSE_BYTES,
+} from '../../configuration.js';
 import type { RegistryLookupOptions } from '../../Registry.js';
 import { acquireToken, getBucketForUrl } from '../../token-bucket.js';
 
@@ -174,6 +177,7 @@ class Ghcr extends BaseRegistry<GhcrRegistryConfiguration> {
         url,
         headers,
         timeout: getRegistryRequestTimeoutMs(),
+        maxContentLength: REGISTRY_METADATA_MAX_RESPONSE_BYTES,
       });
       pagesFetched += 1;
 

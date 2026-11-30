@@ -1,6 +1,9 @@
 import axios, { type AxiosRequestConfig } from 'axios';
 import type { ContainerImage } from '../../../model/container.js';
-import { getRegistryRequestTimeoutMs } from '../../configuration.js';
+import {
+  getRegistryRequestTimeoutMs,
+  REGISTRY_METADATA_MAX_RESPONSE_BYTES,
+} from '../../configuration.js';
 import { withRetry } from '../../http-retry.js';
 import type { RegistryLookupOptions } from '../../Registry.js';
 import { acquireToken, getBucketForUrl } from '../../token-bucket.js';
@@ -142,6 +145,7 @@ class Hub extends Custom<HubRegistryConfiguration> {
       method: 'GET',
       url: metadataUrl,
       maxRedirects: 0,
+      maxContentLength: REGISTRY_METADATA_MAX_RESPONSE_BYTES,
       timeout: getRegistryRequestTimeoutMs(),
       headers: {
         Accept: 'application/json',

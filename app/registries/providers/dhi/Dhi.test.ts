@@ -74,6 +74,7 @@ describe('DHI Registry', () => {
       method: 'GET',
       url: 'https://dhi.io/token?service=registry.docker.io&scope=repository%3Apython%3Apull&grant_type=password',
       maxRedirects: 0,
+      maxContentLength: 1048576,
       timeout: 30000,
       headers: {
         Accept: 'application/json',
@@ -98,6 +99,7 @@ describe('DHI Registry', () => {
       method: 'GET',
       url: 'https://dhi.io/token?service=registry.docker.io&scope=repository%3Apython%3Apull&grant_type=password',
       maxRedirects: 0,
+      maxContentLength: 1048576,
       timeout: 30000,
       headers: {
         Accept: 'application/json',

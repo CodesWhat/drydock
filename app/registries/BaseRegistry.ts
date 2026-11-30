@@ -10,6 +10,7 @@ import { failClosedAuth, requireAuthString, withAuthorizationHeader } from '../s
 import { getErrorMessage } from '../util/error.js';
 import {
   getRegistryRequestTimeoutMs,
+  REGISTRY_AUTH_MAX_RESPONSE_BYTES,
   REGISTRY_BEARER_TOKEN_CACHE_TTL_MS,
 } from './configuration.js';
 import { withRetry } from './http-retry.js';
@@ -608,6 +609,7 @@ class BaseRegistry<
       method: 'GET',
       url: authUrl,
       maxRedirects: 0,
+      maxContentLength: REGISTRY_AUTH_MAX_RESPONSE_BYTES,
       timeout: getRegistryRequestTimeoutMs(),
       headers: {
         Accept: 'application/json',

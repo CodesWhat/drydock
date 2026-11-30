@@ -360,6 +360,7 @@ test('authenticateBearerFromAuthUrl should set bearer token using default extrac
     method: 'GET',
     url: 'https://auth.example.com/token',
     maxRedirects: 0,
+    maxContentLength: 1048576,
     timeout: 30000,
     headers: {
       Accept: 'application/json',

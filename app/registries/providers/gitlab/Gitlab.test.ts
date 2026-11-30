@@ -184,6 +184,7 @@ test('authenticate should encode scope query parameter', async () => {
     method: 'GET',
     url: 'https://gitlab.com/jwt/auth?service=container_registry&scope=repository%3Agroup%2Fproject%3Apull',
     maxRedirects: 0,
+    maxContentLength: 1048576,
     timeout: 30000,
     headers: {
       Accept: 'application/json',
@@ -233,6 +234,7 @@ test('resolveBearerChallengeOptions should use configured token credentials', as
     method: 'GET',
     url: 'https://gitlab.com/jwt/auth?service=container_registry&scope=repository%3Agroup%2Fproject%3Apull',
     maxRedirects: 0,
+    maxContentLength: 1048576,
     timeout: 30000,
     headers: {
       Accept: 'application/json',

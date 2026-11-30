@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Registry requests now cap how much response data is read. Tag lists, manifests and image config documents stop at 32 MiB, token endpoint responses at 1 MiB, and Docker Hub and GHCR publish-date lookups at 8 MiB, each measured after decompression. A response over its cap is abandoned and not retried, and the existing request timeouts and redirect refusal are unchanged. A single tag listing also stops at 250,000 tags, handled the same way as the existing page limit, and a very large tag page no longer overflows the call stack while it is collected.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
