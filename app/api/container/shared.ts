@@ -7,7 +7,7 @@ type RegistryAuth = { username?: string; password?: string };
 
 interface RegistryComponentLike {
   getImageFullName?: (image: ContainerImage, tagOrDigest: string) => string;
-  getAuthPull?: () => Promise<RegistryAuth | undefined>;
+  getAuthPull?: (target?: { registryUrl?: unknown }) => Promise<RegistryAuth | undefined>;
 }
 
 interface ObjectWithDetails {
@@ -270,7 +270,9 @@ export async function resolveContainerRegistryAuth(
   try {
     const containerRegistry = registryState[container.image.registry.name];
     if (containerRegistry && typeof containerRegistry.getAuthPull === 'function') {
-      return await containerRegistry.getAuthPull();
+      // Stored registry urls can be agent-reported, so name the real target and
+      // let the registry refuse to hand its credential to an unapproved host.
+      return await containerRegistry.getAuthPull({ registryUrl: container.image.registry.url });
     }
   } catch (error: unknown) {
     log.warn(

@@ -230,8 +230,19 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
     return this.withTlsRequestOptions(requestOptionsWithAuth);
   }
 
-  async getAuthPull() {
+  /**
+   * Pull credentials for the private ECR registry. When the caller names the
+   * registry URL the credential is about to be sent to (scans of stored,
+   * possibly agent-reported containers), it must pass the same origin check as
+   * authenticate() before the credential is even fetched.
+   */
+  async getAuthPull(target?: { registryUrl?: unknown }) {
     if (this.configuration.accesskeyid) {
+      if (target !== undefined && !this.isApprovedPrivateEcrRequestUrl(target.registryUrl)) {
+        throw new Error(
+          `Unable to authenticate registry ${this.getId()}: pull target is not an approved ECR registry origin`,
+        );
+      }
       const tokenValue = requireAuthString(
         await this.fetchPrivateEcrAuthToken(),
         `Unable to authenticate registry ${this.getId()}: ECR authorization token is missing`,

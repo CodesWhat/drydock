@@ -893,3 +893,57 @@ describe('authenticate private ECR credential origin', () => {
     },
   );
 });
+
+describe('getAuthPull private ECR credential target binding', () => {
+  const buildPrivateEcr = () => {
+    const ecrPrivate = new Ecr();
+    ecrPrivate.configuration = {
+      accesskeyid: 'accesskeyid',
+      secretaccesskey: 'secretaccesskey',
+      region: 'eu-west-1',
+    };
+    ecrPrivate.fetchPrivateEcrAuthToken = vi.fn().mockResolvedValue('QVdTOnh4eHg=');
+    return ecrPrivate;
+  };
+
+  test.each([
+    ['an unrelated host', 'https://attacker.example/v2'],
+    [
+      'a host that only ends in the ECR suffix',
+      'https://123456789012.dkr.ecr.eu-west-1.amazonaws.com.attacker.example/v2',
+    ],
+    ['cleartext http to the ECR host', 'http://123456789012.dkr.ecr.eu-west-1.amazonaws.com/v2'],
+    [
+      'an ECR host in a different region than the configured one',
+      'https://123456789012.dkr.ecr.us-east-1.amazonaws.com/v2',
+    ],
+    ['a malformed URL', '://not-a-url'],
+    ['a missing URL', undefined],
+  ])('should not hand the private ECR credential to %s', async (_label, registryUrl) => {
+    const ecrPrivate = buildPrivateEcr();
+
+    await expect(ecrPrivate.getAuthPull({ registryUrl })).rejects.toThrow(
+      'not an approved ECR registry origin',
+    );
+    expect(ecrPrivate.fetchPrivateEcrAuthToken).not.toHaveBeenCalled();
+  });
+
+  test('should hand the private ECR credential to an approved ECR registry url', async () => {
+    const ecrPrivate = buildPrivateEcr();
+
+    await expect(
+      ecrPrivate.getAuthPull({
+        registryUrl: 'https://123456789012.dkr.ecr.eu-west-1.amazonaws.com/v2',
+      }),
+    ).resolves.toEqual({ username: 'AWS', password: 'xxxx' });
+  });
+
+  test('should still return undefined for a target when no private credential is configured', async () => {
+    const ecrAnon = new Ecr();
+    ecrAnon.configuration = {};
+
+    await expect(
+      ecrAnon.getAuthPull({ registryUrl: 'https://attacker.example/v2' }),
+    ).resolves.toBeUndefined();
+  });
+});
