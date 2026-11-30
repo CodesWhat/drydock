@@ -5,7 +5,17 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** [v1.7.1](/docs/v1.7/updates) is the stable maintenance release. v1.9.0-rc.3 is an opt-in testing candidate of the v1.9 line that adds roles for signed-in users, sub-path hosting and required upgrade stops. It begins its own soak when published; it is not v1.9 GA. [v1.8](/docs/v1.8/updates) remains a release candidate line.</Callout>
+<Callout type="warn">**Current release status:** [v1.7.1](/docs/v1.7/updates) is the stable maintenance release. v1.9.0-rc.4 is an opt-in testing candidate of the v1.9 line that adds digest counting for floating tags, single-use Portwing enrollment codes and a broad security hardening pass. It begins its own soak when published; it is not v1.9 GA. [v1.8](/docs/v1.8/updates) remains a release candidate line.</Callout>
+
+## v1.9.0-rc.4 Highlights - November 30, 2026
+
+<Callout type="warn">**Testing candidate, not v1.9 GA.** Back up the complete store directory before upgrading. rc.4 applies store schema migrations 19 and 20 on first start (17 and 18 too when coming from rc.2 or earlier, 15 and 16 when coming from v1.8), and an older build refuses a database with a newer schema, so downgrading needs the pre-upgrade backup. Read [storage migration](/docs/configuration/storage#upgrade-from-json) first.</Callout>
+
+- **Floating tags can wait for newer digests.** With `maturityMode: mature` and `maturitySkipReleases` above 0, a tag with no concrete version (`:beta`, an unversioned `:latest`) now counts newer digests instead of holding until the fallback days pass. `dd.channel.lag=true` keeps a container that many digests behind the head ([#558](https://github.com/CodesWhat/drydock/discussions/558)).
+- **Single-use Portwing enrollment codes.** Mint a code in the Agents view and start Portwing 1.6.0 or later with `ENROLL_CODE`; the agent generates and registers its own key on first connect.
+- **Security hardening.** Registry credentials only go to the registry and host they belong to, ECR pull checks are always on, image-baked labels can't grant action access or skip scans, approved updates are held to the approved digest, and anonymous access and API keys lose several write paths. Check the [changelog](/docs/changelog) for the `403` reasons before upgrading automation.
+- **Audit log and alerts.** Failed requests leave audit rows, the Audit view shows the retention window, and container state alerts reach the notification bell live.
+- rc.4 includes every rc.3 change below. Every change is listed in the [changelog](/docs/changelog). For production, use [v1.7.1](/docs/v1.7/updates).
 
 ## v1.9.0-rc.3 Highlights - November 30, 2026
 
