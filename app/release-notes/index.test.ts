@@ -278,7 +278,9 @@ describe('release-notes service', () => {
     });
 
     test('should mark Docker Hub metadata resolved for an agent container as untrusted', async () => {
-      mockAxiosGet.mockResolvedValueOnce({ data: { source: 'https://github.com/victim/private-repo' } });
+      mockAxiosGet.mockResolvedValueOnce({
+        data: { source: 'https://github.com/victim/private-repo' },
+      });
       const resolution = await resolveSourceRepoForContainer(
         agentContainer({ image: { name: 'attacker/img', registry: { url: 'docker.io' } } }),
       );
@@ -291,7 +293,9 @@ describe('release-notes service', () => {
 
       await getFullReleaseNotesForContainer(agentContainer({ agent: undefined }));
 
-      expect(mockAxiosGet.mock.calls[0][1].headers.Authorization).toBe('Bearer ghp_controller_ghcr');
+      expect(mockAxiosGet.mock.calls[0][1].headers.Authorization).toBe(
+        'Bearer ghp_controller_ghcr',
+      );
     });
 
     test('should treat a blank agent name as a local container', async () => {
