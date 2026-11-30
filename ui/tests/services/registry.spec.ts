@@ -37,6 +37,10 @@ describe('Registry Service', () => {
       expect(getRegistryProviderIcon('nexus.acme.com')).toBe('sh-sonatype-nexus-repository');
       expect(getRegistryProviderIcon('ocir.io')).toBe('sh-oracle-cloud');
       expect(getRegistryProviderIcon('trueforge.example')).toBe('sh-docker');
+      expect(getRegistryProviderIcon('elastic.docker.elastic.co')).toBe('sh-elastic');
+      expect(getRegistryProviderIcon('linode.example')).toBe('hl-linode');
+      expect(getRegistryProviderIcon('scaleway.scw.cloud')).toBe('sh-scaleway');
+      expect(getRegistryProviderIcon('proget.acme.com')).toBe('sh-docker');
     });
 
     it('returns default icon for unknown providers', () => {
@@ -77,6 +81,10 @@ describe('Registry Service', () => {
       ['ocir.io', '#F80000'],
       ['custom.registry.com', '#6B7280'],
       ['trueforge.example', '#6B7280'],
+      ['elastic.docker.elastic.co', '#00BFB3'],
+      ['linode.example', '#00A95C'],
+      ['scaleway.scw.cloud', '#4F0599'],
+      ['proget.acme.com', '#1C6DB5'],
       ['unknown.registry', '#6B7280'],
     ])('returns %s color', (provider, color) => {
       expect(getRegistryProviderColor(provider)).toBe(color);
