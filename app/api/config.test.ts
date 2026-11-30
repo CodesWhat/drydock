@@ -537,6 +537,58 @@ describe('Config Router', () => {
     },
   );
 
+  test.each(['/', '/:section'])(
+    'redacts GitLab pipeline variable values under ordinary names: %s',
+    (route) => {
+      Object.assign(mockDdEnvVars, {
+        DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_STAGING_DEPLOY: 'gitlab-variable-sentinel',
+        DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_REGION: 'gitlab-variable-sentinel-2',
+        DD_NOTIFICATION_GITLABPIPELINE_CI_REF: 'release-branch',
+      });
+      configRouter.init();
+      const res = createResponse();
+      getHandler(route)({ params: { section: 'notification' } }, res);
+      expect(res.status).toHaveBeenCalledWith(200);
+      const serialized = JSON.stringify(res.json.mock.calls[0][0]);
+      expect(serialized).not.toContain('gitlab-variable-sentinel');
+      expect(serialized).toContain('release-branch');
+      expect(serialized).toContain('"staging"');
+    },
+  );
+
+  test.each(['/', '/:section'])(
+    'redacts GitLab pipeline variables under a mixed-case provider or collection segment: %s',
+    (route) => {
+      Object.assign(mockDdEnvVars, {
+        DD_NOTIFICATION_GitlabPipeline_CI_VARIABLES_FOO: 'gitlab-segment-sentinel-a',
+        DD_NOTIFICATION_GITLABPIPELINE_CI_VariAbles_BAR: 'gitlab-segment-sentinel-b',
+        DD_NOTIFICATION_gitlabPIPELINE_CI_VARIABLES_BAZ: 'gitlab-segment-sentinel-c',
+      });
+      configRouter.init();
+      const res = createResponse();
+      getHandler(route)({ params: { section: 'notification' } }, res);
+      expect(res.status).toHaveBeenCalledWith(200);
+      const serialized = JSON.stringify(res.json.mock.calls[0][0]);
+      expect(serialized).not.toContain('gitlab-segment-sentinel');
+    },
+  );
+
+  test.each(['/', '/:section'])(
+    'redacts credentials embedded in an HTTP trigger proxy URL: %s',
+    (route) => {
+      Object.assign(mockDdEnvVars, {
+        DD_NOTIFICATION_HTTP_X_PROXY: 'http://user:proxy-private-sentinel@proxy.local:3128',
+        DD_NOTIFICATION_HTTP_X_AUTH_PASSWORD: 'auth-private-sentinel',
+      });
+      configRouter.init();
+      const res = createResponse();
+      getHandler(route)({ params: { section: 'notification' } }, res);
+      const serialized = JSON.stringify(res.json.mock.calls[0][0]);
+      expect(serialized).not.toContain('proxy-private-sentinel');
+      expect(serialized).not.toContain('auth-private-sentinel');
+    },
+  );
+
   test('registers nocache middleware and rate-limited, session-only GET routes', () => {
     const router = configRouter.init();
     expect(router.use).toHaveBeenCalledWith('nocache-middleware');
@@ -1521,18 +1573,6 @@ describe('Config Router', () => {
               payload: (res.json as any).mock.calls[0][0],
             }),
           ).toEqual({ valid: true, errors: [] });
-        },
-      );
-
-      test.each([['__proto__'], ['constructor'], ['prototype']])(
-        'hands the reserved section name %j straight to the writer',
-        async (section) => {
-          const res = await put(section, ADMIN_KEY, { command: { x: { cmd: 'id' } } });
-
-          expect(res.json).not.toHaveBeenCalledWith(COMMAND_REFUSAL);
-          expect(mockWriteConfigurationSection).toHaveBeenCalledWith(section, {
-            command: { x: { cmd: 'id' } },
-          });
         },
       );
 

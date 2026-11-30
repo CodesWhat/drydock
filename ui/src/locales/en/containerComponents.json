@@ -157,7 +157,7 @@
       "lastErrorLabel": "Last error:",
       "noUpdateOperations": "No update operations recorded yet",
       "skipReleases": "Early releases to skip",
-      "skipReleasesHint": "Skip the first N distinct stable releases per family: a SemVer major or CalVer month. 0 disables this gate.",
+      "skipReleasesHint": "Skip the first N distinct stable releases per family: a SemVer major or CalVer month. 0 disables this gate. A floating tag with no version, such as :beta, counts newer digests that Drydock observed on that tag instead.",
       "releaseFallbackDays": "Age fallback (days)",
       "releaseFallbackHint": "Allow after this many days if release evidence is missing or the count is unmet. 0 disables this fallback. The minimum age still applies.",
       "releasePolicySummary": "Skip first {count} releases per family.",
@@ -457,6 +457,9 @@
     "updateInsight": {
       "tooltip": "Newer version available: {tag}. This tag is pinned — drydock won't update it automatically."
     },
+    "updateCandidates": {
+      "title": "Candidates by update type"
+    },
     "eligibilityBadges": {
       "securityBlocked": "Security blocked",
       "rolledBack": "Rolled back",
@@ -481,6 +484,7 @@
       "maturityClockPublished": "Candidate published {date} — {count} more day until the {minDays}-day minimum | Candidate published {date} — {count} more days until the {minDays}-day minimum",
       "maturityClockDetected": "Candidate detected {date} — {count} more day until the {minDays}-day minimum | Candidate detected {date} — {count} more days until the {minDays}-day minimum",
       "groupManualOnly": "Group policy '{group}' allows manual updates only. Drydock won't apply this one automatically.",
+      "securityFastLane": "Fixes {count} critical or high vulnerabilities in the running image ({ids}). Snooze, maturity and maintenance window holds don't apply.",
       "updateAvailableRuleDisabled": "The Update Available notification rule is off, and it also gates automatic updates. Turn it on in Settings > Notifications > Update Available to let Drydock apply this update on its own.",
       "updateButton": "Update now",
       "blockedButton": "Update blocked",
@@ -527,6 +531,7 @@
         "update-available-rule-disabled": "Update Available rule is off",
         "group-notify-only": "Group allows notifications only",
         "group-manual-only": "Group requires manual updates",
+        "security-fast-lane": "Security fast lane",
         "dry-run-trigger": "Dry-run trigger configuration",
         "maturity-releases-not-reached": "Maturity policy waiting"
       },
@@ -545,7 +550,9 @@
         "editGroupPolicy": "Edit group policy"
       },
       "releaseMaturityCount": "Waiting for stable releases in family {family}: {count} of {required} earlier releases available.",
-      "releaseMaturityUnavailable": "Candidate release evidence is unavailable. Automatic updates are held."
+      "releaseMaturityUnavailable": "Candidate release evidence is unavailable. Automatic updates are held.",
+      "releaseMaturityChannelCount": "Waiting for newer digests on this tag: {count} of {required} observed since the one running.",
+      "releaseMaturityChannelColdStart": "Drydock has not seen the digest this container runs on its tag yet, so newer digests cannot be counted. Automatic updates are held."
     },
     "maturityBadge": {
       "new": "Detected {duration} ago"

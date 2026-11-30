@@ -34,7 +34,7 @@ describe('last-known store', () => {
     saveLastKnown('containers', [1], 0);
 
     expect(readLastKnown('containers', LAST_KNOWN_MAX_AGE_MS + 1)).toBeUndefined();
-    expect(localStorage.getItem('dd-last-known-v1:containers')).toBeNull();
+    expect(localStorage.getItem('dd-last-known-v2:containers')).toBeNull();
   });
 
   it('keeps entries exactly at the max age', () => {
@@ -49,10 +49,10 @@ describe('last-known store', () => {
     ['missing savedAt', JSON.stringify({ data: 1 })],
     ['missing data', JSON.stringify({ savedAt: 1 })],
   ])('drops a corrupt entry (%s)', (_label, raw) => {
-    localStorage.setItem('dd-last-known-v1:containers', raw);
+    localStorage.setItem('dd-last-known-v2:containers', raw);
 
     expect(readLastKnown('containers')).toBeUndefined();
-    expect(localStorage.getItem('dd-last-known-v1:containers')).toBeNull();
+    expect(localStorage.getItem('dd-last-known-v2:containers')).toBeNull();
   });
 
   it('survives storage that throws on read and on cleanup', () => {
@@ -103,5 +103,37 @@ describe('last-known store', () => {
       expect(readLastKnown(key)).toBeUndefined();
     }
     expect(localStorage.getItem('unrelated')).toBe('keep');
+  });
+
+  describe('legacy v1 entries', () => {
+    const legacyServer = JSON.stringify({
+      savedAt: 1,
+      data: {
+        configuration: { metrics: { auth: true, token: 'sentinel-scrape-credential-0123' } },
+      },
+    });
+
+    it('never serves a v1 server entry saved before the credential was dropped', () => {
+      localStorage.setItem('dd-last-known-v1:server', legacyServer);
+
+      expect(readLastKnown('server')).toBeUndefined();
+      expect(localStorage.getItem('dd-last-known-v1:server')).toBeNull();
+    });
+
+    it('evicts the v1 entry when a fresh value is saved', () => {
+      localStorage.setItem('dd-last-known-v1:server', legacyServer);
+
+      saveLastKnown('server', { configuration: {} });
+
+      expect(localStorage.getItem('dd-last-known-v1:server')).toBeNull();
+    });
+
+    it('evicts v1 entries on clear', () => {
+      localStorage.setItem('dd-last-known-v1:server', legacyServer);
+
+      clearLastKnown();
+
+      expect(localStorage.getItem('dd-last-known-v1:server')).toBeNull();
+    });
   });
 });

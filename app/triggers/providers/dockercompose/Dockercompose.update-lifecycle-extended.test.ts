@@ -1124,6 +1124,9 @@ describe('Dockercompose Trigger', () => {
       signature: { verify: false },
       gate: { mode: 'on' },
     });
+    // The running image bakes no gate label, so nginx-a's off label is the
+    // operator's and counts.
+    vi.spyOn(trigger, 'readRunningImageLabels').mockResolvedValue({});
     const gateOffContainer = makeContainer({
       id: 'nginx-a',
       name: 'nginx-a',

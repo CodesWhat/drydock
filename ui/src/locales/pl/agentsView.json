@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Zaktualizuj agenta",
-        "hookLabelsTrusted": "Ten agent działa na wersji starszej niż 1.7.0 i nadal ufa etykietom hooków cyklu życia wbudowanym w obrazy. Zaktualizuj go do wersji 1.7.0 lub nowszej."
+        "hookLabelsTrusted": "Ten agent działa na wersji starszej niż 1.7.0 i nadal ufa etykietom hooków cyklu życia wbudowanym w obrazy. Zaktualizuj go do wersji 1.7.0 lub nowszej.",
+        "refused": "Odrzucono"
       }
     },
     "detail": {
@@ -86,6 +87,132 @@
         "dockerSocket": "Docker Socket",
         "lastSeen": "Ostatnio widziany",
         "never": "nigdy"
+      },
+      "signing": {
+        "title": "Podpisywanie żądań",
+        "agentId": "ID agenta",
+        "sourcePin": "Przypięty przez Drydock",
+        "sourceConfig": "Ustawiony w konfiguracji",
+        "clearButton": "Wyczyść przypięcie",
+        "clearHeader": "Wyczyść przypięcie ID agenta",
+        "clearMessage": "Drydock zapomni ID agenta przypięte dla {name} i przypnie agenta, który teraz odpowiada pod jego adresem. Zrób to tylko wtedy, gdy celowo wymieniono agenta.",
+        "cleared": "Przypięcie wyczyszczone dla {name}.",
+        "clearError": "Nie udało się wyczyścić przypięcia ID agenta",
+        "forbidden": "Przypięcie może wyczyścić tylko administrator zalogowany zwykłą sesją.",
+        "refused": "Agent odrzucił ostatnie żądanie"
+      }
+    },
+    "edgeKeys": {
+      "toggle": "Klucze agentów edge",
+      "hide": "Ukryj klucze agentów edge",
+      "title": "Klucze agentów edge",
+      "description": "Zarejestruj klucz publiczny agenta edge Portwing, aby mógł łączyć się z tym kontrolerem. Przechowywane są tylko klucze publiczne, więc nic tajnego nie jest tu wyświetlane.",
+      "registerButton": "Zarejestruj klucz",
+      "loading": "Ładowanie kluczy...",
+      "empty": "Brak zarejestrowanych kluczy agentów edge",
+      "loadError": "Nie udało się wczytać kluczy agentów edge",
+      "forbidden": "Zarządzanie kluczami agentów edge wymaga zalogowanej sesji administratora. Klucze API i logowania awaryjne tego nie umożliwiają.",
+      "registered": "Zarejestrowano {label} jako klucz {keyId}.",
+      "revokeButton": "Unieważnij",
+      "errors": {
+        "register": "Nie udało się zarejestrować klucza",
+        "revoke": "Nie udało się unieważnić klucza"
+      },
+      "columns": {
+        "label": "Etykieta",
+        "keyId": "ID klucza",
+        "created": "Utworzono",
+        "status": "Status"
+      },
+      "status": {
+        "active": "Aktywny",
+        "revoked": "Unieważniony"
+      },
+      "form": {
+        "title": "Zarejestruj klucz agenta edge",
+        "label": "Etykieta",
+        "labelPlaceholder": "edge-host-01",
+        "pubkey": "Klucz publiczny",
+        "pubkeyPlaceholder": "ed25519 kPGd2xqT8vWzN4cRfYbLmJhQ5sUaE7nVwXyZ0AB1CdE= edge-host-01",
+        "pubkeyHint": "Wklej 44-znakowy klucz base64 lub całą linię wypisaną przez portwing keygen -pub-from.",
+        "submit": "Zarejestruj",
+        "invalidKey": "Klucz publiczny musi być w base64 i po zdekodowaniu mieć dokładnie 32 bajty."
+      },
+      "revoke": {
+        "header": "Unieważnij klucz",
+        "message": "Unieważnić {label}? Jego agent zostanie od razu rozłączony i nie będzie mógł się ponownie połączyć.",
+        "accept": "Unieważnij"
+      },
+      "snippet": {
+        "show": "Pokaż fragment dla agenta",
+        "hide": "Ukryj fragment dla agenta",
+        "title": "Konfiguracja agenta",
+        "description": "Wygeneruj parę kluczy na hoście agenta poleceniem portwing keygen, zarejestruj tu klucz publiczny, a potem uruchom agenta jednym z tych fragmentów.",
+        "controllerUrl": "Adres URL kontrolera",
+        "agentName": "Nazwa agenta",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "copy": "Kopiuj",
+        "copied": "Skopiowano"
+      }
+    },
+    "enrollment": {
+      "title": "Kody rejestracyjne",
+      "description": "Wygeneruj kod jednorazowy, aby nowy agent Portwing mógł przy pierwszym uruchomieniu utworzyć i zarejestrować własny klucz. Kod jest pokazywany tylko raz, a przechowywany jest wyłącznie jego skrót.",
+      "mintButton": "Wygeneruj kod",
+      "loading": "Ładowanie kodów...",
+      "empty": "Brak kodów rejestracyjnych",
+      "loadError": "Nie udało się wczytać kodów rejestracyjnych",
+      "forbidden": "Zarządzanie kodami rejestracyjnymi wymaga zalogowanej sesji administratora. Klucze API i logowania odzyskiwania tego nie umożliwiają.",
+      "errors": {
+        "mint": "Nie udało się wygenerować kodu",
+        "revoke": "Nie udało się unieważnić kodu"
+      },
+      "columns": {
+        "label": "Etykieta",
+        "codeId": "ID kodu",
+        "expires": "Wygasa",
+        "status": "Status",
+        "usedBy": "Użyty przez"
+      },
+      "status": {
+        "pending": "Oczekujący",
+        "consumed": "Użyty",
+        "expired": "Wygasły",
+        "revoked": "Unieważniony"
+      },
+      "revokeButton": "Unieważnij",
+      "form": {
+        "title": "Wygeneruj kod rejestracyjny",
+        "label": "Etykieta",
+        "labelPlaceholder": "edge-host-01",
+        "expiry": "Wygasa po",
+        "expiry1h": "1 godzina",
+        "expiry24h": "24 godziny",
+        "expiry3d": "3 dni",
+        "expiry7d": "7 dni",
+        "submit": "Wygeneruj"
+      },
+      "reveal": {
+        "title": "Kod rejestracyjny",
+        "warning": "Skopiuj ten kod teraz. Jest pokazywany tylko raz i nie można go później odzyskać.",
+        "copy": "Kopiuj",
+        "copied": "Skopiowano",
+        "dismiss": "Gotowe"
+      },
+      "revoke": {
+        "header": "Unieważnij kod",
+        "message": "Unieważnić {label}? Nie będzie już można go użyć do rejestracji agenta.",
+        "accept": "Unieważnij"
+      },
+      "snippet": {
+        "title": "Konfiguracja agenta z tym kodem",
+        "description": "Uruchom agenta jednym z tych poleceń. Przy pierwszym uruchomieniu tworzy własny klucz i trzyma go w woluminie stanu, więc nie trzeba niczego rejestrować ręcznie.",
+        "controllerUrl": "Adres URL kontrolera",
+        "agentName": "Nazwa agenta",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "plaintext": "Ten adres URL kontrolera jest nieszyfrowany, więc kod jest przesyłany jawnie. Rejestracja przez niego wymaga ALLOW_INSECURE_EDGE_URL i ALLOW_INSECURE_ENROLLMENT na agencie (już w fragmentach) oraz DD_PORTWING_ALLOW_INSECURE_ENROLLMENT i DD_PORTWING_ALLOW_INSECURE_EDGE_URL na tym kontrolerze."
       }
     }
   }

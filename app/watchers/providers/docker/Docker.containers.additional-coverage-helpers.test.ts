@@ -17,7 +17,7 @@ vi.mock('../../../release-notes/index.js', () => ({
 }));
 vi.mock('dockerode');
 vi.mock('node-cron');
-vi.mock('just-debounce');
+vi.mock('../../../util/debounce.js');
 vi.mock('../../../event');
 vi.mock('../../../store/container.js');
 vi.mock('../../../registry/index.js');
@@ -29,7 +29,7 @@ vi.mock('../../../tag', () => ({
   transform: vi.fn((_formula, tag) => tag),
 }));
 vi.mock('../../../prometheus/watcher');
-vi.mock('parse-docker-image-name');
+vi.mock('../../../util/parse-image-name.js');
 vi.mock('node:fs');
 vi.mock('axios');
 vi.mock('./maintenance.js', () => ({
@@ -782,7 +782,10 @@ describe('Docker Watcher', () => {
       };
 
       const result = await docker.findNewVersion(container, logChild);
-      expect(result).toEqual({ tag: '1.2.3' });
+      expect(result).toEqual({
+        tag: '1.2.3',
+        lookupError: 'no configured registry matches unknown',
+      });
       expect(logChild.error).toHaveBeenCalledWith('Unsupported registry (unknown)');
     });
   });

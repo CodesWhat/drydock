@@ -17,6 +17,13 @@ runtime:
   # this filter. That's accepted: these edits are rare, and the alternative
   # is a separate filter output for one file.
   - '.grype.yaml'
+  # Docker build context and the VEX evidence the Grype image gate loads
+  # from .grype.yaml: a PR touching only these still changes what the image
+  # contains or how its findings are judged, so it must run the image scan,
+  # Cucumber and Playwright.
+  - '.dockerignore'
+  - 'Dockerfile.dockerignore'
+  - 'docker/*.vex.json'
   - '.github/filters/runtime.yml'
   - '.github/workflows/ci-verify.yml'
   - '.github/workflows/e2e-playwright.yml'

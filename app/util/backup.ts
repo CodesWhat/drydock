@@ -58,7 +58,9 @@ export interface RollbackImageIdentityBinder {
    * enforces, without coupling this module to the trigger's security gate
    * internals. A trigger that doesn't expose this counts as `disabled`.
    */
-  getRollbackIdentityBindingPolicy?: (container: unknown) => 'required' | 'optional' | 'disabled';
+  getRollbackIdentityBindingPolicy?: (
+    container: unknown,
+  ) => 'required' | 'optional' | 'disabled' | Promise<'required' | 'optional' | 'disabled'>;
 }
 
 /** Minimal shape of the Docker API needed to inspect a local image reference. */
@@ -123,7 +125,7 @@ export async function resolveRollbackImageReference(
   if (localImageId && runningImageId && localImageId === runningImageId) {
     const policy =
       typeof trigger.getRollbackIdentityBindingPolicy === 'function'
-        ? trigger.getRollbackIdentityBindingPolicy(container)
+        ? await trigger.getRollbackIdentityBindingPolicy(container)
         : 'disabled';
     if (policy === 'required') {
       throw new RollbackDigestRequiredError(

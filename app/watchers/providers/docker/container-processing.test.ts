@@ -1,6 +1,7 @@
 import { validate } from '../../../model/container.js';
 import { createContainerFixture } from '../../../test/helpers.js';
 import { watchContainer } from './container-processing.js';
+import { findNewVersion } from './image-comparison.js';
 import { enrichContainerWithReleaseNotes } from './release-notes-enrichment.js';
 
 const eventMocks = vi.hoisted(() => ({
@@ -12,9 +13,26 @@ const maturityGateWatchMocks = vi.hoisted(() => ({
   maybeEmitMaturityGateCleared: vi.fn().mockResolvedValue(false),
 }));
 
+const registryMocks = vi.hoisted(() => ({
+  getState: vi.fn(),
+}));
+
 vi.mock('../../../event/index.js', () => eventMocks);
 
+vi.mock('../../../registry/index.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../registry/index.js')>();
+  return { ...actual, getState: registryMocks.getState };
+});
+
+vi.mock('../../../tag/suggest.js', () => ({ suggest: vi.fn().mockReturnValue(null) }));
+
 vi.mock('../../../maturity/gate-watch.js', () => maturityGateWatchMocks);
+
+const channelObserverMocks = vi.hoisted(() => ({
+  applyChannelMaturity: vi.fn(),
+}));
+
+vi.mock('../../../maturity/channel-observer.js', () => channelObserverMocks);
 
 vi.mock('./release-notes-enrichment.js', () => ({
   enrichContainerWithReleaseNotes: vi.fn().mockResolvedValue(undefined),
@@ -195,6 +213,144 @@ describe('watchContainer error result preservation', () => {
   });
 });
 
+describe('watchContainer lookup error handling (#1590)', () => {
+  test('stores the lookup error and keeps the previously detected update', async () => {
+    const previous = { tag: '1.3.0', digest: 'sha256:newer' };
+    const container = createValidatedContainer({ result: previous });
+    const dependencies = createDependencies(
+      vi.fn().mockResolvedValue({ tag: '1.3.0', lookupError: 'registry unavailable' }),
+    );
+
+    const report = await watchContainer(container, dependencies);
+
+    expect(report.container.error?.message).toBe('registry unavailable');
+    expect(report.container.result).toEqual(previous);
+    expect(report.container.result).not.toHaveProperty('lookupError');
+  });
+
+  test('keeps a newer tag found this cycle and still stores the lookup error', async () => {
+    const container = createValidatedContainer({ result: { tag: '1.3.0' } });
+    const dependencies = createDependencies(
+      vi.fn().mockResolvedValue({ tag: '1.4.0', lookupError: 'digest lookup failed' }),
+    );
+
+    const report = await watchContainer(container, dependencies);
+
+    expect(report.container.error?.message).toBe('digest lookup failed');
+    expect(report.container.result).toEqual({ tag: '1.4.0' });
+  });
+
+  test('stores the lookup error on a first cycle with no previous result', async () => {
+    const container = createValidatedContainer({ result: undefined });
+    const dependencies = createDependencies(
+      vi.fn().mockResolvedValue({
+        tag: '1.3.0',
+        lookupError: 'no configured registry matches registry.example.com',
+      }),
+    );
+
+    const report = await watchContainer(container, dependencies);
+
+    expect(report.container.error?.message).toBe(
+      'no configured registry matches registry.example.com',
+    );
+    expect(report.container.result).toEqual({ tag: '1.3.0' });
+  });
+});
+
+describe('watchContainer digest lookup failure with unresolvable local anchors', () => {
+  // These run the real findNewVersion against a stubbed registry, so they cover
+  // handleDigestWatch clearing the remote digest when every anchor fails to normalize.
+  function mockEveryAnchorFailing() {
+    const getImageManifestDigest = vi
+      .fn()
+      .mockResolvedValueOnce({
+        digest: 'sha256:platform',
+        indexDigest: 'sha256:index-remote',
+        version: 2,
+      })
+      .mockRejectedValue(new Error('anchor manifest unknown'));
+    registryMocks.getState.mockReturnValue({
+      registry: {
+        registry: {
+          getTags: vi.fn().mockResolvedValue(['16-alpine']),
+          getImageManifestDigest,
+          normalizeImage: <T>(image: T) => image,
+        },
+      },
+    });
+  }
+
+  function createDigestWatchedContainer(result?: Record<string, unknown>) {
+    return createValidatedContainer({
+      image: {
+        id: 'image-123456789',
+        registry: { name: 'registry', url: 'https://hub' },
+        name: 'library/postgres',
+        tag: { value: '16-alpine', semver: true, tagPrecision: 'floating' },
+        digest: {
+          watch: true,
+          repo: 'sha256:anchor-a',
+          repoDigests: ['sha256:anchor-a', 'sha256:anchor-b'],
+          value: 'sha256:anchor-a',
+        },
+        architecture: 'amd64',
+        os: 'linux',
+      },
+      tagFamily: 'strict',
+      result,
+    });
+  }
+
+  test('a fresh container shows no update and carries the error when every anchor failed to normalize', async () => {
+    mockEveryAnchorFailing();
+    const container = createDigestWatchedContainer(undefined);
+    const dependencies = createDependencies(findNewVersion);
+
+    const report = await watchContainer(container, dependencies);
+
+    expect(report.container.error?.message).toBe('anchor manifest unknown');
+    expect(report.container.result?.digest).toBeUndefined();
+    expect(report.container.result?.indexDigest).toBeUndefined();
+    expect(report.container.updateAvailable).toBe(false);
+  });
+
+  test('a previous update verdict is kept when every anchor failed to normalize', async () => {
+    mockEveryAnchorFailing();
+    const previous = { tag: '16-alpine', digest: 'sha256:platform-newer' };
+    const container = createDigestWatchedContainer(previous);
+    const dependencies = createDependencies(findNewVersion);
+
+    const report = await watchContainer(container, dependencies);
+
+    expect(report.container.error?.message).toBe('anchor manifest unknown');
+    expect(report.container.result).toEqual(previous);
+    expect(report.container.updateAvailable).toBe(true);
+  });
+
+  test('a stored false digest verdict for an unchanged remote is dropped when every anchor failed to normalize', async () => {
+    mockEveryAnchorFailing();
+    // Stored by an earlier build: the remote platform digest of an unchanged image
+    // against a local digest.value that never normalized.
+    const previous = {
+      tag: '16-alpine',
+      digest: 'sha256:platform',
+      indexDigest: 'sha256:index-remote',
+    };
+    const container = createDigestWatchedContainer(previous);
+    const dependencies = createDependencies(findNewVersion);
+
+    const report = await watchContainer(container, dependencies);
+
+    expect(report.container.error?.message).toBe('anchor manifest unknown');
+    expect(report.container.result?.tag).toBe('16-alpine');
+    expect(report.container.result?.digest).toBeUndefined();
+    expect(report.container.result?.indexDigest).toBeUndefined();
+    expect(report.container.result).not.toHaveProperty('unresolvedDigest');
+    expect(report.container.updateAvailable).toBe(false);
+  });
+});
+
 describe('watchContainer stale scan gating (DR-72)', () => {
   test('skips the store write and report emission when isScanStale reports the scan is stale', async () => {
     const container = createValidatedContainer({ result: { tag: '1.3.0' } });
@@ -268,5 +424,78 @@ describe('watchContainer renamed predecessor skip (DR-147)', () => {
     expect(findNewVersion).not.toHaveBeenCalled();
     expect(dependencies.mapContainerToContainerReport).not.toHaveBeenCalled();
     expect(eventMocks.emitContainerReport).not.toHaveBeenCalled();
+  });
+});
+
+describe('watchContainer channel digest history (COMM-558-HISTORY)', () => {
+  test('records the settled scan result before the report is mapped', async () => {
+    const callOrder: string[] = [];
+    channelObserverMocks.applyChannelMaturity.mockImplementation(() => {
+      callOrder.push('observe');
+    });
+    const dependencies = createDependencies(vi.fn().mockResolvedValue({ tag: '1.3.0' }));
+    dependencies.mapContainerToContainerReport.mockImplementation((container) => {
+      callOrder.push('report');
+      return { container, changed: false };
+    });
+    const container = createValidatedContainer();
+
+    await watchContainer(container, dependencies);
+
+    expect(callOrder).toEqual(['observe', 'report']);
+    expect(channelObserverMocks.applyChannelMaturity).toHaveBeenCalledWith(container, {
+      probeManifest: undefined,
+    });
+  });
+
+  test('a history failure is logged and never fails the scan', async () => {
+    channelObserverMocks.applyChannelMaturity.mockImplementation(() => {
+      throw new Error('database is locked');
+    });
+    const warn = vi.fn();
+    const dependencies = createDependencies(vi.fn().mockResolvedValue({ tag: '1.3.0' }));
+    dependencies.log.child.mockReturnValue({ error: vi.fn(), warn, debug: vi.fn() });
+
+    const report = await watchContainer(createValidatedContainer(), dependencies);
+
+    expect(report.container.result).toEqual({ tag: '1.3.0' });
+    expect(warn).toHaveBeenCalledWith(
+      'Unable to record channel digest history (database is locked)',
+    );
+    expect(eventMocks.emitContainerReport).toHaveBeenCalledTimes(1);
+  });
+
+  test('lets a lag container ask the registry whether a target manifest is still served', async () => {
+    const probeChannelManifest = vi.fn().mockResolvedValue(true);
+    const dependencies = {
+      ...createDependencies(vi.fn().mockResolvedValue({ tag: '1.3.0' })),
+      probeChannelManifest,
+    };
+    const container = createValidatedContainer();
+
+    await watchContainer(container, dependencies);
+
+    const { probeManifest } = channelObserverMocks.applyChannelMaturity.mock.calls[0][1];
+    await expect(probeManifest('sha256:target')).resolves.toBe(true);
+    expect(probeChannelManifest).toHaveBeenCalledWith(container, 'sha256:target');
+  });
+
+  test('records nothing when this cycle failed to look the container up', async () => {
+    const dependencies = createDependencies(vi.fn().mockRejectedValue(new Error('registry down')));
+
+    await watchContainer(createValidatedContainer(), dependencies);
+
+    expect(channelObserverMocks.applyChannelMaturity).not.toHaveBeenCalled();
+  });
+
+  test('does not record for a stale scan', async () => {
+    const dependencies = {
+      ...createDependencies(vi.fn().mockResolvedValue({ tag: '1.3.0' })),
+      isScanStale: vi.fn().mockReturnValue(true),
+    };
+
+    await watchContainer(createValidatedContainer(), dependencies);
+
+    expect(channelObserverMocks.applyChannelMaturity).not.toHaveBeenCalled();
   });
 });

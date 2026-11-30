@@ -14,8 +14,22 @@ import * as registry from '../registry/index.js';
 import { getErrorMessage } from '../util/error.js';
 import { uuidv7 } from '../util/uuid.js';
 import type { AgentClient, AgentClientConfig } from './AgentClient.js';
+import {
+  AGENT_REQUEST_TIMEOUT_CODE,
+  AgentRequestTimeoutError,
+} from './AgentRequestTimeoutError.js';
+import {
+  AGENT_RESPONSE_TOO_LARGE_CODE,
+  AgentResponseTooLargeError,
+} from './AgentResponseTooLargeError.js';
 import { EdgeKeyRotationController } from './edge-key-rotation.js';
 import { addAgent, getAgent, removeAgent } from './index.js';
+import {
+  CAPABILITY_CANCEL,
+  CAPABILITY_REQUEST_TIMEOUT,
+  clampTimeoutHintMs,
+  controllerTimeoutForHint,
+} from './portwing-request-timeout.js';
 
 const MAX_REQUEST_BODY_BYTES = 512 * 1024 * 1024;
 const REQUEST_BODY_CHUNK_BYTES = 32 * 1024;
@@ -32,6 +46,8 @@ const ORDERED_STATE_FRAME_TYPES = new Set([
   'dd:container_added',
   'dd:container_updated',
   'dd:container_removed',
+  // die then stop must reach the state alert tracker in order.
+  'dd:container_event',
 ]);
 // Number of consecutive server-initiated ping cycles that may pass without a
 // pong reply before the connection is considered dead. 2 cycles × 30s = 60s,
@@ -111,10 +127,77 @@ export type WebSocketLike = {
   off?: (event: string, listener: (...args: unknown[]) => void) => void;
 };
 
+export interface EdgeRequestOptions {
+  /**
+   * Per-request timeout hint in milliseconds for a long Docker call. Only sent
+   * (and the controller timer only extended) when the agent advertised
+   * `dd:request-timeout`.
+   */
+  timeoutMs?: number;
+}
+
+/**
+ * Caps on ordered state frames that are accepted but not yet handled. A frame
+ * is retained as its raw bytes (parsed only when the FIFO reaches it, so the
+ * counted bytes are the retained bytes), so a peer that sends faster than the
+ * controller can process would otherwise grow memory without bound even though
+ * each frame is individually capped by the socket `maxPayload`. The frame count
+ * is a backstop well above a realistic per-host restart burst; the byte caps
+ * are the real bound. When the shared byte budget is exhausted the heaviest
+ * holder is cut off, not whichever peer's frame happened to cross the line.
+ */
+export interface StateFrameBudget {
+  /** Pending ordered frames per connection. */
+  maxFrames: number;
+  /** Raw bytes of pending ordered frames per connection. */
+  maxBytes: number;
+  /** Raw bytes of pending ordered frames across every Edge connection. */
+  maxGlobalBytes: number;
+}
+
+export const DEFAULT_STATE_FRAME_BUDGET: StateFrameBudget = {
+  maxFrames: 4096,
+  maxBytes: 32 * 1024 * 1024,
+  maxGlobalBytes: 128 * 1024 * 1024,
+};
+
+const STATE_QUEUE_OVERFLOW_CODE = 'state-queue-overflow';
+
+// Raw bytes held by pending ordered frames across every Edge connection.
+let globalPendingStateBytes = 0;
+
+// Adapters currently holding pending ordered frames, for heaviest-holder eviction.
+const pendingStateHolders = new Set<EdgeAgentAdapter>();
+
+interface PendingStateFrame {
+  type: string;
+  // Raw frame as received; parsed again when the frame reaches the head of the FIFO.
+  raw: unknown;
+  bytes: number;
+  released: boolean;
+}
+
+function getRawFrameByteLength(raw: unknown): number {
+  return Buffer.isBuffer(raw) ? raw.byteLength : Buffer.byteLength(String(raw));
+}
+
+// ws delivers a message as a view into the socket read it arrived in (up to
+// ~64 KiB), so keeping the view alive pins the whole read. Copy into an
+// ArrayBuffer sized to the frame (Buffer.from(buf) can land in the shared pool)
+// so the retained heap is exactly the counted bytes.
+function copyRawFrame(raw: unknown): unknown {
+  if (!Buffer.isBuffer(raw)) {
+    return raw;
+  }
+  const copy = Uint8Array.prototype.slice.call(raw) as Uint8Array;
+  return Buffer.from(copy.buffer, copy.byteOffset, copy.byteLength);
+}
+
 export interface EdgeAgentAdapterOptions {
   keyId?: string;
   capabilities?: string[];
   reconnected?: boolean;
+  stateFrameBudget?: Partial<StateFrameBudget>;
 }
 
 const log = logger.child({ component: 'edge-agent-adapter' });
@@ -135,6 +218,8 @@ export function buildEdgeSentinelConfig(agentId: string): AgentClientConfig {
 export class EdgeAgentAdapter {
   private readonly keyRotation?: EdgeKeyRotationController;
   readonly supportsRequestBodyStream: boolean;
+  readonly supportsRequestTimeout: boolean;
+  readonly supportsCancel: boolean;
   private uploadingBytes = 0;
   private readonly client: AgentClient;
   private readonly ws: WebSocketLike;
@@ -172,13 +257,20 @@ export class EdgeAgentAdapter {
   private readonly closeListener: () => void;
   private readonly errorListener: (err: unknown) => void;
   private orderedStateFrameChain: Promise<void> = Promise.resolve();
+  private readonly stateFrameBudget: StateFrameBudget;
+  private readonly pendingStateFrames = new Set<PendingStateFrame>();
+  private pendingStateBytes = 0;
 
   constructor(client: AgentClient, ws: WebSocketLike, options: EdgeAgentAdapterOptions = {}) {
     this.supportsRequestBodyStream =
       options.capabilities?.includes('edge-request-body-stream') ?? false;
+    this.supportsRequestTimeout =
+      options.capabilities?.includes(CAPABILITY_REQUEST_TIMEOUT) ?? false;
+    this.supportsCancel = options.capabilities?.includes(CAPABILITY_CANCEL) ?? false;
     this.client = client;
     this.ws = ws;
     this.agentName = client.name;
+    this.stateFrameBudget = { ...DEFAULT_STATE_FRAME_BUDGET, ...options.stateFrameBudget };
     if (options.keyId && options.capabilities?.includes('edge-key-rotation')) {
       this.keyRotation = new EdgeKeyRotationController(
         this.agentName,
@@ -323,7 +415,7 @@ export class EdgeAgentAdapter {
     this.teardown(closeCode, errorCode);
   }
 
-  private async onMessage(raw: unknown): Promise<void> {
+  private onMessage(raw: unknown): Promise<void> {
     // Bug 3, leg 1 (frame dispatch): a torn-down adapter must be inert even if
     // a frame arrives after onDisconnect() has already run — e.g. one buffered
     // in the close window of the forced-disconnect path in
@@ -333,45 +425,156 @@ export class EdgeAgentAdapter {
     // in handleContainerSync()) on an adapter this name may no longer even
     // own.
     if (this.disconnected) {
-      return;
+      return Promise.resolve();
     }
 
+    const frame = this.parseFrame(raw);
+    if (!frame) {
+      return Promise.resolve();
+    }
+
+    // Deliberately not async: an async function that awaits the FIFO keeps its
+    // locals (the parsed frame) alive in the suspended activation, so every
+    // queued frame would retain its parsed payload on top of the counted raw
+    // bytes. Ordered frames hand off only `type` and the raw bytes.
+    if (ORDERED_STATE_FRAME_TYPES.has(frame.type)) {
+      return this.enqueueOrderedFrame(frame.type, raw);
+    }
+
+    return this.dispatchFrame(frame.type, frame.data);
+  }
+
+  private parseFrame(raw: unknown): PortwingFrame | undefined {
     let frame: PortwingFrame;
     try {
       frame = JSON.parse(String(raw)) as PortwingFrame;
     } catch {
       log.warn(`${this.agentName}: non-JSON frame received`);
+      return undefined;
+    }
+
+    if (!frame || typeof frame !== 'object') {
+      log.warn(`${this.agentName}: malformed frame (not an object)`);
       return;
     }
 
     const { type, data } = frame;
     if (typeof type !== 'string' || !data || typeof data !== 'object') {
       log.warn(`${this.agentName}: malformed frame (type=${String(type)})`);
+      return undefined;
+    }
+    return frame;
+  }
+
+  private enqueueOrderedFrame(type: string, raw: unknown): Promise<void> {
+    // The parsed object was only needed to route and validate the frame; the
+    // queue keeps the raw bytes so retained heap equals counted bytes.
+    const bytes = getRawFrameByteLength(raw);
+    const pending = this.admitStateFrame(type, raw, bytes);
+    if (!pending) {
+      return Promise.resolve();
+    }
+    // Copy only once admitted: a refused frame is dropped with its connection.
+    pending.raw = copyRawFrame(raw);
+    const frameTask = this.orderedStateFrameChain.then(async () => {
+      // A frame admitted just before teardown has had its payload released
+      // by onDisconnect(), so it is inert when it reaches the head of the queue.
+      if (pending.released) {
+        return;
+      }
+      try {
+        const queued = JSON.parse(String(pending.raw)) as PortwingFrame;
+        pending.raw = undefined;
+        await this.dispatchFrame(type, queued.data);
+      } finally {
+        pending.raw = undefined;
+        this.releaseStateFrame(pending);
+      }
+    });
+    // Contain failures so one bad component/snapshot/event frame cannot
+    // poison the FIFO. Attaching the rejection handler immediately also
+    // prevents unhandled-rejection windows in the WebSocket callback.
+    this.orderedStateFrameChain = frameTask.catch((err: unknown) => {
+      log.error(`Frame handling error on ${this.agentName}: ${getErrorMessage(err)}`);
+    });
+    return this.orderedStateFrameChain;
+  }
+
+  /**
+   * Admit one ordered state frame to the FIFO, or cut the peer off when its
+   * pending frames exceed the per-connection budget or the shared budget while
+   * it is the heaviest holder. Returns the queue entry, or undefined when the
+   * connection was terminated.
+   */
+  private admitStateFrame(
+    type: string,
+    raw: unknown,
+    bytes: number,
+  ): PendingStateFrame | undefined {
+    const budget = this.stateFrameBudget;
+    if (
+      this.pendingStateFrames.size + 1 > budget.maxFrames ||
+      this.pendingStateBytes + bytes > budget.maxBytes ||
+      !this.reserveGlobalStateBytes(bytes)
+    ) {
+      log.warn(
+        `Edge agent ${this.agentName} exceeded the pending state frame budget (${this.pendingStateFrames.size} frames, ${this.pendingStateBytes} bytes); closing connection`,
+      );
+      this.terminate(STATE_QUEUE_OVERFLOW_CODE, 'Too many unprocessed state frames', 1008);
+      return undefined;
+    }
+    const pending: PendingStateFrame = { type, raw, bytes, released: false };
+    this.pendingStateFrames.add(pending);
+    this.pendingStateBytes += bytes;
+    globalPendingStateBytes += bytes;
+    pendingStateHolders.add(this);
+    return pending;
+  }
+
+  /**
+   * Make room in the shared budget for `bytes`. While it is full, cut off the
+   * peer holding the most pending bytes, as long as that peer holds more than
+   * this one would after admission. Returns false when this connection is the
+   * heaviest holder and should be cut off itself.
+   */
+  private reserveGlobalStateBytes(bytes: number): boolean {
+    while (globalPendingStateBytes + bytes > this.stateFrameBudget.maxGlobalBytes) {
+      let heaviest: EdgeAgentAdapter | undefined;
+      for (const holder of pendingStateHolders) {
+        if (
+          holder !== this &&
+          (!heaviest || holder.pendingStateBytes > heaviest.pendingStateBytes)
+        ) {
+          heaviest = holder;
+        }
+      }
+      if (!heaviest || heaviest.pendingStateBytes <= this.pendingStateBytes + bytes) {
+        return false;
+      }
+      log.warn(
+        `Edge agent ${heaviest.agentName} holds the most pending state bytes (${heaviest.pendingStateBytes}) while the shared budget is full; closing connection`,
+      );
+      heaviest.terminate(STATE_QUEUE_OVERFLOW_CODE, 'Too many unprocessed state frames', 1008);
+      // terminate() releases synchronously; drop the holder regardless so this loop always advances.
+      pendingStateHolders.delete(heaviest);
+    }
+    return true;
+  }
+
+  private releaseStateFrame(pending: PendingStateFrame): void {
+    if (pending.released) {
       return;
     }
-
-    if (ORDERED_STATE_FRAME_TYPES.has(type)) {
-      const frameTask = this.orderedStateFrameChain.then(() => this.dispatchFrame(type, data));
-      // Contain failures so one bad component/snapshot/event frame cannot
-      // poison the FIFO. Attaching the rejection handler immediately also
-      // prevents unhandled-rejection windows in the WebSocket callback.
-      this.orderedStateFrameChain = frameTask.catch((err: unknown) => {
-        log.error(`Frame handling error on ${this.agentName}: ${getErrorMessage(err)}`);
-      });
-      await this.orderedStateFrameChain;
-      return;
+    pending.released = true;
+    this.pendingStateFrames.delete(pending);
+    this.pendingStateBytes -= pending.bytes;
+    globalPendingStateBytes -= pending.bytes;
+    if (this.pendingStateFrames.size === 0) {
+      pendingStateHolders.delete(this);
     }
-
-    await this.dispatchFrame(type, data);
   }
 
   private async dispatchFrame(type: string, data: Record<string, unknown>): Promise<void> {
-    // A frame may have been admitted to the ordered queue immediately before
-    // teardown. Re-check liveness when it reaches the head of the queue.
-    if (this.disconnected) {
-      return;
-    }
-
     // Translate underscore to hyphen for AgentClient event names where applicable
     const agentEventName = type.replace(/_/g, '-');
 
@@ -440,6 +643,9 @@ export class EdgeAgentAdapter {
       case 'dd:container_updated':
         await this.client.handleEvent(agentEventName, (data as { container?: unknown }).container);
         return;
+      case 'dd:container_event':
+        await this.client.handleEvent(agentEventName, data);
+        return;
       case 'dd:container_removed':
         await this.client.handleEvent(agentEventName, { id: data.id, name: data.name });
         return;
@@ -485,6 +691,7 @@ export class EdgeAgentAdapter {
           log.debug(`Failed to emit agentConnected: ${getErrorMessage(err)}`);
         },
       );
+      // No version check: an edge connection is always Portwing, which versions on its own line.
     }
   }
 
@@ -671,6 +878,12 @@ export class EdgeAgentAdapter {
     const liveStream = requestId ? this.liveContainerLogStreams.get(requestId) : undefined;
     if (requestId && liveStream?.containerId === containerId) {
       this.liveContainerLogStreams.delete(requestId);
+      if (data.code === AGENT_RESPONSE_TOO_LARGE_CODE) {
+        liveStream.handlers.onError(
+          new AgentResponseTooLargeError(typeof data.logs === 'string' ? data.logs : undefined),
+        );
+        return;
+      }
       if (typeof data.logs === 'string' && data.logs.length > 0) {
         liveStream.handlers.onChunk({ stream: 'stdout', logs: data.logs });
       }
@@ -679,6 +892,12 @@ export class EdgeAgentAdapter {
     }
     const pending = this.takePendingContainerResponse('log', containerId, data);
     if (!pending) {
+      return;
+    }
+    if (data.code === AGENT_RESPONSE_TOO_LARGE_CODE) {
+      pending.reject(
+        new AgentResponseTooLargeError(typeof data.logs === 'string' ? data.logs : undefined),
+      );
       return;
     }
     pending.resolve(data.logs);
@@ -784,6 +1003,7 @@ export class EdgeAgentAdapter {
       clearTimeout(streamPending.timer);
       streamPending.timer = setTimeout(() => {
         this.pendingRequests.delete(streamKey);
+        this.sendCancel(requestId);
         streamPending.reject(
           new Error(`Stream request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`),
         );
@@ -819,6 +1039,7 @@ export class EdgeAgentAdapter {
       if (streamBytes > MAX_STREAM_RESPONSE_BYTES) {
         clearTimeout(pending.timer);
         this.pendingRequests.delete(streamKey);
+        this.sendCancel(requestId);
         pending.reject(
           new Error(
             `Stream response exceeded the ${MAX_STREAM_RESPONSE_BYTES}-byte response limit`,
@@ -838,6 +1059,7 @@ export class EdgeAgentAdapter {
     clearTimeout(pending.timer);
     pending.timer = setTimeout(() => {
       this.pendingRequests.delete(streamKey);
+      this.sendCancel(requestId);
       pending.reject(
         new Error(`Stream request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`),
       );
@@ -885,7 +1107,14 @@ export class EdgeAgentAdapter {
     if (pending) {
       clearTimeout(pending.timer);
       this.pendingRequests.delete(pendingKey);
-      pending.reject(new Error(typeof data.message === 'string' ? data.message : 'agent error'));
+      const message = typeof data.message === 'string' ? data.message : undefined;
+      pending.reject(
+        data.code === AGENT_RESPONSE_TOO_LARGE_CODE
+          ? new AgentResponseTooLargeError(message)
+          : data.code === AGENT_REQUEST_TIMEOUT_CODE
+            ? new AgentRequestTimeoutError(message)
+            : new Error(message ?? 'agent error'),
+      );
     }
   }
 
@@ -1134,6 +1363,35 @@ export class EdgeAgentAdapter {
     });
   }
 
+  /** The clamped hint to put on the wire, or undefined without the capability. */
+  private timeoutHint(options?: EdgeRequestOptions): number | undefined {
+    if (!this.supportsRequestTimeout || options?.timeoutMs === undefined) {
+      return undefined;
+    }
+    return clampTimeoutHintMs(options.timeoutMs);
+  }
+
+  private timerMs(hintMs: number | undefined): number {
+    return hintMs === undefined ? REQUEST_TIMEOUT_MS : controllerTimeoutForHint(hintMs);
+  }
+
+  /**
+   * Tell the agent the controller gave up on a request so it frees the slot.
+   * Never sent without the `dd:cancel` capability; a late frame for the dropped
+   * id is ignored by the handlers because the pending entry is gone.
+   */
+  private sendCancel(requestId: string): boolean {
+    if (!this.supportsCancel || this.disconnected) {
+      return false;
+    }
+    try {
+      this.ws.send(JSON.stringify({ type: 'dd:cancel', data: { requestId, reason: 'timeout' } }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Send a streaming tunnel request frame to the edge agent.
    * The pending entry is registered under `stream:${requestId}` so that
@@ -1160,6 +1418,7 @@ export class EdgeAgentAdapter {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingRequests.delete(pendingKey);
+        this.sendCancel(requestId);
         reject(new Error(`Stream request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`));
       }, REQUEST_TIMEOUT_MS);
 
@@ -1189,10 +1448,11 @@ export class EdgeAgentAdapter {
     path: string,
     headers?: Record<string, string>,
     body?: unknown,
+    options?: EdgeRequestOptions,
   ): Promise<unknown> {
     if (this.disconnected) return Promise.reject(new Error('connection closed'));
     if (Buffer.isBuffer(body)) {
-      return this.sendBodyRequest(method, path, headers, body, false);
+      return this.sendBodyRequest(method, path, headers, body, false, options);
     }
     if (this.pendingRequests.size >= MAX_PENDING_REQUESTS) {
       const requestId = uuidv7();
@@ -1214,11 +1474,14 @@ export class EdgeAgentAdapter {
     }
 
     const requestId = uuidv7();
+    const hintMs = this.timeoutHint(options);
+    const timeoutMs = this.timerMs(hintMs);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingRequests.delete(requestId);
-        reject(new Error(`Request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`));
-      }, REQUEST_TIMEOUT_MS);
+        this.sendCancel(requestId);
+        reject(new Error(`Request ${requestId} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
 
       this.pendingRequests.set(requestId, { resolve, reject, timer });
 
@@ -1226,7 +1489,14 @@ export class EdgeAgentAdapter {
         this.ws.send(
           JSON.stringify({
             type: 'request',
-            data: { requestId, method, path, headers, body },
+            data: {
+              requestId,
+              method,
+              path,
+              headers,
+              body,
+              ...(hintMs === undefined ? {} : { timeoutMs: hintMs }),
+            },
           }),
         );
       } catch (err: unknown) {
@@ -1243,6 +1513,7 @@ export class EdgeAgentAdapter {
     headers: Record<string, string> | undefined,
     body: Buffer,
     streaming: boolean,
+    options?: EdgeRequestOptions,
   ): Promise<unknown> {
     if (!this.supportsRequestBodyStream) {
       return Promise.reject(new Error('Edge agent does not support streamed request bodies'));
@@ -1258,6 +1529,9 @@ export class EdgeAgentAdapter {
     }
     const requestId = uuidv7();
     const pendingKey = streaming ? `stream:${requestId}` : requestId;
+    // Stream-classified routes are already unbounded on the agent; no hint.
+    const hintMs = streaming ? undefined : this.timeoutHint(options);
+    const timeoutMs = this.timerMs(hintMs);
     const upload: { body?: Buffer; offset: number } = { body, offset: 0 };
     this.uploadingBytes += body.length;
     // The callbacks retain this small state object, never the body after cleanup.
@@ -1268,8 +1542,8 @@ export class EdgeAgentAdapter {
       }
     };
     return new Promise((resolve, reject) => {
-      const fail = (error: unknown) => {
-        if (upload.body && !this.disconnected) {
+      const fail = (error: unknown, cancelSent = false) => {
+        if (upload.body && !this.disconnected && !cancelSent) {
           try {
             this.ws.send(
               JSON.stringify({
@@ -1286,8 +1560,10 @@ export class EdgeAgentAdapter {
       };
       const timer = setTimeout(() => {
         this.pendingRequests.delete(pendingKey);
-        fail(new Error(`Request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`));
-      }, REQUEST_TIMEOUT_MS);
+        // dd:cancel is a strict superset of the upload-only request-cancelled.
+        const cancelSent = this.sendCancel(requestId);
+        fail(new Error(`Request ${requestId} timed out after ${timeoutMs}ms`), cancelSent);
+      }, timeoutMs);
       this.pendingRequests.set(pendingKey, {
         timer,
         resolve: (value) => {
@@ -1333,7 +1609,17 @@ export class EdgeAgentAdapter {
           fail(error);
         }
       };
-      write({ type: 'request', data: { requestId, method, path, headers, bodyStream: true } });
+      write({
+        type: 'request',
+        data: {
+          requestId,
+          method,
+          path,
+          headers,
+          bodyStream: true,
+          ...(hintMs === undefined ? {} : { timeoutMs: hintMs }),
+        },
+      });
     });
   }
 
@@ -1454,6 +1740,13 @@ export class EdgeAgentAdapter {
       return;
     }
     this.disconnected = true;
+
+    // Queued ordered frames are dead work now: drop their payloads and budget
+    // immediately instead of when the FIFO eventually drains.
+    for (const pending of this.pendingStateFrames) {
+      pending.raw = undefined;
+      this.releaseStateFrame(pending);
+    }
 
     if (this.pingInterval !== undefined) {
       clearInterval(this.pingInterval);

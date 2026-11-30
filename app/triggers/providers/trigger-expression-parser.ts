@@ -163,7 +163,13 @@ function evalMethodCall(trimmed: string, vars: TemplateVars): unknown {
   }
   const args: unknown[] =
     rawArgs.trim() === '' ? [] : splitTopLevelArgs(rawArgs).map((a) => safeEvalExpr(a, vars));
-  return methodFn.apply(target, args);
+  try {
+    return methodFn.apply(target, args);
+  } catch {
+    // Invalid arguments (e.g. repeat(-1), padStart overflow) render as empty
+    // like every other unsupported expression instead of failing the notification.
+    return '';
+  }
 }
 
 function evalPropertyPath(trimmed: string, vars: TemplateVars): unknown {
@@ -358,6 +364,12 @@ export function renderSimple(template: string, container: Container): string {
     suggestedTag: container.result?.suggestedTag ?? container.result?.tag ?? '',
     currentTag: container.image?.tag?.value ?? '',
     isDigestUpdate: isDigest,
+    updateKindLabel: container.updateKind?.baseImage
+      ? 'base image update'
+      : (container.updateKind?.kind ?? ''),
+    updateKindNote: container.updateKind?.baseImage
+      ? ' (base image of a locally built image, notification only)'
+      : '',
   };
   return safeInterpolate(template, vars);
 }

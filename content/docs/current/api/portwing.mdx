@@ -26,7 +26,8 @@ send the shared secret:
 | `X-Portwing-Timestamp` | Unix timestamp in seconds |
 | `X-Portwing-Nonce` | Fresh request nonce |
 | `X-Portwing-Signature` | Base64url Ed25519 signature |
-| `X-Portwing-Signature-Version` | `2` |
+| `X-Portwing-Signature-Version` | `3` for an agent whose ID Drydock has pinned, `2` otherwise |
+| `X-Portwing-Audience` | Version 3 only: the agent ID the signature is bound to |
 
 Signature version 2 signs the following UTF-8 bytes with no trailing newline:
 
@@ -45,6 +46,24 @@ Percent escapes, query parameter order, repeated parameters, and raw query
 bytes must not be decoded, normalized, or reordered. This differs from the
 Edge hello signature below, whose canonical WebSocket path remains fixed by
 the `portwing/1.0` protocol.
+
+Signature version 3 binds the signature to one agent. It signs the same bytes
+with a fixed `portwing-sig-v3` line and the agent ID in front:
+
+```text
+portwing-sig-v3
+AGENT-ID
+METHOD
+REQUEST-TARGET
+<SHA-256 hex of the exact request body bytes>
+<unix-timestamp-seconds>
+<nonce>
+```
+
+Drydock reads the agent ID from `GET /_portwing/info`, confirms the agent
+accepts version 3, pins the ID, and stops signing if the agent later reports a
+different one. See [Signature version 3](/docs/configuration/agents#signature-version-3-audience-bound)
+for the upgrade, rollback lock and agent replacement steps.
 
 ---
 
@@ -136,7 +155,7 @@ HTTP/1.1 201 Created
 | --- | --- |
 | `201` | Key registered; response body contains `keyId`, `label`, `createdAt` |
 | `400` | Missing or malformed fields (non-string, empty string, invalid base64, wrong key length) |
-| `403` | The caller is an API key, or the session signed in with a two-factor recovery code (`details.reason` is `recovery-assurance`). See [what a recovery login can't do](/docs/api#what-a-recovery-login-cant-do) |
+| `403` | The caller is an API key, the session signed in with a two-factor recovery code (`details.reason` is `recovery-assurance`), or the caller is anonymous (`details.reason` is `anonymous-enrollment`). See [what a recovery login can't do](/docs/api#what-a-recovery-login-cant-do) |
 | `409` | A non-revoked key with this `keyId` is already registered |
 
 ### Revoke a key
@@ -169,6 +188,106 @@ ed25519 kPGd2xqT8vWzN4cRfYbLmJhQ5sUaE7nVwXyZ0AB1CdE= prod-agent-us-east
 Blank lines and `#`-prefixed comments are skipped. The file must not be world-readable — drydock refuses to load it and logs a warning otherwise (edge connections then require manual key registration). Loading is idempotent: a `keyId` that's already active is skipped, and a `keyId` present in the file but already revoked is left revoked (with a warning) rather than silently reactivated.
 
 ---
+
+## Enrollment codes
+
+A pre-registered key is not the only way to onboard an agent. An admin can mint a single-use **enrollment code**, hand it to a new Portwing agent as `ENROLL_CODE`, and let the agent generate its own Ed25519 key on first start and register it over the Edge connection. Nothing is copied between hosts by hand, and the private key never leaves the agent. Manual registration through `POST /api/v1/portwing/keys` stays fully supported.
+
+This needs Portwing v1.6.0 or later on the agent (`dd:enroll`). It is additive: the wire protocol and `DrydockCompat` are unchanged, so older agents and controllers keep working. An older controller answers an enrollment hello with `unknown-key`.
+
+### Code format and storage
+
+A code looks like `dde_<codeId>_<secret>`: a fixed `dde_` prefix for secret scanners, a 12-character hex `codeId` that is safe to log and display, and a 128-bit random secret (22 base64url characters). It fits the agent's 20 to 128 character `[A-Za-z0-9_-]` contract.
+
+- Drydock stores only a SHA-256 digest of the secret. The plaintext is returned once, by the mint call, and cannot be recovered.
+- The secret is compared in constant time, and the code is never written to a log line, an error message or an audit row. Those carry the `codeId`.
+- A code lives 24 hours by default and at most 7 days (168 hours). It is single use. At most 100 codes can be pending at once, and spent, revoked and expired rows are kept for 90 days.
+
+### Manage codes
+
+These routes are session-only, like the key registry: an API key gets `403` whatever its scopes, and a session that signed in with a two-factor recovery code cannot mint (an enrolled key outlives a factor reset). It can still list and revoke. Drydock has no per-role grid on this line, so "may manage agents" means an authenticated session, the same bar as registering a key.
+
+| Endpoint | Description |
+| --- | --- |
+| `POST /api/v1/portwing/enrollment-codes` | Mint a code. Body `{ "label": "edge-host-01", "expiresInHours": 24 }`; `label` is required (at most 64 characters) and `expiresInHours` is optional, more than 0 and at most 168. Returns `201` with the record and the plaintext `code`, with `Cache-Control: no-store` |
+| `GET /api/v1/portwing/enrollment-codes` | List codes, newest first, with a derived `status` of `pending`, `consumed`, `expired` or `revoked`. A used code shows the key id and agent name that spent it. No secret is ever returned |
+| `DELETE /api/v1/portwing/enrollment-codes/:codeId` | Revoke an unused code. `204`, `404` for an unknown id, `409` if it was already used or revoked |
+
+```bash
+curl -X POST http://drydock:3000/api/v1/portwing/enrollment-codes \
+  -H 'Content-Type: application/json' \
+  -d '{"label":"edge-host-01","expiresInHours":24}'
+
+HTTP/1.1 201 Created
+{
+  "codeId": "3f8a1c2e9b04",
+  "label": "edge-host-01",
+  "createdAt": "2026-11-29T12:00:00.000Z",
+  "createdBy": "user:admin",
+  "expiresAt": "2026-11-30T12:00:00.000Z",
+  "status": "pending",
+  "code": "dde_3f8a1c2e9b04_Q0FrZ1N6TnRVYVdYeTE"
+}
+```
+
+Minting, revoking, using and the expiry of a code are written to the audit log as `agent-enroll-code-created`, `agent-enroll-code-revoked`, `agent-enroll-code-consumed` and `agent-enroll-code-expired`. A code that expires unused is audited within about five minutes, or the first time anyone lists codes or tries to enroll after it lapsed.
+
+### The enrollment hello
+
+An agent started with `ENROLL_CODE` and no `PRIVATE_KEY_FILE` sends the normal [hello frame](#hello-frame) with two additions: `dd:enroll` in `capabilities`, and a `data.enroll` block.
+
+```json
+"enroll": {
+  "code": "dde_3f8a1c2e9b04_Q0FrZ1N6TnRVYVdYeTE",
+  "publicKey": "kPGd2xqT8vWzN4cRfYbLmJhQ5sUaE7nVwXyZ0AB1CdE="
+}
+```
+
+`publicKey` is the base64 raw 32-byte public key of the key the agent just generated, and `pubKeyId` must be `hex(SHA-256(raw key)[:8])` of it. The hello is signed with that new key. The signature is the proof of possession, so Drydock verifies it against `enroll.publicKey` instead of a registry row that does not exist yet. The timestamp, nonce and replay checks are the same as for any hello.
+
+In order, Drydock then:
+
+1. Parses the block, then refuses a plaintext connection unless both insecure opt-ins are set (below).
+2. Applies the failed-attempt limit, checks that `pubKeyId` matches the supplied key, then looks the code up by its `codeId` and compares the secret in constant time.
+3. Checks the code's state, verifies the signature with the supplied key, and checks the agent name is not bound to another key.
+4. Only then spends the code and registers the key, in one transaction. The key is registered under the code's label, and the agent name binds to it, as for any first hello.
+
+Verify comes before consume, so a hello that fails its signature, or that asks for a name another key owns, does not burn a valid code. Two concurrent hellos with one code cannot both win: exactly one spends it and the other gets `enroll-code-used`. If registering the key fails, the spend is rolled back.
+
+On success the `welcome` carries `dd:enroll` in `capabilities` and `config.enrolled` set to `"true"`, which is what lets the agent confirm its key and stop sending the code. A lost `welcome` is safe: when the same key sends the same code again, Drydock treats it as a normal hello for an already registered key, not as `enroll-code-used`. If that key was revoked in the meantime the answer is `unknown-key`, like any revoked key. A different key presenting a spent code always gets `enroll-code-used`.
+
+The same goes for a key that is already registered and active. If the welcome was lost and you minted a second code, the agent's hello with that code and that key is answered as a normal hello, with `dd:enroll` and `config.enrolled`, and the second code stays unspent. You can revoke it.
+
+### Rejections
+
+An enrollment hello that fails is answered with an `error` frame in place of `welcome`, then the socket closes (`1008`; `1011` for a Drydock-side failure).
+
+| Code | Meaning | Agent behavior |
+| --- | --- | --- |
+| `enroll-code-invalid` | Malformed, unknown, or wrong secret. All three look the same | Stops |
+| `enroll-code-expired` | The code lapsed unused | Stops |
+| `enroll-code-used` | Another key already spent the code | Stops |
+| `enroll-code-revoked` | An admin revoked it | Stops |
+| `enroll-key-invalid` | Bad `publicKey`, `pubKeyId` that is not its hash, or a `keyId` already registered to a different public key | Stops |
+| `enroll-disabled` | Plaintext enrollment is not allowed on this controller | Stops |
+| `enroll-rate-limited` | Too many failed attempts from this address or against this code | Retries with backoff |
+
+A terminal rejection keeps the key the agent generated, so a fresh code reuses it. `agent-name-claimed`, `agent-already-connected` and the other hello errors apply to enrollment hellos too, and none of them spends the code.
+
+Failed enrollment attempts are limited to 10 per client address and 10 per `codeId` in any 10 minute window. Only a hello that presents a code it can't prove it holds (an unknown `codeId` or a wrong secret) counts as a failure. A `pubKeyId` mismatch, an expired, revoked or spent code, and a successful enrollment do not. The `codeId` limit only stops further wrong guesses: a hello with the right secret is never refused because of it. Behind a reverse proxy, set `DD_SERVER_TRUSTPROXY` so the address is the forwarded client and not the proxy, which would otherwise put every agent in one bucket.
+
+### Plaintext enrollment
+
+The code is a bearer secret: anyone who sees it before the agent uses it can enroll their own key. Drydock therefore refuses an enrollment hello that did not arrive over TLS, with `enroll-disabled`, unless **both** of these are set on the controller:
+
+| Env var | Description | Default |
+| :--- | :--- | :--- |
+| `DD_PORTWING_ALLOW_INSECURE_ENROLLMENT` | Allow an enrollment code to arrive over a plaintext connection | `false` |
+| `DD_PORTWING_ALLOW_INSECURE_EDGE_URL` | Allow the Edge endpoint to be reached over plaintext for enrollment | `false` |
+
+They mirror the agent's `ALLOW_INSECURE_ENROLLMENT` and `ALLOW_INSECURE_EDGE_URL`, which the agent needs for a plaintext `DRYDOCK_URL`, so one trusted-testing setup opens both ends. Neither flag does anything for a TLS connection, and neither affects hellos from agents that already hold a registered key. Use them only for trusted local testing.
+
+A connection counts as TLS when the socket is encrypted, or when [trust proxy](/docs/configuration/server) is on and the proxy sends `X-Forwarded-Proto: https` (or `wss`). Behind a TLS-terminating proxy that forwards no protocol header, enrollment is refused as plaintext. Set `DD_SERVER_TRUSTPROXY` and forward the header.
 
 ## WebSocket endpoint
 
@@ -209,7 +328,11 @@ A versioned alias `/api/v1/portwing/ws` is also accepted and is signature-equiva
 
 `agentId` must match `^[a-zA-Z0-9_-]+$` (max 64 chars). `agentName`, if present, must be a string no longer than 256 raw characters — a non-string or oversized value is rejected with `invalid-agent-name` (close code `1008`) before it is ever sanitized or logged. A valid `agentName` is then sanitized to a safe slug (lowercase, `a-z0-9-`, max 63 chars) and used as the agent's display/registry name; an empty, missing, or all-invalid-chars name falls back to `portwing-edge-<agentId>`.
 
-**Identity binding (anti-squat/anti-theft).** A sanitized or fallback name has no cryptographic meaning of its own, so drydock binds each name to the `pubKeyId` that first authenticates a hello under it. A later hello that reuses the same name is admitted only if it authenticates under that *same* key; a hello for a name already bound to a *different* key is rejected with `agent-name-claimed`. The binding is not released on a plain disconnect or by age alone — it persists across restarts so a reconnecting agent keeps its name — but it *is* released the moment the owning key is [revoked](#revoke-a-key), freeing the name for a legitimately re-provisioned agent to reclaim. The binding registry is capped at 10,000 distinct names; only when admitting a brand-new name at that cap does drydock try evicting bindings that are both idle 24+ hours and not backing a live connection. It rejects the hello with `registry-full` if that doesn't free up room.
+**Identity binding (anti-squat/anti-theft).** A sanitized or fallback name has no cryptographic meaning of its own, so drydock binds each name to the `pubKeyId` that first authenticates a hello under it. A later hello that reuses the same name is admitted only if it authenticates under that *same* key; a hello for a name already bound to a *different* key is rejected with `agent-name-claimed`. The binding is not released on a plain disconnect — it persists across restarts so a reconnecting agent keeps its name — but it *is* released the moment the owning key is [revoked](#revoke-a-key), freeing the name for a legitimately re-provisioned agent to reclaim. The only other way a binding goes away is the cap handling below. The binding registry is capped at 10,000 distinct names; only when admitting a brand-new name at that cap does drydock try evicting bindings that are idle 24+ hours, not backing a live connection, and owned by a key that is revoked or no longer known. A binding whose key is still valid is never evicted by that global pass, so no other key can claim its name. If eviction doesn't free up room, drydock rejects the hello with `registry-full`.
+
+Each key is also capped at 100 bound names, so one compromised or churning key can't fill the registry and lock other agents out. A key at its cap that presents a 101st name can reclaim only its *own* oldest binding that has been idle 24+ hours and isn't backing a live connection; that binding is released on age alone, even when the registry is far below 10,000. If the key has no such binding, the hello is rejected with `key-name-limit` (close code `1008`). Other keys' bindings are never touched.
+
+**Renamed agents.** Portwing 1.1.0 persists `hello.agentId`, so it stays the same across restarts and renames while `hello.agentName` can change. drydock remembers the ID next to each binding in memory only. When the same key comes back with the same `agentId` under a different name, the binding for the old name is released unless an agent is still connected under it, so renames don't strand names against the 10,000-name cap. The ID is agent-asserted and isn't covered by the hello signature, so it never grants or protects a name on its own: a different key can't take a name by claiming the same ID, and the release only ever frees names the same key already owned. After a restart the IDs are forgotten until each agent reconnects.
 
 A name collision with an already-connected agent under the same key (or the in-flight reservation for a hello still being processed) is rejected with `agent-already-connected`. The frame also carries `dockerVersion`, `hostname`, and `capabilities` host-descriptor fields (and optionally `drydockCompat`, `watcherTypes`, `triggerTypes`) that aren't yet consumed on this path.
 
@@ -221,7 +344,7 @@ A name collision with an already-connected agent under the same key (or the in-f
   "data": {
     "pollInterval": 300,
     "config": {
-      "drydockVersion": "1.8.0-rc.18",
+      "drydockVersion": "1.9.0-rc.4",
       "supportedProtocols": "portwing/1.0",
       "serverCompatLevel": "1.4.0"
     }
@@ -353,8 +476,12 @@ drydock sends stdin the same way with `exec_input` (`execId`, base64 `data`) and
 | Clock skew window | ±60 seconds |
 | Nonce format | 32 lowercase hex characters |
 | Max frame payload | 16 MB |
+| Pending state frames per connection | 4096 frames / 32 MiB |
+| Pending state frames across all edge connections | 128 MiB (the connection holding the most is closed first) |
 | Hello timeout | 30 seconds |
 | Ping interval / pong-miss threshold | 30 seconds / 2 missed cycles (60 s of silence) |
+
+State frames (`dd:component_sync`, `dd:container_sync`, `dd:container_added`, `dd:container_updated`, `dd:container_removed`, `dd:container_event`) are handled one at a time in order. If an edge agent sends them faster than drydock can process them and the unprocessed backlog passes the limits above, drydock sends an error frame with code `state-queue-overflow`, closes the connection with code 1008 and drops the queued frames. The agent reconnects and resyncs as usual.
 
 ### Error frames
 
@@ -372,7 +499,7 @@ If the hello is rejected, drydock sends a JSON error frame before closing:
 
 Close code is `1008` for every rejection except an internal signing-library failure (`internal-error`, close code `1011`, distinct from a merely-rejected signature). A bare hello timeout closes with `1008` and sends no error frame at all.
 
-Error codes: `parse-error`, `expected-hello`, `invalid-agent-name`, `protocol-mismatch`, `no-auth`, `ed25519-required`, `unknown-key`, `timestamp-skew`, `bad-nonce`, `replay`, `bad-signature`, `internal-error`, `rate-limited`, `agent-name-claimed`, `registry-full`, `agent-already-connected`.
+Error codes: `parse-error`, `expected-hello`, `invalid-agent-name`, `protocol-mismatch`, `no-auth`, `ed25519-required`, `unknown-key`, `timestamp-skew`, `bad-nonce`, `replay`, `bad-signature`, `internal-error`, `rate-limited`, `agent-name-claimed`, `registry-full`, `key-name-limit`, `agent-already-connected`, plus the seven `enroll-*` codes listed under [Enrollment codes](#enrollment-codes).
 
 ---
 
@@ -387,7 +514,7 @@ Error codes: `parse-error`, `expected-hello`, `invalid-agent-name`, `protocol-mi
 
    The last command prints the 44-character base64 public key to register.
 
-2. **Register the public key** with drydock using `POST /api/v1/portwing/keys` (or add it to the file pointed at by `DD_PORTWING_AUTHORIZED_KEYS`). Save the returned `keyId` — the agent needs it in its configuration.
+2. **Register the public key** with drydock from the UI (Agents view, **Edge agent keys**, **Register key**), using `POST /api/v1/portwing/keys`, or by adding it to the file pointed at by `DD_PORTWING_AUTHORIZED_KEYS`. Save the returned `keyId` — the agent needs it in its configuration.
 
 3. **Configure and start the agent.** Point `portwing` at:
 
@@ -396,6 +523,18 @@ Error codes: `parse-error`, `expected-hello`, `invalid-agent-name`, `protocol-mi
    ```
 
    and supply the private key file and `keyId`. The agent will dial out and authenticate automatically.
+
+Or skip steps 1 and 2 with an [enrollment code](#enrollment-codes): mint one in the UI (Agents view, **Edge agent keys**, **Enrollment codes**) or with `POST /api/v1/portwing/enrollment-codes`, then start the agent with `ENROLL_CODE=<code>` and no `PRIVATE_KEY_FILE`. It generates its own key, registers it on first connect, and keeps it in its state volume (`/data/credentials`), so mount a volume there.
+
+### Registering and revoking keys from the UI
+
+The Agents view has an **Edge agent keys** panel that wraps the key registry API above. It needs a signed-in session. API keys and sessions that signed in with a two-factor recovery code get a `403`, and the panel then shows a notice and hides its write controls.
+
+- **Register key** takes a label and the public key. Paste the 44-character base64 key or the full `ed25519 <key> <comment>` line that `portwing keygen -pub-from` prints. If you leave the label empty, the line's comment fills it in.
+- The key list shows the label, key ID, creation time and status. A key is either active or revoked. Keys have no expiry and are not single-use, and a key stays registered until you revoke it.
+- **Revoke** asks for confirmation, then disconnects any live session on that key and releases its agent names, the same as `DELETE /api/v1/portwing/keys/:keyId`.
+- **Enrollment codes** sits under the key list. **Mint code** takes a label and a lifetime (1 hour, 24 hours, 3 days or 7 days). The new code and a Compose file and `docker run` command that use it appear once, with a copy button, and disappear when you click **Done** or leave the page, because only a digest is kept. The snippets drop the key mount and `PRIVATE_KEY_FILE` in favor of `ENROLL_CODE`. If the controller URL is `http://` or `ws://`, the panel warns that the code travels in clear and the snippet adds the agent-side `ALLOW_INSECURE_EDGE_URL` and `ALLOW_INSECURE_ENROLLMENT`. The table lists every code with its status and, once used, the agent name and key id that spent it. **Revoke** works on pending codes. It needs the same signed-in session as the key panel.
+- **Show agent snippet** prints a Compose file and a `docker run` command for the edge agent with the controller URL filled in from your browser address. Edit the controller URL and agent name before copying if the agent reaches drydock at a different address. Only the public key is ever registered, so neither snippet contains a secret. The private key stays in `portwing_ed25519.pem` on the agent host.
 
 ## Binary Docker request bodies
 

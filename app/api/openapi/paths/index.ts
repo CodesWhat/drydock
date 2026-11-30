@@ -13,6 +13,7 @@ import { apiKeyPaths } from './api-keys.js';
 import { approvalPaths } from './approvals.js';
 import { authPaths } from './auth.js';
 import { categoryTriggerPaths } from './category-triggers.js';
+import { cleanupPaths } from './cleanup.js';
 import { componentReadPaths } from './component-read.js';
 import { configPaths } from './config.js';
 import { containerPaths } from './containers.js';
@@ -21,6 +22,7 @@ import { groupPolicyPaths } from './group-policies.js';
 import { imagePaths } from './images.js';
 import { labelOverridePaths } from './label-overrides.js';
 import { notificationOutboxPaths } from './notification-outbox.js';
+import { notificationSilencePaths } from './notification-silences.js';
 import { portwingPaths } from './portwing.js';
 import { statsPaths } from './stats.js';
 import { totpFactorPaths } from './totp-factor.js';
@@ -484,6 +486,7 @@ export const openApiPaths = {
   ...containerPaths,
   ...statsPaths,
   ...imagePaths,
+  ...cleanupPaths,
   ...dependencyGroupPaths,
   ...groupPolicyPaths,
   '/api/v1/operations/{id}/cancel': {
@@ -668,6 +671,34 @@ export const openApiPaths = {
       },
     },
   },
+  '/api/v1/agents/{name}/audience-pin': {
+    delete: {
+      tags: ['Agents'],
+      summary: 'Clear the pinned Portwing agent ID and rediscover it',
+      operationId: 'clearAgentAudiencePin',
+      description:
+        'Admin role, session only. API keys and recovery-assurance sessions are rejected. Forgets the agent ID Drydock pinned for signature v3, lifts the signing stop an ID mismatch caused, and reads the ID the agent reports now. Use it after replacing a Portwing agent on purpose. An ID set with DD_AGENT_{name}_AUDIENCE is configuration and is not cleared here.',
+      parameters: [agentNamePathParam],
+      responses: {
+        200: jsonResponse('Pin cleared', {
+          type: 'object',
+          required: ['cleared'],
+          properties: {
+            cleared: { type: 'boolean', description: 'False when the agent had no pin' },
+            previous: { type: 'string', description: 'The agent ID that was pinned' },
+            audience: { type: 'string', description: 'The agent ID pinned after rediscovery' },
+          },
+        }),
+        401: errorResponse('Authentication required'),
+        403: errorResponse('API keys and recovery-assurance sessions are not permitted'),
+        404: errorResponse('Agent not found'),
+        409: errorResponse(
+          'The agent does not sign per request, or its ID is set by configuration',
+        ),
+        500: errorResponse('The pin file could not be changed'),
+      },
+    },
+  },
   '/api/v1/agents/{name}/log/entries': {
     get: {
       tags: ['Agents'],
@@ -727,21 +758,83 @@ export const openApiPaths = {
         { name: 'actions', in: 'query', required: false, schema: { type: 'string' } },
         { name: 'container', in: 'query', required: false, schema: { type: 'string' } },
         {
+          name: 'actor',
+          in: 'query',
+          required: false,
+          description:
+            'Only entries caused by this user or API key; `system` matches automated events',
+          schema: { type: 'string' },
+        },
+        {
           name: 'from',
           in: 'query',
           required: false,
-          schema: { type: 'string', format: 'date-time' },
+          description:
+            'Start of the range, inclusive. A timestamp is taken exactly; a bare date (`2026-11-29`) starts at 00:00 UTC that day. An unreadable value, or a `from` after `to`, is a 400.',
+          schema: { type: 'string' },
         },
         {
           name: 'to',
           in: 'query',
           required: false,
-          schema: { type: 'string', format: 'date-time' },
+          description:
+            'End of the range, inclusive. A timestamp is taken exactly; a bare date (`2026-11-29`) runs to the end of that UTC day.',
+          schema: { type: 'string' },
         },
       ],
       responses: {
-        200: jsonResponse('Audit entries page', { $ref: '#/components/schemas/PaginatedResult' }),
-        400: errorResponse('Invalid audit query parameter'),
+        200: jsonResponse(
+          'Audit entries page, with `retentionDays`: how many days entries are kept (`DD_AUDIT_RETENTION_DAYS`)',
+          { $ref: '#/components/schemas/PaginatedResult' },
+        ),
+        400: errorResponse('Invalid audit query parameter or date range'),
+        401: errorResponse('Authentication required'),
+      },
+    },
+  },
+  '/api/v1/audit/export': {
+    get: {
+      tags: ['Audit'],
+      summary: 'Export audit entries as CSV or JSON',
+      operationId: 'exportAuditEntries',
+      parameters: [
+        {
+          name: 'format',
+          in: 'query',
+          required: false,
+          schema: { type: 'string', enum: ['csv', 'json'], default: 'csv' },
+        },
+        { name: 'action', in: 'query', required: false, schema: { type: 'string' } },
+        { name: 'actions', in: 'query', required: false, schema: { type: 'string' } },
+        { name: 'container', in: 'query', required: false, schema: { type: 'string' } },
+        { name: 'actor', in: 'query', required: false, schema: { type: 'string' } },
+        {
+          name: 'from',
+          in: 'query',
+          required: false,
+          description:
+            'Start of the range, inclusive. A timestamp is taken exactly; a bare date (`2026-11-29`) starts at 00:00 UTC that day. An unreadable value, or a `from` after `to`, is a 400.',
+          schema: { type: 'string' },
+        },
+        {
+          name: 'to',
+          in: 'query',
+          required: false,
+          description:
+            'End of the range, inclusive. A timestamp is taken exactly; a bare date (`2026-11-29`) runs to the end of that UTC day.',
+          schema: { type: 'string' },
+        },
+      ],
+      responses: {
+        200: {
+          description:
+            'Every matching entry, newest first, capped at 100000 rows (`X-Total-Count` carries the full match count and `X-Audit-Export-Truncated: true` is set when the cap cut the file short). CSV cells that start with =, +, - or @ are prefixed with an apostrophe.',
+          content: {
+            'text/csv': { schema: { type: 'string' } },
+            'application/json': { schema: { $ref: '#/components/schemas/GenericArray' } },
+          },
+        },
+        400: errorResponse('Invalid audit query parameter or date range'),
         401: errorResponse('Authentication required'),
       },
     },
@@ -854,7 +947,7 @@ export const openApiPaths = {
       responses: {
         200: jsonResponse('Preferences payload', { $ref: '#/components/schemas/Preferences' }),
         401: errorResponse('Authentication required'),
-        403: errorResponse('Sync is not available in anonymous mode'),
+        403: errorResponse('Sync is not available in anonymous mode or to API keys'),
       },
     },
     patch: {
@@ -871,6 +964,10 @@ export const openApiPaths = {
                 apiVersion: { type: 'integer', enum: [1] },
                 schemaVersion: { type: 'integer', minimum: 1 },
                 preferences: { type: 'object', additionalProperties: true },
+                // The `revision` from the last GET/PATCH response. When it no longer
+                // matches the stored document the write is refused with 409
+                // PREFERENCES_REVISION_STALE. Omit for an unconditional write.
+                revision: { type: 'integer', minimum: 0 },
               },
               required: ['apiVersion', 'schemaVersion', 'preferences'],
               additionalProperties: false,
@@ -882,8 +979,10 @@ export const openApiPaths = {
         200: jsonResponse('Updated preferences', { $ref: '#/components/schemas/Preferences' }),
         400: errorResponse('Invalid preferences payload'),
         401: errorResponse('Authentication required'),
-        403: errorResponse('Sync is not available in anonymous mode'),
-        409: errorResponse('Preferences API version mismatch (apiVersion !== supported version)'),
+        403: errorResponse('Sync is not available in anonymous mode or to API keys'),
+        409: errorResponse(
+          'Either PREFERENCES_API_VERSION_MISMATCH (apiVersion !== supported version) or PREFERENCES_REVISION_STALE (revision is behind the stored document; body carries currentRevision, re-fetch, merge and retry)',
+        ),
         413: errorResponse(
           'Payload exceeds the global 256kb request body limit applied to all mutating /api/v1/* routes (app/api/api.ts) — no per-route override exists for this endpoint',
         ),
@@ -904,6 +1003,7 @@ export const openApiPaths = {
     },
   },
   ...notificationOutboxPaths,
+  ...notificationSilencePaths,
   ...approvalPaths,
   '/api/v1/notifications/{id}': {
     patch: {

@@ -8,6 +8,7 @@ import {
   registerCommonDockerBeforeEach,
   stubTriggerFlow,
 } from './Docker.test.helpers.js';
+import { registerRollbackMonitor } from './rollback-monitor-registry.js';
 
 registerCommonDockerBeforeEach();
 const {
@@ -280,6 +281,8 @@ describe('auto-rollback health monitor integration', () => {
     );
 
     expect(getAuthPull).toHaveBeenCalledTimes(1);
+    // The credential lookup names the registry it is about to be sent to.
+    expect(getAuthPull).toHaveBeenCalledWith({ registryUrl: 'https://registry.example.com/v2' });
     expect(pullImageSpy).toHaveBeenCalledWith(
       dockerApi,
       { username: 'robot', password: 'secret' },
@@ -694,6 +697,74 @@ describe('additional docker trigger coverage', () => {
     expect(logContainer.info).toHaveBeenCalledWith(
       expect.stringContaining('Skipping prune of 1.0.0'),
     );
+  });
+
+  test('cleanupOldImages should skip digest pruning when the digest is retained for rollback', async () => {
+    const backupStore = await import('../../../store/backup.js');
+    docker.configuration.prune = true;
+    vi.mocked(backupStore.getBackupsForContainer).mockReturnValue([
+      { imageTag: '1.0.0', imageDigest: 'sha256:old' },
+    ] as any);
+    const removeImageSpy = vi.spyOn(docker, 'removeImage').mockResolvedValue(undefined);
+    const registryProvider = {
+      getImageFullName: vi.fn(() => 'my-registry/test/test:sha256:old'),
+    };
+    const logContainer = createMockLog('info');
+
+    await docker.cleanupOldImages(
+      {},
+      registryProvider,
+      {
+        name: 'container-name',
+        watcher: 'test',
+        image: {
+          registry: { name: 'hub', url: 'my-registry' },
+          name: 'test/test',
+          tag: { value: '1.0.0' },
+          digest: { repo: 'sha256:old' },
+        },
+        updateKind: { kind: 'digest' },
+      },
+      logContainer,
+    );
+
+    expect(registryProvider.getImageFullName).not.toHaveBeenCalled();
+    expect(removeImageSpy).not.toHaveBeenCalled();
+    expect(logContainer.info).toHaveBeenCalledWith(
+      expect.stringContaining('Skipping prune of digest sha256:old'),
+    );
+  });
+
+  test('cleanupOldImages should prune the digest image when only other digests are retained', async () => {
+    const backupStore = await import('../../../store/backup.js');
+    docker.configuration.prune = true;
+    vi.mocked(backupStore.getBackupsForContainer).mockReturnValue([
+      { imageTag: '1.0.0', imageDigest: 'sha256:other' },
+      { imageTag: '0.9.0' },
+    ] as any);
+    const removeImageSpy = vi.spyOn(docker, 'removeImage').mockResolvedValue(undefined);
+    const registryProvider = {
+      getImageFullName: vi.fn(() => 'my-registry/test/test:sha256:old'),
+    };
+
+    await docker.cleanupOldImages(
+      {},
+      registryProvider,
+      {
+        name: 'container-name',
+        watcher: 'test',
+        image: {
+          registry: { name: 'hub', url: 'my-registry' },
+          name: 'test/test',
+          tag: { value: '1.0.0' },
+          digest: { repo: 'sha256:old' },
+        },
+        updateKind: { kind: 'digest' },
+      },
+      createMockLog('info'),
+    );
+
+    expect(removeImageSpy).toHaveBeenCalled();
   });
 
   test('cleanupOldImages should warn when digest image removal fails', async () => {
@@ -1390,5 +1461,22 @@ describe('executeContainerUpdate', () => {
 
     expect(result).toBe(false);
     expect(context.currentContainer.rename).not.toHaveBeenCalled();
+  });
+});
+
+describe('rollback monitor cancellation', () => {
+  beforeEach(() => {
+    docker.configuration = { ...configurationValid, dryrun: false, prune: false };
+    docker.log = log;
+    stubTriggerFlow({ running: true });
+  });
+
+  test('a new update cancels the monitor armed by the previous update', async () => {
+    const controller = new AbortController();
+    registerRollbackMonitor({ name: 'container-name', watcher: 'test' }, controller);
+
+    await docker.trigger(createTriggerContainer());
+
+    expect(controller.signal.aborted).toBe(true);
   });
 });

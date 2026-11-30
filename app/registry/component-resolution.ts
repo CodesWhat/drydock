@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import capitalize from 'capitalize';
 import { resolveConfiguredPathWithinBase, resolveRuntimeRoot } from '../runtime/paths.js';
+import { capitalize } from '../util/capitalize.js';
 import { getErrorMessage } from '../util/error.js';
 
 export type RegistryComponentKind = 'trigger' | 'watcher' | 'registry' | 'authentication' | 'agent';

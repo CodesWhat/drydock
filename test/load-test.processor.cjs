@@ -3,8 +3,6 @@
 const http = require('node:http');
 const https = require('node:https');
 
-const DEFAULT_BASIC_AUTH = 'Basic YWRtaW46cGFzc3dvcmQ=';
-
 function getLoadTestTarget() {
   const target = process.env.DD_LOAD_TEST_TARGET;
   if (!target) {
@@ -14,7 +12,11 @@ function getLoadTestTarget() {
 }
 
 function getAuthHeader() {
-  return process.env.DD_LOAD_TEST_AUTH_HEADER || DEFAULT_BASIC_AUTH;
+  const header = process.env.DD_LOAD_TEST_AUTH_HEADER;
+  if (!header) {
+    throw new Error('DD_LOAD_TEST_AUTH_HEADER is not set');
+  }
+  return header;
 }
 
 function buildApiUrl(pathname) {

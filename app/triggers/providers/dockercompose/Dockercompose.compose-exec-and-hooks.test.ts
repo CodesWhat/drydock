@@ -796,6 +796,83 @@ describe('Dockercompose Trigger', () => {
     );
   });
 
+  describe('compose-file-once maturity digest guard', () => {
+    const ADMITTED = `sha256:${'a'.repeat(64)}`;
+    const MOVED = `sha256:${'b'.repeat(64)}`;
+    const pinnedTo = (digest: string) => `nginx:1.1.0@${digest}`;
+
+    const replica = (name: string, overrides: Record<string, unknown> = {}) =>
+      makeContainer({
+        name,
+        result: { tag: '1.1.0', digest: ADMITTED },
+        ...overrides,
+      });
+
+    test('refuses a replica whose own maturity policy admitted a digest the shared pull is not', async () => {
+      vi.spyOn(trigger, 'createTriggerContext').mockResolvedValue({} as any);
+      const verifySpy = vi.spyOn(trigger, 'verifySignaturePreUpdate').mockResolvedValue();
+      const scanSpy = vi.spyOn(trigger, 'scanAndGatePostPull').mockResolvedValue();
+
+      // Replica 0 enforces nothing, so the service-level pull-time check on it passed. The
+      // second replica carries an override of its own and was admitted at ADMITTED.
+      await expect(
+        (trigger as any).runComposeFileOncePostPullGate(
+          replica('nginx-2', { updatePolicy: { maturityMode: 'mature' } }),
+          { service: 'nginx', runtimeContext: { imageIdentity: pinnedTo(MOVED) } },
+        ),
+      ).rejects.toThrow(/Maturity policy: pulled digest/);
+      expect(verifySpy).not.toHaveBeenCalled();
+      expect(scanSpy).not.toHaveBeenCalled();
+    });
+
+    test('lets a replica through when the shared pull is the digest it was admitted at', async () => {
+      vi.spyOn(trigger, 'createTriggerContext').mockResolvedValue({} as any);
+      vi.spyOn(trigger, 'verifySignaturePreUpdate').mockResolvedValue();
+      vi.spyOn(trigger, 'scanAndGatePostPull').mockResolvedValue();
+
+      await expect(
+        (trigger as any).runComposeFileOncePostPullGate(
+          replica('nginx-2', { updatePolicy: { maturityMode: 'mature' } }),
+          { service: 'nginx', runtimeContext: { imageIdentity: pinnedTo(ADMITTED) } },
+        ),
+      ).resolves.toBe(false);
+    });
+
+    test('does not hold a replica without an enforced maturity policy', async () => {
+      vi.spyOn(trigger, 'createTriggerContext').mockResolvedValue({} as any);
+      vi.spyOn(trigger, 'verifySignaturePreUpdate').mockResolvedValue();
+      vi.spyOn(trigger, 'scanAndGatePostPull').mockResolvedValue();
+
+      await expect(
+        (trigger as any).runComposeFileOncePostPullGate(replica('nginx-1'), {
+          service: 'nginx',
+          runtimeContext: { imageIdentity: pinnedTo(MOVED) },
+        }),
+      ).resolves.toBe(false);
+    });
+
+    test('terminalizes the operation of the refused replica', async () => {
+      vi.spyOn(trigger, 'createTriggerContext').mockResolvedValue({} as any);
+      const terminalSpy = vi
+        .spyOn(updateOperationStore, 'markOperationTerminal')
+        .mockReturnValue({} as any);
+
+      await expect(
+        (trigger as any).runComposeFileOncePostPullGate(
+          replica('nginx-2', { updatePolicy: { maturityMode: 'mature' } }),
+          {
+            service: 'nginx',
+            runtimeContext: { operationId: 'op-replica-2', imageIdentity: pinnedTo(MOVED) },
+          },
+        ),
+      ).rejects.toThrow(/Maturity policy/);
+      expect(terminalSpy).toHaveBeenCalledWith(
+        'op-replica-2',
+        expect.objectContaining({ status: 'failed', phase: 'failed' }),
+      );
+    });
+  });
+
   test('compose-file-once post-pull gate should update operation phase while scanning', async () => {
     const updateOperationSpy = vi
       .spyOn(updateOperationStore, 'updateOperation')
@@ -885,7 +962,7 @@ describe('Dockercompose Trigger', () => {
     ).toContain('nginx');
   });
 
-  test('post-pull identity binding should disable the gate when security execution is unavailable', () => {
+  test('post-pull identity binding should disable the gate when security execution is unavailable', async () => {
     const securityGate = trigger.getSecurityGate() as any;
     vi.spyOn(securityGate.securityConfig, 'getSecurityConfiguration').mockReturnValue({
       enabled: true,
@@ -895,10 +972,12 @@ describe('Dockercompose Trigger', () => {
     });
     vi.spyOn(securityGate, 'shouldRunSecurityGate').mockReturnValue(false);
 
-    expect((trigger as any).getPostPullIdentityBindingPolicy(makeContainer())).toBe('disabled');
+    await expect((trigger as any).getPostPullIdentityBindingPolicy(makeContainer())).resolves.toBe(
+      'disabled',
+    );
   });
 
-  test('post-pull identity binding should disable the gate when its effective mode is off', () => {
+  test('post-pull identity binding should disable the gate when its effective mode is off', async () => {
     const securityGate = trigger.getSecurityGate() as any;
     vi.spyOn(securityGate.securityConfig, 'getSecurityConfiguration').mockReturnValue({
       enabled: true,
@@ -906,9 +985,11 @@ describe('Dockercompose Trigger', () => {
       signature: { verify: false },
       gate: { mode: 'on' },
     });
-    vi.spyOn(securityGate, 'getEffectiveGateMode').mockReturnValue('off');
+    vi.spyOn(securityGate, 'getEffectiveGateMode').mockResolvedValue('off');
 
-    expect((trigger as any).getPostPullIdentityBindingPolicy(makeContainer())).toBe('disabled');
+    await expect((trigger as any).getPostPullIdentityBindingPolicy(makeContainer())).resolves.toBe(
+      'disabled',
+    );
   });
 
   test('compose-file-once runtime updates should preserve requested context without a preflight context', async () => {
@@ -1353,6 +1434,7 @@ describe('Dockercompose Trigger', () => {
   test('updateContainerWithCompose should fetch auth when runtime context provides newImage without auth', async () => {
     trigger.configuration.dryrun = false;
     const container = makeContainer({ name: 'nginx' });
+    (container as any).image.registry.url = 'https://registry-1.docker.io/v2';
     const pullImageSpy = vi.spyOn(trigger, 'pullImage').mockResolvedValue();
     const resolveRegistryManagerSpy = vi.spyOn(trigger, 'resolveRegistryManager');
     const getNewImageFullNameSpy = vi.spyOn(trigger, 'getNewImageFullName');
@@ -1372,6 +1454,9 @@ describe('Dockercompose Trigger', () => {
     expect(resolveRegistryManagerSpy).not.toHaveBeenCalled();
     expect(getNewImageFullNameSpy).not.toHaveBeenCalled();
     expect(registryGetAuthPull).toHaveBeenCalledTimes(1);
+    expect(registryGetAuthPull).toHaveBeenCalledWith({
+      registryUrl: 'https://registry-1.docker.io/v2',
+    });
     expect(pullImageSpy).toHaveBeenCalledWith(
       runtimeContext.dockerApi,
       { from: 'registry-auth' },
@@ -1599,6 +1684,155 @@ describe('Dockercompose Trigger', () => {
     expect(failedCandidate.remove.mock.invocationCallOrder[0]).toBeLessThan(
       mockDockerApi.createContainer.mock.invocationCallOrder[1],
     );
+  });
+
+  describe('explicit Compose mac_address (#1581)', () => {
+    const macSpec = (
+      networks: Record<string, unknown>,
+      labels = { 'com.docker.compose.project': 'stack' },
+    ) =>
+      ({
+        Id: 'old-id',
+        Name: '/nginx',
+        Config: { Image: 'nginx:1.0.0', Env: [], Labels: labels },
+        HostConfig: { AutoRemove: false, NetworkMode: 'stack_back' },
+        NetworkSettings: { Networks: networks },
+        State: { Running: true },
+      }) as any;
+
+    const arrange = (spec: unknown) => {
+      trigger.configuration.dryrun = false;
+      const container = makeContainer({ id: 'old-id', name: 'nginx' });
+      mockDockerApi.getContainer.mockReturnValueOnce(
+        makeDockerContainerHandle({ id: 'old-id', name: 'nginx' }),
+      );
+      vi.spyOn(trigger, 'pullImage').mockResolvedValue();
+      vi.spyOn(trigger, 'inspectContainer').mockResolvedValue(spec as any);
+      vi.spyOn(trigger, 'startContainer').mockResolvedValue(undefined);
+      return container;
+    };
+
+    test('pins the Compose MAC on the recreated endpoint and never the generated one', async () => {
+      const container = arrange(
+        macSpec({
+          stack_front: { MacAddress: '02:42:ac:11:00:01', IPAMConfig: { IPv4Address: '10.0.0.9' } },
+          stack_back: { MacAddress: '02:42:ac:11:00:02' },
+        }),
+      );
+      vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue({
+        services: {
+          nginx: { networks: { front: { mac_address: '02:42:ac:11:00:aa' }, back: {} } },
+        },
+      });
+      mockDockerApi.createContainer.mockResolvedValue({ start: vi.fn() } as any);
+
+      await trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container);
+
+      expect(mockDockerApi.createContainer).toHaveBeenCalledTimes(1);
+      const endpoints =
+        mockDockerApi.createContainer.mock.calls[0][0].NetworkingConfig.EndpointsConfig;
+      expect(endpoints.stack_front.MacAddress).toBe('02:42:ac:11:00:aa');
+      expect(endpoints.stack_front.IPAMConfig).toEqual({ IPv4Address: '10.0.0.9' });
+      expect(endpoints.stack_back).not.toHaveProperty('MacAddress');
+      expect(mockDockerApi.getNetwork).not.toHaveBeenCalled();
+    });
+
+    test('keeps the generated MAC unpinned when Compose configures none', async () => {
+      const container = arrange(
+        macSpec({ stack_front: { MacAddress: '02:42:ac:11:00:01' }, stack_back: {} }),
+      );
+      vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue({
+        services: { nginx: { image: 'nginx' } },
+      });
+      mockDockerApi.getNetwork.mockReturnValue({ connect: vi.fn().mockResolvedValue(undefined) });
+      mockDockerApi.createContainer.mockResolvedValue({ start: vi.fn() } as any);
+
+      await trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container);
+
+      const payload = mockDockerApi.createContainer.mock.calls[0][0];
+      expect(JSON.stringify(payload.NetworkingConfig)).not.toContain('MacAddress');
+    });
+
+    test('restores the original container with the same explicit MAC after a failed recreate', async () => {
+      const container = arrange(macSpec({ stack_front: {}, stack_back: {} }));
+      vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue({
+        services: { nginx: { networks: { front: { mac_address: '02:42:ac:11:00:aa' } } } },
+      });
+      mockDockerApi.createContainer
+        .mockRejectedValueOnce(new Error('create failed'))
+        .mockResolvedValueOnce({ start: vi.fn() } as any);
+
+      await expect(
+        trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container),
+      ).rejects.toThrow('create failed');
+
+      expect(mockDockerApi.createContainer).toHaveBeenCalledTimes(2);
+      const restored = mockDockerApi.createContainer.mock.calls[1][0];
+      expect(restored.NetworkingConfig.EndpointsConfig.stack_front.MacAddress).toBe(
+        '02:42:ac:11:00:aa',
+      );
+    });
+
+    test('still recreates when the compose file cannot be read', async () => {
+      const container = arrange(macSpec({ stack_back: {} }));
+      vi.spyOn(trigger, 'getComposeFileAsObject').mockRejectedValue(new Error('unreadable'));
+      mockDockerApi.createContainer.mockResolvedValue({ start: vi.fn() } as any);
+
+      await trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container);
+
+      expect(mockDockerApi.createContainer).toHaveBeenCalledTimes(1);
+    });
+
+    test('skips the compose read when the container has no networks', async () => {
+      const container = arrange(macSpec({}));
+      const readSpy = vi.spyOn(trigger, 'getComposeFileAsObject');
+      mockDockerApi.createContainer.mockResolvedValue({ start: vi.fn() } as any);
+
+      await trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container);
+
+      expect(readSpy).not.toHaveBeenCalled();
+    });
+
+    test('warns and skips an interpolated MAC it cannot resolve', async () => {
+      const container = arrange(macSpec({ stack_front: {}, stack_back: {} }));
+      vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue({
+        services: { nginx: { networks: { front: { mac_address: '${FRONT_MAC}' } } } },
+      });
+      const connect = vi.fn().mockResolvedValue(undefined);
+      mockDockerApi.getNetwork.mockReturnValue({ connect });
+      mockDockerApi.createContainer.mockResolvedValue({ start: vi.fn() } as any);
+
+      await trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container);
+
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(connect.mock.calls[0][0])).not.toContain('MacAddress');
+    });
+
+    test('tolerates an inspect spec without network settings', async () => {
+      const spec = macSpec({});
+      delete spec.NetworkSettings;
+      const container = arrange(spec);
+      mockDockerApi.createContainer.mockResolvedValue({ start: vi.fn() } as any);
+
+      await trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container);
+
+      expect(mockDockerApi.createContainer).toHaveBeenCalledTimes(1);
+    });
+
+    test('createContainer creates every endpoint at once when a secondary network pins a MAC', async () => {
+      const payload = {
+        HostConfig: { NetworkMode: 'bridge' },
+        NetworkingConfig: {
+          EndpointsConfig: { bridge: {}, macvlan: { MacAddress: '02:42:ac:11:00:aa' } },
+        },
+      };
+      mockDockerApi.createContainer.mockResolvedValue(makeDockerContainerHandle());
+
+      await trigger.createContainer(mockDockerApi, payload, 'nginx', mockLog);
+
+      expect(mockDockerApi.createContainer).toHaveBeenCalledWith(payload);
+      expect(mockDockerApi.getNetwork).not.toHaveBeenCalled();
+    });
   });
 
   test('createContainer exposes a network-attach candidate through the shared rollback channel only', async () => {
@@ -3358,6 +3592,18 @@ describe('Dockercompose Trigger', () => {
         Env: ['KEY={"nested":"value"}'],
       }),
     );
+  });
+
+  test('createTriggerContext should name the container registry url when it fetches pull credentials', async () => {
+    const container = makeContainer({ name: 'nginx' });
+    (container as any).image.registry.url = 'https://registry-1.docker.io/v2';
+    vi.spyOn(trigger, 'getWatcher').mockReturnValue({ dockerApi: mockDockerApi } as any);
+
+    await trigger.createTriggerContext(container, mockLog, {} as any);
+
+    expect(getState().registry.hub.getAuthPull).toHaveBeenCalledWith({
+      registryUrl: 'https://registry-1.docker.io/v2',
+    });
   });
 
   // -----------------------------------------------------------------------

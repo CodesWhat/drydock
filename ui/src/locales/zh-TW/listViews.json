@@ -5,23 +5,34 @@
     "filterPlaceholder": "按目標或事件篩選……",
     "onThisPage": "本頁內",
     "containerFilterPlaceholder": "容器名稱……",
+    "actorFilterPlaceholder": "使用者...",
+    "actorFilterLabel": "依使用者篩選",
     "allEvents": "所有事件",
     "eventsSelected": "已選擇 {count} 個事件",
     "clear": "清除",
     "fromDateLabel": "開始日期",
     "toDateLabel": "結束日期",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "第 {page} 頁，共 {totalPages} 頁（{total} 條記錄）",
       "previousPage": "上一頁",
       "nextPage": "下一頁"
     },
     "emptyFiltered": "沒有稽核記錄匹配您的篩選條件",
+    "systemActor": "系統",
+    "exportError": "匯出稽核記錄失敗",
+    "export": {
+      "csv": "匯出 CSV",
+      "json": "匯出 JSON"
+    },
     "columns": {
       "time": "時間",
       "event": "事件",
       "target": "目標",
       "status": "狀態",
-      "details": "詳情"
+      "details": "詳情",
+      "actor": "操作者"
     },
     "card": {
       "time": "時間",
@@ -34,7 +45,8 @@
       "fromVersion": "從版本",
       "toVersion": "到版本",
       "trigger": "觸發器",
-      "details": "詳情"
+      "details": "詳情",
+      "actor": "操作者"
     },
     "status": {
       "success": "成功",
@@ -54,6 +66,10 @@
       "scanner-asset-warm-succeeded": "掃描器預熱成功",
       "scanner-asset-warm-failed": "掃描器預熱失敗",
       "container-unhealthy": "容器不健康",
+      "container-stopped": "容器已停止",
+      "container-exited": "容器已結束",
+      "container-oom-killed": "容器因記憶體不足被終止",
+      "container-restart-loop": "容器重新啟動迴圈",
       "env-reveal": "已顯示環境變數",
       "debug-dump": "已下載偵錯資料",
       "config-read": "已讀取設定",
@@ -95,6 +111,7 @@
       "update-applied-dryrun": "更新已預覽（Dry Run）",
       "update-failed": "更新失敗",
       "auto-update-blocked": "自動更新被阻擋",
+      "security-fast-lane": "安全快速通道",
       "update-policy-override-set": "更新策略覆寫已設定",
       "update-policy-override-cleared": "更新策略覆寫已清除",
       "group-policy-set": "群組策略已設定",
@@ -108,7 +125,21 @@
       "notification-delivery-failed": "通知傳送失敗",
       "security-alert": "安全警報",
       "maturity-cleared": "等待期已結束",
-      "image-prune": "映像檔清理"
+      "image-prune": "映像檔清理",
+      "cleanup": "清理",
+      "notification-silence-set": "已設定通知靜音",
+      "notification-silence-cleared": "已取消通知靜音",
+      "settings-updated": "Settings Updated",
+      "notification-rule-updated": "Notification Rule Updated",
+      "notification-outbox-updated": "Notification Outbox Updated",
+      "operation-cancelled": "Update Operation Cancelled",
+      "agent-key-changed": "Agent Key Changed",
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "代理程式註冊碼已建立",
+      "agent-enroll-code-revoked": "代理程式註冊碼已撤銷",
+      "agent-enroll-code-consumed": "代理程式註冊碼已使用",
+      "agent-enroll-code-expired": "代理程式註冊碼已過期",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "容器",
@@ -152,6 +183,30 @@
       "container-unhealthy": {
         "name": "容器不健康",
         "description": "當容器的 Docker 健康檢查進入 unhealthy 狀態時"
+      },
+      "container-stopped": {
+        "name": "容器已停止",
+        "description": "受監控的容器停止時"
+      },
+      "container-exited": {
+        "name": "容器已結束",
+        "description": "受監控的容器以非零結束碼結束時"
+      },
+      "container-oom-killed": {
+        "name": "容器因記憶體不足被終止",
+        "description": "核心因記憶體不足終止受監控的容器時"
+      },
+      "container-restart-loop": {
+        "name": "容器重新啟動迴圈",
+        "description": "受監控的容器反覆當機並重新啟動時"
+      },
+      "auth-abuse": {
+        "name": "重複登入失敗",
+        "description": "登入失敗導致帳號或來源位址被鎖定時"
+      },
+      "agent-version-mismatch": {
+        "name": "代理程式版本不相符",
+        "description": "遠端代理程式以與此控制器不同的版本連線時"
       },
       "maturity-cleared": {
         "name": "成熟度已清除",
@@ -210,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "無法啟動掃描。",
+    "scanFailures": {
+      "title": "安全掃描失敗"
+    },
     "scanProgressUnavailable": "無法取得掃描進度。已接受的掃描可能仍在執行。請重新整理結果後再啟動其他掃描。",
     "loadingVulnerabilityData": "正在載入漏洞資料……",
     "runtimeLoadError": "無法載入安全執行時狀態",

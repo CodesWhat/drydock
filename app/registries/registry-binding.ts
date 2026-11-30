@@ -117,6 +117,7 @@ export async function getPullAuthIfServed(
     onWithheld?.();
     return undefined;
   }
+  // Name the real target so the registry can also refuse a host it is not bound to.
   return component.getAuthPull?.({ registryUrl: image.registry?.url });
 }
 
@@ -135,5 +136,6 @@ export async function getPullAuthForReference(
     onWithheld?.();
     return undefined;
   }
+  // Name the real target so the registry can also refuse a host it is not bound to.
   return component.getAuthPull?.({ registryUrl: image.registry?.url });
 }

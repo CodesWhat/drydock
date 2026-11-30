@@ -47,6 +47,7 @@ npm run load:stress
 - The runner prefers the pinned `e2e` Artillery install.
 - If not available, it falls back to an explicit pinned `npx` version.
 - The load-test stack is isolated via a dedicated Compose project name to avoid collisions with other local test stacks.
+- The runner generates a random admin login for each run (`scripts/qa-credentials.mjs`) and publishes the stack on `127.0.0.1`; set `DD_LOAD_TEST_BIND` to choose another address.
 - The runner auto-selects a free random host port when `DD_LOAD_TEST_PORT` is not set.
 - In CI, the workflow enables Buildx + GHA cache to speed repeated image builds.
 - CI uploads Artillery JSON reports as workflow artifacts and posts a short p95/p99/request-rate summary in the job summary.

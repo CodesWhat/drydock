@@ -228,6 +228,11 @@ function inFile(file: string, literals: string[], reason: string): [string, stri
 
 const ALLOWED_IN_FILE = new Map<string, string>([
   ...inFile(
+    'services/permission-denied.ts',
+    ['Role does not permit this action'],
+    'server error string matched on the wire, never shown to the user',
+  ),
+  ...inFile(
     'composables/useColumnVisibility.ts',
     [
       'Container',
@@ -337,8 +342,13 @@ function isSentenceLike(text: string): boolean {
 
 type Strength = 'strong' | 'weak';
 
+// Stryker's instrumenter inserts this literal into every block it can empty-mutate. It is not
+// application copy, and it only exists inside the mutation sandbox.
+const STRYKER_PLACEHOLDER = 'Stryker was here!';
+
 function literalAllowed(rel: string, text: string): boolean {
   const trimmed = text.trim();
+  if (trimmed === STRYKER_PLACEHOLDER) return true;
   if (ALLOWED_FILES.has(rel)) {
     usedAllowlistEntries.add(`A::${rel}`);
     return true;
@@ -590,6 +600,11 @@ describe('no-raw-text: scanner self-check', () => {
     expect(scan("function f() { return 'Something broke'; }")).toEqual([
       '[script] Something broke',
     ]);
+  });
+
+  test("ignores Stryker's instrumentation placeholder", () => {
+    expect(scan("function f() { return 'Stryker was here!'; }")).toEqual([]);
+    expect(scan("function f() { 'Stryker was here!'; }")).toEqual([]);
   });
 
   test('ignores identifiers, comparisons, keys and the t-less fallback idiom', () => {

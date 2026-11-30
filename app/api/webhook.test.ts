@@ -17,9 +17,11 @@ const {
   mockLogWarn,
   mockResolveWatcherIdForContainer,
   mockRecordLegacyInput,
+  mockGetServerConfiguration,
 } = vi.hoisted(() => ({
   mockRouter: { use: vi.fn(), post: vi.fn() },
   mockRecordLegacyInput: vi.fn(),
+  mockGetServerConfiguration: vi.fn(() => ({ feature: { containeractions: true } })),
   mockGetWebhookConfiguration: vi.fn(() => ({
     enabled: true,
     token: 'test-token',
@@ -90,7 +92,7 @@ vi.mock('node:crypto', async (importOriginal) => {
 
 vi.mock('../configuration/index.js', () => ({
   getWebhookConfiguration: mockGetWebhookConfiguration,
-  getServerConfiguration: vi.fn(() => ({ feature: {} })),
+  getServerConfiguration: mockGetServerConfiguration,
   getVersion: vi.fn(() => 'test-version'),
 }));
 
@@ -157,6 +159,7 @@ describe('Webhook Router', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetServerConfiguration.mockReturnValue({ feature: { containeractions: true } });
     mockGetWebhookConfiguration.mockReturnValue({
       enabled: true,
       token: 'test-token',
@@ -1205,6 +1208,35 @@ describe('Webhook Router', () => {
   });
 
   describe('POST /update/:containerName', () => {
+    test('should return 403 and not queue an update when container actions are disabled', async () => {
+      mockGetServerConfiguration.mockReturnValue({ feature: { containeractions: false } });
+      const container = {
+        id: 'c1',
+        name: 'my-nginx',
+        image: { name: 'nginx' },
+        updateAvailable: true,
+        labels: {},
+      };
+      mockGetContainers.mockReturnValue([container]);
+      const requestUpdateSpy = vi
+        .spyOn(requestUpdate, 'requestContainerUpdate')
+        .mockResolvedValue({ operationId: 'op-1' } as never);
+
+      try {
+        const handler = getHandler('post', '/update/:containerName');
+        const req = createMockRequest({ params: { containerName: 'my-nginx' } });
+        const res = createMockResponse();
+        await handler(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+        expect(requestUpdateSpy).not.toHaveBeenCalled();
+        expect(mockWebhookInc).not.toHaveBeenCalled();
+      } finally {
+        requestUpdateSpy.mockRestore();
+      }
+    });
+
     test('should return 404 when container not found without reflecting raw containerName', async () => {
       mockGetContainers.mockReturnValue([]);
 

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isMainThread } from 'node:worker_threads';
 import * as store from './index.js';
 
 // vi.hoisted ensures these are available when vi.mock factories execute (hoisted above imports)
@@ -223,6 +224,7 @@ const {
     vi.doMock('./approval', createCollectionsMock);
     vi.doMock('./audit', createCollectionsMock);
     vi.doMock('./backup', createCollectionsMock);
+    vi.doMock('./channel-digest-history', createCollectionsMock);
     vi.doMock('./container', () => createContainerMock(overrides.container));
     vi.doMock('./group-policy', createCollectionsMock);
     vi.doMock('./label-override', createCollectionsMock);
@@ -231,6 +233,7 @@ const {
     vi.doMock('./notification', createNotificationMock);
     vi.doMock('./notification-history', createCollectionsMock);
     vi.doMock('./notification-outbox', createCollectionsMock);
+    vi.doMock('./notification-silence', createCollectionsMock);
     vi.doMock('./secrets', createCollectionsMock);
     vi.doMock('./session', createCollectionsMock);
     vi.doMock('./settings', createCollectionsMock);
@@ -276,6 +279,7 @@ vi.mock('./app', createCollectionsMock);
 vi.mock('./approval', createCollectionsMock);
 vi.mock('./audit', createCollectionsMock);
 vi.mock('./backup', createCollectionsMock);
+vi.mock('./channel-digest-history', createCollectionsMock);
 vi.mock('./container', createContainerMock);
 vi.mock('./group-policy', createCollectionsMock);
 vi.mock('./label-override', createCollectionsMock);
@@ -286,6 +290,7 @@ vi.mock('./notification-history', createCollectionsMock);
 vi.mock('./agent-keys', createAgentKeysMock);
 vi.mock('./api-key', createCollectionsMock);
 vi.mock('./notification-outbox', createCollectionsMock);
+vi.mock('./notification-silence', createCollectionsMock);
 vi.mock('./secrets', createCollectionsMock);
 vi.mock('./session', createCollectionsMock);
 vi.mock('./settings', createCollectionsMock);
@@ -307,13 +312,36 @@ function storeScopedLog(logger: { child: ReturnType<typeof vi.fn> }) {
 
 describe('Store Module', () => {
   const originalUmask = process.umask();
+  let umaskStub: { mockRestore: () => void } | undefined;
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    if (!isMainThread) {
+      // Node refuses to set the umask from a worker thread ("Setting process.umask() is not
+      // supported in workers"), and that is where Stryker's vitest runner executes tests. Swap in
+      // a stub that tracks the mask so `store.init()` and the assertion below still exercise the
+      // real contract: init sets 0o077 and a later read observes it. On the main thread
+      // (`npm test`) the real process.umask() is used.
+      let currentUmask = originalUmask;
+      umaskStub = vi.spyOn(process, 'umask').mockImplementation(((mask?: string | number) => {
+        const previous = currentUmask;
+        if (mask !== undefined) {
+          currentUmask = typeof mask === 'string' ? Number.parseInt(mask, 8) : mask;
+        }
+        return previous;
+      }) as typeof process.umask);
+    }
+  });
+
+  afterEach(() => {
+    umaskStub?.mockRestore();
+    umaskStub = undefined;
   });
 
   afterAll(() => {
-    process.umask(originalUmask);
+    if (isMainThread) {
+      process.umask(originalUmask);
+    }
   });
 
   test('should initialize store successfully', async () => {
@@ -1462,6 +1490,7 @@ describe('Store Module', () => {
     vi.doMock('./notification', createNotificationMock);
     vi.doMock('./notification-history', createCollectionsMock);
     vi.doMock('./notification-outbox', createCollectionsMock);
+    vi.doMock('./notification-silence', createCollectionsMock);
     vi.doMock('./secrets', createCollectionsMock);
     vi.doMock('./settings', createCollectionsMock);
     vi.doMock('./update-lifecycle-cache', createCollectionsMock);

@@ -42,10 +42,11 @@ on:
         required: false
 
 concurrency:
-  # Key on the source branch name (`head_ref` on PRs, `ref_name` on
-  # main/release pushes and merge_group) so rapid successive pushes to
-  # the same branch cancel the in-flight run.
-  group: ci-verify-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  # Key on the full ref: `refs/pull/N/merge` on PRs, so rapid pushes to one PR
+  # still cancel its obsolete run. The bare head branch name is not unique
+  # across forks, and two unrelated PRs (or a PR and a trusted branch run)
+  # sharing it would cancel each other's required checks.
+  group: ci-verify-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions: {}
@@ -80,11 +81,12 @@ jobs:
     # .github/tests/reusable-ci-config.test.ts. Re-check the org's .github
     # commit history periodically and bump this pin if the reusable
     # workflow's inputs change.
-    uses: CodesWhat/.github/.github/workflows/go-ci.yml@47820bd85d49eb6cd0a935c31789c7d7ce037401  # main, 2026-08-16
+    uses: CodesWhat/.github/.github/workflows/go-ci.yml@684a6b931e7802f1985e2cb4f6ea0c95861988e3  # main, 2026-11-27
     with:
       run-workflow-security: true
       workflow-security-egress-policy: block
-      workflow-security-allowed-endpoints: "ghcr.io:443 github.com:443 pkg-containers.githubusercontent.com:443"
+      # zizmor-action v0.8.1 installs zizmor from PyPI, not a ghcr image.
+      workflow-security-allowed-endpoints: "github.com:443 pypi.org:443 files.pythonhosted.org:443"
       run-test: false
       run-lint: false
 
@@ -98,7 +100,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -190,25 +192,49 @@ jobs:
           printf '%s\n' "${install_dir}" >> "${GITHUB_PATH}"
 
       - name: Scan secrets
-        # On pull_request the git-history scan covers base..HEAD only. The
-        # checkout above has fetch-depth 0, so with --log-opts=--all every
-        # branch ever pushed to the repo was scanned under the base branch's
-        # ignore file: an unannotated fixture on any other branch failed
-        # Secrets on every open PR, and a branch could never fix its own
-        # finding. push, schedule, workflow_dispatch and workflow_call keep
-        # scanning full history; head and base are the same trust domain
-        # there. Policy files still come from the base ref (step above).
+        # The git-history scan is scoped per event. The checkout above has
+        # fetch-depth 0, so --log-opts=--all scans every branch ever pushed:
+        # an unannotated fixture on any other branch failed Secrets on every
+        # open PR and every push to main until that branch was deleted, and a
+        # branch could never fix its own finding.
+        #   pull_request: origin/<base>..HEAD (the PR's own commits).
+        #   push: <before>..<sha>. A new branch or force push (all-zero or
+        #     unreachable before) falls back to the merge-base with the default
+        #     branch, or plain HEAD history when that gives no range.
+        #   schedule, workflow_dispatch and anything else: --all, so the
+        #     weekly sweep still covers every ref.
+        # Policy files still come from the base ref (step above). The SHAs
+        # arrive through env, not inline expressions in run:.
         env:
           BASE_REF: ${{ github.base_ref }}
-          SCAN_SECRETS_LOG_OPTS: >-
-            ${{ github.event_name == 'pull_request' && format('origin/{0}..HEAD', github.base_ref) || '--all' }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
-            # Make sure origin/<base> resolves with full history even if the
-            # checkout's remote refs were trimmed.
-            git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-          fi
+          log_opts='--all'
+          case "${GITHUB_EVENT_NAME}" in
+            pull_request)
+              # Make sure origin/<base> resolves with full history even if the
+              # checkout's remote refs were trimmed.
+              git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+              log_opts="origin/${BASE_REF}..HEAD"
+              ;;
+            push)
+              if [[ "${PUSH_BEFORE}" =~ ^0+$ ]] || ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+                log_opts='HEAD'
+                if git fetch --no-tags origin "refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"; then
+                  merge_base="$({ git merge-base "${PUSH_SHA}" "origin/${DEFAULT_BRANCH}" || true; })"
+                  if [ -n "${merge_base}" ] && [ "${merge_base}" != "${PUSH_SHA}" ]; then
+                    log_opts="${merge_base}..${PUSH_SHA}"
+                  fi
+                fi
+              else
+                log_opts="${PUSH_BEFORE}..${PUSH_SHA}"
+              fi
+              ;;
+          esac
+          export SCAN_SECRETS_LOG_OPTS="${log_opts}"
           scripts/scan-secrets.sh
 
   changes:
@@ -219,12 +245,12 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      runtime: ${{ steps.filter.outputs.runtime }}
-      web: ${{ steps.filter.outputs.web }}
+      runtime: ${{ steps.filter.outputs.runtime == 'true' || steps.filter-self.outputs.filter == 'true' }}
+      web: ${{ steps.filter.outputs.web == 'true' || steps.filter-self.outputs.filter == 'true' }}
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -238,6 +264,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Restore path filter from the PR base
+        # The classifier must not read routing rules the PR itself rewrote. Take
+        # the filter file from the event's base commit; the changed-file list
+        # still comes from the PR. Downstream jobs keep running the PR revision.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "${BASE_SHA}"
+          git checkout "${BASE_SHA}" -- .github/filters/runtime.yml
 
       - name: Filter paths
         id: filter
@@ -257,6 +295,17 @@ jobs:
           # edits.
           filters: .github/filters/runtime.yml
 
+      - name: Detect path filter edits
+        id: filter-self
+        # A PR that edits the filter itself runs every consumer, so a proposed
+        # routing change is exercised before it can narrow its own checks.
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
+        with:
+          filters: |
+            filter:
+              - '.github/filters/runtime.yml'
+
   codeql:
     name: "SAST: CodeQL"
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
@@ -274,7 +323,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: audit
 
@@ -283,18 +332,73 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore CodeQL policy from the PR base
+        # A PR must not choose the query pack, exclusions or paths that judge
+        # it. Replace the whole .github/codeql tree with the base commit's
+        # (pull_request only; other events run already-trusted content). The
+        # analyzed source stays at the PR revision.
+        # Fork PRs only: a same-repository PR comes from a maintainer, and it has
+        # to be able to land new triage policy (a VEX document or ignore rule) in
+        # the PR that clears a new finding, or the required check can't go green.
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          # Fetch the event's base commit, not the moving branch tip, so the policy the
+          # PR is judged by is the one that was merged when the PR was evaluated.
+          git fetch --no-tags --depth=1 origin "${BASE_SHA}"
+          policy_commit="${BASE_SHA}"
+          policy_ref="${BASE_REF}"
+
+          # Same exact dev-tree promotion rule as the Secrets job: a main PR whose tree
+          # is identical to the tip of its release dev branch carries already-reviewed
+          # policy, so use that branch's policy when its release base is not older.
+          if [ "${BASE_REF}" = "main" ]; then
+            if version="$(git show HEAD:package.json | jq -er '.version | select(type == "string")')" \
+              && [[ "${version}" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+              dev_ref="dev/v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+              if git fetch --no-tags --depth=1 origin "refs/heads/${dev_ref}"; then
+                dev_commit="$(git rev-parse FETCH_HEAD)"
+                if [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "${dev_commit}^{tree}")" ]; then
+                  if base_version="$(git show "${policy_commit}:package.json" | jq -er '.version | select(type == "string")')" \
+                    && jq -en --arg candidate "${version}" --arg base "${base_version}" '
+                      # Compare integer components by decimal length and digits.
+                      def parts:
+                        split("-")[0] | split("+")[0] | split(".")
+                        | if length == 3 and all(.[]; test("^[0-9]+$"))
+                          then map(sub("^0+"; "") | [length, .])
+                          else error("Invalid release base version")
+                          end;
+                      ($candidate | parts) >= ($base | parts)
+                    ' >/dev/null; then
+                    policy_commit="${dev_commit}"
+                    policy_ref="${dev_ref}"
+                  fi
+                fi
+              fi
+            fi
+          fi
+
+          echo "Restoring CodeQL policy from ${policy_ref} (${policy_commit})"
+          # Drop PR-only files too, so the PR cannot add a query pack, config or
+          # exclusion alongside the restored tree.
+          rm -rf .github/codeql
+          git checkout "${policy_commit}" -- .github/codeql
+
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           languages: ${{ matrix.language }}
           config-file: ${{ matrix.language == 'actions' && './.github/codeql/codeql-actions.yml' || './.github/codeql/codeql-config.yml' }}
 
       - name: Autobuild
         if: matrix.language != 'actions'
-        uses: github/codeql-action/autobuild@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+        uses: github/codeql-action/autobuild@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           category: /language:${{ matrix.language }}
 
@@ -310,7 +414,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -392,6 +496,12 @@ jobs:
           # beside it. Matching both, and retitling what it finds, closes that
           # window instead of relying on none existing at merge time.
           LEGACY_ISSUE_TITLE: "🚨 CI: Fuzz tests failing on main"
+          # Only an issue this workflow's own bot filed counts as the tracker.
+          # A title alone is attacker-chosen: anyone can open a public issue
+          # with it and receive the failure comment, or the legacy retitle, in
+          # place of the real thread. 41898282 is github-actions[bot]'s
+          # immutable user id (logins can be renamed; ids can't).
+          TRUSTED_AUTHOR_ID: "41898282"
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -412,8 +522,10 @@ jobs:
           # variable: a jq filter in a variable puts `$title` inside single
           # quotes, which is SC2016 and makes a reader stop to check whether
           # the non-expansion is deliberate.
-          existing_number="$(echo "${open_issues}" | jq -r --arg title "${ISSUE_TITLE}" '.[] | select(.title == $title and (.pull_request | not)) | .number' | head -n1)"
-          legacy_number="$(echo "${open_issues}" | jq -r --arg legacy "${LEGACY_ISSUE_TITLE}" '.[] | select(.title == $legacy and (.pull_request | not)) | .number' | head -n1)"
+          # Both also require the trusted bot as author. With no trusted match
+          # the step files the canonical issue below.
+          existing_number="$(echo "${open_issues}" | jq -r --arg title "${ISSUE_TITLE}" --arg author "${TRUSTED_AUTHOR_ID}" '.[] | select(.title == $title and (.pull_request | not) and ((.user.id // 0) | tostring) == $author) | .number' | head -n1)"
+          legacy_number="$(echo "${open_issues}" | jq -r --arg legacy "${LEGACY_ISSUE_TITLE}" --arg author "${TRUSTED_AUTHOR_ID}" '.[] | select(.title == $legacy and (.pull_request | not) and ((.user.id // 0) | tostring) == $author) | .number' | head -n1)"
 
           comment_body=$(
             cat <<EOF
@@ -479,16 +591,20 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
           # api.deps.dev: dependency-review-action fetches changed-package
           # metadata there, but only on PRs that actually change dependencies,
-          # so the gap stays invisible on dependency-neutral PRs.
+          # so the gap stays invisible on dependency-neutral PRs. The action
+          # also fetches OpenSSF Scorecard data from api.securityscorecards.dev
+          # for added packages; with that host blocked the step hangs until the
+          # job timeout instead of failing.
           allowed-endpoints: >
             github.com:443
             api.github.com:443
             api.deps.dev:443
+            api.securityscorecards.dev:443
             *.actions.githubusercontent.com:443
           disable-sudo: true
 
@@ -512,7 +628,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: audit
 
@@ -596,7 +712,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -666,7 +782,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -752,7 +868,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -868,7 +984,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -1007,12 +1123,12 @@ jobs:
       # chromium, firefox and webkit with their system libraries, which `playwright
       # install --with-deps` would need sudo (disabled by Harden Runner) and
       # apt/cdn.playwright.dev egress to fetch. Pinned by digest as well as tag.
-      PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe
+      PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
       WEB_E2E_PORT: "3100"
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
           # fonts.googleapis.com + fonts.gstatic.com: next/font/google in
@@ -1170,7 +1286,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: audit
 
@@ -1329,7 +1445,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: block
           # raw.githubusercontent.com: anchore/scan-action pulls its grype
@@ -1358,6 +1474,63 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
           persist-credentials: false
+
+      - name: Restore Grype policy from the PR base
+        # A PR must not carry the ignore rules and VEX statements used to judge
+        # its own image. Restore .grype.yaml and docker/*.vex.json from the
+        # base commit; the scanned image stays the one this PR built.
+        # Fork PRs only: a same-repository PR comes from a maintainer, and it has
+        # to be able to land new triage policy (a VEX document or ignore rule) in
+        # the PR that clears a new finding, or the required check can't go green.
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          # Fetch the event's base commit, not the moving branch tip, so the policy the
+          # PR is judged by is the one that was merged when the PR was evaluated.
+          git fetch --no-tags --depth=1 origin "${BASE_SHA}"
+          policy_commit="${BASE_SHA}"
+          policy_ref="${BASE_REF}"
+
+          # Same exact dev-tree promotion rule as the Secrets job: a main PR whose tree
+          # is identical to the tip of its release dev branch carries already-reviewed
+          # policy, so use that branch's policy when its release base is not older.
+          if [ "${BASE_REF}" = "main" ]; then
+            if version="$(git show HEAD:package.json | jq -er '.version | select(type == "string")')" \
+              && [[ "${version}" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+              dev_ref="dev/v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+              if git fetch --no-tags --depth=1 origin "refs/heads/${dev_ref}"; then
+                dev_commit="$(git rev-parse FETCH_HEAD)"
+                if [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "${dev_commit}^{tree}")" ]; then
+                  if base_version="$(git show "${policy_commit}:package.json" | jq -er '.version | select(type == "string")')" \
+                    && jq -en --arg candidate "${version}" --arg base "${base_version}" '
+                      # Compare integer components by decimal length and digits.
+                      def parts:
+                        split("-")[0] | split("+")[0] | split(".")
+                        | if length == 3 and all(.[]; test("^[0-9]+$"))
+                          then map(sub("^0+"; "") | [length, .])
+                          else error("Invalid release base version")
+                          end;
+                      ($candidate | parts) >= ($base | parts)
+                    ' >/dev/null; then
+                    policy_commit="${dev_commit}"
+                    policy_ref="${dev_ref}"
+                  fi
+                fi
+              fi
+            fi
+          fi
+
+          echo "Restoring Grype policy from ${policy_ref} (${policy_commit})"
+          # .grype.yaml and the VEX documents it references (all under docker/).
+          git checkout "${policy_commit}" -- .grype.yaml
+          rm -f docker/*.vex.json
+          vex_files="$(git ls-tree --name-only "${policy_commit}" docker/ | { grep '\.vex\.json$' || true; })"
+          if [ -n "${vex_files}" ]; then
+            printf '%s\n' "${vex_files}" | xargs git checkout "${policy_commit}" --
+          fi
 
       - name: Download QA image artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
@@ -1390,7 +1563,7 @@ jobs:
         # Distinct category from security-grype.yml's `grype-image` so the two
         # scans (PR-built vs. periodic) don't collide in the same ref's results.
         if: always() && github.event.repository.visibility == 'public'
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           sarif_file: ${{ steps.grype.outputs.sarif }}
           category: grype-image-pr
@@ -1422,7 +1595,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: audit
 
@@ -1439,6 +1612,29 @@ jobs:
 
       - name: Load QA image
         run: docker load < artifacts/qa/drydock-dev-image.tar.gz
+
+      # The credential generator uses node:crypto argon2, which needs Node 24.7+.
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # The QA stack mounts the Docker socket, so its Basic accounts get fresh
+      # random passwords per run instead of values committed to the repo.
+      - name: Generate QA credentials
+        run: |
+          set -euo pipefail
+          # Random Basic-auth passwords for this run only, never checked in.
+          credentials="$(mktemp)"
+          node scripts/qa-credentials.mjs --format=dotenv >"${credentials}"
+          while IFS='=' read -r key value; do
+            case "${key}" in
+              *_PASSWORD) echo "::add-mask::${value}" ;;
+            esac
+          done <"${credentials}"
+          cat "${credentials}" >>"${GITHUB_ENV}"
+          rm -f "${credentials}"
 
       - name: Start QA stack
         run: docker compose -p drydock-zap -f test/qa-compose.yml up -d
@@ -1467,10 +1663,9 @@ jobs:
           cookie_jar="$(mktemp)"
           trap 'rm -f "${cookie_jar}"' EXIT
 
-          # qa-compose.yml DD_AUTH_BASIC_ADMIN_HASH verifies 'admin' (matches
-          # Playwright DD_PASSWORD default in e2e/playwright/helpers/test-helpers.ts).
-          # ci-compose.yml uses a different hash that verifies 'password'.
-          basic_auth="$(printf 'admin:admin' | base64 | tr -d '\n')"
+          # DD_QA_ADMIN_PASSWORD comes from the Generate QA credentials step and
+          # matches the hash qa-compose.yml hands to the controller.
+          basic_auth="$(printf 'admin:%s' "${DD_QA_ADMIN_PASSWORD}" | base64 | tr -d '\n')"
           echo "::add-mask::${basic_auth}"
           curl -fsS \
             -c "${cookie_jar}" \
@@ -1519,7 +1714,7 @@ jobs:
 
       - name: Upload ZAP SARIF
         if: always() && hashFiles('artifacts/zap/zap-baseline.sarif') != ''
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           sarif_file: artifacts/zap/zap-baseline.sarif
           category: zap-baseline
@@ -1643,10 +1838,9 @@ jobs:
           cookie_jar="$(mktemp)"
           trap 'rm -f "${cookie_jar}"' EXIT
 
-          # qa-compose.yml DD_AUTH_BASIC_ADMIN_HASH verifies 'admin' (matches
-          # Playwright DD_PASSWORD default in e2e/playwright/helpers/test-helpers.ts).
-          # ci-compose.yml uses a different hash that verifies 'password'.
-          basic_auth="$(printf 'admin:admin' | base64 | tr -d '\n')"
+          # DD_QA_ADMIN_PASSWORD comes from the Generate QA credentials step and
+          # matches the hash qa-compose.yml hands to the controller.
+          basic_auth="$(printf 'admin:%s' "${DD_QA_ADMIN_PASSWORD}" | base64 | tr -d '\n')"
           echo "::add-mask::${basic_auth}"
           curl -fsS \
             -c "${cookie_jar}" \
@@ -1825,14 +2019,14 @@ jobs:
 
       - name: Upload Nuclei SARIF to code scanning
         if: always() && steps.nuclei_sarif.outputs.upload == 'true'
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           sarif_file: artifacts/dast/nuclei-report.sarif
           category: nuclei
 
       - name: Upload unauthenticated metrics SARIF
         if: always() && steps.nuclei_reports.outcome == 'success' && hashFiles('artifacts/dast/nuclei-exposure-report.sarif') != ''
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           sarif_file: artifacts/dast/nuclei-exposure-report.sarif
           category: nuclei-metrics-unauthenticated
@@ -1933,7 +2127,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: audit
 
@@ -2076,7 +2270,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: audit
 
@@ -2199,7 +2393,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: audit
 
@@ -2349,7 +2543,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
         with:
           egress-policy: audit
 

@@ -1,4 +1,5 @@
 import type { Container } from './container.js';
+import { isMaturityGatePending } from './maturity-policy.js';
 import {
   BLOCKER_SEVERITY,
   computeUpdateEligibility,
@@ -657,6 +658,24 @@ describe('computeUpdateEligibility', () => {
       expect(blocker?.actionable).toBe(true);
     });
 
+    test.each([
+      ['major', 'major:1'],
+      ['minor', 'minor:1.1'],
+    ])('emits blocker when a rejected %s line covers the remote tag', (_scope, entry) => {
+      const container = makeContainerWithTagUpdate({ updatePolicy: { skipTags: [entry] } });
+      const result = computeUpdateEligibility(container, makeContext({ now: FIXED_NOW }));
+      const blocker = result.blockers.find((b) => b.reason === 'skip-tag');
+      expect(blocker?.details?.skippedTag).toBe('1.1.0');
+    });
+
+    test('no blocker when the rejected line is a different one', () => {
+      const container = makeContainerWithTagUpdate({
+        updatePolicy: { skipTags: ['major:2', 'minor:1.2'] },
+      });
+      const result = computeUpdateEligibility(container, makeContext({ now: FIXED_NOW }));
+      expect(result.blockers.find((b) => b.reason === 'skip-tag')).toBeUndefined();
+    });
+
     test('no blocker when remote tag is not in skipTags', () => {
       const trigger = makeTrigger();
       const container = makeContainerWithTagUpdate({
@@ -683,6 +702,20 @@ describe('computeUpdateEligibility', () => {
         }),
       );
       expect(result.blockers.find((b) => b.reason === 'skip-tag')).toBeUndefined();
+    });
+
+    test.each([
+      ['exact', '1.0.0'],
+      ['minor', 'minor:1.0'],
+      ['major', 'major:1'],
+    ])('no skip-tag blocker on a same-tag digest update with a %s entry', (_scope, entry) => {
+      const container = makeContainerWithDigestUpdate({
+        result: { tag: BASE_IMAGE.tag.value, digest: 'sha256:bbb' },
+        updatePolicy: { skipTags: [entry] },
+      });
+      const result = computeUpdateEligibility(container, makeContext({ now: FIXED_NOW }));
+      expect(result.blockers.find((b) => b.reason === 'skip-tag')).toBeUndefined();
+      expect(result.blockers.find((b) => b.reason === 'skip-digest')).toBeUndefined();
     });
 
     test('no skip-tag blocker when container has no result tag', () => {
@@ -744,6 +777,7 @@ describe('computeUpdateEligibility', () => {
           earlierReleases: 1,
           version: '2.0.8',
           family: '2',
+          source: 'family',
           evidenceAvailable: true,
           policySource: 'group',
         },
@@ -774,6 +808,124 @@ describe('computeUpdateEligibility', () => {
         details: { requiredReleases: 2, evidenceAvailable: false, fallbackDays: 10 },
       });
       expect(blocker?.message).toContain('unavailable');
+    });
+
+    describe('channel history evidence', () => {
+      const channelContainer = (channelMaturity?: Record<string, unknown>, extra = {}) =>
+        makeContainerWithTagUpdate({
+          updateDetectedAt: new Date(FIXED_NOW - 20 * 86_400_000).toISOString(),
+          updatePolicy: {
+            maturityMode: 'mature',
+            maturityMinAgeDays: 5,
+            maturitySkipReleases: 3,
+            ...extra,
+          },
+          result: {
+            tag: 'beta',
+            digest: 'sha256:head',
+            ...(channelMaturity ? { channelMaturity } : {}),
+          },
+        });
+      const evidence = {
+        source: 'channel',
+        channel: 'registry-1.docker.io/tautulli/tautulli:beta|linux/amd64',
+        anchorDigest: 'sha256:mine',
+        successors: 2,
+        coldStart: false,
+        targetDigest: 'sha256:head',
+        targetFirstSeenAt: '2026-11-01T00:00:00.000Z',
+      };
+      const releaseBlocker = (container: ReturnType<typeof channelContainer>) =>
+        computeUpdateEligibility(container, makeContext({ now: FIXED_NOW })).blockers.find(
+          (entry) => entry.reason === 'maturity-releases-not-reached',
+        );
+
+      test('reports how many newer digests were observed against how many are required', () => {
+        const blocker = releaseBlocker(channelContainer(evidence));
+
+        expect(blocker).toMatchObject({
+          severity: 'soft',
+          details: {
+            requiredReleases: 3,
+            evidenceAvailable: true,
+            source: 'channel',
+            channel: evidence.channel,
+            anchorDigest: 'sha256:mine',
+            successors: 2,
+            coldStart: false,
+          },
+        });
+        expect(blocker?.message).toContain('3 newer digests');
+        expect(blocker?.message).toContain('2 observed');
+        expect(blocker?.details).not.toHaveProperty('targetDigest');
+      });
+
+      test('a cold start reads as unavailable evidence with the age fallback as the way out', () => {
+        const blocker = releaseBlocker(
+          channelContainer(
+            { ...evidence, successors: 0, coldStart: true, anchorDigest: undefined },
+            { maturityReleaseFallbackDays: 30 },
+          ),
+        );
+
+        expect(blocker).toMatchObject({
+          liftableAt: new Date(FIXED_NOW + 10 * 86_400_000).toISOString(),
+          details: {
+            evidenceAvailable: false,
+            coldStart: true,
+            source: 'channel',
+            fallbackDays: 30,
+          },
+        });
+        expect(blocker?.details).not.toHaveProperty('anchorDigest');
+        expect(blocker?.message).toContain('has not observed');
+      });
+
+      test('enough observed digests clear the release blocker and leave the day gate alone', () => {
+        const container = channelContainer({ ...evidence, successors: 3 });
+
+        expect(releaseBlocker(container)).toBeUndefined();
+      });
+
+      test.each([
+        [0.2, 4, undefined],
+        [4, 40, undefined],
+        [6, 2, undefined],
+        [6, 3, undefined],
+        [20, 0, undefined],
+        [20, 0, 10],
+        [8, 0, 10],
+        [6, undefined, undefined],
+      ] as const)(
+        'isMaturityGatePending and the blockers agree (age %s days, %s successors, fallback %s)',
+        (ageDays, successors, fallbackDays) => {
+          const container = channelContainer(
+            successors === undefined ? undefined : { ...evidence, successors },
+            fallbackDays === undefined ? {} : { maturityReleaseFallbackDays: fallbackDays },
+          );
+          container.updateDetectedAt = new Date(FIXED_NOW - ageDays * 86_400_000).toISOString();
+
+          const blocked = computeUpdateEligibility(
+            container,
+            makeContext({ now: FIXED_NOW }),
+          ).blockers.some(
+            (entry) =>
+              entry.reason === 'maturity-not-reached' ||
+              entry.reason === 'maturity-releases-not-reached',
+          );
+
+          expect(blocked).toBe(isMaturityGatePending(container, FIXED_NOW));
+        },
+      );
+
+      test('version-family evidence wins over channel evidence on the same candidate', () => {
+        const container = channelContainer(evidence);
+        container.result.releaseMaturity = { version: '2.0.2', family: '2', earlierReleases: 1 };
+
+        expect(releaseBlocker(container)).toMatchObject({
+          details: { source: 'family', family: '2', earlierReleases: 1 },
+        });
+      });
     });
 
     test('release evidence or reached fallback clears only the release blocker', () => {
@@ -2398,5 +2550,47 @@ describe('computeUpdateEligibility — maintenance-window-closed', () => {
     expect(result.blockers).toHaveLength(1);
     expect(result.blockers[0].reason).toBe('no-update-available');
     expect(result.blockers.find((b) => b.reason === 'maintenance-window-closed')).toBeUndefined();
+  });
+});
+
+describe('computeUpdateEligibility — file-sourced containers', () => {
+  const trigger = makeTrigger();
+
+  test('blocks an update on a container from a file watcher, with or without a trigger', () => {
+    for (const triggers of [undefined, { 'docker.update': trigger }]) {
+      const eligibility = computeUpdateEligibility(
+        makeContainerWithTagUpdate({ id: 'file-0123456789abcdef01234567' }),
+        makeContext({ triggers: triggers as never, now: FIXED_NOW }),
+      );
+
+      expect(eligibility.eligible).toBe(false);
+      expect(eligibility.blockers).toHaveLength(1);
+      expect(eligibility.blockers[0]).toMatchObject({
+        reason: 'no-update-trigger-configured',
+        severity: 'hard',
+        actionable: false,
+        details: { source: 'file' },
+      });
+      expect(eligibility.blockers[0].message).toContain('notification-only');
+      expect(hasHardBlocker(eligibility)).toBe(true);
+    }
+  });
+
+  test('still reports the update mode that binds the container', () => {
+    const eligibility = computeUpdateEligibility(
+      makeContainerWithTagUpdate({ id: 'file-0123456789abcdef01234567' }),
+      makeContext({ updateMode: 'auto', now: FIXED_NOW }),
+    );
+
+    expect(eligibility.updateMode).toMatchObject({ value: 'auto', source: 'global' });
+  });
+
+  test('a container without an update still reports that nothing is available', () => {
+    const eligibility = computeUpdateEligibility(
+      makeContainer({ id: 'file-0123456789abcdef01234567' }),
+      makeContext({ now: FIXED_NOW }),
+    );
+
+    expect(eligibility.blockers[0].reason).toBe('no-update-available');
   });
 });

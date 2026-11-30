@@ -31,6 +31,10 @@ const REGISTRY_PROVIDER_ICONS = {
   codeberg: 'sh-codeberg',
   dhi: 'sh-docker',
   docr: 'sh-digitalocean',
+  elastic: 'sh-elastic',
+  linode: 'hl-linode',
+  proget: 'sh-docker',
+  scaleway: 'sh-scaleway',
 };
 
 interface RegistryDetailPathOptions {
@@ -72,6 +76,10 @@ const REGISTRY_PROVIDER_COLORS = {
   docr: '#0080FF',
   custom: '#6B7280',
   trueforge: '#6B7280',
+  elastic: '#00BFB3',
+  linode: '#00A95C',
+  proget: '#1C6DB5',
+  scaleway: '#4F0599',
 };
 
 function getRegistryProviderColor(provider: string) {

@@ -1,19 +1,29 @@
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import axios, { type AxiosRequestConfig, type AxiosResponse, type Method } from 'axios';
 import type { ContainerImage } from '../model/container.js';
 import { getSummaryTags } from '../prometheus/registry.js';
 import Component, { type ComponentConfiguration } from '../registry/Component.js';
+import { isImmutableDigest } from '../security/digest.js';
+import { maskProxyUrl } from '../triggers/providers/ci-rebuild-shared.js';
 import { getErrorMessage } from '../util/error.js';
-import { getRegistryRequestTimeoutMs } from './configuration.js';
+import { getRegistryRequestTimeoutMs, REGISTRY_MAX_RESPONSE_BYTES } from './configuration.js';
 import { withRetry } from './http-retry.js';
 import { buildImageReference } from './image-reference.js';
+import { assertValidProxyUrl, withOutboundProxy } from './proxy.js';
 import { acquireToken, getBucketForUrl } from './token-bucket.js';
 
 type RegistryRequestOptions = AxiosRequestConfig;
 
 interface RegistryManifest {
   digest?: string;
+  /**
+   * Digest of the manifest list (image index) the platform manifest was picked from. A pull by
+   * tag records this one locally, not the per-platform `digest`. Only set when the tag
+   * resolved through a list and the registry returned a valid content digest for it.
+   */
+  indexDigest?: string;
   version?: number;
   created?: string;
   softwareVersion?: string;
@@ -85,6 +95,51 @@ function isLegacyImageConfig(mediaType: string | undefined): boolean {
   );
 }
 
+const MANIFEST_ACCEPT =
+  'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json';
+
+/** Media type of a Content-Type header value, without parameters. */
+function getContentTypeMediaType(headers: unknown): string | undefined {
+  if (!headers || typeof headers !== 'object') {
+    return undefined;
+  }
+  const key = Object.keys(headers).find((name) => name.toLowerCase() === 'content-type');
+  if (!key) {
+    return undefined;
+  }
+  const raw = (headers as Record<string, unknown>)[key];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return typeof value === 'string' ? value.split(';')[0].trim().toLowerCase() : undefined;
+}
+
+/**
+ * Some registries omit `mediaType` from the manifest body. Infer it from the response
+ * Content-Type, then from the body shape (`manifests[]` is an index, `config` plus `layers`
+ * is a single manifest). Approach adapted from WUD (MIT, Copyright (c) 2019 Manfred Martin).
+ */
+function inferManifestMediaType(
+  body: RegistryManifestResponse,
+  contentType: string | undefined,
+): string | undefined {
+  if (
+    contentType &&
+    (isManifestList(contentType) ||
+      isSingleManifest(contentType) ||
+      isLegacyImageConfig(contentType))
+  ) {
+    return contentType;
+  }
+  if (Array.isArray(body.manifests)) {
+    return 'application/vnd.oci.image.index.v1+json';
+  }
+  if (body.config && Array.isArray((body as { layers?: unknown }).layers)) {
+    return body.config.mediaType?.startsWith('application/vnd.docker.')
+      ? 'application/vnd.docker.distribution.manifest.v2+json'
+      : 'application/vnd.oci.image.manifest.v1+json';
+  }
+  return undefined;
+}
+
 /**
  * Depth bound for following nested manifest indexes. Buildx with attestations
  * produces exactly one level of nesting; this leaves headroom without letting a
@@ -101,6 +156,16 @@ const MAX_MANIFEST_INDEX_DEPTH = 3;
  * continued from the container's current tag (see `getTags`).
  */
 const MAX_TAG_PAGES = 50;
+
+/**
+ * Tag bound for one listing. Registries do not all honour the requested page
+ * size, so the page bound alone does not cap how many tags are held in memory.
+ * Tags past this bound are dropped, even from a single response with no next
+ * link, and the listing is handled like one that reached the page bound. The
+ * tail listing that continues a truncated head has its own allowance of this
+ * size, so a head that filled the bound can still be followed to the newest tags.
+ */
+const MAX_TAG_ITEMS = 250_000;
 
 /**
  * After a listing is truncated on a creation-ordered registry, later checks
@@ -232,7 +297,7 @@ function filterManifestByPlatform(
   variant?: string,
 ): ManifestEntry | undefined {
   const matches = manifests.filter(
-    (m) => m.platform?.architecture === architecture && m.platform?.os === os,
+    (m) => m?.platform?.architecture === architecture && m?.platform?.os === os,
   );
 
   if (matches.length === 0) {
@@ -258,6 +323,9 @@ function handleSchemaV1(response: RegistryManifestResponse): RegistryManifest {
   let v1Compat: { config?: { Image?: string }; created?: string };
   try {
     v1Compat = JSON.parse(response.history?.[0]?.v1Compatibility);
+    if (!v1Compat || typeof v1Compat !== 'object') {
+      throw new Error('v1Compatibility is not an object');
+    }
   } catch {
     throw new Error('Failed to parse schemaVersion 1 manifest v1Compatibility');
   }
@@ -279,6 +347,42 @@ class Registry<
   TConfiguration extends ComponentConfiguration = ComponentConfiguration,
 > extends Component<TConfiguration> {
   private readonly truncatedListings = new Map<string, { truncatedAt: number }>();
+
+  /**
+   * Accept the optional per-registry `proxy` URL on every provider without
+   * touching each provider's schema: it is validated here and kept out of the
+   * provider schema, then re-attached to the validated configuration.
+   */
+  validateConfiguration(configuration: TConfiguration): TConfiguration {
+    if (
+      configuration === null ||
+      typeof configuration !== 'object' ||
+      !Object.hasOwn(configuration, 'proxy')
+    ) {
+      return super.validateConfiguration(configuration);
+    }
+    const { proxy, ...rest } = configuration as Record<string, unknown>;
+    const proxyUrl = assertValidProxyUrl(proxy, `registry ${this.getId()}`);
+    const validated = super.validateConfiguration(rest as TConfiguration);
+    return { ...validated, proxy: proxyUrl };
+  }
+
+  /** Mask proxy userinfo wherever a provider exposes its configuration. */
+  maskFields(fields: string[]): TConfiguration {
+    const masked = super.maskFields(fields) as Record<string, unknown>;
+    if (typeof masked.proxy === 'string') {
+      masked.proxy = maskProxyUrl(masked.proxy);
+    }
+    return masked as TConfiguration;
+  }
+
+  /** Route a registry request through the configured or environment proxy. */
+  protected applyOutboundProxy(requestOptions: AxiosRequestConfig): AxiosRequestConfig {
+    return withOutboundProxy(
+      requestOptions,
+      (this.configuration as { proxy?: string } | undefined)?.proxy,
+    );
+  }
 
   /**
    * Encode Bse64(login:password)
@@ -388,9 +492,17 @@ class Registry<
       const pageTags = page?.data?.tags ?? [];
       link = page?.headers?.link;
       hasNext = page?.headers?.link !== undefined;
-      tags.push(...pageTags);
+      // Push one by one: spreading a very large page into push() overflows the call stack.
+      for (const tag of pageTags) {
+        if (tags.length >= MAX_TAG_ITEMS) {
+          truncated = true;
+          hasNext = false;
+          break;
+        }
+        tags.push(tag);
+      }
       pageCount += 1;
-      if (hasNext && pageCount >= MAX_TAG_PAGES) {
+      if (hasNext && (pageCount >= MAX_TAG_PAGES || tags.length >= MAX_TAG_ITEMS)) {
         truncated = true;
         hasNext = false;
       }
@@ -404,14 +516,14 @@ class Registry<
     this.recordTruncation(image.name);
     if (!currentTag) {
       this.log.warn(
-        `Stopped listing ${image.name} tags after ${MAX_TAG_PAGES} pages; the registry is still reporting more`,
+        `Stopped listing ${image.name} tags after ${pageCount} pages; the registry is still reporting more`,
       );
       this.sortTagsDescending(tags);
       return tags;
     }
 
     this.log.warn(
-      `Stopped listing ${image.name} tags after ${MAX_TAG_PAGES} pages; the registry is still reporting more, continuing from tag ${currentTag}`,
+      `Stopped listing ${image.name} tags after ${pageCount} pages; the registry is still reporting more, continuing from tag ${currentTag}`,
     );
     try {
       await this.appendTailTags(image, currentTag, tags, new Set(tags), tags[0]);
@@ -454,6 +566,7 @@ class Registry<
     let tailLink: string | undefined = undefined;
     let tailHasNext = true;
     let tailPageCount = 0;
+    let tailAdded = 0;
     while (tailHasNext) {
       const tailLastItem: string | undefined = tailPage
         ? tailPage.data?.tags?.slice(-1)?.[0]
@@ -463,17 +576,28 @@ class Registry<
       tailLink = tailPage.headers?.link;
       tailHasNext = tailLink !== undefined;
       tailPageCount += 1;
-      const newTags = tailTags.filter((tag) => !seen.has(tag));
-      for (const tag of newTags) {
+      let tailOverflow = false;
+      for (const tag of tailTags) {
+        if (seen.has(tag)) {
+          continue;
+        }
+        if (tailAdded >= MAX_TAG_ITEMS) {
+          tailOverflow = true;
+          break;
+        }
         seen.add(tag);
         tags.push(tag);
+        tailAdded += 1;
       }
       if (tailHasNext && tailTags[0] === headFirstTag) {
         // The registry ignored the cursor and restarted from the first page.
         tailHasNext = false;
-      } else if (tailHasNext && tailPageCount >= MAX_TAG_PAGES) {
+      } else if (
+        tailOverflow ||
+        (tailHasNext && (tailPageCount >= MAX_TAG_PAGES || tailAdded >= MAX_TAG_ITEMS))
+      ) {
         this.log.warn(
-          `Stopped listing ${image.name} tags after ${MAX_TAG_PAGES} more pages from tag ${currentTag}; the registry is still reporting more`,
+          `Stopped listing ${image.name} tags after ${tailPageCount} more pages from tag ${currentTag}; the registry is still reporting more`,
         );
         tailHasNext = false;
       }
@@ -532,14 +656,10 @@ class Registry<
   ): Promise<RegistryManifest> {
     const tagOrDigest = digest || image.tag.value;
     this.log.debug(`${this.getId()} - Get ${image.name}:${tagOrDigest} manifest`);
-    const responseManifests = await this.callRegistry<RegistryManifestResponse>({
+    const responseManifests = await this.fetchManifestBody(
       image,
-      url: `${image.registry.url}/${image.name}/manifests/${tagOrDigest}`,
-      headers: {
-        Accept:
-          'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json',
-      },
-    });
+      `${image.registry.url}/${image.name}/manifests/${tagOrDigest}`,
+    );
     if (responseManifests) {
       this.log.debug(`${image.name} - Found manifests [${JSON.stringify(responseManifests)}]`);
       if (responseManifests.schemaVersion === 1) {
@@ -556,6 +676,32 @@ class Registry<
     }
     // Empty result...
     throw new Error('Unexpected error; no manifest found');
+  }
+
+  /**
+   * Fetch a manifest or index body and fill in `mediaType` when the registry left it out.
+   */
+  private async fetchManifestBody(
+    image: ContainerImage,
+    url: string,
+  ): Promise<RegistryManifestResponse> {
+    const raw = await this.callRegistry<RegistryManifestResponse>({
+      image,
+      url,
+      headers: { Accept: MANIFEST_ACCEPT },
+      resolveWithFullResponse: true,
+    });
+    // A full response carries the body under `data`; accept a bare body too.
+    const isEnvelope = typeof raw?.status === 'number' && raw.data !== undefined;
+    const body = (isEnvelope ? raw.data : raw) as RegistryManifestResponse;
+    if (!body || typeof body !== 'object' || body.mediaType) {
+      return body;
+    }
+    const mediaType = inferManifestMediaType(
+      body,
+      isEnvelope ? getContentTypeMediaType(raw.headers) : undefined,
+    );
+    return mediaType ? { ...body, mediaType } : body;
   }
 
   /**
@@ -598,18 +744,28 @@ class Registry<
     response: RegistryManifestResponse,
     tagOrDigest: string,
     depth = 0,
+    listRef?: string,
+    listedChain: readonly string[] = [],
   ): Promise<RegistryManifest> {
     this.log.debug(`${image.name} - Manifests found with schemaVersion = 2`);
     this.log.debug(`${image.name} - Manifests media type detected [${response.mediaType}]`);
 
     let manifestDigest: string | undefined;
     let manifestMediaType: string | undefined;
+    // The reference of the outermost manifest list this lookup went through, if any. Its
+    // digest is read last, so it never changes the order of the requests that find the platform
+    // manifest.
+    let outerListRef = listRef;
+    // The digests followed from the outermost list to the platform manifest: each entry is the
+    // one its enclosing list names for this platform.
+    let outerListedChain = listedChain;
 
     if (isManifestList(response.mediaType)) {
+      outerListRef = depth === 0 ? tagOrDigest : listRef;
       this.log.debug(
         `${image.name} - Filter manifest for [arch=${image.architecture}, os=${image.os}, variant=${image.variant}]`,
       );
-      const manifests = response.manifests ?? [];
+      const manifests = Array.isArray(response.manifests) ? response.manifests : [];
       const matched = filterManifestByPlatform(
         manifests,
         image.architecture,
@@ -617,6 +773,7 @@ class Registry<
         image.variant,
       );
       if (matched) {
+        outerListedChain = [...listedChain, matched.digest];
         if (isManifestList(matched.mediaType)) {
           if (depth >= MAX_MANIFEST_INDEX_DEPTH) {
             throw new Error(
@@ -626,15 +783,18 @@ class Registry<
           this.log.debug(
             `${image.name} - Matched entry [digest=${matched.digest}] is itself a manifest index, following [depth=${depth + 1}]`,
           );
-          const nested = await this.callRegistry<RegistryManifestResponse>({
+          const nested = await this.fetchManifestBody(
             image,
-            url: `${image.registry.url}/${image.name}/manifests/${matched.digest}`,
-            headers: {
-              Accept:
-                'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json',
-            },
-          });
-          return this.handleSchemaV2(image, nested, matched.digest, depth + 1);
+            `${image.registry.url}/${image.name}/manifests/${matched.digest}`,
+          );
+          return this.handleSchemaV2(
+            image,
+            nested,
+            matched.digest,
+            depth + 1,
+            outerListRef,
+            outerListedChain,
+          );
         }
         this.log.debug(
           `${image.name} - Manifest found with [digest=${matched.digest}, mediaType=${matched.mediaType}]`,
@@ -652,13 +812,21 @@ class Registry<
     }
 
     if (manifestDigest && isSingleManifest(manifestMediaType)) {
-      return this.fetchManifestDigestFromHead(image, manifestDigest, manifestMediaType);
+      const manifest = await this.fetchManifestDigestFromHead(
+        image,
+        manifestDigest,
+        manifestMediaType,
+      );
+      const indexDigest = await this.resolveOuterListDigest(image, outerListRef, outerListedChain);
+      return indexDigest ? { ...manifest, indexDigest } : manifest;
     }
     if (manifestDigest && isLegacyImageConfig(manifestMediaType)) {
       const metadata = await this.fetchImageMetadataFromBlob(image, manifestDigest);
+      const indexDigest = await this.resolveOuterListDigest(image, outerListRef, outerListedChain);
       const result = {
         digest: manifestDigest,
         version: 1,
+        ...(indexDigest ? { indexDigest } : {}),
         ...metadata,
       };
       this.log.debug(
@@ -667,6 +835,118 @@ class Registry<
       return result;
     }
     throw new Error('Unexpected error; no manifest found');
+  }
+
+  /**
+   * The content digest of the manifest list a tag resolves to. A digest reference is its own
+   * answer; a tag needs the Docker-Content-Digest header of the list itself. Best effort: a
+   * registry that does not return a valid one just leaves the index digest unknown.
+   */
+  private async resolveOuterListDigest(
+    image: ContainerImage,
+    listRef: string | undefined,
+    listedChain: readonly string[],
+  ): Promise<string | undefined> {
+    if (listRef === undefined) {
+      return undefined;
+    }
+    const indexDigest = await this.resolveManifestListDigest(image, listRef);
+    if (indexDigest === undefined || listedChain.length === 0) {
+      return undefined;
+    }
+    // The digest above came from a second request (a header on the mutable tag) that an
+    // approval later trusts as "the list the approved platform digest belongs to". Fetch the
+    // list by that digest and require its bytes to hash to it and to name the platform entry
+    // this lookup picked, so a moved tag or a header the registry made up cannot bind an
+    // approval to an index that never listed the approved content. A nested index sits between
+    // the outer list and the platform manifest, and the lookup read its body unverified, so
+    // every hop is held to the same bar: the list under each digest on the way hashes to it and
+    // selects the next digest for this platform.
+    let currentList = indexDigest;
+    for (const entryDigest of listedChain) {
+      if (!(await this.indexByDigestListsEntry(image, currentList, entryDigest))) {
+        return undefined;
+      }
+      currentList = entryDigest;
+    }
+    return indexDigest;
+  }
+
+  private async indexByDigestListsEntry(
+    image: ContainerImage,
+    indexDigest: string,
+    entryDigest: string,
+  ): Promise<boolean> {
+    try {
+      const response = await this.callRegistry<unknown>({
+        image,
+        url: `${image.registry.url}/${image.name}/manifests/${indexDigest}`,
+        headers: {
+          Accept:
+            'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json',
+        },
+        responseType: 'arraybuffer',
+        resolveWithFullResponse: true,
+      });
+      const body: unknown = response.data;
+      let bytes: Buffer;
+      if (ArrayBuffer.isView(body)) {
+        bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+      } else if (body instanceof ArrayBuffer) {
+        bytes = Buffer.from(body);
+      } else {
+        return false;
+      }
+      if (`sha256:${createHash('sha256').update(bytes).digest('hex')}` !== indexDigest) {
+        this.log.debug(
+          `${image.name} - Manifest list ${indexDigest} does not hash to its own digest`,
+        );
+        return false;
+      }
+      const list = JSON.parse(bytes.toString('utf8')) as RegistryManifestResponse;
+      // The daemon installs the entry for its own platform, so the list has to select the
+      // entry digest for this container's platform, not merely mention it.
+      const selected = filterManifestByPlatform(
+        list.manifests ?? [],
+        image.architecture,
+        image.os,
+        image.variant,
+      );
+      return selected?.digest === entryDigest;
+    } catch (error: unknown) {
+      this.log.debug(
+        `${image.name} - Unable to verify the manifest list ${indexDigest} (${getErrorMessage(error)})`,
+      );
+      return false;
+    }
+  }
+
+  private async resolveManifestListDigest(
+    image: ContainerImage,
+    tagOrDigest: string,
+  ): Promise<string | undefined> {
+    if (isImmutableDigest(tagOrDigest)) {
+      return tagOrDigest;
+    }
+    try {
+      const response = await this.callRegistry<RegistryManifestResponse>({
+        image,
+        method: 'head',
+        url: `${image.registry.url}/${image.name}/manifests/${tagOrDigest}`,
+        headers: {
+          Accept:
+            'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json',
+        },
+        resolveWithFullResponse: true,
+      });
+      const digest = response.headers?.['docker-content-digest'];
+      return isImmutableDigest(digest) ? digest : undefined;
+    } catch (error: unknown) {
+      this.log.debug(
+        `${image.name} - Unable to read the manifest list digest (${getErrorMessage(error)})`,
+      );
+      return undefined;
+    }
   }
 
   /**
@@ -794,6 +1074,7 @@ class Registry<
     url: string;
     method?: Method;
     headers?: AxiosRequestConfig['headers'];
+    responseType?: AxiosRequestConfig['responseType'];
     resolveWithFullResponse: true;
   }): Promise<AxiosResponse<T>>;
 
@@ -802,6 +1083,7 @@ class Registry<
     url: string;
     method?: Method;
     headers?: AxiosRequestConfig['headers'];
+    responseType?: AxiosRequestConfig['responseType'];
     resolveWithFullResponse?: false;
   }): Promise<T>;
 
@@ -812,12 +1094,14 @@ class Registry<
     headers = {
       Accept: 'application/json',
     },
+    responseType = 'json',
     resolveWithFullResponse = false,
   }: {
     image: ContainerImage;
     url: string;
     method?: Method;
     headers?: AxiosRequestConfig['headers'];
+    responseType?: AxiosRequestConfig['responseType'];
     resolveWithFullResponse?: boolean;
   }): Promise<T | AxiosResponse<T>> {
     const start = Date.now();
@@ -827,17 +1111,18 @@ class Registry<
       url,
       method,
       headers,
-      responseType: 'json',
+      responseType,
       timeout: getRegistryRequestTimeoutMs(),
       maxRedirects: 0,
+      maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
     };
 
     const axiosOptionsWithAuth = await this.authenticate(image, axiosOptions);
-    const axiosOptionsWithConnectionReuse: AxiosRequestConfig = {
+    const axiosOptionsWithConnectionReuse: AxiosRequestConfig = this.applyOutboundProxy({
       ...axiosOptionsWithAuth,
       httpAgent: axiosOptionsWithAuth.httpAgent ?? DEFAULT_HTTP_KEEP_ALIVE_AGENT,
       httpsAgent: axiosOptionsWithAuth.httpsAgent ?? DEFAULT_HTTPS_KEEP_ALIVE_AGENT,
-    };
+    });
 
     /** Execute a single registry request and return the envelope. */
     const executeRequest = async (requestOptions: RegistryRequestOptions) => {
@@ -845,6 +1130,7 @@ class Registry<
       const redirectSafeRequestOptions = {
         ...requestOptions,
         maxRedirects: 0,
+        maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
       };
       return withRetry<T>(
         () =>

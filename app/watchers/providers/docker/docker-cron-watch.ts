@@ -221,7 +221,7 @@ export async function watchFromCronOrchestration(
   if (watcher.isWatcherDeregistered) {
     // A timer captured before teardown can still fire after
     // deregisterComponent() has run resetCronWatchState(): the docker-events
-    // debounce (just-debounce@1.1.0 exposes no cancel, so its pending timeout
+    // debounce (the debounce helper exposes no cancel, so its pending timeout
     // outlives the watcher), the startup delay, the discovery-settle timer and
     // the maintenance-window queue all call in here from a closure. Starting a
     // scan at that point runs a full watch() against a torn-down watcher and

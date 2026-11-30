@@ -19,6 +19,10 @@ export const BELL_ACTIONS = [
   'security-alert',
   'agent-disconnect',
   'container-unhealthy',
+  'container-stopped',
+  'container-exited',
+  'container-oom-killed',
+  'container-restart-loop',
   'maturity-cleared',
 ];
 
@@ -52,6 +56,7 @@ function bellActionsForRules(rules: NotificationRule[]): string[] {
 const BELL_REFRESH_EVENTS: SseBusEvent[] = [
   'container-changed',
   'container-unhealthy',
+  'container-state-alert',
   'scan-completed',
   'sse:connected',
   'resync-required',

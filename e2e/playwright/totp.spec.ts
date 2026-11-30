@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { type Browser, type BrowserContext, expect, type Page, test } from '@playwright/test';
-import { registerServerAvailabilityCheck } from './helpers/test-helpers';
+import { registerServerAvailabilityCheck, requireEnv } from './helpers/test-helpers';
 
 // Two-factor (TOTP) end to end against the QA stack. qa-compose.yml configures a
 // throwaway key ring and a dedicated `totp-e2e` Basic account for this spec.
@@ -17,7 +17,7 @@ test.describe.configure({ mode: 'serial' });
 test.setTimeout(240_000);
 
 const USERNAME = 'totp-e2e';
-const PASSWORD = 'totp-e2e-password';
+const PASSWORD = requireEnv('DD_QA_TOTP_PASSWORD');
 const STEP_SECONDS = 30;
 const SKEW_STEPS = 1;
 

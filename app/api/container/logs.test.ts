@@ -1,9 +1,11 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, test } from 'vitest';
+import { AgentResponseTooLargeError } from '../../agent/AgentResponseTooLargeError.js';
 import { createMockResponse } from '../../test/helpers.js';
 import {
   createLogHandlers,
   demuxDockerStream,
+  getBoundedLocalDockerLogs,
   isLocalDockerWatcherApi,
   parseContainerLogDownloadQuery,
 } from './logs.js';
@@ -303,6 +305,37 @@ describe('api/container/logs', () => {
       expect(res.json).toHaveBeenCalledWith({ error: 'Container log download exceeds 16 MiB' });
       expect(res.send).not.toHaveBeenCalled();
     });
+
+    test('maps an agent response_too_large rejection to 413', async () => {
+      const handlers = createLogHandlers({
+        storeContainer: {
+          getContainer: vi.fn(() => ({
+            id: 'c1',
+            name: 'test',
+            watcher: 'remote',
+            status: 'running',
+            agent: 'edge',
+          })),
+        },
+        getAgent: vi.fn(() => ({
+          getContainerLogs: vi
+            .fn()
+            .mockRejectedValue(new AgentResponseTooLargeError('error: logs exceed 16777216 bytes')),
+        })),
+        getWatchers: vi.fn(() => ({})),
+        getErrorMessage: vi.fn(() => 'error'),
+      } as any);
+      const res = createMockResponse();
+
+      await handlers.getContainerLogs(
+        { params: { id: 'c1' }, query: {}, headers: {} } as any,
+        res as any,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(413);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container log download exceeds 16 MiB' });
+      expect(res.send).not.toHaveBeenCalled();
+    });
   });
 
   describe('download response headers', () => {
@@ -567,5 +600,81 @@ describe('api/container/logs', () => {
         expect(response.status).toHaveBeenCalledWith(500);
       },
     );
+  });
+});
+
+describe('getBoundedLocalDockerLogs cancellation', () => {
+  test('never dials Docker when the signal is already aborted', async () => {
+    const dial = vi.fn();
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      getBoundedLocalDockerLogs(
+        { modem: { dial }, logs: vi.fn() },
+        'c1',
+        { stdout: true, stderr: true, follow: false, tail: 10, since: 0, timestamps: true },
+        controller.signal,
+      ),
+    ).rejects.toThrow('Docker log read cancelled');
+    expect(dial).not.toHaveBeenCalled();
+  });
+
+  test('destroys an open Docker stream when the signal aborts', async () => {
+    const dockerStream = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+    const dial = vi.fn((_options, callback) => callback(null, dockerStream));
+    const controller = new AbortController();
+
+    const reading = getBoundedLocalDockerLogs(
+      { modem: { dial }, logs: vi.fn() },
+      'c1',
+      { stdout: true, stderr: true, follow: false, tail: 10, since: 0, timestamps: true },
+      controller.signal,
+    );
+    await vi.waitFor(() => expect(dial).toHaveBeenCalledTimes(1));
+    controller.abort();
+
+    await expect(reading).rejects.toThrow('Docker log read cancelled');
+    expect(dockerStream.destroy).toHaveBeenCalledOnce();
+  });
+
+  test('destroys a stream that opens after the signal aborted', async () => {
+    const dockerStream = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+    let openStream: (() => void) | undefined;
+    const dial = vi.fn((_options, callback) => {
+      openStream = () => callback(null, dockerStream);
+    });
+    const controller = new AbortController();
+
+    const reading = getBoundedLocalDockerLogs(
+      { modem: { dial }, logs: vi.fn() },
+      'c1',
+      { stdout: true, stderr: true, follow: false, tail: 10, since: 0, timestamps: true },
+      controller.signal,
+    );
+    controller.abort();
+    await expect(reading).rejects.toThrow('Docker log read cancelled');
+    openStream?.();
+
+    expect(dockerStream.destroy).toHaveBeenCalledOnce();
+  });
+
+  test('stops listening for the signal once the read finishes', async () => {
+    const dockerStream = new EventEmitter();
+    const dial = vi.fn((_options, callback) => callback(null, dockerStream));
+    const controller = new AbortController();
+    const removeSpy = vi.spyOn(controller.signal, 'removeEventListener');
+
+    const reading = getBoundedLocalDockerLogs(
+      { modem: { dial }, logs: vi.fn() },
+      'c1',
+      { stdout: true, stderr: true, follow: false, tail: 10, since: 0, timestamps: true },
+      controller.signal,
+    );
+    await vi.waitFor(() => expect(dial).toHaveBeenCalledTimes(1));
+    dockerStream.emit('end');
+    await reading;
+
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function));
   });
 });

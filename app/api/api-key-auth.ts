@@ -54,7 +54,9 @@ export const API_KEY_AUTHENTICATOR_ID = 'api-key';
  * so a legitimate integration fails once and then stops, or fails on every
  * poll — and a poll loop fast enough to spend 30 failures a minute is already
  * misconfigured. Successful requests are never charged, so no scrape interval
- * and no number of integrations can exhaust it.
+ * and no number of integrations can exhaust it. Once an address has spent its
+ * failures it is refused only for credentials that fail to verify; a valid key
+ * from the same address still authenticates.
  */
 export const API_KEY_AUTH_FAILURE_WINDOW_MS = 60 * 1000;
 export const API_KEY_AUTH_MAX_FAILURES_PER_SOURCE = 30;
@@ -185,17 +187,25 @@ export const apiKeyAuthenticator: Authenticator = {
 
     const source = getFailureBudgetSource(req);
     const nowMs = Date.now();
-    if (isOverFailureBudget(source, nowMs)) {
-      // Refused before the digest comparison, so a spray costs the attacker a
-      // request and costs this process a map lookup. Still terminal, so the
-      // rest of the chain never sees it, and still audited, so the attempt is
-      // not silently dropped from the trail.
-      recordApiKeyAuthFailureAuditEvent(credential);
-      return Promise.resolve(rejectAuthentication(429));
-    }
+    // A spent budget means this address has been failing, not that the
+    // credential in hand is bad. Clients behind one egress address or proxy
+    // share it, so refusing every request here would let one failing client
+    // lock a working integration out for the window. The budget therefore only
+    // refuses credentials that do not verify. Verification is one indexed
+    // lookup and one SHA-256, the same work a valid request already costs, and
+    // the per-key outer limiter still bounds it.
+    const overBudget = isOverFailureBudget(source, nowMs);
 
     const record = verifyApiKey(credential);
     if (record === null) {
+      if (overBudget) {
+        // Terminal, so the rest of the chain never sees it, and still audited
+        // (the audit sink applies its own row budget), so the attempt is not
+        // silently dropped from the trail. Not charged again: the window is
+        // already spent.
+        recordApiKeyAuthFailureAuditEvent(credential);
+        return Promise.resolve(rejectAuthentication(429));
+      }
       chargeFailureBudget(source, nowMs);
       recordApiKeyAuthFailureAuditEvent(credential);
       return Promise.resolve(rejectAuthentication());

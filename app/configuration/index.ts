@@ -235,8 +235,9 @@ getDefaultDigestWatch();
  *
  * Scoped to configurations a file actually touched: when `configFileSources`
  * has no `'file'`-sourced key (a pure env-only deployment, no drydock.yml or
- * an empty one), this returns `{ errors: [] }` without constructing a single
- * component. That's deliberate, not an optimization — every one of today's
+ * an empty one), only watcher configurations are validated (an invalid watcher
+ * must stop startup on every install). Every other kind is skipped, which is
+ * deliberate, not an optimization — every one of today's
  * env-only call sites (registerComponents' try/warn/continue for triggers,
  * registries and authentications; api.init()'s unconditional section-schema
  * reads) already runs unchanged, so gating on "did a file contribute
@@ -256,10 +257,13 @@ export async function validateStartupConfiguration(): Promise<{
   errors: Array<{ path: string; envKey: string; message: string }>;
 }> {
   const hasFileSourcedValue = Object.values(configFileSources).includes('file');
-  if (!hasFileSourcedValue) {
-    return { errors: [] };
-  }
   const { validateConfiguration } = await import('./file/validate.js');
+  if (!hasFileSourcedValue) {
+    // Env-only: every other kind keeps its register-time try/warn/continue,
+    // but an invalid watcher (bad filter regex, restart-loop threshold) must
+    // stop startup the same way it does with a drydock.yml.
+    return validateConfiguration(ddEnvVars, { watchersOnly: true });
+  }
   return validateConfiguration(ddEnvVars);
 }
 
@@ -427,6 +431,19 @@ export function getExperimentalPortwingEnabled() {
 
 export function getPortwingPollInterval(): number {
   return toPositiveInteger(ddEnvVars.DD_PORTWING_POLL_INTERVAL, DEFAULT_PORTWING_POLL_INTERVAL);
+}
+
+/**
+ * Plaintext (non-TLS) Portwing enrollment needs BOTH of these, mirroring the
+ * agent, which refuses a plaintext enrollment unless ALLOW_INSECURE_ENROLLMENT
+ * and ALLOW_INSECURE_EDGE_URL are both set. Each defaults to false.
+ */
+export function getPortwingAllowInsecureEnrollment(): boolean {
+  return envFlagEnabled(ddEnvVars.DD_PORTWING_ALLOW_INSECURE_ENROLLMENT);
+}
+
+export function getPortwingAllowInsecureEdgeUrl(): boolean {
+  return envFlagEnabled(ddEnvVars.DD_PORTWING_ALLOW_INSECURE_EDGE_URL);
 }
 
 /**
@@ -775,6 +792,25 @@ export function getStoreConfiguration() {
   return configuration;
 }
 
+const SERVER_BASE_PATH_PATTERN = /^\/[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*$/;
+
+/**
+ * Normalize DD_SERVER_BASEPATH: '' and '/' mean "served at the root", anything
+ * else gets one leading slash and no trailing slash. Returns undefined when the
+ * value is not a plain path made of URL-safe segments.
+ */
+export function normalizeServerBasePath(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (trimmed === '' || /^\/+$/.test(trimmed)) {
+    return '';
+  }
+  const normalized = `/${trimmed.replace(/^\/+/, '').replace(/\/+$/, '')}`;
+  if (!SERVER_BASE_PATH_PATTERN.test(normalized) || normalized.split('/').some((s) => s === '..')) {
+    return undefined;
+  }
+  return normalized;
+}
+
 /**
  * Get Server configurations.
  */
@@ -782,6 +818,18 @@ export function getServerConfiguration() {
   const configurationFromEnv = get('dd.server', ddEnvVars);
   const configurationSchema = joi.object().keys({
     enabled: joi.boolean().default(true),
+    basepath: joi
+      .string()
+      .trim()
+      .allow('')
+      .custom((value: string, helpers) => {
+        const normalized = normalizeServerBasePath(value);
+        if (normalized === undefined) {
+          return helpers.error('any.invalid');
+        }
+        return normalized;
+      }, 'base path normalization')
+      .default(''),
     port: joi.number().default(3000).integer().min(0).max(65535),
     tls: joi
       .object({
@@ -1489,6 +1537,37 @@ export function getMaturitySweepConfiguration() {
   return configurationToValidate.value;
 }
 
+/**
+ * Notification alert tuning from `DD_ALERTS_*`.
+ *
+ * - `DD_ALERTS_AGENTVERSIONPATCH`: also alert on a patch-only agent/controller version difference.
+ * - `DD_ALERTS_QUIETHOURS_SCHEDULE`, `_TZ`, `_RULES`, `_EXEMPT`: the global quiet-hours window.
+ */
+export function getNotificationAlertsConfiguration() {
+  const configurationFromEnv = get('dd.alerts', ddEnvVars);
+  const configurationSchema = joi.object().keys({
+    agentversionpatch: joi.boolean().default(false),
+    quiethours: joi
+      .object()
+      .keys({
+        schedule: joi.string().allow('').default(''),
+        tz: joi.string().default('UTC'),
+        rules: joi.string().allow('').default(''),
+        exempt: joi.string().allow('').default('security-alert,update-failed'),
+      })
+      .default(),
+  });
+
+  const configurationToValidate = configurationSchema.validate(configurationFromEnv);
+  if (configurationToValidate.error) {
+    throw configurationToValidate.error;
+  }
+  return configurationToValidate.value as {
+    agentversionpatch: boolean;
+    quiethours: { schedule: string; tz: string; rules: string; exempt: string };
+  };
+}
+
 const DNS_MODE_VALUES = ['ipv4first', 'ipv6first', 'verbatim'] as const;
 export type DnsMode = (typeof DNS_MODE_VALUES)[number];
 
@@ -1542,11 +1621,12 @@ export function getConfiguredPublicUrl(): string | undefined {
 export function getPublicUrl(req: Request) {
   const publicUrl = ddEnvVars.DD_PUBLIC_URL;
   const configuredPublicUrl = parseSafePublicUrlCandidate(publicUrl);
+  const basePath = getServerConfiguration().basepath as string;
   if (configuredPublicUrl) {
-    return configuredPublicUrl.origin;
+    return `${configuredPublicUrl.origin}${basePath}`;
   }
   if (typeof publicUrl === 'string' && publicUrl.trim().length > 0) {
-    return '/';
+    return basePath || '/';
   }
 
   // Try to infer from request, with strict validation to prevent host/header injection.
@@ -1554,10 +1634,10 @@ export function getPublicUrl(req: Request) {
   const hostname = typeof req.hostname === 'string' ? req.hostname : '';
   const inferredPublicUrl = parseSafePublicUrlCandidate(`${protocol}://${hostname}`);
   if (!inferredPublicUrl) {
-    return '/';
+    return basePath || '/';
   }
   if (inferredPublicUrl.hostname !== hostname.toLowerCase()) {
-    return '/';
+    return basePath || '/';
   }
-  return inferredPublicUrl.origin;
+  return `${inferredPublicUrl.origin}${basePath}`;
 }

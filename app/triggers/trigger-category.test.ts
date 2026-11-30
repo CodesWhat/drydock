@@ -2,11 +2,31 @@ import type { Container } from '../model/container.js';
 import {
   getContainerTriggerFiltersForCategory,
   getTriggerCategoryForType,
+  isStoreBoundTriggerType,
+  requiresActionScope,
 } from './trigger-category.js';
 
 function buildContainer(overrides: Partial<Container> = {}): Container {
   return { id: 'container-id', name: 'container-name', ...overrides } as Container;
 }
+
+describe('isStoreBoundTriggerType', () => {
+  test.each([
+    'docker',
+    'dockercompose',
+    'portainer',
+    'command',
+    'githubdispatch',
+    'gitlabpipeline',
+    'GitHubDispatch',
+  ])('binds %s to the stored container', (type) => {
+    expect(isStoreBoundTriggerType(type)).toBe(true);
+  });
+
+  test.each(['slack', 'http', 'smtp', 'mqtt'])('lets %s simulate a payload', (type) => {
+    expect(isStoreBoundTriggerType(type)).toBe(false);
+  });
+});
 
 describe('getTriggerCategoryForType', () => {
   test.each(['docker', 'dockercompose', 'portainer', 'command'])(
@@ -16,12 +36,18 @@ describe('getTriggerCategoryForType', () => {
     },
   );
 
-  test.each(['slack', 'smtp', 'ntfy', 'mqtt', 'discord', 'http'])(
-    'classifies %s as a notification trigger',
-    (type) => {
-      expect(getTriggerCategoryForType(type)).toBe('notification');
-    },
-  );
+  test.each([
+    'slack',
+    'smtp',
+    'ntfy',
+    'mqtt',
+    'discord',
+    'http',
+    'githubdispatch',
+    'gitlabpipeline',
+  ])('classifies %s as a notification trigger', (type) => {
+    expect(getTriggerCategoryForType(type)).toBe('notification');
+  });
 
   test('is case insensitive', () => {
     expect(getTriggerCategoryForType('DockerCompose')).toBe('action');
@@ -31,6 +57,27 @@ describe('getTriggerCategoryForType', () => {
   test('classifies an unknown type as a notification trigger', () => {
     expect(getTriggerCategoryForType('something-new')).toBe('notification');
   });
+});
+
+describe('requiresActionScope', () => {
+  test.each([
+    'docker',
+    'dockercompose',
+    'portainer',
+    'command',
+    'githubdispatch',
+    'gitlabpipeline',
+    'GitLabPipeline',
+  ])('requires the action scope for %s', (type) => {
+    expect(requiresActionScope(type)).toBe(true);
+  });
+
+  test.each(['slack', 'smtp', 'http', 'something-new'])(
+    'leaves %s on the notification test scope',
+    (type) => {
+      expect(requiresActionScope(type)).toBe(false);
+    },
+  );
 });
 
 describe('getContainerTriggerFiltersForCategory', () => {

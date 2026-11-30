@@ -3,12 +3,14 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import whaleLogo from '@/assets/whale-logo.png';
+import { withBasePath } from '@/utils/base-path';
 import AnnouncementBanner from '@/components/AnnouncementBanner.vue';
 import AppIconButton from '@/components/AppIconButton.vue';
 import InstallBanner from '@/components/InstallBanner.vue';
 import OfflineBanner from '@/components/OfflineBanner.vue';
 import NotificationBell from '@/components/NotificationBell.vue';
 import { useBreakpoints } from '@/composables/useBreakpoints';
+import { useCan } from '@/composables/useCan';
 import { useConnectivity } from '@/composables/useConnectivity';
 import { useDeprecationBanner } from '@/composables/useDeprecationBanner';
 import { useIcons } from '@/composables/useIcons';
@@ -125,7 +127,31 @@ interface SearchResultItem {
   searchable: string;
 }
 
-const navGroups = computed<NavGroup[]>(() => [
+const { role: currentRole, isAdmin: currentIsAdmin } = useCan();
+
+// Settings belong to admins; everyone else keeps Profile in the user menu.
+const navGroups = computed<NavGroup[]>(() =>
+  baseNavGroups.value.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => item.route !== ROUTES.CONFIG || currentIsAdmin.value),
+  })),
+);
+
+const roleLabel = computed(() => {
+  const role = currentRole.value;
+  if (role === undefined) {
+    return '';
+  }
+  if (role === 'viewer') {
+    return t('appShell.layout.topbar.roleViewer');
+  }
+  if (role === 'operator') {
+    return t('appShell.layout.topbar.roleOperator');
+  }
+  return t('appShell.layout.topbar.roleAdmin');
+});
+
+const baseNavGroups = computed<NavGroup[]>(() => [
   {
     label: '',
     items: [
@@ -159,6 +185,7 @@ const navGroups = computed<NavGroup[]>(() => [
     label: t('appShell.layout.nav.manageGroup'),
     items: [
       { label: t('appShell.layout.nav.hosts'), icon: 'servers', route: ROUTES.SERVERS },
+      { label: t('appShell.layout.nav.fleetHealth'), icon: 'uptime', route: ROUTES.FLEET },
       { label: t('appShell.layout.nav.registries'), icon: 'registries', route: ROUTES.REGISTRIES },
       { label: t('appShell.layout.nav.watchers'), icon: 'watchers', route: ROUTES.WATCHERS },
       { label: t('appShell.layout.nav.images'), icon: 'images', route: ROUTES.IMAGES },
@@ -1161,7 +1188,7 @@ function recoverFromOutage() {
   // hashes; router.push would try to lazy-load stale chunks and fail.
   sseService.disconnect();
   stopConnectivityPolling();
-  globalThis.location.replace('/login');
+  globalThis.location.replace(withBasePath('/login'));
 }
 
 async function checkConnectivity() {
@@ -1700,6 +1727,7 @@ onUnmounted(() => {
                      :style="{ borderBottom: '1px solid var(--dd-border)' }">
                   {{ currentUser?.username || currentUser?.displayName || t('appShell.layout.topbar.userFallback') }}
                 </div>
+                <div v-if="roleLabel" class="px-3 py-1 text-2xs dd-text-muted" data-testid="user-role-chip">{{ roleLabel }}</div>
                 <AppButton size="md" variant="plain" weight="medium" class="w-full text-start flex items-center gap-2 dd-text" @click="showUserMenu = false; router.push({ path: ROUTES.CONFIG, query: { tab: 'profile' } })">
                   <AppIcon name="user" :size="11" class="dd-text-muted" />
                   {{ t('appShell.layout.topbar.profile') }}

@@ -157,7 +157,7 @@
       "lastErrorLabel": "Son hata:",
       "noUpdateOperations": "Henüz hiçbir güncelleme işlemi kaydedilmedi",
       "skipReleases": "Atlanacak ilk sürümler",
-      "skipReleasesHint": "Her ailedeki ilk N farklı kararlı sürümü atlar: SemVer ana sürümü veya CalVer ayı. 0 bu engeli kapatır.",
+      "skipReleasesHint": "Her ailedeki ilk N farklı kararlı sürümü atlar: SemVer ana sürümü veya CalVer ayı. 0 bu engeli kapatır. :beta gibi sürümü olmayan değişken bir etikette bunun yerine Drydock'un o etikette gözlemlediği daha yeni digest'ler sayılır.",
       "releaseFallbackDays": "Yaşa göre istisna (gün)",
       "releaseFallbackHint": "Sürüm verileri eksikse veya gereken sayıya ulaşılmadıysa bu kadar gün sonra izin verir. 0 istisnayı kapatır. Asgari yaş yine geçerlidir.",
       "releasePolicySummary": "Her ailede ilk {count} sürümü atla.",
@@ -457,6 +457,9 @@
     "updateInsight": {
       "tooltip": "Daha yeni sürüm mevcut: {tag}. Bu Tag sabitlendi, drydock onu otomatik olarak güncellemez."
     },
+    "updateCandidates": {
+      "title": "Güncelleme türüne göre adaylar"
+    },
     "eligibilityBadges": {
       "securityBlocked": "Güvenlik engellendi",
       "rolledBack": "Geri alındı",
@@ -481,6 +484,7 @@
       "maturityClockPublished": "Aday {date} tarihinde yayımlandı — {minDays} günlük minimuma {count} gün kaldı",
       "maturityClockDetected": "Aday {date} tarihinde algılandı — {minDays} günlük minimuma {count} gün kaldı",
       "groupManualOnly": "'{group}' grup ilkesi yalnızca elle güncellemeye izin veriyor. Drydock bu güncellemeyi otomatik uygulamayacak.",
+      "securityFastLane": "Çalışan imajdaki {count} kritik veya yüksek açığı giderir ({ids}). Erteleme, olgunlaşma ve bakım penceresi beklemeleri uygulanmaz.",
       "updateAvailableRuleDisabled": "Update Available bildirim kuralı kapalı ve otomatik güncellemeleri de denetliyor. Drydock'un bu güncellemeyi kendiliğinden uygulaması için Settings > Notifications > Update Available bölümünden aç.",
       "updateButton": "Şimdi güncelle",
       "blockedButton": "Güncelleme engellendi",
@@ -527,6 +531,7 @@
         "update-available-rule-disabled": "Update Available kuralı kapalı",
         "group-notify-only": "Grup yalnızca bildirimlere izin veriyor",
         "group-manual-only": "Grup elle güncelleme gerektiriyor",
+        "security-fast-lane": "Güvenlik hızlı hattı",
         "dry-run-trigger": "Tetikleyici yapılandırması deneme modunda (dry-run)",
         "maturity-releases-not-reached": "Olgunluk politikası bekliyor"
       },
@@ -545,7 +550,9 @@
         "editGroupPolicy": "Grup ilkesini düzenle"
       },
       "releaseMaturityCount": "{family} ailesindeki kararlı sürümler bekleniyor: gerekli {required} önceki sürümün {count} tanesi kullanılabilir.",
-      "releaseMaturityUnavailable": "Adayın sürüm verileri kullanılamıyor. Otomatik güncellemeler bekletiliyor."
+      "releaseMaturityUnavailable": "Adayın sürüm verileri kullanılamıyor. Otomatik güncellemeler bekletiliyor.",
+      "releaseMaturityChannelCount": "Bu etiketin daha yeni digest'leri bekleniyor: çalışandan sonra {required} içinden {count} tanesi gözlemlendi.",
+      "releaseMaturityChannelColdStart": "Drydock, bu konteynerin çalıştırdığı digest'i etiketi üzerinde henüz görmedi, bu yüzden daha yeni digest'ler sayılamıyor. Otomatik güncellemeler beklemede tutuluyor."
     },
     "maturityBadge": {
       "new": "{duration} önce algılandı"

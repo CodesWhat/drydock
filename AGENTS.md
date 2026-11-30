@@ -4,7 +4,7 @@ Guidance for coding agents working in this repository.
 
 ## What is Drydock?
 
-Drydock is a Docker container update manager. It watches running containers, checks registries for newer image versions, and triggers notifications/actions when updates are available. It supports 23 registry providers, 21 trigger types, and a distributed controller-agent architecture (including native integration with [Portwing](https://github.com/CodesWhat/portwing) agents).
+Drydock is a Docker container update manager. It watches running containers, checks registries for newer image versions, and triggers notifications/actions when updates are available. It supports 27 registry providers, 34 trigger types, and a distributed controller-agent architecture (including native integration with [Portwing](https://github.com/CodesWhat/portwing) agents).
 
 ## Repository structure
 
@@ -47,7 +47,8 @@ npm run test:local        # Cucumber tests against a running instance
 
 # Docker
 docker build -t drydock:dev .
-docker compose -f test/qa-compose.yml up -d   # QA environment on port 3333
+eval "$(node scripts/qa-credentials.mjs)"   # random per-launch admin password (DD_QA_ADMIN_PASSWORD)
+docker compose -f test/qa-compose.yml up -d   # QA environment on 127.0.0.1:3333
 ```
 
 Node.js **24+** is required (`engines` in root `package.json`, enforced again inside `app/`'s own `npm test` script).
@@ -69,7 +70,7 @@ Each component type (watcher, registry, trigger, authentication) extends a base 
 ### Subsystems
 
 - **Watchers** (`app/watchers/`) — monitor containers via the Docker socket, reading `dd.watch`/`dd.tag.*` labels.
-- **Registries** (`app/registries/`) — query image registries for available tags; 23 providers share auth patterns via `BaseRegistry`.
+- **Registries** (`app/registries/`) — query image registries for available tags; 27 providers share auth patterns via `BaseRegistry`.
 - **Triggers** (`app/triggers/`) — send notifications or execute actions on update; category-scoped `DD_ACTION_*`/`DD_NOTIFICATION_*`. The legacy `DD_TRIGGER_*` env vars and `dd.trigger.*` labels are removed as of v1.7.0 — a leftover `DD_TRIGGER_*` variable now fails startup; see `DEPRECATIONS.md`.
 - **Store** (`app/store/`) — SQLite persisted to `/store/dd.sqlite` on v1.8, with a one-time import of the legacy `/store/dd.json` used by v1.7 and earlier.
 - **Agents** (`app/agent/`) — controller-agent distributed architecture; agents run remote watchers/triggers, including Portwing edge/standard agents.
@@ -93,7 +94,7 @@ Configuration uses `DD_` environment variables nested via underscores (e.g. `DD_
 
 **100% line/branch/function/statement coverage remains enforced for configured backend sources and UI `src/**/*.ts`.** UI coverage also includes every `src/**/*.vue`, including unimported SFCs, with separate aggregate floors: statements 87.54%, branches 81.57%, functions 84.39%, lines 87.89%. These floors capture the measured baseline and are raised explicitly after verified improvements; they are not per-component 100% claims. Existing exclusions for typecheck fixtures, declarations, types directories and dependencies remain. SFC metrics include script and generated-template mappings; `npm run typecheck` separately checks scripts and templates. Passing typecheck does not establish runtime coverage or mutation quality. The thresholds are hard gates. External contributors aren't expected to meet them; the maintainer brings PRs up to the configured thresholds during merge.
 
-When coverage fails, read the Vitest threshold diagnostic and `.coverage-gaps.json` (gitignored, written by `scripts/coverage-gaps.mjs`) for files, uncovered lines and branch ids parsed from `lcov.info`. The gap file is an uncovered-source inventory, not a list of individual SFC threshold failures.
+When coverage fails (in CI, or in a manual `./scripts/pre-push-coverage.sh` run), read the Vitest threshold diagnostic and `.coverage-gaps.json` (gitignored, written by `scripts/coverage-gaps.mjs`) for files, uncovered lines and branch ids parsed from `lcov.info`. The gap file is an uncovered-source inventory, not a list of individual SFC threshold failures.
 
 ## Commit convention
 
@@ -117,7 +118,7 @@ Add `!` before the colon (`feat(api)!: drop v1 tokens`), or a `BREAKING CHANGE:`
 
 ## Pre-push checks (Lefthook)
 
-`git push` runs a piped (sequential, fail-fast) pipeline that takes about **5 minutes end to end**. In order:
+`git push` runs a piped (sequential, fail-fast) pipeline. Full suites and the 100% coverage thresholds run in CI, not locally, so the hook only tests what the branch changed. In order:
 
 1. `clean-tree` — rejects uncommitted changes (CI only ever sees committed state)
 2. `ts-nocheck` — checks for `@ts-nocheck` directives against the allowlist
@@ -129,12 +130,12 @@ Add `!` before the colon (`feat(api)!: drop v1 tokens`), or a `BREAKING CHANGE:`
 8. `workflow-tests` — `npm run test:workflows` (CI/workflow invariants, outside the app suite)
 9. `typecheck-ui` — `npm run typecheck --prefix ui`
 10. `web-scripts-test` — `npm run test:scripts --prefix apps/web`, only when a push touches `apps/web/**`
-11. `coverage` — sharded `app`+`ui` parallel vitest with the configured thresholds above (takes roughly **210 seconds**); on failure writes `.coverage-gaps.json`
-12. `build` — sharded `app`+`ui` parallel `tsc`/`vite`, no tests (they already ran in step 11)
+11. `tests` — `./scripts/pre-push-tests.sh`: `vitest related` on the files changed since the merge base, in each of `app` and `ui` that the branch touched, no coverage. Only that workspace's own files are passed, so a `package.json` elsewhere in the diff can't turn it into a full run. Static guard tests that read files with `fs` instead of importing them (root files such as `Dockerfile` and `renovate.json`, the config-file docs page, `healthcheck.c`, `crowdin.yml`, the ui locales and the ui and app source trees they scan) never show up in `vitest related`, so `GUARDED_INPUTS` in `scripts/pre-push-scope.mjs` names the tests to run directly when one of those inputs changes. The base is the merge base with the push target (the upstream when it is `main` or a `dev/vX.Y` line, else the newest `origin/dev/vX.Y`, else `origin/main`; override with `DD_PREPUSH_BASE_REF`). A change to a workspace's `package.json`, lockfile, vitest/vite/tsconfig/biome config or ui `tests/setup.ts`, or a deleted or renamed non-test file in the workspace (vitest can't find the importers of a module that no longer exists), runs that workspace's whole suite, still without coverage, and an unresolvable base runs both. The logic lives in `scripts/pre-push-scope.mjs`
+12. `build` — sharded `app`+`ui` parallel `tsc`/`vite`, no tests
 13. `docker-build` — optional, only when `DD_LOCAL_DOCKER=1`
 14. `zizmor` — GitHub Actions workflow security scan, only when `.github/workflows/*.yml` changed; fails if `zizmor` is not installed
 
-Coverage runs before build so tests execute exactly once per push, and a coverage failure surfaces before a slower build failure would bury it.
+The scoped tests run before build so a test failure surfaces before a slower build failure would bury it. No required check is weakened: `ci-verify.yml` runs `test-app` (`npm test`) and `test-ui` (`npm run test:unit`) unconditionally on every PR to `main` or `dev/**` and every push to `main`, with the configured thresholds (100% for `.ts` sources, aggregate floors for Vue SFCs). A feature-branch push with no open PR gets no full-suite CI. The required `Quality: Test & Coverage` check fails unless both pass. For the full coverage run and the `.coverage-gaps.json` gap report locally, run `./scripts/pre-push-coverage.sh [app|ui|all]` by hand (not on a loaded machine).
 
 **E2E (Cucumber) and Playwright are intentionally not in pre-push.** They run in `ci-verify.yml`/`e2e-playwright.yml` on the same commit a few minutes later, and are too slow and Docker-stateful for every local push. Run them directly first if you want the signal locally: `scripts/run-e2e-tests.sh` and `scripts/run-playwright-qa.sh` (referenced from `lefthook.yml`).
 

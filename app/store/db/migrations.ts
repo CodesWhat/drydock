@@ -11,6 +11,10 @@
 import logger from '../../log/index.js';
 import type { Database } from './driver.js';
 import {
+  AGENT_ENROLLMENT_CODES_SQL,
+  AUDIT_ACTOR_ROLE_SQL,
+  AUDIT_ACTOR_SQL,
+  CHANNEL_DIGEST_HISTORY_SQL,
   INITIAL_SCHEMA_SQL,
   SCHEMA_MIGRATIONS_TABLE_SQL,
   TOTP_ENROLLMENT_FAILURES_SQL,
@@ -53,6 +57,24 @@ export const TOTP_SUBJECT_STATE_MIGRATION_VERSION = 12;
 export const TOTP_ENROLLMENT_FAILURES_MIGRATION_VERSION = 13;
 
 export const AGENT_KEY_ROTATION_MIGRATION_VERSION = 14;
+
+/** Nullable audit.actor column and its index (RBAC 14.4 audit attribution). */
+export const AUDIT_ACTOR_MIGRATION_VERSION = 15;
+
+/** Index on update_operations.new_container_id so the list endpoint's lookup stops scanning the table. */
+export const UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION = 16;
+
+/** ui_preferences.revision, the optimistic-concurrency counter for preference writes (PREF-REVISION). */
+export const UI_PREFERENCES_REVISION_MIGRATION_VERSION = 17;
+
+/** Nullable audit.actor_role column (RBAC audit attribution of the acting role). */
+export const AUDIT_ACTOR_ROLE_MIGRATION_VERSION = 18;
+
+/** Per-channel digest history behind floating tags (COMM-558-HISTORY). */
+export const CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION = 19;
+
+/** Admin-minted Portwing edge enrollment codes (dd:enroll controller side). */
+export const AGENT_ENROLLMENT_CODES_MIGRATION_VERSION = 20;
 
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -237,6 +259,38 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
       CREATE UNIQUE INDEX agent_keys_pending_rotation ON agent_keys(rotation_parent_id)
         WHERE rotation_parent_id IS NOT NULL AND revoked_at IS NULL;
     `,
+  },
+  {
+    version: AUDIT_ACTOR_MIGRATION_VERSION,
+    note: 'add audit.actor and index it (RBAC 14.4 audit attribution)',
+    sql: AUDIT_ACTOR_SQL,
+  },
+  {
+    version: UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION,
+    note: 'index update_operations.new_container_id',
+    sql: 'CREATE INDEX update_operations_new_container_id ON update_operations(new_container_id);',
+  },
+  {
+    version: UI_PREFERENCES_REVISION_MIGRATION_VERSION,
+    // Existing rows start at 1 so a stored record never shares revision 0 with "no record yet".
+    note: 'add ui_preferences.revision for stale-write detection (PREF-REVISION)',
+    sql: 'ALTER TABLE ui_preferences ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;',
+  },
+  {
+    version: AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+    note: 'add audit.actor_role (RBAC audit attribution of the acting role)',
+    sql: AUDIT_ACTOR_ROLE_SQL,
+  },
+  {
+    version: CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
+    // New tables with no legacy source, so there is no collection importer for them.
+    note: 'add channel digest history, head and observer tables (COMM-558-HISTORY)',
+    sql: CHANNEL_DIGEST_HISTORY_SQL,
+  },
+  {
+    version: AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
+    note: 'add agent_enrollment_codes for single-use Portwing edge enrollment (dd:enroll)',
+    sql: AGENT_ENROLLMENT_CODES_SQL,
   },
 ];
 

@@ -11,17 +11,23 @@ import { getErrorMessage } from '../../../util/error.js';
 import { recordControllerLocalEnumeration } from '../../controller-local-container-ids.js';
 import { isRecreatedContainerAlias } from './container-event-update.js';
 import {
+  buildContainerWatchFilter,
+  type ContainerWatchFilter,
+  shouldWatchContainer,
+} from './container-filter.js';
+import {
   filterRecreatedContainerAliases,
   getDockerWatcherSourceKey,
   getLabel,
 } from './container-init.js';
 import type { DockerWatcherConfiguration } from './Docker.js';
-import { canonicalizeContainerName, isContainerToWatch } from './docker-helpers.js';
+import { canonicalizeContainerName } from './docker-helpers.js';
 import {
   buildDiscoveredContainer,
   type DockerContainerInspectPayload,
   type DockerContainerSummary,
 } from './docker-image-details-orchestration.js';
+import { getInspectableImageRef } from './image-label-provenance.js';
 import { ddWatch } from './label.js';
 
 export interface DockerInventoryWatcher
@@ -96,7 +102,7 @@ function refreshDockerInventoryForWatcher(
       (await dockerApi.getContainer(id).inspect()) as unknown as DockerContainerInspectPayload,
     labels: (container) => watcher.getEffectiveContainerLabels(container, serviceLabels, true),
     discover: async (container, inspect) => {
-      const image = await dockerApi.getImage(container.Image).inspect();
+      const image = await dockerApi.getImage(getInspectableImageRef(container)).inspect();
       const discovered = await buildDiscoveredContainer(
         watcher as unknown as Parameters<typeof buildDiscoveredContainer>[0],
         container,
@@ -111,6 +117,7 @@ function refreshDockerInventoryForWatcher(
     update: (container, inspect) => watcher.updateContainerFromInspect(container, inspect, context),
     recordEnumeration: (ids) => recordControllerLocalEnumeration(watcher, ids),
     watchByDefault: watcher.configuration.watchbydefault,
+    watchFilter: buildContainerWatchFilter(watcher.configuration),
   });
 }
 
@@ -129,6 +136,7 @@ interface InventoryDependencies {
   update: (container: Container, inspect: DockerContainerInspectPayload) => void;
   recordEnumeration: (ids: string[]) => void;
   watchByDefault: boolean;
+  watchFilter?: ContainerWatchFilter;
 }
 
 type Observation = {
@@ -266,7 +274,11 @@ async function refreshDockerInventory(
     let labels: Record<string, string>;
     try {
       labels = await deps.labels({
-        ...(summary || { Id: id, Image: String(inspected.Config?.Image || '') }),
+        ...(summary || {
+          Id: id,
+          Image: String(inspected.Config?.Image || ''),
+          ImageID: typeof inspected.Image === 'string' ? inspected.Image : undefined,
+        }),
         Labels: inspected.Config?.Labels as Record<string, string> | undefined,
       });
     } catch (error) {
@@ -274,7 +286,15 @@ async function refreshDockerInventory(
       continue;
     }
     inspected = { ...inspected, Config: { ...inspected.Config, Labels: labels } };
-    if (!isContainerToWatch(getLabel(labels, ddWatch), deps.watchByDefault)) {
+    if (
+      !shouldWatchContainer(
+        getLabel(labels, ddWatch),
+        deps.watchByDefault,
+        deps.watchFilter,
+        [String(inspected.Name || summary?.Names?.[0] || '')],
+        labels,
+      )
+    ) {
       if (prior) observations.push({ id, previous: prior, remove: true });
       continue;
     }

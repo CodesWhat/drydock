@@ -1,6 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolveWorkspaceFile } from '../../test/workspace-file.js';
 import { loadConfigFile } from './loader.js';
 import { mergeConfigLayers } from './sources.js';
 import { validateConfiguration } from './validate.js';
@@ -24,10 +23,9 @@ import { validateConfiguration } from './validate.js';
  * `configuration/file/*.test.ts` in this directory.
  */
 
-const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-const EXAMPLE_FILE_PATH = path.join(REPO_ROOT, 'drydock.example.yml');
-const DOCS_PAGE_PATH = path.join(
-  REPO_ROOT,
+const EXAMPLE_FILE_PATH = resolveWorkspaceFile(import.meta.url, 'drydock.example.yml');
+const DOCS_PAGE_PATH = resolveWorkspaceFile(
+  import.meta.url,
   'content/docs/current/configuration/config-file/index.mdx',
 );
 

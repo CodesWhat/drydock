@@ -71,20 +71,25 @@ A key holds one or more scopes. Every route is reachable at exactly one declared
 
 | Scope | Grants |
 | --- | --- |
-| `read` | Read every GET route — containers, logs, registries, stats, audit |
-| `containers:watch` | Trigger a watch or a scan, preview an update |
+| `read` | Read every GET route — containers, logs, registries, stats, audit. A stored SBOM is readable; generating a missing one needs `containers:watch` |
+| `containers:watch` | Trigger a watch or a scan, preview an update, and generate an SBOM that isn't stored yet |
 | `containers:update` | Update, roll back, cancel operations, and approve, reject or defer a queued update |
-| `triggers:test` | Fire a trigger by hand and retry a queued notification |
-| `admin` | Every route the other scopes reach, plus start/stop/restart, settings and deletion |
+| `containers:control` | Start, stop and restart a container |
+| `triggers:test` | Fire a trigger by hand and retry a dead-lettered notification (discarding one needs `admin`) |
+| `admin` | Every route the other scopes reach, plus settings and deletion |
 | `api-keys:manage` | Create, list and revoke API keys |
 
 `admin` implies every scope **except** `api-keys:manage`. That one is always granted on its own, so an automation key with full administrative reach still can't mint itself a different key or revoke the key you'd use to shut it down.
+
+A key can't write the `auth` section of the [configuration file](/docs/configuration/config-file#api) either: `PUT /api/v1/config/auth` answers `403` with `details.reason` set to `api-key-auth-configuration`, because an account added there would outlive the key. Nor can it write a command action or a scanner `command` there (`details.reason` of `api-key-command-configuration`), since a shell run as drydock could rewrite the `auth` section. Other sections stay within `admin`.
 
 Some routes aren't reachable with a key at any scope, because they only make sense for a signed-in human: the debug dump, the environment-variable reveal, the Portwing key registry, the webhook endpoints, and the self-update internals. Those return `403` with `This route is not reachable with an API key`.
 
 ### Trigger routes
 
-`POST /api/v1/containers/:id/triggers/:type/:name`, `POST /api/v1/actions/:type/:name`, `POST /api/v1/notification-triggers/:type/:name` and the deprecated `POST /api/v1/triggers/:type/:name` all resolve their scope from the trigger you name, along with their agent-qualified forms. An **action** provider (`docker`, `dockercompose`, `portainer`, `command`) does something to the host, so firing one needs `containers:update`. A **notification** provider only sends a message, so it needs `triggers:test`. `triggers:test` never reaches an action provider on either route.
+`POST /api/v1/containers/:id/triggers/:type/:name`, `POST /api/v1/actions/:type/:name`, `POST /api/v1/notification-triggers/:type/:name` and the deprecated `POST /api/v1/triggers/:type/:name` all resolve their scope from the trigger you name, along with their agent-qualified forms. An **action** provider (`docker`, `dockercompose`, `portainer`, `command`) does something to the host, so firing one needs `containers:update`. The CI rebuild providers (`githubdispatch`, `gitlabpipeline`) start a CI run with Drydock's own credentials, so they need `containers:update` too, even though they are notification providers for labels. Every other **notification** provider only sends a message, so it needs `triggers:test`. `triggers:test` never reaches an action or CI rebuild provider on either route. Retrying a dead-lettered outbox entry (`POST /api/v1/notification-outbox/:id/retry`) re-runs its trigger, so an entry for an action or CI rebuild provider needs `containers:update` there as well.
+
+Retrying a queued notification with `POST /api/v1/notifications/outbox/:id/retry` follows the same rule. Retrying an entry whose trigger is an action provider, or is no longer registered, needs `containers:update` as well as `triggers:test`. Failed action runs are not queued in the outbox.
 
 The check runs before the container and agent lookups, so an unauthorized caller gets `403` whether or not the container exists and whichever agents are enrolled.
 
@@ -106,7 +111,7 @@ Authentication checks the whole chain too, not just the key presented. A key sto
 
 That's what makes a leaked automation key recoverable in one call. It also means a key minted by a human session — which has no parent — is never taken out by someone else's revocation.
 
-Open event streams go with it. A `/api/v1/events/ui` connection authenticates once and then stays open, so revoking a key closes every stream it or any of its children had running, and an expired key's streams are closed at the next send rather than delivered to. A stream can't outlive the credential that opened it, down to the event.
+Open streams go with it. A `/api/v1/events/ui` connection or a container or fleet stats stream (`/api/v1/containers/{id}/stats/stream`, `/api/v1/stats/summary/stream`) authenticates once and then stays open, so revoking a key closes every stream it or any of its children had running. An expired key's event stream is closed at the next send rather than delivered to, and a stats stream is closed within about 15 seconds of the key expiring. A stream can't outlive the credential that opened it.
 
 Two refusals go with it:
 
@@ -126,13 +131,17 @@ A key that holds `api-keys:manage` can create more keys, but only within its own
 
 If your account has two-factor authentication and you signed in with a recovery code, that session can list and revoke keys but can't create one. A key keeps working after the second factor is reset, so a sign-in that only proved a recovery code isn't allowed to leave a new one behind. Sign in with a code from your authenticator app to create keys again.
 
+## Anonymous access
+
+With [anonymous access](/docs/configuration/authentications#anonymous-access) enabled, nobody is identified, so nobody can create a key. The request gets a `403` whose `details.reason` is `anonymous-enrollment`. A key keeps working after anonymous access is switched off, so it has to come from a named user. Anonymous access can still list and revoke keys. If you ran anonymous access on an earlier version, review the key list for keys you don't recognise and revoke them.
+
 ## Rate limiting
 
 Each key gets its own rate-limit bucket, keyed on the key rather than the client IP. Several integrations behind one reverse proxy therefore don't share a budget. The bucket is earned by the whole credential, not the id in it, so a request presenting an id Drydock never issued and a request presenting a real id with the wrong secret are charged the same address budget and read back identical `RateLimit` headers.
 
 That holds for the pre-authentication IP limit too. It runs before anything has verified the credential, so it splits its bucket on the key id in the header alone — but only when the id is one this instance issued. A made-up id falls back to the address bucket, so a spray is charged as one caller rather than handed a fresh budget per request.
 
-Failed key authentications are capped separately, at 30 a minute per client address, answered with `429`. Successful requests are never charged, so a working integration can't be throttled by it no matter how often it polls.
+Failed key authentications are capped separately, at 30 a minute per client address, answered with `429`. Successful requests are never charged, and once an address has spent its budget only credentials that fail to verify are refused. A working integration sharing an address with a misconfigured client keeps working, no matter how often it polls.
 
 Set a per-key ceiling when you create the key to give a chatty integration less room than the server-wide limit. Leave it unset and the global limit applies.
 

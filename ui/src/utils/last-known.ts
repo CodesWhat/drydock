@@ -20,7 +20,20 @@ export type LastKnownKey = (typeof LAST_KNOWN_KEYS)[number];
 export const LAST_KNOWN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const LAST_KNOWN_MAX_ENTRY_CHARS = 2_000_000;
 
-const STORAGE_PREFIX = 'dd-last-known-v1:';
+const STORAGE_PREFIX = 'dd-last-known-v2:';
+// v1 'server' entries held the dedicated metrics scrape credential, so every
+// legacy entry is evicted rather than served after an upgrade.
+const LEGACY_STORAGE_PREFIXES = ['dd-last-known-v1:'];
+
+function evictLegacy(key: LastKnownKey): void {
+  for (const prefix of LEGACY_STORAGE_PREFIXES) {
+    try {
+      localStorage.removeItem(`${prefix}${key}`);
+    } catch {
+      // Storage unavailable: nothing was persisted.
+    }
+  }
+}
 
 interface LastKnownEntry<T> {
   savedAt: number;
@@ -32,6 +45,7 @@ function storageKey(key: LastKnownKey): string {
 }
 
 export function saveLastKnown(key: LastKnownKey, data: unknown, now: number = Date.now()): void {
+  evictLegacy(key);
   try {
     const serialized = JSON.stringify({ savedAt: now, data });
     if (serialized.length > LAST_KNOWN_MAX_ENTRY_CHARS) {
@@ -48,6 +62,7 @@ export function readLastKnown<T>(
   key: LastKnownKey,
   now: number = Date.now(),
 ): LastKnownEntry<T> | undefined {
+  evictLegacy(key);
   try {
     const raw = localStorage.getItem(storageKey(key));
     if (raw === null) {
@@ -76,6 +91,7 @@ export function readLastKnown<T>(
 
 export function clearLastKnown(): void {
   for (const key of LAST_KNOWN_KEYS) {
+    evictLegacy(key);
     try {
       localStorage.removeItem(storageKey(key));
     } catch {

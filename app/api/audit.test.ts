@@ -62,6 +62,7 @@ describe('Audit Router', () => {
       limit: 50,
       offset: 0,
       hasMore: false,
+      retentionDays: 30,
       _links: {
         self: '/api/v1/audit?limit=50&offset=0',
       },
@@ -102,6 +103,7 @@ describe('Audit Router', () => {
       limit: 10,
       offset: 10,
       hasMore: false,
+      retentionDays: 30,
       _links: {
         self: '/api/v1/audit?action=update-applied&container=redis&from=2024-01-01&to=2024-12-31&limit=10&offset=10',
       },
@@ -242,6 +244,7 @@ describe('Audit Router', () => {
       limit: 50,
       offset: 0,
       hasMore: false,
+      retentionDays: 30,
       _links: {
         self: '/api/v1/audit?limit=50&offset=0',
       },
@@ -308,6 +311,7 @@ describe('Audit Router', () => {
       limit: 2,
       offset: 10,
       hasMore: true,
+      retentionDays: 30,
       _links: {
         self: '/api/v1/audit?limit=2&offset=10',
         next: '/api/v1/audit?limit=2&offset=12',
@@ -339,6 +343,7 @@ describe('Audit Router', () => {
       limit: 50,
       offset: 0,
       hasMore: false,
+      retentionDays: 30,
     });
     paginationSpy.mockRestore();
   });
@@ -525,5 +530,264 @@ describe('Audit Router', () => {
       action: 'update-applied',
       actions: ['update-available', 'security-alert'],
     });
+  });
+});
+
+describe('Audit Router actor filter', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetAuditEntries.mockReturnValue({ entries: [], total: 0 });
+  });
+
+  const listHandler = () => {
+    auditRouter.init();
+    return mockRouter.get.mock.calls.find((c) => c[0] === '/')[1];
+  };
+
+  test('passes the actor filter to the store verbatim, including spaces and @', () => {
+    const res = createMockResponse();
+    listHandler()(createMockRequest({ query: { actor: 'Alice O@example.com' } }), res);
+    expect(mockGetAuditEntries).toHaveBeenCalledWith({
+      skip: 0,
+      limit: 50,
+      actor: 'Alice O@example.com',
+    });
+  });
+
+  test('ignores an empty actor filter', () => {
+    listHandler()(createMockRequest({ query: { actor: '' } }), createMockResponse());
+    expect(mockGetAuditEntries.mock.calls[0][0]).not.toHaveProperty('actor');
+  });
+
+  test.each([
+    ['a control character', 'bad\nactor'],
+    ['an overlong value', 'a'.repeat(201)],
+    ['a non-string value', { $ne: 'x' }],
+  ])('returns 400 for %s in the actor filter', (_label, actor) => {
+    const res = createMockResponse();
+    listHandler()(createMockRequest({ query: { actor } }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockGetAuditEntries).not.toHaveBeenCalled();
+  });
+});
+
+describe('Audit Router date range and retention', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    mockGetAuditEntries.mockReturnValue({ entries: [], total: 0 });
+  });
+
+  const handlerFor = (path: string) => {
+    auditRouter.init();
+    return mockRouter.get.mock.calls.find((c) => c[0] === path)[1];
+  };
+
+  test.each([
+    ['from', { from: 'yesterday-ish' }, 'Invalid from query parameter'],
+    ['to', { to: '2026-13-45' }, 'Invalid to query parameter'],
+    [
+      'range',
+      { from: '2026-12-01', to: '2026-11-01' },
+      'Invalid date range: from must not be after to',
+    ],
+  ])(
+    'rejects an unusable %s bound with 400 on the list and the export',
+    (_label, query, message) => {
+      for (const path of ['/', '/export']) {
+        const res = createMockResponse();
+        handlerFor(path)(createMockRequest({ query }), res);
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({ error: message });
+      }
+      expect(mockGetAuditEntries).not.toHaveBeenCalled();
+    },
+  );
+
+  test('accepts a single-day range given as bare dates', () => {
+    const res = createMockResponse();
+    handlerFor('/')(createMockRequest({ query: { from: '2026-11-29', to: '2026-11-29' } }), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockGetAuditEntries).toHaveBeenCalledWith(
+      expect.objectContaining({ from: '2026-11-29', to: '2026-11-29' }),
+    );
+  });
+
+  test('reports the configured retention window with the list', () => {
+    vi.stubEnv('DD_AUDIT_RETENTION_DAYS', '90');
+    const res = createMockResponse();
+    handlerFor('/')(createMockRequest({ query: {} }), res);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ retentionDays: 90 }));
+  });
+
+  test('marks an export that was cut at the row cap as truncated', () => {
+    mockGetAuditEntries.mockReturnValue({
+      entries: [
+        {
+          id: '1',
+          timestamp: '2026-01-01T00:00:00.000Z',
+          action: 'rollback',
+          containerName: 'a',
+          status: 'info',
+        },
+      ],
+      total: 250000,
+    });
+    const res = createMockResponse();
+    handlerFor('/export')(createMockRequest({ query: {} }), res);
+    expect(res.getHeader('x-audit-export-truncated')).toBe('true');
+  });
+
+  test('does not mark a complete export as truncated', () => {
+    mockGetAuditEntries.mockReturnValue({ entries: [], total: 0 });
+    const res = createMockResponse();
+    handlerFor('/export')(createMockRequest({ query: {} }), res);
+    expect(res.getHeader('x-audit-export-truncated')).toBeUndefined();
+  });
+});
+
+describe('Audit Router export', () => {
+  const entry = {
+    id: '1',
+    timestamp: '2026-01-01T00:00:00.000Z',
+    action: 'update-applied',
+    containerName: 'web',
+    status: 'success',
+    actor: 'alice',
+    actorRole: 'operator',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetAuditEntries.mockReturnValue({ entries: [entry], total: 1 });
+  });
+
+  const exportHandler = () => {
+    auditRouter.init();
+    return mockRouter.get.mock.calls.find((c) => c[0] === '/export')[1];
+  };
+
+  test('registers the export route', () => {
+    auditRouter.init();
+    expect(mockRouter.get).toHaveBeenCalledWith('/export', expect.any(Function));
+  });
+
+  test('exports CSV by default with a header row, attachment headers and the shared filters', () => {
+    const res = createMockResponse();
+    exportHandler()(
+      createMockRequest({ query: { actor: 'alice', container: 'web', action: 'update-applied' } }),
+      res,
+    );
+
+    expect(mockGetAuditEntries).toHaveBeenCalledWith({
+      actor: 'alice',
+      container: 'web',
+      action: 'update-applied',
+      skip: 0,
+      limit: 100000,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.getHeader('content-type')).toBe('text/csv; charset=utf-8');
+    expect(String(res.getHeader('content-disposition'))).toMatch(
+      /^attachment; filename="drydock-audit-[\dT-]+Z\.csv"$/,
+    );
+    expect(res.getHeader('x-total-count')).toBe('1');
+    expect(res.getHeader('x-content-type-options')).toBe('nosniff');
+    expect(res.body).toBe(
+      'id,timestamp,actor,actorRole,action,containerName,containerIdentityKey,containerImage,fromVersion,toVersion,updateKind,semverDiff,triggerName,status,details\r\n' +
+        '1,2026-01-01T00:00:00.000Z,alice,operator,update-applied,web,,,,,,,,success,\r\n',
+    );
+  });
+
+  test('exports JSON as an array of entries', () => {
+    const res = createMockResponse();
+    exportHandler()(createMockRequest({ query: { format: 'json' } }), res);
+
+    expect(res.getHeader('content-type')).toBe('application/json');
+    expect(String(res.getHeader('content-disposition'))).toContain('.json"');
+    expect(JSON.parse(res.body as string)).toEqual([entry]);
+  });
+
+  test('quotes cells holding commas, quotes and newlines and doubles embedded quotes', () => {
+    mockGetAuditEntries.mockReturnValue({
+      entries: [{ ...entry, details: 'said "hi", then\nleft', containerName: 'a,b' }],
+      total: 1,
+    });
+    const res = createMockResponse();
+    exportHandler()(createMockRequest({ query: {} }), res);
+
+    expect(res.body).toContain('"a,b"');
+    expect(res.body).toContain('"said ""hi"", then\nleft"');
+  });
+
+  test.each([
+    ['=', '=HYPERLINK("http://x","y")', `"'=HYPERLINK(""http://x"",""y"")"`],
+    ['+', '+1+1', "'+1+1"],
+    ['-', '-2+3', "'-2+3"],
+    ['@', '@SUM(A1)', "'@SUM(A1)"],
+    ['tab', '\tcmd', "'\tcmd"],
+    ['carriage return', '\rcmd', `"'\rcmd"`],
+  ])('neutralizes a cell starting with %s so a spreadsheet will not run it', (_n, value, cell) => {
+    mockGetAuditEntries.mockReturnValue({
+      entries: [{ ...entry, details: value, actor: value }],
+      total: 1,
+    });
+    const res = createMockResponse();
+    exportHandler()(createMockRequest({ query: {} }), res);
+
+    expect((res.body as string).split('\r\n')[1]).toContain(`,${cell},`);
+    expect((res.body as string).split('\r\n')[1].endsWith(cell)).toBe(true);
+  });
+
+  test('does not touch a formula-looking value in the JSON export', () => {
+    mockGetAuditEntries.mockReturnValue({ entries: [{ ...entry, details: '=1+1' }], total: 1 });
+    const res = createMockResponse();
+    exportHandler()(createMockRequest({ query: { format: 'json' } }), res);
+    expect(JSON.parse(res.body as string)[0].details).toBe('=1+1');
+  });
+
+  test('reports the full match count when the export is capped', () => {
+    mockGetAuditEntries.mockReturnValue({ entries: [entry], total: 250000 });
+    const res = createMockResponse();
+    exportHandler()(createMockRequest({ query: {} }), res);
+    expect(res.getHeader('x-total-count')).toBe('250000');
+  });
+
+  test('returns 400 for an unknown format', () => {
+    const res = createMockResponse();
+    exportHandler()(createMockRequest({ query: { format: 'xml' } }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockGetAuditEntries).not.toHaveBeenCalled();
+  });
+
+  test('returns 400 for an invalid filter', () => {
+    const res = createMockResponse();
+    exportHandler()(createMockRequest({ query: { container: 'bad name!' } }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockGetAuditEntries).not.toHaveBeenCalled();
+  });
+
+  test('requires the read scope: an API key without it is refused, one with it is served', () => {
+    const handler = exportHandler();
+    const denied = createMockResponse();
+    handler(
+      createMockRequest({
+        query: {},
+        principal: { kind: 'api-key', username: 'k', keyId: 'k1', scopes: ['containers:watch'] },
+      }),
+      denied,
+    );
+    expect(denied.status).toHaveBeenCalledWith(403);
+    expect(mockGetAuditEntries).not.toHaveBeenCalled();
+
+    const allowed = createMockResponse();
+    handler(
+      createMockRequest({
+        query: {},
+        principal: { kind: 'api-key', username: 'k', keyId: 'k1', scopes: ['read'] },
+      }),
+      allowed,
+    );
+    expect(allowed.statusCode).toBe(200);
   });
 });

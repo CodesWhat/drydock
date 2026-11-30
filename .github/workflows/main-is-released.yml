@@ -11,6 +11,13 @@
 # land, then reverts to the default false as part of the post-GA per-line
 # signing-identity work, where that reversal is already scheduled.
 #
+# A dev->main sync lands untagged until the cut finishes, and the daily run
+# can catch main in that gap for as long as the cut takes. The `grace` job
+# below skips the check while main's head is an untagged
+# "chore(release): sync" (or merge-shaped dev sync) commit less than
+# GRACE_HOURS old, so that expected state doesn't paint the badge red. Past
+# the window it stays red, so a sync that never gets tagged still surfaces.
+#
 # This is an invariant monitor, deliberately NOT a required status check:
 # requiring it would deadlock every promotion, because a promotion PR's merge
 # result is untagged by definition until the tag lands after the merge. The
@@ -25,9 +32,70 @@ on:
 permissions: {}
 
 jobs:
-  released:
+  grace:
+    name: Sync grace window
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: read
-    uses: CodesWhat/.github/.github/workflows/main-is-released.yml@11004e42d7d19e86eb3b7777c467ec9522b784e1  # main 2026-08-21
+    outputs:
+      within-grace: ${{ steps.grace.outputs.within-grace }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        with:
+          egress-policy: block
+          disable-sudo: true
+          allowed-endpoints: >
+            github.com:443
+
+      - name: Check out main with tags
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect a fresh untagged sync commit
+        id: grace
+        env:
+          GRACE_HOURS: '48'
+        run: |
+          set -euo pipefail
+
+          within=false
+          tags="$(git tag --points-at HEAD)"
+          subject="$(git log -1 --format=%s HEAD)"
+          parents="$(git log -1 --format=%P HEAD | wc -w | tr -d ' ')"
+          committed="$(git log -1 --format=%ct HEAD)"
+          age=$(( $(date +%s) - committed ))
+          limit=$(( GRACE_HOURS * 3600 ))
+
+          is_sync=false
+          if printf '%s' "$subject" | grep -Eq '^chore\(release\): sync '; then
+            is_sync=true
+          elif [ "$parents" -gt 1 ] && printf '%s' "$subject" | grep -Eq '^Merge .*dev/'; then
+            is_sync=true
+          fi
+
+          if [ -n "$tags" ]; then
+            echo "main head is tagged (${tags//$'\n'/ }); running the full check"
+          elif [ "$is_sync" != "true" ]; then
+            echo "main head is not a release sync commit; running the full check"
+          elif [ "$age" -ge "$limit" ]; then
+            echo "main head is an untagged sync commit ${age}s old, past the ${GRACE_HOURS}h window; running the full check, which will fail"
+          else
+            within=true
+            echo "::notice::main head is an untagged sync commit ${age}s old (window ${GRACE_HOURS}h); skipping the release check until it is tagged or the window passes"
+          fi
+
+          echo "within-grace=${within}" >> "$GITHUB_OUTPUT"
+
+  released:
+    needs: grace
+    if: needs.grace.outputs.within-grace != 'true'
+    permissions:
+      contents: read
+    uses: CodesWhat/.github/.github/workflows/main-is-released.yml@684a6b931e7802f1985e2cb4f6ea0c95861988e3  # main, 2026-11-27
     with:
       allow-prerelease: true

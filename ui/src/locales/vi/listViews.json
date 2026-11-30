@@ -5,23 +5,34 @@
     "filterPlaceholder": "Lọc theo mục tiêu hoặc sự kiện...",
     "onThisPage": "trên trang này",
     "containerFilterPlaceholder": "Tên container...",
+    "actorFilterPlaceholder": "Người dùng...",
+    "actorFilterLabel": "Lọc theo người dùng",
     "allEvents": "Tất cả sự kiện",
     "eventsSelected": "{count} sự kiện đã chọn",
     "clear": "Xóa",
     "fromDateLabel": "Từ ngày",
     "toDateLabel": "Đến ngày",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Trang {page}/{totalPages} ({total} mục)",
       "previousPage": "Trang trước",
       "nextPage": "Trang tiếp"
     },
     "emptyFiltered": "Không có mục kiểm tra nào khớp với bộ lọc của bạn",
+    "systemActor": "Hệ thống",
+    "exportError": "Không thể xuất nhật ký kiểm tra",
+    "export": {
+      "csv": "Xuất CSV",
+      "json": "Xuất JSON"
+    },
     "columns": {
       "time": "Thời gian",
       "event": "Sự kiện",
       "target": "Mục tiêu",
       "status": "Trạng thái",
-      "details": "Chi tiết"
+      "details": "Chi tiết",
+      "actor": "Người thực hiện"
     },
     "card": {
       "time": "Thời gian",
@@ -34,7 +45,8 @@
       "fromVersion": "Từ phiên bản",
       "toVersion": "Đến phiên bản",
       "trigger": "Trigger",
-      "details": "Chi tiết"
+      "details": "Chi tiết",
+      "actor": "Người thực hiện"
     },
     "status": {
       "success": "Thành công",
@@ -54,6 +66,10 @@
       "scanner-asset-warm-succeeded": "Đã chuẩn bị máy quét",
       "scanner-asset-warm-failed": "Chuẩn bị máy quét thất bại",
       "container-unhealthy": "Container không khỏe mạnh",
+      "container-stopped": "Container đã dừng",
+      "container-exited": "Container đã thoát",
+      "container-oom-killed": "Container bị hủy do hết bộ nhớ",
+      "container-restart-loop": "Container lặp khởi động lại",
       "env-reveal": "Đã hiển thị biến môi trường",
       "debug-dump": "Đã tải dữ liệu gỡ lỗi",
       "config-read": "Đã đọc cấu hình",
@@ -95,6 +111,7 @@
       "update-applied-dryrun": "Đã xem trước cập nhật (Dry Run)",
       "update-failed": "Cập nhật thất bại",
       "auto-update-blocked": "Tự động cập nhật bị chặn",
+      "security-fast-lane": "Làn nhanh bảo mật",
       "update-policy-override-set": "Đã đặt ghi đè chính sách cập nhật",
       "update-policy-override-cleared": "Đã xóa ghi đè chính sách cập nhật",
       "group-policy-set": "Đã đặt chính sách nhóm",
@@ -108,7 +125,21 @@
       "notification-delivery-failed": "Gửi thông báo thất bại",
       "security-alert": "Cảnh báo bảo mật",
       "maturity-cleared": "Đã hết thời gian chờ",
-      "image-prune": "Dọn dẹp Image"
+      "image-prune": "Dọn dẹp Image",
+      "cleanup": "Dọn dẹp",
+      "notification-silence-set": "Đã tắt tiếng thông báo",
+      "notification-silence-cleared": "Đã bật lại tiếng thông báo",
+      "settings-updated": "Settings Updated",
+      "notification-rule-updated": "Notification Rule Updated",
+      "notification-outbox-updated": "Notification Outbox Updated",
+      "operation-cancelled": "Update Operation Cancelled",
+      "agent-key-changed": "Agent Key Changed",
+      "auth-denied": "Access Denied",
+      "agent-enroll-code-created": "Đã tạo mã đăng ký agent",
+      "agent-enroll-code-revoked": "Đã thu hồi mã đăng ký agent",
+      "agent-enroll-code-consumed": "Đã dùng mã đăng ký agent",
+      "agent-enroll-code-expired": "Mã đăng ký agent đã hết hạn",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Container",
@@ -152,6 +183,30 @@
       "container-unhealthy": {
         "name": "Container không khỏe mạnh",
         "description": "Khi health check Docker của container chuyển sang trạng thái \"unhealthy\""
+      },
+      "container-stopped": {
+        "name": "Container đã dừng",
+        "description": "Khi một container được theo dõi dừng lại"
+      },
+      "container-exited": {
+        "name": "Container đã thoát",
+        "description": "Khi một container được theo dõi thoát với mã thoát khác không"
+      },
+      "container-oom-killed": {
+        "name": "Container bị hủy do hết bộ nhớ",
+        "description": "Khi nhân hệ điều hành hủy một container được theo dõi do hết bộ nhớ"
+      },
+      "container-restart-loop": {
+        "name": "Container lặp khởi động lại",
+        "description": "Khi một container được theo dõi liên tục gặp sự cố và khởi động lại"
+      },
+      "auth-abuse": {
+        "name": "Đăng nhập thất bại lặp lại",
+        "description": "Khi các lần đăng nhập thất bại khóa một tài khoản hoặc một địa chỉ nguồn"
+      },
+      "agent-version-mismatch": {
+        "name": "Phiên bản agent không khớp",
+        "description": "Khi một agent từ xa kết nối với phiên bản khác với bộ điều khiển này"
       },
       "maturity-cleared": {
         "name": "Đã đạt độ chín",
@@ -210,6 +265,9 @@
   },
   "securityView": {
     "scanFailed": "Không thể bắt đầu quét.",
+    "scanFailures": {
+      "title": "Quét bảo mật thất bại"
+    },
     "scanProgressUnavailable": "Không có thông tin tiến trình quét. Các lượt quét đã được chấp nhận có thể vẫn đang chạy. Hãy làm mới kết quả trước khi bắt đầu lượt quét khác.",
     "loadingVulnerabilityData": "Đang tải dữ liệu lỗ hổng...",
     "runtimeLoadError": "Không thể tải trạng thái runtime bảo mật",

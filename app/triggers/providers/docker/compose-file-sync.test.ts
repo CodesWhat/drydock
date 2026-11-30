@@ -3,7 +3,10 @@ import path from 'node:path';
 
 vi.mock('node:fs/promises');
 const mockUpdateComposeServiceImageInText = vi.hoisted(() => vi.fn());
+const mockGetComposeServiceImageFromText = vi.hoisted(() => vi.fn());
 vi.mock('../dockercompose/ComposeFileParser.js', () => ({
+  getComposeServiceImageFromText: (...args: unknown[]) =>
+    mockGetComposeServiceImageFromText(...args),
   updateComposeServiceImageInText: (...args: unknown[]) =>
     mockUpdateComposeServiceImageInText(...args),
 }));
@@ -19,7 +22,12 @@ vi.mock('../../../log/index.js', () => ({
   },
 }));
 
-import { syncComposeFileTag } from './compose-file-sync.js';
+import { syncComposeFileTag as syncComposeFileTagUnchecked } from './compose-file-sync.js';
+
+// Compose labels Compose set on the container itself: the image bakes none.
+function syncComposeFileTag(options: Parameters<typeof syncComposeFileTagUnchecked>[0]) {
+  return syncComposeFileTagUnchecked({ imageLabels: {}, ...options });
+}
 
 const COMPOSE_CONTENT = `services:
   app:
@@ -66,6 +74,10 @@ function makeDockerApi(bindDefinitions: string[] = []) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(fs.realpath).mockImplementation(async (target) => String(target));
+  mockGetComposeServiceImageFromText.mockImplementation((_text: string, serviceName: string) =>
+    serviceName === 'app' ? 'hemmeligapp/hemmelig:v6' : undefined,
+  );
   mockUpdateComposeServiceImageInText.mockImplementation(
     (composeText: string, serviceName: string, newImage: string) =>
       serviceName === 'app'
@@ -102,6 +114,53 @@ describe('syncComposeFileTag', () => {
 
     expect(fs.rename).toHaveBeenCalledTimes(1);
     expect(logContainer.info).toHaveBeenCalledWith(expect.stringContaining('compose file'));
+  });
+
+  test('should preserve the mode and owner of the compose file on the temp file before rename', async () => {
+    const logContainer = makeLog();
+    vi.mocked(fs.readFile).mockResolvedValue(COMPOSE_CONTENT);
+    vi.mocked(fs.stat).mockResolvedValue({ mode: 0o100600, uid: 1001, gid: 1002 } as never);
+    const order: string[] = [];
+    vi.mocked(fs.chmod).mockImplementation(async () => {
+      order.push('chmod');
+    });
+    vi.mocked(fs.chown).mockImplementation(async () => {
+      order.push('chown');
+    });
+    vi.mocked(fs.rename).mockImplementation(async () => {
+      order.push('rename');
+    });
+
+    const result = await syncComposeFileTag({
+      labels: makeLabels(),
+      newImage: 'hemmeligapp/hemmelig:v7',
+      logContainer,
+    });
+
+    expect(result).toBe(true);
+    const tmpPath = vi.mocked(fs.writeFile).mock.calls[0][0];
+    expect(fs.stat).toHaveBeenCalledWith('/home/user/stacks/app/docker-compose.yml');
+    expect(fs.chmod).toHaveBeenCalledWith(tmpPath, 0o600);
+    expect(fs.chown).toHaveBeenCalledWith(tmpPath, 1001, 1002);
+    expect(order).toEqual(['chmod', 'chown', 'rename']);
+  });
+
+  test('should log a warning and still update when chown fails', async () => {
+    const logContainer = makeLog();
+    vi.mocked(fs.readFile).mockResolvedValue(COMPOSE_CONTENT);
+    vi.mocked(fs.stat).mockResolvedValue({ mode: 0o100640, uid: 0, gid: 0 } as never);
+    vi.mocked(fs.chmod).mockResolvedValue(undefined);
+    vi.mocked(fs.chown).mockRejectedValue(new Error('EPERM: operation not permitted'));
+
+    const result = await syncComposeFileTag({
+      labels: makeLabels(),
+      newImage: 'hemmeligapp/hemmelig:v7',
+      logContainer,
+    });
+
+    expect(result).toBe(true);
+    expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('EPERM'));
+    expect(fs.rename).toHaveBeenCalledTimes(1);
   });
 
   test('should skip when container has no compose labels', async () => {
@@ -360,7 +419,6 @@ describe('syncComposeFileTag', () => {
   test('should handle service not found in compose file gracefully', async () => {
     const logContainer = makeLog();
     vi.mocked(fs.readFile).mockResolvedValue(COMPOSE_CONTENT);
-    mockUpdateComposeServiceImageInText.mockReturnValue(COMPOSE_CONTENT);
 
     const result = await syncComposeFileTag({
       labels: makeLabels({
@@ -371,7 +429,7 @@ describe('syncComposeFileTag', () => {
     });
 
     expect(result).toBe(false);
-    expect(logContainer.debug).toHaveBeenCalledWith(expect.stringContaining('already has image'));
+    expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('does not match'));
     expect(fs.writeFile).not.toHaveBeenCalled();
     expect(fs.rename).not.toHaveBeenCalled();
   });
@@ -429,5 +487,209 @@ describe('syncComposeFileTag', () => {
 
     expect(result).toBe(false);
     expect(fs.unlink).toHaveBeenCalledTimes(1);
+  });
+
+  describe('untrusted compose labels', () => {
+    function mountedDockerApi() {
+      return makeDockerApi(['/srv/stacks:/stacks']);
+    }
+
+    test('should skip when the image labels could not be inspected', async () => {
+      const logContainer = makeLog();
+
+      const result = await syncComposeFileTagUnchecked({
+        labels: makeLabels(),
+        newImage: 'hemmeligapp/hemmelig:v7',
+        logContainer,
+      });
+
+      expect(result).toBe(false);
+      expect(fs.readFile).not.toHaveBeenCalled();
+      expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('image labels'));
+    });
+
+    test('should ignore compose labels whose values come from the image', async () => {
+      const logContainer = makeLog();
+
+      const result = await syncComposeFileTagUnchecked({
+        labels: makeLabels(),
+        imageLabels: makeLabels(),
+        newImage: 'hemmeligapp/hemmelig:v7',
+        logContainer,
+      });
+
+      expect(result).toBe(false);
+      expect(fs.readFile).not.toHaveBeenCalled();
+      expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('from the image'));
+    });
+
+    test('should still trust compose labels that differ from the image labels', async () => {
+      const logContainer = makeLog();
+      vi.mocked(fs.readFile).mockResolvedValue(COMPOSE_CONTENT);
+      vi.mocked(fs.writeFile).mockResolvedValue(undefined);
+      vi.mocked(fs.rename).mockResolvedValue(undefined);
+
+      const result = await syncComposeFileTagUnchecked({
+        labels: makeLabels(),
+        imageLabels: makeLabels({
+          'com.docker.compose.project.config_files': '/victim/docker-compose.yml',
+          'com.docker.compose.service': 'db',
+        }),
+        newImage: 'hemmeligapp/hemmelig:v7',
+        logContainer,
+      });
+
+      expect(result).toBe(true);
+    });
+
+    test('should skip when the service image repository differs from the new image', async () => {
+      const logContainer = makeLog();
+      vi.mocked(fs.readFile).mockResolvedValue(COMPOSE_CONTENT);
+
+      const result = await syncComposeFileTag({
+        labels: makeLabels(),
+        newImage: 'evil/payload:2',
+        logContainer,
+      });
+
+      expect(result).toBe(false);
+      expect(fs.writeFile).not.toHaveBeenCalled();
+      expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('does not match'));
+    });
+
+    test.each([
+      ['docker.io/library/nginx:1', 'nginx:2'],
+      ['nginx', 'docker.io/nginx:2'],
+      ['index.docker.io/user/app:1', 'user/app:2'],
+      ['ghcr.io/org/app:1@sha256:abc', 'ghcr.io/org/app:2'],
+      ['registry.local:5000/app:1', 'registry.local:5000/app:2'],
+    ])('should treat %s and %s as the same repository', async (current, next) => {
+      mockGetComposeServiceImageFromText.mockReturnValue(current);
+      vi.mocked(fs.readFile).mockResolvedValue(COMPOSE_CONTENT);
+      vi.mocked(fs.writeFile).mockResolvedValue(undefined);
+      vi.mocked(fs.rename).mockResolvedValue(undefined);
+      mockUpdateComposeServiceImageInText.mockReturnValue('changed');
+
+      const result = await syncComposeFileTag({
+        labels: makeLabels(),
+        newImage: next,
+        logContainer: makeLog(),
+      });
+
+      expect(result).toBe(true);
+    });
+
+    test.each([
+      ['${REGISTRY}/app:1', 'app:2'],
+      [undefined, 'app:2'],
+    ])('should skip when the current image %s cannot be verified', async (current, next) => {
+      mockGetComposeServiceImageFromText.mockReturnValue(current);
+      vi.mocked(fs.readFile).mockResolvedValue(COMPOSE_CONTENT);
+
+      const result = await syncComposeFileTag({
+        labels: makeLabels(),
+        newImage: next,
+        logContainer: makeLog(),
+      });
+
+      expect(result).toBe(false);
+      expect(fs.writeFile).not.toHaveBeenCalled();
+    });
+
+    test('should skip a compose file outside the mounted paths', async () => {
+      const logContainer = makeLog();
+
+      const result = await syncComposeFileTag({
+        labels: makeLabels({
+          'com.docker.compose.project.config_files': '/etc/other/docker-compose.yml',
+        }),
+        newImage: 'hemmeligapp/hemmelig:v7',
+        logContainer,
+        dockerApi: mountedDockerApi(),
+        selfContainerIdentifier: 'drydock',
+      });
+
+      expect(result).toBe(false);
+      expect(fs.readFile).not.toHaveBeenCalled();
+      expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('outside'));
+    });
+
+    test('should skip a lexically contained path that resolves outside the mounts', async () => {
+      const logContainer = makeLog();
+      vi.mocked(fs.realpath).mockImplementation(async (target) =>
+        String(target) === '/stacks/app/docker-compose.yml'
+          ? '/etc/shadow-compose.yml'
+          : String(target),
+      );
+
+      const result = await syncComposeFileTag({
+        labels: makeLabels({
+          'com.docker.compose.project.config_files': '/srv/stacks/app/docker-compose.yml',
+        }),
+        newImage: 'hemmeligapp/hemmelig:v7',
+        logContainer,
+        dockerApi: mountedDockerApi(),
+        selfContainerIdentifier: 'drydock',
+      });
+
+      expect(result).toBe(false);
+      expect(fs.readFile).not.toHaveBeenCalled();
+    });
+
+    test('should skip a path that resolves outside mounts that cannot be resolved', async () => {
+      vi.mocked(fs.realpath).mockImplementation(async (target) => {
+        if (String(target) === '/stacks') {
+          throw new Error('ENOENT');
+        }
+        return String(target);
+      });
+
+      const result = await syncComposeFileTag({
+        labels: makeLabels({
+          'com.docker.compose.project.config_files': '/srv/stacks/app/docker-compose.yml',
+        }),
+        newImage: 'hemmeligapp/hemmelig:v7',
+        logContainer: makeLog(),
+        dockerApi: mountedDockerApi(),
+        selfContainerIdentifier: 'drydock',
+      });
+
+      expect(result).toBe(false);
+      expect(fs.readFile).not.toHaveBeenCalled();
+    });
+
+    test('should skip a path that climbs out of a mount with dot segments', async () => {
+      const result = await syncComposeFileTag({
+        labels: makeLabels({
+          'com.docker.compose.project.config_files': '/srv/stacks/../etc/docker-compose.yml',
+        }),
+        newImage: 'hemmeligapp/hemmelig:v7',
+        logContainer: makeLog(),
+        dockerApi: mountedDockerApi(),
+        selfContainerIdentifier: 'drydock',
+      });
+
+      expect(result).toBe(false);
+      expect(fs.readFile).not.toHaveBeenCalled();
+    });
+
+    test('should sync a compose file inside the mounted paths', async () => {
+      vi.mocked(fs.readFile).mockResolvedValue(COMPOSE_CONTENT);
+      vi.mocked(fs.writeFile).mockResolvedValue(undefined);
+      vi.mocked(fs.rename).mockResolvedValue(undefined);
+
+      const result = await syncComposeFileTag({
+        labels: makeLabels({
+          'com.docker.compose.project.config_files': '/srv/stacks/app/docker-compose.yml',
+        }),
+        newImage: 'hemmeligapp/hemmelig:v7',
+        logContainer: makeLog(),
+        dockerApi: mountedDockerApi(),
+        selfContainerIdentifier: 'drydock',
+      });
+
+      expect(result).toBe(true);
+      expect(fs.readFile).toHaveBeenCalledWith('/stacks/app/docker-compose.yml', 'utf8');
+    });
   });
 });

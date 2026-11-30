@@ -1,4 +1,9 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import {
+  _resetContainerScanStateForTesting,
+  beginContainerScan,
+  isContainerScanning,
+} from '../../security/scan-state.js';
 import { createMockResponse } from '../../test/helpers.js';
 import { createSecurityHandlers } from './security.js';
 
@@ -134,6 +139,10 @@ function createHarness(
   };
 }
 
+function apiKeyPrincipal(scopes: string[]) {
+  return { kind: 'api-key', keyId: 'k1', scopes };
+}
+
 async function callScanContainer(handlers: ReturnType<typeof createSecurityHandlers>) {
   const res = createMockResponse();
   await handlers.scanContainer({ params: { id: 'c1' } } as any, res as any);
@@ -154,6 +163,7 @@ async function callGetContainerSbom(
   options: {
     id?: string | string[];
     format?: string;
+    principal?: unknown;
   } = {},
 ) {
   const res = createMockResponse();
@@ -161,6 +171,7 @@ async function callGetContainerSbom(
     {
       params: { id: options.id ?? 'c1' },
       query: options.format ? { format: options.format } : {},
+      principal: options.principal,
     } as any,
     res as any,
   );
@@ -350,6 +361,145 @@ describe('api/container/security', () => {
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({ document: { SPDXID: 'SPDXRef-BLOB' } }),
       );
+    });
+
+    describe('scope and budget on a cache miss', () => {
+      test('a read-only API key cannot start generation or persist state for a missing document', async () => {
+        const harness = createHarness({ container: createContainer({ security: undefined }) });
+
+        const res = await callGetContainerSbom(harness.handlers, {
+          format: 'spdx-json',
+          principal: apiKeyPrincipal(['read']),
+        });
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(harness.deps.getContainerRegistryAuth).not.toHaveBeenCalled();
+        expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
+        expect(harness.deps.sbomStorage.writeDocument).not.toHaveBeenCalled();
+        expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
+      });
+
+      test('a read-only API key cannot regenerate a document whose stored copy is unreadable', async () => {
+        const documentRef = {
+          key: `sbom/${'a'.repeat(64)}/spdx-json.json`,
+          sha256: 'b'.repeat(64),
+          bytes: 123,
+        };
+        const harness = createHarness({
+          container: createContainer({
+            security: {
+              sbom: createSbomResult(CURRENT_IMAGE, {
+                documents: undefined,
+                documentRefs: { 'spdx-json': documentRef },
+              }),
+            },
+          }),
+        });
+        harness.deps.sbomStorage.readDocument.mockRejectedValueOnce(new Error('missing'));
+
+        const res = await callGetContainerSbom(harness.handlers, {
+          format: 'spdx-json',
+          principal: apiKeyPrincipal(['read']),
+        });
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
+        expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
+      });
+
+      test('a read-only API key can still read a stored document', async () => {
+        const cachedSbom = createSbomResult(CURRENT_IMAGE);
+        const harness = createHarness({
+          container: createContainer({ security: { sbom: cachedSbom } }),
+        });
+
+        const res = await callGetContainerSbom(harness.handlers, {
+          format: 'spdx-json',
+          principal: apiKeyPrincipal(['read']),
+        });
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({ document: cachedSbom.documents['spdx-json'] }),
+        );
+        expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        ['containers:watch', apiKeyPrincipal(['read', 'containers:watch'])],
+        ['admin', apiKeyPrincipal(['read', 'admin'])],
+        ['a session', { kind: 'session', username: 'alice' }],
+        ['no principal', undefined],
+      ])('%s can generate and persist a missing document', async (_name, principal) => {
+        const harness = createHarness({ container: createContainer({ security: undefined }) });
+        harness.deps.generateImageSbom.mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE));
+
+        const res = await callGetContainerSbom(harness.handlers, {
+          format: 'spdx-json',
+          principal,
+        });
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1);
+        expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(1);
+      });
+
+      test('generation counts against the on-demand work budget and is released afterwards', async () => {
+        const harness = createHarness({ container: createContainer({ security: undefined }) });
+        let releaseFirst: (() => void) | undefined;
+        harness.deps.generateImageSbom
+          .mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                releaseFirst = () => resolve(createSbomResult(CURRENT_IMAGE));
+              }),
+          )
+          .mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE));
+
+        const first = callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        await vi.waitFor(() => expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1));
+        const second = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+
+        expect(second.status).toHaveBeenCalledWith(429);
+        expect(second.json).toHaveBeenCalledWith({
+          error: 'Too many concurrent security scans in progress',
+        });
+        expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1);
+
+        releaseFirst?.();
+        expect((await first).status).toHaveBeenCalledWith(200);
+
+        const third = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        expect(third.status).toHaveBeenCalledWith(200);
+      });
+
+      test('a failed generation releases the budget', async () => {
+        const harness = createHarness({ container: createContainer({ security: undefined }) });
+        harness.deps.generateImageSbom
+          .mockRejectedValueOnce(new Error('boom'))
+          .mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE));
+
+        const failed = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        const retried = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+
+        expect(failed.status).toHaveBeenCalledWith(500);
+        expect(retried.status).toHaveBeenCalledWith(200);
+      });
+
+      test('a stored document is served even while the budget is exhausted', async () => {
+        const cachedSbom = createSbomResult(CURRENT_IMAGE);
+        const harness = createHarness({
+          container: createContainer({ security: { sbom: cachedSbom } }),
+        });
+        harness.deps.scanImageForVulnerabilities.mockImplementationOnce(
+          () => new Promise(() => {}),
+        );
+        void callScanContainer(harness.handlers);
+
+        const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
     });
 
     test('regenerates and replaces an unavailable cached off-heap SBOM document', async () => {
@@ -625,6 +775,64 @@ describe('api/container/security', () => {
         expect.objectContaining({ image: CURRENT_IMAGE }),
         expect.any(String),
       );
+    });
+  });
+
+  describe('scanContainer transient scanning state', () => {
+    beforeEach(() => {
+      _resetContainerScanStateForTesting();
+    });
+
+    test('marks the container while the scan runs and clears it on success', async () => {
+      const harness = createHarness();
+      let scanningDuringScan = false;
+      harness.deps.scanImageForVulnerabilities.mockImplementation(async () => {
+        scanningDuringScan = isContainerScanning('c1');
+        return createScanResult();
+      });
+
+      const res = await callScanContainer(harness.handlers);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(scanningDuringScan).toBe(true);
+      expect(isContainerScanning('c1')).toBe(false);
+    });
+
+    test('clears the state when the scan fails', async () => {
+      const harness = createHarness();
+      harness.deps.scanImageForVulnerabilities.mockRejectedValue(new Error('scan failed'));
+
+      const res = await callScanContainer(harness.handlers);
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(isContainerScanning('c1')).toBe(false);
+    });
+
+    test('does not mark the container when the request is rejected before the scan starts', async () => {
+      const harness = createHarness({
+        securityConfiguration: {
+          enabled: false,
+          scanner: 'trivy',
+          signature: { verify: false },
+          sbom: { enabled: false, formats: [] },
+        },
+      });
+
+      await callScanContainer(harness.handlers);
+
+      expect(isContainerScanning('c1')).toBe(false);
+    });
+
+    test('stays scanning while an overlapping scan of the same container is still running', async () => {
+      const harness = createHarness();
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(createScanResult());
+      const releaseScheduled = beginContainerScan('c1');
+
+      await callScanContainer(harness.handlers);
+      expect(isContainerScanning('c1')).toBe(true);
+
+      releaseScheduled();
+      expect(isContainerScanning('c1')).toBe(false);
     });
   });
 
@@ -1311,6 +1519,107 @@ describe('api/container/security', () => {
 
       const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
       expect(persisted.security.updateScan).toEqual(updateScan);
+    });
+
+    test('scans the running image pinned by its immutable digest', async () => {
+      const runningDigest = `sha256:${'f'.repeat(64)}`;
+      const running = createContainer({
+        image: {
+          registry: { name: 'hub', url: 'my-registry' },
+          name: 'test/app',
+          tag: { value: '1.2.3' },
+          digest: { value: runningDigest },
+        },
+        updateAvailable: false,
+        result: undefined,
+      });
+      const harness = createHarness({ container: running });
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({ image: CURRENT_IMAGE }),
+      );
+      harness.storeContainer.getContainerRaw.mockReturnValue({ ...running });
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.getContainerImageFullName).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'c1' }),
+        runningDigest,
+      );
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+      expect(persisted.security.scan.imageDigest).toBe(runningDigest);
+    });
+
+    test('scans a candidate whose digest is not immutable by tag and does not stamp it', async () => {
+      const initialContainer = createContainer({ result: { tag: '2.0.0', digest: '2.0.0' } });
+      const harness = createHarness({ container: initialContainer });
+      harness.deps.scanImageForVulnerabilities
+        .mockResolvedValueOnce(createScanResult({ image: CURRENT_IMAGE }))
+        .mockResolvedValueOnce(createScanResult({ image: UPDATE_IMAGE }));
+      harness.storeContainer.getContainerRaw.mockReturnValue({ ...initialContainer });
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.getContainerImageFullName).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'c1' }),
+        '2.0.0',
+      );
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+      expect(persisted.security.updateScan.imageDigest).toBeUndefined();
+    });
+
+    test('scans the candidate pinned by digest and stamps exactly that digest', async () => {
+      const candidateDigest = `sha256:${'9'.repeat(64)}`;
+      const initialContainer = createContainer({
+        result: { tag: '2.0.0', digest: candidateDigest },
+      });
+      const harness = createHarness({ container: initialContainer });
+      harness.deps.scanImageForVulnerabilities
+        .mockResolvedValueOnce(createScanResult({ image: CURRENT_IMAGE }))
+        .mockResolvedValueOnce(createScanResult({ image: UPDATE_IMAGE }));
+      harness.storeContainer.getContainerRaw.mockReturnValue({ ...initialContainer });
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.getContainerImageFullName).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'c1' }),
+        candidateDigest,
+      );
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+      expect(persisted.security.updateScan.imageDigest).toBe(candidateDigest);
+    });
+
+    test('scans the candidate of a held update when the container is on the security fast lane', async () => {
+      const held = createContainer({
+        updateAvailable: false,
+        labels: { 'dd.security.fastlane': 'true' },
+        result: { tag: '2.0.0' },
+      });
+      const harness = createHarness({ container: held });
+      const currentScan = createScanResult({ image: CURRENT_IMAGE });
+      const updateScan = createScanResult({ image: UPDATE_IMAGE });
+      harness.deps.scanImageForVulnerabilities
+        .mockResolvedValueOnce(currentScan)
+        .mockResolvedValueOnce(updateScan);
+      harness.storeContainer.getContainerRaw.mockReturnValue({ ...held });
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(2);
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+      expect(persisted.security.updateScan).toEqual(updateScan);
+    });
+
+    test('does not scan the candidate of a held update when the fast lane is off', async () => {
+      const held = createContainer({ updateAvailable: false, result: { tag: '2.0.0' } });
+      const harness = createHarness({ container: held });
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({ image: CURRENT_IMAGE }),
+      );
+      harness.storeContainer.getContainerRaw.mockReturnValue({ ...held });
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
     });
 
     test('skips the write and returns 404 when the container vanished while the scan was in flight', async () => {

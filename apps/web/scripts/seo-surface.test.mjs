@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { buildLlmsTxt } from "../src/lib/llms-txt.ts";
+import { resolveLastModified } from "../src/lib/seo-lastmod.ts";
 import * as siteConfig from "../src/lib/site-config.ts";
 import { versions } from "./docs-versions.mjs";
 
@@ -18,6 +19,49 @@ test("sitemap lists only current docs and omits request-time lastmod", () => {
   assert.match(source, /\.filter\(/);
   assert.doesNotMatch(source, /new Date\(\)/);
   assert.doesNotMatch(source, /changeFrequency|priority/);
+});
+
+test("sitemap dates docs pages from the build manifest, not the request", () => {
+  const source = read("../src/app/sitemap.ts");
+  assert.match(source, /seo-generated\.json/);
+  assert.match(source, /resolveLastModified\(page\.url, generated\.docsLastmod\)/);
+  assert.doesNotMatch(source, /builtAt/);
+});
+
+test("resolveLastModified returns the git date, and nothing for an undated URL", () => {
+  const manifest = { "/docs/v9/quickstart": "2026-02-02T00:00:00.000Z" };
+  assert.equal(
+    resolveLastModified("/docs/v9/quickstart", manifest)?.toISOString(),
+    "2026-02-02T00:00:00.000Z",
+  );
+  // A shallow clone or no git gives an empty manifest. Stamping the build time
+  // would move every URL on each deploy, so the lastmod is left out instead.
+  assert.equal(resolveLastModified("/docs/v9/other", manifest), undefined);
+  assert.equal(resolveLastModified("/docs/v9/quickstart", {}), undefined);
+});
+
+test("a docs page with no date has no lastModified key in the sitemap entry", () => {
+  const source = read("../src/app/sitemap.ts");
+  assert.match(source, /\.\.\.\(lastModified \? \{ lastModified \} : \{\}\)/);
+});
+
+test("the SEO artifacts are generated before dev, build and fumadocs, and stay out of git", () => {
+  const pkg = JSON.parse(read("../package.json"));
+  assert.equal(pkg.scripts["generate:seo"], "node scripts/seo-artifacts.mjs");
+  for (const name of ["dev", "build", "postinstall"]) {
+    assert.match(
+      pkg.scripts[name],
+      /sync:docs && npm run generate:seo/,
+      `${name} generates SEO files`,
+    );
+  }
+  const ignore = read("../.gitignore");
+  assert.match(ignore, /^\/public\/llms-full\.txt$/m);
+  assert.match(ignore, /^\/src\/lib\/seo-generated\.json$/m);
+});
+
+test("llms.txt points at llms-full.txt", () => {
+  assert.match(read("../src/app/llms.txt/route.ts"), /\/llms-full\.txt/);
 });
 
 test("nav, footer and CTA docs links go straight to DOCS_ROOT", () => {
@@ -53,8 +97,8 @@ test("site title and description carry the search phrase and the README counts",
   assert.match(siteConfig.SITE_CONFIG.title, /Docker/);
   assert.match(siteConfig.SITE_CONFIG.title, /Self-Hosted/);
   assert.match(siteConfig.SITE_CONFIG.description, /Docker/);
-  assert.match(siteConfig.SITE_CONFIG.description, /23 registries/);
-  assert.match(siteConfig.SITE_CONFIG.description, /21 triggers/);
+  assert.match(siteConfig.SITE_CONFIG.description, /27 registries/);
+  assert.match(siteConfig.SITE_CONFIG.description, /34 triggers/);
   assert.ok(siteConfig.SITE_CONFIG.description.length <= 160);
   const structured = read("../src/lib/structured-data.ts");
   assert.match(structured, /description: SITE_CONFIG\.description/);
@@ -106,28 +150,38 @@ test("hero shows stable first and links the RC to its migration warning", () => 
   assert.match(siteConfig.SITE_CONFIG.version, /rc/);
 });
 
-test("homepage comparison swaps Portainer for WUD and takes its cells from the README matrix", () => {
+test("homepage comparison is Drydock, WUD, Arcane and Portainer with sourced cells", () => {
   const source = read("../src/components/compare-section.tsx");
-  assert.match(source, /const tools = \[SITE_CONFIG\.name, "WUD", "Diun", "Watchtower"\]/);
-  assert.doesNotMatch(source, /Portainer/);
+  assert.match(source, /const tools = \[SITE_CONFIG\.name, "WUD", "Arcane", "Portainer"\]/);
+  assert.doesNotMatch(source, /Diun|diun/);
+  assert.doesNotMatch(source, /watchtower: "|Archived/);
   assert.match(
     source,
-    /label: "Distributed agents",\s*drydock: "yes",\s*wud: "partial",\s*diun: "no",\s*watchtower: "partial"/,
+    /label: "Distributed agents",\s*drydock: "yes",\s*wud: "partial",\s*arcane: "yes",\s*portainer: "yes"/,
   );
-  assert.match(source, /label: "RBAC \/ multi-user roles", drydock: "no", wud: "yes"/);
-  assert.match(source, /archived December 2025/);
+  assert.match(
+    source,
+    /label: "Vulnerability scanning",\s*drydock: "yes",\s*wud: "no",\s*arcane: "yes",\s*portainer: "partial"/,
+  );
+  assert.match(
+    source,
+    /label: "RBAC \/ multi-user roles",\s*drydock: "yes",\s*wud: "yes",\s*arcane: "yes",\s*portainer: "partial"/,
+  );
+  for (const label of [
+    "Pending-approval queue",
+    "Maintenance windows",
+    "Audit log",
+    "Swarm / Kubernetes / Nomad",
+    "One-shot CI mode",
+  ]) {
+    assert.ok(source.includes(`label: "${label}"`), `${label} row`);
+  }
 });
 
-test("homepage comparison says what Drydock doesn't do and points WUD and Watchtower users somewhere", () => {
+test("homepage comparison leaves migration and not-yet-supported detail to the comparison pages", () => {
   const source = read("../src/components/compare-section.tsx");
-  assert.match(source, /Probably not for you yet/);
-  assert.match(
-    source,
-    /Swarm, Kubernetes and\s+Nomad watchers, RBAC and multi-user roles, and a one-shot CI mode/,
-  );
-  assert.match(source, /config migrate --dry-run/);
-  assert.match(source, /href="\/compare\/watchtower"/);
-  assert.match(source, /href="\/compare\/wud"/);
+  assert.doesNotMatch(source, /Probably not for you yet|config migrate --dry-run/);
+  assert.match(read("../src/lib/comparison-route-data/wud.tsx"), /config migrate --dry-run/);
 });
 
 test("comparison page metadata stays inside SERP length and uses the alternative pattern for dead tools", () => {
@@ -164,7 +218,7 @@ test("roadmap does not claim static-image monitoring shipped and matches the REA
   const v17 = roadmap.find((m) => m.version === "v1.7.0");
   assert.doesNotMatch(v17.items.join(" "), /static-image|Image cleanup/i);
   assert.doesNotMatch(v17.title, /latest stable/i);
-  assert.ok(roadmap.some((m) => m.version === "v1.9.0" && m.status === "planned"));
+  assert.ok(roadmap.some((m) => m.version === "v1.9.0-rc.4" && m.status === "next"));
   assert.ok(roadmap.some((m) => m.version === "v2.0+"));
   for (const gone of ["v2.1.0", "v2.2.0", "v2.3.0", "v2.4.0", "v3.0.0", "v3.1.0"]) {
     assert.ok(!roadmap.some((m) => m.version === gone), `${gone} is collapsed into v2.0+`);
@@ -194,10 +248,16 @@ test("WUD appears only as a competitor: no fork or derived-from wording in the s
 
 test("competitor pages don't contradict the README matrix", () => {
   const wud = read("../src/lib/comparison-route-data/wud.tsx");
-  assert.match(wud, /Registry providers\|25\|23\|competitor/);
-  assert.match(wud, /Trigger integrations\|33 triggers\|[^|]*\|competitor/);
+  assert.match(wud, /Registry providers\|25\|27\|self/);
+  assert.match(wud, /Trigger integrations\|33 triggers\|[^|]*\|self/);
   assert.match(wud, /Lifecycle hooks\|Yes[^|]*\|[^|]*\|tie/);
-  assert.match(wud, /RBAC \/ multi-user roles\|Yes[^|]*\|[^|]*\|competitor/);
+  assert.match(wud, /RBAC \/ multi-user roles\|Yes[^|]*\|Yes[^|]*\|tie/);
+  for (const page of ["wud", "arcane", "portainer", "dozzle"]) {
+    assert.doesNotMatch(
+      read(`../src/lib/comparison-route-data/${page}.tsx`),
+      /single-tier authenticated access|RBAC\|[^|]*\|Planned\||has no RBAC/,
+    );
+  }
   assert.doesNotMatch(wud, /11 more registries|None of these exist in WUD|Lifecycle hooks\|None/);
   const dozzle = read("../src/lib/comparison-route-data/dozzle.tsx");
   assert.doesNotMatch(
@@ -205,4 +265,43 @@ test("competitor pages don't contradict the README matrix", () => {
     /Image update detection\|No\||Auto-update containers\|No\||doesn't manage container updates|doesn't monitor for image updates/,
   );
   assert.doesNotMatch(read("../src/lib/comparison-route-data/diun.tsx"), /REST API\|None/);
+});
+
+test("the stable docs line is derived from SITE_CONFIG.stableVersion", () => {
+  const [major, minor] = siteConfig.SITE_CONFIG.stableVersion.split(".");
+  assert.equal(siteConfig.STABLE_DOCS_VERSION, `v${major}.${minor}`);
+  assert.equal(siteConfig.STABLE_DOCS_ROOT, `/docs/${siteConfig.STABLE_DOCS_VERSION}`);
+  assert.ok(versions.some((v) => v.slug === siteConfig.STABLE_DOCS_VERSION));
+});
+
+test("only lines newer than the stable line count as pre-release", () => {
+  const stableIndex = versions.findIndex((v) => v.slug === siteConfig.STABLE_DOCS_VERSION);
+  for (const [index, v] of versions.entries()) {
+    assert.equal(siteConfig.isPreReleaseDocsLine(v.slug), index < stableIndex, v.slug);
+  }
+  assert.equal(siteConfig.isPreReleaseDocsLine("v9.9"), false);
+});
+
+test("docs pages self-canonicalise and show the pre-release notice", () => {
+  const source = read("../src/app/docs/[[...slug]]/page.tsx");
+  assert.match(source, /const canonical = url;/);
+  assert.doesNotMatch(source, /isArchived|currentCounterpart/);
+  assert.match(source, /isPreReleaseDocsLine\(versionSlug\)/);
+  assert.match(source, /getDocsPage\(\[STABLE_DOCS_VERSION, \.\.\.rest\]\)/);
+  assert.match(source, /stableCounterpart\?\.url \?\? STABLE_DOCS_ROOT/);
+});
+
+test("docs og images carry dimensions, alt text and locale", () => {
+  const source = read("../src/app/docs/[[...slug]]/page.tsx");
+  const openGraph = source.match(/openGraph: \{[\s\S]*?\n {4}\},/)?.[0] ?? "";
+  assert.match(openGraph, /width: 1200, height: 630, alt:/);
+  assert.match(openGraph, /locale: SITE_CONFIG\.locale/);
+});
+
+test("the 404 page has its own twitter card, not the homepage's", () => {
+  const source = read("../src/app/not-found.tsx");
+  const twitter = source.match(/twitter: \{[\s\S]*?\n {2}\},/)?.[0] ?? "";
+  assert.match(twitter, /title: `Page Not Found/);
+  assert.match(twitter, /images:/);
+  assert.match(source, /locale: SITE_CONFIG\.locale/);
 });

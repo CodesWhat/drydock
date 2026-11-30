@@ -157,7 +157,7 @@
       "lastErrorLabel": "Laatste fout:",
       "noUpdateOperations": "Er zijn nog geen updatebewerkingen geregistreerd",
       "skipReleases": "Vroege releases overslaan",
-      "skipReleasesHint": "Sla de eerste N verschillende stabiele releases per familie over: een SemVer-hoofdversie of CalVer-maand. 0 schakelt deze blokkade uit.",
+      "skipReleasesHint": "Sla de eerste N verschillende stabiele releases per familie over: een SemVer-hoofdversie of CalVer-maand. 0 schakelt deze blokkade uit. Bij een zwevende tag zonder versie, zoals :beta, tellen in plaats daarvan nieuwere digests die Drydock op die tag heeft waargenomen.",
       "releaseFallbackDays": "Uitzondering op leeftijd (dagen)",
       "releaseFallbackHint": "Sta na dit aantal dagen toe als releasegegevens ontbreken of het aantal niet is bereikt. 0 schakelt de uitzondering uit. De minimumleeftijd blijft gelden.",
       "releasePolicySummary": "Sla de eerste {count} releases per familie over.",
@@ -457,6 +457,9 @@
     "updateInsight": {
       "tooltip": "Nieuwere versie beschikbaar: {tag}. Deze Tag is vastgezet, drydock werkt hem niet automatisch bij."
     },
+    "updateCandidates": {
+      "title": "Kandidaten per updatetype"
+    },
     "eligibilityBadges": {
       "securityBlocked": "Beveiliging geblokkeerd",
       "rolledBack": "Teruggedraaid",
@@ -481,6 +484,7 @@
       "maturityClockPublished": "Kandidaat gepubliceerd op {date} — nog {count} dag tot het minimum van {minDays} dagen | Kandidaat gepubliceerd op {date} — nog {count} dagen tot het minimum van {minDays} dagen",
       "maturityClockDetected": "Kandidaat gedetecteerd op {date} — nog {count} dag tot het minimum van {minDays} dagen | Kandidaat gedetecteerd op {date} — nog {count} dagen tot het minimum van {minDays} dagen",
       "groupManualOnly": "Het groepsbeleid '{group}' staat alleen handmatige updates toe. Drydock past deze niet automatisch toe.",
+      "securityFastLane": "Verhelpt {count} kritieke of hoge kwetsbaarheden in de draaiende image ({ids}). Uitstel, rijping en onderhoudsvenster gelden hier niet.",
       "updateAvailableRuleDisabled": "De meldingsregel Update Available staat uit en bepaalt ook of automatische updates draaien. Zet hem aan onder Settings > Notifications > Update Available zodat Drydock deze update zelf uitvoert.",
       "updateButton": "Nu bijwerken",
       "blockedButton": "Update geblokkeerd",
@@ -527,6 +531,7 @@
         "update-available-rule-disabled": "Regel Update Available staat uit",
         "group-notify-only": "Groep staat alleen meldingen toe",
         "group-manual-only": "Groep vereist handmatige updates",
+        "security-fast-lane": "Beveiligings-fastlane",
         "dry-run-trigger": "Triggerconfiguratie in dry-run-modus",
         "maturity-releases-not-reached": "Volwassenheidsbeleid wachtend"
       },
@@ -545,7 +550,9 @@
         "editGroupPolicy": "Groepsbeleid bewerken"
       },
       "releaseMaturityCount": "Wachten op stabiele releases in familie {family}: {count} van {required} eerdere releases beschikbaar.",
-      "releaseMaturityUnavailable": "Releasegegevens voor deze kandidaat zijn niet beschikbaar. Automatische updates blijven tegengehouden."
+      "releaseMaturityUnavailable": "Releasegegevens voor deze kandidaat zijn niet beschikbaar. Automatische updates blijven tegengehouden.",
+      "releaseMaturityChannelCount": "Wachten op nieuwere digests van deze tag: {count} van {required} waargenomen sinds de draaiende digest.",
+      "releaseMaturityChannelColdStart": "Drydock heeft de digest die deze container draait nog niet op de tag gezien, dus nieuwere digests kunnen niet worden geteld. Automatische updates blijven vastgehouden."
     },
     "maturityBadge": {
       "new": "{duration} geleden gedetecteerd"

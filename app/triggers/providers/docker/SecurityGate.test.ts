@@ -1337,52 +1337,57 @@ describe('SecurityGate', () => {
   // -------------------------------------------------------------------------
 
   describe('getEffectiveGateMode', () => {
-    test('container label dd.security.gate=on returns on regardless of config', () => {
+    test('container label dd.security.gate=on returns on regardless of config', async () => {
       const { gate } = createGateHarness({
         securityConfiguration: { gate: { mode: 'off' } },
       });
       const container = createContainer({ labels: { 'dd.security.gate': 'on' } });
       const config = gate.securityConfig.getSecurityConfiguration();
-      expect(gate.getEffectiveGateMode(container, config)).toBe('on');
+      await expect(gate.getEffectiveGateMode(container, config)).resolves.toBe('on');
     });
 
-    test('container label dd.security.gate=off returns off regardless of config', () => {
+    test('container label dd.security.gate=off returns off regardless of config', async () => {
       const { gate } = createGateHarness({
         securityConfiguration: { gate: { mode: 'on' } },
+        readRunningImageLabels: vi.fn().mockResolvedValue({}),
       });
       const container = createContainer({ labels: { 'dd.security.gate': 'off' } });
       const config = gate.securityConfig.getSecurityConfiguration();
-      expect(gate.getEffectiveGateMode(container, config)).toBe('off');
+      await expect(gate.getEffectiveGateMode(container, config)).resolves.toBe('off');
     });
 
-    test('label is case-insensitive', () => {
-      const { gate, securityConfiguration } = createGateHarness();
+    test('label is case-insensitive', async () => {
+      const { gate, securityConfiguration } = createGateHarness({
+        readRunningImageLabels: vi.fn().mockResolvedValue({}),
+      });
       const container = createContainer({ labels: { 'dd.security.gate': 'OFF' } });
-      expect(gate.getEffectiveGateMode(container, securityConfiguration)).toBe('off');
+      await expect(gate.getEffectiveGateMode(container, securityConfiguration)).resolves.toBe(
+        'off',
+      );
     });
 
-    test('unrecognised label values fall back to the config gate mode', () => {
+    test('unrecognised label values fall back to the config gate mode', async () => {
       const { gate } = createGateHarness({
         securityConfiguration: { gate: { mode: 'off' } },
       });
       const container = createContainer({ labels: { 'dd.security.gate': 'maybe' } });
       const config = gate.securityConfig.getSecurityConfiguration();
-      expect(gate.getEffectiveGateMode(container, config)).toBe('off');
+      await expect(gate.getEffectiveGateMode(container, config)).resolves.toBe('off');
     });
 
-    test('no container label uses the config gate mode', () => {
+    test('no container label uses the config gate mode', async () => {
       const { gate } = createGateHarness({
         securityConfiguration: { gate: { mode: 'off' } },
       });
       const container = createContainer();
       const config = gate.securityConfig.getSecurityConfiguration();
-      expect(gate.getEffectiveGateMode(container, config)).toBe('off');
+      await expect(gate.getEffectiveGateMode(container, config)).resolves.toBe('off');
     });
 
-    test('no container label and no gate field in config returns the secure default (on)', () => {
+    test('no container label and no gate field in config returns the secure default (on)', async () => {
       const { gate, securityConfiguration } = createGateHarness();
       const container = createContainer();
-      expect(gate.getEffectiveGateMode(container, securityConfiguration)).toBe('on');
+      await expect(gate.getEffectiveGateMode(container, securityConfiguration)).resolves.toBe('on');
     });
   });
 
@@ -1459,9 +1464,9 @@ describe('SecurityGate', () => {
         securityConfiguration: { gate: { mode: 'on' } },
       });
 
-      expect(
-        harness.gate.getGateDisabledAuditDetails(createContainer(), { gate: { mode: 'on' } }),
-      ).toBe('Security scan skipped because the effective security gate mode is off');
+      expect(harness.gate.getGateDisabledAuditDetails(undefined, { gate: { mode: 'on' } })).toBe(
+        'Security scan skipped because the effective security gate mode is off',
+      );
     });
   });
 
@@ -1473,6 +1478,7 @@ describe('SecurityGate', () => {
     test("config gate.mode='on' overridden by label dd.security.gate=off — no scan", async () => {
       const harness = createGateHarness({
         securityConfiguration: { gate: { mode: 'on' } },
+        readRunningImageLabels: vi.fn().mockResolvedValue({}),
       });
       const container = createContainer({ labels: { 'dd.security.gate': 'off' } });
 
@@ -1485,6 +1491,163 @@ describe('SecurityGate', () => {
         'info',
         'Security scan skipped because dd.security.gate=off is set on the container',
       );
+    });
+
+    test('keeps scanning when dd.security.gate=off is baked into the running image', async () => {
+      const readRunningImageLabels = vi.fn().mockResolvedValue({ 'dd.security.gate': 'off' });
+      const harness = createGateHarness({
+        securityConfiguration: { gate: { mode: 'on' } },
+        readRunningImageLabels,
+      });
+      const container = createContainer({ labels: { 'dd.security.gate': 'off' } });
+      const log = createLog();
+
+      await harness.gate.scanAndGatePostPull(createContext(), container, log);
+
+      expect(readRunningImageLabels).toHaveBeenCalledWith(container);
+      expect(harness.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+      expect(harness.recordSecurityAudit).not.toHaveBeenCalledWith(
+        'security-scan-skipped',
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+      );
+      expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('dd.security.gate=off'));
+    });
+
+    test('blocks a candidate with blocking findings when the off label comes from the image', async () => {
+      const harness = createGateHarness({
+        securityConfiguration: { gate: { mode: 'on' } },
+        readRunningImageLabels: vi.fn().mockResolvedValue({ 'dd.security.gate': 'off' }),
+      });
+      harness.scanImageForVulnerabilities.mockResolvedValue({
+        status: 'blocked',
+        summary: { critical: 3, high: 0, medium: 0, low: 0, unknown: 0 },
+        blockingCount: 3,
+        blockSeverities: ['CRITICAL'],
+      });
+      const container = createContainer({ labels: { 'dd.security.gate': 'off' } });
+
+      await expect(
+        harness.gate.scanAndGatePostPull(createContext(), container, createLog()),
+      ).rejects.toMatchObject({ code: 'security-scan-blocked' });
+    });
+
+    test('treats an image off label with different case and spacing as the same value', async () => {
+      const harness = createGateHarness({
+        securityConfiguration: { gate: { mode: 'on' } },
+        readRunningImageLabels: vi.fn().mockResolvedValue({ 'dd.security.gate': ' OFF ' }),
+      });
+      const container = createContainer({ labels: { 'dd.security.gate': 'off' } });
+
+      await harness.gate.scanAndGatePostPull(createContext(), container, createLog());
+
+      expect(harness.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+    });
+
+    test('keeps scanning when the running image labels cannot be read', async () => {
+      const harness = createGateHarness({
+        securityConfiguration: { gate: { mode: 'on' } },
+        readRunningImageLabels: vi.fn().mockResolvedValue(undefined),
+      });
+      const container = createContainer({ labels: { 'dd.security.gate': 'off' } });
+      const log = createLog();
+
+      await harness.gate.scanAndGatePostPull(createContext(), container, log);
+
+      expect(harness.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+      expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('could not be established'));
+    });
+
+    test('keeps scanning when reading the running image labels throws', async () => {
+      const harness = createGateHarness({
+        securityConfiguration: { gate: { mode: 'on' } },
+        readRunningImageLabels: vi.fn().mockRejectedValue(new Error('docker down')),
+      });
+      const container = createContainer({ labels: { 'dd.security.gate': 'off' } });
+
+      await harness.gate.scanAndGatePostPull(createContext(), container, createLog());
+
+      expect(harness.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+    });
+
+    test('keeps scanning when no provenance reader is wired', async () => {
+      const harness = createGateHarness({
+        securityConfiguration: { gate: { mode: 'on' } },
+      });
+      const container = createContainer({ labels: { 'dd.security.gate': 'off' } });
+
+      await harness.gate.scanAndGatePostPull(createContext(), container, createLog());
+
+      expect(harness.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+    });
+
+    test('honors an off label the image does not carry the same value for', async () => {
+      const harness = createGateHarness({
+        securityConfiguration: { gate: { mode: 'on' } },
+        readRunningImageLabels: vi.fn().mockResolvedValue({ 'dd.security.gate': 'on' }),
+      });
+      const container = createContainer({ labels: { 'dd.security.gate': 'off' } });
+
+      await harness.gate.scanAndGatePostPull(createContext(), container, createLog());
+
+      expect(harness.scanImageForVulnerabilities).not.toHaveBeenCalled();
+      expect(harness.recordSecurityAudit).toHaveBeenCalledWith(
+        'security-scan-skipped',
+        container,
+        'info',
+        'Security scan skipped because dd.security.gate=off is set on the container',
+      );
+    });
+
+    test('never reads image labels for an on label or an absent label', async () => {
+      const readRunningImageLabels = vi.fn().mockResolvedValue({});
+      const harness = createGateHarness({
+        securityConfiguration: { gate: { mode: 'on' } },
+        readRunningImageLabels,
+      });
+
+      await harness.gate.scanAndGatePostPull(
+        createContext(),
+        createContainer({ labels: { 'dd.security.gate': 'on' } }),
+        createLog(),
+      );
+      await harness.gate.scanAndGatePostPull(createContext(), createContainer(), createLog());
+
+      expect(readRunningImageLabels).not.toHaveBeenCalled();
+      expect(harness.scanImageForVulnerabilities).toHaveBeenCalledTimes(2);
+    });
+
+    test('an image-baked off label does not change a global off mode', async () => {
+      const harness = createGateHarness({
+        securityConfiguration: { gate: { mode: 'off' } },
+        readRunningImageLabels: vi.fn().mockResolvedValue({ 'dd.security.gate': 'off' }),
+      });
+      const container = createContainer({ labels: { 'dd.security.gate': 'off' } });
+
+      await harness.gate.scanAndGatePostPull(createContext(), container, createLog());
+
+      expect(harness.scanImageForVulnerabilities).not.toHaveBeenCalled();
+      expect(harness.recordSecurityAudit).toHaveBeenCalledWith(
+        'security-scan-skipped',
+        container,
+        'info',
+        'Security scan skipped because DD_SECURITY_GATE_MODE=off is configured globally',
+      );
+    });
+
+    test('getEffectiveGateMode resolves the same decision directly', async () => {
+      const harness = createGateHarness({
+        readRunningImageLabels: vi.fn().mockResolvedValue({ 'dd.security.gate': 'off' }),
+      });
+      const container = createContainer({ labels: { 'dd.security.gate': 'off' } });
+
+      await expect(
+        harness.gate.getEffectiveGateMode(container, { gate: { mode: 'on' } }),
+      ).resolves.toBe('on');
+      await expect(
+        harness.gate.getEffectiveGateMode(container, { gate: { mode: 'off' } }),
+      ).resolves.toBe('off');
     });
 
     test("config gate.mode='off' overridden by label dd.security.gate=on — scan runs and gates", async () => {

@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useEventStreamStore } from '@/stores/eventStream';
-import { BELL_ACTIONS, useNotificationStore } from '@/stores/notifications';
+import { BELL_ACTIONS, isBellRuleSupported, useNotificationStore } from '@/stores/notifications';
 
 const mockGetAuditLog = vi.fn();
 const mockGetAllNotificationRules = vi.fn();
@@ -201,6 +201,26 @@ describe('useNotificationStore', () => {
     });
   });
 
+  it.each([
+    'container-stopped',
+    'container-exited',
+    'container-oom-killed',
+    'container-restart-loop',
+  ])('queries %s audit entries when that bell rule is enabled', async (ruleId) => {
+    mockGetAllNotificationRules.mockResolvedValueOnce([
+      { id: ruleId, bellEnabled: true, bellThreshold: 'all' },
+    ]);
+    const store = useNotificationStore();
+
+    await store.fetchEntries();
+
+    expect(isBellRuleSupported(ruleId)).toBe(true);
+    expect(mockGetAuditLog).toHaveBeenCalledWith({
+      limit: 20,
+      actions: ['notification-delivery-failed', ruleId],
+    });
+  });
+
   it('queries maturity-cleared audit entries when that bell rule is enabled', async () => {
     mockGetAllNotificationRules.mockResolvedValueOnce([
       { id: 'maturity-cleared', bellEnabled: true, bellThreshold: 'all' },
@@ -356,6 +376,31 @@ describe('useNotificationStore', () => {
       eventStream.publish('container-unhealthy', {
         containerName: 'web',
         health: 'unhealthy',
+      });
+      vi.advanceTimersByTime(800);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(mockGetAuditLog).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('refetches after the post-audit container state alert event', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = useNotificationStore();
+      const eventStream = useEventStreamStore();
+
+      store.start();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(mockGetAuditLog).toHaveBeenCalledTimes(1);
+
+      eventStream.publish('container-state-alert', {
+        kind: 'container-restart-loop',
+        containerName: 'web',
       });
       vi.advanceTimersByTime(800);
       await Promise.resolve();

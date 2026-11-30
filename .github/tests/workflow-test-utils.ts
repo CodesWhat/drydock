@@ -15,6 +15,7 @@ export interface WorkflowStep {
 }
 
 export interface WorkflowJob {
+  'continue-on-error'?: boolean;
   env?: Record<string, string>;
   name?: string;
   steps?: WorkflowStep[];

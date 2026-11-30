@@ -5,6 +5,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { WebSocketServer } from 'ws';
 /**
  * Tests for EdgeAgentAdapter frame dispatch.
@@ -13,8 +15,12 @@ import { emitAgentConnected, emitAgentDisconnected } from '../event/index.js';
 import * as registry from '../registry/index.js';
 import * as ids from '../util/uuid.js';
 import { AgentClient } from './AgentClient.js';
+import { AgentRequestTimeoutError } from './AgentRequestTimeoutError.js';
+import { AgentResponseTooLargeError } from './AgentResponseTooLargeError.js';
+import { checkAgentVersion } from './agent-version-alerts.js';
 import {
   buildEdgeSentinelConfig,
+  DEFAULT_STATE_FRAME_BUDGET,
   EdgeAgentAdapter,
   type EdgeAgentAdapterOptions,
   type HelloMessage,
@@ -27,6 +33,7 @@ vi.mock('../log/index.js', () => ({
     child: vi.fn(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() })),
   },
 }));
+vi.mock('./agent-version-alerts.js', () => ({ checkAgentVersion: vi.fn() }));
 vi.mock('../event/index.js', () => ({
   emitAgentConnected: vi.fn().mockResolvedValue(undefined),
   emitAgentDisconnected: vi.fn().mockResolvedValue(undefined),
@@ -525,6 +532,20 @@ describe('EdgeAgentAdapter — frame dispatch', () => {
     ).toHaveBeenCalledWith('dd:container-added', container);
   });
 
+  test('dd:container_event reaches handleEvent with hyphenated name', async () => {
+    const { adapter, ws, client } = createAdapter();
+    adapter.activate();
+
+    const payload = { containerId: 'c1', name: 'test', action: 'die', exitCode: 1, time: 1 };
+    sendFrame(ws, 'dd:container_event', payload);
+
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(
+      (client as unknown as { handleEvent: ReturnType<typeof vi.fn> }).handleEvent,
+    ).toHaveBeenCalledWith('dd:container-event', payload);
+  });
+
   test('dd:container_updated reaches handleEvent with hyphenated name', async () => {
     const { adapter, ws, client } = createAdapter();
     adapter.activate();
@@ -886,6 +907,19 @@ describe('EdgeAgentAdapter — dd:container_sync sets connected state', () => {
     expect(emitAgentConnected).toHaveBeenCalledWith(expect.objectContaining({ reconnected: true }));
   });
 
+  test('never checks the agent version, since Portwing versions on its own line', async () => {
+    const { adapter, ws, client } = createAdapter();
+    client.info = { ...client.info, version: '1.8.0' };
+    adapter.activate();
+
+    sendFrame(ws, 'dd:container_sync', { containers: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    sendFrame(ws, 'dd:container_sync', { containers: [] });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(checkAgentVersion).not.toHaveBeenCalled();
+  });
+
   test('does not emit agentConnected twice', async () => {
     const { adapter, ws } = createAdapter();
     adapter.activate();
@@ -1209,6 +1243,114 @@ describe('EdgeAgentAdapter — requestContainerLogs', () => {
     expect(result).toBe('line1\nline2\n');
   });
 
+  test('rejects with AgentResponseTooLargeError when the legacy log response carries response_too_large', async () => {
+    const { adapter, ws } = createAdapter();
+    adapter.activate();
+
+    const logPromise = adapter.requestContainerLogs('c-big', { tail: 100 });
+    const rejection = logPromise.catch((e: unknown) => e);
+    const sentFrame = JSON.parse(ws.sentMessages[ws.sentMessages.length - 1]) as {
+      data: { requestId: string };
+    };
+    sendFrame(ws, 'dd:container_log_response', {
+      requestId: sentFrame.data.requestId,
+      containerId: 'c-big',
+      logs: 'error: logs exceed 16777216 bytes; use a streaming log request',
+      code: 'response_too_large',
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    const error = await rejection;
+    expect(error).toBeInstanceOf(AgentResponseTooLargeError);
+    expect((error as AgentResponseTooLargeError).code).toBe('response_too_large');
+    expect((error as Error).message).toBe(
+      'error: logs exceed 16777216 bytes; use a streaming log request',
+    );
+  });
+
+  test('a log response with a different code still resolves as logs', async () => {
+    const { adapter, ws } = createAdapter();
+    adapter.activate();
+
+    const logPromise = adapter.requestContainerLogs('c-other', { tail: 100 });
+    sendFrame(ws, 'dd:container_log_response', {
+      containerId: 'c-other',
+      logs: 'hello',
+      code: 'something_else',
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(await logPromise).toBe('hello');
+  });
+
+  test('a response_too_large log response without text falls back to a default message', async () => {
+    const { adapter, ws } = createAdapter();
+    adapter.activate();
+
+    const rejection = adapter.requestContainerLogs('c-big2').catch((e: unknown) => e);
+    sendFrame(ws, 'dd:container_log_response', {
+      containerId: 'c-big2',
+      code: 'response_too_large',
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    const error = await rejection;
+    expect(error).toBeInstanceOf(AgentResponseTooLargeError);
+    expect((error as Error).message).toMatch(/16 MiB/);
+  });
+
+  test('error frame with response_too_large rejects a non-stream request with AgentResponseTooLargeError', async () => {
+    const { adapter, ws } = createAdapter();
+    adapter.activate();
+
+    const rejection = adapter.sendRequest('GET', '/images/json').catch((e: unknown) => e);
+    const sentFrame = JSON.parse(ws.sentMessages[ws.sentMessages.length - 1]) as {
+      data: { requestId: string };
+    };
+    sendFrame(ws, 'error', {
+      requestId: sentFrame.data.requestId,
+      message: 'response body exceeds 16 MiB; use streaming',
+      code: 'response_too_large',
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    const error = await rejection;
+    expect(error).toBeInstanceOf(AgentResponseTooLargeError);
+    expect((error as Error).message).toBe('response body exceeds 16 MiB; use streaming');
+  });
+
+  test('error frame with response_too_large and no message uses a clear default', async () => {
+    const { adapter, ws } = createAdapter();
+    adapter.activate();
+
+    const rejection = adapter.sendRequest('GET', '/images/json').catch((e: unknown) => e);
+    const sentFrame = JSON.parse(ws.sentMessages[ws.sentMessages.length - 1]) as {
+      data: { requestId: string };
+    };
+    sendFrame(ws, 'error', { requestId: sentFrame.data.requestId, code: 'response_too_large' });
+    await new Promise((r) => setTimeout(r, 0));
+
+    const error = await rejection;
+    expect(error).toBeInstanceOf(AgentResponseTooLargeError);
+    expect((error as Error).message).toMatch(/16 MiB/);
+  });
+
+  test('error frame without a code keeps rejecting with a plain Error', async () => {
+    const { adapter, ws } = createAdapter();
+    adapter.activate();
+
+    const rejection = adapter.sendRequest('GET', '/images/json').catch((e: unknown) => e);
+    const sentFrame = JSON.parse(ws.sentMessages[ws.sentMessages.length - 1]) as {
+      data: { requestId: string };
+    };
+    sendFrame(ws, 'error', { requestId: sentFrame.data.requestId, message: 'boom' });
+    await new Promise((r) => setTimeout(r, 0));
+
+    const error = await rejection;
+    expect(error).not.toBeInstanceOf(AgentResponseTooLargeError);
+    expect((error as Error).message).toBe('boom');
+  });
+
   test('requestContainerLogs rejects after 30s timeout', async () => {
     vi.useFakeTimers();
     const { adapter } = createAdapter();
@@ -1388,6 +1530,57 @@ describe('EdgeAgentAdapter — continuous container log streams', () => {
 
     expect(chunks).toEqual(['legacy buffered logs\n']);
     expect(ended).toHaveBeenCalledWith('legacy-response');
+  });
+
+  test('surfaces a response_too_large legacy fallback as a stream error, not log text', async () => {
+    const { adapter, ws } = createAdapter();
+    adapter.activate();
+    const chunked = vi.fn();
+    const ended = vi.fn();
+    const errored = vi.fn();
+    adapter.streamContainerLogs(
+      'legacy-big',
+      {},
+      { onChunk: chunked, onEnd: ended, onError: errored },
+    );
+    const request = JSON.parse(ws.sentMessages.at(-1) ?? '{}') as {
+      data: { requestId: string };
+    };
+
+    sendFrame(ws, 'dd:container_log_response', {
+      requestId: request.data.requestId,
+      containerId: 'legacy-big',
+      logs: 'error: logs exceed 16777216 bytes',
+      code: 'response_too_large',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(chunked).not.toHaveBeenCalled();
+    expect(ended).not.toHaveBeenCalled();
+    expect(errored).toHaveBeenCalledWith(expect.any(AgentResponseTooLargeError));
+  });
+
+  test('a response_too_large legacy fallback without text still errors with a default message', async () => {
+    const { adapter, ws } = createAdapter();
+    adapter.activate();
+    const errored = vi.fn();
+    adapter.streamContainerLogs(
+      'legacy-big2',
+      {},
+      { onChunk: vi.fn(), onEnd: vi.fn(), onError: errored },
+    );
+    const request = JSON.parse(ws.sentMessages.at(-1) ?? '{}') as {
+      data: { requestId: string };
+    };
+
+    sendFrame(ws, 'dd:container_log_response', {
+      requestId: request.data.requestId,
+      containerId: 'legacy-big2',
+      code: 'response_too_large',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(errored.mock.calls[0][0].message).toMatch(/16 MiB/);
   });
 
   test('ends an empty legacy fallback without emitting an empty chunk', async () => {
@@ -1883,6 +2076,16 @@ describe('EdgeAgentAdapter — frame dispatch additional paths', () => {
     adapter.activate();
 
     ws.emit('message', JSON.stringify({ type: null, data: null }));
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(ws.close).not.toHaveBeenCalled();
+  });
+
+  test('a frame that decodes to JSON null logs warn and returns without throwing', async () => {
+    const { adapter, ws } = createAdapter();
+    adapter.activate();
+
+    expect(() => ws.emit('message', 'null')).not.toThrow();
     await new Promise((r) => setTimeout(r, 10));
 
     expect(ws.close).not.toHaveBeenCalled();
@@ -4040,4 +4243,561 @@ test('managed Edge rotation uses correlated RPC and closes the current tunnel on
     db.close();
     bindings.clearCollectionForTesting();
   }
+});
+
+describe('EdgeAgentAdapter — request timeout hint and cancel capabilities', () => {
+  afterEach(() => vi.useRealTimers());
+
+  function capAdapter(capabilities: string[]) {
+    const { client, ws } = createAdapter();
+    const adapter = new EdgeAgentAdapter(client, ws, { capabilities });
+    return { adapter, ws };
+  }
+  const frames = (ws: { sentMessages: string[] }) => ws.sentMessages.map((m) => JSON.parse(m));
+
+  test('records capabilities from the hello', () => {
+    expect(capAdapter([]).adapter.supportsRequestTimeout).toBe(false);
+    expect(capAdapter([]).adapter.supportsCancel).toBe(false);
+    const { adapter } = capAdapter(['dd:request-timeout', 'dd:cancel']);
+    expect(adapter.supportsRequestTimeout).toBe(true);
+    expect(adapter.supportsCancel).toBe(true);
+  });
+
+  test('sends timeoutMs and arms the timer at hint + 5 s with the capability', async () => {
+    vi.useFakeTimers();
+    const { adapter, ws } = capAdapter(['dd:request-timeout']);
+    const promise = adapter.sendRequest('POST', '/containers/a/stop?t=60', {}, undefined, {
+      timeoutMs: 75_000,
+    });
+    expect(frames(ws)[0].data.timeoutMs).toBe(75_000);
+    const rejected = expect(promise).rejects.toThrow('timed out after 80000ms');
+    await vi.advanceTimersByTimeAsync(79_999);
+    expect(adapter['pendingRequests'].size).toBe(1);
+    await vi.advanceTimersByTimeAsync(2);
+    await rejected;
+    expect(frames(ws).map((f) => f.type)).toEqual(['request']);
+  });
+
+  test('clamps an out-of-range hint', async () => {
+    const { adapter, ws } = capAdapter(['dd:request-timeout']);
+    void adapter
+      .sendRequest('POST', '/containers/a/wait', {}, undefined, { timeoutMs: 5_000_000 })
+      .catch(() => undefined);
+    expect(frames(ws)[0].data.timeoutMs).toBe(900_000);
+    await adapter.onDisconnect();
+  });
+
+  test('never sends the hint or extends the timer without the capability', async () => {
+    vi.useFakeTimers();
+    const { adapter, ws } = capAdapter([]);
+    const promise = adapter.sendRequest('POST', '/containers/a/wait', {}, undefined, {
+      timeoutMs: 900_000,
+    });
+    expect(frames(ws)[0].data).not.toHaveProperty('timeoutMs');
+    const rejected = expect(promise).rejects.toThrow('timed out after 30000ms');
+    await vi.advanceTimersByTimeAsync(30_001);
+    await rejected;
+  });
+
+  test('no hint option leaves the frame untouched even with the capability', async () => {
+    const { adapter, ws } = capAdapter(['dd:request-timeout']);
+    void adapter.sendRequest('GET', '/x').catch(() => undefined);
+    expect(frames(ws)[0].data).not.toHaveProperty('timeoutMs');
+    await adapter.onDisconnect();
+  });
+
+  test('upload requests carry the hint on the request frame', async () => {
+    const { client, ws } = createAdapter();
+    const adapter = new EdgeAgentAdapter(client, ws, {
+      capabilities: ['edge-request-body-stream', 'dd:request-timeout'],
+    });
+    void adapter
+      .sendRequest('PUT', '/containers/a/archive?path=/', {}, Buffer.from([1]), {
+        timeoutMs: 900_000,
+      })
+      .catch(() => undefined);
+    expect(frames(ws)[0].data).toMatchObject({ bodyStream: true, timeoutMs: 900_000 });
+    await adapter.onDisconnect();
+  });
+
+  test('streaming uploads never carry a hint', async () => {
+    const { client, ws } = createAdapter();
+    const adapter = new EdgeAgentAdapter(client, ws, {
+      capabilities: ['edge-request-body-stream', 'dd:request-timeout'],
+    });
+    void adapter.sendStreamRequest('POST', '/build', {}, Buffer.from([1])).catch(() => undefined);
+    expect(frames(ws)[0].data).not.toHaveProperty('timeoutMs');
+    await adapter.onDisconnect();
+  });
+
+  test('maps error code request_timeout to a typed error', async () => {
+    const { adapter, ws } = capAdapter(['dd:request-timeout']);
+    const promise = adapter.sendRequest('POST', '/containers/a/stop?t=60');
+    const requestId = frames(ws)[0].data.requestId;
+    await adapter['onMessage'](
+      JSON.stringify({
+        type: 'error',
+        data: { requestId, code: 'request_timeout', message: 'docker request exceeded 1m15s' },
+      }),
+    );
+    const error = await promise.catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AgentRequestTimeoutError);
+    expect((error as Error).message).toContain('may still have completed');
+    expect((error as AgentRequestTimeoutError).code).toBe('request_timeout');
+  });
+
+  test('sends dd:cancel exactly once when a request times out', async () => {
+    vi.useFakeTimers();
+    const { adapter, ws } = capAdapter(['dd:cancel']);
+    const promise = adapter.sendRequest('GET', '/slow');
+    const rejected = expect(promise).rejects.toThrow('timed out');
+    await vi.advanceTimersByTimeAsync(30_001);
+    await rejected;
+    const sent = frames(ws);
+    expect(sent.map((f) => f.type)).toEqual(['request', 'dd:cancel']);
+    expect(sent[1].data).toEqual({ requestId: sent[0].data.requestId, reason: 'timeout' });
+  });
+
+  test('does not send dd:cancel without the capability', async () => {
+    vi.useFakeTimers();
+    const { adapter, ws } = capAdapter([]);
+    const promise = adapter.sendRequest('GET', '/slow');
+    const rejected = expect(promise).rejects.toThrow('timed out');
+    await vi.advanceTimersByTimeAsync(30_001);
+    await rejected;
+    expect(frames(ws).map((f) => f.type)).toEqual(['request']);
+  });
+
+  test('dd:cancel send failures are swallowed', async () => {
+    vi.useFakeTimers();
+    const { adapter, ws } = capAdapter(['dd:cancel']);
+    const promise = adapter.sendRequest('GET', '/slow');
+    const rejected = expect(promise).rejects.toThrow('timed out');
+    vi.mocked(ws.send).mockImplementation(() => {
+      throw new Error('closing');
+    });
+    await vi.advanceTimersByTimeAsync(30_001);
+    await rejected;
+  });
+
+  test('dd:cancel is not sent after disconnect', async () => {
+    const { adapter, ws } = capAdapter(['dd:cancel']);
+    await adapter.onDisconnect();
+    adapter['sendCancel']('r1');
+    expect(ws.sentMessages).toHaveLength(0);
+  });
+
+  test('stream request timeout and stream inactivity timeouts send dd:cancel', async () => {
+    vi.useFakeTimers();
+    const { adapter, ws } = capAdapter(['dd:cancel']);
+
+    const first = adapter.sendStreamRequest('GET', '/events');
+    const firstRejected = expect(first).rejects.toThrow('timed out');
+    await vi.advanceTimersByTimeAsync(30_001);
+    await firstRejected;
+
+    const second = adapter.sendStreamRequest('GET', '/events');
+    const secondRejected = expect(second).rejects.toThrow('timed out');
+    const secondId = frames(ws).filter((f) => f.type === 'request')[1].data.requestId;
+    await adapter['onMessage'](
+      JSON.stringify({ type: 'response', data: { requestId: secondId, isStream: true } }),
+    );
+    await vi.advanceTimersByTimeAsync(30_001);
+    await secondRejected;
+
+    const third = adapter.sendStreamRequest('GET', '/events');
+    const thirdRejected = expect(third).rejects.toThrow('timed out');
+    const thirdId = frames(ws).filter((f) => f.type === 'request')[2].data.requestId;
+    await adapter['onMessage'](
+      JSON.stringify({ type: 'stream', data: { requestId: thirdId, data: 'AA==' } }),
+    );
+    await vi.advanceTimersByTimeAsync(30_001);
+    await thirdRejected;
+
+    const cancelIds = frames(ws)
+      .filter((f) => f.type === 'dd:cancel')
+      .map((f) => f.data.requestId);
+    expect(cancelIds).toHaveLength(3);
+    expect(cancelIds).toContain(secondId);
+    expect(cancelIds).toContain(thirdId);
+  });
+
+  test('an oversized stream response aborts with dd:cancel', async () => {
+    const { adapter, ws } = capAdapter(['dd:cancel']);
+    const promise = adapter.sendStreamRequest('GET', '/events');
+    const rejected = expect(promise).rejects.toThrow('response limit');
+    const requestId = frames(ws)[0].data.requestId;
+    const entry = adapter['pendingRequests'].get(`stream:${requestId}`);
+    if (entry) entry.streamBytes = 100 * 1024 * 1024;
+    await adapter['onMessage'](
+      JSON.stringify({ type: 'stream', data: { requestId, data: 'AA==' } }),
+    );
+    await rejected;
+    expect(frames(ws).map((f) => f.type)).toEqual(['request', 'dd:cancel']);
+  });
+
+  test('a timed-out upload sends dd:cancel instead of request-cancelled', async () => {
+    vi.useFakeTimers();
+    const { client, ws } = createAdapter();
+    const adapter = new EdgeAgentAdapter(client, ws, {
+      capabilities: ['edge-request-body-stream', 'dd:cancel'],
+    });
+    const promise = adapter.sendRequest('POST', '/build', {}, Buffer.from([255]));
+    const rejected = expect(promise).rejects.toThrow('timed out');
+    await vi.advanceTimersByTimeAsync(30_000);
+    await rejected;
+    expect(frames(ws).map((f) => f.type)).toEqual(['request', 'dd:cancel']);
+  });
+
+  test('late frames for a cancelled id are dropped silently', async () => {
+    vi.useFakeTimers();
+    const { adapter, ws } = capAdapter(['dd:cancel']);
+    const promise = adapter.sendRequest('GET', '/slow');
+    const rejected = expect(promise).rejects.toThrow('timed out');
+    await vi.advanceTimersByTimeAsync(30_001);
+    await rejected;
+    const requestId = frames(ws)[0].data.requestId;
+    const before = ws.sentMessages.length;
+    for (const frame of [
+      { type: 'response', data: { requestId, statusCode: 200 } },
+      { type: 'stream', data: { requestId, data: 'AA==' } },
+      { type: 'stream_end', data: { requestId, reason: 'cancelled' } },
+      { type: 'error', data: { requestId, code: 'cancelled', message: 'request cancelled' } },
+    ]) {
+      await expect(adapter['onMessage'](JSON.stringify(frame))).resolves.toBeUndefined();
+    }
+    expect(ws.sentMessages).toHaveLength(before);
+    expect(adapter['pendingRequests'].size).toBe(0);
+  });
+});
+
+describe('EdgeAgentAdapter — pending state frame budget', () => {
+  function blockComponentSync(client: unknown) {
+    let finish: (() => void) | undefined;
+    (
+      client as { handleComponentSync: ReturnType<typeof vi.fn> }
+    ).handleComponentSync.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    return {
+      started: () => finish !== undefined,
+      finish: () => finish?.(),
+    };
+  }
+
+  async function settle() {
+    for (let i = 0; i < 5; i += 1) {
+      await Promise.resolve();
+    }
+  }
+
+  test('a peer that floods ordered frames behind a slow handler is cut off at the frame limit', async () => {
+    const { adapter, ws, client } = createAdapter(undefined, {
+      stateFrameBudget: { maxFrames: 3 },
+    });
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+    const handleEvent = (client as unknown as { handleEvent: ReturnType<typeof vi.fn> })
+      .handleEvent;
+
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    sendFrame(ws, 'dd:container_added', { container: { id: 'a' } });
+    sendFrame(ws, 'dd:container_added', { container: { id: 'b' } });
+    // The in-flight sync plus two queued frames fill the limit of three; the next is refused.
+    sendFrame(ws, 'dd:container_added', { container: { id: 'c' } });
+
+    expect(ws.close).toHaveBeenCalledWith(1008, 'state-queue-overflow');
+    expect(JSON.parse(ws.sentMessages.at(-1) as string)).toMatchObject({
+      type: 'error',
+      data: { code: 'state-queue-overflow' },
+    });
+
+    blocked.finish();
+    await settle();
+    expect(handleEvent).not.toHaveBeenCalled();
+  });
+
+  test('a peer that floods ordered frames is cut off at the byte limit', async () => {
+    const { adapter, ws, client } = createAdapter(undefined, {
+      stateFrameBudget: { maxBytes: 1024 },
+    });
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    sendFrame(ws, 'dd:container_sync', { containers: [{ id: 'x'.repeat(2048) }] });
+
+    expect(ws.close).toHaveBeenCalledWith(1008, 'state-queue-overflow');
+    blocked.finish();
+    await settle();
+    expect(
+      (client as unknown as { handleContainerSync: ReturnType<typeof vi.fn> }).handleContainerSync,
+    ).not.toHaveBeenCalled();
+  });
+
+  test('the byte limit counts binary frames the same as text frames', async () => {
+    const { adapter, ws, client } = createAdapter(undefined, {
+      stateFrameBudget: { maxBytes: 1024 },
+    });
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    ws.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({
+          type: 'dd:container_added',
+          data: { container: { id: 'y'.repeat(2048) } },
+        }),
+      ),
+    );
+    expect(ws.close).toHaveBeenCalledWith(1008, 'state-queue-overflow');
+    blocked.finish();
+    await settle();
+  });
+
+  test('one peer over the shared budget does not stop an unrelated peer being served', async () => {
+    const shared = { maxGlobalBytes: 4096 };
+    const hostile = createAdapter(undefined, { stateFrameBudget: shared });
+    const polite = createAdapter({ agentId: 'other' }, { stateFrameBudget: shared });
+    hostile.adapter.activate();
+    polite.adapter.activate();
+    const blocked = blockComponentSync(hostile.client);
+    sendFrame(hostile.ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    sendFrame(hostile.ws, 'dd:container_sync', { containers: [{ id: 'z'.repeat(3000) }] });
+    expect(hostile.ws.close).not.toHaveBeenCalled();
+    sendFrame(hostile.ws, 'dd:container_sync', { containers: [{ id: 'z'.repeat(3000) }] });
+    expect(hostile.ws.close).toHaveBeenCalledWith(1008, 'state-queue-overflow');
+
+    sendFrame(polite.ws, 'dd:container_sync', { containers: [{ id: 'ok' }] });
+    await vi.waitFor(() =>
+      expect(
+        (polite.client as unknown as { handleContainerSync: ReturnType<typeof vi.fn> })
+          .handleContainerSync,
+      ).toHaveBeenCalledOnce(),
+    );
+    expect(polite.ws.close).not.toHaveBeenCalled();
+    blocked.finish();
+    await settle();
+  });
+
+  test('a shared-budget overflow evicts the heaviest holder, not the peer whose frame crossed it', async () => {
+    const shared = { maxBytes: 4096, maxGlobalBytes: 9000 };
+    const hostiles = ['a', 'b', 'c'].map((agentId) =>
+      createAdapter({ agentId: `hostile-${agentId}` }, { stateFrameBudget: shared }),
+    );
+    for (const hostile of hostiles) {
+      hostile.adapter.activate();
+      const blocked = blockComponentSync(hostile.client);
+      sendFrame(hostile.ws, 'dd:component_sync', { watchers: [], triggers: [] });
+      await vi.waitFor(() => expect(blocked.started()).toBe(true));
+      // Each hostile stays under its own cap but together they fill the shared budget.
+      sendFrame(hostile.ws, 'dd:container_sync', { containers: [{ id: 'h'.repeat(2800) }] });
+      expect(hostile.ws.close).not.toHaveBeenCalled();
+    }
+    const polite = createAdapter({ agentId: 'polite' }, { stateFrameBudget: shared });
+    polite.adapter.activate();
+
+    sendFrame(polite.ws, 'dd:container_sync', { containers: [{ id: 'p'.repeat(1000) }] });
+
+    expect(polite.ws.close).not.toHaveBeenCalled();
+    expect(
+      hostiles.filter((hostile) => vi.mocked(hostile.ws.close).mock.calls.length > 0),
+    ).toHaveLength(1);
+    await vi.waitFor(() =>
+      expect(
+        (polite.client as unknown as { handleContainerSync: ReturnType<typeof vi.fn> })
+          .handleContainerSync,
+      ).toHaveBeenCalledOnce(),
+    );
+    for (const hostile of hostiles) {
+      await hostile.adapter.onDisconnect();
+    }
+    await polite.adapter.onDisconnect();
+  });
+
+  test('the peer that crosses the shared budget is cut off when it is itself the heaviest holder', async () => {
+    const shared = { maxGlobalBytes: 6000 };
+    const light = createAdapter({ agentId: 'light' }, { stateFrameBudget: shared });
+    const heavy = createAdapter({ agentId: 'heavy' }, { stateFrameBudget: shared });
+    light.adapter.activate();
+    heavy.adapter.activate();
+    const blockedLight = blockComponentSync(light.client);
+    const blockedHeavy = blockComponentSync(heavy.client);
+    sendFrame(light.ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    sendFrame(heavy.ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blockedLight.started() && blockedHeavy.started()).toBe(true));
+    sendFrame(light.ws, 'dd:container_sync', { containers: [{ id: 'l'.repeat(500) }] });
+    sendFrame(heavy.ws, 'dd:container_sync', { containers: [{ id: 'h'.repeat(3000) }] });
+
+    sendFrame(heavy.ws, 'dd:container_sync', { containers: [{ id: 'h'.repeat(3000) }] });
+
+    expect(heavy.ws.close).toHaveBeenCalledWith(1008, 'state-queue-overflow');
+    expect(light.ws.close).not.toHaveBeenCalled();
+    blockedLight.finish();
+    blockedHeavy.finish();
+    await settle();
+    await light.adapter.onDisconnect();
+  });
+
+  test('the default frame limit tolerates a restart burst of hundreds of queued frames', async () => {
+    const { adapter, ws, client } = createAdapter();
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    for (let i = 0; i < 1000; i += 1) {
+      sendFrame(ws, 'dd:container_updated', { container: { id: `c${i}` } });
+    }
+    expect(ws.close).not.toHaveBeenCalled();
+    expect(DEFAULT_STATE_FRAME_BUDGET.maxFrames).toBeGreaterThanOrEqual(4096);
+    blocked.finish();
+    const handleEvent = (client as unknown as { handleEvent: ReturnType<typeof vi.fn> })
+      .handleEvent;
+    await vi.waitFor(() => expect(handleEvent).toHaveBeenCalledTimes(1000));
+    await adapter.onDisconnect();
+  });
+
+  test('queued frames retain raw bytes, not parsed objects, and are parsed when they reach the head', async () => {
+    const { adapter, ws, client } = createAdapter();
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    sendFrame(ws, 'dd:container_sync', { containers: [{ id: 'queued' }] });
+
+    const held = [
+      ...(adapter as unknown as { pendingStateFrames: Set<Record<string, unknown>> })
+        .pendingStateFrames,
+    ];
+    expect(held).toHaveLength(2);
+    for (const entry of held) {
+      expect(entry).not.toHaveProperty('data');
+    }
+    // The head frame is in flight and has dropped its raw copy; the queued one still holds raw bytes.
+    expect(held[0].raw).toBeUndefined();
+    expect(typeof held[1].raw === 'string' || Buffer.isBuffer(held[1].raw)).toBe(true);
+
+    blocked.finish();
+    const containerSync = (client as unknown as { handleContainerSync: ReturnType<typeof vi.fn> })
+      .handleContainerSync;
+    await vi.waitFor(() => expect(containerSync).toHaveBeenCalledWith([{ id: 'queued' }]));
+    await adapter.onDisconnect();
+  });
+
+  test('a queued frame owns exactly its counted bytes instead of pinning the socket read it arrived in', async () => {
+    const { adapter, ws, client } = createAdapter();
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+
+    // ws hands out a view into the (up to 64 KiB) socket read the frame arrived in.
+    const frame = Buffer.from(
+      JSON.stringify({ type: 'dd:container_removed', data: { id: 'queued' } }),
+    );
+    const socketRead = Buffer.alloc(64 * 1024);
+    frame.copy(socketRead, 1024);
+    const view = socketRead.subarray(1024, 1024 + frame.byteLength);
+    expect(view.buffer.byteLength).toBe(64 * 1024);
+    ws.emit('message', view);
+
+    const held = [
+      ...(adapter as unknown as { pendingStateFrames: Set<Record<string, unknown>> })
+        .pendingStateFrames,
+    ];
+    expect(held).toHaveLength(2);
+    const queued = held[1].raw as Buffer;
+    expect(Buffer.isBuffer(queued)).toBe(true);
+    expect(queued.buffer).not.toBe(socketRead.buffer);
+    expect(queued.buffer.byteLength).toBe(queued.byteLength);
+    expect(queued.byteLength).toBe(held[1].bytes);
+
+    // Mutating the original read must not change what the FIFO later parses.
+    socketRead.fill(0);
+    blocked.finish();
+    const handleEvent = (client as unknown as { handleEvent: ReturnType<typeof vi.fn> })
+      .handleEvent;
+    await vi.waitFor(() => expect(handleEvent).toHaveBeenCalledTimes(1));
+    await adapter.onDisconnect();
+  });
+
+  test('a queued frame does not keep its parsed payload alive while it waits', async () => {
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc') as () => void;
+    const { adapter, ws, client } = createAdapter();
+    adapter.activate();
+    const blocked = blockComponentSync(client);
+    sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+
+    const parsedRefs: WeakRef<object>[] = [];
+    const realParse = JSON.parse;
+    JSON.parse = ((text: string, reviver?: (k: string, v: unknown) => unknown) => {
+      const value = realParse(text, reviver);
+      if (value && typeof value === 'object') {
+        parsedRefs.push(new WeakRef(value));
+      }
+      return value;
+    }) as typeof JSON.parse;
+    try {
+      sendFrame(ws, 'dd:container_sync', { containers: [{ id: 'queued' }] });
+    } finally {
+      JSON.parse = realParse;
+    }
+    expect(parsedRefs.length).toBeGreaterThan(0);
+
+    // WeakRef targets live until the end of the current job, so collect after a macrotask.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    gc();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    gc();
+    expect(parsedRefs.map((ref) => ref.deref())).toEqual(parsedRefs.map(() => undefined));
+
+    blocked.finish();
+    const containerSync = (client as unknown as { handleContainerSync: ReturnType<typeof vi.fn> })
+      .handleContainerSync;
+    await vi.waitFor(() => expect(containerSync).toHaveBeenCalledWith([{ id: 'queued' }]));
+    await adapter.onDisconnect();
+  });
+
+  test('drained frames release their budget so a steady peer is never cut off', async () => {
+    const { adapter, ws, client } = createAdapter(undefined, {
+      stateFrameBudget: { maxFrames: 2 },
+    });
+    adapter.activate();
+    const containerSync = (client as unknown as { handleContainerSync: ReturnType<typeof vi.fn> })
+      .handleContainerSync;
+    for (let i = 0; i < 6; i += 1) {
+      sendFrame(ws, 'dd:container_sync', { containers: [] });
+      await vi.waitFor(() => expect(containerSync).toHaveBeenCalledTimes(i + 1));
+    }
+    expect(ws.close).not.toHaveBeenCalled();
+  });
+
+  test('a disconnect releases the pending budget held by queued frames', async () => {
+    const shared = { maxGlobalBytes: 4096 };
+    const first = createAdapter(undefined, { stateFrameBudget: shared });
+    first.adapter.activate();
+    const blocked = blockComponentSync(first.client);
+    sendFrame(first.ws, 'dd:component_sync', { watchers: [], triggers: [] });
+    await vi.waitFor(() => expect(blocked.started()).toBe(true));
+    sendFrame(first.ws, 'dd:container_sync', { containers: [{ id: 'q'.repeat(3000) }] });
+    await first.adapter.onDisconnect();
+
+    // The queued 3 KB frame is released at disconnect, not when the slow handler finishes.
+    const second = createAdapter({ agentId: 'second' }, { stateFrameBudget: shared });
+    second.adapter.activate();
+    sendFrame(second.ws, 'dd:container_sync', { containers: [{ id: 'r'.repeat(3000) }] });
+    expect(second.ws.close).not.toHaveBeenCalled();
+    blocked.finish();
+    await settle();
+  });
 });

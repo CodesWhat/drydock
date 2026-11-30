@@ -32,8 +32,23 @@ function getLineIndentationAtOffset(text: string, offset: number) {
   return text.slice(lineStart, offset);
 }
 
-function getPreferredChildIndentation(parentIndentation: string) {
-  return `${parentIndentation}  `;
+function getServiceChildIndentation(
+  composeFileText: string,
+  composeDoc: ComposeDocument,
+  serviceValueNode: unknown,
+  serviceIndentation: string,
+) {
+  // Prefer the indentation the file already uses for this service's own keys.
+  if (yaml.isMap(serviceValueNode) && serviceValueNode.items.length > 0) {
+    const firstChildKey = serviceValueNode.items[0].key as { range: number[] };
+    return getLineIndentationAtOffset(composeFileText, firstChildKey.range[0]);
+  }
+  // No children to copy: reuse the step between the services key and its entries.
+  const servicesPair = getMapPairByKey(composeDoc.contents, 'services');
+  const servicesKeyOffset = (servicesPair!.key as { range: number[] }).range[0];
+  const servicesIndentation = getLineIndentationAtOffset(composeFileText, servicesKeyOffset);
+  const step = serviceIndentation.length - servicesIndentation.length;
+  return `${serviceIndentation}${' '.repeat(Math.max(step, 1))}`;
 }
 
 function getMapPairByKey(
@@ -118,7 +133,12 @@ function buildComposeServiceImageTextEdit(
 
   const serviceKeyOffset = servicePair.key!.range![0];
   const serviceIndentation = getLineIndentationAtOffset(composeFileText, serviceKeyOffset);
-  const imageIndentation = getPreferredChildIndentation(serviceIndentation);
+  const imageIndentation = getServiceChildIndentation(
+    composeFileText,
+    composeDoc,
+    serviceValueNode,
+    serviceIndentation,
+  );
   const lineBreakOffset = composeFileText.indexOf('\n', serviceKeyOffset);
 
   if (lineBreakOffset >= 0) {
@@ -171,6 +191,31 @@ export function updateComposeServiceImageInText(
     newImage,
   );
   return applyComposeTextEdits(composeFileText, [composeTextEdit]);
+}
+
+/**
+ * The literal `image` value of one compose service, or undefined when the
+ * service is missing, is not a map or has no scalar image.
+ */
+export function getComposeServiceImageFromText(
+  composeFileText: string,
+  serviceName: string,
+  composeDoc: ComposeDocument | null = null,
+): string | undefined {
+  const doc = composeDoc || parseComposeDocument(composeFileText);
+  const servicesNode = doc.get('services', true);
+  if (!yaml.isMap(servicesNode)) {
+    return undefined;
+  }
+  const serviceValueNode = getMapPairByKey(servicesNode, serviceName)?.value;
+  if (!yaml.isMap(serviceValueNode)) {
+    return undefined;
+  }
+  const imageValueNode = getMapPairByKey(serviceValueNode, 'image')?.value;
+  if (!yaml.isScalar(imageValueNode) || typeof imageValueNode.value !== 'string') {
+    return undefined;
+  }
+  return imageValueNode.value;
 }
 
 export function updateComposeServiceImagesInText(

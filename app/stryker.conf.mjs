@@ -21,6 +21,10 @@ const config = {
   // same mutation score, far less wall-clock time. Coverage is collected
   // via Stryker's own instrumentation, independent of the vitest provider.
   coverageAnalysis: 'perTest',
+  // The initial (dry) run executes the whole suite under instrumentation with per-test coverage.
+  // The auth shard overran Stryker's 5 minute default ("Initial test run timed out!") and took
+  // the shard down with it, so give every shard the same headroom the 360 minute job has.
+  dryRunTimeoutMinutes: 20,
   reporters: [
     'clear-text',
     'progress',

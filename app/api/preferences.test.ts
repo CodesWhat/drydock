@@ -1,12 +1,13 @@
-import { readFileSync } from 'node:fs';
 import { createMockResponse } from '../test/helpers.js';
+import { readWorkspaceFile } from '../test/workspace-file.js';
 import { openApiPaths } from './openapi/paths/index.js';
 import { validateOpenApiJsonResponse } from './openapi-contract.js';
 
-const { router, getStored, replaceStored, broadcast } = vi.hoisted(() => ({
+const { router, getStored, replaceStored, getRevision, broadcast } = vi.hoisted(() => ({
   router: { use: vi.fn(), get: vi.fn(), patch: vi.fn() },
   getStored: vi.fn(),
   replaceStored: vi.fn(),
+  getRevision: vi.fn(),
   broadcast: vi.fn(),
 }));
 
@@ -15,6 +16,7 @@ vi.mock('nocache', () => ({ default: vi.fn(() => 'nocache') }));
 vi.mock('../store/ui-preferences', () => ({
   getPreferences: getStored,
   replacePreferences: replaceStored,
+  getRevision,
 }));
 vi.mock('./sse', () => ({ broadcastPreferencesUpdated: broadcast }));
 vi.mock('../log/index.js', () => ({
@@ -30,6 +32,7 @@ const record = {
   schemaVersion: 11,
   preferences: { sync: { enabled: true } },
   updatedAt: '2026-07-11T12:00:00.000Z',
+  revision: 3,
 };
 
 function handler(method: 'get' | 'patch') {
@@ -80,6 +83,7 @@ describe('preferences router', () => {
       schemaVersion: null,
       preferences: null,
       updatedAt: null,
+      revision: 0,
     });
     assertContract('get', res);
   });
@@ -95,14 +99,86 @@ describe('preferences router', () => {
     expect(getStored).not.toHaveBeenCalled();
   });
 
+  it.each([{ scopes: ['read'] }, { scopes: ['read', 'admin'] }])(
+    'does not let an API key named after a user read that user record',
+    ({ scopes }) => {
+      const res = createMockResponse();
+      handler('get')(
+        {
+          principal: {
+            kind: 'api-key',
+            username: 'alice',
+            keyId: 'abc123def456',
+            scopes,
+            parentKeyId: null,
+          },
+        },
+        res,
+      );
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(getStored).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not let an admin API key named after a user replace that user record', () => {
+    const res = createMockResponse();
+    handler('patch')(
+      {
+        principal: {
+          kind: 'api-key',
+          username: 'alice',
+          keyId: 'abc123def456',
+          scopes: ['admin'],
+          parentKeyId: null,
+        },
+        body: { apiVersion: 1, schemaVersion: 11, preferences: { theme: 'pwned' } },
+      },
+      res,
+    );
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(replaceStored).not.toHaveBeenCalled();
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
   it('replaces preferences, broadcasts, and returns an OpenAPI-valid response', () => {
     const res = createMockResponse();
     const body = { apiVersion: 1, schemaVersion: 11, preferences: record.preferences };
     handler('patch')({ principal: { kind: 'basic', username: 'alice' }, body }, res);
-    expect(replaceStored).toHaveBeenCalledWith('alice', 11, record.preferences);
+    expect(replaceStored).toHaveBeenCalledWith('alice', 11, record.preferences, undefined);
     expect(broadcast).toHaveBeenCalledWith();
     expect(res.status).toHaveBeenCalledWith(200);
     assertContract('patch', res);
+  });
+
+  it('passes the client revision to the store', () => {
+    const res = createMockResponse();
+    const body = { apiVersion: 1, schemaVersion: 11, preferences: record.preferences, revision: 3 };
+    handler('patch')({ principal: { kind: 'basic', username: 'alice' }, body }, res);
+    expect(replaceStored).toHaveBeenCalledWith('alice', 11, record.preferences, 3);
+    expect(res.status).toHaveBeenCalledWith(200);
+    assertContract('patch', res);
+  });
+
+  it('returns 409 PREFERENCES_REVISION_STALE without broadcasting when the revision is stale', () => {
+    replaceStored.mockReturnValue(null);
+    getRevision.mockReturnValue(5);
+    const res = createMockResponse();
+    const body = { apiVersion: 1, schemaVersion: 11, preferences: record.preferences, revision: 3 };
+    handler('patch')({ principal: { kind: 'basic', username: 'alice' }, body }, res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'PREFERENCES_REVISION_STALE',
+      currentRevision: 5,
+    });
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  it.each([-1, 1.5, 'x'])('returns 400 for an invalid revision %s', (revision) => {
+    const res = createMockResponse();
+    const body = { apiVersion: 1, schemaVersion: 11, preferences: {}, revision };
+    handler('patch')({ principal: { kind: 'basic', username: 'alice' }, body }, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(replaceStored).not.toHaveBeenCalled();
   });
 
   it('accepts unknown keys inside the opaque preferences blob', () => {
@@ -115,7 +191,7 @@ describe('preferences router', () => {
       },
       res,
     );
-    expect(replaceStored).toHaveBeenCalledWith('alice', 99, preferences);
+    expect(replaceStored).toHaveBeenCalledWith('alice', 99, preferences, undefined);
   });
 
   it('returns 409 for an API version mismatch without writing or broadcasting', () => {
@@ -170,10 +246,7 @@ describe('preferences router', () => {
   });
 
   it('keeps server, client, and OpenAPI preference API versions in lockstep', () => {
-    const clientSource = readFileSync(
-      new URL('../../ui/src/preferences/index.ts', import.meta.url),
-      'utf8',
-    );
+    const clientSource = readWorkspaceFile(import.meta.url, 'ui/src/preferences/index.ts');
     const clientVersion = Number(clientSource.match(/PREFERENCES_API_VERSION\s*=\s*(\d+)/)?.[1]);
     const patch = openApiPaths['/api/v1/preferences'].patch;
     const requestSchema = patch.requestBody.content['application/json'].schema;

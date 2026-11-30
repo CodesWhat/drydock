@@ -15,12 +15,14 @@ const log = logger.child({ component: 'store' });
 
 import { getPortwingAuthorizedKeysPath, getStoreConfiguration } from '../configuration/index.js';
 
+import * as agentEnrollmentCodes from './agent-enrollment-codes.js';
 import * as agentKeys from './agent-keys.js';
 import * as apiKey from './api-key.js';
 import * as app from './app.js';
 import * as approval from './approval.js';
 import * as audit from './audit.js';
 import * as backup from './backup.js';
+import * as channelDigestHistory from './channel-digest-history.js';
 import * as container from './container.js';
 import * as groupPolicy from './group-policy.js';
 import * as labelOverride from './label-override.js';
@@ -29,6 +31,7 @@ import * as nameBindings from './name-bindings.js';
 import * as notification from './notification.js';
 import * as notificationHistory from './notification-history.js';
 import * as notificationOutbox from './notification-outbox.js';
+import * as notificationSilence from './notification-silence.js';
 import * as secrets from './secrets.js';
 import * as sessionStore from './session.js';
 import * as settings from './settings.js';
@@ -234,12 +237,15 @@ function redactStoredRegistryUrlCredentials(): void {
 }
 
 function createCollections(): void {
+  agentEnrollmentCodes.createCollections(sqliteDb as Database);
   agentKeys.createCollections(sqliteDb as Database);
   apiKey.createCollections(sqliteDb as Database);
   app.createCollections(sqliteDb as Database);
   approval.createCollections(sqliteDb as Database);
   audit.createCollections(sqliteDb as Database);
   backup.createCollections(sqliteDb as Database);
+  // COMM-558-HISTORY: digest history behind floating tags, written by the watcher scan.
+  channelDigestHistory.createCollections(sqliteDb as Database);
   // Spec 7.3: every container write reads the group policy cache, so it is loaded before
   // anything below (startup repairs included) can write a container.
   groupPolicy.createCollections(sqliteDb as Database);
@@ -259,6 +265,7 @@ function createCollections(): void {
   notification.createCollections(sqliteDb as Database);
   notificationHistory.createCollections(sqliteDb as Database);
   notificationOutbox.createCollections(sqliteDb as Database);
+  notificationSilence.createCollections(sqliteDb as Database);
   secrets.createCollections(sqliteDb as Database);
   sessionStore.createCollections(sqliteDb as Database);
   totp.createCollections(sqliteDb as Database);

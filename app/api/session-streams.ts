@@ -21,8 +21,14 @@
  * proved, never under the credential, and closed when a password alone stops
  * letting that account in: at once when its factor is activated, and by the
  * same floor for anything that says so only in the store.
+ *
+ * A stream opened with an API key is tracked under the key's id and closed when
+ * the key is revoked, the whole cascade at once. The floor asks the store
+ * whether the key would still authenticate, so a key that expired, or lost a
+ * parent, or lost its record, loses its streams too.
  */
 import logger from '../log/index.js';
+import { isApiKeyLive } from '../store/api-key.js';
 import { getSession } from '../store/session.js';
 import { getErrorMessage } from '../util/error.js';
 import type { AuthenticatedPrincipal } from './principal.js';
@@ -64,6 +70,7 @@ const MAX_UNANSWERED_RECHECKS = 3;
 const closers = new Set<SessionStreamCloser>();
 const streamsBySession: TrackedStreams = new Map();
 const streamsBySubject: TrackedStreams = new Map();
+const streamsByApiKey: TrackedStreams = new Map();
 let recheckTimer: ReturnType<typeof setInterval> | undefined;
 
 function startRecheckingIfNeeded(): void {
@@ -74,16 +81,23 @@ function startRecheckingIfNeeded(): void {
   // of unanswered re-checks is carried into its next run.
   const recheckSessions = createSessionStreamRecheck();
   const recheckSubjects = createRecheck(readLocalSubjectStanding, closeStreamsForLocalSubjects);
+  const recheckApiKeys = createRecheck(readApiKeyStanding, closeStreamsForRevokedApiKeys);
   recheckTimer = setInterval(() => {
     recheckSessions(streamsBySession.keys());
     recheckSubjects(streamsBySubject.keys());
+    recheckApiKeys(streamsByApiKey.keys());
   }, SESSION_RECHECK_INTERVAL_MS);
   // The streams keep the process alive; asking about them must not.
   recheckTimer.unref();
 }
 
 function stopRecheckingIfIdle(): void {
-  if (recheckTimer === undefined || streamsBySession.size > 0 || streamsBySubject.size > 0) {
+  if (
+    recheckTimer === undefined ||
+    streamsBySession.size > 0 ||
+    streamsBySubject.size > 0 ||
+    streamsByApiKey.size > 0
+  ) {
     return;
   }
   clearInterval(recheckTimer);
@@ -140,6 +154,23 @@ export function trackBasicHeaderStream(
   return trackStream(
     streamsBySubject,
     principal?.kind === 'basic' ? principal.identity.subjectId : undefined,
+    close,
+  );
+}
+
+/**
+ * Track one open stream under the API key that authenticated it, so revoking
+ * the key, or anything above it, closes the stream. Any other principal is
+ * left alone.
+ * @returns a function that forgets the stream, to call when it ends by itself
+ */
+export function trackApiKeyStream(
+  principal: AuthenticatedPrincipal | undefined,
+  close: () => void,
+): () => void {
+  return trackStream(
+    streamsByApiKey,
+    principal?.kind === 'api-key' ? principal.keyId : undefined,
     close,
   );
 }
@@ -214,6 +245,18 @@ export function closeStreamsForLocalSubjects(subjectIds: readonly string[]): num
   return closeTrackedStreams(streamsBySubject, new Set(subjectIds));
 }
 
+/**
+ * Close every open stream that authenticated with one of these API keys.
+ * Called with the whole cascade a revocation produced, since a child's stream
+ * is as dead as its parent's. Never throws, for the reason
+ * `closeStreamsForRevokedSessions` does not: the key is already revoked and the
+ * caller must still answer.
+ * @returns how many streams were closed
+ */
+export function closeStreamsForRevokedApiKeys(revokedKeyIds: readonly string[]): number {
+  return closeTrackedStreams(streamsByApiKey, new Set(revokedKeyIds));
+}
+
 /** The user a stored session payload holds, or undefined when it holds none or does not parse. */
 function readStoredUser(data: string): unknown {
   try {
@@ -267,6 +310,23 @@ function readLocalSubjectStanding(subjectId: string): Standing {
     logger
       .child({ component: 'api.session-streams' })
       .warn(`Unable to read an account to re-check its streams (${getErrorMessage(error)})`);
+    return 'unanswered';
+  }
+}
+
+/**
+ * Would a request carrying this key still be let in? The store's answer to the
+ * checks authentication makes after the secret: revoked, expired, a parent that
+ * is neither. A store that cannot answer is `unanswered`, not `ended`. The key
+ * id is not logged: it names a credential record.
+ */
+function readApiKeyStanding(keyId: string, now: number): Standing {
+  try {
+    return isApiKeyLive(keyId, new Date(now)) ? 'live' : 'ended';
+  } catch (error: unknown) {
+    logger
+      .child({ component: 'api.session-streams' })
+      .warn(`Unable to read an API key to re-check its streams (${getErrorMessage(error)})`);
     return 'unanswered';
   }
 }

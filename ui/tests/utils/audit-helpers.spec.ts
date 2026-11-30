@@ -1,6 +1,7 @@
 import {
   actionIcon,
   actionLabel,
+  auditDateBound,
   formatAbsoluteTime,
   imageAge,
   statusBg,
@@ -11,6 +12,40 @@ import {
 } from '@/utils/audit-helpers';
 
 describe('audit-helpers', () => {
+  describe('auditDateBound', () => {
+    it('starts a from date at local midnight', () => {
+      expect(auditDateBound('2026-11-29', 'from')).toBe(
+        new Date(2026, 10, 29, 0, 0, 0, 0).toISOString(),
+      );
+    });
+
+    it('ends a to date at the last local millisecond of the day', () => {
+      expect(auditDateBound('2026-11-29', 'to')).toBe(
+        new Date(2026, 10, 29, 23, 59, 59, 999).toISOString(),
+      );
+    });
+
+    it('covers a whole local day from one end to the other', () => {
+      const from = Date.parse(auditDateBound('2026-06-15', 'from') as string);
+      const to = Date.parse(auditDateBound('2026-06-15', 'to') as string);
+      // 24 hours less a millisecond, give or take a DST shift of an hour.
+      expect(Math.abs(to - from - (24 * 60 * 60 * 1000 - 1))).toBeLessThanOrEqual(60 * 60 * 1000);
+    });
+
+    it.each([
+      '',
+      'yesterday',
+      '2026-1-5',
+      '2026-11-29T10:00',
+      '2026-02-31',
+      '2026-13-01',
+      '2026-00-10',
+    ])('rejects %j as a date', (value) => {
+      expect(auditDateBound(value, 'from')).toBeUndefined();
+      expect(auditDateBound(value, 'to')).toBeUndefined();
+    });
+  });
+
   describe('statusColor', () => {
     it('returns success color', () => {
       expect(statusColor('success')).toBe('var(--dd-success)');
@@ -110,6 +145,10 @@ describe('audit-helpers', () => {
       ['notification-delivery-failed', 'xmark'],
       ['security-alert', 'security'],
       ['agent-disconnect', 'network'],
+      ['container-stopped', 'stop'],
+      ['container-exited', 'xmark'],
+      ['container-oom-killed', 'xmark'],
+      ['container-restart-loop', 'restart'],
       ['rollback', 'restart'],
       ['auto-rollback', 'restart'],
       ['container-start', 'play'],

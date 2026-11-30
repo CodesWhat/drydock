@@ -4,6 +4,7 @@ import {
   referenceTargetsRegistry,
   registryComponentServesImage,
 } from '../../registries/registry-binding.js';
+import { withTransientScanState } from '../../security/scan-state.js';
 import { getErrorMessage, getErrorStatusCode } from '../../util/error.js';
 
 type RegistryAuth = { username?: string; password?: string };
@@ -53,9 +54,38 @@ const SENSITIVE_KEY_PATTERNS = [
 // credentials that no compound pattern above names (#1523).
 const SENSITIVE_SEGMENT_PATTERNS = ['PASS', 'PAT', 'KEY'];
 
+// `DD_NOTIFICATION_GITLABPIPELINE_<name>_VARIABLES_<variable>`: the provider
+// masks every configured pipeline variable, because they carry deploy keys and
+// registry passwords under names no key rule could guess. The flat env key is
+// the only shape the configuration view and the dump see, so the provider's
+// whole `variables` collection is classified here. The segment right after the
+// provider is the trigger name, which may itself be "variables", so the
+// collection marker is looked for past it, with a variable name after it.
+// Segments follow the trigger loader, which lowercases the key and splits on
+// `_` only. getKeyTokens() also splits on camelCase, so a mixed-case
+// `GitlabPipeline` or `VariAbles` segment would load as a live variable while
+// the tokens read `gitlab`, `pipeline`.
+export function isGitlabPipelineVariableKey(key: string): boolean {
+  const segments = key
+    .toLowerCase()
+    .split('_')
+    .filter((segment) => segment.length > 0);
+  const provider = segments.indexOf('gitlabpipeline');
+  if (provider === -1) {
+    return false;
+  }
+  return segments.some(
+    (segment, index) =>
+      segment === 'variables' && index > provider + 1 && index < segments.length - 1,
+  );
+}
+
 export function isSensitiveKey(key: string): boolean {
   const upper = key.toUpperCase();
   if (SENSITIVE_KEY_PATTERNS.some((pattern) => upper.includes(pattern))) {
+    return true;
+  }
+  if (isGitlabPipelineVariableKey(key)) {
     return true;
   }
   const segments = upper.split('_');
@@ -204,9 +234,12 @@ export function projectLabelOwnedForApi<T>(container: T): T {
     : ({ ...rest, labelOwnedSources: labelOwned.sources } as T);
 }
 
-/** A container as the API serves it: runtime env classified, label-owned state projected. */
+/**
+ * A container as the API serves it: runtime env classified, label-owned state
+ * projected, and the in-memory scanning state overlaid while a scan runs.
+ */
 export function toApiContainer<T>(container: T): T {
-  return projectLabelOwnedForApi(classifyContainerRuntimeEnv(container));
+  return withTransientScanState(projectLabelOwnedForApi(classifyContainerRuntimeEnv(container)));
 }
 
 export function toApiContainers<T>(containers: T): T {
@@ -297,6 +330,8 @@ export async function resolveContainerRegistryAuth(
         );
         return undefined;
       }
+      // Stored registry urls can be agent-reported, so name the real target and
+      // let the registry refuse to hand its credential to an unapproved host.
       return await containerRegistry.getAuthPull({ registryUrl: container.image.registry.url });
     }
   } catch (error: unknown) {

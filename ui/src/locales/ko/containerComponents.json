@@ -157,7 +157,7 @@
       "lastErrorLabel": "마지막 오류:",
       "noUpdateOperations": "아직 기록된 업데이트 작업이 없습니다",
       "skipReleases": "건너뛸 초기 릴리스 수",
-      "skipReleasesHint": "계열마다 처음 N개의 서로 다른 안정 릴리스를 건너뜁니다. 계열은 SemVer 주 버전 또는 CalVer 연월입니다. 0은 이 조건을 끕니다.",
+      "skipReleasesHint": "계열마다 처음 N개의 서로 다른 안정 릴리스를 건너뜁니다. 계열은 SemVer 주 버전 또는 CalVer 연월입니다. 0은 이 조건을 끕니다. :beta처럼 버전이 없는 유동 태그는 대신 Drydock이 해당 태그에서 관찰한 더 새로운 다이제스트를 셉니다.",
       "releaseFallbackDays": "경과 일수 예외 (일)",
       "releaseFallbackHint": "릴리스 정보가 없거나 필요한 수에 미달하면 이 일수가 지난 뒤 허용합니다. 0은 예외를 끕니다. 최소 경과 일수 조건은 계속 적용됩니다.",
       "releasePolicySummary": "계열마다 처음 {count}개 릴리스를 건너뜁니다.",
@@ -457,6 +457,9 @@
     "updateInsight": {
       "tooltip": "새 버전 사용 가능: {tag}. 이 Tag는 고정되어 있어 drydock이 자동으로 업데이트하지 않습니다."
     },
+    "updateCandidates": {
+      "title": "업데이트 유형별 후보"
+    },
     "eligibilityBadges": {
       "securityBlocked": "보안으로 인해 차단됨",
       "rolledBack": "롤백됨",
@@ -481,6 +484,7 @@
       "maturityClockPublished": "후보가 {date}에 게시됨 — {minDays}일 최소 기간까지 {count}일 남음",
       "maturityClockDetected": "후보가 {date}에 감지됨 — {minDays}일 최소 기간까지 {count}일 남음",
       "groupManualOnly": "그룹 정책 '{group}'은(는) 수동 업데이트만 허용합니다. Drydock이 이 업데이트를 자동으로 적용하지 않습니다.",
+      "securityFastLane": "실행 중인 이미지의 치명적 또는 높음 등급 취약점 {count}개를 수정합니다 ({ids}). 일시 중지, 숙성 기간, 유지보수 창 보류는 적용되지 않습니다.",
       "updateAvailableRuleDisabled": "Update Available 알림 규칙이 꺼져 있으며, 이 규칙은 자동 업데이트도 제어합니다. Drydock이 이 업데이트를 자동으로 적용하게 하려면 Settings > Notifications > Update Available에서 켜세요.",
       "updateButton": "지금 업데이트",
       "blockedButton": "업데이트 차단됨",
@@ -527,6 +531,7 @@
         "update-available-rule-disabled": "Update Available 규칙이 꺼져 있습니다",
         "group-notify-only": "그룹이 알림만 허용합니다",
         "group-manual-only": "그룹이 수동 업데이트를 요구합니다",
+        "security-fast-lane": "보안 패스트 레인",
         "dry-run-trigger": "트리거 구성이 드라이런 모드임",
         "maturity-releases-not-reached": "성숙도 정책 대기 중"
       },
@@ -545,7 +550,9 @@
         "editGroupPolicy": "그룹 정책 편집"
       },
       "releaseMaturityCount": "{family} 계열의 안정 릴리스를 기다리는 중입니다. 필요한 이전 릴리스 {required}개 중 {count}개를 확인했습니다.",
-      "releaseMaturityUnavailable": "후보의 릴리스 정보를 확인할 수 없습니다. 자동 업데이트가 보류됩니다."
+      "releaseMaturityUnavailable": "후보의 릴리스 정보를 확인할 수 없습니다. 자동 업데이트가 보류됩니다.",
+      "releaseMaturityChannelCount": "이 태그의 새 다이제스트를 기다리는 중입니다. 실행 중인 것 이후에 {required}개 중 {count}개가 관찰되었습니다.",
+      "releaseMaturityChannelColdStart": "이 컨테이너가 실행 중인 다이제스트를 아직 태그에서 확인하지 못해 더 새로운 다이제스트를 셀 수 없습니다. 자동 업데이트는 보류됩니다."
     },
     "maturityBadge": {
       "new": "{duration} 전에 감지됨"

@@ -424,6 +424,54 @@ describe('findBackendMaturityBlocked', () => {
       ).toBe('Waiting for release data');
     }
   });
+  it('keeps the server message when channel details are incomplete', () => {
+    for (const details of [
+      { source: 'channel', evidenceAvailable: true },
+      { source: 'channel', evidenceAvailable: true, successors: '1', requiredReleases: 3 },
+      { source: 'channel', evidenceAvailable: true, successors: 1, requiredReleases: '3' },
+    ]) {
+      expect(
+        formatReleaseMaturityMessage(
+          makeBlocker({ message: 'Waiting for digests', details }),
+          (key) => key,
+        ),
+      ).toBe('Waiting for digests');
+    }
+  });
+  it('words a channel count from the blocker details without re-deriving it', () => {
+    const t = (key: string, values?: Record<string, string | number>) =>
+      `${key}:${values?.count}/${values?.required}`;
+    expect(
+      formatReleaseMaturityMessage(
+        makeBlocker({
+          details: {
+            source: 'channel',
+            evidenceAvailable: true,
+            coldStart: false,
+            successors: 2,
+            requiredReleases: 3,
+          },
+        }),
+        t,
+      ),
+    ).toBe('containerComponents.updateStatus.releaseMaturityChannelCount:2/3');
+  });
+  it('words a channel cold start as its own state, not as generic missing evidence', () => {
+    expect(
+      formatReleaseMaturityMessage(
+        makeBlocker({
+          details: {
+            source: 'channel',
+            evidenceAvailable: false,
+            coldStart: true,
+            successors: 0,
+            requiredReleases: 3,
+          },
+        }),
+        (key) => key,
+      ),
+    ).toBe('containerComponents.updateStatus.releaseMaturityChannelColdStart');
+  });
   it('recognizes release-count holds and preserves their manual soft bypass on older payloads', () => {
     const blocker = makeBlocker({
       reason: 'maturity-releases-not-reached' as never,

@@ -223,6 +223,8 @@ test('resolveBearerChallengeOptions should use configured service account creden
     method: 'GET',
     url: 'https://us-central1-docker.pkg.dev/v2/token?service=us-central1-docker.pkg.dev&scope=repository%3Aproject%2Frepository%2Fimage%3Apull',
     maxRedirects: 0,
+    maxContentLength: 1048576,
+    timeout: 30000,
     headers: {
       Accept: 'application/json',
       Authorization: `Basic ${expectedBasic}`,

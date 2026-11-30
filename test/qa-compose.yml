@@ -4,7 +4,10 @@ services:
     container_name: drydock-playwright-qa
     user: root
     ports:
-      - "${DD_PLAYWRIGHT_PORT:-3333}:3000"
+      # Loopback only. This controller mounts the Docker socket and can run
+      # manual update actions, so it is never published on the LAN by default.
+      # Set DD_PLAYWRIGHT_BIND to another host address to opt in to remote QA.
+      - "${DD_PLAYWRIGHT_BIND:-127.0.0.1}:${DD_PLAYWRIGHT_PORT:-3333}:3000"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./qa-action-demo-compose.yml:/drydock/qa-action-demo-compose.yml
@@ -42,19 +45,21 @@ services:
       - DD_NOTIFICATION_HTTP_MYWEBHOOK_URL=http://httpbin.org/post
       - DD_NOTIFICATION_HTTP_MYWEBHOOK_METHOD=POST
       - DD_AUTH_BASIC_ADMIN_USER=admin
-      - "DD_AUTH_BASIC_ADMIN_HASH=argon2id$$65536$$3$$4$$zUAK9+ktVWNHyQdv3SaOSgMv3T02F1Zj8D+t1un7D98=$$KEmn6d94w03YxIlw7U7l/ikD9lW+H3IC1N7xbAhOB9yKofA3HoxUBmuvBawvShhv337zDv4+g9hobNWeQEWwkQ=="
+      # Account passwords are random per launch. scripts/qa-credentials.mjs
+      # prints the hashes below and the matching passwords the Playwright suite
+      # reads (DD_QA_ADMIN_PASSWORD, DD_QA_TOTP_PASSWORD):
+      #   eval "$(node scripts/qa-credentials.mjs)"
+      - "DD_AUTH_BASIC_ADMIN_HASH=${DD_QA_ADMIN_HASH:?DD_QA_ADMIN_HASH is unset, load scripts/qa-credentials.mjs output first}"
       # Dedicated account for totp.spec.ts. Enrolling TOTP ends every session of
       # the account, so the spec must never touch admin's shared storageState.
       - DD_AUTH_BASIC_TOTPE2E_USER=totp-e2e
-      - "DD_AUTH_BASIC_TOTPE2E_HASH=argon2id$$19456$$2$$4$$EMmBuKKZakqxY7+rqR9OUega2sAx0gRYszpIan23z5Q=$$NiD24IC9IiuDPwQc2N0fHW55SfftnWRKMGRq38JUDmlvwvqbTE/V9IKT9XAlySvXLGf4EFDgYhpLTVym4idbUg=="
+      - "DD_AUTH_BASIC_TOTPE2E_HASH=${DD_QA_TOTP_HASH:?DD_QA_TOTP_HASH is unset, load scripts/qa-credentials.mjs output first}"
       - DD_AUTH_TOTP_KEYRING__FILE=/config/totp-keyring.json
       - DD_AUTH_TOTP_ACTIVE_KEY_ID=qa-e2e
       # The suite reaches the published port through Docker's bridge, so the socket
       # peer is never loopback and the HTTPS-or-local gate would refuse enrollment.
       # Test-only stack on plain HTTP, so take the operator opt-in.
       - DD_AUTH_TOTP_ALLOWHTTP=true
-      - DD_SERVER_WEBHOOK_ENABLED=true
-      - DD_SERVER_WEBHOOK_TOKEN=test-token-12345
       # The complete Playwright release gate intentionally exercises dozens
       # of authenticated flows and icon loads against one short-lived QA process.
       # Give that synthetic suite its own budgets without changing production defaults.
@@ -227,8 +232,8 @@ services:
     image: portainer/portainer-ce:2.27.5
     container_name: drydock-playwright-portainer
     ports:
-      - "9000:9000"
-      - "9443:9443"
+      - "${DD_PLAYWRIGHT_BIND:-127.0.0.1}:9000:9000"
+      - "${DD_PLAYWRIGHT_BIND:-127.0.0.1}:9443:9443"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - portainer_data:/data

@@ -23,6 +23,8 @@ Lifecycle hooks let you run shell commands before or after a container is update
 | `dd.hook.pre.abort` | boolean | `true` | Abort the update if the pre-hook exits with a non-zero code |
 | `dd.hook.timeout` | number (ms) | `60000` | Maximum execution time for each hook |
 
+<Callout type="info">Containers owned by an agent, including Portwing controller-transport hosts, never run hook commands on the controller: their `dd.hook.pre` and `dd.hook.post` labels are ignored and the audit log records `hook-label-ignored` with the label names. To use hooks for those hosts, run them from a Drydock agent on that host. A watcher pointed at a remote Docker daemon with `DD_WATCHER_<name>_HOST=tcp://...` is not agent-owned, so its containers still run hooks as processes on the Drydock host.</Callout>
+
 <Callout type="warn">Legacy `wud.hook.*` labels are ignored as of v1.6. Rename them to `dd.hook.*` before upgrading, or use `node dist/index.js config migrate` to rewrite compose files.</Callout>
 
 ## Hook enablement and allowlist

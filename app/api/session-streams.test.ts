@@ -4,12 +4,14 @@ const {
   mockCheckSessionIdentity,
   mockIsSecondFactorRequired,
   mockListOrphanedFactors,
+  mockIsApiKeyLive,
 } = vi.hoisted(() => ({
   mockWarn: vi.fn(),
   mockGetSession: vi.fn(),
   mockCheckSessionIdentity: vi.fn(),
   mockIsSecondFactorRequired: vi.fn(),
   mockListOrphanedFactors: vi.fn(),
+  mockIsApiKeyLive: vi.fn(),
 }));
 
 vi.mock('../log/index.js', () => ({ default: { child: () => ({ warn: mockWarn }) } }));
@@ -18,14 +20,17 @@ vi.mock('./totp-identity.js', () => ({
   checkSessionIdentity: mockCheckSessionIdentity,
   isSecondFactorRequired: mockIsSecondFactorRequired,
 }));
+vi.mock('../store/api-key.js', () => ({ isApiKeyLive: mockIsApiKeyLive }));
 vi.mock('./totp-orphans.js', () => ({ listOrphanedFactors: mockListOrphanedFactors }));
 
 type SessionStreams = typeof import('./session-streams.js');
 
+let closeStreamsForRevokedApiKeys: SessionStreams['closeStreamsForRevokedApiKeys'];
 let closeStreamsForLocalSubjects: SessionStreams['closeStreamsForLocalSubjects'];
 let closeStreamsForRevokedSessions: SessionStreams['closeStreamsForRevokedSessions'];
 let createSessionStreamRecheck: SessionStreams['createSessionStreamRecheck'];
 let registerSessionStreamCloser: SessionStreams['registerSessionStreamCloser'];
+let trackApiKeyStream: SessionStreams['trackApiKeyStream'];
 let trackBasicHeaderStream: SessionStreams['trackBasicHeaderStream'];
 let trackSessionSocket: SessionStreams['trackSessionSocket'];
 let trackSessionStream: SessionStreams['trackSessionStream'];
@@ -36,10 +41,12 @@ beforeEach(async () => {
   vi.resetModules();
   mockWarn.mockClear();
   ({
+    closeStreamsForRevokedApiKeys,
     closeStreamsForLocalSubjects,
     closeStreamsForRevokedSessions,
     createSessionStreamRecheck,
     registerSessionStreamCloser,
+    trackApiKeyStream,
     trackBasicHeaderStream,
     trackSessionSocket,
     trackSessionStream,
@@ -700,6 +707,138 @@ describe('streams an Authorization: Basic header opened', () => {
       expect(mockGetSession).not.toHaveBeenCalled();
 
       forgetHeader();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+});
+
+describe('streams an API key opened', () => {
+  const RECHECK_INTERVAL_MS = 15_000;
+
+  const keyPrincipal = (keyId: string) =>
+    ({
+      kind: 'api-key',
+      username: 'ci',
+      keyId,
+      scopes: ['read'],
+      parentKeyId: null,
+    }) as const;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mockIsApiKeyLive.mockReset();
+    mockIsApiKeyLive.mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('are closed when their key is revoked, and no other key’s', () => {
+    const mine = vi.fn();
+    const alsoMine = vi.fn();
+    const theirs = vi.fn();
+    trackApiKeyStream(keyPrincipal('key-a'), mine);
+    trackApiKeyStream(keyPrincipal('key-a'), alsoMine);
+    const forgetTheirs = trackApiKeyStream(keyPrincipal('key-b'), theirs);
+
+    expect(closeStreamsForRevokedApiKeys(['key-a'])).toBe(2);
+
+    expect(mine).toHaveBeenCalledTimes(1);
+    expect(alsoMine).toHaveBeenCalledTimes(1);
+    expect(theirs).not.toHaveBeenCalled();
+    expect(closeStreamsForRevokedApiKeys(['key-a'])).toBe(0);
+    forgetTheirs();
+  });
+
+  test('an empty revocation closes nothing', () => {
+    const close = vi.fn();
+    const forget = trackApiKeyStream(keyPrincipal('key-a'), close);
+
+    expect(closeStreamsForRevokedApiKeys([])).toBe(0);
+    expect(close).not.toHaveBeenCalled();
+    forget();
+  });
+
+  test('only an API key principal is tracked', () => {
+    const close = vi.fn();
+    trackApiKeyStream({ kind: 'session', username: 'alice' } as never, close);
+    trackApiKeyStream(undefined, close);
+
+    expect(closeStreamsForRevokedApiKeys(['alice', 'undefined'])).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('a stream that ended on its own is forgotten', () => {
+    const close = vi.fn();
+    const forget = trackApiKeyStream(keyPrincipal('key-a'), close);
+    forget();
+
+    expect(closeStreamsForRevokedApiKeys(['key-a'])).toBe(0);
+    expect(close).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('one stream failing to close is logged without the key, and the rest still close', () => {
+    const broken = vi.fn(() => {
+      throw new Error('boom');
+    });
+    const fine = vi.fn();
+    trackApiKeyStream(keyPrincipal('key-secret-id'), broken);
+    trackApiKeyStream(keyPrincipal('key-secret-id'), fine);
+
+    expect(closeStreamsForRevokedApiKeys(['key-secret-id'])).toBe(1);
+
+    expect(fine).toHaveBeenCalledTimes(1);
+    expect(mockWarn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mockWarn.mock.calls)).not.toContain('key-secret-id');
+  });
+
+  describe('are asked about again, like every other stream', () => {
+    test('a key that is still live keeps its streams', () => {
+      const close = vi.fn();
+      trackApiKeyStream(keyPrincipal('key-a'), close);
+
+      vi.advanceTimersByTime(RECHECK_INTERVAL_MS * 3);
+
+      expect(mockIsApiKeyLive).toHaveBeenCalledWith('key-a', expect.any(Date));
+      expect(close).not.toHaveBeenCalled();
+    });
+
+    test('a key that expired or lost its row with nothing saying so loses its streams, and no other', () => {
+      const expired = vi.fn();
+      const live = vi.fn();
+      trackApiKeyStream(keyPrincipal('key-expired'), expired);
+      trackApiKeyStream(keyPrincipal('key-live'), live);
+      mockIsApiKeyLive.mockImplementation((keyId: string) => keyId !== 'key-expired');
+
+      vi.advanceTimersByTime(RECHECK_INTERVAL_MS);
+
+      expect(expired).toHaveBeenCalledTimes(1);
+      expect(live).not.toHaveBeenCalled();
+    });
+
+    test('a store that cannot answer is waited out, then the streams close on the fourth re-check', () => {
+      const close = vi.fn();
+      trackApiKeyStream(keyPrincipal('key-a'), close);
+      mockIsApiKeyLive.mockImplementation(() => {
+        throw new Error('database is locked');
+      });
+
+      vi.advanceTimersByTime(RECHECK_INTERVAL_MS * 3);
+      expect(close).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(RECHECK_INTERVAL_MS);
+
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(mockWarn.mock.calls)).not.toContain('key-a');
+    });
+
+    test('the asking stops when the last stream goes', () => {
+      const forget = trackApiKeyStream(keyPrincipal('key-a'), vi.fn());
+      expect(vi.getTimerCount()).toBe(1);
+
+      forget();
+
       expect(vi.getTimerCount()).toBe(0);
     });
   });

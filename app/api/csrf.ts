@@ -1,8 +1,12 @@
 import type { NextFunction, Request, Response } from 'express';
+import { recordAuthzDenial } from './authz-denial.js';
 import { sendErrorResponse } from './error-response.js';
+import type { PrincipalCarrier } from './principal.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
 
+/** The scope label a refused same-origin check carries in the audit row and the denial metric. */
+const CSRF_DENIAL_SCOPE = 'csrf';
 const CSRF_FAILED_MESSAGE = 'CSRF validation failed';
 const CSRF_REVERSE_PROXY_MESSAGE =
   'CSRF validation failed. If Drydock is behind a reverse proxy that terminates TLS, ' +
@@ -86,6 +90,12 @@ function isSessionCookieRequest(req: Request): boolean {
   return typeof cookieHeader === 'string' && cookieHeader.trim() !== '';
 }
 
+// Presence is judged on the raw headers, never on whether they parse, so an empty,
+// malformed or `null` Origin cannot masquerade as a header-free CLI request.
+function hasBrowserOriginMetadata(req: Request): boolean {
+  return ['origin', 'referer', 'sec-fetch-site'].some((name) => req.get(name) !== undefined);
+}
+
 function isCrossSiteFetch(req: Request): boolean {
   const secFetchSite = req.get('sec-fetch-site');
   return typeof secFetchSite === 'string' && secFetchSite.trim().toLowerCase() === 'cross-site';
@@ -106,19 +116,31 @@ function isLikelyReverseProxyMismatch(req: Request): boolean {
 }
 
 /**
- * Enforce same-origin checks for cookie-authenticated state-changing requests.
+ * Enforce same-origin checks for browser-originated state-changing requests.
+ *
+ * Cookie-authenticated requests always need a matching origin. Cookie-free
+ * requests (anonymous-auth installs, where the browser sends no session
+ * cookie) get the same check whenever they carry Origin, Referer or
+ * Sec-Fetch-Site, so a hostile page cannot fire body-less POSTs at the API.
+ * Only requests with none of those headers (CLI and integration clients) pass.
  */
 export function requireSameOriginForMutations(
   req: Request,
   res: Response,
   next: NextFunction,
 ): void {
-  if (!isUnsafeMethod(req.method) || !isSessionCookieRequest(req)) {
+  if (!isUnsafeMethod(req.method)) {
+    next();
+    return;
+  }
+
+  if (!isSessionCookieRequest(req) && !hasBrowserOriginMetadata(req)) {
     next();
     return;
   }
 
   if (isCrossSiteFetch(req)) {
+    recordAuthzDenial(req as PrincipalCarrier, { scope: CSRF_DENIAL_SCOPE });
     sendErrorResponse(res, 403, CSRF_FAILED_MESSAGE);
     return;
   }
@@ -127,6 +149,7 @@ export function requireSameOriginForMutations(
   const requestOrigin = getRequestOrigin(req);
 
   if (!expectedOrigin || !requestOrigin || requestOrigin !== expectedOrigin) {
+    recordAuthzDenial(req as PrincipalCarrier, { scope: CSRF_DENIAL_SCOPE });
     sendErrorResponse(
       res,
       403,

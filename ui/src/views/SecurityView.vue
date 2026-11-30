@@ -243,6 +243,7 @@ const {
   filteredSummaries,
   clearSecFilters,
   fetchVulnerabilities,
+  scanFailures,
 } = useVulnerabilities({
   securitySortField,
   securitySortAsc,
@@ -622,6 +623,19 @@ onUnmounted(() => {
            class="mb-3 px-3 py-2 text-2xs-plus dd-rounded"
            :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
         {{ error }}
+      </div>
+
+      <div v-if="scanFailures.length > 0"
+           role="alert"
+           data-test="scan-failures"
+           class="mb-3 px-3 py-2 text-2xs-plus dd-rounded space-y-1"
+           :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
+        <div class="font-semibold">{{ t('securityView.scanFailures.title') }}</div>
+        <ul class="space-y-0.5">
+          <li v-for="failure in scanFailures" :key="`${failure.image}|${failure.error}`" class="min-w-0 break-words">
+            <span class="font-mono">{{ failure.image }}</span>: {{ failure.error }}
+          </li>
+        </ul>
       </div>
 
       <div v-if="runtimeError"

@@ -17,7 +17,7 @@ vi.mock('../../../release-notes/index.js', () => ({
 }));
 vi.mock('dockerode');
 vi.mock('node-cron');
-vi.mock('just-debounce');
+vi.mock('../../../util/debounce.js');
 vi.mock('../../../event');
 vi.mock('../../../store/container');
 vi.mock('../../../model/container');
@@ -59,7 +59,7 @@ describe('Docker Watcher', () => {
     // created. These are the same instances that production code sees.
     hRegistry = await import('../../../registry/index.js');
     hMockTag = await import('../../../tag/index.js');
-    hMockParse = (await import('parse-docker-image-name')).default;
+    hMockParse = (await import('../../../util/parse-image-name.js')).default;
   });
 
   /** Set registry state on the helper-scoped mock (used by production code). */
@@ -86,10 +86,10 @@ describe('Docker Watcher', () => {
       const logChild = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
       const result = await docker.findNewVersion(container, logChild);
       expect(logChild.warn).toHaveBeenCalledWith(expect.stringContaining('Invalid regex pattern'));
-      // An invalid includeTags regex compiles to null, so no filter is applied and 2.0.0
-      // stays a candidate. This used to read 1.0.0 only because the mocked tag.isGreater
-      // was false; isGreaterCandidateTag now orders numerically before consulting it.
-      expect(result.tag).toBe('2.0.0');
+      // An invalid includeTags regex fails closed: no candidates, and the lookup error
+      // names the bad pattern.
+      expect(result.tag).toBe('1.0.0');
+      expect(result.lookupError).toContain('Tag include filter "[invalid" is invalid');
     });
 
     test('should warn when excludeTags regex is invalid', async () => {

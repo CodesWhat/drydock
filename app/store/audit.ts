@@ -14,11 +14,23 @@
  * background regardless of insert volume.
  */
 import crypto from 'node:crypto';
+import logger from '../log/index.js';
 import type { AuditEntry } from '../model/audit.js';
 import { daysToMs } from '../model/maturity-policy.js';
+import { getAuditActor, getAuditActorRole, noteAuditErrorRow } from './audit-actor.js';
+import { resolveAuditDateRange } from './audit-range.js';
+import {
+  DEFAULT_AUDIT_RETENTION_DAYS,
+  getAuditRetentionDays,
+  MAX_AUDIT_RETENTION_DAYS,
+  readAuditRetention,
+} from './audit-retention.js';
 import type { Database, Row, SqlBinding } from './db/driver.js';
 
-const AUDIT_RETENTION_DAYS = 30;
+const log = logger.child({ component: 'store.audit' });
+
+/** Query value that selects rows with no human or key behind them. */
+const SYSTEM_ACTOR = 'system';
 const AUDIT_PRUNE_INSERT_INTERVAL = 100;
 const AUDIT_PRUNE_TIMER_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -30,6 +42,7 @@ type GetAuditEntriesQuery = {
   action?: string;
   actions?: string[];
   container?: string;
+  actor?: string;
   from?: string;
   to?: string;
   skip?: number;
@@ -39,17 +52,6 @@ type GetAuditEntriesQuery = {
 function toTimestampMs(timestamp: string): number {
   const parsed = Date.parse(timestamp);
   return Number.isNaN(parsed) ? 0 : parsed;
-}
-
-function parseQueryTimestamp(value?: string): number | undefined {
-  if (!value) {
-    return undefined;
-  }
-  return Date.parse(value);
-}
-
-function hasInvalidDateRange(fromDate?: number, toDate?: number): boolean {
-  return Number.isNaN(fromDate) || Number.isNaN(toDate);
 }
 
 function optionalString(value: unknown): string | undefined {
@@ -71,6 +73,8 @@ function rowToEntry(row: Row): AuditEntry {
     triggerName: optionalString(row.trigger_name),
     status: row.status as AuditEntry['status'],
     details: optionalString(row.details),
+    actor: optionalString(row.actor),
+    actorRole: optionalString(row.actor_role),
   };
 }
 
@@ -100,6 +104,13 @@ function buildWhereClause(
     conditions.push('container_name = ?');
     params.push(query.container);
   }
+  if (query.actor === SYSTEM_ACTOR) {
+    conditions.push('(actor IS NULL OR actor = ?)');
+    params.push(SYSTEM_ACTOR);
+  } else if (query.actor) {
+    conditions.push('actor = ?');
+    params.push(query.actor);
+  }
   if (fromDate !== undefined) {
     conditions.push('timestamp_ms >= ?');
     params.push(fromDate);
@@ -125,7 +136,7 @@ function stopPeriodicPruneTimer() {
 function startPeriodicPruneTimer() {
   stopPeriodicPruneTimer();
   auditPruneTimer = setInterval(() => {
-    pruneOldEntries(AUDIT_RETENTION_DAYS);
+    pruneOldEntries(getAuditRetentionDays());
     auditInsertsSincePrune = 0;
   }, AUDIT_PRUNE_TIMER_INTERVAL_MS);
 
@@ -143,7 +154,12 @@ function startPeriodicPruneTimer() {
 export function createCollections(database: Database): void {
   db = database;
   auditInsertsSincePrune = 0;
-  pruneOldEntries(AUDIT_RETENTION_DAYS);
+  if (readAuditRetention().invalid) {
+    log.warn(
+      `Invalid DD_AUDIT_RETENTION_DAYS value; expected a whole number of days from 1 to ${MAX_AUDIT_RETENTION_DAYS}, using ${DEFAULT_AUDIT_RETENTION_DAYS}`,
+    );
+  }
+  pruneOldEntries(getAuditRetentionDays());
   startPeriodicPruneTimer();
 }
 
@@ -153,17 +169,24 @@ export function createCollections(database: Database): void {
  */
 export function insertAudit(entry: AuditEntry): AuditEntry {
   const timestamp = entry.timestamp || new Date().toISOString();
+  const actor = entry.actor ?? getAuditActor();
+  // The bound role belongs to the bound actor. An entry that names its own actor
+  // (a login, before any principal exists) never inherits someone else's role.
+  const actorRole =
+    entry.actorRole ?? (entry.actor === undefined ? getAuditActorRole() : undefined);
   const entryToSave: AuditEntry = {
     ...entry,
     id: entry.id || crypto.randomUUID(),
     timestamp,
+    ...(actor !== undefined ? { actor } : {}),
+    ...(actorRole !== undefined ? { actorRole } : {}),
   };
 
   if (db) {
     db.prepare(
       `INSERT INTO audit
-         (id, timestamp, timestamp_ms, action, container_name, container_identity_key, container_image, from_version, to_version, update_kind, semver_diff, trigger_name, status, details)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, timestamp, timestamp_ms, action, container_name, container_identity_key, container_image, from_version, to_version, update_kind, semver_diff, trigger_name, status, details, actor, actor_role)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       entryToSave.id,
       entryToSave.timestamp,
@@ -179,10 +202,15 @@ export function insertAudit(entry: AuditEntry): AuditEntry {
       entryToSave.triggerName ?? null,
       entryToSave.status,
       entryToSave.details ?? null,
+      entryToSave.actor ?? null,
+      entryToSave.actorRole ?? null,
     );
+    if (entryToSave.status === 'error') {
+      noteAuditErrorRow();
+    }
     auditInsertsSincePrune += 1;
     if (auditInsertsSincePrune >= AUDIT_PRUNE_INSERT_INTERVAL) {
-      pruneOldEntries(AUDIT_RETENTION_DAYS);
+      pruneOldEntries(getAuditRetentionDays());
       auditInsertsSincePrune = 0;
     }
   }
@@ -202,13 +230,12 @@ export function getAuditEntries(query: GetAuditEntriesQuery = {}): {
     return { entries: [], total: 0 };
   }
 
-  const fromDate = parseQueryTimestamp(query.from);
-  const toDate = parseQueryTimestamp(query.to);
-  if (hasInvalidDateRange(fromDate, toDate)) {
+  const range = resolveAuditDateRange(query.from, query.to);
+  if (range.error) {
     return { entries: [], total: 0 };
   }
 
-  const { clause, params } = buildWhereClause(query, fromDate, toDate);
+  const { clause, params } = buildWhereClause(query, range.fromMs, range.toMs);
   // COUNT(*) always returns exactly one row with a numeric count, even when
   // nothing matches, so there is no undefined-row or nullish-count case to
   // fall back from.

@@ -157,7 +157,7 @@
       "lastErrorLabel": "Dernière erreur :",
       "noUpdateOperations": "Aucune opération de mise à jour enregistrée pour le moment",
       "skipReleases": "Versions initiales à ignorer",
-      "skipReleasesHint": "Ignore les N premières versions stables distinctes de chaque famille : version majeure SemVer ou mois CalVer. 0 désactive ce filtre.",
+      "skipReleasesHint": "Ignore les N premières versions stables distinctes de chaque famille : version majeure SemVer ou mois CalVer. 0 désactive ce filtre. Pour un tag flottant sans version, comme :beta, ce sont les nouveaux digests observés par Drydock sur ce tag qui sont comptés.",
       "releaseFallbackDays": "Exception selon l’âge (jours)",
       "releaseFallbackHint": "Autorise la mise à jour après ce nombre de jours si les données de version manquent ou si le nombre requis n’est pas atteint. 0 désactive cette exception. L’âge minimum reste applicable.",
       "releasePolicySummary": "Ignorer les {count} premières versions de chaque famille.",
@@ -457,6 +457,9 @@
     "updateInsight": {
       "tooltip": "Nouvelle version disponible : {tag}. Ce Tag est épinglé, drydock ne le met pas à jour automatiquement."
     },
+    "updateCandidates": {
+      "title": "Candidats par type de mise à jour"
+    },
     "eligibilityBadges": {
       "securityBlocked": "Bloqué par sécurité",
       "rolledBack": "Rollback effectué",
@@ -481,6 +484,7 @@
       "maturityClockPublished": "Candidat publié le {date} — encore {count} jour avant le minimum de {minDays} jours | Candidat publié le {date} — encore {count} jours avant le minimum de {minDays} jours",
       "maturityClockDetected": "Candidat détecté le {date} — encore {count} jour avant le minimum de {minDays} jours | Candidat détecté le {date} — encore {count} jours avant le minimum de {minDays} jours",
       "groupManualOnly": "La politique du groupe '{group}' n'autorise que les mises à jour manuelles. Drydock n'appliquera pas celle-ci automatiquement.",
+      "securityFastLane": "Corrige {count} vulnérabilités critiques ou élevées de l'image en cours d'exécution ({ids}). Le report, la maturité et la fenêtre de maintenance ne s'appliquent pas.",
       "updateAvailableRuleDisabled": "La règle de notification Update Available est désactivée et elle contrôle aussi les mises à jour automatiques. Activez-la dans Settings > Notifications > Update Available pour que Drydock applique cette mise à jour automatiquement.",
       "updateButton": "Mettre à jour maintenant",
       "blockedButton": "Mise à jour bloquée",
@@ -527,6 +531,7 @@
         "update-available-rule-disabled": "La règle Update Available est désactivée",
         "group-notify-only": "Le groupe n'autorise que les notifications",
         "group-manual-only": "Le groupe exige des mises à jour manuelles",
+        "security-fast-lane": "Voie rapide de sécurité",
         "dry-run-trigger": "Configuration du trigger en mode dry-run",
         "maturity-releases-not-reached": "Politique de maturité en attente"
       },
@@ -545,7 +550,9 @@
         "editGroupPolicy": "Modifier la politique de groupe"
       },
       "releaseMaturityCount": "En attente de versions stables dans la famille {family} : {count} versions antérieures sur {required} sont disponibles.",
-      "releaseMaturityUnavailable": "Les données de version de ce candidat sont indisponibles. Les mises à jour automatiques restent en attente."
+      "releaseMaturityUnavailable": "Les données de version de ce candidat sont indisponibles. Les mises à jour automatiques restent en attente.",
+      "releaseMaturityChannelCount": "En attente de nouveaux digests sur ce tag : {count} sur {required} observés depuis celui en cours.",
+      "releaseMaturityChannelColdStart": "Drydock n'a pas encore vu sur son tag le digest utilisé par ce conteneur, les nouveaux digests ne peuvent donc pas être comptés. Les mises à jour automatiques restent en attente."
     },
     "maturityBadge": {
       "new": "Détecté il y a {duration}"

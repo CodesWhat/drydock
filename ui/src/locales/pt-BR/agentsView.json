@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Atualizar agente",
-        "hookLabelsTrusted": "Este agente roda uma versão anterior à 1.7.0 e ainda confia nos rótulos de hook de ciclo de vida embutidos nas imagens. Atualize-o para a 1.7.0 ou posterior."
+        "hookLabelsTrusted": "Este agente roda uma versão anterior à 1.7.0 e ainda confia nos rótulos de hook de ciclo de vida embutidos nas imagens. Atualize-o para a 1.7.0 ou posterior.",
+        "refused": "Recusado"
       }
     },
     "detail": {
@@ -86,6 +87,132 @@
         "dockerSocket": "Socket Docker",
         "lastSeen": "Última atividade",
         "never": "nunca"
+      },
+      "signing": {
+        "title": "Assinatura de requisições",
+        "agentId": "ID do agente",
+        "sourcePin": "Fixado pelo Drydock",
+        "sourceConfig": "Definido pela configuração",
+        "clearButton": "Limpar fixação",
+        "clearHeader": "Limpar a fixação do ID do agente",
+        "clearMessage": "O Drydock vai esquecer o ID de agente fixado para {name} e fixar o agente que responder agora no endereço dele. Faça isso só se você substituiu o agente de propósito.",
+        "cleared": "Fixação removida para {name}.",
+        "clearError": "Não foi possível limpar a fixação do ID do agente",
+        "forbidden": "Só um administrador com uma sessão normal pode limpar uma fixação.",
+        "refused": "O agente recusou a última requisição"
+      }
+    },
+    "edgeKeys": {
+      "toggle": "Chaves de agentes edge",
+      "hide": "Ocultar chaves de agentes edge",
+      "title": "Chaves de agentes edge",
+      "description": "Registre a chave pública de um agente edge do Portwing para que ele possa se conectar a este controlador. Apenas chaves públicas são armazenadas, então nada secreto aparece aqui.",
+      "registerButton": "Registrar chave",
+      "loading": "Carregando chaves...",
+      "empty": "Nenhuma chave de agente edge registrada",
+      "loadError": "Falha ao carregar as chaves de agentes edge",
+      "forbidden": "Gerenciar chaves de agentes edge exige uma sessão de administrador autenticada. Chaves de API e logins de recuperação não conseguem fazer isso.",
+      "registered": "{label} registrada como chave {keyId}.",
+      "revokeButton": "Revogar",
+      "errors": {
+        "register": "Falha ao registrar a chave",
+        "revoke": "Falha ao revogar a chave"
+      },
+      "columns": {
+        "label": "Rótulo",
+        "keyId": "ID da chave",
+        "created": "Criada",
+        "status": "Status"
+      },
+      "status": {
+        "active": "Ativa",
+        "revoked": "Revogada"
+      },
+      "form": {
+        "title": "Registrar uma chave de agente edge",
+        "label": "Rótulo",
+        "labelPlaceholder": "edge-host-01",
+        "pubkey": "Chave pública",
+        "pubkeyPlaceholder": "ed25519 kPGd2xqT8vWzN4cRfYbLmJhQ5sUaE7nVwXyZ0AB1CdE= edge-host-01",
+        "pubkeyHint": "Cole a chave base64 de 44 caracteres ou a linha completa impressa por portwing keygen -pub-from.",
+        "submit": "Registrar",
+        "invalidKey": "A chave pública deve estar em base64 e decodificar para exatamente 32 bytes."
+      },
+      "revoke": {
+        "header": "Revogar chave",
+        "message": "Revogar {label}? O agente é desconectado agora e não poderá se reconectar.",
+        "accept": "Revogar"
+      },
+      "snippet": {
+        "show": "Mostrar trecho do agente",
+        "hide": "Ocultar trecho do agente",
+        "title": "Configuração do agente",
+        "description": "Gere o par de chaves no host do agente com portwing keygen, registre a chave pública aqui e inicie o agente com um destes trechos.",
+        "controllerUrl": "URL do controlador",
+        "agentName": "Nome do agente",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "copy": "Copiar",
+        "copied": "Copiado"
+      }
+    },
+    "enrollment": {
+      "title": "Códigos de registro",
+      "description": "Gere um código de uso único para que um novo agente Portwing crie e registre a própria chave na primeira inicialização. O código é mostrado uma vez e só o hash é armazenado.",
+      "mintButton": "Gerar código",
+      "loading": "Carregando códigos...",
+      "empty": "Nenhum código de registro",
+      "loadError": "Falha ao carregar os códigos de registro",
+      "forbidden": "Gerenciar códigos de registro exige uma sessão de administrador autenticada. Chaves de API e logins de recuperação não conseguem fazer isso.",
+      "errors": {
+        "mint": "Falha ao gerar o código",
+        "revoke": "Falha ao revogar o código"
+      },
+      "columns": {
+        "label": "Rótulo",
+        "codeId": "ID do código",
+        "expires": "Expira",
+        "status": "Status",
+        "usedBy": "Usado por"
+      },
+      "status": {
+        "pending": "Pendente",
+        "consumed": "Usado",
+        "expired": "Expirado",
+        "revoked": "Revogada"
+      },
+      "revokeButton": "Revogar",
+      "form": {
+        "title": "Gerar um código de registro",
+        "label": "Rótulo",
+        "labelPlaceholder": "edge-host-01",
+        "expiry": "Expira após",
+        "expiry1h": "1 hora",
+        "expiry24h": "24 horas",
+        "expiry3d": "3 dias",
+        "expiry7d": "7 dias",
+        "submit": "Gerar"
+      },
+      "reveal": {
+        "title": "Código de registro",
+        "warning": "Copie este código agora. Ele é mostrado uma única vez e não pode ser recuperado depois.",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "dismiss": "Concluído"
+      },
+      "revoke": {
+        "header": "Revogar código",
+        "message": "Revogar {label}? Ele não poderá mais ser usado para registrar um agente.",
+        "accept": "Revogar"
+      },
+      "snippet": {
+        "title": "Configuração do agente com este código",
+        "description": "Inicie o agente com uma destas opções. Ele gera a própria chave na primeira inicialização e a guarda no volume de estado, então não há nada para registrar manualmente.",
+        "controllerUrl": "URL do controlador",
+        "agentName": "Nome do agente",
+        "compose": "Compose",
+        "dockerRun": "docker run",
+        "plaintext": "Esta URL do controlador é de texto simples, então o código trafega sem criptografia. Registrar por ela exige ALLOW_INSECURE_EDGE_URL e ALLOW_INSECURE_ENROLLMENT no agente (já nos trechos) e DD_PORTWING_ALLOW_INSECURE_ENROLLMENT e DD_PORTWING_ALLOW_INSECURE_EDGE_URL neste controlador."
       }
     }
   }

@@ -13,7 +13,7 @@ import * as storeContainer from '../../store/container.js';
 import { markContainerFreshForScheduledPollSkip } from '../../watchers/registry-webhook-fresh.js';
 import { sendErrorResponse } from '../error-response.js';
 import { getFirstHeaderValue } from '../header-value.js';
-import { SESSION_ONLY, scoped } from '../route-scopes.js';
+import { ROLE_FLOOR_EXEMPT, SESSION_ONLY, scoped } from '../route-scopes.js';
 import { parseRegistryWebhookPayload } from './parsers/index.js';
 import { authenticateRegistryWebhook, redactRegistryWebhookPath } from './registry-auth.js';
 import { runRegistryWebhookDispatch } from './registry-dispatch.js';
@@ -95,10 +95,13 @@ async function processRegistryWebhook(req: Request, res: Response, expectedProvi
     return;
   }
 
+  const registryState = registry.getState();
   const dispatchResult = await runRegistryWebhookDispatch({
     references: parseResult.references,
+    provider: parseResult.provider,
+    registries: registryState.registry,
     containers: storeContainer.getContainers({}),
-    watchers: registry.getState().watcher,
+    watchers: registryState.watcher,
     markContainerFresh: markContainerFreshForScheduledPollSkip,
   });
 
@@ -182,8 +185,14 @@ export function init() {
   router.use(webhookLimiter);
   router.use(failedAuthLimiter);
   router.use(nocache());
-  router.post('/', scoped(SESSION_ONLY, handleRegistryWebhook));
-  router.post('/:provider', scoped(SESSION_ONLY, handleProviderRegistryWebhook));
-  router.post('/:provider/:secret', scoped(SESSION_ONLY, handleProviderRegistryWebhook));
+  router.post('/', scoped(SESSION_ONLY, handleRegistryWebhook, { role: ROLE_FLOOR_EXEMPT }));
+  router.post(
+    '/:provider',
+    scoped(SESSION_ONLY, handleProviderRegistryWebhook, { role: ROLE_FLOOR_EXEMPT }),
+  );
+  router.post(
+    '/:provider/:secret',
+    scoped(SESSION_ONLY, handleProviderRegistryWebhook, { role: ROLE_FLOOR_EXEMPT }),
+  );
   return router;
 }
