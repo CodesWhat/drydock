@@ -65,19 +65,36 @@ export function stripUrlCredentials(value: string): string {
 }
 
 /**
- * Return a copy of `value` with userinfo stripped from every string it contains. Anything that
- * is not a string, array or plain object comes back unchanged.
+ * An email address (`name@host`, no scheme, port, password or path). Registry configuration
+ * carries them in fields like a service account's `clientemail`, where the part before the `@` is
+ * an identity to show, not userinfo to strip.
  */
-export function redactUrlCredentialsDeep(value: unknown): unknown {
+const EMAIL_SHAPED_PATTERN = /^[^\s:/\\?#@]+@[^\s:/\\?#@]+$/;
+
+/** Option names that hold a URL or host, where an `@` really does introduce userinfo. */
+const URL_OPTION_NAME_PATTERN = /url|uri|host|endpoint/i;
+
+/**
+ * Return a copy of `value` with userinfo stripped from every string it contains. Anything that
+ * is not a string, array or plain object comes back unchanged. An email-shaped string is kept
+ * unless it sits under an option whose name says it holds a URL or host.
+ */
+export function redactUrlCredentialsDeep(value: unknown, optionName?: string): unknown {
   if (typeof value === 'string') {
+    if (
+      EMAIL_SHAPED_PATTERN.test(value) &&
+      !(optionName !== undefined && URL_OPTION_NAME_PATTERN.test(optionName))
+    ) {
+      return value;
+    }
     return stripUrlCredentials(value);
   }
   if (Array.isArray(value)) {
-    return value.map((entry) => redactUrlCredentialsDeep(entry));
+    return value.map((entry) => redactUrlCredentialsDeep(entry, optionName));
   }
   if (value !== null && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [key, redactUrlCredentialsDeep(entry)]),
+      Object.entries(value).map(([key, entry]) => [key, redactUrlCredentialsDeep(entry, key)]),
     );
   }
   return value;

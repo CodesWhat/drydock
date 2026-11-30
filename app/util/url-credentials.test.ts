@@ -151,6 +151,27 @@ describe('redactUrlCredentialsDeep', () => {
     ).toEqual({ url: 'registry.example.com:5000', list: ['auth.example.com'] });
   });
 
+  test('keeps an email address in a non-URL option such as a service account clientemail', () => {
+    expect(
+      redactUrlCredentialsDeep({
+        clientemail: 'gcr@drydock-test.iam.gserviceaccount.com',
+        admins: ['ops@example.com'],
+      }),
+    ).toEqual({
+      clientemail: 'gcr@drydock-test.iam.gserviceaccount.com',
+      admins: ['ops@example.com'],
+    });
+  });
+
+  test('still strips a bare user@host under an option that holds a URL or host', () => {
+    expect(
+      redactUrlCredentialsDeep({
+        url: 'bob@registry.example.com',
+        host: 'bob@registry.example.com',
+      }),
+    ).toEqual({ url: 'registry.example.com', host: 'registry.example.com' });
+  });
+
   test('does not mutate its input', () => {
     const input = { url: USERINFO_URL };
     redactUrlCredentialsDeep(input);
@@ -160,6 +181,7 @@ describe('redactUrlCredentialsDeep', () => {
   test('returns non-object values unchanged', () => {
     expect(redactUrlCredentialsDeep(undefined)).toBeUndefined();
     expect(redactUrlCredentialsDeep(5)).toBe(5);
+    expect(redactUrlCredentialsDeep('ops@example.com')).toBe('ops@example.com');
     expect(redactUrlCredentialsDeep(USERINFO_URL)).toBe(
       'https://registry.example.com:5000/path?x=1#frag',
     );
