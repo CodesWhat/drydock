@@ -101,7 +101,9 @@ describe('probeManifestDigest', () => {
   test('is false when the registry answers 404 for the manifest', async () => {
     const getImageManifestDigest = vi
       .fn()
-      .mockRejectedValue(Object.assign(new Error('manifest unknown'), { response: { status: 404 } }));
+      .mockRejectedValue(
+        Object.assign(new Error('manifest unknown'), { response: { status: 404 } }),
+      );
     mockGetState.mockReturnValue({
       registry: { hub: { normalizeImage: identityNormalizeImage, getImageManifestDigest } },
     });

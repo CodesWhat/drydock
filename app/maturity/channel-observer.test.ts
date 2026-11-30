@@ -540,10 +540,7 @@ describe('maturity/channel-observer lag semantics', () => {
     'a probe that fails on %s holds the container on its own digest instead of offering the head',
     async (_label, error) => {
       // Days 0..6: the head is old enough for the hold gates by day 9, the target is not confirmed.
-      const container = await runWeek(
-        {},
-        { probeManifest: vi.fn().mockRejectedValue(error) },
-      );
+      const container = await runWeek({}, { probeManifest: vi.fn().mockRejectedValue(error) });
 
       expect(container.result?.digest).toBe('sha256:d0');
       expect(container.updateAvailable).toBe(false);
@@ -555,7 +552,10 @@ describe('maturity/channel-observer lag semantics', () => {
 
   test('a held container no longer reports the head created date, so no update shows through it', async () => {
     const day = (n: number) => new Date(T0 + n * DAY).toISOString();
-    const image = { created: day(0), digest: { watch: true, repo: 'sha256:d0', value: 'sha256:d0' } };
+    const image = {
+      created: day(0),
+      digest: { watch: true, repo: 'sha256:d0', value: 'sha256:d0' },
+    };
     for (let n = 0; n <= 6; n += 1) {
       await scan(`sha256:d${n}`, 'sha256:d0', T0 + n * DAY, {
         image,
@@ -569,7 +569,9 @@ describe('maturity/channel-observer lag semantics', () => {
       'sha256:d0',
       T0 + 12 * DAY,
       { image, result: { digest: 'sha256:d6', created: day(6) }, updateDetectedAt: day(1) },
-      { probeManifest: vi.fn().mockRejectedValue(new Error('Request failed with status code 429')) },
+      {
+        probeManifest: vi.fn().mockRejectedValue(new Error('Request failed with status code 429')),
+      },
     );
 
     expect(unconfirmed.result?.digest).toBe('sha256:d0');
@@ -589,8 +591,14 @@ describe('maturity/channel-observer lag semantics', () => {
 
   test('a container with nothing deep enough yet no longer reports the head created date', async () => {
     const day = (n: number) => new Date(T0 + n * DAY).toISOString();
-    const image = { created: day(0), digest: { watch: true, repo: 'sha256:d0', value: 'sha256:d0' } };
-    await scan('sha256:d0', 'sha256:d0', T0, { image, result: { digest: 'sha256:d0', created: day(0) } });
+    const image = {
+      created: day(0),
+      digest: { watch: true, repo: 'sha256:d0', value: 'sha256:d0' },
+    };
+    await scan('sha256:d0', 'sha256:d0', T0, {
+      image,
+      result: { digest: 'sha256:d0', created: day(0) },
+    });
     const quiet = await scan('sha256:d2', 'sha256:d0', T0 + 4000, {
       image,
       result: { digest: 'sha256:d2', created: day(2) },
@@ -675,7 +683,9 @@ describe('maturity/channel-observer lag semantics', () => {
         },
         updateDetectedAt: day(1),
       },
-      { probeManifest: vi.fn().mockRejectedValue(new Error('Request failed with status code 429')) },
+      {
+        probeManifest: vi.fn().mockRejectedValue(new Error('Request failed with status code 429')),
+      },
     );
 
     expect(held.result?.digest).toBe('sha256:cold');

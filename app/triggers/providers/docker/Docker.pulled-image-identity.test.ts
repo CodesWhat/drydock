@@ -1089,7 +1089,12 @@ describe('lag adoption keeps the followed tag through pull and bind', () => {
       RepoDigests: [`ghcr.io/x/app@${TARGET_DIGEST}`],
     });
     await expect(
-      docker.bindPulledImageIdentity(dockerApi, pulledReference, lagContainer, createLogContainer()),
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        pulledReference,
+        lagContainer,
+        createLogContainer(),
+      ),
     ).resolves.toEqual({ imageIdentity: `ghcr.io/x/app:beta@${TARGET_DIGEST}` });
   });
 });
