@@ -191,25 +191,49 @@ jobs:
           printf '%s\n' "${install_dir}" >> "${GITHUB_PATH}"
 
       - name: Scan secrets
-        # On pull_request the git-history scan covers base..HEAD only. The
-        # checkout above has fetch-depth 0, so with --log-opts=--all every
-        # branch ever pushed to the repo was scanned under the base branch's
-        # ignore file: an unannotated fixture on any other branch failed
-        # Secrets on every open PR, and a branch could never fix its own
-        # finding. push, schedule, workflow_dispatch and workflow_call keep
-        # scanning full history; head and base are the same trust domain
-        # there. Policy files still come from the base ref (step above).
+        # The git-history scan is scoped per event. The checkout above has
+        # fetch-depth 0, so --log-opts=--all scans every branch ever pushed:
+        # an unannotated fixture on any other branch failed Secrets on every
+        # open PR and every push to main until that branch was deleted, and a
+        # branch could never fix its own finding.
+        #   pull_request: origin/<base>..HEAD (the PR's own commits).
+        #   push: <before>..<sha>. A new branch or force push (all-zero or
+        #     unreachable before) falls back to the merge-base with the default
+        #     branch, or plain HEAD history when that gives no range.
+        #   schedule, workflow_dispatch and anything else: --all, so the
+        #     weekly sweep still covers every ref.
+        # Policy files still come from the base ref (step above). The SHAs
+        # arrive through env, not inline expressions in run:.
         env:
           BASE_REF: ${{ github.base_ref }}
-          SCAN_SECRETS_LOG_OPTS: >-
-            ${{ github.event_name == 'pull_request' && format('origin/{0}..HEAD', github.base_ref) || '--all' }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
-            # Make sure origin/<base> resolves with full history even if the
-            # checkout's remote refs were trimmed.
-            git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-          fi
+          log_opts='--all'
+          case "${GITHUB_EVENT_NAME}" in
+            pull_request)
+              # Make sure origin/<base> resolves with full history even if the
+              # checkout's remote refs were trimmed.
+              git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+              log_opts="origin/${BASE_REF}..HEAD"
+              ;;
+            push)
+              if [[ "${PUSH_BEFORE}" =~ ^0+$ ]] || ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+                log_opts='HEAD'
+                if git fetch --no-tags origin "refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"; then
+                  merge_base="$({ git merge-base "${PUSH_SHA}" "origin/${DEFAULT_BRANCH}" || true; })"
+                  if [ -n "${merge_base}" ] && [ "${merge_base}" != "${PUSH_SHA}" ]; then
+                    log_opts="${merge_base}..${PUSH_SHA}"
+                  fi
+                fi
+              else
+                log_opts="${PUSH_BEFORE}..${PUSH_SHA}"
+              fi
+              ;;
+          esac
+          export SCAN_SECRETS_LOG_OPTS="${log_opts}"
           scripts/scan-secrets.sh
 
   changes:
