@@ -154,6 +154,10 @@ Webhook endpoints are rate-limited per client IP:
 - `POST /api/v1/webhook/*`: **30 requests per 15-minute window**
 - `POST /api/v1/webhooks/registry`: **60 requests per 15-minute window**
 
+## Container actions switch
+
+`POST /api/v1/webhook/update/:containerName` is a container action. When `DD_SERVER_FEATURE_CONTAINERACTIONS` is `false`, it returns **403 Forbidden** with `Container actions are disabled` and queues nothing, the same as the update endpoint used by the UI and API. The watch endpoints are unaffected.
+
 ## Per-container opt-out
 
 Individual containers can be excluded from webhook API calls using the `dd.webhook.enabled` label. When set to `false`, the `/api/v1/webhook/watch/:containerName` and `/api/v1/webhook/update/:containerName` endpoints return **403 Forbidden** for that container.

@@ -14,6 +14,10 @@ import { triggerManualWatch } from '../watchers/manual-watch.js';
 import { ddWebhookEnabled } from '../watchers/providers/docker/label.js';
 import { recordAuditEvent } from './audit-events.js';
 import { resolveWatcherIdForContainer } from './container/handlers/common.js';
+import {
+  areContainerActionsEnabled,
+  CONTAINER_ACTIONS_DISABLED_MESSAGE,
+} from './container-update-dispatch.js';
 import { sendErrorResponse } from './error-response.js';
 import { SESSION_ONLY, scoped } from './route-scopes.js';
 
@@ -337,6 +341,13 @@ async function watchContainer(req: Request, res: Response) {
  * POST /update/:containerName — trigger update on a specific container by name.
  */
 async function updateContainer(req: Request, res: Response) {
+  // The server-wide `containeractions` switch gates every write to a container, same as
+  // `POST /containers/:id/update`. A webhook credential must not outlive it.
+  if (!areContainerActionsEnabled()) {
+    sendErrorResponse(res, 403, CONTAINER_ACTIONS_DISABLED_MESSAGE);
+    return;
+  }
+
   const containerName = req.params.containerName as string;
   const safeContainerName = sanitizeLogParam(containerName);
 
