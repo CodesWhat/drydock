@@ -11,6 +11,7 @@ import {
   writeNotificationTriggerEdits,
   writeWatcherEdits,
 } from '../configuration/file/editor.js';
+import { flattenConfigTree } from '../configuration/file/flatten.js';
 import { getConfigFileInfo } from '../configuration/file/layer.js';
 import { reloadConfiguration } from '../configuration/file/reload.js';
 import {
@@ -74,6 +75,21 @@ function buildFileField(): ConfigFileField {
 }
 
 const DD_ENV_KEY_PREFIX = 'DD_';
+const AUTH_SECTION = 'auth';
+// The env keys a write would produce that run a program or steer one: a command
+// action (`DD_ACTION_COMMAND_<NAME>_CMD`, a `/bin/sh -c` run as drydock; the
+// trigger loader also registers it from the `notification` namespace, so
+// `DD_NOTIFICATION_COMMAND_<NAME>_CMD` is the same program), a
+// scanner `command` (`DD_SECURITY_<PROVIDER>_COMMAND`, an exec path) and scanner
+// `args` (`DD_SECURITY_<PROVIDER>_ARGS`, extra flags that can make the scanner
+// write a file such as drydock.yml with `--template` or `-o`). Matched on the
+// flattened key, not the body's spelling, so `Command`, `command_x` and a
+// `_file` marker land on the same pattern the writer's own flattening does.
+const COMMAND_EXECUTION_ENV_KEYS = [
+  /^DD_(ACTION|NOTIFICATION)_COMMAND(_|$)/,
+  /^DD_SECURITY_(.+_)?COMMAND(_|$)/,
+  /^DD_SECURITY_(.+_)?ARGS(_|$)/,
+];
 
 /**
  * The inverse of `file/flatten.ts`'s `toEnvKey`: every underscore-delimited
@@ -312,6 +328,81 @@ function refuseConfigurationWrite(req: PrincipalCarrier, res: Response): boolean
   return refuseRecoveryAssuranceSession(req, res, 'change the configuration file');
 }
 
+/**
+ * An API key cannot write the `auth` section. That section holds the accounts
+ * and providers people sign in with, so a write is a new login that outlives
+ * the key: it never expires, is not revoked with the key, and is not bound by
+ * the key's scopes or the `api-keys:manage` split that stops a key minting
+ * itself a successor. A person signed in with a session can still write it.
+ *
+ * The name is resolved the way the writer resolves it (trimmed, lowercased), so
+ * ` AUTH ` is refused the same as `auth`. A name that is not a section at all,
+ * such as `auth_basic_eve`, is the writer's to answer with a 400: it never
+ * reaches the file. Asked after the recovery check, which refuses everything.
+ */
+function refuseApiKeyAuthConfigurationWrite(
+  req: Request<{ section: string }>,
+  res: Response,
+): boolean {
+  if (req.principal?.kind !== 'api-key') {
+    return false;
+  }
+  if (String(req.params.section).trim().toLowerCase() !== AUTH_SECTION) {
+    return false;
+  }
+  sendErrorResponse(res, 403, {
+    message:
+      'An API key cannot change the authentication configuration. Sign in with a user session and try again.',
+    details: { reason: 'api-key-auth-configuration' },
+  });
+  return true;
+}
+
+/**
+ * The body a section write would add to the file, as the env keys the writer
+ * would flatten it to. A body that does not flatten has no keys: the writer
+ * refuses it with a 400 and nothing reaches the file.
+ */
+function flattenedSectionKeys(section: string, body: unknown): string[] {
+  try {
+    return Object.keys(flattenConfigTree({ [section]: body }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * An API key cannot write a section body that runs a program. A command action
+ * runs through `/bin/sh -c` with drydock's privileges and a scanner `command`
+ * is an exec path, both reloadable or read at the next scan, and scanner `args`
+ * can point a scanner's output at a file (`-o`, `--template`), so any of them lets
+ * a key rewrite drydock.yml's `auth` section and keep a login after the key is
+ * gone: the same outcome the `auth` refusal above stops.
+ * Docker and compose actions, scanner timeouts and every other key in these
+ * sections stay writable. A person signed in with a session can write them all.
+ */
+function refuseApiKeyCommandConfigurationWrite(
+  req: Request<{ section: string }>,
+  res: Response,
+): boolean {
+  if (req.principal?.kind !== 'api-key') {
+    return false;
+  }
+  const section = String(req.params.section).trim().toLowerCase();
+  const writesCommand = flattenedSectionKeys(section, req.body).some((envKey) =>
+    COMMAND_EXECUTION_ENV_KEYS.some((pattern) => pattern.test(envKey)),
+  );
+  if (!writesCommand) {
+    return false;
+  }
+  sendErrorResponse(res, 403, {
+    message:
+      'An API key cannot write a command action, a scanner command or scanner arguments. Sign in with a user session and try again.',
+    details: { reason: 'api-key-command-configuration' },
+  });
+  return true;
+}
+
 const logger = log.child({ component: 'api-config' });
 
 const UNWRITABLE_CONFIG_FILE_CODES = new Set(['EBUSY', 'EROFS', 'EACCES', 'EPERM']);
@@ -338,6 +429,12 @@ async function writeConfigurationSection(
   res: Response,
 ): Promise<void> {
   if (refuseConfigurationWrite(req, res)) {
+    return;
+  }
+  if (refuseApiKeyAuthConfigurationWrite(req, res)) {
+    return;
+  }
+  if (refuseApiKeyCommandConfigurationWrite(req, res)) {
     return;
   }
   try {

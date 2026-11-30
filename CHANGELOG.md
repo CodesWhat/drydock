@@ -11,6 +11,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Security
 
 - Pin Alpine libexpat to 2.11.0-r0. Alpine replaced 2.10.0-r0 in the v3.24 repository, which broke every image build with a `libexpat-2.11.0-r0: breaks: world[libexpat=2.10.0-r0]` error.
+- API keys can no longer write the `auth` section of the configuration file. `PUT /api/v1/config/auth` now answers `403` with `details.reason` set to `api-key-auth-configuration` for any API key, whatever its scopes, so a key can't add a sign-in account that outlives it. Sign in with a user session to change authentication configuration. Other sections stay within the `admin` scope.
+- API keys can no longer write a command through the configuration file either. `PUT /api/v1/config/:section` now answers `403` with `details.reason` set to `api-key-command-configuration` when the body sets a command action (`action.command.*`), a scanner `command` (`security.<provider>.command`) or scanner `args` (`security.<provider>.args`). Other keys in those sections, and every write from a user session, are unchanged. Trivy and Syft extra arguments now also refuse a short flag with its value attached (`-ftemplate`, `-o/path`) and Trivy refuses `--template` and `-t`.
 
 ## [1.8.0-rc.17] - 2026-11-21
 
