@@ -142,6 +142,29 @@ test('match should return false when registry url is not from custom', async () 
   ).toBeFalsy();
 });
 
+test.each([
+  ['a substring of the configured url', 'localhost'],
+  ['a different port on the configured host', 'localhost:5001'],
+  ['a scheme-only fragment', 'http'],
+  ['an empty url', ''],
+  ['a host that only embeds the configured authority', 'localhost:5000.attacker.example'],
+])('match should return false when registry url is %s', async (_label, url) => {
+  expect(custom.match({ registry: { url } })).toBe(false);
+});
+
+test('match should compare the configured and image authorities regardless of scheme or path', async () => {
+  expect(custom.match({ registry: { url: 'https://localhost:5000/v2' } })).toBe(true);
+  expect(custom.match({ registry: { url: 'LOCALHOST:5000' } })).toBe(true);
+});
+
+test('match should return false when no url is configured or the image has no registry url', async () => {
+  const unconfigured = new Custom();
+  unconfigured.configuration = {} as never;
+  expect(unconfigured.match({ registry: { url: 'localhost:5000' } })).toBe(false);
+  expect(custom.match({ registry: {} })).toBe(false);
+  expect(custom.match({})).toBe(false);
+});
+
 test('normalizeImage should return the proper registry v2 endpoint', async () => {
   expect(
     custom.normalizeImage({

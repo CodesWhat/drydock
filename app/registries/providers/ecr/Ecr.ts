@@ -4,6 +4,8 @@ import { requireAuthString } from '../../../security/auth.js';
 import BaseRegistry, { type BaseRegistryConfiguration } from '../../BaseRegistry.js';
 
 const ECR_PUBLIC_GALLERY_HOSTNAME = 'public.ecr.aws';
+const PRIVATE_ECR_HOSTNAME_PATTERN =
+  /^[a-z0-9-]+\.dkr\.ecr(?:-fips)?\.[a-z0-9-]+\.amazonaws\.com(?:\.cn)?$/;
 const PRIVATE_ECR_AUTH_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 const ECR_AUTH_TOKEN_REFRESH_WINDOW_MS = 5 * 60 * 1000;
 
@@ -63,9 +65,12 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
    */
 
   match(image) {
+    // Judge the parsed hostname, never the raw URL: a path, query or fragment
+    // that merely ends in an ECR hostname must not pass.
+    const registryHostname = this.getRegistryHostname(image.registry.url);
     return (
-      /^.*\.dkr\.ecr\..*\.amazonaws\.com$/.test(image.registry.url) ||
-      this.getRegistryHostname(image.registry.url) === ECR_PUBLIC_GALLERY_HOSTNAME
+      PRIVATE_ECR_HOSTNAME_PATTERN.test(registryHostname) ||
+      registryHostname === ECR_PUBLIC_GALLERY_HOSTNAME
     );
   }
 

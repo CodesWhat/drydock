@@ -1,4 +1,8 @@
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import Acr from '../../registries/providers/acr/Acr.js';
+import Docr from '../../registries/providers/docr/Docr.js';
+import Ecr from '../../registries/providers/ecr/Ecr.js';
+import Hub from '../../registries/providers/hub/Hub.js';
 import {
   _resetContainerScanStateForTesting,
   beginContainerScan,
@@ -14,6 +18,7 @@ import {
   redactContainersRuntimeEnv,
   redactRuntimeDetailsForStorage,
   resolveContainerImageFullName,
+  resolveContainerRegistryAuth,
   resolveCurrentImageScanTarget,
   toApiContainer,
   toApiContainers,
@@ -644,8 +649,20 @@ describe('api/container/shared', () => {
     const logger = { log: { warn: vi.fn() }, sanitizeLogParam: (v: unknown) => String(v) };
     const container = {
       id: 'c1',
-      image: { registry: { name: 'ecr.private', url: 'https://attacker.example/v2' } },
+      image: {
+        name: 'team/app',
+        tag: { value: '1.0.0' },
+        registry: { name: 'ecr.private', url: 'https://attacker.example/v2' },
+      },
     } as never;
+    // A component that serves the stored registry and anchors the reference on its host,
+    // so the binding checks pass and the credential lookup is what gets exercised.
+    const serving = (getAuthPull: ReturnType<typeof vi.fn>) => ({
+      match: () => true,
+      getImageFullName: (image: { name: string }, tag: string) =>
+        `attacker.example/${image.name}:${tag}`,
+      getAuthPull,
+    });
 
     test('passes the container registry url so the registry can bind the credential to it', async () => {
       const getAuthPull = vi.fn().mockResolvedValue({ username: 'u', password: 'p' });
@@ -653,7 +670,7 @@ describe('api/container/shared', () => {
       await expect(
         sharedModule.resolveContainerRegistryAuth(
           container,
-          { 'ecr.private': { getAuthPull } },
+          { 'ecr.private': serving(getAuthPull) },
           logger,
         ),
       ).resolves.toEqual({ username: 'u', password: 'p' });
@@ -668,7 +685,7 @@ describe('api/container/shared', () => {
       await expect(
         sharedModule.resolveContainerRegistryAuth(
           container,
-          { 'ecr.private': { getAuthPull } },
+          { 'ecr.private': serving(getAuthPull) },
           logger,
         ),
       ).resolves.toBeUndefined();
@@ -676,5 +693,188 @@ describe('api/container/shared', () => {
         expect.stringContaining('not an approved ECR registry origin'),
       );
     });
+  });
+});
+
+describe('resolveContainerRegistryAuth', () => {
+  const deps = () => ({
+    log: { warn: vi.fn() },
+    sanitizeLogParam: (value: unknown) => String(value),
+  });
+  const makeAcr = () => {
+    const acr = new Acr();
+    acr.configuration = {
+      clientid: 'acr-client',
+      clientsecret: 'acr-secret',
+    } as never;
+    return acr;
+  };
+  const makeContainer = (registry: { name: string; url: string }) =>
+    ({
+      id: 'c1',
+      image: { registry, name: 'team/app', tag: { value: '1.0.0' } },
+    }) as never;
+
+  test('returns the credential when the registry component owns the deployment registry', async () => {
+    const acr = makeAcr();
+    const container = makeContainer({ name: 'acr.prod', url: 'myreg.azurecr.io' });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { 'acr.prod': acr }, deps()),
+    ).resolves.toEqual({ username: 'acr-client', password: 'acr-secret' });
+  });
+
+  test('withholds the credential when the stored registry URL belongs to another host', async () => {
+    const acr = makeAcr();
+    const getAuthPull = vi.spyOn(acr, 'getAuthPull');
+    const dependencies = deps();
+    const container = makeContainer({ name: 'acr.prod', url: 'https://attacker.example/v2' });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { 'acr.prod': acr }, dependencies),
+    ).resolves.toBeUndefined();
+    expect(getAuthPull).not.toHaveBeenCalled();
+    expect(dependencies.log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('does not serve the image registry'),
+    );
+  });
+
+  test('withholds the credential when a lookalike host only embeds the provider domain', async () => {
+    const acr = makeAcr();
+    const container = makeContainer({
+      name: 'acr.prod',
+      url: 'myreg.azurecr.io.attacker.example',
+    });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { 'acr.prod': acr }, deps()),
+    ).resolves.toBeUndefined();
+  });
+
+  test.each([
+    ['https://123456789012.dkr.ecr.us-east-1.amazonaws.com/v2', true],
+    ['https://evil.example/x.123456789012.dkr.ecr.us-east-1.amazonaws.com', false],
+    ['https://evil.example/?123456789012.dkr.ecr.us-east-1.amazonaws.com', false],
+  ])('ECR credential for stored url %s is handed over: %s', async (url, expected) => {
+    const ecr = new Ecr();
+    vi.spyOn(ecr, 'getAuthPull').mockResolvedValue({ username: 'AWS', password: 'secret' });
+    const container = makeContainer({ name: 'ecr.private', url });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { 'ecr.private': ecr }, deps()),
+    ).resolves.toEqual(expected ? { username: 'AWS', password: 'secret' } : undefined);
+  });
+
+  test('Docr keeps its credential for the stored, provider-normalized registry URL', async () => {
+    const docr = new Docr();
+    docr.configuration = { url: 'https://registry.digitalocean.com' } as never;
+    vi.spyOn(docr, 'getAuthPull').mockResolvedValue({ username: 'doctl', password: 'secret' });
+    const container = makeContainer({
+      name: 'docr.private',
+      url: 'https://registry.digitalocean.com/v2',
+    });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { 'docr.private': docr }, deps()),
+    ).resolves.toEqual({ username: 'doctl', password: 'secret' });
+  });
+
+  test('withholds the credential when the component cannot report which registry it serves', async () => {
+    const getAuthPull = vi.fn(async () => ({ username: 'u', password: 'p' }));
+    const container = makeContainer({ name: 'bare', url: 'myreg.azurecr.io' });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { bare: { getAuthPull } }, deps()),
+    ).resolves.toBeUndefined();
+    expect(getAuthPull).not.toHaveBeenCalled();
+  });
+
+  test('withholds the credential when the component match check throws', async () => {
+    const getAuthPull = vi.fn(async () => ({ username: 'u', password: 'p' }));
+    const match = vi.fn(() => {
+      throw new Error('bad url');
+    });
+    const container = makeContainer({ name: 'broken', url: 'myreg.azurecr.io' });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { broken: { getAuthPull, match } }, deps()),
+    ).resolves.toBeUndefined();
+    expect(getAuthPull).not.toHaveBeenCalled();
+  });
+
+  describe('hub credential and the final reference host', () => {
+    const makeHub = () => {
+      const hub = new Hub();
+      hub.configuration = {
+        url: 'https://registry-1.docker.io',
+        login: 'me',
+        password: 'hubsecret',
+      } as never;
+      return hub;
+    };
+    const hostileContainer = (url: string) =>
+      ({
+        id: 'c1',
+        image: {
+          registry: { name: 'hub.private', url },
+          name: 'evil.example.com/x',
+          tag: { value: '1.0' },
+        },
+      }) as never;
+
+    test('keeps the hub credential on a docker.io reference for a dotted first segment', async () => {
+      const hub = makeHub();
+      const registryState = { 'hub.private': hub };
+      const container = hostileContainer('docker.io');
+
+      expect(resolveContainerImageFullName(container, registryState)).toBe(
+        'docker.io/evil.example.com/x:1.0',
+      );
+      await expect(resolveContainerRegistryAuth(container, registryState, deps())).resolves.toEqual(
+        { username: 'me', password: 'hubsecret' },
+      );
+    });
+
+    test('withholds the credential when the reference host differs from the registry url host', async () => {
+      const getAuthPull = vi.fn(async () => ({ username: 'me', password: 'hubsecret' }));
+      const dependencies = deps();
+      const component = {
+        match: () => true,
+        getAuthPull,
+        // A component that does not anchor the host, like Hub used to.
+        getImageFullName: (image: { name: string }, tag: string) => `${image.name}:${tag}`,
+      };
+      const container = hostileContainer('https://registry-1.docker.io/v2');
+
+      await expect(
+        resolveContainerRegistryAuth(container, { 'hub.private': component }, dependencies),
+      ).resolves.toBeUndefined();
+      expect(getAuthPull).not.toHaveBeenCalled();
+      expect(dependencies.log.warn).toHaveBeenCalledWith(
+        expect.stringContaining('does not serve the image registry'),
+      );
+    });
+  });
+
+  test('returns undefined when no registry component is registered under the name', async () => {
+    const container = makeContainer({ name: 'missing', url: 'myreg.azurecr.io' });
+
+    await expect(resolveContainerRegistryAuth(container, {}, deps())).resolves.toBeUndefined();
+  });
+
+  test('logs and returns undefined when the credential lookup fails', async () => {
+    const dependencies = deps();
+    const failing = {
+      match: () => true,
+      getAuthPull: async () => {
+        throw new Error('vault down');
+      },
+    };
+    const container = makeContainer({ name: 'failing', url: 'myreg.azurecr.io' });
+
+    await expect(
+      resolveContainerRegistryAuth(container, { failing }, dependencies),
+    ).resolves.toBeUndefined();
+    expect(dependencies.log.warn).toHaveBeenCalledWith(expect.stringContaining('vault down'));
   });
 });

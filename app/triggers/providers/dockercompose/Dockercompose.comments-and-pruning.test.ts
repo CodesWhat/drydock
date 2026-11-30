@@ -423,8 +423,8 @@ describe('Dockercompose Trigger', () => {
       remoteValue: '7.1.0',
       labels: { 'com.docker.compose.service': 'redis' },
     });
-    (nginxContainer as any).image.registry.url = 'https://nginx-registry.example/v2';
-    (redisContainer as any).image.registry.url = 'https://redis-registry.example/v2';
+    (nginxContainer as any).image.registry.url = 'https://registry-1.docker.io/v2';
+    (redisContainer as any).image.registry.url = 'https://index.docker.io/v2';
 
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
       makeCompose({
@@ -469,10 +469,10 @@ describe('Dockercompose Trigger', () => {
     // Each pull names the registry URL its credential is about to be sent to.
     const hubGetAuthPull = (getState() as any).registry.hub.getAuthPull;
     expect(hubGetAuthPull).toHaveBeenCalledWith({
-      registryUrl: 'https://nginx-registry.example/v2',
+      registryUrl: 'https://registry-1.docker.io/v2',
     });
     expect(hubGetAuthPull).toHaveBeenCalledWith({
-      registryUrl: 'https://redis-registry.example/v2',
+      registryUrl: 'https://index.docker.io/v2',
     });
     expect(updateContainerWithComposeSpy).toHaveBeenCalledWith(
       '/opt/drydock/test/stack.yml',

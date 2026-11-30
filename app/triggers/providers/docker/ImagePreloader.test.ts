@@ -184,6 +184,24 @@ describe('held updates preload without touching the running container', () => {
     });
   });
 
+  test('an image on another host than the stored registry is pulled without the credential', async () => {
+    const { preloader, host, dockerApi, registry } = arrange();
+    registry.getImageFullName.mockReturnValue('LOCALHOST/org/web@sha256:aaa');
+    await preloader.handleReport(makeContainer());
+    await preloader.idle();
+
+    expect(registry.getAuthPull).not.toHaveBeenCalled();
+    expect(host.pullImage).toHaveBeenCalledWith(
+      dockerApi,
+      undefined,
+      'LOCALHOST/org/web@sha256:aaa',
+      host.log,
+    );
+    expect(host.log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('without registry credentials'),
+    );
+  });
+
   test.each([
     ['approval pending', [], 'queue'],
     ['maintenance window closed', [{ reason: 'maintenance-window-closed' }], 'auto-dispatch'],
@@ -789,6 +807,7 @@ describe('a recorded preload is rechecked against the host', () => {
     host.pullImage.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
     await preloader.handleReport(container);
     await vi.waitFor(() => expect(getImagePreload(container)?.status).toBe('pending'));
+    await vi.waitFor(() => expect(host.pullImage).toHaveBeenCalledTimes(2));
     finish();
     await preloader.idle();
     expect(getImagePreload(container)?.status).toBe('done');

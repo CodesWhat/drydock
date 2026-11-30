@@ -448,9 +448,19 @@ test('createTriggerContext names the container registry url when it fetches pull
     },
   });
 
-  await docker.createTriggerContext(createTriggerContainer(), createLogContainer());
+  // The reference is built on the stored url, so it lands on the host the credential is bound to.
+  await docker.createTriggerContext(
+    createTriggerContainer({
+      image: {
+        name: 'test/test',
+        registry: { name: 'hub', url: 'registry.example.com' },
+        tag: { value: '1.0.0' },
+      },
+    }),
+    createLogContainer(),
+  );
 
-  expect(getAuthPull).toHaveBeenCalledWith({ registryUrl: 'my-registry' });
+  expect(getAuthPull).toHaveBeenCalledWith({ registryUrl: 'registry.example.com' });
 });
 
 test('a registry retag after the pull cannot change what gets scanned or deployed', async () => {

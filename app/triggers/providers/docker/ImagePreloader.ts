@@ -1,4 +1,5 @@
 import * as event from '../../../event/index.js';
+import { sanitizeLogParam } from '../../../log/sanitize.js';
 import { selectActionTrigger } from '../../../model/action-policy.js';
 import { chooseApprovalCandidate, classifyApprovalCandidate } from '../../../model/approval.js';
 import { type Container, fullName, hasRawUpdate } from '../../../model/container.js';
@@ -8,6 +9,7 @@ import {
   type UpdateBlockerReason,
 } from '../../../model/update-eligibility.js';
 import { getContainerMaintenanceWindowOpen } from '../../../model/watcher-maintenance-window.js';
+import { getPullAuthForReference } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { getUpdateMode } from '../../../store/settings.js';
 import { getActiveOperationByContainerId } from '../../../store/update-operation.js';
@@ -359,7 +361,15 @@ export default class ImagePreloader {
         // Cleanup or an operator removed it: the entry no longer describes the host.
         this.settle(container, candidate, { ...record, status: 'pending' });
       }
-      const auth = await registry.getAuthPull({ registryUrl: container.image.registry.url });
+      const auth = await getPullAuthForReference(
+        registry as Parameters<typeof getPullAuthForReference>[0],
+        container.image,
+        image,
+        () =>
+          this.host.log.warn(
+            `Preload for ${fullName(container)} pulls ${sanitizeLogParam(image)} without registry credentials: its host is not the registry the container is stored under`,
+          ),
+      );
       await this.host.pullImage(dockerApi, auth, image, this.host.log);
       this.settle(container, candidate, { ...record, status: 'done' });
     } catch (error: unknown) {

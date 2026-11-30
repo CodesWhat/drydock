@@ -13,6 +13,7 @@ import {
   emitSecurityAlert,
   emitSelfUpdateStarting,
 } from '../../../event/index.js';
+import { sanitizeLogParam } from '../../../log/sanitize.js';
 import {
   deriveContainerIdentityKey,
   fullName,
@@ -22,6 +23,7 @@ import {
 import { getAuditCounter } from '../../../prometheus/audit.js';
 import { getRollbackCounter } from '../../../prometheus/rollback.js';
 import { buildImageReference, cleanRegistryUrl } from '../../../registries/image-reference.js';
+import { getPullAuthForReference } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
 import { getTrivyDatabaseStatus } from '../../../security/runtime.js';
@@ -1256,7 +1258,12 @@ class Docker<
     const registry = this.resolveRegistryManager(container, logContainer, {
       allowAnonymousFallback: true,
     });
-    const auth = await registry.getAuthPull({ registryUrl: container.image.registry.url });
+    const auth = await this.getPullAuthForReference(
+      registry,
+      container,
+      rollbackImage,
+      logContainer,
+    );
     try {
       await this.pullImage(dockerApi, auth, rollbackImage, logContainer);
     } catch (error: unknown) {
@@ -1772,6 +1779,21 @@ class Docker<
       throw error;
     }
     await this.removeContainer(oldContainer, tempName, dependentSpec.Id, logContainer);
+  }
+
+  /**
+   * Pull credential for a reference this trigger is about to pull. The registry
+   * component was resolved from the container's stored registry, but the pull
+   * goes to the host the reference names, which an image name or a backup
+   * written under another registry can move. The credential only goes along
+   * when both land on the same host.
+   */
+  async getPullAuthForReference(registry, container, reference: string, logContainer) {
+    return getPullAuthForReference(registry, container.image, reference, () =>
+      logContainer.warn(
+        `Registry "${sanitizeLogParam(container.image?.registry?.name)}" does not serve the host of ${sanitizeLogParam(reference)}; pulling without registry credentials`,
+      ),
+    );
   }
 
   /**
@@ -2766,10 +2788,10 @@ class Docker<
       allowAnonymousFallback: true,
     });
 
-    logContainer.debug(`Get ${container.image.registry.name} registry credentials`);
-    const auth = await registry.getAuthPull({ registryUrl: container.image.registry.url });
-
     const newImage = this.getNewImageFullName(registry, container);
+
+    logContainer.debug(`Get ${container.image.registry.name} registry credentials`);
+    const auth = await this.getPullAuthForReference(registry, container, newImage, logContainer);
     const currentContainer = await this.getCurrentContainer(dockerApi, container);
 
     if (!currentContainer) {

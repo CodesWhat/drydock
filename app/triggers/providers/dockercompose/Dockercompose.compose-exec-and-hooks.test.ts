@@ -1353,7 +1353,7 @@ describe('Dockercompose Trigger', () => {
   test('updateContainerWithCompose should fetch auth when runtime context provides newImage without auth', async () => {
     trigger.configuration.dryrun = false;
     const container = makeContainer({ name: 'nginx' });
-    (container as any).image.registry.url = 'https://registry.example/v2';
+    (container as any).image.registry.url = 'https://registry-1.docker.io/v2';
     const pullImageSpy = vi.spyOn(trigger, 'pullImage').mockResolvedValue();
     const resolveRegistryManagerSpy = vi.spyOn(trigger, 'resolveRegistryManager');
     const getNewImageFullNameSpy = vi.spyOn(trigger, 'getNewImageFullName');
@@ -1374,7 +1374,7 @@ describe('Dockercompose Trigger', () => {
     expect(getNewImageFullNameSpy).not.toHaveBeenCalled();
     expect(registryGetAuthPull).toHaveBeenCalledTimes(1);
     expect(registryGetAuthPull).toHaveBeenCalledWith({
-      registryUrl: 'https://registry.example/v2',
+      registryUrl: 'https://registry-1.docker.io/v2',
     });
     expect(pullImageSpy).toHaveBeenCalledWith(
       runtimeContext.dockerApi,
@@ -3515,13 +3515,13 @@ describe('Dockercompose Trigger', () => {
 
   test('createTriggerContext should name the container registry url when it fetches pull credentials', async () => {
     const container = makeContainer({ name: 'nginx' });
-    (container as any).image.registry.url = 'https://evil.example/v2';
+    (container as any).image.registry.url = 'https://registry-1.docker.io/v2';
     vi.spyOn(trigger, 'getWatcher').mockReturnValue({ dockerApi: mockDockerApi } as any);
 
     await trigger.createTriggerContext(container, mockLog, {} as any);
 
     expect(getState().registry.hub.getAuthPull).toHaveBeenCalledWith({
-      registryUrl: 'https://evil.example/v2',
+      registryUrl: 'https://registry-1.docker.io/v2',
     });
   });
 
