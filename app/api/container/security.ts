@@ -23,6 +23,7 @@ import type {
 import { beginContainerScan } from '../../security/scan-state.js';
 import { uuidv7 } from '../../util/uuid.js';
 import { sendErrorResponse } from '../error-response.js';
+import { enforceApiKeyScope } from '../route-scopes.js';
 import { getPathParamValue } from './request-helpers.js';
 import { resolveCurrentImageScanTarget } from './shared.js';
 
@@ -166,6 +167,7 @@ function handleGetContainerVulnerabilities(
 
 async function handleGetContainerSbom(
   context: ResolvedSecurityHandlerContext,
+  scanState: OnDemandScanState,
   req: Request,
   res: Response,
 ): Promise<void> {
@@ -215,6 +217,18 @@ async function handleGetContainerSbom(
     });
     return;
   }
+
+  // Past this point the request starts scanner work and writes SBOM state, so
+  // it needs the same authority as the on-demand scan route. The route itself
+  // is declared `read` so a read-only key can still fetch a stored document.
+  if (!enforceApiKeyScope(req, res, 'containers:watch')) {
+    return;
+  }
+  if (scanState.inFlightOnDemandScans >= MAX_CONCURRENT_ON_DEMAND_SCANS) {
+    sendErrorResponse(res, 429, 'Too many concurrent security scans in progress');
+    return;
+  }
+  scanState.inFlightOnDemandScans += 1;
 
   try {
     const { displayImage: image, scanImage } = resolveCurrentImageScanTarget(
@@ -288,6 +302,8 @@ async function handleGetContainerSbom(
   } catch (error: unknown) {
     context.log.info(`SBOM generation failed (${context.getErrorMessage(error)})`);
     sendErrorResponse(res, 500, GENERIC_SBOM_ERROR_MESSAGE);
+  } finally {
+    scanState.inFlightOnDemandScans = Math.max(0, scanState.inFlightOnDemandScans - 1);
   }
 }
 
@@ -588,7 +604,7 @@ export function createSecurityHandlers(dependencies: SecurityHandlerDependencies
       handleGetContainerVulnerabilities(context, req, res);
     },
     getContainerSbom(req: Request, res: Response) {
-      return handleGetContainerSbom(context, req, res);
+      return handleGetContainerSbom(context, scanState, req, res);
     },
     scanContainer(req: Request, res: Response) {
       return handleScanContainer(context, scanState, req, res);

@@ -139,6 +139,10 @@ function createHarness(
   };
 }
 
+function apiKeyPrincipal(scopes: string[]) {
+  return { kind: 'api-key', keyId: 'k1', scopes };
+}
+
 async function callScanContainer(handlers: ReturnType<typeof createSecurityHandlers>) {
   const res = createMockResponse();
   await handlers.scanContainer({ params: { id: 'c1' } } as any, res as any);
@@ -159,6 +163,7 @@ async function callGetContainerSbom(
   options: {
     id?: string | string[];
     format?: string;
+    principal?: unknown;
   } = {},
 ) {
   const res = createMockResponse();
@@ -166,6 +171,7 @@ async function callGetContainerSbom(
     {
       params: { id: options.id ?? 'c1' },
       query: options.format ? { format: options.format } : {},
+      principal: options.principal,
     } as any,
     res as any,
   );
@@ -355,6 +361,145 @@ describe('api/container/security', () => {
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({ document: { SPDXID: 'SPDXRef-BLOB' } }),
       );
+    });
+
+    describe('scope and budget on a cache miss', () => {
+      test('a read-only API key cannot start generation or persist state for a missing document', async () => {
+        const harness = createHarness({ container: createContainer({ security: undefined }) });
+
+        const res = await callGetContainerSbom(harness.handlers, {
+          format: 'spdx-json',
+          principal: apiKeyPrincipal(['read']),
+        });
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(harness.deps.getContainerRegistryAuth).not.toHaveBeenCalled();
+        expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
+        expect(harness.deps.sbomStorage.writeDocument).not.toHaveBeenCalled();
+        expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
+      });
+
+      test('a read-only API key cannot regenerate a document whose stored copy is unreadable', async () => {
+        const documentRef = {
+          key: `sbom/${'a'.repeat(64)}/spdx-json.json`,
+          sha256: 'b'.repeat(64),
+          bytes: 123,
+        };
+        const harness = createHarness({
+          container: createContainer({
+            security: {
+              sbom: createSbomResult(CURRENT_IMAGE, {
+                documents: undefined,
+                documentRefs: { 'spdx-json': documentRef },
+              }),
+            },
+          }),
+        });
+        harness.deps.sbomStorage.readDocument.mockRejectedValueOnce(new Error('missing'));
+
+        const res = await callGetContainerSbom(harness.handlers, {
+          format: 'spdx-json',
+          principal: apiKeyPrincipal(['read']),
+        });
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
+        expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
+      });
+
+      test('a read-only API key can still read a stored document', async () => {
+        const cachedSbom = createSbomResult(CURRENT_IMAGE);
+        const harness = createHarness({
+          container: createContainer({ security: { sbom: cachedSbom } }),
+        });
+
+        const res = await callGetContainerSbom(harness.handlers, {
+          format: 'spdx-json',
+          principal: apiKeyPrincipal(['read']),
+        });
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({ document: cachedSbom.documents['spdx-json'] }),
+        );
+        expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        ['containers:watch', apiKeyPrincipal(['read', 'containers:watch'])],
+        ['admin', apiKeyPrincipal(['read', 'admin'])],
+        ['a session', { kind: 'session', username: 'alice' }],
+        ['no principal', undefined],
+      ])('%s can generate and persist a missing document', async (_name, principal) => {
+        const harness = createHarness({ container: createContainer({ security: undefined }) });
+        harness.deps.generateImageSbom.mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE));
+
+        const res = await callGetContainerSbom(harness.handlers, {
+          format: 'spdx-json',
+          principal,
+        });
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1);
+        expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(1);
+      });
+
+      test('generation counts against the on-demand work budget and is released afterwards', async () => {
+        const harness = createHarness({ container: createContainer({ security: undefined }) });
+        let releaseFirst: (() => void) | undefined;
+        harness.deps.generateImageSbom
+          .mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                releaseFirst = () => resolve(createSbomResult(CURRENT_IMAGE));
+              }),
+          )
+          .mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE));
+
+        const first = callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        await vi.waitFor(() => expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1));
+        const second = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+
+        expect(second.status).toHaveBeenCalledWith(429);
+        expect(second.json).toHaveBeenCalledWith({
+          error: 'Too many concurrent security scans in progress',
+        });
+        expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1);
+
+        releaseFirst?.();
+        expect((await first).status).toHaveBeenCalledWith(200);
+
+        const third = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        expect(third.status).toHaveBeenCalledWith(200);
+      });
+
+      test('a failed generation releases the budget', async () => {
+        const harness = createHarness({ container: createContainer({ security: undefined }) });
+        harness.deps.generateImageSbom
+          .mockRejectedValueOnce(new Error('boom'))
+          .mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE));
+
+        const failed = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        const retried = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+
+        expect(failed.status).toHaveBeenCalledWith(500);
+        expect(retried.status).toHaveBeenCalledWith(200);
+      });
+
+      test('a stored document is served even while the budget is exhausted', async () => {
+        const cachedSbom = createSbomResult(CURRENT_IMAGE);
+        const harness = createHarness({
+          container: createContainer({ security: { sbom: cachedSbom } }),
+        });
+        harness.deps.scanImageForVulnerabilities.mockImplementationOnce(
+          () => new Promise(() => {}),
+        );
+        void callScanContainer(harness.handlers);
+
+        const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
     });
 
     test('regenerates and replaces an unavailable cached off-heap SBOM document', async () => {

@@ -735,7 +735,11 @@ export const containerPaths = {
         }),
         400: errorResponse('Unsupported SBOM format'),
         401: errorResponse('Authentication required'),
+        403: errorResponse(
+          'API key is missing the containers:watch scope needed to generate an SBOM',
+        ),
         404: errorResponse('Container not found'),
+        429: errorResponse('Too many concurrent security scans in progress'),
         503: errorResponse('Security scanner is not configured'),
         500: errorResponse('SBOM generation failed'),
       },
