@@ -1,6 +1,6 @@
 import { fc, test as fcTest } from '@fast-check/vitest';
-import parse from 'parse-docker-image-name';
 import { describe, expect, it, vi } from 'vitest';
+import parse from '../util/parse-image-name.js';
 
 vi.mock('../log/index.js', () => ({
   default: {
