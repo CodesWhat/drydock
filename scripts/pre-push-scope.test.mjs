@@ -113,6 +113,27 @@ test('classifyChangedFiles maps repo-root files that app tests read to the app w
   assert.equal(classifyChangedFiles(['ui/tests/setup.ts']).ui, 'full');
 });
 
+test('classifyChangedFiles runs the whole workspace when a non-test file is deleted', () => {
+  // vitest related can't find the importers of a module that no longer exists.
+  assert.deepEqual(classifyChangedFiles(['app/tag/index.ts'], ['app/tag/index.ts']), {
+    app: 'full',
+    ui: 'none',
+  });
+  assert.equal(classifyChangedFiles(['ui/src/old.vue'], ['ui/src/old.vue']).ui, 'full');
+  // Only the workspace that lost the file runs everything.
+  assert.deepEqual(classifyChangedFiles(['ui/src/x.ts', 'app/a.ts'], ['app/a.ts']), {
+    app: 'full',
+    ui: 'related',
+  });
+  // A deleted test file has no importers, and files outside a workspace don't count.
+  assert.equal(classifyChangedFiles(['app/a.test.ts'], ['app/a.test.ts']).app, 'related');
+  assert.equal(classifyChangedFiles(['ui/tests/x.spec.ts'], ['ui/tests/x.spec.ts']).ui, 'related');
+  assert.deepEqual(classifyChangedFiles(['scripts/y.mjs'], ['scripts/y.mjs']), {
+    app: 'none',
+    ui: 'none',
+  });
+});
+
 test('classifyChangedFiles maps files that guard tests read outside the module graph', () => {
   assert.deepEqual(classifyChangedFiles(['healthcheck.c']), { app: 'related', ui: 'none' });
   assert.deepEqual(
@@ -186,6 +207,21 @@ test('computeScope diffs against the merge base with the upstream dev line', (t)
   commitFile(cwd, 'app/a.ts');
   commitFile(cwd, 'README.md');
   assert.deepEqual(computeScope({ cwd }), { base, app: 'related', ui: 'none' });
+});
+
+test('computeScope runs the whole workspace after a delete or rename', (t) => {
+  const cwd = createRepo(t);
+  commitFile(cwd, 'ui/c.ts');
+  git(cwd, 'rm', '-q', 'app/a.ts');
+  git(cwd, 'commit', '-q', '-m', 'drop a');
+  assert.deepEqual(computeScope({ cwd }), {
+    base: git(cwd, 'rev-parse', 'origin/dev/v1.9'),
+    app: 'full',
+    ui: 'related',
+  });
+  git(cwd, 'mv', 'ui/b.ts', 'ui/b2.ts');
+  git(cwd, 'commit', '-q', '-m', 'rename b');
+  assert.equal(computeScope({ cwd }).ui, 'full');
 });
 
 test('computeScope picks the newest origin/dev line when there is no upstream', (t) => {

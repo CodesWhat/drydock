@@ -14,7 +14,9 @@
 // related  run `vitest related` on the workspace's changed files (tests that
 //          import one) plus the guard tests that read the changed files with fs
 // full     run the whole workspace suite without coverage (config or
-//          dependency change, or the base could not be resolved)
+//          dependency change, a deleted or renamed source file whose
+//          importers `vitest related` can't find, or the base could not be
+//          resolved)
 //
 // `--files <workspace>` prints the related-mode plan instead, one
 // `related <path>` or `run <path>` line per file, paths relative to the
@@ -144,7 +146,13 @@ function guardTests(file, workspace) {
   ).flatMap((entry) => entry.tests);
 }
 
-export function classifyChangedFiles(files) {
+// `deleted` is the subset of the diff whose path no longer exists (a rename
+// is the old path deleted plus the new one added). Vitest only follows an
+// import that resolves to an existing file, so no test's graph links to a
+// removed module and `vitest related` silently skips its stale importers.
+// Removing a non-test file from a workspace therefore runs the whole
+// workspace. Removing a test file leaves nothing behind that imports it.
+export function classifyChangedFiles(files, deleted = []) {
   const modes = Object.fromEntries(WORKSPACES.map((workspace) => [workspace, 'none']));
   for (const file of files) {
     for (const workspace of WORKSPACES) {
@@ -162,6 +170,13 @@ export function classifyChangedFiles(files) {
         modes[workspace] = 'full';
       } else if (modes[workspace] === 'none') {
         modes[workspace] = 'related';
+      }
+    }
+  }
+  for (const file of deleted) {
+    for (const workspace of WORKSPACES) {
+      if (file.startsWith(`${workspace}/`) && !TEST_FILE.test(file)) {
+        modes[workspace] = 'full';
       }
     }
   }
@@ -210,26 +225,28 @@ export function resolveTargetRef({ cwd, override = '' } = {}) {
   return commitExists('origin/main', cwd) ? 'origin/main' : '';
 }
 
-// The merge base and the files the branch changed since it. `files` is null
-// when the push target can't be resolved.
+// The merge base, the files the branch changed since it and the subset of
+// those that no longer exist. `files` is null when the push target can't be
+// resolved.
 export function resolveChange({ cwd, override = '' } = {}) {
   const target = resolveTargetRef({ cwd, override });
   const base = target ? tryGit(['merge-base', 'HEAD', target], cwd) : '';
   if (!base) {
-    return { base: '', files: null };
+    return { base: '', files: null, deleted: [] };
   }
-  const files = tryGit(['diff', '--name-only', '--no-renames', base, 'HEAD'], cwd)
-    .split('\n')
-    .filter(Boolean);
-  return { base, files };
+  const diffNames = (...extra) =>
+    tryGit(['diff', '--name-only', '--no-renames', ...extra, base, 'HEAD'], cwd)
+      .split('\n')
+      .filter(Boolean);
+  return { base, files: diffNames(), deleted: diffNames('--diff-filter=D') };
 }
 
 export function computeScope({ cwd, override = '' } = {}) {
-  const { base, files } = resolveChange({ cwd, override });
+  const { base, files, deleted } = resolveChange({ cwd, override });
   if (files === null) {
     return { base: '', app: 'full', ui: 'full' };
   }
-  return { base, ...classifyChangedFiles(files) };
+  return { base, ...classifyChangedFiles(files, deleted) };
 }
 
 // What to hand vitest for a workspace in `related` mode, paths relative to the
