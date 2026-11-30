@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- The container environment reveal endpoint (`POST /api/v1/containers/:id/env/reveal`) now requires a signed-in user. Under anonymous access it returns `403` and no longer reads the live environment from Docker or an agent. Sessions, Basic and OIDC logins are unchanged, and API keys were already refused.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

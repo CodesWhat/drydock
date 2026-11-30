@@ -792,6 +792,8 @@ WebSocket connections are rate-limited to 1,000 connections per 15-minute window
 
 Returns the full (unredacted) runtime environment variables for a container. Environment values in the standard container response are redacted to `[REDACTED]` for sensitive entries. This includes keys containing `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `API_KEY`, `APIKEY`, `PRIVATE_KEY`, `CREDENTIAL`, `AUTH`, `ACCESS_KEY`, exact `PASS` or `PAT` segments, and URL values containing a username or password. This endpoint reveals the actual values and creates an audit trail entry recording how many sensitive variables were revealed.
 
+Requires a signed-in user (session, Basic or OIDC). Anonymous access and API keys get `403`, because anonymous access names nobody for the audit entry to record.
+
 Rate-limited to 10 requests per minute.
 
 ```bash
