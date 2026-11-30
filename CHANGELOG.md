@@ -10,7 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Security
 
-- `dd.action.include` and `dd.action.auto` labels that Docker merges in from an image's own `LABEL` instructions no longer grant a container access to an action trigger or switch on automatic updates. Only a value set on the container itself (Compose, `docker run --label`, a swarm service) counts. Drydock reads the image's labels by image ID and ignores a grant that is identical to the image's, and also when the image can't be inspected. Exclusions and notification routing are unchanged. If you relied on a label baked into your own image, set it on the container instead. Containers already in the store lose an inherited grant on the next watch cycle.
+- `dd.action.include` and `dd.action.auto` labels that Docker merges in from an image's own `LABEL` instructions no longer grant a container access to an action trigger or switch on automatic updates. Only a value set on the container itself (Compose, `docker run --label`, a swarm service) counts. Drydock reads the image's labels by image ID and ignores a grant that is identical to the image's, and also when the image can't be inspected. Exclusions and notification routing are unchanged. If you relied on a label baked into your own image, set it on the container with a value that differs from the image's (for example the full trigger ID `docker.local` where the image says `local`, or the reverse), set it through a Drydock label override, or rebuild the image without it. The same value on the container is still ignored. Containers already in the store lose an inherited grant on the next watch cycle.
 
 ## [1.9.0-rc.2] - 2026-11-29
 
