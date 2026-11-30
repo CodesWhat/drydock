@@ -22,6 +22,7 @@ import * as app from './app.js';
 import * as approval from './approval.js';
 import * as audit from './audit.js';
 import * as backup from './backup.js';
+import * as channelDigestHistory from './channel-digest-history.js';
 import * as container from './container.js';
 import * as groupPolicy from './group-policy.js';
 import * as labelOverride from './label-override.js';
@@ -243,6 +244,8 @@ function createCollections(): void {
   approval.createCollections(sqliteDb as Database);
   audit.createCollections(sqliteDb as Database);
   backup.createCollections(sqliteDb as Database);
+  // COMM-558-HISTORY: digest history behind floating tags, written by the watcher scan.
+  channelDigestHistory.createCollections(sqliteDb as Database);
   // Spec 7.3: every container write reads the group policy cache, so it is loaded before
   // anything below (startup repairs included) can write a container.
   groupPolicy.createCollections(sqliteDb as Database);

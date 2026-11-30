@@ -157,7 +157,7 @@
       "lastErrorLabel": "Laatste fout:",
       "noUpdateOperations": "Er zijn nog geen updatebewerkingen geregistreerd",
       "skipReleases": "Vroege releases overslaan",
-      "skipReleasesHint": "Sla de eerste N verschillende stabiele releases per familie over: een SemVer-hoofdversie of CalVer-maand. 0 schakelt deze blokkade uit.",
+      "skipReleasesHint": "Sla de eerste N verschillende stabiele releases per familie over: een SemVer-hoofdversie of CalVer-maand. 0 schakelt deze blokkade uit. Bij een zwevende tag zonder versie, zoals :beta, tellen in plaats daarvan nieuwere digests die Drydock op die tag heeft waargenomen.",
       "releaseFallbackDays": "Uitzondering op leeftijd (dagen)",
       "releaseFallbackHint": "Sta na dit aantal dagen toe als releasegegevens ontbreken of het aantal niet is bereikt. 0 schakelt de uitzondering uit. De minimumleeftijd blijft gelden.",
       "releasePolicySummary": "Sla de eerste {count} releases per familie over.",
@@ -550,7 +550,9 @@
         "editGroupPolicy": "Groepsbeleid bewerken"
       },
       "releaseMaturityCount": "Wachten op stabiele releases in familie {family}: {count} van {required} eerdere releases beschikbaar.",
-      "releaseMaturityUnavailable": "Releasegegevens voor deze kandidaat zijn niet beschikbaar. Automatische updates blijven tegengehouden."
+      "releaseMaturityUnavailable": "Releasegegevens voor deze kandidaat zijn niet beschikbaar. Automatische updates blijven tegengehouden.",
+      "releaseMaturityChannelCount": "Wachten op nieuwere digests van deze tag: {count} van {required} waargenomen sinds de draaiende digest.",
+      "releaseMaturityChannelColdStart": "Drydock heeft de digest die deze container draait nog niet op de tag gezien, dus nieuwere digests kunnen niet worden geteld. Automatische updates blijven vastgehouden."
     },
     "maturityBadge": {
       "new": "{duration} geleden gedetecteerd"

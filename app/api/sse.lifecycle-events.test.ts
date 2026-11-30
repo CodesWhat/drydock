@@ -13,6 +13,7 @@ var {
   mockRegisterContainerUpdateFailed,
   mockRegisterBatchUpdateCompleted,
   mockRegisterApprovalEvent,
+  mockRegisterContainerStateAlert,
   mockRandomUUID,
   mockRandomBytes,
   mockCreateHash,
@@ -63,6 +64,7 @@ var {
     mockRegisterContainerUpdateFailed: vi.fn(),
     mockRegisterBatchUpdateCompleted: vi.fn(),
     mockRegisterApprovalEvent: vi.fn(),
+    mockRegisterContainerStateAlert: vi.fn(),
     mockRandomUUID: vi.fn(() => {
       uuidCounter += 1;
       return `uuid-${uuidCounter}`;
@@ -137,6 +139,7 @@ vi.mock('../event/index', () => ({
   registerContainerUpdateFailed: mockRegisterContainerUpdateFailed,
   registerBatchUpdateCompleted: mockRegisterBatchUpdateCompleted,
   registerApprovalEvent: mockRegisterApprovalEvent,
+  registerContainerStateAlert: mockRegisterContainerStateAlert,
   getContainerUpdateAppliedEventContainerName: (payload: unknown) => {
     if (typeof payload === 'string') return payload || undefined;
     if (!payload || typeof payload !== 'object') return undefined;
@@ -982,6 +985,104 @@ describe('SSE lifecycle event handlers', () => {
       expect(write.length).toBeLessThan(256 * 1024);
       expect(write).not.toContain('vulnerabilities');
       expect(write).not.toContain('releaseNotes');
+    });
+  });
+
+  describe('dd:container-state-alert broadcast', () => {
+    function emitStateAlert(payload: Record<string, unknown>) {
+      sseRouter.init();
+      const handler = getHandler();
+      const { res } = connectSseClient(handler);
+      const [onStateAlert, options] = mockRegisterContainerStateAlert.mock.calls.at(-1);
+      onStateAlert(payload);
+      return { res, options };
+    }
+
+    test('registers after audit processing so the bell refetch sees the audit row', () => {
+      const { options } = emitStateAlert({ kind: 'container-stopped', containerName: 'nginx' });
+
+      expect(options).toEqual({ id: 'sse', order: 1000 });
+    });
+
+    test('broadcasts a restart loop with its counters and the container id', () => {
+      const { res } = emitStateAlert({
+        kind: 'container-restart-loop',
+        containerName: 'nginx',
+        container: { id: 'container-1', name: 'nginx' },
+        restartCount: 5,
+        windowSeconds: 300,
+        reason: 'restart loop',
+      });
+
+      expect(mockLoggerWarn).not.toHaveBeenCalled();
+      expect(parseSseEventPayload(res, 'dd:container-state-alert')).toStrictEqual({
+        kind: 'container-restart-loop',
+        containerName: 'nginx',
+        containerId: 'container-1',
+        reason: 'restart loop',
+        restartCount: 5,
+        windowSeconds: 300,
+      });
+    });
+
+    test('broadcasts an exit with its exit code and omits absent fields', () => {
+      const { res } = emitStateAlert({
+        kind: 'container-exited',
+        containerName: 'nginx',
+        exitCode: 137,
+      });
+
+      expect(parseSseEventPayload(res, 'dd:container-state-alert')).toStrictEqual({
+        kind: 'container-exited',
+        containerName: 'nginx',
+        exitCode: 137,
+      });
+    });
+
+    test('ignores a container without a string id', () => {
+      const { res } = emitStateAlert({
+        kind: 'container-oom-killed',
+        containerName: 'nginx',
+        container: { name: 'nginx' },
+      });
+
+      expect(parseSseEventPayload(res, 'dd:container-state-alert')).toStrictEqual({
+        kind: 'container-oom-killed',
+        containerName: 'nginx',
+      });
+    });
+
+    test('never puts the container snapshot on the wire and bounds the strings it keeps', () => {
+      const { res } = emitStateAlert({
+        kind: 'container-stopped',
+        containerName: 'n'.repeat(300 * 1024),
+        reason: 'r'.repeat(300 * 1024),
+        container: {
+          id: 'c'.repeat(300 * 1024),
+          security: { updateScan: { vulnerabilities: [] } },
+          env: [{ key: 'SECRET', value: 'hunter2' }],
+        },
+      });
+
+      const write = res.write.mock.calls
+        .map(([value]) => value)
+        .find((value: string) => value.includes('dd:container-state-alert'));
+      expect(write.length).toBeLessThan(256 * 1024);
+      expect(write).not.toContain('vulnerabilities');
+      expect(write).not.toContain('hunter2');
+      const payload = parseSseEventPayload(res, 'dd:container-state-alert');
+      expect(payload.containerName).toBe('n'.repeat(256));
+      expect(payload.containerId).toBe('c'.repeat(256));
+      expect(payload.reason).toBe('r'.repeat(256));
+    });
+
+    test('is retained in the replay ring with an event id', () => {
+      const { res } = emitStateAlert({ kind: 'container-stopped', containerName: 'nginx' });
+
+      const write = res.write.mock.calls
+        .map(([value]) => value)
+        .find((value: string) => value.includes('dd:container-state-alert'));
+      expect(write).toMatch(/^id: test-boot-id:\d+\n/);
     });
   });
 

@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Zaktualizuj agenta",
-        "hookLabelsTrusted": "Ten agent działa na wersji starszej niż 1.7.0 i nadal ufa etykietom hooków cyklu życia wbudowanym w obrazy. Zaktualizuj go do wersji 1.7.0 lub nowszej."
+        "hookLabelsTrusted": "Ten agent działa na wersji starszej niż 1.7.0 i nadal ufa etykietom hooków cyklu życia wbudowanym w obrazy. Zaktualizuj go do wersji 1.7.0 lub nowszej.",
+        "refused": "Odrzucono"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Docker Socket",
         "lastSeen": "Ostatnio widziany",
         "never": "nigdy"
+      },
+      "signing": {
+        "title": "Podpisywanie żądań",
+        "agentId": "ID agenta",
+        "sourcePin": "Przypięty przez Drydock",
+        "sourceConfig": "Ustawiony w konfiguracji",
+        "clearButton": "Wyczyść przypięcie",
+        "clearHeader": "Wyczyść przypięcie ID agenta",
+        "clearMessage": "Drydock zapomni ID agenta przypięte dla {name} i przypnie agenta, który teraz odpowiada pod jego adresem. Zrób to tylko wtedy, gdy celowo wymieniono agenta.",
+        "cleared": "Przypięcie wyczyszczone dla {name}.",
+        "clearError": "Nie udało się wyczyścić przypięcia ID agenta",
+        "forbidden": "Przypięcie może wyczyścić tylko administrator zalogowany zwykłą sesją.",
+        "refused": "Agent odrzucił ostatnie żądanie"
       }
     },
     "edgeKeys": {

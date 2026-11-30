@@ -7,6 +7,7 @@ import type {
   ContainerSecurityScan,
   ContainerSignatureVerification,
 } from '../security/scan.js';
+import type { ChannelMaturityEvidence } from '../tag/channel-maturity.js';
 import { isPinGateGoverned } from '../tag/family.js';
 import * as tag from '../tag/index.js';
 import { isTagPinned } from '../tag/precision.js';
@@ -122,6 +123,11 @@ export interface ContainerResult {
   created?: string;
   softwareVersion?: string;
   releaseMaturity?: ReleaseMaturityEvidence;
+  /**
+   * Digest-history evidence for a floating tag with no concrete version. Only ever set when
+   * `releaseMaturity` is absent, and always recomputed by the controller.
+   */
+  channelMaturity?: ChannelMaturityEvidence;
   publishedAt?: string;
   publishedAtTrusted?: boolean;
   link?: string;
@@ -670,6 +676,18 @@ const schema = joi.object({
       version: joi.string().max(256).required(),
       family: joi.string().max(256).required(),
       earlierReleases: joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).required(),
+    }),
+    channelMaturity: joi.object({
+      source: joi.string().valid('channel').required(),
+      channel: joi.string().max(1024).required(),
+      anchorDigest: joi.string().max(256),
+      successors: joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).required(),
+      coldStart: joi.boolean().required(),
+      targetDigest: joi.string().max(256).required(),
+      targetFirstSeenAt: joi.string().isoDate().required(),
+      lag: joi.boolean(),
+      headDigest: joi.string().max(256),
+      lagDegraded: joi.boolean(),
     }),
     publishedAt: joi.string().isoDate(),
     publishedAtTrusted: joi.boolean(),

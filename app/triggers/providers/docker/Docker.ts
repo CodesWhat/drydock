@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
-import parse from 'parse-docker-image-name';
 import { getSelfUpdateFinalizeSecretForOperation } from '../../../api/internal-self-update.js';
 import {
   getSecurityConfiguration,
@@ -48,6 +47,7 @@ import { Semaphore } from '../../../updates/lock-primitives.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { createContainerBackupScope } from '../../../util/backup.js';
 import { getErrorMessage } from '../../../util/error.js';
+import parse from '../../../util/parse-image-name.js';
 import { sleep } from '../../../util/sleep.js';
 import { getDockerWatcherSourceKey } from '../../../watchers/providers/docker/container-init.js';
 import { runHook } from '../../hooks/HookRunner.js';
@@ -1848,6 +1848,22 @@ class Docker<
   getNewImageFullName(registry, container) {
     const currentRef = container.image.tag.value;
     const isDigestPinned = typeof currentRef === 'string' && currentRef.startsWith('sha256:');
+
+    // Lag adoption (`dd.channel.lag`): the digest to run is a specific, older one the tag no
+    // longer points at, so pulling the tag would fetch the head. Pull `repo:tag@digest`: the
+    // daemon resolves the digest and ignores the tag, but the tag stays in the reference, so
+    // the bound identity and the recreated container keep following the tag (a bare
+    // `repo@digest` pull leaves no RepoTags and the next scan cannot name the container's tag).
+    if (
+      container.result?.channelMaturity?.lag === true &&
+      container.updateKind.kind === 'digest' &&
+      typeof container.updateKind.remoteValue === 'string'
+    ) {
+      const digest = container.updateKind.remoteValue;
+      return typeof currentRef === 'string' && currentRef !== '' && !isDigestPinned
+        ? `${registry.getImageFullName(container.image, currentRef)}@${digest}`
+        : registry.getImageFullName(container.image, digest);
+    }
 
     // Digest updates usually re-pull the same tag, but digest-pinned refs need
     // the new remote digest to move off the currently pinned image.

@@ -12,6 +12,8 @@
     "clear": "مسح",
     "fromDateLabel": "من تاريخ",
     "toDateLabel": "إلى تاريخ",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "الصفحة {page} من {totalPages} ({total} إدخال)",
       "previousPage": "الصفحة السابقة",
@@ -136,7 +138,8 @@
       "agent-enroll-code-created": "تم إنشاء رمز تسجيل الوكيل",
       "agent-enroll-code-revoked": "تم إبطال رمز تسجيل الوكيل",
       "agent-enroll-code-consumed": "تم استخدام رمز تسجيل الوكيل",
-      "agent-enroll-code-expired": "انتهت صلاحية رمز تسجيل الوكيل"
+      "agent-enroll-code-expired": "انتهت صلاحية رمز تسجيل الوكيل",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "الحاوية",
@@ -196,6 +199,14 @@
       "container-restart-loop": {
         "name": "الحاوية في حلقة إعادة تشغيل",
         "description": "عندما تتعطل حاوية مراقبة وتعيد التشغيل باستمرار"
+      },
+      "auth-abuse": {
+        "name": "محاولات تسجيل دخول فاشلة متكررة",
+        "description": "عندما تؤدي محاولات تسجيل الدخول الفاشلة إلى قفل حساب أو عنوان مصدر"
+      },
+      "agent-version-mismatch": {
+        "name": "عدم تطابق إصدار الوكيل",
+        "description": "عندما يتصل وكيل بعيد بإصدار مختلف عن إصدار وحدة التحكم هذه"
       },
       "maturity-cleared": {
         "name": "اكتمل النضج",

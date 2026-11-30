@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Agent aktualisieren",
-        "hookLabelsTrusted": "Dieser Agent läuft mit einer Version vor 1.7.0 und vertraut weiterhin in Images eingebauten Lifecycle-Hook-Labels. Auf 1.7.0 oder neuer aktualisieren."
+        "hookLabelsTrusted": "Dieser Agent läuft mit einer Version vor 1.7.0 und vertraut weiterhin in Images eingebauten Lifecycle-Hook-Labels. Auf 1.7.0 oder neuer aktualisieren.",
+        "refused": "Abgelehnt"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Docker-Socket",
         "lastSeen": "Zuletzt gesehen",
         "never": "nie"
+      },
+      "signing": {
+        "title": "Anfragesignierung",
+        "agentId": "Agent-ID",
+        "sourcePin": "Von Drydock angeheftet",
+        "sourceConfig": "Per Konfiguration festgelegt",
+        "clearButton": "Pin löschen",
+        "clearHeader": "Agent-ID-Pin löschen",
+        "clearMessage": "Drydock vergisst die für {name} angeheftete Agent-ID und heftet den Agent an, der jetzt unter dieser Adresse antwortet. Tu das nur, wenn du den Agent absichtlich ersetzt hast.",
+        "cleared": "Pin für {name} gelöscht.",
+        "clearError": "Der Agent-ID-Pin konnte nicht gelöscht werden",
+        "forbidden": "Nur ein Admin mit normaler Sitzung kann einen Pin löschen.",
+        "refused": "Der Agent hat die letzte Anfrage abgelehnt"
       }
     },
     "edgeKeys": {

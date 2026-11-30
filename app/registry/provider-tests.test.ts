@@ -20,7 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import capitalize from 'capitalize';
+import { capitalize } from '../util/capitalize.js';
 
 const APP_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 

@@ -12,6 +12,8 @@
     "clear": "クリア",
     "fromDateLabel": "開始日",
     "toDateLabel": "終了日",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "{totalPages} ページ中 {page} ページ目（{total} 件）",
       "previousPage": "前のページ",
@@ -136,7 +138,8 @@
       "agent-enroll-code-created": "エージェント登録コードを作成",
       "agent-enroll-code-revoked": "エージェント登録コードを無効化",
       "agent-enroll-code-consumed": "エージェント登録コードを使用",
-      "agent-enroll-code-expired": "エージェント登録コードの期限切れ"
+      "agent-enroll-code-expired": "エージェント登録コードの期限切れ",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "コンテナ",
@@ -196,6 +199,14 @@
       "container-restart-loop": {
         "name": "コンテナの再起動ループ",
         "description": "監視対象のコンテナがクラッシュと再起動を繰り返しているとき"
+      },
+      "auth-abuse": {
+        "name": "ログイン失敗の繰り返し",
+        "description": "ログインの失敗によりアカウントまたは接続元アドレスがロックアウトされたとき"
+      },
+      "agent-version-mismatch": {
+        "name": "エージェントのバージョン不一致",
+        "description": "リモートエージェントがこのコントローラーと異なるバージョンで接続したとき"
       },
       "maturity-cleared": {
         "name": "成熟度クリア",

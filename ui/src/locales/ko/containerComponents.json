@@ -157,7 +157,7 @@
       "lastErrorLabel": "마지막 오류:",
       "noUpdateOperations": "아직 기록된 업데이트 작업이 없습니다",
       "skipReleases": "건너뛸 초기 릴리스 수",
-      "skipReleasesHint": "계열마다 처음 N개의 서로 다른 안정 릴리스를 건너뜁니다. 계열은 SemVer 주 버전 또는 CalVer 연월입니다. 0은 이 조건을 끕니다.",
+      "skipReleasesHint": "계열마다 처음 N개의 서로 다른 안정 릴리스를 건너뜁니다. 계열은 SemVer 주 버전 또는 CalVer 연월입니다. 0은 이 조건을 끕니다. :beta처럼 버전이 없는 유동 태그는 대신 Drydock이 해당 태그에서 관찰한 더 새로운 다이제스트를 셉니다.",
       "releaseFallbackDays": "경과 일수 예외 (일)",
       "releaseFallbackHint": "릴리스 정보가 없거나 필요한 수에 미달하면 이 일수가 지난 뒤 허용합니다. 0은 예외를 끕니다. 최소 경과 일수 조건은 계속 적용됩니다.",
       "releasePolicySummary": "계열마다 처음 {count}개 릴리스를 건너뜁니다.",
@@ -550,7 +550,9 @@
         "editGroupPolicy": "그룹 정책 편집"
       },
       "releaseMaturityCount": "{family} 계열의 안정 릴리스를 기다리는 중입니다. 필요한 이전 릴리스 {required}개 중 {count}개를 확인했습니다.",
-      "releaseMaturityUnavailable": "후보의 릴리스 정보를 확인할 수 없습니다. 자동 업데이트가 보류됩니다."
+      "releaseMaturityUnavailable": "후보의 릴리스 정보를 확인할 수 없습니다. 자동 업데이트가 보류됩니다.",
+      "releaseMaturityChannelCount": "이 태그의 새 다이제스트를 기다리는 중입니다. 실행 중인 것 이후에 {required}개 중 {count}개가 관찰되었습니다.",
+      "releaseMaturityChannelColdStart": "이 컨테이너가 실행 중인 다이제스트를 아직 태그에서 확인하지 못해 더 새로운 다이제스트를 셀 수 없습니다. 자동 업데이트는 보류됩니다."
     },
     "maturityBadge": {
       "new": "{duration} 전에 감지됨"

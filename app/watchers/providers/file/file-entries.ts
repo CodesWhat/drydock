@@ -1,7 +1,7 @@
-import parse from 'parse-docker-image-name';
 import { RE2JS } from 're2js';
 import yaml from 'yaml';
 import { getErrorMessage } from '../../../util/error.js';
+import parse from '../../../util/parse-image-name.js';
 import { ddTagExclude, ddTagFamily, ddTagInclude, ddTagTransform } from '../docker/label.js';
 
 /** One validated entry of the image list file. */

@@ -57,7 +57,7 @@ vi.mock('../../../store/container.js', () => ({
   updateContainer: vi.fn((container: unknown) => container),
 }));
 
-vi.mock('just-debounce', () => ({
+vi.mock('../../../util/debounce.js', () => ({
   default: vi.fn((fn: (...args: unknown[]) => unknown) => fn),
 }));
 
@@ -66,7 +66,7 @@ vi.mock('node-cron', () => ({
   schedule: vi.fn(),
 }));
 
-vi.mock('parse-docker-image-name', () => ({
+vi.mock('../../../util/parse-image-name.js', () => ({
   default: vi.fn(),
 }));
 

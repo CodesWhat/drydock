@@ -331,7 +331,20 @@ Set `DD_AGENT_{name}_AUDIENCE` to a Portwing agent ID to skip discovery and sign
 
 **Rolling back.** The lock outlives a Drydock downgrade, so a Drydock 1.8 controller (which only signs version 2) is refused with `signature-locked` by any agent whose key already signed version 3. Before rolling back, clear the lock on each agent with `portwing signature-lock clear <keyID>` (or use a different key for the rolled-back controller). Drydock 1.8 ignores `portwing-audience-pins.json`, and after you upgrade again the saved pin still applies. The lock is not carried across a key rotation, so a freshly rotated key starts unlocked.
 
-**Replacing an agent.** If you deliberately replace an agent with one that has a different ID, remove that agent's entry from `portwing-audience-pins.json` while Drydock is stopped, or set `DD_AGENT_{name}_AUDIENCE` to the new ID, then start Drydock. Drydock won't do this for you, since a changed ID is exactly what an impostor looks like.
+**Replacing an agent.** If you deliberately replace an agent with one that has a different ID, clear its pin. In the Agents view, open the agent and choose **Clear pin** on the Request signing panel (admin role, signed in with a normal session), or call `DELETE /api/v1/agents/{name}/audience-pin` (see the [Agent API](/docs/api/agent#clear-a-portwing-agent-id-pin)). Drydock forgets the pinned ID, lifts the signing stop an ID mismatch caused, and pins whichever agent answers at that address now, so clear the pin only when you replaced the agent on purpose. You can still edit `portwing-audience-pins.json` while Drydock is stopped, or set `DD_AGENT_{name}_AUDIENCE` to the new ID. An ID set with `DD_AGENT_{name}_AUDIENCE` is configuration, so the clear action refuses it with a `409`. If the agent still holds the lock for this key, it refuses the version 2 read that finds its ID with `signature-locked`. Drydock then keeps the old pin and answers `409` with the command to run: `portwing signature-lock clear <keyID>` on the agent, then clear the pin again, or set `DD_AGENT_{name}_AUDIENCE`. If the agent doesn't answer the lookup at all (a timeout, a connection reset, or a 429 or 5xx with no reason), Drydock also keeps the old pin and answers `409`, so try again once the agent responds. If it answers but can't do v3 (a `404`, or a refusal such as `state-not-writable`), the pin is cleared and the agent stays on v2 until the cause is fixed.
+
+**When an agent refuses a request.** Portwing says why in the `X-Portwing-Reason` header of a 401. Drydock puts the explanation in the controller log and in the agent's entry in `GET /api/v1/agents` (`authFailure`, with `reason`, `message` and `at`), and the Agents view shows a Refused badge on the row and the explanation in the detail panel. It clears the next time the agent accepts the event stream, answers an info read, or answers a proxied Docker request with anything other than a 401, 403, 429 or 5xx (those can come from a proxy in front of the agent). The header is unsigned, so Drydock only uses it to explain, never to change how it signs.
+
+| Reason | What it means |
+| --- | --- |
+| `audience-mismatch` | The agent answering at this address isn't the one Drydock signs for. Clear the pin if you replaced it on purpose. |
+| `signature-locked` | The key already signed version 3 and the agent now refuses older signatures. The pin is gone, or an older controller is signing. Run `portwing signature-lock clear <keyID>` on the agent, or set `DD_AGENT_{name}_AUDIENCE`. |
+| `signature-version-too-low` | The agent requires a newer signature version (`SIGNATURE_MIN_VERSION`) than Drydock sent. Check that the agent offers version 3 and that its ID is pinned. |
+| `agent-id-not-persistent` | The agent has no `AGENT_ID` and no persistent state directory. Set `AGENT_ID` and mount a state directory. |
+| `agent-id-not-v3-compatible` | `AGENT_ID` is outside `^[a-z0-9-]{1,64}$`. Change it. |
+| `state-not-writable` | The agent's state directory can't be written, so the version 3 lock couldn't survive a restart. Make it writable. |
+
+Any other reason that is a short lowercase slug is shown as is.
 
 ```yaml
 services:

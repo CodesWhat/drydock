@@ -1,8 +1,12 @@
 import type { NextFunction, Request, Response } from 'express';
+import { recordAuthzDenial } from './authz-denial.js';
 import { sendErrorResponse } from './error-response.js';
+import type { PrincipalCarrier } from './principal.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
 
+/** The scope label a refused same-origin check carries in the audit row and the denial metric. */
+const CSRF_DENIAL_SCOPE = 'csrf';
 const CSRF_FAILED_MESSAGE = 'CSRF validation failed';
 const CSRF_REVERSE_PROXY_MESSAGE =
   'CSRF validation failed. If Drydock is behind a reverse proxy that terminates TLS, ' +
@@ -136,6 +140,7 @@ export function requireSameOriginForMutations(
   }
 
   if (isCrossSiteFetch(req)) {
+    recordAuthzDenial(req as PrincipalCarrier, { scope: CSRF_DENIAL_SCOPE });
     sendErrorResponse(res, 403, CSRF_FAILED_MESSAGE);
     return;
   }
@@ -144,6 +149,7 @@ export function requireSameOriginForMutations(
   const requestOrigin = getRequestOrigin(req);
 
   if (!expectedOrigin || !requestOrigin || requestOrigin !== expectedOrigin) {
+    recordAuthzDenial(req as PrincipalCarrier, { scope: CSRF_DENIAL_SCOPE });
     sendErrorResponse(
       res,
       403,

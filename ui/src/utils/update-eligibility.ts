@@ -47,6 +47,19 @@ export function formatReleaseMaturityMessage(
   t: (key: string, values?: Record<string, string | number>) => string,
 ): string {
   const details = blocker.details ?? {};
+  // A floating tag counted by its digest history (source 'channel') says so in the blocker
+  // details; nothing here re-derives the count or the cold start.
+  if (details.source === 'channel') {
+    if (details.coldStart === true) {
+      return t('containerComponents.updateStatus.releaseMaturityChannelColdStart');
+    }
+    if (typeof details.successors === 'number' && typeof details.requiredReleases === 'number') {
+      return t('containerComponents.updateStatus.releaseMaturityChannelCount', {
+        count: details.successors,
+        required: details.requiredReleases,
+      });
+    }
+  }
   if (details.evidenceAvailable === false) {
     return t('containerComponents.updateStatus.releaseMaturityUnavailable');
   }

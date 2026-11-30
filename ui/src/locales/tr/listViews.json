@@ -12,6 +12,8 @@
     "clear": "Temizle",
     "fromDateLabel": "Tarihten itibaren",
     "toDateLabel": "bugüne kadar",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Sayfa {page} / {totalPages} ({total} giriş)",
       "previousPage": "Önceki sayfa",
@@ -136,7 +138,8 @@
       "agent-enroll-code-created": "Aracı kayıt kodu oluşturuldu",
       "agent-enroll-code-revoked": "Aracı kayıt kodu iptal edildi",
       "agent-enroll-code-consumed": "Aracı kayıt kodu kullanıldı",
-      "agent-enroll-code-expired": "Aracı kayıt kodunun süresi doldu"
+      "agent-enroll-code-expired": "Aracı kayıt kodunun süresi doldu",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Kapsayıcı",
@@ -196,6 +199,14 @@
       "container-restart-loop": {
         "name": "Konteyner yeniden başlatma döngüsünde",
         "description": "İzlenen bir konteyner sürekli çöküp yeniden başladığında"
+      },
+      "auth-abuse": {
+        "name": "Tekrarlanan başarısız girişler",
+        "description": "Başarısız girişler bir hesabı veya kaynak adresini kilitlediğinde"
+      },
+      "agent-version-mismatch": {
+        "name": "Ajan sürümü uyuşmazlığı",
+        "description": "Uzak bir ajan bu denetleyiciden farklı bir sürümle bağlandığında"
       },
       "maturity-cleared": {
         "name": "Olgunluk Temizlendi",

@@ -157,7 +157,7 @@
       "lastErrorLabel": "آخر خطأ:",
       "noUpdateOperations": "لم تُسجَّل أي عملية تحديث بعد",
       "skipReleases": "عدد الإصدارات الأولى المراد تخطيها",
-      "skipReleasesHint": "تخطي أول N إصدارات مستقرة متميزة في كل عائلة: إصدار رئيسي في SemVer أو شهر في CalVer. القيمة 0 تعطل هذا الشرط.",
+      "skipReleasesHint": "تخطي أول N إصدارات مستقرة متميزة في كل عائلة: إصدار رئيسي في SemVer أو شهر في CalVer. القيمة 0 تعطل هذا الشرط. في الوسمة العائمة التي لا تحمل إصدارًا، مثل :beta، تُحتسب بدلًا من ذلك digests الأحدث التي لاحظها Drydock على تلك الوسمة.",
       "releaseFallbackDays": "استثناء حسب العمر (أيام)",
       "releaseFallbackHint": "السماح بعد هذا العدد من الأيام إذا غابت بيانات الإصدارات أو لم يتحقق العدد المطلوب. القيمة 0 تعطل الاستثناء. يظل الحد الأدنى للعمر ساريًا.",
       "releasePolicySummary": "تخطي أول {count} إصدارات في كل عائلة.",
@@ -550,7 +550,9 @@
         "editGroupPolicy": "تعديل سياسة المجموعة"
       },
       "releaseMaturityCount": "بانتظار إصدارات مستقرة ضمن العائلة {family}: يتوفر {count} من أصل {required} إصدارًا أقدم.",
-      "releaseMaturityUnavailable": "بيانات إصدار النسخة المرشحة غير متاحة. تظل التحديثات التلقائية معلقة."
+      "releaseMaturityUnavailable": "بيانات إصدار النسخة المرشحة غير متاحة. تظل التحديثات التلقائية معلقة.",
+      "releaseMaturityChannelCount": "بانتظار digests أحدث لهذه الوسمة: تمت ملاحظة {count} من {required} منذ الـ digest الجاري تشغيله.",
+      "releaseMaturityChannelColdStart": "لم يرَ Drydock بعد الـ digest الذي تشغّله هذه الحاوية على وسمتها، لذلك لا يمكن عدّ digests الأحدث. التحديثات التلقائية محتجزة."
     },
     "maturityBadge": {
       "new": "تم الاكتشاف منذ {duration}"

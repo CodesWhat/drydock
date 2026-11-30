@@ -2,6 +2,8 @@ import express, { type Request, type Response } from 'express';
 import nocache from 'nocache';
 import type { AuditEntry } from '../model/audit.js';
 import * as storeAudit from '../store/audit.js';
+import { resolveAuditDateRange } from '../store/audit-range.js';
+import { getAuditRetentionDays } from '../store/audit-retention.js';
 import { sendErrorResponse } from './error-response.js';
 import { buildPaginationLinks } from './pagination-links.js';
 import { scoped } from './route-scopes.js';
@@ -195,6 +197,18 @@ function parseAuditFilters(
   if (to !== undefined) {
     query.to = to;
   }
+
+  // The store answers an unusable bound with an empty page, which reads as
+  // "nothing happened". Say what is wrong with the request instead.
+  const range = resolveAuditDateRange(from, to);
+  if (range.error === 'range') {
+    sendErrorResponse(res, 400, 'Invalid date range: from must not be after to');
+    return undefined;
+  }
+  if (range.error) {
+    sendErrorResponse(res, 400, `Invalid ${range.error} query parameter`);
+    return undefined;
+  }
   return query;
 }
 
@@ -233,6 +247,7 @@ function getAuditEntries(req: Request, res: Response) {
     limit,
     offset,
     hasMore,
+    retentionDays: getAuditRetentionDays(),
     ...(links ? { _links: links } : {}),
   });
 }
@@ -258,6 +273,11 @@ function exportAuditEntries(req: Request, res: Response) {
   const stamp = new Date().toISOString().replaceAll(/[:.]/g, '-');
   res.setHeader('Content-Disposition', `attachment; filename="drydock-audit-${stamp}.${format}"`);
   res.setHeader('X-Total-Count', String(result.total));
+  // The file holds fewer rows than matched. Without this a consumer checking
+  // the export against X-Total-Count can't tell a cap from a bug.
+  if (result.entries.length < result.total) {
+    res.setHeader('X-Audit-Export-Truncated', 'true');
+  }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   if (format === 'json') {
     res.status(200).type('application/json').send(JSON.stringify(result.entries));

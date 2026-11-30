@@ -165,8 +165,16 @@ type ComposeContainerReference = {
 };
 
 type RuntimeUpdateContainerReference = {
+  image?: {
+    tag?: {
+      value?: string;
+    };
+  };
   result?: {
     digest?: unknown;
+    channelMaturity?: {
+      lag?: boolean;
+    };
   };
   updateKind?: {
     kind?: string;
@@ -1692,6 +1700,19 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     currentComposeImage?: string,
   ): string {
     let composeMutationReference = runtimeUpdateImage;
+    const followedTag = container?.image?.tag?.value;
+    if (
+      container?.result?.channelMaturity?.lag === true &&
+      container?.updateKind?.kind === 'digest' &&
+      followedTag
+    ) {
+      // Lag adoption pulls by digest, but the compose file keeps following the tag; only
+      // `digestPinning` writes a digest into it (below).
+      const imageName = this.getImageNameFromReference(runtimeUpdateImage);
+      if (imageName) {
+        composeMutationReference = `${imageName}:${followedTag}`;
+      }
+    }
     if (this.configuration.digestPinning === true) {
       const digestPinningCandidate =
         container?.result?.digest ||

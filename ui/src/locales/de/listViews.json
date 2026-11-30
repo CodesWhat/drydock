@@ -12,6 +12,8 @@
     "clear": "Löschen",
     "fromDateLabel": "Von Datum",
     "toDateLabel": "Bis Datum",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Seite {page} von {totalPages} ({total} Einträge)",
       "previousPage": "Vorherige Seite",
@@ -136,7 +138,8 @@
       "agent-enroll-code-created": "Agent-Registrierungscode erstellt",
       "agent-enroll-code-revoked": "Agent-Registrierungscode widerrufen",
       "agent-enroll-code-consumed": "Agent-Registrierungscode verwendet",
-      "agent-enroll-code-expired": "Agent-Registrierungscode abgelaufen"
+      "agent-enroll-code-expired": "Agent-Registrierungscode abgelaufen",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Container",
@@ -196,6 +199,14 @@
       "container-restart-loop": {
         "name": "Container im Neustart-Loop",
         "description": "Wenn ein überwachter Container immer wieder abstürzt und neu startet"
+      },
+      "auth-abuse": {
+        "name": "Wiederholte fehlgeschlagene Anmeldungen",
+        "description": "Wenn fehlgeschlagene Anmeldungen ein Konto oder eine Quelladresse sperren"
+      },
+      "agent-version-mismatch": {
+        "name": "Agent-Versionskonflikt",
+        "description": "Wenn sich ein Remote-Agent mit einer anderen Version als dieser Controller verbindet"
       },
       "maturity-cleared": {
         "name": "Reife aufgehoben",

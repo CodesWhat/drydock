@@ -17,7 +17,7 @@ vi.mock('../../../release-notes/index.js', () => ({
 }));
 vi.mock('dockerode');
 vi.mock('node-cron');
-vi.mock('just-debounce');
+vi.mock('../../../util/debounce.js');
 vi.mock('../../../event');
 vi.mock('../../../store/container');
 vi.mock('../../../model/container');
@@ -59,7 +59,7 @@ describe('Docker Watcher', () => {
     // created. These are the same instances that production code sees.
     hRegistry = await import('../../../registry/index.js');
     hMockTag = await import('../../../tag/index.js');
-    hMockParse = (await import('parse-docker-image-name')).default;
+    hMockParse = (await import('../../../util/parse-image-name.js')).default;
   });
 
   /** Set registry state on the helper-scoped mock (used by production code). */

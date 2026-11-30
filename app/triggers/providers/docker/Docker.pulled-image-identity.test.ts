@@ -1,3 +1,4 @@
+import { buildImageReference } from '../../../registries/image-reference.js';
 import {
   RollbackDigestRequiredError,
   resolveRollbackImageReference,
@@ -1434,5 +1435,42 @@ describe('resolving the rollback reference through the identity binder', () => {
         'No digest could be established for the rollback of my-registry/test/test:1.0.0',
       ),
     );
+  });
+});
+
+describe('lag adoption keeps the followed tag through pull and bind', () => {
+  const TARGET_DIGEST = `sha256:${'e'.repeat(64)}`;
+
+  test('pulls repo:tag@digest, binds it, and records the tag with the digest', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const registry = {
+      getImageFullName: (image, tagOrDigest) =>
+        buildImageReference(image.registry.url, image.name, tagOrDigest),
+    };
+    const lagContainer = createTriggerContainer({
+      image: {
+        name: 'x/app',
+        registry: { name: 'ghcr', url: 'https://ghcr.io/v2' },
+        tag: { value: 'beta' },
+      },
+      result: { tag: 'beta', digest: TARGET_DIGEST, channelMaturity: { lag: true } },
+      updateKind: { kind: 'digest', remoteValue: TARGET_DIGEST },
+    });
+
+    const pulledReference = docker.getNewImageFullName(registry, lagContainer);
+    expect(pulledReference).toBe(`ghcr.io/x/app:beta@${TARGET_DIGEST}`);
+
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`ghcr.io/x/app@${TARGET_DIGEST}`],
+    });
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        pulledReference,
+        lagContainer,
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `ghcr.io/x/app:beta@${TARGET_DIGEST}` });
   });
 });

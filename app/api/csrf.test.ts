@@ -1,4 +1,8 @@
-import { describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+
+const { mockRecordAuthzDenial } = vi.hoisted(() => ({ mockRecordAuthzDenial: vi.fn() }));
+vi.mock('./authz-denial.js', () => ({ recordAuthzDenial: mockRecordAuthzDenial }));
+
 import { requireSameOriginForMutations } from './csrf.js';
 
 /**
@@ -1059,5 +1063,43 @@ describe('CSRF middleware', () => {
       requireSameOriginForMutations(req as any, res as any, next);
       expect(next).toHaveBeenCalled();
     });
+  });
+});
+
+describe('CSRF denial audit', () => {
+  beforeEach(() => {
+    mockRecordAuthzDenial.mockClear();
+  });
+
+  function run(headers: Record<string, string>, method = 'POST') {
+    const req = createReq({ method, protocol: 'https', headers });
+    const res = createRes();
+    const next = vi.fn();
+    requireSameOriginForMutations(req as never, res as never, next);
+    return { req, res, next };
+  }
+
+  test('records a denial for a cross-site fetch', () => {
+    const { req, res } = run({ host: 'drydock.example.com', 'sec-fetch-site': 'cross-site' });
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(mockRecordAuthzDenial).toHaveBeenCalledWith(req, { scope: 'csrf' });
+  });
+
+  test('records a denial for an origin that does not match', () => {
+    const { req, res } = run({ host: 'drydock.example.com', origin: 'https://evil.example' });
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(mockRecordAuthzDenial).toHaveBeenCalledWith(req, { scope: 'csrf' });
+  });
+
+  test('records nothing for a request that passes', () => {
+    const { next } = run({ host: 'drydock.example.com', origin: 'https://drydock.example.com' });
+    expect(next).toHaveBeenCalled();
+    expect(mockRecordAuthzDenial).not.toHaveBeenCalled();
+  });
+
+  test('records nothing for a header-free client or a safe method', () => {
+    run({});
+    run({ host: 'drydock.example.com', 'sec-fetch-site': 'cross-site' }, 'GET');
+    expect(mockRecordAuthzDenial).not.toHaveBeenCalled();
   });
 });

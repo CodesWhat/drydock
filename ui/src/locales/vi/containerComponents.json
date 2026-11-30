@@ -157,7 +157,7 @@
       "lastErrorLabel": "Lỗi cuối:",
       "noUpdateOperations": "Chưa có thao tác cập nhật nào được ghi lại",
       "skipReleases": "Số bản phát hành đầu cần bỏ qua",
-      "skipReleasesHint": "Bỏ qua N bản phát hành ổn định khác nhau đầu tiên trong mỗi họ: phiên bản chính SemVer hoặc tháng CalVer. 0 tắt điều kiện này.",
+      "skipReleasesHint": "Bỏ qua N bản phát hành ổn định khác nhau đầu tiên trong mỗi họ: phiên bản chính SemVer hoặc tháng CalVer. 0 tắt điều kiện này. Với thẻ trôi nổi không có phiên bản, như :beta, hệ thống đếm các digest mới hơn mà Drydock đã thấy trên thẻ đó.",
       "releaseFallbackDays": "Ngoại lệ theo tuổi (ngày)",
       "releaseFallbackHint": "Cho phép sau số ngày này nếu thiếu dữ liệu phát hành hoặc chưa đủ số lượng. 0 tắt ngoại lệ. Tuổi tối thiểu vẫn được áp dụng.",
       "releasePolicySummary": "Bỏ qua {count} bản phát hành đầu tiên trong mỗi họ.",
@@ -550,7 +550,9 @@
         "editGroupPolicy": "Chỉnh sửa chính sách nhóm"
       },
       "releaseMaturityCount": "Đang chờ bản phát hành ổn định trong họ {family}: có {count} trong số {required} bản phát hành trước đó.",
-      "releaseMaturityUnavailable": "Không có dữ liệu phát hành cho bản ứng viên. Các cập nhật tự động vẫn bị giữ lại."
+      "releaseMaturityUnavailable": "Không có dữ liệu phát hành cho bản ứng viên. Các cập nhật tự động vẫn bị giữ lại.",
+      "releaseMaturityChannelCount": "Đang chờ các digest mới hơn của thẻ này: đã thấy {count} trên {required} kể từ digest đang chạy.",
+      "releaseMaturityChannelColdStart": "Drydock chưa thấy digest mà container này đang chạy trên thẻ của nó, nên không thể đếm các digest mới hơn. Cập nhật tự động đang bị giữ lại."
     },
     "maturityBadge": {
       "new": "Phát hiện {duration} trước"

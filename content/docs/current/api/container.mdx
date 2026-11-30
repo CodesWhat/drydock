@@ -96,7 +96,35 @@ The API exposes evidence as `result.releaseMaturity`: `{version, family, earlier
 
 Both fields follow the usual watcher → group → label → UI/API override precedence. Their Docker labels are `dd.updatePolicy.maturitySkipReleases` and `dd.updatePolicy.maturityReleaseFallbackDays`; watcher defaults are `DD_WATCHER_{watcher_name}_MATURITY_SKIP_RELEASES` and `DD_WATCHER_{watcher_name}_MATURITY_RELEASE_FALLBACK_DAYS`. An explicit `0` overrides an inherited value.
 
-Controller overrides remain on the controller. A new traditional agent can receive a collection-only hint during a controller watch request, without policy values. Older agents can ignore that hint; missing evidence holds the count gate unless its explicit age fallback has elapsed. A later report without evidence holds again. Portwing's controller-owned Docker transport uses the controller's native watcher. Historical digest counting for unversioned channels remains future work.
+Controller overrides remain on the controller. A new traditional agent can receive a collection-only hint during a controller watch request, without policy values. Older agents can ignore that hint; missing evidence holds the count gate unless its explicit age fallback has elapsed. A later report without evidence holds again. Portwing's controller-owned Docker transport uses the controller's native watcher.
+
+#### Channel digest counting (v1.9.0) {#channel-digest-counting}
+
+A floating tag with no concrete version, such as `:beta`, or `:latest` on an image with no version label, has no family to count releases in. With `maturityMode: mature` and `maturitySkipReleases` above `0`, Drydock counts distinct digests instead. It records the digest the tag resolves to on every scan, in first-observation order, and counts how many digests appeared on the channel after the one the container runs. The same two fields drive it, so there is nothing extra to set: `maturitySkipReleases: 3` holds the update until three newer digests have been observed, and `maturityReleaseFallbackDays` is the age escape.
+
+A channel is one tag at one registry for one platform (`linux/arm64` and `linux/amd64` are separate channels). Two containers on the same tag share one history, and it survives a container recreate and a Drydock restart. A tag that resolves to a concrete version is counted by family and never by digest. A digest-pinned reference is not a channel, and neither is a locally built image.
+
+The day gate and the count gate both have to pass. The day gate measures the age of the target, which is the head of the channel, so a burst of digests pushed in one day raises the count but leaves the head young and the update held. The count measures churn while you waited, not safety. The age of the head is what an attacker cannot speed up.
+
+Three limits are worth knowing:
+
+- **Scan gaps undercount.** Drydock polls on the watcher schedule, so a digest that was pushed and superseded between two scans is never seen. The count can only be too low, which only delays an update.
+- **Cold start.** History begins the first time Drydock scans the channel. A container whose running digest was never seen at the head of its channel has no anchor to count from, so the count is `0` and the update is held until the age fallback passes or the container moves onto a digest Drydock has seen. A container already on the head when history starts counts normally from there.
+- **A rollback is not a new release.** If the registry moves the tag back to a digest Drydock has seen before, no new entry is created and nothing is counted. The head age clock restarts, which is the conservative choice.
+
+The history is stored in the Drydock database, so the existing store backup covers it. It keeps the newest `2 * maturitySkipReleases + 4` digests of a channel (at least 16, at most 64), never drops the head or the digest a live container runs, drops entries first seen more than 90 days ago (longer when the policy's day gate or fallback is longer), and forgets a channel nobody has observed for 14 days.
+
+The API exposes the evidence as `result.channelMaturity`, only when `result.releaseMaturity` is absent: `{source: "channel", channel, anchorDigest, successors, coldStart, targetDigest, targetFirstSeenAt}`. The soft blocker is the same `maturity-releases-not-reached`. Its `details` carry `source` (`family` or `channel`), and for a channel also `channel`, `anchorDigest`, `successors` and `coldStart`, next to `requiredReleases`. `evidenceAvailable` is `false` on a cold start. Agent-reported containers are counted on the controller, which owns the history; an agent only reports the digest its scan saw, and any `channelMaturity` an agent sends is replaced.
+
+##### Run N digests behind the head (`dd.channel.lag`) {#channel-lag}
+
+Holding the head until enough digests have piled up measures churn, not safety. If you want the container to trail the head, set the label `dd.channel.lag=true` next to `maturityMode: mature` and a `maturitySkipReleases` of at least `1`. Drydock then moves the update candidate off the head. It picks the newest digest newer than the one you run that has `maturitySkipReleases` digests observed after it and is older than `maturityMinAgeDays`, and it pulls that digest. `maturityReleaseFallbackDays` also qualifies a digest that has aged past it, whatever follows. Until one qualifies the container stays where it is, with a `noUpdateReason` saying so, and nothing is offered. It never moves to a digest older than the one you run.
+
+The image is pulled as `repo:tag@digest` and the container is created from that reference, so the tag stays the tag. A Docker Compose file keeps `image: repo:tag`. Only `digestPinning` writes a digest into it. On the next scan the container is judged from the digest it now runs, so it is only offered a digest that qualifies from there, never the head by default.
+
+An old digest stays pullable only as long as the registry keeps it. Docker Hub and GHCR keep untagged manifests unless the publisher prunes them, but neither guarantees it. Before a scan offers a target the tag no longer points at, Drydock asks the registry for that manifest. If the registry says it is gone (a 404), that scan falls back to the head under the normal gates, so the day gate still applies to the head and an unaged head is never applied. The evidence then carries `lagDegraded: true` and no `lag`. If the registry cannot answer (a rate limit, a timeout, an outage), Drydock does not guess either way: the container stays on the digest it runs, with a `noUpdateReason` saying the target could not be confirmed, and the next scan asks again.
+
+With `dd.channel.lag`, `result.digest` and its dates describe the target, not the head, and `result.channelMaturity` carries `lag: true`, `headDigest` and the target's `successors`. The label is read from the container and only applies to containers the controller's own watchers scan. A container reported by an agent ignores it and follows the hold behavior above, because the update runs from the agent's own record, which does not carry the controller's target. There is no group, API or UI setting yet.
 
 #### `publishedAt` source by registry
 

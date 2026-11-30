@@ -56,6 +56,7 @@ function bellActionsForRules(rules: NotificationRule[]): string[] {
 const BELL_REFRESH_EVENTS: SseBusEvent[] = [
   'container-changed',
   'container-unhealthy',
+  'container-state-alert',
   'scan-completed',
   'sse:connected',
   'resync-required',

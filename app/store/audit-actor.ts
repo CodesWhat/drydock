@@ -42,3 +42,28 @@ export function getAuditActorRole(): string | undefined {
 export function runOutsideAuditActor<T>(fn: () => T): T {
   return actorStorage.exit(fn);
 }
+
+/**
+ * What the audit log has recorded so far while one API request is being served.
+ * The failure-path middleware reads it after the response to tell a request that
+ * already left its own error row (a failed update, a denied scope) from one that
+ * failed silently and needs a row written for it.
+ */
+export interface AuditRequestScope {
+  errorRows: number;
+}
+
+const requestScopeStorage = new AsyncLocalStorage<AuditRequestScope>();
+
+/** Run `fn` so every audit row it writes is counted on `scope`. */
+export function runWithAuditRequestScope<T>(scope: AuditRequestScope, fn: () => T): T {
+  return requestScopeStorage.run(scope, fn);
+}
+
+/** Count an error row against the request being served, if there is one. */
+export function noteAuditErrorRow(): void {
+  const scope = requestScopeStorage.getStore();
+  if (scope) {
+    scope.errorRows += 1;
+  }
+}

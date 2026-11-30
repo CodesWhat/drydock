@@ -12,6 +12,8 @@
     "clear": "Очистити",
     "fromDateLabel": "Від дати",
     "toDateLabel": "До дати",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Сторінка {page} з {totalPages} ({total} записів)",
       "previousPage": "Попередня сторінка",
@@ -136,7 +138,8 @@
       "agent-enroll-code-created": "Код реєстрації агента створено",
       "agent-enroll-code-revoked": "Код реєстрації агента відкликано",
       "agent-enroll-code-consumed": "Код реєстрації агента використано",
-      "agent-enroll-code-expired": "Строк дії коду реєстрації агента минув"
+      "agent-enroll-code-expired": "Строк дії коду реєстрації агента минув",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Контейнер",
@@ -196,6 +199,14 @@
       "container-restart-loop": {
         "name": "Контейнер у циклі перезапусків",
         "description": "Коли відстежуваний контейнер постійно падає та перезапускається"
+      },
+      "auth-abuse": {
+        "name": "Повторні невдалі входи",
+        "description": "Коли невдалі спроби входу блокують обліковий запис або адресу джерела"
+      },
+      "agent-version-mismatch": {
+        "name": "Невідповідність версії агента",
+        "description": "Коли віддалений агент підключається з іншою версією, ніж цей контролер"
       },
       "maturity-cleared": {
         "name": "Зрілості досягнуто",

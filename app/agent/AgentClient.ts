@@ -31,6 +31,7 @@ import {
 } from '../event/index.js';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
+import { applyChannelMaturity } from '../maturity/channel-observer.js';
 import { maybeEmitMaturityGateCleared } from '../maturity/gate-watch.js';
 import {
   type Container,
@@ -84,10 +85,12 @@ import type { EdgeAgentAdapter, EdgeRequestOptions } from './EdgeAgentAdapter.js
 import { isValidAgentId, loadEd25519PrivateKey, signRequest } from './ed25519-signer.js';
 import {
   AudienceMismatchError,
+  AudiencePinUnavailableError,
   getAudiencePinStore,
   parsePortwingInfo,
 } from './portwing-audience.js';
 import { PORTWING_CONTAINER_EVENT, PortwingStateAlerts } from './portwing-container-events.js';
+import { describePortwingReason, readPortwingReason } from './portwing-reason.js';
 import {
   CAPABILITY_REQUEST_TIMEOUT,
   clampTimeoutHintMs,
@@ -97,6 +100,34 @@ import {
 } from './portwing-request-timeout.js';
 import { StandardKeyRotation } from './standard-key-rotation.js';
 import { createRotationRequest } from './standard-key-rotation-client.js';
+
+/** `GET /_portwing/info` answered with a non-2xx status. */
+class AgentInfoStatusError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly reason: string | undefined,
+  ) {
+    super(message);
+    this.name = 'AgentInfoStatusError';
+  }
+}
+
+/**
+ * True when an info read gave no definitive answer: a transport failure, a
+ * 429 or 5xx the agent gave no reason for (a proxy in front of it can send
+ * those), or a signature lock. Any other answer, a 404 or a 401/403 for another
+ * reason, is the agent saying what it supports.
+ */
+function isUnsettledInfoFailure(error: unknown): boolean {
+  if (!(error instanceof AgentInfoStatusError)) {
+    return true;
+  }
+  if (error.reason === 'signature-locked') {
+    return true;
+  }
+  return error.reason === undefined && (error.status === 429 || error.status >= 500);
+}
 
 let controllerSbomStorage: SbomStorage | undefined;
 
@@ -432,6 +463,16 @@ function isAgentLogSizeLimitError(error: unknown): boolean {
   );
 }
 
+/** The reason a Portwing agent last refused this controller, for the API and UI. */
+export interface AgentAuthFailure {
+  /** The `X-Portwing-Reason` slug the agent sent. */
+  reason: string;
+  /** What the reason means and what to do about it. */
+  message: string;
+  /** When Drydock last saw it, ISO 8601. */
+  at: string;
+}
+
 export class AgentClient {
   public name: string;
   public config: AgentClientConfig;
@@ -442,11 +483,16 @@ export class AgentClient {
   private readonly ed25519PrivateKey?: KeyObject;
   private readonly keyRotation?: StandardKeyRotation;
   // Portwing signature v3 audience: the pinned agent ID this client signs for.
-  // Once set it is never cleared, so a client never falls back to v2 for an
-  // agent that has accepted v3 (see portwing-audience.ts).
+  // Once set only clearAudiencePin() (an operator action) unsets it, so a client
+  // never falls back to v2 for an agent that has accepted v3 (see portwing-audience.ts).
   private audience?: string;
   // Set when signing must stop (agent ID mismatch, unreadable pin file).
   private audienceFailure?: Error;
+  // The latest X-Portwing-Reason the agent answered with, until a request is accepted again.
+  private agentAuthFailure?: AgentAuthFailure;
+  // Bumped by clearAudiencePin() so a resolveAudience() that started before it
+  // can't write a pin or a signing stop based on the old state.
+  private audienceEpoch = 0;
   private rotationRecovery?: Promise<void>;
   public isConnected: boolean;
   /**
@@ -715,6 +761,123 @@ export class AgentClient {
     return this.audience;
   }
 
+  private describeReason(reason: string): string {
+    return describePortwingReason(reason, {
+      keyId: this.keyRotation?.identity.keyId ?? this.config.signingkeyid,
+    });
+  }
+
+  private recordAgentAuthFailure(reason: string): void {
+    this.agentAuthFailure = {
+      reason,
+      message: this.describeReason(reason),
+      at: new Date().toISOString(),
+    };
+  }
+
+  /**
+   * An error message with the agent's `X-Portwing-Reason` explained, when the
+   * failed response carried one. Remembers the reason for the API and UI.
+   */
+  private describeFailure(error: unknown): string {
+    const message = getErrorMessage(error);
+    const reason = readPortwingReason(error);
+    if (reason === undefined) {
+      return message;
+    }
+    this.recordAgentAuthFailure(reason);
+    return `${message} (${this.describeReason(reason)})`;
+  }
+
+  /** A request got past the agent's signature check, so an earlier refusal no longer applies. */
+  private clearAgentAuthFailure(): void {
+    this.agentAuthFailure = undefined;
+  }
+
+  /** The reason the agent last refused this controller, if it still does. */
+  get authFailure(): AgentAuthFailure | undefined {
+    return this.agentAuthFailure;
+  }
+
+  /** The agent ID this client signs v3 for, and whether it came from a pin or the config. */
+  get audiencePin(): { agentId: string; source: 'pin' | 'config' } | undefined {
+    if (this.audience === undefined) {
+      return undefined;
+    }
+    return {
+      agentId: this.audience,
+      source: this.config.audience === undefined ? 'pin' : 'config',
+    };
+  }
+
+  /**
+   * Operator action: forget the pinned agent ID and rediscover it, for an agent
+   * that was replaced on purpose. Also lifts the stop a mismatch put on signing.
+   * Refused for an ID set with `DD_AGENT_<NAME>_AUDIENCE`, which is config, and
+   * for agents that don't sign per request.
+   */
+  async clearAudiencePin(): Promise<{ previous?: string; audience?: string }> {
+    if (this.edgeAdapter || this.config.authmode !== 'ed25519') {
+      throw new AudiencePinUnavailableError(
+        'unsupported',
+        `Agent ${this.name} does not use Portwing request signing, so it has no agent ID pin`,
+      );
+    }
+    if (this.config.audience !== undefined) {
+      throw new AudiencePinUnavailableError(
+        'configured',
+        `Agent ${this.name} has its agent ID set by DD_AGENT_${this.name.toUpperCase()}_AUDIENCE. Change or remove that setting instead`,
+      );
+    }
+    const previous = this.audience;
+    const previousFailure = this.audienceFailure;
+    getAudiencePinStore().delete(this.name);
+    this.audienceEpoch += 1;
+    this.audience = undefined;
+    this.audienceFailure = undefined;
+    this.agentAuthFailure = undefined;
+    this.log.warn(
+      `Operator cleared the Portwing agent ID pin for ${this.name}${previous ? ` (was ${previous})` : ''}`,
+    );
+    const resolution = await this.resolveAudience();
+    if (this.audience === undefined && !resolution.settled) {
+      // Rediscovery didn't get a definitive answer. If the agent still holds a
+      // v3 lock for this key, the v2 read it needs is refused; if it was just
+      // slow or unreachable, we can't tell. Leaving the pin cleared would strand
+      // the client on v2 either way, so put the old state back and say why.
+      this.restoreAudiencePin(previous, previousFailure);
+      if (this.agentAuthFailure?.reason === 'signature-locked') {
+        throw new AudiencePinUnavailableError(
+          'locked',
+          `Agent ${this.name} refused the agent ID lookup, so its pin was kept: ${this.describeReason('signature-locked')} Then clear the pin again.`,
+        );
+      }
+      throw new AudiencePinUnavailableError(
+        'unconfirmed',
+        `Agent ${this.name} could not confirm its agent ID (${resolution.detail}), so its pin was kept. Try clearing the pin again once the agent answers.`,
+      );
+    }
+    return {
+      ...(previous === undefined ? {} : { previous }),
+      ...(this.audience === undefined ? {} : { audience: this.audience }),
+    };
+  }
+
+  private restoreAudiencePin(previous: string | undefined, previousFailure: Error | undefined) {
+    this.audience = previous;
+    this.audienceFailure = previousFailure;
+    if (previous === undefined) {
+      return;
+    }
+    try {
+      getAudiencePinStore().set(this.name, previous);
+    } catch (error) {
+      this.log.warn(
+        `Could not restore the Portwing agent ID pin file for ${this.name} (${getErrorMessage(error)}); it is kept in memory until restart`,
+      );
+    }
+  }
+
   private shouldCheckAudience(): boolean {
     return (
       this.config.authmode === 'ed25519' && !this.edgeAdapter && this.audienceFailure === undefined
@@ -733,13 +896,20 @@ export class AgentClient {
       maxRedirects: 0,
       validateStatus: () => true,
     });
-    const reason = response.headers?.['x-portwing-reason'];
+    const reason = readPortwingReason(response);
+    if (reason !== undefined) {
+      this.recordAgentAuthFailure(reason);
+    } else if (response.status >= 200 && response.status < 300) {
+      this.clearAgentAuthFailure();
+    }
     if (audience !== undefined && reason === 'audience-mismatch') {
       throw new AudienceMismatchError(this.name, audience, undefined);
     }
     if (response.status < 200 || response.status >= 300) {
-      throw new Error(
-        `info request failed with status ${response.status}${reason ? ` (${reason})` : ''}`,
+      throw new AgentInfoStatusError(
+        `info request failed with status ${response.status}${reason ? ` (${this.describeReason(reason)})` : ''}`,
+        response.status,
+        reason,
       );
     }
     return parsePortwingInfo(response.data);
@@ -753,39 +923,54 @@ export class AgentClient {
    * - Pinned: sign v3, and stop signing if the agent reports another ID.
    * - Unpinned: read the ID with a v2-signed request, confirm a v3 request for
    *   that ID is accepted, then pin it. An agent without v3 stays on v2.
+   *
+   * Resolves `settled: false` (with the reason in `detail`) only when the check
+   * got no definitive answer: a transport failure, a 429 or 5xx with no reason,
+   * or a `signature-locked` refusal. A v2 read that worked, a pin, a mismatch
+   * stop, a check overtaken by clearAudiencePin(), and any other answer from the
+   * agent (a 404, or a 401/403 with another reason, such as a refused v3 confirm)
+   * are settled: the agent answered, so the client stays on v2.
    */
-  private async resolveAudience(): Promise<void> {
+  private async resolveAudience(): Promise<{ settled: boolean; detail?: string }> {
     const pinned = this.audience;
+    const epoch = this.audienceEpoch;
     try {
       const info = await this.fetchAgentInfo(pinned);
       if (pinned !== undefined) {
         if (info.agentId !== undefined && info.agentId !== pinned) {
           throw new AudienceMismatchError(this.name, pinned, info.agentId);
         }
-        return;
+        return { settled: true };
       }
       if (!info.v3 || info.agentId === undefined) {
         this.log.info(
           `Agent ${this.name} does not offer signature v3${info.v3Reason ? ` (${info.v3Reason})` : ''}; signing with v2`,
         );
-        return;
+        return { settled: true };
       }
       const confirmed = await this.fetchAgentInfo(info.agentId);
       if (confirmed.agentId !== undefined && confirmed.agentId !== info.agentId) {
         throw new AudienceMismatchError(this.name, info.agentId, confirmed.agentId);
       }
+      if (epoch !== this.audienceEpoch) {
+        return { settled: true };
+      }
       getAudiencePinStore().set(this.name, info.agentId);
       this.audience = info.agentId;
       this.log.info(`Agent ${this.name} accepted signature v3; pinned agent ID ${info.agentId}`);
+      return { settled: true };
     } catch (error) {
+      if (epoch !== this.audienceEpoch) {
+        return { settled: true };
+      }
       if (error instanceof AudienceMismatchError) {
         this.audienceFailure = error;
         this.log.error(error.message);
-      } else {
-        this.log.warn(
-          `Could not check the Portwing agent ID for ${this.name} (${getErrorMessage(error)})`,
-        );
+        return { settled: true };
       }
+      const detail = this.describeFailure(error);
+      this.log.warn(`Could not check the Portwing agent ID for ${this.name} (${detail})`);
+      return { settled: !isUnsettledInfoFailure(error), detail };
     }
   }
 
@@ -994,6 +1179,16 @@ export class AgentClient {
       throw error;
     });
     const responseHeaders = normalizeDockerProxyHeaders(response.headers);
+    if (response.status === 401 || response.status === 403) {
+      const reason = readPortwingReason(response);
+      if (reason !== undefined) {
+        this.recordAgentAuthFailure(reason);
+      }
+    } else if (response.status !== 429 && response.status < 500) {
+      // Only a status the agent itself answers after its signature check says the
+      // refusal is over. A 429 or 5xx can come from a proxy in front of the agent.
+      this.clearAgentAuthFailure();
+    }
     if (
       response.status === 504 &&
       responseHeaders['x-portwing-code'] === AGENT_REQUEST_TIMEOUT_CODE
@@ -1254,6 +1449,23 @@ export class AgentClient {
       // contributes an override layer (often `{}`), but that layer only reflects
       // the agent's local store and must not clear controller-set policy on ingest.
       applyUpdatePolicyOverrides(container, getUpdatePolicyOverrides(existing));
+    }
+    // Channel history is the controller's. An agent reports the head digest it saw; the
+    // policy that decides whether to count it is the controller's stored one.
+    try {
+      if (container.error === undefined) {
+        // A reported container follows the hold semantics (lag needs a target the agent's own
+        // record cannot carry), so this never has to wait on a registry probe.
+        applyChannelMaturity(container, { updatePolicy: existing?.updatePolicy, allowLag: false });
+      } else if (container.result) {
+        // The agent's scan failed, so it observed no head digest this cycle, and the evidence it
+        // sent was counted against its own store, not the controller's.
+        delete container.result.channelMaturity;
+      }
+    } catch (error: unknown) {
+      this.log.warn(
+        `Unable to record channel digest history for ${sanitizeLogParam(container.name)} (${getErrorMessage(error)})`,
+      );
     }
     const containerReport = {
       container: container,
@@ -2090,6 +2302,7 @@ export class AgentClient {
           response.data?.destroy?.();
           return;
         }
+        this.clearAgentAuthFailure();
         // Reset the backoff only after the stream stays open long enough to be
         // considered healthy. A stream that returns 200 then ends immediately
         // must not reset the backoff, or reconnects loop at a flat 1s (#362).
@@ -2101,7 +2314,7 @@ export class AgentClient {
         this.attachStreamHandlers(response.data);
       })
       .catch((error: unknown) => {
-        this.log.error(`SSE Connection failed: ${getErrorMessage(error)}. Retrying...`);
+        this.log.error(`SSE Connection failed: ${this.describeFailure(error)}. Retrying...`);
         this.scheduleReconnect();
       });
   }
@@ -2184,7 +2397,7 @@ export class AgentClient {
       );
     }
     void this.handshake().catch((error: unknown) => {
-      this.log.error(`Handshake failed after dd:ack: ${getErrorMessage(error)}`);
+      this.log.error(`Handshake failed after dd:ack: ${this.describeFailure(error)}`);
     });
   }
 

@@ -318,6 +318,62 @@ describe('SSE event listener: dd:container-unhealthy', () => {
   });
 });
 
+describe('SSE event listener: dd:container-state-alert', () => {
+  let originalEventSource: typeof EventSource;
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    MockEventSource.instances = [];
+    originalEventSource = globalThis.EventSource;
+    globalThis.EventSource = MockEventSource as unknown as typeof EventSource;
+  });
+
+  afterEach(() => {
+    globalThis.EventSource = originalEventSource;
+  });
+
+  it('maps the post-audit state alert to a bell invalidation event', () => {
+    const store = useEventStreamStore();
+    const bus = { emit: vi.fn() };
+    store.connect(bus);
+
+    const source = MockEventSource.instances[0];
+    const registeredCall = source.addEventListener.mock.calls.find(
+      (call) => call[0] === 'dd:container-state-alert',
+    );
+    expect(registeredCall).toBeDefined();
+
+    const alertEvent = new MessageEvent('dd:container-state-alert', {
+      data: JSON.stringify({ kind: 'container-exited', containerName: 'web', exitCode: 1 }),
+      lastEventId: 'boot:alert-1',
+    });
+    registeredCall![1](alertEvent);
+    registeredCall![1](alertEvent);
+
+    expect(bus.emit).toHaveBeenCalledWith('container-state-alert', {
+      kind: 'container-exited',
+      containerName: 'web',
+      exitCode: 1,
+    });
+    expect(bus.emit).toHaveBeenCalledTimes(1);
+    store.connect(bus);
+    expect(MockEventSource.instances[1].url).toBe('/api/v1/events/ui?last-event-id=boot%3Aalert-1');
+
+    const replayedListener = MockEventSource.instances[1].addEventListener.mock.calls.find(
+      (call) => call[0] === 'dd:container-state-alert',
+    );
+    replayedListener![1](
+      new MessageEvent('dd:container-state-alert', {
+        data: JSON.stringify({ kind: 'container-oom-killed', containerName: 'api' }),
+      }),
+    );
+    expect(bus.emit).toHaveBeenLastCalledWith('container-state-alert', {
+      kind: 'container-oom-killed',
+      containerName: 'api',
+    });
+  });
+});
+
 describe('SSE event listener: dd:preferences-updated', () => {
   let originalEventSource: typeof EventSource;
   beforeEach(() => {

@@ -224,6 +224,7 @@ const {
     vi.doMock('./approval', createCollectionsMock);
     vi.doMock('./audit', createCollectionsMock);
     vi.doMock('./backup', createCollectionsMock);
+    vi.doMock('./channel-digest-history', createCollectionsMock);
     vi.doMock('./container', () => createContainerMock(overrides.container));
     vi.doMock('./group-policy', createCollectionsMock);
     vi.doMock('./label-override', createCollectionsMock);
@@ -278,6 +279,7 @@ vi.mock('./app', createCollectionsMock);
 vi.mock('./approval', createCollectionsMock);
 vi.mock('./audit', createCollectionsMock);
 vi.mock('./backup', createCollectionsMock);
+vi.mock('./channel-digest-history', createCollectionsMock);
 vi.mock('./container', createContainerMock);
 vi.mock('./group-policy', createCollectionsMock);
 vi.mock('./label-override', createCollectionsMock);

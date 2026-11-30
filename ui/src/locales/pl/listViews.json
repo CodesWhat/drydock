@@ -12,6 +12,8 @@
     "clear": "Wyczyść",
     "fromDateLabel": "Od daty",
     "toDateLabel": "Do tej pory",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Strona {page} z {totalPages} (wpisy {total})",
       "previousPage": "Poprzednia strona",
@@ -136,7 +138,8 @@
       "agent-enroll-code-created": "Utworzono kod rejestracyjny agenta",
       "agent-enroll-code-revoked": "Unieważniono kod rejestracyjny agenta",
       "agent-enroll-code-consumed": "Użyto kodu rejestracyjnego agenta",
-      "agent-enroll-code-expired": "Wygasł kod rejestracyjny agenta"
+      "agent-enroll-code-expired": "Wygasł kod rejestracyjny agenta",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Kontener",
@@ -196,6 +199,14 @@
       "container-restart-loop": {
         "name": "Kontener w pętli restartów",
         "description": "Gdy monitorowany kontener ciągle się zawiesza i restartuje"
+      },
+      "auth-abuse": {
+        "name": "Powtarzające się nieudane logowania",
+        "description": "Gdy nieudane logowania blokują konto lub adres źródłowy"
+      },
+      "agent-version-mismatch": {
+        "name": "Niezgodność wersji agenta",
+        "description": "Gdy zdalny agent łączy się w innej wersji niż ten kontroler"
       },
       "maturity-cleared": {
         "name": "Dojrzałość wyczyszczona",

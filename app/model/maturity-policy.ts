@@ -77,6 +77,7 @@ interface MaturityPolicyContainer {
     publishedAt?: string;
     publishedAtTrusted?: boolean;
     releaseMaturity?: { earlierReleases: number };
+    channelMaturity?: { successors: number };
   };
   updatePolicy?: {
     maturityMode?: MaturityMode;
@@ -213,8 +214,12 @@ export function isReleaseMaturityGatePending(
   if (container.updatePolicy?.maturityMode !== 'mature' || requiredReleases === 0) {
     return false;
   }
-  const earlierReleases = container.result?.releaseMaturity?.earlierReleases;
-  if (Number.isInteger(earlierReleases) && earlierReleases >= requiredReleases) {
+  // Version-family evidence wins when it exists; channel history is consulted only when the
+  // candidate has no concrete version, so a tag is never counted twice.
+  const observedReleases =
+    container.result?.releaseMaturity?.earlierReleases ??
+    container.result?.channelMaturity?.successors;
+  if (Number.isInteger(observedReleases) && observedReleases >= requiredReleases) {
     return false;
   }
   const fallbackDays = container.updatePolicy.maturityReleaseFallbackDays ?? 0;

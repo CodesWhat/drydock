@@ -12,6 +12,8 @@
     "clear": "Wissen",
     "fromDateLabel": "Vanaf datum",
     "toDateLabel": "Tot op heden",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Pagina {page} van {totalPages} ({total} vermeldingen)",
       "previousPage": "Vorige pagina",
@@ -136,7 +138,8 @@
       "agent-enroll-code-created": "Agent-registratiecode aangemaakt",
       "agent-enroll-code-revoked": "Agent-registratiecode ingetrokken",
       "agent-enroll-code-consumed": "Agent-registratiecode gebruikt",
-      "agent-enroll-code-expired": "Agent-registratiecode verlopen"
+      "agent-enroll-code-expired": "Agent-registratiecode verlopen",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Container",
@@ -196,6 +199,14 @@
       "container-restart-loop": {
         "name": "Container in herstartlus",
         "description": "Wanneer een bewaakte container steeds crasht en opnieuw start"
+      },
+      "auth-abuse": {
+        "name": "Herhaalde mislukte aanmeldingen",
+        "description": "Wanneer mislukte aanmeldingen een account of bronadres blokkeren"
+      },
+      "agent-version-mismatch": {
+        "name": "Agentversie komt niet overeen",
+        "description": "Wanneer een externe agent verbinding maakt met een andere versie dan deze controller"
       },
       "maturity-cleared": {
         "name": "Volwassenheid gewist",

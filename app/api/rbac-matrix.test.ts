@@ -17,6 +17,7 @@ import { ROLES, type Role, roleAtLeast } from './roles.js';
 import { ROLE_DENIED_MESSAGE, type RouteScope, resolveRoleFloor } from './route-scopes.js';
 
 const EXPECTED_ROLE_MATRIX = [
+  'DELETE /api/v1/agents/:name/audience-pin → admin',
   'DELETE /api/v1/api-keys/:keyId → admin',
   'DELETE /api/v1/auth/totp-enrollments/:id → viewer',
   'DELETE /api/v1/auth/totp-factor → viewer',

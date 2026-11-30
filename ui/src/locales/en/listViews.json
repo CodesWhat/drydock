@@ -12,6 +12,8 @@
     "clear": "Clear",
     "fromDateLabel": "From date",
     "toDateLabel": "To date",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Page {page} of {totalPages} ({total} entries)",
       "previousPage": "Previous page",
@@ -136,7 +138,8 @@
       "agent-enroll-code-created": "Agent Enrollment Code Created",
       "agent-enroll-code-revoked": "Agent Enrollment Code Revoked",
       "agent-enroll-code-consumed": "Agent Enrollment Code Used",
-      "agent-enroll-code-expired": "Agent Enrollment Code Expired"
+      "agent-enroll-code-expired": "Agent Enrollment Code Expired",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Container",
@@ -196,6 +199,14 @@
       "container-restart-loop": {
         "name": "Container Restart Loop",
         "description": "When a watched container keeps crashing and restarting"
+      },
+      "auth-abuse": {
+        "name": "Repeated Failed Logins",
+        "description": "When failed logins lock out an account or a source address"
+      },
+      "agent-version-mismatch": {
+        "name": "Agent Version Mismatch",
+        "description": "When a remote agent connects on a different version than this controller"
       },
       "maturity-cleared": {
         "name": "Maturity Cleared",

@@ -157,7 +157,7 @@
       "lastErrorLabel": "Son hata:",
       "noUpdateOperations": "Henüz hiçbir güncelleme işlemi kaydedilmedi",
       "skipReleases": "Atlanacak ilk sürümler",
-      "skipReleasesHint": "Her ailedeki ilk N farklı kararlı sürümü atlar: SemVer ana sürümü veya CalVer ayı. 0 bu engeli kapatır.",
+      "skipReleasesHint": "Her ailedeki ilk N farklı kararlı sürümü atlar: SemVer ana sürümü veya CalVer ayı. 0 bu engeli kapatır. :beta gibi sürümü olmayan değişken bir etikette bunun yerine Drydock'un o etikette gözlemlediği daha yeni digest'ler sayılır.",
       "releaseFallbackDays": "Yaşa göre istisna (gün)",
       "releaseFallbackHint": "Sürüm verileri eksikse veya gereken sayıya ulaşılmadıysa bu kadar gün sonra izin verir. 0 istisnayı kapatır. Asgari yaş yine geçerlidir.",
       "releasePolicySummary": "Her ailede ilk {count} sürümü atla.",
@@ -550,7 +550,9 @@
         "editGroupPolicy": "Grup ilkesini düzenle"
       },
       "releaseMaturityCount": "{family} ailesindeki kararlı sürümler bekleniyor: gerekli {required} önceki sürümün {count} tanesi kullanılabilir.",
-      "releaseMaturityUnavailable": "Adayın sürüm verileri kullanılamıyor. Otomatik güncellemeler bekletiliyor."
+      "releaseMaturityUnavailable": "Adayın sürüm verileri kullanılamıyor. Otomatik güncellemeler bekletiliyor.",
+      "releaseMaturityChannelCount": "Bu etiketin daha yeni digest'leri bekleniyor: çalışandan sonra {required} içinden {count} tanesi gözlemlendi.",
+      "releaseMaturityChannelColdStart": "Drydock, bu konteynerin çalıştırdığı digest'i etiketi üzerinde henüz görmedi, bu yüzden daha yeni digest'ler sayılamıyor. Otomatik güncellemeler beklemede tutuluyor."
     },
     "maturityBadge": {
       "new": "{duration} önce algılandı"

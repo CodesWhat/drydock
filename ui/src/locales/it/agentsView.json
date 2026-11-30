@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Aggiorna agente",
-        "hookLabelsTrusted": "Questo agente usa una versione precedente alla 1.7.0 e si fida ancora delle etichette hook del ciclo di vita incluse nelle immagini. Aggiornalo alla 1.7.0 o successiva."
+        "hookLabelsTrusted": "Questo agente usa una versione precedente alla 1.7.0 e si fida ancora delle etichette hook del ciclo di vita incluse nelle immagini. Aggiornalo alla 1.7.0 o successiva.",
+        "refused": "Rifiutato"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Socket Docker",
         "lastSeen": "Ultima attività",
         "never": "mai"
+      },
+      "signing": {
+        "title": "Firma delle richieste",
+        "agentId": "ID agente",
+        "sourcePin": "Fissato da Drydock",
+        "sourceConfig": "Impostato dalla configurazione",
+        "clearButton": "Cancella il pin",
+        "clearHeader": "Cancella il pin dell'ID agente",
+        "clearMessage": "Drydock dimenticherà l'ID agente fissato per {name} e fisserà l'agente che risponde ora al suo indirizzo. Fallo solo se hai sostituito l'agente di proposito.",
+        "cleared": "Pin cancellato per {name}.",
+        "clearError": "Impossibile cancellare il pin dell'ID agente",
+        "forbidden": "Solo un amministratore con una sessione normale può cancellare un pin.",
+        "refused": "L'agente ha rifiutato l'ultima richiesta"
       }
     },
     "edgeKeys": {

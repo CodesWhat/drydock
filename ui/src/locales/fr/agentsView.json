@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Mettre à jour l'agent",
-        "hookLabelsTrusted": "Cet agent exécute une version antérieure à 1.7.0 et fait encore confiance aux labels de hook de cycle de vie intégrés aux images. Mettez-le à jour vers 1.7.0 ou plus récent."
+        "hookLabelsTrusted": "Cet agent exécute une version antérieure à 1.7.0 et fait encore confiance aux labels de hook de cycle de vie intégrés aux images. Mettez-le à jour vers 1.7.0 ou plus récent.",
+        "refused": "Refusé"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Socket Docker",
         "lastSeen": "Dernière activité",
         "never": "jamais"
+      },
+      "signing": {
+        "title": "Signature des requêtes",
+        "agentId": "ID de l'agent",
+        "sourcePin": "Épinglé par Drydock",
+        "sourceConfig": "Défini par la configuration",
+        "clearButton": "Effacer l'épingle",
+        "clearHeader": "Effacer l'épingle de l'ID de l'agent",
+        "clearMessage": "Drydock oubliera l'ID d'agent épinglé pour {name} et épinglera l'agent qui répond maintenant à son adresse. Ne le fais que si tu as remplacé l'agent volontairement.",
+        "cleared": "Épingle effacée pour {name}.",
+        "clearError": "Impossible d'effacer l'épingle de l'ID de l'agent",
+        "forbidden": "Seul un administrateur connecté avec une session normale peut effacer une épingle.",
+        "refused": "L'agent a refusé la dernière requête"
       }
     },
     "edgeKeys": {

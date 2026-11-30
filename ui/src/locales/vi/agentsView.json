@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "Cập nhật agent",
-        "hookLabelsTrusted": "Agent này chạy phiên bản cũ hơn 1.7.0 và vẫn tin các nhãn hook vòng đời được nhúng trong image. Hãy nâng cấp lên 1.7.0 trở lên."
+        "hookLabelsTrusted": "Agent này chạy phiên bản cũ hơn 1.7.0 và vẫn tin các nhãn hook vòng đời được nhúng trong image. Hãy nâng cấp lên 1.7.0 trở lên.",
+        "refused": "Bị từ chối"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Docker Socket",
         "lastSeen": "Lần cuối thấy",
         "never": "chưa bao giờ"
+      },
+      "signing": {
+        "title": "Ký yêu cầu",
+        "agentId": "ID agent",
+        "sourcePin": "Drydock đã ghim",
+        "sourceConfig": "Đặt bằng cấu hình",
+        "clearButton": "Xóa ghim",
+        "clearHeader": "Xóa ghim ID agent",
+        "clearMessage": "Drydock sẽ quên ID agent đã ghim cho {name} và ghim agent đang trả lời tại địa chỉ của nó. Chỉ làm vậy nếu bạn cố ý thay agent.",
+        "cleared": "Đã xóa ghim cho {name}.",
+        "clearError": "Không thể xóa ghim ID agent",
+        "forbidden": "Chỉ quản trị viên đăng nhập bằng phiên thông thường mới xóa được ghim.",
+        "refused": "Agent đã từ chối yêu cầu gần nhất"
       }
     },
     "edgeKeys": {

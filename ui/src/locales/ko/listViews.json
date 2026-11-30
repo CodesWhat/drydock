@@ -12,6 +12,8 @@
     "clear": "초기화",
     "fromDateLabel": "시작 날짜",
     "toDateLabel": "종료 날짜",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "{totalPages}페이지 중 {page}페이지 ({total}개 항목)",
       "previousPage": "이전 페이지",
@@ -136,7 +138,8 @@
       "agent-enroll-code-created": "에이전트 등록 코드 생성됨",
       "agent-enroll-code-revoked": "에이전트 등록 코드 폐기됨",
       "agent-enroll-code-consumed": "에이전트 등록 코드 사용됨",
-      "agent-enroll-code-expired": "에이전트 등록 코드 만료됨"
+      "agent-enroll-code-expired": "에이전트 등록 코드 만료됨",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "컨테이너",
@@ -196,6 +199,14 @@
       "container-restart-loop": {
         "name": "컨테이너 재시작 반복",
         "description": "감시 중인 컨테이너가 계속 충돌하고 다시 시작될 때"
+      },
+      "auth-abuse": {
+        "name": "반복된 로그인 실패",
+        "description": "로그인 실패로 계정 또는 소스 주소가 잠길 때"
+      },
+      "agent-version-mismatch": {
+        "name": "에이전트 버전 불일치",
+        "description": "원격 에이전트가 이 컨트롤러와 다른 버전으로 연결될 때"
       },
       "maturity-cleared": {
         "name": "성숙도 해제됨",

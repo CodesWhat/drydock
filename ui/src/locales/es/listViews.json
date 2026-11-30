@@ -12,6 +12,8 @@
     "clear": "Limpiar",
     "fromDateLabel": "Fecha desde",
     "toDateLabel": "Fecha hasta",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "Página {page} de {totalPages} ({total} entradas)",
       "previousPage": "Página anterior",
@@ -136,7 +138,8 @@
       "agent-enroll-code-created": "Código de registro de agente creado",
       "agent-enroll-code-revoked": "Código de registro de agente revocado",
       "agent-enroll-code-consumed": "Código de registro de agente usado",
-      "agent-enroll-code-expired": "Código de registro de agente caducado"
+      "agent-enroll-code-expired": "Código de registro de agente caducado",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "Contenedor",
@@ -196,6 +199,14 @@
       "container-restart-loop": {
         "name": "Contenedor en bucle de reinicio",
         "description": "Cuando un contenedor vigilado falla y se reinicia repetidamente"
+      },
+      "auth-abuse": {
+        "name": "Inicios de sesión fallidos repetidos",
+        "description": "Cuando los inicios de sesión fallidos bloquean una cuenta o una dirección de origen"
+      },
+      "agent-version-mismatch": {
+        "name": "Versión de agente no coincide",
+        "description": "Cuando un agente remoto se conecta con una versión distinta a la de este controlador"
       },
       "maturity-cleared": {
         "name": "Madurez liberada",

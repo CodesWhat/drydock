@@ -24,7 +24,7 @@ describe('Docker Watcher', () => {
   });
 
   beforeEach(async () => {
-    hMockParse = (await import('parse-docker-image-name')).default;
+    hMockParse = (await import('../../../util/parse-image-name.js')).default;
     hStoreContainer = await import('../../../store/container.js');
     hMockTag = await import('../../../tag/index.js');
     const containerModule = await import('../../../model/container.js');
@@ -1375,7 +1375,9 @@ describe('Docker Watcher', () => {
         validateImpl: (c) => c,
       });
       const realParse = (
-        await vi.importActual<typeof import('parse-docker-image-name')>('parse-docker-image-name')
+        await vi.importActual<typeof import('../../../util/parse-image-name.js')>(
+          '../../../util/parse-image-name.js',
+        )
       ).default;
       hMockParse.mockImplementation(realParse);
 

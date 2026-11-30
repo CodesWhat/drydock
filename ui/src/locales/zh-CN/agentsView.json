@@ -26,7 +26,8 @@
       },
       "warnings": {
         "outdated": "需更新代理",
-        "hookLabelsTrusted": "此代理运行的版本低于 1.7.0，仍会信任镜像中内置的生命周期钩子标签。请升级到 1.7.0 或更高版本。"
+        "hookLabelsTrusted": "此代理运行的版本低于 1.7.0，仍会信任镜像中内置的生命周期钩子标签。请升级到 1.7.0 或更高版本。",
+        "refused": "已拒绝"
       }
     },
     "detail": {
@@ -86,6 +87,19 @@
         "dockerSocket": "Docker Socket",
         "lastSeen": "最后活跃",
         "never": "从未"
+      },
+      "signing": {
+        "title": "请求签名",
+        "agentId": "代理 ID",
+        "sourcePin": "由 Drydock 固定",
+        "sourceConfig": "由配置设置",
+        "clearButton": "清除固定",
+        "clearHeader": "清除代理 ID 固定",
+        "clearMessage": "Drydock 将忘记为 {name} 固定的代理 ID，并固定当前在其地址上响应的代理。仅在你有意替换了代理时才这样做。",
+        "cleared": "已清除 {name} 的固定。",
+        "clearError": "无法清除代理 ID 固定",
+        "forbidden": "只有使用普通会话登录的管理员才能清除固定。",
+        "refused": "代理拒绝了最近一次请求"
       }
     },
     "edgeKeys": {

@@ -162,7 +162,17 @@ const inFlightAgents = new Set<string>();
 // is no longer active. Age and cap pressure alone must never release a name
 // whose key is still valid, or another registered key could claim it. When the
 // map is full of such bindings, new names are refused with registry-full.
-const nameToKeyId = new Map<string, { keyId: string; lastSeenAt: number }>();
+//
+// The agent ID from hello.agentId rides along in memory only (it is not in the
+// durable store, so no schema change). Portwing 1.1.0 persists that ID, which
+// makes it the one stable fact about an agent: it survives restarts and
+// renames, while the display name can change with hello.agentName. When the
+// same key reconnects with the same ID under a different name, the old name's
+// binding is released (see releaseRenamedBindings) instead of stranding a slot
+// against MAX_NAME_BINDINGS. The ID is agent-asserted and not covered by the
+// hello signature, so it never grants or protects a name by itself; ownership
+// is still decided by the key alone.
+const nameToKeyId = new Map<string, { keyId: string; lastSeenAt: number; agentId?: string }>();
 // Hard cap on distinct name bindings, matching nonceCache's cap in spirit.
 const MAX_NAME_BINDINGS = 10_000;
 // A binding idle longer than this (no hello seen under its name) becomes
@@ -228,6 +238,28 @@ function pruneStaleNameBindings(nowMs: number, keyStore: typeof agentKeys): void
       nowMs - binding.lastSeenAt > NAME_BINDING_STALE_MS &&
       !getAgent(name) &&
       !keyStore.getKey(binding.keyId)
+    ) {
+      nameToKeyId.delete(name);
+      nameBindingsStore.deleteBinding(name);
+    }
+  }
+}
+
+/**
+ * Release the bindings a renamed agent left behind: same key, same hello.agentId,
+ * a name that is not the current one and does not back a live or in-flight
+ * connection. The key already owns every one of these names, so releasing them
+ * hands nothing to anyone else; the name only becomes claimable by another key
+ * once the agent that held it has moved on under its own key.
+ */
+function releaseRenamedBindings(keyId: string, agentId: string, currentName: string): void {
+  for (const [name, binding] of nameToKeyId.entries()) {
+    if (
+      name !== currentName &&
+      binding.keyId === keyId &&
+      binding.agentId === agentId &&
+      !getAgent(name) &&
+      !inFlightAgents.has(name)
     ) {
       nameToKeyId.delete(name);
       nameBindingsStore.deleteBinding(name);
@@ -401,7 +433,7 @@ export function fillNoncesPerKeyForTesting(perKey: Map<string, number>): void {
  * real connections).
  */
 export function fillNameBindingsForTesting(
-  bindings: Map<string, { keyId: string; lastSeenAt: number }>,
+  bindings: Map<string, { keyId: string; lastSeenAt: number; agentId?: string }>,
 ): void {
   for (const [name, binding] of bindings) {
     nameToKeyId.set(name, binding);
@@ -984,7 +1016,11 @@ async function processHello(
     }
   }
   const bindingSeenAt = Date.now();
-  nameToKeyId.set(agentName, { keyId: pubKeyId, lastSeenAt: bindingSeenAt });
+  nameToKeyId.set(agentName, {
+    keyId: pubKeyId,
+    lastSeenAt: bindingSeenAt,
+    agentId: hello.agentId,
+  });
   // Write-through to the durable store so this binding survives a restart —
   // see the nameToKeyId doc comment and rehydrateNameBindings().
   if (rotationParentId !== undefined) {
@@ -1016,6 +1052,10 @@ async function processHello(
       return;
     }
   }
+
+  // Step 10d: an agent that came back under a new display name no longer needs
+  // the binding for the old one. See releaseRenamedBindings().
+  releaseRenamedBindings(pubKeyId, hello.agentId, agentName);
 
   // Step 11: Send WELCOME
   const pollInterval = getPortwingPollInterval();

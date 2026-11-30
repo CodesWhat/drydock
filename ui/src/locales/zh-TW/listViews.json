@@ -12,6 +12,8 @@
     "clear": "清除",
     "fromDateLabel": "開始日期",
     "toDateLabel": "結束日期",
+    "dateRangeError": "The start date is after the end date",
+    "retention": "Audit entries are kept for {days} days",
     "pagination": {
       "summary": "第 {page} 頁，共 {totalPages} 頁（{total} 條記錄）",
       "previousPage": "上一頁",
@@ -136,7 +138,8 @@
       "agent-enroll-code-created": "代理程式註冊碼已建立",
       "agent-enroll-code-revoked": "代理程式註冊碼已撤銷",
       "agent-enroll-code-consumed": "代理程式註冊碼已使用",
-      "agent-enroll-code-expired": "代理程式註冊碼已過期"
+      "agent-enroll-code-expired": "代理程式註冊碼已過期",
+      "request-failed": "Request Failed"
     },
     "target": {
       "container": "容器",
@@ -196,6 +199,14 @@
       "container-restart-loop": {
         "name": "容器重新啟動迴圈",
         "description": "受監控的容器反覆當機並重新啟動時"
+      },
+      "auth-abuse": {
+        "name": "重複登入失敗",
+        "description": "登入失敗導致帳號或來源位址被鎖定時"
+      },
+      "agent-version-mismatch": {
+        "name": "代理程式版本不相符",
+        "description": "遠端代理程式以與此控制器不同的版本連線時"
       },
       "maturity-cleared": {
         "name": "成熟度已清除",

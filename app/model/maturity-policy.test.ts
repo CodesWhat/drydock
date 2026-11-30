@@ -134,6 +134,50 @@ describe('release-count maturity gate', () => {
   });
 });
 
+describe('channel history maturity gate (COMM-558-HISTORY)', () => {
+  const now = Date.parse('2026-11-20T00:00:00Z');
+  const channelCandidate = (ageDays: number, successors?: number, fallbackDays?: number) => ({
+    updateDetectedAt: new Date(now - daysToMs(ageDays)).toISOString(),
+    updatePolicy: {
+      maturityMode: 'mature' as const,
+      maturityMinAgeDays: 5,
+      maturitySkipReleases: 3,
+      ...(fallbackDays !== undefined ? { maturityReleaseFallbackDays: fallbackDays } : {}),
+    },
+    result: {
+      ...(successors !== undefined ? { channelMaturity: { successors } } : {}),
+    },
+  });
+
+  test('holds the head until enough digests have been observed since the one in use', () => {
+    expect(isMaturityGatePending(channelCandidate(6, 2), now)).toBe(true);
+    expect(isMaturityGatePending(channelCandidate(6, 3), now)).toBe(false);
+  });
+
+  test('a burst of digests never skips the day gate on the head', () => {
+    expect(isMaturityGatePending(channelCandidate(0.2, 4), now)).toBe(true);
+    expect(isMaturityGatePending(channelCandidate(4, 40), now)).toBe(true);
+    expect(isMaturityGatePending(channelCandidate(5, 4), now)).toBe(false);
+  });
+
+  test('a cold start holds with no evidence and only the age fallback releases it', () => {
+    expect(isMaturityGatePending(channelCandidate(90), now)).toBe(true);
+    expect(isMaturityGatePending(channelCandidate(9, 0, 10), now)).toBe(true);
+    expect(isMaturityGatePending(channelCandidate(10, 0, 10), now)).toBe(false);
+  });
+
+  test('version-family evidence wins, so a tag is never counted twice', () => {
+    const familyBehind = {
+      ...channelCandidate(6, 9),
+      result: {
+        releaseMaturity: { earlierReleases: 1 },
+        channelMaturity: { successors: 9 },
+      },
+    };
+    expect(isMaturityGatePending(familyBehind, now)).toBe(true);
+  });
+});
+
 describe('getMaturityStartMs', () => {
   const NOW = new Date('2026-04-23T12:00:00.000Z').getTime();
 

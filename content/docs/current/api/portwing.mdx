@@ -332,6 +332,8 @@ A versioned alias `/api/v1/portwing/ws` is also accepted and is signature-equiva
 
 Each key is also capped at 100 bound names, so one compromised or churning key can't fill the registry and lock other agents out. A key at its cap that presents a 101st name can reclaim only its *own* oldest binding that has been idle 24+ hours and isn't backing a live connection; that binding is released on age alone, even when the registry is far below 10,000. If the key has no such binding, the hello is rejected with `key-name-limit` (close code `1008`). Other keys' bindings are never touched.
 
+**Renamed agents.** Portwing 1.1.0 persists `hello.agentId`, so it stays the same across restarts and renames while `hello.agentName` can change. drydock remembers the ID next to each binding in memory only. When the same key comes back with the same `agentId` under a different name, the binding for the old name is released unless an agent is still connected under it, so renames don't strand names against the 10,000-name cap. The ID is agent-asserted and isn't covered by the hello signature, so it never grants or protects a name on its own: a different key can't take a name by claiming the same ID, and the release only ever frees names the same key already owned. After a restart the IDs are forgotten until each agent reconnects.
+
 A name collision with an already-connected agent under the same key (or the in-flight reservation for a hello still being processed) is rejected with `agent-already-connected`. The frame also carries `dockerVersion`, `hostname`, and `capabilities` host-descriptor fields (and optionally `drydockCompat`, `watcherTypes`, `triggerTypes`) that aren't yet consumed on this path.
 
 ### Welcome frame

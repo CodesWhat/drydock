@@ -6,7 +6,12 @@ import DetailField from '@/components/DetailField.vue';
 import { useBreakpoints } from '../composables/useBreakpoints';
 import { useSearchFromQuery } from '../composables/useSearchFromQuery';
 import { useViewMode } from '../preferences/useViewMode';
-import { getAllRegistries, getRegistry } from '../services/registry';
+import {
+  getAllRegistries,
+  getRegistry,
+  getRegistryProviderColor,
+  getRegistryProviderIcon,
+} from '../services/registry';
 import type { ApiComponentResponse } from '../types/api';
 
 const { t } = useI18n();
@@ -38,6 +43,7 @@ const DEFAULT_URLS: Record<string, string> = {
   codeberg: 'https://codeberg.org',
   dhi: 'https://dhi.io',
   docr: 'https://registry.digitalocean.com',
+  elastic: 'https://docker.elastic.co',
   ibmcr: 'https://icr.io',
   ocir: 'https://ocir.io',
 };
@@ -49,6 +55,14 @@ function resolveUrl(reg: RegistryRow): string {
   return String(url || DEFAULT_URLS[reg.type] || '');
 }
 
+/** Registries without a dedicated theme badge: label plus a tint of the provider brand colour. */
+const BRAND_BADGE_LABELS: Record<string, string> = {
+  elastic: 'Elastic',
+  linode: 'Linode',
+  proget: 'ProGet',
+  scaleway: 'Scaleway',
+};
+
 function registryTypeBadge(type: string) {
   if (type === 'hub') return { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)', label: 'Hub' };
   if (type === 'ghcr') return { bg: 'var(--dd-alt-muted)', text: 'var(--dd-alt)', label: 'GHCR' };
@@ -58,6 +72,11 @@ function registryTypeBadge(type: string) {
     return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning)', label: 'ECR' };
   if (type === 'gitlab')
     return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning)', label: 'GitLab' };
+  const brandLabel = BRAND_BADGE_LABELS[type];
+  if (brandLabel) {
+    // 26 = 15% alpha on the brand colour, so the tint holds up on light and dark themes.
+    return { bg: `${getRegistryProviderColor(type)}26`, text: 'var(--dd-text)', label: brandLabel };
+  }
   return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral)', label: type.toUpperCase() };
 }
 
@@ -247,7 +266,10 @@ onMounted(async () => {
                  @update:card-reflow-forced="cardReflowForced = $event"
                  @row-click="openDetail($event)">
         <template #cell-name="{ row }">
-          <span class="font-medium dd-text">{{ registryTypeBadge(row.type).label }}</span>
+          <span class="inline-flex items-center gap-2">
+            <ContainerIcon :icon="getRegistryProviderIcon(row.type)" :size="16" />
+            <span class="font-medium dd-text">{{ registryTypeBadge(row.type).label }}</span>
+          </span>
         </template>
         <template #cell-type="{ row }">
           <AppBadge v-if="isPrivate(row)" tone="warning" size="xs" class="max-md:!hidden">{{ t('registriesView.badge.private') }}</AppBadge>
@@ -275,7 +297,8 @@ onMounted(async () => {
           <div class="relative flex flex-col flex-1">
             <!-- Header: name + resolved URL + type badge -->
             <div class="px-4 pt-4 pb-2 flex items-start justify-between gap-2">
-              <div class="min-w-0">
+              <ContainerIcon :icon="getRegistryProviderIcon(row.type)" :size="24" class="shrink-0" />
+              <div class="min-w-0 flex-1">
                 <div class="text-sm-plus font-semibold truncate dd-text">{{ row.name }}</div>
                 <div class="text-2xs truncate mt-0.5 dd-text-muted font-mono"
                      :title="resolveUrl(row)"

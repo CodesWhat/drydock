@@ -46,6 +46,7 @@ import {
   isRequestAuthenticated,
 } from './rate-limit-key.js';
 import * as registryRouter from './registry.js';
+import { auditFailedMutations } from './request-failure-audit.js';
 import { mountRouter, scoped } from './route-scopes.js';
 import * as selfUpdateRouter from './self-update.js';
 import * as serverRouter from './server.js';
@@ -183,6 +184,7 @@ export function init(): express.Router {
   router.use(apiKeyLimiter);
   router.use(requireSameOriginForMutations);
   router.use(bindAuditActor);
+  router.use(auditFailedMutations);
 
   // Mount app router (authenticated — exposes version info)
   mountRouter(router, '/app', appRouter.init());

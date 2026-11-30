@@ -1,23 +1,9 @@
 import type Dockerode from 'dockerode';
 import Joi from 'joi';
-import JoiCronExpression from 'joi-cron-expression';
 
-const joi = JoiCronExpression(Joi);
+const joi = joiCron(Joi);
 
-import debounceImport from 'just-debounce';
 import cron, { type ScheduledTask } from 'node-cron';
-import parse from 'parse-docker-image-name';
-import { getDockerMaturityConfigurationSchema, withStoredSkipTags } from './update-policy.js';
-
-type DebounceFn = <T extends (...args: any[]) => void>(
-  fn: T,
-  delay: number,
-  atStart?: boolean,
-  guarantee?: boolean,
-) => (...args: Parameters<T>) => void;
-const debounceModule = debounceImport as unknown as { default?: DebounceFn };
-const debounce: DebounceFn = debounceModule.default || (debounceImport as unknown as DebounceFn);
-
 import * as event from '../../../event/index.js';
 import log from '../../../log/index.js';
 import { type Container, type ContainerReport, fullName } from '../../../model/container.js';
@@ -35,7 +21,10 @@ import * as registry from '../../../registry/index.js';
 import { isObservationMode } from '../../../runtime/observation-mode.js';
 import { failClosedAuth } from '../../../security/auth.js';
 import * as storeContainer from '../../../store/container.js';
+import debounce from '../../../util/debounce.js';
 import { getErrorMessage } from '../../../util/error.js';
+import joiCron from '../../../util/joi-cron.js';
+import parse from '../../../util/parse-image-name.js';
 import { sleep } from '../../../util/sleep.js';
 import {
   forgetControllerLocalEnumeration,
@@ -144,6 +133,7 @@ import {
   type FindNewVersionOptions,
   findNewVersion as findNewVersionState,
   normalizeContainer,
+  probeManifestDigest,
 } from './image-comparison.js';
 import { getOperatorAccessLabels } from './image-label-provenance.js';
 import {
@@ -178,6 +168,7 @@ import {
 } from './oidc.js';
 import { detectPodmanCompatibility } from './podman-detection.js';
 import { filterBySegmentCount, getCurrentPrefix, getFirstDigitIndex } from './tag-candidates.js';
+import { getDockerMaturityConfigurationSchema, withStoredSkipTags } from './update-policy.js';
 import {
   allSettledWithDockerWatchConcurrency,
   mapWithDockerWatchConcurrency,
@@ -809,7 +800,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     if (this.configuration.watchevents) {
       this.isDockerEventsListenerActive = true;
       this.watchCronDebounced = debounce((reason: string = 'docker-event') => {
-        // just-debounce exposes no cancel, so deregisterComponent() cannot
+        // the debounce helper exposes no cancel, so deregisterComponent() cannot
         // clear a pending timeout and this fires up to DEBOUNCED_WATCH_CRON_MS
         // after teardown. watchFromCronOrchestration() refuses a deregistered
         // watcher too; stopping here keeps the dead scan off the call stack
@@ -1697,6 +1688,11 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     parsedImage: Parameters<typeof getMatchingImgsetConfigurationState>[0],
   ) {
     return getMatchingImgsetConfigurationState(parsedImage, this.configuration.imgset);
+  }
+
+  /** Whether the registry still serves the manifest `digest` (a lag target a tag has moved off). */
+  async probeChannelManifest(container: Container, digest: string): Promise<boolean> {
+    return probeManifestDigest(container, digest);
   }
 
   /**

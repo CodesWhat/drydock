@@ -49,14 +49,14 @@ vi.mock('../../../runtime/observation-mode.js', () => ({
 // Mock all dependencies
 vi.mock('dockerode');
 vi.mock('node-cron');
-vi.mock('just-debounce');
+vi.mock('../../../util/debounce.js');
 vi.mock('../../../event');
 vi.mock('../../../store/container');
 vi.mock('../../../registry/index.js');
 vi.mock('../../../model/container');
 vi.mock('../../../tag');
 vi.mock('../../../prometheus/watcher');
-vi.mock('parse-docker-image-name');
+vi.mock('../../../util/parse-image-name.js');
 vi.mock('node:fs');
 vi.mock('axios');
 // Partial: isScanGatedByMaintenanceWindow stays real so the maintenancewindowscope
@@ -77,11 +77,11 @@ vi.mock('./disable-socket-redirects.js', () => ({
 import mockFs from 'node:fs';
 import axios from 'axios';
 import mockDockerode from 'dockerode';
-import mockDebounce from 'just-debounce';
 import mockCron from 'node-cron';
-import mockParse from 'parse-docker-image-name';
 import * as mockPrometheus from '../../../prometheus/watcher.js';
 import * as mockTag from '../../../tag/index.js';
+import mockDebounce from '../../../util/debounce.js';
+import mockParse from '../../../util/parse-image-name.js';
 import { toEventTimestamp } from './docker-recent-event.js';
 import * as maintenance from './maintenance.js';
 import {
@@ -900,7 +900,7 @@ describe('Docker Watcher', () => {
       docker.watchFromCron = vi.fn().mockResolvedValue([]);
       await docker.init();
 
-      // just-debounce exposes no cancel, so deregisterComponent() cannot clear
+      // the debounce helper exposes no cancel, so deregisterComponent() cannot clear
       // a pending timeout and the callback still fires after teardown.
       docker.isWatcherDeregistered = true;
       docker.watchCronDebounced();

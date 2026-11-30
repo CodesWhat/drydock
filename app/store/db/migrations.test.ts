@@ -7,6 +7,7 @@ import {
   AUDIT_ACTOR_MIGRATION_VERSION,
   AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
   assertSchemaSupported,
+  CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
   GROUP_POLICIES_MIGRATION_VERSION,
   getAppliedSchemaVersions,
   LABEL_OVERRIDES_MIGRATION_VERSION,
@@ -69,6 +70,7 @@ describe('store/db/migrations', () => {
       UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION,
       UI_PREFERENCES_REVISION_MIGRATION_VERSION,
       AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+      CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
     ]);
     expect(db.prepare('SELECT * FROM agent_keys ORDER BY key_id').all()).toEqual([
@@ -130,6 +132,7 @@ describe('store/db/migrations', () => {
       UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION,
       UI_PREFERENCES_REVISION_MIGRATION_VERSION,
       AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+      CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
     ]);
   });
@@ -166,6 +169,7 @@ describe('store/db/migrations', () => {
       UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION,
       UI_PREFERENCES_REVISION_MIGRATION_VERSION,
       AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+      CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
     ]);
 
@@ -201,6 +205,7 @@ describe('store/db/migrations', () => {
       UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION,
       UI_PREFERENCES_REVISION_MIGRATION_VERSION,
       AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+      CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
     ]);
 
@@ -244,6 +249,7 @@ describe('store/db/migrations', () => {
       UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION,
       UI_PREFERENCES_REVISION_MIGRATION_VERSION,
       AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+      CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
     ]);
 
@@ -253,8 +259,8 @@ describe('store/db/migrations', () => {
     expect(MIGRATIONS.at(-1)?.version).toBe(AGENT_ENROLLMENT_CODES_MIGRATION_VERSION);
   });
 
-  test('migration 19 adds the enrollment code table without touching existing agent keys', () => {
-    expect(AGENT_ENROLLMENT_CODES_MIGRATION_VERSION).toBe(19);
+  test('migration 20 adds the enrollment code table without touching existing agent keys', () => {
+    expect(AGENT_ENROLLMENT_CODES_MIGRATION_VERSION).toBe(20);
     migrate(
       db,
       MIGRATIONS.filter(
@@ -290,6 +296,7 @@ describe('store/db/migrations', () => {
       UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION,
       UI_PREFERENCES_REVISION_MIGRATION_VERSION,
       AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+      CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
     ]);
 
@@ -320,6 +327,7 @@ describe('store/db/migrations', () => {
       UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION,
       UI_PREFERENCES_REVISION_MIGRATION_VERSION,
       AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+      CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
     ]);
 
@@ -345,6 +353,7 @@ describe('store/db/migrations', () => {
     expect(migrate(db)).toEqual([
       UI_PREFERENCES_REVISION_MIGRATION_VERSION,
       AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+      CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
     ]);
 
@@ -366,12 +375,35 @@ describe('store/db/migrations', () => {
 
     expect(migrate(db)).toEqual([
       AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+      CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT id, actor, actor_role FROM audit').all()).toEqual([
       { id: 'old', actor: 'alice', actor_role: null },
     ]);
+  });
+
+  test('migration 19 adds the channel digest history tables and nothing else', () => {
+    expect(CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION).toBe(19);
+    migrate(
+      db,
+      MIGRATIONS.filter(
+        (migration) => migration.version < CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
+      ),
+    );
+
+    expect(migrate(db)).toEqual([
+      CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
+      AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
+    ]);
+
+    const tables = db
+      .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'channel_%'")
+      .all()
+      .map((row) => String(row.name))
+      .sort();
+    expect(tables).toEqual(['channel_digest_history', 'channel_head', 'channel_observers']);
   });
 
   test('records the version, the note and when it was applied', () => {
@@ -443,6 +475,7 @@ describe('store/db/migrations', () => {
         UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION,
         UI_PREFERENCES_REVISION_MIGRATION_VERSION,
         AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+        CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
         AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       ]);
       expect(migrate(db)).toContain(GROUP_POLICIES_MIGRATION_VERSION);
@@ -511,6 +544,7 @@ describe('store/db/migrations', () => {
         UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION,
         UI_PREFERENCES_REVISION_MIGRATION_VERSION,
         AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+        CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
         AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       ]);
       expect(db.prepare("SELECT group_policy FROM containers WHERE id = 'existing'").get()).toEqual(
@@ -591,6 +625,7 @@ describe('store/db/migrations', () => {
         UPDATE_OPERATION_NEW_CONTAINER_ID_INDEX_MIGRATION_VERSION,
         UI_PREFERENCES_REVISION_MIGRATION_VERSION,
         AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+        CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
         AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       ]);
       expect(db.prepare("SELECT label_owned FROM containers WHERE id = 'existing'").get()).toEqual({
