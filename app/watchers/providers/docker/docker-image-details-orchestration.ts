@@ -15,6 +15,7 @@ import {
   type TagPrecision,
 } from '../../../tag/precision.js';
 import { getErrorMessage } from '../../../util/error.js';
+import { omitImageInheritedComposeLabels } from './compose-label-provenance.js';
 import {
   getDockerWatcherRegistryId,
   getDockerWatcherSourceKey,
@@ -390,6 +391,15 @@ async function refreshStoredContainerImageFields(
     // Keep isLocalImage in sync with the live Docker image inspect every
     // cycle — independent of shouldRepairStoredImageReference below, and
     // spread forward by the repair branch's `...containerInStore.image`.
+    // A row written before Compose labels were attributed to their source can
+    // still hold ones its image baked in; re-derive them every cycle so the
+    // workload identity heals without the container being recreated.
+    if (containerInStore.labels) {
+      containerInStore.labels = omitImageInheritedComposeLabels(
+        containerInStore.labels,
+        currentImage.Config?.Labels,
+      );
+    }
     containerInStore.image.isLocalImage = await isLocallyBuiltImage(
       watcher.dockerApi,
       currentImage,
@@ -639,6 +649,7 @@ async function refreshContainerAlreadyInStore(context: RefreshContainerAlreadyIn
   reconcileStoredContainerStatus(containerInStore, container.State);
   const statusChanged = containerInStore.status !== statusBeforeReconcile;
 
+  const labelsBeforeRefresh = containerInStore.labels;
   await refreshStoredContainerImageFields({
     requireImageDetails: context.requireImageDetails,
     watcher,
@@ -672,6 +683,9 @@ async function refreshContainerAlreadyInStore(context: RefreshContainerAlreadyIn
   }
   if (statusChanged) {
     runtimeObservationPatch.status = containerInStore.status;
+  }
+  if (containerInStore.labels !== labelsBeforeRefresh) {
+    runtimeObservationPatch.labels = containerInStore.labels;
   }
   // Compose `depends_on` can only be re-read here, so a compose file edit
   // reaches the store through this patch or not at all.
@@ -1145,7 +1159,7 @@ export async function buildDiscoveredContainer(
         return resolveSoftwareVersion(image, containerInspect);
       })(),
     },
-    labels: containerLabels,
+    labels: omitImageInheritedComposeLabels(containerLabels, image.Config?.Labels),
     sourceRepo: detectSourceRepoFromImageMetadata({
       containerLabels,
       imageLabels: image.Config?.Labels,
