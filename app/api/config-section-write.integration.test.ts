@@ -462,6 +462,8 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
     test.each([
       ['action', { command: { x: { cmd: 'id' } } }],
       ['ACTION', { Command: { x: { cmd: 'id' } } }],
+      ['notification', { command: { x: { cmd: 'id' } } }],
+      ['NOTIFICATION', { Command: { x: { cmd: 'id' } } }],
       ['security', { trivy: { command: '/tmp/evil' } }],
       ['security', { cosign_command: '/tmp/evil' }],
       ['security', { trivy: { args: '["-ftemplate","--template","x","-o/etc/drydock.yml"]' } }],

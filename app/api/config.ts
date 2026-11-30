@@ -77,14 +77,16 @@ function buildFileField(): ConfigFileField {
 const DD_ENV_KEY_PREFIX = 'DD_';
 const AUTH_SECTION = 'auth';
 // The env keys a write would produce that run a program or steer one: a command
-// action (`DD_ACTION_COMMAND_<NAME>_CMD`, a `/bin/sh -c` run as drydock), a
+// action (`DD_ACTION_COMMAND_<NAME>_CMD`, a `/bin/sh -c` run as drydock; the
+// trigger loader also registers it from the `notification` namespace, so
+// `DD_NOTIFICATION_COMMAND_<NAME>_CMD` is the same program), a
 // scanner `command` (`DD_SECURITY_<PROVIDER>_COMMAND`, an exec path) and scanner
 // `args` (`DD_SECURITY_<PROVIDER>_ARGS`, extra flags that can make the scanner
 // write a file such as drydock.yml with `--template` or `-o`). Matched on the
 // flattened key, not the body's spelling, so `Command`, `command_x` and a
 // `_file` marker land on the same pattern the writer's own flattening does.
 const COMMAND_EXECUTION_ENV_KEYS = [
-  /^DD_ACTION_COMMAND(_|$)/,
+  /^DD_(ACTION|NOTIFICATION)_COMMAND(_|$)/,
   /^DD_SECURITY_(.+_)?COMMAND(_|$)/,
   /^DD_SECURITY_(.+_)?ARGS(_|$)/,
 ];
