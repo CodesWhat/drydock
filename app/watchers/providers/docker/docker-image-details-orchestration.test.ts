@@ -1568,6 +1568,112 @@ describe('docker image details orchestration module', () => {
     expect(containerInStore.status).toBe('running');
   });
 
+  describe('image-inherited update grants on a container already in the store', () => {
+    function storedWithInheritedGrant(overrides: Record<string, unknown> = {}) {
+      return {
+        id: 'container-1',
+        name: 'service',
+        displayName: 'service',
+        status: 'running',
+        health: 'healthy',
+        details: { ports: [], volumes: [], env: [] },
+        labels: {
+          'dd.watch': 'true',
+          'dd.action.include': 'docker.local',
+          'dd.action.auto': 'docker.local',
+        },
+        actionTriggerInclude: 'docker.local',
+        actionTriggerAuto: 'docker.local',
+        triggerInclude: 'docker.local',
+        image: {
+          id: 'image-old',
+          name: 'acme/service',
+          registry: { name: 'ghcr', url: 'ghcr.io' },
+          tag: { value: 'latest', semver: false },
+          digest: { repo: 'sha256:old', value: 'sha256:old', watch: false },
+          created: '2025-01-01T00:00:00.000Z',
+        },
+        ...overrides,
+      };
+    }
+
+    async function refresh(stored: Record<string, unknown>, summaryLabels: Record<string, string>) {
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(stored as any);
+      const updateContainerFields = vi
+        .spyOn(storeContainer, 'updateContainerFields')
+        .mockReturnValue(undefined);
+      const { watcher, inspectContainer } = createWatcher();
+      inspectContainer.mockRejectedValue(new Error('gone'));
+      const result = await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Labels: summaryLabels }),
+        {},
+        createHelpers() as any,
+      );
+      return { result, updateContainerFields };
+    }
+
+    test('drops a stored grant the filtered labels no longer carry and persists the filtered labels', async () => {
+      const { result, updateContainerFields } = await refresh(storedWithInheritedGrant(), {
+        'dd.watch': 'true',
+      });
+
+      expect(result).toMatchObject({
+        actionTriggerInclude: undefined,
+        actionTriggerAuto: undefined,
+        triggerInclude: undefined,
+        labels: { 'dd.watch': 'true' },
+      });
+      expect(updateContainerFields).toHaveBeenCalledWith(
+        'container-1',
+        expect.objectContaining({
+          actionTriggerInclude: undefined,
+          actionTriggerAuto: undefined,
+          triggerInclude: undefined,
+          labels: { 'dd.watch': 'true' },
+        }),
+        undefined,
+        { labelOwned: 'declared' },
+      );
+    });
+
+    test('keeps a grant the operator set on the container itself', async () => {
+      const operatorLabels = {
+        'dd.watch': 'true',
+        'dd.action.include': 'docker.local',
+        'dd.action.auto': 'docker.local',
+      };
+      const { result, updateContainerFields } = await refresh(
+        storedWithInheritedGrant(),
+        operatorLabels,
+      );
+
+      expect(result).toMatchObject({
+        actionTriggerInclude: 'docker.local',
+        actionTriggerAuto: 'docker.local',
+      });
+      expect(updateContainerFields).not.toHaveBeenCalled();
+    });
+
+    test('replaces stale stored labels even when the derived fields were already cleared', async () => {
+      const { updateContainerFields } = await refresh(
+        storedWithInheritedGrant({
+          actionTriggerInclude: undefined,
+          actionTriggerAuto: undefined,
+          triggerInclude: undefined,
+        }),
+        { 'dd.watch': 'true' },
+      );
+
+      expect(updateContainerFields).toHaveBeenCalledWith(
+        'container-1',
+        expect.objectContaining({ labels: { 'dd.watch': 'true' } }),
+        undefined,
+        { labelOwned: 'declared' },
+      );
+    });
+  });
+
   test('refreshes cached container name from Docker summary when it changes', async () => {
     const containerInStore = {
       id: 'container-1',

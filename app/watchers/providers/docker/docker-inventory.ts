@@ -273,7 +273,11 @@ async function refreshDockerInventory(
     let labels: Record<string, string>;
     try {
       labels = await deps.labels({
-        ...(summary || { Id: id, Image: String(inspected.Config?.Image || '') }),
+        ...(summary || {
+          Id: id,
+          Image: String(inspected.Config?.Image || ''),
+          ImageID: inspected.Image,
+        }),
         Labels: inspected.Config?.Labels as Record<string, string> | undefined,
       });
     } catch (error) {

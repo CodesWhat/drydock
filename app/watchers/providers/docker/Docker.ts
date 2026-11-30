@@ -145,6 +145,7 @@ import {
   findNewVersion as findNewVersionState,
   normalizeContainer,
 } from './image-comparison.js';
+import { getOperatorAccessLabels } from './image-label-provenance.js';
 import {
   ddDisplayIcon,
   ddDisplayName,
@@ -1670,7 +1671,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     serviceLabelsCache: Map<string, Promise<Record<string, string>>>,
     strict = false,
   ): Promise<Record<string, string>> {
-    const containerLabels = container.Labels || {};
+    const containerLabels = await getOperatorAccessLabels(container, this);
     const serviceId = containerLabels[SWARM_SERVICE_ID_LABEL];
 
     if (!serviceId) {

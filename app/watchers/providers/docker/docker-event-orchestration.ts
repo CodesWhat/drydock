@@ -8,6 +8,7 @@ import {
   shouldAttemptBufferedPayloadParse,
   splitDockerEventChunk,
 } from './docker-events.js';
+import { resolveOperatorAccessLabels } from './image-label-provenance.js';
 
 interface DockerContainerHandle {
   inspect: () => Promise<unknown>;
@@ -31,6 +32,7 @@ interface DockerEventOrchestrationWatcher {
   };
   dockerApi: {
     getContainer: (id: string) => DockerContainerHandle;
+    getImage: (imageRef: string) => { inspect: () => Promise<unknown> };
     getEvents: (
       options: Dockerode.GetEventsOptions,
       callback: (error?: unknown, stream?: DockerEventsStream) => void,
@@ -290,6 +292,36 @@ export async function processDockerEventPayloadOrchestration(
   }
 }
 
+interface InspectWithLabels {
+  Image?: string;
+  Config?: { Labels?: Record<string, string> | null };
+}
+
+/**
+ * The inspect payload with image-baked update grants (dd.action.include /
+ * dd.action.auto) removed from Config.Labels, which Docker merges from the
+ * image. The event path writes those labels onto the stored container, so they
+ * need the same filtering as a full watch cycle.
+ */
+async function withOperatorAccessLabels(
+  watcher: DockerEventOrchestrationWatcher,
+  inspect: unknown,
+): Promise<unknown> {
+  const labels = (inspect as InspectWithLabels | undefined)?.Config?.Labels;
+  if (!labels) {
+    return inspect;
+  }
+  const payload = inspect as InspectWithLabels;
+  const operatorLabels = await resolveOperatorAccessLabels(labels, payload.Image, {
+    getImage: (imageRef) => watcher.dockerApi.getImage(imageRef),
+    warn: (message) => watcher.log.warn(message),
+  });
+  if (operatorLabels === labels) {
+    return inspect;
+  }
+  return { ...payload, Config: { ...payload.Config, Labels: operatorLabels } };
+}
+
 export async function processDockerEventOrchestration(
   watcher: DockerEventOrchestrationWatcher,
   dockerEvent: unknown,
@@ -312,7 +344,7 @@ export async function processDockerEventOrchestration(
     },
     inspectContainer: async (containerId: string) => {
       const container = await watcher.dockerApi.getContainer(containerId);
-      return container.inspect();
+      return withOperatorAccessLabels(watcher, await container.inspect());
     },
     getContainerFromStore: (containerId: string) =>
       isCurrentStreamGeneration(watcher, streamGeneration)
