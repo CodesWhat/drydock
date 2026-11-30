@@ -119,7 +119,7 @@ curl -X DELETE http://drydock:3000/api/v1/agents/agent1/audience-pin
 { "cleared": true, "previous": "9f2c...", "audience": "41ab..." }
 ```
 
-`cleared` is `false` when the agent had no pin, and `audience` is missing when the agent couldn't be reached to pin again. A missing agent returns `404`. An agent that doesn't sign per request (token mode, Edge), whose ID is set with `DD_AGENT_{name}_AUDIENCE`, that still holds a signature lock for its key and refuses the lookup, or that doesn't answer the lookup (a timeout, a connection reset, a 5xx), returns `409` (in the last two cases the old pin is kept). A pin file that can't be rewritten returns `500` and leaves the pin in place.
+`cleared` is `false` when the agent had no pin, and `audience` is missing when the agent answered but doesn't offer signature v3 (it stays on v2). A missing agent returns `404`. An agent that doesn't sign per request (token mode, Edge), whose ID is set with `DD_AGENT_{name}_AUDIENCE`, that still holds a signature lock for its key and refuses the lookup, or that doesn't answer the lookup (a timeout, a connection reset, or a 429 or 5xx with no `X-Portwing-Reason`), returns `409` (in the last two cases the old pin is kept). Any other answer to the lookup, such as a `404` or a refusal for another reason like `state-not-writable`, counts as the agent's answer: the pin is cleared and the agent stays on v2. A pin file that can't be rewritten returns `500` and leaves the pin in place.
 
 ### Get agent log entries
 

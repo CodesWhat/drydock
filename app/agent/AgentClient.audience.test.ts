@@ -673,6 +673,57 @@ describe('AgentClient signature v3 audience', () => {
       );
     });
 
+    test('clearing onto a replacement that refuses the v3 confirm drops the old pin and stays on v2', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const client = makeClient();
+      axios.get
+        .mockResolvedValueOnce(info({ agentId: OTHER_ID, v3: true }))
+        .mockResolvedValueOnce(info({}, 401, { 'x-portwing-reason': 'state-not-writable' }));
+      await expect(client.clearAudiencePin()).resolves.toEqual({ previous: AGENT_ID });
+      expect(pinStore.set).not.toHaveBeenCalled();
+      expect(client.audiencePin).toBeUndefined();
+      expect(client.authFailure?.reason).toBe('state-not-writable');
+    });
+
+    test.each([
+      ['signature-version-too-low', 401],
+      ['agent-id-not-persistent', 403],
+    ])('a %s refusal of the lookup settles the clear on v2', async (reason, status) => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const client = makeClient();
+      axios.get.mockResolvedValue(info({}, status, { 'x-portwing-reason': reason }));
+      await expect(client.clearAudiencePin()).resolves.toEqual({ previous: AGENT_ID });
+      expect(client.audiencePin).toBeUndefined();
+      expect(pinStore.set).not.toHaveBeenCalled();
+    });
+
+    test('an agent without an info route settles the clear on v2', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const client = makeClient();
+      axios.get.mockResolvedValue(info({}, 404));
+      await expect(client.clearAudiencePin()).resolves.toEqual({ previous: AGENT_ID });
+      expect(client.audiencePin).toBeUndefined();
+    });
+
+    test.each([429, 500, 503])(
+      'clearing keeps the pin when the lookup answers %i without a reason',
+      async (status) => {
+        pinStore.get.mockReturnValue(AGENT_ID);
+        const client = makeClient();
+        axios.get.mockResolvedValue(info({}, status));
+        await expect(client.clearAudiencePin()).rejects.toMatchObject({ code: 'unconfirmed' });
+        expect(client.audiencePin).toEqual({ agentId: AGENT_ID, source: 'pin' });
+      },
+    );
+
+    test('a 5xx that carries a reason is an answer from the agent, so the clear settles', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const client = makeClient();
+      axios.get.mockResolvedValue(info({}, 503, { 'x-portwing-reason': 'state-not-writable' }));
+      await expect(client.clearAudiencePin()).resolves.toEqual({ previous: AGENT_ID });
+      expect(client.audiencePin).toBeUndefined();
+    });
+
     test('an unconfirmed clear keeps the mismatch stop that was already in place', async () => {
       pinStore.get.mockReturnValue(AGENT_ID);
       const client = makeClient();

@@ -97,6 +97,34 @@ import {
 import { StandardKeyRotation } from './standard-key-rotation.js';
 import { createRotationRequest } from './standard-key-rotation-client.js';
 
+/** `GET /_portwing/info` answered with a non-2xx status. */
+class AgentInfoStatusError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly reason: string | undefined,
+  ) {
+    super(message);
+    this.name = 'AgentInfoStatusError';
+  }
+}
+
+/**
+ * True when an info read gave no definitive answer: a transport failure, a
+ * 429 or 5xx the agent gave no reason for (a proxy in front of it can send
+ * those), or a signature lock. Any other answer, a 404 or a 401/403 for another
+ * reason, is the agent saying what it supports.
+ */
+function isUnsettledInfoFailure(error: unknown): boolean {
+  if (!(error instanceof AgentInfoStatusError)) {
+    return true;
+  }
+  if (error.reason === 'signature-locked') {
+    return true;
+  }
+  return error.reason === undefined && (error.status === 429 || error.status >= 500);
+}
+
 let controllerSbomStorage: SbomStorage | undefined;
 
 function getControllerSbomStorage(): SbomStorage {
@@ -864,8 +892,10 @@ export class AgentClient {
       throw new AudienceMismatchError(this.name, audience, undefined);
     }
     if (response.status < 200 || response.status >= 300) {
-      throw new Error(
+      throw new AgentInfoStatusError(
         `info request failed with status ${response.status}${reason ? ` (${this.describeReason(reason)})` : ''}`,
+        response.status,
+        reason,
       );
     }
     return parsePortwingInfo(response.data);
@@ -881,8 +911,11 @@ export class AgentClient {
    *   that ID is accepted, then pin it. An agent without v3 stays on v2.
    *
    * Resolves `settled: false` (with the reason in `detail`) only when the check
-   * got no definitive answer; a v2 read that worked, a pin, a mismatch stop and
-   * a check overtaken by clearAudiencePin() are all settled.
+   * got no definitive answer: a transport failure, a 429 or 5xx with no reason,
+   * or a `signature-locked` refusal. A v2 read that worked, a pin, a mismatch
+   * stop, a check overtaken by clearAudiencePin(), and any other answer from the
+   * agent (a 404, or a 401/403 with another reason, such as a refused v3 confirm)
+   * are settled: the agent answered, so the client stays on v2.
    */
   private async resolveAudience(): Promise<{ settled: boolean; detail?: string }> {
     const pinned = this.audience;
@@ -923,7 +956,7 @@ export class AgentClient {
       }
       const detail = this.describeFailure(error);
       this.log.warn(`Could not check the Portwing agent ID for ${this.name} (${detail})`);
-      return { settled: false, detail };
+      return { settled: !isUnsettledInfoFailure(error), detail };
     }
   }
 
