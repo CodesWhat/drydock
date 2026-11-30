@@ -54,6 +54,35 @@ describe('Component Router', () => {
       });
     });
 
+    test('should strip url credentials from registry configuration', () => {
+      // Test fixture credentials - not real secrets
+      const comp = {
+        type: 'custom',
+        name: 'private',
+        maskConfiguration: vi.fn(() => ({
+          url: 'https://ci-user:s3cr3t-pass@registry.example.com:5000',
+          password: '[REDACTED]',
+        })),
+      };
+      const result = component.mapComponentToItem('custom.private', comp, 'registry');
+      expect(result.configuration).toEqual({
+        url: 'https://registry.example.com:5000',
+        password: '[REDACTED]',
+      });
+      expect(JSON.stringify(result)).not.toContain('s3cr3t-pass');
+    });
+
+    test('should strip url credentials from registry configuration without maskConfiguration', () => {
+      // Test fixture credentials - not real secrets
+      const comp = {
+        type: 'custom',
+        name: 'private',
+        configuration: { url: 'https://ci-user:s3cr3t-pass@registry.example.com' },
+      };
+      const result = component.mapComponentToItem('custom.private', comp, 'registry');
+      expect(result.configuration).toEqual({ url: 'https://registry.example.com' });
+    });
+
     test('should include agent field when present', () => {
       const comp = {
         type: 'docker',

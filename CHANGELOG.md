@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Registry URLs can no longer carry credentials. The `url` option of the custom, Artifactory, Codeberg, Forgejo, Gitea, Harbor and Nexus registries, and the `url` and `authurl` options of the GitLab and Mau registries, now reject a `user:password@` section and name the login, password, auth and token options as the place for credentials. As a second layer, registry configuration is stripped of any URL credentials before it is written to the startup log, returned by the registry and debug APIs, or kept in the browser's last-known cache, so a URL saved by an earlier build no longer shows its credentials there. A registry whose URL still carries credentials needs them moved to the dedicated options, and any credential that was embedded in a URL should be rotated.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

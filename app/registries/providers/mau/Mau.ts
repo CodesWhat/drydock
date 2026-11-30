@@ -1,4 +1,5 @@
 import Gitlab, { type GitlabRegistryConfiguration } from '../gitlab/Gitlab.js';
+import { getRegistryUrlSchema } from '../shared/registryUrlSchema.js';
 
 interface MauRegistryConfiguration extends GitlabRegistryConfiguration {
   token?: string;
@@ -16,8 +17,8 @@ class Mau extends Gitlab<MauRegistryConfiguration> {
     return this.joi.alternatives().try(
       this.joi.string().allow(''),
       this.joi.object().keys({
-        url: this.joi.string().uri().default('https://dock.mau.dev'),
-        authurl: this.joi.string().uri().default('https://dock.mau.dev'),
+        url: getRegistryUrlSchema(this.joi).default('https://dock.mau.dev'),
+        authurl: getRegistryUrlSchema(this.joi).default('https://dock.mau.dev'),
         token: this.joi.string(),
       }),
     );
