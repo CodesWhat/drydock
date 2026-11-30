@@ -199,22 +199,28 @@ describe('AgentClient ingest channel history', () => {
     );
   });
 
-  test('a lag container reported by an agent is moved onto its target by the controller', async () => {
+  test('a lag label on an agent container is ignored: the controller keeps the real head and counts it', async () => {
     const lagReport = (headDigest: string) =>
       ({
         ...reported(headDigest),
         labels: { 'dd.channel.lag': 'true' },
       }) as Container;
-    await client.processContainer(lagReport('sha256:running'));
+    await client.processContainer(lagReport('sha256:head1'));
     setMaturePolicy();
-    await client.processContainer(lagReport('sha256:running'));
+    await client.processContainer(lagReport('sha256:head1'));
     await client.processContainer(lagReport('sha256:head2'));
+    await client.processContainer(lagReport('sha256:head3'));
 
-    // Nothing is old enough yet, so the container stays on the digest it runs.
-    expect(storeContainer.getContainer('edge-tautulli')?.result).toMatchObject({
-      digest: 'sha256:running',
-      channelMaturity: { lag: true, headDigest: 'sha256:head2' },
+    // The update runs from the agent's own record, which holds no lag target, so the controller
+    // offers the head under the hold gates and the history keeps growing with it.
+    expect(channelHistory.getChannelHistory(CHANNEL_KEY)).toMatchObject({
+      headDigest: 'sha256:head3',
+      headSeq: 3,
     });
+    const stored = storeContainer.getContainer('edge-tautulli');
+    expect(stored?.result?.digest).toBe('sha256:head3');
+    expect(stored?.result?.channelMaturity).toMatchObject({ source: 'channel' });
+    expect(stored?.result?.channelMaturity).not.toHaveProperty('lag');
   });
 
   test('a failed agent scan that reported no result at all is ingested untouched', async () => {

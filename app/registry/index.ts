@@ -26,6 +26,7 @@ import {
 import type Registry from '../registries/Registry.js';
 import { runOutsideAuditActor } from '../store/audit-actor.js';
 import type Trigger from '../triggers/providers/Trigger.js';
+import { setAgentProcess } from '../util/agent-process.js';
 import { capitalize } from '../util/capitalize.js';
 import { getErrorMessage } from '../util/error.js';
 import type Watcher from '../watchers/Watcher.js';
@@ -1242,6 +1243,7 @@ async function shutdown() {
 
 export async function init(options: RegistrationOptions = {}) {
   registrationOptions = options;
+  setAgentProcess(options.agent === true);
   // Register triggers
   await registerTriggers(options);
 

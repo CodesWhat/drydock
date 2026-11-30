@@ -2540,9 +2540,27 @@ test('getNewImageFullName pulls the lag target by digest instead of the moving t
     updateKind: { kind: 'digest', remoteValue: 'sha256:target' },
   };
 
-  docker.getNewImageFullName(mockRegistry, lagContainer);
+  expect(docker.getNewImageFullName(mockRegistry, lagContainer)).toBe(
+    'my-registry/test/test:beta@sha256:target',
+  );
+  expect(mockRegistry.getImageFullName).toHaveBeenCalledWith(lagContainer.image, 'beta');
+});
 
-  expect(mockRegistry.getImageFullName).toHaveBeenCalledWith(lagContainer.image, 'sha256:target');
+test('getNewImageFullName falls back to the bare digest when a lag container has no tag to keep', () => {
+  const mockRegistry = {
+    getImageFullName: vi.fn(
+      (image, tagOrDigest) => `${image.registry.url}/${image.name}@${tagOrDigest}`,
+    ),
+  };
+  const lagContainer = {
+    image: { name: 'test/test', tag: { value: 'sha256:pinned' }, registry: { url: 'my-registry' } },
+    result: { digest: 'sha256:target', channelMaturity: { lag: true } },
+    updateKind: { kind: 'digest', remoteValue: 'sha256:target' },
+  };
+
+  expect(docker.getNewImageFullName(mockRegistry, lagContainer)).toBe(
+    'my-registry/test/test@sha256:target',
+  );
 });
 
 test('getNewImageFullName keeps pulling the tag for a channel container without lag', () => {

@@ -36,6 +36,7 @@ import {
   getChannelMaturityEvidence,
   selectChannelLagTarget,
 } from '../tag/channel-maturity.js';
+import { isAgentProcess } from '../util/agent-process.js';
 import { getImageForRegistryLookup } from '../watchers/providers/docker/docker-helpers.js';
 import { ddChannelLag } from '../watchers/providers/docker/label.js';
 
@@ -110,9 +111,19 @@ export function observeChannelDigest(
   return channelKey;
 }
 
-/** True when the container opted in to lag semantics with `dd.channel.lag=true`. */
+/**
+ * True when the container opted in to lag semantics with `dd.channel.lag=true`, and this
+ * process can act on it. Lag needs the controller's history and the lag target to reach the
+ * process that runs the update. A container reported by an agent (`container.agent`) is
+ * updated from the agent's own stored record, which holds no target, and an agent process
+ * itself reports only the head it saw. Both follow the hold semantics.
+ */
 export function isChannelLagEnabled(container: Container): boolean {
-  return container.labels?.[ddChannelLag]?.trim().toLowerCase() === 'true';
+  return (
+    container.labels?.[ddChannelLag]?.trim().toLowerCase() === 'true' &&
+    container.agent === undefined &&
+    !isAgentProcess()
+  );
 }
 
 export interface ApplyChannelMaturityOptions {
@@ -121,11 +132,14 @@ export interface ApplyChannelMaturityOptions {
    * ingest: the report carries the agent's own).
    */
   updatePolicy?: Container['updatePolicy'];
+  /** `false` forces the hold semantics and the synchronous return: the caller cannot act on a lag target. */
+  allowLag?: boolean;
   nowMs?: number;
   /**
    * Whether the registry still serves a digest. Lag semantics adopts a digest the tag has
-   * moved off, which a registry may have dropped. Absent where the controller cannot ask
-   * (agent ingest), where a missing manifest fails the pull before anything is replaced.
+   * moved off, which a registry may have dropped. Resolves false when the registry says the
+   * manifest is gone, and rejects when it cannot say (rate limit, timeout, outage), which
+   * keeps the container where it is for this scan. Absent in tests that trust the target.
    */
   probeManifest?: (digest: string) => Promise<boolean>;
 }
@@ -174,13 +188,24 @@ async function applyChannelLag(
 
   if (target !== undefined && target.digest !== history.headDigest && options.probeManifest) {
     let available = false;
+    let unconfirmed = false;
     try {
       available = await options.probeManifest(target.digest);
     } catch {
-      // An unreachable registry reads like a dropped manifest: do not adopt on a guess.
+      // The registry answered neither yes nor no (rate limit, timeout, outage). That is not a
+      // dropped manifest, so it must not cost the container the lag it opted into.
+      unconfirmed = true;
+    }
+    if (unconfirmed && anchorDigest !== undefined) {
+      // Stay where the container is and look again next scan, rather than offering the head.
+      result.digest = anchorDigest;
+      result.noUpdateReason = `Following ${container.image.tag.value} ${policy.maturitySkipReleases} digests behind its head: the target manifest could not be confirmed with the registry, will retry`;
+      result.channelMaturity = getChannelLagEvidence(history, anchorDigest, undefined);
+      return;
     }
     if (!available) {
-      // Fall back to the head under the hold gates: the day gate still measures its age.
+      // The manifest is gone (or there is no own digest to stay on): fall back to the head
+      // under the hold gates, so the day gate still measures its age.
       result.channelMaturity = {
         ...getChannelMaturityEvidence(history, anchorDigest),
         lagDegraded: true,
@@ -213,6 +238,14 @@ async function applyChannelLag(
  */
 export function applyChannelMaturity(
   container: Container,
+  options: ApplyChannelMaturityOptions & { allowLag: false },
+): void;
+export function applyChannelMaturity(
+  container: Container,
+  options?: ApplyChannelMaturityOptions,
+): void | Promise<void>;
+export function applyChannelMaturity(
+  container: Container,
   options: ApplyChannelMaturityOptions = {},
 ): void | Promise<void> {
   const { result } = container;
@@ -229,7 +262,7 @@ export function applyChannelMaturity(
   if (!history) {
     return;
   }
-  if (isChannelLagEnabled(subject)) {
+  if (options.allowLag !== false && isChannelLagEnabled(subject)) {
     return applyChannelLag(container, subject, history, options, nowMs);
   }
   result.channelMaturity = getChannelMaturityEvidence(history, container.image.digest?.value);

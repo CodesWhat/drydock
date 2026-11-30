@@ -6,6 +6,7 @@ import type { Database } from '../store/db/driver.js';
 import { createContainerFixture } from '../test/helpers.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import Docker from '../triggers/providers/docker/Docker.js';
+import { setAgentProcess } from '../util/agent-process.js';
 import {
   applyChannelMaturity,
   getChannelKeyForContainer,
@@ -467,7 +468,7 @@ describe('maturity/channel-observer lag semantics', () => {
     };
 
     expect(new Docker().getNewImageFullName(registry, container)).toBe(
-      'registry-1.docker.io/tautulli/tautulli@sha256:d3',
+      'registry-1.docker.io/tautulli/tautulli:beta@sha256:d3',
     );
     expect(container.image.tag.value).toBe('beta');
   });
@@ -511,10 +512,7 @@ describe('maturity/channel-observer lag semantics', () => {
     expect(container.result?.channelMaturity).not.toHaveProperty('lagDegraded');
   });
 
-  test.each([
-    ['a dropped manifest', () => vi.fn().mockResolvedValue(false)],
-    ['an unreachable registry', () => vi.fn().mockRejectedValue(new Error('ECONNRESET'))],
-  ])(
+  test.each([['a dropped manifest', () => vi.fn().mockResolvedValue(false)]])(
     '%s falls back to the head under the hold gates and never applies an unaged head',
     async (_label, makeProbe) => {
       const container = await runWeek(
@@ -534,6 +532,82 @@ describe('maturity/channel-observer lag semantics', () => {
       expect(isMaturityGatePending(container, T0 + 9 * DAY)).toBe(false);
     },
   );
+
+  test.each([
+    ['a rate limit', new Error('Request failed with status code 429')],
+    ['a network failure', new Error('ECONNRESET')],
+  ])(
+    'a probe that fails on %s holds the container on its own digest instead of offering the head',
+    async (_label, error) => {
+      // Days 0..6: the head is old enough for the hold gates by day 9, the target is not confirmed.
+      const container = await runWeek(
+        {},
+        { probeManifest: vi.fn().mockRejectedValue(error) },
+      );
+
+      expect(container.result?.digest).toBe('sha256:d0');
+      expect(container.updateAvailable).toBe(false);
+      expect(container.result?.noUpdateReason).toContain('could not be confirmed');
+      expect(container.result?.channelMaturity).toMatchObject({ lag: true });
+      expect(container.result?.channelMaturity).not.toHaveProperty('lagDegraded');
+    },
+  );
+
+  test('a failed probe with no known own digest still falls back to the head under the hold gates', async () => {
+    const noValueImage = { digest: { watch: true, repo: 'sha256:d0' } };
+    const policy = {
+      maturitySkipReleases: 2,
+      maturityMinAgeDays: 3,
+      maturityReleaseFallbackDays: 5,
+    };
+    for (let day = 0; day < 6; day += 1) {
+      await scan(`sha256:d${day}`, 'sha256:d0', T0 + day * DAY, {
+        image: noValueImage,
+        updatePolicy: policy,
+      });
+    }
+    const container = createChannelContainer({
+      labels: LAG_LABELS,
+      image: noValueImage,
+      result: { digest: 'sha256:d5' },
+      updatePolicy: policy,
+    });
+    await applyChannelMaturity(container, {
+      nowMs: T0 + 9 * DAY,
+      probeManifest: vi.fn().mockRejectedValue(new Error('ECONNRESET')),
+    });
+
+    expect(container.result?.digest).toBe('sha256:d5');
+    expect(container.result?.channelMaturity).toMatchObject({ lagDegraded: true });
+  });
+
+  test('lag is a controller-local setting: a container reported by an agent follows the hold semantics', async () => {
+    const container = await runWeek({ agent: 'edge1' });
+
+    // The update runs from the agent's own record, which has no lag target, so the
+    // controller must not select one: the candidate stays the head under the hold gates.
+    expect(isChannelLagEnabled(container)).toBe(false);
+    expect(container.result?.digest).toBe('sha256:d6');
+    expect(container.result?.channelMaturity).toMatchObject({
+      source: 'channel',
+      targetDigest: 'sha256:d6',
+      successors: 6,
+    });
+    expect(container.result?.channelMaturity).not.toHaveProperty('lag');
+  });
+
+  test('an agent process never rewrites the head it reports, so the controller records the real head', async () => {
+    setAgentProcess(true);
+    try {
+      const container = await runWeek();
+
+      expect(isChannelLagEnabled(container)).toBe(false);
+      expect(container.result?.digest).toBe('sha256:d6');
+      expect(container.result).not.toHaveProperty('noUpdateReason');
+    } finally {
+      setAgentProcess(false);
+    }
+  });
 
   test('offers nothing while no digest qualifies, and says why', async () => {
     await scan('sha256:d0', 'sha256:d0', T0);

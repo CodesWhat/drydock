@@ -98,13 +98,28 @@ describe('probeManifestDigest', () => {
     );
   });
 
-  test('is false when the registry no longer has the manifest', async () => {
-    const getImageManifestDigest = vi.fn().mockRejectedValue(new Error('manifest unknown'));
+  test('is false when the registry answers 404 for the manifest', async () => {
+    const getImageManifestDigest = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error('manifest unknown'), { response: { status: 404 } }));
     mockGetState.mockReturnValue({
       registry: { hub: { normalizeImage: identityNormalizeImage, getImageManifestDigest } },
     });
 
     await expect(probeManifestDigest(container(), 'sha256:old')).resolves.toBe(false);
+  });
+
+  test.each([
+    ['a rate limit', Object.assign(new Error('429'), { response: { status: 429 } })],
+    ['a server error', Object.assign(new Error('503'), { response: { status: 503 } })],
+    ['a network failure', new Error('ECONNRESET')],
+  ])('rejects on %s instead of reading it as a dropped manifest', async (_label, error) => {
+    const getImageManifestDigest = vi.fn().mockRejectedValue(error);
+    mockGetState.mockReturnValue({
+      registry: { hub: { normalizeImage: identityNormalizeImage, getImageManifestDigest } },
+    });
+
+    await expect(probeManifestDigest(container(), 'sha256:old')).rejects.toBe(error);
   });
 
   test('is false when no registry is configured for the container', async () => {

@@ -1441,10 +1441,9 @@ export class AgentClient {
     // policy that decides whether to count it is the controller's stored one.
     try {
       if (container.error === undefined) {
-        const pending = applyChannelMaturity(container, { updatePolicy: existing?.updatePolicy });
-        if (pending !== undefined) {
-          await pending;
-        }
+        // A reported container follows the hold semantics (lag needs a target the agent's own
+        // record cannot carry), so this never has to wait on a registry probe.
+        applyChannelMaturity(container, { updatePolicy: existing?.updatePolicy, allowLag: false });
       } else if (container.result) {
         // The agent's scan failed, so it observed no head digest this cycle, and the evidence it
         // sent was counted against its own store, not the controller's.
