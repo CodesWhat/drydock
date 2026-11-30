@@ -32,8 +32,6 @@ function getLineIndentationAtOffset(text: string, offset: number) {
   return text.slice(lineStart, offset);
 }
 
-const DEFAULT_INDENT_STEP = 2;
-
 function getServiceChildIndentation(
   composeFileText: string,
   composeDoc: ComposeDocument,
@@ -41,21 +39,16 @@ function getServiceChildIndentation(
   serviceIndentation: string,
 ) {
   // Prefer the indentation the file already uses for this service's own keys.
-  if (yaml.isMap(serviceValueNode)) {
-    const firstChildKey = serviceValueNode.items[0]?.key as { range?: number[] } | undefined;
-    if (firstChildKey?.range) {
-      return getLineIndentationAtOffset(composeFileText, firstChildKey.range[0]);
-    }
+  if (yaml.isMap(serviceValueNode) && serviceValueNode.items.length > 0) {
+    const firstChildKey = serviceValueNode.items[0].key as { range: number[] };
+    return getLineIndentationAtOffset(composeFileText, firstChildKey.range[0]);
   }
   // No children to copy: reuse the step between the services key and its entries.
-  const servicesKey = yaml.isMap(composeDoc.contents)
-    ? (getMapPairByKey(composeDoc.contents, 'services')?.key as { range?: number[] } | undefined)
-    : undefined;
-  const servicesIndentation = servicesKey?.range
-    ? getLineIndentationAtOffset(composeFileText, servicesKey.range[0])
-    : '';
+  const servicesPair = getMapPairByKey(composeDoc.contents, 'services');
+  const servicesKeyOffset = (servicesPair!.key as { range: number[] }).range[0];
+  const servicesIndentation = getLineIndentationAtOffset(composeFileText, servicesKeyOffset);
   const step = serviceIndentation.length - servicesIndentation.length;
-  return `${serviceIndentation}${' '.repeat(step > 0 ? step : DEFAULT_INDENT_STEP)}`;
+  return `${serviceIndentation}${' '.repeat(Math.max(step, 1))}`;
 }
 
 function getMapPairByKey(
