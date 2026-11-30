@@ -189,6 +189,12 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
     );
   }
 
+  isPublicGalleryUrl(value: unknown): boolean {
+    return (
+      typeof value === 'string' && this.getRegistryHostname(value) === ECR_PUBLIC_GALLERY_HOSTNAME
+    );
+  }
+
   async authenticate(image, requestOptions) {
     const requestOptionsWithAuth = {
       ...requestOptions,
@@ -196,6 +202,23 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
         ...(requestOptions?.headers || {}),
       },
     };
+    // A configured private credential also counts as "credentialed" when the
+    // registry is picked, so public gallery images can land here too. Judge
+    // that by the real request host, never the stored registry string.
+    const isPublicGallery = this.configuration.accesskeyid
+      ? this.isPublicGalleryUrl(requestOptions?.url)
+      : this.isPublicGalleryUrl(image?.registry?.url);
+    if (isPublicGallery) {
+      // Public ECR gallery, anonymous bearer exchange
+      return this.authenticateBearerFromAuthUrl(
+        requestOptionsWithAuth,
+        'https://public.ecr.aws/token/',
+        undefined,
+        undefined,
+        `Unable to authenticate registry ${this.getId()}: public ECR token endpoint response does not contain token`,
+        'https://public.ecr.aws',
+      );
+    }
     // Private registry
     if (this.configuration.accesskeyid) {
       // Stored registry URLs can come from an enrolled agent, so bind the
@@ -213,32 +236,24 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
           `Unable to authenticate registry ${this.getId()}: ECR authorization token is missing`,
         ),
       );
-
-      // Public ECR gallery
-    } else if (
-      this.getRegistryHostname(image?.registry?.url ?? '') === ECR_PUBLIC_GALLERY_HOSTNAME
-    ) {
-      return this.authenticateBearerFromAuthUrl(
-        requestOptionsWithAuth,
-        'https://public.ecr.aws/token/',
-        undefined,
-        undefined,
-        `Unable to authenticate registry ${this.getId()}: public ECR token endpoint response does not contain token`,
-        'https://public.ecr.aws',
-      );
     }
     return this.withTlsRequestOptions(requestOptionsWithAuth);
   }
 
   /**
-   * Pull credentials for the private ECR registry. When the caller names the
-   * registry URL the credential is about to be sent to (scans of stored,
-   * possibly agent-reported containers), it must pass the same origin check as
-   * authenticate() before the credential is even fetched.
+   * Pull credentials for the private ECR registry. Every caller must name the
+   * registry URL the credential is about to be sent to: it has to pass the same
+   * origin check as authenticate() before the credential is even fetched, and
+   * a missing target is refused. Stored registry URLs can be agent-reported or
+   * come from an image label, so the pull path can't be trusted by default.
+   * Public gallery pulls are anonymous and get no credential.
    */
   async getAuthPull(target?: { registryUrl?: unknown }) {
     if (this.configuration.accesskeyid) {
-      if (target !== undefined && !this.isApprovedPrivateEcrRequestUrl(target.registryUrl)) {
+      if (this.isPublicGalleryUrl(target?.registryUrl)) {
+        return undefined;
+      }
+      if (!this.isApprovedPrivateEcrRequestUrl(target?.registryUrl)) {
         throw new Error(
           `Unable to authenticate registry ${this.getId()}: pull target is not an approved ECR registry origin`,
         );

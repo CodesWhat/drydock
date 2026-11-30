@@ -22,6 +22,8 @@ The `ecr` registry lets you configure [ECR](https://aws.amazon.com/ecr/) integra
 
 <Callout type="info" title="Credential scope">
 drydock only sends the ECR authorization token to an HTTPS ECR registry host in the configured region (`<account>.dkr.ecr.<region>.amazonaws.com`, plus the `ecr-fips` and `.amazonaws.com.cn` forms), on the default port and without userinfo in the URL. A request for an image in a different region than `DD_REGISTRY_ECR_{REGISTRY_NAME}_REGION` is refused rather than sent with the credential.
+
+Images from the public ECR gallery (`public.ecr.aws`) are always pulled anonymously, even when a private ECR registry is configured.
 </Callout>
 
 <Callout type="info" title="Auth token caching">

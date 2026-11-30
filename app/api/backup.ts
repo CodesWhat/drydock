@@ -155,7 +155,7 @@ async function rollbackContainer(req: Request, res: Response) {
     const watcher = trigger.getWatcher(container);
     const { dockerApi } = watcher;
     const reg = registry.getState().registry[container.image.registry.name];
-    const auth = await reg.getAuthPull();
+    const auth = await reg.getAuthPull({ registryUrl: container.image.registry.url });
 
     // Backups written before digest capture carry no imageDigest; resolve one
     // from the retained local image so a registry retag between the backup

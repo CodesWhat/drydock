@@ -174,6 +174,8 @@ describe('held updates preload without touching the running container', () => {
       host.log,
     );
     expect(registry.getImageFullName).toHaveBeenCalledWith(container.image, 'sha256:aaa');
+    // The credential lookup names the registry the pull is about to go to.
+    expect(registry.getAuthPull).toHaveBeenCalledWith({ registryUrl: 'registry-1.docker.io' });
     expect(getImagePreloadView(container)).toEqual({
       status: 'done',
       image: 'org/web@sha256:aaa',

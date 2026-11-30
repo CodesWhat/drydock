@@ -498,7 +498,7 @@ test('authenticate should handle request options without headers', async () => {
 });
 
 test('getAuthPull should return decoded ECR credentials', async () => {
-  await expect(ecr.getAuthPull()).resolves.toEqual({
+  await expect(ecr.getAuthPull({ registryUrl: PRIVATE_ECR_URL })).resolves.toEqual({
     username: 'AWS',
     password: 'xxxx',
   });
@@ -509,11 +509,13 @@ test('getAuthPull should throw when the decoded ECR token is malformed', async (
   ecrPrivate.configuration = {
     accesskeyid: 'accesskeyid',
     secretaccesskey: 'secretaccesskey',
-    region: 'region',
+    region: 'eu-west-1',
   };
   ecrPrivate.fetchPrivateEcrAuthToken = vi.fn().mockResolvedValue('Zm9v');
 
-  await expect(ecrPrivate.getAuthPull()).rejects.toThrow('ECR authorization token is malformed');
+  await expect(ecrPrivate.getAuthPull({ registryUrl: PRIVATE_ECR_URL })).rejects.toThrow(
+    'ECR authorization token is malformed',
+  );
 });
 
 test('authenticate should fetch public ECR gallery token for public images', async () => {
@@ -680,11 +682,13 @@ test('getAuthPull should throw when private ECR authorization token is missing',
   ecrPrivate.configuration = {
     accesskeyid: 'accesskeyid',
     secretaccesskey: 'secretaccesskey',
-    region: 'region',
+    region: 'eu-west-1',
   };
   ecrPrivate.fetchPrivateEcrAuthToken = vi.fn().mockResolvedValue(undefined);
 
-  await expect(ecrPrivate.getAuthPull()).rejects.toThrow('ECR authorization token is missing');
+  await expect(ecrPrivate.getAuthPull({ registryUrl: PRIVATE_ECR_URL })).rejects.toThrow(
+    'ECR authorization token is missing',
+  );
 });
 
 test.each([
@@ -697,11 +701,13 @@ test.each([
     ecrPrivate.configuration = {
       accesskeyid: 'accesskeyid',
       secretaccesskey: 'secretaccesskey',
-      region: 'region',
+      region: 'eu-west-1',
     };
     ecrPrivate.fetchPrivateEcrAuthToken = vi.fn().mockResolvedValue(token);
 
-    await expect(ecrPrivate.getAuthPull()).rejects.toThrow('ECR authorization token is malformed');
+    await expect(ecrPrivate.getAuthPull({ registryUrl: PRIVATE_ECR_URL })).rejects.toThrow(
+      'ECR authorization token is malformed',
+    );
   },
 );
 
@@ -825,7 +831,6 @@ describe('authenticate private ECR credential origin', () => {
       'an ECR host in a different region than the configured one',
       'https://123456789012.dkr.ecr.us-east-1.amazonaws.com/v2/x',
     ],
-    ['the public ECR gallery', 'https://public.ecr.aws/v2/x'],
     ['a malformed URL', '://not-a-url'],
     ['a relative URL', '/v2/test/image/tags/list'],
   ])('should not attach the private ECR credential to %s', async (_label, url) => {
@@ -945,5 +950,90 @@ describe('getAuthPull private ECR credential target binding', () => {
     await expect(
       ecrAnon.getAuthPull({ registryUrl: 'https://attacker.example/v2' }),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('getAuthPull private ECR credential requires a target', () => {
+  const buildPrivateEcr = () => {
+    const ecrPrivate = new Ecr();
+    ecrPrivate.configuration = {
+      accesskeyid: 'accesskeyid',
+      secretaccesskey: 'secretaccesskey',
+      region: 'eu-west-1',
+    };
+    ecrPrivate.fetchPrivateEcrAuthToken = vi.fn().mockResolvedValue('QVdTOnh4eHg=');
+    return ecrPrivate;
+  };
+
+  test.each([
+    ['no argument', undefined],
+    ['an empty target', {}],
+  ])('should refuse the private ECR credential with %s', async (_label, target) => {
+    const ecrPrivate = buildPrivateEcr();
+
+    await expect(ecrPrivate.getAuthPull(target as any)).rejects.toThrow(
+      'not an approved ECR registry origin',
+    );
+    expect(ecrPrivate.fetchPrivateEcrAuthToken).not.toHaveBeenCalled();
+  });
+
+  test('should return no credential for the public ECR gallery without fetching the private one', async () => {
+    const ecrPrivate = buildPrivateEcr();
+
+    await expect(
+      ecrPrivate.getAuthPull({ registryUrl: 'https://public.ecr.aws/v2' }),
+    ).resolves.toBeUndefined();
+    await expect(
+      ecrPrivate.getAuthPull({ registryUrl: 'public.ecr.aws' }),
+    ).resolves.toBeUndefined();
+    expect(ecrPrivate.fetchPrivateEcrAuthToken).not.toHaveBeenCalled();
+  });
+
+  test('should not treat a lookalike public gallery host as public', async () => {
+    const ecrPrivate = buildPrivateEcr();
+
+    await expect(
+      ecrPrivate.getAuthPull({ registryUrl: 'https://public.ecr.aws.attacker.example/v2' }),
+    ).rejects.toThrow('not an approved ECR registry origin');
+    expect(ecrPrivate.fetchPrivateEcrAuthToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('authenticate public ECR gallery under a private ECR configuration', () => {
+  test('should take the anonymous public gallery path and never fetch the private credential', async () => {
+    mockAxios.mockResolvedValueOnce({ data: { token: 'public-token-123' } });
+    const ecrPrivate = new Ecr();
+    ecrPrivate.configuration = {
+      accesskeyid: 'accesskeyid',
+      secretaccesskey: 'secretaccesskey',
+      region: 'eu-west-1',
+    };
+    ecrPrivate.fetchPrivateEcrAuthToken = vi.fn().mockResolvedValue('QVdTOnh4eHg=');
+
+    const result = await ecrPrivate.authenticate(
+      { registry: { url: 'https://public.ecr.aws/v2' } },
+      { url: 'https://public.ecr.aws/v2/x/tags/list', headers: {} },
+    );
+
+    expect(result.headers.Authorization).toBe('Bearer public-token-123');
+    expect(ecrPrivate.fetchPrivateEcrAuthToken).not.toHaveBeenCalled();
+  });
+
+  test('should still refuse a lookalike public gallery host', async () => {
+    const ecrPrivate = new Ecr();
+    ecrPrivate.configuration = {
+      accesskeyid: 'accesskeyid',
+      secretaccesskey: 'secretaccesskey',
+      region: 'eu-west-1',
+    };
+    ecrPrivate.fetchPrivateEcrAuthToken = vi.fn().mockResolvedValue('QVdTOnh4eHg=');
+
+    await expect(
+      ecrPrivate.authenticate(
+        { registry: { url: 'https://public.ecr.aws/v2' } },
+        { url: 'https://public.ecr.aws.attacker.example/v2/x', headers: {} },
+      ),
+    ).rejects.toThrow('not an approved ECR registry origin');
+    expect(ecrPrivate.fetchPrivateEcrAuthToken).not.toHaveBeenCalled();
   });
 });
