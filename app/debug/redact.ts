@@ -94,13 +94,18 @@ function isSensitiveKey(key: string): boolean {
   if (tokens.some((token) => SENSITIVE_KEY_SEGMENTS.has(token))) {
     return true;
   }
+  // Case-independent: the loader accepts `..._VARIABLES_region` from the
+  // environment, and every pipeline variable is masked whatever it is named.
+  if (isGitlabPipelineVariableKey(tokens)) {
+    return true;
+  }
   if (!isEnvStyleKey(key)) {
     return false;
   }
   if (tokens.some((token) => ENV_SENSITIVE_KEY_SEGMENTS.has(token))) {
     return true;
   }
-  return isProviderSpecificSensitiveEnvField(tokens) || isGitlabPipelineVariableKey(tokens);
+  return isProviderSpecificSensitiveEnvField(tokens);
 }
 
 /**

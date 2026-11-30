@@ -463,6 +463,28 @@ describe('debug/redact', () => {
     });
   });
 
+  test('redacts GitLab pipeline variable values set under a lowercase or mixed-case name', () => {
+    const redacted = redactDebugDump({
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_region: 'gitlab-case-sentinel-a',
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_Deploy: 'gitlab-case-sentinel-b',
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_FOO: 'gitlab-case-sentinel-c',
+      DD_ACTION_GITLABPIPELINE_CI_VARIABLES_stagingDeploy: 'gitlab-case-sentinel-d',
+      DD_NOTIFICATION_GITLABPIPELINE_CI_ref: 'main',
+      DD_NOTIFICATION_HTTP_CI_VARIABLES_region: 'ordinary-http-variable',
+      env: [{ key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_region', value: 'pair-sentinel' }],
+    }) as Record<string, unknown>;
+
+    expect(redacted).toEqual({
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_region: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_Deploy: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_FOO: REDACTED_VALUE,
+      DD_ACTION_GITLABPIPELINE_CI_VARIABLES_stagingDeploy: REDACTED_VALUE,
+      DD_NOTIFICATION_GITLABPIPELINE_CI_ref: 'main',
+      DD_NOTIFICATION_HTTP_CI_VARIABLES_region: 'ordinary-http-variable',
+      env: [{ key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_region', value: REDACTED_VALUE }],
+    });
+  });
+
   test('redacts provider-specific notification credentials without hiding ordinary URL flags', () => {
     const redacted = redactDebugDump({
       DD_NOTIFICATION_APPRISE_LOCAL_URLS: 'slack://TokenA/TokenB/TokenC',
