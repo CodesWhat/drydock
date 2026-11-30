@@ -17,16 +17,16 @@ export const SITE_CONFIG = {
   /** Brand name shown in the header, footer, and metadata. */
   name: "Drydock",
   /** Current release version shown in the hero badge. */
-  version: "1.9.0-rc.2",
+  version: "1.9.0-rc.3",
   /** Latest stable release, shown next to the RC in the hero. */
   stableVersion: "1.7.1",
   /** Short product tagline used in page titles and OG metadata. */
   tagline: "Container Update Monitoring",
   /** Default page title: carries the search-intent phrase ("Docker", "self-hosted"). */
   title: "Drydock: Self-Hosted Docker Container Update Monitor",
-  /** Default meta / OpenGraph / Twitter / JSON-LD description. Counts match the README (23 registries, 23 triggers). */
+  /** Default meta / OpenGraph / Twitter / JSON-LD description. Counts match the README (27 registries, 34 triggers). */
   description:
-    "Open source Docker container update manager. Checks 23 registries for newer image versions, then notifies you or applies updates through 23 triggers.",
+    "Open source Docker container update manager. Checks 27 registries for newer image versions, then notifies you or applies updates through 34 triggers.",
   /** Production domain (no protocol, no trailing slash). */
   domain: "getdrydock.com",
   /** GitHub owner/org. */

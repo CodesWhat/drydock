@@ -68,9 +68,11 @@ describe('trigger category routes', () => {
         '/:type/:name',
         expect.any(Function),
         expect.any(Function),
+        expect.any(Function),
       );
       expect(mockRouter.post).toHaveBeenCalledWith(
         '/:type/:name/:agent',
+        expect.any(Function),
         expect.any(Function),
         expect.any(Function),
       );

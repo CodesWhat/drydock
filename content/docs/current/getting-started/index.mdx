@@ -181,7 +181,7 @@ environment:
 Uses `https://ntfy.sh` by default. Set `DD_NOTIFICATION_NTFY_ALERTS_URL` for a self-hosted instance.
 </Tab>
 <Tab value="Other">
-Drydock supports 23 trigger integrations — 17 notification channels, 4 action providers (Docker, Docker Compose, Portainer, Command) and 2 CI rebuild triggers (GitHub Dispatch, GitLab Pipeline). See the [Triggers configuration](/docs/configuration/triggers) page for all options including Telegram, Teams, Matrix, Gotify, Pushover, Apprise, IFTTT, HTTP webhooks, Kafka, MQTT, and more.
+Drydock supports 34 trigger integrations — 28 notification channels plus 6 action providers (Docker, Docker Compose, Portainer, Command, GitHub Dispatch, GitLab Pipeline). See the [Triggers configuration](/docs/configuration/triggers) page for all options including Telegram, Teams, Matrix, Gotify, Pushover, Apprise, IFTTT, HTTP webhooks, Kafka, MQTT, and more.
 </Tab>
 </Tabs>
 
@@ -358,7 +358,7 @@ environment:
 ```yaml
 services:
   drydock-agent:
-    image: codeswhat/drydock:1.9.0-rc.2
+    image: codeswhat/drydock:1.9.0-rc.3
     command: --agent
     ports:
       - "3000:3000"  # agent API — the controller connects to this port
@@ -383,7 +383,7 @@ Here's a complete single-host setup with notifications, auto-updates, and safety
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.2
+    image: codeswhat/drydock:1.9.0-rc.3
     container_name: drydock
     depends_on:
       socket-proxy:

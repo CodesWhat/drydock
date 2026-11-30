@@ -2,7 +2,9 @@
   "title": "Actions & Notifications",
   "pages": [
     "index",
+    "amqp",
     "apprise",
+    "bark",
     "command",
     "discord",
     "docker",
@@ -18,12 +20,21 @@
     "matrix",
     "mattermost",
     "mqtt",
+    "nats",
     "ntfy",
+    "opsgenie",
+    "pagerduty",
+    "prowl",
     "pushover",
     "rocketchat",
+    "signal",
     "slack",
     "smtp",
     "teams",
-    "telegram"
+    "telegram",
+    "uptimekuma",
+    "zulip",
+    "whatsapp",
+    "xmpp"
   ]
 }

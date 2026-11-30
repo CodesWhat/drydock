@@ -18,6 +18,10 @@ export interface AuditEntry {
     | 'scanner-asset-warm-failed'
     | 'agent-disconnect'
     | 'container-unhealthy'
+    | 'container-stopped'
+    | 'container-exited'
+    | 'container-oom-killed'
+    | 'container-restart-loop'
     | 'maturity-cleared'
     | 'container-added'
     | 'container-removed'
@@ -68,7 +72,13 @@ export interface AuditEntry {
     | 'image-prune'
     | 'cleanup'
     | 'notification-silence-set'
-    | 'notification-silence-cleared';
+    | 'notification-silence-cleared'
+    | 'settings-updated'
+    | 'notification-rule-updated'
+    | 'notification-outbox-updated'
+    | 'operation-cancelled'
+    | 'agent-key-changed'
+    | 'auth-denied';
   containerName: string;
   containerIdentityKey?: string;
   containerImage?: string;
@@ -81,4 +91,6 @@ export interface AuditEntry {
   details?: string;
   /** Who caused the event. Absent for the system (schedulers, auto-updates, agents). */
   actor?: string;
+  /** The role the actor held at the time. Absent for the system, API keys and rows written before roles. */
+  actorRole?: string;
 }

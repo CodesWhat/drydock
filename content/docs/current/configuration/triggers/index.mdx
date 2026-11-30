@@ -18,7 +18,7 @@ You just need to give them different names.</Callout>
 
 ## Route notifications to a group
 
-On the v1.9.0-rc.2 candidate, set `DD_NOTIFICATION_<TYPE>_<NAME>_GROUP` to restrict one notification instance to one named group. For example, `DD_NOTIFICATION_SLACK_PAYMENTS_GROUP=payments` restricts the existing Slack instance named `payments`. Its destination and credentials are configured as usual. In `drydock.yml`, set the equivalent `notification.slack.payments.group: payments` field; environment values override the file.
+Since v1.8.0-rc.1, set `DD_NOTIFICATION_<TYPE>_<NAME>_GROUP` to restrict one notification instance to one named group. For example, `DD_NOTIFICATION_SLACK_PAYMENTS_GROUP=payments` restricts the existing Slack instance named `payments`. Its destination and credentials are configured as usual. In `drydock.yml`, set the equivalent `notification.slack.payments.group: payments` field; environment values override the file.
 
 The server resolves the container's group from `dd.group`, then `com.docker.compose.project`, then `com.docker.stack.namespace`. Names match exactly, including case, whitespace and punctuation. Empty or whitespace-only configured names are invalid. An empty higher-priority label does not fall through to a lower-priority label. Containers without a named group never match; the UI's ungrouped bucket is not a selectable routing identity. Browser grouping preferences, arbitrary label views and shared grouping URLs do not change notification routing.
 
@@ -30,7 +30,7 @@ Use separate notification instances for different groups or destinations. This s
 
 ## Per-container routing overrides
 
-On the v1.9.0-rc.2 candidate, `dd.notification.include`, `dd.notification.exclude`, `dd.action.include`, `dd.action.exclude` and `dd.action.auto` can each be overridden per container through the [label override API](/docs/api/container#label-overrides), without editing the container's labels. An override replaces that label's list whole, and an empty list is an explicit "none". Routing resolves in this order for each field: the Drydock override, then the Docker label, then watcher or image set configuration.
+Since v1.8.0-rc.1, `dd.notification.include`, `dd.notification.exclude`, `dd.action.include`, `dd.action.exclude` and `dd.action.auto` can each be overridden per container through the [label override API](/docs/api/container#label-overrides), without editing the container's labels. An override replaces that label's list whole, and an empty list is an explicit "none". Routing resolves in this order for each field: the Drydock override, then the Docker label, then watcher or image set configuration.
 
 An override changes which triggers a container reaches, nothing else. These limits still apply on top of it:
 
@@ -43,7 +43,7 @@ Trigger references in an override are checked when you save: each must match a r
 
 ## Edit notification delivery policy in the UI
 
-The notification and action policy editors were introduced in v1.8.0-rc.1 and remain available in v1.9.0-rc.2 builds. They require a writable [configuration file](/docs/configuration/config-file).
+The notification and action policy editors were introduced in v1.8.0-rc.1 and remain available in v1.9.0-rc.3 builds. They require a writable [configuration file](/docs/configuration/config-file).
 
 Open a notification provider in **Triggers**, then choose **Edit notification policy**. The editor fetches a fresh configuration snapshot only when you open it or explicitly reload it. It edits `threshold`, `once`, `mode`, `securitymode`, `digestcron`, and `resolvenotifications`, plus `securitydigesttitle` and `securitydigestbody` when the server provides them. The two boolean fields use Yes/No choices and are saved as booleans, including `false`. Older servers retain the six-field editor with template controls unavailable.
 
@@ -144,7 +144,9 @@ Portainer is also an update-action provider and uses the `DD_ACTION_PORTAINER_*`
 
 **Messaging & notifications:**
 
+- [**AMQP**](/docs/configuration/triggers/amqp) -- AMQP 0-9-1 broker (RabbitMQ)
 - [**Apprise**](/docs/configuration/triggers/apprise) -- Multi-provider notification relay
+- [**Bark**](/docs/configuration/triggers/bark) -- Bark iOS push notification
 - [**Discord**](/docs/configuration/triggers/discord) -- Discord webhook
 - [**GitHub Dispatch**](/docs/configuration/triggers/githubdispatch) -- Ask a GitHub workflow to rebuild a locally built image
 - [**GitLab Pipeline**](/docs/configuration/triggers/gitlabpipeline) -- Start a GitLab pipeline to rebuild a locally built image
@@ -156,13 +158,22 @@ Portainer is also an update-action provider and uses the `DD_ACTION_PORTAINER_*`
 - [**Matrix**](/docs/configuration/triggers/matrix) -- Matrix room message
 - [**Mattermost**](/docs/configuration/triggers/mattermost) -- Mattermost webhook
 - [**MQTT**](/docs/configuration/triggers/mqtt) -- MQTT topic
+- [**NATS**](/docs/configuration/triggers/nats) -- NATS subject
 - [**ntfy**](/docs/configuration/triggers/ntfy) -- ntfy push notification
+- [**Opsgenie**](/docs/configuration/triggers/opsgenie) -- Opsgenie alert
+- [**PagerDuty**](/docs/configuration/triggers/pagerduty) -- PagerDuty Events API v2 event
+- [**Prowl**](/docs/configuration/triggers/prowl) -- Prowl iOS push notification
 - [**Pushover**](/docs/configuration/triggers/pushover) -- Pushover notification
 - [**Rocket.Chat**](/docs/configuration/triggers/rocketchat) -- Rocket.Chat webhook
+- [**Signal**](/docs/configuration/triggers/signal) -- Signal message through signal-cli-rest-api
 - [**Slack**](/docs/configuration/triggers/slack) -- Slack webhook
 - [**SMTP**](/docs/configuration/triggers/smtp) -- Email notification
 - [**Teams**](/docs/configuration/triggers/teams) -- Microsoft Teams webhook
 - [**Telegram**](/docs/configuration/triggers/telegram) -- Telegram bot message
+- [**Uptime Kuma**](/docs/configuration/triggers/uptimekuma) -- Uptime Kuma push monitor
+- [**Zulip**](/docs/configuration/triggers/zulip) -- Zulip stream or direct message
+- [**WhatsApp**](/docs/configuration/triggers/whatsapp) -- WhatsApp Cloud API message
+- [**XMPP**](/docs/configuration/triggers/xmpp) -- XMPP chat message
 
 ## Common trigger configuration
 
@@ -170,7 +181,7 @@ All implemented triggers, in addition to their specific configuration, also supp
 
 ### Manual updates by default
 
-On the **v1.9.0-rc.2 candidate**, Docker, Docker Compose and Portainer actions can keep every unlabeled container manually updatable while requiring a label for automatic updates:
+Since **v1.8.0-rc.1**, Docker, Docker Compose and Portainer actions can keep every unlabeled container manually updatable while requiring a label for automatic updates:
 
 ```text
 DD_ACTION_DOCKER_DATAVAULT_AUTO=onauto
@@ -226,7 +237,7 @@ The semver thresholds can be suffixed with `-no-digest` to exclude digest-only u
 ### Notes
 
 - `RESOLVENOTIFICATIONS` is currently implemented for Gotify (auto-deletes the notification message after a successful update). Other providers can be extended to support it.
-- Some messaging triggers (Slack, Telegram, Teams, Matrix, Mattermost, Rocket.Chat, Google Chat) also support `DISABLETITLE` (default `false`) to send only the body without a title line.
+- Some messaging triggers (Slack, Telegram, Teams, Matrix, Mattermost, Rocket.Chat, Google Chat, Signal, Zulip, PagerDuty, Opsgenie, Uptime Kuma) also support `DISABLETITLE` (default `false`) to send only the body without a title line.
 - You can set `DD_NOTIFICATION_{trigger_type}_THRESHOLD`, `_ONCE`, `_MODE`, or `_ORDER` to define a default for all triggers of the same type, e.g. `DD_NOTIFICATION_NTFY_THRESHOLD=minor` (or `DD_ACTION_{trigger_type}_...` for action triggers). The same four keys, `THRESHOLD`, `ONCE`, `MODE`, and `ORDER`, are the ones this type-level default mechanism supports.
 - Triggers are executed by ascending `ORDER`; when two triggers have the same `ORDER`, they are sorted by trigger id.
 - Triggers sharing the same trigger name (e.g. `docker.update` and `discord.update`) can share `THRESHOLD`, `ONCE`, `MODE`, and `ORDER`; for each of those keys, if exactly one value is defined among them, that value is used for the others unless they override it explicitly.
@@ -345,7 +356,7 @@ Two more rules, both **disabled by default**.
 
 **`auth-abuse`** reuses the existing login lockout, so it needs no threshold of its own. Failed passwords and failed second-factor codes both count toward it. Tune it with `DD_AUTH_ACCOUNT_LOCKOUT_MAX_ATTEMPTS`, `DD_AUTH_IP_LOCKOUT_MAX_ATTEMPTS`, `DD_AUTH_LOCKOUT_WINDOW_MS` and `DD_AUTH_LOCKOUT_DURATION_MS` (see [authentication](/docs/configuration/authentications)). You get one alert when a lockout starts, not one per attempt while it holds. An account lockout names the username the same way the failed-login entry in the audit log does, and an address lockout names the address. Passwords and codes are never included. In templates, `event.scope` is `account` or `ip`, and `event.username`, `event.source`, `event.failedAttempts`, `event.windowSeconds` and `event.lockoutSeconds` describe it.
 
-**`agent-version-mismatch`** compares base releases, so `1.9.0-rc.2` matches `1.9.0`. An agent alerts once per mismatching version. It alerts again if it comes back on a different wrong version, and the state clears when it reconnects on a matching version. A patch-only difference is ignored unless you set `DD_ALERTS_AGENTVERSIONPATCH=true`. A version that is not valid semver (`unknown`, `local`) is skipped. In templates, `event.agentName`, `event.agentVersion`, `event.controllerVersion` and `event.difference` (`major`, `minor` or `patch`) are set.
+**`agent-version-mismatch`** compares base releases, so `1.9.0-rc.3` matches `1.9.0`. An agent alerts once per mismatching version. It alerts again if it comes back on a different wrong version, and the state clears when it reconnects on a matching version. A patch-only difference is ignored unless you set `DD_ALERTS_AGENTVERSIONPATCH=true`. A version that is not valid semver (`unknown`, `local`) is skipped. In templates, `event.agentName`, `event.agentVersion`, `event.controllerVersion` and `event.difference` (`major`, `minor` or `patch`) are set.
 
 | Env var | Required | Description | Supported values | Default value when missing |
 | --- | :---: | --- | --- | --- |
@@ -572,7 +583,7 @@ Inside `${...}` you can use:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.2
+    image: codeswhat/drydock:1.9.0-rc.3
     ...
     environment:
       - DD_NOTIFICATION_SMTP_GMAIL_SIMPLETITLE=Container $${container.name} can be updated
@@ -585,7 +596,7 @@ services:
 docker run \
   -e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLETITLE=Container ${container.name} can be updated' \
   -e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=Container ${container.name} can be updated from ${container.updateKind.localValue.substring(0, 15)} to ${container.updateKind.remoteValue.substring(0, 15)}' \
-  codeswhat/drydock:1.9.0-rc.2
+  codeswhat/drydock:1.9.0-rc.3
 ```
 </Tab>
 </Tabs>

@@ -106,6 +106,29 @@ describe('enforceOidcAccessPolicy', () => {
     );
   });
 
+  test('requireemailverified keeps a missing claim denied even with allowunverifiedemail', () => {
+    const strict = {
+      allowedemails: 'a@one.test',
+      requireemailverified: true,
+      allowunverifiedemail: true,
+    };
+    expect(() => enforceOidcAccessPolicy(strict, { email: 'a@one.test' })).toThrow(
+      'email is not verified',
+    );
+    expect(() =>
+      enforceOidcAccessPolicy(strict, { email: 'a@one.test', email_verified: true }),
+    ).not.toThrow();
+    expect(() =>
+      enforceOidcAccessPolicy(strict, { email: 'a@one.test', email_verified: false }),
+    ).toThrow('email is not verified');
+    expect(() =>
+      enforceOidcAccessPolicy(
+        { allowedemails: 'a@one.test', requireemailverified: false, allowunverifiedemail: true },
+        { email: 'a@one.test' },
+      ),
+    ).not.toThrow();
+  });
+
   test('does not require email_verified when only a group is required', () => {
     expect(() =>
       enforceOidcAccessPolicy(

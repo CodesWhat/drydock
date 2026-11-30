@@ -2,11 +2,12 @@ export interface OidcAccessPolicyConfiguration {
   allowedemails?: string;
   allowedemaildomains?: string;
   allowunverifiedemail?: boolean;
+  requireemailverified?: boolean;
   requiredgroup?: string;
   groupclaim?: string;
 }
 
-const DEFAULT_OIDC_GROUP_CLAIM = 'groups';
+export const DEFAULT_OIDC_GROUP_CLAIM = 'groups';
 
 /**
  * Thrown when a user authenticated at the IdP but is not allowed in by the
@@ -26,7 +27,7 @@ function splitList(value: string | undefined): string[] {
     .filter((entry) => entry !== '');
 }
 
-function extractGroups(claim: unknown): string[] {
+export function extractGroups(claim: unknown): string[] {
   if (Array.isArray(claim)) {
     return claim.filter((entry): entry is string => typeof entry === 'string');
   }
@@ -51,6 +52,8 @@ export function isOidcAccessPolicyConfigured(configuration: OidcAccessPolicyConf
  * affirms `email_verified`, so an unproven address cannot claim an allowlisted
  * identity. `allowunverifiedemail` is the operator opt-in for IdPs that omit
  * the claim for directory-controlled addresses; an explicit false still denies.
+ * `requireemailverified` (the older opt-in) keeps a missing claim denied even
+ * when `allowunverifiedemail` is set.
  */
 export function enforceOidcAccessPolicy(
   configuration: OidcAccessPolicyConfiguration,
@@ -69,7 +72,8 @@ export function enforceOidcAccessPolicy(
     const verified = claims.email_verified;
     const affirmed = verified === true || verified === 'true';
     const omitted = verified === undefined;
-    if (!affirmed && !(omitted && configuration.allowunverifiedemail === true)) {
+    if (!affirmed && !(omitted && configuration.allowunverifiedemail === true &&
+        configuration.requireemailverified !== true)) {
       throw new OidcAccessDeniedError('email is not verified');
     }
     const at = email.lastIndexOf('@');
