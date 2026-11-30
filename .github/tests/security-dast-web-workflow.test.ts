@@ -326,12 +326,12 @@ describe('probe script behavior', () => {
     };
   }
 
-  test('a 429 response marks the run challenged, warns and writes a skip summary', async () => {
+  test('a 429 response on a scheduled run marks it challenged and fails it with a skip summary', async () => {
     const result = await runProbe(`${baseUrl}/rate-limited`);
 
-    expect(result.code).toBe(0);
+    expect(result.code).toBe(1);
     expect(result.output).toContain('challenged=true');
-    expect(result.stdout).toContain('::warning::');
+    expect(result.stdout).toContain('::error::');
     expect(result.summary).toContain('skipped');
     expect(result.summary).toContain('HTTP 429');
   });
@@ -339,6 +339,7 @@ describe('probe script behavior', () => {
   test('x-vercel-mitigated: challenge on a 200 marks the run challenged', async () => {
     const result = await runProbe(`${baseUrl}/mitigated`);
 
+    expect(result.code).toBe(1);
     expect(result.output).toContain('challenged=true');
     expect(result.summary).toContain('x-vercel-mitigated=challenge');
   });
@@ -352,7 +353,7 @@ describe('probe script behavior', () => {
     expect(result.summary).toBe('');
   });
 
-  test('a challenge on a manual dispatch run fails instead of passing green', async () => {
+  test('a challenge on a manual dispatch run fails too', async () => {
     const result = await runProbe(`${baseUrl}/rate-limited`, {
       GITHUB_EVENT_NAME: 'workflow_dispatch',
     });
@@ -420,6 +421,14 @@ describe('Nuclei post-scan challenge guard', () => {
     expect(steps[postscanIndex]?.if).toContain(NOT_CHALLENGED);
   });
 
+  test('the Nuclei scan stores its responses for the gate to count', () => {
+    const scan = getWorkflowStep(NUCLEI_JOB, 'Run Nuclei scan');
+    const args = String(scan?.with?.args ?? '');
+
+    expect(args).toContain('-store-resp');
+    expect(args).toContain('-store-resp-dir artifacts/dast/nuclei-responses');
+  });
+
   test('the gate fails on a post-scan challenge before it reads the report', () => {
     const gate = getWorkflowStep(NUCLEI_JOB, GATE_STEP);
 
@@ -452,5 +461,56 @@ describe('Nuclei post-scan challenge guard', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  describe('stored responses', () => {
+    const responseDump = (status: string, extra = '') =>
+      `[t1] Dumped HTTP request for https://getdrydock.com/a\n\n\nGET /a HTTP/1.1\nHost: getdrydock.com\n\n\n` +
+      `[t1] Dumped HTTP response https://getdrydock.com/a\n\nHTTP/2 ${status}\n${extra}\n\nbody\n`;
+
+    async function runGate(responses: string | null): Promise<number> {
+      const dir = mkdtempSync(join(tmpdir(), 'dast-gate-'));
+      try {
+        mkdirSync(join(dir, 'artifacts/dast'), { recursive: true });
+        writeFileSync(join(dir, 'artifacts/dast/nuclei-report.json'), '');
+        if (responses !== null) {
+          mkdirSync(join(dir, 'artifacts/dast/nuclei-responses/http'), { recursive: true });
+          writeFileSync(
+            join(dir, 'artifacts/dast/nuclei-responses/http/getdrydock.com_t1.txt'),
+            responses,
+          );
+        }
+        const run = getWorkflowStep(NUCLEI_JOB, GATE_STEP)?.run ?? '';
+        try {
+          await promisify(execFile)('bash', ['-c', run], {
+            cwd: dir,
+            env: { ...process.env, SCAN_OUTCOME: 'success', POSTSCAN_CHALLENGED: 'false' },
+          });
+          return 0;
+        } catch (error) {
+          return (error as { code?: number }).code ?? 1;
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    test('an empty report with challenged responses stored fails, even when the post-scan probe is clean', async () => {
+      expect(
+        await runGate(responseDump('200') + responseDump('429', 'x-vercel-mitigated: challenge')),
+      ).toBe(1);
+    });
+
+    test('a challenge header on a 200 response fails the gate', async () => {
+      expect(await runGate(responseDump('200', 'X-Vercel-Mitigated: challenge'))).toBe(1);
+    });
+
+    test('an empty report with only normal responses stored passes', async () => {
+      expect(await runGate(responseDump('200') + responseDump('404'))).toBe(0);
+    });
+
+    test('a missing responses directory does not fail the gate', async () => {
+      expect(await runGate(null)).toBe(0);
+    });
   });
 });

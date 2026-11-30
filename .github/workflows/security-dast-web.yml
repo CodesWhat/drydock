@@ -211,12 +211,16 @@ jobs:
             -type http
             -json-export artifacts/dast/nuclei-report.json
             -sarif-export artifacts/dast/nuclei-report.sarif
+            -store-resp
+            -store-resp-dir artifacts/dast/nuclei-responses
             -silent
 
       # The preflight only probes once, before the scan. A firewall that lets
       # that request through and then challenges Nuclei's traffic leaves an
-      # empty report the gate can't tell from "scanned clean", so probe again
-      # and let the gate refuse an empty report when the site is challenging.
+      # empty report the gate can't tell from "scanned clean". Two checks cover
+      # it: probe again here, and the gate counts challenged responses in the
+      # responses Nuclei stored during the scan (-store-resp), which catches a
+      # challenge that has already lifted by the time this probe runs.
       - name: Post-scan, re-check for Vercel firewall challenge
         id: postscan
         if: always() && steps.preflight.outputs.challenged != 'true'
@@ -239,6 +243,17 @@ jobs:
           if [ "${POSTSCAN_CHALLENGED}" = "true" ]; then
             echo "The Vercel firewall is challenging getdrydock.com, so this scan may have hit challenge pages and an empty report is not a clean result."
             exit 1
+          fi
+
+          responses_dir="artifacts/dast/nuclei-responses"
+          if [ -d "${responses_dir}" ]; then
+            total_responses="$({ grep -rhE '^\[.*\] Dumped HTTP response' "${responses_dir}" || true; } | wc -l | tr -d '[:space:]')"
+            challenged_responses="$({ grep -rhiE '^(HTTP/[0-9.]+ 429|x-vercel-mitigated: *challenge)' "${responses_dir}" || true; } | wc -l | tr -d '[:space:]')"
+            echo "Nuclei responses stored: ${total_responses}, challenged (429 or x-vercel-mitigated): ${challenged_responses}"
+            if [ "${challenged_responses}" -gt 0 ]; then
+              echo "The Vercel firewall challenged Nuclei's traffic during the scan, so the report does not reflect the site and an empty report is not a clean result."
+              exit 1
+            fi
           fi
 
           if [ ! -f "${report}" ]; then
