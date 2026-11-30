@@ -413,6 +413,8 @@ describe('containerPaths', () => {
     expect(sbomPath.get.responses[503]).toStrictEqual(
       errorResponse('Security scanner is not configured'),
     );
+    expect(sbomPath.get.responses[403]).toBeDefined();
+    expect(sbomPath.get.responses[429]).toBeDefined();
   });
 
   test('security vulnerability overview documents pagination inputs and metadata', () => {

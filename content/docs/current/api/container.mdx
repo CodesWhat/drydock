@@ -710,7 +710,7 @@ This operation returns the latest SBOM document for a container in the requested
 curl http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d7ec88b28e32303bbc4a5f192e851165b816/sbom?format=spdx-json
 ```
 
-Returns 200 with the lazily dereferenced SBOM document, 404 if the container is not found, or **503** if security scanning is disabled. SBOM bodies are stored under `/store/sbom` and are not embedded in the container record.
+Returns 200 with the lazily dereferenced SBOM document, 404 if the container is not found, or **503** if security scanning is disabled. When no stored document exists in the requested format, the request generates one and saves it. An API key needs the `containers:watch` scope for that, and a key with only `read` gets **403**. Generation shares the one-at-a-time limit with on-demand scans, so a request made while another scan or SBOM generation is running gets **429**. A stored document is returned to any key that can read. SBOM bodies are stored under `/store/sbom` and are not embedded in the container record.
 
 ## Download container logs
 

@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Fetching a container's SBOM with an API key now needs the `containers:watch` scope when the document has to be generated. A key with only `read` still gets a stored SBOM, but a request that would start scanner work and save the result is refused with `403`. Generation also counts against the same one-at-a-time limit as on-demand scans, so a second request while one is running gets `429`.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
