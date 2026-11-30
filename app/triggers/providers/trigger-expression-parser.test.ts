@@ -729,6 +729,14 @@ describe('renderTemplate — TASK 2 export', () => {
   });
 });
 
+describe('renderTemplate — invalid method arguments', () => {
+  test('arguments the method rejects render as an empty string instead of throwing', () => {
+    const vars = { container: { name: 'web' } };
+    expect(renderTemplate('${container.name.repeat(-1)}', vars)).toBe('');
+    expect(renderTemplate('${container.name.repeat(-1000000000)}', vars)).toBe('');
+  });
+});
+
 describe('removed template variable aliases', () => {
   test('removed simple and batch aliases no longer resolve', () => {
     expect(renderSimple('${name}:${id}', baseContainer)).toBe(':');

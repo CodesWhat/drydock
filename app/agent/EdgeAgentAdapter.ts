@@ -453,6 +453,11 @@ export class EdgeAgentAdapter {
       return undefined;
     }
 
+    if (!frame || typeof frame !== 'object') {
+      log.warn(`${this.agentName}: malformed frame (not an object)`);
+      return;
+    }
+
     const { type, data } = frame;
     if (typeof type !== 'string' || !data || typeof data !== 'object') {
       log.warn(`${this.agentName}: malformed frame (type=${String(type)})`);

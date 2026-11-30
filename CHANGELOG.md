@@ -126,6 +126,11 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - Monthly mutation testing works again: 23 of its 27 shards failed the initial test run (`process.umask()` assertion in a worker thread, tests reading sibling-workspace files, the no-raw-text scan tripping on Stryker's instrumentation placeholder, and one shard hitting the 5 minute dry-run limit). The aggregate job now reports shards run / total and fails when more than 2 shards are missing or no reports exist.
 
+- Compose image updates now insert a missing `image:` key at the indentation the file already uses, so a service in a 4-space compose file no longer ends up with invalid YAML.
+- A Portwing frame that decodes to JSON `null` is now dropped as malformed instead of throwing out of the frame handler.
+- A schemaVersion 1 manifest whose `v1Compatibility` is not a JSON object, or a manifest list whose `manifests` field is not an array, now fails with the documented registry errors instead of a raw `TypeError`.
+- Notification templates with arguments a string method rejects, such as `${container.name.repeat(-1)}`, now render as empty instead of throwing.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

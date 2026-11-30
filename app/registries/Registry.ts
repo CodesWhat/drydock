@@ -297,7 +297,7 @@ function filterManifestByPlatform(
   variant?: string,
 ): ManifestEntry | undefined {
   const matches = manifests.filter(
-    (m) => m.platform?.architecture === architecture && m.platform?.os === os,
+    (m) => m?.platform?.architecture === architecture && m?.platform?.os === os,
   );
 
   if (matches.length === 0) {
@@ -323,6 +323,9 @@ function handleSchemaV1(response: RegistryManifestResponse): RegistryManifest {
   let v1Compat: { config?: { Image?: string }; created?: string };
   try {
     v1Compat = JSON.parse(response.history?.[0]?.v1Compatibility);
+    if (!v1Compat || typeof v1Compat !== 'object') {
+      throw new Error('v1Compatibility is not an object');
+    }
   } catch {
     throw new Error('Failed to parse schemaVersion 1 manifest v1Compatibility');
   }
@@ -762,7 +765,7 @@ class Registry<
       this.log.debug(
         `${image.name} - Filter manifest for [arch=${image.architecture}, os=${image.os}, variant=${image.variant}]`,
       );
-      const manifests = response.manifests ?? [];
+      const manifests = Array.isArray(response.manifests) ? response.manifests : [];
       const matched = filterManifestByPlatform(
         manifests,
         image.architecture,

@@ -120,6 +120,27 @@ describe('ComposeFileParser', () => {
     expect(updated).toContain('    image: redis:7.0.0');
   });
 
+  test('updateComposeServiceImageInText should insert a missing image using the indentation the file already uses', () => {
+    const fourSpaces = 'services:\n    svc-a:\n        tty: false\nvolumes: {}\n';
+    const updated = updateComposeServiceImageInText(fourSpaces, 'svc-a', 'nginx:2');
+    expect(updated).toBe(
+      'services:\n    svc-a:\n        image: nginx:2\n        tty: false\nvolumes: {}\n',
+    );
+    expect(yaml.parse(updated).services['svc-a'].image).toBe('nginx:2');
+  });
+
+  test('updateComposeServiceImageInText should reuse the services step for an empty service entry', () => {
+    const fourSpaces = 'services:\n    svc-a:\n    svc-b:\n        image: x:1\n';
+    const updated = updateComposeServiceImageInText(fourSpaces, 'svc-a', 'nginx:2');
+    expect(yaml.parse(updated).services['svc-a'].image).toBe('nginx:2');
+    expect(updated).toContain('\n    svc-a:\n        image: nginx:2\n');
+
+    const twoSpaces = 'services:\n  svc-a:\n';
+    expect(updateComposeServiceImageInText(twoSpaces, 'svc-a', 'nginx:2')).toBe(
+      'services:\n  svc-a:\n    image: nginx:2\n',
+    );
+  });
+
   test('updateComposeServiceImageInText should patch a single-quoted image value in place', () => {
     const compose = ['services:', '  app:', "    image: 'myapp:1.0.0'", ''].join('\n');
 
