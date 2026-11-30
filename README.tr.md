@@ -28,7 +28,7 @@
   <a href="https://codecov.io/gh/CodesWhat/drydock"><img src="https://codecov.io/gh/CodesWhat/drydock/graph/badge.svg" alt="Kapsam"></a>
   <br>
   <a href="https://hub.docker.com/r/codeswhat/drydock"><img src="https://img.shields.io/docker/pulls/codeswhat/drydock?logo=docker&logoColor=white&label=Docker+Hub" alt="Docker Hub indirmeleri"></a>
-  <a href="https://github.com/CodesWhat/drydock/stargazers"><img src="https://img.shields.io/github/stars/CodesWhat/drydock?style=flat" alt="Yıldızlar"></a>
+  <a href="https://github.com/CodesWhat/drydock"><img src="https://img.shields.io/github/stars/CodesWhat/drydock?style=flat" alt="Yıldızlar"></a>
   <a href="https://github.com/veggiemonk/awesome-docker#container-management"><img src="https://awesome.re/mentioned-badge.svg" alt="Awesome Docker'da bahsedildi"></a>
   <a href="https://crowdin.com/project/drydock"><img src="https://badges.crowdin.net/drydock/localized.svg" alt="Crowdin yerelleştirme"></a>
   <a href="https://github.com/sponsors/CodesWhat"><img src="https://img.shields.io/badge/Sponsor-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor"></a>
@@ -258,7 +258,7 @@ Tamamen etkileşimli — gerçek arayüz, örnek veriler, kurulum gerektirmez. T
 
 Konteyner imajları sessizce güncelliğini yitirir. Bir temel imaj bir CVE'yi yamalar, bir uygulama yeni sürüm çıkarır, bir etiket değişir. Her kayıt defterini elle izlemediğiniz sürece, çalışan konteynerleriniz bir şeyler bozulana veya istismar edilene kadar geride kalır.
 
-Çoğu araç bir ödün vermeye zorlar. Otomatik güncelleyiciler (Watchtower, Ouroboros) çok az görünürlük veya kontrolle çeker ve yeniden başlatır ve artık büyük ölçüde bakımsızdır. Panolar (Portainer) konteynerleri yönetir ancak güncelleme zekası için tasarlanmamıştır. Drydock **önce izleme (monitor-first)** odaklıdır: 23 kayıt defterini izler ve herhangi bir şey olmadan önce tam olarak neyin değiştiğini (major, minor, patch veya digest) size bildirir, ardından yalnızca siz izin verdiğinizde harekete geçer. Ve bunların hepsinden daha ileri gider: Trivy/Grype güvenlik açığı taraması güvenli olmayan güncellemeleri engeller, cosign imzaları doğrular, güncelleme öncesi imaj yedekleri sağlık kontrolü başarısızlığında otomatik olarak geri alır, dağıtık ajanlar uzak ana bilgisayarları kapsar ve 23 bildirim ve eylem entegrasyonu döngüyü tamamlar. Web arayüzü ve REST API ile eksiksiz güncelleme yaşam döngüsü.
+Çoğu araç bir ödün vermeye zorlar. Otomatik güncelleyiciler (Ouroboros ve benzerleri) çok az görünürlük veya kontrolle çeker ve yeniden başlatır ve artık büyük ölçüde bakımsızdır. Panolar (Portainer) konteynerleri yönetir ancak güncelleme zekası için tasarlanmamıştır. Drydock **önce izleme (monitor-first)** odaklıdır: 23 kayıt defterini izler ve herhangi bir şey olmadan önce tam olarak neyin değiştiğini (major, minor, patch veya digest) size bildirir, ardından yalnızca siz izin verdiğinizde harekete geçer. Ve bunların hepsinden daha ileri gider: Trivy/Grype güvenlik açığı taraması güvenli olmayan güncellemeleri engeller, cosign imzaları doğrular, güncelleme öncesi imaj yedekleri sağlık kontrolü başarısızlığında otomatik olarak geri alır, dağıtık ajanlar uzak ana bilgisayarları kapsar ve 23 bildirim ve eylem entegrasyonu döngüyü tamamlar. Web arayüzü ve REST API ile eksiksiz güncelleme yaşam döngüsü.
 
 <hr>
 
@@ -313,7 +313,7 @@ Trivy veya Grype destekli güvenlik açığı taraması, güvenli olmayan günce
 <details>
 <summary><strong>drydock diğer konteyner güncelleme araçlarıyla nasıl karşılaştırılır?</strong></summary>
 
-> ✅ = destekleniyor &nbsp; ❌ = desteklenmiyor &nbsp; ⚠️ = kısmi / sınırlı &nbsp; ? = doğrulanmamış &nbsp; † = arşivlenmiş, artık bakımı yapılmıyor
+> ✅ = destekleniyor &nbsp; ❌ = desteklenmiyor &nbsp; ⚠️ = kısmi / sınırlı &nbsp; ? = doğrulanmamış
 
 <h4 align="center">Güncelleme yöneticileri</h4>
 
@@ -324,44 +324,41 @@ Trivy veya Grype destekli güvenlik açığı taraması, güvenli olmayan günce
 <th width="17%" align="center">drydock</th>
 <th width="17%" align="center">WUD</th>
 <th width="17%" align="center">Diun</th>
-<th width="17%" align="center"><em>Watchtower&nbsp;†</em></th>
 </tr>
 </thead>
 <tbody>
-<tr><td>Aktif olarak bakımı yapılıyor</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Web Arayüzü / Kontrol Paneli</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Konteynerleri otomatik güncelleme</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td></tr>
-<tr><td>Docker Compose güncellemeleri</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">⚠️</td></tr>
-<tr><td>Semver duyarlı güncellemeler</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
-<tr><td>Digest izleme</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Güncelleme eşiği filtreleme (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Bağımlılık duyarlı güncelleme sıralaması</td><td align="center">⚠️</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Swarm / Kubernetes / Nomad izleyicileri</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Onay bekleyen kuyruk (v1.8 RC)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>İmaj yedekleme ve geri alma</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Yaşam döngüsü kancaları (önce/sonra)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td></tr>
-<tr><td>Güvenlik açığı taraması</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Denetim günlüğü</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>RBAC / çoklu kullanıcı rolleri</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>OIDC / SSO kimlik doğrulama</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Tetikleyici / bildirim kanalları</td><td align="center">23</td><td align="center">33</td><td align="center">17</td><td align="center">~20</td></tr>
-<tr><td>MQTT / Home Assistant</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
-<tr><td>Kayıt defteri sağlayıcıları</td><td align="center">23</td><td align="center">25</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
-<tr><td>REST API</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
-<tr><td>CI/CD için Webhook API</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td><td align="center">✅</td></tr>
-<tr><td>Kapsamlı API belirteçleri / anahtarları</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Tek seferlik mod (bir kez çalıştır, sonra çık)</td><td align="center">❌</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Prometheus metrikleri</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Dağıtık ajanlar (uzak)</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td><td align="center">⚠️</td></tr>
-<tr><td>Konteyner gruplama / yığınlar</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Konteyner başlat/durdur/yeniden başlat/güncelle</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Konteyner günlük görüntüleyici</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>Aktif olarak bakımı yapılıyor</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
+<tr><td>Web Arayüzü / Kontrol Paneli</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Konteynerleri otomatik güncelleme</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Docker Compose güncellemeleri</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Semver duyarlı güncellemeler</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
+<tr><td>Digest izleme</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
+<tr><td>Güncelleme eşiği filtreleme (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Bağımlılık duyarlı güncelleme sıralaması</td><td align="center">⚠️</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>Swarm / Kubernetes / Nomad izleyicileri</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">✅</td></tr>
+<tr><td>Onay bekleyen kuyruk (v1.8 RC)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>İmaj yedekleme ve geri alma</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
+<tr><td>Yaşam döngüsü kancaları (önce/sonra)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Güvenlik açığı taraması</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>Denetim günlüğü</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>RBAC / çoklu kullanıcı rolleri</td><td align="center">❌</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>OIDC / SSO kimlik doğrulama</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Tetikleyici / bildirim kanalları</td><td align="center">23</td><td align="center">33</td><td align="center">17</td></tr>
+<tr><td>MQTT / Home Assistant</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
+<tr><td>Kayıt defteri sağlayıcıları</td><td align="center">23</td><td align="center">25</td><td align="center">⚠️</td></tr>
+<tr><td>REST API</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
+<tr><td>CI/CD için Webhook API</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
+<tr><td>Kapsamlı API belirteçleri / anahtarları</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Tek seferlik mod (bir kez çalıştır, sonra çık)</td><td align="center">❌</td><td align="center">✅</td><td align="center">✅</td></tr>
+<tr><td>Prometheus metrikleri</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
+<tr><td>Dağıtık ajanlar (uzak)</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
+<tr><td>Konteyner gruplama / yığınlar</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Konteyner başlat/durdur/yeniden başlat/güncelle</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
+<tr><td>Konteyner günlük görüntüleyici</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
 </tbody>
 </table>
 
-> WUD 9.0 ile 9.5 arası (Eylül - Ekim 2026); admin, okuma-yazma ve salt okunur rollere sahip RBAC, kapsamlı kişisel API belirteçleri, SQLite, Swarm, Kubernetes ve Nomad izleyicileri (Nomad hariç salt izleme), tek seferlik CI modu, exec destekli önce/sonra ve yaşam döngüsü kancaları, HEALTHCHECK hatasında otomatik geri alma ve kimliği doğrulanmış kayıt defteri webhook'larını ekledi. Kısmi işaretler: WUD'un geri alma özelliği HEALTHCHECK başarısız olduğunda başarısız bir güncellemeyi geri alır ancak imaj yedeği tutmaz, webhook'ları genel bir CI API'si yerine kayıt defteri push kontrolleridir ve manuel güncelleme düğmesi yalnızca güncellemeleri kapsar. Yalnızca WUD'un tek seferlik modu CI'ı çıkış kodlarına göre (`--fail-on-update`) sınırlar; Diun zamanlama ayarlanmadığında bir kez çalışıp çıkar ve Watchtower da `--run-once` ile aynısını yapar, ancak ikisi de güncelleme tabanlı bir çıkış kodu döndürmez. Watchtower'ın HTTP API'si tek bir paylaşılan belirteç kullanır, bu nedenle kapsamlı belirteçlere sahip değildir.
->
-> Watchtower Aralık 2025'te arşivlendi ve son sürümü v1.7.1 (Kasım 2023) oldu. Resmi olmayan bir topluluk çatalı olan nicholas-fedor/watchtower hala aktif olarak yayınlanmaktadır.
+> WUD 9.0 ile 9.5 arası (Eylül - Ekim 2026); admin, okuma-yazma ve salt okunur rollere sahip RBAC, kapsamlı kişisel API belirteçleri, SQLite, Swarm, Kubernetes ve Nomad izleyicileri (Nomad hariç salt izleme), tek seferlik CI modu, exec destekli önce/sonra ve yaşam döngüsü kancaları, HEALTHCHECK hatasında otomatik geri alma ve kimliği doğrulanmış kayıt defteri webhook'larını ekledi. Kısmi işaretler: WUD'un geri alma özelliği HEALTHCHECK başarısız olduğunda başarısız bir güncellemeyi geri alır ancak imaj yedeği tutmaz, webhook'ları genel bir CI API'si yerine kayıt defteri push kontrolleridir ve manuel güncelleme düğmesi yalnızca güncellemeleri kapsar. Yalnızca WUD'un tek seferlik modu CI'ı çıkış kodlarına göre (`--fail-on-update`) sınırlar; Diun zamanlama ayarlanmadığında bir kez çalışıp çıkar, ancak güncelleme tabanlı bir çıkış kodu döndürmez.
 
 <h4 align="center">Yönetim platformları</h4>
 
@@ -436,7 +433,7 @@ Yalnızca üst düzey temalar yer alır; sürüm bazlı ayrıntılar için [CHAN
 | **v1.5.2** ✅ | Politika ve Sabitlenmiş Etiket Güvenilirliği | Yeniden oluşturmaya dayanıklı olgunluk/atlama/erteleme politikası saklama, sabitlenmiş etiket digest yeniden derleme algılama ve bilgilendirici aynı aile içgörüleri, geri alma adayı temizliği, geri alma basamaklanmasını önleme, açık MAC koruma ve yerel imaj kayıt defteri atlama davranışı |
 | **v1.6.0** ✅ | Bildirimler, Politika ve Sürüm Zekası | Canlı önizlemeli kural/tetikleyici başına bildirim şablonları, bildirim zili tercihleri, cihazlar arası tercih senkronizasyonu, sıfır bağımlılıklı özel pano ızgarası ([#281](https://github.com/CodesWhat/drydock/issues/281)), bildirimsel güncelleme politikası ([#320](https://github.com/CodesWhat/drydock/issues/320)), olgunluk kararlılık geri sayımı + anında aday görünürlüğü + manuel geçersiz kılma ([#406](https://github.com/CodesWhat/drydock/discussions/406)), eyleme geçirilebilir Güncelleme Durumu paneli ve genel `notify` / `manual` / `auto` güncelleme modu ([#325](https://github.com/CodesWhat/drydock/discussions/325)), izleyici/imgset/konteyner etiket politikası kalıtımı artı yığılmış mevcut → daha yeni sabitlenmiş etiket görünürlüğü ([#498](https://github.com/CodesWhat/drydock/issues/498)), tablo, kartlar ve ayrıntılar genelinde standartlaştırılmış 44px Kaynak / sürüm notları / kayıt defteri kaynak eylemleri ([#295](https://github.com/CodesWhat/drydock/discussions/295)), sağlık durumu olay bildirimleri ([#198](https://github.com/CodesWhat/drydock/discussions/198)), çift yönlü Home Assistant MQTT, duyarlı tablo/kart liste görünümleri, komut veya sabitlenmiş Docker-işçi arka uçlarında Trivy/Grype/ikisi birden tarama, tarayıcı varlık çekme/ısıtma kontrolleri, yığın dışı tekilleştirilmiş SBOM depolama, Trivy uzun tarama doğruluğu ([#490](https://github.com/CodesWhat/drydock/issues/490)), tetikleyici taksonomisi geçiş uyarıları, v1.6 uyumluluk kaldırmaları, belge/API temizliği ve isteğe bağlı wud-card/Homepage uyumluluk katmanı (`DD_COMPAT_WUDCARD`) ile `/api` → `/api/v1` geçişinin tamamlanması. |
 | **v1.7.0** ✅ | Akıllı Güncellemeler ve Kullanıcı Deneyimi | Bağımlılık duyarlı güncelleme sıralaması ([#219](https://github.com/CodesWhat/drydock/discussions/219)), eylem başına güncelleme politikası ([#511](https://github.com/CodesWhat/drydock/discussions/511)), birleşik olgunluk/güncelleme yaşı saati, tıklanabilir port bağlantıları, klavye kısayolları, PWA, koyu tema kontrast geçişi (WCAG 2.2) ([#850](https://github.com/CodesWhat/drydock/issues/850), [#865](https://github.com/CodesWhat/drydock/discussions/865)), `DD_TRIGGER_*` kaldırılması (v1.5.0 kullanımdan kaldırma penceresinin sonu), curl imajdan kaldırıldı |
-| **v1.8.0** | Filo Yönetimi ve Canlı Yapılandırma | **v1.8.0-rc.16 sürümünde test edilebilir; GA bekleniyor:** SQLite depolama, onay kuyruğu, YAML yapılandırması, kapsamlı izleyici/bildirim/eylem politikası düzenleyicileri ve güvenlik özeti şablonları, eşzamanlı güncellemeler, seçici toplu güncellemeler ([#232](https://github.com/CodesWhat/drydock/discussions/232)), bağımlılık sıralama arayüzü, imaj envanteri/temizleme, filo sağlığı ve envanter yenileme, paylaşılabilir etiket gruplaması, yalnızca bildirim amaçlı tam grup yönlendirmesi ([#1251](https://github.com/CodesWhat/drydock/pull/1251)), yalnızca kısıtlayıcı eylem kurallarına sahip kalıcı grup politikaları, etkin politika görünümü ve Ayarlar düzenleyicisi, etiket sahipli konteyner ayarları için Drydock tarafı geçersiz kılmalar, kurtarma kodlarıyla TOTP iki faktörlü oturum açma, yalnızca kurulum bakım pencereleri ([#946](https://github.com/CodesWhat/drydock/discussions/946)), birinci taraf kimlik doğrulama, kapsamlı API anahtarları ([#469](https://github.com/CodesWhat/drydock/discussions/469)) ve Home Assistant güncelleme ilerlemesi/cihazları ([#210](https://github.com/CodesWhat/drydock/discussions/210)). **Kalanlar:** daha geniş canlı yapılandırma sahiplik kararları gerektirir. |
+| **v1.8.0** | Filo Yönetimi ve Canlı Yapılandırma | **v1.8.0-rc.17 sürümünde test edilebilir; GA bekleniyor:** SQLite depolama, onay kuyruğu, YAML yapılandırması, kapsamlı izleyici/bildirim/eylem politikası düzenleyicileri ve güvenlik özeti şablonları, eşzamanlı güncellemeler, seçici toplu güncellemeler ([#232](https://github.com/CodesWhat/drydock/discussions/232)), bağımlılık sıralama arayüzü, imaj envanteri/temizleme, filo sağlığı ve envanter yenileme, paylaşılabilir etiket gruplaması, yalnızca bildirim amaçlı tam grup yönlendirmesi ([#1251](https://github.com/CodesWhat/drydock/pull/1251)), yalnızca kısıtlayıcı eylem kurallarına sahip kalıcı grup politikaları, etkin politika görünümü ve Ayarlar düzenleyicisi, etiket sahipli konteyner ayarları için Drydock tarafı geçersiz kılmalar, kurtarma kodlarıyla TOTP iki faktörlü oturum açma, yalnızca kurulum bakım pencereleri ([#946](https://github.com/CodesWhat/drydock/discussions/946)), birinci taraf kimlik doğrulama, kapsamlı API anahtarları ([#469](https://github.com/CodesWhat/drydock/discussions/469)) ve Home Assistant güncelleme ilerlemesi/cihazları ([#210](https://github.com/CodesWhat/drydock/discussions/210)). **Kalanlar:** daha geniş canlı yapılandırma sahiplik kararları gerektirir. |
 | **v1.9.0** | Politika Derinliği ve Ekosistem | **v1.9.0-rc.2 sürümünde test edilebilir; GA bekleniyor:** güncelleme türü başına adaylar ve çalışan sürüm üst sınırları, izleyici dahil etme/hariç tutma filtreleri, denetim aktörü, filtre, dışa aktarma ve saklama, OIDC oturum açma izin listesi, konteyner durum uyarıları (ajanlar ve Portwing dahil), sağlık kontrolü olmadan geri alma, tüm bir minor veya major hattı reddetme, zamanlanmış ve eşik tabanlı temizleme politikası, güvenlik hızlı şeridi, Home Assistant sürüm özeti ve düğmeleri, GitHub dispatch ve GitLab pipeline yeniden derleme tetikleyicileri, dosya izleyici sağlayıcısı, sessiz saatler ve susturmalar, upstream tabanına göre izlenen yerel olarak derlenmiş imajlar, zorunlu yükseltme durakları, kullanıcı yönetimi ve OIDC grup eşlemesi ile RBAC. |
 | **v2.0+** | Platform Genişlemesi ve Ötesi | Swarm izleyicileri, GitOps senkronizasyonu, birim (volume) tarayıcısı, sağlık kapıları, kanarya dağıtımları, web terminali, LDAP/AD, Docker uyumlu API üzerinden temel Podman desteği, CLI, Wolfi sıkılaştırılmış imaj, soket vekili, Kubernetes (v3.x) |
 

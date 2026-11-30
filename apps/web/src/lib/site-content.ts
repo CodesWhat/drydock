@@ -360,7 +360,7 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.8.0-rc.16",
+    version: "v1.8.0-rc.17",
     title: "Fleet Management & SQLite (RC, testing only)",
     emoji: "\u{2699}️",
     status: "next",
@@ -387,6 +387,7 @@ export const roadmap: Milestone[] = [
       "Landed: container state alerts, quiet hours and silences",
       "Landed: audit actor, OIDC sign-in allowlist and security fast lane",
       "Landed: GitHub dispatch and GitLab pipeline rebuild triggers",
+      "RBAC with user management and OIDC group mapping (planned, not yet in an RC)",
     ],
   },
   {
@@ -400,7 +401,7 @@ export const roadmap: Milestone[] = [
       "Swarm and Kubernetes watchers",
       "GitOps sync",
       "Health gates and canary deploys",
-      "RBAC and LDAP/AD",
+      "LDAP/AD",
     ],
   },
 ];

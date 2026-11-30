@@ -168,21 +168,6 @@ const TOOLS: Tool[] = [
     },
   },
   {
-    name: "Watchtower",
-    slug: "watchtower",
-    cells: {
-      webui: "no",
-      notifications: "yes",
-      autoupdate: "yes",
-      rollback: "no",
-      vulnscan: "no",
-      multiregistry: "partial",
-      agents: "partial",
-      maintained: "no",
-      opensource: "yes",
-    },
-  },
-  {
     name: "Ouroboros",
     slug: "ouroboros",
     cells: {
