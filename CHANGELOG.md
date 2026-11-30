@@ -122,6 +122,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - CI and quality upkeep: the Portwing fleet soak no longer times out waiting for the slow-consumer reconnect. It kept the controller socket paused after Portwing evicted the connection, so the controller never saw the close and refused the replacement as already connected. The soak now resumes the socket once the write timeout shows in the agent log.
 
+- The daily Main Is Released check no longer goes red while main's head is an untagged `chore(release): sync` commit less than 48 hours old, the normal gap between a dev to main sync and its tag. It still fails once that commit has sat untagged past 48 hours.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
