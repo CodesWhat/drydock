@@ -28,6 +28,35 @@ describe('redactUrlCredentialsDeep', () => {
     );
   });
 
+  it.each([
+    ['HTTPS:/user:pass@registry.example/v2', 'HTTPS:/registry.example/v2'],
+    ['HTTPS:user:pass@registry.example', 'HTTPS:registry.example'],
+    ['HtTp:user:pass@registry.example:5000', 'HtTp:registry.example:5000'],
+  ])('strips userinfo from a slashless scheme separator: %s', (input, expected) => {
+    expect(redactUrlCredentialsDeep(input)).toBe(expected);
+    expect(redactUrlCredentialsDeep({ authurl: input })).toEqual({ authurl: expected });
+  });
+
+  it('keeps a slashless url whose at sign is only in the path', () => {
+    expect(redactUrlCredentialsDeep('HTTPS:registry.example/a@b')).toBe(
+      'HTTPS:registry.example/a@b',
+    );
+  });
+
+  it('clears userinfo the parser sees but the textual form misses', () => {
+    expect(redactUrlCredentialsDeep(' https://user:pass@registry.example/v2')).toBe(
+      'https://registry.example/v2',
+    );
+  });
+
+  it('leaves opaque values with an at sign untouched', () => {
+    expect(redactUrlCredentialsDeep('mailto:ops@example.com')).toBe('mailto:ops@example.com');
+  });
+
+  it('strips userinfo from a value the URL parser rejects', () => {
+    expect(redactUrlCredentialsDeep('https://user:pass@bad host/x')).toBe('https://bad host/x');
+  });
+
   it('does not mutate its input', () => {
     const input = { url: 'https://u:p@registry.example.com' };
     redactUrlCredentialsDeep(input);

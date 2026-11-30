@@ -44,6 +44,14 @@ test('validatedConfiguration should initialize when configuration is valid', asy
 test.each([
   ['url', { url: 'https://ci-user:s3cr3t-pass@registry.custom.com' }],
   ['authurl', { authurl: 'https://ci-user:s3cr3t-pass@custom.com' }],
+  [
+    'authurl with an uppercase scheme and no slashes',
+    { authurl: 'HTTPS:ci-user:s3cr3t-pass@custom.com' },
+  ],
+  [
+    'authurl with an uppercase scheme and one slash',
+    { authurl: 'HTTPS:/ci-user:s3cr3t-pass@custom.com' },
+  ],
 ])('validatedConfiguration should reject %s carrying userinfo', async (_field, override) => {
   // Test fixture credentials - not real secrets
   let message = '';

@@ -14,11 +14,16 @@ describe('hasUrlCredentials', () => {
     ['empty user with password', 'https://:pass@registry.example.com', true],
     ['uppercase scheme', 'HTTPS://user:pass@registry.example.com', true],
     ['at sign inside the password', 'https://user:p@ss@registry.example.com', true],
+    ['uppercase scheme with one slash', 'HTTPS:/user:pass@registry.example', true],
+    ['uppercase scheme with no slashes', 'HTTPS:user:pass@registry.example', true],
+    ['mixed-case scheme with a port and no slashes', 'HtTp:user:pass@registry.example:5000', true],
+    ['backslashes after the scheme', 'https:\\\\user:pass@registry.example', true],
     ['plain url', 'https://registry.example.com', false],
     ['url with port and path', 'http://localhost:5000/v2', false],
     ['at sign only in the path', 'https://registry.example.com/path@x', false],
     ['at sign only in the query', 'https://registry.example.com?mail=a@b', false],
     ['at sign only in the fragment', 'https://registry.example.com#a@b', false],
+    ['at sign only in the path of a slashless url', 'HTTPS:registry.example/a@b', false],
     ['not a url', 'registry.example.com', false],
     ['empty string', '', false],
   ])('%s', (_label, value, expected) => {
@@ -37,6 +42,38 @@ describe('stripUrlCredentials', () => {
     expect(stripUrlCredentials('https://user:p@ss@registry.example.com')).toBe(
       'https://registry.example.com',
     );
+  });
+
+  test.each([
+    ['one slash', 'HTTPS:/user:pass@registry.example/v2?x=1', 'HTTPS:/registry.example/v2?x=1'],
+    ['no slashes', 'HTTPS:user:pass@registry.example', 'HTTPS:registry.example'],
+    [
+      'no slashes with a port',
+      'HTTP:user:pass@registry.example:5000',
+      'HTTP:registry.example:5000',
+    ],
+    ['backslashes', 'https:\\\\user:pass@registry.example', 'https:\\\\registry.example'],
+  ])(
+    'removes userinfo from a slashless or malformed scheme separator: %s',
+    (_label, input, expected) => {
+      const result = stripUrlCredentials(input);
+      expect(result).toBe(expected);
+      expect(result).not.toContain('pass');
+    },
+  );
+
+  test('clears userinfo the parser sees but the textual form misses', () => {
+    expect(stripUrlCredentials(' https://user:pass@registry.example/v2')).toBe(
+      'https://registry.example/v2',
+    );
+  });
+
+  test('leaves non-http opaque values with an at sign untouched', () => {
+    expect(stripUrlCredentials('mailto:ops@example.com')).toBe('mailto:ops@example.com');
+  });
+
+  test('strips userinfo from a value the URL parser rejects', () => {
+    expect(stripUrlCredentials('https://user:pass@bad host/x')).toBe('https://bad host/x');
   });
 
   test('leaves urls without userinfo untouched', () => {
@@ -68,6 +105,15 @@ describe('redactUrlCredentialsDeep', () => {
       nested: { list: ['https://one.example.com', 'plain'] },
     });
     expect(JSON.stringify(result)).not.toContain('s3cr3t-pass');
+  });
+
+  test('strips slashless uppercase-scheme userinfo from nested strings', () => {
+    expect(
+      redactUrlCredentialsDeep({
+        authurl: 'HTTPS:user:pass@gitlab.example.com',
+        list: ['HTTP:/u:p@a.example'],
+      }),
+    ).toEqual({ authurl: 'HTTPS:gitlab.example.com', list: ['HTTP:/a.example'] });
   });
 
   test('does not mutate its input', () => {
