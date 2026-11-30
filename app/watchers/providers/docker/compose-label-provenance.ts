@@ -1,5 +1,24 @@
 const COMPOSE_LABEL_PREFIX = 'com.docker.compose.';
 
+// Labels Compose sets on a container it creates and never on an image it
+// builds (a build only stamps project and service).
+const COMPOSE_CONTAINER_ONLY_LABELS = [
+  'config-hash',
+  'container-number',
+  'oneoff',
+  'depends_on',
+  'image',
+].map((name) => `${COMPOSE_LABEL_PREFIX}${name}`);
+
+function hasComposeContainerEvidence(
+  labels: Record<string, string>,
+  imageLabels: Record<string, string>,
+): boolean {
+  return COMPOSE_CONTAINER_ONLY_LABELS.some(
+    (key) => Object.hasOwn(labels, key) && imageLabels[key] !== labels[key],
+  );
+}
+
 /**
  * Container labels without the Compose labels the container only has because its
  * image bakes them in.
@@ -13,6 +32,13 @@ const COMPOSE_LABEL_PREFIX = 'com.docker.compose.';
  * different value, or one the image doesn't carry, is kept. Labels outside the
  * `com.docker.compose.` namespace are never touched.
  *
+ * `docker compose build` stamps project and service onto the image it builds,
+ * so a service running its own built image has container values equal to the
+ * image's. That container is told apart by a container-only Compose label
+ * (config-hash, container-number, oneoff, ...) carrying a value the image
+ * doesn't, which an image that merely bakes labels in can't supply without
+ * also matching it. With that evidence every Compose label is kept.
+ *
  * Returns the input object itself when nothing is dropped.
  */
 export function omitImageInheritedComposeLabels(
@@ -21,6 +47,9 @@ export function omitImageInheritedComposeLabels(
 ): Record<string, string> {
   const labels = containerLabels ?? {};
   if (!imageLabels) {
+    return labels;
+  }
+  if (hasComposeContainerEvidence(labels, imageLabels)) {
     return labels;
   }
   const inheritedKeys = Object.keys(labels).filter(

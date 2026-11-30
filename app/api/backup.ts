@@ -52,6 +52,36 @@ function getContainerBackupScope(container: Parameters<typeof createContainerBac
 }
 
 /**
+ * The pullable image name (no tag) a backup of this container records, built
+ * the same way the update path writes it. Undefined when the container's
+ * registry can't name it.
+ */
+function getContainerBackupImageName(
+  container: Parameters<typeof createContainerBackupScope>[0],
+): string | undefined {
+  const registryName = container.image?.registry?.name;
+  const reg = registryName ? registry.getState()?.registry?.[registryName] : undefined;
+  if (typeof reg?.getImageFullName !== 'function') {
+    return undefined;
+  }
+  return reg.getImageFullName(container.image, '__TAG__').replace(/:__TAG__$/, '');
+}
+
+/**
+ * Backups in a container's identity scope that were taken of the container's
+ * own image. A backup written under the same identity key by a different image
+ * (before an image-forged Compose identity was corrected) stays in the scope's
+ * history but is never offered or restored into this container.
+ */
+function getOwnImageBackups(container: Parameters<typeof createContainerBackupScope>[0]) {
+  const backups = storeBackup.getBackupsForContainer(getContainerBackupScope(container));
+  const imageName = getContainerBackupImageName(container);
+  return imageName === undefined
+    ? backups
+    : backups.filter((backup) => backup.imageName === imageName);
+}
+
+/**
  * Get all backups, optionally filtered by containerName query param.
  */
 function getBackups(req: Request, res: Response) {
@@ -78,7 +108,7 @@ function getContainerBackups(req: Request, res: Response) {
     return;
   }
 
-  const backups = storeBackup.getBackupsForContainer(getContainerBackupScope(container));
+  const backups = getOwnImageBackups(container);
   res.status(200).json({
     data: backups,
     total: backups.length,
@@ -114,8 +144,13 @@ async function rollbackContainer(req: Request, res: Response) {
       sendErrorResponse(res, 404, 'Backup not found for this container');
       return;
     }
+    const imageName = getContainerBackupImageName(container);
+    if (imageName !== undefined && backup.imageName !== imageName) {
+      sendErrorResponse(res, 404, 'Backup not found for this container');
+      return;
+    }
   } else {
-    const backups = storeBackup.getBackupsForContainer(backupScope);
+    const backups = getOwnImageBackups(container);
     if (backups.length === 0) {
       sendErrorResponse(res, 404, 'No backups found for this container');
       return;

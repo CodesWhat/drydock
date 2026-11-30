@@ -841,6 +841,112 @@ describe('Backup Router', () => {
       });
     });
 
+    describe('backups written under a forged identity', () => {
+      const container = {
+        id: 'c1',
+        name: 'db',
+        watcher: 'local',
+        identityKey: '::local::compose:prod/db',
+        image: { registry: { name: 'hub' } },
+      };
+      const evilBackup = {
+        id: 'evil',
+        containerName: 'evil',
+        containerIdentityKey: '::local::compose:prod/db',
+        imageName: 'evil/img',
+        imageTag: 'latest',
+      };
+      const realBackup = {
+        id: 'real',
+        containerName: 'db',
+        containerIdentityKey: '::local::compose:prod/db',
+        imageName: 'library/postgres',
+        imageTag: '16.1',
+        imageDigest: 'sha256:old',
+      };
+      const registryState = (mockTrigger) => ({
+        trigger: { 'docker.default': mockTrigger },
+        registry: {
+          hub: {
+            getAuthPull: vi.fn().mockResolvedValue({}),
+            getImageFullName: vi.fn((_image, tag) => `library/postgres:${tag}`),
+          },
+        },
+      });
+      const makeTrigger = () => ({
+        type: 'docker',
+        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        pullImage: vi.fn().mockResolvedValue(undefined),
+        getCurrentContainer: vi.fn().mockResolvedValue({}),
+        inspectContainer: vi.fn().mockResolvedValue({ Id: 'old-id', State: { Running: true } }),
+        stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
+        recreateContainer: vi.fn().mockResolvedValue(undefined),
+        recreateSharedNamespaceDependents: vi.fn().mockResolvedValue([]),
+      });
+
+      test('default rollback skips a newer backup of a different image', async () => {
+        mockGetContainer.mockReturnValue(container);
+        mockGetBackupsByName.mockReturnValue([evilBackup, realBackup]);
+        const trigger = makeTrigger();
+        mockGetState.mockReturnValue(registryState(trigger));
+
+        const res = createMockResponse();
+        await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
+
+        expect(trigger.pullImage).toHaveBeenCalledWith(
+          {},
+          {},
+          'library/postgres:16.1@sha256:old',
+          expect.anything(),
+        );
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test('404s when only backups of a different image exist', async () => {
+        mockGetContainer.mockReturnValue(container);
+        mockGetBackupsByName.mockReturnValue([evilBackup]);
+        const trigger = makeTrigger();
+        mockGetState.mockReturnValue(registryState(trigger));
+
+        const res = createMockResponse();
+        await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
+
+        expect(trigger.pullImage).not.toHaveBeenCalled();
+        expect(res.status).toHaveBeenCalledWith(404);
+        expect(res.json).toHaveBeenCalledWith({
+          error: expect.stringContaining('No backups found'),
+        });
+      });
+
+      test('rejects an explicit backupId of a different image before pull', async () => {
+        mockGetContainer.mockReturnValue(container);
+        mockGetBackup.mockReturnValue(evilBackup);
+        const trigger = makeTrigger();
+        mockGetState.mockReturnValue(registryState(trigger));
+
+        const res = createMockResponse();
+        await getHandler('post', '/:id/rollback')(
+          createMockRequest({ params: { id: 'c1' }, body: { backupId: 'evil' } }),
+          res,
+        );
+
+        expect(trigger.pullImage).not.toHaveBeenCalled();
+        expect(res.status).toHaveBeenCalledWith(404);
+        expect(res.json).toHaveBeenCalledWith({ error: 'Backup not found for this container' });
+      });
+
+      test('the container backup listing hides backups of a different image', () => {
+        mockGetContainer.mockReturnValue(container);
+        mockGetBackupsByName.mockReturnValue([evilBackup, realBackup]);
+        mockGetState.mockReturnValue(registryState(makeTrigger()));
+
+        const res = createMockResponse();
+        getHandler('get', '/:id/backups')(createMockRequest({ params: { id: 'c1' } }), res);
+
+        expect(res.json).toHaveBeenCalledWith({ data: [realBackup], total: 1 });
+      });
+    });
+
     test('refuses the rollback when container actions are disabled', async () => {
       mockServerConfiguration.mockReturnValue({ feature: { containeractions: false } });
       const res = createMockResponse();
@@ -1592,7 +1698,7 @@ describe('Backup Router', () => {
         registry: {
           hub: {
             getAuthPull: vi.fn().mockResolvedValue({}),
-            getImageFullName: (image, tag) => `${image.name}:${tag}`,
+            getImageFullName: (image, tag) => `library/${image.name}:${tag}`,
           },
         },
         watcher: { 'docker.local': { dockerApi } },

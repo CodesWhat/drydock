@@ -40,6 +40,54 @@ describe('omitImageInheritedComposeLabels', () => {
     ).toEqual({ 'com.docker.compose.project': 'real' });
   });
 
+  test('keeps project and service on a container Compose created from a Compose-built image', () => {
+    // `docker compose build` stamps project and service onto the image, so the
+    // container's values equal the image's. Compose also sets labels only a
+    // container gets, which an image build never carries.
+    const labels = {
+      'com.docker.compose.project': 'prod',
+      'com.docker.compose.service': 'db',
+      'com.docker.compose.config-hash': 'abc123',
+      'com.docker.compose.container-number': '1',
+      'com.docker.compose.oneoff': 'False',
+      'com.docker.compose.project.working_dir': '/srv/prod',
+    };
+    expect(
+      omitImageInheritedComposeLabels(labels, {
+        'com.docker.compose.project': 'prod',
+        'com.docker.compose.service': 'db',
+      }),
+    ).toBe(labels);
+  });
+
+  test('keeps identity for a replica whose container-number differs from a baked one', () => {
+    const labels = {
+      'com.docker.compose.project': 'prod',
+      'com.docker.compose.service': 'db',
+      'com.docker.compose.container-number': '2',
+    };
+    expect(
+      omitImageInheritedComposeLabels(labels, {
+        'com.docker.compose.project': 'prod',
+        'com.docker.compose.service': 'db',
+        'com.docker.compose.container-number': '1',
+      }),
+    ).toBe(labels);
+  });
+
+  test('still drops everything an image bakes in, container-only labels included', () => {
+    const baked = {
+      'com.docker.compose.project': 'prod',
+      'com.docker.compose.service': 'db',
+      'com.docker.compose.config-hash': 'abc123',
+      'com.docker.compose.container-number': '1',
+      'com.docker.compose.oneoff': 'False',
+    };
+    expect(omitImageInheritedComposeLabels({ ...baked, 'dd.watch': 'true' }, baked)).toEqual({
+      'dd.watch': 'true',
+    });
+  });
+
   test('never touches labels outside the compose namespace', () => {
     const labels = { 'dd.tag.include': '^1\\.', 'org.opencontainers.image.source': 'x' };
     expect(omitImageInheritedComposeLabels(labels, { ...labels })).toBe(labels);
