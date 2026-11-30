@@ -3,6 +3,7 @@ import { type FSWatcher, watch as fsWatch } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import Joi from 'joi';
+import joiCron from '../../../util/joi-cron.js';
 
 const joi = joiCron(Joi);
 
@@ -17,7 +18,6 @@ import { isObservationMode } from '../../../runtime/observation-mode.js';
 import * as storeContainer from '../../../store/container.js';
 import debounce from '../../../util/debounce.js';
 import { getErrorMessage } from '../../../util/error.js';
-import joiCron from '../../../util/joi-cron.js';
 import Watcher from '../../Watcher.js';
 import { resolveEffectiveContainerTagPolicy } from '../docker/container-init.js';
 import {

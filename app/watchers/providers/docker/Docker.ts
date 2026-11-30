@@ -1,5 +1,6 @@
 import type Dockerode from 'dockerode';
 import Joi from 'joi';
+import joiCron from '../../../util/joi-cron.js';
 
 const joi = joiCron(Joi);
 
@@ -23,7 +24,6 @@ import { failClosedAuth } from '../../../security/auth.js';
 import * as storeContainer from '../../../store/container.js';
 import debounce from '../../../util/debounce.js';
 import { getErrorMessage } from '../../../util/error.js';
-import joiCron from '../../../util/joi-cron.js';
 import parse from '../../../util/parse-image-name.js';
 import { sleep } from '../../../util/sleep.js';
 import {

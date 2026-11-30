@@ -149,6 +149,24 @@ describe('Server Router', () => {
     expect(payload.configuration.tls).not.toHaveProperty('cert');
   });
 
+  test('should leave tls and metrics out of the response when neither is configured', async () => {
+    const { getServerConfiguration } = await import('../configuration/index.js');
+    vi.mocked(getServerConfiguration).mockReturnValueOnce({ port: 3000, enabled: true });
+    const router = serverRouter.init();
+
+    const routeHandler = router.get.mock.calls[0][1];
+    const mockRes = {
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn(),
+    };
+
+    await routeHandler({}, mockRes);
+
+    const payload = mockRes.json.mock.calls[0][0];
+    expect(payload.configuration).not.toHaveProperty('tls');
+    expect(payload.configuration).not.toHaveProperty('metrics');
+  });
+
   test('should not disclose the dedicated Prometheus scrape credential to read-scoped clients', async () => {
     const { getServerConfiguration } = await import('../configuration/index.js');
     const sentinel = 'sentinel-scrape-credential-0123456789';
