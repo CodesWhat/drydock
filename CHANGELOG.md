@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Release-notes lookups no longer use the GHCR registry credential for containers reported by a remote agent. An agent supplies its own image names and labels, so a GHCR image path in its inventory could previously select a repository for a lookup made with the controller's GHCR credential. Those lookups now use only `DD_RELEASE_NOTES_GITHUB_TOKEN`, if set.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
