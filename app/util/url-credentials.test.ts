@@ -146,9 +146,20 @@ describe('redactUrlCredentialsDeep', () => {
     expect(
       redactUrlCredentialsDeep({
         url: 'alice:s3cret@registry.example.com:5000',
-        list: ['bob:hunter2@auth.example.com'],
+        urls: ['bob:hunter2@auth.example.com'],
       }),
-    ).toEqual({ url: 'registry.example.com:5000', list: ['auth.example.com'] });
+    ).toEqual({ url: 'registry.example.com:5000', urls: ['auth.example.com'] });
+  });
+
+  test('leaves scheme-less name@host values alone under non-url keys such as an email', () => {
+    const input = {
+      clientemail: 'gcr@drydock-test.iam.gserviceaccount.com',
+      url: 'https://u:p@registry.example.com',
+    };
+    expect(redactUrlCredentialsDeep(input)).toEqual({
+      clientemail: 'gcr@drydock-test.iam.gserviceaccount.com',
+      url: 'https://registry.example.com',
+    });
   });
 
   test('does not mutate its input', () => {

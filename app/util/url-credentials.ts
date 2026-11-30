@@ -15,6 +15,7 @@ const URL_USERINFO_PATTERN = /^([a-z][a-z0-9+.-]*:[/\\]*)[^/\\?#]*@/i;
  * the one opaque scheme where `name@host` is an address rather than credentials.
  */
 const SCHEMELESS_USERINFO_PATTERN = /^(\s*)[^/\\?#]*@/;
+const URL_LIKE_KEY_PATTERN = /url|uri|host|endpoint|registry|server|domain/i;
 const HTTP_SCHEME_PATTERN = /^\s*(?:https?:|mailto:)/i;
 
 function hasSchemelessUserinfo(value: string): boolean {
@@ -40,12 +41,12 @@ function hasParsedUserinfo(value: string): boolean {
   }
 }
 
-export function hasUrlCredentials(value: string): boolean {
-  return hasParsedUserinfo(value) || hasSchemelessUserinfo(value);
+export function hasUrlCredentials(value: string, allowSchemeless = true): boolean {
+  return hasParsedUserinfo(value) || (allowSchemeless && hasSchemelessUserinfo(value));
 }
 
-export function stripUrlCredentials(value: string): string {
-  if (!hasUrlCredentials(value)) {
+export function stripUrlCredentials(value: string, allowSchemeless = true): string {
+  if (!hasUrlCredentials(value, allowSchemeless)) {
     return value;
   }
   if (!hasParsedUserinfo(value)) {
@@ -53,7 +54,7 @@ export function stripUrlCredentials(value: string): string {
   }
   // Textual strip keeps the rest of the value byte for byte (no normalised trailing slash).
   const stripped = value.replace(URL_USERINFO_PATTERN, '$1');
-  if (!hasUrlCredentials(stripped)) {
+  if (!hasUrlCredentials(stripped, allowSchemeless)) {
     return stripped;
   }
   // The parser found userinfo the textual form missed (e.g. leading whitespace it ignores).
@@ -68,16 +69,21 @@ export function stripUrlCredentials(value: string): string {
  * Return a copy of `value` with userinfo stripped from every string it contains. Anything that
  * is not a string, array or plain object comes back unchanged.
  */
-export function redactUrlCredentialsDeep(value: unknown): unknown {
+export function redactUrlCredentialsDeep(value: unknown, urlLikeKey = false): unknown {
   if (typeof value === 'string') {
-    return stripUrlCredentials(value);
+    // Scheme-less `name@host` is only read as credentials under URL-like keys, so an email
+    // field such as a service account address is left alone.
+    return stripUrlCredentials(value, urlLikeKey);
   }
   if (Array.isArray(value)) {
-    return value.map((entry) => redactUrlCredentialsDeep(entry));
+    return value.map((entry) => redactUrlCredentialsDeep(entry, urlLikeKey));
   }
   if (value !== null && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [key, redactUrlCredentialsDeep(entry)]),
+      Object.entries(value).map(([key, entry]) => [
+        key,
+        redactUrlCredentialsDeep(entry, URL_LIKE_KEY_PATTERN.test(key)),
+      ]),
     );
   }
   return value;
