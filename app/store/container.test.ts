@@ -911,6 +911,20 @@ describe('redactStoredRegistryUrls', () => {
     expect(container.redactStoredRegistryUrls()).toEqual({ containers: 0 });
   });
 
+  test('leaves a row alone when an @ elsewhere in the image does not come from the url', () => {
+    const fixture = createContainerFixture({ id: 'digest-pinned' });
+    seedContainer({
+      ...fixture,
+      image: {
+        ...fixture.image,
+        name: 'library/app@sha256',
+        registry: { ...fixture.image.registry, url: 'https://registry.example.com/v2' },
+      },
+    });
+
+    expect(container.redactStoredRegistryUrls()).toEqual({ containers: 0 });
+  });
+
   test('skips rows whose image has no registry url string', () => {
     seedContainer(createContainerFixture({ id: 'plain' }));
     for (const image of ['{"name":"a@b"}', 'null', '{"name":"a@b","registry":{"url":42}}']) {
