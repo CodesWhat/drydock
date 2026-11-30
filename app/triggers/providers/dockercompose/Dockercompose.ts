@@ -2776,7 +2776,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
           allowAnonymousFallback: true,
         });
         const auth = await registry.getAuthPull();
-        await this.pullImage(dockerApi, auth, newImage, logContainer);
+        await this.pullImage(dockerApi, auth, newImage, logContainer, runtimeContainer);
         // Resolved once for the service, from whichever replica happened to be
         // first, so this must not apply that replica's own binding policy: a
         // `required` container would abort every other replica's pull over its
@@ -4365,7 +4365,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       `Refresh compose service ${service} from ${composeFile} using Docker Engine API`,
     );
     if (!skipPull) {
-      await this.pullImage(dockerApi, auth, newImage, logContainer);
+      await this.pullImage(dockerApi, auth, newImage, logContainer, container);
     } else {
       logContainer.debug(`Skip image pull for ${service} from ${composeFile}`);
     }

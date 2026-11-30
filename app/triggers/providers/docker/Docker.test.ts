@@ -813,7 +813,7 @@ test('pullAndBindSpecialUpdateImage pulls the image then binds its identity', as
     log,
   );
 
-  expect(pull).toHaveBeenCalledWith(dockerApi, 'a', 'test/test:1.2.3', log);
+  expect(pull).toHaveBeenCalledWith(dockerApi, 'a', 'test/test:1.2.3', log, container);
   expect(bind).toHaveBeenCalledWith(dockerApi, 'test/test:1.2.3', container, log);
   expect(result).toEqual({ imageIdentity: 'test/test:1.2.3@sha256:abc' });
   pull.mockRestore();

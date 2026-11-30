@@ -258,6 +258,42 @@ describe('recoverQueuedOperationsOnStartup', () => {
     expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
   });
 
+  test('restores the digest an operator approved onto the recovered dispatch', () => {
+    const container = { id: 'c-1', name: 'web', watcher: 'local' };
+    const approvedDigest = {
+      digest: `sha256:${'a'.repeat(64)}`,
+      indexDigest: `sha256:${'b'.repeat(64)}`,
+    };
+    const trigger = { type: 'docker', trigger: vi.fn() };
+    mockListActiveOperations.mockReturnValue([
+      {
+        id: 'op-approved',
+        status: 'queued',
+        containerId: 'c-1',
+        containerName: 'web',
+        container: { ...container, approvedDigest },
+      },
+    ]);
+    mockGetContainer.mockReturnValue(container);
+    mockFindDockerTriggerForContainer.mockReturnValue(trigger);
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 0 });
+
+    expect(mockDispatchAcceptedGroups).toHaveBeenCalledWith(
+      [
+        {
+          accepted: [
+            { container: { ...container, approvedDigest }, operationId: 'op-approved', trigger },
+          ],
+          dependencyContext: [],
+        },
+      ],
+      { concurrency: 4 },
+    );
+    // The stored container record itself is never given the transient digest.
+    expect(container).not.toHaveProperty('approvedDigest');
+  });
+
   test('queued recovery does not fall back when the persisted provider is missing', () => {
     const container = { id: 'c-1', name: 'web', watcher: 'local' };
     const dockerTrigger = { type: 'docker', getId: () => 'docker.update', trigger: vi.fn() };
