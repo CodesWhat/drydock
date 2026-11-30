@@ -490,6 +490,56 @@ describe('verifyApiKey ancestry', () => {
   });
 });
 
+describe('isApiKeyLive', () => {
+  const NOW = new Date('2026-09-01T00:00:00.000Z');
+
+  test('is true for a key that is unrevoked, unexpired and has live ancestry', () => {
+    const root = createUserKey({ name: 'root' });
+    const child = apiKey.createApiKey({
+      name: 'child',
+      scopes: ['read'],
+      createdBy: { kind: 'api-key', keyId: root.record.keyId },
+    });
+
+    expect(apiKey.isApiKeyLive(child.record.keyId)).toBe(true);
+  });
+
+  test('is false for a key that is unknown, revoked or expired', () => {
+    const revoked = createUserKey({ name: 'revoked' });
+    apiKey.revokeApiKey(revoked.record.keyId, { revokedBy: 'user:scott' });
+    const expiring = createUserKey({
+      name: 'expiring',
+      expiresAt: '2026-10-01T00:00:00.000Z',
+      now: NOW,
+    });
+
+    expect(apiKey.isApiKeyLive('000000000000')).toBe(false);
+    expect(apiKey.isApiKeyLive(revoked.record.keyId)).toBe(false);
+    expect(apiKey.isApiKeyLive(expiring.record.keyId, new Date('2026-09-15T00:00:00.000Z'))).toBe(
+      true,
+    );
+    expect(apiKey.isApiKeyLive(expiring.record.keyId, new Date('2026-10-01T00:00:00.000Z'))).toBe(
+      false,
+    );
+  });
+
+  test('is false when an ancestor was revoked without the cascade reaching the child', () => {
+    const root = createUserKey({ name: 'root' });
+    const child = apiKey.createApiKey({
+      name: 'child',
+      scopes: ['read'],
+      createdBy: { kind: 'api-key', keyId: root.record.keyId },
+    });
+    db.prepare('UPDATE api_keys SET revoked_at = ?, revoked_by = ? WHERE key_id = ?').run(
+      '2026-09-01T00:00:00.000Z',
+      'user:scott',
+      root.record.keyId,
+    );
+
+    expect(apiKey.isApiKeyLive(child.record.keyId)).toBe(false);
+  });
+});
+
 describe('isApiKeyExpired', () => {
   const base = {
     schemaVersion: 1,

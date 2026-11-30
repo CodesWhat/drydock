@@ -556,6 +556,24 @@ export function verifyApiKey(presented: string, options: { now?: Date } = {}): A
 }
 
 /**
+ * Whether a key would still authenticate a request, judged by the store alone.
+ *
+ * Long-lived streams authenticate once at connect, so they ask this on a timer
+ * instead of presenting a secret. It applies the same record checks as
+ * `verifyApiKey` (revoked, expired, the whole ancestry live) and fails closed
+ * on a record that is gone.
+ * @param keyId
+ * @param now
+ */
+export function isApiKeyLive(keyId: string, now: Date = new Date()): boolean {
+  const record = findRecord(keyId);
+  if (!record || record.revokedAt !== null || isApiKeyExpired(record, now)) {
+    return false;
+  }
+  return hasLiveAncestry(record, now);
+}
+
+/**
  * Revoke a key and, transitively, everything it minted.
  *
  * Returns null when the id is unknown. Keys already revoked are left with their

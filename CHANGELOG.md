@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Container and fleet statistics streams opened with an API key now close when the key is revoked, including keys revoked through a parent, and within about 15 seconds of the key expiring or its record disappearing. Previously these streams kept delivering snapshots until the client disconnected.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

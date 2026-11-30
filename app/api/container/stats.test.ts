@@ -13,10 +13,16 @@ const { mockGetSession } = vi.hoisted(() => ({
 }));
 vi.mock('../../store/session.js', () => ({ getSession: mockGetSession }));
 
+// A key's standing is read from the store on the same timer; every key is live
+// unless a test ends it.
+const { mockIsApiKeyLive } = vi.hoisted(() => ({ mockIsApiKeyLive: vi.fn(() => true) }));
+vi.mock('../../store/api-key.js', () => ({ isApiKeyLive: mockIsApiKeyLive }));
+
 import logger from '../../log/index.js';
 import { validateOpenApiJsonResponse } from '../openapi-contract.js';
 import {
   closeStreamsForLocalSubjects,
+  closeStreamsForRevokedApiKeys,
   closeStreamsForRevokedSessions,
 } from '../session-streams.js';
 import { createStatsHandlers, createSummaryStatsHandlers } from './stats.js';
@@ -466,6 +472,71 @@ describe('api/container/stats', () => {
     );
   });
 
+  describe('a stats stream opened with an API key', () => {
+    const keyRequest = (keyId = 'key-1') =>
+      createRequest({
+        params: { id: 'c1' },
+        sessionID: 'stats-key-rode-in',
+        principal: { kind: 'api-key', username: 'ci', keyId, scopes: ['read'], parentKeyId: null },
+      });
+
+    test('is closed and fully cleaned up when its key is revoked, and no other key’s stream', async () => {
+      const harness = createHarness();
+      const req = keyRequest('key-1');
+      const res = createResponse();
+      const otherReq = keyRequest('key-2');
+      const otherRes = createResponse();
+      const releaseWatch = vi.fn();
+      harness.watch.mockReturnValue(releaseWatch);
+
+      harness.handlers.streamContainerStats(req as any, res as any);
+      harness.handlers.streamContainerStats(otherReq as any, otherRes as any);
+      expect(res.destroy).not.toHaveBeenCalled();
+
+      expect(closeStreamsForRevokedApiKeys(['key-1'])).toBe(1);
+
+      expect(res.destroy).toHaveBeenCalledOnce();
+      expect(harness.unsubscribe).toHaveBeenCalledOnce();
+      expect(releaseWatch).toHaveBeenCalledTimes(1);
+      expect(otherRes.destroy).not.toHaveBeenCalled();
+      const writesAfterRevocation = res.write.mock.calls.length;
+      harness.emitSnapshot({ containerId: 'c1', cpuPercent: 99 });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(res.write).toHaveBeenCalledTimes(writesAfterRevocation);
+      expect(closeStreamsForRevokedApiKeys(['key-1'])).toBe(0);
+      otherReq.emit('close');
+    });
+
+    test('is closed by the periodic re-check once its key has expired or gone, with nothing saying so', async () => {
+      const harness = createHarness();
+      const req = keyRequest();
+      const res = createResponse();
+
+      harness.handlers.streamContainerStats(req as any, res as any);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(res.destroy).not.toHaveBeenCalled();
+
+      mockIsApiKeyLive.mockReturnValueOnce(false);
+      await vi.advanceTimersByTimeAsync(15_000);
+
+      expect(res.destroy).toHaveBeenCalledOnce();
+      expect(harness.unsubscribe).toHaveBeenCalledOnce();
+      expect(closeStreamsForRevokedApiKeys(['key-1'])).toBe(0);
+    });
+
+    test('is forgotten once the client has gone, so a later revocation finds nothing', () => {
+      const harness = createHarness();
+      const req = keyRequest();
+      const res = createResponse();
+
+      harness.handlers.streamContainerStats(req as any, res as any);
+      req.emit('close');
+
+      expect(closeStreamsForRevokedApiKeys(['key-1'])).toBe(0);
+      expect(res.destroy).not.toHaveBeenCalled();
+    });
+  });
+
   describe('a stats stream opened with an Authorization: Basic header', () => {
     const headerRequest = (subjectId?: string) =>
       createRequest({
@@ -871,6 +942,61 @@ describe('api/container/stats — summary handlers', () => {
       res.emit('close');
 
       expect(closeStreamsForLocalSubjects([HEADER_SUBJECT])).toBe(0);
+      expect(res.destroy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a summary stream opened with an API key', () => {
+    const keyRequest = (keyId = 'key-1') =>
+      createRequest({
+        sessionID: 'summary-key-rode-in',
+        principal: { kind: 'api-key', username: 'ci', keyId, scopes: ['read'], parentKeyId: null },
+      });
+
+    test('is closed and fully cleaned up when its key is revoked, and no other key’s stream', () => {
+      const harness = createSummaryHarness();
+      const req = keyRequest('key-1');
+      const res = createResponse();
+      const otherReq = keyRequest('key-2');
+      const otherRes = createResponse();
+
+      harness.handlers.streamStatsSummary(req as any, res as any);
+      harness.handlers.streamStatsSummary(otherReq as any, otherRes as any);
+      expect(res.destroy).not.toHaveBeenCalled();
+
+      expect(closeStreamsForRevokedApiKeys(['key-1'])).toBe(1);
+
+      expect(res.destroy).toHaveBeenCalledOnce();
+      expect(otherRes.destroy).not.toHaveBeenCalled();
+      expect(closeStreamsForRevokedApiKeys(['key-1'])).toBe(0);
+      otherRes.emit('close');
+    });
+
+    test('is closed by the periodic re-check once its key has expired or gone, with nothing saying so', async () => {
+      const harness = createSummaryHarness();
+      const req = keyRequest();
+      const res = createResponse();
+
+      harness.handlers.streamStatsSummary(req as any, res as any);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(res.destroy).not.toHaveBeenCalled();
+
+      mockIsApiKeyLive.mockReturnValueOnce(false);
+      await vi.advanceTimersByTimeAsync(15_000);
+
+      expect(res.destroy).toHaveBeenCalledOnce();
+      expect(harness.unsubscribe).toHaveBeenCalledOnce();
+    });
+
+    test('is forgotten once the client has gone, so a later revocation finds nothing', () => {
+      const harness = createSummaryHarness();
+      const req = keyRequest();
+      const res = createResponse();
+
+      harness.handlers.streamStatsSummary(req as any, res as any);
+      res.emit('close');
+
+      expect(closeStreamsForRevokedApiKeys(['key-1'])).toBe(0);
       expect(res.destroy).not.toHaveBeenCalled();
     });
   });
