@@ -1346,29 +1346,68 @@ export class AgentClient {
   }
 
   /**
-   * Resolve the container name an agent reported in an update-applied or
-   * update-failed event to one of the containers filed under this agent. The
-   * controller's notification handlers otherwise look the name up across the
-   * whole store (an id or `watcher_name`, whichever agent holds it), so an
-   * unresolved name would let an agent evict buffered updates, clear
-   * notification history or suppress notifications for another agent's or the
-   * controller's own container. The caller forwards the returned container so
-   * that lookup never runs. Undefined means the event is dropped.
+   * Resolve the container an agent's update lifecycle event names to one of
+   * the containers filed under that agent, and bind any snapshot it carries to
+   * the same workload. The controller's notification handlers otherwise look a
+   * name up across the whole store (an id or `watcher_name`, whichever agent
+   * holds it), and trust the forwarded snapshot's name for the recently-applied
+   * suppression keys, so an unresolved name or a snapshot for a different
+   * workload would let an agent evict buffered updates, clear notification
+   * history, suppress or spoof notifications for another agent's or the
+   * controller's own container. The returned container is what gets forwarded
+   * or attached to the operation row. Undefined means the event is dropped.
+   *
+   * The reference workload is the one in the store under this agent, or, for
+   * an operation the agent already owns, the snapshot that row carries. A
+   * snapshot has to match it by id or `watcher_name` (the name survives a
+   * recreate, the id does not). With no reference at all (a recreate whose
+   * removed/added events have not both landed, #385) the snapshot has to name
+   * itself and must not share its `watcher_name` with a container the store
+   * files under another agent or the controller.
    */
-  private resolveOwnContainerForEvent(
+  private resolveReportedContainer(
     eventName: string,
     containerName: string,
+    {
+      snapshot,
+      operation,
+      stored: storedForOperation,
+    }: {
+      snapshot?: Record<string, unknown>;
+      operation?: { container?: unknown };
+      stored?: Container;
+    } = {},
   ): Container | undefined {
     const owned = storeContainer.getContainers({ agent: this.name });
-    const container =
+    const stored =
+      storedForOperation ??
       owned.find((candidate) => candidate.id === containerName) ??
       owned.find((candidate) => fullName(candidate) === containerName);
-    if (!container) {
+    const reference = stored ?? (operation?.container as Container | undefined);
+
+    let resolved: Container | undefined;
+    if (snapshot === undefined) {
+      resolved = reference;
+    } else {
+      const scoped = this.scopeReportedContainerSnapshot(snapshot);
+      const scopedFullName = fullName(scoped);
+      if (reference) {
+        resolved =
+          scoped.id === reference.id || scopedFullName === fullName(reference) ? scoped : undefined;
+      } else {
+        const namesItself = [scoped.id, scopedFullName, scoped.name].includes(containerName);
+        const sharesNameWithForeign = storeContainer
+          .getContainers()
+          .some((candidate) => candidate.agent !== this.name && fullName(candidate) === scopedFullName);
+        resolved = namesItself && !sharesNameWithForeign ? scoped : undefined;
+      }
+    }
+    if (!resolved) {
       this.log.warn(
         `Ignoring ${eventName} from agent ${this.name}: ${sanitizeLogParam(containerName)} is not one of its containers`,
       );
     }
-    return container;
+    return resolved;
   }
 
   private canIngestAuthoritativeContainer(container: Container): boolean {
@@ -2416,18 +2455,29 @@ export class AgentClient {
       this.warnForeignOperation(operationId);
       return undefined;
     }
+    const container = this.resolveReportedContainer(
+      'update lifecycle event',
+      payload.containerName,
+      {
+        snapshot: payload.container,
+        operation: existing,
+        stored: this.getStoredContainerForAgentOperation(payload),
+      },
+    );
+    if (!container) {
+      return undefined;
+    }
     if (!existing) {
       updateOperationStore.insertOperation({
-        ...this.buildAgentOperationBase(payload),
+        ...this.buildAgentOperationBase({
+          ...payload,
+          container: container as unknown as Record<string, unknown>,
+        }),
         status: 'in-progress',
         phase: 'prepare',
       });
-    } else if (
-      payload.container !== undefined &&
-      !existing.container &&
-      isActiveContainerUpdateOperationStatus(existing.status)
-    ) {
-      updateOperationStore.updateOperation(operationId, { container: payload.container as never });
+    } else if (!existing.container && isActiveContainerUpdateOperationStatus(existing.status)) {
+      updateOperationStore.updateOperation(operationId, { container: container as never });
     }
     return operationId;
   }
@@ -2474,8 +2524,22 @@ export class AgentClient {
         }
         return;
       }
+      const container = this.resolveReportedContainer(
+        'dd:update-operation-changed',
+        payload.containerName,
+        {
+          snapshot: payload.container,
+          stored: this.getStoredContainerForAgentOperation(payload),
+        },
+      );
+      if (!container) {
+        return;
+      }
       updateOperationStore.insertOperation({
-        ...base,
+        ...this.buildAgentOperationBase({
+          ...payload,
+          container: container as unknown as Record<string, unknown>,
+        }),
         status: payload.status,
         ...(payload.phase ? { phase: payload.phase } : {}),
         ...(payload.fromVersion !== undefined ? { fromVersion: payload.fromVersion } : {}),
@@ -2786,7 +2850,7 @@ export class AgentClient {
         return;
       case 'dd:update-applied':
         if (typeof data === 'string' && data.length > 0) {
-          const ownContainer = this.resolveOwnContainerForEvent('dd:update-applied', data);
+          const ownContainer = this.resolveReportedContainer('dd:update-applied', data);
           if (ownContainer) {
             await emitContainerUpdateApplied({ containerName: data, container: ownContainer });
           }
@@ -2804,9 +2868,10 @@ export class AgentClient {
           if (operationId) {
             return;
           }
-          const ownContainer = this.resolveOwnContainerForEvent(
+          const ownContainer = this.resolveReportedContainer(
             'dd:update-applied',
             data.containerName,
+            { snapshot: toOptionalRecord(data.container) },
           );
           if (!ownContainer) {
             return;
@@ -2815,12 +2880,7 @@ export class AgentClient {
           await emitContainerUpdateApplied({
             ...(batchId ? { batchId: this.toAgentScopedId(batchId) } : {}),
             containerName: data.containerName,
-            container:
-              data.container && typeof data.container === 'object'
-                ? this.scopeReportedContainerSnapshot(
-                    data.container as unknown as Record<string, unknown>,
-                  )
-                : ownContainer,
+            container: ownContainer,
             ...(data.phase === 'dryrun' ? { phase: 'dryrun' } : {}),
           });
         }
@@ -2836,14 +2896,15 @@ export class AgentClient {
         ) {
           const terminalized = this.maybeMarkAgentOperationFailedFromFailedPayload(payload);
           if (!terminalized) {
-            const ownContainer = this.resolveOwnContainerForEvent(
+            const ownContainer = this.resolveReportedContainer(
               'dd:update-failed',
               payload.containerName,
+              { snapshot: toOptionalRecord(payload.container) },
             );
             if (ownContainer) {
               await emitContainerUpdateFailed({
                 ...payload,
-                container: payload.container ?? ownContainer,
+                container: ownContainer,
               });
             }
           }

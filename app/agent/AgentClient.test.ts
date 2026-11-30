@@ -3395,6 +3395,10 @@ describe('AgentClient', () => {
 
     const ownNginx = { id: 'c1', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any;
 
+    beforeEach(() => {
+      vi.mocked(storeContainer.getContainers).mockReturnValue([ownNginx]);
+    });
+
     test('should emit update-applied when agent sends dd:update-applied', async () => {
       vi.mocked(storeContainer.getContainers).mockReturnValue([ownNginx]);
       await client.handleEvent('dd:update-applied', 'local_nginx');
@@ -4087,6 +4091,9 @@ describe('AgentClient', () => {
         }) as any;
 
       test('does not update or terminalize an operation owned by another agent through its raw id', async () => {
+        vi.mocked(storeContainer.getContainers).mockReturnValue([
+          { id: 'victim-own', name: 'victim', watcher: 'local', agent: 'test-agent' } as any,
+        ]);
         vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) =>
           id === 'victim-op' ? ownedRow() : undefined,
         );
@@ -4405,6 +4412,234 @@ describe('AgentClient', () => {
             containerName: 'local_nginx',
             error: 'boom',
             container: ownNginx,
+          });
+        });
+
+        describe('events that carry an operation id', () => {
+          const victimNames = ['victim-id', 'other_victim'];
+
+          test('drops update-applied and update-failed naming a container this agent does not own', async () => {
+            for (const containerName of victimNames) {
+              await client.handleEvent('dd:update-applied', {
+                operationId: 'x1',
+                containerName,
+              });
+              await client.handleEvent('dd:update-failed', {
+                operationId: 'x2',
+                containerName,
+                error: 'boom',
+              });
+            }
+
+            expect(updateOperationStore.insertOperation).not.toHaveBeenCalled();
+            expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+            expect(event.emitContainerUpdateApplied).not.toHaveBeenCalled();
+            expect(event.emitContainerUpdateFailed).not.toHaveBeenCalled();
+          });
+
+          test('drops update-operation-changed naming a container this agent does not own', async () => {
+            for (const containerName of victimNames) {
+              for (const status of ['failed', 'succeeded', 'in-progress']) {
+                await client.handleEvent('dd:update-operation-changed', {
+                  operationId: 'x3',
+                  containerName,
+                  status,
+                });
+              }
+            }
+
+            expect(updateOperationStore.insertOperation).not.toHaveBeenCalled();
+            expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+          });
+
+          test('files the row against this agent container when the event carries no snapshot', async () => {
+            await client.handleEvent('dd:update-applied', {
+              operationId: 'x4',
+              containerName: 'local_nginx',
+            });
+
+            expect(updateOperationStore.insertOperation).toHaveBeenCalledWith(
+              expect.objectContaining({
+                id: 'agent-test-agent-x4',
+                container: ownNginx,
+                watcher: 'local',
+              }),
+            );
+          });
+
+          test('still terminalizes an operation row this agent owns when the container left the store', async () => {
+            vi.mocked(storeContainer.getContainers).mockReturnValue([]);
+            vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) =>
+              id === 'op-row'
+                ? ({
+                    id: 'op-row',
+                    kind: 'container-update',
+                    containerName: 'local_nginx',
+                    agent: 'test-agent',
+                    status: 'in-progress',
+                    container: { id: 'c1', name: 'nginx', watcher: 'local', agent: 'test-agent' },
+                  } as any)
+                : undefined,
+            );
+
+            await client.handleEvent('dd:update-applied', {
+              operationId: 'op-row',
+              containerName: 'local_nginx',
+            });
+
+            expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
+              'op-row',
+              expect.objectContaining({ status: 'succeeded' }),
+            );
+          });
+
+          test('attaches this agent container to an owned row that has no snapshot yet', async () => {
+            vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) =>
+              id === 'op-bare'
+                ? ({
+                    id: 'op-bare',
+                    kind: 'container-update',
+                    containerName: 'local_nginx',
+                    agent: 'test-agent',
+                    status: 'in-progress',
+                  } as any)
+                : undefined,
+            );
+
+            await client.handleEvent('dd:update-failed', {
+              operationId: 'op-bare',
+              containerName: 'local_nginx',
+              error: 'boom',
+            });
+
+            expect(updateOperationStore.updateOperation).toHaveBeenCalledWith('op-bare', {
+              container: ownNginx,
+            });
+          });
+
+          test('drops a forged snapshot that is not the container the name resolved to', async () => {
+            const forged = { id: 'deadbeef-unknown', watcher: 'local', name: 'victim' };
+            await client.handleEvent('dd:update-applied', {
+              operationId: 'x5',
+              containerName: 'local_nginx',
+              container: forged,
+            });
+            await client.handleEvent('dd:update-failed', {
+              operationId: 'x6',
+              containerName: 'local_nginx',
+              error: 'boom',
+              container: forged,
+            });
+            await client.handleEvent('dd:update-operation-changed', {
+              operationId: 'x7',
+              containerName: 'local_nginx',
+              status: 'failed',
+              container: forged,
+            });
+
+            expect(updateOperationStore.insertOperation).not.toHaveBeenCalled();
+            expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+          });
+        });
+
+        describe('snapshots are bound to the container the name resolved to', () => {
+          const forged = { id: 'deadbeef-unknown', watcher: 'local', name: 'victim' };
+
+          test('drops an update-applied whose snapshot names a different workload than its own container', async () => {
+            await client.handleEvent('dd:update-applied', {
+              containerName: 'local_nginx',
+              container: forged,
+            });
+
+            expect(event.emitContainerUpdateApplied).not.toHaveBeenCalled();
+          });
+
+          test('drops an update-failed whose snapshot names a different workload than its own container', async () => {
+            await client.handleEvent('dd:update-failed', {
+              containerName: 'local_nginx',
+              error: 'boom',
+              container: forged,
+            });
+
+            expect(event.emitContainerUpdateFailed).not.toHaveBeenCalled();
+          });
+
+          test('accepts a recreated container: new id, same watcher and name', async () => {
+            await client.handleEvent('dd:update-applied', {
+              containerName: 'local_nginx',
+              container: { id: 'new-id', watcher: 'local', name: 'nginx' },
+            });
+
+            expect(event.emitContainerUpdateApplied).toHaveBeenCalledWith(
+              expect.objectContaining({
+                containerName: 'local_nginx',
+                container: expect.objectContaining({ id: 'new-id', agent: 'test-agent' }),
+              }),
+            );
+          });
+        });
+
+        describe('before the controller store holds the container (recreate race, #385)', () => {
+          const recreated = { id: 'new-id', watcher: 'local', name: 'nginx' };
+
+          beforeEach(() => {
+            vi.mocked(storeContainer.getContainers).mockReturnValue([]);
+          });
+
+          test('forwards update-applied and update-failed when the snapshot names itself', async () => {
+            await client.handleEvent('dd:update-applied', {
+              containerName: 'local_nginx',
+              container: recreated,
+            });
+            await client.handleEvent('dd:update-failed', {
+              containerName: 'new-id',
+              error: 'boom',
+              container: recreated,
+            });
+
+            expect(event.emitContainerUpdateApplied).toHaveBeenCalledWith(
+              expect.objectContaining({
+                container: expect.objectContaining({ id: 'new-id', agent: 'test-agent' }),
+              }),
+            );
+            expect(event.emitContainerUpdateFailed).toHaveBeenCalledWith(
+              expect.objectContaining({
+                container: expect.objectContaining({ id: 'new-id', agent: 'test-agent' }),
+              }),
+            );
+          });
+
+          test('drops a snapshot that does not match the name it was sent under', async () => {
+            await client.handleEvent('dd:update-applied', {
+              containerName: 'other_victim',
+              container: recreated,
+            });
+
+            expect(event.emitContainerUpdateApplied).not.toHaveBeenCalled();
+          });
+
+          test.each([
+            ['the controller', undefined],
+            ['another agent', 'other-agent'],
+          ])('drops a snapshot sharing its watcher_name with a container filed under %s', async (_who, agent) => {
+            vi.mocked(storeContainer.getContainers).mockImplementation((query: any) =>
+              query?.agent === 'test-agent'
+                ? []
+                : [{ id: 'victim-id', name: 'nginx', watcher: 'local', agent } as any],
+            );
+
+            await client.handleEvent('dd:update-applied', {
+              containerName: 'local_nginx',
+              container: recreated,
+            });
+            await client.handleEvent('dd:update-failed', {
+              containerName: 'local_nginx',
+              error: 'boom',
+              container: recreated,
+            });
+
+            expect(event.emitContainerUpdateApplied).not.toHaveBeenCalled();
+            expect(event.emitContainerUpdateFailed).not.toHaveBeenCalled();
           });
         });
 
@@ -7638,9 +7873,9 @@ describe('AgentClient', () => {
       expect(result).toBeUndefined();
     });
 
-    test('ambiguous two-name: buildAgentOperationBase omits container snapshot and watcher when store is ambiguous', async () => {
+    test('ambiguous two-name: an operation event without a snapshot is dropped instead of guessing a container', async () => {
       // When two same-named containers exist on the agent, getStoredContainerForAgentOperation
-      // returns undefined, so buildAgentOperationBase must not stamp a container or watcher.
+      // returns undefined, so nothing identifies which workload the event is about.
       vi.mocked(storeContainer.getContainer).mockReturnValue(undefined);
       vi.mocked(storeContainer.getContainers).mockReturnValue([
         { id: 'nginx-1', name: 'nginx', agent: 'test-agent', watcher: 'local' },
@@ -7654,23 +7889,17 @@ describe('AgentClient', () => {
         phase: 'pulling',
       });
 
-      expect(updateOperationStore.insertOperation).toHaveBeenCalledWith(
-        expect.not.objectContaining({
-          container: expect.anything(),
-          watcher: expect.anything(),
-        }),
-      );
-      expect(updateOperationStore.insertOperation).toHaveBeenCalledWith(
-        expect.objectContaining({
-          id: 'agent-test-agent-remote-op-ambiguous',
-          containerName: 'nginx',
-          agent: 'test-agent',
-        }),
-      );
+      expect(updateOperationStore.insertOperation).not.toHaveBeenCalled();
     });
   });
 
   describe('applyAgentUpdateOperationChanged — controller-issued row reuse (#289)', () => {
+    beforeEach(() => {
+      vi.mocked(storeContainer.getContainers).mockReturnValue([
+        { id: 'nginx-id', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any,
+      ]);
+    });
+
     test('updates the controller-issued row when agent echoes back the controller operationId', () => {
       // Simulate controller row existing at the raw id
       const controllerRow = {
@@ -7822,7 +8051,7 @@ describe('AgentClient', () => {
         id: 'uuid-controller-1',
         status: 'in-progress',
         containerName: 'tautulli',
-        container: { agent: 'test-agent' },
+        container: { id: 'c1', name: 'tautulli', watcher: 'local', agent: 'test-agent' },
       };
       vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) => {
         if (id === 'uuid-controller-1') return controllerRow as any;
@@ -7831,7 +8060,7 @@ describe('AgentClient', () => {
       const result = (client as any).maybeMarkAgentOperationSucceededFromAppliedPayload({
         operationId: 'uuid-controller-1',
         containerName: 'tautulli',
-        container: { id: 'c1', name: 'tautulli' },
+        container: { id: 'c1', name: 'tautulli', watcher: 'local' },
       });
       expect(result).toBe('uuid-controller-1');
       expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
@@ -7908,6 +8137,12 @@ describe('AgentClient', () => {
   });
 
   describe('applyAgentUpdateOperationChanged — terminal status coverage', () => {
+    beforeEach(() => {
+      vi.mocked(storeContainer.getContainers).mockReturnValue([
+        { id: 'nginx-id', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any,
+      ]);
+    });
+
     // Lines 912-913: ConditionalExpression true for terminal path
     // Call applyAgentUpdateOperationChanged directly with typed payload to bypass parse
     test('marks operation terminal when status is succeeded', () => {
@@ -7949,6 +8184,12 @@ describe('AgentClient', () => {
   });
 
   describe('markAgentOperationTerminal', () => {
+    beforeEach(() => {
+      vi.mocked(storeContainer.getContainers).mockReturnValue([
+        { id: 'nginx-id', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any,
+      ]);
+    });
+
     // Lines 955-956: ConditionalExpression
     test('marks non-existing operation terminal by inserting first', async () => {
       vi.mocked(updateOperationStore.getOperationById).mockReturnValue(null);
@@ -8028,6 +8269,12 @@ describe('AgentClient', () => {
   });
 
   describe('maybeMarkAgentOperationSucceededFromAppliedPayload', () => {
+    beforeEach(() => {
+      vi.mocked(storeContainer.getContainers).mockReturnValue([
+        { id: 'nginx-id', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any,
+      ]);
+    });
+
     // Lines 975-992: ConditionalExpression
     test('returns undefined when operationId is missing', () => {
       const result = (client as any).maybeMarkAgentOperationSucceededFromAppliedPayload({
@@ -8041,7 +8288,7 @@ describe('AgentClient', () => {
       const result = (client as any).maybeMarkAgentOperationSucceededFromAppliedPayload({
         operationId: 'op-applied',
         containerName: 'nginx',
-        container: { id: 'c1', name: 'nginx' },
+        container: { id: 'c1', name: 'nginx', watcher: 'local' },
       });
       expect(result).toBe('agent-test-agent-op-applied');
       expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
@@ -8068,7 +8315,7 @@ describe('AgentClient', () => {
       (client as any).maybeMarkAgentOperationSucceededFromAppliedPayload({
         operationId: 'op-with-container',
         containerName: 'nginx',
-        container: { id: 'c5' },
+        container: { id: 'c5', name: 'nginx', watcher: 'local' },
       });
       expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
         'agent-test-agent-op-with-container',
@@ -8078,6 +8325,12 @@ describe('AgentClient', () => {
   });
 
   describe('maybeMarkAgentOperationFailedFromFailedPayload', () => {
+    beforeEach(() => {
+      vi.mocked(storeContainer.getContainers).mockReturnValue([
+        { id: 'nginx-id', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any,
+      ]);
+    });
+
     // Lines 1002: ConditionalExpression false
     test('returns false when operationId is absent', () => {
       const result = (client as any).maybeMarkAgentOperationFailedFromFailedPayload({
@@ -8999,6 +9252,12 @@ describe('AgentClient', () => {
   // ─── Tests targeting surviving mutants not killed by earlier assertions ──────
 
   describe('buildAgentOperationBase: key absence when undefined', () => {
+    beforeEach(() => {
+      vi.mocked(storeContainer.getContainers).mockReturnValue([
+        { id: 'nginx-id', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any,
+      ]);
+    });
+
     // Line 880:11 ConditionalExpression true — newContainerId !== undefined → true
     // Mutation would include { newContainerId: undefined } when not provided
     // toEqual ignores undefined keys, so we need not.toHaveProperty
@@ -9030,6 +9289,12 @@ describe('AgentClient', () => {
   });
 
   describe('applyAgentUpdateOperationChanged: updateOperation key absence', () => {
+    beforeEach(() => {
+      vi.mocked(storeContainer.getContainers).mockReturnValue([
+        { id: 'nginx-id', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any,
+      ]);
+    });
+
     // Lines 912:17, 913:17 ConditionalExpression true
     // Mutation would include { containerId: undefined } or { newContainerId: undefined }
     // expect.not.objectContaining won't catch undefined-valued keys (expect.anything() skips undefined)
@@ -9086,6 +9351,12 @@ describe('AgentClient', () => {
   });
 
   describe('markAgentOperationTerminal: key absence in markOperationTerminal', () => {
+    beforeEach(() => {
+      vi.mocked(storeContainer.getContainers).mockReturnValue([
+        { id: 'nginx-id', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any,
+      ]);
+    });
+
     // Lines 955:11, 956:11 ConditionalExpression true
     test('markOperationTerminal call omits containerId key when undefined', () => {
       vi.mocked(updateOperationStore.getOperationById).mockReturnValue({
@@ -9147,13 +9418,19 @@ describe('AgentClient', () => {
   });
 
   describe('maybeMarkAgentOperationSucceededFromAppliedPayload: containerId key absence', () => {
+    beforeEach(() => {
+      vi.mocked(storeContainer.getContainers).mockReturnValue([
+        { id: 'nginx-id', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any,
+      ]);
+    });
+
     // Line 975:11 ConditionalExpression true
     test('markOperationTerminal omits containerId key when container has no id', () => {
       vi.mocked(updateOperationStore.getOperationById).mockReturnValue(null);
       (client as any).maybeMarkAgentOperationSucceededFromAppliedPayload({
         operationId: 'op-success-no-id',
         containerName: 'nginx',
-        container: { name: 'nginx' }, // no id field
+        container: { name: 'nginx', watcher: 'local' }, // no id field
       });
 
       const callArgs = vi.mocked(updateOperationStore.markOperationTerminal).mock.calls[0][1];
@@ -9173,6 +9450,12 @@ describe('AgentClient', () => {
   });
 
   describe('maybeMarkAgentOperationFailedFromFailedPayload: containerId key absence', () => {
+    beforeEach(() => {
+      vi.mocked(storeContainer.getContainers).mockReturnValue([
+        { id: 'nginx-id', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any,
+      ]);
+    });
+
     // Line 992:11 ConditionalExpression true
     test('markOperationTerminal omits containerId key when payload has no containerId', () => {
       vi.mocked(updateOperationStore.getOperationById).mockReturnValue(null);
@@ -9201,6 +9484,12 @@ describe('AgentClient', () => {
   });
 
   describe('parseUpdateFailedEventPayload: phase key absence', () => {
+    beforeEach(() => {
+      vi.mocked(storeContainer.getContainers).mockReturnValue([
+        { id: 'nginx-id', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any,
+      ]);
+    });
+
     // Line 831:11 ConditionalExpression true — phase !== undefined → true
     test('does not include phase key when payload has no phase field', async () => {
       vi.mocked(updateOperationStore.getOperationById).mockReturnValue(null);
@@ -9646,6 +9935,12 @@ describe('AgentClient', () => {
   });
 
   describe('insertOperation key absence in applyAgentUpdateOperationChanged', () => {
+    beforeEach(() => {
+      vi.mocked(storeContainer.getContainers).mockReturnValue([
+        { id: 'nginx-id', name: 'nginx', watcher: 'local', agent: 'test-agent' } as any,
+      ]);
+    });
+
     // Lines 879:11, 880:11 ObjectLiteral/ConditionalExpression in buildAgentOperationBase
     // The insertOperation path (new active operation) uses buildAgentOperationBase
     test('insertOperation call omits containerId key when new active operation has no containerId', async () => {
