@@ -10,7 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Security
 
-- Firing a `githubdispatch` or `gitlabpipeline` trigger by hand now needs the `containers:update` API key scope instead of `triggers:test`. Both providers start a CI run with Drydock's configured credential, so a key scoped only to notification testing can no longer trigger one. Their `dd.notification.*` label behavior is unchanged.
+- Firing a `githubdispatch` or `gitlabpipeline` trigger by hand now needs the `containers:update` API key scope instead of `triggers:test`. Both providers start a CI run with Drydock's configured credential, so a key scoped only to notification testing can no longer trigger one. Their `dd.notification.*` label behavior is unchanged. Retrying a dead-lettered notification outbox entry for one of these providers (or for an action provider) needs `containers:update` too, so `POST /api/v1/notification-outbox/:id/retry` can't be used to re-fire them with a `triggers:test` key.
 
 ## [1.9.0-rc.2] - 2026-11-29
 

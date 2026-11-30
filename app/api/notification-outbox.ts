@@ -4,16 +4,18 @@ import type {
   NotificationOutboxEntry,
   NotificationOutboxEntryStatus,
 } from '../model/notification-outbox.js';
+import * as registry from '../registry/index.js';
 import {
   findAllOutboxEntries,
   getOutboxEntry,
   removeOutboxEntry,
   requeueDeadLetterEntry,
 } from '../store/notification-outbox.js';
+import { requiresActionScope } from '../triggers/trigger-category.js';
 import { scrubAuthorizationHeaderValues } from '../util/auth-redaction.js';
 import { sendErrorResponse } from './error-response.js';
 import { sanitizeApiError } from './helpers.js';
-import { scoped } from './route-scopes.js';
+import { enforceApiKeyScope, scoped } from './route-scopes.js';
 
 const router = express.Router();
 
@@ -192,9 +194,42 @@ function getOutboxEntries(req: Request, res: Response) {
   }
 }
 
+/**
+ * Does re-running this outbox entry's trigger need the action API scope?
+ *
+ * A retry hands the entry back to the outbox worker, which runs the trigger
+ * under Drydock's own credential. For an action or CI rebuild provider that is
+ * the same capability `containers:update` guards on the manual trigger routes,
+ * so a `triggers:test` key must not reach it through here. Resolved the way the
+ * worker resolves the destination (registered trigger by id); an entry whose
+ * trigger is not registered is classified from the id itself, and every
+ * segment that could be the type (`[agent.]type.name`) counts, so it fails
+ * closed.
+ */
+function outboxEntryRequiresActionScope(triggerId: string): boolean {
+  const registered = (
+    registry.getState().trigger as Record<string, { type?: string } | undefined> | undefined
+  )?.[triggerId];
+  if (typeof registered?.type === 'string') {
+    return requiresActionScope(registered.type);
+  }
+  return triggerId
+    .split('.')
+    .slice(0, -1)
+    .some((segment) => requiresActionScope(segment));
+}
+
 function retryOutboxEntry(req: Request<{ id: string }>, res: Response) {
   try {
     const { id } = req.params;
+    const existing = getOutboxEntry(id);
+    if (
+      existing &&
+      outboxEntryRequiresActionScope(existing.triggerId) &&
+      !enforceApiKeyScope(req, res, 'containers:update')
+    ) {
+      return;
+    }
     const requeued = requeueDeadLetterEntry(id);
     if (!requeued) {
       sendErrorResponse(res, 404, 'Outbox entry not found or not in dead-letter status');
