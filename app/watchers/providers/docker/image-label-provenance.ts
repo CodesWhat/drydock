@@ -10,7 +10,7 @@ import { ddActionAuto, ddActionInclude } from './label.js';
  * may grant that. Exclusions and notification routing only narrow or inform, so
  * they are left alone.
  */
-const ACCESS_GRANT_LABELS = [ddActionInclude, ddActionAuto] as const;
+export const ACCESS_GRANT_LABELS = [ddActionInclude, ddActionAuto] as const;
 
 export function hasAccessGrantLabels(labels: Record<string, string>): boolean {
   return ACCESS_GRANT_LABELS.some((key) => labels[key] !== undefined);

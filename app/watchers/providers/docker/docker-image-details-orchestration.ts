@@ -39,6 +39,8 @@ import {
 } from './docker-helpers.js';
 import { isLocallyBuiltImage } from './docker-image-origin.js';
 import { normalizeContainer } from './image-comparison.js';
+import { ACCESS_GRANT_LABELS } from './image-label-provenance.js';
+import { ddActionAuto } from './label.js';
 import {
   areRuntimeDetailsEqual,
   getRuntimeDetailsFromContainerSummary,
@@ -46,6 +48,7 @@ import {
   mergeRuntimeDetails,
   normalizeRuntimeDetails,
 } from './runtime-details.js';
+import { resolveTriggerLabelValuesPure } from './trigger-label-resolution.js';
 import { applyDockerDeclarativeUpdatePolicy } from './update-policy.js';
 
 export interface ContainerLabelOverrides {
@@ -564,6 +567,42 @@ function getDependencyFields(
   };
 }
 
+type AccessGrantFields = Pick<
+  Container,
+  'actionTriggerInclude' | 'actionTriggerAuto' | 'triggerInclude'
+>;
+
+/**
+ * Re-derive the update grants (dd.action.include / dd.action.auto, and the
+ * triggerInclude mirror of the former) from the labels this pass read. Those
+ * labels already have image-inherited grants removed, so a record stored before
+ * that filter existed loses a grant it inherited from the image. The labels
+ * come back with the fields because the store refills a missing
+ * actionTriggerAuto from the stored labels, which would bring the grant back.
+ */
+function refreshStoredAccessGrants(
+  containerInStore: Container,
+  labels: Record<string, string>,
+): Partial<Container> {
+  const resolvedInclude = resolveTriggerLabelValuesPure(labels, 'include');
+  const resolvedGrants: AccessGrantFields = {
+    actionTriggerInclude: resolvedInclude.action,
+    actionTriggerAuto: labels[ddActionAuto],
+    triggerInclude: resolvedInclude.mirror,
+  };
+  const storedLabels = containerInStore.labels;
+  const grantsChanged =
+    resolvedGrants.actionTriggerInclude !== containerInStore.actionTriggerInclude ||
+    resolvedGrants.actionTriggerAuto !== containerInStore.actionTriggerAuto ||
+    resolvedGrants.triggerInclude !== containerInStore.triggerInclude;
+  const storedLabelsDiffer = ACCESS_GRANT_LABELS.some((key) => storedLabels?.[key] !== labels[key]);
+  if (!grantsChanged && !storedLabelsDiffer) {
+    return {};
+  }
+  Object.assign(containerInStore, resolvedGrants, { labels });
+  return { ...resolvedGrants, labels };
+}
+
 async function refreshContainerAlreadyInStore(context: RefreshContainerAlreadyInStoreContext) {
   const {
     watcher,
@@ -602,6 +641,7 @@ async function refreshContainerAlreadyInStore(context: RefreshContainerAlreadyIn
     watcher.configuration,
     { logger: watcher.log, containerName: dockerContainerName },
   );
+  const accessGrantPatch = refreshStoredAccessGrants(containerInStore, container.Labels || {});
   const dependenciesBeforeRefresh = getDependencyFields(containerInStore);
   await applyContainerDependsOn(
     containerInStore,
@@ -681,6 +721,7 @@ async function refreshContainerAlreadyInStore(context: RefreshContainerAlreadyIn
   if (dependenciesChanged) {
     Object.assign(runtimeObservationPatch, dependenciesAfterRefresh);
   }
+  Object.assign(runtimeObservationPatch, accessGrantPatch);
   // The patch carries observed label-derived values, so it updates the declared layer
   // of the label-owned fields and leaves any override in force.
   const persisted =
