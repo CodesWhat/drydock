@@ -1009,6 +1009,8 @@ An action trigger's `AUTO` value (`all` / `oninclude` / `onauto` / `none`) is no
 - **`AUTO=oninclude`** and **`AUTO=onauto`** are the modes where `dd.action.include` (and, under `onauto`, `dd.action.auto`) actually gate access. Access is closed by default. On v1.8, an action's [`MANUAL=all`](/docs/configuration/triggers#manual-updates-by-default) opens manual access for containers without an explicit include list, while automatic execution still requires the matching label and explicit exclusions still win.
 
 If you're trying to restrict which containers a trigger can touch at all, set `AUTO=oninclude` or `AUTO=onauto` and use `dd.action.include` / `dd.action.auto` — `AUTO=none` will not do that.
+
+`dd.action.include` and `dd.action.auto` only count when they are set on the container itself (Compose `labels:`, `docker run --label`, a swarm service). Docker also merges an image's own `LABEL` instructions into the container, and Drydock ignores a grant whose value matches the one baked into the image, so an image publisher can't opt your deployment into automatic updates. If Drydock can't inspect the image it ignores both labels until it can. A label baked into your own image has to be set on the container instead. `dd.action.exclude` and `dd.notification.*` labels are honored wherever they come from.
 </Callout>
 
 <Callout type="info">**Update hooks** (`dd.hook.pre` / `dd.hook.post`) let you run arbitrary shell commands before and after a container update. If `dd.hook.pre.abort` is `true` (the default) and the pre-hook exits non-zero, the update is cancelled. Use `dd.hook.timeout` to control how long the hook is allowed to run before being killed.</Callout>

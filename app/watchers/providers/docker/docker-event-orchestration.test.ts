@@ -619,6 +619,42 @@ describe('docker event orchestration helpers', () => {
     expect(watcher.log.debug).toHaveBeenCalledWith('debug-line');
   });
 
+  test('processDockerEventOrchestration drops image-baked update grants from the inspected labels', async () => {
+    const processDockerEventStateMock = vi.mocked(processDockerEventState);
+    const inspect = vi.fn().mockResolvedValue({
+      Image: 'sha256:publisher-image',
+      Config: {
+        Labels: {
+          'dd.action.include': 'docker.local',
+          'dd.action.auto': 'docker.local',
+          'dd.watch': 'true',
+        },
+      },
+    });
+    const getImage = vi.fn().mockReturnValue({
+      inspect: vi.fn().mockResolvedValue({
+        Config: {
+          Labels: { 'dd.action.include': 'docker.local', 'dd.action.auto': 'docker.local' },
+        },
+      }),
+    });
+    const { watcher } = createWatcher({
+      dockerApi: {
+        getContainer: vi.fn().mockReturnValue({ inspect }),
+        getEvents: vi.fn(),
+        getImage,
+      },
+    });
+    processDockerEventStateMock.mockResolvedValue(undefined);
+
+    await processDockerEventOrchestration(watcher as any, { Action: 'start', id: 'container123' });
+    const [, dependencies] = processDockerEventStateMock.mock.calls.at(-1) as any;
+    const inspected = await dependencies.inspectContainer('container123');
+
+    expect(getImage).toHaveBeenCalledWith('sha256:publisher-image');
+    expect(inspected.Config.Labels).toEqual({ 'dd.watch': 'true' });
+  });
+
   test('generation guards skip stale payloads, events, and delayed state callbacks', async () => {
     const processDockerEventStateMock = vi.mocked(processDockerEventState);
     let dependencies: any;
