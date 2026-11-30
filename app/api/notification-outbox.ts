@@ -5,17 +5,19 @@ import type {
   NotificationOutboxEntry,
   NotificationOutboxEntryStatus,
 } from '../model/notification-outbox.js';
+import * as registry from '../registry/index.js';
 import {
   findAllOutboxEntries,
   getOutboxEntry,
   removeOutboxEntry,
   requeueDeadLetterEntry,
 } from '../store/notification-outbox.js';
+import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
 import { scrubAuthorizationHeaderValues } from '../util/auth-redaction.js';
 import { recordAuditEvent } from './audit-events.js';
 import { sendErrorResponse } from './error-response.js';
 import { sanitizeApiError } from './helpers.js';
-import { scoped } from './route-scopes.js';
+import { enforceApiKeyScope, scoped } from './route-scopes.js';
 
 const router = express.Router();
 
@@ -194,9 +196,30 @@ function getOutboxEntries(req: Request, res: Response) {
   }
 }
 
+/**
+ * Whether replaying this entry would run an action trigger (command, docker,
+ * dockercompose, portainer) rather than send a notification. An entry whose
+ * trigger is no longer registered is treated as an action: its type can't be
+ * confirmed, and the scope check should fail closed.
+ */
+function isActionOutboxEntry(entry: NotificationOutboxEntry): boolean {
+  const triggers = registry.getState().trigger as Record<string, { type?: unknown }> | undefined;
+  const type = triggers?.[entry.triggerId]?.type;
+  return typeof type !== 'string' || getTriggerCategoryForType(type) === 'action';
+}
+
 function retryOutboxEntry(req: Request<{ id: string }>, res: Response) {
   try {
     const { id } = req.params;
+    // Retrying re-runs the trigger, and the route's `triggers:test` scope only
+    // covers notification providers. Re-running an action takes the same scope
+    // as running it directly (`containers:update`).
+    const existing = getOutboxEntry(id);
+    if (existing && isActionOutboxEntry(existing)) {
+      if (!enforceApiKeyScope(req, res, 'containers:update')) {
+        return;
+      }
+    }
     const requeued = requeueDeadLetterEntry(id);
     if (!requeued) {
       sendErrorResponse(res, 404, 'Outbox entry not found or not in dead-letter status');

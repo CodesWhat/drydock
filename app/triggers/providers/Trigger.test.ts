@@ -6175,6 +6175,83 @@ test('handleSecurityAlertEvent should enqueue an outbox entry when trigger fails
   );
 });
 
+test.each(['command', 'docker', 'dockercompose', 'portainer'])(
+  'a failing %s action trigger is never queued in the notification outbox',
+  async (type) => {
+    const { enqueueOutboxEntry } = await import('../../store/notification-outbox.js');
+    (enqueueOutboxEntry as unknown as { mockClear: () => void }).mockClear();
+    trigger.type = type;
+    trigger.name = 'update';
+    const container = {
+      id: 'c-outbox-action',
+      watcher: 'local',
+      name: 'container1',
+      updateAvailable: true,
+      updateKind: { kind: 'tag', semverDiff: 'major' },
+    };
+    const triggerSpy = vi.spyOn(trigger, 'trigger').mockRejectedValue(new Error('action failed'));
+
+    // Drive the optimistic dispatch directly: the docker, dockercompose and
+    // portainer types never reach it from a lifecycle event, so only a direct
+    // call proves the enqueue guard holds for every action type.
+    (trigger as any).dispatchToTriggerOptimistically('update-available', container);
+    for (let i = 0; i < 6; i += 1) {
+      await Promise.resolve();
+    }
+
+    expect(triggerSpy).toHaveBeenCalledWith(container);
+    expect(enqueueOutboxEntry).not.toHaveBeenCalled();
+  },
+);
+
+test('a failing command action trigger is never queued when reached through the update-applied lifecycle', async () => {
+  const { enqueueOutboxEntry } = await import('../../store/notification-outbox.js');
+  (enqueueOutboxEntry as unknown as { mockClear: () => void }).mockClear();
+  trigger.type = 'command';
+  trigger.name = 'update';
+  const container = {
+    id: 'c-outbox-action',
+    watcher: 'local',
+    name: 'container1',
+    updateAvailable: true,
+    updateKind: { kind: 'tag', semverDiff: 'major' },
+  };
+  storeContainer.getContainers.mockReturnValue([container]);
+  const triggerSpy = vi.spyOn(trigger, 'trigger').mockRejectedValue(new Error('command exited 1'));
+
+  await trigger.handleContainerUpdateAppliedEvent('local_container1');
+  for (let i = 0; i < 6; i += 1) {
+    await Promise.resolve();
+  }
+
+  expect(triggerSpy).toHaveBeenCalled();
+  expect(enqueueOutboxEntry).not.toHaveBeenCalled();
+});
+
+test.each(['command', 'docker', 'dockercompose', 'portainer'])(
+  'dispatchOutboxEntry refuses to replay a %s action trigger from a stale outbox entry',
+  async (type) => {
+    trigger.type = type;
+    const triggerSpy = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+    await expect(
+      trigger.dispatchOutboxEntry({
+        id: 'entry-action',
+        eventName: 'update-applied',
+        payload: { container: { id: 'c-1', name: 'web', watcher: 'local' } },
+        triggerId: trigger.getId(),
+        attempts: 0,
+        maxAttempts: 5,
+        nextAttemptAt: new Date().toISOString(),
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      }),
+    ).rejects.toThrow(/action trigger/);
+
+    expect(triggerSpy).not.toHaveBeenCalled();
+  },
+);
+
 test('dispatchOutboxEntry delegates to trigger() with the payload container', async () => {
   const triggerSpy = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
   const container = { id: 'c-1', name: 'web', watcher: 'local' };

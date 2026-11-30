@@ -89,6 +89,8 @@ Some routes aren't reachable with a key at any scope, because they only make sen
 
 `POST /api/v1/containers/:id/triggers/:type/:name`, `POST /api/v1/actions/:type/:name`, `POST /api/v1/notification-triggers/:type/:name` and the deprecated `POST /api/v1/triggers/:type/:name` all resolve their scope from the trigger you name, along with their agent-qualified forms. An **action** provider (`docker`, `dockercompose`, `portainer`, `command`) does something to the host, so firing one needs `containers:update`. A **notification** provider only sends a message, so it needs `triggers:test`. `triggers:test` never reaches an action provider on either route.
 
+Retrying a queued notification with `POST /api/v1/notifications/outbox/:id/retry` follows the same rule. Retrying an entry whose trigger is an action provider, or is no longer registered, needs `containers:update` as well as `triggers:test`. Failed action runs are not queued in the outbox.
+
 The check runs before the container and agent lookups, so an unauthorized caller gets `403` whether or not the container exists and whichever agents are enrolled.
 
 ### The metrics endpoint

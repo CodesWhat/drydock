@@ -1647,6 +1647,13 @@ class Trigger<
           }
           this.log.debug(err);
           this.releaseEventDeliveryReservation(ruleId, container, reservationToken);
+          // The outbox replays notification intents. An action trigger (command,
+          // docker, ...) does something to the host, so a failed run is not
+          // queued: a retry would re-execute it without the scope or the
+          // admission checks the original dispatch went through.
+          if (this.getCategory() === 'action') {
+            return;
+          }
           enqueueOutboxEntry({
             eventName: ruleId,
             payload: { container },
@@ -1667,6 +1674,9 @@ class Trigger<
     const container = payload?.container;
     if (!container) {
       throw new Error(`Outbox entry ${entry.id} missing container payload`);
+    }
+    if (this.getCategory() === 'action') {
+      throw new Error(`Outbox entry ${entry.id} targets an action trigger and cannot be replayed`);
     }
     await this.trigger(container);
     this.clearSkip(container);
