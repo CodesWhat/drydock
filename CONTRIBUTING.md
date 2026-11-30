@@ -228,12 +228,12 @@ By contributing, you agree that your contributions will be licensed under the [M
 | 8 | `workflow-tests` | GitHub Actions workflow invariant tests | Fail |
 | 9 | `typecheck-ui` | TypeScript and Vue SFC script/template checks via `vue-tsc` | Fail |
 | 10 | `web-scripts-test` | Marketing/docs site script tests when site files change | Fail |
-| 11 | `coverage` | Sharded app+ui parallel vitest with configured TS and SFC thresholds | Fail |
+| 11 | `tests` | `vitest related` on the files changed since the push target's merge base, in the workspaces the branch touched, no coverage (CI runs the full suites with the thresholds on PRs to `main` and `dev/**`) | Fail |
 | 12 | `build` | Sharded app+ui parallel tsc/vite (no tests) | Fail |
 | 13 | `docker-build` | Optional Docker image build when `DD_LOCAL_DOCKER=1` | Fail |
 | 14 | `zizmor` | GitHub Actions security scanning when `.github/workflows/*.yml` changes; installation required | Fail |
 
-The `pre-commit` hook only runs `biome check --fix` and `biome format --write` on staged files — no tests. Coverage enforcement happens in the pre-push `coverage` step; on failure it writes `.coverage-gaps.json` with per-file metrics plus uncovered line numbers and branch ids parsed from `lcov.info`. This is an uncovered-source inventory; Vitest's configured aggregate thresholds determine failure, not the presence of an individual SFC in that report.
+The `pre-commit` hook only runs `biome check --fix` and `biome format --write` on staged files — no tests. Coverage enforcement happens in CI (`Quality: Test & Coverage`), not in the pre-push `tests` step. To check coverage locally, run `./scripts/pre-push-coverage.sh [app|ui|all]`; on failure it writes `.coverage-gaps.json` with per-file metrics plus uncovered line numbers and branch ids parsed from `lcov.info`. This is an uncovered-source inventory; Vitest's configured aggregate thresholds determine failure, not the presence of an individual SFC in that report.
 
 E2E Cucumber API/stream contracts and the dedicated Playwright browser tests are intentionally not part of the local pre-push hook; they run in CI on the same commit. Browser navigation and rendering assertions belong in Playwright, not Cucumber.
 

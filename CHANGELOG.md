@@ -131,6 +131,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 - A schemaVersion 1 manifest whose `v1Compatibility` is not a JSON object, or a manifest list whose `manifests` field is not an array, now fails with the documented registry errors instead of a raw `TypeError`.
 - Notification templates with arguments a string method rejects, such as `${container.name.repeat(-1)}`, now render as empty instead of throwing.
 
+- The pre-push hook no longer runs the full app and ui coverage suites. It runs `vitest related` on the files changed since the push target's merge base, only in the workspaces the branch touched (a `package.json` elsewhere in the diff no longer widens it, and files that guard tests read with `fs` instead of importing, like `Dockerfile`, `renovate.json`, `healthcheck.c`, `crowdin.yml`, the ui locales and the source trees the static checks scan, run those tests), and a package or test-config change in a workspace, or a deleted or renamed non-test file in it (`vitest related` can't find the importers of a module that no longer exists), runs that workspace's whole suite without coverage. CI still runs both full suites with the configured thresholds on every pull request to `main` or `dev/**` and every push to `main`, so the required `Quality: Test & Coverage` check is unchanged. `./scripts/pre-push-coverage.sh` is still there for a full local coverage run and the gap report.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
