@@ -17,15 +17,43 @@ export class ApprovedDigestMismatchError extends Error {
 type ApprovedDigestGuardContainer = Pick<Container, 'name' | 'image' | 'approvedDigest'> &
   Partial<Pick<Container, 'watcher' | 'agent'>>;
 
+/**
+ * Where to pull a digest-bound approval from. Pulling the mutable tag leaves the daemon to pick a
+ * platform entry from whatever index the tag points at, and its pick can differ from the one the
+ * approved digest came from. Pulling `repo@digest` removes the index from the decision; the tag is
+ * then pointed at that image so every later step that reads the tag sees the approved content.
+ * Undefined when there is nothing to bind: no approved digest, or an image reference that is
+ * already a digest or carries no tag to restore.
+ */
+export function approvedDigestPullTarget(
+  container: Pick<Container, 'approvedDigest'> | undefined,
+  newImage: string,
+): { pullReference: string; repo: string; tag: string } | undefined {
+  const approved = container?.approvedDigest;
+  if (!approved || !isImmutableDigest(approved.digest) || newImage.includes('@')) {
+    return undefined;
+  }
+  const tagSeparator = newImage.lastIndexOf(':');
+  if (tagSeparator <= newImage.lastIndexOf('/') || tagSeparator === newImage.length - 1) {
+    return undefined;
+  }
+  const repo = newImage.slice(0, tagSeparator);
+  return {
+    pullReference: `${repo}@${approved.digest}`,
+    repo,
+    tag: newImage.slice(tagSeparator + 1),
+  };
+}
+
 function pulledDigestOf(imageIdentity: string | undefined): string | undefined {
   const separatorIndex = imageIdentity?.lastIndexOf('@') ?? -1;
   return separatorIndex >= 0 ? imageIdentity?.slice(separatorIndex + 1) : undefined;
 }
 
 /**
- * An approval names one candidate digest, but the update pulls by tag, so a publisher who moves
- * the tag between the approval and the pull would get different content installed than the
- * operator saw. After the pull, require that the digest that arrived is the approved one. A
+ * An approval names one candidate digest. The pull fetches that digest (see
+ * `approvedDigestPullTarget`), and this is the backstop: require that the digest that arrived is
+ * the approved one, so a pull that fell back to the mutable tag cannot install other content. A
  * moved tag, or a pull that cannot be tied to a digest at all, aborts this install and is
  * audited; the next watch cycle offers the new candidate for its own approval.
  *
@@ -43,14 +71,9 @@ export function assertApprovedDigest(
     return;
   }
   const pulled = pulledDigestOf(imageIdentity);
-  // A pull by tag records the manifest list's digest locally when the image is multi-arch, and
-  // the platform manifest's when it is not. Either is the content that was approved; anything
-  // else, including an index digest this candidate never had, is a retag.
-  if (
-    pulled !== undefined &&
-    (pulled === approved.digest ||
-      (isImmutableDigest(approved.indexDigest) && pulled === approved.indexDigest))
-  ) {
+  // The pull names the approved digest, so the daemon records exactly that one. A manifest list
+  // digest is not accepted: it says nothing about which platform entry the daemon installed.
+  if (pulled !== undefined && pulled === approved.digest) {
     return;
   }
   const detail = pulled

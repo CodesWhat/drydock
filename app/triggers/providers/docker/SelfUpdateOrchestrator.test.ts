@@ -477,12 +477,17 @@ describe('SelfUpdateOrchestrator', () => {
       },
     });
 
-    await expect(orchestrator.execute(context, createContainer(), log, 'op-123')).resolves.toBe(
-      true,
-    );
+    const container = createContainer();
+    await expect(orchestrator.execute(context, container, log, 'op-123')).resolves.toBe(true);
 
     expect(insertContainerImageBackup).toHaveBeenCalled();
-    expect(pullImage).toHaveBeenCalledWith(context.dockerApi, context.auth, context.newImage, log);
+    expect(pullImage).toHaveBeenCalledWith(
+      context.dockerApi,
+      context.auth,
+      context.newImage,
+      log,
+      container,
+    );
     expect(getCloneRuntimeConfigOptions).toHaveBeenCalledWith(
       context.dockerApi,
       context.currentContainerSpec,

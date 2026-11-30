@@ -118,7 +118,7 @@ describe('approved digest guard', () => {
     ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${PULLED_DIGEST}` });
   });
 
-  test('binds a multi-arch approval against the manifest list digest a tag pull records', async () => {
+  test('refuses a multi-arch approval when the pull recorded only the manifest list digest', async () => {
     mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
     const dockerApi = createImageApi({
       Id: LOCAL_IMAGE_ID,
@@ -134,7 +134,7 @@ describe('approved digest guard', () => {
         }),
         createLogContainer(),
       ),
-    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${UNRELATED_DIGEST}` });
+    ).rejects.toThrow(/approved/i);
   });
 
   test('leaves an intentionally tag-only approval free to follow the tag', async () => {

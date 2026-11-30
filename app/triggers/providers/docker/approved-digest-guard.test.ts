@@ -1,7 +1,11 @@
 const mocks = vi.hoisted(() => ({ insertAudit: vi.fn() }));
 vi.mock('../../../store/audit.js', () => ({ insertAudit: mocks.insertAudit }));
 
-import { ApprovedDigestMismatchError, assertApprovedDigest } from './approved-digest-guard.js';
+import {
+  ApprovedDigestMismatchError,
+  approvedDigestPullTarget,
+  assertApprovedDigest,
+} from './approved-digest-guard.js';
 
 const APPROVED = `sha256:${'a'.repeat(64)}`;
 const MOVED = `sha256:${'b'.repeat(64)}`;
@@ -53,10 +57,11 @@ describe('assertApprovedDigest', () => {
   describe('multi-arch approvals', () => {
     const multiArch = () => approved({ digest: APPROVED, indexDigest: INDEX });
 
-    test('accepts the manifest list digest a pull by tag records locally', () => {
+    test('rejects the manifest list digest, which proves nothing about the entry the daemon picked', () => {
       expect(() =>
         assertApprovedDigest(multiArch(), `registry/acme/web:2.0.0@${INDEX}`, false),
-      ).not.toThrow();
+      ).toThrow(ApprovedDigestMismatchError);
+      expect(mocks.insertAudit).toHaveBeenCalledTimes(1);
     });
 
     test('accepts the approved platform digest', () => {
@@ -68,12 +73,6 @@ describe('assertApprovedDigest', () => {
     test('rejects an index digest from an older candidate', () => {
       expect(() =>
         assertApprovedDigest(multiArch(), `registry/acme/web:2.0.0@${STALE_INDEX}`, false),
-      ).toThrow(ApprovedDigestMismatchError);
-    });
-
-    test('does not accept the index digest when the approval recorded none', () => {
-      expect(() =>
-        assertApprovedDigest(approved(), `registry/acme/web:2.0.0@${INDEX}`, false),
       ).toThrow(ApprovedDigestMismatchError);
     });
   });
@@ -102,5 +101,33 @@ describe('assertApprovedDigest', () => {
 
   test('does not apply without a container', () => {
     expect(() => assertApprovedDigest(undefined, `x@${MOVED}`, false)).not.toThrow();
+  });
+});
+
+describe('approvedDigestPullTarget', () => {
+  test('pulls a digest-bound approval by its digest and names the tag to restore', () => {
+    expect(approvedDigestPullTarget(approved(), 'registry/acme/web:2.0.0')).toEqual({
+      pullReference: `registry/acme/web@${APPROVED}`,
+      repo: 'registry/acme/web',
+      tag: '2.0.0',
+    });
+  });
+
+  test('keeps a registry port out of the tag split', () => {
+    expect(approvedDigestPullTarget(approved(), 'localhost:5000/acme/web:2.0.0')).toEqual({
+      pullReference: `localhost:5000/acme/web@${APPROVED}`,
+      repo: 'localhost:5000/acme/web',
+      tag: '2.0.0',
+    });
+    expect(approvedDigestPullTarget(approved(), 'localhost:5000/acme/web')).toBeUndefined();
+  });
+
+  test('leaves tag-only approvals, mutable refs, digest-pinned images and no container alone', () => {
+    expect(approvedDigestPullTarget(approved(undefined), 'acme/web:2.0.0')).toBeUndefined();
+    expect(
+      approvedDigestPullTarget(approved({ digest: '2.0.0' }), 'acme/web:2.0.0'),
+    ).toBeUndefined();
+    expect(approvedDigestPullTarget(approved(), `acme/web@${MOVED}`)).toBeUndefined();
+    expect(approvedDigestPullTarget(undefined, 'acme/web:2.0.0')).toBeUndefined();
   });
 });

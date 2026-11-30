@@ -50,7 +50,7 @@ import { sleep } from '../../../util/sleep.js';
 import { getDockerWatcherSourceKey } from '../../../watchers/providers/docker/container-init.js';
 import { runHook } from '../../hooks/HookRunner.js';
 import Trigger, { type TriggerConfiguration } from '../Trigger.js';
-import { assertApprovedDigest } from './approved-digest-guard.js';
+import { approvedDigestPullTarget, assertApprovedDigest } from './approved-digest-guard.js';
 import ContainerRuntimeConfigManager from './ContainerRuntimeConfigManager.js';
 import ContainerUpdateExecutor from './ContainerUpdateExecutor.js';
 import { syncComposeFileTag } from './compose-file-sync.js';
@@ -1085,10 +1085,13 @@ class Docker<
    * @param auth
    * @param newImage
    * @param logContainer
+   * @param container the container being updated; a digest-bound approval on it pulls by digest
    * @returns {Promise<void>}
    */
 
-  async pullImage(dockerApi, auth, newImage, logContainer) {
+  async pullImage(dockerApi, auth, newImage, logContainer, container?) {
+    const approvedTarget = approvedDigestPullTarget(container, newImage);
+    const pullReference = approvedTarget?.pullReference ?? newImage;
     const registryHost = normalizePullRegistryHost(newImage);
     const pullConcurrency = this.configuration.pullconcurrency ?? DEFAULT_PULL_CONCURRENCY;
     const pacing = getPullPacingState(registryHost);
@@ -1135,7 +1138,7 @@ class Docker<
         }, pullTimeout);
 
         void dockerApi
-          .pull(newImage, {
+          .pull(pullReference, {
             authconfig: auth,
             abortSignal: abortController.signal,
           })
@@ -1171,8 +1174,13 @@ class Docker<
             (error) => settle(error),
           );
       });
+      if (approvedTarget) {
+        await dockerApi
+          .getImage(approvedTarget.pullReference)
+          .tag({ repo: approvedTarget.repo, tag: approvedTarget.tag });
+      }
       reportPullSuccess(registryHost);
-      logContainer.info(`Image ${newImage} pulled with success`);
+      logContainer.info(`Image ${pullReference} pulled with success`);
     } catch (e: unknown) {
       const throttle = detectPullThrottle(e);
       if (throttle) {
@@ -2270,7 +2278,13 @@ class Docker<
   }
 
   async pullAndBindSpecialUpdateImage(context, container, logContainer) {
-    await this.pullImage(context.dockerApi, context.auth, context.newImage, logContainer);
+    await this.pullImage(
+      context.dockerApi,
+      context.auth,
+      context.newImage,
+      logContainer,
+      container,
+    );
     return this.bindPulledImageIdentity(
       context.dockerApi,
       context.newImage,
