@@ -39,7 +39,14 @@ function verifies(password, drydockHash) {
   return timingSafeEqual(derived, expected);
 }
 
-const KEYS = ['DD_QA_ADMIN_PASSWORD', 'DD_QA_ADMIN_HASH', 'DD_QA_TOTP_PASSWORD', 'DD_QA_TOTP_HASH'];
+const KEYS = [
+  'DD_QA_ADMIN_PASSWORD',
+  'DD_QA_ADMIN_HASH',
+  'DD_QA_TOTP_PASSWORD',
+  'DD_QA_TOTP_HASH',
+  'DD_QA_SESSION_SECRET',
+  'DD_QA_AGENT_SECRET',
+];
 
 test('two QA launches get different credentials', () => {
   const first = parseDotenv(generate('dotenv'));
