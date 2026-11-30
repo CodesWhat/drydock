@@ -80,7 +80,7 @@ A key holds one or more scopes. Every route is reachable at exactly one declared
 
 `admin` implies every scope **except** `api-keys:manage`. That one is always granted on its own, so an automation key with full administrative reach still can't mint itself a different key or revoke the key you'd use to shut it down.
 
-A key can't write the `auth` section of the [configuration file](/docs/configuration/config-file#api) either: `PUT /api/v1/config/auth` answers `403` with `details.reason` set to `api-key-auth-configuration`, because an account added there would outlive the key. Other sections stay within `admin`.
+A key can't write the `auth` section of the [configuration file](/docs/configuration/config-file#api) either: `PUT /api/v1/config/auth` answers `403` with `details.reason` set to `api-key-auth-configuration`, because an account added there would outlive the key. Nor can it write a command action or a scanner `command` there (`details.reason` of `api-key-command-configuration`), since a shell run as drydock could rewrite the `auth` section. Other sections stay within `admin`.
 
 Some routes aren't reachable with a key at any scope, because they only make sense for a signed-in human: the debug dump, the environment-variable reveal, the Portwing key registry, the webhook endpoints, and the self-update internals. Those return `403` with `This route is not reachable with an API key`.
 

@@ -1487,6 +1487,73 @@ describe('Config Router', () => {
         expect(res.status).toHaveBeenCalledWith(200);
       });
 
+      const COMMAND_REFUSAL = {
+        error:
+          'An API key cannot write a command action or a scanner command. Sign in with a user session and try again.',
+        details: { reason: 'api-key-command-configuration' },
+      };
+
+      // A command action runs `/bin/sh -c` with drydock's privileges, and a
+      // scanner `command` is an exec path: either one lets a key rewrite
+      // drydock.yml's auth section from the shell and keep a login after the key
+      // is gone. The check reads the flattened env keys the writer would produce,
+      // so every spelling that lands on one is refused.
+      test.each([
+        ['action', { command: { x: { cmd: 'id' } } }],
+        ['ACTION', { Command: { x: { cmd: 'id' } } }],
+        [' action ', { COMMAND: { x: { cmd: 'id' } } }],
+        ['action', { command_x: { cmd: 'id' } }],
+        ['action', { command: { x: { cmd: { _file: '/run/secrets/cmd' } } } }],
+        ['action', { docker: { ok: {} }, command: { x: { cmd: 'id' } } }],
+        ['security', { trivy: { command: '/tmp/evil' } }],
+        ['security', { grype: { command: '/tmp/evil' } }],
+        ['security', { cosign: { COMMAND: '/tmp/evil' } }],
+        ['security', { syft: { command: '/tmp/evil' } }],
+        ['security', { trivy_command: '/tmp/evil' }],
+      ])('cannot write %j with %j: 403 with the reason, nothing written or audited', async (section, body) => {
+        const res = await put(section, ADMIN_KEY, body);
+
+        expect(res.status).toHaveBeenCalledWith(403);
+        expect(res.json).toHaveBeenCalledWith(COMMAND_REFUSAL);
+        expect(mockWriteConfigurationSection).not.toHaveBeenCalled();
+        expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+        expect(
+          validateOpenApiJsonResponse({
+            path: '/api/v1/config/{section}',
+            method: 'put',
+            statusCode: '403',
+            payload: (res.json as any).mock.calls[0][0],
+          }),
+        ).toEqual({ valid: true, errors: [] });
+      });
+
+      test.each([
+        ['action', { docker: { local: { prune: 'true' } } }],
+        ['security', { scanner: 'trivy', trivy: { timeout: 30000 } }],
+        ['notification', { command: { x: { cmd: 'id' } } }],
+        ['action', { dockercompose: { x: { file: '/c.yml' } } }],
+      ])('still writes %j with %j', async (section, body) => {
+        const res = await put(section, ADMIN_KEY, body);
+
+        expect(mockWriteConfigurationSection).toHaveBeenCalledWith(section, body);
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      test('a body that does not flatten is left to the engine to answer', async () => {
+        const body = { command: ['not', 'a', 'mapping'] };
+        await put('action', ADMIN_KEY, body);
+
+        expect(mockWriteConfigurationSection).toHaveBeenCalledWith('action', body);
+      });
+
+      test('a user session can still write a command action', async () => {
+        const body = { command: { x: { cmd: 'id' } } };
+        const res = await put('action', { kind: 'session', username: 'scott' }, body);
+
+        expect(mockWriteConfigurationSection).toHaveBeenCalledWith('action', body);
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
       test('names that are not the auth section are left to the engine', async () => {
         const res = await put('auth_basic_eve', ADMIN_KEY);
 

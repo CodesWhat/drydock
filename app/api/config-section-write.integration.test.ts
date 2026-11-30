@@ -457,6 +457,27 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
       expectFileUntouched();
     });
 
+    // The same key could instead write a command action (a shell run as
+    // drydock) or a scanner command, and rewrite the auth section from there.
+    test.each([
+      ['action', { command: { x: { cmd: 'id' } } }],
+      ['ACTION', { Command: { x: { cmd: 'id' } } }],
+      ['security', { trivy: { command: '/tmp/evil' } }],
+      ['security', { cosign_command: '/tmp/evil' }],
+    ])('is refused %j with %j and the file stays byte-identical', async (name, body) => {
+      const response = await put(name, body, adminKey);
+
+      expect(response.status).toBe(403);
+      expect(response.body).toStrictEqual({
+        error:
+          'An API key cannot write a command action or a scanner command. Sign in with a user session and try again.',
+        details: { reason: 'api-key-command-configuration' },
+      });
+      expectContract('403', response.body);
+      expect(audit).not.toHaveBeenCalled();
+      expectFileUntouched();
+    });
+
     test('still writes an ordinary section', async () => {
       const response = await put('notification', NEW_HOOK, adminKey);
 
