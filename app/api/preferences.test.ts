@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
 import { createMockResponse } from '../test/helpers.js';
+import { readWorkspaceFile } from '../test/workspace-file.js';
 import { openApiPaths } from './openapi/paths/index.js';
 import { validateOpenApiJsonResponse } from './openapi-contract.js';
 
@@ -170,10 +170,7 @@ describe('preferences router', () => {
   });
 
   it('keeps server, client, and OpenAPI preference API versions in lockstep', () => {
-    const clientSource = readFileSync(
-      new URL('../../ui/src/preferences/index.ts', import.meta.url),
-      'utf8',
-    );
+    const clientSource = readWorkspaceFile(import.meta.url, 'ui/src/preferences/index.ts');
     const clientVersion = Number(clientSource.match(/PREFERENCES_API_VERSION\s*=\s*(\d+)/)?.[1]);
     const patch = openApiPaths['/api/v1/preferences'].patch;
     const requestSchema = patch.requestBody.content['application/json'].schema;

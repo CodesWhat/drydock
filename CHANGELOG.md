@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Build maintenance
+
+- Monthly mutation testing works again: 23 of its 27 shards failed the initial test run (`process.umask()` assertion in a worker thread, tests reading sibling-workspace files, the no-raw-text scan tripping on Stryker's instrumentation placeholder, and one shard hitting the 5 minute dry-run limit). The aggregate job now reports shards run / total and fails when more than 2 shards are missing or no reports exist.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

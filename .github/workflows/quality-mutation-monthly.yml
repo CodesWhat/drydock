@@ -280,7 +280,8 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     environment: mutation
-    continue-on-error: true
+    # No continue-on-error here: the shards are advisory, but this job is the one that says
+    # whether enough of them actually ran. Failing it is how a broken matrix gets noticed.
     env:
       STRYKER_DASHBOARD_API_KEY: ${{ secrets.STRYKER_DASHBOARD_API_KEY }}
 
@@ -350,13 +351,14 @@ jobs:
 
       - name: Aggregate shard scores
         run: |
-          # --allow-missing: a single crashed/flaky shard must not block the
-          # dashboard publish for a whole month. Partial data still publishes;
-          # the summary records how many shards were missing.
+          # --max-missing 2: one or two crashed/flaky shards must not block the
+          # dashboard publish for a whole month. Partial data still publishes and
+          # the summary states shards run / shards total. More than 2 missing, or
+          # no reports at all, fails this job.
           node scripts/aggregate-stryker-score.mjs \
             --input artifacts/mutation \
             --expected-count 27 \
-            --allow-missing \
+            --max-missing 2 \
             --summary-out artifacts/aggregate/summary.json \
             --score-out artifacts/aggregate/mutation-score.json
 

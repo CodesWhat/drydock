@@ -82,6 +82,24 @@ test('mutation workflow runs monthly with 27 logical slices and aggregate count 
   )?.run;
 
   expect(aggregateRunScript).toContain('--expected-count 27');
+  expect(aggregateRunScript).toContain('--max-missing 2');
+  expect(aggregateRunScript).not.toContain('--allow-missing');
+});
+
+test('mutation aggregate job fails loudly instead of masking missing shards', () => {
+  const workflow = loadWorkflow(workflowPath);
+
+  // Shards stay advisory, but the aggregate job must not be continue-on-error: it is the check
+  // that fails when more than 2 shards are missing or no reports exist.
+  expect(workflow.jobs?.stryker?.['continue-on-error']).toBe(true);
+  expect(workflow.jobs?.aggregate?.['continue-on-error']).toBeUndefined();
+
+  const aggregateSteps = workflow.jobs?.aggregate?.steps ?? [];
+  const aggregateStep = aggregateSteps.find((step) => step.name === 'Aggregate shard scores');
+  expect(aggregateStep?.['continue-on-error']).toBeUndefined();
+
+  const summarizeStep = aggregateSteps.find((step) => step.name === 'Summarize aggregate score');
+  expect(summarizeStep?.if).toBe('always()');
 });
 
 test('mutation aggregate job verifies downloaded artifact layout before merging', () => {
