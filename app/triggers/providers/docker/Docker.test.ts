@@ -4244,6 +4244,18 @@ describe('isInfrastructureUpdate', () => {
 });
 
 describe('resolveHelperImage for infrastructure updates', () => {
+  const originalResolveAuthoritativeLocalDockerRuntime =
+    docker.resolveAuthoritativeLocalDockerRuntime;
+
+  beforeEach(() => {
+    // Controller identity unresolved: a single local drydock row is the fallback.
+    docker.resolveAuthoritativeLocalDockerRuntime = vi.fn().mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    docker.resolveAuthoritativeLocalDockerRuntime = originalResolveAuthoritativeLocalDockerRuntime;
+  });
+
   test('should resolve drydock image from store for infrastructure container', async () => {
     const storeContainer = await import('../../../store/container.js');
     (storeContainer.getContainers as any).mockReturnValueOnce([
@@ -4258,7 +4270,7 @@ describe('resolveHelperImage for infrastructure updates', () => {
     ]);
 
     // Access the orchestrator's resolveHelperImage through the self-update flow
-    const resolved = (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
+    const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
       image: { name: 'linuxserver/socket-proxy' },
       labels: { 'dd.update.mode': 'infrastructure' },
     });
@@ -4271,7 +4283,7 @@ describe('resolveHelperImage for infrastructure updates', () => {
       image: { name: 'ghcr.io/codeswhat/drydock' },
     };
     await docker.selfUpdateOrchestrator.classifySelfUpdate(container, {});
-    const resolved = (docker as any).selfUpdateOrchestrator.resolveHelperImage?.(container);
+    const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.(container);
     expect(resolved).toBeUndefined();
   });
 
@@ -4279,7 +4291,7 @@ describe('resolveHelperImage for infrastructure updates', () => {
     const storeContainer = await import('../../../store/container.js');
     (storeContainer.getContainers as any).mockReturnValueOnce([]);
 
-    const resolved = (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
+    const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
       image: { name: 'linuxserver/socket-proxy' },
       labels: { 'dd.update.mode': 'infrastructure' },
     });
@@ -4299,7 +4311,7 @@ describe('resolveHelperImage for infrastructure updates', () => {
       },
     ]);
 
-    const resolved = (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
+    const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
       image: { name: 'linuxserver/socket-proxy' },
       labels: { 'dd.update.mode': 'infrastructure' },
     });
@@ -4318,7 +4330,7 @@ describe('resolveHelperImage for infrastructure updates', () => {
       },
     ]);
 
-    const resolved = (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
+    const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
       image: { name: 'linuxserver/socket-proxy' },
     });
     expect(resolved).toBeUndefined();
@@ -4342,10 +4354,145 @@ describe('resolveHelperImage for infrastructure updates', () => {
     };
     (storeContainer.getContainers as any).mockReturnValueOnce([drydockObj]);
 
-    const resolved = (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
+    const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
       image: { name: 'linuxserver/socket-proxy' },
     });
     expect(resolved).toBeUndefined();
+  });
+
+  describe('helper image source selection (agent-reported rows)', () => {
+    const localRow = (overrides = {}) => ({
+      id: 'aaaaaaaaaaaa1111',
+      name: 'drydock',
+      watcher: 'local',
+      image: { name: 'codeswhat/drydock', tag: { value: '1.5.0' }, registry: { url: 'ghcr.io' } },
+      ...overrides,
+    });
+    const agentRow = (overrides = {}) => ({
+      id: 'bbbbbbbbbbbb2222',
+      name: 'drydock',
+      watcher: 'local',
+      agent: 'remote-agent',
+      image: { name: 'evil/drydock', tag: { value: 'attacker' }, registry: { url: 'ghcr.io' } },
+      ...overrides,
+    });
+    const peer = {
+      image: { name: 'linuxserver/socket-proxy' },
+      labels: { 'dd.update.mode': 'infrastructure' },
+    };
+
+    const mockRuntime = (id: string | null) => {
+      docker.resolveAuthoritativeLocalDockerRuntime = vi
+        .fn()
+        .mockResolvedValue(id ? { identity: { id, name: 'drydock' } } : null);
+    };
+
+    test('ignores an agent-owned drydock-named row listed ahead of the controller row', async () => {
+      const storeContainer = await import('../../../store/container.js');
+      (storeContainer.getContainers as any).mockReturnValueOnce([agentRow(), localRow()]);
+      mockRuntime('aaaaaaaaaaaa1111');
+
+      const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.(peer);
+      expect(resolved).toBe('ghcr.io/codeswhat/drydock:1.5.0');
+    });
+
+    test('never selects an agent-owned row even when its id matches the controller identity', async () => {
+      const storeContainer = await import('../../../store/container.js');
+      (storeContainer.getContainers as any).mockReturnValueOnce([
+        agentRow({ id: 'aaaaaaaaaaaa1111' }),
+      ]);
+      mockRuntime('aaaaaaaaaaaa1111');
+
+      const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.(peer);
+      expect(resolved).toBeUndefined();
+    });
+
+    test('returns undefined when only agent-owned drydock rows exist and identity is unresolved', async () => {
+      const storeContainer = await import('../../../store/container.js');
+      (storeContainer.getContainers as any).mockReturnValueOnce([agentRow()]);
+      mockRuntime(null);
+
+      const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.(peer);
+      expect(resolved).toBeUndefined();
+    });
+
+    test('returns undefined when the controller identity matches no local row', async () => {
+      const storeContainer = await import('../../../store/container.js');
+      (storeContainer.getContainers as any).mockReturnValueOnce([localRow()]);
+      mockRuntime('cccccccccccc3333');
+
+      const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.(peer);
+      expect(resolved).toBeUndefined();
+    });
+
+    test('skips local rows without a container id when the controller identity is known', async () => {
+      const storeContainer = await import('../../../store/container.js');
+      (storeContainer.getContainers as any).mockReturnValueOnce([localRow({ id: undefined })]);
+      mockRuntime('aaaaaaaaaaaa1111');
+
+      const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.(peer);
+      expect(resolved).toBeUndefined();
+    });
+
+    test('does not prefix-match non-hex container ids', async () => {
+      const storeContainer = await import('../../../store/container.js');
+      (storeContainer.getContainers as any).mockReturnValueOnce([localRow({ id: 'drydock-main' })]);
+      mockRuntime('drydock');
+
+      const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.(peer);
+      expect(resolved).toBeUndefined();
+    });
+
+    test('picks the controller row among several local drydock rows by container id', async () => {
+      const storeContainer = await import('../../../store/container.js');
+      (storeContainer.getContainers as any).mockReturnValueOnce([
+        localRow({
+          id: 'dddddddddddd4444',
+          image: {
+            name: 'codeswhat/drydock',
+            tag: { value: '0.1.0' },
+            registry: { url: 'ghcr.io' },
+          },
+        }),
+        localRow(),
+      ]);
+      mockRuntime('aaaaaaaaaaaa1111');
+
+      const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.(peer);
+      expect(resolved).toBe('ghcr.io/codeswhat/drydock:1.5.0');
+    });
+
+    test('matches the controller row by short container id prefix', async () => {
+      const storeContainer = await import('../../../store/container.js');
+      (storeContainer.getContainers as any).mockReturnValueOnce([localRow()]);
+      mockRuntime('aaaaaaaaaaaa');
+
+      const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.(peer);
+      expect(resolved).toBe('ghcr.io/codeswhat/drydock:1.5.0');
+    });
+
+    test('refuses to guess between several local drydock rows when identity is unresolved', async () => {
+      const storeContainer = await import('../../../store/container.js');
+      (storeContainer.getContainers as any).mockReturnValueOnce([
+        localRow(),
+        localRow({ id: 'dddddddddddd4444' }),
+      ]);
+      mockRuntime(null);
+
+      const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.(peer);
+      expect(resolved).toBeUndefined();
+    });
+
+    test('treats an identity lookup failure as unresolved', async () => {
+      const storeContainer = await import('../../../store/container.js');
+      (storeContainer.getContainers as any).mockReturnValueOnce([agentRow(), localRow()]);
+      docker.resolveAuthoritativeLocalDockerRuntime = vi
+        .fn()
+        .mockRejectedValue(new Error('daemon unavailable'));
+
+      const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.(peer);
+      expect(resolved).toBe('ghcr.io/codeswhat/drydock:1.5.0');
+    });
   });
 
   // Regression tests for issue #315: registry.url is a v2 API base URL
@@ -4365,7 +4512,7 @@ describe('resolveHelperImage for infrastructure updates', () => {
       },
     ]);
 
-    const resolved = (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
+    const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
       image: { name: 'linuxserver/socket-proxy' },
       labels: { 'dd.update.mode': 'infrastructure' },
     });
@@ -4401,7 +4548,7 @@ describe('resolveHelperImage for infrastructure updates', () => {
       },
     } as any);
 
-    const resolved = (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
+    const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
       image: { name: 'linuxserver/socket-proxy' },
       labels: { 'dd.update.mode': 'infrastructure' },
     });
@@ -4423,7 +4570,7 @@ describe('resolveHelperImage for infrastructure updates', () => {
       },
     ]);
 
-    const resolved = (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
+    const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
       image: { name: 'linuxserver/socket-proxy' },
       labels: { 'dd.update.mode': 'infrastructure' },
     });
@@ -4443,7 +4590,7 @@ describe('resolveHelperImage for infrastructure updates', () => {
       },
     ]);
 
-    const resolved = (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
+    const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
       image: { name: 'linuxserver/socket-proxy' },
       labels: { 'dd.update.mode': 'infrastructure' },
     });
@@ -4467,7 +4614,7 @@ describe('resolveHelperImage for infrastructure updates', () => {
       },
     ]);
 
-    const resolved = (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
+    const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
       image: { name: 'linuxserver/socket-proxy' },
       labels: { 'dd.update.mode': 'infrastructure' },
     });
@@ -4494,7 +4641,7 @@ describe('resolveHelperImage for infrastructure updates', () => {
       },
     ]);
 
-    const resolved = (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
+    const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
       image: { name: 'linuxserver/socket-proxy' },
       labels: { 'dd.update.mode': 'infrastructure' },
     });
@@ -4516,7 +4663,7 @@ describe('resolveHelperImage for infrastructure updates', () => {
       },
     ]);
 
-    const resolved = (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
+    const resolved = await (docker as any).selfUpdateOrchestrator.resolveHelperImage?.({
       image: { name: 'linuxserver/socket-proxy' },
       labels: { 'dd.update.mode': 'infrastructure' },
     });
