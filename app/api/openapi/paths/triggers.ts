@@ -52,8 +52,7 @@ export const triggerPaths = {
           'application/json': {
             schema: {
               type: 'object',
-              description:
-                'Actions and CI dispatch triggers read only id and operationId and run on the stored container. Notification triggers render a bounded simulated container; unknown keys such as labels are dropped.',
+              description: 'Container payload used by trigger implementation',
               additionalProperties: true,
             },
           },

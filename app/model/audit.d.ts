@@ -18,10 +18,6 @@ export interface AuditEntry {
     | 'scanner-asset-warm-failed'
     | 'agent-disconnect'
     | 'container-unhealthy'
-    | 'container-stopped'
-    | 'container-exited'
-    | 'container-oom-killed'
-    | 'container-restart-loop'
     | 'maturity-cleared'
     | 'container-added'
     | 'container-removed'
@@ -55,7 +51,6 @@ export interface AuditEntry {
     | 'config-reloaded'
     | 'config-written'
     | 'auto-update-blocked'
-    | 'security-fast-lane'
     | 'update-policy-override-set'
     | 'update-policy-override-cleared'
     | 'label-override-set'
@@ -69,16 +64,7 @@ export interface AuditEntry {
     | 'api-key-created'
     | 'api-key-revoked'
     | 'api-key-auth-failed'
-    | 'image-prune'
-    | 'cleanup'
-    | 'notification-silence-set'
-    | 'notification-silence-cleared'
-    | 'settings-updated'
-    | 'notification-rule-updated'
-    | 'notification-outbox-updated'
-    | 'operation-cancelled'
-    | 'agent-key-changed'
-    | 'auth-denied';
+    | 'image-prune';
   containerName: string;
   containerIdentityKey?: string;
   containerImage?: string;
@@ -89,8 +75,4 @@ export interface AuditEntry {
   triggerName?: string;
   status: 'success' | 'error' | 'info';
   details?: string;
-  /** Who caused the event. Absent for the system (schedulers, auto-updates, agents). */
-  actor?: string;
-  /** The role the actor held at the time. Absent for the system, API keys and rows written before roles. */
-  actorRole?: string;
 }

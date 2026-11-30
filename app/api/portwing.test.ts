@@ -5,39 +5,33 @@ import { generateKeyPairSync } from 'node:crypto';
 import { createMockRequest, createMockResponse } from '../test/helpers.js';
 
 // Route handlers and mocks all hoisted so they are available before imports
-const {
-  capturedHandlers,
-  mockAgentKeys,
-  mockSendErrorResponse,
-  mockDisconnectByKeyId,
-  mockRecordAuditEvent,
-} = vi.hoisted(() => {
-  const handlers: {
-    getKeys?: (req: unknown, res: unknown) => void;
-    postKeys?: (req: unknown, res: unknown) => void;
-    deleteKey?: (req: unknown, res: unknown) => void;
-  } = {};
+const { capturedHandlers, mockAgentKeys, mockSendErrorResponse, mockDisconnectByKeyId } =
+  vi.hoisted(() => {
+    const handlers: {
+      getKeys?: (req: unknown, res: unknown) => void;
+      postKeys?: (req: unknown, res: unknown) => void;
+      deleteKey?: (req: unknown, res: unknown) => void;
+    } = {};
 
-  class AgentKeyConflictError extends Error {
-    constructor(message: string) {
-      super(message);
-      this.name = 'AgentKeyConflictError';
+    class AgentKeyConflictError extends Error {
+      constructor(message: string) {
+        super(message);
+        this.name = 'AgentKeyConflictError';
+      }
     }
-  }
 
-  return {
-    capturedHandlers: handlers,
-    mockAgentKeys: {
-      listKeys: vi.fn(() => []),
-      addKey: vi.fn(),
-      revokeKey: vi.fn(() => false),
-      AgentKeyConflictError,
-    },
-    mockSendErrorResponse: vi.fn(),
-    mockDisconnectByKeyId: vi.fn(() => 0),
-    mockRecordAuditEvent: vi.fn(),
-  };
-});
+    return {
+      capturedHandlers: handlers,
+      mockAgentKeys: {
+        listKeys: vi.fn(() => []),
+        addKey: vi.fn(),
+        revokeKey: vi.fn(() => false),
+        AgentKeyConflictError,
+      },
+      mockSendErrorResponse: vi.fn(),
+      mockDisconnectByKeyId: vi.fn(() => 0),
+    };
+  });
 
 vi.mock('express', () => ({
   default: {
@@ -56,7 +50,6 @@ vi.mock('express', () => ({
 }));
 
 vi.mock('../store/agent-keys.js', () => mockAgentKeys);
-vi.mock('./audit-events.js', () => ({ recordAuditEvent: mockRecordAuditEvent }));
 vi.mock('./error-response.js', () => ({ sendErrorResponse: mockSendErrorResponse }));
 vi.mock('./portwing-ws.js', () => ({ disconnectByKeyId: mockDisconnectByKeyId }));
 vi.mock('../log/index.js', () => ({
@@ -194,12 +187,6 @@ describe('POST /keys', () => {
       keyId: record.keyId,
       label: record.label,
       createdAt: record.createdAt,
-    });
-    expect(mockRecordAuditEvent).toHaveBeenCalledWith({
-      action: 'agent-key-changed',
-      status: 'success',
-      containerName: 'agents',
-      details: 'added key=aabbccddeeff0011; label=agent',
     });
   });
 
@@ -360,6 +347,56 @@ describe('POST /keys from a session that signed in with a recovery code', () => 
   });
 });
 
+describe('POST /keys from an anonymous principal', () => {
+  const validBody = () => ({
+    pubkeyBase64: generateEd25519RawPubkey().toString('base64'),
+    label: 'agent',
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test('is refused with 403 and the reason, and no key is registered', () => {
+    const res = createMockResponse();
+
+    capturedHandlers.postKeys!(
+      createMockRequest({
+        body: validBody(),
+        principal: { kind: 'anonymous', username: 'anonymous' },
+      }),
+      res,
+    );
+
+    expect(mockSendErrorResponse).toHaveBeenCalledTimes(1);
+    expect(mockSendErrorResponse).toHaveBeenCalledWith(res, 403, {
+      message:
+        'Anonymous access cannot register agent keys. Sign in as a named user and try again.',
+      details: { reason: 'anonymous-enrollment' },
+    });
+    expect(mockAgentKeys.addKey).not.toHaveBeenCalled();
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  test('is refused before the body is looked at, so a malformed one is the same 403', () => {
+    const res = createMockResponse();
+
+    capturedHandlers.postKeys!(
+      createMockRequest({
+        body: { label: 7 },
+        principal: { kind: 'anonymous', username: 'anonymous' },
+      }),
+      res,
+    );
+
+    expect(mockSendErrorResponse).toHaveBeenCalledWith(
+      res,
+      403,
+      expect.objectContaining({ details: { reason: 'anonymous-enrollment' } }),
+    );
+  });
+});
+
 describe('DELETE /keys/:keyId', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -372,12 +409,6 @@ describe('DELETE /keys/:keyId', () => {
     capturedHandlers.deleteKey!(req, res);
     expect(res.status).toHaveBeenCalledWith(204);
     expect(res.send).toHaveBeenCalled();
-    expect(mockRecordAuditEvent).toHaveBeenCalledWith({
-      action: 'agent-key-changed',
-      status: 'success',
-      containerName: 'agents',
-      details: 'revoked key=aabbccddeeff0011',
-    });
   });
 
   test('returns 404 when key is not found', () => {

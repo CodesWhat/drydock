@@ -20,7 +20,6 @@ import ThemeToggle from './components/ThemeToggle.vue';
 import ToggleSwitch from './components/ToggleSwitch.vue';
 import { installConnectivityMonitor } from './composables/useConnectivity';
 import { loadServerFeatures } from './composables/useServerFeatures';
-import { canDirective as Can } from './directives/can';
 import { tooltip as Tooltip } from './directives/tooltip';
 import AppLayout from './layouts/AppLayout.vue';
 import { applyFontSize } from './preferences/font-size';
@@ -28,15 +27,10 @@ import { applyRadius } from './preferences/radius';
 import { preferences } from './preferences/store';
 import { isValidFontSize } from './preferences/validators';
 import router from './router';
-import { installPermissionDeniedToast } from './services/permission-denied';
 import { getSettings } from './services/settings';
 import { useOperationStore } from './stores/operations';
-import { installBasePathFetch } from './utils/base-path';
 import './theme/tokens.css';
 import './style.css';
-
-// Honour DD_SERVER_BASEPATH before anything wraps fetch.
-installBasePathFetch();
 
 installVitePreloadErrorHandler();
 
@@ -89,8 +83,6 @@ app.component('ConfirmDialog', ConfirmDialog);
 app.component('KeyboardShortcutsOverlay', KeyboardShortcutsOverlay);
 app.component('CopyableTag', CopyableTag);
 app.directive('tooltip', Tooltip);
-app.directive('can', Can);
-installPermissionDeniedToast();
 app.use(i18n);
 app.use(pinia);
 useOperationStore(pinia).start();

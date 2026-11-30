@@ -125,14 +125,9 @@ function resolvePersistedOperationContainer(
 
 /** Reconcile Docker-mutating operations only after registry and watcher startup. */
 export async function recoverInProgressOperationsOnStartup(): Promise<InProgressRecoveryResult> {
-  const inProgress = updateOperationStore.listActiveOperations().filter(
-    (operation) =>
-      operation.status === 'in-progress' &&
-      operation.kind !== 'self-update' &&
-      // A rollback has no update to finish. One interrupted by a restart is
-      // left to the active-operation TTL sweep, which expires it quietly.
-      operation.kind !== 'rollback',
-  );
+  const inProgress = updateOperationStore
+    .listActiveOperations()
+    .filter((operation) => operation.status === 'in-progress' && operation.kind !== 'self-update');
   if (inProgress.length === 0) {
     return { reconciled: 0, abandoned: 0 };
   }
@@ -212,6 +207,18 @@ export async function recoverInProgressOperationsOnStartup(): Promise<InProgress
 }
 
 /**
+ * An approved update carries the digest it was approved against on the dispatched copy of the
+ * container, and the queued operation row keeps that copy. The store's container never has it,
+ * so a restart that rebuilt the request from the store alone would install whatever the tag
+ * resolves to now. Put the approved digest back so the post-pull check still holds the install
+ * to it.
+ */
+function withApprovedDigest(container: Container, persisted: Container | undefined): Container {
+  const approvedDigest = persisted?.approvedDigest;
+  return approvedDigest ? { ...container, approvedDigest } : container;
+}
+
+/**
  * After registry initialisation, scan the operation store for queued
  * operations left over from a previous process run and dispatch them.
  *
@@ -266,7 +273,7 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
 
     accepted.push({
       request: {
-        container,
+        container: withApprovedDigest(container, operation.container),
         operationId: operation.id,
         trigger,
       },

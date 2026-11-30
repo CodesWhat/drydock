@@ -118,50 +118,6 @@ describe('Dockercompose Trigger', () => {
     expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('copy failed'));
   });
 
-  test('backup should copy the mode and owner of the source onto the backup', async () => {
-    fs.stat.mockResolvedValueOnce({ mode: 0o100600, uid: 1001, gid: 1002 });
-    const chmodSpy = vi.spyOn(fs, 'chmod').mockResolvedValue(undefined);
-    const chownSpy = vi.spyOn(fs, 'chown').mockResolvedValue(undefined);
-
-    await trigger.backup('/opt/drydock/test/compose.yml', '/opt/drydock/test/compose.yml.back');
-
-    expect(chmodSpy).toHaveBeenCalledWith('/opt/drydock/test/compose.yml.back', 0o600);
-    expect(chownSpy).toHaveBeenCalledWith('/opt/drydock/test/compose.yml.back', 1001, 1002);
-  });
-
-  test('writeComposeFileAtomic should apply the original mode and owner to the temp file before rename', async () => {
-    fs.stat.mockResolvedValueOnce({ mode: 0o100600, uid: 1001, gid: 1002 });
-    const order: string[] = [];
-    const chmodSpy = vi.spyOn(fs, 'chmod').mockImplementation(async () => {
-      order.push('chmod');
-    });
-    const chownSpy = vi.spyOn(fs, 'chown').mockImplementation(async () => {
-      order.push('chown');
-    });
-    fs.rename.mockImplementationOnce(async () => {
-      order.push('rename');
-    });
-
-    await trigger.writeComposeFileAtomic('/opt/drydock/test/compose.yml', 'data');
-
-    const temporaryFilePath = fs.writeFile.mock.calls[0][0];
-    expect(fs.stat).toHaveBeenCalledWith('/opt/drydock/test/compose.yml');
-    expect(chmodSpy).toHaveBeenCalledWith(temporaryFilePath, 0o600);
-    expect(chownSpy).toHaveBeenCalledWith(temporaryFilePath, 1001, 1002);
-    expect(order).toEqual(['chmod', 'chown', 'rename']);
-  });
-
-  test('writeComposeFileAtomic should warn and still rename when chown fails', async () => {
-    fs.stat.mockResolvedValueOnce({ mode: 0o100640, uid: 0, gid: 0 });
-    vi.spyOn(fs, 'chmod').mockResolvedValue(undefined);
-    vi.spyOn(fs, 'chown').mockRejectedValueOnce(new Error('EPERM: operation not permitted'));
-
-    await trigger.writeComposeFileAtomic('/opt/drydock/test/compose.yml', 'data');
-
-    expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('EPERM'));
-    expect(fs.rename).toHaveBeenCalledTimes(1);
-  });
-
   test('writeComposeFile should log error and throw when lock acquisition fails outright', async () => {
     fs.writeFile.mockRejectedValueOnce(new Error('write failed'));
 
@@ -503,33 +459,6 @@ describe('Dockercompose Trigger', () => {
 
     await expect(trigger.writeComposeFile('/opt/drydock/test/compose.yml', 'data')).rejects.toThrow(
       'rename failed',
-    );
-  });
-
-  test('restoreComposeFileMutations should keep restoring the remaining files when one restore write fails', async () => {
-    const baseFile = '/opt/drydock/test/compose.yml';
-    const overrideFile = '/opt/drydock/test/compose.override.yml';
-    // Restore runs newest first, so the override file is attempted before the base file.
-    const writeSpy = vi
-      .spyOn(trigger, 'writeComposeFile')
-      .mockRejectedValueOnce(new Error('EACCES: permission denied'))
-      .mockResolvedValueOnce(undefined);
-
-    await expect(
-      trigger.restoreComposeFileMutations([
-        { filePath: baseFile, originalText: 'base-original' },
-        { filePath: overrideFile, originalText: 'override-original' },
-      ]),
-    ).rejects.toThrow(
-      `Failed to restore compose file mutations (${overrideFile}: EACCES: permission denied)`,
-    );
-
-    expect(writeSpy.mock.calls).toEqual([
-      [overrideFile, 'override-original'],
-      [baseFile, 'base-original'],
-    ]);
-    expect(mockLog.warn).toHaveBeenCalledWith(
-      expect.stringContaining(`Failed to restore compose file ${overrideFile}`),
     );
   });
 
@@ -903,35 +832,6 @@ describe('Dockercompose Trigger', () => {
   // -----------------------------------------------------------------------
   // triggerBatch
   // -----------------------------------------------------------------------
-
-  test('triggerBatch refuses a locally built image instead of pulling the upstream base', async () => {
-    const container = {
-      name: 'myapp',
-      watcher: 'local',
-      image: { isLocalImage: true },
-      updateAvailable: true,
-    };
-
-    await expect(trigger.triggerBatch([container])).rejects.toThrow('locally built image');
-    await expect(trigger.trigger(container)).rejects.toThrow('locally built image');
-    expect(getState).not.toHaveBeenCalled();
-  });
-
-  test('triggerBatch skips a locally built image in a mixed batch and updates the rest', async () => {
-    const local = { name: 'myapp', watcher: 'local', image: { isLocalImage: true } };
-    const stock = { name: 'redis', watcher: 'local', image: { isLocalImage: false } };
-    const spy = vi
-      .spyOn(trigger, 'resolveAndGroupContainersByComposeFile')
-      .mockResolvedValue(new Map());
-
-    await expect(trigger.triggerBatch([local, stock])).resolves.toEqual([]);
-
-    expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy.mock.calls[0][0]).toEqual([stock]);
-    expect(mockLog.warn).toHaveBeenCalledWith(
-      expect.stringContaining('Skipping container myapp in the compose update batch'),
-    );
-  });
 
   test('triggerBatch should skip containers not on local host', async () => {
     const container = { name: 'remote-container', watcher: 'remote' };

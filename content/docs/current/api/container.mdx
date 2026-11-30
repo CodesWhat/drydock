@@ -116,12 +116,6 @@ Quay.io has a push-date API but Drydock does not yet read it; Quay is treated as
 | --- | --- | --- |
 | `result.publishedAtTrusted` | boolean | `true` when `result.publishedAt` came from a trusted registry push-date source (Docker Hub or GHCR). Absent or `false` for all other registries. When `true`, the policy gate uses `publishedAt` as the start of the maturity clock; when `false` or absent, the gate falls back to `updateDetectedAt` (or `firstSeenAt` when `updateDetectedAt` is missing or fails to parse). |
 
-#### `result.updateCandidates` field
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `result.updateCandidates` | object | The newest `patch`, `minor` and `major` tag measured against the running version. Each entry carries `tag` and `semverDiff`, plus a `digest` when the lookup resolved one. A kind with no candidate is left out, and the object is only present when at least two kinds are on offer. `result.tag` stays the highest allowed candidate. Every candidate passes through `dd.tag.include`, `dd.tag.exclude`, `dd.tag.ceiling` and the other tag filters. See [Candidates per update type](/docs/configuration/watchers#candidates-per-update-type). |
-
 ## Get container summary
 
 Returns a lightweight summary of container and security counts, used by the dashboard sidebar.
@@ -458,7 +452,7 @@ Returns 200 with `accepted` and `rejected` arrays, 400 if `expectedContainerIds`
 
 This operation controls the UI/API override tier of per-container update policy. Effective fields resolve independently as built-in → watcher environment → [group policy](/docs/configuration/groups) → container label → UI/API override. Responses expose `updatePolicy` (effective), `updatePolicyDeclarative.env`, `updatePolicyDeclarative.label`, `updatePolicyOverrides`, `updatePolicySources` (`env`, `group`, `label`, or `override`), and `groupPolicy`, a snapshot of the group policy the container was last resolved against (`id`, `group`, `revision`, `updatePolicy`, `actions`), which is absent when no group policy applies.
 
-- `skip-current`: skip the currently detected remote tag or digest. An optional `scope` of `minor` or `major` skips the whole `X.Y` or `X` line instead of the exact tag (stored as `minor:X.Y` / `major:X` in `skipTags`, removed with `remove-skip`); line scopes are refused for digest updates and non-semver tags
+- `skip-current`: skip the currently detected remote tag or digest
 - `remove-skip`: remove a single previously skipped tag or digest (requires `kind` and `value`)
 - `clear-skips`: remove `skipTags` and `skipDigests`
 - `snooze`: suppress update notifications until a date (supports `days` or explicit `snoozeUntil`)
@@ -585,7 +579,7 @@ An override belongs to a container identity: the watcher, the agent and the cont
 | `GET /api/v1/label-overrides` | `read` | Every stored row, with the containers each one matches |
 | `DELETE /api/v1/label-overrides/{overrideId}?revision=N` | `admin` | Delete a row, including one with no matching container |
 
-Writes need `admin` rather than `containers:update` because a routing override can grant automatic execution and redirect notifications. A signed-in user needs the `admin` [role](/docs/configuration/authentications/roles) for them.
+Writes need `admin` rather than `containers:update` because a routing override can grant automatic execution and redirect notifications. Sessions are not limited by scopes.
 
 The snapshot lists all nine fields. Each has the `labelKey`, the raw `label` value, the `declared` value and its source, the `override` (with `updatedAt` and `updatedBy`) when there is one, and the `effective` value with its source. Sources are `override`, `label`, `compose`, `watcher`, `default` and `unset`. `revision` is `0` and `overrideId` is `null` while the scope has no stored override. `scope.appliesTo` lists the containers the override covers. `readOnlyReason` is `rollback-container` for a temporary rollback container, which answers `409` to writes. `agentEnforcedActionRouting` is `true` when the container runs on a traditional agent that re-checks action routing against its own labels. Container responses and events also carry `labelOwnedSources`, the `effective.source` of each field, so a client can show ownership without a second request.
 
@@ -792,6 +786,8 @@ WebSocket connections are rate-limited to 1,000 connections per 15-minute window
 
 Returns the full (unredacted) runtime environment variables for a container. Environment values in the standard container response are redacted to `[REDACTED]` for sensitive entries. This includes keys containing `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `API_KEY`, `APIKEY`, `PRIVATE_KEY`, `CREDENTIAL`, `AUTH`, `ACCESS_KEY`, exact `PASS` or `PAT` segments, and URL values containing a username or password. This endpoint reveals the actual values and creates an audit trail entry recording how many sensitive variables were revealed.
 
+Requires a signed-in user (session, Basic or OIDC). Anonymous access and API keys get `403`, because anonymous access names nobody for the audit entry to record.
+
 Rate-limited to 10 requests per minute.
 
 ```bash
@@ -813,11 +809,11 @@ curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d
 | `env[].value` | string | Unredacted value |
 | `env[].sensitive` | boolean | Whether the key matches a known sensitive pattern or the value is a URL containing credentials |
 
-Returns 200 with the env array on success, 404 if the container is not found, 429 if rate-limited, or 501 for containers on Portwing agents.
+Returns 200 with the env array on success, 404 if the container is not found, or 429 if rate-limited.
 
 ### Authentication
 
-`/start`, `/stop` and `/restart` need the `containers:control` scope and `/update` needs `containers:update`. A signed-in user needs at least the `operator` [role](/docs/configuration/authentications/roles) for any of them; a user with no role configured is `admin`.
+Container action auth model: `/start`, `/stop`, `/restart`, and `/update` are authentication-gated only. In current single-operator deployments, any authenticated user can execute these actions for any container.
 
 ## Start a container
 

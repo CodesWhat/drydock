@@ -7,7 +7,6 @@ export const REDACTED_VALUE = '[REDACTED]';
 // ACCESSTOKEN, AGENTSECRET — and a segment-exact rule never saw any of them.
 const SENSITIVE_KEY_SUBSTRINGS = [
   'password',
-  'passphrase',
   'passwd',
   'secret',
   'token',
@@ -18,8 +17,6 @@ const SENSITIVE_KEY_SUBSTRINGS = [
   'privatekey',
   'clientkey',
   'signingkey',
-  'routingkey',
-  'devicekey',
 ];
 
 // Short enough that a substring rule would fire on ordinary words (compass,
@@ -39,9 +36,6 @@ const PROVIDER_SPECIFIC_SENSITIVE_ENV_FIELDS = new Map<string, ReadonlySet<strin
   ['apprise', new Set(['urls'])],
   ['rocketchat', new Set(['id'])],
   ['telegram', new Set(['chatid'])],
-  ['nats', new Set(['nkey'])],
-  ['prowl', new Set(['providerkey'])],
-  ['whatsapp', new Set(['phonenumberid', 'recipient'])],
 ]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

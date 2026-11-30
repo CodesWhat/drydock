@@ -12,6 +12,7 @@
  * is enrolled.
  */
 
+import { createHash } from 'node:crypto';
 import log from '../log/index.js';
 import {
   getFactorBySubject,
@@ -21,8 +22,6 @@ import {
 } from '../store/totp.js';
 import { getErrorMessage } from '../util/error.js';
 import type { SessionUser } from './auth-types.js';
-import { deriveSubjectId } from './local-subject.js';
-import { isOidcRoleMappingActive } from './principal-role.js';
 
 type LocalAssurance = 'password' | 'totp' | 'recovery';
 
@@ -37,7 +36,10 @@ export interface LocalIdentityFields {
 
 export type SessionIdentityCheck = 'valid' | 'stale' | 'unavailable';
 
-export { deriveSubjectId };
+/** The opaque, immutable subject for one Basic provider and its exact username. */
+export function deriveSubjectId(providerId: string, username: string): string {
+  return createHash('sha256').update(`${providerId}\0${username}`, 'utf8').digest('hex');
+}
 
 /**
  * The identity a verified Basic credential carries into a new session: password
@@ -109,19 +111,7 @@ function checkLocalIdentity(
 export function checkSessionIdentity(user: SessionUser): SessionIdentityCheck {
   const { identity } = user;
   if (identity?.type === 'oidc') {
-    // A role-less OIDC session predates group mapping on its provider. Once
-    // that provider maps roles it must not keep the admin it was minted with,
-    // so the user signs in again.
-    return identity.role === undefined && isOidcRoleMappingActive(identity.providerId)
-      ? 'stale'
-      : 'valid';
-  }
-
-  // A legacy session never recorded its provider, so an OIDC one would resolve
-  // through any Basic account sharing its name. Once OIDC maps roles that is a
-  // way around the mapping, so the user signs in again and gets a typed session.
-  if (identity === undefined && isOidcRoleMappingActive()) {
-    return 'stale';
+    return 'valid';
   }
 
   try {

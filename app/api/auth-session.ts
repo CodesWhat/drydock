@@ -4,7 +4,6 @@ import log from '../log/index.js';
 import { getStoredSessionSecret, setStoredSessionSecret } from '../store/secrets.js';
 import { getErrorMessage } from '../util/error.js';
 import { enforceConcurrentSessionLimit } from '../util/session-limit.js';
-import { sleep } from '../util/sleep.js';
 import type { AuthRequest } from './auth-types.js';
 
 export const DEFAULT_SESSION_DAYS = 7;
@@ -102,15 +101,20 @@ async function withBasicSessionLock<T>(lockKey: string, operation: () => Promise
   }, BASIC_SESSION_LOCK_STALE_TTL_MS);
   staleLockCleanupTimer.unref?.();
 
-  const previousLockWait = new AbortController();
+  let previousLockWaitTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
       previousLock.catch(() => undefined),
-      sleep(BASIC_SESSION_LOCK_WAIT_TIMEOUT_MS, previousLockWait.signal).catch(() => undefined),
+      new Promise<void>((resolve) => {
+        previousLockWaitTimer = setTimeout(resolve, BASIC_SESSION_LOCK_WAIT_TIMEOUT_MS);
+        previousLockWaitTimer.unref?.();
+      }),
     ]);
     return await operation();
   } finally {
-    previousLockWait.abort();
+    if (previousLockWaitTimer !== undefined) {
+      clearTimeout(previousLockWaitTimer);
+    }
     clearTimeout(staleLockCleanupTimer);
     releaseLock?.();
     if (basicSessionLocks.get(lockKey) === nextLock) {

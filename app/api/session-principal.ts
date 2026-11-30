@@ -63,11 +63,7 @@ function sessionIdentityOf(principal: AuthenticatedPrincipal): SessionIdentity |
       }
       break;
     case 'oidc':
-      return {
-        type: 'oidc',
-        ...(principal.role === undefined ? {} : { role: principal.role }),
-        ...(principal.providerId === undefined ? {} : { providerId: principal.providerId }),
-      };
+      return { type: 'oidc' };
     case 'session':
       return principal.identity;
     default:

@@ -1,5 +1,6 @@
 import joi from 'joi';
 import log from '../log/index.js';
+import { redactUrlCredentialsDeep } from '../util/url-credentials.js';
 
 type AppLogger = typeof log;
 
@@ -130,7 +131,7 @@ class Component<TConfiguration extends ComponentConfiguration = ComponentConfigu
   }
 
   protected maskRegistrationLogConfiguration(configuration: unknown): unknown {
-    return configuration;
+    return redactUrlCredentialsDeep(configuration);
   }
 
   /**

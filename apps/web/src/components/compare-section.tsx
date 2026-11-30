@@ -12,73 +12,31 @@ interface FeatureRow {
   label: string;
   drydock: FeatureValue;
   wud: FeatureValue;
-  arcane: FeatureValue;
-  portainer: FeatureValue;
+  diun: FeatureValue;
+  watchtower: FeatureValue;
 }
 
-// Cells come from the cited competitor docs and Drydock code (compared 2026-11-27).
+// Cells are copied from the README feature comparison matrix (update managers).
 const featureRows: FeatureRow[] = [
-  { label: "Web UI / dashboard", drydock: "yes", wud: "yes", arcane: "yes", portainer: "yes" },
-  {
-    label: "Semver-aware updates",
-    drydock: "yes",
-    wud: "yes",
-    arcane: "partial",
-    portainer: "no",
-  },
+  { label: "Web UI / dashboard", drydock: "yes", wud: "yes", diun: "no", watchtower: "no" },
+  { label: "Semver-aware updates", drydock: "yes", wud: "yes", diun: "partial", watchtower: "no" },
   {
     label: "Image backup & rollback",
     drydock: "yes",
     wud: "partial",
-    arcane: "no",
-    portainer: "partial",
+    diun: "no",
+    watchtower: "no",
   },
-  {
-    label: "Vulnerability scanning",
-    drydock: "yes",
-    wud: "no",
-    arcane: "yes",
-    portainer: "partial",
-  },
+  { label: "Vulnerability scanning", drydock: "yes", wud: "no", diun: "no", watchtower: "no" },
   {
     label: "Distributed agents",
     drydock: "yes",
     wud: "partial",
-    arcane: "yes",
-    portainer: "yes",
+    diun: "no",
+    watchtower: "partial",
   },
-  {
-    label: "Pending-approval queue",
-    drydock: "yes",
-    wud: "no",
-    arcane: "no",
-    portainer: "no",
-  },
-  {
-    label: "Maintenance windows",
-    drydock: "yes",
-    wud: "no",
-    arcane: "no",
-    portainer: "no",
-  },
-  { label: "Audit log", drydock: "yes", wud: "no", arcane: "yes", portainer: "partial" },
-  // Drydock has three fixed roles since v1.9 (README matrix).
-  {
-    label: "RBAC / multi-user roles",
-    drydock: "yes",
-    wud: "yes",
-    arcane: "yes",
-    portainer: "partial",
-  },
-  // Where others win.
-  {
-    label: "Swarm / Kubernetes / Nomad",
-    drydock: "no",
-    wud: "partial",
-    arcane: "yes",
-    portainer: "yes",
-  },
-  { label: "One-shot CI mode", drydock: "yes", wud: "yes", arcane: "no", portainer: "no" },
+  // Where others win. Drydock has no RBAC yet (README matrix).
+  { label: "RBAC / multi-user roles", drydock: "no", wud: "yes", diun: "no", watchtower: "no" },
 ];
 
 function ViewAllLink() {
@@ -93,15 +51,15 @@ function ViewAllLink() {
   );
 }
 
-const tools = [SITE_CONFIG.name, "WUD", "Arcane", "Portainer"] as const;
+const tools = [SITE_CONFIG.name, "WUD", "Diun", "Watchtower"] as const;
 type Tool = (typeof tools)[number];
 
 function cellValue(row: FeatureRow, tool: Tool): FeatureValue {
   const map: Record<Tool, FeatureValue> = {
     [SITE_CONFIG.name]: row.drydock,
     WUD: row.wud,
-    Arcane: row.arcane,
-    Portainer: row.portainer,
+    Diun: row.diun,
+    Watchtower: row.watchtower,
   };
   return map[tool];
 }
@@ -113,7 +71,7 @@ export function CompareSection() {
         <SectionHeading
           eyebrow={`Why ${SITE_CONFIG.name}`}
           title="How we compare"
-          subtitle="How Drydock stacks up against WUD, Arcane and Portainer. Every cell is sourced from each project's docs or code, and the rows where others win stay in."
+          subtitle="How Drydock stacks up against WUD, Diun and Watchtower (archived December 2025). Rows come from the README matrix, including one where WUD wins."
           align="right"
         />
 
@@ -141,6 +99,11 @@ export function CompareSection() {
                       ].join(" ")}
                     >
                       {tool}
+                      {tool === "Watchtower" && (
+                        <span className="mt-0.5 block text-xs font-normal uppercase tracking-wide text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
+                          Archived
+                        </span>
+                      )}
                     </th>
                   ))}
                 </tr>
@@ -185,6 +148,35 @@ export function CompareSection() {
               <ComparisonCellChip value="no" /> No
             </span>
           </div>
+        </div>
+
+        <div className="mt-6 space-y-3 text-sm text-[var(--tx-sec)]">
+          <p>
+            <b className="text-[var(--dd-text)]">Probably not for you yet:</b> Swarm, Kubernetes and
+            Nomad watchers, RBAC and multi-user roles, and a one-shot CI mode. Swarm, Kubernetes and
+            RBAC are planned for v2.0 and later. If you need any of them today, WUD is the closer
+            fit.
+          </p>
+          <p>
+            <b className="text-[var(--dd-text)]">Switching:</b> coming from WUD? The{" "}
+            <code>config migrate --dry-run --file compose.yml</code> command previews the rewrite of
+            your <code>WUD_*</code> variables and <code>wud.*</code> labels to <code>DD_*</code> and{" "}
+            <code>dd.*</code>, but it only sees files inside the container, so mount your Compose
+            folder first. The{" "}
+            <Link href="/compare/wud" className="underline underline-offset-4">
+              WUD comparison
+            </Link>{" "}
+            has the full command. Coming from Watchtower, which was archived in December 2025? Read
+            the{" "}
+            <Link href="/compare/watchtower" className="underline underline-offset-4">
+              Watchtower comparison
+            </Link>{" "}
+            or the{" "}
+            <Link href="/compare/wud" className="underline underline-offset-4">
+              WUD comparison
+            </Link>
+            .
+          </p>
         </div>
 
         <div className="mt-8 text-center">

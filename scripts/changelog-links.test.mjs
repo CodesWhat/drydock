@@ -56,10 +56,10 @@ test('every linked changelog heading has exactly one link definition', () => {
 test('v1.7 RC and prior releases have a complete chronological comparison-link chain', () => {
   const definitions = new Map(getLinkDefinitions(changelog).map(({ label, url }) => [label, url]));
   const expected = new Map([
-    ['Unreleased', `${repositoryUrl}/compare/v1.9.0-rc.3...HEAD`],
-    ['1.9.0-rc.3', `${repositoryUrl}/compare/v1.9.0-rc.2...v1.9.0-rc.3`],
-    ['1.9.0-rc.2', `${repositoryUrl}/compare/v1.9.0-rc.1...v1.9.0-rc.2`],
-    ['1.9.0-rc.1', `${repositoryUrl}/compare/v1.8.0-rc.15...v1.9.0-rc.1`],
+    ['Unreleased', `${repositoryUrl}/compare/v1.8.0-rc.18...HEAD`],
+    ['1.8.0-rc.18', `${repositoryUrl}/compare/v1.8.0-rc.17...v1.8.0-rc.18`],
+    ['1.8.0-rc.17', `${repositoryUrl}/compare/v1.8.0-rc.16...v1.8.0-rc.17`],
+    ['1.8.0-rc.16', `${repositoryUrl}/compare/v1.8.0-rc.15...v1.8.0-rc.16`],
     ['1.8.0-rc.15', `${repositoryUrl}/compare/v1.8.0-rc.14...v1.8.0-rc.15`],
     ['1.8.0-rc.14', `${repositoryUrl}/compare/v1.8.0-rc.13...v1.8.0-rc.14`],
     ['1.8.0-rc.13', `${repositoryUrl}/compare/v1.8.0-rc.12...v1.8.0-rc.13`],

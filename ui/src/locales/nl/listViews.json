@@ -5,8 +5,6 @@
     "filterPlaceholder": "Filter op doel of gebeurtenis...",
     "onThisPage": "op deze pagina",
     "containerFilterPlaceholder": "Containernaam...",
-    "actorFilterPlaceholder": "Gebruiker...",
-    "actorFilterLabel": "Filteren op gebruiker",
     "allEvents": "Alle evenementen",
     "eventsSelected": "{count} gebeurtenissen geselecteerd",
     "clear": "Wissen",
@@ -18,19 +16,12 @@
       "nextPage": "Volgende pagina"
     },
     "emptyFiltered": "Er zijn geen auditgegevens die overeenkomen met uw filters",
-    "systemActor": "Systeem",
-    "exportError": "Auditlog exporteren mislukt",
-    "export": {
-      "csv": "CSV exporteren",
-      "json": "JSON exporteren"
-    },
     "columns": {
       "time": "Tijd",
       "event": "Evenement",
       "target": "Doel",
       "status": "Status",
-      "details": "Details",
-      "actor": "Actor"
+      "details": "Details"
     },
     "card": {
       "time": "Tijd",
@@ -43,8 +34,7 @@
       "fromVersion": "Van versie",
       "toVersion": "Naar versie",
       "trigger": "Trigger",
-      "details": "Details",
-      "actor": "Actor"
+      "details": "Details"
     },
     "status": {
       "success": "Succes",
@@ -64,10 +54,6 @@
       "scanner-asset-warm-succeeded": "Voorbereiding van scanner geslaagd",
       "scanner-asset-warm-failed": "Voorbereiding van scanner mislukt",
       "container-unhealthy": "Container ongezond",
-      "container-stopped": "Container gestopt",
-      "container-exited": "Container beëindigd",
-      "container-oom-killed": "Container door geheugentekort beëindigd",
-      "container-restart-loop": "Container in herstartlus",
       "env-reveal": "Omgevingsvariabelen getoond",
       "debug-dump": "Debuggegevens gedownload",
       "config-read": "Configuratie gelezen",
@@ -109,7 +95,6 @@
       "update-applied-dryrun": "Update in voorbeeld getoond (dry run)",
       "update-failed": "Update mislukt",
       "auto-update-blocked": "Automatische update geblokkeerd",
-      "security-fast-lane": "Beveiligings-fastlane",
       "update-policy-override-set": "Update-beleidsoverride ingesteld",
       "update-policy-override-cleared": "Update-beleidsoverride gewist",
       "group-policy-set": "Groepsbeleid ingesteld",
@@ -123,16 +108,7 @@
       "notification-delivery-failed": "Melding mislukt",
       "security-alert": "Beveiligingswaarschuwing",
       "maturity-cleared": "Wachttijd verstreken",
-      "image-prune": "Image-opruiming",
-      "cleanup": "Opruiming",
-      "notification-silence-set": "Meldingen gedempt",
-      "notification-silence-cleared": "Demping van meldingen opgeheven",
-      "settings-updated": "Settings Updated",
-      "notification-rule-updated": "Notification Rule Updated",
-      "notification-outbox-updated": "Notification Outbox Updated",
-      "operation-cancelled": "Update Operation Cancelled",
-      "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "image-prune": "Image-opruiming"
     },
     "target": {
       "container": "Container",
@@ -176,22 +152,6 @@
       "container-unhealthy": {
         "name": "Container ongezond",
         "description": "Wanneer de Docker-gezondheidscontrole van een container de status \"unhealthy\" bereikt"
-      },
-      "container-stopped": {
-        "name": "Container gestopt",
-        "description": "Wanneer een bewaakte container stopt"
-      },
-      "container-exited": {
-        "name": "Container beëindigd",
-        "description": "Wanneer een bewaakte container eindigt met een exitcode ongelijk aan nul"
-      },
-      "container-oom-killed": {
-        "name": "Container door geheugentekort beëindigd",
-        "description": "Wanneer de kernel een bewaakte container beëindigt wegens geheugentekort"
-      },
-      "container-restart-loop": {
-        "name": "Container in herstartlus",
-        "description": "Wanneer een bewaakte container steeds crasht en opnieuw start"
       },
       "maturity-cleared": {
         "name": "Volwassenheid gewist",

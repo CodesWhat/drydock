@@ -611,6 +611,40 @@ describe('container event update helpers', () => {
     expect(updateContainer).not.toHaveBeenCalled();
   });
 
+  test('updateContainerFromInspect does not re-add compose labels the watcher attributed to the image', () => {
+    const container = createMockContainer({
+      name: 'same-name',
+      displayName: 'custom-name',
+      status: 'running',
+      labels: { 'dd.watch': 'true' },
+      details: { state: { status: 'running' } },
+    });
+    const updateContainer = vi.fn();
+
+    updateContainerFromInspect(
+      container as any,
+      {
+        Name: '/same-name',
+        State: { Status: 'running' },
+        // Inspect reports the merged set, image-baked compose labels included.
+        Config: {
+          Labels: {
+            'dd.watch': 'true',
+            'com.docker.compose.project': 'prod',
+            'com.docker.compose.service': 'db',
+          },
+        },
+      },
+      {
+        getCustomDisplayNameFromLabels: () => undefined,
+        updateContainer,
+      },
+    );
+
+    expect(container.labels).toEqual({ 'dd.watch': 'true' });
+    expect(updateContainer).not.toHaveBeenCalled();
+  });
+
   test.each([
     { previous: undefined, next: 'starting' },
     { previous: 'healthy', next: 'unhealthy' },

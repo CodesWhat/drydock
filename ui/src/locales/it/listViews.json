@@ -5,8 +5,6 @@
     "filterPlaceholder": "Filtra per target o evento...",
     "onThisPage": "in questa pagina",
     "containerFilterPlaceholder": "Nome container...",
-    "actorFilterPlaceholder": "Utente...",
-    "actorFilterLabel": "Filtra per utente",
     "allEvents": "Tutti gli eventi",
     "eventsSelected": "{count} eventi selezionati",
     "clear": "Cancella",
@@ -18,19 +16,12 @@
       "nextPage": "Pagina successiva"
     },
     "emptyFiltered": "Nessuna voce audit corrisponde ai filtri",
-    "systemActor": "Sistema",
-    "exportError": "Impossibile esportare il registro di audit",
-    "export": {
-      "csv": "Esporta CSV",
-      "json": "Esporta JSON"
-    },
     "columns": {
       "time": "Ora",
       "event": "Evento",
       "target": "Target",
       "status": "Stato",
-      "details": "Dettagli",
-      "actor": "Attore"
+      "details": "Dettagli"
     },
     "card": {
       "time": "Ora",
@@ -43,8 +34,7 @@
       "fromVersion": "Da versione",
       "toVersion": "A versione",
       "trigger": "Trigger",
-      "details": "Dettagli",
-      "actor": "Attore"
+      "details": "Dettagli"
     },
     "status": {
       "success": "Successo",
@@ -64,10 +54,6 @@
       "scanner-asset-warm-succeeded": "Preparazione dello scanner riuscita",
       "scanner-asset-warm-failed": "Preparazione dello scanner fallita",
       "container-unhealthy": "Container non integro",
-      "container-stopped": "Container arrestato",
-      "container-exited": "Container terminato",
-      "container-oom-killed": "Container terminato per memoria esaurita",
-      "container-restart-loop": "Container in ciclo di riavvio",
       "env-reveal": "Variabili d’ambiente mostrate",
       "debug-dump": "Dati di debug scaricati",
       "config-read": "Configurazione letta",
@@ -109,7 +95,6 @@
       "update-applied-dryrun": "Aggiornamento in anteprima (Dry Run)",
       "update-failed": "Aggiornamento non riuscito",
       "auto-update-blocked": "Aggiornamento automatico bloccato",
-      "security-fast-lane": "Corsia rapida di sicurezza",
       "update-policy-override-set": "Override della policy di aggiornamento impostato",
       "update-policy-override-cleared": "Override della policy di aggiornamento rimosso",
       "group-policy-set": "Policy di gruppo impostata",
@@ -123,16 +108,7 @@
       "notification-delivery-failed": "Invio notifica non riuscito",
       "security-alert": "Avviso di sicurezza",
       "maturity-cleared": "Periodo di maturazione completato",
-      "image-prune": "Pulizia immagine",
-      "cleanup": "Pulizia",
-      "notification-silence-set": "Silenziamento notifiche impostato",
-      "notification-silence-cleared": "Silenziamento notifiche rimosso",
-      "settings-updated": "Settings Updated",
-      "notification-rule-updated": "Notification Rule Updated",
-      "notification-outbox-updated": "Notification Outbox Updated",
-      "operation-cancelled": "Update Operation Cancelled",
-      "agent-key-changed": "Agent Key Changed",
-      "auth-denied": "Access Denied"
+      "image-prune": "Pulizia immagine"
     },
     "target": {
       "container": "Container",
@@ -176,22 +152,6 @@
       "container-unhealthy": {
         "name": "Container non integro",
         "description": "Quando l'healthcheck Docker di un container entra nello stato \"unhealthy\""
-      },
-      "container-stopped": {
-        "name": "Container arrestato",
-        "description": "Quando un container monitorato si arresta"
-      },
-      "container-exited": {
-        "name": "Container terminato",
-        "description": "Quando un container monitorato termina con un codice di uscita diverso da zero"
-      },
-      "container-oom-killed": {
-        "name": "Container terminato per memoria esaurita",
-        "description": "Quando il kernel termina un container monitorato per memoria esaurita"
-      },
-      "container-restart-loop": {
-        "name": "Container in ciclo di riavvio",
-        "description": "Quando un container monitorato va in crash e si riavvia ripetutamente"
       },
       "maturity-cleared": {
         "name": "Maturità sbloccata",

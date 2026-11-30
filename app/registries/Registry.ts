@@ -4,28 +4,24 @@ import axios, { type AxiosRequestConfig, type AxiosResponse, type Method } from 
 import type { ContainerImage } from '../model/container.js';
 import { getSummaryTags } from '../prometheus/registry.js';
 import Component, { type ComponentConfiguration } from '../registry/Component.js';
-import { isImmutableDigest } from '../security/digest.js';
-import { maskProxyUrl } from '../triggers/providers/ci-rebuild-shared.js';
 import { getErrorMessage } from '../util/error.js';
 import { getRegistryRequestTimeoutMs } from './configuration.js';
 import { withRetry } from './http-retry.js';
 import { buildImageReference } from './image-reference.js';
-import { assertValidProxyUrl, withOutboundProxy } from './proxy.js';
 import { acquireToken, getBucketForUrl } from './token-bucket.js';
 
 type RegistryRequestOptions = AxiosRequestConfig;
 
 interface RegistryManifest {
   digest?: string;
-  /**
-   * Digest of the manifest list (image index) the platform manifest was picked from. A pull by
-   * tag records this one locally, not the per-platform `digest`. Only set when the tag
-   * resolved through a list and the registry returned a valid content digest for it.
-   */
-  indexDigest?: string;
   version?: number;
   created?: string;
   softwareVersion?: string;
+}
+
+/** The registry URL a pull credential is about to be sent to. */
+interface RegistryPullTarget {
+  registryUrl?: unknown;
 }
 
 export interface RegistryLookupOptions {
@@ -87,51 +83,6 @@ function isLegacyImageConfig(mediaType: string | undefined): boolean {
     mediaType === 'application/vnd.docker.container.image.v1+json' ||
     mediaType === 'application/vnd.oci.image.config.v1+json'
   );
-}
-
-const MANIFEST_ACCEPT =
-  'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json';
-
-/** Media type of a Content-Type header value, without parameters. */
-function getContentTypeMediaType(headers: unknown): string | undefined {
-  if (!headers || typeof headers !== 'object') {
-    return undefined;
-  }
-  const key = Object.keys(headers).find((name) => name.toLowerCase() === 'content-type');
-  if (!key) {
-    return undefined;
-  }
-  const raw = (headers as Record<string, unknown>)[key];
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  return typeof value === 'string' ? value.split(';')[0].trim().toLowerCase() : undefined;
-}
-
-/**
- * Some registries omit `mediaType` from the manifest body. Infer it from the response
- * Content-Type, then from the body shape (`manifests[]` is an index, `config` plus `layers`
- * is a single manifest). Approach adapted from WUD (MIT, Copyright (c) 2019 Manfred Martin).
- */
-function inferManifestMediaType(
-  body: RegistryManifestResponse,
-  contentType: string | undefined,
-): string | undefined {
-  if (
-    contentType &&
-    (isManifestList(contentType) ||
-      isSingleManifest(contentType) ||
-      isLegacyImageConfig(contentType))
-  ) {
-    return contentType;
-  }
-  if (Array.isArray(body.manifests)) {
-    return 'application/vnd.oci.image.index.v1+json';
-  }
-  if (body.config && Array.isArray((body as { layers?: unknown }).layers)) {
-    return body.config.mediaType?.startsWith('application/vnd.docker.')
-      ? 'application/vnd.docker.distribution.manifest.v2+json'
-      : 'application/vnd.oci.image.manifest.v1+json';
-  }
-  return undefined;
 }
 
 /**
@@ -328,42 +279,6 @@ class Registry<
   TConfiguration extends ComponentConfiguration = ComponentConfiguration,
 > extends Component<TConfiguration> {
   private readonly truncatedListings = new Map<string, { truncatedAt: number }>();
-
-  /**
-   * Accept the optional per-registry `proxy` URL on every provider without
-   * touching each provider's schema: it is validated here and kept out of the
-   * provider schema, then re-attached to the validated configuration.
-   */
-  validateConfiguration(configuration: TConfiguration): TConfiguration {
-    if (
-      configuration === null ||
-      typeof configuration !== 'object' ||
-      !Object.hasOwn(configuration, 'proxy')
-    ) {
-      return super.validateConfiguration(configuration);
-    }
-    const { proxy, ...rest } = configuration as Record<string, unknown>;
-    const proxyUrl = assertValidProxyUrl(proxy, `registry ${this.getId()}`);
-    const validated = super.validateConfiguration(rest as TConfiguration);
-    return { ...validated, proxy: proxyUrl };
-  }
-
-  /** Mask proxy userinfo wherever a provider exposes its configuration. */
-  maskFields(fields: string[]): TConfiguration {
-    const masked = super.maskFields(fields) as Record<string, unknown>;
-    if (typeof masked.proxy === 'string') {
-      masked.proxy = maskProxyUrl(masked.proxy);
-    }
-    return masked as TConfiguration;
-  }
-
-  /** Route a registry request through the configured or environment proxy. */
-  protected applyOutboundProxy(requestOptions: AxiosRequestConfig): AxiosRequestConfig {
-    return withOutboundProxy(
-      requestOptions,
-      (this.configuration as { proxy?: string } | undefined)?.proxy,
-    );
-  }
 
   /**
    * Encode Bse64(login:password)
@@ -617,10 +532,14 @@ class Registry<
   ): Promise<RegistryManifest> {
     const tagOrDigest = digest || image.tag.value;
     this.log.debug(`${this.getId()} - Get ${image.name}:${tagOrDigest} manifest`);
-    const responseManifests = await this.fetchManifestBody(
+    const responseManifests = await this.callRegistry<RegistryManifestResponse>({
       image,
-      `${image.registry.url}/${image.name}/manifests/${tagOrDigest}`,
-    );
+      url: `${image.registry.url}/${image.name}/manifests/${tagOrDigest}`,
+      headers: {
+        Accept:
+          'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json',
+      },
+    });
     if (responseManifests) {
       this.log.debug(`${image.name} - Found manifests [${JSON.stringify(responseManifests)}]`);
       if (responseManifests.schemaVersion === 1) {
@@ -637,32 +556,6 @@ class Registry<
     }
     // Empty result...
     throw new Error('Unexpected error; no manifest found');
-  }
-
-  /**
-   * Fetch a manifest or index body and fill in `mediaType` when the registry left it out.
-   */
-  private async fetchManifestBody(
-    image: ContainerImage,
-    url: string,
-  ): Promise<RegistryManifestResponse> {
-    const raw = await this.callRegistry<RegistryManifestResponse>({
-      image,
-      url,
-      headers: { Accept: MANIFEST_ACCEPT },
-      resolveWithFullResponse: true,
-    });
-    // A full response carries the body under `data`; accept a bare body too.
-    const isEnvelope = typeof raw?.status === 'number' && raw.data !== undefined;
-    const body = (isEnvelope ? raw.data : raw) as RegistryManifestResponse;
-    if (!body || typeof body !== 'object' || body.mediaType) {
-      return body;
-    }
-    const mediaType = inferManifestMediaType(
-      body,
-      isEnvelope ? getContentTypeMediaType(raw.headers) : undefined,
-    );
-    return mediaType ? { ...body, mediaType } : body;
   }
 
   /**
@@ -705,20 +598,14 @@ class Registry<
     response: RegistryManifestResponse,
     tagOrDigest: string,
     depth = 0,
-    listRef?: string,
   ): Promise<RegistryManifest> {
     this.log.debug(`${image.name} - Manifests found with schemaVersion = 2`);
     this.log.debug(`${image.name} - Manifests media type detected [${response.mediaType}]`);
 
     let manifestDigest: string | undefined;
     let manifestMediaType: string | undefined;
-    // The reference of the outermost manifest list this lookup went through, if any. Its
-    // digest is read last, so it never changes the order of the requests that find the platform
-    // manifest.
-    let outerListRef = listRef;
 
     if (isManifestList(response.mediaType)) {
-      outerListRef = depth === 0 ? tagOrDigest : listRef;
       this.log.debug(
         `${image.name} - Filter manifest for [arch=${image.architecture}, os=${image.os}, variant=${image.variant}]`,
       );
@@ -739,11 +626,15 @@ class Registry<
           this.log.debug(
             `${image.name} - Matched entry [digest=${matched.digest}] is itself a manifest index, following [depth=${depth + 1}]`,
           );
-          const nested = await this.fetchManifestBody(
+          const nested = await this.callRegistry<RegistryManifestResponse>({
             image,
-            `${image.registry.url}/${image.name}/manifests/${matched.digest}`,
-          );
-          return this.handleSchemaV2(image, nested, matched.digest, depth + 1, outerListRef);
+            url: `${image.registry.url}/${image.name}/manifests/${matched.digest}`,
+            headers: {
+              Accept:
+                'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json',
+            },
+          });
+          return this.handleSchemaV2(image, nested, matched.digest, depth + 1);
         }
         this.log.debug(
           `${image.name} - Manifest found with [digest=${matched.digest}, mediaType=${matched.mediaType}]`,
@@ -761,21 +652,13 @@ class Registry<
     }
 
     if (manifestDigest && isSingleManifest(manifestMediaType)) {
-      const manifest = await this.fetchManifestDigestFromHead(
-        image,
-        manifestDigest,
-        manifestMediaType,
-      );
-      const indexDigest = await this.resolveOuterListDigest(image, outerListRef);
-      return indexDigest ? { ...manifest, indexDigest } : manifest;
+      return this.fetchManifestDigestFromHead(image, manifestDigest, manifestMediaType);
     }
     if (manifestDigest && isLegacyImageConfig(manifestMediaType)) {
       const metadata = await this.fetchImageMetadataFromBlob(image, manifestDigest);
-      const indexDigest = await this.resolveOuterListDigest(image, outerListRef);
       const result = {
         digest: manifestDigest,
         version: 1,
-        ...(indexDigest ? { indexDigest } : {}),
         ...metadata,
       };
       this.log.debug(
@@ -784,46 +667,6 @@ class Registry<
       return result;
     }
     throw new Error('Unexpected error; no manifest found');
-  }
-
-  /**
-   * The content digest of the manifest list a tag resolves to. A digest reference is its own
-   * answer; a tag needs the Docker-Content-Digest header of the list itself. Best effort: a
-   * registry that does not return a valid one just leaves the index digest unknown.
-   */
-  private async resolveOuterListDigest(
-    image: ContainerImage,
-    listRef: string | undefined,
-  ): Promise<string | undefined> {
-    return listRef === undefined ? undefined : this.resolveManifestListDigest(image, listRef);
-  }
-
-  private async resolveManifestListDigest(
-    image: ContainerImage,
-    tagOrDigest: string,
-  ): Promise<string | undefined> {
-    if (isImmutableDigest(tagOrDigest)) {
-      return tagOrDigest;
-    }
-    try {
-      const response = await this.callRegistry<RegistryManifestResponse>({
-        image,
-        method: 'head',
-        url: `${image.registry.url}/${image.name}/manifests/${tagOrDigest}`,
-        headers: {
-          Accept:
-            'application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json',
-        },
-        resolveWithFullResponse: true,
-      });
-      const digest = response.headers?.['docker-content-digest'];
-      return isImmutableDigest(digest) ? digest : undefined;
-    } catch (error: unknown) {
-      this.log.debug(
-        `${image.name} - Unable to read the manifest list digest (${getErrorMessage(error)})`,
-      );
-      return undefined;
-    }
   }
 
   /**
@@ -990,11 +833,11 @@ class Registry<
     };
 
     const axiosOptionsWithAuth = await this.authenticate(image, axiosOptions);
-    const axiosOptionsWithConnectionReuse: AxiosRequestConfig = this.applyOutboundProxy({
+    const axiosOptionsWithConnectionReuse: AxiosRequestConfig = {
       ...axiosOptionsWithAuth,
       httpAgent: axiosOptionsWithAuth.httpAgent ?? DEFAULT_HTTP_KEEP_ALIVE_AGENT,
       httpsAgent: axiosOptionsWithAuth.httpsAgent ?? DEFAULT_HTTPS_KEEP_ALIVE_AGENT,
-    });
+    };
 
     /** Execute a single registry request and return the envelope. */
     const executeRequest = async (requestOptions: RegistryRequestOptions) => {
@@ -1083,7 +926,9 @@ class Registry<
    * @returns {}
    */
 
-  async getAuthPull(): Promise<{ username?: string; password?: string } | undefined> {
+  async getAuthPull(
+    _target?: RegistryPullTarget,
+  ): Promise<{ username?: string; password?: string } | undefined> {
     return undefined;
   }
 

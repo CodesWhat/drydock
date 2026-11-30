@@ -72,7 +72,6 @@
         "systemLogs": "Systemlogs",
         "manageGroup": "Verwalten",
         "hosts": "Hosts",
-        "fleetHealth": "Flottenzustand",
         "registries": "Registries",
         "watchers": "Watcher",
         "images": "Images",
@@ -99,10 +98,7 @@
         "userMenu": "Benutzermenü",
         "profile": "Profil",
         "signOut": "Abmelden",
-        "userFallback": "Benutzer",
-        "roleViewer": "Betrachter",
-        "roleOperator": "Operator",
-        "roleAdmin": "Admin"
+        "userFallback": "Benutzer"
       },
       "about": {
         "title": "Drydock",
@@ -174,10 +170,6 @@
         "closeSearch": "Suche schließen oder Dialoge ausblenden",
         "showHelp": "Diese Hilfe anzeigen",
         "toggleSearch": "Suche umschalten"
-      },
-      "permissionDenied": {
-        "title": "Nicht erlaubt",
-        "body": "Ihre Rolle erlaubt diese Aktion nicht."
       }
     },
     "announcementBanner": {

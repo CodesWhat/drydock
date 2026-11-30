@@ -8,7 +8,6 @@ import {
   projectStatsBucket,
 } from '../util/container-summary.js';
 import { parseLogQueryInteger } from '../util/parse.js';
-import { recordAuditEvent } from './audit-events.js';
 import { sendErrorResponse } from './error-response.js';
 import { refuseRecoveryAssuranceSession } from './recovery-assurance.js';
 import { SESSION_ONLY, scoped } from './route-scopes.js';
@@ -150,7 +149,6 @@ function getAgentsList(req: Request, res: Response) {
       logLevel: agent.info?.logLevel,
       pollInterval: agent.info?.pollInterval,
       warnings: agent.warnings,
-      portwing: agent.isPortwing === true,
       ...projectStatsBucket(bucket),
     };
   });
@@ -167,10 +165,6 @@ async function getAgentLogEntries(
   const agent = getAgent(req.params.name);
   if (!agent) {
     sendErrorResponse(res, 404, 'Agent not found');
-    return;
-  }
-  if (agent.isPortwing) {
-    sendErrorResponse(res, 501, 'Agent log entries are not supported for Portwing agents');
     return;
   }
   if (!agent.isConnected) {
@@ -247,12 +241,6 @@ async function changeSigningKeyRotation(req: Request<AgentLogEntriesRequestParam
       return;
     }
     const result = await agent.rotateSigningKey(body.action);
-    recordAuditEvent({
-      action: 'agent-key-changed',
-      status: 'success',
-      containerName: agent.name,
-      details: `signing key ${body.action}`,
-    });
     res.status('phase' in result && result.phase === 'awaiting-reconnect' ? 202 : 200).json(result);
   } catch {
     sendErrorResponse(
@@ -267,10 +255,7 @@ export function init() {
   router.get('/', scoped('read', getAgentsList));
   router.get('/roster', scoped('read', getAgentRoster));
   router.get('/:name/log/entries', scoped('read', getAgentLogEntries));
-  router.get('/:name/key-rotation', scoped(SESSION_ONLY, getSigningKeyRotation, { role: 'admin' }));
-  router.post(
-    '/:name/key-rotation',
-    scoped(SESSION_ONLY, changeSigningKeyRotation, { role: 'admin' }),
-  );
+  router.get('/:name/key-rotation', scoped(SESSION_ONLY, getSigningKeyRotation));
+  router.post('/:name/key-rotation', scoped(SESSION_ONLY, changeSigningKeyRotation));
   return router;
 }

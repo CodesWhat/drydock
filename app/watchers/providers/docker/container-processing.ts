@@ -8,10 +8,8 @@ import {
   fullName,
 } from '../../../model/container.js';
 import * as storeContainer from '../../../store/container.js';
-import { getErrorMessage } from '../../../util/error.js';
+import { getErrorMessage } from './docker-helpers.js';
 import { enrichContainerWithReleaseNotes } from './release-notes-enrichment.js';
-
-const UNKNOWN_CONTAINER_PROCESSING_ERROR = 'Unexpected container processing error';
 
 export interface DockerContainerWatchOptions {
   refreshImageDetails?: boolean;
@@ -279,21 +277,10 @@ async function runContainerWatch(
   logContainer.debug('Start watching');
 
   try {
-    const comparison = await findNewVersion(container, logContainer);
-    containerWithResult.result = comparison;
-    const lookupError = comparison?.lookupError;
-    if (lookupError !== undefined) {
-      delete comparison.lookupError;
-      containerWithResult.error = { message: lookupError };
-      // A failed lookup (e.g. digest watch) must not erase the last good verdict (#1590).
-      // A newer tag found this cycle comes from the tag list and stands as is.
-      if (previousResult !== undefined && comparison.tag === container.image.tag.value) {
-        containerWithResult.result = previousResult;
-      }
-    }
+    containerWithResult.result = await findNewVersion(container, logContainer);
     await enrichWithinBudget(containerWithResult, logContainer, watchSeq, isScanStale);
   } catch (e: unknown) {
-    const errorMessage = getErrorMessage(e, UNKNOWN_CONTAINER_PROCESSING_ERROR);
+    const errorMessage = getErrorMessage(e);
     logContainer.warn(`Error when processing (${errorMessage})`);
     logContainer.debug(e);
     containerWithResult.error = {

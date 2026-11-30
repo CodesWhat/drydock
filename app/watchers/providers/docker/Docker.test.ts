@@ -41,11 +41,6 @@ vi.mock('../../../release-notes/index.js', () => ({
   toContainerReleaseNotes: (...args: unknown[]) => mockToContainerReleaseNotes(...args),
 }));
 
-const mockIsObservationMode = vi.hoisted(() => vi.fn(() => false));
-vi.mock('../../../runtime/observation-mode.js', () => ({
-  isObservationMode: mockIsObservationMode,
-}));
-
 // Mock all dependencies
 vi.mock('dockerode');
 vi.mock('node-cron');
@@ -82,7 +77,6 @@ import mockCron from 'node-cron';
 import mockParse from 'parse-docker-image-name';
 import * as mockPrometheus from '../../../prometheus/watcher.js';
 import * as mockTag from '../../../tag/index.js';
-import { toEventTimestamp } from './docker-recent-event.js';
 import * as maintenance from './maintenance.js';
 import {
   applyRemoteOidcTokenPayload,
@@ -340,80 +334,6 @@ describe('Docker Watcher', () => {
       expect(() => docker.validateConfiguration(config)).not.toThrow();
     });
 
-    test('should accept container and label filters', () => {
-      expect(() =>
-        docker.validateConfiguration({
-          containers: { include: '^web-', exclude: 'canary$' },
-          labels: { include: 'tier=^(web|api)$', exclude: 'skip' },
-        }),
-      ).not.toThrow();
-    });
-
-    test.each([
-      [{ containers: { include: '(unclosed' } }, /Invalid regular expression "\(unclosed"/],
-      [{ containers: { exclude: '(a)\\1' } }, /Invalid regular expression/],
-      [{ labels: { include: 'tier=(bad' } }, /Invalid regular expression/],
-      [{ labels: { exclude: '=value' } }, /label key/],
-    ])('should reject invalid container filter %j', (config, message) => {
-      expect(() => docker.validateConfiguration(config)).toThrow(message);
-    });
-
-    describe('ssh protocol', () => {
-      const sshConfig = {
-        host: 'remote.example',
-        protocol: 'ssh',
-        sshuser: 'drydock',
-        sshhostkey: `SHA256:${'A'.repeat(43)}`,
-        sshkeyfile: '/keys/id_ed25519',
-      };
-
-      test('accepts ssh settings and defaults the port to 22', () => {
-        expect(docker.validateConfiguration(sshConfig)).toMatchObject({ port: 22 });
-      });
-
-      test('keeps an explicit port for ssh', () => {
-        expect(docker.validateConfiguration({ ...sshConfig, port: 2222 })).toMatchObject({
-          port: 2222,
-        });
-      });
-
-      test('keeps the 2375 default for http', () => {
-        expect(docker.validateConfiguration({ host: 'h', protocol: 'http' })).toMatchObject({
-          port: 2375,
-        });
-      });
-
-      test.each(['sshuser', 'sshhostkey'])('requires %s for ssh', (key) => {
-        const config: Record<string, unknown> = { ...sshConfig };
-        delete config[key];
-        expect(() => docker.validateConfiguration(config)).toThrow(new RegExp(key));
-      });
-
-      test.each([
-        ['auth', { auth: { type: 'basic', user: 'u', password: 'p' } }],
-        ['cafile', { cafile: '/ca.pem' }],
-        ['certfile', { certfile: '/cert.pem' }],
-        ['keyfile', { keyfile: '/key.pem' }],
-      ])('rejects %s with ssh', (key, extra) => {
-        expect(() => docker.validateConfiguration({ ...sshConfig, ...extra })).toThrow(
-          new RegExp(key),
-        );
-      });
-
-      test.each([
-        'sshuser',
-        'sshhostkey',
-        'sshpassword',
-        'sshkeyfile',
-        'sshpassphrase',
-        'sshagent',
-      ])('rejects %s without protocol=ssh', (key) => {
-        expect(() => docker.validateConfiguration({ host: 'h', [key]: 'x' })).toThrow(
-          new RegExp(key),
-        );
-      });
-    });
-
     test.each(['watchdigest', 'watchatstart'])('should reject removed %s configuration', (key) => {
       expect(() => docker.validateConfiguration({ [key]: false })).toThrow(
         new RegExp(`${key}.*not allowed`, 'i'),
@@ -452,35 +372,6 @@ describe('Docker Watcher', () => {
         },
       };
       expect(() => docker.validateConfiguration(config)).not.toThrow();
-    });
-
-    test('validates the watcher-level tag.ceiling default and rejects unknown values', () => {
-      expect(
-        docker.validateConfiguration({ socket: '/var/run/docker.sock', tag: { ceiling: 'minor' } })
-          .tag.ceiling,
-      ).toBe('minor');
-      expect(() =>
-        docker.validateConfiguration({ socket: '/var/run/docker.sock', tag: { ceiling: 'patch' } }),
-      ).toThrow();
-      const validated = docker.validateConfiguration({
-        socket: '/var/run/docker.sock',
-        imgset: { service: { image: 'ghcr.io/team/service', tag: { ceiling: 'major' } } },
-      });
-      expect(validated.imgset.service.tag.ceiling).toBe('major');
-      expect(() =>
-        docker.validateConfiguration({
-          socket: '/var/run/docker.sock',
-          imgset: { service: { image: 'ghcr.io/team/service', tag: { ceiling: 'x' } } },
-        }),
-      ).toThrow();
-    });
-
-    test('accepts imgset tag.stops so a TAG_STOPS imgset does not reject the watcher', () => {
-      const validated = docker.validateConfiguration({
-        socket: '/var/run/docker.sock',
-        imgset: { nextcloud: { image: 'nextcloud', tag: { stops: '27,28,29' } } },
-      });
-      expect(validated.imgset.nextcloud.tag.stops).toBe('27,28,29');
     });
 
     test('should validate configuration with tag.pin.info override (#498)', async () => {
@@ -654,6 +545,8 @@ describe('Docker Watcher', () => {
 
   describe('Recent event history helpers', () => {
     test('should convert docker event timestamps from timeNano and time', () => {
+      const toEventTimestamp = (docker as any).toEventTimestamp.bind(docker);
+
       expect(toEventTimestamp({ timeNano: 1_700_000_000_123_000_000 })).toBe(
         new Date(1_700_000_000_123).toISOString(),
       );
@@ -916,23 +809,6 @@ describe('Docker Watcher', () => {
       expect(mockDebounce).not.toHaveBeenCalled();
     });
 
-    test('in observation mode registers no cron, startup scan, events stream or update listener', async () => {
-      mockIsObservationMode.mockReturnValue(true);
-      try {
-        await docker.register('watcher', 'docker', 'test', { watchevents: true });
-        await docker.init();
-
-        expect(mockCron.schedule).not.toHaveBeenCalled();
-        expect(docker.watchCron).toBeUndefined();
-        expect(docker.watchCronTimeout).toBeUndefined();
-        expect(docker.listenDockerEventsTimeout).toBeUndefined();
-        expect(docker.unregisterContainerUpdateApplied).toBeUndefined();
-        expect(mockDebounce).not.toHaveBeenCalled();
-      } finally {
-        mockIsObservationMode.mockReturnValue(false);
-      }
-    });
-
     test('should always schedule the startup watch when watcher state already exists', async () => {
       storeContainer.getContainers.mockReturnValue([{ id: 'existing' }]);
       await docker.register('watcher', 'docker', 'test', {
@@ -1141,56 +1017,6 @@ describe('Docker Watcher', () => {
 
       const registeredCallback = event.registerContainerUpdateApplied.mock.calls[0][0];
       await registeredCallback('test_myapp');
-
-      expect(docker.watchContainer).toHaveBeenCalledWith(matchedContainer, {
-        emitBatchEvent: false,
-      });
-    });
-
-    // #1595: UI/API updates emit the bare container name, and the stored row still
-    // holds the removed container's id. Reporter ran WATCHEVENTS=false.
-    test('callback matches the bare container name and refreshes the recreated container by name (#1595)', async () => {
-      await docker.register('watcher', 'docker', 'test', { watchevents: false });
-      await docker.init();
-
-      const matchedContainer = { id: 'old-id', name: 'dashy', watcher: 'test' };
-      storeContainer.getContainers.mockReturnValue([matchedContainer]);
-      event.getContainerUpdateAppliedEventContainerName.mockReturnValue('dashy');
-      mockDockerApi.listContainers.mockResolvedValue([
-        { Id: 'other-id', Names: ['/dashy-extra'] },
-        { Id: 'nameless-id' },
-        { Id: 'new-id', Names: ['/dashy'] },
-      ]);
-
-      docker.watchContainer = vi.fn().mockResolvedValue({});
-
-      const registeredCallback = event.registerContainerUpdateApplied.mock.calls[0][0];
-      await registeredCallback('dashy');
-
-      expect(mockDockerApi.listContainers).toHaveBeenCalledWith({
-        all: true,
-        filters: { name: ['dashy'] },
-      });
-      expect(docker.watchContainer).toHaveBeenCalledTimes(1);
-      expect(docker.watchContainer).toHaveBeenCalledWith(
-        { ...matchedContainer, id: 'new-id' },
-        { emitBatchEvent: false, refreshImageDetails: true },
-      );
-    });
-
-    test('callback falls back to the stored record when the replacement lookup fails', async () => {
-      await docker.register('watcher', 'docker', 'test', {});
-      await docker.init();
-
-      const matchedContainer = { id: 'old-id', name: 'dashy', watcher: 'test' };
-      storeContainer.getContainers.mockReturnValue([matchedContainer]);
-      event.getContainerUpdateAppliedEventContainerName.mockReturnValue('dashy');
-      mockDockerApi.listContainers.mockRejectedValue(new Error('socket hang up'));
-
-      docker.watchContainer = vi.fn().mockResolvedValue({});
-
-      const registeredCallback = event.registerContainerUpdateApplied.mock.calls[0][0];
-      await registeredCallback('dashy');
 
       expect(docker.watchContainer).toHaveBeenCalledWith(matchedContainer, {
         emitBatchEvent: false,
@@ -2117,33 +1943,6 @@ describe('Docker Watcher', () => {
       expect(masked.auth.oidc.clientsecret).not.toBe('super-secret');
       expect(masked.authblocked).toBe(false);
       expect(masked.authblockedreason).toBeUndefined();
-    });
-
-    test('should mask SSH credentials', async () => {
-      docker.configuration = {
-        socket: '/var/run/docker.sock',
-        protocol: 'ssh',
-        host: 'remote',
-        sshuser: 'deploy',
-        sshpassword: 'hunter2-password',
-        sshkeyfile: '/keys/id_ed25519',
-        sshpassphrase: 'key-passphrase',
-      };
-      const masked = docker.maskConfiguration();
-      const serialized = JSON.stringify(masked);
-      expect(serialized).not.toContain('hunter2-password');
-      expect(serialized).not.toContain('key-passphrase');
-      expect(masked.sshpassword).toBe(Docker.mask('hunter2-password'));
-      expect(masked.sshpassphrase).toBe(Docker.mask('key-passphrase'));
-      expect(masked.sshuser).toBe('deploy');
-      expect(masked.sshkeyfile).toBe('/keys/id_ed25519');
-    });
-
-    test('should leave absent SSH credentials undefined when masking', async () => {
-      docker.configuration = { socket: '/var/run/docker.sock' };
-      const masked = docker.maskConfiguration();
-      expect(masked.sshpassword).toBeUndefined();
-      expect(masked.sshpassphrase).toBeUndefined();
     });
 
     test('should expose blocked remote auth reason in masked configuration', async () => {

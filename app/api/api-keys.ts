@@ -45,6 +45,7 @@ import {
   listApiKeys,
   revokeApiKey,
 } from '../store/api-key.js';
+import { refuseAnonymousEnrollment } from './anonymous-enrollment.js';
 import { recordApiKeyCreatedAuditEvent, recordApiKeyRevokedAuditEvent } from './api-key-audit.js';
 import type { AuthRequest } from './auth-types.js';
 import { getPathParamValue } from './container/request-helpers.js';
@@ -367,7 +368,10 @@ function listKeys(req: Request, res: Response): void {
 
 function createKey(req: Request, res: Response): void {
   // Before anything in the body is read: the refusal is about who is asking.
-  if (refuseRecoveryAssuranceSession(req, res, 'create API keys')) {
+  if (
+    refuseAnonymousEnrollment(req, res, 'create API keys') ||
+    refuseRecoveryAssuranceSession(req, res, 'create API keys')
+  ) {
     return;
   }
 

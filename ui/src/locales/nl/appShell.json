@@ -72,7 +72,6 @@
         "systemLogs": "Systeemlogs",
         "manageGroup": "Beheren",
         "hosts": "Hosts",
-        "fleetHealth": "Vlootstatus",
         "registries": "Registers",
         "watchers": "Watchers",
         "images": "Images",
@@ -99,10 +98,7 @@
         "userMenu": "Gebruikersmenu",
         "profile": "Profiel",
         "signOut": "Meld u af",
-        "userFallback": "Gebruiker",
-        "roleViewer": "Kijker",
-        "roleOperator": "Operator",
-        "roleAdmin": "Beheerder"
+        "userFallback": "Gebruiker"
       },
       "about": {
         "title": "Drydock",
@@ -174,10 +170,6 @@
         "closeSearch": "Zoeken sluiten of dialoogvensters sluiten",
         "showHelp": "Deze hulp weergeven",
         "toggleSearch": "Zoeken schakelen"
-      },
-      "permissionDenied": {
-        "title": "Niet toegestaan",
-        "body": "Je rol staat die actie niet toe."
       }
     },
     "announcementBanner": {

@@ -13,15 +13,12 @@ import {
   emitSecurityAlert,
   emitSelfUpdateStarting,
 } from '../../../event/index.js';
-import {
-  deriveContainerIdentityKey,
-  fullName,
-  isLocalBuildContainer,
-  LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE,
-} from '../../../model/container.js';
+import { sanitizeLogParam } from '../../../log/sanitize.js';
+import { deriveContainerIdentityKey, fullName } from '../../../model/container.js';
 import { getAuditCounter } from '../../../prometheus/audit.js';
 import { getRollbackCounter } from '../../../prometheus/rollback.js';
 import { buildImageReference, cleanRegistryUrl } from '../../../registries/image-reference.js';
+import { getPullAuthForReference } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
 import { getTrivyDatabaseStatus } from '../../../security/runtime.js';
@@ -50,6 +47,7 @@ import { sleep } from '../../../util/sleep.js';
 import { getDockerWatcherSourceKey } from '../../../watchers/providers/docker/container-init.js';
 import { runHook } from '../../hooks/HookRunner.js';
 import Trigger, { type TriggerConfiguration } from '../Trigger.js';
+import { approvedDigestPullTarget, assertApprovedDigest } from './approved-digest-guard.js';
 import ContainerRuntimeConfigManager from './ContainerRuntimeConfigManager.js';
 import ContainerUpdateExecutor from './ContainerUpdateExecutor.js';
 import { syncComposeFileTag } from './compose-file-sync.js';
@@ -58,25 +56,10 @@ import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from './created-container-candidate.js';
-import { assertFastLaneDigest } from './fast-lane-guard.js';
 import { startHealthMonitor } from './HealthMonitor.js';
 import HookExecutor from './HookExecutor.js';
-import ImagePreloader, {
-  DEFAULT_PRELOAD_CONCURRENCY,
-  DEFAULT_PRELOAD_MAX_CANDIDATES,
-} from './ImagePreloader.js';
-import {
-  acquirePullSlot,
-  DEFAULT_PULL_CONCURRENCY,
-  detectPullThrottle,
-  getPullPacingState,
-  normalizePullRegistryHost,
-  reportPullSuccess,
-  reportPullThrottle,
-} from './pull-pacing.js';
 import RegistryResolver from './RegistryResolver.js';
 import RollbackMonitor from './RollbackMonitor.js';
-import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
 import SecurityGate, { type SecurityStatePatch } from './SecurityGate.js';
 import SelfUpdateOrchestrator, { type SelfUpdateClassification } from './SelfUpdateOrchestrator.js';
 import { RetainSelfUpdateLifecycleError } from './SelfUpdateTransitionShared.js';
@@ -127,10 +110,6 @@ export interface DockerTriggerConfiguration extends TriggerConfiguration {
   dryrun: boolean;
   autoremovetimeout: number;
   pulltimeout: number;
-  pullconcurrency: number;
-  preload: boolean | 'label';
-  preloadconcurrency: number;
-  preloadmaxcandidates: number;
   helpercompletiontimeout: number;
   backupcount: number;
 }
@@ -370,7 +349,6 @@ const UPDATE_LIFECYCLE_ORCHESTRATOR_METHODS = [
   'prepareSelfUpdateOperation',
   'maybeNotifySelfUpdate',
   'executeSelfUpdate',
-  'pullAndBindSpecialUpdateImage',
   'markSelfUpdateOperationFailed',
   'markSelfUpdateOperationSkipped',
   'runPreRuntimeUpdateLifecycle',
@@ -546,18 +524,6 @@ class Docker<
       this.updateSemaphore = new Semaphore(resolveActionConcurrency(this.configuration));
     }
     return this.updateSemaphore;
-  }
-
-  protected readonly imagePreloader: ImagePreloader = new ImagePreloader(this);
-
-  async init() {
-    await super.init();
-    this.imagePreloader.start();
-  }
-
-  async deregisterComponent(): Promise<void> {
-    this.imagePreloader.stop();
-    await super.deregisterComponent();
   }
 
   constructor() {
@@ -775,7 +741,6 @@ class Docker<
         prepareSelfUpdateOperation: updateLifecycleCallbacks.prepareSelfUpdateOperation,
         maybeNotifySelfUpdate: updateLifecycleCallbacks.maybeNotifySelfUpdate,
         executeSelfUpdate: updateLifecycleCallbacks.executeSelfUpdate,
-        pullAndBindSpecialUpdateImage: updateLifecycleCallbacks.pullAndBindSpecialUpdateImage,
         markSelfUpdateOperationFailed: updateLifecycleCallbacks.markSelfUpdateOperationFailed,
         markSelfUpdateOperationSkipped: updateLifecycleCallbacks.markSelfUpdateOperationSkipped,
       },
@@ -876,21 +841,6 @@ class Docker<
         .positive()
         .max(MAX_SIGNED_32_BIT_TIMEOUT_MS)
         .default(DEFAULT_PULL_TIMEOUT_MS),
-      pullconcurrency: this.joi.number().integer().positive().default(DEFAULT_PULL_CONCURRENCY),
-      preload: this.joi
-        .alternatives()
-        .try(this.joi.boolean(), this.joi.string().valid('label'))
-        .default(false),
-      preloadconcurrency: this.joi
-        .number()
-        .integer()
-        .positive()
-        .default(DEFAULT_PRELOAD_CONCURRENCY),
-      preloadmaxcandidates: this.joi
-        .number()
-        .integer()
-        .positive()
-        .default(DEFAULT_PRELOAD_MAX_CANDIDATES),
       helpercompletiontimeout: this.joi
         .number()
         .integer()
@@ -898,12 +848,6 @@ class Docker<
         .max(MAX_SIGNED_32_BIT_TIMEOUT_MS)
         .default(DEFAULT_PULL_TIMEOUT_MS),
       backupcount: this.joi.number().default(3),
-      livenesswindow: this.joi
-        .number()
-        .integer()
-        .min(0)
-        .max(MAX_SIGNED_32_BIT_TIMEOUT_MS)
-        .optional(),
       concurrency: this.joi.number().integer().positive().optional(),
     });
   }
@@ -1084,17 +1028,13 @@ class Docker<
    * @param auth
    * @param newImage
    * @param logContainer
+   * @param container the container being updated; a digest-bound approval on it pulls by digest
    * @returns {Promise<void>}
    */
 
-  async pullImage(dockerApi, auth, newImage, logContainer) {
-    const registryHost = normalizePullRegistryHost(newImage);
-    const pullConcurrency = this.configuration.pullconcurrency ?? DEFAULT_PULL_CONCURRENCY;
-    const pacing = getPullPacingState(registryHost);
-    if (pacing.blockedUntil !== undefined || pacing.active >= pullConcurrency) {
-      logContainer.info(`Pull image ${newImage} is waiting for a ${registryHost} pull slot`);
-    }
-    const releasePullSlot = await acquirePullSlot(registryHost, { limit: pullConcurrency });
+  async pullImage(dockerApi, auth, newImage, logContainer, container?) {
+    const approvedTarget = approvedDigestPullTarget(container, newImage);
+    const pullReference = approvedTarget?.pullReference ?? newImage;
     logContainer.info(`Pull image ${newImage}`);
     try {
       const pullProgressLogger = this.createPullProgressLogger(logContainer, newImage);
@@ -1134,7 +1074,7 @@ class Docker<
         }, pullTimeout);
 
         void dockerApi
-          .pull(newImage, {
+          .pull(pullReference, {
             authconfig: auth,
             abortSignal: abortController.signal,
           })
@@ -1170,17 +1110,15 @@ class Docker<
             (error) => settle(error),
           );
       });
-      reportPullSuccess(registryHost);
-      logContainer.info(`Image ${newImage} pulled with success`);
-    } catch (e: unknown) {
-      const throttle = detectPullThrottle(e);
-      if (throttle) {
-        reportPullThrottle(registryHost, throttle.retryAfterMs, logContainer);
+      if (approvedTarget) {
+        await dockerApi
+          .getImage(approvedTarget.pullReference)
+          .tag({ repo: approvedTarget.repo, tag: approvedTarget.tag });
       }
+      logContainer.info(`Image ${pullReference} pulled with success`);
+    } catch (e: unknown) {
       logContainer.warn(`Error when pulling image ${newImage} (${getErrorMessage(e)})`);
       throw e;
-    } finally {
-      releasePullSlot();
     }
   }
 
@@ -1201,13 +1139,6 @@ class Docker<
     } catch {
       return false;
     }
-  }
-
-  /** Is `tag` one of this container's retained rollback backups? */
-  isRollbackTag(container, tag): boolean {
-    const backups =
-      backupStore.getBackupsForContainer(this.resolveContainerBackupScope(container)) || [];
-    return backups.some((backup) => backup.imageTag === tag);
   }
 
   /**
@@ -1247,7 +1178,12 @@ class Docker<
     const registry = this.resolveRegistryManager(container, logContainer, {
       allowAnonymousFallback: true,
     });
-    const auth = await registry.getAuthPull();
+    const auth = await this.getPullAuthForReference(
+      registry,
+      container,
+      rollbackImage,
+      logContainer,
+    );
     try {
       await this.pullImage(dockerApi, auth, rollbackImage, logContainer);
     } catch (error: unknown) {
@@ -1342,25 +1278,17 @@ class Docker<
           endpointNetworkNames,
         );
 
-        const secondaryNetworkNames = endpointNetworkNames.filter(
-          (networkName) => networkName !== primaryNetworkName,
-        );
-        // Network connect ignores an endpoint MAC below API 1.54, so when a
-        // secondary endpoint pins one, create every endpoint at once (API 1.44+).
-        const secondaryPinsMac = secondaryNetworkNames.some((networkName) =>
-          Boolean(endpointsConfig[networkName]?.MacAddress),
-        );
-        if (!secondaryPinsMac) {
-          containerToCreatePayload = {
-            ...containerToCreate,
-            NetworkingConfig: {
-              EndpointsConfig: {
-                [primaryNetworkName]: endpointsConfig[primaryNetworkName],
-              },
+        containerToCreatePayload = {
+          ...containerToCreate,
+          NetworkingConfig: {
+            EndpointsConfig: {
+              [primaryNetworkName]: endpointsConfig[primaryNetworkName],
             },
-          };
-          additionalNetworkNames.push(...secondaryNetworkNames);
-        }
+          },
+        };
+        additionalNetworkNames.push(
+          ...endpointNetworkNames.filter((networkName) => networkName !== primaryNetworkName),
+        );
       }
 
       newContainer = await dockerApi.createContainer(containerToCreatePayload);
@@ -1440,7 +1368,6 @@ class Docker<
       runtimeFieldOrigins,
       defaultRuntime,
       hookLabelProvenance,
-      explicitEndpointMacAddresses,
       logContainer,
     } = this.runtimeConfigManager.buildCloneRuntimeConfigOptions(runtimeOptionsOrLogContainer);
     const containerName = currentContainer.Name.replace('/', '');
@@ -1467,14 +1394,6 @@ class Docker<
       },
       {},
     );
-    // Explicit operator intent (Compose `mac_address`) is the one signal that
-    // can pin a MAC on any endpoint, never a MAC copied from inspect.
-    for (const [networkName, macAddress] of Object.entries(explicitEndpointMacAddresses || {})) {
-      const endpointConfig = endpointsConfig[networkName] as Record<string, unknown> | undefined;
-      if (endpointConfig && macAddress) {
-        endpointConfig.MacAddress = macAddress;
-      }
-    }
     const sanitizedContainerConfig = this.runtimeConfigManager.sanitizeClonedRuntimeConfig(
       currentContainer.Config,
       sourceImageConfig,
@@ -1766,6 +1685,21 @@ class Docker<
   }
 
   /**
+   * Pull credential for a reference this trigger is about to pull. The registry
+   * component was resolved from the container's stored registry, but the pull
+   * goes to the host the reference names, which an image name or a backup
+   * written under another registry can move. The credential only goes along
+   * when both land on the same host.
+   */
+  async getPullAuthForReference(registry, container, reference: string, logContainer) {
+    return getPullAuthForReference(registry, container.image, reference, () =>
+      logContainer.warn(
+        `Registry "${sanitizeLogParam(container.image?.registry?.name)}" does not serve the host of ${sanitizeLogParam(reference)}; pulling without registry credentials`,
+      ),
+    );
+  }
+
+  /**
    * Get image full name.
    * @param registry the registry
    * @param container the container
@@ -1806,14 +1740,7 @@ class Docker<
    * Create a new container from the cloned spec and start it if
    * the previous container was running.
    */
-  async recreateContainer(
-    dockerApi,
-    currentContainerSpec,
-    newImage,
-    container,
-    logContainer,
-    explicitEndpointMacAddresses?: Record<string, string>,
-  ) {
+  async recreateContainer(dockerApi, currentContainerSpec, newImage, container, logContainer) {
     // DR-126: resolve clone options through the same helper the update path
     // uses (ContainerUpdateExecutor.prepareContainerUpdateExecution) instead
     // of passing logContainer as the runtime-config options. Without this,
@@ -1833,9 +1760,7 @@ class Docker<
     const containerToCreateInspect = this.cloneContainer(
       currentContainerSpec,
       newImage,
-      explicitEndpointMacAddresses
-        ? { ...cloneRuntimeConfigOptions, explicitEndpointMacAddresses }
-        : cloneRuntimeConfigOptions,
+      cloneRuntimeConfigOptions,
     );
 
     const newContainer = await this.createContainer(
@@ -1873,12 +1798,6 @@ class Docker<
     const retainedBackups =
       backupStore.getBackupsForContainer(this.resolveContainerBackupScope(container)) || [];
     const retainedTags = new Set(retainedBackups.map((b) => b.imageTag));
-    const retainedDigests = new Set(
-      retainedBackups
-        .map((b) => b.imageDigest)
-        .filter((d): d is string => typeof d === 'string' && d !== '')
-        .map((d) => d.substring(d.indexOf('@') + 1)),
-    );
 
     if (container.updateKind.kind === 'tag') {
       if (retainedTags.has(container.image.tag.value)) {
@@ -1888,12 +1807,6 @@ class Docker<
       const oldImage = registry.getImageFullName(container.image, container.image.tag.value);
       await this.removeImage(dockerApi, oldImage, logContainer);
     } else if (container.updateKind.kind === 'digest' && container.image.digest.repo) {
-      if (retainedDigests.has(container.image.digest.repo)) {
-        logContainer.info(
-          `Skipping prune of digest ${container.image.digest.repo} — retained for rollback`,
-        );
-        return;
-      }
       try {
         const oldImage = registry.getImageFullName(container.image, container.image.digest.repo);
         await this.removeImage(dockerApi, oldImage, logContainer);
@@ -1934,7 +1847,22 @@ class Docker<
   }
 
   async buildHookConfig(container, context?, _runtimeContext?: unknown) {
-    return this.hookExecutor.resolveHookConfig(container, context);
+    return this.hookExecutor.resolveHookConfig(container, context, {
+      remoteWorkload: this.isRemoteWorkload(container),
+    });
+  }
+
+  /**
+   * True when the workload runs on an agent's host rather than this one: the
+   * container is agent-owned, or this trigger is the controller-side delegate
+   * of an agent. Anything this host executes or writes from such a workload's
+   * labels would be driven by the remote side.
+   */
+  isRemoteWorkload(container?: { agent?: unknown } | null): boolean {
+    return (
+      normalizeNonEmptyString(container?.agent) !== undefined ||
+      normalizeNonEmptyString(this.agent) !== undefined
+    );
   }
 
   recordAudit(action, container, status, details) {
@@ -2280,16 +2208,6 @@ class Docker<
     return this.selfUpdateOrchestrator.execute(context, container, logContainer, operationId);
   }
 
-  async pullAndBindSpecialUpdateImage(context, container, logContainer) {
-    await this.pullImage(context.dockerApi, context.auth, context.newImage, logContainer);
-    return this.bindPulledImageIdentity(
-      context.dockerApi,
-      context.newImage,
-      container,
-      logContainer,
-    );
-  }
-
   async maybeNotifySelfUpdate(container, logContainer, operationId?: string) {
     await this.selfUpdateOrchestrator.maybeNotify(container, logContainer, operationId);
   }
@@ -2391,8 +2309,8 @@ class Docker<
       options,
       bindingPolicyOverride,
     );
-    // A fast-laned update qualified one candidate digest but pulls by tag.
-    assertFastLaneDigest(container, outcome.imageIdentity, options !== undefined);
+    // An approval that named a digest holds the install to that digest, whatever the tag is now.
+    assertApprovedDigest(container, outcome.imageIdentity, options !== undefined);
     return outcome;
   }
 
@@ -2734,10 +2652,10 @@ class Docker<
       allowAnonymousFallback: true,
     });
 
-    logContainer.debug(`Get ${container.image.registry.name} registry credentials`);
-    const auth = await registry.getAuthPull();
-
     const newImage = this.getNewImageFullName(registry, container);
+
+    logContainer.debug(`Get ${container.image.registry.name} registry credentials`);
+    const auth = await this.getPullAuthForReference(registry, container, newImage, logContainer);
     const currentContainer = await this.getCurrentContainer(dockerApi, container);
 
     if (!currentContainer) {
@@ -2863,7 +2781,13 @@ class Docker<
             postPullHook,
           );
     /* v8 ignore next -- V8 mis-maps an import destructuring branch to this line */
-    if (updated && container.updateKind?.kind === 'tag') {
+    if (updated && container.updateKind?.kind === 'tag' && this.isRemoteWorkload(container)) {
+      // The compose file lives on the remote host, and its path and service
+      // come from labels the remote side reports. Never write a controller file.
+      logContainer.debug(
+        'Skipping compose file sync for a remote workload; the controller does not own its compose file',
+      );
+    } else if (updated && container.updateKind?.kind === 'tag') {
       await syncComposeFileTag({
         dockerApi: context.dockerApi,
         labels: context.currentContainerSpec?.Config?.Labels,
@@ -2875,10 +2799,7 @@ class Docker<
   }
 
   getRollbackConfig(container) {
-    return this.rollbackMonitor.getConfig(
-      container,
-      (this.configuration as { livenesswindow?: number } | undefined)?.livenesswindow,
-    );
+    return this.rollbackMonitor.getConfig(container);
   }
 
   async maybeStartAutoRollbackMonitor(dockerApi, container, rollbackConfig, logContainer) {
@@ -2909,10 +2830,6 @@ class Docker<
       onSelfUpdateOperationId?: (operationId: string, updated: boolean) => void;
     },
   ) {
-    // Never replace a locally built image with the pulled upstream base.
-    if (isLocalBuildContainer(container)) {
-      throw new Error(LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE);
-    }
     const selfUpdateClassification =
       options?.selfUpdateClassification ?? (await this.classifySelfUpdate(container));
     if (selfUpdateClassification === 'indeterminate') {
@@ -2925,9 +2842,6 @@ class Docker<
     const lifecycle = withContainerUpdateLocks(
       this.getUpdateLockKeys(container),
       async () => {
-        // The update replaces the container a health or liveness monitor is
-        // watching; a rollback queued behind this lock would undo this update.
-        cancelRollbackMonitor(container);
         const requestedOperationId = getRequestedOperationId(container, runtimeContext);
         try {
           const lifecycleResult: unknown = await this.updateLifecycleExecutor.run(

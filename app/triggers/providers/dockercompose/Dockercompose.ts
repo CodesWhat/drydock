@@ -3,13 +3,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import yaml from 'yaml';
 import { buildDependencyGraph, topologicalSort } from '../../../dependencies/dependency-graph.js';
-import {
-  type Container,
-  type ContainerImage,
-  isLocalBuildContainer,
-  LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE,
-} from '../../../model/container.js';
+import { sanitizeLogParam } from '../../../log/sanitize.js';
+import type { Container, ContainerImage } from '../../../model/container.js';
 import type Registry from '../../../registries/Registry.js';
+import { getPullAuthIfServed } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath, resolveConfiguredPathWithinBase } from '../../../runtime/paths.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
@@ -33,7 +30,6 @@ import Docker, {
 import type { PostPullHookOptions } from '../docker/UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from '../docker/update-runtime-context.js';
 import ComposeFileLockManager from './ComposeFileLockManager.js';
-import { copyComposeFileMetadata } from './ComposeFileMetadata.js';
 import ComposeFileParser, {
   COMPOSE_CACHE_MAX_ENTRIES,
   updateComposeServiceImageInText,
@@ -41,7 +37,6 @@ import ComposeFileParser, {
   YAML_MAX_ALIAS_COUNT,
 } from './ComposeFileParser.js';
 import { expandComposeFilesWithIncludes } from './ComposeIncludes.js';
-import { resolveExplicitComposeMacAddresses } from './ComposeMacIntent.js';
 import {
   getSelfContainerIdentifier as getRuntimeSelfContainerIdentifier,
   getSelfContainerBindMounts,
@@ -2006,7 +2001,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       `.${composeFileName}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     );
     await fs.writeFile(temporaryFilePath, data);
-    await copyComposeFileMetadata(filePath, temporaryFilePath, this.log);
     for (let attempt = 0; ; attempt++) {
       const renameError = await this.tryRenameComposeFile(temporaryFilePath, filePath);
       if (!renameError) {
@@ -2150,8 +2144,16 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const watcher = this.getWatcher(container);
     const { dockerApi } = watcher;
     const registry = getState().registry[container.image.registry.name];
-    const auth = await registry.getAuthPull();
     const newImage = this.getNewImageFullName(registry, container);
+    const auth = await getPullAuthIfServed(
+      registry,
+      container.image,
+      () =>
+        logContainer.warn(
+          `Registry "${sanitizeLogParam(container.image.registry.name)}" does not serve the image registry; pulling without registry credentials`,
+        ),
+      newImage,
+    );
     return {
       dockerApi,
       registry,
@@ -2592,26 +2594,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
    * @returns {Promise<boolean[]>}
    */
   async triggerBatch(containers, runtimeContext?: unknown): Promise<boolean[]> {
-    // Never replace a locally built image (compose `build:` service) with the pulled
-    // upstream base: a base image update is notification-only. A project often mixes
-    // one local build with stock services, so skip the local builds and update the rest.
-    // Only a batch with nothing else in it is refused outright.
-    const localBuilds = containers.filter((container) => isLocalBuildContainer(container));
-    if (localBuilds.length === containers.length && localBuilds.length > 0) {
-      throw new Error(LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE);
-    }
-    for (const localBuild of localBuilds) {
-      this.log.warn(
-        `Skipping container ${localBuild?.name} in the compose update batch: ${LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE}`,
-      );
-    }
-    if (localBuilds.length > 0) {
-      return this.triggerBatch(
-        containers.filter((container) => !isLocalBuildContainer(container)),
-        runtimeContext,
-      );
-    }
-
     // Strip the internal-only gate outcome keys here, at the public entry,
     // before the caller's argument is threaded anywhere it could be merged
     // into a service's runtime context (DR-52). trigger() delegates to this
@@ -2775,8 +2757,13 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         const registry = this.resolveRegistryManager(runtimeContainer, logContainer, {
           allowAnonymousFallback: true,
         });
-        const auth = await registry.getAuthPull();
-        await this.pullImage(dockerApi, auth, newImage, logContainer);
+        const auth = await this.getPullAuthForReference(
+          registry,
+          runtimeContainer,
+          newImage,
+          logContainer,
+        );
+        await this.pullImage(dockerApi, auth, newImage, logContainer, runtimeContainer);
         // Resolved once for the service, from whichever replica happened to be
         // first, so this must not apply that replica's own binding policy: a
         // `required` container would abort every other replica's pull over its
@@ -3858,25 +3845,17 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
           endpointNetworkNames,
         );
 
-        const secondaryNetworkNames = endpointNetworkNames.filter(
-          (networkName) => networkName !== primaryNetworkName,
-        );
-        // Network connect ignores an endpoint MAC below API 1.54, so when a
-        // secondary endpoint pins one, create every endpoint at once (API 1.44+).
-        const secondaryPinsMac = secondaryNetworkNames.some((networkName) =>
-          Boolean(endpointsConfig[networkName]?.MacAddress),
-        );
-        if (!secondaryPinsMac) {
-          containerToCreatePayload = {
-            ...containerToCreate,
-            NetworkingConfig: {
-              EndpointsConfig: {
-                [primaryNetworkName]: endpointsConfig[primaryNetworkName],
-              },
+        containerToCreatePayload = {
+          ...containerToCreate,
+          NetworkingConfig: {
+            EndpointsConfig: {
+              [primaryNetworkName]: endpointsConfig[primaryNetworkName],
             },
-          };
-          additionalNetworkNames.push(...secondaryNetworkNames);
-        }
+          },
+        };
+        additionalNetworkNames.push(
+          ...endpointNetworkNames.filter((networkName) => networkName !== primaryNetworkName),
+        );
       }
 
       newContainer = await dockerApi.createContainer(containerToCreatePayload);
@@ -4039,7 +4018,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     container,
     logContainer: { info: (msg: string) => void; warn: (msg: string) => void },
     updateError: unknown,
-    explicitEndpointMacAddresses?: Record<string, string>,
   ): Promise<ComposeRollbackOutcome> {
     const containerName = container.name;
     const lastError = getErrorMessage(updateError);
@@ -4053,7 +4031,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         originalImage,
         container,
         logContainer,
-        explicitEndpointMacAddresses,
       );
       logContainer.info(
         `Original container ${containerName} restored successfully after failed update`,
@@ -4085,49 +4062,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         rollbackReason: COMPOSE_RUNTIME_REFRESH_ROLLBACK_REASON,
         lastError,
       };
-    }
-  }
-
-  /**
-   * Docker inspect cannot tell a Compose-configured MAC from a generated one,
-   * so read the explicit `mac_address` settings from the service definition.
-   * A compose read failure must not block the update: the MAC is then simply
-   * not pinned, as it was before.
-   */
-  private async resolveExplicitEndpointMacAddresses(
-    composeFile: string,
-    composeFiles: string[] | undefined,
-    service: string,
-    currentContainerSpec,
-    logContainer: { warn: (msg: string) => void },
-  ): Promise<Record<string, string>> {
-    try {
-      const runtimeNetworkNames = Object.keys(
-        currentContainerSpec?.NetworkSettings?.Networks || {},
-      );
-      if (runtimeNetworkNames.length === 0) {
-        return {};
-      }
-      const composeDocuments = [] as unknown[];
-      for (const file of this.normalizeComposeFileChain(composeFile, composeFiles)) {
-        composeDocuments.push(await this.getComposeFileAsObject(file));
-      }
-      return resolveExplicitComposeMacAddresses({
-        composeDocuments,
-        service,
-        project: currentContainerSpec?.Config?.Labels?.[COMPOSE_PROJECT_LABEL],
-        runtimeNetworkNames,
-        primaryNetworkName: this.runtimeConfigManager.getPrimaryNetworkName(
-          currentContainerSpec,
-          runtimeNetworkNames,
-        ),
-        warn: (message) => logContainer.warn(message),
-      });
-    } catch (error: unknown) {
-      logContainer.warn(
-        `Unable to read explicit MAC addresses for ${service} (${getErrorMessage(error)})`,
-      );
-      return {};
     }
   }
 
@@ -4347,7 +4281,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         newImage = this.getNewImageFullName(registry, container);
       }
       if (!skipPull && auth === undefined) {
-        auth = await registry.getAuthPull();
+        auth = await this.getPullAuthForReference(registry, container, newImage, logContainer);
       }
     }
     const currentContainer = await this.getCurrentContainer(dockerApi, container);
@@ -4365,7 +4299,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       `Refresh compose service ${service} from ${composeFile} using Docker Engine API`,
     );
     if (!skipPull) {
-      await this.pullImage(dockerApi, auth, newImage, logContainer);
+      await this.pullImage(dockerApi, auth, newImage, logContainer, container);
     } else {
       logContainer.debug(`Skip image pull for ${service} from ${composeFile}`);
     }
@@ -4483,22 +4417,12 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       // rather than at create, which is past the stop/remove below (DR-110).
       { requireLocalImage: skipPull },
     );
-    const explicitEndpointMacAddresses = await this.resolveExplicitEndpointMacAddresses(
-      composeFile,
-      options.composeFiles,
-      service,
+    const cloneRuntimeConfigOptions = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
+      dockerApi,
       currentContainerSpec,
+      pinnedImage,
       logContainer,
     );
-    const cloneRuntimeConfigOptions = {
-      ...(await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
-        dockerApi,
-        currentContainerSpec,
-        pinnedImage,
-        logContainer,
-      )),
-      explicitEndpointMacAddresses,
-    };
 
     // Capture the original container spec for rollback before we do anything
     // destructive. The Config.Image field holds the old image reference.
@@ -4579,7 +4503,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         container,
         logContainer,
         recreateError,
-        explicitEndpointMacAddresses,
       );
       Dockercompose.attachComposeRollbackOutcome(recreateError, rollbackOutcome);
       throw recreateError;
@@ -4711,7 +4634,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     try {
       this.log.debug(`Backup ${file} as ${backupFile}`);
       await fs.copyFile(file, backupFile);
-      await copyComposeFileMetadata(file, backupFile, this.log);
     } catch (e: unknown) {
       this.log.warn(
         `Error when trying to backup file ${file} to ${backupFile} (${getErrorMessage(e)})`,

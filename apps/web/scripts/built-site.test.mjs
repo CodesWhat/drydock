@@ -1,21 +1,14 @@
-// Checks against the production build in .next. Skipped when no build exists or it is
-// older than the newest file under src or content/docs
+// Checks against the production build in .next. Skipped when no build exists
 // (`npm run build` first); the build itself is what proves the static render.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import nextConfig from "../next.config.mjs";
-import { staleBuildReason } from "./built-site-staleness.mjs";
 
 const next = new URL("../.next/", import.meta.url);
-const staleReason = staleBuildReason(fileURLToPath(new URL("BUILD_ID", next)), [
-  fileURLToPath(new URL("../src", import.meta.url)),
-  fileURLToPath(new URL("../../../content/docs", import.meta.url)),
-]);
-const built = !staleReason && existsSync(new URL("prerender-manifest.json", next));
-const opts = { skip: built ? false : staleReason || "no .next build (run `npm run build`)" };
+const built = existsSync(new URL("prerender-manifest.json", next));
+const opts = { skip: built ? false : "no .next build (run `npm run build`)" };
 
 const read = (path) => readFileSync(new URL(path, next), "utf8");
 const manifest = built ? JSON.parse(read("prerender-manifest.json")) : { routes: {} };
@@ -55,12 +48,12 @@ test("every sitemap URL maps to a prerendered route (no 404s)", opts, () => {
 
 test("sitemap lists only current docs, never an archived version", opts, () => {
   const body = read("server/app/sitemap.xml.body");
-  assert.match(body, /\/docs\/v1\.9/u);
-  assert.doesNotMatch(body, /\/docs\/v1\.[0-8]\b/u);
+  assert.match(body, /\/docs\/v1\.8/u);
+  assert.doesNotMatch(body, /\/docs\/v1\.[0-7]\b/u);
 });
 
 test("marketing pages and every docs version are prerendered, none is dynamic", opts, () => {
-  for (const path of ["/", "/compare", "/security", "/docs/v1.9", "/docs/v1.7", "/docs/v1.3"]) {
+  for (const path of ["/", "/compare", "/security", "/docs/v1.8", "/docs/v1.7", "/docs/v1.3"]) {
     assert.ok(prerendered.has(path), `${path} is not prerendered`);
   }
   assert.ok(!existsSync(new URL("server/middleware.js", next)), "a middleware/proxy bundle exists");
@@ -72,7 +65,7 @@ test("every internal link on / and the docs landing resolves", opts, () => {
   let checked = 0;
   for (const [page, file] of [
     ["/", "server/app/index.html"],
-    ["/docs/v1.9", "server/app/docs/v1.9.html"],
+    ["/docs/v1.8", "server/app/docs/v1.8.html"],
   ]) {
     for (const href of internalHrefs(read(file))) {
       checked += 1;
@@ -83,26 +76,8 @@ test("every internal link on / and the docs landing resolves", opts, () => {
   assert.deepEqual(unresolved, []);
 });
 
-test("archived docs pages canonicalise to themselves, not the current docs", opts, () => {
-  for (const path of ["/docs/v1.7", "/docs/v1.8"]) {
-    const html = read(`server/app${path}.html`);
-    const canonical = html.match(/<link rel="canonical" href="([^"]+)"/u)?.[1];
-    assert.equal(canonical, `https://getdrydock.com${path}`);
-  }
-});
-
-test("pre-release docs lines show a notice linking to the stable line", opts, () => {
-  const notice = /Pre-release docs/u;
-  for (const path of ["/docs/v1.9", "/docs/v1.8"]) {
-    const html = read(`server/app${path}.html`);
-    assert.match(html, notice, `${path} has no pre-release notice`);
-    assert.match(html, /href="\/docs\/v1\.7[^"]*"/u, `${path} notice does not link to v1.7`);
-  }
-  assert.doesNotMatch(read("server/app/docs/v1.7.html"), notice);
-  assert.doesNotMatch(read("server/app/docs/v1.6.html"), notice);
-});
-
-test("robots.txt does not disallow archived docs versions", opts, () => {
-  const body = read("server/app/robots.txt.body");
-  assert.doesNotMatch(body, /Disallow: \/docs\//u);
+test("archived docs pages canonicalise to the current docs", opts, () => {
+  const html = read("server/app/docs/v1.7.html");
+  const canonical = html.match(/<link rel="canonical" href="([^"]+)"/u)?.[1];
+  assert.equal(canonical, "https://getdrydock.com/docs/v1.8");
 });

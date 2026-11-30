@@ -41,6 +41,7 @@ import {
 import { errorMessage } from '../utils/error';
 import { useContainerActions } from './containers/useContainerActions';
 import { useFleetBulkActions } from './containers/useFleetBulkActions';
+import { useFleetHealth } from './containers/useFleetHealth';
 import { useContainerLogs } from './containers/useContainerLogs';
 import { useContainerSecurity } from './containers/useContainerSecurity';
 import { useContainerSsePatchPipeline } from './containers/useContainerSsePatchPipeline';
@@ -60,6 +61,7 @@ const { t } = useI18n();
 
 const loading = ref(true);
 const error = ref<string | null>(null);
+const containerInventoryAvailable = ref(false);
 
 const containers = ref<Container[]>([]);
 const containerIdMap = ref<Record<string, string>>({});
@@ -299,7 +301,9 @@ async function loadContainers(throwOnFailure = false) {
     // dependency rows and the child-before-parent guard never read edges from
     // before a recheck, an SSE refresh, a delete or a group update.
     void useDependencyGraph().loadDependencyGraph();
+    containerInventoryAvailable.value = true;
   } catch (e: unknown) {
+    containerInventoryAvailable.value = false;
     error.value = errorMessage(e, t('containersView.error.loadFailed'));
     if (throwOnFailure) throw e;
   } finally {
@@ -1064,6 +1068,15 @@ const fleetBulk = useFleetBulkActions({
   t,
 });
 
+const fleetHealth = useFleetHealth({
+  containers,
+  inventoryAvailable: containerInventoryAvailable,
+  busy: computed(
+    () => loading.value || actionInProgress.value.size > 0 || Boolean(policyInProgress.value),
+  ),
+  loadContainers: () => loadContainers(true),
+});
+
 const sortedContainers = computed(() => {
   const list = [...displayContainers.value];
   const key = containerSortKey.value;
@@ -1640,6 +1653,7 @@ function registryErrorTooltip(container: Container): string {
 }
 
 provide(containersViewTemplateContextKey, {
+  fleetHealth,
   fleet,
   fleetBulk,
   containerCardReflowForced,

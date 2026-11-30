@@ -55,6 +55,7 @@ interface SelfUpdateTransitionDependencies {
     auth: unknown,
     newImage: string,
     logContainer: SelfUpdateLogger,
+    container?: SelfUpdateContainerRef,
   ) => Promise<void>;
   getCloneRuntimeConfigOptions: (
     dockerApi: SelfUpdateDockerApi,
@@ -491,7 +492,7 @@ async function executeSelfUpdateTransition(
 
   dependencies.insertContainerImageBackup(context, container);
 
-  await dependencies.pullImage(dockerApi, auth, newImage, logContainer);
+  await dependencies.pullImage(dockerApi, auth, newImage, logContainer, container);
   const cloneRuntimeConfigOptions = await dependencies.getCloneRuntimeConfigOptions(
     dockerApi,
     currentContainerSpec,
