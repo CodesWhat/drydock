@@ -22,6 +22,7 @@ import {
   fillNoncesPerKeyForTesting,
   hasNonceForTesting,
   injectDrydockVersionForTesting,
+  MAX_NAME_BINDINGS_PER_KEY,
   nameBindingsSizeForTesting,
   nonceCacheSizeForTesting,
   noncesPerKeySizeForTesting,
@@ -2103,6 +2104,133 @@ describe('name binding registry cap (memory-exhaustion regression)', () => {
     const welcome = JSON.parse(ws.sentMessages[0]) as { type: string };
     expect(welcome.type).toBe('welcome');
     expect(nameBindingsSizeForTesting()).toBe(10_000);
+  });
+});
+
+describe('per-key name binding quota (capacity-exhaustion regression)', () => {
+  // Regression coverage for: name bindings share one controller-wide cap
+  // (MAX_NAME_BINDINGS), so one enrolled key could mint fresh agentNames until
+  // the cap was full and no other key could enroll a new agent. Each key now
+  // gets a bounded share of the registry.
+  beforeEach(() => {
+    vi.resetAllMocks();
+    clearNonceCacheForTesting();
+    clearLiveSessionsForTesting();
+  });
+
+  function newKey() {
+    const { privateKey, pubkeyBase64, keyId } = generateKeyPair();
+    const record: AgentKeyRecord = {
+      keyId,
+      pubkey: pubkeyBase64,
+      label: 'test',
+      createdAt: new Date().toISOString(),
+      revokedAt: null,
+    };
+    return { privateKey, record, keyId };
+  }
+
+  async function helloWith(
+    key: ReturnType<typeof newKey>,
+    nonce: string,
+    agentName: string,
+    agentId: string,
+  ) {
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = signHello(key.privateKey, ts, nonce);
+    const { gateway, getUpgradedWs } = createGateway(key.record);
+    gateway.handleUpgrade(
+      createRequest('/api/portwing/ws'),
+      createMockSocket() as unknown as Socket,
+      Buffer.alloc(0),
+    );
+    const ws = getUpgradedWs()!;
+    sendMessageToGateway(ws, buildHello(key.keyId, ts, nonce, sig, { agentId, agentName }));
+    await new Promise((r) => setTimeout(r, 10));
+    return ws;
+  }
+
+  function fillKeyBindings(keyId: string, count: number, lastSeenAt: number): void {
+    const bindings = new Map<string, { keyId: string; lastSeenAt: number }>();
+    for (let i = 0; i < count; i++) {
+      bindings.set(`${keyId}-owned-${i}`, { keyId, lastSeenAt });
+    }
+    fillNameBindingsForTesting(bindings);
+  }
+
+  test('a key at its quota cannot bind another new name', async () => {
+    const attacker = newKey();
+    fillKeyBindings(attacker.keyId, MAX_NAME_BINDINGS_PER_KEY, Date.now());
+
+    const ws = await helloWith(
+      attacker,
+      'd0000000000000000000000000000001',
+      'one-name-too-many',
+      'one-name-too-many-id',
+    );
+
+    const errorFrame = JSON.parse(ws.sentMessages[0]) as { type: string; data: { code: string } };
+    expect(errorFrame.type).toBe('error');
+    expect(errorFrame.data.code).toBe('registry-full');
+    expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY);
+  });
+
+  test('another key can still enroll a new name while one key sits at its quota', async () => {
+    const attacker = newKey();
+    const victim = newKey();
+    fillKeyBindings(attacker.keyId, MAX_NAME_BINDINGS_PER_KEY, Date.now());
+
+    const ws = await helloWith(
+      victim,
+      'd0000000000000000000000000000002',
+      'legit-new-agent',
+      'legit-new-agent-id',
+    );
+
+    expect((JSON.parse(ws.sentMessages[0]) as { type: string }).type).toBe('welcome');
+    expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY + 1);
+  });
+
+  test('a key at its quota can still reconnect under a name it already owns', async () => {
+    const owner = newKey();
+    fillKeyBindings(owner.keyId, MAX_NAME_BINDINGS_PER_KEY, Date.now());
+
+    const ws = await helloWith(
+      owner,
+      'd0000000000000000000000000000003',
+      `${owner.keyId}-owned-0`,
+      'reconnecting-agent-id',
+    );
+
+    expect((JSON.parse(ws.sentMessages[0]) as { type: string }).type).toBe('welcome');
+    expect(nameBindingsSizeForTesting()).toBe(MAX_NAME_BINDINGS_PER_KEY);
+  });
+
+  test('a key at its quota reclaims its own idle offline bindings before refusing', async () => {
+    const owner = newKey();
+    fillKeyBindings(
+      owner.keyId,
+      MAX_NAME_BINDINGS_PER_KEY,
+      Date.now() - (24 * 60 * 60 * 1000 + 1_000),
+    );
+    const bystander = new Map([
+      [
+        'bystander-agent',
+        { keyId: 'other-key', lastSeenAt: Date.now() - (24 * 60 * 60 * 1000 + 1_000) },
+      ],
+    ]);
+    fillNameBindingsForTesting(bystander);
+
+    const ws = await helloWith(
+      owner,
+      'd0000000000000000000000000000004',
+      'replacement-agent',
+      'replacement-agent-id',
+    );
+
+    expect((JSON.parse(ws.sentMessages[0]) as { type: string }).type).toBe('welcome');
+    // Only the owner's own idle bindings were pruned; the other key's binding stays.
+    expect(nameBindingsSizeForTesting()).toBe(2);
   });
 });
 

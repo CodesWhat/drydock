@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Portwing agent names are now limited per signing key (50 new names each). Previously one enrolled key could keep binding new agent names until the shared registry was full, which blocked other keys from enrolling new agents. A key at its limit reclaims its own idle offline names first, and reconnects under an already-owned name are unaffected.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

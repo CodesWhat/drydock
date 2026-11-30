@@ -152,6 +152,12 @@ const inFlightAgents = new Set<string>();
 const nameToKeyId = new Map<string, { keyId: string; lastSeenAt: number }>();
 // Hard cap on distinct name bindings, matching nonceCache's cap in spirit.
 const MAX_NAME_BINDINGS = 10_000;
+// Per-key share of the registry. Bindings are durable and survive disconnects,
+// so without a per-key bound one enrolled key could mint fresh agentNames until
+// MAX_NAME_BINDINGS is full and no other key could enroll a new agent. A key
+// legitimately owns the handful of names its agents use; this leaves room for
+// many keys while keeping any single key from monopolizing the shared cap.
+export const MAX_NAME_BINDINGS_PER_KEY = 50;
 // A binding idle longer than this (no hello seen under its name) becomes
 // eligible for eviction only when a brand-new name would exceed
 // MAX_NAME_BINDINGS, provided the name isn't currently backing a live
@@ -162,15 +168,29 @@ const NAME_BINDING_STALE_MS = 24 * 60 * 60 * 1000;
  * Evict name bindings that are both idle past NAME_BINDING_STALE_MS and not
  * currently backing a live agent connection. Called opportunistically when a
  * new binding would push the map over MAX_NAME_BINDINGS. Every eviction here is
- * also write-through'd to the durable store so the two never drift.
+ * also write-through'd to the durable store so the two never drift. When
+ * onlyKeyId is given, only that key's own bindings are eligible.
  */
-function pruneStaleNameBindings(nowMs: number): void {
+function pruneStaleNameBindings(nowMs: number, onlyKeyId?: string): void {
   for (const [name, binding] of nameToKeyId.entries()) {
+    if (onlyKeyId !== undefined && binding.keyId !== onlyKeyId) {
+      continue;
+    }
     if (nowMs - binding.lastSeenAt > NAME_BINDING_STALE_MS && !getAgent(name)) {
       nameToKeyId.delete(name);
       nameBindingsStore.deleteBinding(name);
     }
   }
+}
+
+function countNameBindingsForKey(keyId: string): number {
+  let count = 0;
+  for (const binding of nameToKeyId.values()) {
+    if (binding.keyId === keyId) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 /**
@@ -816,6 +836,26 @@ async function processHello(
     pruneStaleNameBindings(Date.now());
     if (nameToKeyId.size >= MAX_NAME_BINDINGS) {
       sendErrorAndClose(ws, 'registry-full', 'Agent name registry is full; try again later', 1008);
+      return;
+    }
+  }
+
+  // Step 10b2: Per-key quota on brand-new names, so one key cannot consume the
+  // shared registry. A key at its limit first reclaims its own idle offline
+  // bindings (never another key's), then is refused. Reconnects under an
+  // already-owned name and rotation handoffs (existingBinding defined) bypass it.
+  if (
+    existingBinding === undefined &&
+    countNameBindingsForKey(pubKeyId) >= MAX_NAME_BINDINGS_PER_KEY
+  ) {
+    pruneStaleNameBindings(Date.now(), pubKeyId);
+    if (countNameBindingsForKey(pubKeyId) >= MAX_NAME_BINDINGS_PER_KEY) {
+      sendErrorAndClose(
+        ws,
+        'registry-full',
+        'Agent name limit reached for this key; revoke unused agents or use another key',
+        1008,
+      );
       return;
     }
   }
