@@ -107,7 +107,10 @@ const MAX_TAG_PAGES = 50;
 /**
  * Tag bound for one listing. Registries do not all honour the requested page
  * size, so the page bound alone does not cap how many tags are held in memory.
- * Reaching this bound is handled like reaching the page bound.
+ * Tags past this bound are dropped, even from a single response with no next
+ * link, and the listing is handled like one that reached the page bound. The
+ * tail listing that continues a truncated head has its own allowance of this
+ * size, so a head that filled the bound can still be followed to the newest tags.
  */
 const MAX_TAG_ITEMS = 250_000;
 
@@ -399,6 +402,11 @@ class Registry<
       hasNext = page?.headers?.link !== undefined;
       // Push one by one: spreading a very large page into push() overflows the call stack.
       for (const tag of pageTags) {
+        if (tags.length >= MAX_TAG_ITEMS) {
+          truncated = true;
+          hasNext = false;
+          break;
+        }
         tags.push(tag);
       }
       pageCount += 1;
@@ -466,6 +474,7 @@ class Registry<
     let tailLink: string | undefined = undefined;
     let tailHasNext = true;
     let tailPageCount = 0;
+    let tailAdded = 0;
     while (tailHasNext) {
       const tailLastItem: string | undefined = tailPage
         ? tailPage.data?.tags?.slice(-1)?.[0]
@@ -475,15 +484,26 @@ class Registry<
       tailLink = tailPage.headers?.link;
       tailHasNext = tailLink !== undefined;
       tailPageCount += 1;
-      const newTags = tailTags.filter((tag) => !seen.has(tag));
-      for (const tag of newTags) {
+      let tailOverflow = false;
+      for (const tag of tailTags) {
+        if (seen.has(tag)) {
+          continue;
+        }
+        if (tailAdded >= MAX_TAG_ITEMS) {
+          tailOverflow = true;
+          break;
+        }
         seen.add(tag);
         tags.push(tag);
+        tailAdded += 1;
       }
       if (tailHasNext && tailTags[0] === headFirstTag) {
         // The registry ignored the cursor and restarted from the first page.
         tailHasNext = false;
-      } else if (tailHasNext && (tailPageCount >= MAX_TAG_PAGES || tags.length >= MAX_TAG_ITEMS)) {
+      } else if (
+        tailOverflow ||
+        (tailHasNext && (tailPageCount >= MAX_TAG_PAGES || tailAdded >= MAX_TAG_ITEMS))
+      ) {
         this.log.warn(
           `Stopped listing ${image.name} tags after ${tailPageCount} more pages from tag ${currentTag}; the registry is still reporting more`,
         );
