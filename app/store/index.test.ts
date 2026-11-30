@@ -161,6 +161,7 @@ const {
       rehydrateUpdatePolicyRetentionCacheFromStore: vi.fn(),
       reconcileGroupPolicySnapshots: vi.fn(),
       redactStoredRuntimeEnv: vi.fn(() => ({ containers: 0, values: 0 })),
+      redactStoredRegistryUrls: vi.fn(() => ({ containers: 0 })),
       ...overrides,
     };
   }
@@ -495,6 +496,51 @@ describe('Store Module', () => {
 
     expect(sqliteDb.exec).toHaveBeenCalledWith('VACUUM');
     expect(importModule.writeStoreMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  test('should strip legacy registry URL credentials on every start, memory or not', async () => {
+    for (const memory of [false, true]) {
+      vi.resetModules();
+      const sqliteDb = createSqliteDbMock();
+      const redactStoredRegistryUrls = vi.fn(() => ({ containers: 2 }));
+      registerCommonMocks({
+        container: { redactStoredRegistryUrls },
+        fs: { renameSync: vi.fn() },
+        sqliteOpenDatabase: vi.fn(() => sqliteDb),
+      });
+      const importModule: any = await import('./db/import.js');
+      // A completed env-redaction marker must not skip the registry URL pass.
+      importModule.readStoreMetadata.mockReturnValue('2026-11-01T00:00:00.000Z');
+      const storeUnderTest = await import('./index.js');
+      await storeUnderTest.init({ memory });
+
+      expect(redactStoredRegistryUrls).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  test('should log the stripped count and survive a registry URL cleanup failure', async () => {
+    vi.resetModules();
+    const sqliteDb = createSqliteDbMock();
+    const redactStoredRegistryUrls = vi
+      .fn()
+      .mockReturnValueOnce({ containers: 3 })
+      .mockImplementationOnce(() => {
+        throw new Error('db locked');
+      });
+    registerCommonMocks({
+      container: { redactStoredRegistryUrls },
+      fs: { renameSync: vi.fn() },
+      sqliteOpenDatabase: vi.fn(() => sqliteDb),
+    });
+    const storeUnderTest = await import('./index.js');
+    const logger = (await import('../log/index.js')).default;
+    const scoped = storeScopedLog(logger);
+
+    await storeUnderTest.init({ memory: true });
+    expect(scoped.info).toHaveBeenCalledWith(expect.stringContaining('registry URL of 3 stored'));
+
+    await expect(storeUnderTest.init({ memory: true })).resolves.not.toThrow();
+    expect(scoped.warn).toHaveBeenCalledWith(expect.stringContaining('db locked'));
   });
 
   test('should scrub again when only the first-generation marker is present (#1523)', async () => {

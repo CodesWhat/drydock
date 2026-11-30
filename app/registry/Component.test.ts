@@ -100,6 +100,38 @@ test('register should use component hook to sanitize startup logs', async () => 
   expect(registrationLogMessage).not.toContain('raw-secret');
 });
 
+test('register should strip url credentials from the startup log by default', async () => {
+  // Test fixture credentials - not real secrets
+  const component = new Component<Record<string, unknown>>();
+  const info = vi.fn();
+  vi.spyOn(log, 'child').mockReturnValue({ info } as any);
+
+  await component.register('registry', 'custom', 'main', {
+    url: 'https://ci-user:s3cr3t-pass@registry.example.com',
+  });
+
+  const registrationLogMessage = info.mock.calls[0][0] as string;
+  expect(registrationLogMessage).toContain('https://registry.example.com');
+  expect(registrationLogMessage).not.toContain('s3cr3t-pass');
+  expect(registrationLogMessage).not.toContain('ci-user');
+});
+
+test('register should strip scheme-less url credentials from the startup log', async () => {
+  // Test fixture credentials - not real secrets
+  const component = new Component<Record<string, unknown>>();
+  const info = vi.fn();
+  vi.spyOn(log, 'child').mockReturnValue({ info } as any);
+
+  await component.register('registry', 'custom', 'main', {
+    url: 'alice:s3cret@registry.example.com:5000',
+  });
+
+  const registrationLogMessage = info.mock.calls[0][0] as string;
+  expect(registrationLogMessage).toContain('registry.example.com:5000');
+  expect(registrationLogMessage).not.toContain('s3cret');
+  expect(registrationLogMessage).not.toContain('alice');
+});
+
 test('register should not call init when validateConfiguration fails', async () => {
   const component = new Component();
   component.validateConfiguration = () => {

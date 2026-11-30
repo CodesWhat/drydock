@@ -1,4 +1,5 @@
 import BaseRegistry, { type BaseRegistryConfiguration } from '../../BaseRegistry.js';
+import { getRegistryAuthority } from './registryAuthority.js';
 import { getSelfHostedBasicConfigurationSchema } from './selfHostedBasicConfigurationSchema.js';
 
 export interface SelfHostedBasicConfiguration extends BaseRegistryConfiguration {
@@ -26,28 +27,9 @@ class SelfHostedBasic<
     this.configuration.url = this.configuration.url.replace(/\/+$/, '');
   }
 
-  private getRegistryAuthority(value: string): string {
-    const withProtocol = /^https?:\/\//i.test(value) ? value : `https://${value}`;
-    try {
-      const parsedUrl = new URL(withProtocol);
-      const hostname = parsedUrl.hostname.toLowerCase();
-      const isDefaultHttpPort = parsedUrl.protocol === 'http:' && parsedUrl.port === '80';
-      const isDefaultHttpsPort = parsedUrl.protocol === 'https:' && parsedUrl.port === '443';
-      if (!parsedUrl.port || isDefaultHttpPort || isDefaultHttpsPort) {
-        return hostname;
-      }
-      return `${hostname}:${parsedUrl.port}`;
-    } catch {
-      return value
-        .replace(/^https?:\/\//i, '')
-        .split('/')[0]
-        .toLowerCase();
-    }
-  }
-
   match(image) {
-    const configuredHost = this.getRegistryAuthority(this.configuration.url);
-    const imageHost = this.getRegistryAuthority(image.registry.url);
+    const configuredHost = getRegistryAuthority(this.configuration.url);
+    const imageHost = getRegistryAuthority(image.registry.url);
     return configuredHost === imageHost;
   }
 
