@@ -202,12 +202,16 @@ export function buildLlmsFullTxt({ name, description, indexUrl, pages }) {
   return parts.join("\n");
 }
 
-function git(repoRoot, args) {
+// A stalled remote must not hold the Vercel install step until the build limit.
+const DEEPEN_TIMEOUT_MS = 120_000;
+
+function git(repoRoot, args, { timeoutMs } = {}) {
   return execFileSync("git", args, {
     cwd: repoRoot,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
     stdio: ["ignore", "pipe", "ignore"],
+    ...(timeoutMs ? { timeout: timeoutMs, killSignal: "SIGKILL" } : {}),
   });
 }
 
@@ -223,14 +227,15 @@ function docsUrlForSource(relativePath, urlPrefix) {
  * Fetches the full history into a shallow clone so collectDocsLastmod can trust it. Vercel's
  * git integration clones shallow, which would otherwise leave every docs URL undated.
  * Returns true when the repo has full history afterwards, false when it can't be deepened
- * (no git, no remote, offline), in which case lastmod is simply left out.
+ * (no git, no remote, offline, or the fetch stalls past timeoutMs), in which case lastmod
+ * is simply left out.
  */
-export function deepenShallowClone(repoRoot) {
+export function deepenShallowClone(repoRoot, { timeoutMs = DEEPEN_TIMEOUT_MS } = {}) {
   try {
     if (git(repoRoot, ["rev-parse", "--is-shallow-repository"]).trim() === "false") {
       return true;
     }
-    git(repoRoot, ["fetch", "--quiet", "--unshallow"]);
+    git(repoRoot, ["fetch", "--quiet", "--unshallow"], { timeoutMs });
     return git(repoRoot, ["rev-parse", "--is-shallow-repository"]).trim() === "false";
   } catch {
     return false;

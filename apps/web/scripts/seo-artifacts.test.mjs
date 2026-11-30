@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -356,6 +357,33 @@ test("deepenShallowClone leaves a full checkout alone and reports an unusable on
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("deepenShallowClone gives up on a remote that never answers", async () => {
+  const origin = tempDir("seo-deepen-hang-origin-");
+  const parent = tempDir("seo-deepen-hang-clone-");
+  // Accepts connections and never replies. The kernel completes the handshake, so this works
+  // even while execFileSync blocks the event loop.
+  const server = createServer(() => {});
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    initRepo(origin);
+    put(origin, "a.txt", "a");
+    commit(origin, "first", "2026-01-01T00:00:00Z");
+    put(origin, "a.txt", "b");
+    commit(origin, "second", "2026-02-02T00:00:00Z");
+    const clone = join(parent, "clone");
+    git(parent, ["clone", "-q", "--depth", "1", `file://${origin}`, clone]);
+    git(clone, ["remote", "set-url", "origin", `git://127.0.0.1:${server.address().port}/repo`]);
+
+    const started = Date.now();
+    assert.equal(deepenShallowClone(clone, { timeoutMs: 500 }), false);
+    assert.ok(Date.now() - started < 10_000, "the fetch should be cut off by the timeout");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(origin, { recursive: true, force: true });
+    rmSync(parent, { recursive: true, force: true });
   }
 });
 
