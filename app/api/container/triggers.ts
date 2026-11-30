@@ -10,7 +10,10 @@ import {
   getNotificationSkipsForContainer,
 } from '../../triggers/notification-skips.js';
 import Trigger from '../../triggers/providers/Trigger.js';
-import { getTriggerCategoryForType } from '../../triggers/trigger-category.js';
+import {
+  getTriggerCategoryForType,
+  requiresActionScope,
+} from '../../triggers/trigger-category.js';
 import { requestContainerUpdate, UpdateRequestError } from '../../updates/request-update.js';
 import type { ApiComponent } from '../component.js';
 import {
@@ -301,15 +304,15 @@ function createRunTriggerHandler({
     // The one route whose required scope depends on a path parameter, so the
     // check runs here rather than as static route middleware: running a
     // docker/dockercompose trigger against a container updates it, while
-    // running a notification trigger only sends a message. Resolved with the
-    // same getTriggerCategoryForType the label taxonomy uses, so the two
-    // cannot drift.
+    // running a notification trigger only sends a message. The CI rebuild
+    // providers (githubdispatch, gitlabpipeline) start a CI run under
+    // Drydock's credential, so requiresActionScope holds them to
+    // containers:update as well.
     //
     // It runs before the container lookup on purpose. Checking afterwards
     // would answer 404 for an unknown id and 403 for a known one, handing a
     // key that holds neither scope a container-existence oracle.
-    const requiredScope =
-      getTriggerCategoryForType(triggerType) === 'action' ? 'containers:update' : 'triggers:test';
+    const requiredScope = requiresActionScope(triggerType) ? 'containers:update' : 'triggers:test';
     if (!enforceApiKeyScope(req, res, requiredScope)) {
       return;
     }
@@ -350,7 +353,13 @@ function createRunTriggerHandler({
 
     // Scope and dispatch follow the component that was actually resolved.
     const isActionTrigger = getTriggerCategoryForType(triggerToRun.type) === 'action';
-    if (!enforceApiKeyScope(req, res, isActionTrigger ? 'containers:update' : 'triggers:test')) {
+    if (
+      !enforceApiKeyScope(
+        req,
+        res,
+        requiresActionScope(triggerToRun.type) ? 'containers:update' : 'triggers:test',
+      )
+    ) {
       return;
     }
     if (isActionTrigger && !areContainerActionsEnabled()) {

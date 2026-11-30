@@ -20,6 +20,28 @@ export function getTriggerCategoryForType(type: string): TriggerCategory {
 }
 
 /**
+ * Notification-category providers that still start work outside Drydock.
+ * githubdispatch and gitlabpipeline send a repository dispatch or create a
+ * pipeline under Drydock's own integration credential, so a manual fire is not
+ * a message test. They stay `notification` for `dd.notification.*` label
+ * scoping, and are held to the action API scope here instead.
+ */
+const CI_REBUILD_TRIGGER_TYPES = new Set(['githubdispatch', 'gitlabpipeline']);
+
+/**
+ * Does firing this trigger by hand need the action API scope
+ * (`containers:update`) rather than `triggers:test`? True for every action
+ * provider and for the CI rebuild providers. Deliberately separate from
+ * {@link getTriggerCategoryForType}, which drives label scoping.
+ */
+export function requiresActionScope(type: string): boolean {
+  return (
+    getTriggerCategoryForType(type) === 'action' ||
+    CI_REBUILD_TRIGGER_TYPES.has(type.toLowerCase())
+  );
+}
+
+/**
  * Select the category-scoped include/exclude label values for a container.
  *
  * No mirror fallback: this is the strict-scoping decision for #494. A lone
