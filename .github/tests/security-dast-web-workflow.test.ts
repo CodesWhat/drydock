@@ -16,7 +16,14 @@
 // reintroduce silently. If this file is ever deleted because "the workflow
 // passes fine," that is exactly the blind spot it exists to close.
 
+import { execFile } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import {
   getWorkflowStep as getWorkflowStepFrom,
@@ -159,4 +166,163 @@ test("each scanner's gate reads a report file produced in its own job, never the
       JSON.stringify(step.with ?? {}).includes('report_json.json'),
   );
   expect(nucleiReferencesZapReport).toBe(false);
+});
+
+// --- Vercel firewall challenge preflight -----------------------------------
+//
+// The Vercel firewall (owned by ops) can answer scanner traffic with a 429
+// challenge page (`x-vercel-mitigated: challenge`). ZAP exits 2 on those pages
+// and Nuclei writes an empty report its gate reads as "no findings", so a
+// challenged run reported a result that said nothing about the site. Each job
+// now probes its target first and skips the scan, report and SARIF steps when
+// it sees a challenge.
+
+const PREFLIGHT_STEP = 'Preflight, detect Vercel firewall challenge';
+const NOT_CHALLENGED = "steps.preflight.outputs.challenged != 'true'";
+
+const SCAN_STEPS_BY_JOB: Record<string, string> = {
+  'dast-web-zap': 'Run ZAP full scan',
+  'dast-web-nuclei': 'Run Nuclei scan',
+  'dast-demo': 'Run ZAP baseline scan',
+};
+
+test.each(Object.entries(SCAN_STEPS_BY_JOB))(
+  '%s runs the challenge preflight before its scan step',
+  (jobId, scanStepName) => {
+    const steps = loadWorkflow().jobs?.[jobId]?.steps ?? [];
+    const preflightIndex = steps.findIndex((step) => step.name === PREFLIGHT_STEP);
+    const scanIndex = steps.findIndex((step) => step.name === scanStepName);
+
+    expect(preflightIndex).toBeGreaterThan(-1);
+    expect(scanIndex).toBeGreaterThan(preflightIndex);
+    expect(steps[preflightIndex]?.id).toBe('preflight');
+    expect(steps[preflightIndex]?.run).toContain('x-vercel-mitigated');
+    expect(steps[preflightIndex]?.run).toContain('::warning::');
+    expect(steps[preflightIndex]?.run).toContain('GITHUB_STEP_SUMMARY');
+  },
+);
+
+test('every step after the preflight is gated on the challenge result', () => {
+  const workflow = loadWorkflow();
+
+  for (const jobId of Object.keys(SCAN_STEPS_BY_JOB)) {
+    const steps = workflow.jobs?.[jobId]?.steps ?? [];
+    const preflightIndex = steps.findIndex((step) => step.name === PREFLIGHT_STEP);
+    const gated = steps.slice(preflightIndex + 1);
+
+    expect(gated.length).toBeGreaterThan(0);
+    for (const step of gated) {
+      // `always()` alone would still run the report, SARIF and summary steps
+      // against the files a skipped scan never wrote.
+      expect(step.if, `${jobId}: "${step.name}"`).toContain(NOT_CHALLENGED);
+    }
+  }
+});
+
+test('the preflight targets the same URL its job scans', () => {
+  const workflow = loadWorkflow();
+  const expected: Record<string, string> = {
+    'dast-web-zap': 'https://getdrydock.com',
+    'dast-web-nuclei': 'https://getdrydock.com',
+    'dast-demo': 'https://demo.getdrydock.com',
+  };
+
+  for (const [jobId, url] of Object.entries(expected)) {
+    const steps = workflow.jobs?.[jobId]?.steps ?? [];
+    const preflight = steps.find((step) => step.name === PREFLIGHT_STEP);
+    expect(preflight?.env?.TARGET_URL).toBe(url);
+  }
+  expect(getWorkflowStep(ZAP_JOB, 'Run ZAP full scan')?.with?.target).toBe(
+    'https://getdrydock.com',
+  );
+  expect(getWorkflowStep('dast-demo', 'Run ZAP baseline scan')?.with?.target).toBe(
+    'https://demo.getdrydock.com',
+  );
+});
+
+test('the ZAP scans throttle the spider and the active scanner', () => {
+  const full = getWorkflowStep(ZAP_JOB, 'Run ZAP full scan')?.with?.cmd_options?.toString() ?? '';
+  expect(full).toMatch(/-config spider\.thread=\d+/u);
+  expect(full).toMatch(/-config scanner\.hostPerScan=1(?:\s|")/u);
+  expect(full).toMatch(/-config scanner\.threadPerHost=\d+/u);
+  expect(full).toMatch(/-config scanner\.delayInMs=\d+/u);
+
+  const baseline =
+    getWorkflowStep('dast-demo', 'Run ZAP baseline scan')?.with?.cmd_options?.toString() ?? '';
+  expect(baseline).toMatch(/-config spider\.thread=\d+/u);
+});
+
+describe('preflight script behavior', () => {
+  const execFileAsync = promisify(execFile);
+  let server: Server;
+  let baseUrl: string;
+  let workDir: string;
+
+  beforeAll(async () => {
+    workDir = mkdtempSync(join(tmpdir(), 'dast-preflight-'));
+    server = createServer((request, response) => {
+      if (request.url === '/rate-limited') {
+        response.writeHead(429, { 'content-type': 'text/html' });
+      } else if (request.url === '/mitigated') {
+        response.writeHead(200, { 'X-Vercel-Mitigated': 'challenge' });
+      } else {
+        response.writeHead(200, { 'x-vercel-mitigated': 'bypass' });
+      }
+      response.end('ok');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(workDir, { recursive: true, force: true });
+  });
+
+  async function runPreflight(path: string) {
+    const script = getWorkflowStep(ZAP_JOB, PREFLIGHT_STEP)?.run ?? '';
+    const output = join(workDir, 'github-output');
+    const summary = join(workDir, 'step-summary');
+    writeFileSync(output, '');
+    writeFileSync(summary, '');
+
+    const { stdout } = await execFileAsync('bash', ['-c', script], {
+      env: {
+        ...process.env,
+        TARGET_URL: `${baseUrl}${path}`,
+        TARGET_LABEL: 'ZAP full scan (test)',
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summary,
+      },
+    });
+    return {
+      stdout,
+      output: readFileSync(output, 'utf8'),
+      summary: readFileSync(summary, 'utf8'),
+    };
+  }
+
+  test('a 429 response marks the run challenged, warns and writes a skip summary', async () => {
+    const result = await runPreflight('/rate-limited');
+
+    expect(result.output).toContain('challenged=true');
+    expect(result.stdout).toContain('::warning::');
+    expect(result.summary).toContain('skipped');
+    expect(result.summary).toContain('HTTP 429');
+  });
+
+  test('x-vercel-mitigated: challenge on a 200 marks the run challenged', async () => {
+    const result = await runPreflight('/mitigated');
+
+    expect(result.output).toContain('challenged=true');
+    expect(result.summary).toContain('x-vercel-mitigated=challenge');
+  });
+
+  test('a normal response lets the scan run', async () => {
+    const result = await runPreflight('/ok');
+
+    expect(result.output).toContain('challenged=false');
+    expect(result.stdout).not.toContain('::warning::');
+    expect(result.summary).toBe('');
+  });
 });

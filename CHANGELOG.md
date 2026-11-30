@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- The weekly public-site DAST scans no longer report a result when the Vercel firewall serves them a 429 challenge page. ZAP used to exit 2 on the challenge and Nuclei passed on an empty report. Each job now checks its target first, and on a challenge it warns, writes a step summary and skips the scan, Nuclei and SARIF steps. The ZAP spider and active scanner are also throttled (fewer threads and a request delay) to make a challenge less likely. CI only, nothing in the shipped image changes.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

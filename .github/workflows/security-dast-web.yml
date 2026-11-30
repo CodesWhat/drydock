@@ -56,7 +56,58 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Preflight, detect Vercel firewall challenge
+        id: preflight
+        env:
+          TARGET_URL: https://getdrydock.com
+          TARGET_LABEL: ZAP full scan (getdrydock.com)
+        run: |
+          set -uo pipefail
+
+          # The Vercel firewall (owned by ops, do not change it from here)
+          # answers some scanner traffic with a 429 challenge page carrying
+          # `x-vercel-mitigated: challenge`. ZAP exits 2 on those pages and
+          # Nuclei writes an empty report that the severity gate reads as
+          # "no findings". A scan of a challenge page proves nothing, so
+          # detect it first and skip the scan instead of reporting a result.
+          headers="$(mktemp)"
+          status="000"
+
+          for _ in 1 2 3; do
+            status="$(curl -sS -o /dev/null -D "${headers}" --max-time 30 \
+              -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36" \
+              -w '%{http_code}' "${TARGET_URL}" 2>/dev/null)" || status="000"
+            if [ "${status}" != "000" ]; then
+              break
+            fi
+            sleep 5
+          done
+
+          mitigated="$({ grep -i '^x-vercel-mitigated:' "${headers}" || true; } | head -n 1 | tr -d '\r' | cut -d: -f2- | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+          rm -f "${headers}"
+
+          if [ "${status}" = "000" ]; then
+            echo "::warning::Preflight could not reach ${TARGET_URL} after 3 attempts; running the scan anyway."
+          fi
+
+          if [ "${status}" = "429" ] || [ "${mitigated}" = "challenge" ]; then
+            reason="HTTP ${status}, x-vercel-mitigated=${mitigated:-none}"
+            echo "::warning::${TARGET_LABEL} scan skipped: ${TARGET_URL} served a Vercel firewall challenge (${reason}). Scan results would not reflect the site, so the scan, report and SARIF steps are skipped. The firewall is owned by ops."
+            {
+              echo "### DAST: ${TARGET_LABEL} (skipped)"
+              echo "- Scan skipped because of a Vercel firewall challenge."
+              echo "- Target: ${TARGET_URL}"
+              echo "- Preflight response: ${reason}"
+              echo "- No report or SARIF was produced, so this run says nothing about the site. Ask ops about the firewall rules for this scanner."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "challenged=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Preflight OK: ${TARGET_URL} answered HTTP ${status} with no challenge."
+            echo "challenged=false" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Run ZAP full scan
+        if: steps.preflight.outputs.challenged != 'true'
         uses: zaproxy/action-full-scan@3c58388149901b9a03b7718852c5ba889646c27c  # v0.13.0
         with:
           target: https://getdrydock.com
@@ -73,26 +124,35 @@ jobs:
           # "Max rule duration" options). 10 + 35 leaves ~15 minutes for
           # startup, the passive scan and the report inside the 60-minute
           # job. The workflow test pins that arithmetic.
+          #
+          # The remaining -config values throttle the traffic so the site's
+          # rate limiting and bot rules are less likely to trip mid-scan:
+          # spider.thread caps spider concurrency, scanner.hostPerScan and
+          # scanner.threadPerHost cap active-scan concurrency, and
+          # scanner.delayInMs waits between active-scan requests (ZAP marks it
+          # deprecated in favour of the Network add-on's rate limiting but
+          # still honours it; the delay only lengthens the scan, which the
+          # maxScanDurationInMins cap above already bounds).
           cmd_options: >-
             -m 10
-            -z "-config scanner.maxScanDurationInMins=35 -config scanner.maxRuleDurationInMins=5"
+            -z "-config scanner.maxScanDurationInMins=35 -config scanner.maxRuleDurationInMins=5 -config spider.thread=2 -config scanner.hostPerScan=1 -config scanner.threadPerHost=2 -config scanner.delayInMs=200"
 
       - name: Convert ZAP JSON report to SARIF
-        if: always() && hashFiles('report_json.json') != ''
+        if: always() && steps.preflight.outputs.challenged != 'true' && hashFiles('report_json.json') != ''
         run: |
           node scripts/zap-json-to-sarif.mjs \
             --input=report_json.json \
             --output=artifacts/zap/zap-web-getdrydock.sarif
 
       - name: Upload ZAP SARIF
-        if: always() && hashFiles('artifacts/zap/zap-web-getdrydock.sarif') != ''
+        if: always() && steps.preflight.outputs.challenged != 'true' && hashFiles('artifacts/zap/zap-web-getdrydock.sarif') != ''
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           sarif_file: artifacts/zap/zap-web-getdrydock.sarif
           category: zap-web-getdrydock
 
       - name: Upload ZAP HTML report
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dast-zap-getdrydock-html-${{ github.run_id }}-${{ github.run_attempt }}
@@ -101,7 +161,7 @@ jobs:
           retention-days: 30
 
       - name: Summarize ZAP findings
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         run: |
           set -uo pipefail
 
@@ -170,13 +230,63 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Preflight, detect Vercel firewall challenge
+        id: preflight
+        env:
+          TARGET_URL: https://getdrydock.com
+          TARGET_LABEL: Nuclei (getdrydock.com)
+        run: |
+          set -uo pipefail
+
+          # The Vercel firewall (owned by ops, do not change it from here)
+          # answers some scanner traffic with a 429 challenge page carrying
+          # `x-vercel-mitigated: challenge`. ZAP exits 2 on those pages and
+          # Nuclei writes an empty report that the severity gate reads as
+          # "no findings". A scan of a challenge page proves nothing, so
+          # detect it first and skip the scan instead of reporting a result.
+          headers="$(mktemp)"
+          status="000"
+
+          for _ in 1 2 3; do
+            status="$(curl -sS -o /dev/null -D "${headers}" --max-time 30 \
+              -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36" \
+              -w '%{http_code}' "${TARGET_URL}" 2>/dev/null)" || status="000"
+            if [ "${status}" != "000" ]; then
+              break
+            fi
+            sleep 5
+          done
+
+          mitigated="$({ grep -i '^x-vercel-mitigated:' "${headers}" || true; } | head -n 1 | tr -d '\r' | cut -d: -f2- | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+          rm -f "${headers}"
+
+          if [ "${status}" = "000" ]; then
+            echo "::warning::Preflight could not reach ${TARGET_URL} after 3 attempts; running the scan anyway."
+          fi
+
+          if [ "${status}" = "429" ] || [ "${mitigated}" = "challenge" ]; then
+            reason="HTTP ${status}, x-vercel-mitigated=${mitigated:-none}"
+            echo "::warning::${TARGET_LABEL} scan skipped: ${TARGET_URL} served a Vercel firewall challenge (${reason}). Scan results would not reflect the site, so the scan, report and SARIF steps are skipped. The firewall is owned by ops."
+            {
+              echo "### DAST: ${TARGET_LABEL} (skipped)"
+              echo "- Scan skipped because of a Vercel firewall challenge."
+              echo "- Target: ${TARGET_URL}"
+              echo "- Preflight response: ${reason}"
+              echo "- No report or SARIF was produced, so this run says nothing about the site. Ask ops about the firewall rules for this scanner."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "challenged=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Preflight OK: ${TARGET_URL} answered HTTP ${status} with no challenge."
+            echo "challenged=false" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Create Nuclei report directory
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         run: mkdir -p artifacts/dast
 
       - name: Run Nuclei scan
         id: nuclei_scan
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         continue-on-error: true
         uses: projectdiscovery/nuclei-action@cc153d0541e1adf8a42bbe31c0a4fb2376147538  # v3.1.1
         with:
@@ -190,7 +300,7 @@ jobs:
             -silent
 
       - name: Enforce Nuclei severity gate (medium+)
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         env:
           SCAN_OUTCOME: ${{ steps.nuclei_scan.outcome }}
         run: |
@@ -231,7 +341,7 @@ jobs:
 
       - name: Prepare Nuclei SARIF report
         id: nuclei_sarif
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         env:
           SCAN_OUTCOME: ${{ steps.nuclei_scan.outcome }}
         run: |
@@ -279,14 +389,14 @@ jobs:
           echo "upload=true" >> "${GITHUB_OUTPUT}"
 
       - name: Upload Nuclei SARIF to code scanning
-        if: always() && steps.nuclei_sarif.outputs.upload == 'true'
+        if: always() && steps.preflight.outputs.challenged != 'true' && steps.nuclei_sarif.outputs.upload == 'true'
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           sarif_file: artifacts/dast/nuclei-report.sarif
           category: nuclei-web-getdrydock
 
       - name: Upload Nuclei reports
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dast-nuclei-getdrydock-report-${{ github.run_id }}-${{ github.run_attempt }}
@@ -297,7 +407,7 @@ jobs:
           retention-days: 30
 
       - name: Summarize Nuclei findings
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         run: |
           set -uo pipefail
 
@@ -374,7 +484,58 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Preflight, detect Vercel firewall challenge
+        id: preflight
+        env:
+          TARGET_URL: https://demo.getdrydock.com
+          TARGET_LABEL: ZAP baseline (demo.getdrydock.com)
+        run: |
+          set -uo pipefail
+
+          # The Vercel firewall (owned by ops, do not change it from here)
+          # answers some scanner traffic with a 429 challenge page carrying
+          # `x-vercel-mitigated: challenge`. ZAP exits 2 on those pages and
+          # Nuclei writes an empty report that the severity gate reads as
+          # "no findings". A scan of a challenge page proves nothing, so
+          # detect it first and skip the scan instead of reporting a result.
+          headers="$(mktemp)"
+          status="000"
+
+          for _ in 1 2 3; do
+            status="$(curl -sS -o /dev/null -D "${headers}" --max-time 30 \
+              -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36" \
+              -w '%{http_code}' "${TARGET_URL}" 2>/dev/null)" || status="000"
+            if [ "${status}" != "000" ]; then
+              break
+            fi
+            sleep 5
+          done
+
+          mitigated="$({ grep -i '^x-vercel-mitigated:' "${headers}" || true; } | head -n 1 | tr -d '\r' | cut -d: -f2- | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+          rm -f "${headers}"
+
+          if [ "${status}" = "000" ]; then
+            echo "::warning::Preflight could not reach ${TARGET_URL} after 3 attempts; running the scan anyway."
+          fi
+
+          if [ "${status}" = "429" ] || [ "${mitigated}" = "challenge" ]; then
+            reason="HTTP ${status}, x-vercel-mitigated=${mitigated:-none}"
+            echo "::warning::${TARGET_LABEL} scan skipped: ${TARGET_URL} served a Vercel firewall challenge (${reason}). Scan results would not reflect the site, so the scan, report and SARIF steps are skipped. The firewall is owned by ops."
+            {
+              echo "### DAST: ${TARGET_LABEL} (skipped)"
+              echo "- Scan skipped because of a Vercel firewall challenge."
+              echo "- Target: ${TARGET_URL}"
+              echo "- Preflight response: ${reason}"
+              echo "- No report or SARIF was produced, so this run says nothing about the site. Ask ops about the firewall rules for this scanner."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "challenged=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Preflight OK: ${TARGET_URL} answered HTTP ${status} with no challenge."
+            echo "challenged=false" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Run ZAP baseline scan
+        if: steps.preflight.outputs.challenged != 'true'
         uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25  # v0.15.0
         with:
           target: https://demo.getdrydock.com
@@ -382,23 +543,27 @@ jobs:
           rules_file_name: .zap/rules-public-site.tsv
           allow_issue_writing: false
           fail_action: true
+          # Same spider throttle as the full scan above. The baseline has no
+          # active scan, so there is no scanner.* setting to apply.
+          cmd_options: >-
+            -z "-config spider.thread=2"
 
       - name: Convert ZAP JSON report to SARIF
-        if: always() && hashFiles('report_json.json') != ''
+        if: always() && steps.preflight.outputs.challenged != 'true' && hashFiles('report_json.json') != ''
         run: |
           node scripts/zap-json-to-sarif.mjs \
             --input=report_json.json \
             --output=artifacts/zap/zap-web-demo-baseline.sarif
 
       - name: Upload ZAP SARIF
-        if: always() && hashFiles('artifacts/zap/zap-web-demo-baseline.sarif') != ''
+        if: always() && steps.preflight.outputs.challenged != 'true' && hashFiles('artifacts/zap/zap-web-demo-baseline.sarif') != ''
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           sarif_file: artifacts/zap/zap-web-demo-baseline.sarif
           category: zap-web-demo-baseline
 
       - name: Upload ZAP HTML report
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dast-zap-demo-html-${{ github.run_id }}-${{ github.run_attempt }}
@@ -407,7 +572,7 @@ jobs:
           retention-days: 30
 
       - name: Summarize ZAP findings
-        if: always()
+        if: always() && steps.preflight.outputs.challenged != 'true'
         run: |
           set -uo pipefail
 
