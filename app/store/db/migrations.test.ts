@@ -345,6 +345,7 @@ describe('store/db/migrations', () => {
     expect(migrate(db)).toEqual([
       UI_PREFERENCES_REVISION_MIGRATION_VERSION,
       AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+      AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT username, revision FROM ui_preferences').all()).toEqual([
@@ -363,7 +364,10 @@ describe('store/db/migrations', () => {
        VALUES ('old', '2026-01-01T00:00:00.000Z', 1, 'update-applied', 'web', 'success', 'alice')`,
     ).run();
 
-    expect(migrate(db)).toEqual([AUDIT_ACTOR_ROLE_MIGRATION_VERSION]);
+    expect(migrate(db)).toEqual([
+      AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
+      AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
+    ]);
 
     expect(db.prepare('SELECT id, actor, actor_role FROM audit').all()).toEqual([
       { id: 'old', actor: 'alice', actor_role: null },

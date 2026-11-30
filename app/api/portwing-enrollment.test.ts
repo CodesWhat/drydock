@@ -107,6 +107,10 @@ function mint(label = 'edge-host-01', ttlHours?: number) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Codes are minted at T0 with a fixed TTL, so the clock the code is checked against has to be
+  // T0 too, or every test fails once the wall clock passes T0 + TTL.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(T0);
   mockAllowEnrollment.mockReturnValue(false);
   mockAllowEdgeUrl.mockReturnValue(false);
   resetEnrollmentLimiterForTesting();
