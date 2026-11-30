@@ -370,7 +370,8 @@ describe('POST /keys from an anonymous principal', () => {
 
     expect(mockSendErrorResponse).toHaveBeenCalledTimes(1);
     expect(mockSendErrorResponse).toHaveBeenCalledWith(res, 403, {
-      message: 'Anonymous access cannot register agent keys. Sign in as a named user and try again.',
+      message:
+        'Anonymous access cannot register agent keys. Sign in as a named user and try again.',
       details: { reason: 'anonymous-enrollment' },
     });
     expect(mockAgentKeys.addKey).not.toHaveBeenCalled();

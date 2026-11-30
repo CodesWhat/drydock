@@ -21,6 +21,7 @@ import { configFileSources, ddEnvVars, getServerConfiguration } from '../configu
 import { redactConfigurationTree } from '../debug/redact.js';
 import log from '../log/index.js';
 import { getErrorMessage } from '../util/error.js';
+import { refuseAnonymousEnrollment } from './anonymous-enrollment.js';
 import { recordAuditEvent } from './audit-events.js';
 import { validateCandidateConfiguration } from './config-validate.js';
 import { sendErrorResponse } from './error-response.js';
@@ -29,7 +30,6 @@ import {
   createAuthenticatedRouteRateLimitKeyGenerator,
   isIdentityAwareRateLimitKeyingEnabled,
 } from './rate-limit-key.js';
-import { refuseAnonymousEnrollment } from './anonymous-enrollment.js';
 import { refuseRecoveryAssuranceSession } from './recovery-assurance.js';
 import { SESSION_ONLY, scoped } from './route-scopes.js';
 
