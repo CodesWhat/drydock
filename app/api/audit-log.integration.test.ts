@@ -65,6 +65,12 @@ function createTestApp(): Application {
     });
     res.status(500).json({ error: 'failed' });
   });
+  // A route with an id in the path, mounted on a router like the real API.
+  const nested = express.Router();
+  nested.post('/:id/update', () => {
+    throw new Error('boom');
+  });
+  app.use('/items', nested);
   app.post('/bad-input', (_req: Request, res: ExpressResponse) => {
     res.status(400).json({ error: 'nope' });
   });
@@ -351,6 +357,24 @@ describe('audit log over HTTP', () => {
           .map((entry) => entry.actor)
           .sort(),
       ).toEqual(['otto', 'vera']);
+    });
+
+    test('failures on the same route with different ids share one throttle slot', async () => {
+      await send('POST', '/items/a1/update', asOtto);
+      await send('POST', '/items/b2/update', asOtto);
+      await send('POST', '/items/c3/update', asOtto);
+      expect(rows('request-failed')).toHaveLength(1);
+    });
+
+    test('cross-site refusals aimed at made-up paths share one throttle slot', async () => {
+      for (const id of ['a', 'b', 'c', 'd']) {
+        await send('POST', `/containers/${id}/x`, {
+          ...asOtto,
+          host: `127.0.0.1:${port}`,
+          origin: 'https://evil.example',
+        });
+      }
+      expect(rows('auth-denied')).toHaveLength(1);
     });
 
     test('a cross-site mutation is refused and audited as a denial naming who it was sent as', async () => {

@@ -12,7 +12,11 @@ import { sanitizeLogParam } from '../log/sanitize.js';
 import { recordAuthzDenied } from '../prometheus/auth.js';
 import { getAuditActorForRequest } from './audit-actor.js';
 import { recordAuditEvent } from './audit-events.js';
-import { _resetAuditThrottleForTests, shouldAuditWithinWindow } from './audit-throttle.js';
+import {
+  _resetAuditThrottleForTests,
+  shouldAuditWithinWindow,
+  throttleRouteOf,
+} from './audit-throttle.js';
 import type { PrincipalCarrier } from './principal.js';
 import { resolvePrincipalRole } from './principal-role.js';
 
@@ -67,7 +71,12 @@ export function recordAuthzDenial(
 
   const actor = getAuditActorForRequest(req);
   const route = routeOf(req as RequestLike);
-  if (!shouldAuditWithinWindow(`denied\u0000${actor ?? ''}\u0000${route}`, now)) {
+  if (
+    !shouldAuditWithinWindow(
+      `denied\u0000${actor ?? ''}\u0000${throttleRouteOf(req as RequestLike)}`,
+      now,
+    )
+  ) {
     return;
   }
   const roleDetail = role ?? API_KEY_ROLE_LABEL;

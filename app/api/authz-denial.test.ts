@@ -104,6 +104,18 @@ describe('recordAuthzDenial', () => {
     );
   });
 
+  test('throttles a pre-routing refusal on the mount, not the path an attacker picked', () => {
+    const base = {
+      principal: { kind: 'anonymous', username: 'vera', role: 'viewer' },
+      method: 'POST',
+      baseUrl: '/api/v1',
+    };
+    recordAuthzDenial({ ...base, originalUrl: '/api/v1/a' } as never, { scope: 'csrf' });
+    recordAuthzDenial({ ...base, originalUrl: '/api/v1/b' } as never, { scope: 'csrf' });
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(1);
+    expect(mockRecordAuditEvent.mock.calls[0][0].details).toContain('POST /api/v1/a;');
+  });
+
   test('falls back to the mount path when there is no matched route or original url', () => {
     recordAuthzDenial(
       {

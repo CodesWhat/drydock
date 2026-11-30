@@ -12,7 +12,8 @@
  * 4xx answers are not failures of the action (bad input, not found, a conflict)
  * and a refusal for role or scope is audited as a denial, so they are left alone.
  * Repeats of the same failure by the same actor are throttled to one row a
- * minute so a broken route hit in a loop can't fill the table.
+ * minute per route pattern (not per concrete URL) so a broken route hit in a loop
+ * can't fill the table.
  */
 import type { NextFunction, Request, Response } from 'express';
 import logger from '../log/index.js';
@@ -24,7 +25,7 @@ import {
 } from '../store/audit-actor.js';
 import { getAuditActorForRequest, getAuditRoleForRequest } from './audit-actor.js';
 import { recordAuditEvent } from './audit-events.js';
-import { shouldAuditWithinWindow } from './audit-throttle.js';
+import { shouldAuditWithinWindow, throttleRouteOf } from './audit-throttle.js';
 
 const log = logger.child({ component: 'request-failure-audit' });
 
@@ -39,7 +40,7 @@ function targetOf(req: Request): string {
 function recordFailedRequest(req: Request, statusCode: number): void {
   const actor = getAuditActorForRequest(req);
   const target = targetOf(req);
-  if (!shouldAuditWithinWindow(`failed\u0000${actor ?? ''}\u0000${target}`)) {
+  if (!shouldAuditWithinWindow(`failed\u0000${actor ?? ''}\u0000${throttleRouteOf(req)}`)) {
     return;
   }
   const role = getAuditRoleForRequest(req);
@@ -70,10 +71,20 @@ export function auditFailedMutations(req: Request, res: Response, next: NextFunc
     return;
   }
   const scope: AuditRequestScope = { errorRows: 0 };
-  res.once('finish', () => {
+  let settled = false;
+  // `close` fires after `finish` on a normal response, and on its own when the
+  // connection is torn down first, so listening to both covers a client or proxy
+  // that hangs up on a response that already ended in a 5xx.
+  const settle = () => {
+    if (settled) {
+      return;
+    }
+    settled = true;
     if (res.statusCode >= 500 && scope.errorRows === 0) {
       recordFailedRequest(req, res.statusCode);
     }
-  });
+  };
+  res.once('finish', settle);
+  res.once('close', settle);
   runWithAuditRequestScope(scope, next);
 }

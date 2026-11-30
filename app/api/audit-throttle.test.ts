@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, test } from 'vitest';
-import { _resetAuditThrottleForTests, shouldAuditWithinWindow } from './audit-throttle.js';
+import {
+  _resetAuditThrottleForTests,
+  shouldAuditWithinWindow,
+  throttleRouteOf,
+} from './audit-throttle.js';
 
 describe('shouldAuditWithinWindow', () => {
   beforeEach(() => {
@@ -33,5 +37,33 @@ describe('shouldAuditWithinWindow', () => {
     expect(shouldAuditWithinWindow('extra', 6100)).toBe(true);
     expect(shouldAuditWithinWindow('k-0', 6101)).toBe(true);
     expect(shouldAuditWithinWindow('k-999', 6102)).toBe(false);
+  });
+});
+
+describe('throttleRouteOf', () => {
+  test('keys a matched route on its pattern, never the concrete path', () => {
+    expect(
+      throttleRouteOf({
+        method: 'POST',
+        baseUrl: '/api/v1/containers',
+        route: { path: '/:id/update' },
+      }),
+    ).toBe('POST /api/v1/containers/:id/update');
+  });
+
+  test('keys an unmatched request on its mount', () => {
+    expect(throttleRouteOf({ method: 'PUT', baseUrl: '/api/v1' })).toBe('PUT /api/v1');
+  });
+
+  test('treats a root route as the mount itself', () => {
+    expect(throttleRouteOf({ method: 'GET', baseUrl: '/x', route: { path: '/' } })).toBe('GET /x');
+  });
+
+  test('copes with a request that has no method, mount or route', () => {
+    expect(throttleRouteOf({})).toBe('UNKNOWN ');
+  });
+
+  test('ignores a non-string route path', () => {
+    expect(throttleRouteOf({ method: 'POST', route: { path: /x/ } })).toBe('POST ');
   });
 });

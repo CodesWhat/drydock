@@ -430,11 +430,11 @@ Each entry carries an `actor` when a signed-in user or API key caused it: the us
 
 When a person caused the entry, `actorRole` holds the [role](/docs/configuration/authentications/roles) they held at the time (`viewer`, `operator` or `admin`), so the log still says what authority acted after a role changes. An API key has no role, and neither do system entries or rows written before roles existed.
 
-A request refused for lack of a role or scope writes an `auth-denied` entry with the route, the scope, the role and the role it needed in `details`. The same actor hitting the same route again within a minute doesn't write another one. A browser request refused by the same-origin check (a cross-site page firing a mutation at Drydock with the signed-in user's cookie) is audited the same way, with `scope=csrf` in `details` and the user it was sent as in `actor`.
+A request refused for lack of a role or scope writes an `auth-denied` entry with the route, the scope, the role and the role it needed in `details`. The same actor hitting the same route again within a minute doesn't write another one. "Same route" means the route pattern, not the exact URL, so changing the ids in the path doesn't get around it. A browser request refused by the same-origin check (a cross-site page firing a mutation at Drydock with the signed-in user's cookie) is audited the same way, with `scope=csrf` in `details` and the user it was sent as in `actor`.
 
 ### Failed requests
 
-Actions that fail already leave their own `status: error` entry: a failed update, rollback, container start/stop/restart, image prune, cleanup run, config write, webhook call or login. When a `POST`, `PUT`, `PATCH` or `DELETE` ends in a 5xx and nothing recorded an error entry while it ran, Drydock writes a `request-failed` entry so the failure isn't invisible. `details` holds the method, the path (no query string) and the status code, for example `POST /api/v1/containers/abc123/update; status=500`. The same actor failing the same route again within a minute doesn't write another one. 4xx answers (bad input, not found, a conflict) are not recorded: they're the caller's mistake, and a refusal for role or scope is an `auth-denied` entry.
+Actions that fail already leave their own `status: error` entry: a failed update, rollback, container start/stop/restart, image prune, cleanup run, config write, webhook call or login. When a `POST`, `PUT`, `PATCH` or `DELETE` ends in a 5xx and nothing recorded an error entry while it ran, Drydock writes a `request-failed` entry so the failure isn't invisible. `details` holds the method, the path (no query string) and the status code, for example `POST /api/v1/containers/abc123/update; status=500`. The same actor failing the same route again within a minute doesn't write another one, counted by route pattern (`POST /api/v1/containers/:id/update`), not by exact URL. 4xx answers (bad input, not found, a conflict) are not recorded: they're the caller's mistake, and a refusal for role or scope is an `auth-denied` entry.
 
 ### Export audit entries
 
@@ -450,7 +450,7 @@ To check an export, compare its row count with `X-Total-Count` (they match unles
 
 ### Retention
 
-Entries older than 30 days are pruned by default. Set `DD_AUDIT_RETENTION_DAYS` (a whole number of days from 1 to 3650) to keep them longer or shorter; see [Storage](/docs/configuration/storage). A value outside that range falls back to 30 and logs a warning at startup. The effective value is returned as `retentionDays` on every list response, and the Audit view shows it under the filters, so what the server is really using is visible without reading its environment. Export before shortening the window if you need the older entries.
+Entries older than 30 days are pruned by default. Set `DD_AUDIT_RETENTION_DAYS` (a whole number of days from 1 to 3650) to keep them longer or shorter; see [Storage](/docs/configuration/storage). A value outside that range falls back to 30 and logs a warning at startup. The effective value is returned as `retentionDays` on every list response, and the Audit view shows it under the table, so what the server is really using is visible without reading its environment. Export before shortening the window if you need the older entries.
 
 ### Action types
 

@@ -8,6 +8,27 @@
 const AUDIT_WINDOW_MS = 60_000;
 const MAX_TRACKED_KEYS = 1000;
 
+interface RouteLike {
+  method?: string;
+  baseUrl?: string;
+  route?: { path?: unknown };
+}
+
+/**
+ * A bounded key for "the same route": the method plus the matched route pattern
+ * (`POST /api/v1/containers/:id/update`), or the mount when nothing matched. It
+ * never includes the concrete request path, which a caller controls, so a loop
+ * over made-up URLs can't mint a throttle slot per request and can't churn the
+ * tracked keys that guard other actors' rows.
+ */
+export function throttleRouteOf(req: RouteLike): string {
+  const method = req.method ?? 'UNKNOWN';
+  const mount = req.baseUrl ?? '';
+  const pattern =
+    typeof req.route?.path === 'string' && req.route.path !== '/' ? req.route.path : '';
+  return `${method} ${mount}${pattern}`;
+}
+
 const lastAuditedAt = new Map<string, number>();
 
 /**

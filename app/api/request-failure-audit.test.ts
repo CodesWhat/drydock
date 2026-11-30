@@ -141,6 +141,54 @@ describe('auditFailedMutations', () => {
     expect(mockRecordAuditEvent).toHaveBeenCalledTimes(3);
   });
 
+  test('throttles on the matched route, not the concrete path', () => {
+    const matched = { baseUrl: '/api/v1/containers', route: { path: '/:id/update' } };
+    serve(
+      fakeRequest({ ...matched, originalUrl: '/api/v1/containers/a/update' }),
+      fakeResponse(),
+      500,
+    );
+    serve(
+      fakeRequest({ ...matched, originalUrl: '/api/v1/containers/b/update' }),
+      fakeResponse(),
+      500,
+    );
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(1);
+    // The concrete path still goes in the row.
+    expect(mockRecordAuditEvent.mock.calls[0][0].details).toContain('/api/v1/containers/a/update');
+  });
+
+  test('throttles an unmatched request on its mount, not its path', () => {
+    serve(fakeRequest({ baseUrl: '/api/v1', originalUrl: '/api/v1/a' }), fakeResponse(), 500);
+    serve(fakeRequest({ baseUrl: '/api/v1', originalUrl: '/api/v1/b' }), fakeResponse(), 500);
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(1);
+  });
+
+  test('writes the row when the connection closes before the response finishes', () => {
+    const res = fakeResponse();
+    auditFailedMutations(fakeRequest(), res, vi.fn());
+    res.statusCode = 502;
+    res.emit('close');
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(1);
+    expect(mockRecordAuditEvent.mock.calls[0][0].details).toMatch(/status=502$/);
+  });
+
+  test('writes one row when both finish and close fire', () => {
+    const res = fakeResponse();
+    auditFailedMutations(fakeRequest(), res, vi.fn());
+    res.statusCode = 500;
+    res.emit('finish');
+    res.emit('close');
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not audit a closed connection that never got a 5xx', () => {
+    const res = fakeResponse();
+    auditFailedMutations(fakeRequest(), res, vi.fn());
+    res.emit('close');
+    expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+  });
+
   test('does not inherit an actor bound to whatever context the response finishes in', () => {
     mockRecordAuditEvent.mockImplementation(() => {
       expect(getAuditActor()).toBeUndefined();
