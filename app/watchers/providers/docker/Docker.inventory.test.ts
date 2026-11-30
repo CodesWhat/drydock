@@ -790,3 +790,32 @@ test('defers a same-identity replacement when its old record cannot be safely re
   expect(store.getContainer('old')).toBeDefined();
   expect(store.getContainer('new')).toBeUndefined();
 });
+
+test('reads the image by ID, not the moved tag, when the listing omits a stored container', async () => {
+  seed('known');
+  list.mockResolvedValue([]);
+  inspect.mockResolvedValue({
+    ...inspection('known'),
+    Image: 'sha256:v1',
+    Config: { Image: 'nginx:latest', Labels: { 'dd.action.include': 'local' } },
+  });
+  const labelsByRef: Record<string, Record<string, string>> = {
+    'sha256:v1': { 'dd.action.include': 'local' },
+    'nginx:latest': {},
+  };
+  docker.dockerApi.getImage = vi.fn().mockImplementation((ref: string) => ({
+    inspect: vi.fn().mockResolvedValue({
+      Id: 'image-new',
+      RepoTags: ['nginx:1.0.0'],
+      RepoDigests: ['nginx@sha256:abc'],
+      Architecture: 'amd64',
+      Os: 'linux',
+      Config: { Labels: labelsByRef[ref] },
+    }),
+  })) as unknown as Dockerode['getImage'];
+  const result = await docker.refreshInventory();
+  expect(docker.dockerApi.getImage).toHaveBeenCalledWith('sha256:v1');
+  const refreshed = result.containers.find((container) => container.id === 'known');
+  expect(refreshed).toBeDefined();
+  expect(refreshed?.labels?.['dd.action.include']).toBeUndefined();
+});
