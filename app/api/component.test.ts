@@ -83,6 +83,19 @@ describe('Component Router', () => {
       expect(result.configuration).toEqual({ url: 'https://registry.example.com' });
     });
 
+    test('should strip scheme-less url credentials from registry configuration', () => {
+      // Test fixture credentials - not real secrets
+      const comp = {
+        type: 'custom',
+        name: 'private',
+        configuration: { url: 'alice:s3cret@registry.example.com:5000' },
+      };
+      const result = component.mapComponentToItem('custom.private', comp, 'registry');
+      expect(result.configuration).toEqual({ url: 'registry.example.com:5000' });
+      expect(JSON.stringify(result)).not.toContain('s3cret');
+      expect(JSON.stringify(result)).not.toContain('alice');
+    });
+
     test('should include agent field when present', () => {
       const comp = {
         type: 'docker',

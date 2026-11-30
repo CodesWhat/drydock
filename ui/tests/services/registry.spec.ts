@@ -172,6 +172,33 @@ describe('Registry Service', () => {
         expect(JSON.stringify(localStorage)).not.toContain('s3cr3t-pass');
       });
 
+      it('strips scheme-less url credentials from the result and the stored copy', async () => {
+        vi.mocked(fetch).mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            data: [
+              {
+                name: 'private',
+                type: 'custom',
+                configuration: { url: 'alice:s3cr3t-pass@registry.example.com:5000' },
+              },
+            ],
+          }),
+        } as any);
+
+        const registries = await getAllRegistries();
+
+        expect(registries).toEqual([
+          {
+            name: 'private',
+            type: 'custom',
+            configuration: { url: 'registry.example.com:5000' },
+          },
+        ]);
+        expect(JSON.stringify(localStorage)).not.toContain('s3cr3t-pass');
+        expect(JSON.stringify(localStorage)).not.toContain('alice');
+      });
+
       it('strips url credentials from a last-known copy saved by an earlier build', async () => {
         saveLastKnown('registries', [
           { name: 'private', type: 'custom', configuration: { url: credentialUrl } },

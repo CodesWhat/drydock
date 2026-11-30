@@ -18,6 +18,14 @@ describe('hasUrlCredentials', () => {
     ['uppercase scheme with no slashes', 'HTTPS:user:pass@registry.example', true],
     ['mixed-case scheme with a port and no slashes', 'HtTp:user:pass@registry.example:5000', true],
     ['backslashes after the scheme', 'https:\\\\user:pass@registry.example', true],
+    ['scheme-less user and password', 'alice:s3cret@registry.example.com:5000', true],
+    ['scheme-less user and password without a port', 'alice:s3cret@registry.example.com', true],
+    ['scheme-less user and password with a path', 'alice:s3cret@registry.example.com/v2', true],
+    ['scheme-less user only', 'alice@registry.example.com:5000', true],
+    ['scheme-less with an at sign inside the password', 'alice:p@ss@registry.example.com', true],
+    ['scheme-less with leading whitespace', ' alice:s3cret@registry.example.com', true],
+    ['scheme-less host and port', 'registry.example.com:5000', false],
+    ['scheme-less host with an at sign only in the path', 'registry.example.com:5000/a@b', false],
     ['plain url', 'https://registry.example.com', false],
     ['url with port and path', 'http://localhost:5000/v2', false],
     ['at sign only in the path', 'https://registry.example.com/path@x', false],
@@ -76,6 +84,24 @@ describe('stripUrlCredentials', () => {
     expect(stripUrlCredentials('https://user:pass@bad host/x')).toBe('https://bad host/x');
   });
 
+  test.each([
+    ['user and password', 'alice:s3cret@registry.example.com:5000', 'registry.example.com:5000'],
+    ['user only', 'alice@registry.example.com', 'registry.example.com'],
+    ['at sign in the password', 'alice:p@ss@registry.example.com/v2', 'registry.example.com/v2'],
+    ['leading whitespace', ' alice:s3cret@registry.example.com', ' registry.example.com'],
+  ])('removes scheme-less userinfo: %s', (_label, input, expected) => {
+    const result = stripUrlCredentials(input);
+    expect(result).toBe(expected);
+    expect(result).not.toContain('alice');
+    expect(result).not.toContain('s3cret');
+  });
+
+  test('leaves scheme-less urls without userinfo untouched', () => {
+    expect(stripUrlCredentials('registry.example.com:5000/a@b')).toBe(
+      'registry.example.com:5000/a@b',
+    );
+  });
+
   test('leaves urls without userinfo untouched', () => {
     expect(stripUrlCredentials('https://registry.example.com/a@b')).toBe(
       'https://registry.example.com/a@b',
@@ -114,6 +140,15 @@ describe('redactUrlCredentialsDeep', () => {
         list: ['HTTP:/u:p@a.example'],
       }),
     ).toEqual({ authurl: 'HTTPS:gitlab.example.com', list: ['HTTP:/a.example'] });
+  });
+
+  test('strips scheme-less userinfo from nested strings', () => {
+    expect(
+      redactUrlCredentialsDeep({
+        url: 'alice:s3cret@registry.example.com:5000',
+        list: ['bob:hunter2@auth.example.com'],
+      }),
+    ).toEqual({ url: 'registry.example.com:5000', list: ['auth.example.com'] });
   });
 
   test('does not mutate its input', () => {

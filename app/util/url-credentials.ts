@@ -7,7 +7,30 @@
  */
 const URL_USERINFO_PATTERN = /^([a-z][a-z0-9+.-]*:[/\\]*)[^/\\?#]*@/i;
 
-export function hasUrlCredentials(value: string): boolean {
+/**
+ * Scheme-less userinfo (`user:password@host[:port]`). Joi `.uri()` reads it as scheme `user` with
+ * an opaque path and the URL parser sees no username, yet the registry init prepends `https://`
+ * to any value not starting with `http`, which turns it into a working credential-bearing URL.
+ * Values that already start with an http(s) scheme are covered by the parsed check. `mailto:` is
+ * the one opaque scheme where `name@host` is an address rather than credentials.
+ */
+const SCHEMELESS_USERINFO_PATTERN = /^(\s*)[^/\\?#]*@/;
+const HTTP_SCHEME_PATTERN = /^\s*(?:https?:|mailto:)/i;
+
+function hasSchemelessUserinfo(value: string): boolean {
+  if (HTTP_SCHEME_PATTERN.test(value)) {
+    return false;
+  }
+  const prefixed = `https://${value.trim()}`;
+  try {
+    const parsed = new URL(prefixed);
+    return parsed.username.length > 0 || parsed.password.length > 0;
+  } catch {
+    return SCHEMELESS_USERINFO_PATTERN.test(value);
+  }
+}
+
+function hasParsedUserinfo(value: string): boolean {
   try {
     const parsed = new URL(value);
     return parsed.username.length > 0 || parsed.password.length > 0;
@@ -17,9 +40,16 @@ export function hasUrlCredentials(value: string): boolean {
   }
 }
 
+export function hasUrlCredentials(value: string): boolean {
+  return hasParsedUserinfo(value) || hasSchemelessUserinfo(value);
+}
+
 export function stripUrlCredentials(value: string): string {
   if (!hasUrlCredentials(value)) {
     return value;
+  }
+  if (!hasParsedUserinfo(value)) {
+    return value.replace(SCHEMELESS_USERINFO_PATTERN, '$1');
   }
   // Textual strip keeps the rest of the value byte for byte (no normalised trailing slash).
   const stripped = value.replace(URL_USERINFO_PATTERN, '$1');

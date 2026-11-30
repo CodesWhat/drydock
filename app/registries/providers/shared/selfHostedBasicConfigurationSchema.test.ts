@@ -200,6 +200,8 @@ describe('getSelfHostedBasicConfigurationSchema', () => {
     'HTTPS:/ci-user:s3cr3t-pass@registry.acme.com',
     'HTTPS:ci-user:s3cr3t-pass@registry.acme.com',
     'HTTP:ci-user:s3cr3t-pass@registry.acme.com:5000',
+    'alice:s3cr3t-pass@registry.acme.com:5000',
+    'alice:s3cr3t-pass@registry.acme.com',
   ])('rejects url carrying userinfo %s', (url) => {
     const schema = getSelfHostedBasicConfigurationSchema(Joi);
     const { error } = schema.validate({ url });

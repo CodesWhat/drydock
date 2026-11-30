@@ -37,6 +37,22 @@ describe('redactUrlCredentialsDeep', () => {
     expect(redactUrlCredentialsDeep({ authurl: input })).toEqual({ authurl: expected });
   });
 
+  it.each([
+    ['alice:s3cret@registry.example.com:5000', 'registry.example.com:5000'],
+    ['alice@registry.example.com', 'registry.example.com'],
+    ['alice:p@ss@registry.example.com/v2', 'registry.example.com/v2'],
+    [' alice:s3cret@registry.example.com', ' registry.example.com'],
+  ])('strips scheme-less userinfo: %s', (input, expected) => {
+    expect(redactUrlCredentialsDeep(input)).toBe(expected);
+    expect(redactUrlCredentialsDeep({ url: input })).toEqual({ url: expected });
+  });
+
+  it('keeps a scheme-less url whose at sign is only in the path', () => {
+    expect(redactUrlCredentialsDeep('registry.example.com:5000/a@b')).toBe(
+      'registry.example.com:5000/a@b',
+    );
+  });
+
   it('keeps a slashless url whose at sign is only in the path', () => {
     expect(redactUrlCredentialsDeep('HTTPS:registry.example/a@b')).toBe(
       'HTTPS:registry.example/a@b',
