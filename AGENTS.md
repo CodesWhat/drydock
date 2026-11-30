@@ -47,7 +47,8 @@ npm run test:local        # Cucumber tests against a running instance
 
 # Docker
 docker build -t drydock:dev .
-docker compose -f test/qa-compose.yml up -d   # QA environment on port 3333
+eval "$(node scripts/qa-credentials.mjs)"   # random per-launch admin password (DD_QA_ADMIN_PASSWORD)
+docker compose -f test/qa-compose.yml up -d   # QA environment on 127.0.0.1:3333
 ```
 
 Node.js **24+** is required (`engines` in root `package.json`, enforced again inside `app/`'s own `npm test` script).

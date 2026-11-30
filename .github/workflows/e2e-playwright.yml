@@ -200,6 +200,22 @@ jobs:
           retry_wait_seconds: 30
           command: docker pull "$PLAYWRIGHT_IMAGE"
 
+      # The QA stack mounts the Docker socket, so its Basic accounts get fresh
+      # random passwords per run instead of values committed to the repo.
+      - name: Generate QA credentials
+        run: |
+          set -euo pipefail
+          # Random Basic-auth passwords for this run only, never checked in.
+          credentials="$(mktemp)"
+          node scripts/qa-credentials.mjs --format=dotenv >"${credentials}"
+          while IFS='=' read -r key value; do
+            case "${key}" in
+              *_PASSWORD) echo "::add-mask::${value}" ;;
+            esac
+          done <"${credentials}"
+          cat "${credentials}" >>"${GITHUB_ENV}"
+          rm -f "${credentials}"
+
       # Retry registry failures before starting containers. Reuse completed pulls
       # and the exact local QA build, then keep startup outside the retry boundary.
       - name: Pull QA fixture images
@@ -251,6 +267,8 @@ jobs:
             -e CI=true \
             -e PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
             -e HOME=/tmp \
+            -e DD_QA_ADMIN_PASSWORD \
+            -e DD_QA_TOTP_PASSWORD \
             -v "${{ github.workspace }}:/work" \
             -w /work/e2e \
             "$PLAYWRIGHT_IMAGE" \

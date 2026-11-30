@@ -1469,6 +1469,29 @@ jobs:
       - name: Load QA image
         run: docker load < artifacts/qa/drydock-dev-image.tar.gz
 
+      # The credential generator uses node:crypto argon2, which needs Node 24.7+.
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # The QA stack mounts the Docker socket, so its Basic accounts get fresh
+      # random passwords per run instead of values committed to the repo.
+      - name: Generate QA credentials
+        run: |
+          set -euo pipefail
+          # Random Basic-auth passwords for this run only, never checked in.
+          credentials="$(mktemp)"
+          node scripts/qa-credentials.mjs --format=dotenv >"${credentials}"
+          while IFS='=' read -r key value; do
+            case "${key}" in
+              *_PASSWORD) echo "::add-mask::${value}" ;;
+            esac
+          done <"${credentials}"
+          cat "${credentials}" >>"${GITHUB_ENV}"
+          rm -f "${credentials}"
+
       - name: Start QA stack
         run: docker compose -p drydock-zap -f test/qa-compose.yml up -d
 
@@ -1496,10 +1519,9 @@ jobs:
           cookie_jar="$(mktemp)"
           trap 'rm -f "${cookie_jar}"' EXIT
 
-          # qa-compose.yml DD_AUTH_BASIC_ADMIN_HASH verifies 'admin' (matches
-          # Playwright DD_PASSWORD default in e2e/playwright/helpers/test-helpers.ts).
-          # ci-compose.yml uses a different hash that verifies 'password'.
-          basic_auth="$(printf 'admin:admin' | base64 | tr -d '\n')"
+          # DD_QA_ADMIN_PASSWORD comes from the Generate QA credentials step and
+          # matches the hash qa-compose.yml hands to the controller.
+          basic_auth="$(printf 'admin:%s' "${DD_QA_ADMIN_PASSWORD}" | base64 | tr -d '\n')"
           echo "::add-mask::${basic_auth}"
           curl -fsS \
             -c "${cookie_jar}" \
@@ -1672,10 +1694,9 @@ jobs:
           cookie_jar="$(mktemp)"
           trap 'rm -f "${cookie_jar}"' EXIT
 
-          # qa-compose.yml DD_AUTH_BASIC_ADMIN_HASH verifies 'admin' (matches
-          # Playwright DD_PASSWORD default in e2e/playwright/helpers/test-helpers.ts).
-          # ci-compose.yml uses a different hash that verifies 'password'.
-          basic_auth="$(printf 'admin:admin' | base64 | tr -d '\n')"
+          # DD_QA_ADMIN_PASSWORD comes from the Generate QA credentials step and
+          # matches the hash qa-compose.yml hands to the controller.
+          basic_auth="$(printf 'admin:%s' "${DD_QA_ADMIN_PASSWORD}" | base64 | tr -d '\n')"
           echo "::add-mask::${basic_auth}"
           curl -fsS \
             -c "${cookie_jar}" \
