@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- OIDC email and domain allowlists (`ALLOWEDEMAILS`, `ALLOWEDEMAILDOMAINS`) now require the IdP to send `email_verified: true`. Before, an email that arrived without an `email_verified` claim was accepted, and a verification claim from the ID token could be combined with a different email from userinfo. A provider that omits the claim for directory-controlled addresses can opt back in with `DD_AUTH_OIDC_{auth_name}_ALLOWUNVERIFIEDEMAIL=true`; an explicit `email_verified: false` is always denied.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]

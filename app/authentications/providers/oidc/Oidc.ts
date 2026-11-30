@@ -130,6 +130,7 @@ interface OidcConfiguration {
   beareraudiences?: string;
   allowedemails?: string;
   allowedemaildomains?: string;
+  allowunverifiedemail?: boolean;
   requiredgroup?: string;
   groupclaim?: string;
 }
@@ -431,6 +432,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       beareraudiences: this.joi.string().allow(''),
       allowedemails: this.joi.string().allow(''),
       allowedemaildomains: this.joi.string().allow(''),
+      allowunverifiedemail: this.joi.boolean(),
       requiredgroup: this.joi.string().allow(''),
       groupclaim: this.joi.string(),
     });
@@ -472,6 +474,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       ...(this.configuration.allowedemaildomains
         ? { allowedemaildomains: this.configuration.allowedemaildomains }
         : {}),
+      ...(this.configuration.allowunverifiedemail ? { allowunverifiedemail: true } : {}),
       ...(this.configuration.requiredgroup
         ? { requiredgroup: this.configuration.requiredgroup }
         : {}),
@@ -1110,7 +1113,18 @@ class Oidc extends Authentication<OidcConfiguration> {
       accessToken,
       subjectCheck,
     );
-    enforceOidcAccessPolicy(this.configuration, { ...idTokenClaims, ...userInfo });
+    // email_verified only vouches for the email it arrived with. If userinfo
+    // supplies a different email than the ID token, drop the ID token's
+    // verification claim so it cannot be paired with the other address.
+    const claims: Record<string, unknown> = { ...idTokenClaims, ...userInfo };
+    if (
+      userInfo.email_verified === undefined &&
+      typeof userInfo.email === 'string' &&
+      idTokenClaims?.email !== userInfo.email
+    ) {
+      delete claims.email_verified;
+    }
+    enforceOidcAccessPolicy(this.configuration, claims);
     return {
       username: userInfo.email || userInfo.sub || 'unknown',
     };
