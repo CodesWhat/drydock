@@ -45,7 +45,10 @@ test('contributor guidance matches full pre-push semantics and measured timing',
     );
   }
   assert.match(staticAnalysisSection, /qlty-smells-gate\.mjs --scope=all \|\| true\s+# advisory/u);
-  assert.match(agentsGuide, /takes about \*\*5 minutes end to end\*\*/u);
+  assert.match(
+    agentsGuide,
+    /Full suites and the 100% coverage thresholds run in CI, not locally, so the hook only tests what the branch changed/u,
+  );
 
   const prePushSection = agentsGuide.match(
     /## Pre-push checks \(Lefthook\)[\s\S]*?(?=\n## Merging)/u,

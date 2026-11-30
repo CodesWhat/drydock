@@ -25,6 +25,14 @@ import {
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(scriptsDir, '..');
 
+// Git exports GIT_DIR, GIT_INDEX_FILE and friends while a hook runs. Left in
+// place, the throwaway repos below would write into the real checkout.
+for (const name of Object.keys(process.env)) {
+  if (name.startsWith('GIT_')) {
+    delete process.env[name];
+  }
+}
+
 function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 }
