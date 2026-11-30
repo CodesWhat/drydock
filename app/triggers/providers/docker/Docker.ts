@@ -45,6 +45,7 @@ import { sleep } from '../../../util/sleep.js';
 import { getDockerWatcherSourceKey } from '../../../watchers/providers/docker/container-init.js';
 import { runHook } from '../../hooks/HookRunner.js';
 import Trigger, { type TriggerConfiguration } from '../Trigger.js';
+import { approvedDigestPullTarget, assertApprovedDigest } from './approved-digest-guard.js';
 import ContainerRuntimeConfigManager from './ContainerRuntimeConfigManager.js';
 import ContainerUpdateExecutor from './ContainerUpdateExecutor.js';
 import { syncComposeFileTag } from './compose-file-sync.js';
@@ -1025,10 +1026,13 @@ class Docker<
    * @param auth
    * @param newImage
    * @param logContainer
+   * @param container the container being updated; a digest-bound approval on it pulls by digest
    * @returns {Promise<void>}
    */
 
-  async pullImage(dockerApi, auth, newImage, logContainer) {
+  async pullImage(dockerApi, auth, newImage, logContainer, container?) {
+    const approvedTarget = approvedDigestPullTarget(container, newImage);
+    const pullReference = approvedTarget?.pullReference ?? newImage;
     logContainer.info(`Pull image ${newImage}`);
     try {
       const pullProgressLogger = this.createPullProgressLogger(logContainer, newImage);
@@ -1068,7 +1072,7 @@ class Docker<
         }, pullTimeout);
 
         void dockerApi
-          .pull(newImage, {
+          .pull(pullReference, {
             authconfig: auth,
             abortSignal: abortController.signal,
           })
@@ -1104,7 +1108,12 @@ class Docker<
             (error) => settle(error),
           );
       });
-      logContainer.info(`Image ${newImage} pulled with success`);
+      if (approvedTarget) {
+        await dockerApi
+          .getImage(approvedTarget.pullReference)
+          .tag({ repo: approvedTarget.repo, tag: approvedTarget.tag });
+      }
+      logContainer.info(`Image ${pullReference} pulled with success`);
     } catch (e: unknown) {
       logContainer.warn(`Error when pulling image ${newImage} (${getErrorMessage(e)})`);
       throw e;
@@ -2248,6 +2257,27 @@ class Docker<
   }
 
   protected async capturePulledImageIdentity(
+    dockerApi: PulledImageInspectApi,
+    imageReference: string,
+    container,
+    logContainer: { info: (msg: string) => void; warn: (msg: string) => void },
+    options?: PulledImageIdentityOptions,
+    bindingPolicyOverride?: 'required' | 'optional' | 'disabled',
+  ): Promise<PulledImageIdentityOutcome> {
+    const outcome = await this.resolvePulledImageIdentity(
+      dockerApi,
+      imageReference,
+      container,
+      logContainer,
+      options,
+      bindingPolicyOverride,
+    );
+    // An approval that named a digest holds the install to that digest, whatever the tag is now.
+    assertApprovedDigest(container, outcome.imageIdentity, options !== undefined);
+    return outcome;
+  }
+
+  private async resolvePulledImageIdentity(
     dockerApi: PulledImageInspectApi,
     imageReference: string,
     container,

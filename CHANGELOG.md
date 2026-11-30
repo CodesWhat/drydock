@@ -10,6 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Security
 
+- An update approved from the approval queue is now held to the digest that was approved. A digest-bound approval pulls that digest directly and then points the tag at it, instead of pulling the tag, so a publisher who moved the tag after approval can't get different content installed than the operator saw. Drydock still compares the pulled digest with the approved one as a backstop, and aborts the install with an audit entry before the running container is touched when they differ. The approved digest also survives a restart while the update waits in the queue. A tag-only approval is unchanged. A digest-bound approval for a container on a remote agent is refused with a 409 and nothing is dispatched, because the agent can't hold the install to the digest yet.
 - Pin Alpine libexpat to 2.11.0-r0. Alpine replaced 2.10.0-r0 in the v3.24 repository, which broke every image build with a `libexpat-2.11.0-r0: breaks: world[libexpat=2.10.0-r0]` error.
 
 ## [1.8.0-rc.17] - 2026-11-21

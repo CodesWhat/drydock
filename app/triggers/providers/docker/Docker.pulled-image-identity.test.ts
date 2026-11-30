@@ -972,3 +972,68 @@ describe('resolving the rollback reference through the identity binder', () => {
     );
   });
 });
+
+describe('approved digest guard', () => {
+  const approvedContainer = (extra = {}) =>
+    createTriggerContainer({
+      result: { tag: '4.5.6', digest: PULLED_DIGEST },
+      approvedDigest: { digest: PULLED_DIGEST },
+      ...extra,
+    });
+
+  test('aborts an approved update when the tag moved to different content before the pull', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${RETAGGED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        approvedContainer(),
+        createLogContainer(),
+      ),
+    ).rejects.toThrow(/approved/i);
+  });
+
+  test('binds when the tag still resolves to the approved digest', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${PULLED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        approvedContainer(),
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${PULLED_DIGEST}` });
+  });
+
+  test('leaves an intentionally tag-only approval free to follow the tag', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${RETAGGED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        createTriggerContainer({ result: { tag: '4.5.6' } }),
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${RETAGGED_DIGEST}` });
+  });
+
+  test('docker compose goes through the same guarded method', async () => {
+    const { default: Dockercompose } = await import('../dockercompose/Dockercompose.js');
+    expect(Object.hasOwn(Dockercompose.prototype, 'capturePulledImageIdentity')).toBe(false);
+  });
+});
