@@ -2478,7 +2478,7 @@ export function redactStoredRuntimeEnv(): { containers: number; values: number }
  * changes are rewritten, and no lifecycle event is emitted.
  */
 export function redactStoredRegistryUrls(): { containers: number } {
-  const rows = db.prepare('SELECT id, image FROM containers WHERE image LIKE \'%@%\'').all();
+  const rows = db.prepare("SELECT id, image FROM containers WHERE image LIKE '%@%'").all();
   const update = db.prepare('UPDATE containers SET image = ? WHERE id = ?');
   let containers = 0;
   for (const row of rows) {

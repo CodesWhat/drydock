@@ -872,7 +872,13 @@ describe('redactStoredRuntimeEnv', () => {
 describe('redactStoredRegistryUrls', () => {
   function seedWithRegistryUrl(id: string, url: string): void {
     const fixture = createContainerFixture({ id });
-    seedContainer({ ...fixture, image: { ...fixture.image, registry: { ...fixture.image.registry, name: 'custom.private', url } } });
+    seedContainer({
+      ...fixture,
+      image: {
+        ...fixture.image,
+        registry: { ...fixture.image.registry, name: 'custom.private', url },
+      },
+    });
   }
 
   test('strips userinfo that v1.8 persisted in image.registry.url and leaves clean rows alone', () => {
@@ -907,11 +913,7 @@ describe('redactStoredRegistryUrls', () => {
 
   test('skips rows whose image has no registry url string', () => {
     seedContainer(createContainerFixture({ id: 'plain' }));
-    for (const image of [
-      '{"name":"a@b"}',
-      'null',
-      '{"name":"a@b","registry":{"url":42}}',
-    ]) {
+    for (const image of ['{"name":"a@b"}', 'null', '{"name":"a@b","registry":{"url":42}}']) {
       db.prepare('UPDATE containers SET image = ? WHERE id = ?').run(image, 'plain');
       expect(container.redactStoredRegistryUrls()).toEqual({ containers: 0 });
     }
