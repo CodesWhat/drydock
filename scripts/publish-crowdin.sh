@@ -20,23 +20,39 @@ download_head=$(git rev-parse HEAD)
 # Merge the integration baseline before applying the fresh download, so
 # squash-merged branches do not replay locale changes that already landed.
 # Conflicts and concurrent remote updates fail before any history is replaced.
+#
+# The branch is a disposable carrier for translations. Once it holds commits
+# that are not chore(i18n) commits (main's release-sync squashes, for example),
+# merging the integration head conflicts on every run. Those commits are not
+# translation work, so rebuild the branch from the fresh download and replace
+# the remote ref, guarded by a lease on the head we inspected. The ruleset on
+# l10n_crowdin blocks deletion only, so a lease-guarded force push is allowed.
 remote_ref=$(git ls-remote --heads origin refs/heads/l10n_crowdin)
 publish=true
+push_args=()
 if [ -n "$remote_ref" ]; then
 	git fetch origin refs/heads/l10n_crowdin
 	remote_head=$(git rev-parse FETCH_HEAD)
-	git switch -c l10n_crowdin FETCH_HEAD
-	git merge --no-edit -m 'chore(i18n): sync integration baseline' "$integration_head"
-	git cherry-pick --empty=drop "$download_head"
-	if git diff --quiet "$remote_head" HEAD; then
-		echo 'Localization branch content unchanged.'
-		publish=false
+	foreign=$(git rev-list --no-merges --invert-grep --grep='^chore(i18n)' \
+		"${integration_head}..${remote_head}")
+	if [ -n "$foreign" ]; then
+		echo 'l10n_crowdin carries non-i18n commits; rebuilding it from the Crowdin download.'
+		git switch -c l10n_crowdin "$download_head"
+		push_args=("--force-with-lease=l10n_crowdin:${remote_head}")
+	else
+		git switch -c l10n_crowdin FETCH_HEAD
+		git merge --no-edit -m 'chore(i18n): sync integration baseline' "$integration_head"
+		git cherry-pick --empty=drop "$download_head"
+		if git diff --quiet "$remote_head" HEAD; then
+			echo 'Localization branch content unchanged.'
+			publish=false
+		fi
 	fi
 else
 	git switch -c l10n_crowdin "$download_head"
 fi
 if [ "$publish" = true ]; then
-	git push origin HEAD:refs/heads/l10n_crowdin
+	git push ${push_args[@]+"${push_args[@]}"} origin HEAD:refs/heads/l10n_crowdin
 fi
 
 pulls="repos/${GH_REPO}/pulls"

@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- The Crowdin translation sync works again. It had failed since 2026-11-23 because the `l10n_crowdin` branch picked up release-sync commits from `main`, so merging the dev branch into it conflicted on every run. The publish script now rebuilds the branch from the fresh download when it holds anything other than translation commits, and replaces it with a lease-guarded push.
+
 ## [1.9.0-rc.2] - 2026-11-29
 
 > [!WARNING]
