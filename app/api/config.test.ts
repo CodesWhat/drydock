@@ -1517,6 +1517,18 @@ describe('Config Router', () => {
         },
       );
 
+      test.each([['__proto__'], ['constructor'], ['prototype']])(
+        'hands the reserved section name %j straight to the writer',
+        async (section) => {
+          const res = await put(section, ADMIN_KEY, { command: { x: { cmd: 'id' } } });
+
+          expect(res.json).not.toHaveBeenCalledWith(COMMAND_REFUSAL);
+          expect(mockWriteConfigurationSection).toHaveBeenCalledWith(section, {
+            command: { x: { cmd: 'id' } },
+          });
+        },
+      );
+
       test.each([
         ['action', { docker: { local: { prune: 'true' } } }],
         ['security', { scanner: 'trivy', trivy: { timeout: 30000 } }],

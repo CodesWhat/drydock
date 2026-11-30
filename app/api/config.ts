@@ -364,6 +364,9 @@ function refuseApiKeyAuthConfigurationWrite(
  * refuses it with a 400 and nothing reaches the file.
  */
 function flattenedSectionKeys(section: string, body: unknown): string[] {
+  if (section === '__proto__' || section === 'constructor' || section === 'prototype') {
+    return [];
+  }
   try {
     return Object.keys(flattenConfigTree({ [section]: body }));
   } catch {
