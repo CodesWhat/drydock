@@ -142,7 +142,7 @@ export const DEFAULT_STATE_FRAME_BUDGET: StateFrameBudget = {
   maxGlobalBytes: 128 * 1024 * 1024,
 };
 
-export const STATE_QUEUE_OVERFLOW_CODE = 'state-queue-overflow';
+const STATE_QUEUE_OVERFLOW_CODE = 'state-queue-overflow';
 
 // Raw bytes held by pending ordered frames across every Edge connection.
 let globalPendingStateBytes = 0;
