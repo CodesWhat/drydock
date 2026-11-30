@@ -10,7 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Security
 
-- The configuration API (`GET /api/v1/config`) and the downloadable debug dump now mask the value of every GitLab pipeline trigger variable (`DD_NOTIFICATION_GITLABPIPELINE_{name}_VARIABLES_*`), not only those whose names look like secrets. The variable names stay visible.
+- The configuration API (`GET /api/v1/config`), the container environment shown by `GET /api/v1/containers` and the downloadable debug dump now mask the value of every GitLab pipeline trigger variable (`DD_NOTIFICATION_GITLABPIPELINE_{name}_VARIABLES_*`), not only those whose names look like secrets. The variable names stay visible.
 
 ## [1.9.0-rc.2] - 2026-11-29
 

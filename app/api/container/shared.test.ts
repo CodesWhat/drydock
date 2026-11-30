@@ -118,6 +118,22 @@ describe('api/container/shared', () => {
   });
 
   describe('isSensitiveKey', () => {
+    test('treats every GitLab pipeline variable as sensitive whatever it is named', () => {
+      expect(isSensitiveKey('DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_DEPLOY')).toBe(true);
+      expect(isSensitiveKey('DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_region')).toBe(true);
+      // the trigger name may itself be "variables"
+      expect(isSensitiveKey('DD_NOTIFICATION_GITLABPIPELINE_VARIABLES_VARIABLES_REGION')).toBe(
+        true,
+      );
+    });
+
+    test('leaves other GitLab pipeline settings alone', () => {
+      expect(isSensitiveKey('DD_NOTIFICATION_GITLABPIPELINE_CI_REF')).toBe(false);
+      expect(isSensitiveKey('DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES')).toBe(false);
+      expect(isSensitiveKey('DD_NOTIFICATION_GITLABPIPELINE_VARIABLES_REF')).toBe(false);
+      expect(isSensitiveKey('DD_NOTIFICATION_SLACK_CI_VARIABLES_DEPLOY')).toBe(false);
+    });
+
     test('detects PASSWORD keys', () => {
       expect(isSensitiveKey('DB_PASSWORD')).toBe(true);
       expect(isSensitiveKey('password')).toBe(true);
@@ -210,6 +226,23 @@ describe('api/container/shared', () => {
   });
 
   describe('redactRuntimeDetailsForStorage', () => {
+    test('redacts GitLab pipeline variables from a self-watched container env', () => {
+      const stored = redactRuntimeDetailsForStorage({
+        ports: [],
+        env: [
+          { key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_DEPLOY', value: 'glpat-registry-pw' },
+          { key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_REF', value: 'main' },
+        ],
+      });
+      expect(JSON.stringify(stored)).not.toContain('glpat-registry-pw');
+      expect(stored.env[0]).toEqual({
+        key: 'DD_NOTIFICATION_GITLABPIPELINE_CI_VARIABLES_DEPLOY',
+        value: '[REDACTED]',
+        sensitive: true,
+      });
+      expect(stored.env[1].value).toBe('main');
+    });
+
     test('returns non-object details and details without an env array unchanged', () => {
       expect(redactRuntimeDetailsForStorage(undefined)).toBeUndefined();
       expect(redactRuntimeDetailsForStorage('raw')).toBe('raw');
