@@ -1034,15 +1034,19 @@ jobs:
             done <<< "${TAGS}"
             "${HOME}/.cosign-image-signer/cosign" sign --yes "${images[@]}"
 
+      # Docker Hub's referrers index lags a fresh OCI 1.1 signature by
+      # minutes (about 5 on the first v1.9.0-rc.4 cut, run 46508432346), so a
+      # short retry fails a correctly signed image. Poll for up to about 15
+      # minutes; ghcr and Quay normally verify on the first attempt.
       - name: Verify container image signatures
         env:
           DIGEST: ${{ steps.digest.outputs.value }}
           TAGS: ${{ steps.image_refs.outputs.tags }}
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
         with:
-          timeout_minutes: 10
-          max_attempts: 3
-          retry_wait_seconds: 5
+          timeout_minutes: 5
+          max_attempts: 15
+          retry_wait_seconds: 60
           command: |
             set -euo pipefail
             # OIDC identity pinned to release-cut.yml@refs/heads/main; the

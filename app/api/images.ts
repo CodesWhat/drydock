@@ -215,6 +215,9 @@ function isAgentTimeoutError(error: unknown, reason: string | undefined): boolea
   return /timeout|timed out|socket hang up/i.test(message);
 }
 
+const AGENT_RESPONSE_TIMEOUT_IMAGES_MESSAGE =
+  'No response from the agent in time. The operation may still have completed; refresh to see the current state before retrying.';
+
 const AGENT_REQUEST_TIMEOUT_MESSAGE =
   'The agent timed out waiting for Docker. The operation may still have completed; refresh to see the current state before retrying.';
 
@@ -238,6 +241,13 @@ function respondWithHostError(
       sendErrorResponse(res, 504, {
         message: AGENT_REQUEST_TIMEOUT_MESSAGE,
         details: { reason: 'request-timeout' },
+      });
+      return;
+    }
+    if (reason === 'response-timeout') {
+      sendErrorResponse(res, 504, {
+        message: AGENT_RESPONSE_TIMEOUT_IMAGES_MESSAGE,
+        details: { reason: 'response-timeout' },
       });
       return;
     }

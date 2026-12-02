@@ -36,6 +36,13 @@ vi.mock('./error-response.js', () => ({
   sendErrorResponse: mockSendErrorResponse,
 }));
 
+import {
+  AGENT_REQUEST_TIMEOUT_MESSAGE,
+  AGENT_RESPONSE_TIMEOUT_MESSAGE,
+  AgentConnectionLostError,
+  AgentRequestTimeoutError,
+  AgentResponseTimeoutError,
+} from '../agent/AgentRequestTimeoutError.js';
 import { handleContainerActionError, sanitizeApiError } from './helpers.js';
 
 describe('sanitizeApiError', () => {
@@ -130,6 +137,104 @@ describe('handleContainerActionError', () => {
       500,
       'Unable to complete container action',
     );
+  });
+
+  test.each([
+    ['a typed agent timeout', new AgentRequestTimeoutError()],
+    [
+      'a Docker client error carrying the bridge reason',
+      Object.assign(new Error('(HTTP code 504) unexpected - timed out'), {
+        statusCode: 504,
+        json: { reason: 'request-timeout' },
+      }),
+    ],
+    [
+      'a Docker client error carrying the agent code as the reason',
+      Object.assign(new Error('(HTTP code 504) unexpected - timed out'), {
+        statusCode: 504,
+        json: { reason: 'request_timeout' },
+      }),
+    ],
+  ])('answers %s with a 504 and the readable message', (_label, error) => {
+    const res = createMockResponse();
+    const container = createContainerFixture({ id: 'c1', name: 'nginx' }) as any;
+
+    handleContainerActionError({
+      error,
+      action: 'container-stop',
+      actionLabel: 'stopping',
+      id: 'c1',
+      container,
+      log: { warn: vi.fn() } as any,
+      res: res as any,
+    });
+
+    expect(mockSendErrorResponse).toHaveBeenCalledWith(res, 504, {
+      message: AGENT_REQUEST_TIMEOUT_MESSAGE,
+      details: { reason: 'request-timeout' },
+    });
+    expect(mockRecordAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'container-stop', status: 'error' }),
+    );
+  });
+
+  test.each([
+    [
+      'a typed controller timeout',
+      new AgentResponseTimeoutError('Request abc timed out after 30000ms'),
+    ],
+    ['a connection that dropped after the request was sent', new AgentConnectionLostError()],
+    [
+      'a Docker client error carrying the bridge response-timeout reason',
+      Object.assign(new Error('(HTTP code 504) unexpected - no response'), {
+        statusCode: 504,
+        json: { reason: 'response-timeout' },
+      }),
+    ],
+  ])('answers %s with a 504 that says no response came back', (_label, error) => {
+    const res = createMockResponse();
+    const container = createContainerFixture({ id: 'c1', name: 'nginx' }) as any;
+
+    handleContainerActionError({
+      error,
+      action: 'container-stop',
+      actionLabel: 'stopping',
+      id: 'c1',
+      container,
+      log: { warn: vi.fn() } as any,
+      res: res as any,
+    });
+
+    expect(mockSendErrorResponse).toHaveBeenCalledWith(res, 504, {
+      message: AGENT_RESPONSE_TIMEOUT_MESSAGE,
+      details: { reason: 'response-timeout' },
+    });
+    expect(mockSendErrorResponse).not.toHaveBeenCalledWith(res, 504, {
+      message: AGENT_REQUEST_TIMEOUT_MESSAGE,
+      details: { reason: 'request-timeout' },
+    });
+  });
+
+  test('keeps a request that never reached the agent on the generic 500', () => {
+    const res = createMockResponse();
+    const container = createContainerFixture({ id: 'c1', name: 'nginx' }) as any;
+
+    handleContainerActionError({
+      error: new Error('connection closed'),
+      action: 'container-stop',
+      actionLabel: 'stopping',
+      id: 'c1',
+      container,
+      log: { warn: vi.fn() } as any,
+      res: res as any,
+    });
+
+    expect(mockSendErrorResponse).toHaveBeenCalledWith(
+      res,
+      500,
+      'Unable to complete container action',
+    );
+    expect(mockSendErrorResponse).not.toHaveBeenCalledWith(res, 504, expect.anything());
   });
 
   test('stringifies non-Error failures for audit details and return value', () => {
