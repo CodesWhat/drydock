@@ -18,6 +18,11 @@ import { computeUpdateCandidates } from '../../../tag/update-candidates.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { getImageForRegistryLookup } from './docker-helpers.js';
 import {
+  buildReleaseProofCacheKey,
+  getCachedReleaseProofDigest,
+  rememberReleaseProofDigest,
+} from './release-proof-cache.js';
+import {
   getReleaseMaturityEvidenceForContainer,
   getReleaseMaturityLookupCandidates,
   getTagCandidates,
@@ -364,12 +369,29 @@ async function resolveAliasReleaseMaturity(
   for (const source of getReleaseMaturityLookupCandidates(container, tags, logger)) {
     try {
       const image = { ...container.image, tag: { ...container.image.tag, value: source.tag } };
-      const manifest = await registryProvider.getImageManifestDigest(
-        getImageForRegistryQuery(image, registryProvider),
-        undefined,
-        lookupOptions,
-      );
-      if (manifest.digest === result.digest) {
+      const queryImage = getImageForRegistryQuery(image, registryProvider);
+      const cacheKey = buildReleaseProofCacheKey({
+        registry: container.image.registry.name,
+        registryUrl: queryImage.registry.url,
+        imageName: queryImage.name,
+        os: queryImage.os,
+        architecture: queryImage.architecture,
+        variant: queryImage.variant,
+        tag: source.tag,
+      });
+      let proofDigest = getCachedReleaseProofDigest(cacheKey, result.digest);
+      if (proofDigest === undefined) {
+        const manifest = await registryProvider.getImageManifestDigest(
+          queryImage,
+          undefined,
+          lookupOptions,
+        );
+        proofDigest = manifest.digest;
+        if (typeof proofDigest === 'string' && proofDigest !== '') {
+          rememberReleaseProofDigest(cacheKey, proofDigest, result.digest);
+        }
+      }
+      if (proofDigest === result.digest) {
         result.releaseMaturity = getReleaseMaturityEvidenceForContainer(
           container,
           tags,

@@ -30,6 +30,12 @@ vi.mock('../../../log/index.js', () => ({
 import { validate } from '../../../model/container.js';
 import { createContainerFixture } from '../../../test/helpers.js';
 import { findNewVersion, normalizeContainer, probeManifestDigest } from './image-comparison.js';
+import {
+  buildReleaseProofCacheKey,
+  clearReleaseProofCache,
+  RELEASE_PROOF_CACHE_TTL_MS,
+  rememberReleaseProofDigest,
+} from './release-proof-cache.js';
 
 function createDigestOnlyContainer(overrides: Record<string, unknown> = {}) {
   return {
@@ -136,6 +142,7 @@ describe('probeManifestDigest', () => {
 describe('image-comparison', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearReleaseProofCache();
     mockSuggestTag.mockReturnValue(null);
   });
 
@@ -2653,6 +2660,200 @@ describe('image-comparison', () => {
       const container = createSemverContainer({}, 'stable');
       const result = await findNewVersion(container as never, log());
       expect(result.updateCandidates).toBeUndefined();
+    });
+  });
+  describe('release proof cache across scans', () => {
+    const quietLog = () => ({ error: vi.fn(), warn: vi.fn(), debug: vi.fn() });
+    const isProofCall = ([image]: [{ tag: { value: string } }]) => image.tag.value.includes('.');
+
+    function setup(
+      tags: string[],
+      digestFor: (tag: string) => string = (tag) =>
+        ['2', '2.0.2'].includes(tag) ? 'sha256:remote' : 'sha256:other',
+      overrides: Record<string, unknown> = {},
+    ) {
+      const lookup = vi.fn().mockImplementation(async (image) => ({
+        digest: digestFor(image.tag.value),
+        version: 1,
+      }));
+      const getTags = vi.fn().mockResolvedValue(tags);
+      mockGetState.mockReturnValue({
+        registry: {
+          hub: { getTags, getImageManifestDigest: lookup, normalizeImage: identityNormalizeImage },
+        },
+      });
+      const current = createFloatingAliasContainer({
+        updatePolicy: { maturityMode: 'mature', maturitySkipReleases: 2 },
+        ...overrides,
+      });
+      current.image.tag.value = '2';
+      return { lookup, getTags, current };
+    }
+
+    const proofCalls = (lookup: ReturnType<typeof vi.fn>) =>
+      lookup.mock.calls.filter((call) => isProofCall(call as never));
+
+    test('a second scan of an unchanged tag set makes no proof request and keeps the counts', async () => {
+      const { lookup, current } = setup(['2', '2.0.0', '2.0.1', '2.0.2', '2.0.3']);
+      const first = await findNewVersion(current as never, quietLog());
+      expect(proofCalls(lookup).length).toBeGreaterThan(0);
+      lookup.mockClear();
+      const second = await findNewVersion(current as never, quietLog());
+      expect(proofCalls(lookup)).toHaveLength(0);
+      expect(first.releaseMaturity).toEqual({ version: '2.0.2', family: '2', earlierReleases: 2 });
+      expect(second.releaseMaturity).toEqual(first.releaseMaturity);
+    });
+
+    test('recomputes counts from the current tag population while reusing digests', async () => {
+      const { lookup, getTags, current } = setup(['2', '2.0.0', '2.0.1', '2.0.2', '2.0.3']);
+      const first = await findNewVersion(current as never, quietLog());
+      expect(first.releaseMaturity?.earlierReleases).toBe(2);
+      lookup.mockClear();
+      getTags.mockResolvedValue(['2', '2.0.0', '2.0.1', '2.0.1-a', '2.0.2', '2.0.3', '2.0.4']);
+      // Tag added: 2.0.4 is new, the rest are cached, counts come from the new list.
+      const added = await findNewVersion(current as never, quietLog());
+      expect(proofCalls(lookup).map(([image]) => image.tag.value)).toEqual(['2.0.4']);
+      expect(added.releaseMaturity?.earlierReleases).toBe(2);
+      getTags.mockResolvedValue(['2', '2.0.1', '2.0.2', '2.0.3']);
+      lookup.mockClear();
+      // Tag removed: one fewer earlier release, no new lookups.
+      const removed = await findNewVersion(current as never, quietLog());
+      expect(proofCalls(lookup)).toHaveLength(0);
+      expect(removed.releaseMaturity).toEqual({
+        version: '2.0.2',
+        family: '2',
+        earlierReleases: 1,
+      });
+    });
+
+    test('keeps the eight raw tag budget', async () => {
+      const tags = ['2', ...Array.from({ length: 12 }, (_, i) => `2.0.${i}`)];
+      const { lookup, current } = setup(tags, (tag) => (tag === '2' ? 'sha256:remote' : 'sha256:other'));
+      await findNewVersion(current as never, quietLog());
+      expect(proofCalls(lookup)).toHaveLength(8);
+      lookup.mockClear();
+      await findNewVersion(current as never, quietLog());
+      expect(proofCalls(lookup)).toHaveLength(0);
+    });
+
+    test('does not read or write the cache when release counting is off', async () => {
+      const { lookup, current } = setup(['2', '2.0.0', '2.0.1', '2.0.2'], undefined, {
+        updatePolicy: undefined,
+      });
+      await findNewVersion(current as never, quietLog());
+      expect(proofCalls(lookup)).toHaveLength(0);
+      // Counting on later: nothing was cached, so proofs are fetched.
+      await findNewVersion(current as never, quietLog(), { collectReleaseMaturity: true });
+      expect(proofCalls(lookup).length).toBeGreaterThan(0);
+    });
+
+    test('does not cache a failed lookup, warns, and retries next scan', async () => {
+      let fail = true;
+      const { lookup, current } = setup(['2', '2.0.0', '2.0.1', '2.0.2'], () => 'sha256:remote');
+      const impl = lookup.getMockImplementation() as (image: {
+        tag: { value: string };
+      }) => Promise<unknown>;
+      lookup.mockImplementation(async (image) => {
+        if (fail && image.tag.value === '2.0.2') throw new Error('registry unavailable');
+        return impl(image);
+      });
+      const log = quietLog();
+      await findNewVersion(current as never, log);
+      expect(log.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Release version proof lookup failed'),
+      );
+      fail = false;
+      lookup.mockClear();
+      const second = await findNewVersion(current as never, quietLog());
+      expect(proofCalls(lookup).map(([image]) => image.tag.value)).toContain('2.0.2');
+      expect(second.releaseMaturity?.version).toBe('2.0.2');
+    });
+
+    test('refetches after the ttl', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+        const { lookup, current } = setup(['2', '2.0.0', '2.0.1', '2.0.2']);
+        await findNewVersion(current as never, quietLog());
+        lookup.mockClear();
+        vi.setSystemTime(Date.now() + RELEASE_PROOF_CACHE_TTL_MS + 1);
+        await findNewVersion(current as never, quietLog());
+        expect(proofCalls(lookup).length).toBeGreaterThan(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test.each([
+      ['os', { os: 'windows' }],
+      ['architecture', { architecture: 'arm64' }],
+      ['variant', { variant: 'v8' }],
+      ['lookup image', { registry: { name: 'hub', lookupImage: 'library/upstream' } }],
+      ['registry instance', { registry: { name: 'hub', url: 'https://mirror.example' } }],
+    ])('misses when the %s changes', async (_name, imageOverride) => {
+      const { lookup, current } = setup(['2', '2.0.0', '2.0.1', '2.0.2']);
+      await findNewVersion(current as never, quietLog());
+      lookup.mockClear();
+      Object.assign(current.image, imageOverride);
+      await findNewVersion(current as never, quietLog());
+      expect(proofCalls(lookup).length).toBeGreaterThan(0);
+    });
+
+    test('a changed alias digest refetches non-matching tags', async () => {
+      let alias = 'sha256:remote';
+      const digests: Record<string, string> = { '2.0.2': 'sha256:remote' };
+      const { lookup, current } = setup(['2', '2.0.0', '2.0.1', '2.0.2', '2.0.3']);
+      lookup.mockImplementation(async (image) => ({
+        digest: image.tag.value === '2' ? alias : (digests[image.tag.value] ?? 'sha256:other'),
+        version: 1,
+      }));
+      await findNewVersion(current as never, quietLog());
+      // The alias and the floating 2.0.3 tag move together to a digest nothing cached has.
+      alias = 'sha256:new';
+      digests['2.0.3'] = 'sha256:new';
+      lookup.mockClear();
+      const moved = await findNewVersion(current as never, quietLog());
+      expect(proofCalls(lookup).map(([image]) => image.tag.value)).toContain('2.0.3');
+      expect(moved.releaseMaturity?.version).toBe('2.0.3');
+    });
+
+    test('a changed alias digest reuses a tag whose cached digest equals the new target', async () => {
+      let alias = 'sha256:remote';
+      const { lookup, current } = setup(['2', '2.0.0', '2.0.1', '2.0.2', '2.0.3']);
+      lookup.mockImplementation(async (image) => ({
+        digest:
+          image.tag.value === '2' ? alias : image.tag.value === '2.0.2' ? 'sha256:remote' : 'sha256:b',
+        version: 1,
+      }));
+      await findNewVersion(current as never, quietLog());
+      alias = 'sha256:b';
+      lookup.mockClear();
+      const moved = await findNewVersion(current as never, quietLog());
+      expect(proofCalls(lookup)).toHaveLength(0);
+      expect(moved.releaseMaturity?.version).toBe('2.0.3');
+    });
+
+    test('key and entry helpers line up with the lookup that is sent', async () => {
+      const { lookup, current } = setup(['2', '2.0.0', '2.0.1', '2.0.2'], (tag) =>
+        tag === '2' ? 'sha256:remote' : 'sha256:other',
+      );
+      Object.assign(current.image, { os: 'linux', architecture: 'amd64' });
+      rememberReleaseProofDigest(
+        buildReleaseProofCacheKey({
+          registry: 'hub',
+          registryUrl: undefined,
+          imageName: 'library/postgres',
+          os: 'linux',
+          architecture: 'amd64',
+          variant: undefined,
+          tag: '2.0.2',
+        }),
+        'sha256:remote',
+        'sha256:remote',
+      );
+      const result = await findNewVersion(current as never, quietLog());
+      expect(proofCalls(lookup).map(([image]) => image.tag.value)).not.toContain('2.0.2');
+      expect(result.releaseMaturity?.version).toBe('2.0.2');
     });
   });
 });
