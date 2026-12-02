@@ -83,7 +83,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
         with:
           egress-policy: audit
 
@@ -996,17 +996,18 @@ jobs:
             scripts/check-image-arch.sh "${image_ref}" "${platform}"
           done <<< "${DOCKER_PLATFORMS//,/$'\n'}"
 
-      # Image signing uses its own cosign v3.0.6. The installer default (v3.1.4)
-      # pushed the v1.9.0-rc.2 Docker Hub signature without a listed OCI
-      # referrer, so verify found nothing there; v3.0.6 signed rc.17 on all
-      # three registries. Every verify and sign-blob step keeps the default
-      # v3.1.4 on PATH, because cosign <= 3.1.2 verify-blob is affected by
-      # GHSA-fx35-mq7g-6g98. This install runs first so the default one below
-      # is prepended to PATH after it and wins for plain `cosign`.
+      # Image signing uses its own cosign install, pinned to v3.1.4 (the same
+      # version as the installer default). The earlier v1.9.0-rc.2 Docker Hub
+      # signature that showed no listed OCI referrer was the referrers index
+      # lagging, which the verify step below now waits out. Every verify and
+      # sign-blob step keeps the default on PATH, because cosign <= 3.1.2
+      # verify-blob is affected by GHSA-fx35-mq7g-6g98. This install runs first
+      # so the default one below is prepended to PATH after it and wins for
+      # plain `cosign`.
       - name: Install cosign image signer
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
         with:
-          cosign-release: v3.0.6
+          cosign-release: v3.1.4
           install-dir: $HOME/.cosign-image-signer
 
       - name: Install cosign

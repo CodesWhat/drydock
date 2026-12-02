@@ -7,8 +7,8 @@ import yaml from 'yaml';
 import type { WorkflowDefinition } from './workflow-test-utils';
 
 const workflowsDir = fileURLToPath(new URL('../workflows', import.meta.url));
-const hardenRunnerRef = 'step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a';
-const hardenRunnerVersion = 'v2.22.4';
+const hardenRunnerRef = 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c';
+const hardenRunnerVersion = 'v2.23.0';
 
 type EgressPolicy = 'audit' | 'block';
 
