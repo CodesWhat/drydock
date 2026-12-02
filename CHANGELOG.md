@@ -11,6 +11,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Changed
 
 - The pre-push test step no longer runs a whole workspace suite for a `package.json` or `package-lock.json` change. A lockfile bump pulled both full suites into the hook, which can't finish inside its 10 minute timeout, and CI already runs them on every pull request. Manifests now add nothing to a workspace's mode, so a lockfile-only push skips the local tests and says CI covers it. Vitest and Vite config, tsconfig, biome and `tests/setup.ts` still run the whole suite.
+- **Trigger type badges show provider names.** The Triggers and Notifications views now share one type badge backed by a single metadata map for all 34 trigger providers, so PagerDuty, Google Chat, Uptime Kuma and the other providers that used to show a raw id now show their proper name. The Docker Compose badge in Notifications reads "Docker Compose" instead of "Compose". Icons and colours for the 14 providers that had none are filled in, and existing ones are unchanged.
 
 ## [1.9.0-rc.4] - 2026-11-30
 

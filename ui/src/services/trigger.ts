@@ -15,97 +15,86 @@ interface RunTriggerRequest {
   triggerAgent?: string;
 }
 
+interface TriggerProviderMeta {
+  label: string;
+  icon: string;
+  color: string;
+}
+
+const DEFAULT_TRIGGER_PROVIDER_ICON = 'sh-bolt';
+const DEFAULT_TRIGGER_PROVIDER_COLOR = '#6B7280';
+
+/** Display metadata for every trigger provider (app/triggers/providers minus mock). */
+const TRIGGER_PROVIDER_META: Record<string, TriggerProviderMeta> = {
+  amqp: { label: 'AMQP', icon: 'sh-rabbitmq', color: '#FF6600' },
+  apprise: { label: 'Apprise', icon: 'sh-apprise', color: '#3B82F6' },
+  bark: { label: 'Bark', icon: DEFAULT_TRIGGER_PROVIDER_ICON, color: DEFAULT_TRIGGER_PROVIDER_COLOR },
+  command: { label: 'Command', icon: 'sh-terminal', color: '#10B981' },
+  discord: { label: 'Discord', icon: 'sh-discord', color: '#5865F2' },
+  docker: { label: 'Docker', icon: 'sh-docker', color: '#2496ED' },
+  dockercompose: { label: 'Docker Compose', icon: 'sh-docker', color: '#2496ED' },
+  githubdispatch: { label: 'GitHub Dispatch', icon: 'sh-github', color: '#181717' },
+  gitlabpipeline: { label: 'GitLab Pipeline', icon: 'sh-gitlab', color: '#FC6D26' },
+  googlechat: { label: 'Google Chat', icon: 'sh-google-chat', color: '#34A853' },
+  gotify: { label: 'Gotify', icon: 'sh-gotify', color: '#00BCD4' },
+  http: { label: 'HTTP', icon: 'sh-globe', color: '#0096C7' },
+  ifttt: { label: 'IFTTT', icon: 'sh-ifttt', color: '#33CCFF' },
+  kafka: { label: 'Kafka', icon: 'sh-apache-kafka', color: '#231F20' },
+  matrix: { label: 'Matrix', icon: 'sh-matrix', color: '#0DBD8B' },
+  mattermost: { label: 'Mattermost', icon: 'sh-mattermost', color: '#0058CC' },
+  mqtt: { label: 'MQTT', icon: 'sh-mqtt', color: '#660066' },
+  nats: { label: 'NATS', icon: 'si-natsdotio', color: '#27AAE1' },
+  ntfy: { label: 'ntfy', icon: 'sh-ntfy', color: '#57A143' },
+  opsgenie: { label: 'Opsgenie', icon: 'si-opsgenie', color: '#172B4D' },
+  pagerduty: { label: 'PagerDuty', icon: 'si-pagerduty', color: '#06AC38' },
+  portainer: { label: 'Portainer', icon: 'sh-portainer', color: '#13BEF9' },
+  prowl: { label: 'Prowl', icon: DEFAULT_TRIGGER_PROVIDER_ICON, color: DEFAULT_TRIGGER_PROVIDER_COLOR },
+  pushover: { label: 'Pushover', icon: 'sh-pushover', color: '#249DF1' },
+  rocketchat: { label: 'Rocket.Chat', icon: 'sh-rocket-chat', color: '#F5455C' },
+  signal: { label: 'Signal', icon: 'sh-signal', color: '#3A76F0' },
+  slack: { label: 'Slack', icon: 'sh-slack', color: '#4A154B' },
+  smtp: { label: 'SMTP', icon: 'sh-envelope', color: '#EA4335' },
+  teams: { label: 'Microsoft Teams', icon: 'sh-microsoft-teams', color: '#6264A7' },
+  telegram: { label: 'Telegram', icon: 'sh-telegram', color: '#26A5E4' },
+  uptimekuma: { label: 'Uptime Kuma', icon: 'sh-uptime-kuma', color: '#5CDD8B' },
+  whatsapp: { label: 'WhatsApp', icon: 'sh-whatsapp', color: '#25D366' },
+  xmpp: { label: 'XMPP', icon: 'sh-xmpp', color: '#002B5C' },
+  zulip: { label: 'Zulip', icon: 'sh-zulip', color: '#6492FE' },
+};
+
+function findTriggerProviderMeta(type: string): TriggerProviderMeta | undefined {
+  return Object.hasOwn(TRIGGER_PROVIDER_META, type) ? TRIGGER_PROVIDER_META[type] : undefined;
+}
+
 function getTriggerProviderIcon(type: string) {
-  switch (type) {
-    case 'http':
-      return 'sh-globe';
-    case 'smtp':
-      return 'sh-envelope';
-    case 'slack':
-      return 'sh-slack';
-    case 'discord':
-      return 'sh-discord';
-    case 'telegram':
-      return 'sh-telegram';
-    case 'mqtt':
-      return 'sh-mqtt';
-    case 'kafka':
-      return 'sh-apache-kafka';
-    case 'pushover':
-      return 'sh-pushover';
-    case 'gotify':
-      return 'sh-gotify';
-    case 'ntfy':
-      return 'sh-ntfy';
-    case 'ifttt':
-      return 'sh-ifttt';
-    case 'apprise':
-      return 'sh-apprise';
-    case 'command':
-      return 'sh-terminal';
-    case 'dockercompose':
-      return 'sh-docker';
-    case 'rocketchat':
-      return 'sh-rocket-chat';
-    case 'mattermost':
-      return 'sh-mattermost';
-    case 'teams':
-      return 'sh-microsoft-teams';
-    case 'matrix':
-      return 'sh-matrix';
-    case 'googlechat':
-      return 'sh-google-chat';
-    case 'docker':
-      return 'sh-docker';
-    default:
-      return 'sh-bolt';
-  }
+  return findTriggerProviderMeta(type)?.icon ?? DEFAULT_TRIGGER_PROVIDER_ICON;
 }
 
 function getTriggerProviderColor(type: string) {
-  switch (type) {
-    case 'slack':
-      return '#4A154B';
-    case 'discord':
-      return '#5865F2';
-    case 'telegram':
-      return '#26A5E4';
-    case 'smtp':
-      return '#EA4335';
-    case 'mqtt':
-      return '#660066';
-    case 'kafka':
-      return '#231F20';
-    case 'http':
-      return '#0096C7';
-    case 'pushover':
-      return '#249DF1';
-    case 'gotify':
-      return '#00BCD4';
-    case 'ntfy':
-      return '#57A143';
-    case 'ifttt':
-      return '#33CCFF';
-    case 'apprise':
-      return '#3B82F6';
-    case 'command':
-      return '#10B981';
-    case 'docker':
-    case 'dockercompose':
-      return '#2496ED';
-    case 'rocketchat':
-      return '#F5455C';
-    case 'mattermost':
-      return '#0058CC';
-    case 'teams':
-      return '#6264A7';
-    case 'matrix':
-      return '#0DBD8B';
-    case 'googlechat':
-      return '#34A853';
-    default:
-      return '#6B7280';
-  }
+  return findTriggerProviderMeta(type)?.color ?? DEFAULT_TRIGGER_PROVIDER_COLOR;
+}
+
+function getTriggerProviderLabel(type: string) {
+  return findTriggerProviderMeta(type)?.label ?? type;
+}
+
+const TRIGGER_TYPE_BADGE_TINTS: Record<string, { bg: string; text: string }> = {
+  slack: { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)' },
+  discord: { bg: 'var(--dd-alt-muted)', text: 'var(--dd-alt)' },
+  smtp: { bg: 'var(--dd-success-muted)', text: 'var(--dd-success)' },
+  http: { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning)' },
+  telegram: { bg: 'var(--dd-primary-muted)', text: 'var(--dd-primary)' },
+  mqtt: { bg: 'var(--dd-caution-muted)', text: 'var(--dd-caution)' },
+  docker: { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)' },
+  dockercompose: { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)' },
+};
+const NEUTRAL_TRIGGER_TYPE_BADGE_TINT = { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral)' };
+
+function getTriggerTypeBadge(type: string): { bg: string; text: string; label: string } {
+  const tint = Object.hasOwn(TRIGGER_TYPE_BADGE_TINTS, type)
+    ? TRIGGER_TYPE_BADGE_TINTS[type]
+    : NEUTRAL_TRIGGER_TYPE_BADGE_TINT;
+  return { ...tint, label: getTriggerProviderLabel(type) };
 }
 
 const ACTION_TRIGGER_TYPES = new Set(['docker', 'dockercompose', 'portainer', 'command']);
@@ -209,6 +198,9 @@ export {
   getTrigger,
   getTriggerProviderColor,
   getTriggerProviderIcon,
+  getTriggerProviderLabel,
   getTriggerSkips,
+  getTriggerTypeBadge,
+  TRIGGER_PROVIDER_META,
   runTrigger,
 };

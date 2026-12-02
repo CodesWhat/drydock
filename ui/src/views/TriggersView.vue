@@ -11,7 +11,7 @@ import { isActionProvider } from '../services/action-editor';
 import { useBreakpoints } from '../composables/useBreakpoints';
 import { useSearchFromQuery } from '../composables/useSearchFromQuery';
 import { useViewMode } from '../preferences/useViewMode';
-import { getAllTriggers, getTrigger, runTrigger } from '../services/trigger';
+import { getAllTriggers, getTrigger, runTrigger, getTriggerTypeBadge } from '../services/trigger';
 import { isNotificationProvider, type NotificationIdentity } from '../services/notification-editor';
 import type { ApiComponentResponse } from '../types/api';
 import { isDryRunActionTrigger } from './containers/useContainerTriggers';
@@ -82,22 +82,6 @@ async function testTrigger(trigger: TriggerRow) {
       testError.value = null;
     }, 5000);
   }
-}
-
-function triggerTypeBadge(type: string) {
-  if (type === 'slack')
-    return { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)', label: 'Slack' };
-  if (type === 'discord')
-    return { bg: 'var(--dd-alt-muted)', text: 'var(--dd-alt)', label: 'Discord' };
-  if (type === 'smtp')
-    return { bg: 'var(--dd-success-muted)', text: 'var(--dd-success)', label: 'SMTP' };
-  if (type === 'http')
-    return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning)', label: 'HTTP' };
-  if (type === 'telegram')
-    return { bg: 'var(--dd-primary-muted)', text: 'var(--dd-primary)', label: 'Telegram' };
-  if (type === 'mqtt')
-    return { bg: 'var(--dd-caution-muted)', text: 'var(--dd-caution)', label: 'MQTT' };
-  return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral)', label: type };
 }
 
 const searchQuery = ref('');
@@ -300,8 +284,8 @@ onMounted(async () => {
         </span>
       </template>
       <template #cell-type="{ row }">
-        <AppBadge :custom="{ bg: triggerTypeBadge(row.type).bg, text: triggerTypeBadge(row.type).text }" size="xs">
-          {{ triggerTypeBadge(row.type).label }}
+        <AppBadge :custom="{ bg: getTriggerTypeBadge(row.type).bg, text: getTriggerTypeBadge(row.type).text }" size="xs">
+          {{ getTriggerTypeBadge(row.type).label }}
         </AppBadge>
       </template>
       <template #cell-status="{ row }">
@@ -343,8 +327,8 @@ onMounted(async () => {
           <!-- Body: provider type -->
           <div class="px-4 py-3">
             <div class="flex flex-wrap items-center gap-2">
-              <AppBadge :custom="{ bg: triggerTypeBadge(row.type).bg, text: triggerTypeBadge(row.type).text }" size="xs">
-                {{ triggerTypeBadge(row.type).label }}
+              <AppBadge :custom="{ bg: getTriggerTypeBadge(row.type).bg, text: getTriggerTypeBadge(row.type).text }" size="xs">
+                {{ getTriggerTypeBadge(row.type).label }}
               </AppBadge>
               <AppBadge
                 v-if="row.dryRun"
@@ -388,8 +372,8 @@ onMounted(async () => {
         <template #header>
           <div class="flex items-center gap-2.5 min-w-0">
             <span class="text-sm font-bold truncate dd-text">{{ selectedTrigger?.name }}</span>
-            <AppBadge v-if="selectedTrigger" :custom="{ bg: triggerTypeBadge(selectedTrigger.type).bg, text: triggerTypeBadge(selectedTrigger.type).text }" size="xs" class="shrink-0">
-              {{ triggerTypeBadge(selectedTrigger.type).label }}
+            <AppBadge v-if="selectedTrigger" :custom="{ bg: getTriggerTypeBadge(selectedTrigger.type).bg, text: getTriggerTypeBadge(selectedTrigger.type).text }" size="xs" class="shrink-0">
+              {{ getTriggerTypeBadge(selectedTrigger.type).label }}
             </AppBadge>
           </div>
         </template>
