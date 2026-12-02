@@ -114,6 +114,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - The Secrets job no longer needs commit-pinned `.gitleaksignore` entries for the fake PagerDuty routing key and Scaleway secret key in the provider unit tests. `.gitleaks.toml` now allowlists those two test files and those exact fake values, so squash merges and release syncs stop re-triggering the finding.
 - The daily Main Is Released check no longer goes red while main's head is an untagged `chore(release): sync` commit less than 48 hours old, the normal gap between a dev to main sync and its tag. It still fails once that commit has sat untagged past 48 hours.
 - Monthly mutation testing works again: 23 of its 27 shards failed the initial test run (`process.umask()` assertion in a worker thread, tests reading sibling-workspace files, the no-raw-text scan tripping on Stryker's instrumentation placeholder, and one shard hitting the 5 minute dry-run limit). The aggregate job now reports shards run / total and fails when more than 2 shards are missing or no reports exist.
+- The release cut's signature check now waits up to about 15 minutes for a registry to list a new signature. Docker Hub took about 5 minutes to show the rc.4 signature, so the old 25-second retry failed a correctly signed image and stopped the first rc.4 cut before it tagged anything.
 
 ## [1.9.0-rc.3] - 2026-11-30
 
