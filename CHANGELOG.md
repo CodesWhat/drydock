@@ -11,6 +11,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Changed
 
 - The pre-push test step no longer runs a whole workspace suite for a `package.json` or `package-lock.json` change. A lockfile bump pulled both full suites into the hook, which can't finish inside its 10 minute timeout, and CI already runs them on every pull request. Manifests now add nothing to a workspace's mode, so a lockfile-only push skips the local tests and says CI covers it. Vitest and Vite config, tsconfig, biome and `tests/setup.ts` still run the whole suite.
+- Folded the pending Renovate bumps into one batch: root and e2e npm minor and patch updates, the apps/demo npm updates, and the GitHub Actions pins (Harden Runner v2.23.0, dependency-review-action v5.0.1, qlty-action v2.7.0, and the image signer cosign v3.1.4). The workflow pin tests now assert the new pins.
 
 ## [1.9.0-rc.4] - 2026-11-30
 
