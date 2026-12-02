@@ -1,3 +1,4 @@
+import { containerStopArgsBestEffort } from '../agent/portwing-request-timeout.js';
 import { recordAuditEvent } from '../api/audit-events.js';
 import {
   AGENT_LIFECYCLE_UNSUPPORTED_ERROR,
@@ -26,7 +27,7 @@ import { getErrorMessage } from '../util/error.js';
 const log = logger.child({ component: 'updates.dependency-restart' });
 
 type DockerContainerHandle = {
-  restart: () => Promise<void>;
+  restart: (options?: { t: number }) => Promise<void>;
   inspect: () => Promise<{ State?: { Status?: string } }>;
 };
 
@@ -48,7 +49,7 @@ export async function restartDependentContainer(container: Container): Promise<v
 
   const watcher = trigger.getWatcher(container) as DockerWatcher;
   const dockerContainer = watcher.dockerApi.getContainer(container.id);
-  await dockerContainer.restart();
+  await dockerContainer.restart(...(await containerStopArgsBestEffort(dockerContainer)));
 
   // Best-effort store refresh, mirroring the /:id/restart handler — never let a
   // status-sync hiccup fail the restart itself, the dispatcher only cares

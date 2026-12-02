@@ -557,6 +557,24 @@ describe('Images Router', () => {
       expect(body.details).toEqual({ reason: 'request-timeout' });
     });
 
+    test('maps a bridge response-timeout failure to a 504 saying no response came back', async () => {
+      const error = Object.assign(new Error('(HTTP code 504) unexpected - x'), {
+        statusCode: 504,
+        json: { message: 'No response from the agent in time.', reason: 'response-timeout' },
+      });
+      agentDockerApi.pruneImages.mockRejectedValue(error);
+
+      const res = await invokePostPrune(
+        pruneRequest({ body: { host: 'edge.docker.remote', mode: 'dangling' } }),
+      );
+
+      expect(res.status).toHaveBeenCalledWith(504);
+      const body = (res.json as ReturnType<typeof vi.fn>).mock.calls[0][0];
+      expect(body.error).toContain('No response from the agent in time');
+      expect(body.error).toContain('may still have completed');
+      expect(body.details).toEqual({ reason: 'response-timeout' });
+    });
+
     test('maps a bridge timeout failure to the 504 still-running error', async () => {
       const error = Object.assign(new Error('(HTTP code 504) unexpected - x'), {
         statusCode: 504,

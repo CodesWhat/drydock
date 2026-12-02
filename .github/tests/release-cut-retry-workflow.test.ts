@@ -53,6 +53,19 @@ test('release-cut uses multi-attempt retry action steps for transient release op
   }
 });
 
+test('release-cut waits out registry referrers lag before failing signature verification', () => {
+  const step = getStep('Verify container image signatures');
+  const maxAttempts = Number(step?.with?.max_attempts);
+  const waitSeconds = Number(step?.with?.retry_wait_seconds);
+  const pollWindowSeconds = (maxAttempts - 1) * waitSeconds;
+
+  expect(step?.uses).toBe(retryAction);
+  // Docker Hub took about 5 minutes to list a fresh signature referrer.
+  expect(waitSeconds).toBeGreaterThanOrEqual(60);
+  expect(pollWindowSeconds).toBeGreaterThanOrEqual(10 * 60);
+  expect(pollWindowSeconds).toBeLessThanOrEqual(20 * 60);
+});
+
 test('release-cut has no hand-rolled fixed retry loops', () => {
   const handRolledRetrySteps = loadReleaseSteps()
     .filter((step) => step.run && /for (attempt|i) in 1 2 3/.test(step.run))

@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {
+  ABANDONED_STREAM_COUNT,
+  AGENT_MAX_STREAMS,
+  abandonStreamsThenRequest,
+  capabilityPhaseResult,
+  hintedRoundTrip,
+  logHasConcurrencyRejection,
+} from './lib/cancel-phase.mjs';
 import { cleanupFleetAgents } from './lib/cleanup-fleet-agents.mjs';
 
 test('deregisters agent components before closing and removing fleet agents', async () => {
@@ -97,4 +105,171 @@ test('slow consumer pauses through the websocket, not the raw socket', async () 
   assert.match(source, /slowAdapter\?\.ws\?\.resume/);
   assert.match(source, /pause: \(\) => slowAdapter\.ws\.pause\(\)/);
   assert.match(source, /resume: \(\) => slowAdapter\.ws\.resume\(\)/);
+});
+
+test('the soak wires the capability phase and demands every agent', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./portwing-fleet-soak.mjs', import.meta.url), 'utf8');
+  assert.match(source, /edgeAdapter\?\.supportsRequestTimeout/);
+  assert.match(source, /edgeAdapter\?\.supportsCancel/);
+  assert.match(source, /abandonStreamsThenRequest\(/);
+  assert.match(source, /capabilityPhaseResult\(/);
+  assert.match(source, /agents: options\.agents/);
+});
+
+// An agent that admits `limit` concurrent streams. A stream's slot is freed on
+// abort only when the agent honours dd:cancel, which is what the phase proves.
+function fakeAgentAdapter({ limit, honoursCancel }) {
+  let used = 0;
+  const adapter = {
+    pendingRequests: new Map(),
+    sendStreamRequest(_method, _path, _headers, _body, { signal }) {
+      if (used >= limit) {
+        return Promise.reject(new Error('concurrent request limit reached'));
+      }
+      used += 1;
+      const id = Symbol('stream');
+      adapter.pendingRequests.set(id, { statusCode: 200 });
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          adapter.pendingRequests.delete(id);
+          if (honoursCancel) {
+            used -= 1;
+          }
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        });
+      });
+    },
+    async sendRequest() {
+      if (used >= limit) {
+        throw new Error('concurrent request limit reached');
+      }
+      return { statusCode: 200 };
+    },
+  };
+  return adapter;
+}
+
+const immediateWaitFor = async (description, predicate) => {
+  const value = await predicate();
+  if (!value) {
+    throw new Error(`timed out waiting for ${description}`);
+  }
+  return value;
+};
+
+test('abandoning more streams than the agent admits still serves a follow-up when cancel works', async () => {
+  const adapter = fakeAgentAdapter({ limit: AGENT_MAX_STREAMS, honoursCancel: true });
+  const result = await abandonStreamsThenRequest({
+    adapter,
+    name: 'fleet-agent-0',
+    waitFor: immediateWaitFor,
+  });
+  assert.equal(ABANDONED_STREAM_COUNT > AGENT_MAX_STREAMS, true);
+  assert.deepEqual(result, { cancelled: ABANDONED_STREAM_COUNT, followUpServed: true });
+});
+
+test('an agent that never frees the abandoned slots fails the follow-up request', async () => {
+  const adapter = fakeAgentAdapter({ limit: AGENT_MAX_STREAMS, honoursCancel: false });
+  // The 101st abandon cannot even open a stream, so the phase itself fails loudly.
+  await assert.rejects(
+    abandonStreamsThenRequest({ adapter, name: 'fleet-agent-0', waitFor: immediateWaitFor }),
+    /timed out waiting for event stream header 100 on fleet-agent-0/,
+  );
+});
+
+test('the follow-up is reported unserved when the agent is saturated at the end', async () => {
+  const adapter = fakeAgentAdapter({ limit: AGENT_MAX_STREAMS, honoursCancel: true });
+  const saturated = {
+    ...adapter,
+    sendRequest: async () => {
+      throw new Error('concurrent request limit reached');
+    },
+  };
+  const result = await abandonStreamsThenRequest({
+    adapter: saturated,
+    name: 'fleet-agent-0',
+    waitFor: immediateWaitFor,
+    count: 3,
+  });
+  assert.deepEqual(result, { cancelled: 3, followUpServed: false });
+});
+
+test('hintedRoundTrip sends the hint and reports a 200', async () => {
+  const calls = [];
+  const adapter = {
+    sendRequest: async (...args) => {
+      calls.push(args);
+      return { statusCode: 200 };
+    },
+  };
+  assert.equal(await hintedRoundTrip(adapter), true);
+  assert.deepEqual(calls[0][4], { timeoutMs: 60_000 });
+  assert.equal(await hintedRoundTrip({ sendRequest: async () => ({ statusCode: 500 }) }), false);
+});
+
+test('detects the agent concurrency rejection in its log', () => {
+  assert.equal(
+    logHasConcurrencyRejection('level=WARN msg="concurrent request limit reached"'),
+    true,
+  );
+  assert.equal(logHasConcurrencyRejection('level=WARN msg="something else"'), false);
+});
+
+const passingPhases = (agents) => ({
+  requestTimeoutCapableAgents: agents,
+  hintedRequests: agents,
+  cancelCapableAgents: agents,
+  cancelledStreams: agents * ABANDONED_STREAM_COUNT,
+  requestsAfterCancel: agents,
+  agentConcurrencyRejections: 0,
+});
+
+test('capability phase passes only when every agent was covered', () => {
+  assert.deepEqual(capabilityPhaseResult({ phases: passingPhases(8), agents: 8 }), {
+    hint: true,
+    cancel: true,
+  });
+});
+
+test('capability phase does not pass vacuously with zero or fewer capable agents', () => {
+  const none = {
+    requestTimeoutCapableAgents: 0,
+    hintedRequests: 0,
+    cancelCapableAgents: 0,
+    cancelledStreams: 0,
+    requestsAfterCancel: 0,
+    agentConcurrencyRejections: 0,
+  };
+  assert.deepEqual(capabilityPhaseResult({ phases: none, agents: 8 }), {
+    hint: false,
+    cancel: false,
+  });
+  assert.deepEqual(
+    capabilityPhaseResult({
+      phases: { ...passingPhases(8), requestTimeoutCapableAgents: 7, hintedRequests: 7 },
+      agents: 8,
+    }),
+    { hint: false, cancel: true },
+  );
+  assert.equal(
+    capabilityPhaseResult({
+      phases: { ...passingPhases(8), cancelCapableAgents: 7 },
+      agents: 8,
+    }).cancel,
+    false,
+  );
+});
+
+test('capability phase fails when a follow-up is refused, a cancel is missed or the limit is hit', () => {
+  for (const patch of [
+    { requestsAfterCancel: 7 },
+    { cancelledStreams: 8 * ABANDONED_STREAM_COUNT - 1 },
+    { agentConcurrencyRejections: 1 },
+  ]) {
+    assert.equal(
+      capabilityPhaseResult({ phases: { ...passingPhases(8), ...patch }, agents: 8 }).cancel,
+      false,
+    );
+  }
 });

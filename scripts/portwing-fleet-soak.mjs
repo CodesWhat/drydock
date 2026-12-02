@@ -16,6 +16,12 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  abandonStreamsThenRequest,
+  capabilityPhaseResult,
+  hintedRoundTrip,
+  logHasConcurrencyRejection,
+} from './lib/cancel-phase.mjs';
 import { cleanupFleetAgents } from './lib/cleanup-fleet-agents.mjs';
 import {
   observedWriteTimeout,
@@ -276,6 +282,12 @@ const evidence = {
     slowConsumerReconnects: 0,
     reconnectStorms: 0,
     reconnectsObserved: 0,
+    requestTimeoutCapableAgents: 0,
+    cancelCapableAgents: 0,
+    hintedRequests: 0,
+    cancelledStreams: 0,
+    requestsAfterCancel: 0,
+    agentConcurrencyRejections: 0,
   },
   resources: {
     controllerHeap: {},
@@ -449,6 +461,39 @@ async function run() {
     closeAdapterSessions(agent.edgeAdapter, sessionIds);
   }
 
+  // dd:request-timeout and dd:cancel against real Portwing processes. The
+  // mock Docker has no stop or wait route, so the 60 s stop and 90 s wait cases
+  // need slow routes there first; until then this covers what it can serve: a
+  // hinted round trip, and more abandoned event streams in sequence than the
+  // agent admits at once. Each must be cancelled on the agent to free its slot,
+  // so a follow-up request only succeeds if cancel works. The pinned binary
+  // advertises both capabilities, so the assertions below demand every agent.
+  const hintCapableAgents = getAgents().filter(
+    (agent) => agent.edgeAdapter?.supportsRequestTimeout,
+  );
+  const cancelCapableAgents = getAgents().filter((agent) => agent.edgeAdapter?.supportsCancel);
+  evidence.phases.requestTimeoutCapableAgents = hintCapableAgents.length;
+  evidence.phases.cancelCapableAgents = cancelCapableAgents.length;
+  for (const agent of hintCapableAgents) {
+    if (await hintedRoundTrip(agent.edgeAdapter)) {
+      evidence.phases.hintedRequests += 1;
+    }
+  }
+  for (const agent of cancelCapableAgents) {
+    const { cancelled, followUpServed } = await abandonStreamsThenRequest({
+      adapter: agent.edgeAdapter,
+      name: agent.name,
+      waitFor,
+    });
+    evidence.phases.cancelledStreams += cancelled;
+    if (followUpServed) {
+      evidence.phases.requestsAfterCancel += 1;
+    }
+    if (logHasConcurrencyRejection(readFileSync(join(runDirectory, `${agent.name}.log`), 'utf8'))) {
+      evidence.phases.agentConcurrencyRejections += 1;
+    }
+  }
+
   const slowAgentName = 'fleet-agent-0';
   const slowAgent = getAgents().find((agent) => agent.name === slowAgentName);
   if (!slowAgent) {
@@ -580,6 +625,20 @@ async function run() {
     'sustained concurrent exec completed',
     evidence.phases.execOutputFrames >= options.agents * options.execPerAgent,
     `${evidence.phases.execOutputFrames} output frames across ${evidence.phases.execSessionsStarted} sessions`,
+  );
+  const capability = capabilityPhaseResult({
+    phases: evidence.phases,
+    agents: options.agents,
+  });
+  recordAssertion(
+    'hinted requests round-trip on every agent',
+    capability.hint,
+    `${evidence.phases.hintedRequests} hinted, ${evidence.phases.requestTimeoutCapableAgents} agents advertising dd:request-timeout, ${options.agents} agents`,
+  );
+  recordAssertion(
+    'abandoned streams are cancelled and leave every agent usable',
+    capability.cancel,
+    `${evidence.phases.cancelledStreams} cancelled, ${evidence.phases.requestsAfterCancel} served afterwards, ${evidence.phases.agentConcurrencyRejections} agents hit the concurrency limit, ${evidence.phases.cancelCapableAgents} agents advertising dd:cancel, ${options.agents} agents`,
   );
   recordAssertion(
     'short pause backpressured without reconnect',

@@ -399,6 +399,59 @@ function terminateKeySessions(keyId: string): number {
   return count;
 }
 
+/**
+ * Close every live edge session with a going-away code at controller shutdown.
+ * In-flight requests die with their connection, so no per-request dd:cancel is
+ * sent, and the adapters skip the agent-disconnect side effects (audit entry,
+ * notifications). Returns the number of sessions closed.
+ */
+export function closeAllEdgeSessions(): number {
+  let count = 0;
+  for (const adapters of [...liveAdaptersByKeyId.values()]) {
+    for (const adapter of [...adapters.values()]) {
+      adapter.shutdown();
+      count++;
+    }
+  }
+  return count;
+}
+
+const SHUTDOWN_SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
+let shutdownHandlersRegistered = false;
+// Set once a shutdown signal arrives. Sockets upgraded or handshakes finishing
+// after that point would otherwise slip past closeAllEdgeSessions() and linger
+// until the process dies.
+let shuttingDown = false;
+const SHUTDOWN_CLOSE_CODE = 1001;
+const SHUTDOWN_CLOSE_REASON = 'controller shutting down';
+
+function closeEdgeSessionsOnShutdown(): void {
+  shuttingDown = true;
+  const closed = closeAllEdgeSessions();
+  if (closed > 0) {
+    log.info(`Closed ${closed} edge agent session(s) for controller shutdown`);
+  }
+}
+
+function registerShutdownHandlersIfNeeded(): void {
+  if (shutdownHandlersRegistered) {
+    return;
+  }
+  for (const signal of SHUTDOWN_SIGNALS) {
+    process.on(signal, closeEdgeSessionsOnShutdown);
+  }
+  shutdownHandlersRegistered = true;
+}
+
+/** Exposed for tests to detach the process signal handlers. */
+export function unregisterShutdownHandlersForTesting(): void {
+  for (const signal of SHUTDOWN_SIGNALS) {
+    process.off(signal, closeEdgeSessionsOnShutdown);
+  }
+  shutdownHandlersRegistered = false;
+  shuttingDown = false;
+}
+
 /** Exposed for tests to pre-fill the nonce cache (e.g. to test the >10,000 eviction path). */
 export function fillNonceCacheForTesting(nonces: Map<string, number>): void {
   for (const [k, v] of nonces) {
@@ -660,6 +713,7 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
 
   startNoncePruning();
   startEnrollmentExpirySweeper();
+  registerShutdownHandlersIfNeeded();
   // Reload any bindings persisted by a previous process instance before this
   // gateway accepts its first connection — see the nameToKeyId doc comment.
   // Idempotent: safe to run every time a gateway is (re-)created.
@@ -678,6 +732,13 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
       }
       /* v8 ignore stop */
       if (!PORTWING_WS_ROUTE_PATTERN.test(pathname)) {
+        return;
+      }
+
+      // A controller on its way out takes no new agents; they reconnect to
+      // the next process instead of landing in a session nobody will close.
+      if (shuttingDown) {
+        writeUpgradeError(socket, 503, 'Service Unavailable');
         return;
       }
 
@@ -701,6 +762,10 @@ export function createPortwingWsGateway(dependencies: PortwingWsGatewayDependenc
 
       // Upgrade the HTTP connection to WebSocket
       webSocketServer.handleUpgrade(request, socket, head, (ws: WebSocketLike) => {
+        if (shuttingDown) {
+          ws.close(SHUTDOWN_CLOSE_CODE, SHUTDOWN_CLOSE_REASON);
+          return;
+        }
         handleConnection(ws, getAgentKeys, serverConfiguration, {
           secure: isSecureUpgradeRequest(request, serverConfiguration),
           clientKey,
@@ -1144,6 +1209,15 @@ async function processHello(
       sendErrorAndClose(ws, 'internal-error', 'could not persist name binding', 1011);
       return;
     }
+  }
+
+  // Shutdown may have started while this hello was in flight (the save above
+  // awaits). Close the socket before welcoming it, so no session outlives the
+  // sweep in closeAllEdgeSessions().
+  if (shuttingDown) {
+    inFlightAgents.delete(agentName);
+    ws.close(SHUTDOWN_CLOSE_CODE, SHUTDOWN_CLOSE_REASON);
+    return;
   }
 
   // Step 10d: an agent that came back under a new display name no longer needs

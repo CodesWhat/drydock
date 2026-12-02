@@ -92,6 +92,33 @@ describe('restartDependentContainer', () => {
     );
   });
 
+  test('passes the container StopTimeout as t so a slow stop is not cut off', async () => {
+    const { trigger, dockerContainer } = createDockerTrigger();
+    dockerContainer.inspect.mockResolvedValue({
+      State: { Status: 'running' },
+      Config: { StopTimeout: 90 },
+    });
+    mockGetState.mockReturnValue({ trigger: { docker1: trigger } });
+    const container = createContainer();
+    mockGetContainer.mockReturnValue(container);
+
+    await restartDependentContainer(container as never);
+
+    expect(dockerContainer.restart).toHaveBeenCalledWith({ t: 90 });
+  });
+
+  test('restarts with no argument when the pre-restart inspect fails', async () => {
+    const { trigger, dockerContainer } = createDockerTrigger();
+    dockerContainer.inspect.mockRejectedValueOnce(new Error('inspect failed'));
+    mockGetState.mockReturnValue({ trigger: { docker1: trigger } });
+    const container = createContainer();
+    mockGetContainer.mockReturnValue(container);
+
+    await restartDependentContainer(container as never);
+
+    expect(dockerContainer.restart).toHaveBeenCalledWith();
+  });
+
   test('refreshes the stored container status from the post-restart inspect result', async () => {
     const { trigger } = createDockerTrigger();
     mockGetState.mockReturnValue({ trigger: { docker1: trigger } });
