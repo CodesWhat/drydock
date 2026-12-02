@@ -2728,7 +2728,9 @@ describe('image-comparison', () => {
 
     test('keeps the eight raw tag budget', async () => {
       const tags = ['2', ...Array.from({ length: 12 }, (_, i) => `2.0.${i}`)];
-      const { lookup, current } = setup(tags, (tag) => (tag === '2' ? 'sha256:remote' : 'sha256:other'));
+      const { lookup, current } = setup(tags, (tag) =>
+        tag === '2' ? 'sha256:remote' : 'sha256:other',
+      );
       await findNewVersion(current as never, quietLog());
       expect(proofCalls(lookup)).toHaveLength(8);
       lookup.mockClear();
@@ -2837,7 +2839,11 @@ describe('image-comparison', () => {
       const { lookup, current } = setup(['2', '2.0.0', '2.0.1', '2.0.2', '2.0.3']);
       lookup.mockImplementation(async (image) => ({
         digest:
-          image.tag.value === '2' ? alias : image.tag.value === '2.0.2' ? 'sha256:remote' : 'sha256:b',
+          image.tag.value === '2'
+            ? alias
+            : image.tag.value === '2.0.2'
+              ? 'sha256:remote'
+              : 'sha256:b',
         version: 1,
       }));
       await findNewVersion(current as never, quietLog());
