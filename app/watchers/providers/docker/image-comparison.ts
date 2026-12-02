@@ -387,7 +387,7 @@ async function resolveAliasReleaseMaturity(
           lookupOptions,
         );
         proofDigest = manifest.digest;
-        if (typeof proofDigest === 'string' && proofDigest !== '') {
+        if (proofDigest) {
           rememberReleaseProofDigest(cacheKey, proofDigest, result.digest);
         }
       }

@@ -70,10 +70,9 @@ export function rememberReleaseProofDigest(
   // Delete first so a re-inserted key moves to the newest position.
   cache.delete(key);
   cache.set(key, { digest, checkedFor: targetDigest, expiresAt: now + RELEASE_PROOF_CACHE_TTL_MS });
-  while (cache.size > RELEASE_PROOF_CACHE_MAX_ENTRIES) {
-    const oldest = cache.keys().next().value;
-    if (oldest === undefined) break;
-    cache.delete(oldest);
+  // One insert grows the map by at most one, so a single eviction restores the cap.
+  if (cache.size > RELEASE_PROOF_CACHE_MAX_ENTRIES) {
+    cache.delete(cache.keys().next().value as string);
   }
 }
 

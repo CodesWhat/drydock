@@ -2769,6 +2769,21 @@ describe('image-comparison', () => {
       expect(second.releaseMaturity?.version).toBe('2.0.2');
     });
 
+    test.each([
+      ['no digest', undefined],
+      ['an empty digest', ''],
+    ])('does not cache a proof response with %s', async (_name, missing) => {
+      const { lookup, current } = setup(['2', '2.0.0', '2.0.1', '2.0.2'], (tag) =>
+        tag === '2.0.2' ? (missing as string) : tag === '2' ? 'sha256:remote' : 'sha256:other',
+      );
+      const first = await findNewVersion(current as never, quietLog());
+      expect(first.releaseMaturity).toBeUndefined();
+      lookup.mockClear();
+      const second = await findNewVersion(current as never, quietLog());
+      expect(proofCalls(lookup).map(([image]) => image.tag.value)).toContain('2.0.2');
+      expect(second.releaseMaturity).toBeUndefined();
+    });
+
     test('refetches after the ttl', async () => {
       vi.useFakeTimers();
       try {
