@@ -1,5 +1,5 @@
-import { ddEnvVars } from '../configuration/index.js';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { ddEnvVars } from '../configuration/index.js';
 import { createMockRequest, createMockResponse } from '../test/helpers.js';
 
 const { mockRouter, mockGetAuditEntries } = vi.hoisted(() => ({

@@ -1,5 +1,5 @@
-import { ddEnvVars } from '../configuration/index.js';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { ddEnvVars } from '../configuration/index.js';
 import { createContainerStatsCollector } from './collector.js';
 
 const { mockCollectorLogger } = vi.hoisted(() => ({

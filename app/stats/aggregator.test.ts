@@ -1,5 +1,5 @@
-import { ddEnvVars } from '../configuration/index.js';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { ddEnvVars } from '../configuration/index.js';
 import type { Container } from '../model/container.js';
 import { createContainerStatsAggregator } from './aggregator.js';
 

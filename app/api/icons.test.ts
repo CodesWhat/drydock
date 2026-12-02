@@ -1,5 +1,5 @@
-import { ddEnvVars } from '../configuration/index.js';
 import path from 'node:path';
+import { ddEnvVars } from '../configuration/index.js';
 
 const {
   mockRouter,

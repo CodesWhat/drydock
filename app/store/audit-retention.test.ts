@@ -1,5 +1,5 @@
+import { afterEach, describe, expect, test } from 'vitest';
 import { ddEnvVars } from '../configuration/index.js';
-import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   DEFAULT_AUDIT_RETENTION_DAYS,
   getAuditRetentionDays,

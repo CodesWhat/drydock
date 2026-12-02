@@ -27,13 +27,22 @@ function getIconCacheMaxBytes(): number {
   return toPositiveInteger(ddEnvVars.DD_ICON_CACHE_MAX_BYTES, DEFAULT_ICON_CACHE_MAX_BYTES);
 }
 function getIconCacheEnforcementIntervalMs(): number {
-  return toPositiveInteger(ddEnvVars.DD_ICON_CACHE_ENFORCEMENT_INTERVAL_MS, DEFAULT_ICON_CACHE_ENFORCEMENT_INTERVAL_MS);
+  return toPositiveInteger(
+    ddEnvVars.DD_ICON_CACHE_ENFORCEMENT_INTERVAL_MS,
+    DEFAULT_ICON_CACHE_ENFORCEMENT_INTERVAL_MS,
+  );
 }
 function getIconProxyRateLimitWindowMs(): number {
-  return toPositiveInteger(ddEnvVars.DD_ICON_PROXY_RATE_LIMIT_WINDOW_MS, DEFAULT_ICON_PROXY_RATE_LIMIT_WINDOW_MS);
+  return toPositiveInteger(
+    ddEnvVars.DD_ICON_PROXY_RATE_LIMIT_WINDOW_MS,
+    DEFAULT_ICON_PROXY_RATE_LIMIT_WINDOW_MS,
+  );
 }
 function getIconProxyRateLimitMax(): number {
-  return toPositiveInteger(ddEnvVars.DD_ICON_PROXY_RATE_LIMIT_MAX, DEFAULT_ICON_PROXY_RATE_LIMIT_MAX);
+  return toPositiveInteger(
+    ddEnvVars.DD_ICON_PROXY_RATE_LIMIT_MAX,
+    DEFAULT_ICON_PROXY_RATE_LIMIT_MAX,
+  );
 }
 
 function getIconInFlightTimeoutMs() {
@@ -49,11 +58,11 @@ export {
   FALLBACK_ICON,
   FALLBACK_IMAGE_PROVIDER,
   FALLBACK_IMAGE_SLUG,
-  getIconInFlightTimeoutMs,
   getIconCacheEnforcementIntervalMs,
   getIconCacheMaxBytes,
   getIconCacheMaxFiles,
   getIconCacheTtlMs,
+  getIconInFlightTimeoutMs,
   getIconProxyRateLimitMax,
   getIconProxyRateLimitWindowMs,
   MISSING_UPSTREAM_STATUS_CODES,
