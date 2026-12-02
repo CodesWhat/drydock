@@ -1307,7 +1307,14 @@ export async function verifyImageSignature(
     const errorMessage = getScanErrorMessage(error, 'Unknown signature verification error');
     const status = classifyCosignFailure(errorMessage);
     logSecurity.warn(`Signature verification ${status} (${errorMessage})`);
-    return mapToSignatureResult(options.image, configuration, status, 0, errorMessage, effectiveKey);
+    return mapToSignatureResult(
+      options.image,
+      configuration,
+      status,
+      0,
+      errorMessage,
+      effectiveKey,
+    );
   }
 }
 

@@ -5,17 +5,17 @@ import {
 } from '../../../configuration/index.js';
 import type { Container } from '../../../model/container.js';
 import { buildImageReference } from '../../../registries/image-reference.js';
+import {
+  type CosignPolicyDecision,
+  type CosignTrustMaterial,
+  resolveCosignPolicy as resolveCosignPolicyDefault,
+} from '../../../security/cosign-policy.js';
 import type {
   ContainerSecuritySbom,
   ContainerSecurityScan,
   ContainerSignatureVerification,
   ContainerVulnerabilitySummary,
 } from '../../../security/scan.js';
-import {
-  type CosignPolicyDecision,
-  type CosignTrustMaterial,
-  resolveCosignPolicy as resolveCosignPolicyDefault,
-} from '../../../security/cosign-policy.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
 import { parseGateMode, SECURITY_GATE_LABEL } from './security-gate-label.js';

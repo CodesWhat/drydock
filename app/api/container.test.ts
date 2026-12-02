@@ -442,6 +442,10 @@ describe('Container Router', () => {
         trigger: {},
       } as any);
       expect(dependencies.getWatchers()).toEqual({});
+
+      const watchers = { 'docker.local': {} };
+      registry.getState.mockReturnValue({ watcher: watchers, trigger: {} } as any);
+      expect(dependencies.getWatchers()).toBe(watchers);
     });
   });
 

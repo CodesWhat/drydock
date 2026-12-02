@@ -31,10 +31,7 @@ import { createCrudHandlers } from './container/crud.js';
 import { createEffectivePolicyHandler } from './container/handlers/effective-policy.js';
 import { createLogHandlers } from './container/logs.js';
 import { createRunningImageLabelsReader } from './container/running-image-labels.js';
-import {
-  createDefaultCosignPolicyResolver,
-  createSecurityHandlers,
-} from './container/security.js';
+import { createDefaultCosignPolicyResolver, createSecurityHandlers } from './container/security.js';
 import {
   getErrorStatusCode,
   resolveContainerImageFullName,
@@ -214,9 +211,11 @@ const effectivePolicyHandler = createEffectivePolicyHandler({
   toApiContainer,
 });
 
+const getRegisteredWatchers = () => registry.getState().watcher || {};
+
 const containerStatsCollector = createContainerStatsCollector({
   getContainerById: (id) => storeContainer.getContainer(id),
-  getWatchers: () => registry.getState().watcher || {},
+  getWatchers: getRegisteredWatchers,
 });
 
 const securityHandlers = createSecurityHandlers({
@@ -224,7 +223,7 @@ const securityHandlers = createSecurityHandlers({
   getSecurityConfiguration,
   resolveCosignPolicy: createDefaultCosignPolicyResolver(
     getSecurityConfiguration,
-    createRunningImageLabelsReader({ getWatchers: () => registry.getState().watcher || {} }),
+    createRunningImageLabelsReader({ getWatchers: getRegisteredWatchers }),
   ),
   SECURITY_SBOM_FORMATS,
   generateImageSbom,

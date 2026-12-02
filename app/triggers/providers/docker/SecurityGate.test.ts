@@ -2394,7 +2394,9 @@ describe('per-container cosign trust policy', () => {
       issuerRegexp: '',
     };
     const harness = createPolicyHarness({ action: 'verify', material, warnings: ['careful'] });
-    const container = createContainer({ labels: { 'dd.security.cosign.identity': 'ci@acme.example' } });
+    const container = createContainer({
+      labels: { 'dd.security.cosign.identity': 'ci@acme.example' },
+    });
     const log = createLog();
 
     await harness.gate.maybeVerifyImageSignatureForUpdate(
@@ -2425,30 +2427,33 @@ describe('per-container cosign trust policy', () => {
     ['label-off', 'dd.security.cosign=off is set on the container', 'info'],
     ['unconfigured-skip', 'DD_SECURITY_COSIGN_UNCONFIGURED=skip: nothing configured', 'info'],
     ['unconfigured-warn', 'DD_SECURITY_COSIGN_UNCONFIGURED=warn: nothing configured', 'warn'],
-  ])('skip (%s) does not call cosign, clears the stale signature and audits', async (reason, details, level) => {
-    const harness = createPolicyHarness({ action: 'skip', reason, details, warnings: [] });
-    const log = createLog();
+  ])(
+    'skip (%s) does not call cosign, clears the stale signature and audits',
+    async (reason, details, level) => {
+      const harness = createPolicyHarness({ action: 'skip', reason, details, warnings: [] });
+      const log = createLog();
 
-    await harness.gate.maybeVerifyImageSignatureForUpdate(
-      createContext(),
-      createContainer(),
-      log,
-      harness.securityConfiguration,
-    );
+      await harness.gate.maybeVerifyImageSignatureForUpdate(
+        createContext(),
+        createContainer(),
+        log,
+        harness.securityConfiguration,
+      );
 
-    expect(harness.verifyImageSignature).not.toHaveBeenCalled();
-    const persisted = harness.updateContainer.mock.calls[0][0];
-    expect(persisted.security).toHaveProperty('updateSignature', undefined);
-    expect(harness.recordSecurityAudit).toHaveBeenCalledWith(
-      'security-scan-skipped',
-      expect.anything(),
-      'info',
-      `Signature verification skipped: ${details}`,
-    );
-    expect(log[level as 'info' | 'warn']).toHaveBeenCalledWith(
-      `Signature verification skipped: ${details}`,
-    );
-  });
+      expect(harness.verifyImageSignature).not.toHaveBeenCalled();
+      const persisted = harness.updateContainer.mock.calls[0][0];
+      expect(persisted.security).toHaveProperty('updateSignature', undefined);
+      expect(harness.recordSecurityAudit).toHaveBeenCalledWith(
+        'security-scan-skipped',
+        expect.anything(),
+        'info',
+        `Signature verification skipped: ${details}`,
+      );
+      expect(log[level as 'info' | 'warn']).toHaveBeenCalledWith(
+        `Signature verification skipped: ${details}`,
+      );
+    },
+  );
 
   test('error persists an error signature and blocks with security-signature-failed', async () => {
     const harness = createPolicyHarness({

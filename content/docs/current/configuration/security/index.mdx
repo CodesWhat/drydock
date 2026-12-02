@@ -250,7 +250,7 @@ Anything invalid fails closed. Both halves of a pair, a key together with an ide
 
 #### Labels baked into an image
 
-Docker copies an image's `LABEL` instructions into every container created from it, so a `dd.security.cosign*` label can come from the image's publisher rather than from you. Like [`dd.security.gate`](#per-container-gate-label), Drydock reads the labels of the image the container was created from before it trusts any of them. A label whose key the image also carries with the same value is ignored with a warning. If the image can't be read, all `dd.security.cosign*` labels are ignored. A container without these labels never triggers that image inspection. The on-demand scan from the API reads the image the same way. For a container on a remote agent it can't, so the labels are ignored there.
+Docker copies an image's `LABEL` instructions into every container created from it, so a `dd.security.cosign*` label can come from the image's publisher rather than from you. Like [`dd.security.gate`](#per-container-gate-label), Drydock reads the labels of the image the container was created from before it trusts any of them. A label whose key the image also carries with the same value is ignored with a warning. If the image can't be read, a container that sets an identity, issuer or key label is blocked (the on-demand scan reports `error`) rather than verified against a looser policy; a lone `dd.security.cosign=off` is ignored. A container without these labels never triggers that image inspection. The on-demand scan from the API reads the image the same way. For a container on a remote agent it can't, so a container with those labels reports `error` there.
 
 #### Multiple publishers
 

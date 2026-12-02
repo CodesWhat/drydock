@@ -116,8 +116,9 @@ type ResolvedSecurityHandlerContext = Omit<
 
 export function createDefaultCosignPolicyResolver(
   getSecurityConfiguration: () => SecurityConfiguration,
-  readRunningImageLabels: (container: Container) => Promise<Record<string, string> | undefined> = async () =>
-    undefined,
+  readRunningImageLabels: (
+    container: Container,
+  ) => Promise<Record<string, string> | undefined> = async () => undefined,
 ): (container: Container) => Promise<CosignPolicyDecision> {
   return async (container) => {
     const cosign = getSecurityConfiguration().signature.cosign;
@@ -168,7 +169,12 @@ async function verifyImageSignatureWithPolicy(options: {
     context.log.warn(warning);
   });
   if (decision.action === 'skip') {
-    context.log.info(`Signature verification skipped: ${decision.details}`);
+    const message = `Signature verification skipped: ${decision.details}`;
+    if (decision.reason === 'unconfigured-warn') {
+      context.log.warn(message);
+    } else {
+      context.log.info(message);
+    }
     return undefined;
   }
   if (decision.action === 'error') {

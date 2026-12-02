@@ -1676,7 +1676,9 @@ describe('per-container cosign trust policy on demand', () => {
     const container = createContainer({ security: {}, ...containerOverrides });
     const harness = createHarness({ container, securityConfiguration });
     const handlers = createSecurityHandlers({ ...harness.deps, resolveCosignPolicy });
-    harness.deps.scanImageForVulnerabilities.mockResolvedValue(createScanResult({ image: CURRENT_IMAGE }));
+    harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+      createScanResult({ image: CURRENT_IMAGE }),
+    );
     return { ...harness, handlers, resolveCosignPolicy, container };
   }
 
@@ -1726,6 +1728,34 @@ describe('per-container cosign trust policy on demand', () => {
     expect(persisted.security.updateSignature).toBeUndefined();
   });
 
+  test('logs an unconfigured-warn skip at warn and other skips at info', async () => {
+    const warnHarness = setup({
+      action: 'skip',
+      reason: 'unconfigured-warn',
+      details: 'nothing configured',
+      warnings: [],
+    });
+    await callScanContainer(warnHarness.handlers);
+    expect(warnHarness.deps.log.warn).toHaveBeenCalledWith(
+      'Signature verification skipped: nothing configured',
+    );
+
+    _resetContainerScanStateForTesting();
+    const skipHarness = setup({
+      action: 'skip',
+      reason: 'unconfigured-skip',
+      details: 'nothing configured',
+      warnings: [],
+    });
+    await callScanContainer(skipHarness.handlers);
+    expect(skipHarness.deps.log.info).toHaveBeenCalledWith(
+      'Signature verification skipped: nothing configured',
+    );
+    expect(skipHarness.deps.log.warn).not.toHaveBeenCalledWith(
+      'Signature verification skipped: nothing configured',
+    );
+  });
+
   test('error stores an error signature result instead of verifying', async () => {
     const harness = setup({ action: 'error', error: 'bad label', warnings: [] });
 
@@ -1765,7 +1795,9 @@ describe('per-container cosign trust policy on demand', () => {
       security: {},
     });
     const harness = createHarness({ container, securityConfiguration });
-    harness.deps.scanImageForVulnerabilities.mockResolvedValue(createScanResult({ image: CURRENT_IMAGE }));
+    harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+      createScanResult({ image: CURRENT_IMAGE }),
+    );
     harness.deps.verifyImageSignature.mockImplementation(async ({ image }) =>
       createSignatureResult(image),
     );

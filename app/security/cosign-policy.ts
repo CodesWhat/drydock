@@ -78,11 +78,11 @@ function fail(error: string, warnings: string[]): CosignPolicyDecision {
 async function readTrustedLabels(
   params: ResolveCosignPolicyParams,
   warnings: string[],
-): Promise<Record<string, string>> {
+): Promise<{ trusted: Record<string, string>; unattributable: Record<string, string> }> {
   const labels = params.containerLabels ?? {};
   const cosignKeys = Object.keys(labels).filter(isCosignLabelKey);
   if (cosignKeys.length === 0) {
-    return {};
+    return { trusted: {}, unattributable: {} };
   }
 
   let imageLabels: Record<string, string> | undefined;
@@ -95,7 +95,11 @@ async function readTrustedLabels(
     warnings.push(
       `Ignoring ${COSIGN_LABEL}* labels on container ${params.containerName}: the image it was created from could not be inspected, so it could not be established that the labels are yours. Set them with DD_SECURITY_COSIGN_* globals instead.`,
     );
-    return {};
+    const unattributable: Record<string, string> = {};
+    for (const key of cosignKeys) {
+      unattributable[key] = String(labels[key]);
+    }
+    return { trusted: {}, unattributable };
   }
 
   const trusted: Record<string, string> = {};
@@ -107,9 +111,9 @@ async function readTrustedLabels(
       );
       continue;
     }
-    trusted[key] = typeof value === 'string' ? value : String(value);
+    trusted[key] = String(value);
   }
-  return trusted;
+  return { trusted, unattributable: {} };
 }
 
 function getLabelValue(labels: Record<string, string>, key: string): string {
@@ -206,7 +210,21 @@ export async function resolveCosignPolicy(
   params: ResolveCosignPolicyParams,
 ): Promise<CosignPolicyDecision> {
   const warnings: string[] = [];
-  const labels = await readTrustedLabels(params, warnings);
+  const { trusted: labels, unattributable } = await readTrustedLabels(params, warnings);
+
+  // Labels that couldn't be attributed are dropped, but dropping a trust label
+  // must never loosen the policy: the operator asked for a specific identity,
+  // issuer or key, so refuse rather than fall back to the global or unconfigured
+  // behaviour. A lone dd.security.cosign=off is ignored, which is the stricter outcome.
+  const discardedTrustLabel = COSIGN_TRUST_LABELS.find(
+    (key) => getLabelValue(unattributable, key) !== '',
+  );
+  if (discardedTrustLabel) {
+    return fail(
+      `${COSIGN_LABEL}* labels could not be attributed because the image could not be inspected`,
+      warnings,
+    );
+  }
 
   const offValue = getLabelValue(labels, COSIGN_LABEL);
   if (offValue.toLowerCase() === 'off') {
@@ -234,10 +252,16 @@ export async function resolveCosignPolicy(
     }
   }
   if (values[COSIGN_IDENTITY_LABEL] && values[COSIGN_IDENTITY_REGEXP_LABEL]) {
-    return fail(`${COSIGN_IDENTITY_LABEL} and ${COSIGN_IDENTITY_REGEXP_LABEL} cannot both be set`, warnings);
+    return fail(
+      `${COSIGN_IDENTITY_LABEL} and ${COSIGN_IDENTITY_REGEXP_LABEL} cannot both be set`,
+      warnings,
+    );
   }
   if (values[COSIGN_ISSUER_LABEL] && values[COSIGN_ISSUER_REGEXP_LABEL]) {
-    return fail(`${COSIGN_ISSUER_LABEL} and ${COSIGN_ISSUER_REGEXP_LABEL} cannot both be set`, warnings);
+    return fail(
+      `${COSIGN_ISSUER_LABEL} and ${COSIGN_ISSUER_REGEXP_LABEL} cannot both be set`,
+      warnings,
+    );
   }
   if (
     values[COSIGN_KEY_LABEL] &&
@@ -268,7 +292,13 @@ export async function resolveCosignPolicy(
     if ('error' in resolved) {
       return fail(resolved.error, warnings);
     }
-    material = { key: resolved.key, identity: '', identityRegexp: '', issuer: '', issuerRegexp: '' };
+    material = {
+      key: resolved.key,
+      identity: '',
+      identityRegexp: '',
+      issuer: '',
+      issuerRegexp: '',
+    };
   } else {
     const identityLabelled = values[COSIGN_IDENTITY_LABEL] || values[COSIGN_IDENTITY_REGEXP_LABEL];
     const issuerLabelled = values[COSIGN_ISSUER_LABEL] || values[COSIGN_ISSUER_REGEXP_LABEL];

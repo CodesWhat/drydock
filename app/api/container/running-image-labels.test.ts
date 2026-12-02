@@ -1,7 +1,7 @@
 import { createRunningImageLabelsReader } from './running-image-labels.js';
 
 function buildContainer(overrides: Record<string, unknown> = {}) {
-  return { name: 'web', watcher: 'local', ...overrides } as never;
+  return { id: 'web-id', name: 'web', watcher: 'local', ...overrides } as never;
 }
 
 function buildWatcher(options: {
@@ -27,8 +27,16 @@ describe('createRunningImageLabelsReader', () => {
     });
 
     await expect(read(buildContainer())).resolves.toEqual({ a: '1' });
-    expect(watcher.getContainer).toHaveBeenCalledWith('web');
+    expect(watcher.getContainer).toHaveBeenCalledWith('web-id');
     expect(watcher.getImage).toHaveBeenCalledWith('sha256:abc');
+  });
+
+  test('is undefined when the image labels are not an object', async () => {
+    const watcher = buildWatcher({ image: 'sha256:abc', labels: 'oops' });
+    const read = createRunningImageLabelsReader({
+      getWatchers: () => ({ 'docker.local': watcher }),
+    });
+    await expect(read(buildContainer())).resolves.toBeUndefined();
   });
 
   test('returns an empty object when the image has no labels', async () => {

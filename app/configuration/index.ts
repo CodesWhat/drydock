@@ -1252,7 +1252,7 @@ function assertCosignRegexpCompiles(envName: string, pattern: string): void {
   try {
     RE2JS.compile(pattern);
   } catch (e: unknown) {
-    const reason = e instanceof Error ? e.message : String(e);
+    const reason = (e as Error).message;
     throw new Error(`${envName} is not a valid regular expression: ${reason}`);
   }
 }
@@ -1640,7 +1640,10 @@ export type SecurityConfiguration = Pick<
     Partial<Pick<ReturnType<typeof getSecurityConfiguration>['sbom'], 'generator'>>;
   signature: Pick<ReturnType<typeof getSecurityConfiguration>['signature'], 'verify'> & {
     cosign?: Partial<
-      Pick<ReturnType<typeof getSecurityConfiguration>['signature']['cosign'], 'key' | 'identity' | 'issuer'>
+      Pick<
+        ReturnType<typeof getSecurityConfiguration>['signature']['cosign'],
+        'key' | 'identity' | 'issuer'
+      >
     >;
   };
 };

@@ -37,7 +37,7 @@ export function createRunningImageLabelsReader(dependencies: {
         return undefined;
       }
       const { dockerApi } = watcher;
-      const spec = await dockerApi.getContainer(container.name).inspect();
+      const spec = await dockerApi.getContainer(container.id).inspect();
       const imageId = spec?.Image;
       if (!imageId) {
         return undefined;

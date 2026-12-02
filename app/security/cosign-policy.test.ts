@@ -104,7 +104,7 @@ describe('label trust', () => {
     });
   });
 
-  test('ignores every cosign label when the image cannot be read', async () => {
+  test('ignores a lone dd.security.cosign=off when the image cannot be read', async () => {
     for (const imageLabels of [undefined, 'throw' as const]) {
       const { promise } = run(
         { [COSIGN_LABEL]: 'off' },
@@ -114,6 +114,39 @@ describe('label trust', () => {
       expect(decision).toMatchObject({ action: 'verify', material: { key: 'global.pub' } });
       expect(decision.warnings[0]).toContain('could not be inspected');
     }
+  });
+
+  test.each(['verify', 'warn', 'skip'] as const)(
+    'fails closed on a trust label when the image cannot be read (unconfigured=%s)',
+    async (unconfigured) => {
+      for (const label of [
+        COSIGN_IDENTITY_LABEL,
+        COSIGN_IDENTITY_REGEXP_LABEL,
+        COSIGN_ISSUER_LABEL,
+        COSIGN_ISSUER_REGEXP_LABEL,
+        COSIGN_KEY_LABEL,
+      ]) {
+        for (const imageLabels of [undefined, 'throw' as const]) {
+          const { promise } = run(
+            { [label]: 'x', [COSIGN_LABEL]: 'off' },
+            { imageLabels, policy: { unconfigured } },
+          );
+          const decision = await promise;
+          expect(decision.action).toBe('error');
+          if (decision.action === 'error') {
+            expect(decision.error).toContain('could not be inspected');
+          }
+        }
+      }
+    },
+  );
+
+  test('coerces a non-string label value', async () => {
+    const { promise } = run(
+      { [COSIGN_IDENTITY_LABEL]: 42 as unknown as string },
+      { imageLabels: {} },
+    );
+    expect(await promise).toMatchObject({ action: 'verify', material: { identity: '42' } });
   });
 });
 
@@ -135,10 +168,19 @@ describe('dd.security.cosign=off', () => {
 
 describe('label validation fails closed', () => {
   const cases: Array<[string, Record<string, string>]> = [
-    ['identity with identity-regexp', { [COSIGN_IDENTITY_LABEL]: 'a', [COSIGN_IDENTITY_REGEXP_LABEL]: '.*' }],
-    ['issuer with issuer-regexp', { [COSIGN_ISSUER_LABEL]: 'a', [COSIGN_ISSUER_REGEXP_LABEL]: '.*' }],
+    [
+      'identity with identity-regexp',
+      { [COSIGN_IDENTITY_LABEL]: 'a', [COSIGN_IDENTITY_REGEXP_LABEL]: '.*' },
+    ],
+    [
+      'issuer with issuer-regexp',
+      { [COSIGN_ISSUER_LABEL]: 'a', [COSIGN_ISSUER_REGEXP_LABEL]: '.*' },
+    ],
     ['key with identity', { [COSIGN_KEY_LABEL]: 'acme.pub', [COSIGN_IDENTITY_LABEL]: 'a' }],
-    ['key with issuer-regexp', { [COSIGN_KEY_LABEL]: 'acme.pub', [COSIGN_ISSUER_REGEXP_LABEL]: '.*' }],
+    [
+      'key with issuer-regexp',
+      { [COSIGN_KEY_LABEL]: 'acme.pub', [COSIGN_ISSUER_REGEXP_LABEL]: '.*' },
+    ],
     ['overlong value', { [COSIGN_IDENTITY_LABEL]: 'a'.repeat(1025) }],
     ['control characters', { [COSIGN_IDENTITY_LABEL]: 'a\nb' }],
     ['uncompilable regexp', { [COSIGN_IDENTITY_REGEXP_LABEL]: '(?=lookahead)' }],
@@ -219,10 +261,8 @@ describe('key label', () => {
   test('accepts a symlinked keys directory', async () => {
     const linked = path.join(workDir, 'linked-keys');
     fs.symlinkSync(keysDir, linked);
-    const decision = await run(
-      { [COSIGN_KEY_LABEL]: 'acme.pub' },
-      { policy: { keysDir: linked } },
-    ).promise;
+    const decision = await run({ [COSIGN_KEY_LABEL]: 'acme.pub' }, { policy: { keysDir: linked } })
+      .promise;
     expect(decision).toMatchObject({
       action: 'verify',
       material: { key: path.join(keysDir, 'acme.pub') },
