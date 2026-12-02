@@ -1,3 +1,4 @@
+import { containerStopArgs } from '../../../agent/portwing-request-timeout.js';
 import { isRollbackContainerName } from '../../../model/container.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
 import { OperationCancelledError } from '../../../store/update-operation.js';
@@ -34,7 +35,7 @@ type ContainerInspection = {
 
 type DockerContainerHandle = {
   inspect: () => Promise<ContainerInspection>;
-  stop: () => Promise<void>;
+  stop: (options?: { t: number }) => Promise<void>;
   remove: (options?: { force?: boolean }) => Promise<void>;
   rename: (options: { name: string }) => Promise<void>;
   start: () => Promise<void>;
@@ -217,6 +218,7 @@ type ContainerUpdateExecutorDependencies = {
     containerName: string,
     containerId: string,
     logContainer: ContainerUpdateLogger,
+    inspection?: ContainerInspection,
   ) => Promise<void>;
   waitContainerRemoved: (
     container: DockerContainerHandle,
@@ -454,7 +456,7 @@ class ContainerUpdateExecutor {
     }
     try {
       if (inspected.inspection?.State?.Running) {
-        await inspected.container.stop();
+        await inspected.container.stop(...containerStopArgs(inspected.inspection));
       }
     } catch (e: unknown) {
       logContainer.warn(
@@ -1104,6 +1106,7 @@ class ContainerUpdateExecutor {
       preparedExecution.tempName,
       preparedExecution.currentContainerSpec.Id,
       logContainer,
+      preparedExecution.currentContainerSpec,
     );
     attemptState.oldContainerStopped = true;
     updateOperationStore.updateOperation(preparedExecution.operationId, {

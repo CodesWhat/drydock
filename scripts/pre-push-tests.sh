@@ -33,7 +33,7 @@ for workspace in app ui; do
 	log_file="${ROOT_DIR}/.coverage-logs/${workspace}.log"
 	case "${mode}" in
 	none)
-		echo "${workspace}: no changes, tests skipped"
+		echo "${workspace}: no changes, tests skipped (a package.json or lockfile change alone is left to the full suite in CI ci-verify)"
 		continue
 		;;
 	related)

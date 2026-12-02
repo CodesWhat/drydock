@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Changed
+
+- The pre-push test step no longer runs a whole workspace suite for a `package.json` or `package-lock.json` change. A lockfile bump pulled both full suites into the hook, which can't finish inside its 10 minute timeout, and CI already runs them on every pull request. Manifests now add nothing to a workspace's mode, so a lockfile-only push skips the local tests and says CI covers it. Vitest and Vite config, tsconfig, biome and `tests/setup.ts` still run the whole suite.
+
 ## [1.9.0-rc.4] - 2026-11-30
 
 ### Added
@@ -39,6 +43,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Portwing timeout and cancel support now covers a few gaps. Container start, stop, restart and rollback return `504` with an explanation when the agent runs out of time on a Docker call, instead of a generic `500`. Stop and restart send the container's own stop timeout as `t`, so a slow `stop_grace_period` isn't cut off at 30 seconds. That needs an agent that advertises `dd:request-timeout`, and it applies when `t` is over 10 seconds (the 15-second grace added to `t` has to pass the 25 seconds the default leaves). When no response arrives in time, or the connection to the agent drops after the request was sent (a link that drops during a restart, or a missed-pong disconnect), the same actions return `504` with a "no response from the agent in time" message and `details.reason` set to `response-timeout`, and the action may still have completed. A request that never reached the agent still returns `500`. An abandoned Docker call (a `wait` the client gave up on) cancels the request on Edge agents that advertise `dd:cancel`, and a cancelled stream rejects instead of returning a truncated body. On shutdown, Drydock closes every Edge socket with a going-away code, and a controller restart is not recorded as an agent disconnect.
 - CI: the Secrets check no longer scans every branch's history on push runs. A push to `main` scans only the pushed commits (`before..sha`), and a new branch or force push falls back to the merge-base with the default branch. Pull requests already scanned only their own range. The scheduled and manual runs still sweep full history.
 - The Crowdin translation sync works again. It had failed since 2026-11-23 because the `l10n_crowdin` branch picked up release-sync commits from `main`, so merging the dev branch into it conflicted on every run. The publish script now rebuilds the branch from the fresh download when it holds anything other than translation commits, and replaces it with a lease-guarded push.
 - Compose image updates now insert a missing `image:` key at the indentation the file already uses, so a service in a 4-space compose file no longer ends up with invalid YAML.
@@ -113,6 +118,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 - The Secrets job no longer needs commit-pinned `.gitleaksignore` entries for the fake PagerDuty routing key and Scaleway secret key in the provider unit tests. `.gitleaks.toml` now allowlists those two test files and those exact fake values, so squash merges and release syncs stop re-triggering the finding.
 - The daily Main Is Released check no longer goes red while main's head is an untagged `chore(release): sync` commit less than 48 hours old, the normal gap between a dev to main sync and its tag. It still fails once that commit has sat untagged past 48 hours.
 - Monthly mutation testing works again: 23 of its 27 shards failed the initial test run (`process.umask()` assertion in a worker thread, tests reading sibling-workspace files, the no-raw-text scan tripping on Stryker's instrumentation placeholder, and one shard hitting the 5 minute dry-run limit). The aggregate job now reports shards run / total and fails when more than 2 shards are missing or no reports exist.
+- The release cut's signature check now waits up to about 15 minutes for a registry to list a new signature. Docker Hub took about 5 minutes to show the rc.4 signature, so the old 25-second retry failed a correctly signed image and stopped the first rc.4 cut before it tagged anything.
+- Lockfiles bumped past eight osv-scanner advisories that blocked pre-push: `cross-spawn` 7.1.2 (app, ui, e2e), `fast-xml-parser` 5.12.1 and `ws` 8.23.1 (app), `glob` 14.0.7 (ui, e2e) and `terser` 5.51.4 (ui).
+- The image now upgrades `busybox`, `busybox-binsh` and `ssl_client` to Alpine's fixed 1.37.0-r32 at build time, and pins `openssl` to 3.5.10-r0 because Alpine dropped 3.5.9-r1 from the v3.24 repository and the old pin made every uncached image build fail. The cached base layer shipped 1.37.0-r31, which Grype flagged for CVE-2026-140044 (high) and failed the required image scan on every pull request.
 
 ## [1.9.0-rc.3] - 2026-11-30
 

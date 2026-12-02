@@ -450,6 +450,66 @@ describe('Container Actions Router', () => {
     });
   });
 
+  describe('stop timeout passthrough', () => {
+    test.each([
+      ['stop', '/:id/stop'],
+      ['restart', '/:id/restart'],
+    ] as const)('%s passes the container StopTimeout as t', async (method, route) => {
+      mockGetContainer.mockReturnValue({ id: 'c1', name: 'db', image: { name: 'db' } });
+      const { trigger, dockerContainer } = createDockerTrigger();
+      dockerContainer.inspect.mockResolvedValue({
+        State: { Status: 'running' },
+        Config: { StopTimeout: 120 },
+      });
+      mockGetState.mockReturnValue({ trigger: { 'docker.default': trigger } });
+
+      const res = createMockResponse();
+      await getHandler('post', route)(createMockRequest({ params: { id: 'c1' } }), res);
+
+      expect(dockerContainer[method]).toHaveBeenCalledWith({ t: 120 });
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    test.each([
+      ['stop', '/:id/stop'],
+      ['restart', '/:id/restart'],
+    ] as const)(
+      '%s sends no argument when the container has no StopTimeout or inspect fails',
+      async (method, route) => {
+        mockGetContainer.mockReturnValue({ id: 'c1', name: 'db', image: { name: 'db' } });
+        const { trigger, dockerContainer } = createDockerTrigger();
+        mockGetState.mockReturnValue({ trigger: { 'docker.default': trigger } });
+
+        await getHandler('post', route)(
+          createMockRequest({ params: { id: 'c1' } }),
+          createMockResponse(),
+        );
+        expect(dockerContainer[method]).toHaveBeenLastCalledWith();
+
+        dockerContainer.inspect.mockRejectedValueOnce(new Error('inspect unavailable'));
+        await getHandler('post', route)(
+          createMockRequest({ params: { id: 'c1' } }),
+          createMockResponse(),
+        );
+        expect(dockerContainer[method]).toHaveBeenLastCalledWith();
+      },
+    );
+
+    test('start does not inspect before acting', async () => {
+      mockGetContainer.mockReturnValue({ id: 'c1', name: 'db', image: { name: 'db' } });
+      const { trigger, dockerContainer } = createDockerTrigger();
+      mockGetState.mockReturnValue({ trigger: { 'docker.default': trigger } });
+
+      await getHandler('post', '/:id/start')(
+        createMockRequest({ params: { id: 'c1' } }),
+        createMockResponse(),
+      );
+
+      expect(dockerContainer.start).toHaveBeenCalledWith();
+      expect(dockerContainer.inspect).toHaveBeenCalledOnce();
+    });
+  });
+
   describe('stopContainer', () => {
     test('should stop container successfully', async () => {
       const container = { id: 'c1', name: 'nginx', image: { name: 'nginx' } };
@@ -680,7 +740,7 @@ describe('Container Actions Router', () => {
       await handler(createMockRequest({ params: { id: 'c1' } }), res);
 
       expect(dockerContainer[method]).toHaveBeenCalledOnce();
-      expect(dockerContainer.inspect).toHaveBeenCalledOnce();
+      expect(dockerContainer.inspect).toHaveBeenCalledTimes(method === 'start' ? 1 : 2);
       expect(mockUpdateContainer).toHaveBeenCalledOnce();
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.json).toHaveBeenCalledWith({ message, result: expectedContainer });
