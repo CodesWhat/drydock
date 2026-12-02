@@ -81,11 +81,8 @@ function settle(
   const placedIds = new Set<DashboardWidgetId>();
 
   for (const id of pinnedIds) {
-    const item = byId.get(id);
-    if (item && !placedIds.has(id)) {
-      placed.push(item);
-      placedIds.add(id);
-    }
+    placed.push(byId.get(id)!);
+    placedIds.add(id);
   }
 
   const rest = readingOrder(normalized.filter((item) => !placedIds.has(item.i)));

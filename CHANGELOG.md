@@ -14,7 +14,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
-- Dashboard grid: a dragged widget now lands where you drop it. Dropping one widget on an equal-size one swaps them and nothing else moves, a larger widget dropped on a smaller one pushes down only what it lands on, and resizing keeps the widget's position. Hidden widgets no longer take part in packing, hiding a widget closes a row band it leaves empty, and showing one puts it in the first free row without moving the rest. A saved layout still renders as saved until you change it.
+- Dashboard grid: a dragged widget now lands where you drop it. Dropping one widget on an equal-size one swaps them and nothing else moves, a larger widget dropped on a smaller one pushes down only what it lands on, and resizing keeps the widget's position. Hidden widgets no longer take part in packing, hiding a widget closes a row band it leaves empty, and showing one puts it in the first free row without moving the rest, on every screen size. A saved layout still renders as saved until you change it.
 
 ## [1.9.0-rc.4] - 2026-11-30
 

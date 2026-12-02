@@ -196,6 +196,27 @@ describe('dashboardGridLayout', () => {
       expect(layoutsOverlap([...mid.values()])).toBe(false);
     });
 
+    it('returns the layout unchanged when the resized widget is hidden', () => {
+      const bounds = { minW: 2, minH: 2, maxW: 12, maxH: 12 };
+      const result = resizeDashboardLayout(row, 'stat-security', 6, 6, 12, bounds, {
+        hiddenIds: ['stat-security'],
+      });
+      expect(result).toEqual(row);
+      expect(result).not.toBe(row);
+    });
+
+    it('resizes in one column by changing height and restacking', () => {
+      const bounds = { minW: 1, minH: 2, maxW: 12, maxH: 12 };
+      const stacked = packDashboardLayout(row, 1);
+      const result = resizeDashboardLayout(stacked, 'stat-containers', 6, 5, 1, bounds);
+      expect(result.map(({ i, x, y, w, h }) => ({ i, x, y, w, h }))).toEqual([
+        { i: 'stat-containers', x: 0, y: 0, w: 1, h: 5 },
+        { i: 'stat-security', x: 0, y: 5, w: 1, h: 3 },
+        { i: 'stat-registries', x: 0, y: 8, w: 1, h: 3 },
+        { i: 'stat-updates', x: 0, y: 11, w: 1, h: 3 },
+      ]);
+    });
+
     it('keeps splice semantics in one column', () => {
       const stacked = packDashboardLayout(row, 1);
       const forward = reorderDashboardLayout(stacked, 'stat-containers', 'stat-registries', 1);

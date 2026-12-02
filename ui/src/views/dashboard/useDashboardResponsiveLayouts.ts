@@ -6,10 +6,12 @@ import {
   type PersistedResponsiveLayoutMap,
 } from '../../preferences/schema';
 import { preferences } from '../../preferences/store';
+import { packDashboardLayout } from './dashboardGridLayout';
 import { DASHBOARD_WIDGET_IDS, type DashboardWidgetId } from './dashboardTypes';
 import {
   applyConstraints,
   createDefaultLayoutForBreakpoint,
+  GRID_COLS,
   type WidgetLayoutItem,
 } from './dashboardWidgetLayout';
 
@@ -292,6 +294,34 @@ export function useDashboardResponsiveLayouts(options: {
     );
   }
 
+  /**
+   * Repack every breakpoint around the hidden set. Hidden widgets take no space in
+   * any breakpoint, so a hide or show on one breakpoint has to close or reopen the
+   * same space in the others, otherwise their stored positions go stale and a later
+   * show lands on top of another widget.
+   */
+  function repackAllBreakpoints(
+    hiddenIds: readonly DashboardWidgetId[],
+    placeLastId?: DashboardWidgetId,
+  ) {
+    const nextLayouts: ResponsiveWidgetLayouts = {};
+    for (const breakpoint of RESPONSIVE_BREAKPOINTS) {
+      // hydrateLayout fills any widget the source is missing from the default layout.
+      const source = hydrateLayout(
+        widgetOrder.value,
+        breakpoint,
+        breakpoint === currentBreakpoint.value
+          ? layout.value
+          : layoutsByBreakpoint.value[breakpoint],
+      );
+      nextLayouts[breakpoint] = cloneLayout(
+        packDashboardLayout(source, GRID_COLS[breakpoint]!, { hiddenIds, placeLastId }),
+      );
+    }
+    layoutsByBreakpoint.value = nextLayouts;
+    layout.value = cloneLayout(nextLayouts[currentBreakpoint.value]!);
+  }
+
   function resetLayoutsToDefaults() {
     const nextLayouts: ResponsiveWidgetLayouts = {};
     for (const breakpoint of RESPONSIVE_BREAKPOINTS) {
@@ -332,6 +362,7 @@ export function useDashboardResponsiveLayouts(options: {
     onBreakpointChanged,
     persistDashboardLayouts,
     rebuildLayoutsForCurrentOrder,
+    repackAllBreakpoints,
     resetLayoutsToDefaults,
     responsiveLayouts,
     syncCurrentLayoutFromResponsiveLayouts,

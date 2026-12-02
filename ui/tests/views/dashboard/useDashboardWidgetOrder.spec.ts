@@ -761,6 +761,120 @@ describe('useDashboardWidgetOrder', () => {
     });
   });
 
+  describe('hide and show across breakpoints', () => {
+    const rect = (item: { x: number; y: number; w: number; h: number }) => item;
+    const overlap = (
+      a: { x: number; y: number; w: number; h: number },
+      b: { x: number; y: number; w: number; h: number },
+    ) => !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+    const visibleOverlap = (state: Awaited<ReturnType<typeof mountWidgetOrderComposable>>['state']) => {
+      const visible = state.layout.value.filter((item) => state.isWidgetVisible(item.i));
+      return visible.some((a, index) =>
+        visible.slice(index + 1).some((b) => overlap(rect(a), rect(b))),
+      );
+    };
+    const at = (
+      state: Awaited<ReturnType<typeof mountWidgetOrderComposable>>['state'],
+      id: DashboardWidgetId,
+    ) => state.layout.value.find((item) => item.i === id)!;
+
+    beforeEach(() => {
+      preferences.dashboard.hiddenWidgets = [...DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS];
+    });
+
+    it('closes the band a hidden widget leaves and keeps the others where they were', async () => {
+      const { state } = await mountWidgetOrderComposable();
+      state.toggleWidgetVisibility('recent-activity');
+      await nextTick();
+      const recentActivityY = at(state, 'recent-activity').y;
+      const recentUpdates = at(state, 'recent-updates');
+      expect(recentActivityY).toBeGreaterThanOrEqual(recentUpdates.y + recentUpdates.h);
+      const above = state.layout.value
+        .filter((item) => item.i !== 'recent-updates' && item.y < recentUpdates.y)
+        .map((item) => ({ ...item }));
+
+      state.toggleWidgetVisibility('recent-updates');
+      await nextTick();
+
+      expect(at(state, 'recent-activity').y).toBe(recentActivityY - recentUpdates.h);
+      for (const item of above) {
+        expect(at(state, item.i)).toMatchObject({ x: item.x, y: item.y });
+      }
+      expect(visibleOverlap(state)).toBe(false);
+    });
+
+    it('drops a shown widget in without moving the others', async () => {
+      const { state } = await mountWidgetOrderComposable();
+      const before = new Map(
+        state.layout.value
+          .filter((item) => state.isWidgetVisible(item.i))
+          .map((item) => [item.i, { ...item }]),
+      );
+
+      state.toggleWidgetVisibility('stat-images');
+      await nextTick();
+
+      expect(visibleOverlap(state)).toBe(false);
+      for (const [id, item] of before) {
+        expect(at(state, id)).toMatchObject({ x: item.x, y: item.y });
+      }
+    });
+
+    it('does not overlap at lg after a widget is shown at md', async () => {
+      const { state } = await mountWidgetOrderComposable();
+      state.layout.value = state.layout.value.map((item) =>
+        item.i === 'recent-updates' ? { ...item, y: item.y + 6 } : item,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      state.onBreakpointChanged('md');
+      await nextTick();
+      state.toggleWidgetVisibility('stat-images');
+      await nextTick();
+      state.onBreakpointChanged('lg');
+      await nextTick();
+
+      expect(visibleOverlap(state)).toBe(false);
+    });
+
+    it('does not overlap at sm after widgets are shown at sm and lg', async () => {
+      const { state } = await mountWidgetOrderComposable();
+      state.onBreakpointChanged('sm');
+      await nextTick();
+      state.toggleWidgetVisibility('recent-activity');
+      await nextTick();
+      state.onBreakpointChanged('lg');
+      await nextTick();
+      state.toggleWidgetVisibility('stat-images');
+      await nextTick();
+      state.onBreakpointChanged('sm');
+      await nextTick();
+
+      expect(visibleOverlap(state)).toBe(false);
+      const ys = state.layout.value
+        .filter((item) => state.isWidgetVisible(item.i))
+        .map((item) => item.y);
+      expect(new Set(ys).size).toBe(ys.length);
+    });
+
+    it('closes the band at lg after a hide at md', async () => {
+      const { state } = await mountWidgetOrderComposable();
+      const stackedBelow = (id: DashboardWidgetId) => at(state, id).y;
+      const approvalsY = stackedBelow('stat-approvals');
+      const resourceY = stackedBelow('resource-usage');
+      expect(resourceY).toBeGreaterThan(approvalsY);
+
+      state.onBreakpointChanged('md');
+      await nextTick();
+      state.toggleWidgetVisibility('stat-approvals');
+      await nextTick();
+      state.onBreakpointChanged('lg');
+      await nextTick();
+
+      expect(at(state, 'resource-usage').y).toBe(resourceY - at(state, 'stat-approvals').h);
+      expect(visibleOverlap(state)).toBe(false);
+    });
+  });
+
   it('preserves custom positions when widget order changes (#223)', async () => {
     const customLayout = DASHBOARD_WIDGET_IDS.map((id, index) => ({
       i: id,
