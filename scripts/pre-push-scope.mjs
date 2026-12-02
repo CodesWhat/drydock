@@ -10,11 +10,12 @@
 //   app=<mode>      none | related | full
 //   ui=<mode>       none | related | full
 //
-// none     no files in the workspace changed
+// none     no files in the workspace changed, or only its package.json /
+//          package-lock.json (CI runs the full suites on those)
 // related  run `vitest related` on the workspace's changed files (tests that
 //          import one) plus the guard tests that read the changed files with fs
-// full     run the whole workspace suite without coverage (config or
-//          dependency change, a deleted or renamed source file whose
+// full     run the whole workspace suite without coverage (test config
+//          change, a deleted or renamed source file whose
 //          importers `vitest related` can't find, or the base could not be
 //          resolved)
 //
@@ -34,7 +35,13 @@ export const WORKSPACES = ['app', 'ui'];
 // tests/setup.ts is the ui vitest setup file, which vitest treats as a rerun
 // trigger for every test.
 const GLOBAL_WORKSPACE_FILES =
-  /^(package(-lock)?\.json|vitest\.[^/]+|vite\.config\.[^/]+|tsconfig[^/]*\.json|biome\.jsonc?|tests\/setup\.ts)$/u;
+  /^(vitest\.[^/]+|vite\.config\.[^/]+|tsconfig[^/]*\.json|biome\.jsonc?|tests\/setup\.ts)$/u;
+
+// Dependency manifests say nothing about which tests a branch touches, and a
+// lockfile bump would otherwise run both full suites on the Mac. They add
+// nothing to the mode: a manifest-only change is `none` and CI's ci-verify runs
+// the full suites against the new tree.
+const DEPENDENCY_MANIFEST = /^package(-lock)?\.json$/u;
 
 // Static guard tests read files with fs (a repo-root file, a source tree, a
 // locale catalog) instead of importing them, so vitest's module graph never
@@ -166,6 +173,9 @@ export function classifyChangedFiles(files, deleted = []) {
         continue;
       }
       const relative = file.slice(prefix.length);
+      if (DEPENDENCY_MANIFEST.test(relative)) {
+        continue;
+      }
       if (GLOBAL_WORKSPACE_FILES.test(relative)) {
         modes[workspace] = 'full';
       } else if (modes[workspace] === 'none') {
