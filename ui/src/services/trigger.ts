@@ -28,7 +28,11 @@ const DEFAULT_TRIGGER_PROVIDER_COLOR = '#6B7280';
 const TRIGGER_PROVIDER_META: Record<string, TriggerProviderMeta> = {
   amqp: { label: 'AMQP', icon: 'sh-rabbitmq', color: '#FF6600' },
   apprise: { label: 'Apprise', icon: 'sh-apprise', color: '#3B82F6' },
-  bark: { label: 'Bark', icon: DEFAULT_TRIGGER_PROVIDER_ICON, color: DEFAULT_TRIGGER_PROVIDER_COLOR },
+  bark: {
+    label: 'Bark',
+    icon: DEFAULT_TRIGGER_PROVIDER_ICON,
+    color: DEFAULT_TRIGGER_PROVIDER_COLOR,
+  },
   command: { label: 'Command', icon: 'sh-terminal', color: '#10B981' },
   discord: { label: 'Discord', icon: 'sh-discord', color: '#5865F2' },
   docker: { label: 'Docker', icon: 'sh-docker', color: '#2496ED' },
@@ -48,7 +52,11 @@ const TRIGGER_PROVIDER_META: Record<string, TriggerProviderMeta> = {
   opsgenie: { label: 'Opsgenie', icon: 'si-opsgenie', color: '#172B4D' },
   pagerduty: { label: 'PagerDuty', icon: 'si-pagerduty', color: '#06AC38' },
   portainer: { label: 'Portainer', icon: 'sh-portainer', color: '#13BEF9' },
-  prowl: { label: 'Prowl', icon: DEFAULT_TRIGGER_PROVIDER_ICON, color: DEFAULT_TRIGGER_PROVIDER_COLOR },
+  prowl: {
+    label: 'Prowl',
+    icon: DEFAULT_TRIGGER_PROVIDER_ICON,
+    color: DEFAULT_TRIGGER_PROVIDER_COLOR,
+  },
   pushover: { label: 'Pushover', icon: 'sh-pushover', color: '#249DF1' },
   rocketchat: { label: 'Rocket.Chat', icon: 'sh-rocket-chat', color: '#F5455C' },
   signal: { label: 'Signal', icon: 'sh-signal', color: '#3A76F0' },
@@ -88,7 +96,10 @@ const TRIGGER_TYPE_BADGE_TINTS: Record<string, { bg: string; text: string }> = {
   docker: { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)' },
   dockercompose: { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)' },
 };
-const NEUTRAL_TRIGGER_TYPE_BADGE_TINT = { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral)' };
+const NEUTRAL_TRIGGER_TYPE_BADGE_TINT = {
+  bg: 'var(--dd-neutral-muted)',
+  text: 'var(--dd-neutral)',
+};
 
 function getTriggerTypeBadge(type: string): { bg: string; text: string; label: string } {
   const tint = Object.hasOwn(TRIGGER_TYPE_BADGE_TINTS, type)
@@ -201,6 +212,6 @@ export {
   getTriggerProviderLabel,
   getTriggerSkips,
   getTriggerTypeBadge,
-  TRIGGER_PROVIDER_META,
   runTrigger,
+  TRIGGER_PROVIDER_META,
 };

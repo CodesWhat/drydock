@@ -1,7 +1,5 @@
 import { readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
 import {
-  TRIGGER_PROVIDER_META,
   getAllTriggers,
   getTrigger,
   getTriggerProviderColor,
@@ -10,7 +8,9 @@ import {
   getTriggerSkips,
   getTriggerTypeBadge,
   runTrigger,
+  TRIGGER_PROVIDER_META,
 } from '@/services/trigger';
+import { resolveWorkspaceDir } from '../helpers/workspace-file';
 
 global.fetch = vi.fn();
 
@@ -112,7 +112,7 @@ describe('Trigger Service', () => {
     });
 
     it('matches the provider directories under app/triggers/providers', () => {
-      const dir = resolve(process.cwd(), '../app/triggers/providers');
+      const dir = resolveWorkspaceDir(import.meta.url, 'app/triggers/providers');
       const providers = readdirSync(dir, { withFileTypes: true })
         .filter((entry) => entry.isDirectory() && entry.name !== 'mock')
         .map((entry) => entry.name)
