@@ -120,6 +120,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Monthly mutation testing works again: 23 of its 27 shards failed the initial test run (`process.umask()` assertion in a worker thread, tests reading sibling-workspace files, the no-raw-text scan tripping on Stryker's instrumentation placeholder, and one shard hitting the 5 minute dry-run limit). The aggregate job now reports shards run / total and fails when more than 2 shards are missing or no reports exist.
 - The release cut's signature check now waits up to about 15 minutes for a registry to list a new signature. Docker Hub took about 5 minutes to show the rc.4 signature, so the old 25-second retry failed a correctly signed image and stopped the first rc.4 cut before it tagged anything.
 - Lockfiles bumped past eight osv-scanner advisories that blocked pre-push: `cross-spawn` 7.1.2 (app, ui, e2e), `fast-xml-parser` 5.12.1 and `ws` 8.23.1 (app), `glob` 14.0.7 (ui, e2e) and `terser` 5.51.4 (ui).
+- The image now upgrades `busybox`, `busybox-binsh` and `ssl_client` to Alpine's fixed 1.37.0-r32 at build time. The cached base layer shipped 1.37.0-r31, which Grype flagged for CVE-2026-140044 (high) and failed the required image scan on every pull request.
 
 ## [1.9.0-rc.3] - 2026-11-30
 

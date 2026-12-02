@@ -30,7 +30,7 @@ RUN apk add --no-cache \
     tini=0.19.0-r3 \
     tzdata=2026f-r0 \
     zlib=1.4-r0 \
-    && apk upgrade --no-cache libcrypto3 libssl3 \
+    && apk upgrade --no-cache busybox busybox-binsh ssl_client libcrypto3 libssl3 \
     && mkdir -m 0700 /store && chown node:node /store
 
 # Build stage for healthcheck binary (~65KB static binary)
