@@ -148,9 +148,9 @@ describe('DashboardGrid', () => {
     });
     const touch = { pointerId: 9, pointerType: 'touch' };
 
-    cells[0]!.get('.drag-handle').element.dispatchEvent(
-      pointerEvent('pointerdown', { ...touch, clientX: 10, clientY: 10 }),
-    );
+    cells[0]!
+      .get('.drag-handle')
+      .element.dispatchEvent(pointerEvent('pointerdown', { ...touch, clientX: 10, clientY: 10 }));
     window.dispatchEvent(pointerEvent('pointermove', { ...touch, clientX: 200, clientY: 10 }));
     window.dispatchEvent(pointerEvent('pointerup', { ...touch, clientX: 200, clientY: 10 }));
     await wrapper.vm.$nextTick();

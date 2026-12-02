@@ -4,10 +4,10 @@ import {
   reorderDashboardLayout,
   resizeDashboardLayout,
 } from '@/views/dashboard/dashboardGridLayout';
-import { DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS } from '@/views/dashboard/dashboardTypes';
 import type { DashboardWidgetId } from '@/views/dashboard/dashboardTypes';
-import { createDefaultLayout } from '@/views/dashboard/dashboardWidgetLayout';
+import { DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS } from '@/views/dashboard/dashboardTypes';
 import type { WidgetLayoutItem } from '@/views/dashboard/dashboardWidgetLayout';
+import { createDefaultLayout } from '@/views/dashboard/dashboardWidgetLayout';
 
 const row: WidgetLayoutItem[] = [
   { i: 'stat-containers', x: 0, y: 0, w: 3, h: 3 },
@@ -86,13 +86,9 @@ describe('dashboardGridLayout', () => {
     });
 
     it('drops Security on Registries into an exact swap of the row', () => {
-      const result = reorderDashboardLayout(
-        defaults(),
-        'stat-security',
-        'stat-registries',
-        12,
-        { hiddenIds },
-      );
+      const result = reorderDashboardLayout(defaults(), 'stat-security', 'stat-registries', 12, {
+        hiddenIds,
+      });
       const after = byId(result);
       const before = byId(defaults());
       expect(pos(after.get('stat-containers'))).toEqual({ x: 0, y: 0 });
@@ -114,8 +110,7 @@ describe('dashboardGridLayout', () => {
           const result = byId(reorderDashboardLayout(defaults(), a.i, b.i, 12, { hiddenIds }));
           const before = byId(defaults());
           for (const [id, item] of before) {
-            const expected =
-              id === a.i ? pos(b) : id === b.i ? pos(a) : pos(item);
+            const expected = id === a.i ? pos(b) : id === b.i ? pos(a) : pos(item);
             expect(pos(result.get(id))).toEqual(expected);
           }
           checked += 1;

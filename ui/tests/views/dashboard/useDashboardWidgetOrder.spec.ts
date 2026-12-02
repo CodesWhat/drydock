@@ -749,10 +749,11 @@ describe('useDashboardWidgetOrder', () => {
     await nextTick();
     const visible = state.layout.value.filter((item) => state.isWidgetVisible(item.i));
     const overlaps = visible.some((a, index) =>
-      visible.slice(index + 1).some(
-        (b) =>
-          !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y),
-      ),
+      visible
+        .slice(index + 1)
+        .some(
+          (b) => !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y),
+        ),
     );
     expect(overlaps).toBe(false);
     expect(state.layout.value.find((item) => item.i === 'stat-containers')).toMatchObject({
@@ -767,7 +768,9 @@ describe('useDashboardWidgetOrder', () => {
       a: { x: number; y: number; w: number; h: number },
       b: { x: number; y: number; w: number; h: number },
     ) => !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
-    const visibleOverlap = (state: Awaited<ReturnType<typeof mountWidgetOrderComposable>>['state']) => {
+    const visibleOverlap = (
+      state: Awaited<ReturnType<typeof mountWidgetOrderComposable>>['state'],
+    ) => {
       const visible = state.layout.value.filter((item) => state.isWidgetVisible(item.i));
       return visible.some((a, index) =>
         visible.slice(index + 1).some((b) => overlap(rect(a), rect(b))),
