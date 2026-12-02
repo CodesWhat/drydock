@@ -25,12 +25,13 @@ RUN apk add --no-cache \
     jq=1.8.2-r0 \
     libcurl=8.23.0-r0 \
     libexpat=2.11.0-r0 \
-    openssl=3.5.9-r1 \
+    openssl=3.5.10-r0 \
     su-exec=0.3-r0 \
     tini=0.19.0-r3 \
     tzdata=2026f-r0 \
     zlib=1.4-r0 \
-    && apk upgrade --no-cache busybox busybox-binsh ssl_client libcrypto3 libssl3 \
+    && apk upgrade --no-cache libcrypto3 libssl3 \
+    && apk upgrade --no-cache busybox busybox-binsh ssl_client \
     && mkdir -m 0700 /store && chown node:node /store
 
 # Build stage for healthcheck binary (~65KB static binary)
