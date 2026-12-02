@@ -20,33 +20,117 @@ export function layoutsOverlap(layout: readonly WidgetLayoutItem[]): boolean {
   );
 }
 
-export function packDashboardLayout(
-  layout: readonly WidgetLayoutItem[],
-  columns: number,
-): WidgetLayoutItem[] {
-  const columnCount = Math.max(1, Math.floor(columns));
-  const packed: WidgetLayoutItem[] = [];
+export interface DashboardGridOptions {
+  /** Widgets that are hidden: never part of collision or band checks, returned unchanged. */
+  hiddenIds?: readonly DashboardWidgetId[];
+  /** Widget placed after every other one, so it drops into the first free slot. */
+  placeLastId?: DashboardWidgetId;
+}
 
-  for (const source of layout) {
-    const item = {
+function normalizeColumns(columns: number): number {
+  return Math.max(1, Math.floor(columns));
+}
+
+function splitHidden(
+  layout: readonly WidgetLayoutItem[],
+  options?: DashboardGridOptions,
+): { visible: WidgetLayoutItem[]; hidden: WidgetLayoutItem[] } {
+  const hiddenIds = new Set<DashboardWidgetId>(options?.hiddenIds ?? []);
+  const visible: WidgetLayoutItem[] = [];
+  const hidden: WidgetLayoutItem[] = [];
+  for (const item of layout) {
+    (hiddenIds.has(item.i) ? hidden : visible).push({ ...item });
+  }
+  return { visible, hidden };
+}
+
+function stackFullWidth(visible: readonly WidgetLayoutItem[]): WidgetLayoutItem[] {
+  let nextY = 0;
+  return visible.map((source) => {
+    const item = { ...source, x: 0, y: nextY, w: 1, h: Math.max(1, Math.round(source.h)) };
+    nextY += item.h;
+    return item;
+  });
+}
+
+function readingOrder(items: readonly WidgetLayoutItem[]): WidgetLayoutItem[] {
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => a.item.y - b.item.y || a.item.x - b.item.x || a.index - b.index)
+    .map(({ item }) => item);
+}
+
+function settle(
+  visible: readonly WidgetLayoutItem[],
+  columns: number,
+  pinnedIds: readonly DashboardWidgetId[],
+  placeLastId?: DashboardWidgetId,
+): WidgetLayoutItem[] {
+  const normalized = visible.map((source) => {
+    const w = clamp(Math.round(source.w), 1, columns);
+    return {
       ...source,
-      w: clamp(Math.round(source.w), 1, columnCount),
+      w,
       h: Math.max(1, Math.round(source.h)),
+      x: clamp(Math.round(source.x), 0, columns - w),
+      y: Math.max(0, Math.round(source.y)),
     };
-    let placed = false;
-    for (let y = 0; !placed; y += 1) {
-      for (let x = 0; x <= columnCount - item.w; x += 1) {
-        const candidate = { ...item, x, y };
-        if (!packed.some((existing) => itemsOverlap(existing, candidate))) {
-          packed.push(candidate);
-          placed = true;
-          break;
-        }
-      }
+  });
+  const byId = new Map(normalized.map((item) => [item.i, item]));
+  const placed: WidgetLayoutItem[] = [];
+  const placedIds = new Set<DashboardWidgetId>();
+
+  for (const id of pinnedIds) {
+    const item = byId.get(id);
+    if (item && !placedIds.has(id)) {
+      placed.push(item);
+      placedIds.add(id);
     }
   }
 
-  return packed;
+  const rest = readingOrder(normalized.filter((item) => !placedIds.has(item.i)));
+  const ordered = [
+    ...rest.filter((item) => item.i !== placeLastId),
+    ...rest.filter((item) => item.i === placeLastId),
+  ];
+  for (const item of ordered) {
+    while (placed.some((existing) => itemsOverlap(existing, item))) {
+      item.y += 1;
+    }
+    placed.push(item);
+  }
+
+  const occupied = new Set<number>();
+  for (const item of placed) {
+    for (let row = item.y; row < item.y + item.h; row += 1) {
+      occupied.add(row);
+    }
+  }
+  const emptyRowsBefore = (y: number) => {
+    let count = 0;
+    for (let row = 0; row < y; row += 1) {
+      if (!occupied.has(row)) count += 1;
+    }
+    return count;
+  };
+  for (const item of placed) {
+    item.y -= emptyRowsBefore(item.y);
+  }
+
+  return readingOrder(normalized);
+}
+
+export function packDashboardLayout(
+  layout: readonly WidgetLayoutItem[],
+  columns: number,
+  options?: DashboardGridOptions,
+): WidgetLayoutItem[] {
+  const columnCount = normalizeColumns(columns);
+  const { visible, hidden } = splitHidden(layout, options);
+  if (columnCount === 1) {
+    return [...stackFullWidth(visible), ...hidden];
+  }
+  return [...settle(visible, columnCount, [], options?.placeLastId), ...hidden];
 }
 
 export function reorderDashboardLayout(
@@ -54,17 +138,44 @@ export function reorderDashboardLayout(
   sourceId: DashboardWidgetId,
   targetId: DashboardWidgetId,
   columns: number,
+  options?: DashboardGridOptions,
 ): WidgetLayoutItem[] {
-  const sourceIndex = layout.findIndex((item) => item.i === sourceId);
-  const targetIndex = layout.findIndex((item) => item.i === targetId);
+  const columnCount = normalizeColumns(columns);
+  const { visible, hidden } = splitHidden(layout, options);
+  const sourceIndex = visible.findIndex((item) => item.i === sourceId);
+  const targetIndex = visible.findIndex((item) => item.i === targetId);
   if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) {
     return layout.map((item) => ({ ...item }));
   }
 
-  const reordered = layout.map((item) => ({ ...item }));
-  const [source] = reordered.splice(sourceIndex, 1);
-  reordered.splice(targetIndex, 0, source!);
-  return packDashboardLayout(reordered, columns);
+  if (columnCount === 1) {
+    const [source] = visible.splice(sourceIndex, 1);
+    visible.splice(targetIndex, 0, source!);
+    return [...stackFullWidth(visible), ...hidden];
+  }
+
+  const source = visible[sourceIndex]!;
+  const target = visible[targetIndex]!;
+  const sourceW = clamp(Math.round(source.w), 1, columnCount);
+  const targetW = clamp(Math.round(target.w), 1, columnCount);
+  const movedSource = { ...source, x: clamp(target.x, 0, columnCount - sourceW), y: target.y };
+  const swappedTarget = { ...target, x: clamp(source.x, 0, columnCount - targetW), y: source.y };
+  const swapFits =
+    !itemsOverlap(movedSource, swappedTarget) &&
+    visible.every(
+      (item) =>
+        item === source ||
+        item === target ||
+        (!itemsOverlap(item, swappedTarget) && !itemsOverlap(item, movedSource)),
+    );
+
+  const next = visible.map((item) => {
+    if (item === source) return movedSource;
+    if (item === target && swapFits) return swappedTarget;
+    return item;
+  });
+  const pinned = swapFits ? [sourceId, targetId] : [sourceId];
+  return [...settle(next, columnCount, pinned), ...hidden];
 }
 
 export function resizeDashboardLayout(
@@ -74,15 +185,29 @@ export function resizeDashboardLayout(
   height: number,
   columns: number,
   bounds: WidgetGridBounds,
+  options?: DashboardGridOptions,
 ): WidgetLayoutItem[] {
-  const resized = layout.map((item) =>
-    item.i === widgetId
-      ? {
-          ...item,
-          w: clamp(Math.round(width), bounds.minW, Math.min(bounds.maxW, columns)),
-          h: clamp(Math.round(height), bounds.minH, bounds.maxH),
-        }
-      : { ...item },
-  );
-  return packDashboardLayout(resized, columns);
+  const columnCount = normalizeColumns(columns);
+  const { visible, hidden } = splitHidden(layout, options);
+  const index = visible.findIndex((item) => item.i === widgetId);
+  if (index < 0) {
+    return layout.map((item) => ({ ...item }));
+  }
+
+  const item = visible[index]!;
+  let w = clamp(Math.round(width), bounds.minW, Math.min(bounds.maxW, columnCount));
+  if (item.x + w > columnCount) {
+    w = Math.max(bounds.minW, columnCount - item.x);
+  }
+  visible[index] = {
+    ...item,
+    x: Math.min(item.x, columnCount - w),
+    w,
+    h: clamp(Math.round(height), bounds.minH, bounds.maxH),
+  };
+
+  if (columnCount === 1) {
+    return [...stackFullWidth(visible), ...hidden];
+  }
+  return [...settle(visible, columnCount, [widgetId]), ...hidden];
 }

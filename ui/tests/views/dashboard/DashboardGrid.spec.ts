@@ -54,11 +54,37 @@ describe('DashboardGrid', () => {
     const emitted = wrapper.emitted('update:layout');
     const updatedLayout = emitted?.at(-1)?.[0] as Array<{ i: string }> | undefined;
     expect(updatedLayout?.map((item) => item.i)).toEqual([
-      'stat-security',
       'stat-registries',
+      'stat-security',
       'stat-containers',
     ]);
     expect(wrapper.findAll('.dd-grid-resizer')).toHaveLength(3);
+  });
+
+  it('passes hidden widget ids through so hidden widgets never move on a drop', async () => {
+    const dataTransfer = {
+      effectAllowed: '',
+      dropEffect: '',
+      setData: vi.fn(),
+      getData: vi.fn(() => 'stat-containers'),
+    };
+    const hiddenLayout = [
+      ...layout.map((item) => ({ ...item })),
+      { i: 'stat-images', x: 0, y: 3, w: 3, h: 3 },
+    ];
+    const wrapper = mountGrid({ layout: hiddenLayout, hiddenItems: ['stat-images'] });
+    const cells = wrapper.findAll('.dd-grid-item');
+    await cells[0]!.get('.drag-handle').trigger('pointerdown');
+    await cells[0]!.trigger('dragstart', { dataTransfer });
+    await cells[2]!.trigger('drop', { dataTransfer });
+
+    const updated = wrapper.emitted('update:layout')?.at(-1)?.[0] as Array<{
+      i: string;
+      x: number;
+      y: number;
+    }>;
+    expect(updated.at(-1)).toMatchObject({ i: 'stat-images', x: 0, y: 3 });
+    expect(updated.find((item) => item.i === 'stat-containers')).toMatchObject({ x: 6, y: 0 });
   });
 
   it('supports touch-pointer reordering for mobile dashboards', async () => {
@@ -99,8 +125,8 @@ describe('DashboardGrid', () => {
       | Array<{ i: string }>
       | undefined;
     expect(updatedLayout?.map((item) => item.i)).toEqual([
-      'stat-security',
       'stat-registries',
+      'stat-security',
       'stat-containers',
     ]);
   });
@@ -145,8 +171,8 @@ describe('DashboardGrid', () => {
       | Array<{ i: string }>
       | undefined;
     expect(updatedLayout?.map((item) => item.i)).toEqual([
-      'stat-security',
       'stat-registries',
+      'stat-security',
       'stat-containers',
     ]);
   });

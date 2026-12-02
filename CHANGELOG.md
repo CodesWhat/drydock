@@ -12,6 +12,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - The pre-push test step no longer runs a whole workspace suite for a `package.json` or `package-lock.json` change. A lockfile bump pulled both full suites into the hook, which can't finish inside its 10 minute timeout, and CI already runs them on every pull request. Manifests now add nothing to a workspace's mode, so a lockfile-only push skips the local tests and says CI covers it. Vitest and Vite config, tsconfig, biome and `tests/setup.ts` still run the whole suite.
 
+### Fixed
+
+- Dashboard grid: a dragged widget now lands where you drop it. Dropping one widget on an equal-size one swaps them and nothing else moves, a larger widget dropped on a smaller one pushes down only what it lands on, and resizing keeps the widget's position. Hidden widgets no longer take part in packing, hiding a widget closes a row band it leaves empty, and showing one puts it in the first free row without moving the rest. A saved layout still renders as saved until you change it.
+
 ## [1.9.0-rc.4] - 2026-11-30
 
 ### Added

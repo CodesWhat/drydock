@@ -1,10 +1,12 @@
 import { onScopeDispose, ref, watch } from 'vue';
 import { preferences } from '../../preferences/store';
+import { packDashboardLayout } from './dashboardGridLayout';
 import {
   DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS,
   DASHBOARD_WIDGET_IDS,
   type DashboardWidgetId,
 } from './dashboardTypes';
+import { GRID_COLS } from './dashboardWidgetLayout';
 import {
   _rebuildLayoutsForOrderForTests,
   createResponsiveLayoutsMemo,
@@ -273,6 +275,10 @@ export function useDashboardWidgetOrder() {
       widgetOrder.value = sanitizeWidgetOrder([...widgetOrder.value, widgetId]);
       rebuildLayoutsForCurrentOrder();
       syncCurrentLayoutFromResponsiveLayouts();
+      layout.value = packDashboardLayout(layout.value, GRID_COLS[currentBreakpoint.value] ?? 12, {
+        hiddenIds: hiddenWidgets.value,
+        placeLastId: widgetId,
+      });
       persistDashboardLayouts(layout.value);
       refreshGridInstance();
       queueMicrotask(() => {
@@ -282,6 +288,9 @@ export function useDashboardWidgetOrder() {
     }
 
     hiddenWidgets.value = [...hiddenWidgets.value, widgetId];
+    layout.value = packDashboardLayout(layout.value, GRID_COLS[currentBreakpoint.value] ?? 12, {
+      hiddenIds: hiddenWidgets.value,
+    });
   }
 
   function resetWidgetOrder() {

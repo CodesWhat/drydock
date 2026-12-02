@@ -729,6 +729,38 @@ describe('useDashboardWidgetOrder', () => {
     });
   });
 
+  it('closes the band a hidden widget leaves and drops a shown widget into the first free row', async () => {
+    const { state } = await mountWidgetOrderComposable();
+    const before = new Map(state.layout.value.map((item) => [item.i, { ...item }]));
+    const hostStatus = before.get('host-status')!;
+    const below = state.layout.value.filter(
+      (item) => item.i !== 'host-status' && item.y >= hostStatus.y + hostStatus.h,
+    );
+
+    state.toggleWidgetVisibility('recent-updates');
+    await nextTick();
+    const afterHide = new Map(state.layout.value.map((item) => [item.i, item]));
+    const recent = before.get('recent-updates')!;
+    expect(afterHide.get('recent-updates')).toMatchObject({ x: recent.x, y: recent.y });
+    expect(afterHide.get('stat-containers')).toMatchObject({ x: 0, y: 0 });
+    expect(below.length).toBeGreaterThan(0);
+
+    state.toggleWidgetVisibility('recent-updates');
+    await nextTick();
+    const visible = state.layout.value.filter((item) => state.isWidgetVisible(item.i));
+    const overlaps = visible.some((a, index) =>
+      visible.slice(index + 1).some(
+        (b) =>
+          !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y),
+      ),
+    );
+    expect(overlaps).toBe(false);
+    expect(state.layout.value.find((item) => item.i === 'stat-containers')).toMatchObject({
+      x: 0,
+      y: 0,
+    });
+  });
+
   it('preserves custom positions when widget order changes (#223)', async () => {
     const customLayout = DASHBOARD_WIDGET_IDS.map((id, index) => ({
       i: id,
