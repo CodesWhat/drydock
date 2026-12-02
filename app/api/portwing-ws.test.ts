@@ -15,6 +15,7 @@ import {
   attachPortwingWsServer,
   clearLiveSessionsForTesting,
   clearNonceCacheForTesting,
+  closeAllEdgeSessions,
   createPortwingWsGateway,
   disconnectByKeyId,
   fillNameBindingsForTesting,
@@ -28,6 +29,7 @@ import {
   nonceCacheSizeForTesting,
   noncesPerKeySizeForTesting,
   PORTWING_WS_ROUTE_PATTERN,
+  unregisterShutdownHandlersForTesting,
 } from './portwing-ws.js';
 
 const { mockGetPortwingPollInterval } = vi.hoisted(() => ({
@@ -122,6 +124,10 @@ const {
         // best effort
       }
       this.ws.close(closeCode, errorCode);
+    });
+    // Mirrors the real EdgeAgentAdapter.shutdown(): a going-away close.
+    shutdown = vi.fn(() => {
+      this.ws.close(1001, 'controller shutting down');
     });
 
     constructor(
@@ -4355,5 +4361,193 @@ describe('managed Edge key handoff', () => {
     expect(persistedAgentKeys.getKey(pair.old.keyId)).not.toBeNull();
     expect(persistedAgentKeys.getKey(pair.next.keyId)?.rotationParentId).toBe(pair.old.keyId);
     expect(nameBindingsStore.listBindings()[0].keyId).toBe(pair.old.keyId);
+  });
+});
+
+describe('closeAllEdgeSessions (controller shutdown)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearNonceCacheForTesting();
+    clearLiveSessionsForTesting();
+    unregisterShutdownHandlersForTesting();
+  });
+
+  afterAll(() => {
+    unregisterShutdownHandlersForTesting();
+  });
+
+  async function connectAgent(nonce: string) {
+    const { privateKey, pubkeyBase64, keyId } = generateKeyPair();
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = signHello(privateKey, ts, nonce);
+    const record: AgentKeyRecord = {
+      keyId,
+      pubkey: pubkeyBase64,
+      label: 'test',
+      createdAt: new Date().toISOString(),
+      revokedAt: null,
+    };
+    const { gateway, getUpgradedWs } = createGateway(record);
+    gateway.handleUpgrade(
+      createRequest('/api/portwing/ws'),
+      createMockSocket() as unknown as Socket,
+      Buffer.alloc(0),
+    );
+    const ws = getUpgradedWs()!;
+    sendMessageToGateway(
+      ws,
+      buildHello(keyId, ts, nonce, sig, {
+        agentId: `shutdown-${nonce}`,
+        agentName: `shutdown-${nonce}`,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    expect((JSON.parse(ws.sentMessages[0]) as { type: string }).type).toBe('welcome');
+    return ws;
+  }
+
+  test('returns 0 when no session is live', () => {
+    expect(closeAllEdgeSessions()).toBe(0);
+  });
+
+  test('closes every live session with a going-away code and sends no per-request cancel', async () => {
+    const first = await connectAgent('fd100000000000000000000000000001');
+    const second = await connectAgent('fd100000000000000000000000000002');
+
+    expect(closeAllEdgeSessions()).toBe(2);
+
+    expect(first.close).toHaveBeenCalledWith(1001, 'controller shutting down');
+    expect(second.close).toHaveBeenCalledWith(1001, 'controller shutting down');
+    for (const ws of [first, second]) {
+      expect(ws.sentMessages.some((frame) => JSON.parse(frame).type === 'dd:cancel')).toBe(false);
+    }
+  });
+
+  test('SIGTERM and SIGINT handlers are registered once and close the sessions', async () => {
+    const before = process.listenerCount('SIGTERM');
+    const ws = await connectAgent('fd200000000000000000000000000001');
+    expect(process.listenerCount('SIGTERM')).toBe(before + 1);
+    expect(process.listenerCount('SIGINT')).toBeGreaterThan(0);
+    // A second gateway must not stack another handler.
+    await connectAgent('fd200000000000000000000000000002');
+    expect(process.listenerCount('SIGTERM')).toBe(before + 1);
+
+    const handler = process
+      .listeners('SIGTERM')
+      .find((listener) => listener.name === 'closeEdgeSessionsOnShutdown') as () => void;
+    handler();
+    expect(ws.close).toHaveBeenCalledWith(1001, 'controller shutting down');
+
+    // With nothing left open the handler stays quiet.
+    clearLiveSessionsForTesting();
+    handler();
+    expect(closeAllEdgeSessions()).toBe(0);
+  });
+
+  function fireShutdownSignal() {
+    const handler = process
+      .listeners('SIGTERM')
+      .find((listener) => listener.name === 'closeEdgeSessionsOnShutdown') as () => void;
+    handler();
+  }
+
+  function signedHello(nonce: string) {
+    const { privateKey, pubkeyBase64, keyId } = generateKeyPair();
+    const ts = Math.floor(Date.now() / 1000);
+    const record: AgentKeyRecord = {
+      keyId,
+      pubkey: pubkeyBase64,
+      label: 'test',
+      createdAt: new Date().toISOString(),
+      revokedAt: null,
+    };
+    const hello = buildHello(keyId, ts, nonce, signHello(privateKey, ts, nonce), {
+      agentId: `late-${nonce}`,
+      agentName: `late-${nonce}`,
+    });
+    return { record, hello };
+  }
+
+  test('refuses a new upgrade with 503 once shutdown has started', async () => {
+    await connectAgent('fd300000000000000000000000000001');
+    fireShutdownSignal();
+
+    const { gateway, mockWsServer } = createGateway(null);
+    const socket = createMockSocket();
+    gateway.handleUpgrade(
+      createRequest('/api/portwing/ws'),
+      socket as unknown as Socket,
+      Buffer.alloc(0),
+    );
+
+    expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('503'));
+    expect(mockWsServer.handleUpgrade).not.toHaveBeenCalled();
+  });
+
+  test('closes a socket whose upgrade completes after shutdown started', () => {
+    let finishUpgrade: ((ws: ReturnType<typeof createMockWs>) => void) | undefined;
+    const gateway = createPortwingWsGateway({
+      webSocketServer: {
+        handleUpgrade: (_request: unknown, _socket: unknown, _head: unknown, callback: any) => {
+          finishUpgrade = callback;
+        },
+      } as unknown as Parameters<typeof createPortwingWsGateway>[0]['webSocketServer'],
+      isRateLimited: () => false,
+      serverConfiguration: {},
+      getAgentKeys: persistedAgentKeys,
+    });
+    gateway.handleUpgrade(
+      createRequest('/api/portwing/ws'),
+      createMockSocket() as unknown as Socket,
+      Buffer.alloc(0),
+    );
+    expect(finishUpgrade).toBeDefined();
+
+    fireShutdownSignal();
+    const ws = createMockWs();
+    finishUpgrade?.(ws);
+
+    expect(ws.close).toHaveBeenCalledWith(1001, 'controller shutting down');
+    expect(ws.on).not.toHaveBeenCalledWith('message', expect.any(Function));
+  });
+
+  test('closes a handshake that finishes after shutdown started without welcoming it', async () => {
+    const { record, hello } = signedHello('fd400000000000000000000000000001');
+    let releaseSave: (() => void) | undefined;
+    mockSaveStore.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseSave = resolve;
+        }),
+    );
+    const { gateway, getUpgradedWs } = createGateway(record);
+    gateway.handleUpgrade(
+      createRequest('/api/portwing/ws'),
+      createMockSocket() as unknown as Socket,
+      Buffer.alloc(0),
+    );
+    const ws = getUpgradedWs()!;
+    sendMessageToGateway(ws, hello);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(releaseSave).toBeDefined();
+
+    // The sweep finds nothing: the session is not registered yet.
+    fireShutdownSignal();
+    expect(ws.close).not.toHaveBeenCalled();
+
+    releaseSave?.();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(ws.close).toHaveBeenCalledWith(1001, 'controller shutting down');
+    expect(ws.sentMessages.some((frame) => JSON.parse(frame).type === 'welcome')).toBe(false);
+    expect(closeAllEdgeSessions()).toBe(0);
+  });
+
+  test('accepts agents again after the shutdown state is reset', async () => {
+    createGateway(null);
+    fireShutdownSignal();
+    unregisterShutdownHandlersForTesting();
+    const ws = await connectAgent('fd500000000000000000000000000001');
+    expect((JSON.parse(ws.sentMessages[0]) as { type: string }).type).toBe('welcome');
   });
 });

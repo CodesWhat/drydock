@@ -15,8 +15,12 @@ import { getErrorMessage } from '../util/error.js';
 import { uuidv7 } from '../util/uuid.js';
 import type { AgentClient, AgentClientConfig } from './AgentClient.js';
 import {
+  AGENT_REQUEST_CANCELLED_CODE,
   AGENT_REQUEST_TIMEOUT_CODE,
+  AgentConnectionLostError,
+  AgentRequestCancelledError,
   AgentRequestTimeoutError,
+  AgentResponseTimeoutError,
 } from './AgentRequestTimeoutError.js';
 import {
   AGENT_RESPONSE_TOO_LARGE_CODE,
@@ -82,6 +86,10 @@ interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
   timer: ReturnType<typeof setTimeout>;
+  // True while a request body upload is still being written. The agent only
+  // acts once it has the whole body, so a disconnect before then is a plain
+  // failure rather than a "may have completed" one.
+  uploading?: boolean;
   // Stream accumulation fields (set by handleResponse / handleStream for stream: keys)
   statusCode?: number;
   headers?: Record<string, string>;
@@ -134,6 +142,12 @@ export interface EdgeRequestOptions {
    * `dd:request-timeout`.
    */
   timeoutMs?: number;
+  /**
+   * Abandons the request when aborted: the pending entry is dropped, the
+   * promise rejects with the abort reason, and `dd:cancel` (reason
+   * `client-abort`) is sent when the agent advertised it.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -240,6 +254,10 @@ export class EdgeAgentAdapter {
   // would re-execute cleanup (including the registry removal below) a second
   // time for what may by then be a totally different agent occupying this name.
   private disconnected = false;
+  // Set by shutdown(): the controller process is exiting, so onDisconnect()
+  // closes the session and rejects pending requests but skips the agent-removal,
+  // component-cleanup and agentDisconnected paths (a restart is not an outage).
+  private shuttingDown = false;
   // FIFO fallback for correlating dd:container_log_response /
   // dd:container_delete_response frames from a *legacy* portwing agent that does
   // not echo our requestId (Bug 4). A current portwing agent echoes the
@@ -413,6 +431,18 @@ export class EdgeAgentAdapter {
       // connection may already be closing
     }
     this.teardown(closeCode, errorCode);
+  }
+
+  /**
+   * Close this session because the controller is shutting down: send a
+   * going-away close frame and reject pending requests, without running the
+   * disconnect side effects (agent removal, component deregistration, the
+   * agentDisconnected audit/notification event). The agent drops every
+   * in-flight request with the connection, so no per-request dd:cancel is sent.
+   */
+  shutdown(): void {
+    this.shuttingDown = true;
+    this.teardown(1001, 'controller shutting down');
   }
 
   private onMessage(raw: unknown): Promise<void> {
@@ -1000,15 +1030,28 @@ export class EdgeAgentAdapter {
         streamPending.headers = data.headers as Record<string, string>;
       }
       // Reset the inactivity timer (O4) — initial response counts as activity
-      clearTimeout(streamPending.timer);
-      streamPending.timer = setTimeout(() => {
-        this.pendingRequests.delete(streamKey);
-        this.sendCancel(requestId);
-        streamPending.reject(
-          new Error(`Stream request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`),
-        );
-      }, REQUEST_TIMEOUT_MS);
+      this.armStreamInactivityTimer(requestId, streamPending);
     }
+  }
+
+  /**
+   * (Re)arm the inactivity timer of a pending stream request. A stream isn't
+   * bounded by the per-request hint: it only has to keep moving. An expired
+   * stream is abandoned on the agent too, so it stops pumping chunks nobody
+   * reads.
+   */
+  private armStreamInactivityTimer(requestId: string, pending: PendingRequest): void {
+    const streamKey = `stream:${requestId}`;
+    clearTimeout(pending.timer);
+    pending.timer = setTimeout(() => {
+      this.pendingRequests.delete(streamKey);
+      this.sendCancel(requestId, 'timeout');
+      pending.reject(
+        new AgentResponseTimeoutError(
+          `Stream request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`,
+        ),
+      );
+    }, REQUEST_TIMEOUT_MS);
   }
 
   private handleStream(data: Record<string, unknown>): void {
@@ -1039,7 +1082,8 @@ export class EdgeAgentAdapter {
       if (streamBytes > MAX_STREAM_RESPONSE_BYTES) {
         clearTimeout(pending.timer);
         this.pendingRequests.delete(streamKey);
-        this.sendCancel(requestId);
+        // The agent is still pumping chunks nobody reads: free its stream slot.
+        this.sendCancel(requestId, 'client-abort');
         pending.reject(
           new Error(
             `Stream response exceeded the ${MAX_STREAM_RESPONSE_BYTES}-byte response limit`,
@@ -1056,14 +1100,7 @@ export class EdgeAgentAdapter {
 
     // O4: reset the inactivity timer so a stream lasting >30s is not rejected
     // as long as chunks keep arriving within 30s of each other.
-    clearTimeout(pending.timer);
-    pending.timer = setTimeout(() => {
-      this.pendingRequests.delete(streamKey);
-      this.sendCancel(requestId);
-      pending.reject(
-        new Error(`Stream request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`),
-      );
-    }, REQUEST_TIMEOUT_MS);
+    this.armStreamInactivityTimer(requestId, pending);
   }
 
   private handleStreamEnd(data: Record<string, unknown>): void {
@@ -1080,6 +1117,12 @@ export class EdgeAgentAdapter {
     if (pending) {
       clearTimeout(pending.timer);
       this.pendingRequests.delete(`stream:${requestId}`);
+      if (data.reason === AGENT_REQUEST_CANCELLED_CODE) {
+        // The agent cancelled a stream we still track, so its body is a
+        // truncated prefix, not a finished response.
+        pending.reject(new AgentRequestCancelledError());
+        return;
+      }
       // O10: assemble accumulated chunks into a single body Buffer (O9 stashed
       // statusCode/headers on the pending entry from the initial response frame).
       const body =
@@ -1108,13 +1151,20 @@ export class EdgeAgentAdapter {
       clearTimeout(pending.timer);
       this.pendingRequests.delete(pendingKey);
       const message = typeof data.message === 'string' ? data.message : undefined;
-      pending.reject(
-        data.code === AGENT_RESPONSE_TOO_LARGE_CODE
-          ? new AgentResponseTooLargeError(message)
-          : data.code === AGENT_REQUEST_TIMEOUT_CODE
-            ? new AgentRequestTimeoutError(message)
-            : new Error(message ?? 'agent error'),
-      );
+      pending.reject(this.errorFromFrame(data.code, message));
+    }
+  }
+
+  private errorFromFrame(code: unknown, message: string | undefined): Error {
+    switch (code) {
+      case AGENT_RESPONSE_TOO_LARGE_CODE:
+        return new AgentResponseTooLargeError(message);
+      case AGENT_REQUEST_TIMEOUT_CODE:
+        return new AgentRequestTimeoutError(message);
+      case AGENT_REQUEST_CANCELLED_CODE:
+        return new AgentRequestCancelledError(message);
+      default:
+        return new Error(message ?? 'agent error');
     }
   }
 
@@ -1375,17 +1425,63 @@ export class EdgeAgentAdapter {
     return hintMs === undefined ? REQUEST_TIMEOUT_MS : controllerTimeoutForHint(hintMs);
   }
 
+  private static abortError(signal: AbortSignal): Error {
+    return signal.reason instanceof Error
+      ? signal.reason
+      : Object.assign(new Error('Request aborted'), { name: 'AbortError' });
+  }
+
+  /**
+   * Wire a caller's abort signal to one pending request. The returned
+   * resolve/reject detach the listener, so every path that settles the request
+   * (response, error frame, timeout, disconnect) also drops it. The abort handler
+   * itself drops the pending entry, tells the agent, and rejects with the reason.
+   */
+  private watchAbort(
+    requestId: string,
+    pendingKey: string,
+    signal: AbortSignal | undefined,
+    resolve: (value: unknown) => void,
+    reject: (reason: unknown) => void,
+  ): { resolve: (value: unknown) => void; reject: (reason: unknown) => void } {
+    if (!signal) {
+      return { resolve, reject };
+    }
+    const onAbort = () => {
+      const entry = this.pendingRequests.get(pendingKey);
+      if (!entry) {
+        return;
+      }
+      clearTimeout(entry.timer);
+      this.pendingRequests.delete(pendingKey);
+      this.sendCancel(requestId, 'client-abort');
+      entry.reject(EdgeAgentAdapter.abortError(signal));
+    };
+    const detach = () => signal.removeEventListener('abort', onAbort);
+    signal.addEventListener('abort', onAbort, { once: true });
+    return {
+      resolve: (value) => {
+        detach();
+        resolve(value);
+      },
+      reject: (reason) => {
+        detach();
+        reject(reason);
+      },
+    };
+  }
+
   /**
    * Tell the agent the controller gave up on a request so it frees the slot.
    * Never sent without the `dd:cancel` capability; a late frame for the dropped
    * id is ignored by the handlers because the pending entry is gone.
    */
-  private sendCancel(requestId: string): boolean {
+  private sendCancel(requestId: string, reason: 'timeout' | 'client-abort' = 'timeout'): boolean {
     if (!this.supportsCancel || this.disconnected) {
       return false;
     }
     try {
-      this.ws.send(JSON.stringify({ type: 'dd:cancel', data: { requestId, reason: 'timeout' } }));
+      this.ws.send(JSON.stringify({ type: 'dd:cancel', data: { requestId, reason } }));
       return true;
     } catch {
       return false;
@@ -1404,25 +1500,28 @@ export class EdgeAgentAdapter {
     path: string,
     headers?: Record<string, string>,
     body?: unknown,
+    options?: EdgeRequestOptions,
   ): Promise<unknown> {
     if (this.disconnected) return Promise.reject(new Error('connection closed'));
     if (Buffer.isBuffer(body)) {
-      return this.sendBodyRequest(method, path, headers, body, true);
+      return this.sendBodyRequest(method, path, headers, body, true, options);
     }
     if (this.pendingRequests.size >= MAX_PENDING_REQUESTS) {
       return Promise.reject(new Error('concurrent request limit reached'));
+    }
+    const signal = options?.signal;
+    if (signal?.aborted) {
+      return Promise.reject(EdgeAgentAdapter.abortError(signal));
     }
 
     const requestId = uuidv7();
     const pendingKey = `stream:${requestId}`;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pendingRequests.delete(pendingKey);
-        this.sendCancel(requestId);
-        reject(new Error(`Stream request ${requestId} timed out after ${REQUEST_TIMEOUT_MS}ms`));
-      }, REQUEST_TIMEOUT_MS);
-
-      this.pendingRequests.set(pendingKey, { resolve, reject, timer });
+      const settle = this.watchAbort(requestId, pendingKey, signal, resolve, reject);
+      // The inactivity timer below fills in `timer` before anything can read it.
+      const entry = { ...settle } as PendingRequest;
+      this.pendingRequests.set(pendingKey, entry);
+      this.armStreamInactivityTimer(requestId, entry);
 
       try {
         this.ws.send(
@@ -1432,9 +1531,9 @@ export class EdgeAgentAdapter {
           }),
         );
       } catch (err: unknown) {
-        clearTimeout(timer);
+        clearTimeout(entry.timer);
         this.pendingRequests.delete(pendingKey);
-        reject(err);
+        settle.reject(err);
       }
     });
   }
@@ -1473,17 +1572,25 @@ export class EdgeAgentAdapter {
       return Promise.reject(new Error('concurrent request limit reached'));
     }
 
+    const signal = options?.signal;
+    if (signal?.aborted) {
+      return Promise.reject(EdgeAgentAdapter.abortError(signal));
+    }
+
     const requestId = uuidv7();
     const hintMs = this.timeoutHint(options);
     const timeoutMs = this.timerMs(hintMs);
     return new Promise((resolve, reject) => {
+      const settle = this.watchAbort(requestId, requestId, signal, resolve, reject);
       const timer = setTimeout(() => {
         this.pendingRequests.delete(requestId);
-        this.sendCancel(requestId);
-        reject(new Error(`Request ${requestId} timed out after ${timeoutMs}ms`));
+        this.sendCancel(requestId, 'timeout');
+        settle.reject(
+          new AgentResponseTimeoutError(`Request ${requestId} timed out after ${timeoutMs}ms`),
+        );
       }, timeoutMs);
 
-      this.pendingRequests.set(requestId, { resolve, reject, timer });
+      this.pendingRequests.set(requestId, { ...settle, timer });
 
       try {
         this.ws.send(
@@ -1502,7 +1609,7 @@ export class EdgeAgentAdapter {
       } catch (err: unknown) {
         clearTimeout(timer);
         this.pendingRequests.delete(requestId);
-        reject(err);
+        settle.reject(err);
       }
     });
   }
@@ -1527,6 +1634,10 @@ export class EdgeAgentAdapter {
     ) {
       return Promise.reject(new Error('concurrent upload limit reached'));
     }
+    const signal = options?.signal;
+    if (signal?.aborted) {
+      return Promise.reject(EdgeAgentAdapter.abortError(signal));
+    }
     const requestId = uuidv7();
     const pendingKey = streaming ? `stream:${requestId}` : requestId;
     // Stream-classified routes are already unbounded on the agent; no hint.
@@ -1543,6 +1654,7 @@ export class EdgeAgentAdapter {
     };
     return new Promise((resolve, reject) => {
       const fail = (error: unknown, cancelSent = false) => {
+        signal?.removeEventListener('abort', onAbort);
         if (upload.body && !this.disconnected && !cancelSent) {
           try {
             this.ws.send(
@@ -1561,17 +1673,35 @@ export class EdgeAgentAdapter {
       const timer = setTimeout(() => {
         this.pendingRequests.delete(pendingKey);
         // dd:cancel is a strict superset of the upload-only request-cancelled.
-        const cancelSent = this.sendCancel(requestId);
-        fail(new Error(`Request ${requestId} timed out after ${timeoutMs}ms`), cancelSent);
+        const cancelSent = this.sendCancel(requestId, 'timeout');
+        fail(
+          new AgentResponseTimeoutError(`Request ${requestId} timed out after ${timeoutMs}ms`),
+          cancelSent,
+        );
       }, timeoutMs);
+      const onAbort = () => {
+        const entry = this.pendingRequests.get(pendingKey);
+        if (!entry) {
+          return;
+        }
+        // A stream response header swaps the entry's timer for its inactivity
+        // timer, so clear whichever one is current.
+        clearTimeout(entry.timer);
+        this.pendingRequests.delete(pendingKey);
+        const cancelSent = this.sendCancel(requestId, 'client-abort');
+        fail(EdgeAgentAdapter.abortError(signal as AbortSignal), cancelSent);
+      };
       this.pendingRequests.set(pendingKey, {
         timer,
+        uploading: true,
         resolve: (value) => {
+          signal?.removeEventListener('abort', onAbort);
           release();
           resolve(value);
         },
         reject: fail,
       });
+      signal?.addEventListener('abort', onAbort, { once: true });
       const sent = (error?: Error) => {
         if (!this.pendingRequests.has(pendingKey) || !upload.body) return;
         if (error) {
@@ -1596,7 +1726,11 @@ export class EdgeAgentAdapter {
         try {
           this.ws.send(JSON.stringify(frame), (error) => {
             if (terminal && !error) {
-              this.pendingRequests.get(pendingKey)?.timer.refresh();
+              const entry = this.pendingRequests.get(pendingKey);
+              if (entry) {
+                entry.timer.refresh();
+                entry.uploading = false;
+              }
               release();
               return;
             }
@@ -1757,10 +1891,18 @@ export class EdgeAgentAdapter {
       this.containerSyncWarnTimer = undefined;
     }
 
-    // Reject all pending requests
+    // Reject all pending requests. Every entry is registered immediately before
+    // its request frame is written (a failed write removes it again), so the
+    // agent has been sent the request and may have acted on it. Say that with
+    // the typed error so a stop/restart that finished isn't reported as an
+    // unreachable agent. Only an upload still sending its body never got the
+    // agent the whole request, and stays a plain error. Requests refused before
+    // sending (`disconnected` guards) never get an entry at all.
     for (const [requestId, pending] of this.pendingRequests.entries()) {
       clearTimeout(pending.timer);
-      pending.reject(new Error('connection closed'));
+      pending.reject(
+        pending.uploading ? new Error('connection closed') : new AgentConnectionLostError(),
+      );
       this.pendingRequests.delete(requestId);
     }
     this.containerRequestQueues.clear();
@@ -1784,6 +1926,10 @@ export class EdgeAgentAdapter {
     const wasConnected = this.connected;
     this.connected = false;
     this.client.isConnected = false;
+
+    if (this.shuttingDown) {
+      return;
+    }
 
     // Bug 3, leg 3: instance-checked removal. manager.removeAgent() matches
     // purely by name string and removes every registry entry with that name —

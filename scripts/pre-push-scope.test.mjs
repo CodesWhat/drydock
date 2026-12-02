@@ -79,10 +79,8 @@ test('classifyChangedFiles marks only workspaces that changed', () => {
   });
 });
 
-test('classifyChangedFiles runs the whole workspace for config and dependency changes', () => {
+test('classifyChangedFiles runs the whole workspace for test config changes', () => {
   for (const file of [
-    'package.json',
-    'package-lock.json',
     'vitest.config.ts',
     'vitest.coverage-provider.ts',
     'vite.config.ts',
@@ -94,8 +92,8 @@ test('classifyChangedFiles runs the whole workspace for config and dependency ch
     assert.equal(classifyChangedFiles([`ui/${file}`]).ui, 'full', file);
   }
   // full wins over related regardless of order.
-  assert.equal(classifyChangedFiles(['app/x.ts', 'app/package.json']).app, 'full');
-  assert.equal(classifyChangedFiles(['app/package.json', 'app/x.ts']).app, 'full');
+  assert.equal(classifyChangedFiles(['app/x.ts', 'app/vitest.config.ts']).app, 'full');
+  assert.equal(classifyChangedFiles(['app/vitest.config.ts', 'app/x.ts']).app, 'full');
   // Nested files with a config-like name are ordinary source.
   assert.equal(classifyChangedFiles(['app/sub/package.json']).app, 'related');
   // A workspace-looking prefix is not a workspace.
@@ -103,6 +101,32 @@ test('classifyChangedFiles runs the whole workspace for config and dependency ch
     app: 'none',
     ui: 'none',
   });
+});
+
+test('classifyChangedFiles leaves dependency manifests to CI', () => {
+  for (const workspace of ['app', 'ui']) {
+    const other = workspace === 'app' ? 'ui' : 'app';
+    for (const manifest of ['package.json', 'package-lock.json']) {
+      const expected = { app: 'none', ui: 'none' };
+      assert.deepEqual(classifyChangedFiles([`${workspace}/${manifest}`]), expected, manifest);
+    }
+    assert.deepEqual(
+      classifyChangedFiles([`${workspace}/package.json`, `${workspace}/package-lock.json`]),
+      { app: 'none', ui: 'none' },
+    );
+    // A source file beside the lockfile is an ordinary related run.
+    assert.equal(
+      classifyChangedFiles([`${workspace}/package-lock.json`, `${workspace}/x.ts`])[workspace],
+      'related',
+    );
+    assert.equal(
+      classifyChangedFiles([`${workspace}/package-lock.json`, `${workspace}/vitest.config.ts`])[
+        workspace
+      ],
+      'full',
+    );
+    assert.equal(classifyChangedFiles([`${workspace}/package-lock.json`])[other], 'none');
+  }
 });
 
 test('classifyChangedFiles maps repo-root files that app tests read to the app workspace', () => {
@@ -115,8 +139,8 @@ test('classifyChangedFiles maps repo-root files that app tests read to the app w
     assert.deepEqual(classifyChangedFiles([file]), { app: 'related', ui: 'none' }, file);
   }
   // Root inputs never downgrade a full run.
-  assert.equal(classifyChangedFiles(['Dockerfile', 'app/package.json']).app, 'full');
-  assert.equal(classifyChangedFiles(['app/package.json', 'Dockerfile']).app, 'full');
+  assert.equal(classifyChangedFiles(['Dockerfile', 'app/vitest.config.ts']).app, 'full');
+  assert.equal(classifyChangedFiles(['app/vitest.config.ts', 'Dockerfile']).app, 'full');
   // The ui vitest setup file is a rerun trigger for every test.
   assert.equal(classifyChangedFiles(['ui/tests/setup.ts']).ui, 'full');
 });
@@ -243,7 +267,7 @@ test('computeScope picks the newest origin/dev line when there is no upstream', 
 
 test('computeScope falls back to origin/main when no dev line exists', (t) => {
   const cwd = createRepo(t, { targetRefs: ['origin/main'] });
-  commitFile(cwd, 'app/package.json', '{}\n');
+  commitFile(cwd, 'app/vitest.config.ts', '{}\n');
   assert.deepEqual(computeScope({ cwd }), {
     base: git(cwd, 'rev-parse', 'origin/main'),
     app: 'full',
