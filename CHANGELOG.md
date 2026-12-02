@@ -11,6 +11,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Changed
 
 - The pre-push test step no longer runs a whole workspace suite for a `package.json` or `package-lock.json` change. A lockfile bump pulled both full suites into the hook, which can't finish inside its 10 minute timeout, and CI already runs them on every pull request. Manifests now add nothing to a workspace's mode, so a lockfile-only push skips the local tests and says CI covers it. Vitest and Vite config, tsconfig, biome and `tests/setup.ts` still run the whole suite.
+- `drydock.yml` now covers the stats sampling (`DD_STATS_INTERVAL`, `DD_STATS_HISTORY_SIZE`), icon cache and proxy (`DD_ICON_*`), audit retention (`DD_AUDIT_RETENTION_DAYS`) and GHCR pagination (`DD_GHCR_VERSIONS_MAX_PAGES`) settings. They read through the merged configuration map, so the YAML keys `stats.interval`, `audit.retention.days` and so on work with the same defaults, and the environment variables still do. These keys need a restart to change.
 
 ## [1.9.0-rc.4] - 2026-11-30
 
