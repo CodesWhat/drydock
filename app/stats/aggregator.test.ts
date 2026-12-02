@@ -1,3 +1,4 @@
+import { ddEnvVars } from '../configuration/index.js';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Container } from '../model/container.js';
 import { createContainerStatsAggregator } from './aggregator.js';
@@ -638,8 +639,8 @@ describe('stats/aggregator', () => {
   });
 
   test('uses default intervalSeconds from getStatsIntervalSeconds() when not provided', () => {
-    const prev = process.env.DD_STATS_INTERVAL;
-    process.env.DD_STATS_INTERVAL = '30';
+    const prev = ddEnvVars.DD_STATS_INTERVAL;
+    ddEnvVars.DD_STATS_INTERVAL = '30';
 
     try {
       const setIntervalFn = vi.fn(() => 1 as unknown as ReturnType<typeof globalThis.setInterval>);
@@ -654,9 +655,9 @@ describe('stats/aggregator', () => {
       aggregator.stop();
     } finally {
       if (prev === undefined) {
-        delete process.env.DD_STATS_INTERVAL;
+        delete ddEnvVars.DD_STATS_INTERVAL;
       } else {
-        process.env.DD_STATS_INTERVAL = prev;
+        ddEnvVars.DD_STATS_INTERVAL = prev;
       }
     }
   });

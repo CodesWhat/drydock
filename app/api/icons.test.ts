@@ -1,3 +1,4 @@
+import { ddEnvVars } from '../configuration/index.js';
 import path from 'node:path';
 
 const {
@@ -95,7 +96,7 @@ vi.mock('./rate-limit-key.js', () => ({
   isIdentityAwareRateLimitKeyingEnabled: mockIsIdentityAwareRateLimitKeyingEnabled,
 }));
 
-import { ICON_CACHE_ENFORCEMENT_INTERVAL_MS } from './icons/settings.js';
+import { getIconCacheEnforcementIntervalMs } from './icons/settings.js';
 import { enforceIconCacheLimits, resetIconCacheEnforcementStateForTests } from './icons/storage.js';
 import * as iconsRouter from './icons.js';
 
@@ -697,7 +698,7 @@ describe('Icons Router', () => {
         return { mtimeMs: Date.now(), size: 1024, isFile: () => true };
       });
 
-      nowSpy.mockReturnValue(baseTimeMs + ICON_CACHE_ENFORCEMENT_INTERVAL_MS + 1);
+      nowSpy.mockReturnValue(baseTimeMs + getIconCacheEnforcementIntervalMs() + 1);
       await enforceIconCacheLimits();
 
       expect(mockUnlink).toHaveBeenCalledWith('/store/icons/simple/stale.svg');
@@ -1393,8 +1394,8 @@ describe('Icons Router', () => {
   });
 
   test('should release in-flight dedupe lock when fetch hangs', async () => {
-    const previousTimeout = process.env.DD_ICON_IN_FLIGHT_TIMEOUT_MS;
-    process.env.DD_ICON_IN_FLIGHT_TIMEOUT_MS = '20';
+    const previousTimeout = ddEnvVars.DD_ICON_IN_FLIGHT_TIMEOUT_MS;
+    ddEnvVars.DD_ICON_IN_FLIGHT_TIMEOUT_MS = '20';
     try {
       mockAccess.mockRejectedValue(new Error('not found'));
       mockAxiosGet.mockImplementation(() => new Promise(() => {}));
@@ -1423,9 +1424,9 @@ describe('Icons Router', () => {
       );
     } finally {
       if (previousTimeout === undefined) {
-        delete process.env.DD_ICON_IN_FLIGHT_TIMEOUT_MS;
+        delete ddEnvVars.DD_ICON_IN_FLIGHT_TIMEOUT_MS;
       } else {
-        process.env.DD_ICON_IN_FLIGHT_TIMEOUT_MS = previousTimeout;
+        ddEnvVars.DD_ICON_IN_FLIGHT_TIMEOUT_MS = previousTimeout;
       }
     }
   });

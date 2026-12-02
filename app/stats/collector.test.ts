@@ -1,3 +1,4 @@
+import { ddEnvVars } from '../configuration/index.js';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { createContainerStatsCollector } from './collector.js';
 
@@ -1495,10 +1496,10 @@ describe('stats/collector', () => {
   });
 
   test('uses default configuration fallbacks and avoids duplicate start while pending', async () => {
-    const previousInterval = process.env.DD_STATS_INTERVAL;
-    const previousHistory = process.env.DD_STATS_HISTORY_SIZE;
-    process.env.DD_STATS_INTERVAL = '2';
-    process.env.DD_STATS_HISTORY_SIZE = '4';
+    const previousInterval = ddEnvVars.DD_STATS_INTERVAL;
+    const previousHistory = ddEnvVars.DD_STATS_HISTORY_SIZE;
+    ddEnvVars.DD_STATS_INTERVAL = '2';
+    ddEnvVars.DD_STATS_HISTORY_SIZE = '4';
 
     try {
       const stream = createMockStatsStream();
@@ -1544,14 +1545,14 @@ describe('stats/collector', () => {
       releaseTwo();
     } finally {
       if (previousInterval === undefined) {
-        delete process.env.DD_STATS_INTERVAL;
+        delete ddEnvVars.DD_STATS_INTERVAL;
       } else {
-        process.env.DD_STATS_INTERVAL = previousInterval;
+        ddEnvVars.DD_STATS_INTERVAL = previousInterval;
       }
       if (previousHistory === undefined) {
-        delete process.env.DD_STATS_HISTORY_SIZE;
+        delete ddEnvVars.DD_STATS_HISTORY_SIZE;
       } else {
-        process.env.DD_STATS_HISTORY_SIZE = previousHistory;
+        ddEnvVars.DD_STATS_HISTORY_SIZE = previousHistory;
       }
     }
   });
