@@ -321,7 +321,9 @@ volumes:
 </Tab>
 </Tabs>
 
-**Docs:** [Signature verification reference](/docs/configuration/security#signature-verification-cosign)
+If your containers come from different publishers, one global key or identity can't verify them all. Give each container its own policy with labels, for example `dd.security.cosign.identity-regexp` for a keyless signer or `dd.security.cosign.key` for a key kept under `DD_SECURITY_COSIGN_KEYSDIR`, and use `dd.security.cosign=off` for a container you don't want verified. `DD_SECURITY_COSIGN_UNCONFIGURED=warn` stops containers with no policy from blocking updates while you roll labels out. Labels baked into an image are ignored, so only labels you set count.
+
+**Docs:** [Signature verification reference](/docs/configuration/security#signature-verification-cosign) and [per-container trust policy](/docs/configuration/security#per-container-trust-policy)
 
 </Step>
 <Step>
