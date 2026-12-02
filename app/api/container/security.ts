@@ -1,5 +1,9 @@
 import type { Request, Response } from 'express';
-import type { SecurityConfiguration, SecuritySbomFormat } from '../../configuration/index.js';
+import {
+  getCosignTrustPolicyConfiguration,
+  type SecurityConfiguration,
+  type SecuritySbomFormat,
+} from '../../configuration/index.js';
 import type { SecurityScanCycleCompleteEventPayload } from '../../event/index.js';
 import {
   type Container,
@@ -7,6 +11,11 @@ import {
   hasCandidateIdentityChanged,
   hasRawUpdate,
 } from '../../model/container.js';
+import {
+  type CosignPolicyDecision,
+  type CosignTrustMaterial,
+  resolveCosignPolicy,
+} from '../../security/cosign-policy.js';
 import { isImmutableDigest } from '../../security/digest.js';
 import { isSecurityFastLaneEnabled } from '../../security/fast-lane.js';
 import {
@@ -64,7 +73,13 @@ interface SecurityHandlerDependencies {
   verifyImageSignature: (options: {
     image: string;
     auth?: RegistryAuth;
+    cosign?: CosignTrustMaterial;
   }) => Promise<ContainerSignatureVerification>;
+  /**
+   * Resolves the per-container cosign trust policy. Without it the labels are
+   * ignored (the image they came from can't be inspected), failing closed.
+   */
+  resolveCosignPolicy?: (container: Container) => Promise<CosignPolicyDecision>;
   emitSecurityAlert: (payload: SecurityAlertPayload) => Promise<void>;
   emitSecurityScanCycleComplete: (payload: SecurityScanCycleCompleteEventPayload) => Promise<void>;
   fullName: (container: Container) => string;
@@ -83,6 +98,7 @@ interface SecurityHandlerDependencies {
   getTrivyDatabaseStatus?: () => Promise<TrivyDatabaseStatus | undefined>;
   log: {
     info: (message: string) => void;
+    warn: (message: string) => void;
   };
 }
 
@@ -92,10 +108,74 @@ const GENERIC_SCAN_ERROR_MESSAGE = 'Security scan failed';
 
 type ResolvedSecurityHandlerContext = Omit<
   SecurityHandlerDependencies,
-  'getTrivyDatabaseStatus'
+  'getTrivyDatabaseStatus' | 'resolveCosignPolicy'
 > & {
   getTrivyDatabaseStatus: () => Promise<TrivyDatabaseStatus | undefined>;
+  resolveCosignPolicy: (container: Container) => Promise<CosignPolicyDecision>;
 };
+
+export function createDefaultCosignPolicyResolver(
+  getSecurityConfiguration: () => SecurityConfiguration,
+  readRunningImageLabels: (container: Container) => Promise<Record<string, string> | undefined> = async () =>
+    undefined,
+): (container: Container) => Promise<CosignPolicyDecision> {
+  return async (container) => {
+    const cosign = getSecurityConfiguration().signature.cosign;
+    return resolveCosignPolicy({
+      containerName: container.name,
+      containerLabels: container.labels,
+      readImageLabels: () => readRunningImageLabels(container),
+      global: {
+        key: cosign?.key ?? '',
+        identity: cosign?.identity ?? '',
+        issuer: cosign?.issuer ?? '',
+      },
+      policy: getCosignTrustPolicyConfiguration(),
+    });
+  };
+}
+
+function buildSignatureErrorResult(image: string, error: string): ContainerSignatureVerification {
+  return {
+    verifier: 'cosign',
+    image,
+    verifiedAt: new Date().toISOString(),
+    status: 'error',
+    keyless: true,
+    signatures: 0,
+    error,
+  };
+}
+
+/**
+ * Verify one image against the container's cosign trust policy. Resolves
+ * undefined when the policy skips verification, so the caller clears the slot.
+ */
+async function verifyImageSignatureWithPolicy(options: {
+  context: ResolvedSecurityHandlerContext;
+  container: Container;
+  image: string;
+  auth: RegistryAuth | undefined;
+}): Promise<ContainerSignatureVerification | undefined> {
+  const { context, container, image, auth } = options;
+  let decision: CosignPolicyDecision;
+  try {
+    decision = await context.resolveCosignPolicy(container);
+  } catch (error: unknown) {
+    decision = { action: 'error', error: context.getErrorMessage(error), warnings: [] };
+  }
+  decision.warnings.forEach((warning) => {
+    context.log.warn(warning);
+  });
+  if (decision.action === 'skip') {
+    context.log.info(`Signature verification skipped: ${decision.details}`);
+    return undefined;
+  }
+  if (decision.action === 'error') {
+    return buildSignatureErrorResult(image, decision.error);
+  }
+  return context.verifyImageSignature({ image, auth, cosign: decision.material });
+}
 
 interface OnDemandScanState {
   inFlightOnDemandScans: number;
@@ -357,8 +437,12 @@ async function scanCurrentImage(options: {
   }
 
   if (securityConfiguration.signature.verify) {
-    const signatureResult = await context.verifyImageSignature({ image: scanImage, auth });
-    securityPatch.signature = signatureResult;
+    securityPatch.signature = await verifyImageSignatureWithPolicy({
+      context,
+      container,
+      image: scanImage,
+      auth,
+    });
   }
 
   if (securityConfiguration.sbom.enabled) {
@@ -412,11 +496,12 @@ async function scanUpdateImage(options: {
         : updateScanResult;
 
       if (securityConfiguration.signature.verify) {
-        const updateSignatureResult = await context.verifyImageSignature({
+        securityPatch.updateSignature = await verifyImageSignatureWithPolicy({
+          context,
+          container,
           image: updateImage,
           auth,
         });
-        securityPatch.updateSignature = updateSignatureResult;
       }
 
       if (securityConfiguration.sbom.enabled) {
@@ -594,6 +679,9 @@ export function createSecurityHandlers(dependencies: SecurityHandlerDependencies
   const context: ResolvedSecurityHandlerContext = {
     ...dependencies,
     getTrivyDatabaseStatus: dependencies.getTrivyDatabaseStatus ?? getTrivyDatabaseStatusDefault,
+    resolveCosignPolicy:
+      dependencies.resolveCosignPolicy ??
+      createDefaultCosignPolicyResolver(dependencies.getSecurityConfiguration),
   };
   const scanState: OnDemandScanState = {
     inFlightOnDemandScans: 0,
