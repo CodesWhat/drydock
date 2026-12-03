@@ -70,9 +70,9 @@ describe('release-proof-cache', () => {
       expect(getCachedReleaseProofDigest('k', 'sha256:b', 1)).toBeUndefined();
     });
 
-    test('reuses a tag whose cached digest equals a new target', () => {
+    test('does not reuse a tag whose cached digest equals a new target it was not checked for', () => {
       rememberReleaseProofDigest('k', 'sha256:b', 'sha256:a', 0);
-      expect(getCachedReleaseProofDigest('k', 'sha256:b', 1)).toBe('sha256:b');
+      expect(getCachedReleaseProofDigest('k', 'sha256:b', 1)).toBeUndefined();
     });
   });
 

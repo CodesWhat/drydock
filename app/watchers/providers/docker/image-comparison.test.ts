@@ -2834,7 +2834,7 @@ describe('image-comparison', () => {
       expect(moved.releaseMaturity?.version).toBe('2.0.3');
     });
 
-    test('a changed alias digest reuses a tag whose cached digest equals the new target', async () => {
+    test('a changed alias digest refetches a tag whose cached digest equals the new target', async () => {
       let alias = 'sha256:remote';
       const { lookup, current } = setup(['2', '2.0.0', '2.0.1', '2.0.2', '2.0.3']);
       lookup.mockImplementation(async (image) => ({
@@ -2850,7 +2850,7 @@ describe('image-comparison', () => {
       alias = 'sha256:b';
       lookup.mockClear();
       const moved = await findNewVersion(current as never, quietLog());
-      expect(proofCalls(lookup)).toHaveLength(0);
+      expect(proofCalls(lookup).length).toBeGreaterThan(0);
       expect(moved.releaseMaturity?.version).toBe('2.0.3');
     });
 

@@ -39,10 +39,10 @@ export function buildReleaseProofCacheKey(parts: ReleaseProofCacheKeyParts): str
 }
 
 /**
- * A hit needs a live entry whose digest is the target, or that was checked
- * against this same target. A non-matching digest recorded for an older alias
- * digest is stale once the alias moves, because floating version tags move
- * together with the alias.
+ * A hit needs a live entry that was checked against this same alias digest.
+ * Once the alias moves, every proof recorded for the old digest is stale: the
+ * version tag may have moved with it, even when the cached digest happens to
+ * equal the new alias digest.
  */
 export function getCachedReleaseProofDigest(
   key: string,
@@ -55,7 +55,7 @@ export function getCachedReleaseProofDigest(
     cache.delete(key);
     return undefined;
   }
-  if (entry.digest === targetDigest || entry.checkedFor === targetDigest) {
+  if (entry.checkedFor === targetDigest) {
     return entry.digest;
   }
   return undefined;
