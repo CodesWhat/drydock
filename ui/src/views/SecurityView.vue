@@ -1050,6 +1050,7 @@ onUnmounted(() => {
             :scanner-ready="scannerReady && !scanRecoveryNeeded"
             :scan-progress="scanProgress"
             :boxed="false"
+            :can-scan="canScanAll"
             @clear-filters="clearSecFilters"
             @scan-now="scanAllContainers"
           />

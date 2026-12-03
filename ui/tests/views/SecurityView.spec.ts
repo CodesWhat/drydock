@@ -187,6 +187,7 @@ const stubs: Record<string, any> = {
       'scanning',
       'runtimeLoading',
       'scannerReady',
+      'canScan',
       'scanProgress',
       'boxed',
     ],
@@ -2713,6 +2714,19 @@ describe('SecurityView', () => {
         scanAll,
       );
       expect(wrapper.find('.app-icon-button-stub[aria-label="Warm trivy"]').exists()).toBe(assetOp);
+    });
+
+    it.each([
+      ['viewer', false],
+      ['operator', true],
+      ['admin', true],
+    ] as const)('as %s: empty state scan permission %s', async (role, canScan) => {
+      actAs(role);
+      const wrapper = await mountCompact();
+
+      const emptyState = wrapper.findComponent(stubs.SecurityEmptyState as ComponentOptions<any>);
+      expect(emptyState.exists()).toBe(true);
+      expect(emptyState.props('canScan')).toBe(canScan);
     });
 
     it.each([
