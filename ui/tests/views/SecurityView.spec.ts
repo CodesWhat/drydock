@@ -2666,8 +2666,8 @@ describe('SecurityView', () => {
       return wrapper;
     }
 
-    async function mountCards() {
-      preferences.views.security.mode = 'cards';
+    async function mountUpdateRow(mode: 'cards' | 'table') {
+      preferences.views.security.mode = mode;
       mockContainers([
         makeContainer({
           id: 'c1',
@@ -2695,7 +2695,10 @@ describe('SecurityView', () => {
           server: 'Local',
         },
       ]);
-      const wrapper = factory(securityCardStubs([]));
+      const wrapper = factory({
+        ...securityCardStubs(),
+        ...(mode === 'table' ? { DataTable: securityLinkTableStub } : {}),
+      });
       await vi.waitFor(() => expect(mockGetSecurityVulnerabilityOverview).toHaveBeenCalledOnce());
       await vi.waitFor(() => expect(mockGetAllContainers).toHaveBeenCalledOnce());
       await flushPromises();
@@ -2729,15 +2732,21 @@ describe('SecurityView', () => {
       expect(emptyState.props('canScan')).toBe(canScan);
     });
 
-    it.each([
-      ['viewer', false],
-      ['operator', true],
-      ['admin', true],
-    ] as const)('as %s: card update button %s', async (role, updateButton) => {
-      actAs(role);
-      const wrapper = await mountCards();
+    describe.each([
+      ['cards', 'security-card-update-btn', 'security-card-containers-link'],
+      ['table', 'security-update-btn', 'security-containers-link'],
+    ] as const)('%s update actions', (mode, button, link) => {
+      it.each([
+        ['viewer', false],
+        ['operator', true],
+        ['admin', true],
+      ] as const)('as %s: update button %s', async (role, updateButton) => {
+        actAs(role);
+        const wrapper = await mountUpdateRow(mode);
 
-      expect(wrapper.find('[data-test="security-card-update-btn"]').exists()).toBe(updateButton);
+        expect(wrapper.find(`[data-test="${link}"]`).exists()).toBe(true);
+        expect(wrapper.find(`[data-test="${button}"]`).exists()).toBe(updateButton);
+      });
     });
   });
 
