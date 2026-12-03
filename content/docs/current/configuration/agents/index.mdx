@@ -546,6 +546,10 @@ When no response arrives in time, or the connection to the agent drops after the
 
 Edge agents that advertise `dd:cancel` also stop work the controller gave up on. When the Docker client abandons a request (an aborted `wait`, for example), Drydock sends `dd:cancel` for it. When the controller shuts down it closes every Edge socket with a going-away code instead of cancelling each request, because the closed connection cancels them anyway. This is not an agent disconnect: it writes no `agent-disconnect` audit entry and sends no disconnect notification. Agents reconnect on their normal retry delay.
 
+### Approved digests on agents
+
+An approval from the queue is held to the image digest that was approved. On a watcher with controller Docker transport (Portwing's Docker updates), Drydock pulls and checks the digest itself, so nothing is needed from the agent. An agent that runs updates itself has to enforce it: one that advertises `dd:update-digest` gets the digest with the update and refuses the install if it pulls anything else. Any other agent, including a Drydock agent, answers the approval with `409` and nothing is sent. Upgrade the agent to approve digest-bound updates there. See [Portwing API](/docs/api/portwing#digest-bound-updates-ddupdate-digest).
+
 ### Container list payload
 
 When the controller proxies an update to an agent, it posts to the agent-local `POST /api/triggers/{type}/{name}` route (or `…/batch` for batch updates). Agent-local routes are intentionally unversioned and authenticated with `X-Dd-Agent-Secret`; controller API clients should continue to use the canonical `/api/v1/*` routes. For single-update calls on `docker` and `dockercompose` triggers the controller sends only `{ id, name }` (plus an `operationId` when one is in flight) rather than the full container object, which prevents HTTP 413 errors where full payloads exceeded the agent's 256 KB body cap. Batch update calls (`…/batch`) still send the full container per item, so a very large fleet updated in one batch can still approach that cap.
