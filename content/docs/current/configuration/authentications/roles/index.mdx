@@ -59,9 +59,31 @@ environment:
 
 `DEFAULTROLE` is `admin`, `operator`, `viewer` or `none`; `none` refuses the login of anyone who matches no group. The full rules are on the [OIDC page](/docs/configuration/authentications/oidc#roles-from-groups).
 
+### Database users
+
+Users created in **Settings > Users** hold a role you pick when you create them, and an admin can change it later. See [Managing users](#managing-users).
+
 ### API keys
 
 API keys don't have a role. A key's [scopes](/docs/configuration/authentications/api-keys#scopes) are its authority, and only an `admin` can create one.
+
+## Managing users
+
+Admins manage sign-in accounts in **Settings > Users**. The tab lists every account that can sign in with a username and password, and only an `admin` sees it. Operators and viewers don't get the tab, and the API refuses them too.
+
+There are two kinds of user:
+
+- **Environment users** come from `DD_AUTH_BASIC_*` variables. They show up with an *Environment* badge and are read-only in the UI. Change them in your compose file and restart.
+- **Database users** are created in the UI (or the [users API](/docs/api/users)) and stored in Drydock. Admins can create them, change their role, disable or enable them, reset their password and delete them. Disabling, a password reset and deleting end that user's open sessions.
+
+A username is 1 to 64 characters from letters, digits and `. _ @ -`. A password is 12 to 1024 characters and can't contain a colon, because the Basic header can't carry one. If an environment user has the same name as a database user, the environment user wins and the database account is marked *Shadowed*.
+
+Two guards stop an admin from locking the instance out:
+
+- **You can't change your own account.** Disabling, demoting or deleting the account you're signed in with is refused.
+- **The last admin stays.** A change that would leave nothing granting `admin` (no enabled database admin, no Basic admin, no OIDC or anonymous admin) is refused.
+
+Managing users needs a signed-in session. API keys, anonymous access and a session that signed in with a recovery code are refused, so a key can't mint a login that outlives it. The full route list is in the [users API reference](/docs/api/users).
 
 ## How it's checked
 
