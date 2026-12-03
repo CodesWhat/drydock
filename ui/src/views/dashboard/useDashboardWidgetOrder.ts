@@ -267,6 +267,8 @@ export function useDashboardWidgetOrder() {
   }
 
   function toggleWidgetVisibility(widgetId: DashboardWidgetId) {
+    // Write any queued resize first so its timer can't overwrite the repack below.
+    flushPendingLayoutPersist();
     const index = hiddenWidgets.value.indexOf(widgetId);
     if (index >= 0) {
       syncing = true;

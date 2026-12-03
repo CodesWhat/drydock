@@ -91,6 +91,8 @@ function settle(
     ...rest.filter((item) => item.i === placeLastId),
   ];
   for (const item of ordered) {
+    // A restored widget searches from the top so it can take a free slot above its saved row.
+    if (item.i === placeLastId) item.y = 0;
     while (placed.some((existing) => itemsOverlap(existing, item))) {
       item.y += 1;
     }
@@ -125,7 +127,7 @@ export function packDashboardLayout(
   const columnCount = normalizeColumns(columns);
   const { visible, hidden } = splitHidden(layout, options);
   if (columnCount === 1) {
-    return [...stackFullWidth(visible), ...hidden];
+    return [...stackFullWidth(readingOrder(visible)), ...hidden];
   }
   return [...settle(visible, columnCount, [], options?.placeLastId), ...hidden];
 }
@@ -138,7 +140,10 @@ export function reorderDashboardLayout(
   options?: DashboardGridOptions,
 ): WidgetLayoutItem[] {
   const columnCount = normalizeColumns(columns);
-  const { visible, hidden } = splitHidden(layout, options);
+  const split = splitHidden(layout, options);
+  const { hidden } = split;
+  // Hydrated layouts come back in global widget order, so a single column reads the saved rows first.
+  const visible = columnCount === 1 ? readingOrder(split.visible) : split.visible;
   const sourceIndex = visible.findIndex((item) => item.i === sourceId);
   const targetIndex = visible.findIndex((item) => item.i === targetId);
   if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) {
@@ -204,7 +209,7 @@ export function resizeDashboardLayout(
   };
 
   if (columnCount === 1) {
-    return [...stackFullWidth(visible), ...hidden];
+    return [...stackFullWidth(readingOrder(visible)), ...hidden];
   }
   return [...settle(visible, columnCount, [widgetId]), ...hidden];
 }

@@ -529,6 +529,33 @@ describe('useDashboardWidgetOrder', () => {
     vi.useRealTimers();
   });
 
+  it('flushes a pending layout save before changing widget visibility', async () => {
+    vi.useFakeTimers();
+    preferences.dashboard.hiddenWidgets = ['host-status'];
+    const { state } = await mountWidgetOrderComposable();
+
+    const updated = state.layout.value.map((item) => ({ ...item }));
+    updated[0] = { ...updated[0], x: 99 };
+    state.layout.value = updated;
+    await nextTick();
+
+    const hiddenId = 'host-status' as const;
+    state.toggleWidgetVisibility(hiddenId);
+    vi.advanceTimersByTime(300);
+    await nextTick();
+
+    expect(state.isWidgetVisible(hiddenId)).toBe(true);
+    const geometry = (
+      items: readonly { i: string; x: number; y: number; w: number; h: number }[],
+    ) =>
+      items.map(({ i, x, y, w, h }) => ({ i, x, y, w, h })).sort((a, b) => a.i.localeCompare(b.i));
+    expect(geometry(preferences.dashboard.gridLayouts.lg ?? [])).toEqual(
+      geometry(state.layout.value),
+    );
+
+    vi.useRealTimers();
+  });
+
   it('reuses unchanged breakpoint layouts in responsiveLayouts when persisting current breakpoint changes', async () => {
     vi.useFakeTimers();
     const mobileLayout = DASHBOARD_WIDGET_IDS.map((id, index) => ({

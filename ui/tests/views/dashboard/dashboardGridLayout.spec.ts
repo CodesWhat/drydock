@@ -179,6 +179,48 @@ describe('dashboardGridLayout', () => {
       expect(pos(result.get('recent-updates'))).toEqual({ x: 6, y: 0 });
     });
 
+    it('restores a hidden widget into a free slot above its saved row', () => {
+      const layout: WidgetLayoutItem[] = [
+        { i: 'stat-containers', x: 0, y: 0, w: 6, h: 3 },
+        { i: 'recent-updates', x: 6, y: 0, w: 6, h: 6 },
+        { i: 'host-status', x: 0, y: 6, w: 6, h: 3 },
+      ];
+      const result = byId(
+        packDashboardLayout(layout, 12, { hiddenIds: [], placeLastId: 'host-status' }),
+      );
+      expect(pos(result.get('host-status'))).toEqual({ x: 0, y: 3 });
+      expect(pos(result.get('stat-containers'))).toEqual({ x: 0, y: 0 });
+      expect(pos(result.get('recent-updates'))).toEqual({ x: 6, y: 0 });
+    });
+
+    it('keeps the saved single-column order when another widget is hidden', () => {
+      const layout: WidgetLayoutItem[] = [
+        { i: 'stat-containers', x: 0, y: 3, w: 1, h: 3 },
+        { i: 'stat-security', x: 0, y: 0, w: 1, h: 3 },
+        { i: 'stat-updates', x: 0, y: 6, w: 1, h: 3 },
+      ];
+      const packed = packDashboardLayout(layout, 1, { hiddenIds: ['stat-updates'] });
+      expect(packed.map(({ i, y }) => ({ i, y }))).toEqual([
+        { i: 'stat-security', y: 0 },
+        { i: 'stat-containers', y: 3 },
+        { i: 'stat-updates', y: 6 },
+      ]);
+    });
+
+    it('reorders a single column by the saved rows, not the incoming array order', () => {
+      const layout: WidgetLayoutItem[] = [
+        { i: 'stat-containers', x: 0, y: 3, w: 1, h: 3 },
+        { i: 'stat-security', x: 0, y: 0, w: 1, h: 3 },
+        { i: 'stat-updates', x: 0, y: 6, w: 1, h: 3 },
+      ];
+      const reordered = reorderDashboardLayout(layout, 'stat-updates', 'stat-security', 1);
+      expect(reordered.map(({ i, y }) => ({ i, y }))).toEqual([
+        { i: 'stat-updates', y: 0 },
+        { i: 'stat-security', y: 3 },
+        { i: 'stat-containers', y: 6 },
+      ]);
+    });
+
     it('keeps x and y on resize and never exceeds the column count', () => {
       const bounds = { minW: 2, minH: 2, maxW: 12, maxH: 12 };
       const result = byId(resizeDashboardLayout(row, 'stat-updates', 8, 4, 12, bounds));
