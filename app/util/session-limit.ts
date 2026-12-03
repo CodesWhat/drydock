@@ -487,6 +487,7 @@ export async function destroyOtherSubjectSessions({
  * signed in through the same provider. An OIDC session carries no revocation
  * marker, so the rows going is the whole revocation, and a failed delete
  * rejects so the caller can say so rather than claim the sessions are gone.
+ * The rejection carries `destroyed`, the rows that were deleted before it.
  * Streams close first, as for a local subject.
  */
 export async function destroyOtherOidcSessions({
@@ -513,10 +514,23 @@ export async function destroyOtherOidcSessions({
     }
   });
   closeStreamsForRevokedSessions(doomed.map((session) => session.sid));
-  await Promise.all(doomed.map((session) => destroyStoredSession(sessionStore, session.sid)));
+  const results = await Promise.allSettled(
+    doomed.map((session) => destroyStoredSession(sessionStore, session.sid)),
+  );
+  const destroyed = doomed.filter((_session, position) => results[position].status === 'fulfilled');
   const index = getCachedUsernameSessionIndex(sessionStore);
   if (index !== undefined) {
-    removeDestroyedSessionsFromIndex(index, username, doomed);
+    removeDestroyedSessionsFromIndex(index, username, destroyed);
+  }
+  const failure = results.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  );
+  if (failure !== undefined) {
+    // The rows that did go stay gone, so the caller needs their count to audit.
+    const reason: unknown = failure.reason;
+    throw Object.assign(reason instanceof Error ? reason : new Error(String(reason)), {
+      destroyed: destroyed.length,
+    });
   }
   return doomed.length;
 }

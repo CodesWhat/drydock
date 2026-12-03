@@ -360,7 +360,7 @@ describe('Auth Router', () => {
     }
 
     test('should call next when a principal is already present', async () => {
-      const req = { principal: { kind: 'session', username: 'john' } };
+      const req = { principal: { kind: 'session', username: 'john', identity: BASIC_IDENTITY } };
       const res = {};
       const next = vi.fn();
 
@@ -2148,7 +2148,7 @@ describe('Auth Router', () => {
     test('getAuthStrategiesTombstone should return the same 410 body for an authenticated caller', () => {
       const handler = getRouteHandler('get', '/strategies');
       const res = createResponse();
-      handler({ principal: { kind: 'session', username: 'john' } }, res);
+      handler({ principal: { kind: 'session', username: 'john', identity: BASIC_IDENTITY } }, res);
 
       expect(res.status).toHaveBeenCalledWith(410);
       expect(res.json).toHaveBeenCalledWith({
@@ -2160,10 +2160,21 @@ describe('Auth Router', () => {
       });
     });
 
-    test('getUser should return the principal username when present', () => {
+    test('getUser withholds sessionLogin from a session without an identity', () => {
       const handler = getRouteHandler('get', '/user');
       const res = createResponse();
       handler({ principal: { kind: 'session', username: 'john' } }, res);
+      expect(res.json).toHaveBeenCalledWith({
+        username: 'john',
+        role: 'admin',
+        scopes: ROLE_SCOPES.admin,
+      });
+    });
+
+    test('getUser should return the principal username when present', () => {
+      const handler = getRouteHandler('get', '/user');
+      const res = createResponse();
+      handler({ principal: { kind: 'session', username: 'john', identity: BASIC_IDENTITY } }, res);
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.json).toHaveBeenCalledWith({
         username: 'john',
@@ -2184,7 +2195,7 @@ describe('Auth Router', () => {
     test('getUser should set no-store cache headers', () => {
       const handler = getRouteHandler('get', '/user');
       const res = createResponse();
-      handler({ principal: { kind: 'session', username: 'john' } }, res);
+      handler({ principal: { kind: 'session', username: 'john', identity: BASIC_IDENTITY } }, res);
       expect(res.set).toHaveBeenCalledWith(
         'Cache-Control',
         'private, no-cache, no-store, must-revalidate',
@@ -2243,7 +2254,7 @@ describe('Auth Router', () => {
       const pending = createResponse();
       handler(
         {
-          principal: { kind: 'session', username: 'john' },
+          principal: { kind: 'session', username: 'john', identity: BASIC_IDENTITY },
           session: { apiKeyReviewPending: true },
         },
         pending,
@@ -2264,7 +2275,10 @@ describe('Auth Router', () => {
       expect(contractValidation.valid).toBe(true);
 
       const clear = createResponse();
-      handler({ principal: { kind: 'session', username: 'john' }, session: {} }, clear);
+      handler(
+        { principal: { kind: 'session', username: 'john', identity: BASIC_IDENTITY }, session: {} },
+        clear,
+      );
       expect(clear.json).toHaveBeenCalledWith({
         username: 'john',
         role: 'admin',
@@ -2397,7 +2411,7 @@ describe('Auth Router', () => {
       const handler = getRouteHandler('post', '/login');
       const res = createResponse();
       const req = {
-        principal: { kind: 'session', username: 'john' },
+        principal: { kind: 'session', username: 'john', identity: BASIC_IDENTITY },
         session: { regenerate: vi.fn((done) => done()) },
       };
 

@@ -232,7 +232,7 @@
         "header": "Encerrar outras sessões?",
         "message": "Todos os outros navegadores conectados com a sua conta serão desconectados. Esta sessão continua.",
         "accept": "Encerrar as outras",
-        "success": "{count} outras sessões encerradas",
+        "success": "Outras sessões encerradas: {count}",
         "error": "Não foi possível encerrar as outras sessões"
       }
     },

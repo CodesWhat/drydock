@@ -69,4 +69,4 @@ curl -X POST -b cookies.txt -H "Origin: http://drydock:3000" http://drydock:3000
 { "revoked": 2 }
 ```
 
-For a local (Basic) account the other sessions stop working immediately, even if deleting one of the stored session rows fails. For an OIDC session every other stored session of the same user and provider is deleted, and the call answers `500` if a delete fails. Each call writes an `auth-sessions-revoked` audit entry.
+For a local (Basic) account the other sessions stop working immediately, even if deleting one of the stored session rows fails. For an OIDC session every other stored session of the same user and provider is deleted, and the call answers `500` if a delete fails. Each call writes an `auth-sessions-revoked` audit entry, and a call that fails after ending some sessions records an `incomplete` entry for the ones it ended.

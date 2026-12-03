@@ -232,7 +232,7 @@
         "header": "Déconnecter les autres sessions ?",
         "message": "Tous les autres navigateurs connectés avec votre compte sont déconnectés. Cette session reste ouverte.",
         "accept": "Déconnecter les autres",
-        "success": "{count} autres sessions déconnectées",
+        "success": "Autres sessions déconnectées : {count}",
         "error": "Impossible de déconnecter les autres sessions"
       }
     },

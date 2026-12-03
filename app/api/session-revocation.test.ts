@@ -417,6 +417,37 @@ describe('revokeOtherSessions', () => {
     expect(mocks.recordAudit).not.toHaveBeenCalled();
   });
 
+  test('an OIDC partial failure records the sessions already ended', async () => {
+    mocks.destroyOidc.mockRejectedValue(Object.assign(new Error('locked'), { destroyed: 2 }));
+    const res = makeRes();
+    await revokeOtherSessions(
+      makeReq({ kind: 'session', username: 'carol', identity: { type: 'oidc' } }),
+      res as never,
+    );
+    expect(res.statusCode).toBe(500);
+    expect(mocks.recordAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'info',
+        actor: 'carol',
+        details: 'reason=user-request; user=carol; sessions=2; incomplete',
+      }),
+    );
+  });
+
+  test('a replace that throws after the marker still records the revocation', async () => {
+    mocks.destroySubject.mockResolvedValue(3);
+    mocks.replaceSession.mockRejectedValue(new Error('store gone'));
+    const res = makeRes();
+    await revokeOtherSessions(makeReq(localSession), res as never);
+    expect(res.statusCode).toBe(500);
+    expect(mocks.recordAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'info',
+        details: expect.stringContaining('incomplete'),
+      }),
+    );
+  });
+
   test('answers 500 when there is no session store', async () => {
     const res = makeRes();
     await revokeOtherSessions(makeReq(localSession, { sessionStore: undefined }), res as never);

@@ -1131,6 +1131,39 @@ describe('destroyOtherOidcSessions', () => {
     expect(mockCloseStreams).toHaveBeenCalledWith(['stale']);
   });
 
+  test('reports the rows already deleted when a later destroy fails', async () => {
+    const sessionStore = {
+      all: vi.fn((done) =>
+        done(null, {
+          ok: { passport: { user: oidc('john') } },
+          bad: { passport: { user: oidc('john') } },
+        }),
+      ),
+      destroy: vi.fn((sid, done) => done(sid === 'bad' ? new Error('disk full') : undefined)),
+    };
+
+    await expect(
+      destroyOtherOidcSessions({
+        username: 'john',
+        providerId: 'oidc.idp',
+        sessionStore,
+        currentSessionId: 'current',
+      }),
+    ).rejects.toMatchObject({ message: 'disk full', destroyed: 1 });
+    expect(sessionStore.destroy).toHaveBeenCalledTimes(2);
+  });
+
+  test('wraps a non-Error destroy failure', async () => {
+    const sessionStore = {
+      all: vi.fn((done) => done(null, { bad: { passport: { user: oidc('john') } } })),
+      destroy: vi.fn((_sid, done) => done('nope')),
+    };
+
+    await expect(
+      destroyOtherOidcSessions({ username: 'john', providerId: 'oidc.idp', sessionStore }),
+    ).rejects.toMatchObject({ destroyed: 0 });
+  });
+
   test('is a no-op when nothing matches', async () => {
     const sessionStore = {
       all: vi.fn((done) => done(null, {})),

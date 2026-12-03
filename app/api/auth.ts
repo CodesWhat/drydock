@@ -238,7 +238,9 @@ function getUser(req: AuthRequest, res: Response): void {
   if (isApiKeyReviewPending(req)) {
     user.apiKeyReviewPending = true;
   }
-  if (principal?.kind === 'session') {
+  // Same condition revokeOtherSessions accepts: a session with no identity
+  // cannot be told apart from its siblings, so it gets no sign-out control.
+  if (principal?.kind === 'session' && principal.identity !== undefined) {
     user.sessionLogin = true;
   }
   res.set('Cache-Control', AUTH_USER_CACHE_CONTROL);

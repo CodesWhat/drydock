@@ -232,7 +232,7 @@
         "header": "Sign out other sessions?",
         "message": "Every other browser signed in as you is signed out. This session stays.",
         "accept": "Sign out others",
-        "success": "Signed out {count} other sessions",
+        "success": "Other sessions signed out: {count}",
         "error": "Unable to sign out other sessions"
       }
     },

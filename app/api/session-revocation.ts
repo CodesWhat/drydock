@@ -172,6 +172,7 @@ export async function revokeOtherSessions(req: AuthRequest, res: Response): Prom
   }
 
   let revoked = 0;
+  let markerWritten = false;
   try {
     if (identity.type === 'oidc') {
       revoked = await destroyOtherOidcSessions({
@@ -183,6 +184,7 @@ export async function revokeOtherSessions(req: AuthRequest, res: Response): Prom
     } else {
       const issuedAt = Date.now();
       revokeSessionsIssuedBefore(identity.subjectId, username, issuedAt);
+      markerWritten = true;
       // Counted here, before the concurrent-session limiter inside the replace
       // can treat the now-stale sessions as its own and destroy them unseen.
       try {
@@ -227,6 +229,16 @@ export async function revokeOtherSessions(req: AuthRequest, res: Response): Prom
     }
   } catch (error: unknown) {
     log.warn(`Unable to sign out other sessions (${getErrorMessage(error)})`);
+    // Whatever was ended before the failure is still ended, so it is recorded.
+    const destroyed = (error as { destroyed?: unknown }).destroyed;
+    const partial = revoked + (typeof destroyed === 'number' ? destroyed : 0);
+    if (markerWritten || partial > 0) {
+      recordAudit(
+        'info',
+        `reason=user-request; user=${sanitizeLogParam(username)}; sessions=${partial}; incomplete`,
+        username,
+      );
+    }
     sendErrorResponse(res, 500, 'Unable to sign out other sessions');
     return;
   }
