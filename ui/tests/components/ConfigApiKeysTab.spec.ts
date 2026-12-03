@@ -191,6 +191,7 @@ describe('ConfigApiKeysTab creation', () => {
       'read',
       'containers:watch',
       'containers:update',
+      'containers:control',
       'triggers:test',
       'admin',
       'api-keys:manage',
@@ -237,6 +238,22 @@ describe('ConfigApiKeysTab creation', () => {
       scopes: ['read'],
       expiresAt: null,
     });
+  });
+
+  it('lets containers:control be granted and sends it on create', async () => {
+    vi.mocked(createApiKey).mockResolvedValue({ ...record(), apiKey: 'ddk_x' } as never);
+    const wrapper = await openForm();
+    await wrapper.get('input[type="text"]').setValue('ctl');
+    expect(wrapper.text()).toContain('Start, stop and restart containers');
+    await wrapper.get('input[type="checkbox"][value="containers:control"]').setValue(true);
+
+    await buttonByText(wrapper, 'Create').trigger('click');
+    await flushPromises();
+
+    expect(vi.mocked(createApiKey).mock.calls[0][0].scopes).toStrictEqual([
+      'read',
+      'containers:control',
+    ]);
   });
 
   it('sends an expiry and a rate limit when supplied', async () => {
