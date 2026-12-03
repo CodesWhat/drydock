@@ -214,6 +214,12 @@ describe.each(allReadmes)('%s markup', (readme) => {
   });
 });
 
+const marks2 = (text: string) =>
+  text
+    .split('\n')
+    .filter((line) => line.startsWith('<tr><td>'))
+    .map((line) => [...line.matchAll(/<td align="center">([^<]*)<\/td>/g)].map((m) => m[1]));
+
 describe.each(allReadmes)('%s roadmap and compare copy', (readme) => {
   const content = readFileSync(`${repoRoot}/${readme}`, 'utf8');
 
@@ -228,5 +234,21 @@ describe.each(allReadmes)('%s roadmap and compare copy', (readme) => {
     const license = content.slice(content.indexOf('LICENSE)**'));
     expect(license).toContain('`NOTICE`');
     expect(license).toContain('Manfred Martin');
+  });
+  test('compare rows carry the same marks as README.md', () => {
+    const marks = (text: string) =>
+      text
+        .split('\n')
+        .filter((line) => line.startsWith('<tr><td>'))
+        .map((line) => [...line.matchAll(/<td align="center">([^<]*)<\/td>/g)].map((m) => m[1]));
+    expect(marks(content)).toEqual(marks(sourceReadme));
+  });
+
+  test('one-shot and dependency ordering read as yes for drydock', () => {
+    const rows = marks2(content);
+    expect(rows).toHaveLength(48);
+    expect(rows[22]).toEqual(['✅', '✅', '✅']);
+    expect(rows[7][0]).toBe('✅');
+    expect(rows[7][1]).toBe('✅');
   });
 });

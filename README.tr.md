@@ -334,7 +334,7 @@ Trivy veya Grype destekli güvenlik açığı taraması, güvenli olmayan günce
 <tr><td>Semver duyarlı güncellemeler</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
 <tr><td>Digest izleme</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
 <tr><td>Güncelleme eşiği filtreleme (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Bağımlılık duyarlı güncelleme sıralaması</td><td align="center">⚠️</td><td align="center">✅</td><td align="center">❌</td></tr>
+<tr><td>Bağımlılık duyarlı güncelleme sıralaması</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>Swarm / Kubernetes / Nomad izleyicileri</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">✅</td></tr>
 <tr><td>Onay bekleyen kuyruk (v1.8 RC)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>İmaj yedekleme ve geri alma</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
@@ -380,7 +380,7 @@ Trivy veya Grype destekli güvenlik açığı taraması, güvenli olmayan günce
 <tr><td>Semver duyarlı güncellemeler</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td></tr>
 <tr><td>Digest izleme</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
 <tr><td>Güncelleme eşiği filtreleme (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
-<tr><td>Bağımlılık duyarlı güncelleme sıralaması</td><td align="center">⚠️</td><td align="center">✅</td><td align="center">✅</td><td align="center">?</td></tr>
+<tr><td>Bağımlılık duyarlı güncelleme sıralaması</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">?</td></tr>
 <tr><td>Onay bekleyen kuyruk (v1.8 RC)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>İmaj yedekleme ve geri alma</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>Güvenlik açığı taraması</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td></tr>
