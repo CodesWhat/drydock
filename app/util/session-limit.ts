@@ -2,7 +2,7 @@ import { validateSessionUser } from '../api/session-principal.js';
 import { closeStreamsForRevokedSessions } from '../api/session-streams.js';
 import { deserializeSessionUser, readSessionUsername } from '../api/session-user.js';
 
-interface SessionStoreLike {
+export interface SessionStoreLike {
   all?: (callback: (error: unknown, sessions?: unknown) => void) => void;
   get?: (sid: string, callback: (error: unknown, session?: unknown) => void) => void;
   destroy?: (sid: string, callback: (error?: unknown) => void) => void;
@@ -478,6 +478,59 @@ export async function destroyOtherSubjectSessions({
   const index = getCachedUsernameSessionIndex(sessionStore);
   if (index !== undefined) {
     removeDestroyedSessionsFromIndex(index, username, doomed);
+  }
+  return doomed.length;
+}
+
+/**
+ * Destroy every other stored session of one OIDC identity: the same username
+ * signed in through the same provider. An OIDC session carries no revocation
+ * marker, so the rows going is the whole revocation, and a failed delete
+ * rejects so the caller can say so rather than claim the sessions are gone.
+ * The rejection carries `destroyed`, the rows that were deleted before it.
+ * Streams close first, as for a local subject.
+ */
+export async function destroyOtherOidcSessions({
+  username,
+  providerId,
+  sessionStore,
+  currentSessionId,
+}: {
+  username: string;
+  providerId?: string;
+  sessionStore: SessionStoreLike;
+  currentSessionId?: string;
+}): Promise<number> {
+  const sessions = await listStoredSessions(sessionStore);
+  const doomed = sessions.filter((session) => {
+    if (session.sid === currentSessionId || session.username !== username) {
+      return false;
+    }
+    try {
+      const { identity } = deserializeSessionUser(session.rawUser);
+      return identity?.type === 'oidc' && identity.providerId === providerId;
+    } catch {
+      return false;
+    }
+  });
+  closeStreamsForRevokedSessions(doomed.map((session) => session.sid));
+  const results = await Promise.allSettled(
+    doomed.map((session) => destroyStoredSession(sessionStore, session.sid)),
+  );
+  const destroyed = doomed.filter((_session, position) => results[position].status === 'fulfilled');
+  const index = getCachedUsernameSessionIndex(sessionStore);
+  if (index !== undefined) {
+    removeDestroyedSessionsFromIndex(index, username, destroyed);
+  }
+  const failure = results.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  );
+  if (failure !== undefined) {
+    // The rows that did go stay gone, so the caller needs their count to audit.
+    const reason: unknown = failure.reason;
+    throw Object.assign(reason instanceof Error ? reason : new Error(String(reason)), {
+      destroyed: destroyed.length,
+    });
   }
   return doomed.length;
 }

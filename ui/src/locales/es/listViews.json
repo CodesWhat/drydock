@@ -89,6 +89,7 @@
       "container-stop": "Detención de contenedor",
       "container-restart": "Reinicio de contenedor",
       "auth-login": "Inicio de sesión",
+      "auth-sessions-revoked": "Sesiones de autenticación revocadas",
       "totp-recovery-used": "Código de recuperación usado",
       "totp-enrollment-started": "Registro de verificación en dos pasos iniciado",
       "totp-enabled": "Verificación en dos pasos activada",

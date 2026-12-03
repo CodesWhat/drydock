@@ -89,6 +89,7 @@
       "container-stop": "Dừng Container",
       "container-restart": "Khởi động lại Container",
       "auth-login": "Đăng nhập xác thực",
+      "auth-sessions-revoked": "Đã thu hồi phiên xác thực",
       "totp-recovery-used": "Đã dùng mã khôi phục",
       "totp-enrollment-started": "Đã bắt đầu đăng ký xác thực hai yếu tố",
       "totp-enabled": "Đã bật xác thực hai yếu tố",
