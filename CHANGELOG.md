@@ -19,7 +19,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Security
 
-- The update security gate now scans the platform image the target host will run, not whichever child of a multi-arch index the scanner picks. The gate reads the OS, architecture and variant from the target daemon, passes them to Trivy and Grype (and to SBOM generation), and refuses the update when a scanner reports a different platform, even with `DD_SECURITY_AVAILABILITY_POLICY=warn`. Cached scan verdicts for one index digest are now kept per platform. An operator `--platform` in the Trivy or Grype extra arguments still wins.
+- The update security gate now scans the platform image the target host will run, not whichever child of a multi-arch index the scanner picks. The gate reads the OS, architecture and variant from the target daemon, passes them to Trivy and Grype (and to SBOM generation), and refuses the update when a scanner reports a different platform, even with `DD_SECURITY_AVAILABILITY_POLICY=warn`. Cached scan verdicts for one index digest are now kept per platform. A `--platform` in the Trivy, Grype or Syft extra arguments still wins the scanner argument, but the gate still compares the report with the target platform, so a pin that differs from a host's platform now refuses every update on that host.
 
 ## [1.9.0-rc.4] - 2026-11-30
 

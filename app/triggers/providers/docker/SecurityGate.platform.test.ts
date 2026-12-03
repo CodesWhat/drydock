@@ -14,28 +14,32 @@ function createHarness(options: { availabilityPolicy?: string; withDedup?: boole
   const generateImageSbom = vi.fn().mockResolvedValue({ status: 'generated', formats: [] });
   const scanImageWithDedup = vi.fn().mockResolvedValue({ scanResult: passed, fromCache: false });
   const recordSecurityAudit = vi.fn();
-  const gate = new SecurityGate(
-    {
-      getSecurityConfiguration: vi.fn(() => ({
-        enabled: true,
-        scanner: 'both',
-        availabilityPolicy: options.availabilityPolicy ?? 'block',
-        signature: { verify: false },
-        sbom: { enabled: false, formats: ['spdx-json'] },
-      })),
-      verifyImageSignature: vi.fn(),
-      scanImageForVulnerabilities,
-      generateImageSbom,
-      emitSecurityAlert: vi.fn(),
-      getContainer: vi.fn(() => undefined),
-      updateContainer: vi.fn(),
-      cacheSecurityState: vi.fn(),
-      fullName: vi.fn(() => 'docker/web'),
-      recordSecurityAudit,
-      ...(options.withDedup ? { scanImageWithDedup } : {}),
-    } as any,
-  );
-  return { gate, scanImageForVulnerabilities, generateImageSbom, scanImageWithDedup, recordSecurityAudit };
+  const gate = new SecurityGate({
+    getSecurityConfiguration: vi.fn(() => ({
+      enabled: true,
+      scanner: 'both',
+      availabilityPolicy: options.availabilityPolicy ?? 'block',
+      signature: { verify: false },
+      sbom: { enabled: false, formats: ['spdx-json'] },
+    })),
+    verifyImageSignature: vi.fn(),
+    scanImageForVulnerabilities,
+    generateImageSbom,
+    emitSecurityAlert: vi.fn(),
+    getContainer: vi.fn(() => undefined),
+    updateContainer: vi.fn(),
+    cacheSecurityState: vi.fn(),
+    fullName: vi.fn(() => 'docker/web'),
+    recordSecurityAudit,
+    ...(options.withDedup ? { scanImageWithDedup } : {}),
+  } as any);
+  return {
+    gate,
+    scanImageForVulnerabilities,
+    generateImageSbom,
+    scanImageWithDedup,
+    recordSecurityAudit,
+  };
 }
 
 function dockerApi(inspected: Record<string, unknown>) {
@@ -123,11 +127,7 @@ describe('SecurityGate platform binding', () => {
         new ScanPlatformMismatchError('linux/arm64', 'linux/amd64'),
       );
       await expect(
-        h.gate.scanAndGatePostPull(
-          context({ Os: 'linux', Architecture: 'arm64' }),
-          container,
-          log,
-        ),
+        h.gate.scanAndGatePostPull(context({ Os: 'linux', Architecture: 'arm64' }), container, log),
       ).rejects.toMatchObject({
         code: 'security-scan-blocked',
         message: expect.stringMatching(/linux\/amd64.*linux\/arm64/),

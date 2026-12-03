@@ -24,7 +24,11 @@ interface PlatformParts {
   variant?: string;
 }
 
-function normalizeParts(osName: unknown, arch: unknown, variant: unknown): PlatformParts | undefined {
+function normalizeParts(
+  osName: unknown,
+  arch: unknown,
+  variant: unknown,
+): PlatformParts | undefined {
   const normalizedOs = clean(osName);
   let normalizedArch = clean(arch);
   if (!normalizedOs || !normalizedArch) {
@@ -83,7 +87,9 @@ export function readGrypePlatform(raw: unknown): string | undefined {
     return undefined;
   }
   const target = raw.source.target;
-  return format(normalizeParts(target.os, target.architecture, target.variant));
+  return format(
+    normalizeParts(target.os, target.architecture, target.architectureVariant ?? target.variant),
+  );
 }
 
 /**

@@ -16,7 +16,10 @@ import type {
   ContainerSignatureVerification,
   ContainerVulnerabilitySummary,
 } from '../../../security/scan.js';
-import { platformFromImageInspect, ScanPlatformMismatchError } from '../../../security/scan-platform.js';
+import {
+  platformFromImageInspect,
+  ScanPlatformMismatchError,
+} from '../../../security/scan-platform.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
 import { parseGateMode, SECURITY_GATE_LABEL } from './security-gate-label.js';

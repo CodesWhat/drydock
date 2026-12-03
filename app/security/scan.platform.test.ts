@@ -38,7 +38,6 @@ vi.mock('node:child_process', async () => {
   };
 });
 
-import { ScanPlatformMismatchError } from './scan-platform.js';
 import {
   _resetErrorRetryFloorForTesting,
   _resetTrivyQueueForTesting,
@@ -47,6 +46,7 @@ import {
   scanImageForVulnerabilities,
   scanImageWithDedup,
 } from './scan.js';
+import { ScanPlatformMismatchError } from './scan-platform.js';
 
 function configuration(overrides: Record<string, unknown> = {}, trivyExtraArgs: string[] = []) {
   return {
@@ -81,9 +81,7 @@ function configuration(overrides: Record<string, unknown> = {}, trivyExtraArgs: 
 
 function trivyReport(arch: string | undefined, vulnerabilityId?: string) {
   return JSON.stringify({
-    ...(arch
-      ? { Metadata: { ImageConfig: { os: 'linux', architecture: arch } } }
-      : {}),
+    ...(arch ? { Metadata: { ImageConfig: { os: 'linux', architecture: arch } } } : {}),
     Results: vulnerabilityId
       ? [
           {
@@ -171,6 +169,54 @@ describe('Trivy platform args', () => {
   });
 });
 
+describe('Trivy and Syft operator platform pins', () => {
+  test('a --platform=value form in the Trivy args is not duplicated', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(configuration({}, ['--platform=linux/s390x']));
+    respondWith(() => trivyReport(undefined));
+    await scanImageForVulnerabilities({ image: IMAGE, platform: 'linux/arm64' });
+    expect(calls[0].args).toContain('--platform=linux/s390x');
+    expect(calls[0].args).not.toContain('--platform');
+    expect(calls[0].args).not.toContain('linux/arm64');
+  });
+
+  test('Syft SBOM generation passes the platform', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(
+      configuration({ sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' } }),
+    );
+    respondWith(() => '{}');
+    await generateImageSbom({ image: IMAGE, platform: 'linux/arm64' });
+    const args = calls[0].args;
+    expect(args[args.indexOf('--platform') + 1]).toBe('linux/arm64');
+  });
+
+  test('an operator --platform in the Syft args is not duplicated', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(
+      configuration({
+        sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' },
+        syft: {
+          command: 'syft',
+          commandExplicit: true,
+          timeout: 120000,
+          workerImage: 'x@sha256:t',
+          extraArgs: ['--platform=linux/s390x'],
+        },
+      }),
+    );
+    respondWith(() => '{}');
+    await generateImageSbom({ image: IMAGE, platform: 'linux/arm64' });
+    expect(calls[0].args).toContain('--platform=linux/s390x');
+    expect(calls[0].args).not.toContain('linux/arm64');
+  });
+
+  test('an operator pin that differs from the target platform refuses the scan', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(configuration({}, ['--platform', 'linux/amd64']));
+    respondWith(() => trivyReport('amd64'));
+    await expect(
+      scanImageForVulnerabilities({ image: IMAGE, platform: 'linux/arm64' }),
+    ).rejects.toBeInstanceOf(ScanPlatformMismatchError);
+  });
+});
+
 describe('platform verification', () => {
   test('a scan of another platform throws, not an error result, under warn policy', async () => {
     respondWith(() => trivyReport('amd64'));
@@ -197,12 +243,27 @@ describe('platform verification', () => {
 
   test('Grype mismatch throws too, including when run alongside Trivy', async () => {
     mockGetSecurityConfiguration.mockReturnValue(configuration({ scanner: 'both' }));
-    respondWith((command) => (command.endsWith('grype') ? grypeReport('amd64') : trivyReport('arm64')));
+    respondWith((command) =>
+      command.endsWith('grype') ? grypeReport('amd64') : trivyReport('arm64'),
+    );
     await expect(
       scanImageForVulnerabilities({ image: IMAGE, platform: 'linux/arm64' }),
     ).rejects.toBeInstanceOf(ScanPlatformMismatchError);
     const grypeArgs = calls.find((call) => call.command.endsWith('grype'))!.args;
     expect(grypeArgs).toContain('--platform');
+  });
+
+  test('Grype arm variants are compared through architectureVariant', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(configuration({ scanner: 'grype' }));
+    respondWith(() =>
+      JSON.stringify({
+        matches: [],
+        source: { target: { os: 'linux', architecture: 'arm', architectureVariant: 'v6' } },
+      }),
+    );
+    await expect(
+      scanImageForVulnerabilities({ image: IMAGE, platform: 'linux/arm/v7' }),
+    ).rejects.toMatchObject({ scanned: 'linux/arm/v6', expected: 'linux/arm/v7' });
   });
 
   test('without a platform a reported platform is not checked', async () => {
@@ -213,7 +274,7 @@ describe('platform verification', () => {
 });
 
 describe('scanImageWithDedup platform keys', () => {
-  const digest = 'sha256:' + 'a'.repeat(64);
+  const digest = `sha256:${'a'.repeat(64)}`;
   const base = { image: `registry.example.com/app@${digest}`, digest };
 
   test('two platforms of one index digest keep separate cached verdicts', async () => {

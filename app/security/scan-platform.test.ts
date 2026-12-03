@@ -18,12 +18,14 @@ describe('platformFromImageInspect', () => {
     expect(platformFromImageInspect(inspected)).toBe(expected);
   });
 
-  test.each([[{ Architecture: 'amd64' }], [{ Os: 'linux' }], [{}], [{ Os: '', Architecture: ' ' }]])(
-    'returns undefined when Os or Architecture is missing: %j',
-    (inspected) => {
-      expect(platformFromImageInspect(inspected)).toBeUndefined();
-    },
-  );
+  test.each([
+    [{ Architecture: 'amd64' }],
+    [{ Os: 'linux' }],
+    [{}],
+    [{ Os: '', Architecture: ' ' }],
+  ])('returns undefined when Os or Architecture is missing: %j', (inspected) => {
+    expect(platformFromImageInspect(inspected)).toBeUndefined();
+  });
 
   test('returns undefined for a missing inspect', () => {
     expect(platformFromImageInspect(undefined)).toBeUndefined();
@@ -50,9 +52,9 @@ describe('platform readers', () => {
   );
 
   test('readGrypePlatform reads source.target', () => {
-    expect(
-      readGrypePlatform({ source: { target: { os: 'linux', architecture: 'amd64' } } }),
-    ).toBe('linux/amd64');
+    expect(readGrypePlatform({ source: { target: { os: 'linux', architecture: 'amd64' } } })).toBe(
+      'linux/amd64',
+    );
   });
 
   test.each([[undefined], [[]], [{ source: {} }], [{ source: { target: { os: 'linux' } } }]])(
@@ -61,6 +63,21 @@ describe('platform readers', () => {
       expect(readGrypePlatform(raw)).toBeUndefined();
     },
   );
+});
+
+describe('readGrypePlatform variant', () => {
+  test('reads architectureVariant, and falls back to variant', () => {
+    expect(
+      readGrypePlatform({
+        source: { target: { os: 'linux', architecture: 'arm', architectureVariant: 'v6' } },
+      }),
+    ).toBe('linux/arm/v6');
+    expect(
+      readGrypePlatform({
+        source: { target: { os: 'linux', architecture: 'arm', variant: 'v7' } },
+      }),
+    ).toBe('linux/arm/v7');
+  });
 });
 
 describe('platformsMatch', () => {
@@ -79,6 +96,11 @@ describe('platformsMatch', () => {
     expect(platformsMatch('linux/arm/v7', 'linux/arm/v6')).toBe(false);
     expect(platformsMatch('linux/arm/v7', 'linux/arm/v7')).toBe(true);
     expect(platformsMatch('linux/arm/v7', 'linux/arm')).toBe(true);
+  });
+
+  test('a platform without an architecture cannot be compared and passes', () => {
+    expect(platformsMatch('linux', 'linux/amd64')).toBe(true);
+    expect(platformsMatch('linux/amd64', 'linux')).toBe(true);
   });
 
   test('an unreported platform cannot be verified and passes', () => {

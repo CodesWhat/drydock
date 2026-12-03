@@ -28,11 +28,7 @@ import {
   parseGrypeReport,
 } from './providers/grype.js';
 import { hasValidCommandPath } from './runtime.js';
-import {
-  platformsMatch,
-  readTrivyPlatform,
-  ScanPlatformMismatchError,
-} from './scan-platform.js';
+import { platformsMatch, readTrivyPlatform, ScanPlatformMismatchError } from './scan-platform.js';
 import { parseScannerJson } from './scanner-json.js';
 import { getDefaultScannerRuntime } from './scanner-runtime.js';
 import { createTrivyDatabaseWarmup } from './trivy-warmup.js';
@@ -570,7 +566,9 @@ function validateProviderExtraArgs(
 }
 
 function hasPlatformArg(extraArgs: string[]): boolean {
-  return extraArgs.some((argument) => argument === '--platform' || argument.startsWith('--platform='));
+  return extraArgs.some(
+    (argument) => argument === '--platform' || argument.startsWith('--platform='),
+  );
 }
 
 function buildTrivyArgs(
