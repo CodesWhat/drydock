@@ -1,0 +1,76 @@
+{
+  "usersTab": {
+    "tab": "Użytkownicy",
+    "title": "Użytkownicy",
+    "description": "Konta logowania tej instancji Drydock. Administratorzy zarządzają tu kontami zapisanymi w Drydock.",
+    "createButton": "Utwórz użytkownika",
+    "loading": "Wczytywanie użytkowników...",
+    "empty": "Brak użytkowników",
+    "environmentHint": "Użytkownicy środowiskowi są zarządzani zmiennymi DD_AUTH_BASIC_* i można je zmienić tylko tam.",
+    "columns": {
+      "username": "Nazwa użytkownika",
+      "role": "Rola",
+      "source": "Źródło",
+      "status": "Stan",
+      "twoFactor": "2FA"
+    },
+    "roles": {
+      "viewer": "Przeglądający",
+      "operator": "Operator",
+      "admin": "Administrator"
+    },
+    "source": {
+      "database": "Baza danych",
+      "environment": "Środowisko"
+    },
+    "status": {
+      "active": "Aktywny",
+      "disabled": "Wyłączony"
+    },
+    "twoFactor": {
+      "on": "Wł.",
+      "off": "Wył."
+    },
+    "shadowed": "Przesłonięty",
+    "shadowedTitle": "Użytkownik środowiskowy o tej samej nazwie ma pierwszeństwo, więc to konto nie może się zalogować.",
+    "actions": {
+      "disable": "Wyłącz",
+      "enable": "Włącz",
+      "resetPassword": "Zresetuj hasło",
+      "delete": "Usuń"
+    },
+    "roleSelectLabel": "Rola dla {name}",
+    "form": {
+      "title": "Nowy użytkownik",
+      "username": "Nazwa użytkownika",
+      "usernameHint": "1 do 64 znaków: litery, cyfry oraz . _ {'@'} -",
+      "password": "Hasło",
+      "passwordHint": "12 do 1024 znaków, bez dwukropka",
+      "role": "Rola",
+      "submit": "Utwórz",
+      "resetTitle": "Zresetuj hasło użytkownika {name}",
+      "resetSubmit": "Ustaw hasło"
+    },
+    "validation": {
+      "username": "Nazwa użytkownika musi mieć od 1 do 64 znaków: litery, cyfry oraz . _ {'@'} -",
+      "password": "Hasło musi mieć od 12 do 1024 znaków",
+      "passwordColon": "Hasło nie może zawierać dwukropka"
+    },
+    "delete": {
+      "header": "Usuń użytkownika",
+      "message": "Usunąć użytkownika {name}? Jego sesje kończą się od razu, a konfiguracja uwierzytelniania dwuskładnikowego zostaje usunięta.",
+      "accept": "Usuń"
+    },
+    "errors": {
+      "load": "Nie udało się wczytać użytkowników",
+      "create": "Nie udało się utworzyć użytkownika",
+      "update": "Nie udało się zaktualizować użytkownika",
+      "delete": "Nie udało się usunąć użytkownika",
+      "notFound": "Ten użytkownik już nie istnieje",
+      "lastAdmin": "Nic nie nadawałoby wtedy roli administratora. Najpierw nadaj tę rolę innemu użytkownikowi.",
+      "selfModification": "Nie możesz wyłączyć, obniżyć roli ani usunąć własnego konta.",
+      "usernameTaken": "Ta nazwa użytkownika jest już zajęta.",
+      "managedByEnvironment": "Ten użytkownik jest zarządzany przez środowisko i można go zmienić tylko tam."
+    }
+  }
+}

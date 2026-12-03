@@ -1,0 +1,76 @@
+{
+  "usersTab": {
+    "tab": "Utenti",
+    "title": "Utenti",
+    "description": "Account di accesso di questa istanza Drydock. Gli admin gestiscono qui gli account salvati in Drydock.",
+    "createButton": "Crea utente",
+    "loading": "Caricamento utenti...",
+    "empty": "Nessun utente",
+    "environmentHint": "Gli utenti di ambiente sono gestiti dalle variabili DD_AUTH_BASIC_* e si possono modificare solo lì.",
+    "columns": {
+      "username": "Nome utente",
+      "role": "Ruolo",
+      "source": "Origine",
+      "status": "Stato",
+      "twoFactor": "2FA"
+    },
+    "roles": {
+      "viewer": "Visualizzatore",
+      "operator": "Operatore",
+      "admin": "Admin"
+    },
+    "source": {
+      "database": "Database",
+      "environment": "Ambiente"
+    },
+    "status": {
+      "active": "Attivo",
+      "disabled": "Disattivato"
+    },
+    "twoFactor": {
+      "on": "Attiva",
+      "off": "Non attiva"
+    },
+    "shadowed": "Oscurato",
+    "shadowedTitle": "Un utente di ambiente con lo stesso nome ha la precedenza, quindi questo account non può accedere.",
+    "actions": {
+      "disable": "Disattiva",
+      "enable": "Attiva",
+      "resetPassword": "Reimposta password",
+      "delete": "Elimina"
+    },
+    "roleSelectLabel": "Ruolo di {name}",
+    "form": {
+      "title": "Nuovo utente",
+      "username": "Nome utente",
+      "usernameHint": "Da 1 a 64 caratteri: lettere, cifre e . _ {'@'} -",
+      "password": "Password",
+      "passwordHint": "Da 12 a 1024 caratteri, senza due punti",
+      "role": "Ruolo",
+      "submit": "Crea",
+      "resetTitle": "Reimposta la password di {name}",
+      "resetSubmit": "Imposta password"
+    },
+    "validation": {
+      "username": "Il nome utente deve avere da 1 a 64 caratteri: lettere, cifre e . _ {'@'} -",
+      "password": "La password deve avere da 12 a 1024 caratteri",
+      "passwordColon": "La password non può contenere i due punti"
+    },
+    "delete": {
+      "header": "Elimina utente",
+      "message": "Eliminare {name}? Le sue sessioni terminano subito e la sua autenticazione a due fattori viene rimossa.",
+      "accept": "Elimina"
+    },
+    "errors": {
+      "load": "Impossibile caricare gli utenti",
+      "create": "Impossibile creare l'utente",
+      "update": "Impossibile aggiornare l'utente",
+      "delete": "Impossibile eliminare l'utente",
+      "notFound": "Questo utente non esiste più",
+      "lastAdmin": "Così non resterebbe nulla che conceda il ruolo admin. Rendi prima admin un altro utente.",
+      "selfModification": "Non puoi disattivare, declassare o eliminare il tuo account.",
+      "usernameTaken": "Questo nome utente è già in uso.",
+      "managedByEnvironment": "Questo utente è gestito dall'ambiente e si può modificare solo lì."
+    }
+  }
+}

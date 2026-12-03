@@ -1,0 +1,76 @@
+{
+  "usersTab": {
+    "tab": "사용자",
+    "title": "사용자",
+    "description": "이 Drydock 인스턴스의 로그인 계정입니다. 관리자는 Drydock에 저장된 계정을 여기서 관리합니다.",
+    "createButton": "사용자 만들기",
+    "loading": "사용자를 불러오는 중...",
+    "empty": "아직 사용자가 없습니다",
+    "environmentHint": "환경 사용자는 DD_AUTH_BASIC_* 변수로 관리되며 해당 위치에서만 변경할 수 있습니다.",
+    "columns": {
+      "username": "사용자 이름",
+      "role": "역할",
+      "source": "출처",
+      "status": "상태",
+      "twoFactor": "2FA"
+    },
+    "roles": {
+      "viewer": "뷰어",
+      "operator": "운영자",
+      "admin": "관리자"
+    },
+    "source": {
+      "database": "데이터베이스",
+      "environment": "환경"
+    },
+    "status": {
+      "active": "활성",
+      "disabled": "비활성"
+    },
+    "twoFactor": {
+      "on": "켜짐",
+      "off": "꺼짐"
+    },
+    "shadowed": "가려짐",
+    "shadowedTitle": "같은 이름의 환경 사용자가 우선하므로 이 계정은 로그인할 수 없습니다.",
+    "actions": {
+      "disable": "비활성화",
+      "enable": "활성화",
+      "resetPassword": "비밀번호 재설정",
+      "delete": "삭제"
+    },
+    "roleSelectLabel": "{name}의 역할",
+    "form": {
+      "title": "새 사용자",
+      "username": "사용자 이름",
+      "usernameHint": "1~64자: 영문자, 숫자, . _ {'@'} -",
+      "password": "비밀번호",
+      "passwordHint": "12~1024자, 콜론 불가",
+      "role": "역할",
+      "submit": "만들기",
+      "resetTitle": "{name}의 비밀번호 재설정",
+      "resetSubmit": "비밀번호 설정"
+    },
+    "validation": {
+      "username": "사용자 이름은 1~64자여야 하며 영문자, 숫자, . _ {'@'} - 를 쓸 수 있습니다",
+      "password": "비밀번호는 12~1024자여야 합니다",
+      "passwordColon": "비밀번호에 콜론을 쓸 수 없습니다"
+    },
+    "delete": {
+      "header": "사용자 삭제",
+      "message": "{name} 사용자를 삭제할까요? 세션이 즉시 종료되고 2단계 인증 설정도 제거됩니다.",
+      "accept": "삭제"
+    },
+    "errors": {
+      "load": "사용자를 불러오지 못했습니다",
+      "create": "사용자를 만들지 못했습니다",
+      "update": "사용자를 업데이트하지 못했습니다",
+      "delete": "사용자를 삭제하지 못했습니다",
+      "notFound": "해당 사용자가 더 이상 없습니다",
+      "lastAdmin": "관리자 역할을 부여하는 항목이 하나도 남지 않게 됩니다. 먼저 다른 사용자를 관리자로 지정하세요.",
+      "selfModification": "자신의 계정은 비활성화, 강등, 삭제할 수 없습니다.",
+      "usernameTaken": "이미 사용 중인 사용자 이름입니다.",
+      "managedByEnvironment": "이 사용자는 환경에서 관리되며 해당 위치에서만 변경할 수 있습니다."
+    }
+  }
+}

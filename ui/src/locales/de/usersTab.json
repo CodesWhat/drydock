@@ -1,0 +1,76 @@
+{
+  "usersTab": {
+    "tab": "Benutzer",
+    "title": "Benutzer",
+    "description": "Anmeldekonten für diese Drydock-Instanz. Admins verwalten hier die in Drydock gespeicherten Konten.",
+    "createButton": "Benutzer anlegen",
+    "loading": "Benutzer werden geladen...",
+    "empty": "Noch keine Benutzer",
+    "environmentHint": "Umgebungsbenutzer werden über DD_AUTH_BASIC_*-Variablen verwaltet und lassen sich nur dort ändern.",
+    "columns": {
+      "username": "Benutzername",
+      "role": "Rolle",
+      "source": "Quelle",
+      "status": "Status",
+      "twoFactor": "2FA"
+    },
+    "roles": {
+      "viewer": "Betrachter",
+      "operator": "Operator",
+      "admin": "Admin"
+    },
+    "source": {
+      "database": "Datenbank",
+      "environment": "Umgebung"
+    },
+    "status": {
+      "active": "Aktiv",
+      "disabled": "Deaktiviert"
+    },
+    "twoFactor": {
+      "on": "An",
+      "off": "Aus"
+    },
+    "shadowed": "Überschattet",
+    "shadowedTitle": "Ein Umgebungsbenutzer mit demselben Namen hat Vorrang, daher kann sich dieses Konto nicht anmelden.",
+    "actions": {
+      "disable": "Deaktivieren",
+      "enable": "Aktivieren",
+      "resetPassword": "Passwort zurücksetzen",
+      "delete": "Löschen"
+    },
+    "roleSelectLabel": "Rolle für {name}",
+    "form": {
+      "title": "Neuer Benutzer",
+      "username": "Benutzername",
+      "usernameHint": "1 bis 64 Zeichen: Buchstaben, Ziffern und . _ {'@'} -",
+      "password": "Passwort",
+      "passwordHint": "12 bis 1024 Zeichen, kein Doppelpunkt",
+      "role": "Rolle",
+      "submit": "Anlegen",
+      "resetTitle": "Passwort für {name} zurücksetzen",
+      "resetSubmit": "Passwort festlegen"
+    },
+    "validation": {
+      "username": "Der Benutzername muss 1 bis 64 Zeichen lang sein: Buchstaben, Ziffern und . _ {'@'} -",
+      "password": "Das Passwort muss 12 bis 1024 Zeichen lang sein",
+      "passwordColon": "Das Passwort darf keinen Doppelpunkt enthalten"
+    },
+    "delete": {
+      "header": "Benutzer löschen",
+      "message": "{name} löschen? Die Sitzungen werden sofort beendet und die Zwei-Faktor-Einrichtung wird entfernt.",
+      "accept": "Löschen"
+    },
+    "errors": {
+      "load": "Benutzer konnten nicht geladen werden",
+      "create": "Benutzer konnte nicht angelegt werden",
+      "update": "Benutzer konnte nicht aktualisiert werden",
+      "delete": "Benutzer konnte nicht gelöscht werden",
+      "notFound": "Dieser Benutzer existiert nicht mehr",
+      "lastAdmin": "Damit gäbe es nichts mehr, was die Admin-Rolle vergibt. Mache zuerst einen anderen Benutzer zum Admin.",
+      "selfModification": "Du kannst dein eigenes Konto nicht deaktivieren, herabstufen oder löschen.",
+      "usernameTaken": "Dieser Benutzername ist bereits vergeben.",
+      "managedByEnvironment": "Dieser Benutzer wird über die Umgebung verwaltet und lässt sich nur dort ändern."
+    }
+  }
+}

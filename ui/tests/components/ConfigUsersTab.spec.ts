@@ -1,0 +1,283 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { defineComponent } from 'vue';
+import ConfigUsersTab from '@/components/config/ConfigUsersTab.vue';
+import { useConfirmDialog } from '@/composables/useConfirmDialog';
+import { createUser, deleteUser, listUsers, updateUser, UsersHttpError } from '@/services/users';
+
+vi.mock('@/services/users', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/users')>();
+  return {
+    ...actual,
+    listUsers: vi.fn(),
+    createUser: vi.fn(),
+    updateUser: vi.fn(),
+    deleteUser: vi.fn(),
+  };
+});
+
+const AppButtonStub = defineComponent({
+  props: ['disabled'],
+  emits: ['click'],
+  template: '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>',
+});
+
+function user(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'u1',
+    username: 'alice',
+    role: 'viewer',
+    disabled: false,
+    source: 'database',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    twoFactor: false,
+    ...overrides,
+  };
+}
+
+const envUser = () =>
+  user({ id: 'basic-admin', username: 'root', role: 'admin', source: 'environment' });
+
+async function mountTab() {
+  const wrapper = mount(ConfigUsersTab, {
+    global: { stubs: { AppIcon: { template: '<span />' }, AppButton: AppButtonStub } },
+  });
+  await flushPromises();
+  return wrapper;
+}
+
+type Wrapper = Awaited<ReturnType<typeof mountTab>>;
+
+function rowAt(wrapper: Wrapper, index = 0) {
+  return wrapper.findAll('tbody tr')[index];
+}
+
+function buttonByText(scope: { findAll: Wrapper['findAll'] }, text: string) {
+  const button = scope.findAll('button').find((entry) => entry.text().trim() === text);
+  if (!button) {
+    throw new Error(`No button labelled "${text}"`);
+  }
+  return button;
+}
+
+beforeEach(() => {
+  vi.mocked(listUsers).mockResolvedValue([]);
+  vi.mocked(createUser).mockReset();
+  vi.mocked(updateUser).mockReset();
+  vi.mocked(deleteUser).mockReset();
+  useConfirmDialog().dismiss();
+});
+
+afterEach(() => {
+  vi.mocked(listUsers).mockReset();
+});
+
+describe('ConfigUsersTab listing', () => {
+  it('lists environment and database users with source, status and 2FA', async () => {
+    vi.mocked(listUsers).mockResolvedValue([
+      envUser(),
+      user({ twoFactor: true }),
+      user({ id: 'u2', username: 'bob', disabled: true }),
+    ] as never);
+
+    const wrapper = await mountTab();
+
+    expect(rowAt(wrapper, 0).text()).toContain('root');
+    expect(rowAt(wrapper, 0).text()).toContain('Environment');
+    expect(rowAt(wrapper, 1).text()).toContain('Database');
+    expect(rowAt(wrapper, 1).text()).toContain('On');
+    expect(rowAt(wrapper, 2).text()).toContain('Disabled');
+    expect(wrapper.text()).toContain('DD_AUTH_BASIC_*');
+  });
+
+  it('gives environment rows no mutate controls', async () => {
+    vi.mocked(listUsers).mockResolvedValue([envUser()] as never);
+
+    const wrapper = await mountTab();
+
+    expect(rowAt(wrapper).findAll('button')).toHaveLength(0);
+    expect(rowAt(wrapper).find('select').exists()).toBe(false);
+  });
+
+  it('marks a shadowed database user', async () => {
+    vi.mocked(listUsers).mockResolvedValue([user({ shadowed: true })] as never);
+
+    const wrapper = await mountTab();
+
+    expect(wrapper.find('[data-testid="user-shadowed"]').exists()).toBe(true);
+  });
+
+  it('shows the empty state', async () => {
+    const wrapper = await mountTab();
+
+    expect(wrapper.text()).toContain('No users yet');
+    expect(wrapper.find('table').exists()).toBe(false);
+  });
+
+  it('shows a load error and no table', async () => {
+    vi.mocked(listUsers).mockRejectedValue(new Error('nope'));
+
+    const wrapper = await mountTab();
+
+    expect(wrapper.text()).toContain('nope');
+    expect(wrapper.find('table').exists()).toBe(false);
+  });
+});
+
+describe('ConfigUsersTab creation', () => {
+  async function openForm() {
+    const wrapper = await mountTab();
+    await buttonByText(wrapper, 'Create User').trigger('click');
+    return wrapper;
+  }
+
+  async function fill(wrapper: Wrapper, username: string, password: string) {
+    await wrapper.get('[data-testid="user-form-username"]').setValue(username);
+    await wrapper.get('[data-testid="user-form-password"]').setValue(password);
+  }
+
+  it.each([
+    ['', 'correct horse 12'],
+    ['bad name', 'correct horse 12'],
+    ['a'.repeat(65), 'correct horse 12'],
+    ['alice', 'short'],
+    ['alice', 'has:colon-12345'],
+  ])('refuses %j / %j without calling the API', async (username, password) => {
+    const wrapper = await openForm();
+    await fill(wrapper, username, password);
+
+    await buttonByText(wrapper, 'Create').trigger('click');
+
+    expect(createUser).not.toHaveBeenCalled();
+    expect(wrapper.text()).toMatch(/must/);
+  });
+
+  it('creates with the chosen role and refetches', async () => {
+    vi.mocked(createUser).mockResolvedValue(user() as never);
+    const wrapper = await openForm();
+    await fill(wrapper, 'alice', 'correct horse 12');
+    await wrapper.get('[data-testid="user-form-role"]').setValue('operator');
+
+    await buttonByText(wrapper, 'Create').trigger('click');
+    await flushPromises();
+
+    expect(createUser).toHaveBeenCalledWith({
+      username: 'alice',
+      password: 'correct horse 12',
+      role: 'operator',
+    });
+    expect(listUsers).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-testid="user-form-username"]').exists()).toBe(false);
+  });
+
+  it('shows the name-taken message and keeps the form', async () => {
+    vi.mocked(createUser).mockRejectedValue(new UsersHttpError(409, 'x', 'username-taken'));
+    const wrapper = await openForm();
+    await fill(wrapper, 'alice', 'correct horse 12');
+
+    await buttonByText(wrapper, 'Create').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('already taken');
+    expect(wrapper.find('[data-testid="user-form-username"]').exists()).toBe(true);
+  });
+
+  it('shows the server text for a plain failure', async () => {
+    vi.mocked(createUser).mockRejectedValue(new UsersHttpError(400, 'bad things'));
+    const wrapper = await openForm();
+    await fill(wrapper, 'alice', 'correct horse 12');
+
+    await buttonByText(wrapper, 'Create').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('bad things');
+  });
+});
+
+describe('ConfigUsersTab changes', () => {
+  beforeEach(() => {
+    vi.mocked(listUsers).mockResolvedValue([user()] as never);
+    vi.mocked(updateUser).mockResolvedValue(user() as never);
+  });
+
+  it('changes a role and refetches', async () => {
+    const wrapper = await mountTab();
+
+    await rowAt(wrapper).get('select').setValue('admin');
+    await flushPromises();
+
+    expect(updateUser).toHaveBeenCalledWith('u1', { role: 'admin' });
+    expect(listUsers).toHaveBeenCalledTimes(2);
+  });
+
+  it('disables an active user and enables a disabled one', async () => {
+    const wrapper = await mountTab();
+    await buttonByText(rowAt(wrapper), 'Disable').trigger('click');
+    await flushPromises();
+    expect(updateUser).toHaveBeenLastCalledWith('u1', { disabled: true });
+
+    vi.mocked(listUsers).mockResolvedValue([user({ disabled: true })] as never);
+    const other = await mountTab();
+    await buttonByText(rowAt(other), 'Enable').trigger('click');
+    await flushPromises();
+    expect(updateUser).toHaveBeenLastCalledWith('u1', { disabled: false });
+  });
+
+  it('resets a password after validating it', async () => {
+    const wrapper = await mountTab();
+    await buttonByText(rowAt(wrapper), 'Reset password').trigger('click');
+    const input = wrapper.get('[data-testid="user-reset-password"]');
+
+    await input.setValue('short');
+    await buttonByText(wrapper, 'Set password').trigger('click');
+    expect(updateUser).not.toHaveBeenCalled();
+
+    await input.setValue('a brand new password');
+    await buttonByText(wrapper, 'Set password').trigger('click');
+    await flushPromises();
+
+    expect(updateUser).toHaveBeenCalledWith('u1', { password: 'a brand new password' });
+    expect(wrapper.find('[data-testid="user-reset-password"]').exists()).toBe(false);
+  });
+
+  it('deletes only after the confirm dialog is accepted', async () => {
+    vi.mocked(deleteUser).mockResolvedValue();
+    const wrapper = await mountTab();
+
+    await buttonByText(rowAt(wrapper), 'Delete').trigger('click');
+    expect(deleteUser).not.toHaveBeenCalled();
+
+    await useConfirmDialog().accept();
+    await flushPromises();
+
+    expect(deleteUser).toHaveBeenCalledWith('u1');
+    expect(listUsers).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['last-admin', 'nothing that grants the admin role'],
+    ['self-modification', 'your own account'],
+    ['managed-by-environment', 'managed by the environment'],
+  ] as const)('maps a %s conflict to its own message', async (reason, text) => {
+    vi.mocked(updateUser).mockRejectedValue(new UsersHttpError(409, 'raw', reason));
+    const wrapper = await mountTab();
+
+    await buttonByText(rowAt(wrapper), 'Disable').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain(text);
+    expect(wrapper.text()).not.toContain('raw');
+  });
+
+  it('maps a 404 on delete and refetches', async () => {
+    vi.mocked(deleteUser).mockRejectedValue(new UsersHttpError(404, 'User not found'));
+    const wrapper = await mountTab();
+
+    await buttonByText(rowAt(wrapper), 'Delete').trigger('click');
+    await useConfirmDialog().accept();
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('no longer exists');
+    expect(listUsers).toHaveBeenCalledTimes(2);
+  });
+});

@@ -1,0 +1,76 @@
+{
+  "usersTab": {
+    "tab": "用户",
+    "title": "用户",
+    "description": "此 Drydock 实例的登录账户。管理员可在这里管理存储在 Drydock 中的账户。",
+    "createButton": "创建用户",
+    "loading": "正在加载用户...",
+    "empty": "还没有用户",
+    "environmentHint": "环境用户由 DD_AUTH_BASIC_* 变量管理，只能在那里修改。",
+    "columns": {
+      "username": "用户名",
+      "role": "角色",
+      "source": "来源",
+      "status": "状态",
+      "twoFactor": "2FA"
+    },
+    "roles": {
+      "viewer": "查看者",
+      "operator": "操作员",
+      "admin": "管理员"
+    },
+    "source": {
+      "database": "数据库",
+      "environment": "环境"
+    },
+    "status": {
+      "active": "启用",
+      "disabled": "已禁用"
+    },
+    "twoFactor": {
+      "on": "开启",
+      "off": "关闭"
+    },
+    "shadowed": "被覆盖",
+    "shadowedTitle": "同名的环境用户优先，因此此账户无法登录。",
+    "actions": {
+      "disable": "禁用",
+      "enable": "启用",
+      "resetPassword": "重置密码",
+      "delete": "删除"
+    },
+    "roleSelectLabel": "{name} 的角色",
+    "form": {
+      "title": "新用户",
+      "username": "用户名",
+      "usernameHint": "1 到 64 个字符：字母、数字以及 . _ {'@'} -",
+      "password": "密码",
+      "passwordHint": "12 到 1024 个字符，不能包含冒号",
+      "role": "角色",
+      "submit": "创建",
+      "resetTitle": "重置 {name} 的密码",
+      "resetSubmit": "设置密码"
+    },
+    "validation": {
+      "username": "用户名必须为 1 到 64 个字符：字母、数字以及 . _ {'@'} -",
+      "password": "密码必须为 12 到 1024 个字符",
+      "passwordColon": "密码不能包含冒号"
+    },
+    "delete": {
+      "header": "删除用户",
+      "message": "删除 {name}？其会话会立即结束，双重验证设置也会被移除。",
+      "accept": "删除"
+    },
+    "errors": {
+      "load": "无法加载用户",
+      "create": "无法创建用户",
+      "update": "无法更新用户",
+      "delete": "无法删除用户",
+      "notFound": "该用户已不存在",
+      "lastAdmin": "这样会没有任何来源授予管理员角色。请先把另一个用户设为管理员。",
+      "selfModification": "你不能禁用、降级或删除自己的账户。",
+      "usernameTaken": "该用户名已被占用。",
+      "managedByEnvironment": "此用户由环境管理，只能在那里修改。"
+    }
+  }
+}
