@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- **Database users and a `/api/v1/users` API.** An admin can now create, disable, delete and change the role of users stored in the Drydock database, with argon2id password hashes, through `GET`, `POST`, `PATCH` and `DELETE /api/v1/users`. The role is read on every request, so a change applies on the user's next request, and a disable, delete or password reset ends their sessions. Users from `DD_AUTH_BASIC_*` are listed read-only and win a name collision. The routes are session only and admin only, refuse to disable, demote or delete yourself or the last admin, and write `user-created`, `user-updated` and `user-deleted` audit entries. Passwords are 12 to 1024 characters and can't contain `:`. This adds store schema migration 21, which an older 1.9 build refuses to open, so back up the store directory before upgrading.
+
 ### Changed
 
 - The pre-push test step no longer runs a whole workspace suite for a `package.json` or `package-lock.json` change. A lockfile bump pulled both full suites into the hook, which can't finish inside its 10 minute timeout, and CI already runs them on every pull request. Manifests now add nothing to a workspace's mode, so a lockfile-only push skips the local tests and says CI covers it. Vitest and Vite config, tsconfig, biome and `tests/setup.ts` still run the whole suite.
