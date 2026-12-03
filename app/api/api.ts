@@ -58,6 +58,7 @@ import * as totpFactorRouter from './totp-factor.js';
 import * as triggerRouter from './trigger.js';
 import * as triggerRoutes from './trigger-routes.js';
 import * as updateOperationsRouter from './update-operations.js';
+import * as usersRouter from './users.js';
 import * as watcherRouter from './watcher.js';
 import * as webhookRouter from './webhook.js';
 import * as webhooksRouter from './webhooks.js';
@@ -312,6 +313,9 @@ export function init(): express.Router {
   // Mount API key management. Declared `api-keys:manage`, which `admin` never
   // implies, so an ordinary admin key gets 403 here while a session does not.
   mountRouter(router, '/api-keys', apiKeysRouter.init());
+
+  // Mount local user administration (RBAC S8a). Session-only, admin role floor.
+  mountRouter(router, '/users', usersRouter.init());
 
   // All other API routes => 404. Declared `read` rather than denied: it is a
   // terminal not-found handler, and answering an unmatched path with 403
