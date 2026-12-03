@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import type { Request } from 'express';
 import joi from 'joi';
+import { RE2JS } from 're2js';
 import setValue from 'set-value';
 import { logWarn } from '../log/warn.js';
 import { resolveConfiguredPath } from '../runtime/paths.js';
@@ -1229,6 +1230,116 @@ function validateCosignKeyPath(rawKeyPath: string): string {
   return resolvedKeyPath;
 }
 
+const COSIGN_NO_PATH_TRAVERSAL = /^(?!.*\.\.)/;
+
+type CosignTrustPolicyInput = {
+  identity?: string;
+  identityregexp?: string;
+  issuer?: string;
+  issuerregexp?: string;
+  unconfigured?: string;
+  keysdir?: string;
+};
+
+export type CosignTrustPolicyConfiguration = {
+  identityRegexp: string;
+  issuerRegexp: string;
+  unconfigured: 'verify' | 'warn' | 'skip';
+  keysDir: string;
+};
+
+function assertCosignRegexpCompiles(envName: string, pattern: string): void {
+  try {
+    RE2JS.compile(pattern);
+  } catch (e: unknown) {
+    const reason = (e as Error).message;
+    throw new Error(`${envName} is not a valid regular expression: ${reason}`);
+  }
+}
+
+function validateCosignKeysDir(rawKeysDir: string): string {
+  if (!rawKeysDir) {
+    return '';
+  }
+  const message = 'DD_SECURITY_COSIGN_KEYSDIR must reference an existing directory';
+  const resolvedKeysDir = resolveConfiguredPath(rawKeysDir, {
+    label: 'DD_SECURITY_COSIGN_KEYSDIR',
+  });
+  try {
+    if (!fs.statSync(resolvedKeysDir).isDirectory()) {
+      throw new Error(message);
+    }
+  } catch {
+    throw new Error(message);
+  }
+  return resolvedKeysDir;
+}
+
+/**
+ * Validate and normalize the per-container cosign trust policy settings
+ * (DD_SECURITY_COSIGN_IDENTITYREGEXP, _ISSUERREGEXP, _UNCONFIGURED, _KEYSDIR).
+ */
+function resolveCosignTrustPolicy(cosign: CosignTrustPolicyInput): CosignTrustPolicyConfiguration {
+  const identity = cosign.identity || '';
+  const identityRegexp = cosign.identityregexp || '';
+  const issuer = cosign.issuer || '';
+  const issuerRegexp = cosign.issuerregexp || '';
+  if (identity && identityRegexp) {
+    throw new Error(
+      'DD_SECURITY_COSIGN_IDENTITY and DD_SECURITY_COSIGN_IDENTITYREGEXP cannot both be set',
+    );
+  }
+  if (issuer && issuerRegexp) {
+    throw new Error(
+      'DD_SECURITY_COSIGN_ISSUER and DD_SECURITY_COSIGN_ISSUERREGEXP cannot both be set',
+    );
+  }
+  if (identityRegexp) {
+    assertCosignRegexpCompiles('DD_SECURITY_COSIGN_IDENTITYREGEXP', identityRegexp);
+  }
+  if (issuerRegexp) {
+    assertCosignRegexpCompiles('DD_SECURITY_COSIGN_ISSUERREGEXP', issuerRegexp);
+  }
+  return {
+    identityRegexp,
+    issuerRegexp,
+    unconfigured: (cosign.unconfigured || 'verify').toLowerCase() as 'verify' | 'warn' | 'skip',
+    keysDir: validateCosignKeysDir(cosign.keysdir || ''),
+  };
+}
+
+const cosignTrustPolicySchemaKeys = {
+  identityregexp: joi.string().allow('').default(''),
+  issuerregexp: joi.string().allow('').default(''),
+  unconfigured: joi.string().insensitive().valid('verify', 'warn', 'skip').default('verify'),
+  keysdir: joi
+    .string()
+    .allow('')
+    .default('')
+    .pattern(COSIGN_NO_PATH_TRAVERSAL, 'no path traversal'),
+};
+
+/**
+ * Per-container cosign trust policy settings. Kept apart from
+ * getSecurityConfiguration() so that function's returned shape is unchanged.
+ */
+export function getCosignTrustPolicyConfiguration(): CosignTrustPolicyConfiguration {
+  const configurationFromEnv = get('dd.security.cosign', ddEnvVars);
+  const configurationSchema = joi.object().keys({
+    identity: joi.string().allow('').default(''),
+    issuer: joi.string().allow('').default(''),
+    ...cosignTrustPolicySchemaKeys,
+  });
+  const configurationToValidate = configurationSchema.validate(configurationFromEnv, {
+    allowUnknown: true,
+    stripUnknown: true,
+  });
+  if (configurationToValidate.error) {
+    throw configurationToValidate.error;
+  }
+  return resolveCosignTrustPolicy(configurationToValidate.value);
+}
+
 /**
  * Parse DD_SECURITY_WORKER_MEMORY: an integer with an optional b/k/m/g suffix (case-insensitive).
  * Empty means the default.
@@ -1343,6 +1454,7 @@ export function getSecurityConfiguration() {
           .pattern(/^(?!.*\.\.)/, 'no path traversal'),
         identity: joi.string().allow('').default(''),
         issuer: joi.string().allow('').default(''),
+        ...cosignTrustPolicySchemaKeys,
         worker: joi
           .object({
             image: joi.string().default(DEFAULT_COSIGN_WORKER_IMAGE),
@@ -1418,6 +1530,14 @@ export function getSecurityConfiguration() {
   const sbomFormats = parseSecuritySbomFormatList(configuration.sbom?.formats);
   const workerMemoryBytes = parseSecurityWorkerMemory(configuration.worker?.memory ?? '');
   const cosignKey = validateCosignKeyPath(configuration.cosign?.key || '');
+  resolveCosignTrustPolicy({
+    identity: configuration.cosign?.identity,
+    issuer: configuration.cosign?.issuer,
+    identityregexp: configuration.cosign?.identityregexp,
+    issuerregexp: configuration.cosign?.issuerregexp,
+    unconfigured: configuration.cosign?.unconfigured,
+    keysdir: configuration.cosign?.keysdir,
+  });
   // `auto` backend treats an explicitly set DD_SECURITY_<PROVIDER>_COMMAND as a request for the
   // local command even when it does not resolve, so a typo fails loudly instead of silently
   // switching to a worker.
@@ -1518,7 +1638,14 @@ export type SecurityConfiguration = Pick<
   availabilityPolicy?: ReturnType<typeof getSecurityConfiguration>['availabilityPolicy'];
   sbom: Pick<ReturnType<typeof getSecurityConfiguration>['sbom'], 'enabled' | 'formats'> &
     Partial<Pick<ReturnType<typeof getSecurityConfiguration>['sbom'], 'generator'>>;
-  signature: Pick<ReturnType<typeof getSecurityConfiguration>['signature'], 'verify'>;
+  signature: Pick<ReturnType<typeof getSecurityConfiguration>['signature'], 'verify'> & {
+    cosign?: Partial<
+      Pick<
+        ReturnType<typeof getSecurityConfiguration>['signature']['cosign'],
+        'key' | 'identity' | 'issuer'
+      >
+    >;
+  };
 };
 
 /**
