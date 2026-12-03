@@ -17,6 +17,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - **Per-container cosign trust policy (#1555).** A host with images from several publishers can now turn signature verification on. Set `dd.security.cosign.identity`, `.identity-regexp`, `.issuer`, `.issuer-regexp` or `.key` on a container to verify it against its own signer, or `dd.security.cosign=off` to skip it with an audit row. `DD_SECURITY_COSIGN_IDENTITYREGEXP` and `DD_SECURITY_COSIGN_ISSUERREGEXP` add regexp matching globally, `DD_SECURITY_COSIGN_KEYSDIR` confines key labels to one directory, and `DD_SECURITY_COSIGN_UNCONFIGURED=verify|warn|skip` decides what happens to a container with no key or identity (default `verify`, as before). Cosign labels baked into an image are ignored, and anything invalid fails closed, including a container whose trust labels can't be attributed because its image can't be inspected.
 
+### Security
+
+- Manual updates now read the live group policy, so a stale member snapshot can't admit an update the group currently holds or excludes. Portainer recovery re-checks stack ownership (standalone type, Git backing, project binding and endpoint identity) before it redeploys, even when the stack and endpoint IDs are unchanged.
+
 ## [1.9.0-rc.4] - 2026-11-30
 
 ### Added
