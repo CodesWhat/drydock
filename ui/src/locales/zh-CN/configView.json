@@ -226,6 +226,14 @@
         "provider": "提供者",
         "lastLogin": "上次登录",
         "activeSessions": "活跃会话"
+      },
+      "signOutOthers": {
+        "button": "退出其他会话",
+        "header": "退出其他会话？",
+        "message": "使用你的账户登录的其他所有浏览器都将退出登录。当前会话保持不变。",
+        "accept": "退出其他会话",
+        "success": "已退出其他 {count} 个会话",
+        "error": "无法退出其他会话"
       }
     },
     "logs": {

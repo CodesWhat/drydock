@@ -256,6 +256,7 @@ describe('the published document', () => {
       'POST /auth/remember',
       'GET /auth/user',
       'POST /auth/api-key-review/acknowledge',
+      'POST /auth/sessions/revoke-others',
       'POST /auth/logout',
       'GET /metrics',
     ]);

@@ -5,7 +5,18 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** [v1.7.1](/docs/v1.7/updates) is the stable maintenance release. v1.9.0-rc.4 is an opt-in testing candidate of the v1.9 line that adds digest counting for floating tags, single-use Portwing enrollment codes and a broad security hardening pass. It begins its own soak when published; it is not v1.9 GA. [v1.8](/docs/v1.8/updates) remains a release candidate line.</Callout>
+<Callout type="warn">**Current release status:** [v1.7.1](/docs/v1.7/updates) is the stable maintenance release. v1.9.0-rc.5 is an opt-in testing candidate of the v1.9 line that adds database users with an admin API, per-container cosign trust policy and a further security hardening pass on top of rc.4's digest counting and Portwing enrollment codes. It begins its own soak when published; it is not v1.9 GA. [v1.8](/docs/v1.8/updates) remains a release candidate line.</Callout>
+
+## v1.9.0-rc.5 Highlights - December 3, 2026
+
+<Callout type="warn">**Testing candidate, not v1.9 GA.** Back up the complete store directory before upgrading. rc.5 applies store schema migration 21 on first start (19 and 20 too when coming from rc.3 or earlier, 17 and 18 when coming from rc.2 or earlier, 15 and 16 when coming from v1.8), and an older build refuses a database with a newer schema, so downgrading needs the pre-upgrade backup. Read [storage migration](/docs/configuration/storage#upgrade-from-json) first.</Callout>
+
+- **Database users and an admin API.** An admin can create, disable, delete and change the role of users stored in the Drydock database through `/api/v1/users`. A disable, delete or password reset ends the user's sessions and open streams. Users from `DD_AUTH_BASIC_*` are listed read-only.
+- **Per-container cosign trust policy.** Set the `dd.security.cosign.*` labels to verify a container against its own signer, or `dd.security.cosign=off` to skip it with an audit row. Labels baked into an image are ignored.
+- **Digest-bound approvals on Portwing agents.** An approved update is held to the approved digest, and an agent that can't enforce that answers `409` telling you to upgrade it.
+- **Security hardening.** The update gate scans the platform image the host will run, changing a Basic user's password hash signs that user out, manual updates read the live group policy, Portainer recovery re-checks stack ownership, and the Portwing and agent limiters no longer let one address starve another.
+- **Smaller changes.** Trigger type badges show provider names, dashboard drags land where dropped, release-count maturity caches its proof lookups, and Docker event streams replay the gap after a reconnect.
+- rc.5 includes every rc.4 change below. Every change is listed in the [changelog](/docs/changelog). For production, use [v1.7.1](/docs/v1.7/updates).
 
 ## v1.9.0-rc.4 Highlights - November 30, 2026
 

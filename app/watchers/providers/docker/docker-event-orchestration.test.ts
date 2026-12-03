@@ -813,3 +813,178 @@ describe('docker event orchestration helpers', () => {
     expect(watcher.dockerEventsBuffer).toBe('{"Action":"create","id":"container123"}');
   });
 });
+
+describe('docker events reconnect replay and reconcile', () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const nano = (sec: number, frac = 0) => sec * 1_000_000_000 + frac;
+
+  async function seeEvent(watcher: any, timeNano: number, action = 'start') {
+    await processDockerEventOrchestration(watcher, { Action: action, timeNano });
+  }
+
+  test('first connect sends no since and schedules no scan', async () => {
+    const { watcher } = createWatcher();
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents.mock.calls[0][0]).not.toHaveProperty('since');
+    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+  });
+
+  test('a clean first-try reconnect passes since and schedules no scan', async () => {
+    const { watcher } = createWatcher({ dockerEventsReconnectAttempt: 0 });
+    await listenDockerEventsOrchestration(watcher as any);
+    await seeEvent(watcher, nano(100, 5));
+    watcher.dockerEventsReconnectAttempt = 1;
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents.mock.calls[1][0].since).toBe('100.000000005');
+    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+  });
+
+  test('the boundary duplicate is dropped and later replayed events are processed', async () => {
+    const { watcher } = createWatcher({ dockerEventsReconnectAttempt: 1 });
+    await listenDockerEventsOrchestration(watcher as any);
+    await seeEvent(watcher, nano(100, 5));
+    await listenDockerEventsOrchestration(watcher as any);
+    watcher.recordRecentDockerEvent.mockClear();
+    vi.mocked(processDockerEventState).mockClear();
+
+    await seeEvent(watcher, nano(100, 5), 'die');
+    await seeEvent(watcher, nano(100, 9), 'destroy');
+    await seeEvent(watcher, nano(101), 'start');
+
+    const actions = vi.mocked(processDockerEventState).mock.calls.map((c: any) => c[0].Action);
+    expect(actions).toEqual(['destroy', 'start']);
+  });
+
+  test('a reconnect after two or more attempts schedules exactly one debounced scan', async () => {
+    const { watcher } = createWatcher({ dockerEventsReconnectAttempt: 0 });
+    await listenDockerEventsOrchestration(watcher as any);
+    await seeEvent(watcher, nano(100));
+    watcher.dockerEventsReconnectAttempt = 2;
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.watchCronDebounced).toHaveBeenCalledTimes(1);
+    expect(watcher.watchCronDebounced).toHaveBeenCalledWith('docker-events-reconnect');
+    expect(watcher.dockerApi.getEvents.mock.calls[1][0].since).toBe('100.000000000');
+  });
+
+  test('idle first-try reconnects with no event ever seen schedule no scan', async () => {
+    const { watcher } = createWatcher({ dockerEventsReconnectAttempt: 0 });
+    await listenDockerEventsOrchestration(watcher as any);
+    for (let i = 0; i < 5; i++) {
+      watcher.dockerEventsReconnectAttempt = 1;
+      await listenDockerEventsOrchestration(watcher as any);
+      expect(watcher.dockerApi.getEvents.mock.calls[i + 1][0]).not.toHaveProperty('since');
+    }
+    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+  });
+
+  test('seconds-only events: earlier second dropped, boundary second reprocessed', async () => {
+    const { watcher } = createWatcher({ dockerEventsReconnectAttempt: 1 });
+    await listenDockerEventsOrchestration(watcher as any);
+    await processDockerEventOrchestration(watcher as any, { Action: 'start', time: 100 });
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents.mock.calls[1][0].since).toBe(100);
+    vi.mocked(processDockerEventState).mockClear();
+
+    await processDockerEventOrchestration(watcher as any, { Action: 'a', time: 99 });
+    await processDockerEventOrchestration(watcher as any, { Action: 'b', time: 100 });
+    await processDockerEventOrchestration(watcher as any, { Action: 'c', time: 101 });
+    const actions = vi.mocked(processDockerEventState).mock.calls.map((c: any) => c[0].Action);
+    expect(actions).toEqual(['b', 'c']);
+  });
+
+  test('a mixed nano/seconds pair falls back to seconds comparison', async () => {
+    const { watcher } = createWatcher({ dockerEventsReconnectAttempt: 1 });
+    await listenDockerEventsOrchestration(watcher as any);
+    await processDockerEventOrchestration(watcher as any, {
+      Action: 'start',
+      timeNano: nano(100, 5),
+    });
+    await listenDockerEventsOrchestration(watcher as any);
+    vi.mocked(processDockerEventState).mockClear();
+
+    // seconds-only event in the floor's second: floor is nano, event is not, so seconds compare
+    await processDockerEventOrchestration(watcher as any, { Action: 'x', time: 99 });
+    await processDockerEventOrchestration(watcher as any, { Action: 'y', time: 100 });
+    // newer nano event, then an older seconds-only one must not move last backwards
+    await processDockerEventOrchestration(watcher as any, { Action: 'z', timeNano: nano(105) });
+    await processDockerEventOrchestration(watcher as any, { Action: 'w', time: 101 });
+    const actions = vi.mocked(processDockerEventState).mock.calls.map((c: any) => c[0].Action);
+    expect(actions).toEqual(['y', 'z', 'w']);
+    watcher.dockerEventsReconnectAttempt = 1;
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents.mock.calls[2][0].since).toBe('105.000000000');
+  });
+
+  test('an event interrupted by a stream drop is replayed after reconnect', async () => {
+    const { watcher } = createWatcher({ dockerEventsReconnectAttempt: 1 });
+    await listenDockerEventsOrchestration(watcher as any);
+    await processDockerEventOrchestration(
+      watcher as any,
+      { Action: 'start', timeNano: nano(100) },
+      0,
+    );
+
+    vi.mocked(processDockerEventState).mockImplementationOnce(async () => {
+      invalidateDockerEventStreamOrchestration(watcher as any);
+    });
+    await processDockerEventOrchestration(
+      watcher as any,
+      { Action: 'die', timeNano: nano(101) },
+      0,
+    );
+
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents.mock.calls[1][0].since).toBe('100.000000000');
+    vi.mocked(processDockerEventState).mockClear();
+    await processDockerEventOrchestration(
+      watcher as any,
+      { Action: 'start', timeNano: nano(100) },
+      1,
+    );
+    await processDockerEventOrchestration(
+      watcher as any,
+      { Action: 'die', timeNano: nano(101) },
+      1,
+    );
+    const actions = vi.mocked(processDockerEventState).mock.calls.map((c: any) => c[0].Action);
+    expect(actions).toEqual(['die']);
+  });
+
+  test('a since attempt that errors retries without since and then reconciles once', async () => {
+    const { watcher, stream } = createWatcher({ dockerEventsReconnectAttempt: 0 });
+    await listenDockerEventsOrchestration(watcher as any);
+    await seeEvent(watcher, nano(100));
+    watcher.dockerApi.getEvents.mockImplementationOnce((_o: unknown, cb: any) =>
+      cb(new Error('bad since')),
+    );
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents.mock.calls[1][0]).toHaveProperty('since');
+    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+
+    watcher.dockerApi.getEvents.mockImplementation((_o: unknown, cb: any) => cb(undefined, stream));
+    watcher.dockerEventsReconnectAttempt = 1;
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents.mock.calls[2][0]).not.toHaveProperty('since');
+    expect(watcher.watchCronDebounced).toHaveBeenCalledTimes(1);
+
+    watcher.dockerEventsReconnectAttempt = 1;
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents.mock.calls[3][0]).toHaveProperty('since');
+    expect(watcher.watchCronDebounced).toHaveBeenCalledTimes(1);
+  });
+
+  test('a stale generation does not schedule a scan', async () => {
+    const { watcher } = createWatcher({ dockerEventsReconnectAttempt: 0 });
+    await listenDockerEventsOrchestration(watcher as any);
+    watcher.dockerEventsReconnectAttempt = 3;
+    watcher.dockerApi.getEvents.mockImplementationOnce((_o: unknown, cb: any) => {
+      invalidateDockerEventStreamOrchestration(watcher as any);
+      cb(undefined, { on: vi.fn(), destroy: vi.fn() });
+    });
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+  });
+});

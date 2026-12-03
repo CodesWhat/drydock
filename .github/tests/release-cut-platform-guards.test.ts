@@ -80,16 +80,15 @@ test('both platform guards are committed executable', () => {
   }
 });
 
-test('release-cut signs images with cosign v3.0.6 and verifies with the patched default', () => {
+test('release-cut signs images with cosign v3.1.4 and verifies with the patched default', () => {
   const signer = getStep('Install cosign image signer');
   const verifier = getStep('Install cosign');
 
-  // cosign v3.1.4 (the cosign-installer v4.1.3 default) pushed the v1.9.0-rc.2
-  // staging signature to Docker Hub without a listed OCI referrer, so verify found
-  // no signature there. v3.0.6 signed v1.8.0-rc.17 on all registries, but its
-  // verify-blob is affected by GHSA-fx35-mq7g-6g98, so it must only sign images.
+  // The signer pin matches the installer default now. Docker Hub's referrers
+  // index lags a fresh signature, which the verify step retries through, and
+  // verify-blob must stay on a version past GHSA-fx35-mq7g-6g98 (> 3.1.2).
   expect(signer?.uses).toMatch(/^sigstore\/cosign-installer@[0-9a-f]{40}$/);
-  expect(signer?.with?.['cosign-release']).toBe('v3.0.6');
+  expect(signer?.with?.['cosign-release']).toBe('v3.1.4');
   expect(signer?.with?.['install-dir']).toBe('$HOME/.cosign-image-signer');
   expect(verifier?.uses).toBe(signer?.uses);
   expect(verifier?.with?.['cosign-release']).toBeUndefined();

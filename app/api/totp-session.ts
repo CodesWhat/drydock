@@ -32,6 +32,7 @@ type LocalPrincipal = Extract<AuthenticatedPrincipal, { kind: 'basic' }>;
 export function replaceSessionAfterFactorChange(
   req: AuthRequest,
   principal: LocalPrincipal,
+  onOthersDestroyed?: (count: number) => void,
 ): Promise<boolean> {
   return new Promise((resolve) => {
     const refuse = (message: string): void => {
@@ -69,12 +70,13 @@ export function replaceSessionAfterFactorChange(
           writeSessionPrincipal(req, principal);
           if (req.sessionStore) {
             try {
-              await destroyOtherSubjectSessions({
+              const destroyed = await destroyOtherSubjectSessions({
                 subjectId: principal.identity.subjectId,
                 username: principal.username,
                 sessionStore: req.sessionStore,
                 currentSessionId: req.sessionID,
               });
+              onOthersDestroyed?.(destroyed);
             } catch (error: unknown) {
               // The version bump already makes them invalid; only their rows
               // and open streams outlive this, until the next sweep.

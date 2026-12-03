@@ -4,6 +4,7 @@ vi.mock('./auth-audit.js', () => ({ recordLoginAuditEvent: vi.fn() }));
 import {
   createLoginChallenge,
   deleteLoginChallenge,
+  deleteLoginChallengesForSubject,
   getLoginChallenge,
   getLoginChallengeCountForTests,
   LOGIN_CHALLENGE_MAX_ENTRIES,
@@ -25,6 +26,14 @@ const input = {
 describe('login challenge store', () => {
   beforeEach(() => {
     resetLoginChallengesForTests();
+  });
+
+  test('deleting one subject challenges leaves other subjects alone', () => {
+    const mine = createLoginChallenge(input);
+    const other = createLoginChallenge({ ...input, subjectId: 'other' });
+    expect(deleteLoginChallengesForSubject('subject')).toBe(1);
+    expect(getLoginChallenge(mine?.id as string)).toBeUndefined();
+    expect(getLoginChallenge(other?.id as string)).toBeDefined();
   });
 
   test('hands back a 32-byte base64url id and a five minute expiry', () => {

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import {
+  getCosignTrustPolicyConfiguration,
   getSecurityConfiguration,
   SECURITY_SBOM_FORMAT_VALUES as SECURITY_SBOM_FORMATS,
   SECURITY_SEVERITY_VALUES as SECURITY_SEVERITIES,
@@ -19,13 +20,15 @@ import {
   noteBundledTrivyRemoval,
   resolveProviderExecution,
 } from './backend-resolution.js';
+import type { CosignTrustMaterial } from './cosign-policy.js';
 import { isImmutableDigest, isScannedRefPinnedTo } from './digest.js';
 import {
   buildGrypeInvocation,
   buildGrypeOutputLimitMessage,
-  parseGrypeOutput,
+  parseGrypeReport,
 } from './providers/grype.js';
 import { hasValidCommandPath } from './runtime.js';
+import { platformsMatch, readTrivyPlatform, ScanPlatformMismatchError } from './scan-platform.js';
 import { parseScannerJson } from './scanner-json.js';
 import { getDefaultScannerRuntime } from './scanner-runtime.js';
 import { createTrivyDatabaseWarmup } from './trivy-warmup.js';
@@ -118,12 +121,16 @@ export interface ContainerSecuritySbom {
 
 interface ScanImageOptions {
   image: string;
+  /** `os/arch[/variant]` the scanner must scan; unset keeps the scanner's own selection. */
+  platform?: string;
   retryTransient?: boolean;
   signal?: AbortSignal;
   auth?: {
     username?: string;
     password?: string;
   };
+  /** Per-container cosign trust material; the global DD_SECURITY_COSIGN_* settings apply without it. */
+  cosign?: CosignTrustMaterial;
 }
 
 interface GenerateSbomOptions extends ScanImageOptions {
@@ -265,7 +272,12 @@ function buildTrivyOutputLimitMessage(maxOutputBytes: number): string {
   return `Trivy output exceeded ${maxOutputBytes} bytes; raise ${TRIVY_MAX_OUTPUT_ENV_VAR} to scan this image`;
 }
 
-function parseTrivyOutput(trivyOutput: string, maxOutputBytes: number): ContainerVulnerability[] {
+interface ParsedScanReport {
+  vulnerabilities: ContainerVulnerability[];
+  reportedPlatform?: string;
+}
+
+function parseTrivyReport(trivyOutput: string, maxOutputBytes: number): ParsedScanReport {
   const trivyOutputBytes = Buffer.byteLength(trivyOutput, 'utf8');
   if (trivyOutputBytes > maxOutputBytes) {
     throw new Error(
@@ -294,7 +306,7 @@ function parseTrivyOutput(trivyOutput: string, maxOutputBytes: number): Containe
       primaryUrl: vulnerability?.PrimaryURL,
     }));
   });
-  return vulnerabilities;
+  return { vulnerabilities, reportedPlatform: readTrivyPlatform(parsedOutput) };
 }
 
 function toTrivyTimeout(durationMs: number) {
@@ -553,9 +565,16 @@ function validateProviderExtraArgs(
   return extraArgs;
 }
 
+function hasPlatformArg(extraArgs: string[]): boolean {
+  return extraArgs.some(
+    (argument) => argument === '--platform' || argument.startsWith('--platform='),
+  );
+}
+
 function buildTrivyArgs(
   configuration: ReturnType<typeof getSecurityConfiguration>,
   outputFormat: 'json' | SecuritySbomFormat,
+  platform?: string,
 ) {
   const args = [
     'image',
@@ -578,8 +597,13 @@ function buildTrivyArgs(
     args.push('--image-src', configuration.trivy.imageSrc);
   }
 
+  const trivyExtraArgs = configuration.trivy.extraArgs || [];
+  if (platform && !hasPlatformArg(trivyExtraArgs)) {
+    args.push('--platform', platform);
+  }
+
   args.push(
-    ...validateProviderExtraArgs('Trivy', configuration.trivy.extraArgs || [], [
+    ...validateProviderExtraArgs('Trivy', trivyExtraArgs, [
       '-f',
       '-o',
       '-s',
@@ -645,7 +669,7 @@ function runTrivyVulnerabilityCommand(
         `Trivy command "${sanitizeLogParam(trivyCommand)}" is invalid; use a command name or absolute path`,
       );
     }
-    const args = [...buildTrivyArgs(configuration, 'json'), options.image];
+    const args = [...buildTrivyArgs(configuration, 'json', options.platform), options.image];
 
     const invocation = {
       command: trivyCommand,
@@ -686,7 +710,7 @@ function runTrivySbomCommand(
         `Trivy command "${sanitizeLogParam(trivyCommand)}" is invalid; use a command name or absolute path`,
       );
     }
-    const args = [...buildTrivyArgs(configuration, format), options.image];
+    const args = [...buildTrivyArgs(configuration, format, options.platform), options.image];
 
     const invocation = {
       command: trivyCommand,
@@ -795,15 +819,13 @@ function runSyftSbomCommand(
       `Syft command "${sanitizeLogParam(command)}" is invalid; use a command name or absolute path`,
     );
   }
+  const syftExtraArgs = configuration.syft.extraArgs || [];
   const args = [
     `registry:${options.image}`,
     '--output',
     format,
-    ...validateProviderExtraArgs('Syft', configuration.syft.extraArgs || [], [
-      '--output',
-      '-o',
-      '--file',
-    ]),
+    ...(options.platform && !hasPlatformArg(syftExtraArgs) ? ['--platform', options.platform] : []),
+    ...validateProviderExtraArgs('Syft', syftExtraArgs, ['--output', '-o', '--file']),
   ];
   const env = buildSyftEnvironment(options);
   if (usesLocalCommand('syft', configuration)) {
@@ -866,6 +888,23 @@ function readCosignKeyForWorker(keyPath: string): string {
   return key;
 }
 
+function resolveEffectiveCosignMaterial(
+  options: ScanImageOptions,
+  configuration: ReturnType<typeof getSecurityConfiguration>,
+): CosignTrustMaterial {
+  if (options.cosign) {
+    return options.cosign;
+  }
+  const trustPolicy = getCosignTrustPolicyConfiguration();
+  return {
+    key: configuration.signature.cosign.key,
+    identity: configuration.signature.cosign.identity,
+    identityRegexp: trustPolicy.identityRegexp,
+    issuer: configuration.signature.cosign.issuer,
+    issuerRegexp: trustPolicy.issuerRegexp,
+  };
+}
+
 async function runCosignVerifyCommand(
   options: ScanImageOptions,
   configuration: ReturnType<typeof getSecurityConfiguration>,
@@ -880,20 +919,27 @@ async function runCosignVerifyCommand(
   const env: NodeJS.ProcessEnv = runInWorker
     ? buildCosignWorkerEnvironment(options)
     : buildCosignEnvironment(options);
+  const material = resolveEffectiveCosignMaterial(options, configuration);
   const args = ['verify', '--output', 'json'];
-  if (configuration.signature.cosign.key) {
+  if (material.key) {
     if (runInWorker) {
-      env.COSIGN_PUBLIC_KEY = readCosignKeyForWorker(configuration.signature.cosign.key);
+      env.COSIGN_PUBLIC_KEY = readCosignKeyForWorker(material.key);
       args.push('--key', 'env://COSIGN_PUBLIC_KEY');
     } else {
-      args.push('--key', configuration.signature.cosign.key);
+      args.push('--key', material.key);
     }
   }
-  if (configuration.signature.cosign.identity) {
-    args.push('--certificate-identity', configuration.signature.cosign.identity);
+  if (material.identity) {
+    args.push('--certificate-identity', material.identity);
   }
-  if (configuration.signature.cosign.issuer) {
-    args.push('--certificate-oidc-issuer', configuration.signature.cosign.issuer);
+  if (material.identityRegexp) {
+    args.push('--certificate-identity-regexp', material.identityRegexp);
+  }
+  if (material.issuer) {
+    args.push('--certificate-oidc-issuer', material.issuer);
+  }
+  if (material.issuerRegexp) {
+    args.push('--certificate-oidc-issuer-regexp', material.issuerRegexp);
   }
   args.push(options.image);
 
@@ -972,6 +1018,12 @@ async function warmTrivyWorker(configuration: SecurityConfiguration): Promise<vo
   }
 }
 
+function assertPlatformScanned(expected: string | undefined, reported: string | undefined): void {
+  if (expected && reported && !platformsMatch(expected, reported)) {
+    throw new ScanPlatformMismatchError(expected, reported);
+  }
+}
+
 async function scanWithProvider(
   provider: 'trivy' | 'grype',
   options: ScanImageOptions,
@@ -987,10 +1039,9 @@ async function scanWithProvider(
       }
       throwIfAborted(options.signal);
       const output = await runTrivyVulnerabilityCommandWithRetry(options, configuration);
-      return {
-        provider,
-        vulnerabilities: parseTrivyOutput(output, configuration.trivy.maxOutputBytes),
-      };
+      const report = parseTrivyReport(output, configuration.trivy.maxOutputBytes);
+      assertPlatformScanned(options.platform, report.reportedPlatform);
+      return { provider, vulnerabilities: report.vulnerabilities };
     }
     if (!usesLocalCommand('grype', configuration)) {
       const runtime = getDefaultScannerRuntime();
@@ -1000,13 +1051,17 @@ async function scanWithProvider(
     }
     throwIfAborted(options.signal);
     const output = await runGrypeVulnerabilityCommandWithRetry(options, configuration);
-    return {
-      provider,
-      vulnerabilities: parseGrypeOutput(output, configuration.grype.maxOutputBytes),
-    };
+    const report = parseGrypeReport(output, configuration.grype.maxOutputBytes);
+    assertPlatformScanned(options.platform, report.reportedPlatform);
+    return { provider, vulnerabilities: report.vulnerabilities };
   } catch (error: unknown) {
     if (options.signal?.aborted) {
       throw getAbortReason(options.signal, 'Security scan aborted');
+    }
+    // A scan of the wrong platform is an integrity failure, not an outage the
+    // availability policy may waive, so it escapes the per-provider error result.
+    if (error instanceof ScanPlatformMismatchError) {
+      throw error;
     }
     return {
       provider,
@@ -1060,13 +1115,14 @@ function mapToSignatureResult(
   status: SecuritySignatureStatus,
   signatures = 0,
   error?: string,
+  effectiveKey: string = configuration.signature.cosign.key,
 ): ContainerSignatureVerification {
   return {
     verifier: 'cosign',
     image,
     verifiedAt: new Date().toISOString(),
     status,
-    keyless: configuration.signature.cosign.key === '',
+    keyless: effectiveKey === '',
     signatures,
     ...(error ? { error } : {}),
   };
@@ -1260,17 +1316,32 @@ export async function verifyImageSignature(
     image: options.image,
   });
 
+  const effectiveKey = options.cosign?.key ?? configuration.signature.cosign.key;
   try {
     const cosignOutput = await runCosignVerifyCommand(options, configuration);
     const signatures = parseCosignSignaturesCount(cosignOutput);
     const signaturesCount = signatures > 0 ? signatures : 1;
     logSecurity.info(`Signature verification passed (${signaturesCount} signatures)`);
-    return mapToSignatureResult(options.image, configuration, 'verified', signaturesCount);
+    return mapToSignatureResult(
+      options.image,
+      configuration,
+      'verified',
+      signaturesCount,
+      undefined,
+      effectiveKey,
+    );
   } catch (error: unknown) {
     const errorMessage = getScanErrorMessage(error, 'Unknown signature verification error');
     const status = classifyCosignFailure(errorMessage);
     logSecurity.warn(`Signature verification ${status} (${errorMessage})`);
-    return mapToSignatureResult(options.image, configuration, status, 0, errorMessage);
+    return mapToSignatureResult(
+      options.image,
+      configuration,
+      status,
+      0,
+      errorMessage,
+      effectiveKey,
+    );
   }
 }
 
@@ -1473,7 +1544,10 @@ export async function scanImageWithDedup(
   scanIntervalMs: number,
 ): Promise<{ scanResult: ContainerSecurityScan; fromCache: boolean }> {
   throwIfAborted(options.signal);
-  const cached = digestScanCache.get(options.digest);
+  // A platform-aware scan is keyed by digest and platform so two children of one index never
+  // share a verdict. Callers that pass no platform keep the digest-only key.
+  const key = options.platform ? `${options.digest}|${options.platform}` : options.digest;
+  const cached = digestScanCache.get(key);
   const dbUpdatedAt = options.trivyDbUpdatedAt;
   const scannerFingerprint = getScannerFingerprint(dbUpdatedAt || '');
 
@@ -1489,7 +1563,7 @@ export async function scanImageWithDedup(
     cached.scannerFingerprint === scannerFingerprint &&
     Date.now() - cached.cachedAt < scanIntervalMs
   ) {
-    markDigestScanCacheEntryAsRecentlyUsed(options.digest, cached);
+    markDigestScanCacheEntryAsRecentlyUsed(key, cached);
     return {
       scanResult: { ...cached.scanResult, imageDigest: options.digest },
       fromCache: true,
@@ -1500,7 +1574,7 @@ export async function scanImageWithDedup(
   // floor window, return the recorded error without spawning Trivy again.
   // This bounds retry frequency under aggressive cron schedules or registry
   // outages without letting the error propagate forever. Issue #357.
-  const floorEntry = errorRetryFloor.get(options.digest);
+  const floorEntry = errorRetryFloor.get(key);
   if (
     floorEntry !== undefined &&
     floorEntry.scannerFingerprint === scannerFingerprint &&
@@ -1512,13 +1586,13 @@ export async function scanImageWithDedup(
     };
   }
 
-  const existingEntry = digestScansInFlight.get(options.digest);
+  const existingEntry = digestScansInFlight.get(key);
   if (existingEntry) {
     if (existingEntry.controller.signal.aborted) {
       // No await between reading `existingEntry` above and deleting here, so
       // nothing can replace the map entry in between. The identity recheck
       // this used to carry could never be false.
-      digestScansInFlight.delete(options.digest);
+      digestScansInFlight.delete(key);
     } else {
       if (options.retryTransient) {
         existingEntry.retryTransient = true;
@@ -1549,24 +1623,24 @@ export async function scanImageWithDedup(
       // Record the error so we can enforce the retry floor on subsequent calls.
       // Do not cache the error in the main cache — a later successful scan
       // should always overwrite without a TTL barrier.
-      errorRetryFloor.set(options.digest, {
+      errorRetryFloor.set(key, {
         errorAt: Date.now(),
         scanResult,
         scannerFingerprint,
       });
     } else if (!scanResult.error) {
       // Clear any previous error floor entry and store the successful result.
-      errorRetryFloor.delete(options.digest);
-      setDigestScanCacheEntry(options.digest, scanResult, dbUpdatedAt || '');
+      errorRetryFloor.delete(key);
+      setDigestScanCacheEntry(key, scanResult, dbUpdatedAt || '');
     }
 
     return { scanResult, fromCache: false };
   })().finally(() => {
-    if (digestScansInFlight.get(options.digest) === entry) {
-      digestScansInFlight.delete(options.digest);
+    if (digestScansInFlight.get(key) === entry) {
+      digestScansInFlight.delete(key);
     }
   });
-  digestScansInFlight.set(options.digest, entry);
+  digestScansInFlight.set(key, entry);
   void entry.promise.catch(() => undefined);
   return waitForDigestScan(entry, options.signal);
 }

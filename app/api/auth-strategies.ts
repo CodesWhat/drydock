@@ -3,6 +3,7 @@ import type Authentication from '../authentications/providers/Authentication.js'
 import type { StrategyDescription } from '../authentications/providers/Authentication.js';
 import log from '../log/index.js';
 import * as registry from '../registry/index.js';
+import { hasEnabledUsers } from '../store/users.js';
 import { getErrorMessage } from '../util/error.js';
 import { apiKeyAuthenticator } from './api-key-auth.js';
 import {
@@ -12,6 +13,7 @@ import {
   registerAuthenticator,
 } from './authenticator-chain.js';
 import { sessionAuthenticator } from './session-principal.js';
+import { storedUsersAuthenticator } from './stored-users-authenticator.js';
 
 interface AuthStatusResponse {
   providers: StrategyDescription[];
@@ -36,6 +38,9 @@ function getRoleGrantingAuthenticators(): RoleGrantingAuthenticator[] {
  */
 function assertAdminRoleReachable(): void {
   const granting = getRoleGrantingAuthenticators();
+  if (getAuthenticators().some((authenticator) => authenticator.grantsAdminRole?.() === true)) {
+    return;
+  }
   if (granting.length === 0) {
     return;
   }
@@ -115,6 +120,8 @@ export function registerAuthenticators(app: Application): void {
   categorized
     .filter(({ isAnonymous }) => !isAnonymous)
     .forEach(({ authentication }) => useAuthenticator(authentication, app));
+  // After the env providers, so an env account of the same name always wins.
+  registerAuthenticator(storedUsersAuthenticator);
   registerAuthenticator(sessionAuthenticator);
   categorized
     .filter(({ isAnonymous }) => isAnonymous)
@@ -145,6 +152,11 @@ function getUniqueStrategies(): StrategyDescription[] {
     (authentication: Authentication): StrategyDescription =>
       authentication.getStrategyDescription(),
   );
+  // Stored users sign in through the same Basic login form, even on an install
+  // whose only configured provider is OIDC.
+  if (hasEnabledUsers()) {
+    strategies.push({ type: 'basic', name: 'Login' });
+  }
   const seenStrategies = new Set<string>();
   const uniqueStrategies = strategies.filter((strategy: StrategyDescription) => {
     const key = JSON.stringify([strategy.type, strategy.name]);

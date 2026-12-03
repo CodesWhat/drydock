@@ -54,7 +54,7 @@ test("features section leads with the lifecycle and lists Update Bouncer and app
 });
 
 test("v1.8 roadmap identifies an opt-in candidate without claiming GA", () => {
-  const milestone = siteContent.match(/version: "v1\.8\.0-rc\.17",([\s\S]*?)(?=\n {2}\},)/)?.[1];
+  const milestone = siteContent.match(/version: "v1\.8\.0-rc\.18",([\s\S]*?)(?=\n {2}\},)/)?.[1];
   assert.ok(milestone, "v1.8 must have a roadmap entry");
   assert.match(milestone, /title: "[^"]*RC[^"]*testing only/i);
   assert.match(milestone, /Landed:.*drydock\.yml/);
@@ -65,7 +65,7 @@ test("v1.8 roadmap identifies an opt-in candidate without claiming GA", () => {
 });
 
 test("v1.9 roadmap identifies an opt-in candidate without claiming GA", () => {
-  const milestone = siteContent.match(/version: "v1\.9\.0-rc\.4",([\s\S]*?)(?=\n {2}\},)/)?.[1];
+  const milestone = siteContent.match(/version: "v1\.9\.0-rc\.5",([\s\S]*?)(?=\n {2}\},)/)?.[1];
   assert.ok(milestone, "v1.9 must have a roadmap entry");
   assert.match(milestone, /title: "[^"]*RC[^"]*testing only/i);
   assert.match(milestone, /Landed:.*ceilings/);
@@ -75,7 +75,7 @@ test("v1.9 roadmap identifies an opt-in candidate without claiming GA", () => {
 
 test("roadmap HEAD follows the active RC while retaining older candidates", () => {
   assert.equal(typeof marketing.getRoadmapHead, "function");
-  assert.equal(marketing.getRoadmapHead().version, "v1.9.0-rc.4");
+  assert.equal(marketing.getRoadmapHead().version, "v1.9.0-rc.5");
   assert.equal(marketing.roadmap.find((item) => item.version === "v1.7.0").status, "released");
   assert.equal(
     marketing.getRoadmapHead(marketing.roadmap.filter((item) => item.status === "released"))
@@ -102,4 +102,48 @@ test("star history chart renders both themes, no client JS, linked to star-histo
   assert.equal((chart.match(/loading="lazy"/g) ?? []).length, 2);
   const page = readFileSync(new URL("../src/app/page.tsx", import.meta.url), "utf8");
   assert.match(page, /<StarHistory \/>/);
+});
+
+test("roadmap copy tracks the current 1.8 candidate and drops retired v2.0+ items", () => {
+  assert.doesNotMatch(siteContent, /rc\.17/);
+  const v2 = siteContent.match(/version: "v2\.0\+",([\s\S]*?)(?=\n {2}\},)/)?.[1];
+  assert.ok(v2, "v2.0+ must have a roadmap entry");
+  assert.doesNotMatch(v2, /GitOps|canary/i);
+  assert.match(v2, /Swarm and Kubernetes watchers/);
+  assert.match(v2, /LDAP\/AD/);
+});
+
+test("WUD comparison no longer treats one-shot CI as a WUD-only advantage", () => {
+  const wud = readFileSync(
+    new URL("../src/lib/comparison-route-data/wud.tsx", import.meta.url),
+    "utf8",
+  );
+  const row = wud.split("\n").find((line) => line.startsWith("One-shot CI mode|"));
+  assert.ok(row, "wud.tsx needs a one-shot row");
+  assert.doesNotMatch(row, /\|competitor$/);
+  assert.match(row, /scan/);
+  assert.doesNotMatch(wud, /WUD has a one-shot CI mode/);
+  assert.match(wud, /Grype/);
+  for (const label of ["Approval queue", "Security gate", "Release-count maturity"]) {
+    assert.match(wud, new RegExp(`^${label}\\|`, "m"));
+  }
+  assert.match(wud, /^Dependency-aware update ordering\|Yes[^|]*\|Yes[^|]*\|tie$/m);
+});
+
+test("Arcane comparison lists all seven API key scopes", () => {
+  const arcane = readFileSync(
+    new URL("../src/lib/comparison-route-data/arcane.tsx", import.meta.url),
+    "utf8",
+  );
+  for (const scope of [
+    "read",
+    "containers:watch",
+    "containers:control",
+    "containers:update",
+    "triggers:test",
+    "api-keys:manage",
+    "admin",
+  ]) {
+    assert.ok(arcane.includes(scope), `arcane.tsx must name the ${scope} scope`);
+  }
 });

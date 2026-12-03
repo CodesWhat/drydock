@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n';
 import { getContainerIntermediateReleaseNotes } from '../../services/container';
 import type { ContainerReleaseNotes } from '../../types/container';
+import { isHttpUrl } from '../../utils/http-url';
 import AppIconButton from '../AppIconButton.vue';
 import type { IconButtonSize } from '../appIconButtonSizes';
 
@@ -365,6 +366,7 @@ onBeforeUnmount(removeIconPopoverListeners);
                   {{ truncateBody(props.currentReleaseNotes.body) }}
                 </div>
                 <a
+                  v-if="isHttpUrl(props.currentReleaseNotes.url)"
                   :href="props.currentReleaseNotes.url"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -403,6 +405,7 @@ onBeforeUnmount(removeIconPopoverListeners);
                   {{ truncateBody(props.releaseNotes.body) }}
                 </div>
                 <a
+                  v-if="isHttpUrl(props.releaseNotes.url)"
                   :href="props.releaseNotes.url"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -459,7 +462,7 @@ onBeforeUnmount(removeIconPopoverListeners);
                     {{ truncateBody(note.body) }}
                   </p>
                   <a
-                    v-if="note.url"
+                    v-if="isHttpUrl(note.url)"
                     :href="note.url"
                     target="_blank"
                     rel="noopener noreferrer"
@@ -584,6 +587,7 @@ onBeforeUnmount(removeIconPopoverListeners);
         <div class="font-semibold dd-text">{{ props.currentReleaseNotes.title }}</div>
         <div class="dd-text-secondary whitespace-pre-line break-words">{{ truncateBody(props.currentReleaseNotes.body) }}</div>
         <a
+          v-if="isHttpUrl(props.currentReleaseNotes.url)"
           :href="props.currentReleaseNotes.url"
           target="_blank"
           rel="noopener noreferrer"
@@ -621,6 +625,7 @@ onBeforeUnmount(removeIconPopoverListeners);
         <div class="font-semibold dd-text">{{ props.releaseNotes.title }}</div>
         <div class="dd-text-secondary whitespace-pre-line break-words">{{ truncateBody(props.releaseNotes.body) }}</div>
         <a
+          v-if="isHttpUrl(props.releaseNotes.url)"
           :href="props.releaseNotes.url"
           target="_blank"
           rel="noopener noreferrer"
@@ -674,7 +679,7 @@ onBeforeUnmount(removeIconPopoverListeners);
             {{ truncateBody(note.body) }}
           </p>
           <a
-            v-if="note.url"
+            v-if="isHttpUrl(note.url)"
             :href="note.url"
             target="_blank"
             rel="noopener noreferrer"

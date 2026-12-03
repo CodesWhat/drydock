@@ -60,7 +60,7 @@ fi
 DOCKER_ARGS=(
 	run -d
 	--name drydock
-	--publish "${DD_E2E_PORT}:3000"
+	--publish "127.0.0.1:${DD_E2E_PORT}:3000"
 	--volume /var/run/docker.sock:/var/run/docker.sock
 	# Config file fixture (roadmap 7.1): the same one test/qa-compose.yml mounts,
 	# so api-config.feature sees a present file with DD_SERVER_NAME sourced from it.

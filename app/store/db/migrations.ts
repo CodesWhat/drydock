@@ -21,6 +21,7 @@ import {
   TOTP_SUBJECT_STATE_SQL,
   TOTP_SUBJECT_USERNAME_SQL,
   TOTP_TABLES_SQL,
+  USERS_SQL,
 } from './schema.js';
 
 const log = logger.child({ component: 'store.db' });
@@ -75,6 +76,9 @@ export const CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION = 19;
 
 /** Admin-minted Portwing edge enrollment codes (dd:enroll controller side). */
 export const AGENT_ENROLLMENT_CODES_MIGRATION_VERSION = 20;
+
+/** Database-backed local users behind /api/v1/users (RBAC S8a). */
+export const USERS_MIGRATION_VERSION = 21;
 
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -291,6 +295,11 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
     version: AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
     note: 'add agent_enrollment_codes for single-use Portwing edge enrollment (dd:enroll)',
     sql: AGENT_ENROLLMENT_CODES_SQL,
+  },
+  {
+    version: USERS_MIGRATION_VERSION,
+    note: 'add users for database-backed local accounts (RBAC S8a)',
+    sql: USERS_SQL,
   },
 ];
 

@@ -226,6 +226,14 @@
         "provider": "Anbieter",
         "lastLogin": "Letzte Anmeldung",
         "activeSessions": "Aktive Sitzungen"
+      },
+      "signOutOthers": {
+        "button": "Andere Sitzungen abmelden",
+        "header": "Andere Sitzungen abmelden?",
+        "message": "Jeder andere Browser, in dem du angemeldet bist, wird abgemeldet. Diese Sitzung bleibt bestehen.",
+        "accept": "Andere abmelden",
+        "success": "Andere Sitzungen abgemeldet: {count}",
+        "error": "Andere Sitzungen konnten nicht abgemeldet werden"
       }
     },
     "logs": {

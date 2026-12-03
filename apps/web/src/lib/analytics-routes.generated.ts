@@ -547,6 +547,7 @@ const routes = [
   "/docs/v1.9/api/registry",
   "/docs/v1.9/api/store",
   "/docs/v1.9/api/trigger",
+  "/docs/v1.9/api/users",
   "/docs/v1.9/api/watcher",
   "/docs/v1.9/changelog",
   "/docs/v1.9/configuration",

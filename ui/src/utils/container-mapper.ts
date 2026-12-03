@@ -32,6 +32,7 @@ import type {
 import type { TranslateFn } from '../types/i18n';
 import { normalizeSeverityCount } from '../views/security/securityViewUtils';
 import { buildContainerIdentityKey } from './container-action-key';
+import { isHttpUrl } from './http-url';
 import {
   maturityMinAgeDaysToMilliseconds,
   normalizeMaturityMode,
@@ -825,7 +826,7 @@ export function normalizeReleaseNotes(
   const url = asNonEmptyString(rn.url);
   const publishedAt = asNonEmptyString(rn.publishedAt);
   const provider = asNonEmptyString(rn.provider);
-  const hasContent = title && body && url;
+  const hasContent = title && body && url && isHttpUrl(url);
   const hasMetadata = publishedAt && provider;
   if (!hasContent || !hasMetadata) return null;
   return { title, body, url, publishedAt, provider };

@@ -17,7 +17,7 @@ vi.mock('../log/index.js', () => {
 });
 
 import { generateTotp } from './totp-crypto.js';
-import { deriveSubjectId } from './totp-identity.js';
+import { checkSessionIdentity, deriveSubjectId } from './totp-identity.js';
 import {
   describeStore,
   findFactors,
@@ -652,6 +652,31 @@ describe('rebinding a factor to a renamed account', () => {
     expect(describeStore(loaded(newRing), [renamed]).factors).toEqual([
       expect.objectContaining({ keyState: 'ok', orphaned: false, recoveryCodesRemaining: 10 }),
     ]);
+  });
+
+  test('ends every session of both accounts: each subject moves past the version its sessions carry', () => {
+    const eve = enrollFactor('basic.eve', 'eve', oldRing);
+    const factor = totpStore.getFactor(eve.factorId) as totpStore.TotpFactorRecord;
+    const sessionAt = (who: { subjectId: string }, username: string, factorVersion: number) =>
+      checkSessionIdentity({
+        username,
+        identity: {
+          type: 'local',
+          subjectId: who.subjectId,
+          providerId: username === 'eve' ? 'basic.eve' : 'basic.evelyn',
+          assurance: 'totp',
+          factorVersion,
+          issuedAt: Date.now(),
+        },
+      });
+    const before = totpStore.getSubjectVersion(eve.subjectId);
+    expect(sessionAt(eve, 'eve', before)).toBe('valid');
+    expect(sessionAt(renamed, 'evelyn', 0)).toBe('valid');
+
+    rebindFactorOffline(db, factor, renamed, bothRing, NOW);
+
+    expect(sessionAt(eve, 'eve', before)).toBe('stale');
+    expect(sessionAt(renamed, 'evelyn', 0)).toBe('stale');
   });
 
   test('the moved factor accepts a live code from the seed that was enrolled', async () => {

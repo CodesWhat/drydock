@@ -15,6 +15,7 @@
     "registry",
     "store",
     "trigger",
+    "users",
     "watcher"
   ]
 }

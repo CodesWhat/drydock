@@ -633,3 +633,25 @@ CREATE TABLE agent_enrollment_codes (
 
 CREATE INDEX agent_enrollment_codes_expires_at ON agent_enrollment_codes(expires_at);
 `;
+
+/**
+ * Migration 21: database-backed local users (RBAC S8a).
+ *
+ * `username_key` is the lowercased username and carries the uniqueness, so two
+ * names that differ only in case cannot coexist. `username` keeps the spelling
+ * the admin typed and never changes after creation: a stored user's TOTP subject
+ * is derived from it. `password_hash` is an argon2id PHC string and is never
+ * returned by the API.
+ */
+export const USERS_SQL = `
+CREATE TABLE users (
+  id            TEXT PRIMARY KEY,
+  username      TEXT NOT NULL,
+  username_key  TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL CHECK (role IN ('viewer','operator','admin')),
+  disabled      INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0, 1)),
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+) STRICT;
+`;
