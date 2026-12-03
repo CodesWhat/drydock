@@ -7,13 +7,6 @@
  * watchtower service drydock replaces, so they are reported, never rewritten.
  */
 
-export const WATCHTOWER_LABEL_PREFIX = 'com.centurylinklabs.watchtower.';
-
-export const WATCHTOWER_LABEL_MAPPINGS = [
-  [`${WATCHTOWER_LABEL_PREFIX}enable`, 'dd.watch'],
-  [`${WATCHTOWER_LABEL_PREFIX}depends-on`, 'dd.depends_on'],
-] as const;
-
 const GUIDE = '/docs/guides/migrating-from-watchtower';
 const HOOKS_DOCS = '/docs/configuration/hooks';
 
