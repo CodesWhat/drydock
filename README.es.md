@@ -214,6 +214,8 @@ docker run -d \
 
 La imagen no incluye binarios de escáner. Con `DD_SECURITY_SCANNER=grype`, Drydock ejecuta Grype, Syft y cosign en contenedores worker fijados.
 
+Probado con Docker Engine 24 a 29 (prueba de humo del 2026-12-03 con 1.9.0-rc.4). En cada uno de esos motores Drydock lista un contenedor vigilado, detecta la etiqueta más nueva y lo actualiza.
+
 Consulte la [guía de inicio rápido](https://getdrydock.com/docs/quickstart) para Docker Compose, seguridad de socket, proxy inverso y registros alternativos.
 
 Los cambios de cada versión están en [`CHANGELOG.md`](CHANGELOG.md) y en la página de [GitHub Releases](https://github.com/CodesWhat/drydock/releases).

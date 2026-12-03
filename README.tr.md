@@ -217,6 +217,8 @@ docker run -d \
 
 İmajda herhangi bir tarayıcı ikili dosyası bulunmaz. `DD_SECURITY_SCANNER=grype` ayarlayın; Drydock, Grype, Syft ve cosign'ı sabitlenmiş işçi konteynerlerinden çalıştırır.
 
+Docker Engine 24 ile 29 arasında test edildi (2026-12-03 tarihli duman testi, 1.9.0-rc.4 ile). Bu motorların her birinde Drydock izlenen bir kapsayıcıyı listeler, daha yeni etiketi görür ve günceller.
+
 Docker Compose, soket güvenliği, ters vekil ve alternatif kayıt defterleri için [Hızlı Başlangıç rehberine](https://getdrydock.com/docs/quickstart) bakın.
 
 Her sürümde nelerin değiştiği [`CHANGELOG.md`](CHANGELOG.md) dosyasında ve [GitHub Releases](https://github.com/CodesWhat/drydock/releases) sayfasında yer alır.

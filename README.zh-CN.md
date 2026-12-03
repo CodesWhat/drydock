@@ -214,6 +214,8 @@ docker run -d \
 
 该镜像不包含扫描器二进制文件。设置 `DD_SECURITY_SCANNER=grype` 后，Drydock 会在固定版本的 worker 容器中运行 Grype、Syft 和 cosign。
 
+已在 Docker Engine 24 至 29 上测试（2026-12-03 针对 1.9.0-rc.4 的冒烟测试）。在每个引擎上，Drydock 都能列出被监控的容器、发现更新的标签并完成更新。
+
 有关 Docker Compose、套接字安全、反向代理和替代注册表，请参阅[快速入门指南](https://getdrydock.com/docs/quickstart)。
 
 每个版本的变更内容见 [`CHANGELOG.md`](CHANGELOG.md) 和 [GitHub Releases](https://github.com/CodesWhat/drydock/releases) 页面。

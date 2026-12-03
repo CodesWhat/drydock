@@ -214,6 +214,8 @@ docker run -d \
 
 Obraz nie zawiera plików binarnych skanerów. Z `DD_SECURITY_SCANNER=grype` Drydock uruchamia Grype, Syft i cosign w przypiętych kontenerach roboczych.
 
+Przetestowano z Docker Engine 24 do 29 (test dymny z 2026-12-03 na 1.9.0-rc.4). Na każdym z tych silników Drydock wyświetla obserwowany kontener, wykrywa nowszy tag i go aktualizuje.
+
 Zobacz [Przewodnik szybkiego startu](https://getdrydock.com/docs/quickstart) dla Docker Compose, bezpieczeństwo gniazd, odwrotne proxy i alternatywne rejestry.
 
 Zmiany w każdym wydaniu znajdziesz w [`CHANGELOG.md`](CHANGELOG.md) i na stronie [GitHub Releases](https://github.com/CodesWhat/drydock/releases).
