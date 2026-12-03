@@ -28,6 +28,7 @@
         "read": "قراءة كل شيء",
         "containersWatch": "التحقق من تحديثات الحاويات",
         "containersUpdate": "تحديث الحاويات والتراجع عنها",
+        "containersControl": "تشغيل الحاويات وإيقافها وإعادة تشغيلها",
         "triggersTest": "إرسال إشعارات اختبارية",
         "admin": "إدارة كاملة",
         "apiKeysManage": "إدارة مفاتيح API"

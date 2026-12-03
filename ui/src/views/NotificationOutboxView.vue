@@ -8,6 +8,7 @@ import AppIcon from '@/components/AppIcon.vue';
 import DataTable, { type DataTableColumn } from '@/components/DataTable.vue';
 import DataViewLayout from '@/components/DataViewLayout.vue';
 import EmptyState from '@/components/EmptyState.vue';
+import { can, useCan } from '../composables/useCan';
 import { useToast } from '../composables/useToast';
 import {
   type NotificationOutboxEntry,
@@ -23,6 +24,8 @@ const route = useRoute();
 const router = useRouter();
 const toast = useToast();
 const { t } = useI18n();
+const { isAdmin } = useCan();
+const canRetry = computed(() => can('triggers:test'));
 
 const STATUS_TABS: Array<{ key: NotificationOutboxEntryStatus }> = [
   { key: 'dead-letter' },
@@ -293,7 +296,7 @@ onMounted(() => {
       <template #actions="{ row }">
         <div class="flex items-center justify-end gap-1 whitespace-nowrap">
           <AppButton
-            v-if="row.status === 'dead-letter'"
+            v-if="canRetry && row.status === 'dead-letter'"
             size="sm"
             variant="success-subtle"
             weight="bold"
@@ -306,6 +309,7 @@ onMounted(() => {
             {{ t('notificationOutboxView.actions.retry') }}
           </AppButton>
           <AppButton
+            v-if="isAdmin"
             size="sm"
             variant="danger-subtle"
             weight="bold"

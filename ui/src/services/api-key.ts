@@ -1,11 +1,12 @@
 import { i18n } from '../boot/i18n';
 import { readJsonResponse } from '../utils/api';
 
-/** The six scopes the API enforces. Mirrors `API_SCOPES` in the backend registry. */
+/** The seven scopes the API enforces. Mirrors `API_SCOPES` in the backend registry. */
 const API_SCOPES = [
   'read',
   'containers:watch',
   'containers:update',
+  'containers:control',
   'triggers:test',
   'admin',
   'api-keys:manage',
