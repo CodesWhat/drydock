@@ -2122,7 +2122,10 @@ test('reconcileInProgressContainerUpdateOperation refuses recovery when the stac
   mockPendingRecoveryOperation(container, {
     portainerRecovery: makeRecoveryDescriptor({ endpointId: 1 }),
   });
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK, EndpointId: 2 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({
+    ...BOUND_RECOVERY_STACK,
+    EndpointId: 2,
+  });
   const getStackFile = vi.spyOn(trigger, 'getPortainerStackFile');
 
   await expect(
@@ -2158,22 +2161,23 @@ describe('recovery re-checks stack ownership with unchanged numeric IDs', () => 
     const redeploy = vi.spyOn(trigger, 'redeployPortainerStack').mockResolvedValue(undefined);
     vi.spyOn(trigger, 'waitForPortainerRedeploy').mockResolvedValue(undefined);
     vi.spyOn(updateOperationStore, 'updateOperation').mockReturnValue(undefined);
-    const terminal = vi.spyOn(updateOperationStore, 'markOperationTerminal').mockReturnValue(undefined);
+    const terminal = vi
+      .spyOn(updateOperationStore, 'markOperationTerminal')
+      .mockReturnValue(undefined);
     terminal.mockClear();
     const fetchRemote = vi
       .spyOn(trigger as never, 'portainerFetch')
       .mockResolvedValue((remote ?? matchingInspect) as never);
     const dockerApi = {
       listContainers: vi.fn().mockResolvedValue(makeRunningSummaries()),
-      getContainer: vi.fn().mockReturnValue({ inspect: vi.fn().mockResolvedValue(matchingInspect) }),
+      getContainer: vi
+        .fn()
+        .mockReturnValue({ inspect: vi.fn().mockResolvedValue(matchingInspect) }),
     };
     return { trigger, container, getStackFile, redeploy, terminal, fetchRemote, dockerApi };
   }
 
-  async function expectRefusedBeforeAnyWrite(
-    scenario: ReturnType<typeof setup>,
-    message: RegExp,
-  ) {
+  async function expectRefusedBeforeAnyWrite(scenario: ReturnType<typeof setup>, message: RegExp) {
     await expect(
       scenario.trigger.reconcileInProgressContainerUpdateOperation(
         scenario.dockerApi,
@@ -2231,6 +2235,13 @@ describe('recovery re-checks stack ownership with unchanged numeric IDs', () => 
       scenario.trigger.log,
     );
     expect(scenario.redeploy).toHaveBeenCalledOnce();
+  });
+
+  test('refuses when the running summary has no container id', async () => {
+    const scenario = setup();
+    const { Id: _omitted, ...withoutId } = makeRunningSummaries()[0];
+    scenario.dockerApi.listContainers.mockResolvedValue([withoutId]);
+    await expectRefusedBeforeAnyWrite(scenario, /stack ownership changed/);
   });
 
   test('refuses a stack that is no longer a standalone Compose stack', async () => {

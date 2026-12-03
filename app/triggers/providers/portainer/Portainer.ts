@@ -1619,8 +1619,7 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
         `Portainer runtime is unavailable for operation ${pending.id}: ${getErrorMessage(error)}`,
       );
     }
-    const containers = summaries ?? [];
-    const matching = containers.filter((item) =>
+    const matching = summaries.filter((item) =>
       isMatchingServiceContainer(item, container, {
         service: recovery.service,
       } as ResolvedPortainerUpdate),
@@ -1631,9 +1630,8 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
         `Portainer runtime is unavailable for operation ${pending.id}`,
       );
     }
-    const composeProject = (
-      container.labels?.[COMPOSE_PROJECT_LABEL] ?? running[0].Labels?.[COMPOSE_PROJECT_LABEL]
-    )?.trim();
+    // isMatchingServiceContainer already requires the summary's project label to equal the watched container's.
+    const composeProject = container.labels?.[COMPOSE_PROJECT_LABEL]?.trim();
     const watchedPaths = getComposeProjectPaths(container.labels);
     const projectPaths =
       watchedPaths.size > 0 ? watchedPaths : getComposeProjectPaths(running[0].Labels);

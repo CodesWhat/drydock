@@ -27,7 +27,10 @@ vi.mock('./maintenance.js', () => ({
   hasNarrowMinuteField: vi.fn(() => false),
 }));
 
-import { createMockLog, setupDockerWatcherContainerSuite } from './Docker.containers.test.helpers.js';
+import {
+  createMockLog,
+  setupDockerWatcherContainerSuite,
+} from './Docker.containers.test.helpers.js';
 
 const SERVICE_LABEL = 'com.docker.swarm.service.id';
 
