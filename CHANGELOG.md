@@ -8,6 +8,13 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- The Portwing WebSocket gateway has its own connection limiter (3000 per 15 minutes per socket address) instead of sharing the log-stream sockets' bucket. Failed hellos (parse errors, unknown keys, bad signatures) are charged to the sender's address, taken from the forwarded client when `DD_SERVER_TRUSTPROXY` is set; once an address has spent its budget those failures close without an error frame, while a hello that verifies is still admitted. The fixed-window limiter used by the WebSocket gateways now drops its oldest entry when its table is full instead of refusing every new key.
+- The agent API's pre-auth limiter now charges and refuses only requests whose `x-dd-agent-secret` fails the compare, so failed attempts from one address no longer block a request carrying the correct secret. A generous overall cap still applies to authenticated callers.
+- Release note links are limited to `http` and `https`. The UI drops a note whose URL uses another scheme, the model schema rejects one, and a container stored with a URL the schema would reject (another scheme, an uppercase scheme, spaces or raw non-ASCII characters) still loads with the notes stripped.
+- `test/qa-agent-test.yml` publishes its controller on `127.0.0.1` only and takes the admin hash, session secret and agent secret from the per-launch values `scripts/qa-credentials.mjs` prints (`DD_QA_SESSION_SECRET` and `DD_QA_AGENT_SECRET` are new). `scripts/start-drydock.sh` publishes the E2E controller on loopback.
+
 ### Changed
 
 - The pre-push test step no longer runs a whole workspace suite for a `package.json` or `package-lock.json` change. A lockfile bump pulled both full suites into the hook, which can't finish inside its 10 minute timeout, and CI already runs them on every pull request. Manifests now add nothing to a workspace's mode, so a lockfile-only push skips the local tests and says CI covers it. Vitest and Vite config, tsconfig, biome and `tests/setup.ts` still run the whole suite.

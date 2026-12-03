@@ -11,6 +11,7 @@
 //
 // DD_QA_ADMIN_HASH and DD_QA_TOTP_HASH feed the compose file. The matching
 // DD_QA_ADMIN_PASSWORD and DD_QA_TOTP_PASSWORD feed the Playwright suite.
+// DD_QA_SESSION_SECRET and DD_QA_AGENT_SECRET feed test/qa-agent-test.yml.
 
 import { argon2Sync, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +22,7 @@ const PARALLELISM = 4;
 const SALT_BYTES = 16;
 const HASH_BYTES = 64;
 const PASSWORD_BYTES = 24;
+const SECRET_BYTES = 32;
 
 export const FORMATS = ['shell', 'dotenv'];
 
@@ -57,6 +59,8 @@ export function generateCredentials() {
     DD_QA_ADMIN_HASH: admin.hash,
     DD_QA_TOTP_PASSWORD: totp.password,
     DD_QA_TOTP_HASH: totp.hash,
+    DD_QA_SESSION_SECRET: randomBytes(SECRET_BYTES).toString('base64url'),
+    DD_QA_AGENT_SECRET: randomBytes(SECRET_BYTES).toString('base64url'),
   };
 }
 
