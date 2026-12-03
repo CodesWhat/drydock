@@ -35,6 +35,36 @@ const eventLog = log.child({ component: 'event' });
  *   legacy EventEmitter path and `removeAllListeners()` test dependency.
  */
 const eventEmitter = new EventEmitter();
+// Node's default cap of 10 warns on legitimate fan-out (one container-removed
+// listener per trigger). Replace it with our own duplicate and runaway guard.
+eventEmitter.setMaxListeners(0);
+
+const LISTENER_SOFT_CEILING = 100;
+const listenerWarnThresholds = new Map<string, number>();
+
+function addLegacyListener(channel: string, handler: (...args: any[]) => void): () => void {
+  if (eventEmitter.listeners(channel).includes(handler)) {
+    eventLog.warn(
+      `Handler registered twice on ${channel}; the same function will run once per registration`,
+    );
+  }
+  eventEmitter.on(channel, handler);
+  const count = eventEmitter.listenerCount(channel);
+  const threshold = listenerWarnThresholds.get(channel) ?? LISTENER_SOFT_CEILING;
+  if (count > threshold) {
+    listenerWarnThresholds.set(channel, threshold * 2);
+    eventLog.warn(
+      `${count} listeners on ${channel} exceeds ${threshold}; a subscriber is probably registering without unsubscribing`,
+    );
+  }
+  return () => {
+    eventEmitter.off(channel, handler);
+  };
+}
+
+export function getLegacyListenerCountForTests(channel: string): number {
+  return eventEmitter.listenerCount(channel);
+}
 
 // Legacy EventEmitter channel names.
 const DD_CONTAINER_ADDED = 'dd:container-added';
@@ -877,10 +907,7 @@ export function registerContainerAdded(
     context?: ContainerLifecycleEventContext,
   ) => void,
 ): () => void {
-  eventEmitter.on(DD_CONTAINER_ADDED, handler as (payload: unknown) => void);
-  return () => {
-    eventEmitter.off(DD_CONTAINER_ADDED, handler as (payload: unknown) => void);
-  };
+  return addLegacyListener(DD_CONTAINER_ADDED, handler as (payload: unknown) => void);
 }
 
 /**
@@ -904,10 +931,7 @@ export function registerContainerUpdated(
     context?: ContainerLifecycleEventContext,
   ) => void,
 ): () => void {
-  eventEmitter.on(DD_CONTAINER_UPDATED, handler as (payload: unknown) => void);
-  return () => {
-    eventEmitter.off(DD_CONTAINER_UPDATED, handler as (payload: unknown) => void);
-  };
+  return addLegacyListener(DD_CONTAINER_UPDATED, handler as (payload: unknown) => void);
 }
 
 /**
@@ -931,10 +955,7 @@ export function registerContainerRemoved(
     context?: ContainerLifecycleEventContext,
   ) => void,
 ): () => void {
-  eventEmitter.on(DD_CONTAINER_REMOVED, handler as (payload: unknown) => void);
-  return () => {
-    eventEmitter.off(DD_CONTAINER_REMOVED, handler as (payload: unknown) => void);
-  };
+  return addLegacyListener(DD_CONTAINER_REMOVED, handler as (payload: unknown) => void);
 }
 
 export function emitWatcherStart(watcher: unknown): void {
@@ -942,10 +963,7 @@ export function emitWatcherStart(watcher: unknown): void {
 }
 
 export function registerWatcherStart(handler: (watcher: unknown) => void): () => void {
-  eventEmitter.on(DD_WATCHER_START, handler);
-  return () => {
-    eventEmitter.off(DD_WATCHER_START, handler);
-  };
+  return addLegacyListener(DD_WATCHER_START, handler);
 }
 
 export function emitWatcherStop(watcher: unknown): void {
@@ -953,10 +971,7 @@ export function emitWatcherStop(watcher: unknown): void {
 }
 
 export function registerWatcherStop(handler: (watcher: unknown) => void): () => void {
-  eventEmitter.on(DD_WATCHER_STOP, handler);
-  return () => {
-    eventEmitter.off(DD_WATCHER_STOP, handler);
-  };
+  return addLegacyListener(DD_WATCHER_STOP, handler);
 }
 
 export async function emitSelfUpdateStarting(
@@ -1040,6 +1055,7 @@ export function pruneAuditDedupeCacheForTests(
 // Testing helper.
 export function clearAllListenersForTests(): void {
   eventEmitter.removeAllListeners();
+  listenerWarnThresholds.clear();
   containerReportHandlers.clear();
   containerReportsHandlers.clear();
   watcherSnapshotHandlers.clear();

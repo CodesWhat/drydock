@@ -30,6 +30,7 @@ export const openApiDocument = {
       description:
         'Scoped API key management. Reachable with a session, or with a key that holds api-keys:manage.',
     },
+    { name: 'Users', description: 'Local user administration. Session only, admin role.' },
     { name: 'Containers', description: 'Container inventory and container-scoped operations' },
     { name: 'Images', description: 'Image inventory and prune operations across image hosts' },
     {

@@ -60,6 +60,7 @@ import { resolveConfiguredPath } from '../runtime/paths.js';
 import { createConfiguredSbomStorage } from '../security/configured-sbom-storage.js';
 import { offloadSbomDocuments } from '../security/sbom-migration.js';
 import type { SbomStorage } from '../security/sbom-storage.js';
+import * as auditStore from '../store/audit.js';
 import * as storeContainer from '../store/container.js';
 import * as updateOperationStore from '../store/update-operation.js';
 import { resolveMaturityAdmission } from '../triggers/providers/docker/maturity-admission.js';
@@ -99,6 +100,14 @@ import {
   longRequestTimeoutHintMs,
   TIMEOUT_HINT_HEADER,
 } from './portwing-request-timeout.js';
+import {
+  AgentApprovedDigestMismatchError,
+  AgentDigestUnsupportedError,
+  buildApprovedDigestPayload,
+  CAPABILITY_UPDATE_DIGEST,
+  carriesApprovedDigest,
+  parseApprovedDigestMismatch,
+} from './portwing-update-digest.js';
 import { StandardKeyRotation } from './standard-key-rotation.js';
 import { createRotationRequest } from './standard-key-rotation-client.js';
 
@@ -539,6 +548,48 @@ export class AgentClient {
    * event. Replaced on every ack; empty until the first one arrives.
    */
   private agentCapabilities: ReadonlySet<string> = new Set();
+
+  /**
+   * Whether the agent holds an update to an approved digest (`dd:update-digest`). A standard
+   * agent advertises it in `dd:ack`; an edge agent in its hello, which only the adapter keeps.
+   */
+  get supportsUpdateDigest(): boolean {
+    return (
+      this.agentCapabilities.has(CAPABILITY_UPDATE_DIGEST) ||
+      this.edgeAdapter?.supportsUpdateDigest === true
+    );
+  }
+
+  /** A digest-bound update must never reach an agent that would pull by tag. */
+  private assertDigestBindable(containers: Container[]): void {
+    if (containers.some(carriesApprovedDigest) && !this.supportsUpdateDigest) {
+      throw new AgentDigestUnsupportedError(this.name);
+    }
+  }
+
+  /** Turns Portwing's `approved-digest-mismatch` refusal into a clear failure and audits it. */
+  private mapApprovedDigestMismatch(error: unknown, containers: Container[]): unknown {
+    const mismatch = parseApprovedDigestMismatch(error);
+    if (!mismatch) {
+      return error;
+    }
+    for (const container of containers.filter(carriesApprovedDigest)) {
+      try {
+        auditStore.insertAudit({
+          id: '',
+          timestamp: new Date().toISOString(),
+          action: 'auto-update-blocked',
+          containerName: fullName(container),
+          containerImage: container.image?.name,
+          status: 'error',
+          details: `Approved digest mismatch on agent ${this.name}: ${mismatch.message}`,
+        });
+      } catch (auditError: unknown) {
+        this.log.warn(`Could not audit approved digest mismatch: ${getErrorMessage(auditError)}`);
+      }
+    }
+    return mismatch;
+  }
 
   constructor(name: string, config: AgentClientConfig) {
     this.name = name;
@@ -3421,6 +3472,9 @@ export class AgentClient {
   }
 
   private getRemoteTriggerFailureMessage(error: unknown): string | undefined {
+    if (error instanceof AgentApprovedDigestMismatchError) {
+      return error.message;
+    }
     if (!error || typeof error !== 'object') {
       return undefined;
     }
@@ -3476,11 +3530,14 @@ export class AgentClient {
       if (REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType)) {
         const operationId = getRequestedOperationId(container, runtimeContext);
         const maturityAdmission = resolveMaturityAdmission(container);
+        // A digest-bound approval is only dispatched to an agent that holds the install to it.
+        this.assertDigestBindable([container]);
         payload = {
           id: container.id,
           name: container.name,
           ...(operationId !== undefined ? { operationId } : {}),
           ...(maturityAdmission ? { maturityAdmission } : {}),
+          ...buildApprovedDigestPayload(container),
         };
       } else {
         payload = toAgentPayload(container);
@@ -3504,7 +3561,10 @@ export class AgentClient {
       if (REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType)) {
         this.markPendingFreshState(container.id);
       }
-    } catch (error: unknown) {
+    } catch (rawError: unknown) {
+      const error = REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType)
+        ? this.mapApprovedDigestMismatch(rawError, [container])
+        : rawError;
       const detailedMessage = this.getRemoteTriggerFailureMessage(error);
       const errorMessage = detailedMessage ?? getErrorMessage(error);
       this.log.error(`Error running remote trigger: ${sanitizeLogParam(errorMessage)}`);
@@ -3523,9 +3583,20 @@ export class AgentClient {
       // can reuse controller-issued rows rather than minting new ones (#289).
       const isUpdateTrigger = REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType);
       // The admitted digest travels with each update so the agent binds its pull to it.
+      if (isUpdateTrigger) {
+        this.assertDigestBindable(containers);
+      }
       const withMaturityAdmission = (declared: Container, source: Container): Container => {
         const maturityAdmission = resolveMaturityAdmission(source);
-        return maturityAdmission ? { ...declared, maturityAdmission } : declared;
+        const { approvedDigest } = buildApprovedDigestPayload(source);
+        if (!maturityAdmission && !approvedDigest) {
+          return declared;
+        }
+        return {
+          ...declared,
+          ...(approvedDigest ? { approvedDigest } : {}),
+          ...(maturityAdmission ? { maturityAdmission } : {}),
+        };
       };
       let body: unknown;
       if (isUpdateTrigger && runtimeContext !== undefined) {
@@ -3560,7 +3631,10 @@ export class AgentClient {
       if (REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType)) {
         containers.forEach(({ id }) => this.markPendingFreshState(id));
       }
-    } catch (error: unknown) {
+    } catch (rawError: unknown) {
+      const error = REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType)
+        ? this.mapApprovedDigestMismatch(rawError, containers)
+        : rawError;
       const detailedMessage = this.getRemoteTriggerFailureMessage(error);
       const errorMessage = detailedMessage ?? getErrorMessage(error);
       this.log.error(`Error running remote batch trigger: ${sanitizeLogParam(errorMessage)}`);

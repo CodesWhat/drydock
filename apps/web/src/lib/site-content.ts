@@ -360,7 +360,7 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.8.0-rc.17",
+    version: "v1.8.0-rc.18",
     title: "Fleet Management & SQLite (RC, testing only)",
     emoji: "\u{2699}️",
     status: "next",
@@ -396,12 +396,7 @@ export const roadmap: Milestone[] = [
     status: "planned",
     dotColor:
       "border-rose-400 bg-rose-50 text-rose-500 dark:border-rose-500 dark:bg-rose-950 dark:text-rose-400",
-    items: [
-      "Swarm and Kubernetes watchers",
-      "GitOps sync",
-      "Health gates and canary deploys",
-      "LDAP/AD",
-    ],
+    items: ["Swarm and Kubernetes watchers", "Health gates", "LDAP/AD"],
   },
 ];
 

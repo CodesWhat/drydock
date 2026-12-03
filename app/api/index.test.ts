@@ -254,6 +254,7 @@ function mockActualApiRouterStatsLifecycle() {
     './totp-factor.js',
     './trigger.js',
     './update-operations.js',
+    './users.js',
     './watcher.js',
     './webhook.js',
     './webhooks.js',
