@@ -548,7 +548,7 @@ Edge agents that advertise `dd:cancel` also stop work the controller gave up on.
 
 ### Approved digests on agents
 
-An approval from the queue is held to the image digest that was approved, and an agent has to enforce that itself. A Portwing agent that advertises `dd:update-digest` does: Drydock sends the digest with the update and the agent refuses the install if it pulls anything else. An agent that doesn't advertise it, including a Drydock agent, answers the approval with `409` and nothing is sent. Upgrade the agent to approve digest-bound updates there. See [Portwing API](/docs/api/portwing#digest-bound-updates-ddupdate-digest).
+An approval from the queue is held to the image digest that was approved. On a watcher with controller Docker transport (Portwing's Docker updates), Drydock pulls and checks the digest itself, so nothing is needed from the agent. An agent that runs updates itself has to enforce it: one that advertises `dd:update-digest` gets the digest with the update and refuses the install if it pulls anything else. Any other agent, including a Drydock agent, answers the approval with `409` and nothing is sent. Upgrade the agent to approve digest-bound updates there. See [Portwing API](/docs/api/portwing#digest-bound-updates-ddupdate-digest).
 
 ### Container list payload
 

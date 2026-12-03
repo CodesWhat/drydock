@@ -121,7 +121,10 @@ describe('AgentTrigger', () => {
       manager.getAgent.mockReturnValue(mockClient);
       const container = {
         id: 'c1',
-        approvedDigest: { digest: `sha256:${'a'.repeat(64)}`, indexDigest: `sha256:${'b'.repeat(64)}` },
+        approvedDigest: {
+          digest: `sha256:${'a'.repeat(64)}`,
+          indexDigest: `sha256:${'b'.repeat(64)}`,
+        },
       };
       await trigger.trigger(container, { operationId: 'op-1' });
       expect(mockClient.runRemoteTrigger.mock.calls[0][0]).toBe(container);

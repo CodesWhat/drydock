@@ -51,14 +51,12 @@ export class AgentDigestUnsupportedError extends Error {
 
 /** The agent pulled a digest other than the approved one and refused the install. */
 export class AgentApprovedDigestMismatchError extends Error {
-  readonly response?: unknown;
   readonly expected?: string;
   readonly actual?: string;
 
-  constructor(
-    detail: { agentError?: string; expected?: string; actual?: string },
-    response?: unknown,
-  ) {
+  // No `response` is kept on purpose: an agent 409 would make the duplicate-update
+  // classifier treat this refusal as a benign conflict and expire the operation silently.
+  constructor(detail: { agentError?: string; expected?: string; actual?: string }) {
     const seen =
       detail.expected || detail.actual
         ? ` (approved ${detail.expected ?? 'unknown'}, pulled ${detail.actual ?? 'unknown'})`
@@ -67,7 +65,6 @@ export class AgentApprovedDigestMismatchError extends Error {
       `Approved update refused by the agent: it pulled a digest other than the approved one${seen}. Nothing was changed; the new digest needs its own approval.`,
     );
     this.name = 'AgentApprovedDigestMismatchError';
-    this.response = response;
     this.expected = detail.expected;
     this.actual = detail.actual;
   }
@@ -77,8 +74,7 @@ export class AgentApprovedDigestMismatchError extends Error {
 export function parseApprovedDigestMismatch(
   error: unknown,
 ): AgentApprovedDigestMismatchError | undefined {
-  const response = (error as { response?: { data?: unknown } } | undefined)?.response;
-  const data = response?.data;
+  const data = (error as { response?: { data?: unknown } } | undefined)?.response?.data;
   if (!data || typeof data !== 'object') {
     return undefined;
   }
@@ -92,12 +88,9 @@ export function parseApprovedDigestMismatch(
   }
   const { expected, actual } = details as { expected?: unknown; actual?: unknown };
   const agentError = (data as { error?: unknown }).error;
-  return new AgentApprovedDigestMismatchError(
-    {
-      agentError: typeof agentError === 'string' ? agentError : undefined,
-      expected: typeof expected === 'string' ? expected : undefined,
-      actual: typeof actual === 'string' ? actual : undefined,
-    },
-    response,
-  );
+  return new AgentApprovedDigestMismatchError({
+    agentError: typeof agentError === 'string' ? agentError : undefined,
+    expected: typeof expected === 'string' ? expected : undefined,
+    actual: typeof actual === 'string' ? actual : undefined,
+  });
 }

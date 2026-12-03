@@ -631,12 +631,18 @@ async function approveOne(
 
   const approvedDigest = resolveApprovedDigest(reserved.previous, reserved.container);
   if (approvedDigest && reserved.container.agent) {
-    // The agent rebuilds the container from its own store, so unless it advertises
-    // `dd:update-digest` its pull would follow the mutable tag with nothing holding the install
-    // to the digest that was approved. An unknown or disconnected agent cannot be asked either.
-    // Refuse rather than degrade silently.
+    // A watcher with controller Docker transport is updated by the controller's own Docker
+    // trigger, which holds the install to the digest over the Docker API bridge. Otherwise the
+    // agent rebuilds the container from its own store, and unless it advertises
+    // `dd:update-digest` its pull would follow the mutable tag. An unknown or disconnected agent
+    // cannot be asked either. Stays fail-closed: a remote trigger still refuses in
+    // runRemoteTrigger when the agent cannot bind. Refuse rather than degrade silently.
     const agent = getAgent(reserved.container.agent);
-    if (!agent?.isConnected || !agent.supportsUpdateDigest) {
+    const canBind =
+      agent?.isConnected &&
+      (agent.supportsUpdateDigest ||
+        agent.hasControllerDockerTransport(reserved.container.watcher));
+    if (!canBind) {
       restoreApproval(reserved.previous);
       return failure(409, AGENT_DIGEST_BOUND_APPROVAL_MESSAGE);
     }

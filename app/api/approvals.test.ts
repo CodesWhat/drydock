@@ -809,8 +809,64 @@ describe('POST /:id/approve', () => {
         expect(mockRestoreApproval).not.toHaveBeenCalled();
       });
 
+      test('dispatches on a controller-owned Docker watcher without the capability', async () => {
+        mockGetApprovalById.mockReturnValue(createRecord({ candidateRef: DIGEST }));
+        mockGetContainer.mockReturnValue(agentContainer());
+        const hasControllerDockerTransport = vi.fn().mockReturnValue(true);
+        mockGetAgent.mockReturnValue({
+          isConnected: true,
+          supportsUpdateDigest: false,
+          hasControllerDockerTransport,
+        });
+
+        const { status } = await callDecision('/:id/approve');
+
+        expect(status).toBe(202);
+        expect(hasControllerDockerTransport).toHaveBeenCalledWith('local');
+        expect(mockRequestContainerUpdate.mock.calls[0][0].approvedDigest).toStrictEqual({
+          digest: DIGEST,
+          indexDigest: INDEX_DIGEST,
+        });
+      });
+
+      test('409s on a watcher without controller transport and without the capability', async () => {
+        mockGetApprovalById.mockReturnValue(createRecord({ candidateRef: DIGEST }));
+        mockGetContainer.mockReturnValue(agentContainer());
+        mockGetAgent.mockReturnValue({
+          isConnected: true,
+          supportsUpdateDigest: false,
+          hasControllerDockerTransport: vi.fn().mockReturnValue(false),
+        });
+
+        const { status } = await callDecision('/:id/approve');
+
+        expect(status).toBe(409);
+        expect(mockRequestContainerUpdate).not.toHaveBeenCalled();
+      });
+
+      test('409s for a disconnected agent even with controller transport', async () => {
+        mockGetApprovalById.mockReturnValue(createRecord({ candidateRef: DIGEST }));
+        mockGetContainer.mockReturnValue(agentContainer());
+        mockGetAgent.mockReturnValue({
+          isConnected: false,
+          supportsUpdateDigest: false,
+          hasControllerDockerTransport: vi.fn().mockReturnValue(true),
+        });
+
+        const { status } = await callDecision('/:id/approve');
+
+        expect(status).toBe(409);
+      });
+
       test.each([
-        ['an agent without the capability', { isConnected: true, supportsUpdateDigest: false }],
+        [
+          'an agent without the capability',
+          {
+            isConnected: true,
+            supportsUpdateDigest: false,
+            hasControllerDockerTransport: () => false,
+          },
+        ],
         ['a disconnected agent', { isConnected: false, supportsUpdateDigest: true }],
         ['an unknown agent', undefined],
       ])('409s for %s, puts the row back and sends nothing', async (_label, agent) => {
@@ -1313,7 +1369,7 @@ describe('POST /bulk', () => {
     });
   });
 
-    describe('digest-bound approvals on agents', () => {
+  describe('digest-bound approvals on agents', () => {
     const DIGEST = `sha256:${'a'.repeat(64)}`;
     test('dispatches the capable agent and refuses the incapable one in the same batch', async () => {
       mockGetApprovalById.mockImplementation((id: string) =>
@@ -1330,6 +1386,7 @@ describe('POST /bulk', () => {
       mockGetAgent.mockImplementation((name: string) => ({
         isConnected: true,
         supportsUpdateDigest: name === 'new-agent',
+        hasControllerDockerTransport: () => false,
       }));
 
       const { status, body } = await callBulk({

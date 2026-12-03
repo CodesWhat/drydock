@@ -24,6 +24,11 @@ vi.mock('../store/container.js', () => ({
   deleteContainer: vi.fn(),
 }));
 const insertAudit = vi.hoisted(() => vi.fn());
+const mockRecentSuccess = vi.hoisted(() => vi.fn(() => undefined as unknown));
+vi.mock('../store/update-operation.js', () => ({
+  getRecentTerminalSucceededOperationByContainerIdentity: mockRecentSuccess,
+  hasOtherActiveOperationByContainerIdentity: vi.fn(() => false),
+}));
 vi.mock('../store/audit.js', () => ({ insertAudit }));
 vi.mock('./agent-version-alerts.js', () => ({ checkAgentVersion: vi.fn() }));
 vi.mock('../event/index.js', () => ({
@@ -43,12 +48,14 @@ vi.mock('../registry/index.js', () => ({
   })),
 }));
 
+import { classifyDuplicateOpTerminalStatus } from '../updates/duplicate-op-classification.js';
 import { AgentClient } from './AgentClient.js';
 import { EdgeAgentAdapter } from './EdgeAgentAdapter.js';
 import {
   AgentApprovedDigestMismatchError,
   AgentDigestUnsupportedError,
   CAPABILITY_UPDATE_DIGEST,
+  parseApprovedDigestMismatch,
 } from './portwing-update-digest.js';
 
 const D1 = `sha256:${'a'.repeat(64)}`;
@@ -164,7 +171,7 @@ describe('AgentClient update digest binding', () => {
       expect(axios.post).not.toHaveBeenCalled();
     });
 
-    test('maps approved-digest-mismatch to a clear failure, keeps the response and audits it', async () => {
+    test('maps approved-digest-mismatch to a clear failure without the 409 response and audits it', async () => {
       const response = {
         status: 409,
         data: {
@@ -177,19 +184,58 @@ describe('AgentClient update digest binding', () => {
         .runRemoteTrigger(container({ approvedDigest: { digest: D1 } }), 'docker', 'update')
         .catch((error: unknown) => error);
       expect(rejection).toBeInstanceOf(AgentApprovedDigestMismatchError);
-      expect((rejection as AgentApprovedDigestMismatchError).response).toBe(response);
+      expect(rejection).not.toHaveProperty('response');
       expect((rejection as Error).message).toContain('own approval');
       expect(insertAudit).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'auto-update-blocked', status: 'error' }),
       );
     });
 
+    test('still fails when auditing the mismatch throws', async () => {
+      insertAudit.mockImplementationOnce(() => {
+        throw new Error('db down');
+      });
+      vi.mocked(axios.post).mockRejectedValue({
+        response: { status: 409, data: { details: { reason: 'approved-digest-mismatch' } } },
+      });
+      await expect(
+        capableClient().runRemoteTrigger(
+          container({ approvedDigest: { digest: D1 } }),
+          'docker',
+          'update',
+        ),
+      ).rejects.toBeInstanceOf(AgentApprovedDigestMismatchError);
+      expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('db down'));
+    });
+
+    test('a mapped mismatch is classified failed even after a recent success', () => {
+      const mismatch = parseApprovedDigestMismatch({
+        response: { status: 409, data: { details: { reason: 'approved-digest-mismatch' } } },
+      });
+      mockRecentSuccess.mockReturnValue({ id: 'op-prev' });
+      expect(classifyDuplicateOpTerminalStatus(mismatch, 'identity-1')).toBe('failed');
+    });
+
+    test('a non-update trigger error passes the raw error through unaudited', async () => {
+      const failure = {
+        response: { status: 409, data: { details: { reason: 'approved-digest-mismatch' } } },
+      };
+      vi.mocked(axios.post).mockRejectedValue(failure);
+      await expect(capableClient().runRemoteTrigger(container(), 'slack', 'notify')).rejects.toBe(
+        failure,
+      );
+      await expect(
+        capableClient().runRemoteTriggerBatch([container()], 'slack', 'notify'),
+      ).rejects.toBe(failure);
+      expect(insertAudit).not.toHaveBeenCalled();
+    });
+
     test('other agent errors pass through untouched', async () => {
       const failure = { response: { status: 500, data: { error: 'boom' } } };
       vi.mocked(axios.post).mockRejectedValue(failure);
-      await expect(
-        capableClient().runRemoteTrigger(container(), 'docker', 'update'),
-      ).rejects.toBe(failure);
+      await expect(capableClient().runRemoteTrigger(container(), 'docker', 'update')).rejects.toBe(
+        failure,
+      );
       expect(insertAudit).not.toHaveBeenCalled();
     });
   });

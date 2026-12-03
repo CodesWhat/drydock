@@ -538,7 +538,7 @@ The Agents view has an **Edge agent keys** panel that wraps the key registry API
 
 ## Digest-bound updates (`dd:update-digest`)
 
-An approval from the approval queue names the image digest the operator reviewed. An agent that advertises `dd:update-digest` (in `dd:ack` for a standard agent, in the hello `capabilities` for an edge agent) holds the install to that digest. Drydock adds one field to the agent-local update request, `POST /api/triggers/{type}/{name}` and each item of `…/batch`:
+An approval from the approval queue names the image digest the operator reviewed. For a watcher with controller Docker transport, which is how Portwing updates containers, the controller's own Docker trigger pulls `repo@digest` and checks the digest over the Docker API bridge, so the install is held to the digest with no agent change and no capability. The rest of this section only applies to an agent that executes updates itself through `/api/triggers`. An agent like that that advertises `dd:update-digest` (in `dd:ack` for a standard agent, in the hello `capabilities` for an edge agent) holds the install to that digest. Drydock adds one field to the agent-local update request, `POST /api/triggers/{type}/{name}` and each item of `…/batch`:
 
 ```json
 {
@@ -551,7 +551,7 @@ An approval from the approval queue names the image digest the operator reviewed
 
 `digest` is the digest of the image the approval named, which is the platform image for a multi-arch tag. `indexDigest` is the manifest list it was picked from and is omitted for a single-arch image. The agent pulls `repo@digest`, requires the digest that arrived to equal `digest` (the index digest alone does not pass), and points the tag at that image. On a mismatch it answers HTTP 409 with `details.reason` set to `approved-digest-mismatch`, plus `expected` and `actual`, and leaves the running container untouched. Drydock reports that as a failed update, writes an `auto-update-blocked` audit entry, and the new digest needs its own approval.
 
-Drydock never sends a digest-bound update to an agent that does not advertise the capability, and never sends one without the field. Approving such an update on an agent without the capability answers `409`. Drydock's own agent mode does not advertise `dd:update-digest`, so its agents keep the `409`.
+Drydock never sends a digest-bound update to an agent that does not advertise the capability, and never sends one without the field. Approving such an update on an agent without the capability, and without controller Docker transport for the watcher, answers `409`. Drydock's own agent mode does not advertise `dd:update-digest`, so its agents keep the `409`.
 
 ## Binary Docker request bodies
 
