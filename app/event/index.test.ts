@@ -896,3 +896,63 @@ test('late rejection from a timed-out handler does not surface as unhandled', as
     vi.useRealTimers();
   }
 });
+
+describe('legacy listener guard', () => {
+  const channels = [
+    ['dd:container-added', event.registerContainerAdded],
+    ['dd:container-updated', event.registerContainerUpdated],
+    ['dd:container-removed', event.registerContainerRemoved],
+    ['dd:watcher-start', event.registerWatcherStart],
+    ['dd:watcher-stop', event.registerWatcherStop],
+  ] as const;
+
+  test.each(channels)('30 distinct handlers on %s emit no MaxListenersExceededWarning', async (_c, register) => {
+    const warnings: string[] = [];
+    const onWarning = (w: Error) => warnings.push(w.name);
+    process.on('warning', onWarning);
+    try {
+      for (let i = 0; i < 30; i++) {
+        register(() => {});
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      process.off('warning', onWarning);
+    }
+    expect(warnings).not.toContain('MaxListenersExceededWarning');
+    expect(warnMock).not.toHaveBeenCalled();
+  });
+
+  test.each(channels)('same handler twice on %s warns once naming the channel', (channel, register) => {
+    const handler = () => {};
+    register(handler);
+    register(handler);
+    expect(warnMock).toHaveBeenCalledTimes(1);
+    expect(warnMock.mock.calls[0][0]).toContain(channel);
+  });
+
+  test.each(channels)('register/unsubscribe cycles on %s return to baseline', (channel, register) => {
+    const baseline = event.getLegacyListenerCountForTests(channel);
+    for (let i = 0; i < 50; i++) {
+      register(() => {})();
+    }
+    expect(event.getLegacyListenerCountForTests(channel)).toBe(baseline);
+  });
+
+  test('crossing the soft ceiling warns once, then again at the next doubling', () => {
+    for (let i = 0; i < 100; i++) {
+      event.registerContainerRemoved(() => {});
+    }
+    expect(warnMock).not.toHaveBeenCalled();
+    event.registerContainerRemoved(() => {});
+    expect(warnMock).toHaveBeenCalledTimes(1);
+    expect(warnMock.mock.calls[0][0]).toContain('dd:container-removed');
+    for (let i = 0; i < 50; i++) {
+      event.registerContainerRemoved(() => {});
+    }
+    expect(warnMock).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 60; i++) {
+      event.registerContainerRemoved(() => {});
+    }
+    expect(warnMock).toHaveBeenCalledTimes(2);
+  });
+});
