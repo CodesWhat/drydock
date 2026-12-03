@@ -237,6 +237,43 @@ describe('flattenConfigTree', () => {
       );
     });
 
+    test('accepts the stats, icon cache, audit retention and GHCR pages settings', () => {
+      const result = flattenConfigTree({
+        stats: { interval: 30, history: { size: 120 } },
+        icon: {
+          cache: {
+            ttl_ms: 9000,
+            max_files: 7,
+            max_bytes: 4096,
+            enforcement_interval_ms: 250,
+          },
+          in: { flight: { timeout_ms: 2000 } },
+          proxy: { rate: { limit: { window_ms: 1234, max: 9 } } },
+        },
+        audit: { retention: { days: 90 } },
+        ghcr: { versions: { max: { pages: 5 } } },
+      });
+      expect(result).toStrictEqual({
+        DD_STATS_INTERVAL: '30',
+        DD_STATS_HISTORY_SIZE: '120',
+        DD_ICON_CACHE_TTL_MS: '9000',
+        DD_ICON_CACHE_MAX_FILES: '7',
+        DD_ICON_CACHE_MAX_BYTES: '4096',
+        DD_ICON_CACHE_ENFORCEMENT_INTERVAL_MS: '250',
+        DD_ICON_IN_FLIGHT_TIMEOUT_MS: '2000',
+        DD_ICON_PROXY_RATE_LIMIT_WINDOW_MS: '1234',
+        DD_ICON_PROXY_RATE_LIMIT_MAX: '9',
+        DD_AUDIT_RETENTION_DAYS: '90',
+        DD_GHCR_VERSIONS_MAX_PAGES: '5',
+      });
+    });
+
+    test('still rejects a key that remains env-only, naming the variable', () => {
+      expect(() => flattenConfigTree({ sse: { max: { clients: 5 } } })).toThrow(
+        /sse\.max\.clients: DD_SSE_MAX_CLIENTS is only read from the environment/,
+      );
+    });
+
     test('does not reject an ordinary supported key', () => {
       expect(flattenConfigTree({ server: { port: 3000 } })).toStrictEqual({
         DD_SERVER_PORT: '3000',

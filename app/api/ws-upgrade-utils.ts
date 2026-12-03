@@ -369,8 +369,12 @@ export function createFixedWindowRateLimiter(options: {
       if (!counter) {
         if (counters.size >= maxEntries) {
           evictExpired(now);
-          if (counters.size >= maxEntries) {
-            return false;
+          // Still full of live windows. Drop the oldest (Map order is insertion
+          // order) instead of refusing: failing closed would let a stream of
+          // made-up keys lock every new caller out.
+          while (counters.size >= maxEntries) {
+            const oldest = counters.keys().next().value as string;
+            counters.delete(oldest);
           }
         }
         counters.set(key, { count: 1, resetAt: now + windowMs });

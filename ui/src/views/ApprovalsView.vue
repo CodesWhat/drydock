@@ -31,6 +31,7 @@ import {
 } from '@/services/approval';
 import type { ContainerReleaseNotes } from '@/types/container';
 import { timeAgo } from '@/utils/audit-helpers';
+import { isHttpUrl } from '@/utils/http-url';
 import { errorMessage } from '@/utils/error';
 
 const route = useRoute();
@@ -886,6 +887,7 @@ onUnmounted(() => {
               <div class="text-2xs-plus font-semibold dd-text">{{ releaseNotesById[row.approvalId]?.title }}</div>
               <p class="text-2xs dd-text-muted whitespace-pre-line break-words">{{ releaseNotesById[row.approvalId]?.body }}</p>
               <a
+                v-if="isHttpUrl(releaseNotesById[row.approvalId]?.url)"
                 :href="releaseNotesById[row.approvalId]?.url"
                 target="_blank"
                 rel="noopener noreferrer"

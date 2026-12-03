@@ -28,6 +28,7 @@ import {
   nameBindingsSizeForTesting,
   nonceCacheSizeForTesting,
   noncesPerKeySizeForTesting,
+  PORTWING_HELLO_MAX_FAILURES_PER_ADDRESS,
   PORTWING_WS_ROUTE_PATTERN,
   unregisterShutdownHandlersForTesting,
 } from './portwing-ws.js';
@@ -4361,6 +4362,183 @@ describe('managed Edge key handoff', () => {
     expect(persistedAgentKeys.getKey(pair.old.keyId)).not.toBeNull();
     expect(persistedAgentKeys.getKey(pair.next.keyId)?.rotationParentId).toBe(pair.old.keyId);
     expect(nameBindingsStore.listBindings()[0].keyId).toBe(pair.old.keyId);
+  });
+});
+
+describe('hello failure budget per address', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearNonceCacheForTesting();
+  });
+
+  function connect(
+    gatewayBundle: ReturnType<typeof createGateway>,
+    headers: Record<string, string> = {},
+    remoteAddress = '203.0.113.5',
+  ) {
+    const request = createRequest('/api/portwing/ws', headers);
+    (request.socket as unknown as { remoteAddress: string }).remoteAddress = remoteAddress;
+    gatewayBundle.gateway.handleUpgrade(
+      request,
+      createMockSocket() as unknown as Socket,
+      Buffer.alloc(0),
+    );
+    return gatewayBundle.getUpgradedWs()!;
+  }
+
+  function signedRecord() {
+    const { privateKey, pubkeyBase64, keyId } = generateKeyPair();
+    const record: AgentKeyRecord = {
+      keyId,
+      pubkey: pubkeyBase64,
+      label: 'test',
+      createdAt: new Date().toISOString(),
+      revokedAt: null,
+    };
+    return { privateKey, record, keyId };
+  }
+
+  async function failBadSignature(bundle: ReturnType<typeof createGateway>, keyId: string) {
+    const { privateKey: wrongKey } = generateKeyPair();
+    const ts = Math.floor(Date.now() / 1000);
+    const nonce = makeNonce();
+    const ws = connect(bundle);
+    sendMessageToGateway(ws, buildHello(keyId, ts, nonce, signHello(wrongKey, ts, nonce)));
+    await new Promise((r) => setTimeout(r, 0));
+    return ws;
+  }
+
+  test('a verified hello is admitted after the address spent its failure budget', async () => {
+    const { privateKey, record, keyId } = signedRecord();
+    const bundle = createGateway(record);
+    for (let i = 0; i < PORTWING_HELLO_MAX_FAILURES_PER_ADDRESS + 3; i += 1) {
+      await failBadSignature(bundle, keyId);
+    }
+
+    const ts = Math.floor(Date.now() / 1000);
+    const nonce = makeNonce();
+    const ws = connect(bundle);
+    sendMessageToGateway(ws, buildHello(keyId, ts, nonce, signHello(privateKey, ts, nonce)));
+    await new Promise((r) => setTimeout(r, 0));
+
+    const frame = JSON.parse(ws.sentMessages[0]) as { type: string };
+    expect(frame.type).toBe('welcome');
+  });
+
+  test('a failing hello from a spent address closes with its real reject code', async () => {
+    const { record, keyId } = signedRecord();
+    const bundle = createGateway(record);
+    for (let i = 0; i < PORTWING_HELLO_MAX_FAILURES_PER_ADDRESS; i += 1) {
+      await failBadSignature(bundle, keyId);
+    }
+
+    const ws = await failBadSignature(bundle, keyId);
+
+    expect(ws.close).toHaveBeenCalledWith(1008, 'bad-signature');
+    expect(ws.close).not.toHaveBeenCalledWith(1008, 'rate-limited');
+    expect(ws.sentMessages).toEqual([]);
+  });
+
+  test('parse-error and unknown-key closes are charged to the budget', async () => {
+    const bundle = createGateway(null);
+    const half = Math.floor(PORTWING_HELLO_MAX_FAILURES_PER_ADDRESS / 2);
+    for (let i = 0; i < half; i += 1) {
+      const ws = connect(bundle);
+      ws.emit('message', 'not json');
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    const { privateKey } = generateKeyPair();
+    for (let i = 0; i < PORTWING_HELLO_MAX_FAILURES_PER_ADDRESS - half; i += 1) {
+      const ts = Math.floor(Date.now() / 1000);
+      const nonce = makeNonce();
+      const ws = connect(bundle);
+      sendMessageToGateway(
+        ws,
+        buildHello('0123456789abcdef', ts, nonce, signHello(privateKey, ts, nonce)),
+      );
+      await new Promise((r) => setTimeout(r, 0));
+    }
+
+    const ws = connect(bundle);
+    ws.emit('message', 'not json');
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(ws.close).toHaveBeenCalledWith(1008, 'parse-error');
+    expect(ws.sentMessages).toEqual([]);
+  });
+
+  test('another address keeps its own budget', async () => {
+    const { record, keyId } = signedRecord();
+    const bundle = createGateway(record);
+    for (let i = 0; i < PORTWING_HELLO_MAX_FAILURES_PER_ADDRESS; i += 1) {
+      await failBadSignature(bundle, keyId);
+    }
+
+    const { privateKey: wrongKey } = generateKeyPair();
+    const ts = Math.floor(Date.now() / 1000);
+    const nonce = makeNonce();
+    const ws = connect(bundle, {}, '198.51.100.9');
+    sendMessageToGateway(ws, buildHello(keyId, ts, nonce, signHello(wrongKey, ts, nonce)));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(ws.close).toHaveBeenCalledWith(1008, 'bad-signature');
+    expect(ws.sentMessages).not.toEqual([]);
+  });
+
+  test('the per-address budget table stays bounded and keeps admitting new addresses', async () => {
+    const bundle = createGateway(null);
+    const realNow = Date.now();
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(realNow);
+    try {
+      // More distinct addresses than the table holds, all inside one window:
+      // the oldest entries are dropped instead of refusing the newcomers.
+      for (let i = 0; i < 1005; i += 1) {
+        const ws = connect(bundle, {}, `10.${Math.floor(i / 250)}.${i % 250}.1`);
+        ws.emit('message', 'not json');
+        await new Promise((r) => setTimeout(r, 0));
+        expect(ws.close).toHaveBeenCalledWith(1008, 'parse-error');
+      }
+      // Once the windows lapse, a full table of expired entries is swept.
+      nowSpy.mockReturnValue(realNow + 61_000);
+      const ws = connect(bundle, {}, '198.51.100.77');
+      ws.emit('message', 'not json');
+      await new Promise((r) => setTimeout(r, 0));
+      expect(ws.close).toHaveBeenCalledWith(1008, 'parse-error');
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  test('the pre-upgrade gate stays on the socket address even when trust proxy is on', () => {
+    const isRateLimited = vi.fn(() => false);
+    const mockWsServer = {
+      handleUpgrade: vi.fn((_r: unknown, _s: unknown, _h: unknown, cb: (ws: MockWs) => void) =>
+        cb(createMockWs()),
+      ),
+    };
+    const gateway = createPortwingWsGateway({
+      webSocketServer: mockWsServer as unknown as Parameters<
+        typeof createPortwingWsGateway
+      >[0]['webSocketServer'],
+      isRateLimited,
+      serverConfiguration: { trustproxy: true },
+      getAgentKeys: createGateway().mockKeyStore,
+    });
+    const request = createRequest('/api/portwing/ws', { 'x-forwarded-for': '192.0.2.77' });
+
+    gateway.handleUpgrade(request, createMockSocket() as unknown as Socket, Buffer.alloc(0));
+
+    expect(isRateLimited).toHaveBeenCalledWith('ip:127.0.0.1');
+  });
+
+  test('the pre-upgrade gate ignores forwarded headers when trust proxy is off', () => {
+    const isRateLimited = vi.fn(() => false);
+    const bundle = createGateway(null, { isRateLimited });
+    const request = createRequest('/api/portwing/ws', { 'x-forwarded-for': '192.0.2.77' });
+
+    bundle.gateway.handleUpgrade(request, createMockSocket() as unknown as Socket, Buffer.alloc(0));
+
+    expect(isRateLimited).toHaveBeenCalledWith('ip:127.0.0.1');
   });
 });
 

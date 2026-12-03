@@ -226,6 +226,14 @@
         "provider": "Proveedor",
         "lastLogin": "Último acceso",
         "activeSessions": "Sesiones activas"
+      },
+      "signOutOthers": {
+        "button": "Cerrar otras sesiones",
+        "header": "¿Cerrar otras sesiones?",
+        "message": "Se cerrará la sesión en todos los demás navegadores con tu cuenta. Esta sesión continúa.",
+        "accept": "Cerrar las demás",
+        "success": "Otras sesiones cerradas: {count}",
+        "error": "No se pudieron cerrar las otras sesiones"
       }
     },
     "logs": {

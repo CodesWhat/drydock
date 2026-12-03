@@ -3,6 +3,7 @@
  * call, so the prune timer, the startup warning and the API all agree on one
  * value without a copy to keep in sync.
  */
+import { ddEnvVars } from '../configuration/index.js';
 import { toPositiveInteger } from '../util/parse.js';
 
 export const DEFAULT_AUDIT_RETENTION_DAYS = 30;
@@ -14,7 +15,7 @@ export const MAX_AUDIT_RETENTION_DAYS = 3650;
  * silently disable pruning or wipe the log. `invalid` lets startup say so once.
  */
 export function readAuditRetention(): { days: number; invalid: boolean } {
-  const rawValue = process.env.DD_AUDIT_RETENTION_DAYS;
+  const rawValue = ddEnvVars.DD_AUDIT_RETENTION_DAYS;
   if (rawValue === undefined || rawValue.trim() === '') {
     return { days: DEFAULT_AUDIT_RETENTION_DAYS, invalid: false };
   }

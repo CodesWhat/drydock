@@ -226,6 +226,14 @@
         "provider": "Nhà cung cấp",
         "lastLogin": "Lần đăng nhập cuối",
         "activeSessions": "Phiên đang hoạt động"
+      },
+      "signOutOthers": {
+        "button": "Đăng xuất các phiên khác",
+        "header": "Đăng xuất các phiên khác?",
+        "message": "Mọi trình duyệt khác đang đăng nhập bằng tài khoản của bạn sẽ bị đăng xuất. Phiên này vẫn giữ nguyên.",
+        "accept": "Đăng xuất phiên khác",
+        "success": "Đã đăng xuất {count} phiên khác",
+        "error": "Không thể đăng xuất các phiên khác"
       }
     },
     "logs": {

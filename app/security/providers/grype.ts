@@ -1,5 +1,6 @@
 import { hasValidCommandPath } from '../runtime.js';
 import type { ContainerVulnerability } from '../scan.js';
+import { readGrypePlatform } from '../scan-platform.js';
 import { parseScannerJson } from '../scanner-json.js';
 
 const GRYPE_MAX_OUTPUT_ENV_VAR = 'DD_SECURITY_GRYPE_MAXOUTPUTBYTES';
@@ -10,6 +11,7 @@ export function buildGrypeOutputLimitMessage(maxOutputBytes: number): string {
 
 export interface GrypeInvocationOptions {
   image: string;
+  platform?: string;
   auth?: {
     username?: string;
     password?: string;
@@ -95,7 +97,17 @@ function getPrimaryUrl(vulnerability: JsonRecord): string | undefined {
   return toSortedUniqueStrings(vulnerability.urls)[0];
 }
 
+export interface GrypeReport {
+  vulnerabilities: ContainerVulnerability[];
+  /** `os/arch[/variant]` of the image Grype scanned, when it reports one. */
+  reportedPlatform?: string;
+}
+
 export function parseGrypeOutput(output: string, maxOutputBytes: number): ContainerVulnerability[] {
+  return parseGrypeReport(output, maxOutputBytes).vulnerabilities;
+}
+
+export function parseGrypeReport(output: string, maxOutputBytes: number): GrypeReport {
   const outputBytes = Buffer.byteLength(output, 'utf8');
   if (outputBytes > maxOutputBytes) {
     throw new Error(
@@ -105,10 +117,10 @@ export function parseGrypeOutput(output: string, maxOutputBytes: number): Contai
 
   const parsed = parseScannerJson(output, 'Grype', GRYPE_MAX_OUTPUT_ENV_VAR);
   if (!isRecord(parsed) || !Array.isArray(parsed.matches)) {
-    return [];
+    return { vulnerabilities: [], reportedPlatform: readGrypePlatform(parsed) };
   }
 
-  return parsed.matches.flatMap((match): ContainerVulnerability[] => {
+  const vulnerabilities = parsed.matches.flatMap((match): ContainerVulnerability[] => {
     if (!isRecord(match)) {
       return [];
     }
@@ -128,6 +140,7 @@ export function parseGrypeOutput(output: string, maxOutputBytes: number): Contai
       },
     ];
   });
+  return { vulnerabilities, reportedPlatform: readGrypePlatform(parsed) };
 }
 
 function validateExtraArgs(value: unknown): string[] {
@@ -176,12 +189,17 @@ export function buildGrypeInvocation(
     env.SYFT_REGISTRY_AUTH_PASSWORD = options.auth.password;
   }
 
+  const extraArgs = validateExtraArgs(configuration.extraArgs);
+  const operatorSetsPlatform = extraArgs.some(
+    (argument) => argument === '--platform' || argument.startsWith('--platform='),
+  );
   return {
     command,
     args: [
       '--output',
       'json',
-      ...validateExtraArgs(configuration.extraArgs),
+      ...(options.platform && !operatorSetsPlatform ? ['--platform', options.platform] : []),
+      ...extraArgs,
       `registry:${options.image}`,
     ],
     env,

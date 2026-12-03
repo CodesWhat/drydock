@@ -197,6 +197,7 @@ interface ProfileData {
   provider: string;
   lastLogin: string;
   sessions: number;
+  sessionLogin?: boolean;
 }
 
 function emptyProfileData(): ProfileData {
@@ -312,6 +313,7 @@ async function loadProfileData() {
       profileData.value = {
         ...emptyProfileData(),
         username: user.username ?? '',
+        sessionLogin: user.sessionLogin === true,
       };
     }
   } catch (e: unknown) {
@@ -507,6 +509,7 @@ function handleSelectIconLibrary(library: string) {
       :profile-data="profileData"
       :profile-loading="profileLoading"
       :profile-error="profileError"
+      @refresh="loadProfileData"
     />
 
     <ConfigApiKeysTab v-if="activeSettingsTab === 'apiKeys'" />

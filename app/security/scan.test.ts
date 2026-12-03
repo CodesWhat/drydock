@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { vi } from 'vitest';
+import { ddEnvVars } from '../configuration/index.js';
 import { createScannerAssetManager } from './assets.js';
 
 const mockGetSecurityConfiguration = vi.hoisted(() => vi.fn());
@@ -3741,4 +3742,172 @@ test('Trivy truncated JSON output should explain the likely proxy cut', async ()
   expect(result.status).toBe('error');
   expect(result.error).toContain('Trivy output was incomplete or not valid JSON');
   expect(result.error).toContain('DD_SECURITY_AVAILABILITY_POLICY=warn');
+});
+
+describe('cosign trust material', () => {
+  const policyEnvKeys = [
+    'DD_SECURITY_COSIGN_IDENTITYREGEXP',
+    'DD_SECURITY_COSIGN_ISSUERREGEXP',
+  ] as const;
+  let keyDirectory: string;
+
+  beforeEach(() => {
+    keyDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-cosign-material-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(keyDirectory, { recursive: true, force: true });
+    policyEnvKeys.forEach((key) => delete ddEnvVars[key]);
+  });
+
+  function localConfiguration(cosign: Record<string, unknown> = {}) {
+    const base = createEnabledConfiguration();
+    return {
+      ...base,
+      backend: 'command',
+      signature: {
+        verify: true,
+        cosign: { ...base.signature.cosign, key: '', identity: '', issuer: '', ...cosign },
+      },
+    };
+  }
+
+  function captureLocalArgs() {
+    const execFileMock = vi.fn((_command, _args, _options, callback) => {
+      callback(null, '{}', '');
+      return { exitCode: 0 };
+    });
+    childProcessControl.execFileImpl = execFileMock;
+    return () => execFileMock.mock.calls[0][1] as string[];
+  }
+
+  const IMAGE = 'registry.example.com/app:1';
+
+  test('without a policy the argument vector is unchanged', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(
+      localConfiguration({ identity: 'me@example.com', issuer: 'https://issuer.example' }),
+    );
+    const args = captureLocalArgs();
+
+    await verifyImageSignature({ image: IMAGE });
+
+    expect(args()).toEqual([
+      'verify',
+      '--output',
+      'json',
+      '--certificate-identity',
+      'me@example.com',
+      '--certificate-oidc-issuer',
+      'https://issuer.example',
+      IMAGE,
+    ]);
+  });
+
+  test('the two regexp globals reach cosign as separate argv entries', async () => {
+    ddEnvVars.DD_SECURITY_COSIGN_IDENTITYREGEXP = '^https://github.com/acme/.*$';
+    ddEnvVars.DD_SECURITY_COSIGN_ISSUERREGEXP = '^https://token\\.actions\\..*$';
+    mockGetSecurityConfiguration.mockReturnValue(localConfiguration());
+    const args = captureLocalArgs();
+
+    await verifyImageSignature({ image: IMAGE });
+
+    expect(args()).toEqual([
+      'verify',
+      '--output',
+      'json',
+      '--certificate-identity-regexp',
+      '^https://github.com/acme/.*$',
+      '--certificate-oidc-issuer-regexp',
+      '^https://token\\.actions\\..*$',
+      IMAGE,
+    ]);
+  });
+
+  test('per-container key material replaces the globals and marks the result keyed', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(localConfiguration({ identity: 'global' }));
+    const args = captureLocalArgs();
+
+    const result = await verifyImageSignature({
+      image: IMAGE,
+      cosign: {
+        key: '/keys/acme.pub',
+        identity: '',
+        identityRegexp: '',
+        issuer: '',
+        issuerRegexp: '',
+      },
+    });
+
+    expect(args()).toEqual(['verify', '--output', 'json', '--key', '/keys/acme.pub', IMAGE]);
+    expect(result.keyless).toBe(false);
+  });
+
+  test('per-container keyless material emits every flag and ignores env regexps', async () => {
+    ddEnvVars.DD_SECURITY_COSIGN_IDENTITYREGEXP = 'ignored.*';
+    mockGetSecurityConfiguration.mockReturnValue(localConfiguration({ key: '/keys/global.pub' }));
+    const args = captureLocalArgs();
+
+    const result = await verifyImageSignature({
+      image: IMAGE,
+      cosign: {
+        key: '',
+        identity: 'ci@acme.example',
+        identityRegexp: 'regexp-id',
+        issuer: 'https://issuer.example',
+        issuerRegexp: 'regexp-issuer',
+      },
+    });
+
+    expect(args()).toEqual([
+      'verify',
+      '--output',
+      'json',
+      '--certificate-identity',
+      'ci@acme.example',
+      '--certificate-identity-regexp',
+      'regexp-id',
+      '--certificate-oidc-issuer',
+      'https://issuer.example',
+      '--certificate-oidc-issuer-regexp',
+      'regexp-issuer',
+      IMAGE,
+    ]);
+    expect(result.keyless).toBe(true);
+  });
+
+  test('worker mode passes the per-container key by value', async () => {
+    const keyFile = path.join(keyDirectory, 'acme.pub');
+    fs.writeFileSync(keyFile, 'PEM-ACME');
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...localConfiguration({ commandExplicit: false }),
+      backend: 'docker',
+    });
+    mockDockerRuntime.run.mockResolvedValueOnce('{}');
+
+    const result = await verifyImageSignature({
+      image: IMAGE,
+      cosign: {
+        key: keyFile,
+        identity: '',
+        identityRegexp: '',
+        issuer: '',
+        issuerRegexp: '',
+      },
+    });
+
+    const invocation = mockDockerRuntime.run.mock.calls[0][0] as {
+      args: string[];
+      env: Record<string, string>;
+    };
+    expect(invocation.args).toEqual([
+      'verify',
+      '--output',
+      'json',
+      '--key',
+      'env://COSIGN_PUBLIC_KEY',
+      IMAGE,
+    ]);
+    expect(invocation.env.COSIGN_PUBLIC_KEY).toBe('PEM-ACME');
+    expect(result.keyless).toBe(false);
+  });
 });

@@ -90,6 +90,50 @@ describe.each(['test/qa-proxy-compose.yml', 'test/qa-traefik-compose.yml'])(
   },
 );
 
+describe('agent QA stack', () => {
+  const agentStack = yaml.parse(read('test/qa-agent-test.yml')) as QaCompose;
+  const controllerEnv = (name: string) =>
+    agentStack.services.controller.environment
+      ?.find((item) => item.startsWith(`${name}=`))
+      ?.slice(name.length + 1);
+
+  test('publishes the controller on loopback only', () => {
+    // The controller mounts the Docker socket and runs as root.
+    expect(agentStack.services.controller.ports).toEqual(['127.0.0.1:3334:3000']);
+    const wildcard = Object.entries(agentStack.services).flatMap(([name, service]) =>
+      (service.ports ?? [])
+        .filter((port) => port.replaceAll(/\$\{[^}]*\}/gu, 'v').split(':').length < 3)
+        .map((port) => `${name}: ${port}`),
+    );
+    expect(wildcard).toEqual([]);
+  });
+
+  test('ships no checked-in password hash or shared secret', () => {
+    const source = read('test/qa-agent-test.yml');
+    expect(source).not.toMatch(/argon2id\$\$/u);
+    expect(source).not.toContain('test-agent-secret-123');
+    expect(source).not.toContain('qa-agent-test-session');
+  });
+
+  test.each([
+    ['DD_AUTH_BASIC_ADMIN_HASH', 'DD_QA_ADMIN_HASH'],
+    ['DD_SESSION_SECRET', 'DD_QA_SESSION_SECRET'],
+    ['DD_AGENT_TESTAGENT_SECRET', 'DD_QA_AGENT_SECRET'],
+  ])(
+    'controller %s comes from the per-launch %s and refuses to start without it',
+    (name, variable) => {
+      expect(controllerEnv(name)).toMatch(new RegExp(`^\\$\\{${variable}:\\?[^}]+\\}$`, 'u'));
+    },
+  );
+
+  test('the agent takes the same generated secret', () => {
+    const entry = agentStack.services.agent.environment?.find((item) =>
+      item.startsWith('DD_AGENT_SECRET='),
+    );
+    expect(entry).toMatch(/=\$\{DD_QA_AGENT_SECRET:\?[^}]+\}$/u);
+  });
+});
+
 describe('migration test stack', () => {
   const migration = yaml.parse(read('test/migration-test-compose.yml')) as QaCompose;
 
