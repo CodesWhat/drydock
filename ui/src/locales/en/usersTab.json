@@ -43,7 +43,7 @@
     "form": {
       "title": "New user",
       "username": "Username",
-      "usernameHint": "1 to 64 characters: letters, digits and . _ {'@'} -",
+      "usernameHint": "1 to 64 characters: ASCII letters, digits and . _ {'@'} -",
       "password": "Password",
       "passwordHint": "12 to 1024 characters, no colon",
       "role": "Role",
@@ -52,7 +52,7 @@
       "resetSubmit": "Set password"
     },
     "validation": {
-      "username": "Username must be 1 to 64 characters: letters, digits and . _ {'@'} -",
+      "username": "Username must be 1 to 64 characters: ASCII letters, digits and . _ {'@'} -",
       "password": "Password must be 12 to 1024 characters",
       "passwordColon": "Password must not contain a colon"
     },

@@ -210,6 +210,60 @@ describe('ConfigUsersTab changes', () => {
     expect(listUsers).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps the newest list when an older refetch resolves last', async () => {
+    const wrapper = await mountTab();
+    let resolveStale: (value: never) => void = () => {};
+    vi.mocked(listUsers)
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveStale = resolve as never)))
+      .mockResolvedValueOnce([user({ username: 'fresh' })] as never);
+
+    await buttonByText(rowAt(wrapper), 'Disable').trigger('click');
+    await buttonByText(rowAt(wrapper), 'Disable').trigger('click');
+    await flushPromises();
+    resolveStale([user({ username: 'stale' })] as never);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('fresh');
+    expect(wrapper.text()).not.toContain('stale');
+  });
+
+  it('disables the role select while that user role update is pending', async () => {
+    const wrapper = await mountTab();
+    let resolveUpdate: (value: never) => void = () => {};
+    vi.mocked(updateUser).mockImplementationOnce(
+      () => new Promise((resolve) => (resolveUpdate = resolve as never)),
+    );
+
+    await rowAt(wrapper).get('select').setValue('admin');
+    expect(rowAt(wrapper).get('select').attributes('disabled')).toBeDefined();
+
+    resolveUpdate(user() as never);
+    await flushPromises();
+    expect(rowAt(wrapper).get('select').attributes('disabled')).toBeUndefined();
+  });
+
+  it('keeps a reset form opened for another user while a reset is pending', async () => {
+    vi.mocked(listUsers).mockResolvedValue([user(), user({ id: 'u2', username: 'bob' })] as never);
+    const wrapper = await mountTab();
+    let resolveUpdate: (value: never) => void = () => {};
+    vi.mocked(updateUser).mockImplementationOnce(
+      () => new Promise((resolve) => (resolveUpdate = resolve as never)),
+    );
+
+    await buttonByText(rowAt(wrapper, 0), 'Reset password').trigger('click');
+    await wrapper.get('[data-testid="user-reset-password"]').setValue('a brand new password');
+    await buttonByText(wrapper, 'Set password').trigger('click');
+    await buttonByText(rowAt(wrapper, 1), 'Reset password').trigger('click');
+    await wrapper.get('[data-testid="user-reset-password"]').setValue('typed for bob');
+
+    resolveUpdate(user() as never);
+    await flushPromises();
+
+    const input = wrapper.find('[data-testid="user-reset-password"]');
+    expect(input.exists()).toBe(true);
+    expect((input.element as HTMLInputElement).value).toBe('typed for bob');
+  });
+
   it('disables an active user and enables a disabled one', async () => {
     const wrapper = await mountTab();
     await buttonByText(rowAt(wrapper), 'Disable').trigger('click');

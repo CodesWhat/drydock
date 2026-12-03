@@ -38,6 +38,9 @@ const resetTarget = ref<UserView | null>(null);
 const resetPassword = ref('');
 const resetTouched = ref(false);
 
+const pendingRoleIds = ref<Set<string>>(new Set());
+let refetchSeq = 0;
+
 const columns = computed<DataTableColumn[]>(() => [
   {
     key: 'username',
@@ -187,8 +190,13 @@ async function load() {
 /** Reload without flashing the loading state over a table that is already showing. */
 async function refetch() {
   loadError.value = '';
+  const requestId = ++refetchSeq;
   try {
-    users.value = await listUsers();
+    const next = await listUsers();
+    // An older response landing after a newer request started would show stale rows.
+    if (requestId === refetchSeq) {
+      users.value = next;
+    }
   } catch (e: unknown) {
     loadError.value = describeError(e, t('usersTab.errors.load'));
   }
@@ -264,7 +272,13 @@ function changeRole(user: UserView, event: Event) {
   if (next === user.role) {
     return;
   }
-  void mutate(user, { role: next });
+  const pending = new Set(pendingRoleIds.value).add(user.id);
+  pendingRoleIds.value = pending;
+  void mutate(user, { role: next }).finally(() => {
+    const done = new Set(pendingRoleIds.value);
+    done.delete(user.id);
+    pendingRoleIds.value = done;
+  });
 }
 
 function toggleDisabled(user: UserView) {
@@ -281,7 +295,10 @@ async function submitReset() {
   actionError.value = '';
   try {
     await updateUser(target.id, { password: resetPassword.value });
-    closeReset();
+    // Only close the form this request belongs to, not one opened while it was pending.
+    if (resetTarget.value === target) {
+      closeReset();
+    }
     await refetch();
   } catch (e: unknown) {
     actionError.value = describeError(e, t('usersTab.errors.update'));
@@ -470,6 +487,7 @@ defineExpose({ load });
             <select
               v-else
               :value="row.role"
+              :disabled="pendingRoleIds.has(row.id)"
               :aria-label="t('usersTab.roleSelectLabel', { name: row.username })"
               class="px-2 py-1 dd-rounded dd-text-body"
               :style="{ backgroundColor: 'var(--dd-bg)', border: '1px solid var(--dd-border)' }"
