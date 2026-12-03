@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { setI18nLocale } from '../boot/i18n';
 import { disableIconifyApi } from '../boot/icons';
+import { useCan } from '../composables/useCan';
 import { type FontId, fontOptions, useFont } from '../composables/useFont';
 import { useIcons } from '../composables/useIcons';
 import { useUpdateMode } from '../composables/useUpdateMode';
@@ -14,6 +15,7 @@ import ConfigAppearanceTab from '../components/config/ConfigAppearanceTab.vue';
 import ConfigGeneralTab from '../components/config/ConfigGeneralTab.vue';
 import ConfigGroupPoliciesTab from '../components/config/ConfigGroupPoliciesTab.vue';
 import ConfigProfileTab from '../components/config/ConfigProfileTab.vue';
+import ConfigUsersTab from '../components/config/ConfigUsersTab.vue';
 import { type IconLibrary, iconMap, libraryLabels } from '../icons';
 import { LOCALE_OPTIONS, type SupportedLocale } from '../i18n/locales';
 import { type ThemeFamily, themeFamilies } from '../theme/palettes';
@@ -80,7 +82,7 @@ function setFontSize(scale: number) {
   applyFontSize(scale);
 }
 
-type SettingsTab = 'general' | 'appearance' | 'profile' | 'apiKeys' | 'groupPolicies';
+type SettingsTab = 'general' | 'appearance' | 'profile' | 'apiKeys' | 'groupPolicies' | 'users';
 
 const VALID_TABS = new Set<SettingsTab>([
   'general',
@@ -88,6 +90,7 @@ const VALID_TABS = new Set<SettingsTab>([
   'profile',
   'apiKeys',
   'groupPolicies',
+  'users',
 ]);
 
 function tabFromQuery(): SettingsTab {
@@ -107,12 +110,16 @@ watch(
   },
 );
 
+const { isAdmin } = useCan();
+
 const settingsTabs = computed(() => [
   { id: 'general' as const, label: t('configView.tabs.general'), icon: 'settings' },
   { id: 'appearance' as const, label: t('configView.tabs.appearance'), icon: 'config' },
   { id: 'profile' as const, label: t('configView.tabs.profile'), icon: 'user' },
   { id: 'apiKeys' as const, label: t('configView.tabs.apiKeys'), icon: 'key' },
   { id: 'groupPolicies' as const, label: t('groupPolicyEditor.tab'), icon: 'containers' },
+  // Hidden for a known non-admin; unknown authority shows it, the API still enforces the role.
+  ...(isAdmin.value ? [{ id: 'users' as const, label: t('usersTab.tab'), icon: 'user' }] : []),
 ]);
 
 const radiusPresets = computed(() =>
@@ -515,5 +522,7 @@ function handleSelectIconLibrary(library: string) {
     <ConfigApiKeysTab v-if="activeSettingsTab === 'apiKeys'" />
 
     <ConfigGroupPoliciesTab v-if="activeSettingsTab === 'groupPolicies'" />
+
+    <ConfigUsersTab v-if="activeSettingsTab === 'users'" />
   </DataViewLayout>
 </template>
