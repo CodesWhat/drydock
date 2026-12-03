@@ -905,6 +905,77 @@ describe('Agent API index', () => {
         );
       });
 
+      test('should skip only requests that carry the correct agent secret', async () => {
+        process.env.DD_AGENT_SECRET = 'secret';
+        await init();
+        const { skip } = mockRateLimit.mock.calls[0][0];
+        expect(skip({ headers: { 'x-dd-agent-secret': 'secret' } })).toBe(true);
+        expect(skip({ headers: { 'x-dd-agent-secret': 'wrong' } })).toBe(false);
+        expect(skip({ headers: {} })).toBe(false);
+      });
+
+      test('should add a generous overall cap after authenticate', async () => {
+        process.env.DD_AGENT_SECRET = 'secret';
+        await init();
+        expect(mockRateLimit).toHaveBeenCalledWith(
+          expect.objectContaining({ windowMs: 60_000, max: 6000 }),
+        );
+        const useCalls = mockApp.use.mock.calls.map(([arg]) => arg);
+        const authIdx = useCalls.indexOf(authenticate);
+        expect(useCalls.indexOf(mockRateLimitMiddleware, authIdx)).toBeGreaterThan(authIdx);
+      });
+
+      test('should not block a request with the correct secret after 300+ failures from one address', async () => {
+        const actual = await vi.importActual<{ default: (options: object) => unknown }>(
+          'express-rate-limit',
+        );
+        mockRateLimit.mockImplementation(actual.default);
+        process.env.DD_AGENT_SECRET = 'correct-secret';
+        await init();
+        mockRateLimit.mockImplementation(() => mockRateLimitMiddleware);
+        const failureLimiter = mockApp.use.mock.calls.find(
+          ([arg]) => typeof arg === 'function' && arg !== authenticate,
+        )?.[0] as (req: unknown, res: unknown, next: () => void) => Promise<void>;
+
+        const makeReq = (secret: string) => ({
+          headers: { 'x-dd-agent-secret': secret },
+          ip: '203.0.113.9',
+          app: { get: () => false },
+        });
+        const makeRes = () => {
+          const res = {
+            statusCode: 200,
+            headersSent: false,
+            setHeader: vi.fn(),
+            getHeader: vi.fn(),
+            status: vi.fn((code: number) => {
+              res.statusCode = code;
+              return res;
+            }),
+            send: vi.fn(),
+            json: vi.fn(),
+          };
+          return res;
+        };
+
+        let blocked = 0;
+        for (let i = 0; i < 320; i += 1) {
+          const res = makeRes();
+          const next = vi.fn();
+          await failureLimiter(makeReq('wrong'), res, next);
+          if (res.statusCode === 429) {
+            blocked += 1;
+          }
+        }
+        expect(blocked).toBeGreaterThan(0);
+
+        const res = makeRes();
+        const next = vi.fn();
+        await failureLimiter(makeReq('correct-secret'), res, next);
+        expect(res.statusCode).toBe(200);
+        expect(next).toHaveBeenCalled();
+      });
+
       test('should register the rate limiter middleware before authenticate', async () => {
         process.env.DD_AGENT_SECRET = 'secret';
         await init();

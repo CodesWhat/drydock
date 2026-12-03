@@ -22,7 +22,7 @@ import {
   previewNotificationTemplates,
   updateNotificationRule,
 } from '../services/notification';
-import { getAllTriggers } from '../services/trigger';
+import { getAllTriggers, getTriggerTypeBadge } from '../services/trigger';
 import { isBellRuleSupported } from '../stores/notifications';
 import type { ApiComponent } from '../types/api';
 import { errorMessage } from '../utils/error';
@@ -84,28 +84,6 @@ function invalidateTemplatePreview() {
 }
 
 watch(detailTemplateTriggerId, invalidateTemplatePreview);
-
-function triggerTypeBadge(type: string) {
-  if (type === 'slack')
-    return { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)', label: 'Slack' };
-  if (type === 'discord')
-    return { bg: 'var(--dd-alt-muted)', text: 'var(--dd-alt)', label: 'Discord' };
-  if (type === 'smtp')
-    return { bg: 'var(--dd-success-muted)', text: 'var(--dd-success)', label: 'SMTP' };
-  if (type === 'http')
-    return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning)', label: 'HTTP' };
-  if (type === 'telegram')
-    return { bg: 'var(--dd-primary-muted)', text: 'var(--dd-primary)', label: 'Telegram' };
-  if (type === 'mqtt')
-    return { bg: 'var(--dd-caution-muted)', text: 'var(--dd-caution)', label: 'MQTT' };
-  if (type === 'docker' || type === 'dockercompose')
-    return {
-      bg: 'var(--dd-info-muted)',
-      text: 'var(--dd-info)',
-      label: type === 'dockercompose' ? 'Compose' : 'Docker',
-    };
-  return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral)', label: type };
-}
 
 const selectedRule = computed(
   () => notificationsData.value.find((rule) => rule.id === selectedRuleId.value) ?? null,
@@ -725,8 +703,8 @@ onMounted(async () => {
                       {{ trigger.id }}
                     </div>
                   </div>
-                  <AppBadge :custom="{ bg: triggerTypeBadge(trigger.type).bg, text: triggerTypeBadge(trigger.type).text }" size="xs" class="shrink-0">
-                    {{ triggerTypeBadge(trigger.type).label }}
+                  <AppBadge :custom="{ bg: getTriggerTypeBadge(trigger.type).bg, text: getTriggerTypeBadge(trigger.type).text }" size="xs" class="shrink-0">
+                    {{ getTriggerTypeBadge(trigger.type).label }}
                   </AppBadge>
                 </label>
               </div>

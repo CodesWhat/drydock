@@ -33,7 +33,8 @@ vi.mock('@/services/notification', () => ({
   updateNotificationRule: vi.fn(),
 }));
 
-vi.mock('@/services/trigger', () => ({
+vi.mock('@/services/trigger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/trigger')>()),
   getAllTriggers: vi.fn(),
 }));
 
@@ -249,6 +250,25 @@ describe('NotificationsView', () => {
     expect(wrapper.text()).toContain('Slack Alerts');
     expect(wrapper.text()).not.toContain('Docker Policy');
     expect(wrapper.find('.data-table').attributes('data-selected-key')).toBe('security-alert');
+  });
+
+  it('shows provider labels on trigger type badges and keeps tints', async () => {
+    mockGetAllNotificationRules.mockResolvedValue([
+      makeRule({ id: 'security-alert', triggers: ['trigger:slack-alerts'] }),
+    ]);
+    mockGetAllTriggers.mockResolvedValue([
+      { id: 'trigger:slack-alerts', name: 'Slack Alerts', type: 'slack' },
+      { id: 'trigger:pd', name: 'Pager', type: 'pagerduty' },
+      { id: 'trigger:gc', name: 'Chat', type: 'googlechat' },
+    ]);
+    const wrapper = await mountNotificationsView();
+    await wrapper.find('.row-click-first').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('PagerDuty');
+    expect(wrapper.text()).toContain('Google Chat');
+    expect(wrapper.text()).not.toContain('googlechat');
+    expect(wrapper.html()).toContain('var(--dd-info-muted)');
   });
 
   it('truncates compact notification surfaces in table mode', async () => {
