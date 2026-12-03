@@ -89,6 +89,7 @@ export function useDashboardWidgetOrder() {
     onBreakpointChanged,
     persistDashboardLayouts,
     rebuildLayoutsForCurrentOrder,
+    repackAllBreakpoints,
     resetLayoutsToDefaults,
     responsiveLayouts,
     syncCurrentLayoutFromResponsiveLayouts,
@@ -266,13 +267,15 @@ export function useDashboardWidgetOrder() {
   }
 
   function toggleWidgetVisibility(widgetId: DashboardWidgetId) {
+    // Write any queued resize first so its timer can't overwrite the repack below.
+    flushPendingLayoutPersist();
     const index = hiddenWidgets.value.indexOf(widgetId);
     if (index >= 0) {
       syncing = true;
       hiddenWidgets.value = hiddenWidgets.value.filter((id) => id !== widgetId);
       widgetOrder.value = sanitizeWidgetOrder([...widgetOrder.value, widgetId]);
       rebuildLayoutsForCurrentOrder();
-      syncCurrentLayoutFromResponsiveLayouts();
+      repackAllBreakpoints(hiddenWidgets.value, widgetId);
       persistDashboardLayouts(layout.value);
       refreshGridInstance();
       queueMicrotask(() => {
@@ -282,6 +285,8 @@ export function useDashboardWidgetOrder() {
     }
 
     hiddenWidgets.value = [...hiddenWidgets.value, widgetId];
+    repackAllBreakpoints(hiddenWidgets.value);
+    persistDashboardLayouts(layout.value);
   }
 
   function resetWidgetOrder() {
