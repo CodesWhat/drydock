@@ -12,7 +12,7 @@ The `docker` watcher lets you configure the Docker hosts you want to watch. Set 
 
 ## Edit a watcher schedule in the UI
 
-This editor was introduced in v1.8.0-rc.1 and remains available in v1.9.0-rc.4 builds. It requires a writable [configuration file](/docs/configuration/config-file).
+This editor was introduced in v1.8.0-rc.1 and remains available in v1.9.0-rc.5 builds. It requires a writable [configuration file](/docs/configuration/config-file).
 
 Open **Watchers**, select a watcher, then choose **Edit schedule** in its detail
 panel. This editor changes four settings for existing controller-local watchers:
@@ -180,7 +180,7 @@ The default cron is `0 */6 * * *` (every 6 hours). With many watched containers 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     ...
     environment:
         - DD_WATCHER_LOCAL_CRON=0 1 * * *
@@ -192,7 +192,7 @@ services:
 docker run \
     -e DD_WATCHER_LOCAL_CRON="0 1 * * *" \
   ...
-  codeswhat/drydock:1.9.0-rc.4
+  codeswhat/drydock:1.9.0-rc.5
 ```
 </Tab>
 </Tabs>
@@ -205,7 +205,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     ...
     environment:
         - DD_WATCHER_LOCAL_WATCHALL=true
@@ -217,7 +217,7 @@ services:
 docker run \
     -e DD_WATCHER_LOCAL_WATCHALL="true" \
   ...
-  codeswhat/drydock:1.9.0-rc.4
+  codeswhat/drydock:1.9.0-rc.5
 ```
 </Tab>
 </Tabs>
@@ -248,7 +248,7 @@ These two variables are **orthogonal** — they filter at different stages of th
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     ...
     environment:
         - DD_WATCHER_MYREMOTEHOST_HOST=myremotehost
@@ -260,7 +260,7 @@ services:
 docker run \
     -e DD_WATCHER_MYREMOTEHOST_HOST="myremotehost" \
   ...
-  codeswhat/drydock:1.9.0-rc.4
+  codeswhat/drydock:1.9.0-rc.5
 ```
 </Tab>
 </Tabs>
@@ -273,7 +273,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     ...
     environment:
         - DD_WATCHER_MYREMOTEHOST_HOST=myremotehost
@@ -293,7 +293,7 @@ docker run \
     -e DD_WATCHER_MYREMOTEHOST_AUTH_TYPE="BEARER" \
     -e DD_WATCHER_MYREMOTEHOST_AUTH_BEARER="my-secret-token" \
   ...
-  codeswhat/drydock:1.9.0-rc.4
+  codeswhat/drydock:1.9.0-rc.5
 ```
 </Tab>
 </Tabs>
@@ -306,7 +306,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     ...
     environment:
         - DD_WATCHER_MYREMOTEHOST_HOST=myremotehost
@@ -330,7 +330,7 @@ docker run \
     -e DD_WATCHER_MYREMOTEHOST_AUTH_OIDC_CLIENTID="my-client-id" \
     -e DD_WATCHER_MYREMOTEHOST_AUTH_OIDC_CLIENTSECRET="my-client-secret" \
   ...
-  codeswhat/drydock:1.9.0-rc.4
+  codeswhat/drydock:1.9.0-rc.5
 ```
 </Tab>
 </Tabs>
@@ -345,7 +345,7 @@ Drydock requests a `client_credentials` token from `AUTH_OIDC_TOKENURL` and refr
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     ...
     environment:
         - DD_WATCHER_MYREMOTEHOST_HOST=myremotehost
@@ -372,7 +372,7 @@ docker run \
     -v /my-host/my-certs/cert.pem:/certs/cert.pem:ro \
     -v /my-host/my-certs/key.pem:/certs/key.pem:ro \
   ...
-  codeswhat/drydock:1.9.0-rc.4
+  codeswhat/drydock:1.9.0-rc.5
 ```
 </Tab>
 </Tabs>
@@ -398,7 +398,7 @@ Requirements on the Drydock side:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     ...
     environment:
       - DD_WATCHER_MYREMOTEHOST_HOST=remote-host
@@ -439,7 +439,7 @@ This is the **recommended approach** for all deployments. It provides a strict s
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     depends_on:
       socket-proxy:
         condition: service_healthy
@@ -521,7 +521,7 @@ Configure Drydock with the client certificates:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     environment:
       - DD_WATCHER_REMOTE_HOST=docker-host.example.com
       - DD_WATCHER_REMOTE_PORT=2376
@@ -558,7 +558,7 @@ echo $XDG_RUNTIME_DIR/docker.sock
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     volumes:
       - /run/user/1000/docker.sock:/var/run/docker.sock
     ports:
@@ -578,7 +578,7 @@ The simplest approach — mount the Docker socket directly. Drydock runs as a no
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     ports:
@@ -594,7 +594,7 @@ If the non-root user cannot connect to the socket (common with `:ro` mounts), yo
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
@@ -676,7 +676,7 @@ Use Podman's host socket path, but mount it inside the Drydock container at `/va
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     volumes:
       - /run/podman/podman.sock:/var/run/docker.sock
     environment:
@@ -692,7 +692,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     volumes:
       - ${XDG_RUNTIME_DIR}/podman/podman.sock:/var/run/docker.sock
     environment:
@@ -708,7 +708,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     depends_on:
       socket-proxy:
         condition: service_healthy
@@ -781,7 +781,7 @@ For common Podman troubleshooting, see [FAQ Podman entries](/docs/faq#selinux-bl
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     ...
     environment:
         -  DD_WATCHER_LOCAL_SOCKET=/var/run/docker.sock
@@ -797,7 +797,7 @@ docker run \
     -e  DD_WATCHER_MYREMOTEHOST1_HOST="myremotehost1" \
     -e  DD_WATCHER_MYREMOTEHOST2_HOST="myremotehost2" \
   ...
-  codeswhat/drydock:1.9.0-rc.4
+  codeswhat/drydock:1.9.0-rc.5
 ```
 </Tab>
 </Tabs>
@@ -831,7 +831,7 @@ Only allow automatic updates between 2 AM and 4 AM in Europe/Berlin:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     ...
     environment:
       - DD_WATCHER_LOCAL_CRON=0 * * * *
@@ -847,7 +847,7 @@ docker run \
     -e DD_WATCHER_LOCAL_MAINTENANCE_WINDOW="* 2-3 * * *" \
     -e DD_WATCHER_LOCAL_MAINTENANCE_WINDOW_TZ="Europe/Berlin" \
   ...
-  codeswhat/drydock:1.9.0-rc.4
+  codeswhat/drydock:1.9.0-rc.5
 ```
 </Tab>
 </Tabs>
@@ -912,7 +912,7 @@ Looking for ready-to-copy presets for common containers? See [Popular IMGSET Pre
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     environment:
       - DD_WATCHER_LOCAL_IMGSET_HOMEASSISTANT_IMAGE=ghcr.io/home-assistant/home-assistant
       - DD_WATCHER_LOCAL_IMGSET_HOMEASSISTANT_TAG_INCLUDE=^\\d+\\.\\d+\\.\\d+$$
@@ -1086,7 +1086,7 @@ Set `WATCHBYDEFAULT=false` so that only containers with an explicit `dd.watch=tr
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.4
+    image: codeswhat/drydock:1.9.0-rc.5
     ...
     environment:
       - DD_WATCHER_LOCAL_WATCHBYDEFAULT=false
@@ -1098,7 +1098,7 @@ services:
 docker run \
     -e DD_WATCHER_LOCAL_WATCHBYDEFAULT="false" \
   ...
-  codeswhat/drydock:1.9.0-rc.4
+  codeswhat/drydock:1.9.0-rc.5
 ```
 </Tab>
 </Tabs>

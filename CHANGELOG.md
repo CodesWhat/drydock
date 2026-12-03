@@ -8,6 +8,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.5] - 2026-12-03
+
 ### Security
 
 - The Portwing WebSocket gateway has its own connection limiter (3000 per 15 minutes per socket address) instead of sharing the log-stream sockets' bucket. Failed hellos (parse errors, unknown keys, bad signatures) are charged to the sender's address, taken from the forwarded client when `DD_SERVER_TRUSTPROXY` is set; once an address has spent its budget those failures close without an error frame, while a hello that verifies is still admitted. The fixed-window limiter used by the WebSocket gateways now drops its oldest entry when its table is full instead of refusing every new key.
@@ -4141,7 +4143,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.4...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.5...HEAD
+[1.9.0-rc.5]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.4...v1.9.0-rc.5
 [1.9.0-rc.4]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.3...v1.9.0-rc.4
 [1.9.0-rc.3]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.2...v1.9.0-rc.3
 [1.9.0-rc.2]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.1...v1.9.0-rc.2
