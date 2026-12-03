@@ -15,6 +15,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - The agent API's pre-auth limiter now charges and refuses only requests whose `x-dd-agent-secret` fails the compare, so failed attempts from one address no longer block a request carrying the correct secret. A generous overall cap still applies to authenticated callers.
 - Release note links are limited to `http` and `https`. The UI drops a note whose URL uses another scheme, the model schema rejects one, and a container stored with a URL the schema would reject (another scheme, an uppercase scheme, spaces or raw non-ASCII characters) still loads with the notes stripped.
 - `test/qa-agent-test.yml` publishes its controller on `127.0.0.1` only and takes the admin hash, session secret and agent secret from the per-launch values `scripts/qa-credentials.mjs` prints (`DD_QA_SESSION_SECRET` and `DD_QA_AGENT_SECRET` are new). `scripts/start-drydock.sh` publishes the E2E controller on loopback.
+- Manual updates now read the live group policy, so a stale member snapshot can't admit an update the group currently holds or excludes. Portainer recovery re-checks stack ownership (standalone type, Git backing, project binding and endpoint identity) before it redeploys, even when the stack and endpoint IDs are unchanged.
 
 ### Changed
 
