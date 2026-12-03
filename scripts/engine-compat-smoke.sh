@@ -151,7 +151,7 @@ cleanup_labelled() {
 	pulled_images=()
 }
 
-# shellcheck disable=SC2329 # invoked via trap or poll
+# shellcheck disable=SC2317,SC2329 # invoked via trap or poll
 on_exit() {
 	local status=$?
 	trap - EXIT
@@ -228,7 +228,7 @@ wait_for_daemon() {
 	done
 }
 
-# shellcheck disable=SC2329 # invoked via trap or poll
+# shellcheck disable=SC2317,SC2329 # invoked via trap or poll
 is_healthy() {
 	[ "$(eng inspect -f '{{.State.Health.Status}}' "${DD_NAME}" 2>/dev/null || true)" = "healthy" ]
 }
@@ -254,12 +254,12 @@ process.stdin.on("end", () => {
 });' "${TARGET_NAME}"
 }
 
-# shellcheck disable=SC2329 # invoked via trap or poll
+# shellcheck disable=SC2317,SC2329 # invoked via trap or poll
 target_listed() {
 	target_state >/dev/null 2>&1
 }
 
-# shellcheck disable=SC2329 # invoked via trap or poll
+# shellcheck disable=SC2317,SC2329 # invoked via trap or poll
 target_has_update() {
 	local state
 	state="$(target_state 2>/dev/null)" || return 1
@@ -269,7 +269,7 @@ target_has_update() {
 	esac
 }
 
-# shellcheck disable=SC2329 # invoked via trap or poll
+# shellcheck disable=SC2317,SC2329 # invoked via trap or poll
 target_running_newer() {
 	local img
 	img="$(eng inspect -f '{{.Config.Image}}' "${TARGET_NAME}" 2>/dev/null || true)"
