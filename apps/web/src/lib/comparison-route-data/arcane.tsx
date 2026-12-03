@@ -27,7 +27,7 @@ Update review workflow|Updates page: apply now or ignore, per item|Dedicated App
 Notification threshold filtering|No, digest-only update detection|Yes, all/major/minor/patch/digest across 34 triggers|self
 Registry providers|Generic credential matching plus first-class ECR|27 named providers with per-provider auth|self
 RBAC / roles|Yes, six built-in roles plus custom roles and OIDC group mapping|Three built-in roles (viewer, operator, admin) with OIDC group mapping, no custom roles|competitor
-Scoped API keys|Yes, per-resource:action permission catalog|Yes, coarse scopes (read, containers:watch, containers:update, admin, api-keys:manage)|tie
+Scoped API keys|Yes, per-resource:action permission catalog|Yes, coarse scopes (read, containers:watch, containers:control, containers:update, triggers:test, api-keys:manage, admin)|tie
 `,
   highlightsTable: `
 rotate|Auto-Rollback on Failed Health Checks|Drydock watches the container's HEALTHCHECK after an update and can automatically stop, remove, and recreate it from an immutable digest-pinned backup. Arcane has no automatic rollback to the previous image when an update fails its health check.
