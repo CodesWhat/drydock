@@ -33,6 +33,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - Fifteen registry and trigger pages in the current docs still pinned `codeswhat/drydock:1.9.0-rc.1` in their Compose and `docker run` examples. They now use the current release candidate, and the docs identity test fails on any other `drydock:<version>-rc.<n>` image pin in `content/docs/current/`.
 - Dashboard grid: a dragged widget now lands where you drop it. Dropping one widget on an equal-size one swaps them and nothing else moves, a larger widget dropped on a smaller one pushes down only what it lands on, and resizing keeps the widget's position. Hidden widgets no longer take part in packing, hiding a widget closes a row band it leaves empty, and showing one puts it in the first free row without moving the rest, on every screen size. A saved layout still renders as saved until you change it.
+- The roles, approvals, API and API keys docs now match the code. The roles table drops the claim that the test suite checks it, files outbox discard under `admin`, and notes that `githubdispatch` and `gitlabpipeline` need `containers:update`. The approvals page says a digest-bound approval pulls the approved digest and no longer accepts a manifest list digest. The deprecations page and `DEPRECATIONS.md` list the 1.9 enforced security changes.
 
 ## [1.9.0-rc.4] - 2026-11-30
 
