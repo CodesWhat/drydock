@@ -27,6 +27,7 @@ import { portwingPaths } from './portwing.js';
 import { statsPaths } from './stats.js';
 import { totpFactorPaths } from './totp-factor.js';
 import { triggerPaths } from './triggers.js';
+import { userPaths } from './users.js';
 import { watcherInventoryPaths } from './watcher-inventory.js';
 
 const updateOperationIdPathParam = {
@@ -248,6 +249,7 @@ export const openApiPaths = {
     post: createRegistryWebhookProviderPost({ withPathSecret: true }),
   },
   ...apiKeyPaths,
+  ...userPaths,
   ...authPaths,
   ...totpFactorPaths,
   '/api/v1/events/ui': {

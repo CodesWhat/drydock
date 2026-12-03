@@ -2,6 +2,8 @@ import type { Application, Request, Response } from 'express';
 import { describe, expect, type Mock, test, vi } from 'vitest';
 import type Authentication from '../authentications/providers/Authentication.js';
 import type { StrategyDescription } from '../authentications/providers/Authentication.js';
+import * as usersStore from '../store/users.js';
+import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import type { Authenticator } from './authenticator-chain.js';
 
 const {
@@ -42,6 +44,7 @@ import {
 } from './auth-strategies.js';
 import { getAuthenticators } from './authenticator-chain.js';
 import { SESSION_AUTHENTICATOR_ID } from './session-principal.js';
+import { STORED_USERS_PROVIDER_ID } from './stored-users-authenticator.js';
 
 function createAuthenticator(id: string): Authenticator {
   return {
@@ -95,6 +98,7 @@ describe('auth-strategies', () => {
       expect(getRegisteredIds()).toEqual([
         API_KEY_AUTHENTICATOR_ID,
         'basic.local',
+        STORED_USERS_PROVIDER_ID,
         SESSION_AUTHENTICATOR_ID,
       ]);
     });
@@ -116,6 +120,7 @@ describe('auth-strategies', () => {
         API_KEY_AUTHENTICATOR_ID,
         'basic.local',
         'oidc.google',
+        STORED_USERS_PROVIDER_ID,
         SESSION_AUTHENTICATOR_ID,
       ]);
     });
@@ -141,6 +146,7 @@ describe('auth-strategies', () => {
         API_KEY_AUTHENTICATOR_ID,
         'basic.local',
         'oidc.google',
+        STORED_USERS_PROVIDER_ID,
         SESSION_AUTHENTICATOR_ID,
         'anonymous',
       ]);
@@ -156,7 +162,11 @@ describe('auth-strategies', () => {
 
       registerAuthenticators({} as Application);
 
-      expect(getRegisteredIds()).toEqual([API_KEY_AUTHENTICATOR_ID, SESSION_AUTHENTICATOR_ID]);
+      expect(getRegisteredIds()).toEqual([
+        API_KEY_AUTHENTICATOR_ID,
+        STORED_USERS_PROVIDER_ID,
+        SESSION_AUTHENTICATOR_ID,
+      ]);
       expect(mockWarn).toHaveBeenCalledWith(
         'Unable to apply authentication broken.auth (strategy error)',
       );
@@ -179,6 +189,7 @@ describe('auth-strategies', () => {
       expect(getRegisteredIds()).toEqual([
         API_KEY_AUTHENTICATOR_ID,
         'basic.local',
+        STORED_USERS_PROVIDER_ID,
         SESSION_AUTHENTICATOR_ID,
       ]);
     });
@@ -358,7 +369,11 @@ describe('auth-strategies', () => {
 
       registerAuthenticators({} as Application);
 
-      expect(getRegisteredIds()).toEqual([API_KEY_AUTHENTICATOR_ID, SESSION_AUTHENTICATOR_ID]);
+      expect(getRegisteredIds()).toEqual([
+        API_KEY_AUTHENTICATOR_ID,
+        STORED_USERS_PROVIDER_ID,
+        SESSION_AUTHENTICATOR_ID,
+      ]);
       expect(isAuthenticationReady()).toBe(false);
     });
 
@@ -479,11 +494,77 @@ describe('auth-strategies', () => {
       });
       mockGetState.mockReturnValue({ authentication: { local: auth } });
       registerAuthenticators({} as Application);
-      expect(getAuthenticators()).toHaveLength(3);
+      expect(getAuthenticators()).toHaveLength(4);
 
       resetAuthenticatorsForTests();
 
       expect(getAuthenticators()).toEqual([]);
     });
+  });
+});
+
+describe('stored users in the chain', () => {
+  let db: ReturnType<typeof createMigratedMemoryDatabase>;
+
+  beforeEach(() => {
+    db = createMigratedMemoryDatabase();
+    usersStore.createCollections(db);
+    mockGetState.mockReturnValue({ authentication: {} });
+  });
+
+  afterEach(() => {
+    db.close();
+    resetAuthenticatorsForTests();
+  });
+
+  test('shows a login form on an install with no env provider once an enabled user exists', () => {
+    usersStore.createUser({ username: 'ann', passwordHash: 'h', role: 'admin' });
+    const res = createMockResponse();
+    getAuthStatus({} as Request, res);
+    expect((res.json as Mock).mock.calls[0][0].providers).toEqual([
+      { type: 'basic', name: 'Login' },
+    ]);
+  });
+
+  test('shows no form when every stored user is disabled', () => {
+    const user = usersStore.createUser({ username: 'ann', passwordHash: 'h', role: 'admin' });
+    usersStore.updateUser(user.id, { disabled: true });
+    const res = createMockResponse();
+    getAuthStatus({} as Request, res);
+    expect((res.json as Mock).mock.calls[0][0].providers).toEqual([]);
+  });
+
+  test('an enabled stored admin satisfies the admin check beside viewer-only env users', () => {
+    usersStore.createUser({ username: 'ann', passwordHash: 'h', role: 'admin' });
+    mockGetState.mockReturnValue({
+      authentication: {
+        bob: {
+          getId: () => 'basic.bob',
+          getAuthenticator: () => ({
+            ...createAuthenticator('basic.bob'),
+            grantedRole: { role: 'viewer', explicit: true },
+          }),
+          getStrategyDescription: () => ({ type: 'basic', name: 'bob' }),
+        } as unknown as Authentication,
+      },
+    });
+    expect(() => registerAuthenticators({} as Application)).not.toThrow();
+  });
+
+  test('viewer-only env users and a stored operator leave nobody to manage the instance', () => {
+    usersStore.createUser({ username: 'ann', passwordHash: 'h', role: 'operator' });
+    mockGetState.mockReturnValue({
+      authentication: {
+        bob: {
+          getId: () => 'basic.bob',
+          getAuthenticator: () => ({
+            ...createAuthenticator('basic.bob'),
+            grantedRole: { role: 'viewer', explicit: true },
+          }),
+          getStrategyDescription: () => ({ type: 'basic', name: 'bob' }),
+        } as unknown as Authentication,
+      },
+    });
+    expect(() => registerAuthenticators({} as Application)).toThrow('No authentication grants');
   });
 });

@@ -41,6 +41,7 @@ import * as uiPreferences from './ui-preferences.js';
 import * as updateLifecycleCacheStore from './update-lifecycle-cache.js';
 import * as updateOperation from './update-operation.js';
 import * as updatePolicyRetentionCacheStore from './update-policy-retention-cache.js';
+import * as users from './users.js';
 
 // Store Configuration Schema
 const configurationSchema = joi.object().keys({
@@ -239,6 +240,7 @@ function redactStoredRegistryUrlCredentials(): void {
 
 function createCollections(): void {
   agentEnrollmentCodes.createCollections(sqliteDb as Database);
+  users.createCollections(sqliteDb as Database);
   agentKeys.createCollections(sqliteDb as Database);
   apiKey.createCollections(sqliteDb as Database);
   app.createCollections(sqliteDb as Database);

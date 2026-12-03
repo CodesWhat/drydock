@@ -214,3 +214,17 @@ describe('signing in beside an orphaned factor', () => {
     expect(() => assertNotShadowedByOrphanedFactor(guest)).toThrow();
   });
 });
+
+describe('subjects an authenticator owns in bulk', () => {
+  test('a factor on a stored user is not orphaned while that user exists', () => {
+    const subjectId = deriveSubjectId('users.local', 'vera');
+    registerAuthenticator({
+      id: 'users.local',
+      persistsSession: false,
+      ownsLocalSubject: (candidate) => candidate === subjectId,
+      authenticate: async () => undefined,
+    });
+    enrollFactor('users.local', 'vera', keyring);
+    expect(listOrphanedFactors()).toEqual([]);
+  });
+});

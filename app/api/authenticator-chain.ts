@@ -117,6 +117,36 @@ export interface Authenticator {
   readonly localSubjectId?: string;
 
   /**
+   * Whether this authenticator signs in the local subject. For an authenticator
+   * that owns many (the stored users), where `localSubjectId` names just one.
+   * Read on every request, so it must be cheap and must not throw for a subject
+   * it does not know.
+   */
+  ownsLocalSubject?(subjectId: string): boolean;
+
+  /**
+   * The role held by a local subject this authenticator owns, read live so a
+   * role change applies on the next request.
+   */
+  roleForLocalSubject?(subjectId: string): Role;
+
+  /**
+   * True while roles are in use because this authenticator holds accounts with
+   * a role of their own, so a session whose account no longer exists resolves
+   * to the least role instead of admin.
+   */
+  rolesInUse?(): boolean;
+
+  /**
+   * Re-check the password of an account this authenticator owns, for actions
+   * that ask the person to prove themselves again (TOTP enrollment).
+   */
+  verifyPasswordForUser?(username: string, password: string): Promise<boolean>;
+
+  /** True while an enabled account of this authenticator holds the admin role. */
+  grantsAdminRole?(): boolean;
+
+  /**
    * The role a principal from this authenticator holds, and whether it was
    * configured or defaulted. Absent for the authenticators that only
    * re-present an identity something else established (the session, an API

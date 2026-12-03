@@ -195,6 +195,9 @@ const ROUTES: Record<string, Classification> = {
   'api/watcher.ts POST /:type/:name/:agent/inventory': {
     exempt: 'Re-reads the container inventory from the host. Changes in it are audited as events.',
   },
+  'api/users.ts POST /': at('api/users.ts', 'user-created'),
+  'api/users.ts PATCH /:id': at('api/users.ts', 'user-updated'),
+  'api/users.ts DELETE /:id': at('api/users.ts', 'user-deleted'),
   'api/webhook.ts POST /watch': at('api/webhook.ts', 'webhook-watch'),
   'api/webhook.ts POST /watch/:containerName': at('api/webhook.ts', 'webhook-watch-container'),
   'api/webhook.ts POST /update/:containerName': at('api/webhook.ts', 'webhook-update'),
