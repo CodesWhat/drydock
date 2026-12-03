@@ -1,6 +1,7 @@
 import axios from 'axios';
+import { ddEnvVars } from '../../../configuration/index.js';
 import { getRegistryRequestTimeoutMs } from '../../configuration.js';
-import Ghcr from './Ghcr.js';
+import Ghcr, { getGhcrVersionsMaxPages } from './Ghcr.js';
 
 vi.mock('axios');
 vi.mock('../../token-bucket.js', () => ({
@@ -685,8 +686,7 @@ describe('GitHub Container Registry', () => {
   });
 
   test('stops at the configurable safety cap when Link: rel="next" is present indefinitely, logs a warning', async () => {
-    vi.resetModules();
-    process.env.DD_GHCR_VERSIONS_MAX_PAGES = '5';
+    ddEnvVars.DD_GHCR_VERSIONS_MAX_PAGES = '5';
     try {
       const { default: FreshGhcr } = await import('./Ghcr.js');
       const freshAxios = (await import('axios')).default as unknown as ReturnType<typeof vi.fn>;
@@ -723,20 +723,18 @@ describe('GitHub Container Registry', () => {
       expect(freshAxios).toHaveBeenCalledTimes(5);
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('exceeded 5 pages'));
     } finally {
-      delete process.env.DD_GHCR_VERSIONS_MAX_PAGES;
-      vi.resetModules();
+      delete ddEnvVars.DD_GHCR_VERSIONS_MAX_PAGES;
     }
   });
 
   test('DD_GHCR_VERSIONS_MAX_PAGES env override is respected', async () => {
-    vi.resetModules();
-    process.env.DD_GHCR_VERSIONS_MAX_PAGES = '3';
+    ddEnvVars.DD_GHCR_VERSIONS_MAX_PAGES = '3';
     try {
-      const fresh = await import('./Ghcr.js');
-      expect(fresh.GHCR_VERSIONS_MAX_PAGES).toBe(3);
+      expect(getGhcrVersionsMaxPages()).toBe(3);
+      ddEnvVars.DD_GHCR_VERSIONS_MAX_PAGES = '0';
+      expect(getGhcrVersionsMaxPages()).toBe(500);
     } finally {
-      delete process.env.DD_GHCR_VERSIONS_MAX_PAGES;
-      vi.resetModules();
+      delete ddEnvVars.DD_GHCR_VERSIONS_MAX_PAGES;
     }
   });
 

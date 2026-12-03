@@ -1,3 +1,4 @@
+import { ddEnvVars } from '../../configuration/index.js';
 import { daysToMs } from '../../model/maturity-policy.js';
 import { toPositiveInteger } from '../../util/parse.js';
 
@@ -16,34 +17,37 @@ const DEFAULT_ICON_IN_FLIGHT_TIMEOUT_MS = 15 * 1000;
 const DEFAULT_ICON_PROXY_RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const DEFAULT_ICON_PROXY_RATE_LIMIT_MAX = 100;
 
-const ICON_CACHE_TTL_MS = toPositiveInteger(
-  process.env.DD_ICON_CACHE_TTL_MS,
-  DEFAULT_ICON_CACHE_TTL_MS,
-);
-const ICON_CACHE_MAX_FILES = toPositiveInteger(
-  process.env.DD_ICON_CACHE_MAX_FILES,
-  DEFAULT_ICON_CACHE_MAX_FILES,
-);
-const ICON_CACHE_MAX_BYTES = toPositiveInteger(
-  process.env.DD_ICON_CACHE_MAX_BYTES,
-  DEFAULT_ICON_CACHE_MAX_BYTES,
-);
-const ICON_CACHE_ENFORCEMENT_INTERVAL_MS = toPositiveInteger(
-  process.env.DD_ICON_CACHE_ENFORCEMENT_INTERVAL_MS,
-  DEFAULT_ICON_CACHE_ENFORCEMENT_INTERVAL_MS,
-);
-const ICON_PROXY_RATE_LIMIT_WINDOW_MS = toPositiveInteger(
-  process.env.DD_ICON_PROXY_RATE_LIMIT_WINDOW_MS,
-  DEFAULT_ICON_PROXY_RATE_LIMIT_WINDOW_MS,
-);
-const ICON_PROXY_RATE_LIMIT_MAX = toPositiveInteger(
-  process.env.DD_ICON_PROXY_RATE_LIMIT_MAX,
-  DEFAULT_ICON_PROXY_RATE_LIMIT_MAX,
-);
+function getIconCacheTtlMs(): number {
+  return toPositiveInteger(ddEnvVars.DD_ICON_CACHE_TTL_MS, DEFAULT_ICON_CACHE_TTL_MS);
+}
+function getIconCacheMaxFiles(): number {
+  return toPositiveInteger(ddEnvVars.DD_ICON_CACHE_MAX_FILES, DEFAULT_ICON_CACHE_MAX_FILES);
+}
+function getIconCacheMaxBytes(): number {
+  return toPositiveInteger(ddEnvVars.DD_ICON_CACHE_MAX_BYTES, DEFAULT_ICON_CACHE_MAX_BYTES);
+}
+function getIconCacheEnforcementIntervalMs(): number {
+  return toPositiveInteger(
+    ddEnvVars.DD_ICON_CACHE_ENFORCEMENT_INTERVAL_MS,
+    DEFAULT_ICON_CACHE_ENFORCEMENT_INTERVAL_MS,
+  );
+}
+function getIconProxyRateLimitWindowMs(): number {
+  return toPositiveInteger(
+    ddEnvVars.DD_ICON_PROXY_RATE_LIMIT_WINDOW_MS,
+    DEFAULT_ICON_PROXY_RATE_LIMIT_WINDOW_MS,
+  );
+}
+function getIconProxyRateLimitMax(): number {
+  return toPositiveInteger(
+    ddEnvVars.DD_ICON_PROXY_RATE_LIMIT_MAX,
+    DEFAULT_ICON_PROXY_RATE_LIMIT_MAX,
+  );
+}
 
 function getIconInFlightTimeoutMs() {
   return toPositiveInteger(
-    process.env.DD_ICON_IN_FLIGHT_TIMEOUT_MS,
+    ddEnvVars.DD_ICON_IN_FLIGHT_TIMEOUT_MS,
     DEFAULT_ICON_IN_FLIGHT_TIMEOUT_MS,
   );
 }
@@ -54,12 +58,12 @@ export {
   FALLBACK_ICON,
   FALLBACK_IMAGE_PROVIDER,
   FALLBACK_IMAGE_SLUG,
+  getIconCacheEnforcementIntervalMs,
+  getIconCacheMaxBytes,
+  getIconCacheMaxFiles,
+  getIconCacheTtlMs,
   getIconInFlightTimeoutMs,
-  ICON_CACHE_ENFORCEMENT_INTERVAL_MS,
-  ICON_CACHE_MAX_BYTES,
-  ICON_CACHE_MAX_FILES,
-  ICON_CACHE_TTL_MS,
-  ICON_PROXY_RATE_LIMIT_MAX,
-  ICON_PROXY_RATE_LIMIT_WINDOW_MS,
+  getIconProxyRateLimitMax,
+  getIconProxyRateLimitWindowMs,
   MISSING_UPSTREAM_STATUS_CODES,
 };

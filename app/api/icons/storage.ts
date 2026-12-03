@@ -9,10 +9,10 @@ import {
 import * as store from '../../store/index.js';
 import { BUNDLED_ICON_PROVIDERS } from './providers.js';
 import {
-  ICON_CACHE_ENFORCEMENT_INTERVAL_MS,
-  ICON_CACHE_MAX_BYTES,
-  ICON_CACHE_MAX_FILES,
-  ICON_CACHE_TTL_MS,
+  getIconCacheEnforcementIntervalMs,
+  getIconCacheMaxBytes,
+  getIconCacheMaxFiles,
+  getIconCacheTtlMs,
 } from './settings.js';
 
 function getIconCacheBaseDirectory() {
@@ -73,7 +73,7 @@ async function isCachedIconUsable(iconPath: string) {
     if (!iconStats.isFile()) {
       return false;
     }
-    if (Date.now() - iconStats.mtimeMs > ICON_CACHE_TTL_MS) {
+    if (Date.now() - iconStats.mtimeMs > getIconCacheTtlMs()) {
       await fs.unlink(iconPath).catch(() => {});
       return false;
     }
@@ -157,7 +157,7 @@ async function runIconCacheEnforcement() {
   let totalBytes = 0;
 
   for (const cacheEntry of cacheEntries) {
-    if (nowMs - cacheEntry.mtimeMs > ICON_CACHE_TTL_MS) {
+    if (nowMs - cacheEntry.mtimeMs > getIconCacheTtlMs()) {
       await fs.unlink(cacheEntry.path).catch(() => {});
       continue;
     }
@@ -166,7 +166,7 @@ async function runIconCacheEnforcement() {
   }
 
   activeEntries.sort((left, right) => left.mtimeMs - right.mtimeMs);
-  while (activeEntries.length > ICON_CACHE_MAX_FILES || totalBytes > ICON_CACHE_MAX_BYTES) {
+  while (activeEntries.length > getIconCacheMaxFiles() || totalBytes > getIconCacheMaxBytes()) {
     const indexToEvict = activeEntries.findIndex(
       (cacheEntry) => !protectedCachePathsDuringEnforcement.has(cacheEntry.path),
     );
@@ -190,7 +190,7 @@ async function enforceIconCacheLimits(options: { protectedPath?: string } = {}) 
     return;
   }
 
-  if (Date.now() - lastIconCacheEnforcementMs < ICON_CACHE_ENFORCEMENT_INTERVAL_MS) {
+  if (Date.now() - lastIconCacheEnforcementMs < getIconCacheEnforcementIntervalMs()) {
     if (options.protectedPath) {
       protectedCachePathsDuringEnforcement.delete(options.protectedPath);
     }
