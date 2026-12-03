@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import type { Database } from './db/driver.js';
 import { readStoreMetadata, writeStoreMetadata } from './db/import.js';
 
-export const CREDENTIAL_FINGERPRINT_KEY_PREFIX = 'basic-credential-fingerprint';
+const CREDENTIAL_FINGERPRINT_KEY_PREFIX = 'basic-credential-fingerprint';
 
 const FINGERPRINT_DOMAIN = 'drydock:basic-credential-fingerprint:v1';
 
