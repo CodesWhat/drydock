@@ -296,7 +296,7 @@ export function parseDockerSystemTime(info: unknown): DockerEventTimestamp | und
   if (epochSeconds <= 0) {
     return undefined;
   }
-  const nano = BigInt(epochSeconds) * 1_000_000_000n + BigInt((fraction ?? '').padEnd(9, '0') || 0);
+  const nano = BigInt(epochSeconds) * 1_000_000_000n + BigInt((fraction ?? '').padEnd(9, '0'));
   return { nano, seconds: epochSeconds };
 }
 

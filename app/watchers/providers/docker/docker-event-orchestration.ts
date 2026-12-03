@@ -280,7 +280,12 @@ export async function listenDockerEventsOrchestration(
     return;
   }
 
-  await readDockerEventsBaseline(watcher, getDockerEventStreamState(watcher));
+  // A baseline read only now (the first read failed) can't cover a gap that
+  // opened before it, so this connection can't trust it for replay.
+  const preReadState = getDockerEventStreamState(watcher);
+  const hadCursor =
+    preReadState.lastEventTimestamp !== undefined || preReadState.baselineTimestamp !== undefined;
+  await readDockerEventsBaseline(watcher, preReadState);
   if (isDockerEventsListenerStale(watcher, entryStreamGeneration)) {
     return;
   }
@@ -293,7 +298,8 @@ export async function listenDockerEventsOrchestration(
   // A processed event always wins over the daemon-time baseline.
   const cursorTimestamp = eventStreamState.lastEventTimestamp ?? eventStreamState.baselineTimestamp;
   const isReconnect = eventStreamState.hasConnected;
-  const useSince = isReconnect && cursorTimestamp !== undefined && !eventStreamState.sinceFailed;
+  const useSince =
+    isReconnect && hadCursor && cursorTimestamp !== undefined && !eventStreamState.sinceFailed;
   const options: Dockerode.GetEventsOptions = getDockerEventsOptions(
     useSince ? formatDockerEventsSince(cursorTimestamp) : undefined,
   );
@@ -326,7 +332,10 @@ export async function listenDockerEventsOrchestration(
       // bounded and lost on a daemon restart, which is the usual cause of a gap.
       // With neither a cursor nor a baseline there is nothing to replay from.
       const replayUntrusted =
-        reconnectAttempts > 1 || eventStreamState.sinceFailed || cursorTimestamp === undefined;
+        reconnectAttempts > 1 ||
+        eventStreamState.sinceFailed ||
+        cursorTimestamp === undefined ||
+        !hadCursor;
       eventStreamState.replayFloor = useSince ? cursorTimestamp : undefined;
       eventStreamState.sinceFailed = false;
       eventStreamState.hasConnected = true;

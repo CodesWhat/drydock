@@ -1,5 +1,5 @@
-import { isHookLabelKey } from '../../hooks/hook-labels.js';
 import { isCosignLabelKey } from '../../../security/cosign-policy.js';
+import { isHookLabelKey } from '../../hooks/hook-labels.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
 import { isGateOffLabel, parseGateMode } from './security-gate-label.js';
 
@@ -741,9 +741,10 @@ class ContainerRuntimeConfigManager {
     }
     // The gate label is compared by the mode it asks for, so ` OFF ` in the
     // image and `off` on the container count as the same label.
-    const sameAsImage = isHookLabelKey(labelKey) || isCosignLabelKey(labelKey)
-      ? sourceImageLabels[labelKey] === labelValue
-      : parseGateMode(sourceImageLabels[labelKey]) === parseGateMode(labelValue);
+    const sameAsImage =
+      isHookLabelKey(labelKey) || isCosignLabelKey(labelKey)
+        ? sourceImageLabels[labelKey] === labelValue
+        : parseGateMode(sourceImageLabels[labelKey]) === parseGateMode(labelValue);
     if (sameAsImage) {
       return 'it comes from the image the container was created from, not from the container';
     }

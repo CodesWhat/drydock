@@ -1318,7 +1318,11 @@ describe('ContainerRuntimeConfigManager', () => {
 
       expect(
         manager.getHookLabelProvenance(
-          { Name: '/app', Image: 'sha256:a', Config: { Labels: { 'dd.security.cosign.key': 'k' } } },
+          {
+            Name: '/app',
+            Image: 'sha256:a',
+            Config: { Labels: { 'dd.security.cosign.key': 'k' } },
+          },
           { Labels: {} },
           createHookLog(),
         ),

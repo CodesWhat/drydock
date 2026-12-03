@@ -945,7 +945,9 @@ describe('docker events reconnect replay and reconcile', () => {
     });
     watcher.dockerEventsReconnectAttempt = 1;
     await listenDockerEventsOrchestration(watcher as any);
-    expect(watcher.dockerApi.getEvents.mock.calls[1][0].since).toBe(`${BASELINE_SEC + 50}.000000001`);
+    expect(watcher.dockerApi.getEvents.mock.calls[1][0].since).toBe(
+      `${BASELINE_SEC + 50}.000000001`,
+    );
   });
 
   test('no baseline available: each cursorless reconnect schedules exactly one scan and retries', async () => {
@@ -985,10 +987,45 @@ describe('docker events reconnect replay and reconcile', () => {
     let resolveInfo: (value: unknown) => void = () => {};
     info.mockReturnValue(new Promise((resolve) => (resolveInfo = resolve)));
     const listening = listenDockerEventsOrchestration(watcher as any);
+    await vi.waitFor(() => expect(info).toHaveBeenCalledTimes(1));
     watcher.isDockerEventsListenerActive = false;
     resolveInfo({ SystemTime: systemTime(BASELINE_SEC) });
     await listening;
+    expect(info).toHaveBeenCalledTimes(1);
     expect(watcher.dockerApi.getEvents).not.toHaveBeenCalled();
+  });
+
+  test('an info() that never settles is abandoned after 5 s and the stream still opens', async () => {
+    vi.useFakeTimers();
+    try {
+      const { watcher, info } = createBaselineWatcher();
+      info.mockReturnValue(new Promise(() => {}));
+      const listening = listenDockerEventsOrchestration(watcher as any);
+      await vi.advanceTimersByTimeAsync(5000);
+      await listening;
+      expect(watcher.dockerApi.getEvents).toHaveBeenCalledTimes(1);
+      expect(watcher.log.debug).toHaveBeenCalledWith(expect.stringContaining('timed out'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a baseline first read on a reconnect does not cover that gap: no since, one scan, next reconnect uses it', async () => {
+    const { watcher, info } = createBaselineWatcher({ dockerEventsReconnectAttempt: 0 });
+    info.mockRejectedValueOnce(new Error('boom'));
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents.mock.calls[0][0]).not.toHaveProperty('since');
+
+    watcher.dockerEventsReconnectAttempt = 1;
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents.mock.calls[1][0]).not.toHaveProperty('since');
+    expect(watcher.watchCronDebounced).toHaveBeenCalledTimes(1);
+    expect(watcher.watchCronDebounced).toHaveBeenCalledWith('docker-events-reconnect');
+
+    watcher.dockerEventsReconnectAttempt = 1;
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents.mock.calls[2][0].since).toBe(`${BASELINE_SEC}.000000007`);
+    expect(watcher.watchCronDebounced).toHaveBeenCalledTimes(1);
   });
 
   test('seconds-only events: earlier second dropped, boundary second reprocessed', async () => {
