@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- **Digest-bound approvals on Portwing agents.** Approving a queued update whose approval names an image digest now dispatches on an agent that advertises `dd:update-digest`: Drydock sends `approvedDigest` (`digest`, plus `indexDigest` for a multi-arch image) in the agent update request, and the agent pulls that digest and refuses anything else. An agent without the capability, an unknown agent and a disconnected one still answer `409` with a message saying the agent must be upgraded, and a digest-bound update is never sent without the digest, even after a reconnect or a restart recovery. Portwing's `approved-digest-mismatch` refusal becomes a clear update failure with an `auto-update-blocked` audit entry. Drydock's own agent mode does not advertise the capability yet, so its agents keep the `409`.
+
 ### Changed
 
 - The pre-push test step no longer runs a whole workspace suite for a `package.json` or `package-lock.json` change. A lockfile bump pulled both full suites into the hook, which can't finish inside its 10 minute timeout, and CI already runs them on every pull request. Manifests now add nothing to a workspace's mode, so a lockfile-only push skips the local tests and says CI covers it. Vitest and Vite config, tsconfig, biome and `tests/setup.ts` still run the whole suite.

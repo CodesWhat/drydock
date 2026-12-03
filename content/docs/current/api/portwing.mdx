@@ -536,6 +536,23 @@ The Agents view has an **Edge agent keys** panel that wraps the key registry API
 - **Enrollment codes** sits under the key list. **Mint code** takes a label and a lifetime (1 hour, 24 hours, 3 days or 7 days). The new code and a Compose file and `docker run` command that use it appear once, with a copy button, and disappear when you click **Done** or leave the page, because only a digest is kept. The snippets drop the key mount and `PRIVATE_KEY_FILE` in favor of `ENROLL_CODE`. If the controller URL is `http://` or `ws://`, the panel warns that the code travels in clear and the snippet adds the agent-side `ALLOW_INSECURE_EDGE_URL` and `ALLOW_INSECURE_ENROLLMENT`. The table lists every code with its status and, once used, the agent name and key id that spent it. **Revoke** works on pending codes. It needs the same signed-in session as the key panel.
 - **Show agent snippet** prints a Compose file and a `docker run` command for the edge agent with the controller URL filled in from your browser address. Edit the controller URL and agent name before copying if the agent reaches drydock at a different address. Only the public key is ever registered, so neither snippet contains a secret. The private key stays in `portwing_ed25519.pem` on the agent host.
 
+## Digest-bound updates (`dd:update-digest`)
+
+An approval from the approval queue names the image digest the operator reviewed. An agent that advertises `dd:update-digest` (in `dd:ack` for a standard agent, in the hello `capabilities` for an edge agent) holds the install to that digest. Drydock adds one field to the agent-local update request, `POST /api/triggers/{type}/{name}` and each item of `…/batch`:
+
+```json
+{
+  "id": "c1",
+  "name": "web",
+  "operationId": "op-1",
+  "approvedDigest": { "digest": "sha256:…", "indexDigest": "sha256:…" }
+}
+```
+
+`digest` is the digest of the image the approval named, which is the platform image for a multi-arch tag. `indexDigest` is the manifest list it was picked from and is omitted for a single-arch image. The agent pulls `repo@digest`, requires the digest that arrived to equal `digest` (the index digest alone does not pass), and points the tag at that image. On a mismatch it answers HTTP 409 with `details.reason` set to `approved-digest-mismatch`, plus `expected` and `actual`, and leaves the running container untouched. Drydock reports that as a failed update, writes an `auto-update-blocked` audit entry, and the new digest needs its own approval.
+
+Drydock never sends a digest-bound update to an agent that does not advertise the capability, and never sends one without the field. Approving such an update on an agent without the capability answers `409`. Drydock's own agent mode does not advertise `dd:update-digest`, so its agents keep the `409`.
+
 ## Binary Docker request bodies
 
 When an agent advertises `edge-request-body-stream` in its hello, Drydock sends
