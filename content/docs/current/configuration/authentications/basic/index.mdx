@@ -6,6 +6,8 @@ description: "The basic authentication lets you protect drydock access using the
 import { Callout } from 'fumadocs-ui/components/callout';
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
+Basic users configured here are the *environment* users. Admins can also create *database* users in **Settings > Users** and sign in with them alongside the ones below. Environment users show up in that tab as read-only: change them here and restart. If a database user has the same name as one of these, this one wins. See [managing users](/docs/configuration/authentications/roles#managing-users).
+
 ## Variables
 
 | Env var | Required | Description | Supported values | Default value when missing |

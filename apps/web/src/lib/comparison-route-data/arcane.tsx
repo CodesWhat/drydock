@@ -26,7 +26,7 @@ Pre/post update lifecycle hooks|No, only a pre-deploy hook for Git-synced projec
 Update review workflow|Updates page: apply now or ignore, per item|Dedicated Approval Queue: approve, reject, or defer with a full audit trail|self
 Notification threshold filtering|No, digest-only update detection|Yes, all/major/minor/patch/digest across 34 triggers|self
 Registry providers|Generic credential matching plus first-class ECR|27 named providers with per-provider auth|self
-RBAC / roles|Yes, six built-in roles plus custom roles and OIDC group mapping|Three built-in roles (viewer, operator, admin) with OIDC group mapping, no custom roles|competitor
+RBAC / roles|Yes, six built-in roles plus custom roles and OIDC group mapping|Three built-in roles (viewer, operator, admin), users managed in the UI and API, OIDC group mapping, no custom roles|competitor
 Scoped API keys|Yes, per-resource:action permission catalog|Yes, coarse scopes (read, containers:watch, containers:control, containers:update, triggers:test, api-keys:manage, admin)|tie
 `,
   highlightsTable: `

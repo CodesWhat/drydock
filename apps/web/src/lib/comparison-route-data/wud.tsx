@@ -27,7 +27,7 @@ Semver-aware updates|Yes|Yes|tie
 Container log viewer|None|Yes, with level filtering & auto-fetch|self
 Test framework|Jest|Vitest 4|self
 License|MIT|MIT|tie
-RBAC / multi-user roles|Yes (admin, read-write, read-only)|Yes (viewer, operator, admin, with OIDC group mapping)|tie
+RBAC / multi-user roles|Yes (admin, read-write, read-only)|Yes (viewer, operator, admin roles, users managed in the UI and API, OIDC group mapping)|tie
 One-shot CI mode|Yes (--fail-on-update exit code)|Yes (drydock scan, exit codes 0 none, 3 updates, 1 failure, 2 usage, 4 timeout)|tie
 Swarm / Kubernetes / Nomad watchers|Partial (watch-only except Nomad)|No|competitor
 Scoped API tokens|Yes|Yes|tie

@@ -1,0 +1,76 @@
+{
+  "usersTab": {
+    "tab": "Gebruikers",
+    "title": "Gebruikers",
+    "description": "Inlogaccounts voor deze Drydock-instantie. Admins beheren hier de accounts die in Drydock zijn opgeslagen.",
+    "createButton": "Gebruiker maken",
+    "loading": "Gebruikers laden...",
+    "empty": "Nog geen gebruikers",
+    "environmentHint": "Omgevingsgebruikers worden beheerd met DD_AUTH_BASIC_*-variabelen en zijn alleen daar te wijzigen.",
+    "columns": {
+      "username": "Gebruikersnaam",
+      "role": "Rol",
+      "source": "Bron",
+      "status": "Status",
+      "twoFactor": "2FA"
+    },
+    "roles": {
+      "viewer": "Kijker",
+      "operator": "Operator",
+      "admin": "Admin"
+    },
+    "source": {
+      "database": "Database",
+      "environment": "Omgeving"
+    },
+    "status": {
+      "active": "Actief",
+      "disabled": "Uitgeschakeld"
+    },
+    "twoFactor": {
+      "on": "Aan",
+      "off": "Uit"
+    },
+    "shadowed": "Overschaduwd",
+    "shadowedTitle": "Een omgevingsgebruiker met dezelfde naam gaat voor, dus dit account kan niet inloggen.",
+    "actions": {
+      "disable": "Uitschakelen",
+      "enable": "Inschakelen",
+      "resetPassword": "Wachtwoord resetten",
+      "delete": "Verwijderen"
+    },
+    "roleSelectLabel": "Rol voor {name}",
+    "form": {
+      "title": "Nieuwe gebruiker",
+      "username": "Gebruikersnaam",
+      "usernameHint": "1 tot 64 tekens: letters (A-Z, a-z), cijfers en . _ {'@'} -",
+      "password": "Wachtwoord",
+      "passwordHint": "12 tot 1024 tekens, geen dubbele punt",
+      "role": "Rol",
+      "submit": "Maken",
+      "resetTitle": "Wachtwoord van {name} resetten",
+      "resetSubmit": "Wachtwoord instellen"
+    },
+    "validation": {
+      "username": "De gebruikersnaam moet 1 tot 64 tekens zijn: letters (A-Z, a-z), cijfers en . _ {'@'} -",
+      "password": "Het wachtwoord moet 12 tot 1024 tekens zijn",
+      "passwordColon": "Het wachtwoord mag geen dubbele punt bevatten"
+    },
+    "delete": {
+      "header": "Gebruiker verwijderen",
+      "message": "{name} verwijderen? De sessies eindigen direct en de tweestapsverificatie wordt verwijderd.",
+      "accept": "Verwijderen"
+    },
+    "errors": {
+      "load": "Gebruikers laden mislukt",
+      "create": "Gebruiker maken mislukt",
+      "update": "Gebruiker bijwerken mislukt",
+      "delete": "Gebruiker verwijderen mislukt",
+      "notFound": "Deze gebruiker bestaat niet meer",
+      "lastAdmin": "Dan blijft er niets over dat de adminrol geeft. Maak eerst een andere gebruiker admin.",
+      "selfModification": "Je kunt je eigen account niet uitschakelen, degraderen of verwijderen.",
+      "usernameTaken": "Deze gebruikersnaam is al in gebruik.",
+      "managedByEnvironment": "Deze gebruiker wordt door de omgeving beheerd en is alleen daar te wijzigen."
+    }
+  }
+}
