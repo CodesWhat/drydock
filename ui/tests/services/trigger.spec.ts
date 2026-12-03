@@ -1,11 +1,16 @@
+import { readdirSync } from 'node:fs';
 import {
   getAllTriggers,
   getTrigger,
   getTriggerProviderColor,
   getTriggerProviderIcon,
+  getTriggerProviderLabel,
   getTriggerSkips,
+  getTriggerTypeBadge,
   runTrigger,
+  TRIGGER_PROVIDER_META,
 } from '@/services/trigger';
+import { resolveWorkspaceDir } from '../helpers/workspace-file';
 
 global.fetch = vi.fn();
 
@@ -46,6 +51,91 @@ describe('Trigger Service', () => {
       ['unknown', 'sh-bolt'],
     ])('returns %s icon', (type, icon) => {
       expect(getTriggerProviderIcon(type)).toBe(icon);
+    });
+  });
+
+  describe('trigger provider metadata', () => {
+    const EXPECTED: Array<[string, string, string, string]> = [
+      ['amqp', 'AMQP', 'sh-rabbitmq', '#FF6600'],
+      ['apprise', 'Apprise', 'sh-apprise', '#3B82F6'],
+      ['bark', 'Bark', 'sh-bolt', '#6B7280'],
+      ['command', 'Command', 'sh-terminal', '#10B981'],
+      ['discord', 'Discord', 'sh-discord', '#5865F2'],
+      ['docker', 'Docker', 'sh-docker', '#2496ED'],
+      ['dockercompose', 'Docker Compose', 'sh-docker', '#2496ED'],
+      ['githubdispatch', 'GitHub Dispatch', 'sh-github', '#181717'],
+      ['gitlabpipeline', 'GitLab Pipeline', 'sh-gitlab', '#FC6D26'],
+      ['googlechat', 'Google Chat', 'sh-google-chat', '#34A853'],
+      ['gotify', 'Gotify', 'sh-gotify', '#00BCD4'],
+      ['http', 'HTTP', 'sh-globe', '#0096C7'],
+      ['ifttt', 'IFTTT', 'sh-ifttt', '#33CCFF'],
+      ['kafka', 'Kafka', 'sh-apache-kafka', '#231F20'],
+      ['matrix', 'Matrix', 'sh-matrix', '#0DBD8B'],
+      ['mattermost', 'Mattermost', 'sh-mattermost', '#0058CC'],
+      ['mqtt', 'MQTT', 'sh-mqtt', '#660066'],
+      ['nats', 'NATS', 'si-natsdotio', '#27AAE1'],
+      ['ntfy', 'ntfy', 'sh-ntfy', '#57A143'],
+      ['opsgenie', 'Opsgenie', 'si-opsgenie', '#172B4D'],
+      ['pagerduty', 'PagerDuty', 'si-pagerduty', '#06AC38'],
+      ['portainer', 'Portainer', 'sh-portainer', '#13BEF9'],
+      ['prowl', 'Prowl', 'sh-bolt', '#6B7280'],
+      ['pushover', 'Pushover', 'sh-pushover', '#249DF1'],
+      ['rocketchat', 'Rocket.Chat', 'sh-rocket-chat', '#F5455C'],
+      ['signal', 'Signal', 'sh-signal', '#3A76F0'],
+      ['slack', 'Slack', 'sh-slack', '#4A154B'],
+      ['smtp', 'SMTP', 'sh-envelope', '#EA4335'],
+      ['teams', 'Microsoft Teams', 'sh-microsoft-teams', '#6264A7'],
+      ['telegram', 'Telegram', 'sh-telegram', '#26A5E4'],
+      ['uptimekuma', 'Uptime Kuma', 'sh-uptime-kuma', '#5CDD8B'],
+      ['whatsapp', 'WhatsApp', 'sh-whatsapp', '#25D366'],
+      ['xmpp', 'XMPP', 'sh-xmpp', '#002B5C'],
+      ['zulip', 'Zulip', 'sh-zulip', '#6492FE'],
+    ];
+
+    it('covers all 34 providers', () => {
+      expect(EXPECTED).toHaveLength(34);
+    });
+
+    it.each(EXPECTED)('%s has label, icon and colour', (type, label, icon, color) => {
+      expect(getTriggerProviderLabel(type)).toBe(label);
+      expect(getTriggerProviderIcon(type)).toBe(icon);
+      expect(getTriggerProviderColor(type)).toBe(color);
+      expect(TRIGGER_PROVIDER_META[type]).toEqual({ label, icon, color });
+    });
+
+    it('falls back for unknown types', () => {
+      expect(getTriggerProviderLabel('mystery')).toBe('mystery');
+      expect(getTriggerProviderIcon('mystery')).toBe('sh-bolt');
+      expect(getTriggerProviderColor('mystery')).toBe('#6B7280');
+      expect(getTriggerProviderLabel('constructor')).toBe('constructor');
+      expect(getTriggerTypeBadge('toString').label).toBe('toString');
+    });
+
+    it('matches the provider directories under app/triggers/providers', () => {
+      const dir = resolveWorkspaceDir(import.meta.url, 'app/triggers/providers');
+      const providers = readdirSync(dir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && entry.name !== 'mock')
+        .map((entry) => entry.name)
+        .sort();
+      expect(Object.keys(TRIGGER_PROVIDER_META).sort()).toEqual(providers);
+    });
+
+    it('returns tinted badges for known tints and neutral with the label otherwise', () => {
+      expect(getTriggerTypeBadge('slack')).toEqual({
+        bg: 'var(--dd-info-muted)',
+        text: 'var(--dd-info)',
+        label: 'Slack',
+      });
+      expect(getTriggerTypeBadge('dockercompose')).toEqual({
+        bg: 'var(--dd-info-muted)',
+        text: 'var(--dd-info)',
+        label: 'Docker Compose',
+      });
+      expect(getTriggerTypeBadge('pagerduty')).toEqual({
+        bg: 'var(--dd-neutral-muted)',
+        text: 'var(--dd-neutral)',
+        label: 'PagerDuty',
+      });
     });
   });
 

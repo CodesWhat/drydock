@@ -1877,6 +1877,30 @@ describe('container-mapper', () => {
       });
     });
 
+    it.each([
+      'javascript:alert(1)',
+      'data:text/html,<script>1</script>',
+      'ftp://example.com/notes',
+      '//example.com/notes',
+    ])('returns null when the releaseNotes url is %s', (url) => {
+      const c = mapApiContainer(
+        makeApiContainer({
+          result: {
+            tag: '2.0',
+            releaseNotes: {
+              title: 'Release 2.0',
+              body: 'New features',
+              url,
+              publishedAt: '2026-01-15T00:00:00Z',
+              provider: 'github',
+            },
+          },
+          updateAvailable: true,
+        }),
+      );
+      expect(c.releaseNotes).toBeNull();
+    });
+
     it('returns null when releaseNotes is missing', () => {
       const c = mapApiContainer(
         makeApiContainer({ result: { tag: '2.0' }, updateAvailable: true }),
