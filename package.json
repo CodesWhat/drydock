@@ -9,15 +9,15 @@
     "node": ">=24.0.0"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.8",
-    "@types/node": "25.9.9",
-    "lefthook": "2.2.2",
+    "@biomejs/biome": "2.6.9",
+    "@types/node": "25.9.12",
+    "lefthook": "2.2.4",
     "vitest": "4.1.12",
     "yaml": "2.9.1"
   },
   "overrides": {
-    "vite": "8.3.8",
-    "postcss": "8.5.33",
+    "vite": "8.4.0",
+    "postcss": "8.5.34",
     "nanoid": "6.0.2",
     "source-map-js": "1.2.4"
   }
