@@ -11,6 +11,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Changed
 
 - The pre-push test step no longer runs a whole workspace suite for a `package.json` or `package-lock.json` change. A lockfile bump pulled both full suites into the hook, which can't finish inside its 10 minute timeout, and CI already runs them on every pull request. Manifests now add nothing to a workspace's mode, so a lockfile-only push skips the local tests and says CI covers it. Vitest and Vite config, tsconfig, biome and `tests/setup.ts` still run the whole suite.
+- Release-count maturity now remembers its manifest proof lookups between scans. An unchanged image no longer repeats up to eight registry requests on every scan: the digest each release tag resolved to is kept for 24 hours (at most 2048 entries, per registry, image, platform and tag) and reused while the watched alias digest is unchanged. Only digests are cached, so release counts are still worked out from the current tag list on every scan, a failed lookup is retried next scan, and when the alias digest moves, tags that didn't match are looked up again.
 - Folded the pending Renovate bumps into one batch: root and e2e npm minor and patch updates, the apps/demo npm updates, and the GitHub Actions pins (Harden Runner v2.23.0, dependency-review-action v5.0.1, qlty-action v2.7.0, and the image signer cosign v3.1.4). The workflow pin tests now assert the new pins.
 
 ### Added
