@@ -242,6 +242,13 @@ describe('ConfigUsersTab changes', () => {
     vi.mocked(updateUser).mockResolvedValue(user() as never);
   });
 
+  it('keeps the current role without sending an update', async () => {
+    const wrapper = await mountTab();
+    await rowAt(wrapper).get('select').setValue('viewer');
+    expect(updateUser).not.toHaveBeenCalled();
+    expect(listUsers).toHaveBeenCalledTimes(1);
+  });
+
   it('changes a role and refetches', async () => {
     const wrapper = await mountTab();
 
@@ -323,6 +330,18 @@ describe('ConfigUsersTab changes', () => {
     await buttonByText(rowAt(other), 'Enable').trigger('click');
     await flushPromises();
     expect(updateUser).toHaveBeenLastCalledWith('u1', { disabled: false });
+  });
+
+  it('keeps the password form open and shows a conflict without a reason code', async () => {
+    vi.mocked(updateUser).mockRejectedValue(new UsersHttpError(409, 'Account has changed'));
+    const wrapper = await mountTab();
+    await buttonByText(rowAt(wrapper), 'Reset password').trigger('click');
+    await wrapper.get('[data-testid="user-reset-password"]').setValue('a brand new password');
+    await buttonByText(wrapper, 'Set password').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Account has changed');
+    expect(wrapper.find('[data-testid="user-reset-password"]').exists()).toBe(true);
   });
 
   it('resets a password after validating it', async () => {
