@@ -31,19 +31,24 @@ const LABEL_OR_ENV_PATTERN =
   /(?<![A-Za-z0-9_.-])(?:com\.centurylinklabs\.watchtower\.([A-Za-z0-9_.-]*[A-Za-z0-9_])|(WATCHTOWER_[A-Z0-9_]*[A-Z0-9]))(?![A-Za-z0-9_])/g;
 
 const INLINE_VALUE_PATTERN =
-  /^([ \t]*[=:][ \t]*)(?:(["'])([^"'\r\n]*)|([^\s"',]+(?:[ \t]*,[ \t]*[^\s"',]+)*))/;
+  /^(["']?[ \t]*[=:][ \t]*)(?:(["'])([^"'\r\n]*)|([^\s"',]+(?:[ \t]*,[ \t]*[^\s"',]+)*))/;
 
 function normalizeDependsOnValue(rawValue: string): string {
-  const [, leading = '', body = '', trailing = ''] = /^(\s*)(.*?)(\s*)$/s.exec(rawValue) ?? [];
-  const names = body.split(',').map((name) => name.trim().replace(/^\/+/, ''));
-  return `${leading}${names.join(',')}${trailing}`;
+  return rawValue.replace(
+    /^(\s*)(.*?)(\s*)$/s,
+    (_whole, leading: string, body: string, trailing: string) =>
+      `${leading}${body
+        .split(',')
+        .map((name) => name.trim().replace(/^\/+/, ''))
+        .join(',')}${trailing}`,
+  );
 }
 
 function labelNote(key: string): { note: string; manual: boolean } {
   if (key === 'depends-on') {
     return {
       manual: false,
-      note: 'com.centurylinklabs.watchtower.depends-on was converted to dd.depends_on. Watchtower restarted dependents, while drydock updates them by default; set dd.depends_on.action=restart on the dependency to keep the restart behavior.',
+      note: 'com.centurylinklabs.watchtower.depends-on was converted to dd.depends_on. Watchtower restarted dependents. Drydock orders updates by dependency inside a batch and updates dependents by default. To restart a dependent instead, set dd.depends_on.action=restart on that dependent, the container that carries dd.depends_on. It is restarted when it is updated together with its dependency in a bulk or dependency-group update, not on every automatic update of the dependency.',
     };
   }
   if (key === 'monitor-only') {

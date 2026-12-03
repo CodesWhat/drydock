@@ -68,7 +68,9 @@ describe('migrateWatchtowerConfigContent', () => {
     expect(result.notes[2]).toContain('monitor-only');
     expect(result.notes[2]).toContain('dd.action.exclude');
     expect(result.notes[3]).toContain('scope');
-    expect(result.notes[4]).toContain('dd.depends_on.action=restart');
+    expect(result.notes[4]).toContain('dd.depends_on.action=restart on that dependent');
+    expect(result.notes[4]).toContain('bulk or dependency-group update');
+    expect(result.notes[4]).not.toContain('on the dependency');
     expect(result.notes[5]).toContain('no-pull');
     expect(result.notes[6]).toContain('lifecycle.pre-update ');
     expect(result.notes[6]).toContain('/docs/configuration/hooks');
@@ -95,6 +97,37 @@ describe('migrateWatchtowerConfigContent', () => {
     );
     expect(result.labelReplacements).toBe(5);
     expect(result.notes).toHaveLength(1);
+  });
+
+  test('renames a depends-on key that has no inline value and leaves the rest alone', () => {
+    const input = [
+      'labels:',
+      '  - com.centurylinklabs.watchtower.depends-on=',
+      '# see com.centurylinklabs.watchtower.depends-on in the old setup',
+    ].join('\n');
+    const result = migrateWatchtowerConfigContent(input);
+    expect(result.content).toBe(
+      ['labels:', '  - dd.depends_on=', '# see dd.depends_on in the old setup'].join('\n'),
+    );
+    expect(result.labelReplacements).toBe(2);
+  });
+
+  test('normalizes depends-on values when the key itself is quoted', () => {
+    const input = [
+      '  "com.centurylinklabs.watchtower.depends-on": "/db,/cache"',
+      "  'com.centurylinklabs.watchtower.depends-on': '/db, /cache'",
+      '  {"com.centurylinklabs.watchtower.depends-on":"/db"}',
+      '  "com.centurylinklabs.watchtower.depends-on": "  /a , /b  "',
+    ].join('\n');
+    const result = migrateWatchtowerConfigContent(input);
+    expect(result.content).toBe(
+      [
+        '  "dd.depends_on": "db,cache"',
+        "  'dd.depends_on': 'db,cache'",
+        '  {"dd.depends_on":"db"}',
+        '  "dd.depends_on": "  a,b  "',
+      ].join('\n'),
+    );
   });
 
   test('deduplicates notes per distinct key and keeps input order', () => {
