@@ -210,3 +210,35 @@ describe('resolvePrincipalRole', () => {
     expect(resolveHumanRole({ kind: 'session', username: 'nobody' })).toBe('admin');
   });
 });
+
+describe('roles for subjects an authenticator owns in bulk', () => {
+  const roles: Record<string, 'admin' | 'viewer' | 'operator'> = { 'users.local|vera': 'viewer' };
+  const stored: Authenticator = {
+    id: 'users.local',
+    persistsSession: false,
+    ownsLocalSubject: (subjectId) => subjectId in roles,
+    roleForLocalSubject: (subjectId) => roles[subjectId],
+    rolesInUse: () => true,
+    authenticate: () => Promise.resolve(undefined),
+  };
+
+  function session(subjectId: string) {
+    return {
+      kind: 'session' as const,
+      username: 'vera',
+      identity: { ...localIdentity(subjectId), providerId: 'users.local' },
+    };
+  }
+
+  test('resolves the role per request, so a change applies on the next one', () => {
+    mockGetAuthenticators.mockReturnValue([stored]);
+    expect(resolveHumanRole(session('users.local|vera'))).toBe('viewer');
+    roles['users.local|vera'] = 'operator';
+    expect(resolveHumanRole(session('users.local|vera'))).toBe('operator');
+  });
+
+  test('stored users alone put roles in use, so a subject nobody owns is not admin', () => {
+    mockGetAuthenticators.mockReturnValue([stored]);
+    expect(resolveHumanRole(session('users.local|ghost'))).toBe('viewer');
+  });
+});

@@ -15,7 +15,10 @@ import { DEFAULT_ROLE, lowerRole, type Role } from './roles.js';
 
 /** Any authenticator configured a role explicitly, so roles are in use. */
 function isRoleConfigurationActive(authenticators: readonly Authenticator[]): boolean {
-  return authenticators.some((authenticator) => authenticator.grantedRole?.explicit === true);
+  return authenticators.some(
+    (authenticator) =>
+      authenticator.grantedRole?.explicit === true || authenticator.rolesInUse?.() === true,
+  );
 }
 
 /**
@@ -61,7 +64,17 @@ function localSubjectRole(subjectId: string | undefined): Role {
     (authenticator) =>
       authenticator.localSubjectId !== undefined && authenticator.localSubjectId === subjectId,
   );
-  return owner ? roleOf(owner) : unknownSubjectRole(authenticators);
+  if (owner) {
+    return roleOf(owner);
+  }
+  // An authenticator that owns many subjects (the stored users) answers per subject.
+  const multi = subjectId === undefined ? undefined : authenticators.find(
+    (authenticator) => authenticator.ownsLocalSubject?.(subjectId) === true,
+  );
+  if (multi && subjectId !== undefined && multi.roleForLocalSubject) {
+    return multi.roleForLocalSubject(subjectId);
+  }
+  return unknownSubjectRole(authenticators);
 }
 
 /**

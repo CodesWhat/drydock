@@ -18,6 +18,7 @@ import {
   rejectIfLockedOut,
 } from './auth-lockout.js';
 import type { AuthRequest } from './auth-types.js';
+import { getAuthenticators } from './authenticator-registry.js';
 import { sendErrorResponse } from './error-response.js';
 import { getPrincipal } from './principal.js';
 import { enforceApiKeyScope, SESSION_ONLY } from './route-scopes.js';
@@ -190,9 +191,19 @@ function findPasswordVerifier(providerId: string): PasswordVerifier | undefined 
   const component = registry.getState().authentication[providerId] as unknown as
     | Partial<PasswordVerifier>
     | undefined;
-  return typeof component?.verifyPasswordForUser === 'function'
-    ? (component as PasswordVerifier)
-    : undefined;
+  if (typeof component?.verifyPasswordForUser === 'function') {
+    return component as PasswordVerifier;
+  }
+  // Stored users sign in through one authenticator that is not a registry component.
+  const authenticator = getAuthenticators().find(
+    (candidate) => candidate.id === providerId && candidate.verifyPasswordForUser !== undefined,
+  );
+  return authenticator?.verifyPasswordForUser === undefined
+    ? undefined
+    : {
+        verifyPasswordForUser: (username, password) =>
+          authenticator.verifyPasswordForUser?.(username, password) ?? Promise.resolve(false),
+      };
 }
 
 /** What a successful re-authentication spent, so a caller that then fails can give it back. */
