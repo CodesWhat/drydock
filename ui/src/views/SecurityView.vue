@@ -13,6 +13,7 @@ import DataTableColumnPicker from '../components/DataTableColumnPicker.vue';
 import ScanProgressBanner from '../components/ScanProgressBanner.vue';
 import SecurityEmptyState from '../components/SecurityEmptyState.vue';
 import { useBreakpoints } from '../composables/useBreakpoints';
+import { can, useCan } from '../composables/useCan';
 import { useSbomDetail } from '../composables/useSbomDetail';
 import { ScanProgressUnavailableError, useScanProgress } from '../composables/useScanProgress';
 import { useVulnerabilities, type ImageSummary } from '../composables/useVulnerabilities';
@@ -47,6 +48,9 @@ import {
 } from './security/securityViewUtils';
 
 const { t } = useI18n();
+const { isAdmin } = useCan();
+const canScanAll = computed(() => can('containers:watch'));
+const canUpdateContainers = computed(() => can('containers:update'));
 function localizedSeverity(sev: string): string {
   return severityLabel(sev, t);
 }
@@ -725,7 +729,7 @@ onUnmounted(() => {
                 v-tooltip.top="runtimeStatus.sbom.enabled ? t('securityView.runtimeTools.sbomEnabled', { formats: runtimeStatus.sbom.formats.join(', ') }) : t('securityView.runtimeTools.sbomDisabled')" />
               <template v-if="runtimeStatus.backend !== 'command' || runtimeStatus.assets.length > 0">
                 <AppIconButton
-                  v-for="asset in runtimeStatus.assets"
+                  v-for="asset in isAdmin ? runtimeStatus.assets : []"
                   :key="`compact-asset-${asset.provider}`"
                   :icon="assetLifecycleOperation(asset) === 'warm' ? 'restart' : 'cloud-download'"
                   size="sm"
@@ -763,7 +767,7 @@ onUnmounted(() => {
                   size="xs"
                   v-tooltip.top="providerTooltip(provider, runtimeStatus.assets)" />
                 <AppButton
-                  v-for="asset in runtimeStatus.assets"
+                  v-for="asset in isAdmin ? runtimeStatus.assets : []"
                   :key="`asset-${asset.provider}`"
                   size="md"
                   variant="muted"
@@ -778,7 +782,7 @@ onUnmounted(() => {
           </template>
         </template>
         <template #center>
-          <span class="inline-flex" v-tooltip.top="scanDisabledReason">
+          <span v-if="canScanAll" class="inline-flex" v-tooltip.top="scanDisabledReason">
             <AppIconButton v-if="isCompact"
                     icon="restart" size="toolbar" variant="plain"
                     :class="[
@@ -845,7 +849,7 @@ onUnmounted(() => {
             </AppBadge>
             <div v-if="row.hasUpdate" class="flex items-center gap-1.5 shrink-0">
               <AppButton
-                v-if="managedUpdatesAllowed"
+                v-if="managedUpdatesAllowed && canUpdateContainers"
                 size="xs"
                 :variant="isSummaryUpdateBlocked(row) ? 'danger-subtle' : 'info-subtle'"
                 weight="semibold"
@@ -1006,7 +1010,7 @@ onUnmounted(() => {
               <div class="flex flex-wrap items-center justify-end gap-2 shrink-0">
                 <div v-if="row.hasUpdate" class="flex items-center gap-1.5 shrink-0">
                   <AppButton
-                    v-if="managedUpdatesAllowed"
+                    v-if="managedUpdatesAllowed && canUpdateContainers"
                     size="xs"
                     :variant="isSummaryUpdateBlocked(row) ? 'danger-subtle' : 'info-subtle'"
                     weight="semibold"

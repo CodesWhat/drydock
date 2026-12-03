@@ -109,6 +109,21 @@ function getTriggerTypeBadge(type: string): { bg: string; text: string; label: s
 }
 
 const ACTION_TRIGGER_TYPES = new Set(['docker', 'dockercompose', 'portainer', 'command']);
+const CI_DISPATCH_TRIGGER_TYPES = new Set(['githubdispatch', 'gitlabpipeline']);
+
+/**
+ * The scope the server demands to fire a trigger by hand. Mirrors
+ * `requiresActionScope` in `app/triggers/trigger-category.ts`: action
+ * providers and the CI dispatch adapters take `containers:update`, every
+ * other (notification) type takes `triggers:test`.
+ */
+function getTriggerTestScope(type: string): 'containers:update' | 'triggers:test' {
+  const normalized = type.toLowerCase();
+  return ACTION_TRIGGER_TYPES.has(normalized) || CI_DISPATCH_TRIGGER_TYPES.has(normalized)
+    ? 'containers:update'
+    : 'triggers:test';
+}
+
 const ACTIONS_PATH = '/api/v1/actions';
 const NOTIFICATION_TRIGGERS_PATH = '/api/v1/notification-triggers';
 
@@ -211,6 +226,7 @@ export {
   getTriggerProviderIcon,
   getTriggerProviderLabel,
   getTriggerSkips,
+  getTriggerTestScope,
   getTriggerTypeBadge,
   runTrigger,
   TRIGGER_PROVIDER_META,
