@@ -87,7 +87,7 @@ Managing users needs a signed-in session. API keys, anonymous access and a sessi
 
 ## How it's checked
 
-- **The role is read on every request.** It comes from the configuration the server is running with, not from the session, so a changed role takes effect on the next request after a restart. A session can't outlive a demotion.
+- **The role is read on every request.** It isn't kept in the session, so a session can't outlive a demotion. An environment (Basic) user's role comes from the configuration the server is running with, so a change takes effect after a restart. A database user's role is read from the store, so a change in **Settings > Users** applies on that user's next request, with no restart.
 - **A role miss is a `403`** with `{"error": "Role does not permit this action", "details": {"requiredScope": "containers:update", "requiredRole": "operator"}}`. Routes that have no scope (the session-only ones) name only `requiredRole`.
 - **A bad role stops that user from signing in.** An invalid `DD_AUTH_BASIC_{auth_name}_ROLE` fails that user's registration, an invalid `DD_AUTH_OIDC_{auth_name}_DEFAULTROLE` fails that OIDC provider's registration, and an invalid `DD_ANONYMOUS_AUTH_ROLE` turns anonymous access off. Drydock never guesses a role from a typo.
 - **Startup fails if nobody would be admin.** If roles are configured and no Basic user, OIDC provider or anonymous access grants `admin`, Drydock refuses to start and says which variable to set.
@@ -124,7 +124,7 @@ A route's role comes from the scope it declares: `read` needs `viewer`, `contain
 | `POST /notifications/:id/preview`, `POST /notifications/outbox/:id/retry` (an entry for an action or CI rebuild provider, or a trigger that is no longer registered, also needs `containers:update`) | `triggers:test` | operator |
 | Running a trigger (`/containers/:id/triggers/...`, `/actions/...`, `/notification-triggers/...`, `/triggers/...`) | `containers:update` for an action and for the CI rebuild providers `githubdispatch` and `gitlabpipeline`, `triggers:test` for any other notification | operator |
 | `PATCH`/`PUT /settings`, config edits, validate and reload, label overrides and group policy writes, notification rule edits, silences, `DELETE /notifications/outbox/:id` (discard a failed delivery), `DELETE /containers/:id`, image prune and prune preview, cleanup run, icon cache clear, scanner asset management, self-update acknowledgement | `admin` | admin |
-| `GET /config` and its sections and editors, `POST /containers/:id/env/reveal`, `GET /debug/dump`, agent key rotation, agent audience pins, Portwing keys and enrollment codes | session-only | admin |
+| `GET /config` and its sections and editors, `POST /containers/:id/env/reveal`, `GET /debug/dump`, agent key rotation, agent audience pins, Portwing keys and enrollment codes, the users API (`GET` and `POST /users`, `PATCH` and `DELETE /users/:id`) | session-only | admin |
 | API key list, create and revoke | `api-keys:manage` | admin |
 | Webhooks (`/webhook/...`, `/webhooks/registry/...`), the self-update status poll and finalize callback | session-only | none: these check their own credential |
 

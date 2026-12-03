@@ -225,19 +225,13 @@ function readStoredIdentities(db: Database): LocalIdentity[] {
     return [];
   }
   const rows = db.prepare('SELECT username FROM users ORDER BY username').all() as Array<{
-    username: unknown;
+    username: string;
   }>;
-  return rows.flatMap(({ username }) =>
-    typeof username === 'string'
-      ? [
-          {
-            providerId: STORED_USERS_PROVIDER_ID,
-            username,
-            subjectId: storedUserSubjectId(username),
-          },
-        ]
-      : [],
-  );
+  return rows.map(({ username }) => ({
+    providerId: STORED_USERS_PROVIDER_ID,
+    username,
+    subjectId: storedUserSubjectId(username),
+  }));
 }
 
 interface CommandContext {

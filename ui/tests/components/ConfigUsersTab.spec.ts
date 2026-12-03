@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent } from 'vue';
 import ConfigUsersTab from '@/components/config/ConfigUsersTab.vue';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
-import { createUser, deleteUser, listUsers, updateUser, UsersHttpError } from '@/services/users';
+import { createUser, deleteUser, listUsers, UsersHttpError, updateUser } from '@/services/users';
 
 vi.mock('@/services/users', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/users')>();

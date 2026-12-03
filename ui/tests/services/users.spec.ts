@@ -1,4 +1,4 @@
-import { createUser, deleteUser, listUsers, updateUser, UsersHttpError } from '@/services/users';
+import { createUser, deleteUser, listUsers, UsersHttpError, updateUser } from '@/services/users';
 
 const view = {
   id: 'abc',
@@ -60,6 +60,22 @@ describe('users service', () => {
     });
   });
 
+  it('rejects a failed create with the status and conflict reason', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        { error: 'taken', details: { reason: 'username-taken' } },
+        { ok: false, status: 409 },
+      ),
+    );
+
+    const error = await createUser({ username: 'alice', password: 'pw', role: 'viewer' }).catch(
+      (e: unknown) => e,
+    );
+
+    expect(error).toBeInstanceOf(UsersHttpError);
+    expect(error).toMatchObject({ status: 409, reason: 'username-taken', message: 'taken' });
+  });
+
   it('patches by encoded id', async () => {
     fetchMock.mockResolvedValue(jsonResponse(view));
 
@@ -80,21 +96,19 @@ describe('users service', () => {
     expect(response.json).not.toHaveBeenCalled();
   });
 
-  it.each([
-    'username-taken',
-    'managed-by-environment',
-    'self-modification',
-    'last-admin',
-  ])('keeps the %s reason on a 409', async (reason) => {
-    fetchMock.mockResolvedValue(
-      jsonResponse({ error: 'nope', details: { reason } }, { ok: false, status: 409 }),
-    );
+  it.each(['username-taken', 'managed-by-environment', 'self-modification', 'last-admin'])(
+    'keeps the %s reason on a 409',
+    async (reason) => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ error: 'nope', details: { reason } }, { ok: false, status: 409 }),
+      );
 
-    const error = await updateUser('abc', { role: 'admin' }).catch((e: unknown) => e);
+      const error = await updateUser('abc', { role: 'admin' }).catch((e: unknown) => e);
 
-    expect(error).toBeInstanceOf(UsersHttpError);
-    expect(error).toMatchObject({ status: 409, reason, message: 'nope' });
-  });
+      expect(error).toBeInstanceOf(UsersHttpError);
+      expect(error).toMatchObject({ status: 409, reason, message: 'nope' });
+    },
+  );
 
   it('drops an unknown 409 reason and keeps the status on a 404', async () => {
     fetchMock.mockResolvedValueOnce(
@@ -103,7 +117,9 @@ describe('users service', () => {
     const conflict = await deleteUser('abc').catch((e: unknown) => e);
     expect((conflict as UsersHttpError).reason).toBeUndefined();
 
-    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'User not found' }, { ok: false, status: 404 }));
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ error: 'User not found' }, { ok: false, status: 404 }),
+    );
     const missing = await deleteUser('abc').catch((e: unknown) => e);
     expect(missing).toMatchObject({ status: 404, message: 'User not found' });
   });

@@ -929,7 +929,14 @@ describe('database users', () => {
     });
 
     test('moves the factor to the database user with its own username, and no other', () => {
-      const result = run('rebind', '--username', 'eve', '--to-provider', 'users.local', '--confirm');
+      const result = run(
+        'rebind',
+        '--username',
+        'eve',
+        '--to-provider',
+        'users.local',
+        '--confirm',
+      );
 
       expect(result.code).toBe(0);
       inspect(() => {
@@ -939,7 +946,9 @@ describe('database users', () => {
           providerId: 'users.local',
           username: 'eve',
         });
-        expect(totpStore.getFactorBySubject(deriveSubjectId('users.local', 'dana'))).toBeUndefined();
+        expect(
+          totpStore.getFactorBySubject(deriveSubjectId('users.local', 'dana')),
+        ).toBeUndefined();
       });
     });
 
@@ -950,7 +959,14 @@ describe('database users', () => {
       db.close();
       db = undefined;
 
-      const result = run('rebind', '--username', 'eve', '--to-provider', 'users.local', '--confirm');
+      const result = run(
+        'rebind',
+        '--username',
+        'eve',
+        '--to-provider',
+        'users.local',
+        '--confirm',
+      );
 
       expect(result.code).toBe(1);
       expect(result.err).toContain('is not a database user');

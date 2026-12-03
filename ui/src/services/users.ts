@@ -131,9 +131,9 @@ export {
   deleteUser,
   listUsers,
   type UpdateUserInput,
-  updateUser,
   type UserConflictReason,
   type UserRole,
-  type UserView,
   UsersHttpError,
+  type UserView,
+  updateUser,
 };
