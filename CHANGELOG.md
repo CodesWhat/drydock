@@ -12,6 +12,11 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - The pre-push test step no longer runs a whole workspace suite for a `package.json` or `package-lock.json` change. A lockfile bump pulled both full suites into the hook, which can't finish inside its 10 minute timeout, and CI already runs them on every pull request. Manifests now add nothing to a workspace's mode, so a lockfile-only push skips the local tests and says CI covers it. Vitest and Vite config, tsconfig, biome and `tests/setup.ts` still run the whole suite.
 - `drydock.yml` now covers the stats sampling (`DD_STATS_INTERVAL`, `DD_STATS_HISTORY_SIZE`), icon cache and proxy (`DD_ICON_*`), audit retention (`DD_AUDIT_RETENTION_DAYS`) and GHCR pagination (`DD_GHCR_VERSIONS_MAX_PAGES`) settings. They read through the merged configuration map, so the YAML keys `stats.interval`, `audit.retention.days` and so on work with the same defaults, and the environment variables still do. These keys need a restart to change.
+- Folded the pending Renovate bumps into one batch: root and e2e npm minor and patch updates, the apps/demo npm updates, and the GitHub Actions pins (Harden Runner v2.23.0, dependency-review-action v5.0.1, qlty-action v2.7.0, and the image signer cosign v3.1.4). The workflow pin tests now assert the new pins.
+
+### Added
+
+- **Per-container cosign trust policy (#1555).** A host with images from several publishers can now turn signature verification on. Set `dd.security.cosign.identity`, `.identity-regexp`, `.issuer`, `.issuer-regexp` or `.key` on a container to verify it against its own signer, or `dd.security.cosign=off` to skip it with an audit row. `DD_SECURITY_COSIGN_IDENTITYREGEXP` and `DD_SECURITY_COSIGN_ISSUERREGEXP` add regexp matching globally, `DD_SECURITY_COSIGN_KEYSDIR` confines key labels to one directory, and `DD_SECURITY_COSIGN_UNCONFIGURED=verify|warn|skip` decides what happens to a container with no key or identity (default `verify`, as before). Cosign labels baked into an image are ignored, and anything invalid fails closed, including a container whose trust labels can't be attributed because its image can't be inspected.
 
 ## [1.9.0-rc.4] - 2026-11-30
 

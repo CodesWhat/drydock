@@ -110,6 +110,12 @@ vi.mock('../registry', () => ({
 
 vi.mock('../configuration', () => ({
   getVersion: vi.fn(() => '1.0.0'),
+  getCosignTrustPolicyConfiguration: vi.fn(() => ({
+    identityRegexp: '',
+    issuerRegexp: '',
+    unconfigured: 'verify',
+    keysDir: '',
+  })),
   getStoreConfiguration: vi.fn(() => ({ path: '/tmp/drydock-unvalidated-store' })),
   getServerConfiguration: vi.fn(() => ({
     feature: { delete: true },
@@ -436,6 +442,10 @@ describe('Container Router', () => {
         trigger: {},
       } as any);
       expect(dependencies.getWatchers()).toEqual({});
+
+      const watchers = { 'docker.local': {} };
+      registry.getState.mockReturnValue({ watcher: watchers, trigger: {} } as any);
+      expect(dependencies.getWatchers()).toBe(watchers);
     });
   });
 

@@ -129,7 +129,7 @@ function createHarness(
       })),
       readDocument: vi.fn(),
     },
-    log: { info: vi.fn() },
+    log: { info: vi.fn(), warn: vi.fn() },
   };
 
   return {
@@ -762,7 +762,11 @@ describe('api/container/security', () => {
         image: pinned,
         auth: AUTH,
       });
-      expect(harness.deps.verifyImageSignature).toHaveBeenCalledWith({ image: pinned, auth: AUTH });
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledWith({
+        image: pinned,
+        auth: AUTH,
+        cosign: expect.objectContaining({ key: '' }),
+      });
       expect(harness.deps.generateImageSbom).toHaveBeenCalledWith(
         expect.objectContaining({ image: pinned }),
       );
@@ -1062,10 +1066,12 @@ describe('api/container/security', () => {
       expect(harness.deps.verifyImageSignature).toHaveBeenNthCalledWith(1, {
         image: CURRENT_IMAGE,
         auth: AUTH,
+        cosign: expect.any(Object),
       });
       expect(harness.deps.verifyImageSignature).toHaveBeenNthCalledWith(2, {
         image: UPDATE_IMAGE,
         auth: AUTH,
+        cosign: expect.any(Object),
       });
       expect(harness.storeContainer.updateContainer).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1647,5 +1653,160 @@ describe('api/container/security', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
     });
+  });
+});
+
+describe('per-container cosign trust policy on demand', () => {
+  const securityConfiguration = {
+    enabled: true,
+    scanner: 'trivy',
+    signature: { verify: true },
+    sbom: { enabled: false, formats: [] as ('spdx-json' | 'cyclonedx-json')[] },
+  };
+  const material = {
+    key: '',
+    identity: 'ci@acme.example',
+    identityRegexp: '',
+    issuer: '',
+    issuerRegexp: '',
+  };
+
+  function setup(decision: unknown, containerOverrides: Record<string, unknown> = {}) {
+    const resolveCosignPolicy = vi.fn().mockResolvedValue(decision);
+    const container = createContainer({ security: {}, ...containerOverrides });
+    const harness = createHarness({ container, securityConfiguration });
+    const handlers = createSecurityHandlers({ ...harness.deps, resolveCosignPolicy });
+    harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+      createScanResult({ image: CURRENT_IMAGE }),
+    );
+    return { ...harness, handlers, resolveCosignPolicy, container };
+  }
+
+  beforeEach(() => {
+    _resetContainerScanStateForTesting();
+  });
+
+  test('verifies the current and update image against the resolved material', async () => {
+    const harness = setup({ action: 'verify', material, warnings: ['heads up'] });
+    harness.deps.verifyImageSignature.mockImplementation(async ({ image }) =>
+      createSignatureResult(image),
+    );
+
+    await callScanContainer(harness.handlers);
+
+    expect(harness.resolveCosignPolicy).toHaveBeenCalledWith(harness.container);
+    expect(harness.deps.verifyImageSignature).toHaveBeenCalledTimes(2);
+    expect(harness.deps.verifyImageSignature).toHaveBeenNthCalledWith(1, {
+      image: CURRENT_IMAGE,
+      auth: AUTH,
+      cosign: material,
+    });
+    expect(harness.deps.verifyImageSignature).toHaveBeenNthCalledWith(2, {
+      image: UPDATE_IMAGE,
+      auth: AUTH,
+      cosign: material,
+    });
+    expect(harness.deps.log.warn).toHaveBeenCalledWith('heads up');
+  });
+
+  test('skip clears both signature slots and never calls cosign', async () => {
+    const harness = setup(
+      { action: 'skip', reason: 'label-off', details: 'dd.security.cosign=off', warnings: [] },
+      {
+        security: {
+          signature: createSignatureResult(CURRENT_IMAGE),
+          updateSignature: createSignatureResult(UPDATE_IMAGE),
+        },
+      },
+    );
+
+    await callScanContainer(harness.handlers);
+
+    expect(harness.deps.verifyImageSignature).not.toHaveBeenCalled();
+    const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+    expect(persisted.security.signature).toBeUndefined();
+    expect(persisted.security.updateSignature).toBeUndefined();
+  });
+
+  test('logs an unconfigured-warn skip at warn and other skips at info', async () => {
+    const warnHarness = setup({
+      action: 'skip',
+      reason: 'unconfigured-warn',
+      details: 'nothing configured',
+      warnings: [],
+    });
+    await callScanContainer(warnHarness.handlers);
+    expect(warnHarness.deps.log.warn).toHaveBeenCalledWith(
+      'Signature verification skipped: nothing configured',
+    );
+
+    _resetContainerScanStateForTesting();
+    const skipHarness = setup({
+      action: 'skip',
+      reason: 'unconfigured-skip',
+      details: 'nothing configured',
+      warnings: [],
+    });
+    await callScanContainer(skipHarness.handlers);
+    expect(skipHarness.deps.log.info).toHaveBeenCalledWith(
+      'Signature verification skipped: nothing configured',
+    );
+    expect(skipHarness.deps.log.warn).not.toHaveBeenCalledWith(
+      'Signature verification skipped: nothing configured',
+    );
+  });
+
+  test('error stores an error signature result instead of verifying', async () => {
+    const harness = setup({ action: 'error', error: 'bad label', warnings: [] });
+
+    await callScanContainer(harness.handlers);
+
+    expect(harness.deps.verifyImageSignature).not.toHaveBeenCalled();
+    const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+    expect(persisted.security.signature).toMatchObject({
+      status: 'error',
+      error: 'bad label',
+      image: CURRENT_IMAGE,
+    });
+    expect(persisted.security.updateSignature).toMatchObject({
+      status: 'error',
+      error: 'bad label',
+      image: UPDATE_IMAGE,
+    });
+  });
+
+  test('a throwing resolver stores an error result', async () => {
+    const harness = setup({ action: 'verify', material, warnings: [] });
+    harness.resolveCosignPolicy.mockRejectedValue(new Error('policy exploded'));
+
+    await callScanContainer(harness.handlers);
+
+    expect(harness.deps.verifyImageSignature).not.toHaveBeenCalled();
+    const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+    expect(persisted.security.signature).toMatchObject({
+      status: 'error',
+      error: 'policy exploded',
+    });
+  });
+
+  test('the default resolver ignores container labels it cannot attribute', async () => {
+    const container = createContainer({
+      labels: { 'dd.security.cosign': 'off' },
+      security: {},
+    });
+    const harness = createHarness({ container, securityConfiguration });
+    harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+      createScanResult({ image: CURRENT_IMAGE }),
+    );
+    harness.deps.verifyImageSignature.mockImplementation(async ({ image }) =>
+      createSignatureResult(image),
+    );
+
+    await callScanContainer(harness.handlers);
+
+    expect(harness.deps.verifyImageSignature).toHaveBeenCalled();
+    expect(harness.deps.log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('could not be inspected'),
+    );
   });
 });
