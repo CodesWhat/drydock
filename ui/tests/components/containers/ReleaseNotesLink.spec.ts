@@ -69,6 +69,26 @@ describe('ReleaseNotesLink', () => {
     expect(button.text()).toContain('Release notes');
   });
 
+  it('renders no anchor for a release note url that is not http(s)', async () => {
+    const wrapper = mount(ReleaseNotesLink, {
+      props: {
+        releaseNotes: { ...sampleNotes, url: 'javascript:alert(1)' },
+        currentReleaseNotes: {
+          ...sampleNotes,
+          title: 'v1.0.0 Release',
+          url: 'data:text/html,hi',
+        },
+      },
+      global: globalConfig,
+    });
+    await wrapper.find('[data-test="release-notes-link"] button').trigger('click');
+    await nextTick();
+    expect(wrapper.text()).toContain(sampleNotes.title);
+    expect(wrapper.find('a[href^="javascript:"]').exists()).toBe(false);
+    expect(wrapper.find('a[href^="data:"]').exists()).toBe(false);
+    expect(wrapper.find('a').exists()).toBe(false);
+  });
+
   it('click toggles inline preview content', async () => {
     const wrapper = mount(ReleaseNotesLink, {
       props: { releaseNotes: sampleNotes },

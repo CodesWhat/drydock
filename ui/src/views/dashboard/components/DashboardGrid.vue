@@ -101,6 +101,7 @@ function stopTouchDrag(event?: PointerEvent) {
         touchDragState.sourceId,
         dropTarget.value,
         props.columns,
+        { hiddenIds: props.hiddenItems },
       ),
     );
   }
@@ -154,7 +155,12 @@ function handleDrop(item: DashboardGridItem, event: DragEvent) {
   const sourceId =
     dragging.value ?? (event.dataTransfer?.getData('text/plain') as DashboardWidgetId);
   if (sourceId && sourceId !== item.i) {
-    emit('update:layout', reorderDashboardLayout(currentLayout(), sourceId, item.i, props.columns));
+    emit(
+      'update:layout',
+      reorderDashboardLayout(currentLayout(), sourceId, item.i, props.columns, {
+        hiddenIds: props.hiddenItems,
+      }),
+    );
   }
   finishDrag();
 }
@@ -192,6 +198,7 @@ function handleResizeMove(event: PointerEvent) {
       state.startHeight + deltaRows,
       props.columns,
       bounds,
+      { hiddenIds: props.hiddenItems },
     ),
   );
 }
