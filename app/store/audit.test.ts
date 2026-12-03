@@ -1,3 +1,4 @@
+import { ddEnvVars } from '../configuration/index.js';
 import { daysToMs } from '../model/maturity-policy.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import * as audit from './audit.js';
@@ -635,7 +636,7 @@ describe('retention configuration', () => {
       .run(id, new Date().toISOString(), Date.now() - daysToMs(ageDays), id);
 
   afterEach(() => {
-    vi.unstubAllEnvs();
+    delete ddEnvVars.DD_AUDIT_RETENTION_DAYS;
   });
 
   test('defaults to 30 days when unset', () => {
@@ -647,7 +648,7 @@ describe('retention configuration', () => {
   });
 
   test('defaults to 30 days when blank', () => {
-    vi.stubEnv('DD_AUDIT_RETENTION_DAYS', '   ');
+    ddEnvVars.DD_AUDIT_RETENTION_DAYS = '   ';
     insertAged('day-31', 31);
     audit.createCollections(db);
     expect(audit.getAuditEntries().total).toBe(0);
@@ -655,7 +656,7 @@ describe('retention configuration', () => {
   });
 
   test('keeps rows for a longer configured window', () => {
-    vi.stubEnv('DD_AUDIT_RETENTION_DAYS', '90');
+    ddEnvVars.DD_AUDIT_RETENTION_DAYS = '90';
     insertAged('day-60', 60);
     insertAged('day-100', 100);
     audit.createCollections(db);
@@ -665,7 +666,7 @@ describe('retention configuration', () => {
   test('prunes sooner for a shorter configured window, including on the periodic timer', () => {
     vi.useFakeTimers();
     try {
-      vi.stubEnv('DD_AUDIT_RETENTION_DAYS', '7');
+      ddEnvVars.DD_AUDIT_RETENTION_DAYS = '7';
       audit.createCollections(db);
       insertAged('day-10', 10);
       insertAged('day-3', 3);
@@ -679,7 +680,7 @@ describe('retention configuration', () => {
   test.each(['0', '-5', 'abc', '1.5', '7d', '3651', '99999999999999999999'])(
     'falls back to 30 days and warns for invalid value %s',
     (value) => {
-      vi.stubEnv('DD_AUDIT_RETENTION_DAYS', value);
+      ddEnvVars.DD_AUDIT_RETENTION_DAYS = value;
       insertAged('day-29', 29);
       insertAged('day-31', 31);
       audit.createCollections(db);
@@ -689,7 +690,7 @@ describe('retention configuration', () => {
   );
 
   test('accepts the 3650 day maximum', () => {
-    vi.stubEnv('DD_AUDIT_RETENTION_DAYS', '3650');
+    ddEnvVars.DD_AUDIT_RETENTION_DAYS = '3650';
     insertAged('day-1000', 1000);
     audit.createCollections(db);
     expect(audit.getAuditEntries().total).toBe(1);
