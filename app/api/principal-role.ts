@@ -68,9 +68,12 @@ function localSubjectRole(subjectId: string | undefined): Role {
     return roleOf(owner);
   }
   // An authenticator that owns many subjects (the stored users) answers per subject.
-  const multi = subjectId === undefined ? undefined : authenticators.find(
-    (authenticator) => authenticator.ownsLocalSubject?.(subjectId) === true,
-  );
+  const multi =
+    subjectId === undefined
+      ? undefined
+      : authenticators.find(
+          (authenticator) => authenticator.ownsLocalSubject?.(subjectId) === true,
+        );
   if (multi && subjectId !== undefined && multi.roleForLocalSubject) {
     return multi.roleForLocalSubject(subjectId);
   }

@@ -37,6 +37,23 @@ describe('before the store is wired', () => {
   });
 });
 
+describe('users store failures', () => {
+  test('an insert error that is not a constraint violation is rethrown as is', () => {
+    const realPrepare = db.prepare.bind(db);
+    const spy = vi.spyOn(db, 'prepare').mockImplementation(((sql: string) => {
+      if (sql.includes('INSERT INTO users')) {
+        throw new Error('disk I/O error');
+      }
+      return realPrepare(sql);
+    }) as never);
+    try {
+      expect(() => make('alice')).toThrow('disk I/O error');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe('users store', () => {
   test('creates and reads back a user without the hash', () => {
     const user = make('Alice', 'operator');
@@ -86,7 +103,11 @@ describe('users store', () => {
       passwordHash: 'new-hash',
       now: later,
     });
-    expect(updated).toMatchObject({ role: 'admin', disabled: true, updatedAt: later.toISOString() });
+    expect(updated).toMatchObject({
+      role: 'admin',
+      disabled: true,
+      updatedAt: later.toISOString(),
+    });
     expect(users.getUserCredentialByUsername('alice')?.passwordHash).toBe('new-hash');
     expect(users.updateUser(user.id, { disabled: false })?.disabled).toBe(false);
     expect(users.updateUser('missing', { role: 'admin' })).toBeUndefined();

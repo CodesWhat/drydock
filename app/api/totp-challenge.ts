@@ -125,6 +125,18 @@ export function deleteLoginChallenge(id: string): boolean {
   return challenges.delete(digestOf(id));
 }
 
+/** Drop every pending challenge of a subject, so a password verified before a disable or delete can't finish a login. */
+export function deleteLoginChallengesForSubject(subjectId: string): number {
+  let removed = 0;
+  for (const [key, challenge] of challenges) {
+    if (challenge.subjectId === subjectId) {
+      challenges.delete(key);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
 /** Count one wrong proof; the fifth removes the challenge. */
 export function recordLoginChallengeFailure(id: string, challenge: LoginChallenge): void {
   challenge.failedAttempts += 1;

@@ -32,7 +32,13 @@ import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import { clearAuthenticators, registerAuthenticator } from './authenticator-chain.js';
 import type { PrincipalCarrier } from './principal.js';
 import { SESSION_ONLY_MESSAGE } from './route-scopes.js';
-import { storedUsersAuthenticator, storedUserSubjectId } from './stored-users-authenticator.js';
+import { trackBasicHeaderStream } from './session-streams.js';
+import { storedUserSubjectId, storedUsersAuthenticator } from './stored-users-authenticator.js';
+import {
+  createLoginChallenge,
+  getLoginChallenge,
+  resetLoginChallengesForTests,
+} from './totp-challenge.js';
 import { enrollFactor, keyringOf, OLD_KEY } from './totp-offline.test.helpers.js';
 import * as usersRouter from './users.js';
 
@@ -51,7 +57,11 @@ function principalFor(name: string): PrincipalCarrier['principal'] | undefined {
     case 'viewer':
       return { kind: 'session', username: 'v', role: 'viewer' } as PrincipalCarrier['principal'];
     case 'anonymous':
-      return { kind: 'anonymous', username: 'anonymous', role: 'admin' } as PrincipalCarrier['principal'];
+      return {
+        kind: 'anonymous',
+        username: 'anonymous',
+        role: 'admin',
+      } as PrincipalCarrier['principal'];
     case 'recovery':
       return {
         kind: 'session',
@@ -66,8 +76,21 @@ function principalFor(name: string): PrincipalCarrier['principal'] | undefined {
           issuedAt: 1,
         },
       } as PrincipalCarrier['principal'];
+    case 'oidc':
+      return {
+        kind: 'session',
+        username: 'sso',
+        role: 'admin',
+        identity: { type: 'oidc', role: 'admin' },
+      } as PrincipalCarrier['principal'];
     case 'key':
-      return { kind: 'api-key', username: 'k', keyId: 'abc', scopes: ['admin'], parentKeyId: null } as PrincipalCarrier['principal'];
+      return {
+        kind: 'api-key',
+        username: 'k',
+        keyId: 'abc',
+        scopes: ['admin'],
+        parentKeyId: null,
+      } as PrincipalCarrier['principal'];
     default:
       if (name.startsWith('user:')) {
         const username = name.slice(5);
@@ -295,6 +318,13 @@ describe('POST /users', () => {
 });
 
 describe('PATCH /users/:id', () => {
+  test('an OIDC admin has no local subject and may change any user', async () => {
+    const vera = await seed('vera');
+    const result = await call('PATCH', `/users/${vera.id}`, 'oidc', { role: 'operator' });
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ role: 'operator' });
+  });
+
   test('changes role and disabled, and audits the fields', async () => {
     const vera = await seed('vera');
     const result = await call('PATCH', `/users/${vera.id}`, 'admin', {
@@ -374,9 +404,9 @@ describe('PATCH /users/:id', () => {
     const demote = await call('PATCH', `/users/${ann.id}`, 'user:ann', { role: 'viewer' });
     expect(demote.status).toBe(409);
     expect(demote.body.details).toEqual({ reason: 'self-modification' });
-    expect(
-      (await call('PATCH', `/users/${ann.id}`, 'user:ann', { role: 'admin' })).status,
-    ).toBe(200);
+    expect((await call('PATCH', `/users/${ann.id}`, 'user:ann', { role: 'admin' })).status).toBe(
+      200,
+    );
   });
 
   test('last-admin: the only admin grant cannot be demoted or disabled', async () => {
@@ -454,5 +484,106 @@ describe('DELETE /users/:id', () => {
     const ann = await seed('ann', 'admin');
     usersStore.updateUser(ann.id, { disabled: true });
     expect((await call('DELETE', `/users/${ann.id}`, 'admin')).status).toBe(204);
+  });
+});
+
+function openBasicStream(username: string) {
+  const close = vi.fn();
+  trackBasicHeaderStream(
+    {
+      kind: 'basic',
+      username,
+      identity: { subjectId: storedUserSubjectId(username) },
+    } as never,
+    close,
+  );
+  return close;
+}
+
+function pendingChallenge(username: string) {
+  const created = createLoginChallenge({
+    subjectId: storedUserSubjectId(username),
+    providerId: 'users.local',
+    username,
+    factorVersion: 1,
+    remember: false,
+  });
+  return created?.id as string;
+}
+
+describe('what disable and delete cut besides sessions', () => {
+  beforeEach(() => {
+    resetLoginChallengesForTests();
+  });
+
+  test('disabling closes the Basic-header streams and drops pending login challenges', async () => {
+    const vera = await seed('vera');
+    const closeVera = openBasicStream('vera');
+    const closeOther = openBasicStream('someone-else');
+    const challengeId = pendingChallenge('vera');
+    expect(getLoginChallenge(challengeId)).toBeDefined();
+
+    await call('PATCH', `/users/${vera.id}`, 'admin', { disabled: true });
+
+    expect(closeVera).toHaveBeenCalledTimes(1);
+    expect(closeOther).not.toHaveBeenCalled();
+    expect(getLoginChallenge(challengeId)).toBeUndefined();
+  });
+
+  test('deleting closes the Basic-header streams and drops pending login challenges', async () => {
+    const vera = await seed('vera');
+    const closeVera = openBasicStream('vera');
+    const challengeId = pendingChallenge('vera');
+
+    await call('DELETE', `/users/${vera.id}`, 'admin');
+
+    expect(closeVera).toHaveBeenCalledTimes(1);
+    expect(getLoginChallenge(challengeId)).toBeUndefined();
+  });
+
+  test('deleting a user also removes a pending TOTP enrollment', async () => {
+    const vera = await seed('vera');
+    const subjectId = storedUserSubjectId('vera');
+    totpStore.createEnrollment({
+      schemaVersion: 1,
+      enrollmentId: 'enrollment-1',
+      subjectId,
+      providerId: 'users.local',
+      username: 'vera',
+      expectedFactorVersion: 0,
+      replacesFactorId: null,
+      encryptionKeyId: 'k1',
+      secretNonce: 'n',
+      secretCiphertext: 'c',
+      secretAuthTag: 't',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+    expect(totpStore.getEnrollmentBySubject(subjectId)).toBeDefined();
+
+    expect((await call('DELETE', `/users/${vera.id}`, 'admin')).status).toBe(204);
+    expect(totpStore.getEnrollmentBySubject(subjectId)).toBeUndefined();
+  });
+});
+
+describe('a store failure that is not a name conflict', () => {
+  test('POST /users answers 500 instead of reporting a conflict', async () => {
+    const realPrepare = db.prepare.bind(db);
+    const spy = vi.spyOn(db, 'prepare').mockImplementation(((sql: string) => {
+      if (sql.includes('INSERT INTO users')) {
+        throw new Error('disk I/O error');
+      }
+      return realPrepare(sql);
+    }) as never);
+    try {
+      const response = await fetch(`${baseUrl}/users`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-who': 'admin' },
+        body: JSON.stringify({ username: 'newbie', password: PASSWORD, role: 'viewer' }),
+      });
+      expect(response.status).toBe(500);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

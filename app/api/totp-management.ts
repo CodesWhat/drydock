@@ -198,12 +198,8 @@ function findPasswordVerifier(providerId: string): PasswordVerifier | undefined 
   const authenticator = getAuthenticators().find(
     (candidate) => candidate.id === providerId && candidate.verifyPasswordForUser !== undefined,
   );
-  return authenticator?.verifyPasswordForUser === undefined
-    ? undefined
-    : {
-        verifyPasswordForUser: (username, password) =>
-          authenticator.verifyPasswordForUser?.(username, password) ?? Promise.resolve(false),
-      };
+  const verify = authenticator?.verifyPasswordForUser?.bind(authenticator);
+  return verify === undefined ? undefined : { verifyPasswordForUser: verify };
 }
 
 /** What a successful re-authentication spent, so a caller that then fails can give it back. */

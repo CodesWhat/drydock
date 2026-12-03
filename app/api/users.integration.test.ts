@@ -24,10 +24,10 @@ vi.mock('../registry/index.js', () => ({
   getAuthenticationRegistrationErrors: vi.fn(() => []),
 }));
 
+import { hashPassword } from '../authentications/providers/basic/password-hash.js';
 import * as sessionModel from '../store/session.js';
 import * as totpStore from '../store/totp.js';
 import * as usersStore from '../store/users.js';
-import { hashPassword } from '../authentications/providers/basic/password-hash.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import { requireAuthentication } from './auth.js';
 import { registerAuthenticators } from './auth-strategies.js';

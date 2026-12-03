@@ -2,8 +2,8 @@ import type { Application, Request, Response } from 'express';
 import { describe, expect, type Mock, test, vi } from 'vitest';
 import type Authentication from '../authentications/providers/Authentication.js';
 import type { StrategyDescription } from '../authentications/providers/Authentication.js';
-import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import * as usersStore from '../store/users.js';
+import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import type { Authenticator } from './authenticator-chain.js';
 
 const {

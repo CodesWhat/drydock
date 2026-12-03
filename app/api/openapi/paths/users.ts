@@ -4,16 +4,7 @@ const ROLE_VALUES = ['viewer', 'operator', 'admin'] as const;
 
 const userRecord = {
   type: 'object',
-  required: [
-    'id',
-    'username',
-    'role',
-    'disabled',
-    'source',
-    'createdAt',
-    'updatedAt',
-    'twoFactor',
-  ],
+  required: ['id', 'username', 'role', 'disabled', 'source', 'createdAt', 'updatedAt', 'twoFactor'],
   properties: {
     id: {
       type: 'string',

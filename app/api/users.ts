@@ -34,22 +34,23 @@ import {
   isUserRole,
   listUsers,
   type StoredUser,
+  USER_ROLES,
   UserConflictError,
   type UserRole,
-  UserValidationError,
+  type UserValidationError,
   updateUser,
-  USER_ROLES,
   validateUsername,
 } from '../store/users.js';
 import { destroyOtherSubjectSessions } from '../util/session-limit.js';
 import { refuseAnonymousEnrollment } from './anonymous-enrollment.js';
+import { recordAuditEvent } from './audit-events.js';
 import type { AuthRequest } from './auth-types.js';
 import { getAuthenticators } from './authenticator-registry.js';
-import { recordAuditEvent } from './audit-events.js';
 import { sendErrorResponse } from './error-response.js';
 import { refuseRecoveryAssuranceSession } from './recovery-assurance.js';
 import { roleAtLeast } from './roles.js';
 import { SESSION_ONLY, scoped } from './route-scopes.js';
+import { closeStreamsForLocalSubjects } from './session-streams.js';
 import {
   type EnvBasicUser,
   findEnvBasicUserByName,
@@ -58,6 +59,7 @@ import {
   STORED_USERS_PROVIDER_ID,
   storedUserSubjectId,
 } from './stored-users-authenticator.js';
+import { deleteLoginChallengesForSubject } from './totp-challenge.js';
 import { deriveSubjectId, isSecondFactorRequired } from './totp-identity.js';
 
 const router = express.Router();
@@ -122,8 +124,7 @@ function conflict(res: Response, message: string, reason: string): void {
 /** Refuse the callers that must not mint or change logins. True when the request was answered. */
 function refuseUnsuitableCaller(req: Request, res: Response, action: string): boolean {
   return (
-    refuseAnonymousEnrollment(req, res, action) ||
-    refuseRecoveryAssuranceSession(req, res, action)
+    refuseAnonymousEnrollment(req, res, action) || refuseRecoveryAssuranceSession(req, res, action)
   );
 }
 
@@ -133,8 +134,7 @@ function getCallerSubjectId(req: Request): string | undefined {
   if (principal === undefined || !('identity' in principal)) {
     return undefined;
   }
-  const identity = principal.identity as { subjectId?: unknown } | undefined;
-  return typeof identity?.subjectId === 'string' ? identity.subjectId : undefined;
+  return 'subjectId' in principal.identity ? principal.identity.subjectId : undefined;
 }
 
 function isCaller(req: Request, user: StoredUser): boolean {
@@ -163,6 +163,11 @@ function isEnabledAdmin(user: StoredUser): boolean {
 async function revokeUserSessions(req: Request, user: StoredUser): Promise<void> {
   const subjectId = storedUserSubjectId(user.username);
   revokeSessionsIssuedBefore(subjectId, user.username, Date.now());
+  // Streams opened with an Authorization header hang off the subject, not a
+  // session, and a challenge issued before this moment could still complete
+  // into a viewer session.
+  closeStreamsForLocalSubjects([subjectId]);
+  deleteLoginChallengesForSubject(subjectId);
   const { sessionStore } = req as AuthRequest;
   // Without a store there is nothing to destroy; the marker above already
   // invalidates whatever a session cookie still carries.
@@ -367,7 +372,8 @@ async function patchStoredUser(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const passwordHash = parsed.password === undefined ? undefined : await hashPassword(parsed.password);
+  const passwordHash =
+    parsed.password === undefined ? undefined : await hashPassword(parsed.password);
   const updated = updateUser(user.id, {
     ...(parsed.role === undefined ? {} : { role: parsed.role }),
     ...(parsed.disabled === undefined ? {} : { disabled: parsed.disabled }),

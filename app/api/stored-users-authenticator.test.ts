@@ -17,10 +17,11 @@ import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import type { AuthRequest } from './auth-types.js';
 import { wereVerifiedCredentialsDeclined } from './authenticator-chain.js';
 import {
+  storedUsersAuthenticator as authenticator,
   findEnvBasicUserByName,
+  listEnvBasicUsers,
   STORED_USERS_PROVIDER_ID,
   storedUserSubjectId,
-  storedUsersAuthenticator as authenticator,
 } from './stored-users-authenticator.js';
 import { enrollFactor, keyringOf, OLD_KEY } from './totp-offline.test.helpers.js';
 
@@ -94,9 +95,9 @@ describe('stored users authenticator', () => {
     await expect(authenticator.authenticate(basicRequest('alice', 'nope-nope-nope'))).resolves.toBe(
       undefined,
     );
-    await expect(authenticator.authenticate(basicRequest('bob', 'a-long-password-1'))).resolves.toBe(
-      undefined,
-    );
+    await expect(
+      authenticator.authenticate(basicRequest('bob', 'a-long-password-1')),
+    ).resolves.toBe(undefined);
     await expect(authenticator.authenticate({ headers: {} } as AuthRequest)).resolves.toBe(
       undefined,
     );
@@ -104,9 +105,9 @@ describe('stored users authenticator', () => {
 
   test('matches the username exactly', async () => {
     await seed('Alice', 'a-long-password-1');
-    await expect(authenticator.authenticate(basicRequest('alice', 'a-long-password-1'))).resolves.toBe(
-      undefined,
-    );
+    await expect(
+      authenticator.authenticate(basicRequest('alice', 'a-long-password-1')),
+    ).resolves.toBe(undefined);
   });
 
   test('an unknown name still costs one verification', async () => {
@@ -121,18 +122,18 @@ describe('stored users authenticator', () => {
   test('refuses a disabled user', async () => {
     const user = await seed('alice', 'a-long-password-1');
     usersStore.updateUser(user.id, { disabled: true });
-    await expect(authenticator.authenticate(basicRequest('alice', 'a-long-password-1'))).resolves.toBe(
-      undefined,
-    );
+    await expect(
+      authenticator.authenticate(basicRequest('alice', 'a-long-password-1')),
+    ).resolves.toBe(undefined);
   });
 
   test('an env Basic user of the same name, in any case, wins', async () => {
     await seed('Alice', 'a-long-password-1');
     envBasic('alice', 'viewer');
     expect(findEnvBasicUserByName('ALICE')).toMatchObject({ username: 'alice', role: 'viewer' });
-    await expect(authenticator.authenticate(basicRequest('Alice', 'a-long-password-1'))).resolves.toBe(
-      undefined,
-    );
+    await expect(
+      authenticator.authenticate(basicRequest('Alice', 'a-long-password-1')),
+    ).resolves.toBe(undefined);
     expect(authenticator.grantsAdminRole?.()).toBe(false);
   });
 
@@ -166,8 +167,47 @@ describe('stored users authenticator', () => {
 
   test('re-checks a password for TOTP enrollment', async () => {
     await seed('alice', 'a-long-password-1');
-    await expect(authenticator.verifyPasswordForUser?.('alice', 'a-long-password-1')).resolves.toBe(true);
-    await expect(authenticator.verifyPasswordForUser?.('alice', 'wrong-wrong-wrong')).resolves.toBe(false);
-    await expect(authenticator.verifyPasswordForUser?.('ghost', 'a-long-password-1')).resolves.toBe(false);
+    await expect(authenticator.verifyPasswordForUser?.('alice', 'a-long-password-1')).resolves.toBe(
+      true,
+    );
+    await expect(authenticator.verifyPasswordForUser?.('alice', 'wrong-wrong-wrong')).resolves.toBe(
+      false,
+    );
+    await expect(authenticator.verifyPasswordForUser?.('ghost', 'a-long-password-1')).resolves.toBe(
+      false,
+    );
+  });
+
+  test('with no enabled user it answers before parsing the header or hashing anything', async () => {
+    const passwordHash = await import('../authentications/providers/basic/password-hash.js');
+    const spy = vi.spyOn(passwordHash, 'verifyPassword');
+    const garbled = {
+      headers: { authorization: 'Basic !!!not-base64!!!' },
+    } as unknown as AuthRequest;
+    await expect(authenticator.authenticate(garbled)).resolves.toBe(undefined);
+    await expect(authenticator.authenticateForLogin?.(basicRequest('ghost', 'x'))).resolves.toBe(
+      undefined,
+    );
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  test('lists env Basic users, skipping other components and basic ones without a user', () => {
+    envBasic('root');
+    mockRegistryState.authentication.oidc = {
+      getStrategyDescription: () => ({ type: 'oidc', name: 'SSO' }),
+    };
+    mockRegistryState.authentication['basic.empty'] = {
+      getStrategyDescription: () => ({ type: 'basic', name: 'Login' }),
+      configuration: {},
+    };
+    mockRegistryState.authentication['basic.bare'] = {
+      getStrategyDescription: () => ({ type: 'basic', name: 'Login' }),
+      configuration: { user: 'bare' },
+    };
+    expect(listEnvBasicUsers().map((user) => [user.username, user.role])).toStrictEqual([
+      ['root', 'admin'],
+      ['bare', 'admin'],
+    ]);
   });
 });

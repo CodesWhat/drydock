@@ -115,6 +115,11 @@ function storedAdminGrantsAdmin(): boolean {
 async function verifyCredentials(
   req: AuthRequest,
 ): Promise<(AuthenticatedPrincipal & { kind: 'basic' }) | undefined> {
+  // No enabled user means nothing to enumerate: skip parsing and the dummy
+  // verify an unconfigured install would otherwise pay on every Basic header.
+  if (!hasEnabledUsers()) {
+    return undefined;
+  }
   const authorization = parseBasicAuthorization(req.headers?.authorization);
   if (authorization.outcome !== 'credentials') {
     return undefined;
@@ -122,7 +127,9 @@ async function verifyCredentials(
   const { userid, password } = authorization;
   const credential = getUserCredentialByUsername(userid);
   const usable =
-    credential !== undefined && !credential.disabled && findEnvBasicUserByName(userid) === undefined;
+    credential !== undefined &&
+    !credential.disabled &&
+    findEnvBasicUserByName(userid) === undefined;
   // Always one verification, against a dummy hash when the name is unknown, so
   // latency does not tell a caller which names exist.
   const hash = usable ? credential.passwordHash : await getDummyHash();

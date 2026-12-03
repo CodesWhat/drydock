@@ -70,6 +70,7 @@ If the header is missing or does not match the expected token, the API responds 
 | [Logs](/docs/api/log) | `GET /api/v1/log`, `GET /api/v1/log/entries`, `WS /api/v1/log/stream` | Application logger config, buffered entries, and live stream |
 | [Authentications](/docs/api/authentication) | `GET /api/v1/authentications` | Authentication provider configurations |
 | [API Keys](/docs/api/api-keys) | `GET /api/v1/api-keys`, `POST`, `DELETE /:keyId` | Scoped API key management (`api-keys:manage`) |
+| [Users](/docs/api/users) | `GET /api/v1/users`, `POST`, `PATCH /:id`, `DELETE /:id` | Database users: create, change role, disable, reset password, delete (admin, session only) |
 | [Registries](/docs/api/registry) | `GET /api/v1/registries` | Registry configurations |
 | [Approvals](/docs/api/approvals) | `GET /api/v1/approvals`, `GET /summary`, `GET /:id`, `POST /:id/approve`, `POST /:id/reject`, `POST /:id/defer`, `POST /bulk` | Pending-approval queue: list, count, detail, and decide one or many |
 | [Store](/docs/api/store) | `GET /api/v1/store` | Data store info |
@@ -454,7 +455,7 @@ Entries older than 30 days are pruned by default. Set `DD_AUDIT_RETENTION_DAYS` 
 
 ### Action types
 
-`update-available`, `update-applied`, `update-applied-dryrun`, `update-failed`, `notification-delivery-failed`, `container-update`, `security-alert`, `security-scan-skipped`, `scanner-asset-pull-started`, `scanner-asset-pull-succeeded`, `scanner-asset-pull-failed`, `scanner-asset-warm-started`, `scanner-asset-warm-succeeded`, `scanner-asset-warm-failed`, `agent-disconnect`, `container-unhealthy`, `maturity-cleared`, `container-added`, `container-removed`, `rollback`, `preview`, `container-start`, `container-stop`, `container-restart`, `webhook-watch`, `webhook-watch-container`, `webhook-update`, `hook-configured`, `hook-pre-success`, `hook-pre-failed`, `hook-post-success`, `hook-post-failed`, `hook-label-ignored`, `auto-rollback`, `auth-login`, `env-reveal`, `debug-dump`, `auto-update-blocked`, `security-fast-lane`, `update-policy-override-set`, `update-policy-override-cleared`, `group-policy-set`, `group-policy-cleared`, `label-override-set`, `label-override-cleared`, `update-approved`, `update-rejected`, `update-deferred`, `mqtt-command-update`, `api-key-created`, `api-key-revoked`, `api-key-auth-failed`, `notification-silence-set`, `notification-silence-cleared`, `auth-denied`, `agent-enroll-code-created`, `agent-enroll-code-revoked`, `agent-enroll-code-consumed`, `agent-enroll-code-expired`, `request-failed`
+`update-available`, `update-applied`, `update-applied-dryrun`, `update-failed`, `notification-delivery-failed`, `container-update`, `security-alert`, `security-scan-skipped`, `scanner-asset-pull-started`, `scanner-asset-pull-succeeded`, `scanner-asset-pull-failed`, `scanner-asset-warm-started`, `scanner-asset-warm-succeeded`, `scanner-asset-warm-failed`, `agent-disconnect`, `container-unhealthy`, `maturity-cleared`, `container-added`, `container-removed`, `rollback`, `preview`, `container-start`, `container-stop`, `container-restart`, `webhook-watch`, `webhook-watch-container`, `webhook-update`, `hook-configured`, `hook-pre-success`, `hook-pre-failed`, `hook-post-success`, `hook-post-failed`, `hook-label-ignored`, `auto-rollback`, `auth-login`, `env-reveal`, `debug-dump`, `auto-update-blocked`, `security-fast-lane`, `update-policy-override-set`, `update-policy-override-cleared`, `group-policy-set`, `group-policy-cleared`, `label-override-set`, `label-override-cleared`, `update-approved`, `update-rejected`, `update-deferred`, `mqtt-command-update`, `api-key-created`, `api-key-revoked`, `api-key-auth-failed`, `user-created`, `user-updated`, `user-deleted`, `notification-silence-set`, `notification-silence-cleared`, `auth-denied`, `agent-enroll-code-created`, `agent-enroll-code-revoked`, `agent-enroll-code-consumed`, `agent-enroll-code-expired`, `request-failed`
 
 ## Server-Sent Events (SSE)
 
@@ -785,15 +786,16 @@ Enrollment needs an [encryption key ring](/docs/configuration/authentications/tw
 
 #### What a recovery login can't do
 
-Signing in with a recovery code gives a normal session with three limits. Each of these would leave something behind that still works after the factor is reset, so a sign-in that only proved a recovery code can't do them. They answer `403` with `details.reason` set to `recovery-assurance`:
+Signing in with a recovery code gives a normal session with four limits. Each of these would leave something behind that still works after the factor is reset, so a sign-in that only proved a recovery code can't do them. They answer `403` with `details.reason` set to `recovery-assurance`:
 
 | Call | What's refused |
 | --- | --- |
 | `POST /api/v1/api-keys` | Creating an API key. |
 | `PUT /api/v1/config/:section` and the three `PATCH /api/v1/config/editor/*` routes | Every write to the configuration file: any section, and a save from the watcher, notification or action editor. It isn't only `auth` that holds something long-lived. `server` has the webhook and metrics credentials, `registry` and `agent` have theirs, and a command action runs what it's given. One rule covers all of them and doesn't need updating as sections gain secrets. Reading the configuration still works. |
 | `POST /api/v1/portwing/keys` | Registering an agent key. |
+| `POST /api/v1/users`, `PATCH /api/v1/users/:id`, `DELETE /api/v1/users/:id` | Creating, changing or deleting a database user. Each can mint or reset a credential. Listing users still works. |
 
-Everything else still works from that session, including listing and revoking API keys and agent keys, replacing the recovery codes, and replacing or removing the factor with a second recovery code. Sign in with a code from the authenticator app to do any of the three.
+Everything else still works from that session, including listing and revoking API keys and agent keys, replacing the recovery codes, and replacing or removing the factor with a second recovery code. Sign in with a code from the authenticator app to do any of the four.
 
 ## OpenAPI
 
