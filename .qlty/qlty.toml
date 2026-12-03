@@ -151,33 +151,22 @@ match.rules = ["osv-scanner:CVE-2026-53550"]
 set.ignored = true
 
 # braces@3.0.3 (CVE-2026-93687, stack exhaustion on deeply nested brace patterns).
-# Rechecked 2026-11-01: 3.0.3 is still the latest published version and is still
-# listed as last affected, so there is nothing to bump to. Dev-only and never ships
+# Rechecked 2026-12-02: 3.0.3 is still the latest published version (last modified
+# 2024-09-18) and the advisory still has no fixed version, so there is nothing to bump to. Dev-only and never ships
 # in the image: it arrives through nodemon's chokidar in app/ and through artillery's
 # chokidar in e2e/, and only ever expands globs from in-repo config. Recheck on
-# 2026-12-01 or as soon as it publishes a fix, and drop the entry then.
+# 2027-01-01 or as soon as it publishes a fix, and drop the entry then.
 [[triage]]
 match.rules = ["osv-scanner:CVE-2026-93687"]
 set.ignored = true
 
-# sprintf-js@1.0.3 (CVE-2026-97058 / GHSA-hp3w-g68c-fv3c). The advisory lists
-# everything through 1.1.3 as affected and no fixed version exists as of 2026-10-07.
-# It arrives through argparse@1.x under the js-yaml 3.15.2 override in e2e/ (artillery
-# load-testing only) and never ships in the image. Only artillery's own trusted,
-# in-repo YAML configs reach it, so the vulnerable path is not reachable from
-# drydock. Recheck on 2026-11-07 or as soon as sprintf-js publishes a fix, and drop
-# this entry then.
-[[triage]]
-match.rules = ["osv-scanner:CVE-2026-97058"]
-set.ignored = true
-
 # deepmerge@4.3.1 (CVE-2026-93753 / GHSA-gcqx-w48m-w2h4, prototype poisoning in
 # mergeObject). The advisory lists everything through 4.3.1, the latest release, and
-# no fixed version exists as of 2026-10-27. It arrives in ui/ only through
+# no fixed version exists as of 2026-12-02 (advisory last modified 2026-11-25). It arrives in ui/ only through
 # vite-plugin-pwa > workbox-build > @rollup/plugin-node-resolve, which runs at build
 # time to merge the resolver's own options from in-repo config. Nothing from it is
 # bundled into the UI or the image, and no request data reaches it. Recheck on
-# 2026-11-27 or as soon as deepmerge publishes a fix, and drop this entry then.
+# 2027-01-01 or as soon as deepmerge publishes a fix, and drop this entry then.
 [[triage]]
 match.rules = ["osv-scanner:CVE-2026-93753"]
 set.ignored = true
