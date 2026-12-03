@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import {
+  getCosignTrustPolicyConfiguration,
   getSecurityConfiguration,
   SECURITY_SBOM_FORMAT_VALUES as SECURITY_SBOM_FORMATS,
   SECURITY_SEVERITY_VALUES as SECURITY_SEVERITIES,
@@ -19,6 +20,7 @@ import {
   noteBundledTrivyRemoval,
   resolveProviderExecution,
 } from './backend-resolution.js';
+import type { CosignTrustMaterial } from './cosign-policy.js';
 import { isImmutableDigest, isScannedRefPinnedTo } from './digest.js';
 import {
   buildGrypeInvocation,
@@ -124,6 +126,8 @@ interface ScanImageOptions {
     username?: string;
     password?: string;
   };
+  /** Per-container cosign trust material; the global DD_SECURITY_COSIGN_* settings apply without it. */
+  cosign?: CosignTrustMaterial;
 }
 
 interface GenerateSbomOptions extends ScanImageOptions {
@@ -866,6 +870,23 @@ function readCosignKeyForWorker(keyPath: string): string {
   return key;
 }
 
+function resolveEffectiveCosignMaterial(
+  options: ScanImageOptions,
+  configuration: ReturnType<typeof getSecurityConfiguration>,
+): CosignTrustMaterial {
+  if (options.cosign) {
+    return options.cosign;
+  }
+  const trustPolicy = getCosignTrustPolicyConfiguration();
+  return {
+    key: configuration.signature.cosign.key,
+    identity: configuration.signature.cosign.identity,
+    identityRegexp: trustPolicy.identityRegexp,
+    issuer: configuration.signature.cosign.issuer,
+    issuerRegexp: trustPolicy.issuerRegexp,
+  };
+}
+
 async function runCosignVerifyCommand(
   options: ScanImageOptions,
   configuration: ReturnType<typeof getSecurityConfiguration>,
@@ -880,20 +901,27 @@ async function runCosignVerifyCommand(
   const env: NodeJS.ProcessEnv = runInWorker
     ? buildCosignWorkerEnvironment(options)
     : buildCosignEnvironment(options);
+  const material = resolveEffectiveCosignMaterial(options, configuration);
   const args = ['verify', '--output', 'json'];
-  if (configuration.signature.cosign.key) {
+  if (material.key) {
     if (runInWorker) {
-      env.COSIGN_PUBLIC_KEY = readCosignKeyForWorker(configuration.signature.cosign.key);
+      env.COSIGN_PUBLIC_KEY = readCosignKeyForWorker(material.key);
       args.push('--key', 'env://COSIGN_PUBLIC_KEY');
     } else {
-      args.push('--key', configuration.signature.cosign.key);
+      args.push('--key', material.key);
     }
   }
-  if (configuration.signature.cosign.identity) {
-    args.push('--certificate-identity', configuration.signature.cosign.identity);
+  if (material.identity) {
+    args.push('--certificate-identity', material.identity);
   }
-  if (configuration.signature.cosign.issuer) {
-    args.push('--certificate-oidc-issuer', configuration.signature.cosign.issuer);
+  if (material.identityRegexp) {
+    args.push('--certificate-identity-regexp', material.identityRegexp);
+  }
+  if (material.issuer) {
+    args.push('--certificate-oidc-issuer', material.issuer);
+  }
+  if (material.issuerRegexp) {
+    args.push('--certificate-oidc-issuer-regexp', material.issuerRegexp);
   }
   args.push(options.image);
 
@@ -1060,13 +1088,14 @@ function mapToSignatureResult(
   status: SecuritySignatureStatus,
   signatures = 0,
   error?: string,
+  effectiveKey: string = configuration.signature.cosign.key,
 ): ContainerSignatureVerification {
   return {
     verifier: 'cosign',
     image,
     verifiedAt: new Date().toISOString(),
     status,
-    keyless: configuration.signature.cosign.key === '',
+    keyless: effectiveKey === '',
     signatures,
     ...(error ? { error } : {}),
   };
@@ -1260,17 +1289,32 @@ export async function verifyImageSignature(
     image: options.image,
   });
 
+  const effectiveKey = options.cosign?.key ?? configuration.signature.cosign.key;
   try {
     const cosignOutput = await runCosignVerifyCommand(options, configuration);
     const signatures = parseCosignSignaturesCount(cosignOutput);
     const signaturesCount = signatures > 0 ? signatures : 1;
     logSecurity.info(`Signature verification passed (${signaturesCount} signatures)`);
-    return mapToSignatureResult(options.image, configuration, 'verified', signaturesCount);
+    return mapToSignatureResult(
+      options.image,
+      configuration,
+      'verified',
+      signaturesCount,
+      undefined,
+      effectiveKey,
+    );
   } catch (error: unknown) {
     const errorMessage = getScanErrorMessage(error, 'Unknown signature verification error');
     const status = classifyCosignFailure(errorMessage);
     logSecurity.warn(`Signature verification ${status} (${errorMessage})`);
-    return mapToSignatureResult(options.image, configuration, status, 0, errorMessage);
+    return mapToSignatureResult(
+      options.image,
+      configuration,
+      status,
+      0,
+      errorMessage,
+      effectiveKey,
+    );
   }
 }
 
