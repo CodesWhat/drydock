@@ -8,10 +8,21 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- The Portwing WebSocket gateway has its own connection limiter (3000 per 15 minutes per socket address) instead of sharing the log-stream sockets' bucket. Failed hellos (parse errors, unknown keys, bad signatures) are charged to the sender's address, taken from the forwarded client when `DD_SERVER_TRUSTPROXY` is set; once an address has spent its budget those failures close without an error frame, while a hello that verifies is still admitted. The fixed-window limiter used by the WebSocket gateways now drops its oldest entry when its table is full instead of refusing every new key.
+- The agent API's pre-auth limiter now charges and refuses only requests whose `x-dd-agent-secret` fails the compare, so failed attempts from one address no longer block a request carrying the correct secret. A generous overall cap still applies to authenticated callers.
+- Release note links are limited to `http` and `https`. The UI drops a note whose URL uses another scheme, the model schema rejects one, and a container stored with a URL the schema would reject (another scheme, an uppercase scheme, spaces or raw non-ASCII characters) still loads with the notes stripped.
+- `test/qa-agent-test.yml` publishes its controller on `127.0.0.1` only and takes the admin hash, session secret and agent secret from the per-launch values `scripts/qa-credentials.mjs` prints (`DD_QA_SESSION_SECRET` and `DD_QA_AGENT_SECRET` are new). `scripts/start-drydock.sh` publishes the E2E controller on loopback.
+
 ### Changed
 
+- **Trigger type badges show provider names.** The Triggers and Notifications views now share one type badge backed by a single metadata map for all 34 trigger providers, so PagerDuty, Google Chat, Uptime Kuma and the other providers that used to show a raw id now show their proper name. The Docker Compose badge in Notifications reads "Docker Compose" instead of "Compose". Icons and colours for the 14 providers that had none are filled in, and existing ones are unchanged.
 - The pre-push test step no longer runs a whole workspace suite for a `package.json` or `package-lock.json` change. A lockfile bump pulled both full suites into the hook, which can't finish inside its 10 minute timeout, and CI already runs them on every pull request. Manifests now add nothing to a workspace's mode, so a lockfile-only push skips the local tests and says CI covers it. Vitest and Vite config, tsconfig, biome and `tests/setup.ts` still run the whole suite.
+- Release-count maturity now remembers its manifest proof lookups between scans. An unchanged image no longer repeats up to eight registry requests on every scan: the digest each release tag resolved to is kept for 24 hours (at most 2048 entries, per registry, image, platform and tag) and reused while the watched alias digest is unchanged. Only digests are cached, so release counts are still worked out from the current tag list on every scan, a failed lookup is retried next scan, and when the alias digest moves, tags that didn't match are looked up again.
 - Folded the pending Renovate bumps into one batch: root and e2e npm minor and patch updates, the apps/demo npm updates, and the GitHub Actions pins (Harden Runner v2.23.0, dependency-review-action v5.0.1, qlty-action v2.7.0, and the image signer cosign v3.1.4). The workflow pin tests now assert the new pins.
+- `LICENSE` now carries the upstream WUD copyright (Manfred Martin, 2019) above the CodesWhat line, a new `NOTICE` credits the WUD fork origin, and the image ships both files at `/LICENSE` and `/NOTICE`.
+- `drydock.yml` now covers the stats sampling (`DD_STATS_INTERVAL`, `DD_STATS_HISTORY_SIZE`), icon cache and proxy (`DD_ICON_*`), audit retention (`DD_AUDIT_RETENTION_DAYS`) and GHCR pagination (`DD_GHCR_VERSIONS_MAX_PAGES`) settings. They read through the merged configuration map, so the YAML keys `stats.interval`, `audit.retention.days` and so on work with the same defaults, and the environment variables still do. These keys need a restart to change.
 
 ### Added
 
@@ -20,6 +31,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Security
 
 - Changing a Basic user's `DD_AUTH_BASIC_<name>_HASH` now signs that user out at the next start. Sessions weren't tied to the password, so a rotated hash left old sessions valid for up to 30 days. Drydock records a digest of each hash (never the hash) and, when it differs at startup, revokes the user's sessions and writes an `auth-sessions-revoked` audit entry. The first start after upgrading only records the digest and signs nobody out. New `POST /auth/sessions/revoke-others` and a "Sign out other sessions" button on the profile tab end every other session of the signed-in user and keep the current one. The reported count includes sessions that predate the last restart, and a revocation is audited even when the current session can't be re-established.
+### Fixed
+
+- Dashboard grid: a dragged widget now lands where you drop it. Dropping one widget on an equal-size one swaps them and nothing else moves, a larger widget dropped on a smaller one pushes down only what it lands on, and resizing keeps the widget's position. Hidden widgets no longer take part in packing, hiding a widget closes a row band it leaves empty, and showing one puts it in the first free row without moving the rest, on every screen size. A saved layout still renders as saved until you change it.
 
 ## [1.9.0-rc.4] - 2026-11-30
 
