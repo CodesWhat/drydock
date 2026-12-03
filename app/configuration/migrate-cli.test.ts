@@ -733,6 +733,44 @@ describe('WUD 9.x migration contract', () => {
     },
   );
 
+  test.each(['"dd.notification.include=smtp.mail"', '*notify'])(
+    'reports duplicate destinations in a Compose labels list before writing (%s)',
+    (existing) => {
+      withTempDir((cwd) => {
+        const file = path.join(cwd, 'compose.yaml');
+        const input = [
+          'x-notify: &notify dd.notification.include=smtp.mail',
+          'labels:',
+          '  - dd.trigger.include=docker.local,slack.ops',
+          `  - ${existing}`,
+        ].join('\n');
+        fs.writeFileSync(file, input);
+        const { io, err } = createIoCollector();
+        expect(runConfigMigrateCommandIfRequested(['config', 'migrate'], { cwd, io })).toBe(1);
+        expect(err.join('\n')).toContain('dd.notification.include');
+        expect(fs.readFileSync(file, 'utf8')).toBe(input);
+      });
+    },
+  );
+
+  test('checks each labels list independently and ignores other Compose lists', () => {
+    const input = [
+      'x-label: &maintainer com.example.maintainer=ops',
+      'services:',
+      '  first:',
+      '    labels: ["dd.notification.include=smtp.mail"]',
+      '  second:',
+      '    labels:',
+      '      - *maintainer',
+      '      - 123',
+      '      - dd.trigger.include=slack.ops',
+      '    command: ["dd.notification.include=a", "dd.notification.include=b"]',
+    ].join('\n');
+    expect(migrateLegacyConfigContent(input).content).toBe(
+      input.replace('dd.trigger.include', 'dd.notification.include'),
+    );
+  });
+
   test('allows the same scoped label in different mappings', () => {
     const input = [
       'services:',

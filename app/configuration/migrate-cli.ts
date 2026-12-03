@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { isScalar, parseAllDocuments, visit } from 'yaml';
+import { isAlias, isScalar, isSeq, parseAllDocuments, visit } from 'yaml';
 import { resolveConfiguredPathWithinBase } from '../runtime/paths.js';
 import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
 
@@ -341,6 +341,18 @@ function rewriteTriggerLabels(
   return { content: output, labelReplacements };
 }
 
+function checkScopedLabel(seen: Set<string>, label: unknown) {
+  if (
+    typeof label !== 'string' ||
+    !/^dd\.(?:action|notification)\.(?:include|exclude)$/.test(label)
+  )
+    return;
+  if (seen.has(label)) {
+    throw new Error(`Migration would duplicate ${label}. Reconcile these labels before migrating.`);
+  }
+  seen.add(label);
+}
+
 function migrateTriggerLabels(content: string, source: 'wud' | 'dd') {
   const migrated = rewriteTriggerLabels(content, source);
   if (migrated.labelReplacements > 0) {
@@ -349,15 +361,17 @@ function migrateTriggerLabels(content: string, source: 'wud' | 'dd') {
         Map(_key, map) {
           const seen = new Set<string>();
           for (const { key } of map.items) {
-            if (!isScalar(key) || typeof key.value !== 'string') continue;
-            const label = key.value;
-            if (!/^dd\.(?:action|notification)\.(?:include|exclude)$/.test(label)) continue;
-            if (seen.has(label)) {
-              throw new Error(
-                `Migration would duplicate ${label}. Reconcile the labels in this mapping before migrating.`,
-              );
+            if (isScalar(key)) checkScopedLabel(seen, key.value);
+          }
+        },
+        Pair(_key, pair) {
+          if (!isScalar(pair.key) || pair.key.value !== 'labels' || !isSeq(pair.value)) return;
+          const seen = new Set<string>();
+          for (const item of pair.value.items) {
+            const entry = isAlias(item) ? item.resolve(doc) : item;
+            if (isScalar(entry) && typeof entry.value === 'string') {
+              checkScopedLabel(seen, entry.value.split('=', 1)[0]);
             }
-            seen.add(label);
           }
         },
       });
