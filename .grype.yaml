@@ -18,18 +18,12 @@
 # CVE-2026-14456 (openssl / libssl3 / libcrypto3) was ignored here from 2026-08-19 until the
 # Dockerfile's `openssl=` pin rolled to 3.5.8-r0 (#881), which carries the upstream fix. A live
 # grype scan of that exact pin confirms zero matches, so the suppression was removed.
+# The OpenSSL 3.5.9-r1 OpenVEX document was deleted when the pin moved to 3.5.10-r0: a Grype 0.122.1
+# scan of openssl, libssl3 and libcrypto3 3.5.10-r0 (DB built 2026-12-02) matches nothing.
 
 # Exact-package OpenVEX evidence for optional infback9 code absent from the runtime.
 # not_affected findings move to JSON ignoredMatches and are omitted from SARIF.
 # No ignore rules or severity cutoffs change.
 # Reassess if the package revision or build recipe changes.
-# Four OpenSSL advisories (CVE-2026-107496, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692) are
-# fixed by Alpine's openssl 3.5.9-r1 backport (Alpine v3.24 secdb), but Grype only has the NVD
-# CPE range (< 3.5.10) and matches the patched revision. The OpenVEX statements are `fixed`, scoped
-# to 3.5.9-r1 only. Delete docker/openssl-3.5.9.vex.json and this entry once Grype reads the
-# Alpine fix or the pin moves to a release outside the NVD range. No severity cutoff changes.
-# Seven more advisories with no Alpine fix (CVE-2026-124709, -107494, -121482, -84786, -107493, -35190, -95690)
-# are `not_affected` (vulnerable_code_not_in_execute_path) for the built-in image paths only.
 vex-documents:
   - docker/zlib-infback9.vex.json
-  - docker/openssl-3.5.9.vex.json

@@ -54,16 +54,14 @@ test('runtime path filter covers both CI workflow entrypoints symmetrically', ()
   );
 });
 
-test.each([
-  '.dockerignore',
-  'Dockerfile.dockerignore',
-  'docker/openssl-3.5.9.vex.json',
-  'docker/zlib-infback9.vex.json',
-])('a PR that only changes %s runs the runtime-gated image checks', (file) => {
-  const filters = yaml.parse(readFileSync(runtimeFiltersPath, 'utf8')) as RuntimeFilterDefinition;
+test.each(['.dockerignore', 'Dockerfile.dockerignore', 'docker/zlib-infback9.vex.json'])(
+  'a PR that only changes %s runs the runtime-gated image checks',
+  (file) => {
+    const filters = yaml.parse(readFileSync(runtimeFiltersPath, 'utf8')) as RuntimeFilterDefinition;
 
-  expect(matchesAny(filters.runtime ?? [], file)).toBe(true);
-});
+    expect(matchesAny(filters.runtime ?? [], file)).toBe(true);
+  },
+);
 
 test('runtime filter covers every VEX document .grype.yaml loads', () => {
   const filters = yaml.parse(readFileSync(runtimeFiltersPath, 'utf8')) as RuntimeFilterDefinition;
@@ -84,15 +82,13 @@ test('docs-only changes still skip the runtime gate', () => {
   expect(matchesAny(filters.runtime ?? [], 'docker/README.md')).toBe(false);
 });
 
-test.each([
-  '.dockerignore',
-  'Dockerfile.dockerignore',
-  '.grype.yaml',
-  'docker/openssl-3.5.9.vex.json',
-])('the standalone Grype PR path list includes %s', (file) => {
-  const workflow = loadWorkflow(securityGrypeWorkflowPath) as {
-    on?: { pull_request?: { paths?: string[] } };
-  };
+test.each(['.dockerignore', 'Dockerfile.dockerignore', '.grype.yaml'])(
+  'the standalone Grype PR path list includes %s',
+  (file) => {
+    const workflow = loadWorkflow(securityGrypeWorkflowPath) as {
+      on?: { pull_request?: { paths?: string[] } };
+    };
 
-  expect(matchesAny(workflow.on?.pull_request?.paths ?? [], file)).toBe(true);
-});
+    expect(matchesAny(workflow.on?.pull_request?.paths ?? [], file)).toBe(true);
+  },
+);
