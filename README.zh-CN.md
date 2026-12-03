@@ -416,7 +416,7 @@ Drydock v1.6 不再在运行时加载 `WUD_*` 环境变量或 `wud.*` 标签。�
 <details>
 <summary><strong>从 Watchtower 迁移</strong></summary>
 
-Drydock 可以为您转换 Watchtower 的标签和环境变量。运行 `docker exec -it drydock node dist/index.js config migrate --source watchtower --dry-run` 进行预览。报告会列出哪些内容会被转换，哪些需要手动处理。完整步骤见 [Watchtower 迁移指南](https://getdrydock.com/docs/guides/migrating-from-watchtower)。
+Drydock 可以转换在 Drydock 中有对应项的 Watchtower 标签。运行 `docker exec -it drydock node dist/index.js config migrate --source watchtower --dry-run` 进行预览。报告会列出已转换的内容，以及哪些标签和 `WATCHTOWER_*` 变量需要手动处理。完整步骤见 [Watchtower 迁移指南](https://getdrydock.com/docs/guides/migrating-from-watchtower)。
 
 </details>
 

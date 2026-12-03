@@ -416,7 +416,7 @@ Drydock v1.6 lädt zur Laufzeit keine `WUD_*`-Umgebungsvariablen oder `wud.*`-La
 <details>
 <summary><strong>Migration von Watchtower</strong></summary>
 
-Drydock kann Watchtower-Labels und Umgebungsvariablen für Sie umwandeln. Mit `docker exec -it drydock node dist/index.js config migrate --source watchtower --dry-run` sehen Sie eine Vorschau. Der Bericht listet auf, was umgewandelt wird und was manuell angepasst werden muss. Die vollständige Anleitung finden Sie im [Watchtower-Migrationsleitfaden](https://getdrydock.com/docs/guides/migrating-from-watchtower).
+Drydock kann die Watchtower-Labels umwandeln, für die es ein Drydock-Gegenstück gibt. Mit `docker exec -it drydock node dist/index.js config migrate --source watchtower --dry-run` sehen Sie eine Vorschau. Der Bericht listet auf, was umgewandelt wurde und welche Labels und `WATCHTOWER_*`-Variablen manuell angepasst werden müssen. Die vollständige Anleitung finden Sie im [Watchtower-Migrationsleitfaden](https://getdrydock.com/docs/guides/migrating-from-watchtower).
 
 </details>
 
