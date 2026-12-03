@@ -25,3 +25,23 @@ export function readWorkspaceFile(fromUrl: string, repoRelativePath: string): st
     dir = parent;
   }
 }
+
+/**
+ * Resolve a directory elsewhere in the monorepo, walking up from the calling test like
+ * readWorkspaceFile so it also works from a Stryker sandbox copy of `ui/`.
+ */
+export function resolveWorkspaceDir(fromUrl: string, repoRelativePath: string): string {
+  const start = fileURLToPath(fromUrl);
+  let dir = dirname(start);
+  for (;;) {
+    const candidate = join(dir, repoRelativePath);
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) {
+      throw new Error(`Workspace directory not found above ${start}: ${repoRelativePath}`);
+    }
+    dir = parent;
+  }
+}

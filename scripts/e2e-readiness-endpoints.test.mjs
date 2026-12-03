@@ -52,3 +52,8 @@ test('agent log probe unwraps the canonical collection envelope', async () => {
 
   assert.match(source, /Array\.isArray\(agentsResponse\.body\?\.data\)/u);
 });
+
+test('the E2E controller is published on loopback only', async () => {
+  const source = await readScript('start-drydock.sh');
+  assert.match(source, /--publish "127\.0\.0\.1:\$\{DD_E2E_PORT\}:3000"/u);
+});

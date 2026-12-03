@@ -102,6 +102,9 @@ RUN rm -f /usr/bin/wget /usr/bin/nc \
 # Copy healthcheck binary (65KB static, default HEALTHCHECK probe)
 COPY --from=healthcheck-build /bin/healthcheck /bin/healthcheck
 
+# License and attribution notices (MIT requires the upstream WUD copyright to travel with the image)
+COPY LICENSE NOTICE /
+
 # Default entrypoint
 COPY --chmod=755 Docker.entrypoint.sh /usr/bin/entrypoint.sh
 ENTRYPOINT ["tini", "-g", "--", "/usr/bin/entrypoint.sh"]
