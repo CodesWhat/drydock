@@ -896,6 +896,28 @@ test('validate should strip release notes with a non-http url instead of failing
   expect(containerValidated.result?.tag).toBe('1.1.0');
 });
 
+test('validate should strip only the current release notes when the update notes are safe', () => {
+  const containerValidated = container.validate({
+    ...createValidContainer(),
+    currentReleaseNotes: releaseNotesWithUrl('data:text/html,hi'),
+    result: { tag: '1.1.0', releaseNotes: releaseNotesWithUrl('https://example.com/notes') },
+  });
+
+  expect(containerValidated.currentReleaseNotes).toBeUndefined();
+  expect(containerValidated.result?.releaseNotes?.url).toBe('https://example.com/notes');
+});
+
+test('validate should strip only the update release notes when the current notes are safe', () => {
+  const containerValidated = container.validate({
+    ...createValidContainer(),
+    currentReleaseNotes: releaseNotesWithUrl('https://example.com/current'),
+    result: { tag: '1.1.0', releaseNotes: releaseNotesWithUrl('javascript:alert(1)') },
+  });
+
+  expect(containerValidated.currentReleaseNotes?.url).toBe('https://example.com/current');
+  expect(containerValidated.result?.releaseNotes).toBeUndefined();
+});
+
 test.each([
   [
     'updatePolicy.maturityMode',
