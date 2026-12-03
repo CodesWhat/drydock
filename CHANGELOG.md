@@ -8,9 +8,6 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
-### Added
-
-- **Database users and a `/api/v1/users` API.** An admin can now create, disable, delete and change the role of users stored in the Drydock database, with argon2id password hashes, through `GET`, `POST`, `PATCH` and `DELETE /api/v1/users`. The role is read on every request, so a change applies on the user's next request, and a disable, delete or password reset ends their sessions, closes their open header-authenticated streams and cancels a login challenge they had pending. Users from `DD_AUTH_BASIC_*` are listed read-only and win a name collision. The routes are session only and admin only, refuse to disable, demote or delete yourself or the last admin, and write `user-created`, `user-updated` and `user-deleted` audit entries. Passwords are 12 to 1024 characters and can't contain `:`. This adds store schema migration 21, which an older 1.9 build refuses to open, so back up the store directory before upgrading.
 ### Security
 
 - The Portwing WebSocket gateway has its own connection limiter (3000 per 15 minutes per socket address) instead of sharing the log-stream sockets' bucket. Failed hellos (parse errors, unknown keys, bad signatures) are charged to the sender's address, taken from the forwarded client when `DD_SERVER_TRUSTPROXY` is set; once an address has spent its budget those failures close without an error frame, while a hello that verifies is still admitted. The fixed-window limiter used by the WebSocket gateways now drops its oldest entry when its table is full instead of refusing every new key.
@@ -30,6 +27,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Added
 
 - **Per-container cosign trust policy (#1555).** A host with images from several publishers can now turn signature verification on. Set `dd.security.cosign.identity`, `.identity-regexp`, `.issuer`, `.issuer-regexp` or `.key` on a container to verify it against its own signer, or `dd.security.cosign=off` to skip it with an audit row. `DD_SECURITY_COSIGN_IDENTITYREGEXP` and `DD_SECURITY_COSIGN_ISSUERREGEXP` add regexp matching globally, `DD_SECURITY_COSIGN_KEYSDIR` confines key labels to one directory, and `DD_SECURITY_COSIGN_UNCONFIGURED=verify|warn|skip` decides what happens to a container with no key or identity (default `verify`, as before). Cosign labels baked into an image are ignored, and anything invalid fails closed, including a container whose trust labels can't be attributed because its image can't be inspected.
+- **Database users and a `/api/v1/users` API.** An admin can now create, disable, delete and change the role of users stored in the Drydock database, with argon2id password hashes, through `GET`, `POST`, `PATCH` and `DELETE /api/v1/users`. The role is read on every request, so a change applies on the user's next request, and a disable, delete or password reset ends their sessions, closes their open header-authenticated streams and cancels a login challenge they had pending. Users from `DD_AUTH_BASIC_*` are listed read-only and win a name collision. The routes are session only and admin only, refuse to disable, demote or delete yourself or the last admin, and write `user-created`, `user-updated` and `user-deleted` audit entries. Passwords are 12 to 1024 characters and can't contain `:`. This adds store schema migration 21, which an older 1.9 build refuses to open, so back up the store directory before upgrading.
 
 ### Fixed
 
