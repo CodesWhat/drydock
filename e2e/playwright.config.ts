@@ -71,7 +71,7 @@ export default defineConfig({
     {
       // Signs in as the viewer, operator and admin Basic accounts. It never
       // uses admin's shared storageState, and it runs after the other
-      // projects because the operator test triggers one watch run.
+      // projects because the operator test triggers one targeted container watch.
       name: 'roles',
       testMatch: /roles\.spec\.ts/,
       use: {

@@ -69,10 +69,22 @@ test.describe('viewer', () => {
 });
 
 test.describe('operator', () => {
-  test('can run a watch and is refused the users API', async ({ page }) => {
+  test('can run a targeted watch and is refused the users API', async ({ page }) => {
     await signIn(page, 'operator', requireEnv('DD_QA_OPERATOR_PASSWORD'));
 
-    const watch = await callApi(page, 'POST', '/api/v1/containers/watch');
+    // A targeted watch (one registry lookup) keeps the test well inside the
+    // default timeout; the body-less POST /containers/watch scans the whole
+    // fleet and can take 45s on the QA stack.
+    const list = await callApi(page, 'GET', '/api/v1/containers?limit=1');
+    expect(list.status).toBe(200);
+    const first = ((list.body?.data ?? []) as Array<{ id: string }>)[0];
+    expect(first?.id).toBeTruthy();
+
+    const watch = await callApi(
+      page,
+      'POST',
+      `/api/v1/containers/${encodeURIComponent(first.id)}/watch`,
+    );
     expect(watch.status).toBeGreaterThanOrEqual(200);
     expect(watch.status).toBeLessThan(300);
 
