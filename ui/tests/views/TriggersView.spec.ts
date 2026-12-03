@@ -21,7 +21,8 @@ vi.mock('@/composables/useBreakpoints', () => ({
   }),
 }));
 
-vi.mock('@/services/trigger', () => ({
+vi.mock('@/services/trigger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/trigger')>()),
   getAllTriggers: vi.fn(),
   getTrigger: vi.fn(),
   runTrigger: vi.fn(),
@@ -409,6 +410,21 @@ describe('TriggersView', () => {
         triggerName: 'Slack Alerts',
       }),
     );
+  });
+
+  it('shows provider labels and keeps tints on the type badge', async () => {
+    mockGetAllTriggers.mockResolvedValue([
+      makeTrigger({ id: 'trigger:pd', name: 'Pager', type: 'pagerduty' }),
+      makeTrigger({ id: 'trigger:gc', name: 'Chat', type: 'googlechat' }),
+      makeTrigger(),
+    ]);
+    preferences.views.triggers.mode = 'cards';
+    const wrapper = await mountTriggersCardView();
+    expect(wrapper.text()).toContain('PagerDuty');
+    expect(wrapper.text()).toContain('Google Chat');
+    expect(wrapper.text()).not.toContain('googlechat');
+    const html = wrapper.html();
+    expect(html).toContain('var(--dd-info-muted)');
   });
 
   it('renders trigger cards and wires the card-mode reflow controls', async () => {

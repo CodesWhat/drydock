@@ -826,6 +826,112 @@ test('model should accept sourceRepo and releaseNotes metadata', async () => {
   });
 });
 
+const releaseNotesWithUrl = (url: string) => ({
+  title: 'v1.1.0',
+  body: 'Release body',
+  url,
+  publishedAt: '2026-03-01T00:00:00.000Z',
+  provider: 'github',
+});
+
+test.each(['javascript:alert(1)', 'data:text/html,hi', 'ftp://example.com/notes', 'not a url'])(
+  'release notes schema should reject url %s',
+  (url) => {
+    expect(
+      container.containerReleaseNotesSchema.validate(releaseNotesWithUrl(url)).error,
+    ).toBeDefined();
+  },
+);
+
+test('release notes schema should accept http and https urls', () => {
+  for (const url of [
+    'http://example.com/notes',
+    'https://github.com/acme/service/releases/tag/v1',
+  ]) {
+    expect(
+      container.containerReleaseNotesSchema.validate(releaseNotesWithUrl(url)).error,
+    ).toBeUndefined();
+  }
+});
+
+test('validate should strip stored release notes with a mixed-case scheme the schema would reject', () => {
+  const url = 'HTTPS://github.com/acme/service/releases/tag/v1.0';
+  const containerValidated = container.validate({
+    ...createValidContainer(),
+    currentReleaseNotes: releaseNotesWithUrl(url),
+    result: { tag: '1.1.0', releaseNotes: releaseNotesWithUrl(url) },
+  });
+
+  expect(containerValidated.currentReleaseNotes).toBeUndefined();
+  expect(containerValidated.result?.releaseNotes).toBeUndefined();
+});
+
+test.each([
+  'https://github.com/acme/service/releases/tag/v1.0-β',
+  'https://github.com/acme/service/releases/tag/v1 0',
+])(
+  'validate should keep stored release notes whose url only needs percent-encoding (%s)',
+  (url) => {
+    const containerValidated = container.validate({
+      ...createValidContainer(),
+      currentReleaseNotes: releaseNotesWithUrl(url),
+      result: { tag: '1.1.0', releaseNotes: releaseNotesWithUrl(url) },
+    });
+
+    expect(containerValidated.currentReleaseNotes?.url).toBe(encodeURI(url));
+    expect(containerValidated.result?.releaseNotes?.url).toBe(encodeURI(url));
+  },
+);
+
+test('validate should reject a non-object container', () => {
+  expect(() => container.validate(undefined)).toThrow();
+  expect(() => container.validate(null)).toThrow();
+});
+
+test('validate should still reject release notes that carry no url', () => {
+  expect(() =>
+    container.validate({
+      ...createValidContainer(),
+      currentReleaseNotes: { ...releaseNotesWithUrl('https://example.com'), url: undefined },
+    }),
+  ).toThrow();
+});
+
+test('validate should strip release notes with a non-http url instead of failing to load', () => {
+  const base = createValidContainer();
+  const containerValidated = container.validate({
+    ...base,
+    currentReleaseNotes: releaseNotesWithUrl('data:text/html,hi'),
+    result: { tag: '1.1.0', releaseNotes: releaseNotesWithUrl('javascript:alert(1)') },
+  });
+
+  expect(containerValidated.currentReleaseNotes).toBeUndefined();
+  expect(containerValidated.result?.releaseNotes).toBeUndefined();
+  expect(containerValidated.result?.tag).toBe('1.1.0');
+});
+
+test('validate should strip only the current release notes when the update notes are safe', () => {
+  const containerValidated = container.validate({
+    ...createValidContainer(),
+    currentReleaseNotes: releaseNotesWithUrl('data:text/html,hi'),
+    result: { tag: '1.1.0', releaseNotes: releaseNotesWithUrl('https://example.com/notes') },
+  });
+
+  expect(containerValidated.currentReleaseNotes).toBeUndefined();
+  expect(containerValidated.result?.releaseNotes?.url).toBe('https://example.com/notes');
+});
+
+test('validate should strip only the update release notes when the current notes are safe', () => {
+  const containerValidated = container.validate({
+    ...createValidContainer(),
+    currentReleaseNotes: releaseNotesWithUrl('https://example.com/current'),
+    result: { tag: '1.1.0', releaseNotes: releaseNotesWithUrl('javascript:alert(1)') },
+  });
+
+  expect(containerValidated.currentReleaseNotes?.url).toBe('https://example.com/current');
+  expect(containerValidated.result?.releaseNotes).toBeUndefined();
+});
+
 test.each([
   [
     'updatePolicy.maturityMode',

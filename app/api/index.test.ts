@@ -423,6 +423,39 @@ describe('API Index', () => {
     expect(containerIsRateLimited).toBe(systemIsRateLimited);
   });
 
+  test('should give the Portwing gateway its own rate limiter, separate from the log streams', async () => {
+    mockGetServerConfiguration.mockReturnValue({
+      enabled: true,
+      port: 3000,
+      cors: {},
+      tls: {},
+    });
+    mockGetExperimentalPortwingEnabled.mockReturnValue(true);
+
+    vi.resetModules();
+    const indexRouter = await import('./index.js');
+    await indexRouter.init();
+
+    const logStreamIsRateLimited =
+      mockAttachContainerLogStreamWebSocketServer.mock.calls[0][0].isRateLimited;
+    const portwingIsRateLimited = mockAttachPortwingWsServer.mock.calls[0][0].isRateLimited;
+    expect(portwingIsRateLimited).not.toBe(logStreamIsRateLimited);
+
+    // Exhausting the Portwing bucket for one address leaves the log streams alone.
+    let portwingLimited = false;
+    let admitted = 0;
+    for (let i = 0; i < 100_000 && !portwingLimited; i += 1) {
+      portwingLimited = portwingIsRateLimited('ip:203.0.113.5');
+      if (!portwingLimited) {
+        admitted += 1;
+      }
+    }
+    expect(portwingLimited).toBe(true);
+    // Never tighter than the shared 1000 per 15 minutes it used to sit behind.
+    expect(admitted).toBeGreaterThanOrEqual(1000);
+    expect(logStreamIsRateLimited('ip:203.0.113.5')).toBe(false);
+  });
+
   test('isRateLimited callback should execute and report allowed traffic for a fresh key', async () => {
     mockGetServerConfiguration.mockReturnValue({
       enabled: true,
