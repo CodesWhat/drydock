@@ -17,6 +17,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - **Per-container cosign trust policy (#1555).** A host with images from several publishers can now turn signature verification on. Set `dd.security.cosign.identity`, `.identity-regexp`, `.issuer`, `.issuer-regexp` or `.key` on a container to verify it against its own signer, or `dd.security.cosign=off` to skip it with an audit row. `DD_SECURITY_COSIGN_IDENTITYREGEXP` and `DD_SECURITY_COSIGN_ISSUERREGEXP` add regexp matching globally, `DD_SECURITY_COSIGN_KEYSDIR` confines key labels to one directory, and `DD_SECURITY_COSIGN_UNCONFIGURED=verify|warn|skip` decides what happens to a container with no key or identity (default `verify`, as before). Cosign labels baked into an image are ignored, and anything invalid fails closed, including a container whose trust labels can't be attributed because its image can't be inspected.
 
+### Security
+
+- The update security gate now scans the platform image the target host will run, not whichever child of a multi-arch index the scanner picks. The gate reads the OS, architecture and variant from the target daemon, passes them to Trivy and Grype (and to SBOM generation), and refuses the update when a scanner reports a different platform, even with `DD_SECURITY_AVAILABILITY_POLICY=warn`. Cached scan verdicts for one index digest are now kept per platform. An operator `--platform` in the Trivy or Grype extra arguments still wins.
+
 ## [1.9.0-rc.4] - 2026-11-30
 
 ### Added
