@@ -8,6 +8,7 @@ import {
   getDockerEventTimestamp,
   isRecoverableDockerEventParseError,
   onDockerEventsStreamFailure,
+  parseDockerSystemTime,
   resetDockerEventsReconnectBackoff,
   scheduleDockerEventsReconnect,
   shouldAttemptBufferedPayloadParse,
@@ -406,6 +407,36 @@ describe('docker events helpers extraction', () => {
         State: expect.objectContaining({ Health: { Status: 'unhealthy' } }),
       }),
     );
+  });
+});
+
+describe('parseDockerSystemTime', () => {
+  test.each([
+    ['nanosecond', '2026-12-03T11:06:33.123456789Z', 1_796_295_993n * 1_000_000_000n + 123456789n],
+    ['microsecond', '2026-12-03T11:06:33.123456Z', 1_796_295_993n * 1_000_000_000n + 123456000n],
+    ['no fraction', '2026-12-03T11:06:33Z', 1_796_295_993n * 1_000_000_000n],
+    [
+      'offset form',
+      '2026-12-03T06:06:33.5-05:00',
+      1_796_295_993n * 1_000_000_000n + 500_000_000n,
+    ],
+  ])('parses %s', (_name, SystemTime, nano) => {
+    expect(parseDockerSystemTime({ SystemTime })).toEqual({
+      nano,
+      seconds: Number(nano / 1_000_000_000n),
+    });
+  });
+
+  test.each([
+    ['junk', { SystemTime: 'yesterday' }],
+    ['no zone', { SystemTime: '2026-12-03T11:06:33' }],
+    ['ten fraction digits', { SystemTime: '2026-12-03T11:06:33.1234567890Z' }],
+    ['impossible date', { SystemTime: '2026-02-31T11:06:33Z' }],
+    ['non-string', { SystemTime: 12 }],
+    ['missing field', {}],
+    ['not an object', undefined],
+  ])('returns undefined for %s', (_name, info) => {
+    expect(parseDockerSystemTime(info)).toBeUndefined();
   });
 });
 

@@ -8,6 +8,7 @@ import {
   formatDockerEventsSince,
   getDockerEventsOptions,
   getDockerEventTimestamp,
+  parseDockerSystemTime,
   shouldAttemptBufferedPayloadParse,
   splitDockerEventChunk,
 } from './docker-events.js';
@@ -36,6 +37,7 @@ interface DockerEventOrchestrationWatcher {
   dockerApi: {
     getContainer: (id: string) => DockerContainerHandle;
     getImage: (imageRef: string) => { inspect: () => Promise<unknown> };
+    info?: () => Promise<unknown>;
     getEvents: (
       options: Dockerode.GetEventsOptions,
       callback: (error?: unknown, stream?: DockerEventsStream) => void,
@@ -75,6 +77,8 @@ interface DockerEventStreamState {
   processingTail: Promise<void>;
   /** A stream has been established at least once. */
   hasConnected: boolean;
+  /** Daemon clock read once, so a reconnect before any event still has a cursor. */
+  baselineTimestamp?: DockerEventTimestamp;
   /** Newest daemon event timestamp processed. */
   lastEventTimestamp?: DockerEventTimestamp;
   /** A `since` request failed, so replay can't be trusted until a clean stream. */
@@ -185,6 +189,45 @@ function enqueueDockerEventChunk(
   return processingTask;
 }
 
+const BASELINE_READ_TIMEOUT_MS = 5000;
+
+/**
+ * Read the daemon clock (never the local one, remote hosts skew) the first time
+ * a stream is about to open with no cursor. Failure is non-fatal: the stream
+ * still connects and a later reconnect tries again.
+ */
+async function readDockerEventsBaseline(
+  watcher: DockerEventOrchestrationWatcher,
+  state: DockerEventStreamState,
+): Promise<void> {
+  if (state.baselineTimestamp !== undefined || state.lastEventTimestamp !== undefined) {
+    return;
+  }
+  if (typeof watcher.dockerApi.info !== 'function') {
+    return;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const info = await Promise.race([
+      watcher.dockerApi.info(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('timed out reading the daemon clock')),
+          BASELINE_READ_TIMEOUT_MS,
+        );
+      }),
+    ]);
+    state.baselineTimestamp = parseDockerSystemTime(info);
+    if (state.baselineTimestamp === undefined) {
+      watcher.log.debug('Docker daemon info carried no usable SystemTime');
+    }
+  } catch (e: unknown) {
+    watcher.log.debug(`Unable to read the Docker daemon clock (${getErrorMessageProperty(e)})`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Listen and react to docker events.
  */
@@ -237,16 +280,22 @@ export async function listenDockerEventsOrchestration(
     return;
   }
 
+  await readDockerEventsBaseline(watcher, getDockerEventStreamState(watcher));
+  if (isDockerEventsListenerStale(watcher, entryStreamGeneration)) {
+    return;
+  }
+
   watcher.cleanupDockerEventsStream(true);
   const requestedStreamGeneration = getDockerEventStreamState(watcher).generation;
   watcher.dockerEventsBuffer = '';
   watcher.log.info('Listening to docker events');
   const eventStreamState = getDockerEventStreamState(watcher);
-  const lastEventTimestamp = eventStreamState.lastEventTimestamp;
+  // A processed event always wins over the daemon-time baseline.
+  const cursorTimestamp = eventStreamState.lastEventTimestamp ?? eventStreamState.baselineTimestamp;
   const isReconnect = eventStreamState.hasConnected;
-  const useSince = isReconnect && lastEventTimestamp !== undefined && !eventStreamState.sinceFailed;
+  const useSince = isReconnect && cursorTimestamp !== undefined && !eventStreamState.sinceFailed;
   const options: Dockerode.GetEventsOptions = getDockerEventsOptions(
-    useSince ? formatDockerEventsSince(lastEventTimestamp) : undefined,
+    useSince ? formatDockerEventsSince(cursorTimestamp) : undefined,
   );
   watcher.dockerApi.getEvents(options, (err, stream) => {
     if (err) {
@@ -275,8 +324,10 @@ export async function listenDockerEventsOrchestration(
       watcher.resetDockerEventsReconnectBackoff();
       // Full reconcile only when replay can't be trusted: the daemon event log is
       // bounded and lost on a daemon restart, which is the usual cause of a gap.
-      const replayUntrusted = reconnectAttempts > 1 || eventStreamState.sinceFailed;
-      eventStreamState.replayFloor = useSince ? lastEventTimestamp : undefined;
+      // With neither a cursor nor a baseline there is nothing to replay from.
+      const replayUntrusted =
+        reconnectAttempts > 1 || eventStreamState.sinceFailed || cursorTimestamp === undefined;
+      eventStreamState.replayFloor = useSince ? cursorTimestamp : undefined;
       eventStreamState.sinceFailed = false;
       eventStreamState.hasConnected = true;
       if (isReconnect && replayUntrusted) {
