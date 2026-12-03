@@ -880,12 +880,12 @@ describe('docker events reconnect replay and reconcile', () => {
     return { ...created, info };
   }
 
-  test('first connect reads the daemon baseline and sends no since', async () => {
+  test('first connect reconciles the inventory once the stream opens after the daemon clock read', async () => {
     const { watcher, info } = createBaselineWatcher();
     await listenDockerEventsOrchestration(watcher as any);
     expect(info).toHaveBeenCalledTimes(1);
     expect(watcher.dockerApi.getEvents.mock.calls[0][0]).not.toHaveProperty('since');
-    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+    expect(watcher.watchCronDebounced).toHaveBeenCalledExactlyOnceWith('docker-events-initial');
   });
 
   test('idle first-try reconnects send the baseline as since, read it once and schedule no scan', async () => {
@@ -899,7 +899,7 @@ describe('docker events reconnect replay and reconcile', () => {
       );
     }
     expect(info).toHaveBeenCalledTimes(1);
-    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+    expect(watcher.watchCronDebounced).toHaveBeenCalledExactlyOnceWith('docker-events-initial');
   });
 
   test('a container created while the stream was down is replayed and processed', async () => {
@@ -954,7 +954,8 @@ describe('docker events reconnect replay and reconcile', () => {
     const { watcher, info } = createBaselineWatcher({ dockerEventsReconnectAttempt: 0 });
     info.mockResolvedValue({});
     await listenDockerEventsOrchestration(watcher as any);
-    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+    expect(watcher.watchCronDebounced).toHaveBeenCalledExactlyOnceWith('docker-events-initial');
+    watcher.watchCronDebounced.mockClear();
 
     watcher.dockerEventsReconnectAttempt = 1;
     await listenDockerEventsOrchestration(watcher as any);
@@ -1016,6 +1017,7 @@ describe('docker events reconnect replay and reconcile', () => {
     await listenDockerEventsOrchestration(watcher as any);
     expect(watcher.dockerApi.getEvents.mock.calls[0][0]).not.toHaveProperty('since');
 
+    watcher.watchCronDebounced.mockClear();
     watcher.dockerEventsReconnectAttempt = 1;
     await listenDockerEventsOrchestration(watcher as any);
     expect(watcher.dockerApi.getEvents.mock.calls[1][0]).not.toHaveProperty('since');

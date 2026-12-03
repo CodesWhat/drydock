@@ -1,4 +1,4 @@
-import { isCosignLabelKey } from '../../../security/cosign-policy.js';
+import { findCosignTrustLabel, isCosignLabelKey } from '../../../security/cosign-policy.js';
 import { isHookLabelKey } from '../../hooks/hook-labels.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
 import { isGateOffLabel, parseGateMode } from './security-gate-label.js';
@@ -768,16 +768,23 @@ class ContainerRuntimeConfigManager {
     logContainer: RuntimeConfigLogger | undefined,
   ): HookLabelProvenance | undefined {
     const containerLabels = currentContainerSpec?.Config?.Labels;
-    const hookLabelKeys = isRecord(containerLabels)
-      ? Object.entries(containerLabels)
-          .filter(([key, value]) => isProvenanceCheckedLabel(key, value))
-          .map(([key]) => key)
-      : [];
+    if (!isRecord(containerLabels)) {
+      return undefined;
+    }
+    const hookLabelKeys = Object.entries(containerLabels)
+      .filter(([key, value]) => isProvenanceCheckedLabel(key, value))
+      .map(([key]) => key);
     if (hookLabelKeys.length === 0) {
       return undefined;
     }
 
     if (!sourceImageConfig) {
+      const trustLabel = findCosignTrustLabel(containerLabels);
+      if (trustLabel) {
+        throw new Error(
+          `Cannot verify the source of ${trustLabel} because the original image could not be inspected. Restore the image before retrying the update.`,
+        );
+      }
       const containerName = String(currentContainerSpec?.Name ?? '').replace(/^\//, '');
       logContainer?.warn?.(
         `Labels ${hookLabelKeys.join(', ')} on container ${containerName || 'unknown'} will not be carried onto the recreated container: the image it was created from (image ${currentContainerSpec?.Image ?? 'unknown'}) could not be inspected, so they cannot be told apart from image-baked labels. Set them on the container again if they are yours.`,

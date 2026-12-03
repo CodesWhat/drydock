@@ -1289,28 +1289,32 @@ describe('ContainerRuntimeConfigManager', () => {
       expect(log.info).toHaveBeenCalledTimes(4);
     });
 
-    test('sanitizeImageInheritedHookLabels drops every cosign label when the source image is not inspectable', () => {
+    test('refuses to recreate a container whose signing identity cannot be attributed', () => {
       const manager = createManager();
-      const log = createHookLog();
-      const labels = {
-        'dd.watch': 'true',
-        'dd.security.cosign': 'off',
-        'dd.security.cosign.identity': 'x',
+      const spec = {
+        Image: 'sha256:gone',
+        Config: { Labels: { 'dd.security.cosign.identity': 'publisher' } },
       };
+
+      expect(() => manager.getHookLabelProvenance(spec, undefined, createHookLog())).toThrow(
+        /cannot verify the source of dd.security.cosign.identity/i,
+      );
+    });
+
+    test('drops an unverifiable cosign opt-out when there is no trust material', () => {
+      const manager = createManager();
+      const labels = { 'dd.watch': 'true', 'dd.security.cosign': 'off' };
+      const log = createHookLog();
       const provenance = manager.getHookLabelProvenance(
-        { Name: '/app', Image: 'sha256:gone', Config: { Labels: labels } },
+        { Config: { Labels: labels } },
         undefined,
         log,
       );
 
-      expect(provenance).toEqual({ sourceImageLabels: undefined });
-      expect(log.warn).toHaveBeenCalledTimes(1);
-      expect(log.warn).toHaveBeenCalledWith(
-        expect.stringContaining('dd.security.cosign, dd.security.cosign.identity'),
-      );
       expect(manager.sanitizeImageInheritedHookLabels(labels, provenance, log)).toEqual({
         'dd.watch': 'true',
       });
+      expect(log.warn).toHaveBeenCalledTimes(1);
     });
 
     test('getHookLabelProvenance returns provenance for a cosign-only container', () => {

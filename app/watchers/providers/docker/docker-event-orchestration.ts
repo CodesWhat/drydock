@@ -285,6 +285,8 @@ export async function listenDockerEventsOrchestration(
   const preReadState = getDockerEventStreamState(watcher);
   const hadCursor =
     preReadState.lastEventTimestamp !== undefined || preReadState.baselineTimestamp !== undefined;
+  const firstClockRead =
+    !preReadState.hasConnected && !hadCursor && typeof watcher.dockerApi.info === 'function';
   await readDockerEventsBaseline(watcher, preReadState);
   if (isDockerEventsListenerStale(watcher, entryStreamGeneration)) {
     return;
@@ -339,7 +341,9 @@ export async function listenDockerEventsOrchestration(
       eventStreamState.replayFloor = useSince ? cursorTimestamp : undefined;
       eventStreamState.sinceFailed = false;
       eventStreamState.hasConnected = true;
-      if (isReconnect && replayUntrusted) {
+      if (firstClockRead) {
+        watcher.watchCronDebounced?.('docker-events-initial');
+      } else if (isReconnect && replayUntrusted) {
         watcher.log.info('Docker events stream re-established; scheduling a reconcile scan');
         watcher.watchCronDebounced?.('docker-events-reconnect');
       }

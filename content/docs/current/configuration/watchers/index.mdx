@@ -1720,7 +1720,7 @@ The first reconnect attempt is logged at **info** level since it is expected beh
 
 When the events stream reconnects, Drydock asks the Docker daemon to replay the events it missed (the `since` option), so container lifecycle events (create, start, stop, destroy) from the reconnect window are processed once the stream is back. An event that was only half handled when the stream dropped is replayed too.
 
-Before the first event arrives there is nothing to replay from, so Drydock reads the daemon's own clock (`SystemTime` from `/info`, never the local clock) when the stream first opens and uses it as the `since` cursor.
+Before the first event arrives there is nothing to replay from, so Drydock reads the daemon's own clock (`SystemTime` from `/info`, never the local clock) before subscribing and uses it as the `since` cursor on reconnect. Once the first stream opens, one debounced inventory scan picks up containers created while the clock read was pending.
 
 If replay can't be trusted, Drydock also schedules one debounced reconcile scan. That happens when the stream needed more than one reconnect attempt, when the daemon rejected `since`, or when there is no cursor yet because the daemon clock couldn't be read (for example a proxy with `INFO` off). A clean first-try reconnect with a cursor, such as a proxy closing an idle stream, does not trigger a scan.
 

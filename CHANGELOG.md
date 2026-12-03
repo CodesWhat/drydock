@@ -10,11 +10,11 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Security
 
-- Replacing a container no longer turns an image-baked `dd.security.cosign*` label into one the new container sets itself. Cosign trust labels get the same provenance check as hook labels: one that matches the label on the image the container was created from is dropped (Docker re-applies it from the target image if that image still bakes it), one you set survives, and when that image can't be inspected the cosign labels are dropped with a warning. Before, when the image the container was created from could not be inspected, cosign labels were carried over as they were, so an image-baked trust policy, including `dd.security.cosign=off`, could end up in force as yours.
+- Container replacement checks cosign labels against the original image by ID. Operator overrides carry over. If the original image is unavailable, a signing key, identity, or issuer label stops replacement. An unverifiable opt-out on its own is dropped.
 
 ### Fixed
 
-- A Docker events reconnect before the first event no longer leaves a gap. The watcher reads the daemon's own clock (`SystemTime` from `/info`) once as a baseline and uses it as the `since` cursor until a real event replaces it, so a container created while the stream was down is picked up on reconnect instead of waiting for the next poll. If the clock can't be read, a cursorless reconnect schedules one reconcile scan and tries again.
+- A Docker events reconnect before the first event no longer leaves a gap. The watcher reads the daemon's own clock (`SystemTime` from `/info`) once as a baseline and uses it as the `since` cursor until a real event replaces it, so a container created while the stream was down is picked up on reconnect instead of waiting for the next poll. The first subscription also schedules one inventory scan to cover the time spent reading the clock. If the clock can't be read, a cursorless reconnect schedules one reconcile scan and tries again.
 
 ## [1.9.0-rc.5] - 2026-12-03
 
