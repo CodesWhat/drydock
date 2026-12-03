@@ -351,11 +351,11 @@ function prepareContainerUpdateRequest(
   // override this to manual. Defaulting to automatic keeps future internal
   // callers fail-closed when the global mode is manual.
   const source = options.source ?? 'automatic';
-  // An automatic request carries the container a scan built, whose group snapshot can
-  // predate a policy saved since. The group rule is read live here, as the global mode is,
-  // so a stale snapshot never admits what the current policy holds. A manual request is the
-  // operator's own call and reads the container as it was handed in.
-  const container = source === 'automatic' ? withCurrentGroupPolicy(requested) : requested;
+  // Every source reads the group rule live, as the global mode is. A container handed in
+  // (a scan's, or a stored member) carries a group snapshot that lags whenever a policy
+  // was saved since, or a member projection write failed after the policy committed, and a
+  // stale snapshot must never admit what the current policy holds.
+  const container = withCurrentGroupPolicy(requested);
   // Active-operation gate first — preserves the original error wording for callers that
   // distinguish "queued" vs "in progress" by message text.
   const activeOperation = getActiveUpdateOperationForContainer(container);

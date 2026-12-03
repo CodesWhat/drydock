@@ -21,6 +21,10 @@ const GLOBAL_UPDATE_TOAST = 'composables/useGlobalUpdateToast.ts';
 // Ratchet: `max` is the exact current count of toast calls. Adding a call
 // fails, and so does removing one without lowering the number here.
 const ALLOWLIST: Record<string, { max: number; reason: string }> = {
+  'components/config/ConfigProfileTab.vue': {
+    max: 1,
+    reason: "success toast after signing out the profile's other sessions",
+  },
   'services/permission-denied.ts': {
     max: 1,
     reason: 'one warning toast when the server refuses a request for the signed-in role',

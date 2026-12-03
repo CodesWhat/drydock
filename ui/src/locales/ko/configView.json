@@ -226,6 +226,14 @@
         "provider": "공급자",
         "lastLogin": "마지막 로그인",
         "activeSessions": "활성 세션"
+      },
+      "signOutOthers": {
+        "button": "다른 세션 로그아웃",
+        "header": "다른 세션을 로그아웃할까요?",
+        "message": "내 계정으로 로그인된 다른 모든 브라우저가 로그아웃됩니다. 이 세션은 유지됩니다.",
+        "accept": "다른 세션 로그아웃",
+        "success": "다른 세션 {count}개를 로그아웃했습니다",
+        "error": "다른 세션을 로그아웃하지 못했습니다"
       }
     },
     "logs": {

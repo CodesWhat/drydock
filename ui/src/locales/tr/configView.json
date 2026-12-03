@@ -226,6 +226,14 @@
         "provider": "sağlayıcı",
         "lastLogin": "Son Giriş",
         "activeSessions": "Aktif Oturumlar"
+      },
+      "signOutOthers": {
+        "button": "Diğer oturumları kapat",
+        "header": "Diğer oturumlar kapatılsın mı?",
+        "message": "Hesabınızla oturum açmış diğer tüm tarayıcıların oturumu kapatılır. Bu oturum açık kalır.",
+        "accept": "Diğerlerini kapat",
+        "success": "{count} diğer oturum kapatıldı",
+        "error": "Diğer oturumlar kapatılamadı"
       }
     },
     "logs": {

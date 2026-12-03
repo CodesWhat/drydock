@@ -89,6 +89,7 @@
       "container-stop": "إيقاف الحاوية",
       "container-restart": "إعادة تشغيل الحاوية",
       "auth-login": "تسجيل الدخول",
+      "auth-sessions-revoked": "تم إلغاء جلسات المصادقة",
       "totp-recovery-used": "استخدام رمز الاسترداد",
       "totp-enrollment-started": "بدء تسجيل المصادقة الثنائية",
       "totp-enabled": "تم تفعيل المصادقة الثنائية",

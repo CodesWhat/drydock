@@ -89,6 +89,7 @@
       "container-stop": "컨테이너 중지",
       "container-restart": "컨테이너 재시작",
       "auth-login": "인증 로그인",
+      "auth-sessions-revoked": "인증 세션 해지됨",
       "totp-recovery-used": "복구 코드 사용",
       "totp-enrollment-started": "2단계 인증 등록 시작",
       "totp-enabled": "2단계 인증 활성화",
