@@ -93,10 +93,10 @@ A route's role comes from the scope it declares: `read` needs `viewer`, `contain
 
 | Routes | Scope | Least role |
 | --- | --- | --- |
-| Every `GET` route not listed below: containers, logs, stats, stored SBOMs, vulnerabilities, release notes, backups, approvals, audit log and export, registries, triggers, watchers, agents, settings, notifications, the outbox list, metrics, events | `read` | viewer |
+| Every `GET` route not listed below: containers, logs, stats, SBOMs (an API key with only `read` gets a stored one; generating a missing one needs `containers:watch`), vulnerabilities, release notes, backups, approvals, audit log and export, registries, triggers, watchers, agents, settings, notifications, the outbox list, metrics, events | `read` | viewer |
 | `GET` and `PATCH /preferences` (your own UI preferences) | session-only: an API key gets `403` at any scope | viewer |
 | Two-factor enrollment, removal and recovery codes under `/auth/totp-*` | session-only | viewer |
-| `POST /containers/watch`, `/containers/:id/watch`, `/containers/scan-all`, `/containers/:id/scan` (this is what generates an SBOM), `/containers/:id/preview`, `/containers/:id/update-chain-preview`, `/watchers/.../inventory` | `containers:watch` | operator |
+| `POST /containers/watch`, `/containers/:id/watch`, `/containers/scan-all`, `/containers/:id/scan`, `/containers/:id/preview`, `/containers/:id/update-chain-preview`, `/watchers/.../inventory` | `containers:watch` | operator |
 | `POST /containers/update`, `/containers/:id/update`, `/containers/:id/rollback`, `/dependency-groups/:rootId/update`, `/operations/:id/cancel`, `PATCH /containers/:id/update-policy`, approve, reject, defer and bulk-decide approvals | `containers:update` | operator |
 | `POST /containers/:id/start`, `/stop`, `/restart` | `containers:control` | operator |
 | `POST /notifications/:id/preview`, `POST /notifications/outbox/:id/retry` (an entry for an action or CI rebuild provider, or a trigger that is no longer registered, also needs `containers:update`) | `triggers:test` | operator |

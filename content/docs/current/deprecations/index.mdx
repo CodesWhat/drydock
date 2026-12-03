@@ -389,7 +389,7 @@ API key creation, Edge agent key registration and configuration file writes (`PU
 | **Removed since** | v1.9.0-rc.4 |
 | **Migration** | Move the credentials to the dedicated options and rotate any credential that was ever embedded in a URL. |
 
-These options now reject a `user:password@` section and name the login, password, auth and token options as the place for credentials. Registry configuration is also stripped of any URL credentials before it is logged at startup, returned by the registry and debug APIs, or kept in the browser's last-known cache.
+The `url` option of the custom, Artifactory, Codeberg, Forgejo, Gitea, Harbor and Nexus registries, and the `url` and `authurl` options of the GitLab and Mau registries, now reject a `user:password@` section and name the login, password, auth and token options as the place for credentials. Registry configuration is also stripped of any URL credentials before it is logged at startup, returned by the registry and debug APIs, or kept in the browser's last-known cache.
 
 ### Image-baked security gate, action and compose sync labels {#image-baked-action-labels}
 
