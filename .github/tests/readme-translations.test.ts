@@ -213,3 +213,20 @@ describe.each(allReadmes)('%s markup', (readme) => {
     expect(openingCount).toBe(closingCount);
   });
 });
+
+describe.each(allReadmes)('%s roadmap and compare copy', (readme) => {
+  const content = readFileSync(`${repoRoot}/${readme}`, 'utf8');
+
+  test('names the current 1.8 candidate and no retired v2.0+ items', () => {
+    expect(content).not.toContain('v1.8.0-rc.17');
+    expect(content).toContain('v1.8.0-rc.18');
+    const v2Row = content.split('\n').find((line) => line.startsWith('| **v2.0+**')) ?? '';
+    expect(v2Row).not.toMatch(/GitOps|canary|kanarya|金丝雀|Wolfi/i);
+  });
+
+  test('credits the WUD fork in the license section', () => {
+    const license = content.slice(content.indexOf('LICENSE)**'));
+    expect(license).toContain('`NOTICE`');
+    expect(license).toContain('Manfred Martin');
+  });
+});

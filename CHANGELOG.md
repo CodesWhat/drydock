@@ -12,6 +12,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - The pre-push test step no longer runs a whole workspace suite for a `package.json` or `package-lock.json` change. A lockfile bump pulled both full suites into the hook, which can't finish inside its 10 minute timeout, and CI already runs them on every pull request. Manifests now add nothing to a workspace's mode, so a lockfile-only push skips the local tests and says CI covers it. Vitest and Vite config, tsconfig, biome and `tests/setup.ts` still run the whole suite.
 - Folded the pending Renovate bumps into one batch: root and e2e npm minor and patch updates, the apps/demo npm updates, and the GitHub Actions pins (Harden Runner v2.23.0, dependency-review-action v5.0.1, qlty-action v2.7.0, and the image signer cosign v3.1.4). The workflow pin tests now assert the new pins.
+- Brought the README roadmap rows, the compare tables and the website compare pages up to date: one-shot mode and dependency ordering now read as yes where they are, the WUD page names Grype and the approval queue, security gate and release-count maturity, the Arcane page lists all seven API key scopes, the v1.9.0 row no longer claims user management, the retired v2.0+ items are gone, and the license section credits the WUD fork.
 
 ### Added
 
