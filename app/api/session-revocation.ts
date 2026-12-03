@@ -141,13 +141,13 @@ async function reconcileProvider(
  * deletion of stored rows is awaited. Accounts that are no longer configured
  * keep their fingerprint, so re-adding one with a different hash still revokes.
  */
-export function reconcileBasicCredentialFingerprints(
+export async function reconcileBasicCredentialFingerprints(
   sessionStore: SessionStoreLike,
 ): Promise<void> {
   const jobs = listConfiguredBasicProviders().map((provider) =>
     reconcileProvider(provider, sessionStore),
   );
-  return Promise.all(jobs).then(() => undefined);
+  await Promise.all(jobs);
 }
 
 /**
@@ -183,6 +183,19 @@ export async function revokeOtherSessions(req: AuthRequest, res: Response): Prom
     } else {
       const issuedAt = Date.now();
       revokeSessionsIssuedBefore(identity.subjectId, username, issuedAt);
+      // Counted here, before the concurrent-session limiter inside the replace
+      // can treat the now-stale sessions as its own and destroy them unseen.
+      try {
+        revoked = await destroyOtherSubjectSessions({
+          subjectId: identity.subjectId,
+          username,
+          sessionStore,
+          currentSessionId: req.sessionID,
+        });
+      } catch (error: unknown) {
+        // The marker already refuses them; only their rows outlive this.
+        log.warn(`Unable to destroy the other sessions (${getErrorMessage(error)})`);
+      }
       const replaced = await replaceSessionAfterFactorChange(
         req,
         {
@@ -197,10 +210,17 @@ export async function revokeOtherSessions(req: AuthRequest, res: Response): Prom
           },
         },
         (count) => {
-          revoked = count;
+          revoked += count;
         },
       );
       if (!replaced) {
+        // The marker is written, so every session of the user is already ended,
+        // the caller's included. That is a revocation and it is recorded.
+        recordAudit(
+          'info',
+          `reason=user-request; user=${sanitizeLogParam(username)}; sessions=${revoked}; current-session-not-kept`,
+          username,
+        );
         sendErrorResponse(res, 500, 'Unable to refresh the current session; sign in again');
         return;
       }

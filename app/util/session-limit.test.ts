@@ -15,7 +15,11 @@ vi.mock('../log/index.js', () => ({
 }));
 
 import { deriveSubjectId } from '../api/totp-identity.js';
-import { destroyOtherSubjectSessions, enforceConcurrentSessionLimit } from './session-limit.js';
+import {
+  destroyOtherOidcSessions,
+  destroyOtherSubjectSessions,
+  enforceConcurrentSessionLimit,
+} from './session-limit.js';
 
 beforeEach(() => {
   mockHasEnrolledUsername.mockReset();
@@ -1028,6 +1032,111 @@ describe('destroyOtherSubjectSessions', () => {
     await expect(
       destroyOtherSubjectSessions({ subjectId, username: 'john', sessionStore }),
     ).resolves.toBe(0);
+    expect(sessionStore.destroy).not.toHaveBeenCalled();
+  });
+});
+
+describe('destroyOtherOidcSessions', () => {
+  const oidc = (username: string, providerId = 'oidc.idp') =>
+    JSON.stringify({ v: 2, kind: 'oidc', username, providerId });
+  const local = JSON.stringify({
+    v: 2,
+    kind: 'local',
+    username: 'john',
+    subjectId: deriveSubjectId('basic.default', 'john'),
+    providerId: 'basic.default',
+    assurance: 'password',
+    factorVersion: 1,
+    issuedAt: 1_000,
+  });
+
+  test('destroys the other sessions of the same username and provider, and nothing else', async () => {
+    const sessionStore = {
+      all: vi.fn((done) =>
+        done(null, {
+          current: { passport: { user: oidc('john') } },
+          same: { passport: { user: oidc('john') } },
+          'other-provider': { passport: { user: oidc('john', 'oidc.other') } },
+          'other-user': { passport: { user: oidc('jane') } },
+          local: { passport: { user: local } },
+          legacy: { passport: { user: JSON.stringify({ username: 'john' }) } },
+          'object-user': { passport: { user: { username: 'john' } } },
+        }),
+      ),
+      destroy: vi.fn((_sid, done) => done()),
+    };
+
+    const destroyed = await destroyOtherOidcSessions({
+      username: 'john',
+      providerId: 'oidc.idp',
+      sessionStore,
+      currentSessionId: 'current',
+    });
+
+    expect(destroyed).toBe(1);
+    expect(sessionStore.destroy.mock.calls.map(([sid]) => sid)).toEqual(['same']);
+    expect(mockCloseStreams).toHaveBeenCalledWith(['same']);
+  });
+
+  test('drops the destroyed sessions from a username index built earlier', async () => {
+    const stored: Record<string, unknown> = {
+      a: { passport: { user: oidc('john') } },
+      b: { passport: { user: oidc('john') } },
+    };
+    const sessionStore = {
+      all: vi.fn((done) => done(null, stored)),
+      destroy: vi.fn((sid, done) => {
+        delete stored[sid];
+        done();
+      }),
+    };
+    await enforceConcurrentSessionLimit({
+      username: 'john',
+      maxConcurrentSessions: 5,
+      sessionStore,
+      currentSessionId: 'b',
+    });
+
+    await destroyOtherOidcSessions({
+      username: 'john',
+      providerId: 'oidc.idp',
+      sessionStore,
+      currentSessionId: 'b',
+    });
+    const result = await enforceConcurrentSessionLimit({
+      username: 'john',
+      maxConcurrentSessions: 1,
+      sessionStore,
+      currentSessionId: 'b',
+    });
+
+    expect(result).toBe(0);
+    expect(sessionStore.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  test('closes streams first and rejects when a destroy fails', async () => {
+    const sessionStore = {
+      all: vi.fn((done) => done(null, { stale: { passport: { user: oidc('john') } } })),
+      destroy: vi.fn((_sid, done) => done(new Error('disk full'))),
+    };
+
+    await expect(
+      destroyOtherOidcSessions({
+        username: 'john',
+        providerId: 'oidc.idp',
+        sessionStore,
+        currentSessionId: 'current',
+      }),
+    ).rejects.toThrow('disk full');
+    expect(mockCloseStreams).toHaveBeenCalledWith(['stale']);
+  });
+
+  test('is a no-op when nothing matches', async () => {
+    const sessionStore = {
+      all: vi.fn((done) => done(null, {})),
+      destroy: vi.fn((_sid, done) => done()),
+    };
+    await expect(destroyOtherOidcSessions({ username: 'john', sessionStore })).resolves.toBe(0);
     expect(sessionStore.destroy).not.toHaveBeenCalled();
   });
 });

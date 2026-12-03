@@ -157,6 +157,50 @@ describe('reconcileBasicCredentialFingerprints', () => {
     );
   });
 
+  test('logs and still ends the sessions when the new fingerprint cannot be recorded', async () => {
+    fingerprints.setCredentialFingerprint(
+      SUBJECT,
+      fingerprints.computeCredentialFingerprint('old'),
+    );
+    const write = vi.spyOn(fingerprints, 'setCredentialFingerprint').mockImplementation(() => {
+      throw new Error('read-only');
+    });
+    setProviders(basicProvider('alice', 'hash-2'));
+    await reconcileBasicCredentialFingerprints(store);
+    write.mockRestore();
+
+    expect(totp.getSessionsNotBefore(SUBJECT)).toBeGreaterThan(0);
+    expect(mocks.recordAudit).toHaveBeenCalled();
+    expect(mocks.logError).toHaveBeenCalledWith(expect.stringContaining('read-only'));
+    expect(fingerprints.getCredentialFingerprint(SUBJECT)).toBe(
+      fingerprints.computeCredentialFingerprint('old'),
+    );
+  });
+
+  test('a failing audit write is logged and does not stop the reconcile', async () => {
+    fingerprints.setCredentialFingerprint(
+      SUBJECT,
+      fingerprints.computeCredentialFingerprint('old'),
+    );
+    mocks.recordAudit.mockImplementationOnce(() => {
+      throw new Error('audit down');
+    });
+    setProviders(basicProvider('alice', 'hash-2'));
+    await reconcileBasicCredentialFingerprints(store);
+
+    expect(mocks.logWarn).toHaveBeenCalledWith(expect.stringContaining('audit down'));
+    expect(fingerprints.getCredentialFingerprint(SUBJECT)).toBe(
+      fingerprints.computeCredentialFingerprint('hash-2'),
+    );
+  });
+
+  test('rejects instead of throwing when the registry cannot be read', async () => {
+    mocks.getState.mockImplementation(() => {
+      throw new Error('registry gone');
+    });
+    await expect(reconcileBasicCredentialFingerprints(store)).rejects.toThrow('registry gone');
+  });
+
   test('never prunes the fingerprint of an account that is no longer configured', async () => {
     setProviders(basicProvider('alice', 'hash-1'));
     await reconcileBasicCredentialFingerprints(store);
@@ -259,6 +303,7 @@ describe('revokeOtherSessions', () => {
   });
 
   test('a local session writes the marker, keeps the caller and reports the count', async () => {
+    mocks.destroySubject.mockResolvedValue(3);
     mocks.replaceSession.mockImplementation(
       async (_req: unknown, _principal: unknown, done: (n: number) => void) => {
         done(4);
@@ -270,7 +315,14 @@ describe('revokeOtherSessions', () => {
     await revokeOtherSessions(makeReq(localSession), res as never);
 
     expect(res.statusCode).toBe(200);
-    expect(res.body).toEqual({ revoked: 4 });
+    // Three ended before the replace, one more the replace itself reported.
+    expect(res.body).toEqual({ revoked: 7 });
+    expect(mocks.destroySubject).toHaveBeenCalledWith({
+      subjectId: SUBJECT,
+      username: 'alice',
+      sessionStore: {},
+      currentSessionId: 'sid-1',
+    });
     const marker = totp.getSessionsNotBefore(SUBJECT);
     expect(marker).toBeGreaterThanOrEqual(before);
     const principal = mocks.replaceSession.mock.calls[0][1];
@@ -290,7 +342,7 @@ describe('revokeOtherSessions', () => {
         action: 'auth-sessions-revoked',
         status: 'success',
         actor: 'alice',
-        details: 'reason=user-request; user=alice; sessions=4',
+        details: 'reason=user-request; user=alice; sessions=7',
       }),
     );
   });
@@ -298,9 +350,32 @@ describe('revokeOtherSessions', () => {
   test('answers 500 when the current session cannot be re-established', async () => {
     mocks.replaceSession.mockResolvedValue(false);
     const res = makeRes();
+    mocks.destroySubject.mockResolvedValue(2);
     await revokeOtherSessions(makeReq(localSession), res as never);
     expect(res.statusCode).toBe(500);
-    expect(mocks.recordAudit).not.toHaveBeenCalled();
+    expect(mocks.recordAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'auth-sessions-revoked',
+        status: 'info',
+        actor: 'alice',
+        details: 'reason=user-request; user=alice; sessions=2; current-session-not-kept',
+      }),
+    );
+  });
+
+  test('a failed row delete before the replace is logged and the revocation carries on', async () => {
+    mocks.destroySubject.mockRejectedValue(new Error('disk'));
+    mocks.replaceSession.mockImplementation(
+      async (_req: unknown, _principal: unknown, done: (n: number) => void) => {
+        done(1);
+        return true;
+      },
+    );
+    const res = makeRes();
+    await revokeOtherSessions(makeReq(localSession), res as never);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ revoked: 1 });
+    expect(mocks.logWarn).toHaveBeenCalledWith(expect.stringContaining('disk'));
   });
 
   test('answers 500 when the marker cannot be written', async () => {

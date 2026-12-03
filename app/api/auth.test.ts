@@ -100,6 +100,22 @@ vi.mock('../store/secrets.js', () => ({
   setStoredSessionSecret: vi.fn(),
 }));
 
+const reconcileOverride = vi.hoisted(() => ({
+  fn: undefined as undefined | (() => Promise<void>),
+}));
+vi.mock('./session-revocation.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./session-revocation.js')>();
+  return {
+    ...original,
+    reconcileBasicCredentialFingerprints: (
+      ...args: Parameters<typeof original.reconcileBasicCredentialFingerprints>
+    ) =>
+      reconcileOverride.fn
+        ? reconcileOverride.fn()
+        : original.reconcileBasicCredentialFingerprints(...args),
+  };
+});
+
 vi.mock('../registry', () => ({
   getState: vi.fn(() => ({
     authentication: {},
@@ -1536,6 +1552,17 @@ describe('Auth Router', () => {
       expect(app.use).toHaveBeenCalledWith('session-middleware');
       expect(app.use).toHaveBeenCalledWith(restoreSessionPrincipal);
       expect(auth.isAuthenticationReady()).toBe(true);
+    });
+
+    test('logs a failed credential fingerprint reconcile instead of leaving it unhandled', async () => {
+      reconcileOverride.fn = () => Promise.reject(new Error('reconcile exploded'));
+      try {
+        auth.init(createApp());
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(log.error).toHaveBeenCalledWith(expect.stringContaining('reconcile exploded'));
+      } finally {
+        reconcileOverride.fn = undefined;
+      }
     });
 
     test('should load persisted lockout state only during the first init call', () => {
