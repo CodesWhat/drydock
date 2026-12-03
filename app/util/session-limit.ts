@@ -2,7 +2,7 @@ import { validateSessionUser } from '../api/session-principal.js';
 import { closeStreamsForRevokedSessions } from '../api/session-streams.js';
 import { deserializeSessionUser, readSessionUsername } from '../api/session-user.js';
 
-interface SessionStoreLike {
+export interface SessionStoreLike {
   all?: (callback: (error: unknown, sessions?: unknown) => void) => void;
   get?: (sid: string, callback: (error: unknown, session?: unknown) => void) => void;
   destroy?: (sid: string, callback: (error?: unknown) => void) => void;
@@ -473,6 +473,45 @@ export async function destroyOtherSubjectSessions({
   });
   // Before the deletes: the marker already makes these sessions invalid, so a
   // failing delete must not leave their open streams reading.
+  closeStreamsForRevokedSessions(doomed.map((session) => session.sid));
+  await Promise.all(doomed.map((session) => destroyStoredSession(sessionStore, session.sid)));
+  const index = getCachedUsernameSessionIndex(sessionStore);
+  if (index !== undefined) {
+    removeDestroyedSessionsFromIndex(index, username, doomed);
+  }
+  return doomed.length;
+}
+
+/**
+ * Destroy every other stored session of one OIDC identity: the same username
+ * signed in through the same provider. An OIDC session carries no revocation
+ * marker, so the rows going is the whole revocation, and a failed delete
+ * rejects so the caller can say so rather than claim the sessions are gone.
+ * Streams close first, as for a local subject.
+ */
+export async function destroyOtherOidcSessions({
+  username,
+  providerId,
+  sessionStore,
+  currentSessionId,
+}: {
+  username: string;
+  providerId?: string;
+  sessionStore: SessionStoreLike;
+  currentSessionId?: string;
+}): Promise<number> {
+  const sessions = await listStoredSessions(sessionStore);
+  const doomed = sessions.filter((session) => {
+    if (session.sid === currentSessionId || session.username !== username) {
+      return false;
+    }
+    try {
+      const { identity } = deserializeSessionUser(session.rawUser);
+      return identity?.type === 'oidc' && identity.providerId === providerId;
+    } catch {
+      return false;
+    }
+  });
   closeStreamsForRevokedSessions(doomed.map((session) => session.sid));
   await Promise.all(doomed.map((session) => destroyStoredSession(sessionStore, session.sid)));
   const index = getCachedUsernameSessionIndex(sessionStore);

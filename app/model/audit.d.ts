@@ -41,6 +41,7 @@ export interface AuditEntry {
     | 'hook-label-ignored'
     | 'auto-rollback'
     | 'auth-login'
+    | 'auth-sessions-revoked'
     | 'totp-recovery-used'
     | 'totp-enrollment-started'
     | 'totp-enabled'

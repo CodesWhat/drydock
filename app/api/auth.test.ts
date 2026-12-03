@@ -2142,6 +2142,7 @@ describe('Auth Router', () => {
         username: 'john',
         role: 'admin',
         scopes: ROLE_SCOPES.admin,
+        sessionLogin: true,
       });
       const contractValidation = validateOpenApiJsonResponse({
         path: '/auth/user',
@@ -2225,6 +2226,7 @@ describe('Auth Router', () => {
         role: 'admin',
         scopes: ROLE_SCOPES.admin,
         apiKeyReviewPending: true,
+        sessionLogin: true,
       });
       const contractValidation = validateOpenApiJsonResponse({
         path: '/auth/user',
@@ -2240,7 +2242,27 @@ describe('Auth Router', () => {
         username: 'john',
         role: 'admin',
         scopes: ROLE_SCOPES.admin,
+        sessionLogin: true,
       });
+    });
+
+    test('POST /sessions/revoke-others is registered behind authentication and same-origin', () => {
+      const app = createApp();
+      auth.init(app);
+      const routeIndex = mockRouter.post.mock.calls.findIndex(
+        (c) => c[0] === '/sessions/revoke-others',
+      );
+      expect(routeIndex).toBeGreaterThan(-1);
+      const order = (fn: unknown) =>
+        mockRouter.use.mock.invocationCallOrder[
+          mockRouter.use.mock.calls.findIndex((c) => c[0] === fn)
+        ];
+      expect(order(auth.requireAuthentication)).toBeLessThan(
+        mockRouter.post.mock.invocationCallOrder[routeIndex],
+      );
+      expect(order(requireSameOriginForMutations)).toBeLessThan(
+        mockRouter.post.mock.invocationCallOrder[routeIndex],
+      );
     });
 
     test('POST /api-key-review/acknowledge is registered behind authentication and same-origin', () => {

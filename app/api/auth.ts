@@ -72,6 +72,7 @@ import {
   restoreSessionPrincipal,
   writeSessionPrincipal,
 } from './session-principal.js';
+import { reconcileBasicCredentialFingerprints, revokeOtherSessions } from './session-revocation.js';
 import { SessionStore } from './session-store.js';
 import { cancelLoginChallenge, createLoginChallengeCompletion } from './totp-challenge-routes.js';
 
@@ -224,6 +225,7 @@ function getUser(req: AuthRequest, res: Response): void {
     role?: Role;
     scopes?: readonly string[];
     apiKeyReviewPending?: true;
+    sessionLogin?: true;
   } = {
     username: principal?.username ?? ANONYMOUS_USERNAME,
   };
@@ -235,6 +237,9 @@ function getUser(req: AuthRequest, res: Response): void {
   }
   if (isApiKeyReviewPending(req)) {
     user.apiKeyReviewPending = true;
+  }
+  if (principal?.kind === 'session') {
+    user.sessionLogin = true;
   }
   res.set('Cache-Control', AUTH_USER_CACHE_CONTROL);
   res.set('Pragma', 'no-cache');
@@ -573,6 +578,11 @@ export function init(app: Application): void {
     log.warn('DD_SERVER_COOKIE_SAMESITE=none requires HTTPS; forcing secure session cookie');
   }
 
+  const sessionStore = new SessionStore({
+    // Keep store retention >= longest auth cookie lifespan (remember-me).
+    ttlMs: getCookieMaxAge(REMEMBER_ME_DAYS),
+  });
+
   // Init express session
   sessionMiddleware = session({
     name: SESSION_COOKIE_NAME,
@@ -580,10 +590,7 @@ export function init(app: Application): void {
     // everything else now, so there is exactly one writer and the DR-121
     // mutual-clobber hazard (two independent LokiJS instances autosaving the
     // same file) cannot recur.
-    store: new SessionStore({
-      // Keep store retention >= longest auth cookie lifespan (remember-me).
-      ttlMs: getCookieMaxAge(REMEMBER_ME_DAYS),
-    }),
+    store: sessionStore,
     secret: getSessionSecretKey(),
     resave: false,
     saveUninitialized: false,
@@ -606,6 +613,12 @@ export function init(app: Application): void {
 
   // Register all authentications
   registerAuthenticators(app);
+
+  // A rotated DD_AUTH_BASIC_*_HASH ends that user's sessions. The revocation
+  // markers are written before the first request; row cleanup finishes after.
+  reconcileBasicCredentialFingerprints(sessionStore).catch((error: unknown) => {
+    log.error(`Unable to reconcile Basic credential fingerprints (${getErrorMessage(error)})`);
+  });
 
   const authLimiter = createAuthRateLimiter(identityAwareRateLimitKeyGenerator);
   registerAuthRequestHandling(router, authLimiter);
@@ -633,6 +646,8 @@ export function init(app: Application): void {
   router.get('/user', getUser);
 
   router.post('/api-key-review/acknowledge', acknowledgeApiKeyReview);
+
+  router.post('/sessions/revoke-others', revokeOtherSessions);
 
   router.post('/logout', logout);
 
