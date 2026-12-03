@@ -11,7 +11,7 @@ import type { ApprovedDigest, Container } from '../model/container.js';
 export const CAPABILITY_UPDATE_DIGEST = 'dd:update-digest';
 
 /** `details.reason` Portwing answers (HTTP 409) when the pulled digest is not the approved one. */
-export const APPROVED_DIGEST_MISMATCH_REASON = 'approved-digest-mismatch';
+const APPROVED_DIGEST_MISMATCH_REASON = 'approved-digest-mismatch';
 
 /** Shown when an approval names a digest and the agent cannot hold the install to it. */
 export const AGENT_DIGEST_UNSUPPORTED_MESSAGE =
