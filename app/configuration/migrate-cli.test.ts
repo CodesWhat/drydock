@@ -709,6 +709,45 @@ describe('WUD 9.x migration contract', () => {
     expect(migrated.content).toBe('DD_AUTH_ADMIN_USER=a\nDD_WATCHER_LOCAL_PATHMAPPING_X=b\n');
   });
 
+  test.each(['trigger', 'wud', 'auto'] as const)(
+    'reports a scoped label collision and preserves the input file in %s mode',
+    (source) => {
+      withTempDir((cwd) => {
+        const legacy = source === 'trigger' ? 'dd' : 'wud';
+        const file = path.join(cwd, 'compose.yaml');
+        const input = [
+          'labels:',
+          `  ${legacy}.trigger.include: docker.local,slack.ops`,
+          '  "dd.notification.include": smtp.mail',
+        ].join('\n');
+        fs.writeFileSync(file, input);
+        const { io, err } = createIoCollector();
+        const result = runConfigMigrateCommandIfRequested(
+          ['config', 'migrate', '--source', source, '--file', 'compose.yaml'],
+          { cwd, io },
+        );
+        expect(result).toBe(1);
+        expect(err.join('\n')).toContain('dd.notification.include');
+        expect(fs.readFileSync(file, 'utf8')).toBe(input);
+      });
+    },
+  );
+
+  test('allows the same scoped label in different mappings', () => {
+    const input = [
+      'services:',
+      '  first:',
+      '    labels:',
+      '      dd.notification.include: smtp.mail',
+      '  second:',
+      '    labels:',
+      '      dd.trigger.include: slack.ops',
+    ].join('\n');
+    expect(migrateLegacyConfigContent(input, 'trigger').content).toBe(
+      input.replace('dd.trigger.include', 'dd.notification.include'),
+    );
+  });
+
   test('splits a mixed include value into two label lines keeping indent, marker and quoting', () => {
     const migrated = wud(
       '    labels:\n      - wud.trigger.include=docker.update:major,slack.notify:minor,gitlabci.build\n',

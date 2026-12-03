@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isScalar, parseAllDocuments, visit } from 'yaml';
 import { resolveConfiguredPathWithinBase } from '../runtime/paths.js';
 import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
 
@@ -256,7 +257,7 @@ function splitTriggerLabelValue(body: string): TriggerLabelEntries | undefined {
 
 const LABEL_VALUE_BODY_PATTERN = /^[^"'$\\{}[\]>|]*$/;
 
-function migrateTriggerLabels(
+function rewriteTriggerLabels(
   content: string,
   source: 'wud' | 'dd',
 ): { content: string; labelReplacements: number } {
@@ -267,7 +268,7 @@ function migrateTriggerLabels(
     if (text.length === 0) {
       return text;
     }
-    const nested = migrateTriggerLabels(text, source);
+    const nested = rewriteTriggerLabels(text, source);
     labelReplacements += nested.labelReplacements;
     return nested.content;
   };
@@ -338,6 +339,31 @@ function migrateTriggerLabels(
     },
   );
   return { content: output, labelReplacements };
+}
+
+function migrateTriggerLabels(content: string, source: 'wud' | 'dd') {
+  const migrated = rewriteTriggerLabels(content, source);
+  if (migrated.labelReplacements > 0) {
+    for (const doc of parseAllDocuments(migrated.content, { uniqueKeys: false })) {
+      visit(doc, {
+        Map(_key, map) {
+          const seen = new Set<string>();
+          for (const { key } of map.items) {
+            if (!isScalar(key) || typeof key.value !== 'string') continue;
+            const label = key.value;
+            if (!/^dd\.(?:action|notification)\.(?:include|exclude)$/.test(label)) continue;
+            if (seen.has(label)) {
+              throw new Error(
+                `Migration would duplicate ${label}. Reconcile the labels in this mapping before migrating.`,
+              );
+            }
+            seen.add(label);
+          }
+        },
+      });
+    }
+  }
+  return migrated;
 }
 
 function migrateWudLegacyConfigContent(content: string): MigrationResult {
@@ -711,7 +737,15 @@ function processCandidate(
     }
 
     const originalContent = readResult.content;
-    const migrated = migrateLegacyConfigContent(originalContent, migrateOptions.source);
+    let migrated: MigrationResult;
+    try {
+      migrated = migrateLegacyConfigContent(originalContent, migrateOptions.source);
+    } catch (error) {
+      return {
+        kind: 'error',
+        error: `Failed to migrate "${candidate}": ${formatCliErrorMessage(error)}`,
+      };
+    }
 
     if (migrated.content === originalContent) {
       io.out(`UNCHANGED ${candidate}`);
