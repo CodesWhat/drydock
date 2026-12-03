@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- `config migrate --source wud` (and `auto`) no longer writes `DD_TRIGGER_*` for `WUD_TRIGGER_*`, which startup rejects. Trigger env vars now land under `DD_ACTION_*` for `docker`, `dockercompose`, `portainer` and `command` and `DD_NOTIFICATION_*` for every other provider, and `--source trigger` does the same instead of sending everything to `DD_ACTION_*`. `wud.trigger.include` / `wud.trigger.exclude` (and `dd.trigger.*`) are split into `dd.action.*` and `dd.notification.*` labels, keeping thresholds; an entry with no provider type is copied to both. The WUD 9.x renames `GITHUBACTIONS` to `GITHUBDISPATCH`, `GITLABCI` to `GITLABPIPELINE` and the OIDC options `RWGROUP`, `ROGROUP`, `GROUPSCLAIM` and `IDTOKENSIGNEDRESPONSEALG` are applied. A second run changes nothing. The FAQ lists the WUD names that have no Drydock equivalent.
+
 ## [1.9.0-rc.5] - 2026-12-03
 
 ### Security
@@ -38,7 +42,6 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
-- `config migrate --source wud` (and `auto`) no longer writes `DD_TRIGGER_*` for `WUD_TRIGGER_*`, which startup rejects. Trigger env vars now land under `DD_ACTION_*` for `docker`, `dockercompose`, `portainer` and `command` and `DD_NOTIFICATION_*` for every other provider, and `--source trigger` does the same instead of sending everything to `DD_ACTION_*`. `wud.trigger.include` / `wud.trigger.exclude` (and `dd.trigger.*`) are split into `dd.action.*` and `dd.notification.*` labels, keeping thresholds; an entry with no provider type is copied to both. The WUD 9.x renames `GITHUBACTIONS` to `GITHUBDISPATCH`, `GITLABCI` to `GITLABPIPELINE` and the OIDC options `RWGROUP`, `ROGROUP`, `GROUPSCLAIM` and `IDTOKENSIGNEDRESPONSEALG` are applied. A second run changes nothing. The FAQ lists the WUD names that have no Drydock equivalent.
 - Registering about six or more triggers no longer prints a false `MaxListenersExceededWarning` for `dd:container-removed`; the legacy event bus now warns instead on a handler registered twice and on a channel that grows past 100 listeners. After a Docker event stream reconnect the watcher replays the gap with `since` (dropping the boundary duplicate), and schedules one debounced reconcile scan only when replay can't be trusted: more than one reconnect attempt or a rejected `since`. A clean first-try reconnect triggers no scan, including on a quiet host behind a proxy that times out idle streams. An event interrupted by a stream drop is replayed on the next connection.
 - Fifteen registry and trigger pages in the current docs still pinned `codeswhat/drydock:1.9.0-rc.1` in their Compose and `docker run` examples. They now use the current release candidate, and the docs identity test fails on any other `drydock:<version>-rc.<n>` image pin in `content/docs/current/`.
 - Dashboard grid: a dragged widget now lands where you drop it. Dropping one widget on an equal-size one swaps them and nothing else moves, a larger widget dropped on a smaller one pushes down only what it lands on, and resizing keeps the widget's position. Hidden widgets no longer take part in packing, hiding a widget closes a row band it leaves empty, and showing one puts it in the first free row without moving the rest, on every screen size. A saved layout still renders as saved until you change it.
