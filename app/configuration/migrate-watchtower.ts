@@ -1,0 +1,143 @@
+/**
+ * Watchtower to drydock config migration.
+ *
+ * Only labels with a true drydock equal are rewritten. Everything else is left
+ * byte-for-byte and reported as a plain sentence so the user knows what still
+ * needs manual work. `WATCHTOWER_*` environment variables belong to the
+ * watchtower service drydock replaces, so they are reported, never rewritten.
+ */
+
+export const WATCHTOWER_LABEL_PREFIX = 'com.centurylinklabs.watchtower.';
+
+export const WATCHTOWER_LABEL_MAPPINGS = [
+  [`${WATCHTOWER_LABEL_PREFIX}enable`, 'dd.watch'],
+  [`${WATCHTOWER_LABEL_PREFIX}depends-on`, 'dd.depends_on'],
+] as const;
+
+const GUIDE = '/docs/guides/migrating-from-watchtower';
+const HOOKS_DOCS = '/docs/configuration/hooks';
+
+export interface WatchtowerMigrationResult {
+  content: string;
+  envReplacements: number;
+  labelReplacements: number;
+  notes: string[];
+  /** Notes that need manual work (as opposed to advisory notes on converted labels). */
+  manualItems: number;
+  convertedItems: number;
+}
+
+const LABEL_OR_ENV_PATTERN =
+  /(?<![A-Za-z0-9_.-])(?:com\.centurylinklabs\.watchtower\.([A-Za-z0-9_.-]*[A-Za-z0-9_])|(WATCHTOWER_[A-Z0-9_]*[A-Z0-9]))(?![A-Za-z0-9_])/g;
+
+const INLINE_VALUE_PATTERN =
+  /^([ \t]*[=:][ \t]*)(?:(["'])([^"'\r\n]*)|([^\s"',]+(?:[ \t]*,[ \t]*[^\s"',]+)*))/;
+
+function normalizeDependsOnValue(rawValue: string): string {
+  const [, leading = '', body = '', trailing = ''] = /^(\s*)(.*?)(\s*)$/s.exec(rawValue) ?? [];
+  const names = body.split(',').map((name) => name.trim().replace(/^\/+/, ''));
+  return `${leading}${names.join(',')}${trailing}`;
+}
+
+function labelNote(key: string): { note: string; manual: boolean } {
+  if (key === 'depends-on') {
+    return {
+      manual: false,
+      note: 'com.centurylinklabs.watchtower.depends-on was converted to dd.depends_on. Watchtower restarted dependents, while drydock updates them by default; set dd.depends_on.action=restart on the dependency to keep the restart behavior.',
+    };
+  }
+  if (key === 'monitor-only') {
+    return {
+      manual: true,
+      note: `com.centurylinklabs.watchtower.monitor-only has no single drydock label, so it was left as is. To keep a container watch-only, leave it out of dd.action.auto and dd.action.include when the action runs with AUTO=onauto or oninclude, or set dd.action.exclude=<your action>. See ${GUIDE}.`,
+    };
+  }
+  if (key === 'scope') {
+    return {
+      manual: true,
+      note: `com.centurylinklabs.watchtower.scope has no equal because drydock has no instance scopes. Turn off watch-by-default and label containers with dd.watch=true, or run a dedicated watcher. See ${GUIDE}.`,
+    };
+  }
+  if (key.startsWith('lifecycle') || /(^|[.-])timeout$/.test(key)) {
+    return {
+      manual: true,
+      note: `com.centurylinklabs.watchtower.${key} has no equal. Watchtower ran lifecycle commands inside the target container, while dd.hook.pre and dd.hook.post run inside the drydock container, are off unless DD_HOOKS_ENABLED=true, and are checked against a command allowlist. See ${HOOKS_DOCS}.`,
+    };
+  }
+  return {
+    manual: true,
+    note: `com.centurylinklabs.watchtower.${key} has no drydock equal and was left as is. See ${GUIDE}.`,
+  };
+}
+
+function envNote(name: string): string {
+  return `${name} has no drydock rewrite because it configures the watchtower service that drydock replaces. See ${GUIDE} for the matching DD_WATCHER_*, DD_ACTION_* and DD_NOTIFICATION_* settings.`;
+}
+
+export function migrateWatchtowerConfigContent(content: string): WatchtowerMigrationResult {
+  const notes: string[] = [];
+  const seen = new Set<string>();
+  let manualItems = 0;
+  let labelReplacements = 0;
+  let output = '';
+  let cursor = 0;
+
+  const addNote = (id: string, note: string, manual: boolean) => {
+    if (seen.has(id)) {
+      return;
+    }
+    seen.add(id);
+    notes.push(note);
+    if (manual) {
+      manualItems += 1;
+    }
+  };
+
+  for (const match of content.matchAll(LABEL_OR_ENV_PATTERN)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    const labelKey = match[1];
+    const envName = match[2];
+
+    if (envName) {
+      addNote(envName, envNote(envName), true);
+      continue;
+    }
+
+    if (labelKey === 'enable') {
+      output += `${content.slice(cursor, start)}dd.watch`;
+      cursor = end;
+      labelReplacements += 1;
+      continue;
+    }
+
+    if (labelKey === 'depends-on') {
+      output += `${content.slice(cursor, start)}dd.depends_on`;
+      cursor = end;
+      labelReplacements += 1;
+      const valueMatch = INLINE_VALUE_PATTERN.exec(content.slice(end));
+      if (valueMatch) {
+        const [whole, separator, quote = '', quotedValue, bareValue] = valueMatch;
+        output += `${separator}${quote}${normalizeDependsOnValue(quotedValue ?? bareValue)}`;
+        cursor = end + whole.length;
+      }
+      const { note } = labelNote(labelKey);
+      addNote(`label:${labelKey}`, note, false);
+      continue;
+    }
+
+    const { note, manual } = labelNote(labelKey);
+    addNote(`label:${labelKey}`, note, manual);
+  }
+
+  output += content.slice(cursor);
+
+  return {
+    content: output,
+    envReplacements: 0,
+    labelReplacements,
+    notes,
+    manualItems,
+    convertedItems: labelReplacements,
+  };
+}
