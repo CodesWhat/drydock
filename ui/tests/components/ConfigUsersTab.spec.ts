@@ -170,6 +170,31 @@ describe('ConfigUsersTab creation', () => {
     expect(wrapper.find('[data-testid="user-form-username"]').exists()).toBe(false);
   });
 
+  it.each(['success', 'error'])(
+    'keeps the refreshed list after a late initial %s',
+    async (result) => {
+      const initial = Promise.withResolvers<Awaited<ReturnType<typeof listUsers>>>();
+      vi.mocked(listUsers)
+        .mockReturnValueOnce(initial.promise)
+        .mockResolvedValueOnce([user()] as never);
+      vi.mocked(createUser).mockResolvedValueOnce(user() as never);
+      const wrapper = await openForm();
+      await fill(wrapper, 'alice', 'correct horse 12');
+      await buttonByText(wrapper, 'Create').trigger('click');
+      await flushPromises();
+      expect(rowAt(wrapper).text()).toContain('alice');
+
+      if (result === 'success') {
+        initial.resolve([]);
+      } else {
+        initial.reject(new Error('stale load error'));
+      }
+      await flushPromises();
+      expect(rowAt(wrapper).text()).toContain('alice');
+      expect(wrapper.text()).not.toContain('stale load error');
+    },
+  );
+
   it('keeps the next draft when an earlier create request completes', async () => {
     const pending = Promise.withResolvers<Awaited<ReturnType<typeof createUser>>>();
     vi.mocked(createUser).mockReturnValueOnce(pending.promise);

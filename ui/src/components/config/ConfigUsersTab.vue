@@ -175,31 +175,27 @@ function describeError(e: unknown, fallback: string): string {
   return errorMessage(e, fallback);
 }
 
-async function load() {
+function load() {
   loading.value = true;
-  loadError.value = '';
-  try {
-    users.value = await listUsers();
-  } catch (e: unknown) {
-    users.value = [];
-    loadError.value = describeError(e, t('usersTab.errors.load'));
-  } finally {
-    loading.value = false;
-  }
+  return refetch();
 }
 
-/** Reload without flashing the loading state over a table that is already showing. */
 async function refetch() {
-  loadError.value = '';
   const requestId = ++refetchSeq;
+  loadError.value = '';
   try {
     const next = await listUsers();
-    // An older response landing after a newer request started would show stale rows.
     if (requestId === refetchSeq) {
       users.value = next;
     }
   } catch (e: unknown) {
-    loadError.value = describeError(e, t('usersTab.errors.load'));
+    if (requestId === refetchSeq) {
+      loadError.value = describeError(e, t('usersTab.errors.load'));
+    }
+  } finally {
+    if (requestId === refetchSeq) {
+      loading.value = false;
+    }
   }
 }
 
