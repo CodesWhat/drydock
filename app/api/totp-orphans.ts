@@ -45,8 +45,13 @@ class OrphanedFactorError extends Error {
 
 /** Factors whose subject no registered authenticator signs in. Reads the store, so it throws when the store cannot answer. */
 export function listOrphanedFactors(): TotpFactorRecord[] {
-  const live = new Set(getAuthenticators().map((authenticator) => authenticator.localSubjectId));
-  return listFactors().filter((factor) => !live.has(factor.subjectId));
+  const authenticators = getAuthenticators();
+  const live = new Set(authenticators.map((authenticator) => authenticator.localSubjectId));
+  return listFactors().filter(
+    (factor) =>
+      !live.has(factor.subjectId) &&
+      !authenticators.some((authenticator) => authenticator.ownsLocalSubject?.(factor.subjectId)),
+  );
 }
 
 /**

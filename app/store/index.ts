@@ -24,6 +24,7 @@ import * as audit from './audit.js';
 import * as backup from './backup.js';
 import * as channelDigestHistory from './channel-digest-history.js';
 import * as container from './container.js';
+import * as credentialFingerprint from './credential-fingerprint.js';
 import * as groupPolicy from './group-policy.js';
 import * as labelOverride from './label-override.js';
 import * as mqttHass from './mqtt-hass.js';
@@ -40,6 +41,7 @@ import * as uiPreferences from './ui-preferences.js';
 import * as updateLifecycleCacheStore from './update-lifecycle-cache.js';
 import * as updateOperation from './update-operation.js';
 import * as updatePolicyRetentionCacheStore from './update-policy-retention-cache.js';
+import * as users from './users.js';
 
 // Store Configuration Schema
 const configurationSchema = joi.object().keys({
@@ -238,6 +240,7 @@ function redactStoredRegistryUrlCredentials(): void {
 
 function createCollections(): void {
   agentEnrollmentCodes.createCollections(sqliteDb as Database);
+  users.createCollections(sqliteDb as Database);
   agentKeys.createCollections(sqliteDb as Database);
   apiKey.createCollections(sqliteDb as Database);
   app.createCollections(sqliteDb as Database);
@@ -274,6 +277,7 @@ function createCollections(): void {
   updateOperation.createCollections(sqliteDb as Database);
   // roadmap 7-STORE slice 10 — MQTT identity cut one-shot marker.
   mqttHass.createCollections(sqliteDb as Database);
+  credentialFingerprint.createCollections(sqliteDb as Database);
   app.completeStartupInitialization();
   // Spec 7.3: after every collection and any first-start import, heal group-policy
   // snapshots a crash or a downgrade left stale. A no-op with zero policies.

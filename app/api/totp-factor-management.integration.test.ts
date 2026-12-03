@@ -2128,6 +2128,9 @@ describe('TOTP slice 4: factor-management API', () => {
       const enrolled = enroll();
       const cookie = await loginCookieWithCode(h, enrolled);
 
+      const otherSession = await plant(h, localSessionUser('totp', 1));
+      expect(await protectedStatus(h, otherSession)).toBe(200);
+
       const reveal = await revealEnrollment(h, cookie, { code: code(enrolled.seed, 1) });
       expect(reveal.replacesFactor).toBe(true);
       expect((await factorStatus(h, cookie)).body.pendingEnrollment).toMatchObject({
@@ -2149,6 +2152,7 @@ describe('TOTP slice 4: factor-management API', () => {
       expect(totpStore.getSubjectVersion(SUBJECT_ID)).toBe(2);
       expect(await protectedStatus(h, cookie)).toBe(401);
       expect(await protectedStatus(h, cookieOf(confirm))).toBe(200);
+      expect(await protectedStatus(h, otherSession)).toBe(401);
 
       const login = await loginPassword(h);
       const { challenge } = (await login.json()) as { challenge: { id: string } };

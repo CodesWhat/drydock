@@ -40,6 +40,8 @@
  */
 import express, { type NextFunction, type Request, type Response } from 'express';
 import nocache from 'nocache';
+import { getAgent } from '../agent/manager.js';
+import { AGENT_DIGEST_UNSUPPORTED_MESSAGE } from '../agent/portwing-update-digest.js';
 import { announceApprovalEvent } from '../approvals/events.js';
 import type { ActionPolicyTrigger } from '../model/action-policy.js';
 import {
@@ -523,8 +525,7 @@ function resolveApprovedDigest(
   return isImmutableDigest(indexDigest) ? { digest, indexDigest } : { digest };
 }
 
-const AGENT_DIGEST_BOUND_APPROVAL_MESSAGE =
-  'This approval names an image digest, and an update on a remote agent cannot be held to one yet, so it was not dispatched.';
+const AGENT_DIGEST_BOUND_APPROVAL_MESSAGE = AGENT_DIGEST_UNSUPPORTED_MESSAGE;
 
 function isFailure(value: ReservedApproval | DecisionFailure): value is DecisionFailure {
   return 'statusCode' in value;
@@ -630,11 +631,21 @@ async function approveOne(
 
   const approvedDigest = resolveApprovedDigest(reserved.previous, reserved.container);
   if (approvedDigest && reserved.container.agent) {
-    // The remote update payload carries no digest and the agent rebuilds the container from
-    // its own store, so the pull there would follow the mutable tag with nothing holding the
-    // install to the digest that was approved. Refuse rather than degrade silently.
-    restoreApproval(reserved.previous);
-    return failure(409, AGENT_DIGEST_BOUND_APPROVAL_MESSAGE);
+    // A watcher with controller Docker transport is updated by the controller's own Docker
+    // trigger, which holds the install to the digest over the Docker API bridge. Otherwise the
+    // agent rebuilds the container from its own store, and unless it advertises
+    // `dd:update-digest` its pull would follow the mutable tag. An unknown or disconnected agent
+    // cannot be asked either. Stays fail-closed: a remote trigger still refuses in
+    // runRemoteTrigger when the agent cannot bind. Refuse rather than degrade silently.
+    const agent = getAgent(reserved.container.agent);
+    const canBind =
+      agent?.isConnected &&
+      (agent.supportsUpdateDigest ||
+        agent.hasControllerDockerTransport(reserved.container.watcher));
+    if (!canBind) {
+      restoreApproval(reserved.previous);
+      return failure(409, AGENT_DIGEST_BOUND_APPROVAL_MESSAGE);
+    }
   }
   const outcome = await dispatchManualContainerUpdate(reserved.container, { approvedDigest });
   if (outcome.kind === 'rejected') {

@@ -54,11 +54,37 @@ describe('DashboardGrid', () => {
     const emitted = wrapper.emitted('update:layout');
     const updatedLayout = emitted?.at(-1)?.[0] as Array<{ i: string }> | undefined;
     expect(updatedLayout?.map((item) => item.i)).toEqual([
-      'stat-security',
       'stat-registries',
+      'stat-security',
       'stat-containers',
     ]);
     expect(wrapper.findAll('.dd-grid-resizer')).toHaveLength(3);
+  });
+
+  it('passes hidden widget ids through so hidden widgets never move on a drop', async () => {
+    const dataTransfer = {
+      effectAllowed: '',
+      dropEffect: '',
+      setData: vi.fn(),
+      getData: vi.fn(() => 'stat-containers'),
+    };
+    const hiddenLayout = [
+      ...layout.map((item) => ({ ...item })),
+      { i: 'stat-images', x: 0, y: 3, w: 3, h: 3 },
+    ];
+    const wrapper = mountGrid({ layout: hiddenLayout, hiddenItems: ['stat-images'] });
+    const cells = wrapper.findAll('.dd-grid-item');
+    await cells[0]!.get('.drag-handle').trigger('pointerdown');
+    await cells[0]!.trigger('dragstart', { dataTransfer });
+    await cells[2]!.trigger('drop', { dataTransfer });
+
+    const updated = wrapper.emitted('update:layout')?.at(-1)?.[0] as Array<{
+      i: string;
+      x: number;
+      y: number;
+    }>;
+    expect(updated.at(-1)).toMatchObject({ i: 'stat-images', x: 0, y: 3 });
+    expect(updated.find((item) => item.i === 'stat-containers')).toMatchObject({ x: 6, y: 0 });
   });
 
   it('supports touch-pointer reordering for mobile dashboards', async () => {
@@ -99,10 +125,43 @@ describe('DashboardGrid', () => {
       | Array<{ i: string }>
       | undefined;
     expect(updatedLayout?.map((item) => item.i)).toEqual([
-      'stat-security',
       'stat-registries',
+      'stat-security',
       'stat-containers',
     ]);
+  });
+
+  it('leaves a hidden widget unchanged on a touch drop', async () => {
+    const hiddenLayout = [
+      ...layout.map((item) => ({ ...item })),
+      { i: 'stat-images', x: 0, y: 3, w: 3, h: 3 },
+    ];
+    const wrapper = mountGrid({
+      layout: hiddenLayout,
+      hiddenItems: ['stat-images'],
+      breakpoints: { xxs: 0, lg: 1024 },
+    });
+    const cells = wrapper.findAll('.dd-grid-item');
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      value: vi.fn(() => cells[2]!.element),
+    });
+    const touch = { pointerId: 9, pointerType: 'touch' };
+
+    cells[0]!
+      .get('.drag-handle')
+      .element.dispatchEvent(pointerEvent('pointerdown', { ...touch, clientX: 10, clientY: 10 }));
+    window.dispatchEvent(pointerEvent('pointermove', { ...touch, clientX: 200, clientY: 10 }));
+    window.dispatchEvent(pointerEvent('pointerup', { ...touch, clientX: 200, clientY: 10 }));
+    await wrapper.vm.$nextTick();
+
+    const updated = wrapper.emitted('update:layout')?.at(-1)?.[0] as Array<{
+      i: string;
+      x: number;
+      y: number;
+    }>;
+    expect(updated.find((item) => item.i === 'stat-images')).toMatchObject({ x: 0, y: 3 });
+    expect(updated.find((item) => item.i === 'stat-containers')).toMatchObject({ x: 6, y: 0 });
   });
 
   it('keeps the first touch drag active when a second pointer presses another handle', async () => {
@@ -145,8 +204,8 @@ describe('DashboardGrid', () => {
       | Array<{ i: string }>
       | undefined;
     expect(updatedLayout?.map((item) => item.i)).toEqual([
-      'stat-security',
       'stat-registries',
+      'stat-security',
       'stat-containers',
     ]);
   });
@@ -274,6 +333,43 @@ describe('DashboardGrid', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('leaves a hidden widget unchanged on resize', async () => {
+    const hiddenLayout = [
+      ...layout.map((item) => ({ ...item })),
+      { i: 'stat-images', x: 0, y: 3, w: 3, h: 3 },
+    ];
+    const wrapper = mountGrid({ layout: hiddenLayout, hiddenItems: ['stat-images'] });
+    vi.spyOn(wrapper.get('.dd-dashboard-grid').element, 'getBoundingClientRect').mockReturnValue({
+      width: 1200,
+    } as DOMRect);
+    const resizers = wrapper.findAll('.dd-grid-resizer');
+
+    vi.useFakeTimers();
+    try {
+      vi.advanceTimersByTime(1);
+      resizers[0]!.element.dispatchEvent(pointerEvent('pointerdown', { clientX: 0, clientY: 0 }));
+      window.dispatchEvent(pointerEvent('pointermove', { clientX: 300, clientY: 120 }));
+      window.dispatchEvent(pointerEvent('pointerup', {}));
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const updated = wrapper.emitted('update:layout')?.at(-1)?.[0] as Array<{
+      i: string;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+    }>;
+    expect(updated.find((item) => item.i === 'stat-images')).toMatchObject({
+      x: 0,
+      y: 3,
+      w: 3,
+      h: 3,
+    });
+    expect(updated.find((item) => item.i === 'stat-containers')!.w).toBeGreaterThan(3);
   });
 
   it('observes container breakpoint changes and disconnects cleanly', async () => {

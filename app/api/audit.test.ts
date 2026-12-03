@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { ddEnvVars } from '../configuration/index.js';
 import { createMockRequest, createMockResponse } from '../test/helpers.js';
 
 const { mockRouter, mockGetAuditEntries } = vi.hoisted(() => ({
@@ -574,7 +575,7 @@ describe('Audit Router actor filter', () => {
 describe('Audit Router date range and retention', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.unstubAllEnvs();
+    delete ddEnvVars.DD_AUDIT_RETENTION_DAYS;
     mockGetAuditEntries.mockReturnValue({ entries: [], total: 0 });
   });
 
@@ -614,7 +615,7 @@ describe('Audit Router date range and retention', () => {
   });
 
   test('reports the configured retention window with the list', () => {
-    vi.stubEnv('DD_AUDIT_RETENTION_DAYS', '90');
+    ddEnvVars.DD_AUDIT_RETENTION_DAYS = '90';
     const res = createMockResponse();
     handlerFor('/')(createMockRequest({ query: {} }), res);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ retentionDays: 90 }));

@@ -14,7 +14,7 @@ export const agents = [
     host: '192.168.1.50',
     port: 3001,
     connected: true,
-    version: '1.9.0-rc.4',
+    version: '1.9.0-rc.5',
     os: 'linux',
     arch: 'amd64',
     cpus: 4,

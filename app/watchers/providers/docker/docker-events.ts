@@ -220,8 +220,54 @@ export function shouldAttemptBufferedPayloadParse(buffer: string) {
   return bufferedPayload !== '' && bufferedPayload.startsWith('{') && bufferedPayload.endsWith('}');
 }
 
-export function getDockerEventsOptions(): Dockerode.GetEventsOptions {
+export interface DockerEventTimestamp {
+  /** Daemon event time in nanoseconds when the daemon reported `timeNano`. */
+  nano?: bigint;
+  /** Daemon event time in whole seconds. */
+  seconds: number;
+}
+
+/**
+ * Read the daemon's own timestamp off an event (never the local clock, remote
+ * hosts skew). `timeNano` wins over `time` when present.
+ */
+export function getDockerEventTimestamp(dockerEvent: unknown): DockerEventTimestamp | undefined {
+  if (!dockerEvent || typeof dockerEvent !== 'object') {
+    return undefined;
+  }
+  const { timeNano, time } = dockerEvent as { timeNano?: unknown; time?: unknown };
+  if (typeof timeNano === 'number' || typeof timeNano === 'string') {
+    try {
+      const nano = BigInt(timeNano);
+      if (nano > 0n) {
+        return { nano, seconds: Number(nano / 1_000_000_000n) };
+      }
+    } catch {
+      // fall through to `time`
+    }
+  }
+  if (typeof time === 'number' && Number.isFinite(time) && time > 0) {
+    return { seconds: Math.trunc(time) };
+  }
+  return undefined;
+}
+
+/**
+ * The `since` value for a reconnect: seconds, with the nanosecond fraction as a
+ * string when `timeNano` is known. Docker treats `since` as inclusive.
+ */
+export function formatDockerEventsSince(timestamp: DockerEventTimestamp): number | string {
+  if (timestamp.nano === undefined) {
+    return timestamp.seconds;
+  }
+  const fraction = (timestamp.nano % 1_000_000_000n).toString().padStart(9, '0');
+  return `${timestamp.nano / 1_000_000_000n}.${fraction}`;
+}
+
+export function getDockerEventsOptions(since?: number | string): Dockerode.GetEventsOptions {
   return {
+    // dockerode types `since` as number, but the daemon accepts "sec.nanos" strings.
+    ...(since === undefined ? {} : { since: since as number }),
     filters: {
       type: ['container'],
       event: [...DOCKER_CONTAINER_EVENT_TYPES],

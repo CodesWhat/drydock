@@ -189,6 +189,24 @@ export const authPaths = {
       },
     },
   },
+  '/auth/sessions/revoke-others': {
+    post: {
+      tags: ['Authentication', 'Actions'],
+      summary: 'Sign out every other session of the caller',
+      description:
+        'Keeps the calling session signed in and ends every other session of the same person. Session-only: an API key or an Authorization header is refused. For a local (Basic) account the other sessions stop working at once, even if deleting one of the stored rows fails. Audited as auth-sessions-revoked.',
+      operationId: 'revokeOtherSessions',
+      responses: {
+        200: jsonResponse('Other sessions ended', {
+          $ref: '#/components/schemas/SessionsRevoked',
+        }),
+        400: errorResponse('Anonymous access has no session to keep'),
+        401: errorResponse('Authentication required'),
+        403: errorResponse('Not a signed-in session, or a cross-site request'),
+        500: errorResponse('Unable to sign out the other sessions'),
+      },
+    },
+  },
   '/auth/logout': {
     post: {
       tags: ['Authentication', 'Actions'],

@@ -475,6 +475,31 @@ describe('Auth Service', () => {
     });
   });
 
+  describe('revokeOtherSessions', () => {
+    it('posts to the revoke route and returns the count', async () => {
+      const { revokeOtherSessions } = await loadAuthService();
+      fetchMock.mockResolvedValue({ ok: true, json: async () => ({ revoked: 2 }) });
+
+      await expect(revokeOtherSessions()).resolves.toBe(2);
+      expect(fetchMock).toHaveBeenCalledWith('/auth/sessions/revoke-others', {
+        method: 'POST',
+        credentials: 'include',
+      });
+    });
+
+    it('reads a missing count as zero', async () => {
+      const { revokeOtherSessions } = await loadAuthService();
+      fetchMock.mockResolvedValue({ ok: true, json: async () => ({}) });
+      await expect(revokeOtherSessions()).resolves.toBe(0);
+    });
+
+    it('throws with the status when refused', async () => {
+      const { revokeOtherSessions } = await loadAuthService();
+      fetchMock.mockResolvedValue({ ok: false, status: 403 });
+      await expect(revokeOtherSessions()).rejects.toMatchObject({ status: 403 });
+    });
+  });
+
   describe('logout', () => {
     it('logs out user successfully', async () => {
       const { logout } = await loadAuthService();

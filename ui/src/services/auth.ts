@@ -9,6 +9,8 @@ interface CurrentUser {
   username: string;
   /** True while a recovery-code sign-in still owes an API key review. */
   apiKeyReviewPending?: boolean;
+  /** True when the caller holds a session cookie, not an API key or a header. */
+  sessionLogin?: boolean;
 }
 
 interface LoginChallenge {
@@ -256,6 +258,25 @@ async function acknowledgeApiKeyReview(): Promise<void> {
 }
 
 /**
+ * Sign out every other session of the caller; the current one stays.
+ * @returns the number of sessions that were ended
+ */
+async function revokeOtherSessions(): Promise<number> {
+  const response = await fetch('/auth/sessions/revoke-others', {
+    method: 'POST',
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    throw new AuthRequestError(
+      `Unable to sign out other sessions (${response.status})`,
+      response.status,
+    );
+  }
+  const body = (await response.json()) as { revoked?: unknown };
+  return typeof body.revoked === 'number' ? body.revoked : 0;
+}
+
+/**
  * Logout current user.
  * @returns {Promise<unknown>}
  */
@@ -282,5 +303,6 @@ export {
   getUser,
   loginBasic,
   logout,
+  revokeOtherSessions,
   setRememberMe,
 };

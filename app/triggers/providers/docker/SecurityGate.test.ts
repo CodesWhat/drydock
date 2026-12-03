@@ -778,6 +778,7 @@ describe('SecurityGate', () => {
     expect(verifyImageSignature).toHaveBeenCalledWith({
       image: hybridImage,
       auth: expect.any(Object),
+      cosign: expect.any(Object),
     });
   });
 
@@ -2349,5 +2350,152 @@ describe('SecurityGate', () => {
       expect(verifySpy).toHaveBeenCalledTimes(1);
       expect(scanSpy).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('per-container cosign trust policy', () => {
+  const verifyConfiguration = {
+    enabled: true,
+    scanner: 'trivy',
+    signature: {
+      verify: true,
+      cosign: { key: '', identity: 'global@example.com', issuer: '' },
+    },
+    sbom: { enabled: false, formats: ['spdx-json'] },
+  };
+  const policySettings = {
+    identityRegexp: '',
+    issuerRegexp: '',
+    unconfigured: 'verify' as const,
+    keysDir: '',
+  };
+
+  function createPolicyHarness(
+    decision: unknown,
+    securityConfiguration: Record<string, unknown> = verifyConfiguration,
+  ) {
+    const resolveCosignPolicy = vi.fn().mockResolvedValue(decision);
+    const readRunningImageLabels = vi.fn().mockResolvedValue({ image: 'label' });
+    const harness = createGateHarness({
+      securityConfiguration,
+      resolveCosignPolicy,
+      getCosignTrustPolicyConfiguration: () => policySettings,
+      readRunningImageLabels,
+    });
+    return { ...harness, resolveCosignPolicy, readRunningImageLabels };
+  }
+
+  test('verifies against the resolved material and logs warnings', async () => {
+    const material = {
+      key: '',
+      identity: 'ci@acme.example',
+      identityRegexp: '',
+      issuer: '',
+      issuerRegexp: '',
+    };
+    const harness = createPolicyHarness({ action: 'verify', material, warnings: ['careful'] });
+    const container = createContainer({
+      labels: { 'dd.security.cosign.identity': 'ci@acme.example' },
+    });
+    const log = createLog();
+
+    await harness.gate.maybeVerifyImageSignatureForUpdate(
+      createContext(),
+      container,
+      log,
+      harness.securityConfiguration,
+    );
+
+    expect(harness.verifyImageSignature).toHaveBeenCalledWith({
+      image: 'ghcr.io/acme/web:2.0.0',
+      auth: { username: 'bot', password: 'token' },
+      cosign: material,
+    });
+    expect(log.warn).toHaveBeenCalledWith('careful');
+    const params = harness.resolveCosignPolicy.mock.calls[0][0];
+    expect(params).toMatchObject({
+      containerName: 'web',
+      containerLabels: container.labels,
+      global: { key: '', identity: 'global@example.com', issuer: '' },
+      policy: policySettings,
+    });
+    await expect(params.readImageLabels()).resolves.toEqual({ image: 'label' });
+    expect(harness.readRunningImageLabels).toHaveBeenCalledWith(container);
+  });
+
+  test.each([
+    ['label-off', 'dd.security.cosign=off is set on the container', 'info'],
+    ['unconfigured-skip', 'DD_SECURITY_COSIGN_UNCONFIGURED=skip: nothing configured', 'info'],
+    ['unconfigured-warn', 'DD_SECURITY_COSIGN_UNCONFIGURED=warn: nothing configured', 'warn'],
+  ])(
+    'skip (%s) does not call cosign, clears the stale signature and audits',
+    async (reason, details, level) => {
+      const harness = createPolicyHarness({ action: 'skip', reason, details, warnings: [] });
+      const log = createLog();
+
+      await harness.gate.maybeVerifyImageSignatureForUpdate(
+        createContext(),
+        createContainer(),
+        log,
+        harness.securityConfiguration,
+      );
+
+      expect(harness.verifyImageSignature).not.toHaveBeenCalled();
+      const persisted = harness.updateContainer.mock.calls[0][0];
+      expect(persisted.security).toHaveProperty('updateSignature', undefined);
+      expect(harness.recordSecurityAudit).toHaveBeenCalledWith(
+        'security-scan-skipped',
+        expect.anything(),
+        'info',
+        `Signature verification skipped: ${details}`,
+      );
+      expect(log[level as 'info' | 'warn']).toHaveBeenCalledWith(
+        `Signature verification skipped: ${details}`,
+      );
+    },
+  );
+
+  test('error persists an error signature and blocks with security-signature-failed', async () => {
+    const harness = createPolicyHarness({
+      action: 'error',
+      error: 'dd.security.cosign.key must stay inside DD_SECURITY_COSIGN_KEYSDIR',
+      warnings: [],
+    });
+
+    await expect(
+      harness.gate.maybeVerifyImageSignatureForUpdate(
+        createContext(),
+        createContainer(),
+        createLog(),
+        harness.securityConfiguration,
+      ),
+    ).rejects.toMatchObject({
+      code: 'security-signature-failed',
+      message: expect.stringContaining('must stay inside DD_SECURITY_COSIGN_KEYSDIR'),
+    });
+
+    expect(harness.verifyImageSignature).not.toHaveBeenCalled();
+    const persisted = harness.updateContainer.mock.calls[0][0];
+    expect(persisted.security.updateSignature).toMatchObject({
+      verifier: 'cosign',
+      status: 'error',
+      image: 'ghcr.io/acme/web:2.0.0',
+      error: 'dd.security.cosign.key must stay inside DD_SECURITY_COSIGN_KEYSDIR',
+    });
+  });
+
+  test('a throwing resolver fails closed', async () => {
+    const harness = createPolicyHarness({ action: 'verify' });
+    harness.resolveCosignPolicy.mockRejectedValueOnce(new Error('boom'));
+
+    await expect(
+      harness.gate.maybeVerifyImageSignatureForUpdate(
+        createContext(),
+        createContainer(),
+        createLog(),
+        harness.securityConfiguration,
+      ),
+    ).rejects.toMatchObject({ code: 'security-signature-failed' });
+    expect(harness.verifyImageSignature).not.toHaveBeenCalled();
   });
 });

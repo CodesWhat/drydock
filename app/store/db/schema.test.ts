@@ -47,6 +47,7 @@ describe('store/db/schema', () => {
         'group_policies',
         ...TOTP_TABLES,
         'schema_migrations',
+        'users',
       ].sort(),
     );
   });

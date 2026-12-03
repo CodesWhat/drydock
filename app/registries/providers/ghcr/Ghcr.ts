@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { ddEnvVars } from '../../../configuration/index.js';
 import { toPositiveInteger } from '../../../util/parse.js';
 import BaseRegistry, { type BaseRegistryConfiguration } from '../../BaseRegistry.js';
 import {
@@ -19,10 +20,9 @@ interface GhcrRegistryConfiguration extends BaseRegistryConfiguration {
 // literal rel="next" URL instead of guessing from page-length, so only a truly
 // enormous or adversarial version list reaches this ceiling.
 const DEFAULT_GHCR_VERSIONS_MAX_PAGES = 500;
-export const GHCR_VERSIONS_MAX_PAGES = toPositiveInteger(
-  process.env.DD_GHCR_VERSIONS_MAX_PAGES,
-  DEFAULT_GHCR_VERSIONS_MAX_PAGES,
-);
+export function getGhcrVersionsMaxPages(): number {
+  return toPositiveInteger(ddEnvVars.DD_GHCR_VERSIONS_MAX_PAGES, DEFAULT_GHCR_VERSIONS_MAX_PAGES);
+}
 
 interface GhcrTokenResponse {
   access_token?: unknown;
@@ -169,8 +169,9 @@ class Ghcr extends BaseRegistry<GhcrRegistryConfiguration> {
     const expectedOrigin = new URL(baseUrl).origin;
     let url: string | undefined = `${baseUrl}?per_page=100`;
     let pagesFetched = 0;
+    const maxPages = getGhcrVersionsMaxPages();
 
-    while (url && pagesFetched < GHCR_VERSIONS_MAX_PAGES) {
+    while (url && pagesFetched < maxPages) {
       await acquireToken(getBucketForUrl(url));
       const response = await axios(
         this.applyOutboundProxy({
@@ -211,8 +212,8 @@ class Ghcr extends BaseRegistry<GhcrRegistryConfiguration> {
       // trusted publishedAt available" (fail-closed), so the return contract is
       // unchanged; only the diagnosability of this specific case improves.
       this.log.warn(
-        `GHCR versions pagination for ${baseUrl} exceeded ${GHCR_VERSIONS_MAX_PAGES} pages ` +
-          `(${GHCR_VERSIONS_MAX_PAGES * 100}+ versions) before finding tag '${tagToLookup}'; ` +
+        `GHCR versions pagination for ${baseUrl} exceeded ${maxPages} pages ` +
+          `(${maxPages * 100}+ versions) before finding tag '${tagToLookup}'; ` +
           'publishedAt left untrusted for this candidate',
       );
     }
