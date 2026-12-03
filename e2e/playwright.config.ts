@@ -32,7 +32,7 @@ export default defineConfig({
     {
       name: 'chromium',
       testMatch: /.*\.spec\.ts/,
-      testIgnore: [/login\.spec\.ts/, /v16-mobile\.spec\.ts/, /totp\.spec\.ts/],
+      testIgnore: [/login\.spec\.ts/, /v16-mobile\.spec\.ts/, /totp\.spec\.ts/, /roles\.spec\.ts/],
       use: {
         storageState: 'playwright/.auth/user.json',
       },
@@ -63,6 +63,17 @@ export default defineConfig({
       // failure here can't strand them mid-run.
       name: 'totp',
       testMatch: /totp\.spec\.ts/,
+      use: {
+        storageState: { cookies: [], origins: [] },
+      },
+      dependencies: ['chromium', 'mobile-chromium', 'login'],
+    },
+    {
+      // Signs in as the viewer, operator and admin Basic accounts. It never
+      // uses admin's shared storageState, and it runs after the other
+      // projects because the operator test triggers one watch run.
+      name: 'roles',
+      testMatch: /roles\.spec\.ts/,
       use: {
         storageState: { cookies: [], origins: [] },
       },
