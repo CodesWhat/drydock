@@ -40,6 +40,8 @@
  */
 import express, { type NextFunction, type Request, type Response } from 'express';
 import nocache from 'nocache';
+import { getAgent } from '../agent/manager.js';
+import { AGENT_DIGEST_UNSUPPORTED_MESSAGE } from '../agent/portwing-update-digest.js';
 import { announceApprovalEvent } from '../approvals/events.js';
 import type { ActionPolicyTrigger } from '../model/action-policy.js';
 import {
@@ -523,8 +525,7 @@ function resolveApprovedDigest(
   return isImmutableDigest(indexDigest) ? { digest, indexDigest } : { digest };
 }
 
-const AGENT_DIGEST_BOUND_APPROVAL_MESSAGE =
-  'This approval names an image digest, and an update on a remote agent cannot be held to one yet, so it was not dispatched.';
+const AGENT_DIGEST_BOUND_APPROVAL_MESSAGE = AGENT_DIGEST_UNSUPPORTED_MESSAGE;
 
 function isFailure(value: ReservedApproval | DecisionFailure): value is DecisionFailure {
   return 'statusCode' in value;
@@ -630,11 +631,15 @@ async function approveOne(
 
   const approvedDigest = resolveApprovedDigest(reserved.previous, reserved.container);
   if (approvedDigest && reserved.container.agent) {
-    // The remote update payload carries no digest and the agent rebuilds the container from
-    // its own store, so the pull there would follow the mutable tag with nothing holding the
-    // install to the digest that was approved. Refuse rather than degrade silently.
-    restoreApproval(reserved.previous);
-    return failure(409, AGENT_DIGEST_BOUND_APPROVAL_MESSAGE);
+    // The agent rebuilds the container from its own store, so unless it advertises
+    // `dd:update-digest` its pull would follow the mutable tag with nothing holding the install
+    // to the digest that was approved. An unknown or disconnected agent cannot be asked either.
+    // Refuse rather than degrade silently.
+    const agent = getAgent(reserved.container.agent);
+    if (!agent?.isConnected || !agent.supportsUpdateDigest) {
+      restoreApproval(reserved.previous);
+      return failure(409, AGENT_DIGEST_BOUND_APPROVAL_MESSAGE);
+    }
   }
   const outcome = await dispatchManualContainerUpdate(reserved.container, { approvedDigest });
   if (outcome.kind === 'rejected') {

@@ -29,6 +29,7 @@ const {
   mockRequestContainerUpdate,
   mockGetServerConfiguration,
   mockRegistryGetState,
+  mockGetAgent,
 } = vi.hoisted(() => ({
   mockRouter: { use: vi.fn(), get: vi.fn(), post: vi.fn() },
   mockListApprovals: vi.fn(),
@@ -45,6 +46,7 @@ const {
   mockRequestContainerUpdate: vi.fn(),
   mockGetServerConfiguration: vi.fn(() => ({ feature: { containeractions: true } })),
   mockRegistryGetState: vi.fn(),
+  mockGetAgent: vi.fn(),
 }));
 
 vi.mock('express', () => ({
@@ -85,6 +87,7 @@ vi.mock('../updates/request-update.js', () => ({
   },
 }));
 vi.mock('../store/container.js', () => ({ getContainer: mockGetContainer }));
+vi.mock('../agent/manager.js', () => ({ getAgent: mockGetAgent }));
 vi.mock('../registry/index.js', () => ({ getState: mockRegistryGetState }));
 vi.mock('./sse-container-enrichment.js', () => ({
   buildEligibilityContext: mockBuildEligibilityContext,
@@ -783,22 +786,47 @@ describe('POST /:id/approve', () => {
       });
     });
 
-    test('refuses a digest-bound approval for a container on a remote agent and puts the row back', async () => {
-      const record = createRecord({ candidateRef: DIGEST });
-      mockGetApprovalById.mockReturnValue(record);
-      mockGetContainer.mockReturnValue(
+    describe('digest-bound approval on a remote agent', () => {
+      const agentContainer = () =>
         createContainer({
           agent: 'edge-1',
-          result: { tag: '1.2.4', digest: DIGEST },
-        } as Partial<Container>),
-      );
+          result: { tag: '1.2.4', digest: DIGEST, indexDigest: INDEX_DIGEST },
+        } as Partial<Container>);
 
-      const { status, body } = await callDecision('/:id/approve');
+      test('dispatches with the digest when the agent advertises dd:update-digest', async () => {
+        mockGetApprovalById.mockReturnValue(createRecord({ candidateRef: DIGEST }));
+        mockGetContainer.mockReturnValue(agentContainer());
+        mockGetAgent.mockReturnValue({ isConnected: true, supportsUpdateDigest: true });
 
-      expect(status).toBe(409);
-      expect(body.error).toMatch(/remote agent/);
-      expect(mockRequestContainerUpdate).not.toHaveBeenCalled();
-      expect(mockRestoreApproval).toHaveBeenCalledWith(record);
+        const { status } = await callDecision('/:id/approve');
+
+        expect(status).toBe(202);
+        expect(mockGetAgent).toHaveBeenCalledWith('edge-1');
+        expect(mockRequestContainerUpdate.mock.calls[0][0].approvedDigest).toStrictEqual({
+          digest: DIGEST,
+          indexDigest: INDEX_DIGEST,
+        });
+        expect(mockRestoreApproval).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        ['an agent without the capability', { isConnected: true, supportsUpdateDigest: false }],
+        ['a disconnected agent', { isConnected: false, supportsUpdateDigest: true }],
+        ['an unknown agent', undefined],
+      ])('409s for %s, puts the row back and sends nothing', async (_label, agent) => {
+        const record = createRecord({ candidateRef: DIGEST });
+        mockGetApprovalById.mockReturnValue(record);
+        mockGetContainer.mockReturnValue(agentContainer());
+        mockGetAgent.mockReturnValue(agent);
+
+        const { status, body } = await callDecision('/:id/approve');
+
+        expect(status).toBe(409);
+        expect(body.error).toMatch(/does not support digest-bound updates/);
+        expect(body.error).toMatch(/Upgrade the agent/);
+        expect(mockRequestContainerUpdate).not.toHaveBeenCalled();
+        expect(mockRestoreApproval).toHaveBeenCalledWith(record);
+      });
     });
 
     test('still dispatches a tag-only approval for a container on a remote agent', async () => {
@@ -1282,6 +1310,40 @@ describe('POST /bulk', () => {
       const { next } = runGuard(undefined);
 
       expect(next).toHaveBeenCalledTimes(1);
+    });
+  });
+
+    describe('digest-bound approvals on agents', () => {
+    const DIGEST = `sha256:${'a'.repeat(64)}`;
+    test('dispatches the capable agent and refuses the incapable one in the same batch', async () => {
+      mockGetApprovalById.mockImplementation((id: string) =>
+        createRecord({ id, containerId: `container-${id}`, candidateRef: DIGEST }),
+      );
+      mockGetContainer.mockImplementation((id: string) =>
+        createContainer({
+          id,
+          name: id,
+          agent: id === 'container-approval-1' ? 'new-agent' : 'old-agent',
+          result: { tag: '1.2.4', digest: DIGEST },
+        } as Partial<Container>),
+      );
+      mockGetAgent.mockImplementation((name: string) => ({
+        isConnected: true,
+        supportsUpdateDigest: name === 'new-agent',
+      }));
+
+      const { status, body } = await callBulk({
+        ids: ['approval-1', 'approval-2'],
+        action: 'approve',
+      });
+
+      expect(status).toBe(200);
+      expect(body.accepted).toHaveLength(1);
+      expect(mockRequestContainerUpdate).toHaveBeenCalledTimes(1);
+      expect(mockRequestContainerUpdate.mock.calls[0][0].approvedDigest).toStrictEqual({
+        digest: DIGEST,
+      });
+      expect(mockRestoreApproval).toHaveBeenCalledTimes(1);
     });
   });
 

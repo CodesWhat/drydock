@@ -115,6 +115,21 @@ describe('AgentTrigger', () => {
       expect(result).toBe('ok');
     });
 
+    test('hands the approved digest to the client untouched', async () => {
+      trigger.agent = 'remote-agent';
+      const mockClient = { runRemoteTrigger: vi.fn().mockResolvedValue('ok') };
+      manager.getAgent.mockReturnValue(mockClient);
+      const container = {
+        id: 'c1',
+        approvedDigest: { digest: `sha256:${'a'.repeat(64)}`, indexDigest: `sha256:${'b'.repeat(64)}` },
+      };
+      await trigger.trigger(container, { operationId: 'op-1' });
+      expect(mockClient.runRemoteTrigger.mock.calls[0][0]).toBe(container);
+      expect(mockClient.runRemoteTrigger.mock.calls[0][0].approvedDigest).toEqual(
+        container.approvedDigest,
+      );
+    });
+
     test('should forward runtimeContext to client.runRemoteTrigger', async () => {
       trigger.agent = 'remote-agent';
       const mockClient = { runRemoteTrigger: vi.fn().mockResolvedValue('ok') };
@@ -160,6 +175,17 @@ describe('AgentTrigger', () => {
         undefined,
       );
       expect(result).toBe('ok');
+    });
+
+    test('hands each approved digest to the client untouched', async () => {
+      trigger.agent = 'remote-agent';
+      const mockClient = { runRemoteTriggerBatch: vi.fn().mockResolvedValue('ok') };
+      manager.getAgent.mockReturnValue(mockClient);
+      const containers = [{ id: 'c1', approvedDigest: { digest: `sha256:${'a'.repeat(64)}` } }];
+      await trigger.triggerBatch(containers);
+      expect(mockClient.runRemoteTriggerBatch.mock.calls[0][0][0].approvedDigest).toEqual(
+        containers[0].approvedDigest,
+      );
     });
 
     test('should forward runtimeContext to client.runRemoteTriggerBatch', async () => {

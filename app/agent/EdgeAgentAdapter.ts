@@ -34,6 +34,7 @@ import {
   clampTimeoutHintMs,
   controllerTimeoutForHint,
 } from './portwing-request-timeout.js';
+import { CAPABILITY_UPDATE_DIGEST } from './portwing-update-digest.js';
 
 const MAX_REQUEST_BODY_BYTES = 512 * 1024 * 1024;
 const REQUEST_BODY_CHUNK_BYTES = 32 * 1024;
@@ -234,6 +235,7 @@ export class EdgeAgentAdapter {
   readonly supportsRequestBodyStream: boolean;
   readonly supportsRequestTimeout: boolean;
   readonly supportsCancel: boolean;
+  readonly supportsUpdateDigest: boolean;
   private uploadingBytes = 0;
   private readonly client: AgentClient;
   private readonly ws: WebSocketLike;
@@ -285,6 +287,7 @@ export class EdgeAgentAdapter {
     this.supportsRequestTimeout =
       options.capabilities?.includes(CAPABILITY_REQUEST_TIMEOUT) ?? false;
     this.supportsCancel = options.capabilities?.includes(CAPABILITY_CANCEL) ?? false;
+    this.supportsUpdateDigest = options.capabilities?.includes(CAPABILITY_UPDATE_DIGEST) ?? false;
     this.client = client;
     this.ws = ws;
     this.agentName = client.name;
