@@ -191,7 +191,7 @@ The `DD_TRIGGER_*` prefix has been replaced by semantic prefixes that distinguis
 | **Deprecated since** | v1.5.0 |
 | **Removed since** | v1.7.0 |
 | **Detection** | Startup error listing every detected variable with its exact replacement; drydock does not start until all are renamed |
-| **Migration** | Rename `DD_TRIGGER_*` to `DD_ACTION_*` (for Docker/Compose/Portainer/Command triggers) or `DD_NOTIFICATION_*` (for Slack/email/Pushover/etc.). Run `node dist/index.js config migrate --source trigger` to auto-rewrite. See [Triggers](/docs/configuration/triggers) |
+| **Migration** | Rename `DD_TRIGGER_*` to `DD_ACTION_*` (for Docker/Compose/Portainer/Command triggers) or `DD_NOTIFICATION_*` (for Slack/email/Pushover/etc.). Run `node dist/index.js config migrate --source trigger` to auto-rewrite: the CLI picks `DD_ACTION_*` or `DD_NOTIFICATION_*` from the provider type, and `--source wud` does the same for `WUD_TRIGGER_*`. See [Triggers](/docs/configuration/triggers) |
 
 ### `dd.trigger.include` / `dd.trigger.exclude` container labels {#legacy-trigger-labels}
 
@@ -202,7 +202,7 @@ These labels have been replaced by semantic equivalents. As of v1.7.0, `dd.trigg
 | **Deprecated since** | v1.5.0 |
 | **Removed since** | v1.7.0 |
 | **Detection** | Error-level log during container initialization (once per label key); Prometheus counter `dd_legacy_input_total{source="label"}` |
-| **Migration** | Replace `dd.trigger.include` with `dd.action.include` or `dd.notification.include`. Replace `dd.trigger.exclude` with `dd.action.exclude` or `dd.notification.exclude` |
+| **Migration** | Replace `dd.trigger.include` with `dd.action.include` or `dd.notification.include`. Replace `dd.trigger.exclude` with `dd.action.exclude` or `dd.notification.exclude`. `config migrate --source trigger` splits a mixed value into one label per category |
 
 A container still carrying either legacy label is detected and logged (so an unmigrated fleet stays visible in monitoring), but the label itself is never consulted for filtering — only the scoped labels affect trigger routing.
 
