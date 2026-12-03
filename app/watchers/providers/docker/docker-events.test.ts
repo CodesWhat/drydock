@@ -3,7 +3,9 @@ import { processDockerEvent } from './container-event-update.js';
 import {
   cleanupDockerEventsStream,
   DOCKER_EVENTS_RECONNECT_BASE_DELAY_MS,
+  formatDockerEventsSince,
   getDockerEventsOptions,
+  getDockerEventTimestamp,
   isRecoverableDockerEventParseError,
   onDockerEventsStreamFailure,
   resetDockerEventsReconnectBackoff,
@@ -404,5 +406,30 @@ describe('docker events helpers extraction', () => {
         State: expect.objectContaining({ Health: { Status: 'unhealthy' } }),
       }),
     );
+  });
+});
+
+describe('docker event replay helpers', () => {
+  test('getDockerEventsOptions adds since only when given', () => {
+    expect(getDockerEventsOptions()).not.toHaveProperty('since');
+    expect(getDockerEventsOptions('10.000000005')).toHaveProperty('since', '10.000000005');
+  });
+
+  test('getDockerEventTimestamp prefers timeNano and falls back to time', () => {
+    expect(getDockerEventTimestamp({ timeNano: 1700000000123456789, time: 5 })?.seconds).toBe(
+      1700000000,
+    );
+    expect(getDockerEventTimestamp({ timeNano: '1700000000123456789' })?.nano).toBe(
+      1700000000123456789n,
+    );
+    expect(getDockerEventTimestamp({ time: 42 })).toEqual({ seconds: 42 });
+    expect(getDockerEventTimestamp({ timeNano: 'junk', time: 7 })).toEqual({ seconds: 7 });
+    expect(getDockerEventTimestamp({})).toBeUndefined();
+    expect(getDockerEventTimestamp(null)).toBeUndefined();
+  });
+
+  test('formatDockerEventsSince pads the nanosecond fraction', () => {
+    expect(formatDockerEventsSince({ nano: 10_000_000_005n, seconds: 10 })).toBe('10.000000005');
+    expect(formatDockerEventsSince({ seconds: 42 })).toBe(42);
   });
 });

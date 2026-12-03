@@ -17,6 +17,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - **Per-container cosign trust policy (#1555).** A host with images from several publishers can now turn signature verification on. Set `dd.security.cosign.identity`, `.identity-regexp`, `.issuer`, `.issuer-regexp` or `.key` on a container to verify it against its own signer, or `dd.security.cosign=off` to skip it with an audit row. `DD_SECURITY_COSIGN_IDENTITYREGEXP` and `DD_SECURITY_COSIGN_ISSUERREGEXP` add regexp matching globally, `DD_SECURITY_COSIGN_KEYSDIR` confines key labels to one directory, and `DD_SECURITY_COSIGN_UNCONFIGURED=verify|warn|skip` decides what happens to a container with no key or identity (default `verify`, as before). Cosign labels baked into an image are ignored, and anything invalid fails closed, including a container whose trust labels can't be attributed because its image can't be inspected.
 
+### Fixed
+
+- Registering about six or more triggers no longer prints a false `MaxListenersExceededWarning` for `dd:container-removed`; the legacy event bus now warns instead on a handler registered twice and on a channel that grows past 100 listeners. After a Docker event stream reconnect the watcher replays the gap with `since` (dropping the boundary duplicate), and schedules one debounced reconcile scan only when replay can't be trusted: more than one reconnect attempt, no known event timestamp, or a rejected `since`. A clean first-try reconnect triggers no scan.
+
 ## [1.9.0-rc.4] - 2026-11-30
 
 ### Added
