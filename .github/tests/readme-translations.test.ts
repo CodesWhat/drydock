@@ -213,3 +213,42 @@ describe.each(allReadmes)('%s markup', (readme) => {
     expect(openingCount).toBe(closingCount);
   });
 });
+
+const marks2 = (text: string) =>
+  text
+    .split('\n')
+    .filter((line) => line.startsWith('<tr><td>'))
+    .map((line) => [...line.matchAll(/<td align="center">([^<]*)<\/td>/g)].map((m) => m[1]));
+
+describe.each(allReadmes)('%s roadmap and compare copy', (readme) => {
+  const content = readFileSync(`${repoRoot}/${readme}`, 'utf8');
+
+  test('names the current 1.8 candidate and no retired v2.0+ items', () => {
+    expect(content).not.toContain('v1.8.0-rc.17');
+    expect(content).toContain('v1.8.0-rc.18');
+    const v2Row = content.split('\n').find((line) => line.startsWith('| **v2.0+**')) ?? '';
+    expect(v2Row).not.toMatch(/GitOps|canary|kanarya|金丝雀|Wolfi/i);
+  });
+
+  test('credits the WUD fork in the license section', () => {
+    const license = content.slice(content.indexOf('LICENSE)**'));
+    expect(license).toContain('`NOTICE`');
+    expect(license).toContain('Manfred Martin');
+  });
+  test('compare rows carry the same marks as README.md', () => {
+    const marks = (text: string) =>
+      text
+        .split('\n')
+        .filter((line) => line.startsWith('<tr><td>'))
+        .map((line) => [...line.matchAll(/<td align="center">([^<]*)<\/td>/g)].map((m) => m[1]));
+    expect(marks(content)).toEqual(marks(sourceReadme));
+  });
+
+  test('one-shot and dependency ordering read as yes for drydock', () => {
+    const rows = marks2(content);
+    expect(rows).toHaveLength(48);
+    expect(rows[22]).toEqual(['✅', '✅', '✅']);
+    expect(rows[7][0]).toBe('✅');
+    expect(rows[7][1]).toBe('✅');
+  });
+});
