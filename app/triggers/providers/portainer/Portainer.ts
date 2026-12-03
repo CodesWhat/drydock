@@ -1611,36 +1611,70 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
         `Refusing Portainer recovery for operation ${pending.id}: stack ownership changed (stack is now Git-backed)`,
       );
     }
-    let summaries: Awaited<ReturnType<typeof dockerApi.listContainers>>;
-    try {
-      summaries = await dockerApi.listContainers({ all: true });
-    } catch (error: unknown) {
-      throw new PortainerRecoveryUnavailableError(
-        `Portainer runtime is unavailable for operation ${pending.id}: ${getErrorMessage(error)}`,
+    const listRunning = async () => {
+      let summaries: Awaited<ReturnType<typeof dockerApi.listContainers>>;
+      try {
+        summaries = await dockerApi.listContainers({ all: true });
+      } catch (error: unknown) {
+        throw new PortainerRecoveryUnavailableError(
+          `Portainer runtime is unavailable for operation ${pending.id}: ${getErrorMessage(error)}`,
+        );
+      }
+      const live = summaries.filter(
+        (item) =>
+          isMatchingServiceContainer(item, container, {
+            service: recovery.service,
+          } as ResolvedPortainerUpdate) && item.State?.toLowerCase() === 'running',
       );
-    }
-    const matching = summaries.filter((item) =>
-      isMatchingServiceContainer(item, container, {
-        service: recovery.service,
-      } as ResolvedPortainerUpdate),
-    );
-    const running = matching.filter((item) => item.State?.toLowerCase() === 'running');
-    if (running.length === 0) {
-      throw new PortainerRecoveryUnavailableError(
-        `Portainer runtime is unavailable for operation ${pending.id}`,
-      );
-    }
+      if (live.length === 0) {
+        throw new PortainerRecoveryUnavailableError(
+          `Portainer runtime is unavailable for operation ${pending.id}`,
+        );
+      }
+      return live;
+    };
     // isMatchingServiceContainer already requires the summary's project label to equal the watched container's.
     const composeProject = container.labels?.[COMPOSE_PROJECT_LABEL]?.trim();
-    const watchedPaths = getComposeProjectPaths(container.labels);
-    const projectPaths =
-      watchedPaths.size > 0 ? watchedPaths : getComposeProjectPaths(running[0].Labels);
-    if (!composeProject || !isStackBoundToContainer(stack, composeProject, projectPaths)) {
+    let running = await listRunning();
+    // Bind the stack to where the live replicas were actually deployed from. The persisted
+    // container's paths only stand in when no live replica carries any path label.
+    const livePathSets = running
+      .map((item) => getComposeProjectPaths(item.Labels))
+      .filter((paths) => paths.size > 0);
+    const stackBinds = composeProject
+      ? livePathSets.length > 0
+        ? livePathSets.every((paths) => isStackBoundToContainer(stack, composeProject, paths))
+        : isStackBoundToContainer(stack, composeProject, getComposeProjectPaths(container.labels))
+      : false;
+    if (!stackBinds) {
       throw new Error(
         `Refusing Portainer recovery for operation ${pending.id}: stack ownership changed (stack no longer binds to the watched container)`,
       );
     }
-    await this.verifyRecoveryEndpointIdentity(dockerApi, stack.EndpointId, running[0], pending.id);
+    // A replica replaced between the list and the inspect is not evidence the binding
+    // changed, so reselect once from a fresh listing before leaving the operation unresolved.
+    const verifyRunningReplica = async () => {
+      try {
+        await this.verifyRecoveryEndpointIdentity(
+          dockerApi,
+          stack.EndpointId,
+          running[0],
+          pending.id,
+        );
+      } catch (error: unknown) {
+        if (!(error instanceof PortainerRecoveryUnavailableError)) {
+          throw error;
+        }
+        running = await listRunning();
+        await this.verifyRecoveryEndpointIdentity(
+          dockerApi,
+          stack.EndpointId,
+          running[0],
+          pending.id,
+        );
+      }
+    };
+    await verifyRunningReplica();
     let stackFileContent: string;
     try {
       stackFileContent = await this.getPortainerStackFile(recovery.stackId);
@@ -1648,6 +1682,13 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
       throw new PortainerRecoveryUnavailableError(
         `Portainer API is unavailable for operation ${pending.id}: ${getErrorMessage(error)}`,
       );
+    }
+    // The file read can outlast a replica. Decide the runtime from a fresh listing, and
+    // re-verify the endpoint identity when the selected replica changed.
+    const selectedId = running[0].Id;
+    running = await listRunning();
+    if (running[0].Id !== selectedId) {
+      await verifyRunningReplica();
     }
 
     const envVariable = recovery.mode === 'env' ? recovery.field.slice('env:'.length) : undefined;

@@ -2142,7 +2142,7 @@ test('reconcileInProgressContainerUpdateOperation refuses recovery when the stac
 describe('recovery re-checks stack ownership with unchanged numeric IDs', () => {
   const originalStackFile = 'services:\n  pihole:\n    image: pihole/pihole:2026.05.0\n';
   const matchingInspect = {
-    Id: 'container-id',
+    Id: 'live-replica-id',
     Image: 'sha256:old',
     Config: { Image: 'pihole/pihole:2026.05.0' },
   };
@@ -2169,7 +2169,10 @@ describe('recovery re-checks stack ownership with unchanged numeric IDs', () => 
       .spyOn(trigger as never, 'portainerFetch')
       .mockResolvedValue((remote ?? matchingInspect) as never);
     const dockerApi = {
-      listContainers: vi.fn().mockResolvedValue(makeRunningSummaries()),
+      // The live replica's id differs from the watched container's stored id on purpose.
+      listContainers: vi
+        .fn()
+        .mockResolvedValue(makeRunningSummaries().map((s) => ({ ...s, Id: 'live-replica-id' }))),
       getContainer: vi
         .fn()
         .mockReturnValue({ inspect: vi.fn().mockResolvedValue(matchingInspect) }),
@@ -2197,10 +2200,115 @@ describe('recovery re-checks stack ownership with unchanged numeric IDs', () => 
       scenario.container,
       scenario.trigger.log,
     );
+    expect(scenario.dockerApi.getContainer).toHaveBeenCalledWith('live-replica-id');
+    expect(scenario.dockerApi.getContainer).not.toHaveBeenCalledWith('container-id');
     expect(scenario.fetchRemote).toHaveBeenCalledWith(
-      '/api/endpoints/1/docker/containers/container-id/json',
+      '/api/endpoints/1/docker/containers/live-replica-id/json',
     );
     expect(scenario.redeploy).toHaveBeenCalledOnce();
+  });
+
+  test('reselects a replica when the first one is replaced before the inspect', async () => {
+    const scenario = setup();
+    const replica = (id: string) => ({ ...makeRunningSummaries()[0], Id: id });
+    scenario.dockerApi.listContainers
+      .mockResolvedValueOnce([replica('gone-replica')])
+      .mockResolvedValue([replica('live-replica-id')]);
+    scenario.dockerApi.getContainer.mockImplementation((id: string) => ({
+      inspect:
+        id === 'gone-replica'
+          ? vi.fn().mockRejectedValue(new Error('no such container'))
+          : vi.fn().mockResolvedValue(matchingInspect),
+    }));
+    await scenario.trigger.reconcileInProgressContainerUpdateOperation(
+      scenario.dockerApi,
+      scenario.container,
+      scenario.trigger.log,
+    );
+    expect(scenario.dockerApi.getContainer).toHaveBeenLastCalledWith('live-replica-id');
+    expect(scenario.redeploy).toHaveBeenCalledOnce();
+  });
+
+  test('stays unresolved when the replacement replica is also gone', async () => {
+    const scenario = setup();
+    scenario.dockerApi.getContainer.mockReturnValue({
+      inspect: vi.fn().mockRejectedValue(new Error('no such container')),
+    });
+    await expect(
+      scenario.trigger.reconcileInProgressContainerUpdateOperation(
+        scenario.dockerApi,
+        scenario.container,
+        scenario.trigger.log,
+      ),
+    ).rejects.toMatchObject({ recoveryUnresolved: true });
+    expect(scenario.dockerApi.listContainers).toHaveBeenCalledTimes(2);
+    expect(scenario.redeploy).not.toHaveBeenCalled();
+  });
+
+  test('stays unresolved when no replica is running after the stack file read', async () => {
+    const scenario = setup();
+    scenario.dockerApi.listContainers
+      .mockResolvedValueOnce(makeRunningSummaries().map((s) => ({ ...s, Id: 'live-replica-id' })))
+      .mockResolvedValue([]);
+    await expect(
+      scenario.trigger.reconcileInProgressContainerUpdateOperation(
+        scenario.dockerApi,
+        scenario.container,
+        scenario.trigger.log,
+      ),
+    ).rejects.toMatchObject({ recoveryUnresolved: true });
+    expect(scenario.terminal).not.toHaveBeenCalled();
+    expect(scenario.redeploy).not.toHaveBeenCalled();
+  });
+
+  test('re-verifies the endpoint when the replica changed during the stack file read', async () => {
+    const scenario = setup();
+    const replica = (id: string) => ({ ...makeRunningSummaries()[0], Id: id });
+    scenario.dockerApi.listContainers
+      .mockResolvedValueOnce([replica('live-replica-id')])
+      .mockResolvedValue([replica('newer-replica')]);
+    scenario.dockerApi.getContainer.mockImplementation((id: string) => ({
+      inspect: vi.fn().mockResolvedValue({ ...matchingInspect, Id: id }),
+    }));
+    scenario.fetchRemote.mockImplementation((async (url: string) => ({
+      ...matchingInspect,
+      Id: url.includes('newer-replica') ? 'newer-replica' : 'live-replica-id',
+    })) as never);
+    await scenario.trigger.reconcileInProgressContainerUpdateOperation(
+      scenario.dockerApi,
+      scenario.container,
+      scenario.trigger.log,
+    );
+    expect(scenario.dockerApi.getContainer).toHaveBeenLastCalledWith('newer-replica');
+    expect(scenario.redeploy).toHaveBeenCalledOnce();
+  });
+
+  test('refuses when the watched container has no compose project label', async () => {
+    const scenario = setup();
+    scenario.container.labels = {};
+    scenario.dockerApi.listContainers.mockResolvedValue([
+      {
+        ...makeRunningSummaries()[0],
+        Id: 'live-replica-id',
+        Labels: { 'com.docker.compose.service': 'pihole' },
+      },
+    ]);
+    await expectRefusedBeforeAnyWrite(scenario, /stack no longer binds/);
+  });
+
+  test('refuses when the live replicas come from a different project directory', async () => {
+    const scenario = setup();
+    scenario.dockerApi.listContainers.mockResolvedValue([
+      {
+        ...makeRunningSummaries()[0],
+        Id: 'live-replica-id',
+        Labels: {
+          ...makeRunningSummaries()[0].Labels,
+          'com.docker.compose.project.working_dir': '/srv/elsewhere',
+        },
+      },
+    ]);
+    await expectRefusedBeforeAnyWrite(scenario, /stack no longer binds/);
   });
 
   test('refuses when the stack name no longer binds to the compose project', async () => {
