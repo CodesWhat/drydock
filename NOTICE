@@ -1,0 +1,11 @@
+Drydock
+Copyright (c) 2025-2026 CodesWhat
+
+Drydock began as a fork of WUD (What's Up Docker) by Manfred Martin,
+https://github.com/getwud/wud, which is MIT licensed and copyright 2019.
+Portions of the drydock source derive from WUD. The upstream copyright
+notice is reproduced in the LICENSE file, as the MIT license requires.
+
+Some source files carry their own WUD credit headers:
+Registry.ts, Amqp.ts, Bark.ts, Nats.ts, Prowl.ts, Whatsapp.ts, Xmpp.ts and
+ContainerRuntimeConfigManager.ts.
