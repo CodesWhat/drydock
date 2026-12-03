@@ -1,8 +1,14 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useConfirmDialog } from '../../composables/useConfirmDialog';
+import { useToast } from '../../composables/useToast';
+import { revokeOtherSessions } from '../../services/auth';
 import ConfigTotpFactor from './ConfigTotpFactor.vue';
 
 const { t } = useI18n();
+const { require: requireConfirm } = useConfirmDialog();
+const { addToast } = useToast();
 
 interface ProfileData {
   username: string;
@@ -12,6 +18,8 @@ interface ProfileData {
   provider: string;
   lastLogin: string;
   sessions: number;
+  /** True when the caller is signed in with a session rather than a key or header. */
+  sessionLogin?: boolean;
 }
 
 const props = defineProps<{
@@ -21,6 +29,36 @@ const props = defineProps<{
   profileLoading: boolean;
   profileError: string;
 }>();
+
+const emit = defineEmits<{ refresh: [] }>();
+
+const signingOut = ref(false);
+const signOutError = ref('');
+
+function confirmSignOutOthers() {
+  requireConfirm({
+    header: t('configView.profile.signOutOthers.header'),
+    message: t('configView.profile.signOutOthers.message'),
+    acceptLabel: t('configView.profile.signOutOthers.accept'),
+    rejectLabel: t('common.cancel'),
+    severity: 'danger',
+    accept: performSignOutOthers,
+  });
+}
+
+async function performSignOutOthers() {
+  signingOut.value = true;
+  signOutError.value = '';
+  try {
+    const count = await revokeOtherSessions();
+    addToast(t('configView.profile.signOutOthers.success', { count }), { tone: 'success' });
+    emit('refresh');
+  } catch {
+    signOutError.value = t('configView.profile.signOutOthers.error');
+  } finally {
+    signingOut.value = false;
+  }
+}
 </script>
 
 <template>
@@ -88,6 +126,26 @@ const props = defineProps<{
           <div class="flex items-center justify-between py-2">
             <span class="dd-text-label dd-text-muted">{{ t('configView.profile.fields.activeSessions') }}</span>
             <span class="dd-text-value font-medium dd-text">{{ props.profileData.sessions }}</span>
+          </div>
+          <div v-if="props.profileData.sessionLogin" class="space-y-2">
+            <button
+              type="button"
+              class="px-3 py-1.5 dd-rounded dd-text-body font-medium"
+              data-testid="sign-out-other-sessions"
+              :disabled="signingOut"
+              :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }"
+              @click="confirmSignOutOthers"
+            >
+              {{ t('configView.profile.signOutOthers.button') }}
+            </button>
+            <div
+              v-if="signOutError"
+              class="dd-text-body px-3 py-2 dd-rounded"
+              data-testid="sign-out-other-sessions-error"
+              :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }"
+            >
+              {{ signOutError }}
+            </div>
           </div>
         </template>
       </div>

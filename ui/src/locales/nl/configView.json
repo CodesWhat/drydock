@@ -226,6 +226,14 @@
         "provider": "Aanbieder",
         "lastLogin": "Laatste login",
         "activeSessions": "Actieve sessies"
+      },
+      "signOutOthers": {
+        "button": "Andere sessies afmelden",
+        "header": "Andere sessies afmelden?",
+        "message": "Elke andere browser waarin je bent aangemeld, wordt afgemeld. Deze sessie blijft actief.",
+        "accept": "Anderen afmelden",
+        "success": "{count} andere sessies afgemeld",
+        "error": "Andere sessies afmelden is mislukt"
       }
     },
     "logs": {

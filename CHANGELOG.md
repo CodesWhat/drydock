@@ -17,6 +17,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - **Per-container cosign trust policy (#1555).** A host with images from several publishers can now turn signature verification on. Set `dd.security.cosign.identity`, `.identity-regexp`, `.issuer`, `.issuer-regexp` or `.key` on a container to verify it against its own signer, or `dd.security.cosign=off` to skip it with an audit row. `DD_SECURITY_COSIGN_IDENTITYREGEXP` and `DD_SECURITY_COSIGN_ISSUERREGEXP` add regexp matching globally, `DD_SECURITY_COSIGN_KEYSDIR` confines key labels to one directory, and `DD_SECURITY_COSIGN_UNCONFIGURED=verify|warn|skip` decides what happens to a container with no key or identity (default `verify`, as before). Cosign labels baked into an image are ignored, and anything invalid fails closed, including a container whose trust labels can't be attributed because its image can't be inspected.
 
+### Security
+
+- Changing a Basic user's `DD_AUTH_BASIC_<name>_HASH` now signs that user out at the next start. Sessions weren't tied to the password, so a rotated hash left old sessions valid for up to 30 days. Drydock records a digest of each hash (never the hash) and, when it differs at startup, revokes the user's sessions and writes an `auth-sessions-revoked` audit entry. The first start after upgrading only records the digest and signs nobody out. New `POST /auth/sessions/revoke-others` and a "Sign out other sessions" button on the profile tab end every other session of the signed-in user and keep the current one.
+
 ## [1.9.0-rc.4] - 2026-11-30
 
 ### Added

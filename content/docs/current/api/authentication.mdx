@@ -56,3 +56,17 @@ To fetch an authentication provider registered on a specific agent, append the a
 ```bash
 curl http://drydock:3000/api/v1/authentications/basic/local/agent1
 ```
+
+## Sign out other sessions
+
+`POST /auth/sessions/revoke-others` keeps the calling session signed in and ends every other session of the same user. It needs a signed-in session. An API key or an `Authorization` header is refused with `403`, and anonymous access gets `400`.
+
+```bash
+curl -X POST -b cookies.txt -H "Origin: http://drydock:3000" http://drydock:3000/auth/sessions/revoke-others
+```
+
+```json
+{ "revoked": 2 }
+```
+
+For a local (Basic) account the other sessions stop working immediately, even if deleting one of the stored session rows fails. For an OIDC session every other stored session of the same user and provider is deleted, and the call answers `500` if a delete fails. Each call writes an `auth-sessions-revoked` audit entry.

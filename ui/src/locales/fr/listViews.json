@@ -89,6 +89,7 @@
       "container-stop": "Arrêt de conteneur",
       "container-restart": "Redémarrage de conteneur",
       "auth-login": "Connexion",
+      "auth-sessions-revoked": "Sessions d'authentification révoquées",
       "totp-recovery-used": "Code de récupération utilisé",
       "totp-enrollment-started": "Inscription à la double authentification démarrée",
       "totp-enabled": "Double authentification activée",

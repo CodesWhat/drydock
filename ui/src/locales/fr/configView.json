@@ -226,6 +226,14 @@
         "provider": "Fournisseur",
         "lastLogin": "Dernière connexion",
         "activeSessions": "Sessions actives"
+      },
+      "signOutOthers": {
+        "button": "Déconnecter les autres sessions",
+        "header": "Déconnecter les autres sessions ?",
+        "message": "Tous les autres navigateurs connectés avec votre compte sont déconnectés. Cette session reste ouverte.",
+        "accept": "Déconnecter les autres",
+        "success": "{count} autres sessions déconnectées",
+        "error": "Impossible de déconnecter les autres sessions"
       }
     },
     "logs": {

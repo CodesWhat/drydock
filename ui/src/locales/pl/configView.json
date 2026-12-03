@@ -226,6 +226,14 @@
         "provider": "Dostawca",
         "lastLogin": "Ostatnie logowanie",
         "activeSessions": "Aktywne sesje"
+      },
+      "signOutOthers": {
+        "button": "Wyloguj inne sesje",
+        "header": "Wylogować inne sesje?",
+        "message": "Każda inna przeglądarka zalogowana na Twoje konto zostanie wylogowana. Ta sesja pozostaje.",
+        "accept": "Wyloguj inne",
+        "success": "Wylogowano innych sesji: {count}",
+        "error": "Nie udało się wylogować innych sesji"
       }
     },
     "logs": {

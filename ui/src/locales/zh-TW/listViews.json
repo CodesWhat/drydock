@@ -89,6 +89,7 @@
       "container-stop": "容器停止",
       "container-restart": "容器重新啟動",
       "auth-login": "認證登入",
+      "auth-sessions-revoked": "認證工作階段已撤銷",
       "totp-recovery-used": "已使用復原碼",
       "totp-enrollment-started": "已開始註冊兩步驟驗證",
       "totp-enabled": "已啟用兩步驟驗證",
