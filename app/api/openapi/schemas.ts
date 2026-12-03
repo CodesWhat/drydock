@@ -292,9 +292,26 @@ export const openApiSchemas = {
         description:
           'Present and true while the session signed in with a recovery code and API keys still exist. The UI holds the user on the API keys view until POST /auth/api-key-review/acknowledge. Absent otherwise.',
       },
+      sessionLogin: {
+        type: 'boolean',
+        description:
+          'Present and true when the caller is signed in with a session cookie, as opposed to an API key or an Authorization header. The UI shows the sign-out-other-sessions control only then.',
+      },
     },
     required: ['username'],
     additionalProperties: true,
+  },
+  SessionsRevoked: {
+    type: 'object',
+    properties: {
+      revoked: {
+        type: 'integer',
+        minimum: 0,
+        description: 'How many other sessions were ended.',
+      },
+    },
+    required: ['revoked'],
+    additionalProperties: false,
   },
   ApiKeyReviewAcknowledgement: {
     type: 'object',

@@ -89,6 +89,7 @@
       "container-stop": "Container Stop",
       "container-restart": "Container Restart",
       "auth-login": "Auth Login",
+      "auth-sessions-revoked": "Auth Sessions Revoked",
       "totp-recovery-used": "Recovery Code Used",
       "totp-enrollment-started": "Two-Factor Enrollment Started",
       "totp-enabled": "Two-Factor Enabled",

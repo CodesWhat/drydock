@@ -40,6 +40,7 @@ const backendAuditActions = {
   'hook-label-ignored': true,
   'auto-rollback': true,
   'auth-login': true,
+  'auth-sessions-revoked': true,
   'totp-recovery-used': true,
   'totp-enrollment-started': true,
   'totp-enabled': true,

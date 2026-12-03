@@ -226,6 +226,14 @@
         "provider": "提供者",
         "lastLogin": "上次登入",
         "activeSessions": "活躍工作階段"
+      },
+      "signOutOthers": {
+        "button": "登出其他工作階段",
+        "header": "登出其他工作階段？",
+        "message": "所有以你的帳號登入的其他瀏覽器都會被登出。目前的工作階段會保留。",
+        "accept": "登出其他工作階段",
+        "success": "已登出其他 {count} 個工作階段",
+        "error": "無法登出其他工作階段"
       }
     },
     "logs": {

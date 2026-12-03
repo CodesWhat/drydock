@@ -765,3 +765,50 @@ test('release-family option version markers preserve their RC1 introduction', ()
     .find((line) => line.startsWith('| `maturity-releases-not-reached`'));
   assert.ok(blocker?.includes('v1.8.0-rc.1:'));
 });
+
+function findStrayRcPins(text, expectedVersion) {
+  const pins = [];
+  const lines = text.split('\n');
+  for (const [index, line] of lines.entries()) {
+    for (const match of line.matchAll(/drydock:(\d+\.\d+\.\d+-rc\.\d+)(?![\w.-])/gu)) {
+      if (match[1] !== expectedVersion) {
+        pins.push({ line: index + 1, pin: match[0] });
+      }
+    }
+  }
+  return pins;
+}
+
+function listDocFiles(directory) {
+  const files = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = `${directory}/${entry.name}`;
+    if (entry.isDirectory()) {
+      files.push(...listDocFiles(path));
+    } else if (/\.mdx?$/u.test(entry.name)) {
+      files.push(path);
+    }
+  }
+  return files;
+}
+
+test('findStrayRcPins flags only rc image tags that differ from the expected version', () => {
+  const text = [
+    'image: codeswhat/drydock:1.9.0-rc.4',
+    'image: ghcr.io/codeswhat/drydock:1.9.0-rc.1',
+    'host: drydock:3000',
+    'image: codeswhat/drydock:1.5.2',
+  ].join('\n');
+  assert.deepEqual(findStrayRcPins(text, '1.9.0-rc.4'), [{ line: 2, pin: 'drydock:1.9.0-rc.1' }]);
+  assert.equal(findStrayRcPins(text, '1.9.0').length, 2);
+});
+
+test('current docs carry no rc image pin other than the current release candidate', () => {
+  const stray = [];
+  for (const file of listDocFiles('content/docs/current')) {
+    for (const { line, pin } of findStrayRcPins(read(file), RC_VERSION)) {
+      stray.push(`${file}:${line}: ${pin}`);
+    }
+  }
+  assert.deepEqual(stray, [], `stray rc image pins:\n${stray.join('\n')}`);
+});

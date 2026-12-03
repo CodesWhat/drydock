@@ -621,6 +621,8 @@ Understanding exactly what Drydock accesses helps you configure socket proxies a
 | `GET /events` | Stream real-time container lifecycle events |
 | `GET /services/{id}` | Inspect Docker Swarm service labels |
 
+Container-create access to a watched daemon is full control over what Drydock reports for it, including which Swarm service's labels a container reads: a container's `com.docker.swarm.service.id` label names the service whose labels are merged in, and the container's own labels win any collision.
+
 **Write operations (triggers — only when performing updates):**
 
 | Endpoint | Purpose |

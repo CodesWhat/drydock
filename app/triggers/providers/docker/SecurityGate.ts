@@ -16,6 +16,10 @@ import type {
   ContainerSignatureVerification,
   ContainerVulnerabilitySummary,
 } from '../../../security/scan.js';
+import {
+  platformFromImageInspect,
+  ScanPlatformMismatchError,
+} from '../../../security/scan-platform.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
 import { parseGateMode, SECURITY_GATE_LABEL } from './security-gate-label.js';
@@ -54,13 +58,19 @@ export type SecurityStatePatch =
   | ({ slot: 'update' } & SecurityStatePatchFields);
 
 type SecurityGateLogger = {
+  debug?: (message: string) => void;
   info: (message: string) => void;
   warn: (message: string) => void;
 };
 
 type DockerApiLike = {
   getImage: (name: string) => {
-    inspect: () => Promise<{ RepoDigests?: string[] }>;
+    inspect: () => Promise<{
+      RepoDigests?: string[];
+      Os?: string;
+      Architecture?: string;
+      Variant?: string;
+    }>;
     remove: () => Promise<void>;
   };
 };
@@ -73,6 +83,7 @@ type SecurityGateUpdateContext = {
 
 type SecurityScannerRequest = {
   image: string;
+  platform?: string;
   auth: unknown;
   retryTransient?: boolean;
   cosign?: CosignTrustMaterial;
@@ -97,6 +108,7 @@ type AuthLike = SecurityScannerRequest['auth'];
 type ScanImageWithDedupFn = (
   options: {
     image: string;
+    platform?: string;
     auth?: AuthLike;
     digest: string;
     trivyDbUpdatedAt?: string;
@@ -521,20 +533,23 @@ class SecurityGate {
     );
   }
 
-  async resolveImageDigest(
-    image: string,
-    dockerApi: DockerApiLike | undefined,
-  ): Promise<string | undefined> {
+  async inspectImage(image: string, dockerApi: DockerApiLike | undefined) {
     if (!dockerApi) {
       return undefined;
     }
     try {
-      const inspected = await dockerApi.getImage(image).inspect();
-      const repoDigests = inspected.RepoDigests as string[] | undefined;
-      return repoDigests?.[0]?.split('@')[1];
+      return await dockerApi.getImage(image).inspect();
     } catch {
       return undefined;
     }
+  }
+
+  async resolveImageDigest(
+    image: string,
+    dockerApi: DockerApiLike | undefined,
+  ): Promise<string | undefined> {
+    const inspected = await this.inspectImage(image, dockerApi);
+    return inspected?.RepoDigests?.[0]?.split('@')[1];
   }
 
   async scanImageForUpdate(
@@ -546,14 +561,23 @@ class SecurityGate {
 
     const { scanImageWithDedup, getTrivyDbUpdatedAt, getScanIntervalMs } = this.scanCache;
 
+    const inspected = await this.inspectImage(context.newImage, context.dockerApi);
+    const platform = platformFromImageInspect(inspected);
+    if (!platform && context.dockerApi) {
+      logContainer.debug?.(
+        `Target daemon reported no platform for ${context.newImage}; scanning without a platform`,
+      );
+    }
+
     if (scanImageWithDedup) {
-      const digest = await this.resolveImageDigest(context.newImage, context.dockerApi);
+      const digest = inspected?.RepoDigests?.[0]?.split('@')[1];
       if (digest) {
         const trivyDbUpdatedAt = getTrivyDbUpdatedAt ? await getTrivyDbUpdatedAt() : undefined;
         const scanIntervalMs = getScanIntervalMs ? getScanIntervalMs() : DEFAULT_SCAN_INTERVAL_MS;
         const { scanResult, fromCache } = await scanImageWithDedup(
           {
             image: context.newImage,
+            ...(platform ? { platform } : {}),
             auth: context.auth,
             digest,
             trivyDbUpdatedAt,
@@ -575,6 +599,7 @@ class SecurityGate {
 
     const scanResult = await this.scanners.scanImageForVulnerabilities({
       image: context.newImage,
+      ...(platform ? { platform } : {}),
       auth: context.auth,
       retryTransient: true,
     });
@@ -593,12 +618,15 @@ class SecurityGate {
     }
 
     logContainer.info(`Generating SBOM for candidate image ${context.newImage}`);
+    const inspected = await this.inspectImage(context.newImage, context.dockerApi);
+    const platform = platformFromImageInspect(inspected);
     const generatedSbom = await this.scanners.generateImageSbom({
       image: context.newImage,
+      ...(platform ? { platform } : {}),
       auth: context.auth,
       formats: securityConfiguration.sbom.formats,
     });
-    const subjectDigest = await this.resolveImageDigest(context.newImage, context.dockerApi);
+    const subjectDigest = inspected?.RepoDigests?.[0]?.split('@')[1];
     const sbomResult = await this.offloadSbom(generatedSbom, subjectDigest);
     await this.persistSecurityState(container, { slot: 'update', sbom: sbomResult }, logContainer);
 
@@ -817,7 +845,20 @@ class SecurityGate {
 
     try {
       options.setPhase?.('scanning');
-      const rawScanResult = await this.scanImageForUpdate(context, container, logContainer);
+      let rawScanResult: VulnerabilityScanResult;
+      try {
+        rawScanResult = await this.scanImageForUpdate(context, container, logContainer);
+      } catch (error: unknown) {
+        if (error instanceof ScanPlatformMismatchError) {
+          // The scanner looked at a different platform than the one that will run, so its
+          // verdict says nothing about this update. Refuse it whatever the availability policy.
+          throw this.createSecurityFailure(
+            'security-scan-blocked',
+            `Security scan blocked update: scanner scanned ${error.scanned} but the target runs ${error.expected}, so the result cannot vouch for this image`,
+          );
+        }
+        throw error;
+      }
       const scanResult = this.applyRelativeGate(container, rawScanResult, securityConfiguration);
       if (scanResult !== rawScanResult) {
         await this.persistSecurityState(

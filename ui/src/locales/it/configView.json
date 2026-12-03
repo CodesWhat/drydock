@@ -226,6 +226,14 @@
         "provider": "Provider",
         "lastLogin": "Ultimo accesso",
         "activeSessions": "Sessioni attive"
+      },
+      "signOutOthers": {
+        "button": "Disconnetti le altre sessioni",
+        "header": "Disconnettere le altre sessioni?",
+        "message": "Ogni altro browser con il tuo accesso viene disconnesso. Questa sessione resta attiva.",
+        "accept": "Disconnetti le altre",
+        "success": "Altre sessioni disconnesse: {count}",
+        "error": "Impossibile disconnettere le altre sessioni"
       }
     },
     "logs": {

@@ -89,6 +89,7 @@
       "container-stop": "Zatrzymanie kontenera",
       "container-restart": "Restart kontenera",
       "auth-login": "Logowanie uwierzytelniające",
+      "auth-sessions-revoked": "Unieważniono sesje uwierzytelniania",
       "totp-recovery-used": "Użyto kodu odzyskiwania",
       "totp-enrollment-started": "Rozpoczęto rejestrację uwierzytelniania dwuskładnikowego",
       "totp-enabled": "Włączono uwierzytelnianie dwuskładnikowe",

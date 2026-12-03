@@ -1,7 +1,7 @@
 /** Helpers for registering a Portwing edge agent from the UI. */
 
 const ED25519_KEY_BYTES = 32;
-const PORTWING_IMAGE = 'ghcr.io/codeswhat/portwing:1.6.2';
+const PORTWING_IMAGE = 'ghcr.io/codeswhat/portwing:1.7.0';
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /**

@@ -70,6 +70,7 @@ const actionTypes = [
   'maturity-cleared',
   'hook-configured',
   'auth-login',
+  'auth-sessions-revoked',
   'totp-recovery-used',
   'totp-enrollment-started',
   'totp-enabled',

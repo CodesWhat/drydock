@@ -89,6 +89,7 @@
       "container-stop": "Kapsayıcı Durdurma",
       "container-restart": "Kapsayıcı Yeniden Başlatma",
       "auth-login": "Kimlik doğrulama girişi",
+      "auth-sessions-revoked": "Kimlik doğrulama oturumları iptal edildi",
       "totp-recovery-used": "Kurtarma kodu kullanıldı",
       "totp-enrollment-started": "İki aşamalı doğrulama kaydı başlatıldı",
       "totp-enabled": "İki aşamalı doğrulama etkinleştirildi",

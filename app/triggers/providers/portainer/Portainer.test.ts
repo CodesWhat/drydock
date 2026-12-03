@@ -91,8 +91,33 @@ function makeTrigger(options: { skipEndpointVerification?: boolean } = {}) {
   };
   if (options.skipEndpointVerification) {
     vi.spyOn(trigger, 'verifyPortainerEndpoint').mockResolvedValue(undefined);
+    vi.spyOn(trigger, 'verifyRecoveryEndpointIdentity').mockResolvedValue(undefined);
   }
   return trigger;
+}
+
+// A stack Portainer still reports as the watched container's standalone, file-backed stack.
+const BOUND_RECOVERY_STACK = {
+  Id: 12,
+  Type: 2,
+  Name: 'pihole',
+  EndpointId: 1,
+  ProjectPath: '/data/compose/12',
+};
+
+function makeRunningSummaries() {
+  return [
+    {
+      Id: 'container-id',
+      State: 'running',
+      ImageID: 'sha256:old',
+      Image: 'pihole/pihole:2026.05.0',
+      Labels: {
+        'com.docker.compose.project': 'pihole',
+        'com.docker.compose.service': 'pihole',
+      },
+    },
+  ];
 }
 
 function makeContainer(overrides: Record<string, unknown> = {}) {
@@ -1890,7 +1915,7 @@ test('reconcileInProgressContainerUpdateOperation reissues target only from orig
       runningReplicas: 1,
     },
   } as never);
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     'services:\n  pihole:\n    image: pihole/pihole:2026.05.0\n',
   );
@@ -2097,7 +2122,10 @@ test('reconcileInProgressContainerUpdateOperation refuses recovery when the stac
   mockPendingRecoveryOperation(container, {
     portainerRecovery: makeRecoveryDescriptor({ endpointId: 1 }),
   });
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 2 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({
+    ...BOUND_RECOVERY_STACK,
+    EndpointId: 2,
+  });
   const getStackFile = vi.spyOn(trigger, 'getPortainerStackFile');
 
   await expect(
@@ -2110,17 +2138,306 @@ test('reconcileInProgressContainerUpdateOperation refuses recovery when the stac
   expect(getStackFile).not.toHaveBeenCalled();
 });
 
+// DD-11: unchanged numeric IDs do not prove the stack is still the watched container's.
+describe('recovery re-checks stack ownership with unchanged numeric IDs', () => {
+  const originalStackFile = 'services:\n  pihole:\n    image: pihole/pihole:2026.05.0\n';
+  const matchingInspect = {
+    Id: 'live-replica-id',
+    Image: 'sha256:old',
+    Config: { Image: 'pihole/pihole:2026.05.0' },
+  };
+
+  function setup(stackOverrides: Record<string, unknown> = {}, remote?: Record<string, unknown>) {
+    const trigger = makeTrigger();
+    const container = makeContainer();
+    mockPendingRecoveryOperation(container);
+    vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({
+      ...BOUND_RECOVERY_STACK,
+      ...stackOverrides,
+    } as never);
+    const getStackFile = vi
+      .spyOn(trigger, 'getPortainerStackFile')
+      .mockResolvedValue(originalStackFile);
+    const redeploy = vi.spyOn(trigger, 'redeployPortainerStack').mockResolvedValue(undefined);
+    vi.spyOn(trigger, 'waitForPortainerRedeploy').mockResolvedValue(undefined);
+    vi.spyOn(updateOperationStore, 'updateOperation').mockReturnValue(undefined);
+    const terminal = vi
+      .spyOn(updateOperationStore, 'markOperationTerminal')
+      .mockReturnValue(undefined);
+    terminal.mockClear();
+    const fetchRemote = vi
+      .spyOn(trigger as never, 'portainerFetch')
+      .mockResolvedValue((remote ?? matchingInspect) as never);
+    const dockerApi = {
+      // The live replica's id differs from the watched container's stored id on purpose.
+      listContainers: vi
+        .fn()
+        .mockResolvedValue(makeRunningSummaries().map((s) => ({ ...s, Id: 'live-replica-id' }))),
+      getContainer: vi
+        .fn()
+        .mockReturnValue({ inspect: vi.fn().mockResolvedValue(matchingInspect) }),
+    };
+    return { trigger, container, getStackFile, redeploy, terminal, fetchRemote, dockerApi };
+  }
+
+  async function expectRefusedBeforeAnyWrite(scenario: ReturnType<typeof setup>, message: RegExp) {
+    await expect(
+      scenario.trigger.reconcileInProgressContainerUpdateOperation(
+        scenario.dockerApi,
+        scenario.container,
+        scenario.trigger.log,
+      ),
+    ).rejects.toThrow(message);
+    expect(scenario.getStackFile).not.toHaveBeenCalled();
+    expect(scenario.redeploy).not.toHaveBeenCalled();
+    expect(scenario.terminal).not.toHaveBeenCalled();
+  }
+
+  test('an unchanged binding still recovers', async () => {
+    const scenario = setup();
+    await scenario.trigger.reconcileInProgressContainerUpdateOperation(
+      scenario.dockerApi,
+      scenario.container,
+      scenario.trigger.log,
+    );
+    expect(scenario.dockerApi.getContainer).toHaveBeenCalledWith('live-replica-id');
+    expect(scenario.dockerApi.getContainer).not.toHaveBeenCalledWith('container-id');
+    expect(scenario.fetchRemote).toHaveBeenCalledWith(
+      '/api/endpoints/1/docker/containers/live-replica-id/json',
+    );
+    expect(scenario.redeploy).toHaveBeenCalledOnce();
+  });
+
+  test('reselects a replica when the first one is replaced before the inspect', async () => {
+    const scenario = setup();
+    const replica = (id: string) => ({ ...makeRunningSummaries()[0], Id: id });
+    scenario.dockerApi.listContainers
+      .mockResolvedValueOnce([replica('gone-replica')])
+      .mockResolvedValue([replica('live-replica-id')]);
+    scenario.dockerApi.getContainer.mockImplementation((id: string) => ({
+      inspect:
+        id === 'gone-replica'
+          ? vi.fn().mockRejectedValue(new Error('no such container'))
+          : vi.fn().mockResolvedValue(matchingInspect),
+    }));
+    await scenario.trigger.reconcileInProgressContainerUpdateOperation(
+      scenario.dockerApi,
+      scenario.container,
+      scenario.trigger.log,
+    );
+    expect(scenario.dockerApi.getContainer).toHaveBeenLastCalledWith('live-replica-id');
+    expect(scenario.redeploy).toHaveBeenCalledOnce();
+  });
+
+  test('stays unresolved when the replacement replica is also gone', async () => {
+    const scenario = setup();
+    scenario.dockerApi.getContainer.mockReturnValue({
+      inspect: vi.fn().mockRejectedValue(new Error('no such container')),
+    });
+    await expect(
+      scenario.trigger.reconcileInProgressContainerUpdateOperation(
+        scenario.dockerApi,
+        scenario.container,
+        scenario.trigger.log,
+      ),
+    ).rejects.toMatchObject({ recoveryUnresolved: true });
+    expect(scenario.dockerApi.listContainers).toHaveBeenCalledTimes(2);
+    expect(scenario.redeploy).not.toHaveBeenCalled();
+  });
+
+  test('stays unresolved when no replica is running after the stack file read', async () => {
+    const scenario = setup();
+    scenario.dockerApi.listContainers
+      .mockResolvedValueOnce(makeRunningSummaries().map((s) => ({ ...s, Id: 'live-replica-id' })))
+      .mockResolvedValue([]);
+    await expect(
+      scenario.trigger.reconcileInProgressContainerUpdateOperation(
+        scenario.dockerApi,
+        scenario.container,
+        scenario.trigger.log,
+      ),
+    ).rejects.toMatchObject({ recoveryUnresolved: true });
+    expect(scenario.terminal).not.toHaveBeenCalled();
+    expect(scenario.redeploy).not.toHaveBeenCalled();
+  });
+
+  test('re-verifies the endpoint when the replica changed during the stack file read', async () => {
+    const scenario = setup();
+    const replica = (id: string) => ({ ...makeRunningSummaries()[0], Id: id });
+    scenario.dockerApi.listContainers
+      .mockResolvedValueOnce([replica('live-replica-id')])
+      .mockResolvedValue([replica('newer-replica')]);
+    scenario.dockerApi.getContainer.mockImplementation((id: string) => ({
+      inspect: vi.fn().mockResolvedValue({ ...matchingInspect, Id: id }),
+    }));
+    scenario.fetchRemote.mockImplementation((async (url: string) => ({
+      ...matchingInspect,
+      Id: url.includes('newer-replica') ? 'newer-replica' : 'live-replica-id',
+    })) as never);
+    await scenario.trigger.reconcileInProgressContainerUpdateOperation(
+      scenario.dockerApi,
+      scenario.container,
+      scenario.trigger.log,
+    );
+    expect(scenario.dockerApi.getContainer).toHaveBeenLastCalledWith('newer-replica');
+    expect(scenario.redeploy).toHaveBeenCalledOnce();
+  });
+
+  test('refuses when the watched container has no compose project label', async () => {
+    const scenario = setup();
+    scenario.container.labels = {};
+    scenario.dockerApi.listContainers.mockResolvedValue([
+      {
+        ...makeRunningSummaries()[0],
+        Id: 'live-replica-id',
+        Labels: { 'com.docker.compose.service': 'pihole' },
+      },
+    ]);
+    await expectRefusedBeforeAnyWrite(scenario, /stack no longer binds/);
+  });
+
+  test('refuses when the live replicas come from a different project directory', async () => {
+    const scenario = setup();
+    scenario.dockerApi.listContainers.mockResolvedValue([
+      {
+        ...makeRunningSummaries()[0],
+        Id: 'live-replica-id',
+        Labels: {
+          ...makeRunningSummaries()[0].Labels,
+          'com.docker.compose.project.working_dir': '/srv/elsewhere',
+        },
+      },
+    ]);
+    await expectRefusedBeforeAnyWrite(scenario, /stack no longer binds/);
+  });
+
+  test('refuses when the stack name no longer binds to the compose project', async () => {
+    await expectRefusedBeforeAnyWrite(setup({ Name: 'other' }), /stack ownership changed/);
+  });
+
+  test('refuses when the stack project path no longer binds to the config files', async () => {
+    await expectRefusedBeforeAnyWrite(
+      setup({ ProjectPath: '/data/compose/99' }),
+      /stack ownership changed/,
+    );
+  });
+
+  test('binds through the running summary labels when the watched container has none', async () => {
+    const scenario = setup();
+    scenario.container.labels = {};
+    scenario.dockerApi.listContainers.mockResolvedValue([
+      {
+        ...makeRunningSummaries()[0],
+        Labels: {
+          'com.docker.compose.project': 'pihole',
+          'com.docker.compose.service': 'pihole',
+          'com.docker.compose.project.working_dir': '/data/compose/12',
+        },
+      },
+    ]);
+    // isMatchingServiceContainer compares the project label to the watched container's.
+    scenario.container.labels = { 'com.docker.compose.project': 'pihole' };
+    await scenario.trigger.reconcileInProgressContainerUpdateOperation(
+      scenario.dockerApi,
+      scenario.container,
+      scenario.trigger.log,
+    );
+    expect(scenario.redeploy).toHaveBeenCalledOnce();
+  });
+
+  test('refuses when the running summary has no container id', async () => {
+    const scenario = setup();
+    const { Id: _omitted, ...withoutId } = makeRunningSummaries()[0];
+    scenario.dockerApi.listContainers.mockResolvedValue([withoutId]);
+    await expectRefusedBeforeAnyWrite(scenario, /stack ownership changed/);
+  });
+
+  test('refuses a stack that is no longer a standalone Compose stack', async () => {
+    await expectRefusedBeforeAnyWrite(setup({ Type: 1 }), /not a standalone Compose stack/);
+  });
+
+  test('refuses a stack that became Git-backed', async () => {
+    await expectRefusedBeforeAnyWrite(
+      setup({ GitConfig: { URL: 'https://example.invalid/repo.git' } }),
+      /Git-backed/,
+    );
+  });
+
+  test('refuses when the endpoint proxy inspect does not match the local daemon', async () => {
+    await expectRefusedBeforeAnyWrite(
+      setup({}, { ...matchingInspect, Id: 'someone-else' }),
+      /stack ownership changed/,
+    );
+  });
+
+  test('refuses when the endpoint proxy reports a different image', async () => {
+    await expectRefusedBeforeAnyWrite(
+      setup({}, { ...matchingInspect, Image: 'sha256:other' }),
+      /stack ownership changed/,
+    );
+  });
+
+  test('leaves the operation unresolved when the Portainer inspect fails', async () => {
+    const scenario = setup();
+    scenario.fetchRemote.mockRejectedValue(new Error('ECONNRESET'));
+    await expect(
+      scenario.trigger.reconcileInProgressContainerUpdateOperation(
+        scenario.dockerApi,
+        scenario.container,
+        scenario.trigger.log,
+      ),
+    ).rejects.toMatchObject({ recoveryUnresolved: true });
+    expect(scenario.getStackFile).not.toHaveBeenCalled();
+    expect(scenario.redeploy).not.toHaveBeenCalled();
+  });
+
+  test('leaves the operation unresolved when the local inspect fails', async () => {
+    const scenario = setup();
+    scenario.dockerApi.getContainer.mockReturnValue({
+      inspect: vi.fn().mockRejectedValue(new Error('no such container')),
+    });
+    await expect(
+      scenario.trigger.reconcileInProgressContainerUpdateOperation(
+        scenario.dockerApi,
+        scenario.container,
+        scenario.trigger.log,
+      ),
+    ).rejects.toMatchObject({ recoveryUnresolved: true });
+    expect(scenario.redeploy).not.toHaveBeenCalled();
+  });
+
+  test('leaves the operation unresolved when the Docker list fails', async () => {
+    const scenario = setup();
+    scenario.dockerApi.listContainers.mockRejectedValue(new Error('socket closed'));
+    await expect(
+      scenario.trigger.reconcileInProgressContainerUpdateOperation(
+        scenario.dockerApi,
+        scenario.container,
+        scenario.trigger.log,
+      ),
+    ).rejects.toMatchObject({ recoveryUnresolved: true });
+  });
+
+  test('refuses an endpoint identity that cannot be checked', async () => {
+    const scenario = setup({ EndpointId: undefined });
+    mockPendingRecoveryOperation(scenario.container, {
+      portainerRecovery: makeRecoveryDescriptor({ endpointId: undefined }),
+    });
+    await expectRefusedBeforeAnyWrite(scenario, /stack ownership changed/);
+  });
+});
+
 test('reconcileInProgressContainerUpdateOperation treats a boot-time stack file read failure as recoverable, not failed', async () => {
   const trigger = makeTrigger({ skipEndpointVerification: true });
   const container = makeContainer();
   mockPendingRecoveryOperation(container);
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockRejectedValue(new Error('timeout'));
 
   let caught: unknown;
   try {
     await trigger.reconcileInProgressContainerUpdateOperation(
-      { listContainers: vi.fn() },
+      { listContainers: vi.fn().mockResolvedValue(makeRunningSummaries()) },
       container,
       trigger.log,
     );
@@ -2135,16 +2452,15 @@ test('reconcileInProgressContainerUpdateOperation refuses when the stack service
   const trigger = makeTrigger({ skipEndpointVerification: true });
   const container = makeContainer();
   mockPendingRecoveryOperation(container);
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     'services:\n  pihole:\n    image: pihole/pihole:${PIHOLE_TAG}\n',
   );
-  const dockerApi = { listContainers: vi.fn() };
+  const dockerApi = { listContainers: vi.fn().mockResolvedValue(makeRunningSummaries()) };
 
   await expect(
     trigger.reconcileInProgressContainerUpdateOperation(dockerApi, container, trigger.log),
   ).rejects.toThrow('cannot be resolved to a concrete reference');
-  expect(dockerApi.listContainers).not.toHaveBeenCalled();
 });
 
 test('reconcileInProgressContainerUpdateOperation matches an absent env var against a null captured original value', async () => {
@@ -2157,7 +2473,7 @@ test('reconcileInProgressContainerUpdateOperation matches an absent env var agai
     targetValue: '2026.07.2',
   });
   mockPendingRecoveryOperation(container, { portainerRecovery: recovery });
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1, Env: [] });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK, Env: [] });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     'services:\n  pihole:\n    image: pihole/pihole:${PIHOLE_TAG}\n',
   );
@@ -2203,8 +2519,7 @@ test('reconcileInProgressContainerUpdateOperation removes an absent env var inst
     portainerRecovery: recovery,
   });
   vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({
-    Id: 12,
-    EndpointId: 1,
+    ...BOUND_RECOVERY_STACK,
     Env: [{ name: 'PIHOLE_TAG', value: '2026.07.2' }],
   });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
@@ -2257,7 +2572,7 @@ test('reconcileInProgressContainerUpdateOperation removes an absent env var from
   });
   // No `Env` property at all on the fetched stack -- `removeStackEnv` must
   // still fall back to an empty array rather than dereferencing it.
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     'services:\n  pihole:\n    image: pihole/pihole:${PIHOLE_TAG}\n',
   );
@@ -2301,7 +2616,7 @@ test('reconcileInProgressContainerUpdateOperation falls back to the captured ori
     phase: 'portainer-restore',
     portainerRecovery: recovery,
   });
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     `services:\n  pihole:\n    image: ${recovery.targetImage}\n`,
   );
@@ -2345,7 +2660,7 @@ test('reconcileInProgressContainerUpdateOperation short-circuits to succeeded wh
   const container = makeContainer();
   const recovery = makeRecoveryDescriptor();
   mockPendingRecoveryOperation(container, { portainerRecovery: recovery });
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     `services:\n  pihole:\n    image: ${recovery.targetImage}\n`,
   );
@@ -2384,7 +2699,7 @@ test('reconcileInProgressContainerUpdateOperation short-circuits to rolled-back 
     phase: 'portainer-restore',
     portainerRecovery: recovery,
   });
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     `services:\n  pihole:\n    image: ${recovery.originalImage}\n`,
   );
@@ -2420,16 +2735,15 @@ test('reconcileInProgressContainerUpdateOperation refuses when the stack definit
   const trigger = makeTrigger({ skipEndpointVerification: true });
   const container = makeContainer();
   mockPendingRecoveryOperation(container);
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     'services:\n  pihole:\n    image: pihole/pihole:9.9.9\n',
   );
-  const dockerApi = { listContainers: vi.fn() };
+  const dockerApi = { listContainers: vi.fn().mockResolvedValue(makeRunningSummaries()) };
 
   await expect(
     trigger.reconcileInProgressContainerUpdateOperation(dockerApi, container, trigger.log),
   ).rejects.toThrow('stack definition is neither original nor target');
-  expect(dockerApi.listContainers).not.toHaveBeenCalled();
 });
 
 test('reconcileInProgressContainerUpdateOperation refuses when no replicas are running', async () => {
@@ -2437,7 +2751,7 @@ test('reconcileInProgressContainerUpdateOperation refuses when no replicas are r
   const container = makeContainer();
   const recovery = makeRecoveryDescriptor();
   mockPendingRecoveryOperation(container, { portainerRecovery: recovery });
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     `services:\n  pihole:\n    image: ${recovery.originalImage}\n`,
   );
@@ -2470,7 +2784,7 @@ test('reconcileInProgressContainerUpdateOperation refuses when the running repli
   const container = makeContainer();
   const recovery = makeRecoveryDescriptor();
   mockPendingRecoveryOperation(container, { portainerRecovery: recovery });
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     `services:\n  pihole:\n    image: ${recovery.originalImage}\n`,
   );
@@ -2498,7 +2812,7 @@ test('reconcileInProgressContainerUpdateOperation restores the pre-reissue stack
   const container = makeContainer();
   const recovery = makeRecoveryDescriptor();
   mockPendingRecoveryOperation(container, { portainerRecovery: recovery });
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     `services:\n  pihole:\n    image: ${recovery.originalImage}\n`,
   );
@@ -2545,7 +2859,7 @@ test('reconcileInProgressContainerUpdateOperation restores the pre-reissue stack
   const container = makeContainer();
   const recovery = makeRecoveryDescriptor();
   mockPendingRecoveryOperation(container, { portainerRecovery: recovery });
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     `services:\n  pihole:\n    image: ${recovery.originalImage}\n`,
   );
@@ -2587,7 +2901,7 @@ test('reconcileInProgressContainerUpdateOperation reports a combined error when 
   const container = makeContainer();
   const recovery = makeRecoveryDescriptor();
   mockPendingRecoveryOperation(container, { portainerRecovery: recovery });
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     `services:\n  pihole:\n    image: ${recovery.originalImage}\n`,
   );
@@ -2627,7 +2941,7 @@ test('reconcileInProgressContainerUpdateOperation reports a combined error when 
   const container = makeContainer();
   const recovery = makeRecoveryDescriptor();
   mockPendingRecoveryOperation(container, { portainerRecovery: recovery });
-  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ Id: 12, EndpointId: 1 });
+  vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({ ...BOUND_RECOVERY_STACK });
   vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(
     `services:\n  pihole:\n    image: ${recovery.originalImage}\n`,
   );

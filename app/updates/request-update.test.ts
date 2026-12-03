@@ -3598,11 +3598,51 @@ describe('request-update', () => {
         ).rejects.toMatchObject({ statusCode: 409 });
       });
 
-      test('a manual request still reads the container as handed in', async () => {
+      // DD-06: a member projection write can fail after the group policy committed, so the
+      // stored snapshot lags. A manual request reads the live policy like every other source.
+      test('a manual request is refused under the live group ceiling and creates no operation', async () => {
+        const stale = createContainer({ labels });
+        groupPolicyStore.insertGroupPolicy('payments', { actions: { updateMode: 'notify' } }, 'u');
+        const trigger = dockerTrigger();
+
+        await expect(
+          enqueueContainerUpdate(stale, { trigger, source: 'manual' }),
+        ).rejects.toMatchObject({
+          statusCode: 409,
+          message: "Group policy 'payments' allows notifications only",
+        });
+        expect(mockInsertOperation).not.toHaveBeenCalled();
+        expect(trigger.trigger).not.toHaveBeenCalled();
+      });
+
+      test('a manual request is refused for a trigger the live group excludes', async () => {
+        const stale = createContainer({ labels });
+        groupPolicyStore.insertGroupPolicy(
+          'payments',
+          { actions: { exclude: ['docker.update'] } },
+          'u',
+        );
+
+        await expect(
+          enqueueContainerUpdate(stale, { trigger: dockerTrigger(), source: 'manual' }),
+        ).rejects.toMatchObject({ statusCode: 409 });
+        expect(mockInsertOperation).not.toHaveBeenCalled();
+      });
+
+      test('a manual request under a live manual ceiling is still admitted', async () => {
         const stale = createContainer({ labels });
         groupPolicyStore.insertGroupPolicy('payments', { actions: { updateMode: 'manual' } }, 'u');
 
         const accepted = await enqueueContainerUpdate(stale, {
+          trigger: dockerTrigger(),
+          source: 'manual',
+        });
+
+        expect(accepted.operationId).toEqual(expect.any(String));
+      });
+
+      test('a manual request for a member with no group policy is unchanged', async () => {
+        const accepted = await enqueueContainerUpdate(createContainer({ labels }), {
           trigger: dockerTrigger(),
           source: 'manual',
         });

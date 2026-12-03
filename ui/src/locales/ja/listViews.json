@@ -89,6 +89,7 @@
       "container-stop": "コンテナ停止",
       "container-restart": "コンテナ再起動",
       "auth-login": "認証ログイン",
+      "auth-sessions-revoked": "認証セッション失効",
       "totp-recovery-used": "リカバリーコード使用",
       "totp-enrollment-started": "2要素認証の登録を開始",
       "totp-enabled": "2要素認証を有効化",

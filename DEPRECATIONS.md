@@ -429,3 +429,87 @@ Before this change, Drydock accepted any access token the configured IdP would a
 As of v1.8 the bearer path is also off by default. Implicit, always-on OIDC bearer acceptance is replaced by an opt-in with audience validation, so an `Authorization: Bearer` access token is rejected like any unauthenticated request (with a rate-limited warning in the log) until you enable it.
 
 **Migration:** Set `DD_AUTH_OIDC_{name}_BEARER=true` to restore bearer authentication. Request the access token for the Drydock client. If your IdP puts a separate API audience on it, list that audience in `DD_AUTH_OIDC_{name}_BEARERAUDIENCES`. See [OIDC bearer tokens](https://getdrydock.com/docs/configuration/authentications/oidc#bearer-tokens).
+
+### OIDC email allowlists require a verified email
+
+| | |
+| --- | --- |
+| **Deprecated in** | Not deprecated (enforced security fix) |
+| **Removed in** | v1.9.0-rc.4 (immediate, security fix, no grace period) |
+| **Affects** | Installs using `DD_AUTH_OIDC_{auth_name}_ALLOWEDEMAILS` or `ALLOWEDEMAILDOMAINS` whose IdP omits `email_verified` |
+
+Before this change, an email that arrived without an `email_verified` claim was accepted, and a verification claim from the ID token could be combined with a different email from userinfo. Allowlisted logins now need `email_verified: true`, so a provider that omits the claim denies the login. An explicit `email_verified: false` is always denied.
+
+**Migration:** If your IdP leaves the claim out for directory-controlled addresses, set `DD_AUTH_OIDC_{auth_name}_ALLOWUNVERIFIEDEMAIL=true` to accept a missing claim. `DD_AUTH_OIDC_{auth_name}_REQUIREEMAILVERIFIED=true` still denies a missing claim even then. See [OIDC](https://getdrydock.com/docs/configuration/authentications/oidc).
+
+### Anonymous access can't create credentials or write configuration
+
+| | |
+| --- | --- |
+| **Deprecated in** | Not deprecated (enforced security fix) |
+| **Removed in** | v1.9.0-rc.4 (immediate, security fix, no grace period) |
+| **Affects** | Installs running with anonymous access (`DD_ANONYMOUS_AUTH_CONFIRM=true`) that create API keys, register Edge agent keys, write the configuration file or reveal container environments |
+
+API key creation, Edge agent key registration and configuration file writes (`PUT /api/v1/config/:section` and the watcher, notification and action editors) now return `403` with `details.reason` set to `anonymous-enrollment` when the request comes from anonymous access, so a credential that outlives a switch to authenticated access needs a named issuer. `POST /api/v1/containers/:id/env/reveal` also needs a signed-in user and returns `403` under anonymous access. Listing and revoking keys, and reading the configuration, are unchanged.
+
+**Migration:** Sign in with a user session to create keys, register Edge agent keys, edit the configuration or reveal an environment. If you ran with `DD_ANONYMOUS_AUTH_CONFIRM=true` on an earlier version, review your API keys and Edge agent keys and revoke any you don't recognise.
+
+### API keys can't write authentication or command configuration
+
+| | |
+| --- | --- |
+| **Deprecated in** | Not deprecated (enforced security fix) |
+| **Removed in** | v1.9.0-rc.4 (immediate, security fix, no grace period) |
+| **Affects** | Automation that writes the `auth` section or command settings through `PUT /api/v1/config/:section` with an API key |
+
+`PUT /api/v1/config/auth` answers `403` with `details.reason` set to `api-key-auth-configuration` for any API key, whatever its scopes. A write that sets a command action (`action.command.*`), a scanner `command` (`security.<provider>.command`) or scanner `args` (`security.<provider>.args`) answers `403` with `details.reason` set to `api-key-command-configuration`. Other keys in those sections, and other sections within the `admin` scope, are unchanged. Trivy and Syft extra arguments also refuse a short flag with its value attached (`-ftemplate`, `-o/path`), and Trivy refuses `--template` and `-t`.
+
+**Migration:** Make those writes from a user session. Edit the file directly if you manage it as code.
+
+### Registry URLs can't carry credentials
+
+| | |
+| --- | --- |
+| **Deprecated in** | Not deprecated (enforced security fix) |
+| **Removed in** | v1.9.0-rc.4 (immediate, security fix, no grace period) |
+| **Affects** | Registry configs whose URL contains `user:password@`: `url` for custom, Artifactory, Codeberg, Forgejo, Gitea, Harbor and Nexus, and `url` or `authurl` for GitLab and Mau |
+
+These options now reject a `user:password@` section and name the login, password, auth and token options as the place for credentials. Registry configuration is also stripped of any URL credentials before it is logged at startup, returned by the registry and debug APIs, or kept in the browser's last-known cache.
+
+**Migration:** Move the credentials to the dedicated options and rotate any credential that was ever embedded in a URL.
+
+### Image-baked security gate, action and compose sync labels
+
+| | |
+| --- | --- |
+| **Deprecated in** | Not deprecated (enforced security fix) |
+| **Removed in** | v1.9.0-rc.4 (immediate, security fix, no grace period) |
+| **Affects** | Containers that relied on `dd.security.gate=off`, `dd.action.include`, `dd.action.auto` or compose file sync labels set with `LABEL` in an image |
+
+Docker copies an image's `LABEL` instructions onto every container created from it. Drydock now reads the labels of the image the container was created from, by image ID, and ignores a `dd.security.gate=off`, `dd.action.include` or `dd.action.auto` value the image itself carries, so the vulnerability scan still runs and no action trigger or automatic update is granted. Compose file sync only writes a file when the compose labels were set on the container by Compose, not baked into its image. If the image can't be read, the update is scanned and a warning is logged.
+
+**Migration:** Set these labels at runtime, on the container (Compose `labels:`, `docker run --label`, a swarm service) or through a Drydock label override. For `dd.action.include` and `dd.action.auto`, a value on the container that is identical to the image's is still ignored, so use a different spelling such as the full trigger ID `docker.local` where the image says `local`. To turn the gate off for every container, use `DD_SECURITY_GATE_MODE=off`.
+
+### Update webhook and Home Assistant install honor the container actions switch
+
+| | |
+| --- | --- |
+| **Deprecated in** | Not deprecated (enforced security fix) |
+| **Removed in** | v1.9.0-rc.4 (immediate, security fix, no grace period) |
+| **Affects** | Installs with `DD_SERVER_FEATURE_CONTAINERACTIONS=false` that still used `POST /api/v1/webhook/update/:containerName` or the Home Assistant MQTT install command and "Update now" button |
+
+Both paths used to bypass the switch. The update webhook now returns `403` instead of queuing an update, and the Home Assistant MQTT install command and "Update now" button refuse to queue one, matching the other container action endpoints.
+
+**Migration:** Set `DD_SERVER_FEATURE_CONTAINERACTIONS=true` if you want these paths to keep queuing updates.
+
+### Outbox discard and CI rebuild triggers need higher scopes
+
+| | |
+| --- | --- |
+| **Deprecated in** | Not deprecated (enforced security fix) |
+| **Removed in** | v1.9.0-rc.4 (immediate, security fix, no grace period) |
+| **Affects** | API keys and operators that discard notification outbox entries or fire `githubdispatch` and `gitlabpipeline` triggers by hand |
+
+Discarding a queued notification (`DELETE /api/v1/notifications/outbox/:id`) needs `admin`, where a key with only `triggers:test` used to be enough. Firing a `githubdispatch` or `gitlabpipeline` trigger by hand needs `containers:update` instead of `triggers:test`, because both start a CI run with Drydock's configured credential. Retrying an outbox entry for one of those providers, for an action provider, or for a trigger that is no longer registered also needs `containers:update`. Failed action runs are no longer queued in the outbox.
+
+**Migration:** Give the key the higher scope, or the user the `admin` or `operator` role. See [roles](https://getdrydock.com/docs/configuration/authentications/roles).
