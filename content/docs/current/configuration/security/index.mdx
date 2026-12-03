@@ -211,12 +211,80 @@ When enabled, candidate images are verified with [cosign](https://docs.sigstore.
 | `DD_SECURITY_COSIGN_TIMEOUT` | ⚪ | Cosign command timeout in milliseconds | integer (`>=1000`) | `60000` |
 | `DD_SECURITY_COSIGN_IDENTITY` | ⚪ | Certificate identity for keyless verification | string | empty |
 | `DD_SECURITY_COSIGN_ISSUER` | ⚪ | OIDC issuer for keyless verification | string | empty |
+| `DD_SECURITY_COSIGN_IDENTITYREGEXP` | ⚪ | Certificate identity regular expression (cosign `--certificate-identity-regexp`). Can't be set together with `DD_SECURITY_COSIGN_IDENTITY`. | RE2 regular expression | empty |
+| `DD_SECURITY_COSIGN_ISSUERREGEXP` | ⚪ | OIDC issuer regular expression (cosign `--certificate-oidc-issuer-regexp`). Can't be set together with `DD_SECURITY_COSIGN_ISSUER`. | RE2 regular expression | empty |
+| `DD_SECURITY_COSIGN_UNCONFIGURED` | ⚪ | What to do with a container that ends up with no key, identity or issuer to verify against. `verify` runs cosign anyway, which fails and blocks the update. `warn` skips verification and logs a warning. `skip` skips it quietly. | `verify`, `warn`, `skip` | `verify` |
+| `DD_SECURITY_COSIGN_KEYSDIR` | ⚪ | Directory that `dd.security.cosign.key` labels resolve against. Must exist. | directory path | empty (key labels are rejected) |
+
+The regexp variables have no underscore between the words (`IDENTITYREGEXP`, not `IDENTITY_REGEXP`) because Drydock reads underscores as nesting and `DD_SECURITY_COSIGN_IDENTITY_REGEXP` would collide with `DD_SECURITY_COSIGN_IDENTITY`. A regexp that RE2 can't compile, or setting both halves of an identity or issuer pair, fails startup with the variable name in the message.
 
 <Callout type="info">The image no longer bundles cosign. With the default `auto` backend, cosign runs in a pinned worker container with the same hardening as the scanner workers (read-only root filesystem, all capabilities dropped, no Docker socket, environment allowlist). The target image's registry credentials are passed to the worker the same way they are for Grype. A `DD_SECURITY_COSIGN_KEY` file is read by Drydock and handed to the worker by value, so it does not need to be mounted into the worker. Set `DD_SECURITY_COSIGN_COMMAND` to keep using a binary you mount yourself.</Callout>
 
 <Callout type="info">When `DD_SECURITY_COSIGN_KEY` is empty, cosign runs in keyless mode using Sigstore's public transparency log. Set `DD_SECURITY_COSIGN_IDENTITY` and `DD_SECURITY_COSIGN_ISSUER` to constrain keyless verification to a specific signer.</Callout>
 
 <Callout type="info">The examples below use a direct Docker socket mount for brevity. For production deployments, use a [socket proxy](/docs/configuration/watchers#option-1-socket-proxy-recommended) instead — all security features work identically with proxy-based connections.</Callout>
+
+### Per-container trust policy
+
+Images from different publishers are signed by different keys or identities, so one global key or identity can't verify them all. Set labels on a container to give it its own policy. Set them where you define the container (Compose `labels:`, `docker run --label`).
+
+| Label | Description |
+| --- | --- |
+| `dd.security.cosign` | `off` skips signature verification for this container and writes a `security-scan-skipped` audit row. Any other value is ignored. |
+| `dd.security.cosign.identity` | Exact certificate identity for keyless verification. |
+| `dd.security.cosign.identity-regexp` | Certificate identity regular expression. |
+| `dd.security.cosign.issuer` | Exact OIDC issuer. |
+| `dd.security.cosign.issuer-regexp` | OIDC issuer regular expression. |
+| `dd.security.cosign.key` | Public key file, relative to `DD_SECURITY_COSIGN_KEYSDIR`. |
+
+How the labels combine with the global settings:
+
+- An identity or issuer label switches the container to keyless verification and drops the global `DD_SECURITY_COSIGN_KEY`. A label replaces the global of the same pair (identity or identity regexp, issuer or issuer regexp). The other pair is inherited, so one global issuer plus a per-container identity works.
+- A key label switches the container to key verification and drops the global identity and issuer settings. It can't be combined with identity or issuer labels.
+- A container with none of these labels uses the global settings.
+- A container left with no key, identity or issuer follows `DD_SECURITY_COSIGN_UNCONFIGURED`.
+
+A key label must be a relative path with no `..` segment. Drydock resolves it against `DD_SECURITY_COSIGN_KEYSDIR` and follows symlinks, and the real file has to sit inside that directory, be a regular file and be at most 64 KiB. Absolute paths, `..` and symlinks that leave the directory are rejected.
+
+Anything invalid fails closed. Both halves of a pair, a key together with an identity or issuer, a value over 1024 characters or with control characters, a regexp that RE2 can't compile, or a key outside the directory blocks that container's update (or stores an `error` signature result on an on-demand scan). Drydock never falls back to a looser policy.
+
+#### Labels baked into an image
+
+Docker copies an image's `LABEL` instructions into every container created from it, so a `dd.security.cosign*` label can come from the image's publisher rather than from you. Like [`dd.security.gate`](#per-container-gate-label), Drydock reads the labels of the image the container was created from before it trusts any of them. A label whose key the image also carries with the same value is ignored with a warning. If the image can't be read, a container that sets an identity, issuer or key label is blocked (the on-demand scan reports `error`) rather than verified against a looser policy; a lone `dd.security.cosign=off` is ignored. A container without these labels never triggers that image inspection. The on-demand scan from the API reads the image the same way. For a container on a remote agent it can't, so a container with those labels reports `error` there.
+
+#### Multiple publishers
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.9.0-rc.4
+    environment:
+      - DD_SECURITY_SCANNER=grype
+      - DD_SECURITY_VERIFY_SIGNATURES=true
+      - DD_SECURITY_COSIGN_ISSUER=https://token.actions.githubusercontent.com
+      - DD_SECURITY_COSIGN_UNCONFIGURED=warn
+      - DD_SECURITY_COSIGN_KEYSDIR=/keys
+    volumes:
+      - ./keys:/keys:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  web:
+    image: ghcr.io/acme/web:1.4.0
+    labels:
+      # Keyless, signed by Acme's release workflow. The global issuer is inherited.
+      - dd.security.cosign.identity-regexp=^https://github.com/acme/web/.github/workflows/release.yml@refs/tags/.*$
+
+  db-proxy:
+    image: example.com/vendor/db-proxy:2.1.0
+    labels:
+      # Signed with a key the vendor publishes, stored as /keys/vendor.pub.
+      - dd.security.cosign.key=vendor.pub
+
+  scratch:
+    image: busybox:1.37
+    labels:
+      - dd.security.cosign=off
+```
 
 ### Key-based verification
 
