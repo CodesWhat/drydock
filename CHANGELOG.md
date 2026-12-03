@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- A registry response with an invalid manifest media type now returns the usual missing-manifest error even when the value cannot be converted to text.
+
 ## [1.9.0-rc.5] - 2026-12-03
 
 ### Security
