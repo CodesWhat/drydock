@@ -17,6 +17,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - **Per-container cosign trust policy (#1555).** A host with images from several publishers can now turn signature verification on. Set `dd.security.cosign.identity`, `.identity-regexp`, `.issuer`, `.issuer-regexp` or `.key` on a container to verify it against its own signer, or `dd.security.cosign=off` to skip it with an audit row. `DD_SECURITY_COSIGN_IDENTITYREGEXP` and `DD_SECURITY_COSIGN_ISSUERREGEXP` add regexp matching globally, `DD_SECURITY_COSIGN_KEYSDIR` confines key labels to one directory, and `DD_SECURITY_COSIGN_UNCONFIGURED=verify|warn|skip` decides what happens to a container with no key or identity (default `verify`, as before). Cosign labels baked into an image are ignored, and anything invalid fails closed, including a container whose trust labels can't be attributed because its image can't be inspected.
 
+### Fixed
+
+- The roles, approvals, API and API keys docs now match the code. The roles table drops the claim that the test suite checks it, files outbox discard under `admin`, and notes that `githubdispatch` and `gitlabpipeline` need `containers:update`. The approvals page says a digest-bound approval pulls the approved digest and no longer accepts a manifest list digest. The deprecations page and `DEPRECATIONS.md` list the 1.9 enforced security changes.
+
 ## [1.9.0-rc.4] - 2026-11-30
 
 ### Added
