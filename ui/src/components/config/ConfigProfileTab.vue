@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import AppButton from '@/components/AppButton.vue';
 import { useConfirmDialog } from '../../composables/useConfirmDialog';
 import { useToast } from '../../composables/useToast';
 import { revokeOtherSessions } from '../../services/auth';
@@ -128,16 +129,16 @@ async function performSignOutOthers() {
             <span class="dd-text-value font-medium dd-text">{{ props.profileData.sessions }}</span>
           </div>
           <div v-if="props.profileData.sessionLogin" class="space-y-2">
-            <button
-              type="button"
-              class="px-3 py-1.5 dd-rounded dd-text-body font-medium"
+            <AppButton
+              variant="danger-subtle"
+              size="md"
+              weight="medium"
               data-testid="sign-out-other-sessions"
               :disabled="signingOut"
-              :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }"
               @click="confirmSignOutOthers"
             >
               {{ t('configView.profile.signOutOthers.button') }}
-            </button>
+            </AppButton>
             <div
               v-if="signOutError"
               class="dd-text-body px-3 py-2 dd-rounded"
