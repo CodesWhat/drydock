@@ -13,6 +13,7 @@ import DataTableColumnPicker from '../components/DataTableColumnPicker.vue';
 import ScanProgressBanner from '../components/ScanProgressBanner.vue';
 import SecurityEmptyState from '../components/SecurityEmptyState.vue';
 import { useBreakpoints } from '../composables/useBreakpoints';
+import { can, useCan } from '../composables/useCan';
 import { useSbomDetail } from '../composables/useSbomDetail';
 import { ScanProgressUnavailableError, useScanProgress } from '../composables/useScanProgress';
 import { useVulnerabilities, type ImageSummary } from '../composables/useVulnerabilities';
@@ -47,12 +48,16 @@ import {
 } from './security/securityViewUtils';
 
 const { t } = useI18n();
+const { isAdmin } = useCan();
+const canScanAll = computed(() => can('containers:watch'));
 function localizedSeverity(sev: string): string {
   return severityLabel(sev, t);
 }
 const router = useRouter();
 const { updateMode } = useUpdateMode();
-const managedUpdatesAllowed = computed(() => updateMode.value !== 'notify');
+const managedUpdatesAllowed = computed(
+  () => updateMode.value !== 'notify' && can('containers:update'),
+);
 
 const updateDialogContainerId = ref<string | null>(null);
 const updateDialogContainerName = ref<string | undefined>(undefined);
@@ -725,7 +730,7 @@ onUnmounted(() => {
                 v-tooltip.top="runtimeStatus.sbom.enabled ? t('securityView.runtimeTools.sbomEnabled', { formats: runtimeStatus.sbom.formats.join(', ') }) : t('securityView.runtimeTools.sbomDisabled')" />
               <template v-if="runtimeStatus.backend !== 'command' || runtimeStatus.assets.length > 0">
                 <AppIconButton
-                  v-for="asset in runtimeStatus.assets"
+                  v-for="asset in isAdmin ? runtimeStatus.assets : []"
                   :key="`compact-asset-${asset.provider}`"
                   :icon="assetLifecycleOperation(asset) === 'warm' ? 'restart' : 'cloud-download'"
                   size="sm"
@@ -763,7 +768,7 @@ onUnmounted(() => {
                   size="xs"
                   v-tooltip.top="providerTooltip(provider, runtimeStatus.assets)" />
                 <AppButton
-                  v-for="asset in runtimeStatus.assets"
+                  v-for="asset in isAdmin ? runtimeStatus.assets : []"
                   :key="`asset-${asset.provider}`"
                   size="md"
                   variant="muted"
@@ -778,7 +783,7 @@ onUnmounted(() => {
           </template>
         </template>
         <template #center>
-          <span class="inline-flex" v-tooltip.top="scanDisabledReason">
+          <span v-if="canScanAll" class="inline-flex" v-tooltip.top="scanDisabledReason">
             <AppIconButton v-if="isCompact"
                     icon="restart" size="toolbar" variant="plain"
                     :class="[
@@ -1046,6 +1051,7 @@ onUnmounted(() => {
             :scanner-ready="scannerReady && !scanRecoveryNeeded"
             :scan-progress="scanProgress"
             :boxed="false"
+            :can-scan="canScanAll"
             @clear-filters="clearSecFilters"
             @scan-now="scanAllContainers"
           />

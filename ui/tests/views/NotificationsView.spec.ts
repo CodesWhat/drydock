@@ -12,6 +12,7 @@ import { getAllTriggers } from '@/services/trigger';
 import NotificationsView from '@/views/NotificationsView.vue';
 import { dataViewStubs } from '../helpers/data-view-stubs';
 import { mountWithPlugins } from '../helpers/mount';
+import { actAs, resetAuthority } from '../helpers/role-authority';
 
 const { mockRoute } = vi.hoisted(() => ({
   mockRoute: { query: {} as Record<string, unknown> },
@@ -726,5 +727,109 @@ describe('NotificationsView', () => {
     expect(mockUpdateNotificationRule).toHaveBeenCalledWith('security-alert', {
       enabled: false,
     });
+  });
+});
+
+describe('NotificationsView role gating', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetPreferences();
+    mockRoute.query = {};
+    mockGetAllNotificationRules.mockResolvedValue([
+      makeRule({ triggers: ['trigger:slack-alerts'] }),
+    ]);
+    mockGetAllTriggers.mockResolvedValue([
+      { id: 'trigger:slack-alerts', name: 'Slack Alerts', type: 'slack' },
+    ]);
+  });
+  afterEach(() => resetAuthority());
+
+  async function openRule() {
+    const wrapper = await mountNotificationsView({ ToggleSwitch: notificationToggleSwitchStub });
+    await wrapper.find('.row-click-first').trigger('click');
+    await flushPromises();
+    return wrapper;
+  }
+
+  const hasButtonText = (wrapper: any, label: string) =>
+    wrapper.findAll('button').some((button: any) => button.text().includes(label));
+
+  it('makes the detail panel read-only for a viewer', async () => {
+    actAs('viewer');
+    const wrapper = await openRule();
+
+    const toggles = wrapper.findAll('.toggle-switch-stub');
+    expect(toggles.length).toBeGreaterThan(0);
+    for (const toggle of toggles) {
+      expect(toggle.attributes('disabled')).toBeDefined();
+    }
+    expect(wrapper.get('input[type="checkbox"]').attributes('disabled')).toBeDefined();
+    expect(
+      wrapper.get('textarea[aria-label="Simple notification title"]').attributes('readonly'),
+    ).toBeDefined();
+    expect(wrapper.find('button[aria-label="Preview notification template"]').exists()).toBe(false);
+    expect(hasButtonText(wrapper, 'Save changes')).toBe(false);
+    expect(hasButtonText(wrapper, 'Reset template')).toBe(false);
+  });
+
+  it('lets an operator preview but not edit or save', async () => {
+    actAs('operator');
+    const wrapper = await openRule();
+
+    for (const toggle of wrapper.findAll('.toggle-switch-stub')) {
+      expect(toggle.attributes('disabled')).toBeDefined();
+    }
+    expect(wrapper.find('button[aria-label="Preview notification template"]').exists()).toBe(true);
+    expect(hasButtonText(wrapper, 'Save changes')).toBe(false);
+    expect(hasButtonText(wrapper, 'Reset template')).toBe(false);
+  });
+
+  it('does not fire the rule update from a disabled toggle', async () => {
+    actAs('operator');
+    const wrapper = await openRule();
+
+    await wrapper.get('button[aria-label="Notification bell"]').trigger('click');
+
+    expect(mockUpdateNotificationRule).not.toHaveBeenCalled();
+  });
+
+  it('disables the table row switch for a non-admin and not for an admin', async () => {
+    const rowTable = defineComponent({
+      props: ['columns', 'rows', 'rowKey'],
+      template:
+        '<div><div v-for="row in rows" :key="row.id" class="row-cell"><slot name="cell-enabled" :row="row" /></div></div>',
+    });
+    for (const [role, disabled] of [
+      ['viewer', true],
+      ['operator', true],
+      ['admin', false],
+    ] as const) {
+      actAs(role);
+      const wrapper = await mountNotificationsView({
+        ToggleSwitch: notificationToggleSwitchStub,
+        DataTable: rowTable,
+      });
+      const toggle = wrapper.get('.row-cell .toggle-switch-stub');
+      expect(toggle.attributes('disabled') !== undefined).toBe(disabled);
+      await toggle.trigger('click');
+      expect(mockUpdateNotificationRule).toHaveBeenCalledTimes(disabled ? 0 : 1);
+      mockUpdateNotificationRule.mockClear();
+    }
+  });
+
+  it('gives an admin every control', async () => {
+    actAs('admin');
+    const wrapper = await openRule();
+
+    for (const toggle of wrapper.findAll('.toggle-switch-stub')) {
+      expect(toggle.attributes('disabled')).toBeUndefined();
+    }
+    expect(wrapper.get('input[type="checkbox"]').attributes('disabled')).toBeUndefined();
+    expect(
+      wrapper.get('textarea[aria-label="Simple notification title"]').attributes('readonly'),
+    ).toBeUndefined();
+    expect(wrapper.find('button[aria-label="Preview notification template"]').exists()).toBe(true);
+    expect(hasButtonText(wrapper, 'Save changes')).toBe(true);
+    expect(hasButtonText(wrapper, 'Reset template')).toBe(true);
   });
 });

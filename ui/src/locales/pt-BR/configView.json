@@ -28,6 +28,7 @@
         "read": "Ler tudo",
         "containersWatch": "Verificar atualizações dos containers",
         "containersUpdate": "Atualizar e reverter containers",
+        "containersControl": "Iniciar, parar e reiniciar contêineres",
         "triggersTest": "Enviar notificações de teste",
         "admin": "Administração completa",
         "apiKeysManage": "Gerenciar chaves de API"
