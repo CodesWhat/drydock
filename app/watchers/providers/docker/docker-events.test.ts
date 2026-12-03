@@ -416,9 +416,9 @@ describe('docker event replay helpers', () => {
   });
 
   test('getDockerEventTimestamp prefers timeNano and falls back to time', () => {
-    expect(getDockerEventTimestamp({ timeNano: 1700000000123456789, time: 5 })?.seconds).toBe(
-      1700000000,
-    );
+    expect(
+      getDockerEventTimestamp(JSON.parse('{"timeNano":1700000000123456789,"time":5}'))?.seconds,
+    ).toBe(1700000000);
     expect(getDockerEventTimestamp({ timeNano: '1700000000123456789' })?.nano).toBe(
       1700000000123456789n,
     );

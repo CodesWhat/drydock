@@ -869,13 +869,88 @@ describe('docker events reconnect replay and reconcile', () => {
     expect(watcher.dockerApi.getEvents.mock.calls[1][0].since).toBe('100.000000000');
   });
 
-  test('no known timestamp on reconnect schedules the scan and sends no since', async () => {
+  test('idle first-try reconnects with no event ever seen schedule no scan', async () => {
     const { watcher } = createWatcher({ dockerEventsReconnectAttempt: 0 });
     await listenDockerEventsOrchestration(watcher as any);
+    for (let i = 0; i < 5; i++) {
+      watcher.dockerEventsReconnectAttempt = 1;
+      await listenDockerEventsOrchestration(watcher as any);
+      expect(watcher.dockerApi.getEvents.mock.calls[i + 1][0]).not.toHaveProperty('since');
+    }
+    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+  });
+
+  test('seconds-only events: earlier second dropped, boundary second reprocessed', async () => {
+    const { watcher } = createWatcher({ dockerEventsReconnectAttempt: 1 });
+    await listenDockerEventsOrchestration(watcher as any);
+    await processDockerEventOrchestration(watcher as any, { Action: 'start', time: 100 });
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents.mock.calls[1][0].since).toBe(100);
+    vi.mocked(processDockerEventState).mockClear();
+
+    await processDockerEventOrchestration(watcher as any, { Action: 'a', time: 99 });
+    await processDockerEventOrchestration(watcher as any, { Action: 'b', time: 100 });
+    await processDockerEventOrchestration(watcher as any, { Action: 'c', time: 101 });
+    const actions = vi.mocked(processDockerEventState).mock.calls.map((c: any) => c[0].Action);
+    expect(actions).toEqual(['b', 'c']);
+  });
+
+  test('a mixed nano/seconds pair falls back to seconds comparison', async () => {
+    const { watcher } = createWatcher({ dockerEventsReconnectAttempt: 1 });
+    await listenDockerEventsOrchestration(watcher as any);
+    await processDockerEventOrchestration(watcher as any, {
+      Action: 'start',
+      timeNano: nano(100, 5),
+    });
+    await listenDockerEventsOrchestration(watcher as any);
+    vi.mocked(processDockerEventState).mockClear();
+
+    // seconds-only event in the floor's second: floor is nano, event is not, so seconds compare
+    await processDockerEventOrchestration(watcher as any, { Action: 'x', time: 99 });
+    await processDockerEventOrchestration(watcher as any, { Action: 'y', time: 100 });
+    // newer nano event, then an older seconds-only one must not move last backwards
+    await processDockerEventOrchestration(watcher as any, { Action: 'z', timeNano: nano(105) });
+    await processDockerEventOrchestration(watcher as any, { Action: 'w', time: 101 });
+    const actions = vi.mocked(processDockerEventState).mock.calls.map((c: any) => c[0].Action);
+    expect(actions).toEqual(['y', 'z', 'w']);
     watcher.dockerEventsReconnectAttempt = 1;
     await listenDockerEventsOrchestration(watcher as any);
-    expect(watcher.dockerApi.getEvents.mock.calls[1][0]).not.toHaveProperty('since');
-    expect(watcher.watchCronDebounced).toHaveBeenCalledTimes(1);
+    expect(watcher.dockerApi.getEvents.mock.calls[2][0].since).toBe('105.000000000');
+  });
+
+  test('an event interrupted by a stream drop is replayed after reconnect', async () => {
+    const { watcher } = createWatcher({ dockerEventsReconnectAttempt: 1 });
+    await listenDockerEventsOrchestration(watcher as any);
+    await processDockerEventOrchestration(
+      watcher as any,
+      { Action: 'start', timeNano: nano(100) },
+      0,
+    );
+
+    vi.mocked(processDockerEventState).mockImplementationOnce(async () => {
+      invalidateDockerEventStreamOrchestration(watcher as any);
+    });
+    await processDockerEventOrchestration(
+      watcher as any,
+      { Action: 'die', timeNano: nano(101) },
+      0,
+    );
+
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents.mock.calls[1][0].since).toBe('100.000000000');
+    vi.mocked(processDockerEventState).mockClear();
+    await processDockerEventOrchestration(
+      watcher as any,
+      { Action: 'start', timeNano: nano(100) },
+      1,
+    );
+    await processDockerEventOrchestration(
+      watcher as any,
+      { Action: 'die', timeNano: nano(101) },
+      1,
+    );
+    const actions = vi.mocked(processDockerEventState).mock.calls.map((c: any) => c[0].Action);
+    expect(actions).toEqual(['die']);
   });
 
   test('a since attempt that errors retries without since and then reconciles once', async () => {

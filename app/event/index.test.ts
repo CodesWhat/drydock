@@ -906,37 +906,46 @@ describe('legacy listener guard', () => {
     ['dd:watcher-stop', event.registerWatcherStop],
   ] as const;
 
-  test.each(channels)('30 distinct handlers on %s emit no MaxListenersExceededWarning', async (_c, register) => {
-    const warnings: string[] = [];
-    const onWarning = (w: Error) => warnings.push(w.name);
-    process.on('warning', onWarning);
-    try {
-      for (let i = 0; i < 30; i++) {
-        register(() => {});
+  test.each(channels)(
+    '30 distinct handlers on %s emit no MaxListenersExceededWarning',
+    async (_c, register) => {
+      const warnings: string[] = [];
+      const onWarning = (w: Error) => warnings.push(w.name);
+      process.on('warning', onWarning);
+      try {
+        for (let i = 0; i < 30; i++) {
+          register(() => {});
+        }
+        await new Promise((resolve) => setImmediate(resolve));
+      } finally {
+        process.off('warning', onWarning);
       }
-      await new Promise((resolve) => setImmediate(resolve));
-    } finally {
-      process.off('warning', onWarning);
-    }
-    expect(warnings).not.toContain('MaxListenersExceededWarning');
-    expect(warnMock).not.toHaveBeenCalled();
-  });
+      expect(warnings).not.toContain('MaxListenersExceededWarning');
+      expect(warnMock).not.toHaveBeenCalled();
+    },
+  );
 
-  test.each(channels)('same handler twice on %s warns once naming the channel', (channel, register) => {
-    const handler = () => {};
-    register(handler);
-    register(handler);
-    expect(warnMock).toHaveBeenCalledTimes(1);
-    expect(warnMock.mock.calls[0][0]).toContain(channel);
-  });
+  test.each(channels)(
+    'same handler twice on %s warns once naming the channel',
+    (channel, register) => {
+      const handler = () => {};
+      register(handler);
+      register(handler);
+      expect(warnMock).toHaveBeenCalledTimes(1);
+      expect(warnMock.mock.calls[0][0]).toContain(channel);
+    },
+  );
 
-  test.each(channels)('register/unsubscribe cycles on %s return to baseline', (channel, register) => {
-    const baseline = event.getLegacyListenerCountForTests(channel);
-    for (let i = 0; i < 50; i++) {
-      register(() => {})();
-    }
-    expect(event.getLegacyListenerCountForTests(channel)).toBe(baseline);
-  });
+  test.each(channels)(
+    'register/unsubscribe cycles on %s return to baseline',
+    (channel, register) => {
+      const baseline = event.getLegacyListenerCountForTests(channel);
+      for (let i = 0; i < 50; i++) {
+        register(() => {})();
+      }
+      expect(event.getLegacyListenerCountForTests(channel)).toBe(baseline);
+    },
+  );
 
   test('crossing the soft ceiling warns once, then again at the next doubling', () => {
     for (let i = 0; i < 100; i++) {

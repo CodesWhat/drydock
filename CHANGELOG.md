@@ -19,7 +19,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
-- Registering about six or more triggers no longer prints a false `MaxListenersExceededWarning` for `dd:container-removed`; the legacy event bus now warns instead on a handler registered twice and on a channel that grows past 100 listeners. After a Docker event stream reconnect the watcher replays the gap with `since` (dropping the boundary duplicate), and schedules one debounced reconcile scan only when replay can't be trusted: more than one reconnect attempt, no known event timestamp, or a rejected `since`. A clean first-try reconnect triggers no scan.
+- Registering about six or more triggers no longer prints a false `MaxListenersExceededWarning` for `dd:container-removed`; the legacy event bus now warns instead on a handler registered twice and on a channel that grows past 100 listeners. After a Docker event stream reconnect the watcher replays the gap with `since` (dropping the boundary duplicate), and schedules one debounced reconcile scan only when replay can't be trusted: more than one reconnect attempt or a rejected `since`. A clean first-try reconnect triggers no scan, including on a quiet host behind a proxy that times out idle streams. An event interrupted by a stream drop is replayed on the next connection.
 
 ## [1.9.0-rc.4] - 2026-11-30
 

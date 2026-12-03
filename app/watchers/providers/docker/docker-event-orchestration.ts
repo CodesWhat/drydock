@@ -77,8 +77,6 @@ interface DockerEventStreamState {
   hasConnected: boolean;
   /** Newest daemon event timestamp processed. */
   lastEventTimestamp?: DockerEventTimestamp;
-  /** The in-flight getEvents request carries `since`. */
-  requestCarriesSince: boolean;
   /** A `since` request failed, so replay can't be trusted until a clean stream. */
   sinceFailed: boolean;
   /** Replayed events at or before this daemon time were already processed. */
@@ -99,7 +97,6 @@ function getDockerEventStreamState(
       generation: 0,
       processingTail: Promise.resolve(),
       hasConnected: false,
-      requestCarriesSince: false,
       sinceFailed: false,
     };
     dockerEventStreamState.set(watcher, state);
@@ -278,8 +275,7 @@ export async function listenDockerEventsOrchestration(
       watcher.resetDockerEventsReconnectBackoff();
       // Full reconcile only when replay can't be trusted: the daemon event log is
       // bounded and lost on a daemon restart, which is the usual cause of a gap.
-      const replayUntrusted =
-        reconnectAttempts > 1 || lastEventTimestamp === undefined || eventStreamState.sinceFailed;
+      const replayUntrusted = reconnectAttempts > 1 || eventStreamState.sinceFailed;
       eventStreamState.replayFloor = useSince ? lastEventTimestamp : undefined;
       eventStreamState.sinceFailed = false;
       eventStreamState.hasConnected = true;
@@ -365,29 +361,39 @@ async function withOperatorAccessLabels(
 }
 
 /**
- * Drops events replayed from a `since` reconnect that were already processed
- * (the boundary event comes back because `since` is inclusive) and tracks the
- * newest daemon timestamp for the next reconnect.
+ * True unless the event was replayed from a `since` reconnect and already
+ * processed (the boundary event comes back because `since` is inclusive).
  */
 function shouldProcessDockerEvent(
   watcher: DockerEventOrchestrationWatcher,
   dockerEvent: unknown,
 ): boolean {
   const timestamp = getDockerEventTimestamp(dockerEvent);
-  if (!timestamp) {
+  const floor = getDockerEventStreamState(watcher).replayFloor;
+  if (!timestamp || !floor) {
     return true;
   }
-  const state = getDockerEventStreamState(watcher);
-  const floor = state.replayFloor;
-  if (floor) {
-    const atOrBeforeFloor =
-      floor.nano !== undefined && timestamp.nano !== undefined
-        ? timestamp.nano <= floor.nano
-        : timestamp.seconds < floor.seconds;
-    if (atOrBeforeFloor) {
-      return false;
-    }
+  const atOrBeforeFloor =
+    floor.nano !== undefined && timestamp.nano !== undefined
+      ? timestamp.nano <= floor.nano
+      : timestamp.seconds < floor.seconds;
+  return !atOrBeforeFloor;
+}
+
+/**
+ * Tracks the newest daemon timestamp for the next reconnect's `since`. Called
+ * only after an event was fully handled, so an event interrupted by a stream
+ * drop stays above the recorded timestamp and is replayed.
+ */
+function recordDockerEventTimestamp(
+  watcher: DockerEventOrchestrationWatcher,
+  dockerEvent: unknown,
+): void {
+  const timestamp = getDockerEventTimestamp(dockerEvent);
+  if (!timestamp) {
+    return;
   }
+  const state = getDockerEventStreamState(watcher);
   const last = state.lastEventTimestamp;
   const isNewer =
     !last ||
@@ -397,7 +403,6 @@ function shouldProcessDockerEvent(
   if (isNewer) {
     state.lastEventTimestamp = timestamp;
   }
-  return true;
 }
 
 export async function processDockerEventOrchestration(
@@ -438,6 +443,9 @@ export async function processDockerEventOrchestration(
     },
     debug: (message: string) => watcher.log.debug(message),
   });
+  if (isCurrentStreamGeneration(watcher, streamGeneration)) {
+    recordDockerEventTimestamp(watcher, dockerEvent);
+  }
 }
 
 /**
