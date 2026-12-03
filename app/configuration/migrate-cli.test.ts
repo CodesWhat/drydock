@@ -645,9 +645,7 @@ describe('WUD 9.x migration contract', () => {
   });
 
   test('applies the WUD trigger type renames before classifying', () => {
-    const migrated = wud(
-      'WUD_TRIGGER_GITHUBACTIONS_CI_TOKEN=a\nWUD_TRIGGER_GITLABCI_CI_URL=b\n',
-    );
+    const migrated = wud('WUD_TRIGGER_GITHUBACTIONS_CI_TOKEN=a\nWUD_TRIGGER_GITLABCI_CI_URL=b\n');
     expect(migrated.content).toBe(
       'DD_NOTIFICATION_GITHUBDISPATCH_CI_TOKEN=a\nDD_NOTIFICATION_GITLABPIPELINE_CI_URL=b\n',
     );
@@ -746,6 +744,60 @@ describe('WUD 9.x migration contract', () => {
     const migrated = wud(input);
     expect(migrated.content).toBe(expected);
     expect(migrated.labelReplacements).toBe(1);
+  });
+
+  test.each([
+    ['wud', 'wud'],
+    ['auto', 'wud'],
+  ])('migrates every trigger label on one line (%s)', (_name, tag) => {
+    const run = tag === 'wud' ? wud : (c: string) => migrateLegacyConfigContent(c, 'auto');
+    const input =
+      'docker run --label wud.trigger.include=slack.n --label wud.trigger.exclude=docker.up img\n' +
+      '  labels: {wud.trigger.include: "slack.n", wud.trigger.exclude: "docker.up"}\n';
+    const migrated = run(input);
+    expect(migrated.content).not.toMatch(/\.trigger\.(include|exclude)/);
+    expect(migrated.content).toContain(
+      'docker run --label dd.notification.include=slack.n --label dd.action.exclude=docker.up img',
+    );
+    expect(migrated.labelReplacements).toBe(4);
+    expect(run(migrated.content).content).toBe(migrated.content);
+  });
+
+  test('migrates every dd.trigger label on one line in the trigger pass', () => {
+    const migrated = migrateLegacyConfigContent(
+      'docker run --label dd.trigger.include=slack.n --label dd.trigger.exclude=docker.up img\n',
+      'trigger',
+    );
+    expect(migrated.content).toBe(
+      'docker run --label dd.notification.include=slack.n --label dd.action.exclude=docker.up img\n',
+    );
+  });
+
+  test.each([
+    [
+      'docker run --label "wud.trigger.include=docker.a, slack.b" img\n',
+      'docker run --label "dd.action.include=docker.a" --label "dd.notification.include=slack.b" img\n',
+    ],
+    [
+      "docker run -l 'wud.trigger.exclude=docker.a, slack.b' img\n",
+      "docker run -l 'dd.action.exclude=docker.a' -l 'dd.notification.exclude=slack.b' img\n",
+    ],
+    [
+      'docker run --label "wud.trigger.include=docker.a, slack.b img\n',
+      'docker run --label "dd.action.include=docker.a, slack.b img\n',
+    ],
+  ])('a quoted flag value with spaces keeps its entries: %j', (input, expected) => {
+    expect(wud(input).content).toBe(expected);
+  });
+
+  test('an agent-qualified trigger id is classified on its provider segment', () => {
+    const migrated = migrateLegacyConfigContent(
+      '  - dd.trigger.exclude=agent1.docker.local,agent1.slack.ops,gitlabci.build\n',
+      'trigger',
+    );
+    expect(migrated.content).toBe(
+      '  - dd.action.exclude=agent1.docker.local\n  - dd.notification.exclude=agent1.slack.ops,gitlabpipeline.build\n',
+    );
   });
 
   test('emits only the non-empty category (an empty include label is the same as unset)', () => {

@@ -138,7 +138,8 @@ const OIDC_OPTION_RENAMES: Record<string, string> = {
   IDTOKENSIGNEDRESPONSEALG: 'IDTOKENSIGNEDALG',
 };
 
-const WUD_OIDC_OPTION_PATTERN = /^AUTH_OIDC_(.+)_(RWGROUP|ROGROUP|GROUPSCLAIM|IDTOKENSIGNEDRESPONSEALG)(__FILE)?$/;
+const WUD_OIDC_OPTION_PATTERN =
+  /^AUTH_OIDC_(.+)_(RWGROUP|ROGROUP|GROUPSCLAIM|IDTOKENSIGNEDRESPONSEALG)(__FILE)?$/;
 
 function renameTriggerType(type: string): string {
   const renamed = TRIGGER_TYPE_RENAMES[type.toLowerCase()];
@@ -238,48 +239,91 @@ function splitTriggerLabelValue(body: string): TriggerLabelEntries | undefined {
   }
   const result: TriggerLabelEntries = { action: [], notification: [] };
   for (const entry of entries) {
-    const dotIndex = entry.indexOf('.');
-    if (dotIndex <= 0) {
+    if (entry.indexOf('.') <= 0) {
       // A bare trigger name carries no type, so it can't be classified.
       result.action.push(entry);
       result.notification.push(entry);
       continue;
     }
-    const type = renameTriggerType(entry.slice(0, dotIndex));
-    const migratedEntry = `${type}${entry.slice(dotIndex)}`;
-    result[getTriggerCategoryForType(type)].push(migratedEntry);
+    // An agent trigger id is <agent>.<type>.<name>; otherwise it is <type>.<name>.
+    const parts = entry.split('.');
+    const typeIndex = parts.length >= 3 ? parts.length - 2 : 0;
+    parts[typeIndex] = renameTriggerType(parts[typeIndex]);
+    result[getTriggerCategoryForType(parts[typeIndex])].push(parts.join('.'));
   }
   return result;
 }
 
-function migrateTriggerLabels(content: string, source: 'wud' | 'dd') {
+const LABEL_VALUE_BODY_PATTERN = /^[^"'$\\{}[\]>|]*$/;
+
+function migrateTriggerLabels(
+  content: string,
+  source: 'wud' | 'dd',
+): { content: string; labelReplacements: number } {
   let labelReplacements = 0;
+  // Everything the callback leaves untouched is migrated again, so several
+  // labels on one line (docker run flags, flow maps) are all rewritten.
+  const rescan = (text: string): string => {
+    if (text.length === 0) {
+      return text;
+    }
+    const nested = migrateTriggerLabels(text, source);
+    labelReplacements += nested.labelReplacements;
+    return nested.content;
+  };
   const output = content.replace(
     TRIGGER_LABEL_LINE_PATTERNS[source],
-    (full: string, prefix: string, direction: string, keyQuote: string, separator, rest: string) => {
+    (
+      _full: string,
+      prefix: string,
+      direction: string,
+      keyQuote: string,
+      separator: string | undefined,
+      rest: string,
+    ) => {
       labelReplacements += 1;
-      const fallback = `${prefix}dd.action.${direction}${keyQuote}${separator ?? ''}${rest}`;
+      const fallback = () =>
+        `${prefix}dd.action.${direction}${keyQuote}${separator ?? ''}${rescan(rest)}`;
       if (separator === undefined) {
-        return fallback;
+        return fallback();
       }
       const structural = STRUCTURAL_LABEL_PREFIX_PATTERN.test(prefix);
       const flag = structural ? null : INLINE_LABEL_FLAG_PATTERN.exec(prefix);
       if (!structural && !flag) {
-        return fallback;
+        return fallback();
       }
-      const value = (structural
-        ? TRIGGER_LABEL_VALUE_PATTERN
-        : INLINE_TRIGGER_LABEL_VALUE_PATTERN
-      ).exec(rest);
-      if (!value) {
-        return fallback;
+      let openQuote = '';
+      let body: string;
+      let closeQuote: string;
+      let tail: string;
+      if (flag?.[2]) {
+        // The quote opened before the key, so the value runs to its closing quote.
+        const closeIndex = rest.indexOf(flag[2]);
+        body = closeIndex < 0 ? '' : rest.slice(0, closeIndex);
+        if (closeIndex < 0 || !LABEL_VALUE_BODY_PATTERN.test(body)) {
+          return fallback();
+        }
+        closeQuote = flag[2];
+        tail = rest.slice(closeIndex + 1);
+      } else {
+        const value = (
+          structural ? TRIGGER_LABEL_VALUE_PATTERN : INLINE_TRIGGER_LABEL_VALUE_PATTERN
+        ).exec(rest);
+        if (!value) {
+          return fallback();
+        }
+        [, openQuote, body, closeQuote, tail] = value;
+        const quoteIsBalanced =
+          openQuote === ''
+            ? closeQuote === '' || prefix.endsWith(closeQuote)
+            : closeQuote === openQuote;
+        if (!quoteIsBalanced) {
+          return fallback();
+        }
       }
-      const [, openQuote, body, closeQuote, tail] = value;
-      const quoteIsBalanced =
-        openQuote === '' ? closeQuote === '' || prefix.endsWith(closeQuote) : closeQuote === openQuote;
-      const entries = quoteIsBalanced ? splitTriggerLabelValue(body) : undefined;
+      const entries = splitTriggerLabelValue(body);
       if (!entries) {
-        return fallback;
+        return fallback();
       }
       const units = (['action', 'notification'] as const)
         .filter((category) => entries[category].length > 0)
@@ -290,7 +334,7 @@ function migrateTriggerLabels(content: string, source: 'wud' | 'dd') {
       if (structural) {
         return units.map((unit) => `${prefix}${unit}${tail}`).join('\n');
       }
-      return `${prefix}${units.join(` ${flag?.[1]}${flag?.[2]}`)}${tail}`;
+      return `${prefix}${units.join(` ${flag?.[1]}${flag?.[2]}`)}${rescan(tail)}`;
     },
   );
   return { content: output, labelReplacements };
