@@ -1,6 +1,15 @@
-import type { SecurityConfiguration, SecuritySbomFormat } from '../../../configuration/index.js';
+import {
+  getCosignTrustPolicyConfiguration as getCosignTrustPolicyConfigurationDefault,
+  type SecurityConfiguration,
+  type SecuritySbomFormat,
+} from '../../../configuration/index.js';
 import type { Container } from '../../../model/container.js';
 import { buildImageReference } from '../../../registries/image-reference.js';
+import {
+  type CosignPolicyDecision,
+  type CosignTrustMaterial,
+  resolveCosignPolicy as resolveCosignPolicyDefault,
+} from '../../../security/cosign-policy.js';
 import type {
   ContainerSecuritySbom,
   ContainerSecurityScan,
@@ -66,6 +75,7 @@ type SecurityScannerRequest = {
   image: string;
   auth: unknown;
   retryTransient?: boolean;
+  cosign?: CosignTrustMaterial;
 };
 
 type SignatureScanResult = ContainerSignatureVerification;
@@ -136,6 +146,9 @@ type SecurityGateDependencies = {
   readRunningImageLabels?: (
     container: SecurityContainer,
   ) => Promise<Record<string, string> | undefined>;
+  /** Per-container cosign trust policy resolver. Defaults to the real one. */
+  resolveCosignPolicy?: typeof resolveCosignPolicyDefault;
+  getCosignTrustPolicyConfiguration?: typeof getCosignTrustPolicyConfigurationDefault;
 };
 
 type SecurityGateConstructorOptions = Omit<
@@ -147,6 +160,8 @@ type SecurityGateConstructorOptions = Omit<
   | 'pruneImage'
   | 'offloadSbom'
   | 'readRunningImageLabels'
+  | 'resolveCosignPolicy'
+  | 'getCosignTrustPolicyConfiguration'
 > & {
   recordSecurityAudit?: SecurityGateDependencies['recordSecurityAudit'];
   scanImageWithDedup?: SecurityGateDependencies['scanImageWithDedup'];
@@ -155,6 +170,8 @@ type SecurityGateConstructorOptions = Omit<
   pruneImage?: SecurityGateDependencies['pruneImage'];
   offloadSbom?: SecurityGateDependencies['offloadSbom'];
   readRunningImageLabels?: SecurityGateDependencies['readRunningImageLabels'];
+  resolveCosignPolicy?: SecurityGateDependencies['resolveCosignPolicy'];
+  getCosignTrustPolicyConfiguration?: SecurityGateDependencies['getCosignTrustPolicyConfiguration'];
 };
 
 const REQUIRED_SECURITY_GATE_DEPENDENCY_KEYS = [
@@ -227,6 +244,12 @@ class SecurityGate {
 
   readRunningImageLabels: NonNullable<SecurityGateDependencies['readRunningImageLabels']>;
 
+  resolveCosignPolicy: NonNullable<SecurityGateDependencies['resolveCosignPolicy']>;
+
+  getCosignTrustPolicyConfiguration: NonNullable<
+    SecurityGateDependencies['getCosignTrustPolicyConfiguration']
+  >;
+
   constructor(options: SecurityGateConstructorOptions) {
     const dependencies = resolveFunctionDependencies<SecurityGateDependencies>(options, {
       requiredKeys: REQUIRED_SECURITY_GATE_DEPENDENCY_KEYS,
@@ -261,6 +284,9 @@ class SecurityGate {
     };
     this.offloadSbom = options.offloadSbom ?? (async (sbom) => sbom);
     this.readRunningImageLabels = options.readRunningImageLabels ?? (async () => undefined);
+    this.resolveCosignPolicy = options.resolveCosignPolicy ?? resolveCosignPolicyDefault;
+    this.getCosignTrustPolicyConfiguration =
+      options.getCosignTrustPolicyConfiguration ?? getCosignTrustPolicyConfigurationDefault;
   }
 
   createSecurityFailure(code: SecurityFailureCode, message: string): TriggerPipelineError {
@@ -390,6 +416,28 @@ class SecurityGate {
     return 'Security scan skipped because the effective security gate mode is off';
   }
 
+  async resolveCosignDecision(
+    container: SecurityContainer,
+    securityConfiguration: SecurityConfiguration,
+  ): Promise<CosignPolicyDecision> {
+    const cosign = securityConfiguration.signature.cosign;
+    try {
+      return await this.resolveCosignPolicy({
+        containerName: container.name,
+        containerLabels: container.labels,
+        readImageLabels: () => this.readRunningImageLabels(container),
+        global: {
+          key: cosign?.key ?? '',
+          identity: cosign?.identity ?? '',
+          issuer: cosign?.issuer ?? '',
+        },
+        policy: this.getCosignTrustPolicyConfiguration(),
+      });
+    } catch (e: unknown) {
+      return { action: 'error', error: getErrorMessage(e), warnings: [] };
+    }
+  }
+
   async maybeVerifyImageSignatureForUpdate(
     context: SecurityGateUpdateContext,
     container: SecurityContainer,
@@ -400,10 +448,51 @@ class SecurityGate {
       return;
     }
 
+    const decision = await this.resolveCosignDecision(container, securityConfiguration);
+    decision.warnings.forEach((warning) => {
+      logContainer.warn(warning);
+    });
+    if (decision.action === 'skip') {
+      await this.persistSecurityState(
+        container,
+        { slot: 'update', signature: undefined },
+        logContainer,
+      );
+      const details = `Signature verification skipped: ${decision.details}`;
+      if (decision.reason === 'unconfigured-warn') {
+        logContainer.warn(details);
+      } else {
+        logContainer.info(details);
+      }
+      this.telemetry.recordSecurityAudit('security-scan-skipped', container, 'info', details);
+      return;
+    }
+    if (decision.action === 'error') {
+      const reason = `Image signature verification failed: ${decision.error}`;
+      await this.persistSecurityState(
+        container,
+        {
+          slot: 'update',
+          signature: {
+            verifier: 'cosign',
+            image: context.newImage,
+            verifiedAt: new Date().toISOString(),
+            status: 'error',
+            keyless: true,
+            signatures: 0,
+            error: decision.error,
+          },
+        },
+        logContainer,
+      );
+      throw this.createSecurityFailure('security-signature-failed', reason);
+    }
+
     logContainer.info(`Verifying image signature for candidate image ${context.newImage}`);
     const signatureResult = await this.scanners.verifyImageSignature({
       image: context.newImage,
       auth: context.auth,
+      cosign: decision.material,
     });
     await this.persistSecurityState(
       container,
