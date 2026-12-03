@@ -854,11 +854,8 @@ test('release notes schema should accept http and https urls', () => {
   }
 });
 
-test.each([
-  'HTTPS://github.com/acme/service/releases/tag/v1.0',
-  'https://github.com/acme/service/releases/tag/v1.0-β',
-  'https://github.com/acme/service/releases/tag/v1 0',
-])('validate should strip stored release notes the schema would reject (%s)', (url) => {
+test('validate should strip stored release notes with a mixed-case scheme the schema would reject', () => {
+  const url = 'HTTPS://github.com/acme/service/releases/tag/v1.0';
   const containerValidated = container.validate({
     ...createValidContainer(),
     currentReleaseNotes: releaseNotesWithUrl(url),
@@ -868,6 +865,23 @@ test.each([
   expect(containerValidated.currentReleaseNotes).toBeUndefined();
   expect(containerValidated.result?.releaseNotes).toBeUndefined();
 });
+
+test.each([
+  'https://github.com/acme/service/releases/tag/v1.0-β',
+  'https://github.com/acme/service/releases/tag/v1 0',
+])(
+  'validate should keep stored release notes whose url only needs percent-encoding (%s)',
+  (url) => {
+    const containerValidated = container.validate({
+      ...createValidContainer(),
+      currentReleaseNotes: releaseNotesWithUrl(url),
+      result: { tag: '1.1.0', releaseNotes: releaseNotesWithUrl(url) },
+    });
+
+    expect(containerValidated.currentReleaseNotes?.url).toBe(encodeURI(url));
+    expect(containerValidated.result?.releaseNotes?.url).toBe(encodeURI(url));
+  },
+);
 
 test('validate should reject a non-object container', () => {
   expect(() => container.validate(undefined)).toThrow();

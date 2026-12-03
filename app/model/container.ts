@@ -530,7 +530,7 @@ export const containerReleaseNotesSchema = joi.object({
   body: joi.string().required(),
   url: joi
     .string()
-    .uri({ scheme: ['http', 'https'] })
+    .uri({ scheme: ['http', 'https'], encodeUri: true })
     .required(),
   publishedAt: joi.string().isoDate().required(),
   provider: joi.string().valid('github', 'gitlab', 'gitea').required(),
