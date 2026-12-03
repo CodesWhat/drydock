@@ -411,6 +411,13 @@ Drydock v1.6 nie ładuje już zmiennych środowiskowych `WUD_*` ani etykiet `wud
 
 </details>
 
+<details>
+<summary><strong>Migracja z Watchtower</strong></summary>
+
+Drydock potrafi przekonwertować etykiety i zmienne środowiskowe Watchtower. Uruchom `docker exec -it drydock node dist/index.js config migrate --source watchtower --dry-run`, aby wyświetlić podgląd. Raport wymienia, co zostaje przekonwertowane, a co wymaga ręcznej pracy. Pełny opis znajdziesz w [przewodniku migracji z Watchtower](https://getdrydock.com/docs/guides/migrating-from-watchtower).
+
+</details>
+
 <hr>
 
 <h2 align="center" id="roadmap">Roadmap</h2>

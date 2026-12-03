@@ -414,6 +414,13 @@ Drydock v1.6 no longer loads `WUD_*` environment variables or `wud.*` labels at 
 
 </details>
 
+<details>
+<summary><strong>Migrating from Watchtower</strong></summary>
+
+Drydock can convert Watchtower labels and environment variables for you. Run `docker exec -it drydock node dist/index.js config migrate --source watchtower --dry-run` to preview. The report lists what converts and what needs manual work. The full walkthrough is in the [Watchtower migration guide](https://getdrydock.com/docs/guides/migrating-from-watchtower).
+
+</details>
+
 <hr>
 
 <h2 align="center" id="roadmap">Roadmap</h2>
