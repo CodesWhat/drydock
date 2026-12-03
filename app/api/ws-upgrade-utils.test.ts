@@ -810,17 +810,34 @@ describe('ws-upgrade-utils', () => {
       }
     });
 
-    test('rejects new keys when maxEntries cap is reached', () => {
+    test('admits a new key when the table is full by evicting the oldest entry', () => {
       const limiter = createFixedWindowRateLimiter({ windowMs: 60000, max: 10, maxEntries: 3 });
 
       expect(limiter.consume('a')).toBe(true);
       expect(limiter.consume('b')).toBe(true);
       expect(limiter.consume('c')).toBe(true);
-      // Map is full — new key is rejected
-      expect(limiter.consume('d')).toBe(false);
-      // Existing keys still work
-      expect(limiter.consume('a')).toBe(true);
+      // Map is full of live entries: a legitimate new key still gets through
+      expect(limiter.consume('d')).toBe(true);
+      // The newer entries survive; only the oldest ('a') was dropped
+      expect(limiter.consume('b')).toBe(true);
       limiter.destroy();
+    });
+
+    test('a flood of rotating keys never locks out a fresh legitimate key', () => {
+      const limiter = createFixedWindowRateLimiter({
+        windowMs: 60000,
+        max: 10,
+        maxEntries: 50,
+        sweepEvery: 999_999,
+      });
+      try {
+        for (let i = 0; i < 500; i += 1) {
+          expect(limiter.consume(`ip:forged-${i}`)).toBe(true);
+        }
+        expect(limiter.consume('ip:203.0.113.5')).toBe(true);
+      } finally {
+        limiter.destroy();
+      }
     });
 
     test('cap-triggered sweep evicts stale entries when map is full', () => {
@@ -858,7 +875,6 @@ describe('ws-upgrade-utils', () => {
       try {
         expect(limiter.consume('a')).toBe(true);
         expect(limiter.consume('b')).toBe(true);
-        expect(limiter.consume('c')).toBe(false);
 
         vi.advanceTimersByTime(200);
         // Periodic cleanup evicts expired keys and frees space for new keys.
@@ -946,7 +962,7 @@ describe('ws-upgrade-utils', () => {
       }
     });
 
-    test('sweep on cap does not help when all entries are still active', () => {
+    test('a full table of live entries evicts the oldest rather than refusing', () => {
       const limiter = createFixedWindowRateLimiter({
         windowMs: 60_000,
         max: 10,
@@ -956,8 +972,8 @@ describe('ws-upgrade-utils', () => {
       try {
         expect(limiter.consume('a')).toBe(true);
         expect(limiter.consume('b')).toBe(true);
-        // Map full with active entries — sweep finds nothing to evict
-        expect(limiter.consume('c')).toBe(false);
+        // Map full with active entries: sweep finds nothing expired, oldest goes
+        expect(limiter.consume('c')).toBe(true);
       } finally {
         limiter.destroy();
       }

@@ -450,6 +450,16 @@ export async function init() {
     max: 1000,
   });
   const isRateLimited = (key: string) => !sharedLimiter.consume(key);
+  // The Portwing gateway gets its own bucket so edge-agent connection churn and
+  // log-stream upgrades never spend each other's budget. It is keyed by socket
+  // address, so a fleet behind one NAT or proxy shares it: 3000 per 15 minutes
+  // is three times the old shared ceiling, which leaves room for a few hundred
+  // agents reconnecting on a backoff. Failed hellos are budgeted separately.
+  const portwingLimiter = createFixedWindowRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 3000,
+  });
+  const isPortwingRateLimited = (key: string) => !portwingLimiter.consume(key);
   attachContainerLogStreamWebSocketServer({
     server,
     sessionMiddleware: auth.getSessionMiddleware?.(),
@@ -467,7 +477,7 @@ export async function init() {
     attachPortwingWsServer({
       server,
       serverConfiguration: configuration as Record<string, unknown>,
-      isRateLimited,
+      isRateLimited: isPortwingRateLimited,
     });
   } else {
     log.info('portwing/1.0 edge endpoint disabled by DD_EXPERIMENTAL_PORTWING=false');

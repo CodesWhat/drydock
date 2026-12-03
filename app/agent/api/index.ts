@@ -69,19 +69,25 @@ function getValidatedLogComponent(component: unknown): string | undefined | null
 }
 
 /**
- * Authenticate Middleware.
+ * True when the request carries the agent secret and it matches. The compare
+ * runs on fixed-length hashes with timingSafeEqual.
  */
-export function authenticate(req: Request, res: Response, next: NextFunction) {
+function hasValidAgentSecret(req: Request): boolean {
   const requestSecretHeader = req.headers['x-dd-agent-secret'];
   const requestSecret = typeof requestSecretHeader === 'string' ? requestSecretHeader : undefined;
   if (!cachedSecret || !requestSecret) {
-    log.warn(`Unauthorized access attempt from ${req.ip}`);
-    return res.status(401).send();
+    return false;
   }
-
   const requestSecretHash = hashToken(requestSecret);
   const cachedSecretHash = hashToken(cachedSecret);
-  if (!timingSafeEqual(requestSecretHash, cachedSecretHash)) {
+  return timingSafeEqual(requestSecretHash, cachedSecretHash);
+}
+
+/**
+ * Authenticate Middleware.
+ */
+export function authenticate(req: Request, res: Response, next: NextFunction) {
+  if (!hasValidAgentSecret(req)) {
     log.warn(`Unauthorized access attempt from ${req.ip}`);
     return res.status(401).send();
   }
@@ -129,16 +135,29 @@ export async function init() {
   // Init Event Listeners
   eventApi.initEvents();
 
-  // Rate limiter — registered before auth middleware so unauthenticated floods are
-  // throttled at the gate. windowMs=60_000/max=300 permits ~5 req/s sustained, which
-  // is well above normal agent↔controller polling cadence (watchers, containers,
-  // triggers) while still providing meaningful brute-force protection.
+  // Rate limiters. The first is registered before auth so unauthenticated floods
+  // are throttled at the gate, but it only charges (and only ever refuses)
+  // requests whose x-dd-agent-secret fails the timing-safe compare. A request
+  // carrying the correct secret is skipped, so failed attempts from one address
+  // (or from a shared proxy address) cannot lock the controller out of its own
+  // agent. windowMs=60_000/max=300 permits ~5 failures/s sustained per address.
   // The SSE endpoint (/api/events) opens a single long-lived connection per controller
   // session; it only hits the limiter once on the initial GET that establishes the
   // stream — subsequent server-push writes are not HTTP requests and do not count.
-  const agentLimiter = rateLimit({
+  const agentFailureLimiter = rateLimit({
     windowMs: 60_000,
     max: 300,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: (req: Request) => hasValidAgentSecret(req),
+  });
+
+  // Generous overall cap for authenticated callers, registered after authenticate.
+  // Well above normal agent↔controller polling cadence; it only bounds a runaway
+  // client that holds the secret.
+  const agentOverallLimiter = rateLimit({
+    windowMs: 60_000,
+    max: 6000,
     standardHeaders: true,
     legacyHeaders: false,
   });
@@ -157,12 +176,14 @@ export async function init() {
 
   // Rate limiter applied to every route registered after this point (the authenticated
   // routes). /health is registered above and intentionally stays unthrottled for probes.
-  app.use(agentLimiter);
-
-  app.use(express.json({ limit: '256kb' }));
+  app.use(agentFailureLimiter);
 
   // Auth Middleware
   app.use(authenticate);
+  app.use(agentOverallLimiter);
+
+  // Parse after the limiters so a malformed body still spends the overall budget.
+  app.use(express.json({ limit: '256kb' }));
 
   // Routes
   app.get('/api/log/entries', (req: Request, res: Response) => {
