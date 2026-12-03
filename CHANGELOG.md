@@ -14,6 +14,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - The agent API's pre-auth limiter now charges and refuses only requests whose `x-dd-agent-secret` fails the compare, so failed attempts from one address no longer block a request carrying the correct secret. A generous overall cap still applies to authenticated callers.
 - Release note links are limited to `http` and `https`. The UI drops a note whose URL uses another scheme, the model schema rejects one, and a container stored with a URL the schema would reject (another scheme, an uppercase scheme, spaces or raw non-ASCII characters) still loads with the notes stripped.
 - `test/qa-agent-test.yml` publishes its controller on `127.0.0.1` only and takes the admin hash, session secret and agent secret from the per-launch values `scripts/qa-credentials.mjs` prints (`DD_QA_SESSION_SECRET` and `DD_QA_AGENT_SECRET` are new). `scripts/start-drydock.sh` publishes the E2E controller on loopback.
+- Manual updates now read the live group policy, so a stale member snapshot can't admit an update the group currently holds or excludes. Portainer recovery re-checks stack ownership (standalone type, Git backing, project binding and endpoint identity) before it redeploys, even when the stack and endpoint IDs are unchanged.
 
 ### Changed
 
@@ -28,9 +29,6 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - **Per-container cosign trust policy (#1555).** A host with images from several publishers can now turn signature verification on. Set `dd.security.cosign.identity`, `.identity-regexp`, `.issuer`, `.issuer-regexp` or `.key` on a container to verify it against its own signer, or `dd.security.cosign=off` to skip it with an audit row. `DD_SECURITY_COSIGN_IDENTITYREGEXP` and `DD_SECURITY_COSIGN_ISSUERREGEXP` add regexp matching globally, `DD_SECURITY_COSIGN_KEYSDIR` confines key labels to one directory, and `DD_SECURITY_COSIGN_UNCONFIGURED=verify|warn|skip` decides what happens to a container with no key or identity (default `verify`, as before). Cosign labels baked into an image are ignored, and anything invalid fails closed, including a container whose trust labels can't be attributed because its image can't be inspected.
 
-### Security
-
-- Manual updates now read the live group policy, so a stale member snapshot can't admit an update the group currently holds or excludes. Portainer recovery re-checks stack ownership (standalone type, Git backing, project binding and endpoint identity) before it redeploys, even when the stack and endpoint IDs are unchanged.
 ### Fixed
 
 - Dashboard grid: a dragged widget now lands where you drop it. Dropping one widget on an equal-size one swaps them and nothing else moves, a larger widget dropped on a smaller one pushes down only what it lands on, and resizing keeps the widget's position. Hidden widgets no longer take part in packing, hiding a widget closes a row band it leaves empty, and showing one puts it in the first free row without moving the rest, on every screen size. A saved layout still renders as saved until you change it.
