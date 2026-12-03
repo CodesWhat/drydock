@@ -62,6 +62,10 @@ async function run(args, env = {}) {
     await writeFile(log, '');
     await writeFile(join(dir, 'docker'), FAKE_DOCKER);
     await chmod(join(dir, 'docker'), 0o755);
+    if (env.STUB_NODE_FAIL === '1') {
+      await writeFile(join(dir, 'node'), '#!/bin/sh\nexit 1\n');
+      await chmod(join(dir, 'node'), 0o755);
+    }
     const fullEnv = {
       ...process.env,
       STUB_LOG: log,
@@ -181,9 +185,9 @@ test('a docker API version error in the drydock log is FAIL', async () => {
   assert.match(result.stdout, /^\| 24 \|.*\| FAIL \| FAIL \| docker API version error/mu);
 });
 
-test('an engine that never starts is UNVERIFIED, exits 0 with a warning, and is cleaned up', async () => {
+test('an engine that never starts is UNVERIFIED, exits 3 as nothing was verified, and is cleaned up', async () => {
   const result = await run(['--image', IMAGE, '29'], { STUB_DAEMON_DOWN: '1' });
-  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.code, 3, result.stderr);
   assert.match(
     result.stdout,
     /^\| 29 \| - \| - \| - \| UNVERIFIED \| UNVERIFIED \| nested engine never became ready/mu,
@@ -192,6 +196,12 @@ test('an engine that never starts is UNVERIFIED, exits 0 with a warning, and is 
   assert.match(result.stderr, /UNVERIFIED/u);
   assert.ok(result.calls.some((line) => line.startsWith('rm -f -v ')));
   assert.ok(result.calls.includes('rmi docker:29-dind'));
+});
+
+test('a credential generation failure exits 2, not 1', async () => {
+  const result = await run(['--image', IMAGE, '29'], { STUB_NODE_FAIL: '1' });
+  assert.equal(result.code, 2);
+  assert.match(result.stderr, /Could not run scripts\/qa-credentials\.mjs/u);
 });
 
 test('FAIL outranks UNVERIFIED in the exit code', async () => {

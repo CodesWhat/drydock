@@ -23,7 +23,8 @@
 # Result handling: a failure never stops the matrix. A nested engine that never
 # starts, or an image that can't be pulled into it, is UNVERIFIED (the testbed
 # is the problem). Drydock misbehaving against a running engine is FAIL. The exit
-# code is 1 when any version is FAIL, otherwise 0.
+# code is 1 when any version is FAIL, 3 when no version could be verified at all,
+# otherwise 0.
 #
 # Every container and volume the run creates carries the label
 # dev.codeswhat.drydock.engine-smoke=<run id>. Cleanup removes only that label.
@@ -126,6 +127,7 @@ rows=()
 machine_lines=()
 any_fail=0
 any_unverified=0
+any_ok=0
 
 log() {
 	printf '[engine-smoke] %s\n' "$*" >&2
@@ -435,13 +437,19 @@ record_result() {
 		status="unverified"
 		any_unverified=1
 	fi
+	if [ "${status}" = "ok" ]; then
+		any_ok=1
+	fi
 	local cell_note="${r_note//|//}"
 	rows+=("| ${ver} | ${r_server} | ${r_api} | ${r_min} | ${r_watch} | ${r_update} | ${cell_note:--} |")
 	machine_lines+=("RESULT version=${ver} server=${r_server} api=${r_api} min_api=${r_min} watch=${r_watch} update=${r_update} status=${status} digest=${r_digest} note=\"${r_note//\"/\'}\"")
 }
 
 # One fresh Basic account per run. The hash comes from the QA credential routine.
-credentials="$(node "${SCRIPT_DIR}/qa-credentials.mjs" --format=dotenv)"
+if ! credentials="$(node "${SCRIPT_DIR}/qa-credentials.mjs" --format=dotenv)"; then
+	echo "Could not run scripts/qa-credentials.mjs" >&2
+	exit 2
+fi
 smoke_password="$(printf '%s\n' "${credentials}" | sed -n 's/^DD_QA_ADMIN_PASSWORD=//p')"
 smoke_hash="$(printf '%s\n' "${credentials}" | sed -n 's/^DD_QA_ADMIN_HASH=//p')"
 if [ -z "${smoke_password}" ] || [ -z "${smoke_hash}" ]; then
@@ -476,5 +484,9 @@ if [ "${any_fail}" -eq 1 ]; then
 fi
 if [ "${any_unverified}" -eq 1 ]; then
 	log "warning: at least one version is UNVERIFIED (testbed problem, not a drydock failure)"
+fi
+if [ "${any_ok}" -eq 0 ]; then
+	log "no version was verified"
+	exit 3
 fi
 exit 0
