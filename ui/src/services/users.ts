@@ -126,12 +126,9 @@ async function deleteUser(id: string): Promise<void> {
 }
 
 export {
-  type CreateUserInput,
   createUser,
   deleteUser,
   listUsers,
-  type UpdateUserInput,
-  type UserConflictReason,
   type UserRole,
   UsersHttpError,
   type UserView,
