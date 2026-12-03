@@ -212,9 +212,6 @@ const SINK_BIND =
 // Literal -> reason. Matches anywhere in scans 2 and 3.
 const ALLOWED_LITERALS = new Map<string, string>([
   // Brand / protocol / product names: proper nouns, identical in every locale.
-  ...['Slack', 'Discord', 'SMTP', 'HTTP', 'Telegram', 'MQTT', 'Docker', 'Compose'].map(
-    (n): [string, string] => [n, 'trigger provider name (proper noun)'],
-  ),
   ...['Hub', 'GHCR', 'Quay', 'ECR', 'GitLab', 'Dockerhub'].map((n): [string, string] => [
     n,
     'registry provider name (proper noun)',
@@ -319,6 +316,7 @@ const ALLOWED_FILES = new Map<string, string>([
   ['i18n/locales.ts', 'language names are shown in their own language by design'],
   ['theme/palettes.ts', 'theme names are proper nouns (One Dark, Dracula, ...)'],
   ['composables/useFont.ts', 'font family names are proper nouns'],
+  ['services/trigger.ts', 'trigger provider display names are proper nouns'],
 ]);
 
 const usedAllowlistEntries = new Set<string>();
