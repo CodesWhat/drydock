@@ -1223,7 +1223,7 @@ describe('ContainerRuntimeConfigManager', () => {
 
       expect(log.info).toHaveBeenCalledTimes(1);
       expect(log.info).toHaveBeenCalledWith(
-        'Dropping hook label dd.hook.pre from cloned container spec: it comes from the image the container was created from, not from the container',
+        'Dropping label dd.hook.pre from cloned container spec: it comes from the image the container was created from, not from the container',
       );
     });
 
@@ -1246,11 +1246,95 @@ describe('ContainerRuntimeConfigManager', () => {
 
       expect(log.info).toHaveBeenCalledTimes(2);
       expect(log.info).toHaveBeenCalledWith(
-        'Dropping hook label dd.hook.pre from cloned container spec: the image the container was created from could not be inspected, so the label cannot be told apart from an image-baked one',
+        'Dropping label dd.hook.pre from cloned container spec: the image the container was created from could not be inspected, so the label cannot be told apart from an image-baked one',
       );
       expect(log.info).toHaveBeenCalledWith(
-        expect.stringContaining('Dropping hook label dd.hook.pre.abort from cloned container spec'),
+        expect.stringContaining('Dropping label dd.hook.pre.abort from cloned container spec'),
       );
+    });
+
+    test('cosign labels get the hook-label treatment on recreate', () => {
+      const manager = createManager();
+      const log = createHookLog();
+      const labels = {
+        'dd.watch': 'true',
+        'dd.security.cosign': 'off',
+        'dd.security.cosign.identity': 'publisher@example.com',
+        'dd.security.cosign.issuer': 'https://operator.example',
+        'dd.security.cosign.key': 'mine.pub',
+        'dd.hook.pre': 'echo baked',
+        'dd.security.gate': 'off',
+      };
+
+      expect(
+        manager.sanitizeImageInheritedHookLabels(
+          labels,
+          {
+            sourceImageLabels: {
+              'dd.security.cosign': 'off',
+              'dd.security.cosign.identity': 'publisher@example.com',
+              // Same key, different value: the operator overrode the image.
+              'dd.security.cosign.issuer': 'https://image.example',
+              'dd.hook.pre': 'echo baked',
+              'dd.security.gate': 'off',
+            },
+          },
+          log,
+        ),
+      ).toEqual({
+        'dd.watch': 'true',
+        'dd.security.cosign.issuer': 'https://operator.example',
+        'dd.security.cosign.key': 'mine.pub',
+      });
+      expect(log.info).toHaveBeenCalledTimes(4);
+    });
+
+    test('sanitizeImageInheritedHookLabels drops every cosign label when the source image is not inspectable', () => {
+      const manager = createManager();
+      const log = createHookLog();
+      const labels = {
+        'dd.watch': 'true',
+        'dd.security.cosign': 'off',
+        'dd.security.cosign.identity': 'x',
+      };
+      const provenance = manager.getHookLabelProvenance(
+        { Name: '/app', Image: 'sha256:gone', Config: { Labels: labels } },
+        undefined,
+        log,
+      );
+
+      expect(provenance).toEqual({ sourceImageLabels: undefined });
+      expect(log.warn).toHaveBeenCalledTimes(1);
+      expect(log.warn).toHaveBeenCalledWith(
+        expect.stringContaining('dd.security.cosign, dd.security.cosign.identity'),
+      );
+      expect(manager.sanitizeImageInheritedHookLabels(labels, provenance, log)).toEqual({
+        'dd.watch': 'true',
+      });
+    });
+
+    test('getHookLabelProvenance returns provenance for a cosign-only container', () => {
+      const manager = createManager();
+
+      expect(
+        manager.getHookLabelProvenance(
+          { Name: '/app', Image: 'sha256:a', Config: { Labels: { 'dd.security.cosign.key': 'k' } } },
+          { Labels: {} },
+          createHookLog(),
+        ),
+      ).toEqual({ sourceImageLabels: {} });
+    });
+
+    test('getHookLabelProvenance returns undefined when no provenance-checked label is present', () => {
+      const manager = createManager();
+
+      expect(
+        manager.getHookLabelProvenance(
+          { Name: '/app', Image: 'sha256:a', Config: { Labels: { 'dd.security.cosignx': 'k' } } },
+          { Labels: {} },
+          createHookLog(),
+        ),
+      ).toBeUndefined();
     });
 
     test('getHookLabelProvenance looks up the image for a container whose only provenance-checked label is a gate-off label', () => {
@@ -1296,7 +1380,7 @@ describe('ContainerRuntimeConfigManager', () => {
         ),
       ).toEqual({ 'dd.watch': 'true' });
       expect(log.info).toHaveBeenCalledWith(
-        'Dropping hook label dd.security.gate from cloned container spec: it comes from the image the container was created from, not from the container',
+        'Dropping label dd.security.gate from cloned container spec: it comes from the image the container was created from, not from the container',
       );
     });
 

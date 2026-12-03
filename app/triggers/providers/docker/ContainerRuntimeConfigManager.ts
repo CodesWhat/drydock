@@ -1,4 +1,5 @@
 import { isHookLabelKey } from '../../hooks/hook-labels.js';
+import { isCosignLabelKey } from '../../../security/cosign-policy.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
 import { isGateOffLabel, parseGateMode } from './security-gate-label.js';
 
@@ -162,6 +163,15 @@ function isRuntimeConfigOptions(
     Object.hasOwn(runtimeOptionsOrLogContainer, 'explicitEndpointMacAddresses') ||
     Object.hasOwn(runtimeOptionsOrLogContainer, 'logContainer')
   );
+}
+
+/**
+ * Labels whose trust depends on where they came from: hook labels, the
+ * gate-off label and cosign trust labels. One predicate so the provenance
+ * lookup and the recreate sanitizer can't disagree.
+ */
+function isProvenanceCheckedLabel(key: string, value: string): boolean {
+  return isHookLabelKey(key) || isCosignLabelKey(key) || isGateOffLabel(key, value);
 }
 
 class ContainerRuntimeConfigManager {
@@ -705,12 +715,12 @@ class ContainerRuntimeConfigManager {
     let changed = false;
     const filteredLabels: Record<string, string> = {};
     for (const [labelKey, labelValue] of Object.entries(containerLabels)) {
-      if (isHookLabelKey(labelKey) || isGateOffLabel(labelKey, labelValue)) {
+      if (isProvenanceCheckedLabel(labelKey, labelValue)) {
         const dropReason = this.getHookLabelDropReason(labelKey, labelValue, sourceImageLabels);
         if (dropReason) {
           changed = true;
           logContainer?.info?.(
-            `Dropping hook label ${labelKey} from cloned container spec: ${dropReason}`,
+            `Dropping label ${labelKey} from cloned container spec: ${dropReason}`,
           );
           continue;
         }
@@ -731,7 +741,7 @@ class ContainerRuntimeConfigManager {
     }
     // The gate label is compared by the mode it asks for, so ` OFF ` in the
     // image and `off` on the container count as the same label.
-    const sameAsImage = isHookLabelKey(labelKey)
+    const sameAsImage = isHookLabelKey(labelKey) || isCosignLabelKey(labelKey)
       ? sourceImageLabels[labelKey] === labelValue
       : parseGateMode(sourceImageLabels[labelKey]) === parseGateMode(labelValue);
     if (sameAsImage) {
@@ -759,7 +769,7 @@ class ContainerRuntimeConfigManager {
     const containerLabels = currentContainerSpec?.Config?.Labels;
     const hookLabelKeys = isRecord(containerLabels)
       ? Object.entries(containerLabels)
-          .filter(([key, value]) => isHookLabelKey(key) || isGateOffLabel(key, value))
+          .filter(([key, value]) => isProvenanceCheckedLabel(key, value))
           .map(([key]) => key)
       : [];
     if (hookLabelKeys.length === 0) {

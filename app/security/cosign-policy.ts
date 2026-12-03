@@ -56,7 +56,8 @@ export type ResolveCosignPolicyParams = {
   policy: CosignPolicySettings;
 };
 
-function isCosignLabelKey(key: string): boolean {
+/** True for the bare `dd.security.cosign` label and every `dd.security.cosign.*` child. */
+export function isCosignLabelKey(key: string): boolean {
   return key === COSIGN_LABEL || key.startsWith(`${COSIGN_LABEL}.`);
 }
 
