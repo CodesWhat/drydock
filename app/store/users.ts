@@ -21,7 +21,7 @@ const log = logger.child({ component: 'store.users' });
 export const USER_ROLES = ['viewer', 'operator', 'admin'] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
-export const USERNAME_MAX_LENGTH = 64;
+const USERNAME_MAX_LENGTH = 64;
 const USERNAME_PATTERN = /^[A-Za-z0-9._@-]+$/;
 
 export interface StoredUser {

@@ -64,9 +64,9 @@ import { deriveSubjectId, isSecondFactorRequired } from './totp-identity.js';
 
 const router = express.Router();
 
-export const MIN_PASSWORD_LENGTH = 12;
+const MIN_PASSWORD_LENGTH = 12;
 /** The same ceiling the password re-check applies, so a stored password can always be re-entered. */
-export const MAX_PASSWORD_LENGTH = 1024;
+const MAX_PASSWORD_LENGTH = 1024;
 
 const AUDIT_SENTINEL = 'users';
 const PATCHABLE_FIELDS = ['role', 'disabled', 'password'] as const;
