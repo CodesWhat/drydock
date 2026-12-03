@@ -170,6 +170,23 @@ describe('ConfigUsersTab creation', () => {
     expect(wrapper.find('[data-testid="user-form-username"]').exists()).toBe(false);
   });
 
+  it('keeps the next draft when an earlier create request completes', async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof createUser>>>();
+    vi.mocked(createUser).mockReturnValueOnce(pending.promise);
+    const wrapper = await openForm();
+    await fill(wrapper, 'alice', 'correct horse 12');
+    await buttonByText(wrapper, 'Create').trigger('click');
+    await buttonByText(wrapper, 'Cancel').trigger('click');
+    await buttonByText(wrapper, 'Create User').trigger('click');
+    await fill(wrapper, 'bob', 'another password');
+
+    pending.resolve(user() as never);
+    await flushPromises();
+    expect(wrapper.get<HTMLInputElement>('[data-testid="user-form-username"]').element.value).toBe(
+      'bob',
+    );
+  });
+
   it('shows the name-taken message and keeps the form', async () => {
     vi.mocked(createUser).mockRejectedValue(new UsersHttpError(409, 'x', 'username-taken'));
     const wrapper = await openForm();
@@ -242,27 +259,33 @@ describe('ConfigUsersTab changes', () => {
     expect(rowAt(wrapper).get('select').attributes('disabled')).toBeUndefined();
   });
 
-  it('keeps a reset form opened for another user while a reset is pending', async () => {
-    vi.mocked(listUsers).mockResolvedValue([user(), user({ id: 'u2', username: 'bob' })] as never);
-    const wrapper = await mountTab();
-    let resolveUpdate: (value: never) => void = () => {};
-    vi.mocked(updateUser).mockImplementationOnce(
-      () => new Promise((resolve) => (resolveUpdate = resolve as never)),
-    );
+  it.each([0, 1])(
+    'keeps a reopened reset form for row %i while a reset is pending',
+    async (row) => {
+      vi.mocked(listUsers).mockResolvedValue([
+        user(),
+        user({ id: 'u2', username: 'bob' }),
+      ] as never);
+      const wrapper = await mountTab();
+      let resolveUpdate: (value: never) => void = () => {};
+      vi.mocked(updateUser).mockImplementationOnce(
+        () => new Promise((resolve) => (resolveUpdate = resolve as never)),
+      );
 
-    await buttonByText(rowAt(wrapper, 0), 'Reset password').trigger('click');
-    await wrapper.get('[data-testid="user-reset-password"]').setValue('a brand new password');
-    await buttonByText(wrapper, 'Set password').trigger('click');
-    await buttonByText(rowAt(wrapper, 1), 'Reset password').trigger('click');
-    await wrapper.get('[data-testid="user-reset-password"]').setValue('typed for bob');
+      await buttonByText(rowAt(wrapper, 0), 'Reset password').trigger('click');
+      await wrapper.get('[data-testid="user-reset-password"]').setValue('a brand new password');
+      await buttonByText(wrapper, 'Set password').trigger('click');
+      await buttonByText(rowAt(wrapper, row), 'Reset password').trigger('click');
+      await wrapper.get('[data-testid="user-reset-password"]').setValue('new reset draft');
 
-    resolveUpdate(user() as never);
-    await flushPromises();
+      resolveUpdate(user() as never);
+      await flushPromises();
 
-    const input = wrapper.find('[data-testid="user-reset-password"]');
-    expect(input.exists()).toBe(true);
-    expect((input.element as HTMLInputElement).value).toBe('typed for bob');
-  });
+      const input = wrapper.find('[data-testid="user-reset-password"]');
+      expect(input.exists()).toBe(true);
+      expect((input.element as HTMLInputElement).value).toBe('new reset draft');
+    },
+  );
 
   it('disables an active user and enables a disabled one', async () => {
     const wrapper = await mountTab();

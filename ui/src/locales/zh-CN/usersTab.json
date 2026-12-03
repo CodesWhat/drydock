@@ -43,7 +43,7 @@
     "form": {
       "title": "新用户",
       "username": "用户名",
-      "usernameHint": "1 到 64 个字符：字母、数字以及 . _ {'@'} -",
+      "usernameHint": "1 到 64 个字符：字母 (A-Z, a-z)、数字以及 . _ {'@'} -",
       "password": "密码",
       "passwordHint": "12 到 1024 个字符，不能包含冒号",
       "role": "角色",
@@ -52,7 +52,7 @@
       "resetSubmit": "设置密码"
     },
     "validation": {
-      "username": "用户名必须为 1 到 64 个字符：字母、数字以及 . _ {'@'} -",
+      "username": "用户名必须为 1 到 64 个字符：字母 (A-Z, a-z)、数字以及 . _ {'@'} -",
       "password": "密码必须为 12 到 1024 个字符",
       "passwordColon": "密码不能包含冒号"
     },

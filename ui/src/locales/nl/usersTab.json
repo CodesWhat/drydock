@@ -43,7 +43,7 @@
     "form": {
       "title": "Nieuwe gebruiker",
       "username": "Gebruikersnaam",
-      "usernameHint": "1 tot 64 tekens: letters, cijfers en . _ {'@'} -",
+      "usernameHint": "1 tot 64 tekens: letters (A-Z, a-z), cijfers en . _ {'@'} -",
       "password": "Wachtwoord",
       "passwordHint": "12 tot 1024 tekens, geen dubbele punt",
       "role": "Rol",
@@ -52,7 +52,7 @@
       "resetSubmit": "Wachtwoord instellen"
     },
     "validation": {
-      "username": "De gebruikersnaam moet 1 tot 64 tekens zijn: letters, cijfers en . _ {'@'} -",
+      "username": "De gebruikersnaam moet 1 tot 64 tekens zijn: letters (A-Z, a-z), cijfers en . _ {'@'} -",
       "password": "Het wachtwoord moet 12 tot 1024 tekens zijn",
       "passwordColon": "Het wachtwoord mag geen dubbele punt bevatten"
     },

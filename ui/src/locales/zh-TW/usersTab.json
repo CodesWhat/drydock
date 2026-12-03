@@ -43,7 +43,7 @@
     "form": {
       "title": "新使用者",
       "username": "使用者名稱",
-      "usernameHint": "1 到 64 個字元：字母、數字以及 . _ {'@'} -",
+      "usernameHint": "1 到 64 個字元：字母 (A-Z, a-z)、數字以及 . _ {'@'} -",
       "password": "密碼",
       "passwordHint": "12 到 1024 個字元，不可包含冒號",
       "role": "角色",
@@ -52,7 +52,7 @@
       "resetSubmit": "設定密碼"
     },
     "validation": {
-      "username": "使用者名稱必須為 1 到 64 個字元：字母、數字以及 . _ {'@'} -",
+      "username": "使用者名稱必須為 1 到 64 個字元：字母 (A-Z, a-z)、數字以及 . _ {'@'} -",
       "password": "密碼必須為 12 到 1024 個字元",
       "passwordColon": "密碼不可包含冒號"
     },

@@ -40,6 +40,7 @@ const resetTouched = ref(false);
 
 const pendingRoleIds = ref<Set<string>>(new Set());
 let refetchSeq = 0;
+let formSession = 0;
 
 const columns = computed<DataTableColumn[]>(() => [
   {
@@ -216,6 +217,7 @@ function openForm() {
 }
 
 function closeForm() {
+  formSession += 1;
   showForm.value = false;
   resetForm();
 }
@@ -229,6 +231,7 @@ function openReset(user: UserView) {
 }
 
 function closeReset() {
+  formSession += 1;
   resetTarget.value = null;
   resetPassword.value = '';
   resetTouched.value = false;
@@ -239,6 +242,7 @@ async function submitForm() {
   if (!formValid.value || submitting.value) {
     return;
   }
+  const session = formSession;
   submitting.value = true;
   actionError.value = '';
   try {
@@ -247,7 +251,9 @@ async function submitForm() {
       password: formPassword.value,
       role: formRole.value,
     });
-    closeForm();
+    if (session === formSession) {
+      closeForm();
+    }
     await refetch();
   } catch (e: unknown) {
     actionError.value = describeError(e, t('usersTab.errors.create'));
@@ -291,12 +297,12 @@ async function submitReset() {
   if (target === null || !resetValid.value || submitting.value) {
     return;
   }
+  const session = formSession;
   submitting.value = true;
   actionError.value = '';
   try {
     await updateUser(target.id, { password: resetPassword.value });
-    // Only close the form this request belongs to, not one opened while it was pending.
-    if (resetTarget.value === target) {
+    if (session === formSession) {
       closeReset();
     }
     await refetch();

@@ -43,7 +43,7 @@
     "form": {
       "title": "Nuovo utente",
       "username": "Nome utente",
-      "usernameHint": "Da 1 a 64 caratteri: lettere, cifre e . _ {'@'} -",
+      "usernameHint": "Da 1 a 64 caratteri: lettere (A-Z, a-z), cifre e . _ {'@'} -",
       "password": "Password",
       "passwordHint": "Da 12 a 1024 caratteri, senza due punti",
       "role": "Ruolo",
@@ -52,7 +52,7 @@
       "resetSubmit": "Imposta password"
     },
     "validation": {
-      "username": "Il nome utente deve avere da 1 a 64 caratteri: lettere, cifre e . _ {'@'} -",
+      "username": "Il nome utente deve avere da 1 a 64 caratteri: lettere (A-Z, a-z), cifre e . _ {'@'} -",
       "password": "La password deve avere da 12 a 1024 caratteri",
       "passwordColon": "La password non può contenere i due punti"
     },

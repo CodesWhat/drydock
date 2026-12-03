@@ -43,7 +43,7 @@
     "form": {
       "title": "Nowy użytkownik",
       "username": "Nazwa użytkownika",
-      "usernameHint": "1 do 64 znaków: litery, cyfry oraz . _ {'@'} -",
+      "usernameHint": "1 do 64 znaków: litery (A-Z, a-z), cyfry oraz . _ {'@'} -",
       "password": "Hasło",
       "passwordHint": "12 do 1024 znaków, bez dwukropka",
       "role": "Rola",
@@ -52,7 +52,7 @@
       "resetSubmit": "Ustaw hasło"
     },
     "validation": {
-      "username": "Nazwa użytkownika musi mieć od 1 do 64 znaków: litery, cyfry oraz . _ {'@'} -",
+      "username": "Nazwa użytkownika musi mieć od 1 do 64 znaków: litery (A-Z, a-z), cyfry oraz . _ {'@'} -",
       "password": "Hasło musi mieć od 12 do 1024 znaków",
       "passwordColon": "Hasło nie może zawierać dwukropka"
     },

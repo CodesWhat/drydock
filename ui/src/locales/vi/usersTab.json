@@ -43,7 +43,7 @@
     "form": {
       "title": "Người dùng mới",
       "username": "Tên người dùng",
-      "usernameHint": "1 đến 64 ký tự: chữ cái, chữ số và . _ {'@'} -",
+      "usernameHint": "1 đến 64 ký tự: chữ cái (A-Z, a-z), chữ số và . _ {'@'} -",
       "password": "Mật khẩu",
       "passwordHint": "12 đến 1024 ký tự, không có dấu hai chấm",
       "role": "Vai trò",
@@ -52,7 +52,7 @@
       "resetSubmit": "Đặt mật khẩu"
     },
     "validation": {
-      "username": "Tên người dùng phải dài 1 đến 64 ký tự: chữ cái, chữ số và . _ {'@'} -",
+      "username": "Tên người dùng phải dài 1 đến 64 ký tự: chữ cái (A-Z, a-z), chữ số và . _ {'@'} -",
       "password": "Mật khẩu phải dài 12 đến 1024 ký tự",
       "passwordColon": "Mật khẩu không được chứa dấu hai chấm"
     },

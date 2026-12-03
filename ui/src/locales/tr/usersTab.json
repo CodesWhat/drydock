@@ -43,7 +43,7 @@
     "form": {
       "title": "Yeni kullanıcı",
       "username": "Kullanıcı adı",
-      "usernameHint": "1 ile 64 karakter: harfler, rakamlar ve . _ {'@'} -",
+      "usernameHint": "1 ile 64 karakter: harfler (A-Z, a-z), rakamlar ve . _ {'@'} -",
       "password": "Parola",
       "passwordHint": "12 ile 1024 karakter, iki nokta üst üste yok",
       "role": "Rol",
@@ -52,7 +52,7 @@
       "resetSubmit": "Parola belirle"
     },
     "validation": {
-      "username": "Kullanıcı adı 1 ile 64 karakter olmalı: harfler, rakamlar ve . _ {'@'} -",
+      "username": "Kullanıcı adı 1 ile 64 karakter olmalı: harfler (A-Z, a-z), rakamlar ve . _ {'@'} -",
       "password": "Parola 12 ile 1024 karakter olmalı",
       "passwordColon": "Parola iki nokta üst üste içermemeli"
     },
