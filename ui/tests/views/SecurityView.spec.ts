@@ -2732,6 +2732,21 @@ describe('SecurityView', () => {
       expect(emptyState.props('canScan')).toBe(canScan);
     });
 
+    it.each([
+      ['viewer', false],
+      ['operator', true],
+    ] as const)(
+      'shows the detail update action only with update permission (%s)',
+      async (role, allowed) => {
+        actAs(role);
+        const wrapper = await mountUpdateRow('table');
+        await wrapper.get('.security-link-table-row').trigger('click');
+        await flushPromises();
+
+        expect(wrapper.find('[data-test="security-detail-update-btn"]').exists()).toBe(allowed);
+      },
+    );
+
     describe.each([
       ['cards', 'security-card-update-btn', 'security-card-containers-link'],
       ['table', 'security-update-btn', 'security-containers-link'],

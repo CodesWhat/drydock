@@ -50,13 +50,14 @@ import {
 const { t } = useI18n();
 const { isAdmin } = useCan();
 const canScanAll = computed(() => can('containers:watch'));
-const canUpdateContainers = computed(() => can('containers:update'));
 function localizedSeverity(sev: string): string {
   return severityLabel(sev, t);
 }
 const router = useRouter();
 const { updateMode } = useUpdateMode();
-const managedUpdatesAllowed = computed(() => updateMode.value !== 'notify');
+const managedUpdatesAllowed = computed(
+  () => updateMode.value !== 'notify' && can('containers:update'),
+);
 
 const updateDialogContainerId = ref<string | null>(null);
 const updateDialogContainerName = ref<string | undefined>(undefined);
@@ -849,7 +850,7 @@ onUnmounted(() => {
             </AppBadge>
             <div v-if="row.hasUpdate" class="flex items-center gap-1.5 shrink-0">
               <AppButton
-                v-if="managedUpdatesAllowed && canUpdateContainers"
+                v-if="managedUpdatesAllowed"
                 size="xs"
                 :variant="isSummaryUpdateBlocked(row) ? 'danger-subtle' : 'info-subtle'"
                 weight="semibold"
@@ -1010,7 +1011,7 @@ onUnmounted(() => {
               <div class="flex flex-wrap items-center justify-end gap-2 shrink-0">
                 <div v-if="row.hasUpdate" class="flex items-center gap-1.5 shrink-0">
                   <AppButton
-                    v-if="managedUpdatesAllowed && canUpdateContainers"
+                    v-if="managedUpdatesAllowed"
                     size="xs"
                     :variant="isSummaryUpdateBlocked(row) ? 'danger-subtle' : 'info-subtle'"
                     weight="semibold"
