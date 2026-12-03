@@ -1,4 +1,12 @@
-/** True for an absolute http(s) URL, the only schemes a release-note link may use. */
+/** True for an absolute http(s) URL with a host, the only links a release note may use. */
 export function isHttpUrl(value: unknown): value is string {
-  return typeof value === 'string' && /^https?:\/\//i.test(value.trim());
+  if (typeof value !== 'string') {
+    return false;
+  }
+  try {
+    const { protocol } = new URL(value.trim());
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
 }

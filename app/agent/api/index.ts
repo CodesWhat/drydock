@@ -178,11 +178,12 @@ export async function init() {
   // routes). /health is registered above and intentionally stays unthrottled for probes.
   app.use(agentFailureLimiter);
 
-  app.use(express.json({ limit: '256kb' }));
-
   // Auth Middleware
   app.use(authenticate);
   app.use(agentOverallLimiter);
+
+  // Parse after the limiters so a malformed body still spends the overall budget.
+  app.use(express.json({ limit: '256kb' }));
 
   // Routes
   app.get('/api/log/entries', (req: Request, res: Response) => {
