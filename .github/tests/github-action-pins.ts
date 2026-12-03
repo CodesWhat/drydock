@@ -3,7 +3,7 @@ export const expectedActionPins = new Map([
   ['actions/checkout', 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0'],
   [
     'actions/dependency-review-action',
-    'actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294  # v5.0.0',
+    'actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1',
   ],
   [
     'actions/download-artifact',
