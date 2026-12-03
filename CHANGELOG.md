@@ -14,6 +14,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Release-count maturity now remembers its manifest proof lookups between scans. An unchanged image no longer repeats up to eight registry requests on every scan: the digest each release tag resolved to is kept for 24 hours (at most 2048 entries, per registry, image, platform and tag) and reused while the watched alias digest is unchanged. Only digests are cached, so release counts are still worked out from the current tag list on every scan, a failed lookup is retried next scan, and when the alias digest moves, tags that didn't match are looked up again.
 - Folded the pending Renovate bumps into one batch: root and e2e npm minor and patch updates, the apps/demo npm updates, and the GitHub Actions pins (Harden Runner v2.23.0, dependency-review-action v5.0.1, qlty-action v2.7.0, and the image signer cosign v3.1.4). The workflow pin tests now assert the new pins.
 
+### Added
+
+- **Per-container cosign trust policy (#1555).** A host with images from several publishers can now turn signature verification on. Set `dd.security.cosign.identity`, `.identity-regexp`, `.issuer`, `.issuer-regexp` or `.key` on a container to verify it against its own signer, or `dd.security.cosign=off` to skip it with an audit row. `DD_SECURITY_COSIGN_IDENTITYREGEXP` and `DD_SECURITY_COSIGN_ISSUERREGEXP` add regexp matching globally, `DD_SECURITY_COSIGN_KEYSDIR` confines key labels to one directory, and `DD_SECURITY_COSIGN_UNCONFIGURED=verify|warn|skip` decides what happens to a container with no key or identity (default `verify`, as before). Cosign labels baked into an image are ignored, and anything invalid fails closed, including a container whose trust labels can't be attributed because its image can't be inspected.
+
 ## [1.9.0-rc.4] - 2026-11-30
 
 ### Added
