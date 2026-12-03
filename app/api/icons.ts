@@ -17,8 +17,8 @@ import {
 } from './icons/response.js';
 import { ICON_PROXY_ROUTE_PATH } from './icons/route.js';
 import {
-  ICON_PROXY_RATE_LIMIT_MAX,
-  ICON_PROXY_RATE_LIMIT_WINDOW_MS,
+  getIconProxyRateLimitMax,
+  getIconProxyRateLimitWindowMs,
   MISSING_UPSTREAM_STATUS_CODES,
 } from './icons/settings.js';
 import {
@@ -132,8 +132,8 @@ export function init() {
   );
 
   const iconProxyRateLimiter = rateLimit({
-    windowMs: ICON_PROXY_RATE_LIMIT_WINDOW_MS,
-    max: ICON_PROXY_RATE_LIMIT_MAX,
+    windowMs: getIconProxyRateLimitWindowMs(),
+    max: getIconProxyRateLimitMax(),
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
