@@ -12,6 +12,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - **Settings has a Users tab for admins.** It lists environment and database users with their role, source, status and two-factor state. Admins can create database users, change a role, disable or enable one, reset a password and delete one, and environment users show as read-only. The offline `totp status` and `rebind` commands now count database users, so a database user's factor isn't reported as `ORPHANED`. The roles and authentication docs cover user management, and the Arcane, Dozzle, Portainer and WUD comparison pages list it in their RBAC rows.
 
+### Fixed
+
+- A registry response with an invalid manifest media type now returns the usual missing-manifest error even when the value cannot be converted to text.
+
 ## [1.9.0-rc.5] - 2026-12-03
 
 ### Security

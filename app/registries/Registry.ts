@@ -748,7 +748,6 @@ class Registry<
     listedChain: readonly string[] = [],
   ): Promise<RegistryManifest> {
     this.log.debug(`${image.name} - Manifests found with schemaVersion = 2`);
-    this.log.debug(`${image.name} - Manifests media type detected [${response.mediaType}]`);
 
     let manifestDigest: string | undefined;
     let manifestMediaType: string | undefined;
