@@ -40,7 +40,7 @@ services:
 | --- | :---: | --- | --- | --- |
 | `DD_SECURITY_SCANNER` | 🔴 | Enable one scanner or run both and merge duplicate findings. `grype` is recommended. | `grype`, `trivy`, `both` | disabled |
 | `DD_SECURITY_BACKEND` | ⚪ | Scanner execution backend. `auto` runs a provider as a local command when its binary resolves (`DD_SECURITY_<PROVIDER>_COMMAND` set, or the binary is on `PATH`) and in a pinned Docker worker otherwise. See [Execution backends](#execution-backends). | `auto`, `command`, `docker`, `remote` | `auto` |
-| `DD_SECURITY_AVAILABILITY_POLICY` | ⚪ | Behavior when a scan cannot complete, and whether a compose update keeps a container whose local tag moved between the pull and the recreate ([Failure safety](/docs/configuration/triggers/docker-compose#failure-safety)). `block` is fail-closed; `warn` records an audit warning and permits the update. Read whether or not a scanner is configured, so it still governs the moved-tag case on an install with no Update Bouncer. Detected blocking findings always block. | `block`, `warn` | `block` |
+| `DD_SECURITY_AVAILABILITY_POLICY` | ⚪ | Behavior when a scan cannot complete, and whether a compose update keeps a container whose local tag moved between the pull and the recreate ([Failure safety](/docs/configuration/triggers/docker-compose#failure-safety)). `block` is fail-closed; `warn` records an audit warning and permits the update. Read whether or not a scanner is configured, so it still governs the moved-tag case on an install with no Update Bouncer. Detected blocking findings always block, and so does a scanner report for the wrong platform ([Platform scanned](#platform-scanned)). | `block`, `warn` | `block` |
 | `DD_SECURITY_DOCKER_SOCKET` | ⚪ | Docker/Podman socket used to create scanner workers when no host is set | absolute socket path | `/var/run/docker.sock` |
 | `DD_SECURITY_DOCKER_HOST` | ⚪ | Docker API/socket-proxy host for scanner workers | hostname/IP | empty |
 | `DD_SECURITY_DOCKER_PORT` | ⚪ | Docker API/socket-proxy port | `1..65535` | `2375` |
@@ -158,9 +158,15 @@ services:
 
 `remote` is a Trivy-only backend. Drydock still needs a Trivy client to prepare and submit image data, so it runs that client in the pinned ephemeral Docker worker instead of pretending the server is a direct image-scan HTTP API. The worker requires access to the local Docker API, while the Trivy server owns the vulnerability database.
 
+## Platform scanned
+
+A multi-arch tag resolves to an index, and a scanner pointed at the index scans whichever child it prefers. The update gate instead scans the OS, architecture and variant of the image the target Docker daemon pulled, and passes that platform to Trivy, Grype and Syft (SBOM generation). Cached scan results are kept per platform.
+
+If a scanner reports a different platform, the update is refused with `security-scan-blocked`, whatever `DD_SECURITY_AVAILABILITY_POLICY` and `DD_SECURITY_BLOCK_SEVERITY` are set to. A scanner that reports no platform can't be checked and is accepted. A `--platform` in `DD_SECURITY_TRIVY_ARGS`, `DD_SECURITY_GRYPE_ARGS` or `DD_SECURITY_SYFT_ARGS` overrides the platform the gate passes, so it blocks every update on a host whose platform differs from the pin. Leave `--platform` out of those arguments unless every host runs that platform.
+
 ## Advisory-Only Mode
 
-Set `DD_SECURITY_BLOCK_SEVERITY=NONE` to run vulnerability scans without blocking updates. Scan results remain visible in the Security view and audit log, but no update is ever rejected due to detected vulnerabilities. This setting only covers findings. A scan that errors instead of finishing follows `DD_SECURITY_AVAILABILITY_POLICY`, which defaults to `block`; set it to `warn` to let the update proceed.
+Set `DD_SECURITY_BLOCK_SEVERITY=NONE` to run vulnerability scans without blocking updates. Scan results remain visible in the Security view and audit log, but no update is ever rejected due to detected vulnerabilities. This setting only covers findings, not a [platform mismatch](#platform-scanned). A scan that errors instead of finishing follows `DD_SECURITY_AVAILABILITY_POLICY`, which defaults to `block`; set it to `warn` to let the update proceed.
 
 ```yaml
 services:
