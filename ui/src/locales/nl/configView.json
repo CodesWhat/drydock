@@ -28,6 +28,7 @@
         "read": "Alles lezen",
         "containersWatch": "Containers controleren op updates",
         "containersUpdate": "Containers bijwerken en terugdraaien",
+        "containersControl": "Containers starten, stoppen en herstarten",
         "triggersTest": "Testmeldingen versturen",
         "admin": "Volledig beheer",
         "apiKeysManage": "API-sleutels beheren"

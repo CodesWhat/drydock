@@ -44,6 +44,10 @@ const KEYS = [
   'DD_QA_ADMIN_HASH',
   'DD_QA_TOTP_PASSWORD',
   'DD_QA_TOTP_HASH',
+  'DD_QA_VIEWER_PASSWORD',
+  'DD_QA_VIEWER_HASH',
+  'DD_QA_OPERATOR_PASSWORD',
+  'DD_QA_OPERATOR_HASH',
   'DD_QA_SESSION_SECRET',
   'DD_QA_AGENT_SECRET',
 ];
@@ -59,7 +63,12 @@ test('two QA launches get different credentials', () => {
 
 test('passwords are not the fixed values the QA stack used to ship', () => {
   const values = parseDotenv(generate('dotenv'));
-  for (const key of ['DD_QA_ADMIN_PASSWORD', 'DD_QA_TOTP_PASSWORD']) {
+  for (const key of [
+    'DD_QA_ADMIN_PASSWORD',
+    'DD_QA_TOTP_PASSWORD',
+    'DD_QA_VIEWER_PASSWORD',
+    'DD_QA_OPERATOR_PASSWORD',
+  ]) {
     assert.ok(values[key].length >= 24, `${key} has enough length`);
     assert.notEqual(values[key], 'admin');
     assert.notEqual(values[key], 'totp-e2e-password');
@@ -71,6 +80,8 @@ test('each emitted hash verifies only its own password', () => {
   const values = parseDotenv(generate('dotenv'));
   assert.ok(verifies(values.DD_QA_ADMIN_PASSWORD, values.DD_QA_ADMIN_HASH));
   assert.ok(verifies(values.DD_QA_TOTP_PASSWORD, values.DD_QA_TOTP_HASH));
+  assert.ok(verifies(values.DD_QA_VIEWER_PASSWORD, values.DD_QA_VIEWER_HASH));
+  assert.ok(verifies(values.DD_QA_OPERATOR_PASSWORD, values.DD_QA_OPERATOR_HASH));
   assert.ok(!verifies('admin', values.DD_QA_ADMIN_HASH));
   assert.ok(!verifies(values.DD_QA_TOTP_PASSWORD, values.DD_QA_ADMIN_HASH));
 });

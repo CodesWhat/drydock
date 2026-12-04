@@ -28,6 +28,7 @@
         "read": "모두 읽기",
         "containersWatch": "컨테이너 업데이트 확인",
         "containersUpdate": "컨테이너 업데이트 및 롤백",
+        "containersControl": "컨테이너 시작, 중지, 재시작",
         "triggersTest": "테스트 알림 전송",
         "admin": "전체 관리 권한",
         "apiKeysManage": "API 키 관리"
