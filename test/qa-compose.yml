@@ -54,6 +54,13 @@ services:
       # the account, so the spec must never touch admin's shared storageState.
       - DD_AUTH_BASIC_TOTPE2E_USER=totp-e2e
       - "DD_AUTH_BASIC_TOTPE2E_HASH=${DD_QA_TOTP_HASH:?DD_QA_TOTP_HASH is unset, load scripts/qa-credentials.mjs output first}"
+      # Least-privilege accounts for roles.spec.ts, one per role below admin.
+      - DD_AUTH_BASIC_VIEWER_USER=viewer
+      - "DD_AUTH_BASIC_VIEWER_HASH=${DD_QA_VIEWER_HASH:?DD_QA_VIEWER_HASH is unset, load scripts/qa-credentials.mjs output first}"
+      - DD_AUTH_BASIC_VIEWER_ROLE=viewer
+      - DD_AUTH_BASIC_OPERATOR_USER=operator
+      - "DD_AUTH_BASIC_OPERATOR_HASH=${DD_QA_OPERATOR_HASH:?DD_QA_OPERATOR_HASH is unset, load scripts/qa-credentials.mjs output first}"
+      - DD_AUTH_BASIC_OPERATOR_ROLE=operator
       - DD_AUTH_TOTP_KEYRING__FILE=/config/totp-keyring.json
       - DD_AUTH_TOTP_ACTIVE_KEY_ID=qa-e2e
       # The suite reaches the published port through Docker's bridge, so the socket
