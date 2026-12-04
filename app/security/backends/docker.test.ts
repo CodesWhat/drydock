@@ -21,7 +21,9 @@ function createHarness(options: HarnessOptions = {}) {
   const stream = new EventEmitter();
   const logsStream = new EventEmitter();
   const container = {
-    logs: vi.fn(options.logs || (async () => logsStream)),
+    logs: vi.fn<(opts: { abortSignal?: AbortSignal }) => Promise<unknown>>(
+      options.logs || (async () => logsStream),
+    ),
     attach: vi.fn(async () => stream),
     start: vi.fn(async () => undefined),
     wait: vi.fn(options.wait || (async () => ({ StatusCode: options.exitCode ?? 0 }))),
@@ -108,20 +110,15 @@ describe('createDockerScannerBackend', () => {
 
       expect(result.stdout).toBe(full);
       expect(result.stderr).toBe('logs notice');
-      expect(container.logs).toHaveBeenCalledWith({ stdout: true, stderr: true, follow: false });
+      expect(container.logs).toHaveBeenCalledWith({
+        stdout: true,
+        stderr: true,
+        follow: true,
+        abortSignal: expect.any(AbortSignal),
+      });
       expect(container.logs.mock.invocationCallOrder[0]).toBeLessThan(
         container.remove.mock.invocationCallOrder[0],
       );
-    });
-
-    test('demuxes a Buffer returned by non-follow logs', async () => {
-      const { backend } = createHarness({
-        stdout: 'partial',
-        logsStdout: '{"matches":[]}',
-        logs: async () => Buffer.from('framed'),
-      });
-
-      await expect(backend.run(runOptions)).resolves.toMatchObject({ stdout: '{"matches":[]}' });
     });
 
     test('ignores a late error on the logs stream once the output is read', async () => {
@@ -147,6 +144,7 @@ describe('createDockerScannerBackend', () => {
         'exceeded 10 bytes',
       );
       expect(container.remove).toHaveBeenCalled();
+      expect(container.logs.mock.calls[0][0].abortSignal?.aborted).toBe(true);
     });
 
     test('throws a truncated-stream error when logs fail and the stream closed before exit', async () => {
@@ -453,6 +451,7 @@ describe('createDockerScannerBackend', () => {
     expect(createContainer).toHaveBeenCalledWith({
       Image: PINNED_IMAGE,
       Cmd: ['-o', 'json', 'alpine:3.20'],
+      Labels: { 'dd.watch': 'false' },
       Env: ['GRYPE_DB_CACHE_DIR=/cache'],
       AttachStdout: true,
       AttachStderr: true,

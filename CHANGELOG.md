@@ -16,6 +16,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - A registry response with an invalid manifest media type now returns the usual missing-manifest error even when the value cannot be converted to text.
 - **Role-aware controls on Notifications, Triggers, Notification Outbox, Security and Images.** A viewer no longer sees buttons the server would refuse: rule switches and the template editor are disabled or read-only without `admin`, template preview and outbox retry need `triggers:test`, outbox discard, scanner asset operations, image prune and the trigger policy editors need `admin`, Scan now needs `containers:watch`, the Security update buttons need `containers:update`, and a trigger's Test button follows the scope the server asks for (`containers:update` for action and CI dispatch triggers, `triggers:test` otherwise). Non-admins no longer fetch the admin-only policy editors. The API key form also offers `containers:control` now. The 403 toast stays as the backstop.
+- Docker scanner workers stay out of the watched inventory. Drydock streams the worker logs through the scan output limit to avoid buffering the full Docker response in memory. (#1811)
 
 ## [1.9.0-rc.5] - 2026-12-03
 
