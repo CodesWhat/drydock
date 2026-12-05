@@ -13,6 +13,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Security
 
 - Container replacement checks cosign labels against the original image by ID. Operator overrides carry over. If the original image is unavailable, a signing key, identity, or issuer label stops replacement before Docker removes the current container, including during rollback. An unverifiable opt-out on its own is dropped.
+- Updated Vue I18n to 11.4.23 and minimatch to 11.0.10 for security fixes.
 
 ### Added
 
