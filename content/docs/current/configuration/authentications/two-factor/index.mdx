@@ -122,7 +122,7 @@ What the command will and won't do:
 
 | Option | Purpose |
 | --- | --- |
-| `--to-provider <id>` | `rebind` only: the configured Basic provider that takes the factor |
+| `--to-provider <id>` | `rebind` only: a configured Basic provider, or `users.local` for a database user with the same username |
 | `--db <path>` | Work on this database file instead of the configured store. For [drills on a copy](#rehearse-it-on-a-copy) |
 | `--confirm` | Apply the change |
 | `--help` | Show the usage |
@@ -276,7 +276,7 @@ That also ends any session the deleted account still had.
 
 `rebind` holds to a few rules:
 
-- `--to-provider` has to be a Basic provider that's configured now. Its username comes from the configuration.
+- `--to-provider` accepts a configured Basic provider or `users.local`. The Basic provider supplies its configured username. With `users.local`, the command refuses to continue unless a database user with the factor's username exists.
 - The factor's own account has to be gone. A factor that still has its account can't be moved to another.
 - The target can't already have a factor.
 - The key ring has to be able to read the factor. A TOTP secret is tied to its account when it's encrypted, so moving it means decrypting it. If the key is lost, `remove` the factor and enroll again.

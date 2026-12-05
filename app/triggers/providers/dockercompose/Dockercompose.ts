@@ -4640,10 +4640,16 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
    * When a compose refresh must actually stop/remove, we bypass this override
    * via super.stopAndRemoveContainer() in refreshComposeServiceWithDockerApi().
    */
-  async stopAndRemoveContainer(_currentContainer, _currentContainerSpec, container, logContainer) {
+  async stopAndRemoveContainer(
+    _currentContainer,
+    _currentContainerSpec,
+    container,
+    logContainer,
+  ): Promise<undefined> {
     logContainer.info(
       `Skip direct stop/remove for compose-managed container ${container.name}; using compose lifecycle`,
     );
+    return undefined;
   }
 
   async recreateContainer(_dockerApi, currentContainerSpec, newImage, container, logContainer) {

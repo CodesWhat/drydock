@@ -129,7 +129,7 @@ DD_NOTIFICATION_SMTP_GMAIL_HOST=smtp.gmail.com
 DD_NOTIFICATION_SMTP_GMAIL_PORT=465
 ```
 
-<Callout type="info">Container labels are split the same way. A label like `dd.trigger.include=docker.local:major,slack.myslack` becomes two labels, `dd.action.include=docker.local:major` and `dd.notification.include=slack.myslack`, with thresholds kept. An entry with no provider type (a bare trigger name) is copied to both labels, and a value the CLI can't read, such as `${VAR}` interpolation, is moved to `dd.action.*` unchanged so you can check it by hand.</Callout>
+<Callout type="info">Container labels are split the same way. A label like `dd.trigger.include=docker.local:major,slack.myslack` becomes two labels, `dd.action.include=docker.local:major` and `dd.notification.include=slack.myslack`, with thresholds kept. An entry with no provider type is copied to both labels. The CLI warns when an include list leaves one category at its default. If it can't classify a label such as one with `${VAR}` interpolation, it leaves that file untouched and asks you to split the label by hand.</Callout>
 
 ## Available triggers
 

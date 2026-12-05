@@ -829,6 +829,8 @@ describe('Backup Router', () => {
         'library/nginx:1.24@sha256:old',
         container,
         expect.anything(),
+        undefined,
+        undefined,
       );
       expect(mockTrigger.recreateSharedNamespaceDependents).toHaveBeenCalledWith(
         {},
@@ -1168,6 +1170,8 @@ describe('Backup Router', () => {
         'library/nginx:1.24@sha256:beforeretag',
         container,
         expect.anything(),
+        undefined,
+        undefined,
       );
       expect(res.status).toHaveBeenCalledWith(200);
     });
@@ -1233,6 +1237,8 @@ describe('Backup Router', () => {
         'library/nginx:1.24@sha256:resolved',
         container,
         expect.anything(),
+        undefined,
+        undefined,
       );
       expect(res.status).toHaveBeenCalledWith(200);
     });
@@ -1623,6 +1629,8 @@ describe('Backup Router', () => {
         'library/nginx:1.24',
         container,
         expect.anything(),
+        undefined,
+        undefined,
       );
     });
 

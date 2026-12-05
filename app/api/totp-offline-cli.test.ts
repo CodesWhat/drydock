@@ -869,7 +869,10 @@ describe('database users', () => {
     });
     configureKeyring({ k1: OLD_KEY }, 'k1');
 
-    expect(run('status').out).not.toContain('ORPHANED');
+    const { code, out } = run('status');
+    expect(code).toBe(0);
+    expect(out).toContain('users.local / "dana" - account configured');
+    expect(out).not.toContain('ORPHANED');
   });
 
   test('a factor whose database user was deleted is orphaned', () => {

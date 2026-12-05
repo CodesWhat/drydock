@@ -73,7 +73,7 @@ Admins manage sign-in accounts in **Settings > Users**. The tab lists every acco
 
 There are two kinds of user:
 
-- **Environment users** come from `DD_AUTH_BASIC_*` variables. They show up with an *Environment* badge and are read-only in the UI. Change them in your compose file and restart.
+- **Environment users** come from `DD_AUTH_BASIC_*` variables. They show up with an *Environment* badge and are read-only in the UI. Change them in your Compose file, then run `docker compose up -d drydock`.
 - **Database users** are created in the UI (or the [users API](/docs/api/users)) and stored in Drydock. Admins can create them, change their role, disable or enable them, reset their password and delete them. Disabling, a password reset and deleting end that user's open sessions.
 
 A username is 1 to 64 characters from letters, digits and `. _ @ -`. A password is 12 to 1024 characters and can't contain a colon, because the Basic header can't carry one. If an environment user has the same name as a database user, the environment user wins and the database account is marked *Shadowed*.
@@ -87,10 +87,10 @@ Managing users needs a signed-in session. API keys, anonymous access and a sessi
 
 ## How it's checked
 
-- **The role is read on every request.** It isn't kept in the session, so a session can't outlive a demotion. An environment (Basic) user's role comes from the configuration the server is running with, so a change takes effect after a restart. A database user's role is read from the store, so a change in **Settings > Users** applies on that user's next request, with no restart.
+- **Basic and database roles are read on every request.** An environment (Basic) user's role comes from the configuration the server is running with. In Compose, apply a change with `docker compose up -d drydock`. For database users, a change in **Settings > Users** applies on their next request.
 - **A role miss is a `403`** with `{"error": "Role does not permit this action", "details": {"requiredScope": "containers:update", "requiredRole": "operator"}}`. Routes that have no scope (the session-only ones) name only `requiredRole`.
 - **A bad role stops that user from signing in.** An invalid `DD_AUTH_BASIC_{auth_name}_ROLE` fails that user's registration, an invalid `DD_AUTH_OIDC_{auth_name}_DEFAULTROLE` fails that OIDC provider's registration, and an invalid `DD_ANONYMOUS_AUTH_ROLE` turns anonymous access off. Drydock never guesses a role from a typo.
-- **Startup fails if nobody would be admin.** If roles are configured and no Basic user, OIDC provider or anonymous access grants `admin`, Drydock refuses to start and says which variable to set.
+- **Startup checks admin access when an authentication provider declares a role.** Drydock then needs a provider that grants `admin` or an enabled database admin who can sign in. With only database users configured, Drydock can start even if none is an admin. If you removed the last admin provider, restore it and restart Drydock to manage users again.
 - **An OIDC role is stored in the session at login.** It's worked out again every time the person signs in. OIDC sessions from before a group mapping was set are signed out.
 - **A session from a removed account loses admin.** Once any role is configured, a session whose account no longer exists is held to `viewer`.
 - **Startup logs the roles.** One line lists each authentication and its role. With two or more Basic users and no role set on any of them, a second line points out that they're all `admin`.
