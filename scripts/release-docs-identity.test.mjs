@@ -55,6 +55,19 @@ function read(path) {
   return readFileSync(path, 'utf8');
 }
 
+test('the Watchtower deployment and migration command use the release image', () => {
+  const guide = read('content/docs/current/guides/migrating-from-watchtower/index.mdx');
+  const compose = guide.match(/```yaml\n([\s\S]*?)\n```/u)?.[1];
+  assert.ok(compose, 'the guide must show a Compose deployment');
+  const image = `codeswhat/drydock:${RC_VERSION}`;
+  assert.equal(parseYaml(compose).services?.drydock?.image, image);
+  const migration = guide.match(/```bash\n([\s\S]*?)\n```/u)?.[1];
+  assert.ok(
+    migration?.includes(`${image} /home/node/app/dist/index.js config migrate`),
+    `the migration command must use ${image}`,
+  );
+});
+
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
