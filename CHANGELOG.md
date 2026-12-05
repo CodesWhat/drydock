@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Container replacement checks cosign labels against the original image by ID. Operator overrides carry over. If the original image is unavailable, a signing key, identity, or issuer label stops replacement. An unverifiable opt-out on its own is dropped.
+
 ### Added
 
 - **`config migrate --source watchtower` now converts `com.centurylinklabs.watchtower.depends-on` to `dd.depends_on` and reports everything else.** Labels with no drydock equal (`monitor-only`, `scope`, the `lifecycle.*` hooks and their timeouts, `no-pull`, `stop-signal`) stay untouched, and each one, plus every `WATCHTOWER_*` variable, gets a NOTE line naming what to do by hand. The summary counts converted and manual items, and `--dry-run` prints the same report. There's a new [Migrating from Watchtower](/docs/guides/migrating-from-watchtower) guide with the full label and variable tables.
@@ -15,6 +19,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- A Docker events reconnect before the first event no longer leaves a gap. The watcher reads the daemon's own clock (`SystemTime` from `/info`) once as a baseline and uses it as the `since` cursor until a real event replaces it, so a container created while the stream was down is picked up on reconnect instead of waiting for the next poll. The first subscription also schedules one inventory scan to cover the time spent reading the clock. If the clock can't be read, a cursorless reconnect schedules one reconcile scan and tries again.
 - A registry response with an invalid manifest media type now returns the usual missing-manifest error even when the value cannot be converted to text.
 - **Role-aware controls on Notifications, Triggers, Notification Outbox, Security and Images.** A viewer no longer sees buttons the server would refuse: rule switches and the template editor are disabled or read-only without `admin`, template preview and outbox retry need `triggers:test`, outbox discard, scanner asset operations, image prune and the trigger policy editors need `admin`, Scan now needs `containers:watch`, the Security update buttons need `containers:update`, and a trigger's Test button follows the scope the server asks for (`containers:update` for action and CI dispatch triggers, `triggers:test` otherwise). Non-admins no longer fetch the admin-only policy editors. The API key form also offers `containers:control` now. The 403 toast stays as the backstop.
 - Docker scanner workers stay out of the watched inventory. Drydock streams the worker logs through the scan output limit to avoid buffering the full Docker response in memory. (#1811)
