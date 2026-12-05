@@ -29,7 +29,7 @@ case "$*" in
   "exec "*" docker image inspect "*) echo "registry.example/drydock@sha256:abc123"; exit 0 ;;
   "exec "*" docker inspect -f {{.State.Health.Status}} "*) echo healthy; exit 0 ;;
   "exec "*" docker inspect -f {{.Config.Image}} "*)
-    if [ "$STUB_UPDATED" = "1" ]; then echo "nginx:1.26.3-alpine@sha256:1eadbb07820339e8bbfed18c771691970baee292ec4ab2558f1453d26153e22d"; else echo "nginx:1.26.0-alpine"; fi
+    if [ "$STUB_UPDATED" = "1" ] && [ -f "$STUB_LOG.updated.$2" ]; then echo "nginx:1.26.3-alpine@sha256:1eadbb07820339e8bbfed18c771691970baee292ec4ab2558f1453d26153e22d"; else echo "nginx:1.26.0-alpine"; fi
     exit 0 ;;
   "exec "*" docker logs "*) printf '%s\\n' "$STUB_DD_LOG"; exit 0 ;;
   "exec "*" docker "*) exit 0 ;;
@@ -37,15 +37,15 @@ case "$*" in
   "image inspect -f "*) echo "registry.example/drydock@sha256:abc123"; exit 0 ;;
   "inspect -f {{.State.Health.Status}} "*) echo healthy; exit 0 ;;
   "inspect -f {{.Config.Image}} "*)
-    if [ "$STUB_UPDATED" = "1" ]; then echo "nginx:1.26.3-alpine@sha256:1eadbb07820339e8bbfed18c771691970baee292ec4ab2558f1453d26153e22d"; else echo "nginx:1.26.0-alpine"; fi
+    if [ "$STUB_UPDATED" = "1" ] && [ -f "$STUB_LOG.updated.direct" ]; then echo "nginx:1.26.3-alpine@sha256:1eadbb07820339e8bbfed18c771691970baee292ec4ab2558f1453d26153e22d"; else echo "nginx:1.26.0-alpine"; fi
     exit 0 ;;
   "logs "*) printf '%s\\n' "$STUB_DD_LOG"; exit 0 ;;
-  "run --rm "*--post-data*) echo accepted; exit 0 ;;
+  "run --rm "*--post-data*) touch "$STUB_LOG.updated.direct"; echo accepted; exit 0 ;;
   "run --rm "*)
     STUB_TARGET_NAME="$(grep -o -- '--name dd-engine-direct-[^ ]*-target' "$STUB_LOG" | head -1 | cut -d' ' -f2)"
     echo '{"data":[{"id":"abc","name":"'"$STUB_TARGET_NAME"'","updateAvailable":true,"result":{"tag":"1.26.3-alpine"}}]}'
     exit 0 ;;
-  "exec "*" sh -c "*--post-data*) echo accepted; exit 0 ;;
+  "exec -e SMOKE_AUTH="*" sh -c "*--post-data*) touch "$STUB_LOG.updated.$4"; echo accepted; exit 0 ;;
   "exec "*" sh -c "*)
     if [ "$STUB_LIST_EMPTY" = "1" ]; then echo '{"data":[]}'; else
       echo '{"data":[{"id":"abc","name":"smoke-target","updateAvailable":true,"result":{"tag":"1.26.3-alpine"}}]}'
