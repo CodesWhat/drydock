@@ -338,6 +338,35 @@ describe('Docker Watcher', () => {
       expect(result.image.id).toBe('new-image-id');
     });
 
+    test('discovers the original backup tag after a local image ID rollback', async () => {
+      const imageId = `sha256:${'a'.repeat(64)}`;
+      const reference = 'ghcr.io/acme/service:1.2.3';
+      const { default: parseImageName } = await vi.importActual<
+        typeof import('../../../util/parse-image-name.js')
+      >('../../../util/parse-image-name.js');
+      const container = await setupContainerDetailTest(docker, {
+        container: {
+          Image: imageId,
+          ImageID: imageId,
+          Labels: { 'dd.runtime.rollback.image': `${imageId} ${reference}` },
+        },
+        imageDetails: { Id: imageId, RepoDigests: [], RepoTags: ['other/service:latest'] },
+        parseImpl: parseImageName,
+        registryId: 'ghcr',
+      });
+      mockContainer.inspect.mockResolvedValue({ Config: { Image: imageId } });
+
+      const result = await docker.addImageDetailsToContainer(container);
+
+      expect(result.image).toMatchObject({
+        id: imageId,
+        name: 'acme/service',
+        registry: { name: 'ghcr' },
+        tag: { value: '1.2.3' },
+      });
+      expect(result.image.digest.repo).toBeUndefined();
+    });
+
     test('should set digest value from repo digest for new container details', async () => {
       const container = await setupContainerDetailTest(docker, {
         container: { Image: 'nginx:latest' },
