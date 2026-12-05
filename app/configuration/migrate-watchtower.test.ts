@@ -99,6 +99,38 @@ describe('migrateWatchtowerConfigContent', () => {
     expect(result.notes).toHaveLength(1);
   });
 
+  test('preserves flow map separators and following labels', () => {
+    const input = [
+      'labels: {',
+      '  com.centurylinklabs.watchtower.depends-on: /db, com.centurylinklabs.watchtower.enable: "true",',
+      '  unrelated: true',
+      '}',
+    ].join('\n');
+    expect(migrateWatchtowerConfigContent(input).content).toBe(
+      'labels: {\n  dd.depends_on: db, dd.watch: "true",\n  unrelated: true\n}',
+    );
+  });
+
+  test('normalizes bare block lists and quoted flow map values', () => {
+    const input = [
+      'labels:',
+      '  com.centurylinklabs.watchtower.depends-on: /db, /cache',
+      'flow: {com.centurylinklabs.watchtower.depends-on: "/db, /cache"}',
+    ].join('\n');
+    expect(migrateWatchtowerConfigContent(input).content).toBe(
+      'labels:\n  dd.depends_on: db,cache\nflow: {dd.depends_on: "db,cache"}',
+    );
+  });
+
+  test('keeps collection values and escaped keys as written', () => {
+    const collection = 'labels: {com.centurylinklabs.watchtower.depends-on: [/db, /cache]}';
+    const escapedKey = 'labels: {"com.centurylinklabs.watchtower.depends-\\u006fn": /db}';
+    const input = `${collection}\n---\n${escapedKey}`;
+    expect(migrateWatchtowerConfigContent(input).content).toBe(
+      `labels: {dd.depends_on: [/db, /cache]}\n---\n${escapedKey}`,
+    );
+  });
+
   test('renames a depends-on key that has no inline value and leaves the rest alone', () => {
     const input = [
       'labels:',
@@ -189,6 +221,15 @@ describe('config migrate CLI watchtower report', () => {
     expect(text).toContain('NOTE');
     expect(text).toContain('WATCHTOWER_CLEANUP');
     expect(text).toContain('Watchtower report: converted=2, manual=7');
+  });
+
+  test('prints conversion counts when no notes are needed', () => {
+    const result = runCli('labels: {com.centurylinklabs.watchtower.enable: "true"}\n', [
+      '--source',
+      'watchtower',
+    ]);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('Watchtower report: converted=1, manual=0');
   });
 
   test('dry-run prints the same report and writes nothing', () => {

@@ -41,19 +41,22 @@ Drydock's Docker action defaults to `AUTO=oninclude`, so it only updates contain
 
 ## Convert your compose files
 
-Run the migration against the compose and env files you used for your Watchtower setup. Preview first:
+From the directory containing your Watchtower Compose file, run the migration using a Drydock image that includes Watchtower migration support. The rc.5 image in the example above predates this command. The disposable container mounts the Compose directory and runs as your user so it can write the migrated files. Start with a preview.
 
 ```bash
-node dist/index.js config migrate --source watchtower --dry-run --file compose.yaml
+docker run --rm --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
+  codeswhat/drydock:1.9.0 node /home/node/app/dist/index.js config migrate \
+  --source watchtower --dry-run --file compose.yaml
 ```
 
 Sample output:
 
 ```text
-DRY-RUN compose.yaml (env=0, labels=2)
-  NOTE compose.yaml: WATCHTOWER_POLL_INTERVAL has no drydock rewrite because it configures the watchtower service that drydock replaces. See /docs/guides/migrating-from-watchtower for the matching DD_WATCHER_*, DD_ACTION_* and DD_NOTIFICATION_* settings.
-  NOTE compose.yaml: com.centurylinklabs.watchtower.monitor-only has no single drydock label, so it was left as is. To keep a container watch-only, leave it out of dd.action.auto and dd.action.include when the action runs with AUTO=onauto or oninclude, or set dd.action.exclude=<your action>. See /docs/guides/migrating-from-watchtower.
-  NOTE compose.yaml: com.centurylinklabs.watchtower.depends-on was converted to dd.depends_on. Watchtower restarted dependents. Drydock orders updates by dependency inside a batch and updates dependents by default. To restart a dependent instead, set dd.depends_on.action=restart on that dependent, the container that carries dd.depends_on. It is restarted when it is updated together with its dependency in a bulk or dependency-group update, not on every automatic update of the dependency.
+DRY-RUN /migration/compose.yaml (env=0, labels=2)
+  NOTE /migration/compose.yaml: WATCHTOWER_POLL_INTERVAL has no drydock rewrite because it configures the watchtower service that drydock replaces. See /docs/guides/migrating-from-watchtower for the matching DD_WATCHER_*, DD_ACTION_* and DD_NOTIFICATION_* settings.
+  NOTE /migration/compose.yaml: com.centurylinklabs.watchtower.monitor-only has no single drydock label, so it was left as is. To keep a container watch-only, leave it out of dd.action.auto and dd.action.include when the action runs with AUTO=onauto or oninclude, or set dd.action.exclude=<your action>. See /docs/guides/migrating-from-watchtower.
+  NOTE /migration/compose.yaml: com.centurylinklabs.watchtower.depends-on was converted to dd.depends_on. Watchtower restarted dependents. Drydock orders updates by dependency inside a batch and updates dependents by default. To restart a dependent instead, set dd.depends_on.action=restart on that dependent, the container that carries dd.depends_on. It is restarted when it is updated together with its dependency in a bulk or dependency-group update, not on every automatic update of the dependency.
 
 Summary: scanned=1, updated=1, missing=0, env_rewrites=0, label_rewrites=2
 Watchtower report: converted=2, manual=2 (see NOTE lines above)

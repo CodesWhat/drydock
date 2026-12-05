@@ -871,9 +871,10 @@ function printMigrationSummary(io: MigrateCliIo, stats: MigrationStats, dryRun: 
   io.out(
     `Summary: scanned=${stats.scannedFiles}, updated=${stats.updatedFiles}, missing=${stats.missingFiles}, env_rewrites=${stats.envReplacements}, label_rewrites=${stats.labelReplacements}`,
   );
-  if (stats.reportedItems > 0) {
+  if (stats.reportedItems > 0 || stats.convertedItems > 0) {
+    const noteHint = stats.reportedItems > 0 ? ' (see NOTE lines above)' : '';
     io.out(
-      `Watchtower report: converted=${stats.convertedItems}, manual=${stats.manualItems} (see NOTE lines above)`,
+      `Watchtower report: converted=${stats.convertedItems}, manual=${stats.manualItems}${noteHint}`,
     );
   }
   if (dryRun) {

@@ -1,3 +1,5 @@
+import { isScalar, parseAllDocuments, visit } from 'yaml';
+
 /**
  * Watchtower to drydock config migration.
  *
@@ -25,6 +27,30 @@ const LABEL_OR_ENV_PATTERN =
 
 const INLINE_VALUE_PATTERN =
   /^(["']?[ \t]*[=:][ \t]*)(?:(["'])([^"'\r\n]*)|([^\s"',]+(?:[ \t]*,[ \t]*[^\s"',]+)*))/;
+
+function findFlowDependencyValueEnds(content: string): Map<number, number> {
+  const ends = new Map<number, number>();
+  const dependencyKey = 'com.centurylinklabs.watchtower.depends-on';
+  for (const doc of parseAllDocuments(content, { uniqueKeys: false })) {
+    visit(doc, {
+      Map(_key, map) {
+        if (!map.flow) {
+          return;
+        }
+        for (const { key, value } of map.items) {
+          if (isScalar(key) && key.value === dependencyKey && key.range) {
+            const offset = content.slice(key.range[0], key.range[1]).indexOf(dependencyKey);
+            if (offset >= 0) {
+              const end = key.range[0] + offset + dependencyKey.length;
+              ends.set(end, isScalar(value) && value.range ? value.range[1] : end);
+            }
+          }
+        }
+      },
+    });
+  }
+  return ends;
+}
 
 function normalizeDependsOnValue(rawValue: string): string {
   return rawValue.replace(
@@ -79,6 +105,7 @@ export function migrateWatchtowerConfigContent(content: string): WatchtowerMigra
   let labelReplacements = 0;
   let output = '';
   let cursor = 0;
+  let flowDependencyValueEnds: Map<number, number> | undefined;
 
   const addNote = (id: string, note: string, manual: boolean) => {
     if (seen.has(id)) {
@@ -113,7 +140,10 @@ export function migrateWatchtowerConfigContent(content: string): WatchtowerMigra
       output += `${content.slice(cursor, start)}dd.depends_on`;
       cursor = end;
       labelReplacements += 1;
-      const valueMatch = INLINE_VALUE_PATTERN.exec(content.slice(end));
+      flowDependencyValueEnds ??= findFlowDependencyValueEnds(content);
+      const valueMatch = INLINE_VALUE_PATTERN.exec(
+        content.slice(end, flowDependencyValueEnds.get(end)),
+      );
       if (valueMatch) {
         const [whole, separator, quote = '', quotedValue, bareValue] = valueMatch;
         output += `${separator}${quote}${normalizeDependsOnValue(quotedValue ?? bareValue)}`;
