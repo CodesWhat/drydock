@@ -4,6 +4,8 @@ import * as backupStore from '../../../store/backup.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { type ContainerBackupScope, resolveRollbackImageReference } from '../../../util/backup.js';
 import { getErrorMessage } from '../../../util/error.js';
+import type ContainerRuntimeConfigManager from './ContainerRuntimeConfigManager.js';
+import type { RuntimeConfigOptions } from './ContainerRuntimeConfigManager.js';
 import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
@@ -23,7 +25,10 @@ interface DockerContainerLike {
   inspect(): Promise<unknown>;
 }
 
-interface DockerApiLike {
+interface DockerApiLike
+  extends NonNullable<
+    Parameters<ContainerRuntimeConfigManager['getCloneRuntimeConfigOptions']>[0]
+  > {
   getContainer(containerId: string): DockerContainerLike;
 }
 
@@ -46,13 +51,16 @@ interface TriggerInstanceLike {
     containerSpec: unknown,
     containerRef: ContainerRef,
     log: LoggerLike,
-  ): Promise<void>;
+    rollback: { dockerApi: DockerApiLike; image: string },
+  ): Promise<RuntimeConfigOptions | undefined>;
   recreateContainer(
     dockerApi: DockerApiLike,
     containerSpec: unknown,
     backupImage: string,
     containerRef: ContainerRef,
     log: LoggerLike,
+    explicitEndpointMacAddresses?: Record<string, string>,
+    rollbackRuntimeConfig?: RuntimeConfigOptions,
   ): Promise<void>;
   /**
    * Repoint containers that share the namespace or volumes of the container
@@ -363,11 +371,12 @@ async function runRollback(context: RollbackContext): Promise<void> {
       toVersion: latestBackup.imageTag,
       reason: mode === 'liveness' ? 'liveness-failure' : 'health-check-failure',
     });
-    await triggerInstance.stopAndRemoveContainer(
+    const rollbackRuntimeConfig = await triggerInstance.stopAndRemoveContainer(
       currentContainer,
       currentContainerSpec,
       containerRef,
       log,
+      { dockerApi, image: backupImage },
     );
     // The container the monitor found is usually dead (liveness) and a spec
     // that says it isn't running makes both recreate paths leave the restored
@@ -389,6 +398,8 @@ async function runRollback(context: RollbackContext): Promise<void> {
       backupImage,
       containerRef,
       log,
+      undefined,
+      rollbackRuntimeConfig,
     );
     if (wasRunning) {
       await assertRestoredContainerRunning(context, containerName);

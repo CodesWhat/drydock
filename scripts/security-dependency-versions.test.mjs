@@ -335,7 +335,7 @@ test('minimatch tooling resolutions include the wildcard and cache fixes', () =>
   for (const workspace of ['app', 'ui', 'e2e']) {
     const manifest = readJson(`${workspace}/package.json`);
     const minimum = manifest.overrides.minimatch.replace(/^\^/u, '');
-    assert.ok(compareSemver(minimum, '11.0.8') >= 0, `${workspace} override floor`);
+    assert.ok(compareSemver(minimum, '11.0.10') >= 0, `${workspace} override floor`);
     let resolutions = 0;
     for (const [path, entry] of Object.entries(
       readJson(`${workspace}/package-lock.json`).packages,
@@ -343,10 +343,23 @@ test('minimatch tooling resolutions include the wildcard and cache fixes', () =>
       if (!path.endsWith('node_modules/minimatch')) continue;
       resolutions += 1;
       assert.ok(
-        compareSemver(entry.version, '11.0.8') >= 0,
-        `${workspace}/${path} ${entry.version} predates GHSA-hqmv-qgp3-jx75 fix`,
+        compareSemver(entry.version, '11.0.10') >= 0,
+        `${workspace}/${path} ${entry.version} predates GHSA-3924-r96c-gp9w fix`,
       );
     }
     assert.ok(resolutions > 0, `${workspace} expected minimatch tooling resolution`);
   }
+});
+
+test('Vue I18n and its Intlify runtime packages resolve to patched 11.x releases', () => {
+  const packages = readJson('ui/package-lock.json').packages;
+  const found = new Set();
+  for (const [path, entry] of Object.entries(packages)) {
+    const match = path.match(/(?:^|\/)node_modules\/(vue-i18n|@intlify\/(?:core-base|shared))$/u);
+    if (!match) continue;
+    found.add(match[1]);
+    assert.match(entry.version, /^11\.\d+\.\d+$/u, path);
+    assert.ok(compareSemver(entry.version, '11.4.22') >= 0, `${path} ${entry.version}`);
+  }
+  assert.deepEqual([...found].sort(), ['@intlify/core-base', '@intlify/shared', 'vue-i18n']);
 });

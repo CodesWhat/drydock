@@ -416,7 +416,7 @@ Drydock v1.6 não carrega mais variáveis ​​de ambiente `WUD_*` ou rótulos 
 <details>
 <summary><strong>Migrando do Watchtower</strong></summary>
 
-O Drydock pode converter os rótulos do Watchtower que têm equivalente no Drydock. Execute `docker exec -it drydock node dist/index.js config migrate --source watchtower --dry-run` para visualizar. O relatório mostra o que foi convertido. Migre manualmente todas as variáveis `WATCHTOWER_*` e os rótulos sem equivalente no Drydock. O passo a passo completo está no [guia de migração do Watchtower](https://getdrydock.com/docs/guides/migrating-from-watchtower).
+O Drydock pode converter os rótulos do Watchtower que têm equivalente no Drydock. O guia mostra como visualizar as mudanças no seu arquivo Compose. O relatório mostra o que foi convertido. Migre manualmente todas as variáveis `WATCHTOWER_*` e os rótulos sem equivalente no Drydock. Para instalar o Drydock pela primeira vez, siga o [guia de migração do Watchtower](https://getdrydock.com/docs/guides/migrating-from-watchtower).
 
 </details>
 

@@ -419,7 +419,7 @@ Drydock v1.6 artık çalışma zamanında `WUD_*` ortam değişkenlerini veya `w
 <details>
 <summary><strong>Watchtower üzerinden geçiş</strong></summary>
 
-Drydock, Watchtower etiketlerinden Drydock karşılığı olanları dönüştürebilir. Önizleme için `docker exec -it drydock node dist/index.js config migrate --source watchtower --dry-run` komutunu çalıştırın. Rapor, nelerin dönüştürüldüğünü gösterir. Tüm `WATCHTOWER_*` değişkenlerini ve Drydock karşılığı olmayan etiketleri elle taşıyın. Tam anlatım [Watchtower geçiş kılavuzunda](https://getdrydock.com/docs/guides/migrating-from-watchtower) yer alır.
+Drydock, Watchtower etiketlerinden Drydock karşılığı olanları dönüştürebilir. Kılavuz, Compose dosyanızdaki değişiklikleri nasıl önizleyeceğinizi gösterir. Rapor, nelerin dönüştürüldüğünü gösterir. Tüm `WATCHTOWER_*` değişkenlerini ve Drydock karşılığı olmayan etiketleri elle taşıyın. İlk kurulum için [Watchtower geçiş kılavuzunu](https://getdrydock.com/docs/guides/migrating-from-watchtower) izleyin.
 
 </details>
 

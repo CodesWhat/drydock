@@ -252,11 +252,12 @@ async function rollbackContainer(req: Request, res: Response) {
         });
 
         // Stop and remove current container
-        await trigger.stopAndRemoveContainer(
+        const rollbackRuntimeConfig = await trigger.stopAndRemoveContainer(
           currentContainer,
           currentContainerSpec,
           container,
           log,
+          { dockerApi, image: backupImage },
         );
 
         // Recreate with backup image
@@ -266,6 +267,8 @@ async function rollbackContainer(req: Request, res: Response) {
           backupImage,
           container,
           log,
+          undefined,
+          rollbackRuntimeConfig,
         );
         await trigger.recreateSharedNamespaceDependents?.(
           dockerApi,

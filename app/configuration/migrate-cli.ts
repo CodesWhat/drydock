@@ -63,6 +63,8 @@ interface MigrationResult {
   content: string;
   envReplacements: number;
   labelReplacements: number;
+  requiresTriggerPolicyReview?: boolean;
+  hasUnclassifiedTriggerLabels?: boolean;
   /** Plain-sentence report lines, e.g. Watchtower labels that have no drydock equal. */
   notes?: string[];
   /** How many of the notes need manual work. */
@@ -223,6 +225,10 @@ const TRIGGER_LABEL_VALUE_PATTERN = /^(["']?)([^"'$\\{}[\]>|]*?)(["']?)(\s*(?:\\
 const INLINE_TRIGGER_LABEL_VALUE_PATTERN = /^(["']?)([^"'$\\{}[\]>|\s]*)(["']?)(\s.*|)$/;
 const STRUCTURAL_LABEL_PREFIX_PATTERN = /^\s*(?:-\s*)?["']?$/;
 const INLINE_LABEL_FLAG_PATTERN = /(--label(?:=|\s+)|-l\s+)(["']?)$/;
+const YAML_LABEL_PREFIX_SPANS =
+  /(?:^|\s)#|(?<!\w)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:''|[^'])*(?:'|$))/gu;
+const SHELL_LABEL_PREFIX_SPANS = /\\.|(?:^|\s)#|"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)/gu;
+const INLINE_SHELL_COMMAND_PREFIX = /^\s*(?:(?:sudo\s+)?docker(?:\s+container)?\s+run\b|-\S)/;
 
 interface TriggerLabelEntries {
   action: string[];
@@ -256,39 +262,47 @@ function splitTriggerLabelValue(body: string): TriggerLabelEntries | undefined {
 
 const LABEL_VALUE_BODY_PATTERN = /^[^"'$\\{}[\]>|]*$/;
 
-function rewriteTriggerLabels(
-  content: string,
-  source: 'wud' | 'dd',
-): { content: string; labelReplacements: number } {
+function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContinuation = false) {
   let labelReplacements = 0;
+  let requiresTriggerPolicyReview = false;
+  let hasUnclassifiedTriggerLabels = false;
   // Everything the callback leaves untouched is migrated again, so several
   // labels on one line (docker run flags, flow maps) are all rewritten.
-  const rescan = (text: string): string => {
+  const rescan = (text: string, shell: boolean): string => {
     if (text.length === 0) {
       return text;
     }
-    const nested = rewriteTriggerLabels(text, source);
+    const nested = rewriteTriggerLabels(text, source, shell);
     labelReplacements += nested.labelReplacements;
+    requiresTriggerPolicyReview ||= nested.requiresTriggerPolicyReview;
+    hasUnclassifiedTriggerLabels ||= nested.hasUnclassifiedTriggerLabels;
     return nested.content;
   };
   const output = content.replace(
     TRIGGER_LABEL_LINE_PATTERNS[source],
     (
-      _full: string,
+      full: string,
       prefix: string,
       direction: string,
       keyQuote: string,
       separator: string | undefined,
       rest: string,
     ) => {
+      const flag = INLINE_LABEL_FLAG_PATTERN.exec(prefix);
+      const shell = shellContinuation || INLINE_SHELL_COMMAND_PREFIX.test(prefix);
+      const prefixSpans = shell ? SHELL_LABEL_PREFIX_SPANS : YAML_LABEL_PREFIX_SPANS;
+      if (prefix.match(prefixSpans)?.some((span) => span.trimStart().startsWith('#'))) {
+        return full;
+      }
       labelReplacements += 1;
-      const fallback = () =>
-        `${prefix}dd.action.${direction}${keyQuote}${separator ?? ''}${rescan(rest)}`;
+      const fallback = () => {
+        hasUnclassifiedTriggerLabels ||= rest.trim().length > 0;
+        return `${prefix}dd.action.${direction}${keyQuote}${separator ?? ''}${rescan(rest, shell)}`;
+      };
       if (separator === undefined) {
         return fallback();
       }
       const structural = STRUCTURAL_LABEL_PREFIX_PATTERN.test(prefix);
-      const flag = structural ? null : INLINE_LABEL_FLAG_PATTERN.exec(prefix);
       if (!structural && !flag) {
         return fallback();
       }
@@ -331,13 +345,19 @@ function rewriteTriggerLabels(
           (category) =>
             `dd.${category}.${direction}${keyQuote}${separator}${openQuote}${entries[category].join(',')}${closeQuote}`,
         );
+      requiresTriggerPolicyReview ||= direction === 'include' && units.length === 1;
       if (structural) {
         return units.map((unit) => `${prefix}${unit}${tail}`).join('\n');
       }
-      return `${prefix}${units.join(` ${flag?.[1]}${flag?.[2]}`)}${rescan(tail)}`;
+      return `${prefix}${units.join(` ${flag?.[1]}${flag?.[2]}`)}${rescan(tail, shell)}`;
     },
   );
-  return { content: output, labelReplacements };
+  return {
+    content: output,
+    labelReplacements,
+    requiresTriggerPolicyReview,
+    hasUnclassifiedTriggerLabels,
+  };
 }
 
 function checkScopedLabel(seen: Set<string>, label: unknown) {
@@ -390,6 +410,8 @@ function migrateWudLegacyConfigContent(content: string): MigrationResult {
   return {
     content: labelReplacementResult.content,
     envReplacements: envResult.envReplacements,
+    requiresTriggerPolicyReview: triggerLabelResult.requiresTriggerPolicyReview,
+    hasUnclassifiedTriggerLabels: triggerLabelResult.hasUnclassifiedTriggerLabels,
     labelReplacements:
       triggerLabelResult.labelReplacements + labelReplacementResult.labelReplacements,
   };
@@ -403,6 +425,8 @@ function migrateLegacyTriggerConfigContent(content: string): MigrationResult {
     content: labelResult.content,
     envReplacements: envResult.envReplacements,
     labelReplacements: labelResult.labelReplacements,
+    requiresTriggerPolicyReview: labelResult.requiresTriggerPolicyReview,
+    hasUnclassifiedTriggerLabels: labelResult.hasUnclassifiedTriggerLabels,
   };
 }
 
@@ -443,6 +467,10 @@ export function migrateLegacyConfigContent(
     notes: watchtowerResult.notes,
     manualItems: watchtowerResult.manualItems,
     convertedItems: watchtowerResult.convertedItems,
+    requiresTriggerPolicyReview:
+      wudResult.requiresTriggerPolicyReview || triggerResult.requiresTriggerPolicyReview,
+    hasUnclassifiedTriggerLabels:
+      wudResult.hasUnclassifiedTriggerLabels || triggerResult.hasUnclassifiedTriggerLabels,
     envReplacements:
       wudResult.envReplacements + watchtowerResult.envReplacements + triggerResult.envReplacements,
     labelReplacements:
@@ -766,6 +794,22 @@ function processCandidate(
       };
     }
     const notes = migrated.notes ?? [];
+    if (migrated.hasUnclassifiedTriggerLabels) {
+      if (!migrateOptions.dryRun) {
+        return {
+          kind: 'error',
+          error: `Failed to migrate "${candidate}": Classify unreadable trigger labels manually as dd.action.* or dd.notification.* before writing.`,
+        };
+      }
+      io.err(
+        `Warning for ${candidate}: Check your action and notification labels. The preview lists unreadable legacy values as dd.action.* for manual review. A write would leave this file untouched.`,
+      );
+    }
+    if (migrated.requiresTriggerPolicyReview) {
+      io.err(
+        `Warning for ${candidate}: Check your action and notification labels before deploying. An omitted category keeps its default.`,
+      );
+    }
     const reportFields = {
       reportedItems: notes.length,
       manualItems: migrated.manualItems ?? 0,

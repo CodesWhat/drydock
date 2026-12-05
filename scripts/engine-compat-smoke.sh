@@ -40,6 +40,7 @@ TARGET_NAME="smoke-target"
 TARGET_IMAGE="nginx:1.26.0-alpine"
 TARGET_INCLUDE='^1\.26\.\d+-alpine$'
 TARGET_NEWER='(^|/)nginx:1\.26\.[1-9][0-9]*-alpine(@sha256:[0-9a-f]+)?$'
+DIRECT_PROBE_IMAGE=busybox:stable
 DD_NAME="smoke-drydock"
 DD_PORT=3000
 NESTED_PORT=13000
@@ -198,7 +199,7 @@ api() {
 	fi
 	if [ "${direct}" -eq 1 ]; then
 		docker run --rm --label "${LABEL}" --network "container:${DD_NAME}" -e "SMOKE_AUTH=${auth_b64}" \
-			busybox:stable sh -c "wget -q -O- ${post:+${post}} --header \"Authorization: Basic \$SMOKE_AUTH\" http://127.0.0.1:${DD_PORT}${path}"
+			"${DIRECT_PROBE_IMAGE}" sh -c "wget -q -O- ${post:+${post}} --header \"Authorization: Basic \$SMOKE_AUTH\" http://127.0.0.1:${DD_PORT}${path}"
 	else
 		docker exec -e "SMOKE_AUTH=${auth_b64}" "${dind_name}" sh -c \
 			"wget -q -O- ${post:+${post}} --header \"Authorization: Basic \$SMOKE_AUTH\" http://127.0.0.1:${NESTED_PORT}${path}"
@@ -273,9 +274,12 @@ target_has_update() {
 
 # shellcheck disable=SC2317,SC2329 # invoked via trap or poll
 target_running_newer() {
-	local img
-	img="$(eng inspect -f '{{.Config.Image}}' "${TARGET_NAME}" 2>/dev/null || true)"
-	printf '%s' "${img}" | grep -Eq "${TARGET_NEWER}"
+	local state
+	state="$(eng inspect -f '{{.State.Running}} {{.Config.Image}}' "${TARGET_NAME}" 2>/dev/null)" || return 1
+	case "${state}" in
+	true\ *) printf '%s' "${state#true }" | grep -Eq "${TARGET_NEWER}" ;;
+	*) return 1 ;;
+	esac
 }
 
 # Runs one version end to end. Sets r_server r_api r_min r_watch r_update r_note r_digest.
@@ -327,6 +331,10 @@ run_version() {
 	fi
 
 	local pull_out
+	if [ "${direct}" -eq 1 ] && ! pull_out="$(eng pull "${DIRECT_PROBE_IMAGE}" 2>&1)"; then
+		r_note="could not pull ${DIRECT_PROBE_IMAGE}: $(printf '%s' "${pull_out}" | tail -n 1 | cut -c1-160)"
+		return 0
+	fi
 	if ! pull_out="$(eng pull "${TARGET_IMAGE}" 2>&1)"; then
 		r_note="could not pull ${TARGET_IMAGE}: $(printf '%s' "${pull_out}" | tail -n 1 | cut -c1-160)"
 		return 0
