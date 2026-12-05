@@ -44,9 +44,9 @@ Drydock's Docker action defaults to `AUTO=oninclude`, so it only updates contain
 From the directory containing your Watchtower Compose file, run the migration using a Drydock image that includes Watchtower migration support. The rc.5 image in the example above predates this command. The disposable container mounts the Compose directory and runs as your user so it can write the migrated files. Start with a preview.
 
 ```bash
-docker run --rm --user "$(id -u):$(id -g)" \
+docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
-  codeswhat/drydock:1.9.0 node /home/node/app/dist/index.js config migrate \
+  codeswhat/drydock:1.9.0 /home/node/app/dist/index.js config migrate \
   --source watchtower --dry-run --file compose.yaml
 ```
 

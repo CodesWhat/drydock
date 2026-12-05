@@ -111,6 +111,21 @@ describe('migrateWatchtowerConfigContent', () => {
     );
   });
 
+  test('preserves bare flow sequence delimiters and following labels', () => {
+    const input =
+      'labels: [com.centurylinklabs.watchtower.depends-on=/db, com.centurylinklabs.watchtower.enable=true]';
+    expect(migrateWatchtowerConfigContent(input).content).toBe(
+      'labels: [dd.depends_on=db, dd.watch=true]',
+    );
+  });
+
+  test('keeps comma-separated dependencies in quoted flow sequence labels', () => {
+    const input = 'labels: ["com.centurylinklabs.watchtower.depends-on=/db, /cache"]';
+    expect(migrateWatchtowerConfigContent(input).content).toBe(
+      'labels: ["dd.depends_on=db,cache"]',
+    );
+  });
+
   test('normalizes bare block lists and quoted flow map values', () => {
     const input = [
       'labels:',
@@ -123,11 +138,11 @@ describe('migrateWatchtowerConfigContent', () => {
   });
 
   test('keeps collection values and escaped keys as written', () => {
-    const collection = 'labels: {com.centurylinklabs.watchtower.depends-on: [/db, /cache]}';
+    const collection = 'labels: [{com.centurylinklabs.watchtower.depends-on: [/db, /cache]}]';
     const escapedKey = 'labels: {"com.centurylinklabs.watchtower.depends-\\u006fn": /db}';
     const input = `${collection}\n---\n${escapedKey}`;
     expect(migrateWatchtowerConfigContent(input).content).toBe(
-      `labels: {dd.depends_on: [/db, /cache]}\n---\n${escapedKey}`,
+      `labels: [{dd.depends_on: [/db, /cache]}]\n---\n${escapedKey}`,
     );
   });
 

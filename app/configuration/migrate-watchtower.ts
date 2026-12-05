@@ -33,6 +33,21 @@ function findFlowDependencyValueEnds(content: string): Map<number, number> {
   const dependencyKey = 'com.centurylinklabs.watchtower.depends-on';
   for (const doc of parseAllDocuments(content, { uniqueKeys: false })) {
     visit(doc, {
+      Seq(_key, seq) {
+        if (!seq.flow) {
+          return;
+        }
+        for (const item of seq.items) {
+          if (!isScalar(item) || !item.range) {
+            continue;
+          }
+          const [start, end] = item.range;
+          const source = content.slice(start, end);
+          if (source.startsWith(`${dependencyKey}=`)) {
+            ends.set(start + dependencyKey.length, end);
+          }
+        }
+      },
       Map(_key, map) {
         if (!map.flow) {
           return;
