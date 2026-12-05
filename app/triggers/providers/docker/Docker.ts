@@ -1909,6 +1909,7 @@ class Docker<
           currentContainerSpec,
           rollback.image,
           logContainer,
+          !rollback.image.includes('@'),
         )
       : undefined;
     if (currentContainerSpec.State.Running) {
@@ -1962,7 +1963,7 @@ class Docker<
       ));
     const containerToCreateInspect = this.cloneContainer(
       currentContainerSpec,
-      newImage,
+      rollbackRuntimeConfig?.targetImageId ?? newImage,
       explicitEndpointMacAddresses
         ? { ...cloneRuntimeConfigOptions, explicitEndpointMacAddresses }
         : cloneRuntimeConfigOptions,

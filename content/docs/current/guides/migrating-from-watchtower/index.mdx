@@ -13,7 +13,7 @@ Drydock is the other route. It watches the same Docker socket, but it reports wh
 
 ## The smallest replacement
 
-This replaces a Watchtower service that updated every container it could see. Replace the auth placeholder with the hash generated in the [quickstart](/docs/quickstart). Double each `$` in the hash as `$$` in Compose YAML.
+This replaces a Watchtower service that updated every container it could see. [Generate a password hash](/docs/configuration/authentications/basic#how-to-create-a-password-hash) and use it in place of the auth placeholder. In Compose YAML, write each `$` in a raw hash as `$$`. If you're copying a hash that already uses `$$` from a Compose file, keep that escaping as written.
 
 ```yaml
 services:

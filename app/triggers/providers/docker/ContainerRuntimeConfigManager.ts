@@ -52,6 +52,12 @@ type HookLabelProvenance = {
   sourceImageLabels: Record<string, string> | undefined;
 };
 
+type ImageInspectApi = {
+  getImage?: (
+    imageRef: string,
+  ) => { inspect?: () => Promise<{ Id?: string; Config?: RuntimeConfigObject }> } | undefined;
+};
+
 type HookLabelProvenanceContainerSpec = {
   Name?: string;
   Image?: string;
@@ -61,6 +67,7 @@ type HookLabelProvenanceContainerSpec = {
 export type RuntimeConfigOptions = {
   sourceImageConfig?: RuntimeConfigObject;
   targetImageConfig?: RuntimeConfigObject;
+  targetImageId?: string;
   runtimeFieldOrigins?: RuntimeFieldOrigins;
   defaultRuntime?: string;
   hookLabelProvenance?: HookLabelProvenance;
@@ -798,15 +805,15 @@ class ContainerRuntimeConfigManager {
   }
 
   async inspectImageConfig(
-    dockerApi:
-      | {
-          getImage?: (imageRef: string) =>
-            | {
-                inspect?: () => Promise<{ Config?: RuntimeConfigObject }>;
-              }
-            | undefined;
-        }
-      | undefined,
+    dockerApi: ImageInspectApi | undefined,
+    imageRef: string | undefined,
+    logContainer: RuntimeConfigLogger | undefined,
+  ) {
+    return (await this.inspectImage(dockerApi, imageRef, logContainer))?.Config;
+  }
+
+  private async inspectImage(
+    dockerApi: ImageInspectApi | undefined,
     imageRef: string | undefined,
     logContainer: RuntimeConfigLogger | undefined,
   ) {
@@ -819,8 +826,7 @@ class ContainerRuntimeConfigManager {
       if (!image?.inspect) {
         return undefined;
       }
-      const imageSpec = await image.inspect();
-      return imageSpec?.Config;
+      return await image.inspect();
     } catch (e: unknown) {
       logContainer?.debug?.(
         `Unable to inspect image ${imageRef} for runtime defaults (${String(
@@ -859,19 +865,11 @@ class ContainerRuntimeConfigManager {
   }
 
   async getCloneRuntimeConfigOptions(
-    dockerApi:
-      | {
-          getImage?: (imageRef: string) =>
-            | {
-                inspect?: () => Promise<{ Config?: RuntimeConfigObject }>;
-              }
-            | undefined;
-          info?: () => Promise<unknown>;
-        }
-      | undefined,
+    dockerApi: (ImageInspectApi & { info?: () => Promise<unknown> }) | undefined,
     currentContainerSpec: HookLabelProvenanceContainerSpec | undefined,
     newImage: string,
     logContainer: RuntimeConfigLogger | undefined,
+    pinTargetImage = false,
   ): Promise<RuntimeConfigOptions> {
     // The image ID names the image the container was created from. Config.Image
     // is a tag that a same-tag pull has already moved to the new image, or a
@@ -879,19 +877,21 @@ class ContainerRuntimeConfigManager {
     // stands in for a spec that carries no image ID. It is never a second try
     // for an ID that cannot be inspected: by then it may name another image.
     const sourceImageId = currentContainerSpec?.Image || undefined;
-    const [sourceImageConfig, targetImageConfig, defaultRuntime] = await Promise.all([
+    const [sourceImageConfig, targetImageConfig, targetImage, defaultRuntime] = await Promise.all([
       this.inspectImageConfig(
         dockerApi,
         sourceImageId ?? currentContainerSpec?.Config?.Image,
         logContainer,
       ),
-      this.inspectImageConfig(dockerApi, newImage, logContainer),
+      pinTargetImage ? undefined : this.inspectImageConfig(dockerApi, newImage, logContainer),
+      pinTargetImage ? this.inspectImage(dockerApi, newImage, logContainer) : undefined,
       this.getDefaultRuntime(dockerApi, logContainer),
     ]);
 
     return {
       sourceImageConfig,
-      targetImageConfig,
+      targetImageConfig: targetImage?.Id ? targetImage.Config : targetImageConfig,
+      ...(targetImage?.Id ? { targetImageId: targetImage.Id } : {}),
       runtimeFieldOrigins: this.getRuntimeFieldOrigins(currentContainerSpec?.Config),
       defaultRuntime,
       // Hook labels are only ever checked against the image read by ID. The

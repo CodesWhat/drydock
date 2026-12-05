@@ -979,6 +979,22 @@ describe('WUD 9.x migration contract', () => {
     );
   });
 
+  test.each(['"', "'"])('migrates inline labels after a concatenated %s shell quote', (quote) => {
+    const input = `docker run --env NOTE=prefix${quote} # sample${quote} --label dd.trigger.include=slack.n img # dd.trigger.exclude=example\n`;
+    const migrated = migrateLegacyConfigContent(input, 'trigger');
+    expect(migrated.content).toBe(input.replace('dd.trigger.include=', 'dd.notification.include='));
+    expect(migrated.labelReplacements).toBe(1);
+    expect(migrated.hasUnclassifiedTriggerLabels).toBe(false);
+  });
+
+  test('leaves a shell example in a YAML plain scalar comment alone', () => {
+    const input =
+      "description: it's an example # docker run --label dd.trigger.include=slack.n img\n";
+    const migrated = migrateLegacyConfigContent(input, 'trigger');
+    expect(migrated.content).toBe(input);
+    expect(migrated.labelReplacements).toBe(0);
+  });
+
   test('never emits DD_TRIGGER_ or *.trigger.* for a WUD 9.x fixture, and a second run is a no-op', () => {
     const fixture = [
       'WUD_SERVER_PORT=3000',
