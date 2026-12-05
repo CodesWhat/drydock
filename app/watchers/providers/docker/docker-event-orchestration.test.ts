@@ -888,6 +888,21 @@ describe('docker events reconnect replay and reconcile', () => {
     expect(watcher.watchCronDebounced).toHaveBeenCalledExactlyOnceWith('docker-events-initial');
   });
 
+  test('reconciles when the first subscription fails after reading the daemon clock', async () => {
+    const { watcher, info } = createBaselineWatcher();
+    watcher.dockerApi.getEvents.mockImplementationOnce((_options, callback) =>
+      callback(new Error('connection refused')),
+    );
+
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(watcher.dockerApi.getEvents.mock.calls[1][0]).not.toHaveProperty('since');
+    expect(watcher.watchCronDebounced).toHaveBeenCalledExactlyOnceWith('docker-events-initial');
+  });
+
   test('idle first-try reconnects send the baseline as since, read it once and schedule no scan', async () => {
     const { watcher, info } = createBaselineWatcher({ dockerEventsReconnectAttempt: 0 });
     await listenDockerEventsOrchestration(watcher as any);

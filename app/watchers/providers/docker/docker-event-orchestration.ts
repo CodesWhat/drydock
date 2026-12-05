@@ -285,8 +285,6 @@ export async function listenDockerEventsOrchestration(
   const preReadState = getDockerEventStreamState(watcher);
   const hadCursor =
     preReadState.lastEventTimestamp !== undefined || preReadState.baselineTimestamp !== undefined;
-  const firstClockRead =
-    !preReadState.hasConnected && !hadCursor && typeof watcher.dockerApi.info === 'function';
   await readDockerEventsBaseline(watcher, preReadState);
   if (isDockerEventsListenerStale(watcher, entryStreamGeneration)) {
     return;
@@ -341,7 +339,9 @@ export async function listenDockerEventsOrchestration(
       eventStreamState.replayFloor = useSince ? cursorTimestamp : undefined;
       eventStreamState.sinceFailed = false;
       eventStreamState.hasConnected = true;
-      if (firstClockRead) {
+      // A saved clock baseline can predate a failed first subscription. Replay
+      // begins on reconnect, so reconcile when the first stream actually opens.
+      if (!isReconnect && typeof watcher.dockerApi.info === 'function') {
         watcher.watchCronDebounced?.('docker-events-initial');
       } else if (isReconnect && replayUntrusted) {
         watcher.log.info('Docker events stream re-established; scheduling a reconcile scan');
