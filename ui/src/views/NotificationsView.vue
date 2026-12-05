@@ -5,10 +5,13 @@ import AppBadge from '../components/AppBadge.vue';
 import TriggerSkipsPanel from '../components/TriggerSkipsPanel.vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import { useBreakpoints } from '../composables/useBreakpoints';
+import { can, useCan } from '../composables/useCan';
 import { useSearchFromQuery } from '../composables/useSearchFromQuery';
 import { useViewMode } from '../preferences/useViewMode';
 
 const { t, te } = useI18n();
+const { isAdmin } = useCan();
+const canPreview = computed(() => can('triggers:test'));
 import type {
   NotificationBellThreshold,
   NotificationRule,
@@ -540,7 +543,7 @@ onMounted(async () => {
           :model-value="row.enabled"
           size="sm"
           class="mx-auto shrink-0"
-          :disabled="savingRuleId === row.id"
+          :disabled="savingRuleId === row.id || !isAdmin"
           :aria-label="t('notificationsView.toggleAriaLabel')"
           on-color="var(--dd-success)"
           off-color="var(--dd-border-strong)"
@@ -613,7 +616,7 @@ onMounted(async () => {
               :model-value="row.enabled"
               size="sm"
               class="shrink-0"
-              :disabled="savingRuleId === row.id"
+              :disabled="savingRuleId === row.id || !isAdmin"
               :aria-label="t('notificationsView.toggleAriaLabel')"
               on-color="var(--dd-success)"
               off-color="var(--dd-border-strong)"
@@ -665,7 +668,7 @@ onMounted(async () => {
               <div class="text-2xs font-semibold uppercase tracking-wider mb-2 dd-text-muted">{{ t('notificationsView.detail.ruleStatusLabel') }}</div>
               <ToggleSwitch
                 :model-value="detailEnabled"
-                :disabled="detailSaving"
+                :disabled="detailSaving || !isAdmin"
                 :aria-label="t('notificationsView.detail.ruleStatusAriaLabel')"
                 on-color="var(--dd-success)"
                 off-color="var(--dd-border-strong)"
@@ -693,7 +696,7 @@ onMounted(async () => {
                        :style="{ backgroundColor: 'var(--dd-bg-elevated)' }">
                   <input type="checkbox"
                          :checked="isTriggerSelected(trigger.id)"
-                         :disabled="detailSaving"
+                         :disabled="detailSaving || !isAdmin"
                          @change="toggleDetailTrigger(trigger.id)" />
                   <div class="flex-1 min-w-0">
                     <div class="text-xs font-semibold truncate dd-text">{{ trigger.name }}</div>
@@ -724,7 +727,7 @@ onMounted(async () => {
               <div class="flex items-center gap-3">
                 <ToggleSwitch
                   :model-value="detailBellEnabled"
-                  :disabled="detailSaving"
+                  :disabled="detailSaving || !isAdmin"
                   :aria-label="t('notificationsView.detail.bellAriaLabel')"
                   on-color="var(--dd-success)"
                   off-color="var(--dd-border-strong)"
@@ -733,7 +736,7 @@ onMounted(async () => {
                 <select
                   v-if="detailBellThresholdSupported"
                   v-model="detailBellThreshold"
-                  :disabled="detailSaving"
+                  :disabled="detailSaving || !isAdmin"
                   :aria-label="t('notificationsView.detail.bellThresholdAriaLabel')"
                   class="px-2.5 py-1.5 dd-rounded text-2xs-plus dd-bg dd-text"
                 >
@@ -765,6 +768,7 @@ onMounted(async () => {
                 <textarea
                   :value="templateFieldValue('simpleTitle')"
                   :aria-label="t('notificationsView.detail.simpleTitleAriaLabel')"
+                  :readonly="!isAdmin"
                   rows="2"
                   class="mt-1 w-full px-2.5 py-2 dd-rounded text-2xs font-mono dd-bg dd-text"
                   @input="setTemplateField('simpleTitle', ($event.target as HTMLTextAreaElement).value)"
@@ -775,6 +779,7 @@ onMounted(async () => {
                 <textarea
                   :value="templateFieldValue('simpleBody')"
                   :aria-label="t('notificationsView.detail.simpleBodyAriaLabel')"
+                  :readonly="!isAdmin"
                   rows="4"
                   class="mt-1 w-full px-2.5 py-2 dd-rounded text-2xs font-mono dd-bg dd-text"
                   @input="setTemplateField('simpleBody', ($event.target as HTMLTextAreaElement).value)"
@@ -785,6 +790,7 @@ onMounted(async () => {
                 <textarea
                   :value="templateFieldValue('batchTitle')"
                   :aria-label="t('notificationsView.detail.batchTitleAriaLabel')"
+                  :readonly="!isAdmin"
                   rows="2"
                   class="mt-1 w-full px-2.5 py-2 dd-rounded text-2xs font-mono dd-bg dd-text"
                   @input="setTemplateField('batchTitle', ($event.target as HTMLTextAreaElement).value)"
@@ -792,6 +798,7 @@ onMounted(async () => {
               </label>
               <div class="flex items-center gap-2">
                 <AppButton
+                  v-if="canPreview"
                   size="none"
                   variant="plain"
                   class="px-3 py-1.5 dd-rounded text-2xs-plus font-semibold"
@@ -802,6 +809,7 @@ onMounted(async () => {
                   {{ templatePreviewLoading ? t('notificationsView.detail.previewing') : t('notificationsView.detail.preview') }}
                 </AppButton>
                 <AppButton
+                  v-if="isAdmin"
                   size="none"
                   variant="text-muted"
                   class="px-3 py-1.5 text-2xs-plus"
@@ -820,7 +828,7 @@ onMounted(async () => {
               </div>
             </div>
 
-            <div class="pt-2 flex items-center gap-2">
+            <div v-if="isAdmin" class="pt-2 flex items-center gap-2">
               <AppButton size="none" variant="plain" weight="none" class="inline-flex items-center gap-1.5 px-3 py-1.5 dd-rounded text-2xs-plus font-semibold transition-colors disabled:opacity-50 disabled:pointer-events-none"
                       :style="{ backgroundColor: 'var(--dd-primary)', color: 'var(--dd-primary-fg)' }"
                       :disabled="detailSaving || !detailHasChanges"

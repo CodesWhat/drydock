@@ -1,0 +1,76 @@
+{
+  "usersTab": {
+    "tab": "Usuários",
+    "title": "Usuários",
+    "description": "Contas de acesso desta instância do Drydock. Os admins gerenciam aqui as contas guardadas no Drydock.",
+    "createButton": "Criar usuário",
+    "loading": "Carregando usuários...",
+    "empty": "Nenhum usuário ainda",
+    "environmentHint": "Usuários de ambiente são gerenciados pelas variáveis DD_AUTH_BASIC_* e só podem ser alterados lá.",
+    "columns": {
+      "username": "Usuário",
+      "role": "Papel",
+      "source": "Origem",
+      "status": "Status",
+      "twoFactor": "2FA"
+    },
+    "roles": {
+      "viewer": "Visualizador",
+      "operator": "Operador",
+      "admin": "Admin"
+    },
+    "source": {
+      "database": "Banco de dados",
+      "environment": "Ambiente"
+    },
+    "status": {
+      "active": "Ativo",
+      "disabled": "Desativado"
+    },
+    "twoFactor": {
+      "on": "Ativada",
+      "off": "Desativada"
+    },
+    "shadowed": "Ofuscado",
+    "shadowedTitle": "Um usuário de ambiente com o mesmo nome tem prioridade, então esta conta não consegue entrar.",
+    "actions": {
+      "disable": "Desativar",
+      "enable": "Ativar",
+      "resetPassword": "Redefinir senha",
+      "delete": "Excluir"
+    },
+    "roleSelectLabel": "Papel de {name}",
+    "form": {
+      "title": "Novo usuário",
+      "username": "Nome de usuário",
+      "usernameHint": "De 1 a 64 caracteres: letras (A-Z, a-z), dígitos e . _ {'@'} -",
+      "password": "Senha",
+      "passwordHint": "De 12 a 1024 caracteres, sem dois-pontos",
+      "role": "Papel",
+      "submit": "Criar",
+      "resetTitle": "Redefinir a senha de {name}",
+      "resetSubmit": "Definir senha"
+    },
+    "validation": {
+      "username": "O nome de usuário deve ter de 1 a 64 caracteres: letras (A-Z, a-z), dígitos e . _ {'@'} -",
+      "password": "A senha deve ter de 12 a 1024 caracteres",
+      "passwordColon": "A senha não pode conter dois-pontos"
+    },
+    "delete": {
+      "header": "Excluir usuário",
+      "message": "Excluir {name}? As sessões terminam na hora e a configuração de dois fatores é removida.",
+      "accept": "Excluir"
+    },
+    "errors": {
+      "load": "Falha ao carregar os usuários",
+      "create": "Falha ao criar o usuário",
+      "update": "Falha ao atualizar o usuário",
+      "delete": "Falha ao excluir o usuário",
+      "notFound": "Esse usuário não existe mais",
+      "lastAdmin": "Isso deixaria nada que conceda o papel de admin. Torne outro usuário admin primeiro.",
+      "selfModification": "Você não pode desativar, rebaixar nem excluir a sua própria conta.",
+      "usernameTaken": "Esse nome de usuário já está em uso.",
+      "managedByEnvironment": "Este usuário é gerenciado pelo ambiente e só pode ser alterado lá."
+    }
+  }
+}

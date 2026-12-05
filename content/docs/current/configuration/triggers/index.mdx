@@ -95,7 +95,7 @@ Use `DD_ACTION_*` for update-action providers (Docker, Docker Compose, Portainer
 
 When the same trigger property is set under multiple prefixes, the merge priority is `DD_NOTIFICATION_*` > `DD_ACTION_*` (highest wins).
 
-<Callout type="info">A built-in migration CLI can rewrite your config files from `DD_TRIGGER_*` to `DD_ACTION_*` automatically: `node dist/index.js config migrate --source trigger`. Use `--dry-run` to preview changes before applying. Note that the CLI always emits `DD_ACTION_*` for every trigger type — if you use messaging providers (Slack, SMTP, Discord, ntfy, and others), you may prefer to rename those to `DD_NOTIFICATION_*` manually to match the canonical prefix for your provider category.</Callout>
+<Callout type="info">A built-in migration CLI can rewrite your config files from `DD_TRIGGER_*` to `DD_ACTION_*` automatically: `node dist/index.js config migrate --source trigger`. Use `--dry-run` to preview changes before applying. The CLI picks the prefix from the provider type: `docker`, `dockercompose`, `portainer` and `command` become `DD_ACTION_*`, every other provider (Slack, SMTP, Discord, ntfy, and others) becomes `DD_NOTIFICATION_*`. `--source wud` and `--source auto` do the same for `WUD_TRIGGER_*`.</Callout>
 
 ### Migrating trigger prefixes
 
@@ -129,7 +129,7 @@ DD_NOTIFICATION_SMTP_GMAIL_HOST=smtp.gmail.com
 DD_NOTIFICATION_SMTP_GMAIL_PORT=465
 ```
 
-<Callout type="info">The CLI writes `DD_ACTION_*` for all trigger types. For messaging providers (Slack, SMTP, Discord, ntfy, etc.), rename those outputs to the canonical `DD_NOTIFICATION_*` category when practical. Both current prefixes resolve today, but category-correct naming keeps configuration aligned with the UI, API, and documentation.</Callout>
+<Callout type="info">Container labels are split the same way. A label like `dd.trigger.include=docker.local:major,slack.myslack` becomes two labels, `dd.action.include=docker.local:major` and `dd.notification.include=slack.myslack`, with thresholds kept. An entry with no provider type (a bare trigger name) is copied to both labels, and a value the CLI can't read, such as `${VAR}` interpolation, is moved to `dd.action.*` unchanged so you can check it by hand.</Callout>
 
 ## Available triggers
 

@@ -75,7 +75,8 @@ remove_stale_playwright_containers() {
 # Fresh random Basic-auth passwords for every launch. Compose refuses to start
 # without the hashes, and the Playwright suite reads the matching passwords.
 eval "$(node "$SCRIPT_DIR/qa-credentials.mjs")"
-export DD_QA_ADMIN_HASH DD_QA_ADMIN_PASSWORD DD_QA_TOTP_HASH DD_QA_TOTP_PASSWORD
+export DD_QA_ADMIN_HASH DD_QA_ADMIN_PASSWORD DD_QA_TOTP_HASH DD_QA_TOTP_PASSWORD \
+	DD_QA_VIEWER_HASH DD_QA_VIEWER_PASSWORD DD_QA_OPERATOR_HASH DD_QA_OPERATOR_PASSWORD
 
 restart_colima
 wait_for_docker_engine

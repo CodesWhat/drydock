@@ -294,6 +294,8 @@ jobs:
             -e HOME=/tmp \
             -e DD_QA_ADMIN_PASSWORD \
             -e DD_QA_TOTP_PASSWORD \
+            -e DD_QA_VIEWER_PASSWORD \
+            -e DD_QA_OPERATOR_PASSWORD \
             -v "${{ github.workspace }}:/work" \
             -w /work/e2e \
             "$PLAYWRIGHT_IMAGE" \

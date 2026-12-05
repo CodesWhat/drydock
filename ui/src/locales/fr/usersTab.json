@@ -1,0 +1,76 @@
+{
+  "usersTab": {
+    "tab": "Utilisateurs",
+    "title": "Utilisateurs",
+    "description": "Comptes de connexion de cette instance Drydock. Les admins gèrent ici les comptes stockés dans Drydock.",
+    "createButton": "Créer un utilisateur",
+    "loading": "Chargement des utilisateurs...",
+    "empty": "Aucun utilisateur pour l'instant",
+    "environmentHint": "Les utilisateurs d'environnement sont gérés par les variables DD_AUTH_BASIC_* et ne peuvent être modifiés que là.",
+    "columns": {
+      "username": "Nom d'utilisateur",
+      "role": "Rôle",
+      "source": "Source",
+      "status": "Statut",
+      "twoFactor": "2FA"
+    },
+    "roles": {
+      "viewer": "Lecteur",
+      "operator": "Opérateur",
+      "admin": "Admin"
+    },
+    "source": {
+      "database": "Base de données",
+      "environment": "Environnement"
+    },
+    "status": {
+      "active": "Actif",
+      "disabled": "Désactivé"
+    },
+    "twoFactor": {
+      "on": "Activée",
+      "off": "Désactivée"
+    },
+    "shadowed": "Masqué",
+    "shadowedTitle": "Un utilisateur d'environnement du même nom est prioritaire, donc ce compte ne peut pas se connecter.",
+    "actions": {
+      "disable": "Désactiver",
+      "enable": "Activer",
+      "resetPassword": "Réinitialiser le mot de passe",
+      "delete": "Supprimer"
+    },
+    "roleSelectLabel": "Rôle de {name}",
+    "form": {
+      "title": "Nouvel utilisateur",
+      "username": "Nom d'utilisateur",
+      "usernameHint": "1 à 64 caractères : lettres (A-Z, a-z), chiffres et . _ {'@'} -",
+      "password": "Mot de passe",
+      "passwordHint": "12 à 1024 caractères, sans deux-points",
+      "role": "Rôle",
+      "submit": "Créer",
+      "resetTitle": "Réinitialiser le mot de passe de {name}",
+      "resetSubmit": "Définir le mot de passe"
+    },
+    "validation": {
+      "username": "Le nom d'utilisateur doit faire 1 à 64 caractères : lettres (A-Z, a-z), chiffres et . _ {'@'} -",
+      "password": "Le mot de passe doit faire 12 à 1024 caractères",
+      "passwordColon": "Le mot de passe ne doit pas contenir de deux-points"
+    },
+    "delete": {
+      "header": "Supprimer l'utilisateur",
+      "message": "Supprimer {name} ? Ses sessions prennent fin immédiatement et sa double authentification est retirée.",
+      "accept": "Supprimer"
+    },
+    "errors": {
+      "load": "Impossible de charger les utilisateurs",
+      "create": "Impossible de créer l'utilisateur",
+      "update": "Impossible de mettre à jour l'utilisateur",
+      "delete": "Impossible de supprimer l'utilisateur",
+      "notFound": "Cet utilisateur n'existe plus",
+      "lastAdmin": "Il ne resterait plus rien qui accorde le rôle admin. Nommez d'abord un autre utilisateur admin.",
+      "selfModification": "Vous ne pouvez pas désactiver, rétrograder ni supprimer votre propre compte.",
+      "usernameTaken": "Ce nom d'utilisateur est déjà pris.",
+      "managedByEnvironment": "Cet utilisateur est géré par l'environnement et ne peut être modifié que là."
+    }
+  }
+}

@@ -16,10 +16,12 @@ withDefaults(
     scanDisabledReason: string;
     scanProgress: { done: number; total: number };
     boxed?: boolean;
+    canScan?: boolean;
   }>(),
   {
     scannerMessage: '',
     boxed: false,
+    canScan: true,
   },
 );
 
@@ -73,7 +75,7 @@ defineEmits<{
         {{ t('sharedComponents.securityEmptyState.setupGuide') }}
       </a>
 
-      <span v-if="!hasVulnerabilityData && !scannerSetupNeeded" class="inline-flex" v-tooltip.top="scanDisabledReason">
+      <span v-if="canScan && !hasVulnerabilityData && !scannerSetupNeeded" class="inline-flex" v-tooltip.top="scanDisabledReason">
         <AppButton size="none" variant="plain" weight="none"
           data-testid="security-empty-scan-now"
           class="text-xs font-medium px-3 py-1.5 dd-rounded transition-colors flex items-center gap-1.5"

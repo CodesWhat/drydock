@@ -11,6 +11,18 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Added
 
 - **`config migrate --source watchtower` now converts `com.centurylinklabs.watchtower.depends-on` to `dd.depends_on` and reports everything else.** Labels with no drydock equal (`monitor-only`, `scope`, the `lifecycle.*` hooks and their timeouts, `no-pull`, `stop-signal`) stay untouched, and each one, plus every `WATCHTOWER_*` variable, gets a NOTE line naming what to do by hand. The summary counts converted and manual items, and `--dry-run` prints the same report. There's a new [Migrating from Watchtower](/docs/guides/migrating-from-watchtower) guide with the full label and variable tables.
+- **Settings has a Users tab for admins.** It lists environment and database users with their role, source, status and two-factor state. Admins can create database users, change a role, disable or enable one, reset a password and delete one, and environment users show as read-only. The offline `totp status` and `rebind` commands now count database users, so a database user's factor isn't reported as `ORPHANED`. The roles and authentication docs cover user management, and the Arcane, Dozzle, Portainer and WUD comparison pages list it in their RBAC rows.
+
+### Fixed
+
+- A registry response with an invalid manifest media type now returns the usual missing-manifest error even when the value cannot be converted to text.
+- **Role-aware controls on Notifications, Triggers, Notification Outbox, Security and Images.** A viewer no longer sees buttons the server would refuse: rule switches and the template editor are disabled or read-only without `admin`, template preview and outbox retry need `triggers:test`, outbox discard, scanner asset operations, image prune and the trigger policy editors need `admin`, Scan now needs `containers:watch`, the Security update buttons need `containers:update`, and a trigger's Test button follows the scope the server asks for (`containers:update` for action and CI dispatch triggers, `triggers:test` otherwise). Non-admins no longer fetch the admin-only policy editors. The API key form also offers `containers:control` now. The 403 toast stays as the backstop.
+- Docker scanner workers stay out of the watched inventory. Drydock streams the worker logs through the scan output limit to avoid buffering the full Docker response in memory. (#1811)
+- `config migrate --source wud` (and `auto`) no longer writes `DD_TRIGGER_*` for `WUD_TRIGGER_*`, which startup rejects. Trigger env vars now land under `DD_ACTION_*` for `docker`, `dockercompose`, `portainer` and `command` and `DD_NOTIFICATION_*` for every other provider, and `--source trigger` does the same instead of sending everything to `DD_ACTION_*`. `wud.trigger.include` / `wud.trigger.exclude` (and `dd.trigger.*`) are split into `dd.action.*` and `dd.notification.*` labels, keeping thresholds; an entry with no provider type is copied to both. The WUD 9.x renames `GITHUBACTIONS` to `GITHUBDISPATCH`, `GITLABCI` to `GITLABPIPELINE` and the OIDC options `RWGROUP`, `ROGROUP`, `GROUPSCLAIM` and `IDTOKENSIGNEDRESPONSEALG` are applied. A second run changes nothing. The FAQ lists the WUD names that have no Drydock equivalent.
+
+### Changed
+
+- The Playwright e2e suite now covers each role. The QA stack adds `viewer` and `operator` Basic users next to `admin` (random per-launch credentials from `scripts/qa-credentials.mjs`), and a new `roles` project signs in as each one and checks an allowed and a denied action.
 
 ## [1.9.0-rc.5] - 2026-12-03
 
