@@ -375,7 +375,7 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.9.0-rc.5",
+    version: "v1.9.0-rc.6",
     title: "Policy depth & Ecosystem (RC, testing only)",
     emoji: "\u{1F9ED}",
     status: "next",
@@ -387,6 +387,8 @@ export const roadmap: Milestone[] = [
       "Landed: container state alerts, quiet hours and silences",
       "Landed: audit actor, OIDC sign-in allowlist and security fast lane",
       "Landed: GitHub dispatch and GitLab pipeline rebuild triggers",
+      "Landed: admin user management and role-aware controls",
+      "Landed: WUD and Watchtower migration improvements",
     ],
   },
   {

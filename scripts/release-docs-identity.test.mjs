@@ -3,10 +3,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse as parseYaml } from 'yaml';
 
-const RC_VERSION = '1.9.0-rc.5';
-const PREV_RC_VERSION = '1.9.0-rc.4';
-const RC_DATE = '2026-12-03';
-const RC_DISPLAY_DATE = 'December 3, 2026';
+const RC_VERSION = '1.9.0-rc.6';
+const PREV_RC_VERSION = '1.9.0-rc.5';
+const RC_DATE = '2026-12-05';
+const RC_DISPLAY_DATE = 'December 5, 2026';
 const DOC_ROOTS = [
   'content/docs/current',
   'content/docs/v1.7',
@@ -54,6 +54,19 @@ test('self-update examples allow manual updates within the candidate train', () 
 function read(path) {
   return readFileSync(path, 'utf8');
 }
+
+test('the Watchtower deployment and migration command use the release image', () => {
+  const guide = read('content/docs/current/guides/migrating-from-watchtower/index.mdx');
+  const compose = guide.match(/```yaml\n([\s\S]*?)\n```/u)?.[1];
+  assert.ok(compose, 'the guide must show a Compose deployment');
+  const image = `codeswhat/drydock:${RC_VERSION}`;
+  assert.equal(parseYaml(compose).services?.drydock?.image, image);
+  const migration = guide.match(/```bash\n([\s\S]*?)\n```/u)?.[1];
+  assert.ok(
+    migration?.includes(`${image} /home/node/app/dist/index.js config migrate`),
+    `the migration command must use ${image}`,
+  );
+});
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -429,7 +442,7 @@ test('current and archived registry and trigger examples remain operational', ()
     assert.doesNotMatch(logApi, /"component": "(?:registry:hub|api:websocket)"/u);
     assert.match(
       triggers,
-      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.9\.0-rc\.5|:v1\.5\.2)?$/mu,
+      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.9\.0-rc\.6|:v1\.5\.2)?$/mu,
     );
     assert.doesNotMatch(triggers, /^ {2}\.\.\.$/mu);
   }
@@ -794,12 +807,12 @@ function listDocFiles(directory) {
 
 test('findStrayRcPins flags only rc image tags that differ from the expected version', () => {
   const text = [
-    'image: codeswhat/drydock:1.9.0-rc.5',
+    'image: codeswhat/drydock:1.9.0-rc.6',
     'image: ghcr.io/codeswhat/drydock:1.9.0-rc.1',
     'host: drydock:3000',
     'image: codeswhat/drydock:1.5.2',
   ].join('\n');
-  assert.deepEqual(findStrayRcPins(text, '1.9.0-rc.5'), [{ line: 2, pin: 'drydock:1.9.0-rc.1' }]);
+  assert.deepEqual(findStrayRcPins(text, '1.9.0-rc.6'), [{ line: 2, pin: 'drydock:1.9.0-rc.1' }]);
   assert.equal(findStrayRcPins(text, '1.9.0').length, 2);
 });
 

@@ -59,16 +59,38 @@ environment:
 
 `DEFAULTROLE` is `admin`, `operator`, `viewer` or `none`; `none` refuses the login of anyone who matches no group. The full rules are on the [OIDC page](/docs/configuration/authentications/oidc#roles-from-groups).
 
+### Database users
+
+Users created in **Settings > Users** hold a role you pick when you create them, and an admin can change it later. See [Managing users](#managing-users).
+
 ### API keys
 
 API keys don't have a role. A key's [scopes](/docs/configuration/authentications/api-keys#scopes) are its authority, and only an `admin` can create one.
 
+## Managing users
+
+Admins manage sign-in accounts in **Settings > Users**. The tab lists every account that can sign in with a username and password, and only an `admin` sees it. Operators and viewers don't get the tab, and the API refuses them too.
+
+There are two kinds of user:
+
+- **Environment users** come from `DD_AUTH_BASIC_*` variables. They show up with an *Environment* badge and are read-only in the UI. Change them in your Compose file, then run `docker compose up -d drydock`.
+- **Database users** are created in the UI (or the [users API](/docs/api/users)) and stored in Drydock. Admins can create them, change their role, disable or enable them, reset their password and delete them. Disabling, a password reset and deleting end that user's open sessions.
+
+A username is 1 to 64 characters from letters, digits and `. _ @ -`. A password is 12 to 1024 characters and can't contain a colon, because the Basic header can't carry one. If an environment user has the same name as a database user, the environment user wins and the database account is marked *Shadowed*.
+
+Two guards stop an admin from locking the instance out:
+
+- **You can't change your own account.** Disabling, demoting or deleting the account you're signed in with is refused.
+- **The last admin stays.** A change that would leave nothing granting `admin` (no enabled database admin, no Basic admin, no OIDC or anonymous admin) is refused.
+
+Managing users needs a signed-in session. API keys, anonymous access and a session that signed in with a recovery code are refused, so a key can't mint a login that outlives it. The full route list is in the [users API reference](/docs/api/users).
+
 ## How it's checked
 
-- **The role is read on every request.** It comes from the configuration the server is running with, not from the session, so a changed role takes effect on the next request after a restart. A session can't outlive a demotion.
+- **Basic and database roles are read on every request.** An environment (Basic) user's role comes from the configuration the server is running with. In Compose, apply a change with `docker compose up -d drydock`. For database users, a change in **Settings > Users** applies on their next request.
 - **A role miss is a `403`** with `{"error": "Role does not permit this action", "details": {"requiredScope": "containers:update", "requiredRole": "operator"}}`. Routes that have no scope (the session-only ones) name only `requiredRole`.
 - **A bad role stops that user from signing in.** An invalid `DD_AUTH_BASIC_{auth_name}_ROLE` fails that user's registration, an invalid `DD_AUTH_OIDC_{auth_name}_DEFAULTROLE` fails that OIDC provider's registration, and an invalid `DD_ANONYMOUS_AUTH_ROLE` turns anonymous access off. Drydock never guesses a role from a typo.
-- **Startup fails if nobody would be admin.** If roles are configured and no Basic user, OIDC provider or anonymous access grants `admin`, Drydock refuses to start and says which variable to set.
+- **Startup checks admin access when an authentication provider declares a role.** Drydock then needs a provider that grants `admin` or an enabled database admin who can sign in. With only database users configured, Drydock can start even if none is an admin. If you removed the last admin provider, restore it and restart Drydock to manage users again.
 - **An OIDC role is stored in the session at login.** It's worked out again every time the person signs in. OIDC sessions from before a group mapping was set are signed out.
 - **A session from a removed account loses admin.** Once any role is configured, a session whose account no longer exists is held to `viewer`.
 - **Startup logs the roles.** One line lists each authentication and its role. With two or more Basic users and no role set on any of them, a second line points out that they're all `admin`.
@@ -102,7 +124,7 @@ A route's role comes from the scope it declares: `read` needs `viewer`, `contain
 | `POST /notifications/:id/preview`, `POST /notifications/outbox/:id/retry` (an entry for an action or CI rebuild provider, or a trigger that is no longer registered, also needs `containers:update`) | `triggers:test` | operator |
 | Running a trigger (`/containers/:id/triggers/...`, `/actions/...`, `/notification-triggers/...`, `/triggers/...`) | `containers:update` for an action and for the CI rebuild providers `githubdispatch` and `gitlabpipeline`, `triggers:test` for any other notification | operator |
 | `PATCH`/`PUT /settings`, config edits, validate and reload, label overrides and group policy writes, notification rule edits, silences, `DELETE /notifications/outbox/:id` (discard a failed delivery), `DELETE /containers/:id`, image prune and prune preview, cleanup run, icon cache clear, scanner asset management, self-update acknowledgement | `admin` | admin |
-| `GET /config` and its sections and editors, `POST /containers/:id/env/reveal`, `GET /debug/dump`, agent key rotation, agent audience pins, Portwing keys and enrollment codes | session-only | admin |
+| `GET /config` and its sections and editors, `POST /containers/:id/env/reveal`, `GET /debug/dump`, agent key rotation, agent audience pins, Portwing keys and enrollment codes, the users API (`GET` and `POST /users`, `PATCH` and `DELETE /users/:id`) | session-only | admin |
 | API key list, create and revoke | `api-keys:manage` | admin |
 | Webhooks (`/webhook/...`, `/webhooks/registry/...`), the self-update status poll and finalize callback | session-only | none: these check their own credential |
 

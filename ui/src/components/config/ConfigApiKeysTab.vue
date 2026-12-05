@@ -48,6 +48,7 @@ const scopeLabelKeys: Record<string, string> = {
   read: 'read',
   'containers:watch': 'containersWatch',
   'containers:update': 'containersUpdate',
+  'containers:control': 'containersControl',
   'triggers:test': 'triggersTest',
   admin: 'admin',
   'api-keys:manage': 'apiKeysManage',

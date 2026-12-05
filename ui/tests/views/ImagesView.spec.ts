@@ -19,6 +19,7 @@ import {
 } from '@/views/images/imagesViewHelpers';
 import { dataViewStubs } from '../helpers/data-view-stubs';
 import { mountWithPlugins } from '../helpers/mount';
+import { actAs, resetAuthority } from '../helpers/role-authority';
 
 // ── composable mocks ──────────────────────────────────────────────────────────
 const { mockContainerActionsEnabled, mockConfirmRequire, mockToast } = vi.hoisted(() => ({
@@ -526,6 +527,23 @@ describe('ImagesView', () => {
 
       expect(wrapper.text()).not.toContain('Prune dangling');
       expect(wrapper.text()).not.toContain('Prune unused');
+    });
+
+    describe.each([
+      ['viewer', false],
+      ['operator', false],
+      ['admin', true],
+    ] as const)('as %s', (role, expectPrune) => {
+      afterEach(() => resetAuthority());
+
+      it(`${expectPrune ? 'shows' : 'hides'} the prune buttons and never asks for the prune preview`, async () => {
+        actAs(role);
+        const wrapper = await mountWithSelectedHost();
+
+        expect(wrapper.text().includes('Prune dangling')).toBe(expectPrune);
+        expect(wrapper.text().includes('Prune unused')).toBe(expectPrune);
+        expect(mockGetPrunePreview).not.toHaveBeenCalled();
+      });
     });
 
     it('hides prune buttons when all hosts are selected', async () => {

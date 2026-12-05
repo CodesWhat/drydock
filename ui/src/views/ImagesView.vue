@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppBadge from '../components/AppBadge.vue';
 import DataTableColumnPicker from '../components/DataTableColumnPicker.vue';
+import { useCan } from '../composables/useCan';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useServerFeatures } from '../composables/useServerFeatures';
 import { useToast } from '../composables/useToast';
@@ -79,8 +80,9 @@ const unsupportedHostNames = computed(() =>
     .map((host) => hostDisplayName(host.name, host.agent)),
 );
 
+const { isAdmin } = useCan();
 const canPrune = computed(
-  () => containerActionsEnabled.value && !!selectedHostSummary.value?.supported,
+  () => isAdmin.value && containerActionsEnabled.value && !!selectedHostSummary.value?.supported,
 );
 
 const activeFilterCount = computed(

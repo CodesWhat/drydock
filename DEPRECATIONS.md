@@ -2,7 +2,7 @@
 
 Active deprecations and their removal timeline. Each entry includes the version it was deprecated, the version it will be removed, and migration guidance.
 
-Entries marked v1.8.0 first appear in v1.8.0-rc.1. The current test candidate is v1.9.0-rc.5; v1.7.1 is the latest stable release (GA 2026-11-11), and entries marked v1.7.0 or earlier have shipped in it. v1.8.0 GA and v1.9.0 GA are not released.
+Entries marked v1.8.0 first appear in v1.8.0-rc.1. The current test candidate is v1.9.0-rc.6; v1.7.1 is the latest stable release (GA 2026-11-11), and entries marked v1.7.0 or earlier have shipped in it. v1.8.0 GA and v1.9.0 GA are not released.
 
 **API versioning policy:** `/api/v1` is the frozen, canonical API contract. Breaking response-shape changes are never made to `/api/v1` — they only ever land as a new `/api/v2`. The unversioned `/api` alias is removed in v1.6.0. Two kinds of endpoint used to keep responding at `/api/*` after that removal, both because they were registered directly on the app rather than through the removed alias router: the flag-gated wud-card compatibility endpoints (see the Unversioned `/api/*` path entry below), and the standalone auth aliases `GET /api/auth/methods` and `GET /api/auth/status`. `GET /api/auth/methods` was removed on its own v1.7.0 schedule (see Removed compatibility behaviors below) and now falls through to the same tombstone as the rest of the unversioned surface; `GET /api/auth/status` remains, with no removal scheduled (see its entry below).
 
@@ -101,7 +101,7 @@ node dist/index.js config migrate --source trigger --dry-run
 node dist/index.js config migrate --source trigger --file .env --file compose.yaml
 ```
 
-The CLI rewrites legacy trigger keys to action-prefixed aliases by default (`DD_ACTION_*`, `dd.action.*`), which remain fully compatible. It runs as a standalone text-rewriting tool over local config files — it is unaffected by the runtime removal above and stays available indefinitely as the migration path off `DD_TRIGGER_*` / `dd.trigger.*`.
+The CLI picks the replacement from the trigger provider type: `docker`, `dockercompose`, `portainer` and `command` go to `DD_ACTION_*` / `dd.action.*`, every other provider goes to `DD_NOTIFICATION_*` / `dd.notification.*`. A `dd.trigger.include` or `dd.trigger.exclude` value that mixes both kinds is split into one label per category. If a value such as `${TRIGGERS}` can only be resolved at runtime, the CLI copies it unchanged to `dd.action.*`. Check the resolved value and add a matching `dd.notification.*` label for any notification providers. It runs as a standalone text-rewriting tool over local config files — it is unaffected by the runtime removal above and stays available indefinitely as the migration path off `DD_TRIGGER_*` / `dd.trigger.*`.
 
 The v1.8.0 [config file](https://getdrydock.com/docs/configuration/config-file) (`drydock.yml`) does not reopen this door: its two trigger sections are `action:` and `notification:`, mirroring `DD_ACTION_*` / `DD_NOTIFICATION_*` exactly, and there is no `trigger:` section. A file can't carry `DD_TRIGGER_*` under any name.
 

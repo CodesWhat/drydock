@@ -375,6 +375,8 @@ describe('HealthMonitor', () => {
       'registry/test-image:1.0.0',
       expect.objectContaining({ id: 'container-123', name: 'test-container' }),
       log,
+      undefined,
+      undefined,
     );
 
     abortController.abort();
@@ -536,6 +538,8 @@ describe('HealthMonitor', () => {
       'myregistry/myapp:v3.2.1@sha256:old',
       expect.anything(),
       log,
+      undefined,
+      undefined,
     );
 
     abortController.abort();
@@ -585,6 +589,8 @@ describe('HealthMonitor', () => {
       'myregistry/myapp:latest@sha256:old',
       expect.anything(),
       log,
+      undefined,
+      undefined,
     );
 
     abortController.abort();
@@ -699,6 +705,8 @@ describe('HealthMonitor', () => {
       'myregistry/myapp:v3.1.0@sha256:resolved',
       expect.anything(),
       log,
+      undefined,
+      undefined,
     );
     expect(mockInsertAudit).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'auto-rollback', status: 'success' }),
@@ -749,6 +757,8 @@ describe('HealthMonitor', () => {
       'myregistry/myapp:v3.1.0',
       expect.anything(),
       log,
+      undefined,
+      undefined,
     );
     expect(log.warn).toHaveBeenCalledWith(
       expect.stringContaining(
@@ -1222,9 +1232,67 @@ describe('HealthMonitor', () => {
     abortController.abort();
   });
 
+  test('an unverifiable signing label stops rollback before the current container is removed', async () => {
+    const log = createMockLog();
+    const realDocker = new Docker();
+    const stop = vi.spyOn(realDocker, 'stopContainer').mockResolvedValue(undefined);
+    const remove = vi.spyOn(realDocker, 'removeContainer').mockResolvedValue(undefined);
+    const triggerInstance = createMockTriggerInstance();
+    triggerInstance.inspectContainer.mockResolvedValue({
+      Name: '/test-container',
+      Id: 'abc123',
+      Image: 'sha256:current',
+      State: { Running: true },
+      Config: { Labels: { 'dd.security.cosign.issuer': 'https://issuer.example' } },
+      HostConfig: {},
+      NetworkSettings: { Networks: {} },
+    });
+    triggerInstance.stopAndRemoveContainer = vi.fn(
+      realDocker.stopAndRemoveContainer.bind(realDocker),
+    );
+    triggerInstance.recreateContainer = vi.fn(realDocker.recreateContainer.bind(realDocker));
+    mockGetBackupsByName.mockReturnValue([
+      {
+        id: 'backup-1',
+        containerId: 'container-123',
+        containerName: 'test-container',
+        imageName: 'registry/test-image',
+        imageTag: '1.0.0',
+        timestamp: new Date().toISOString(),
+        triggerName: 'docker.update',
+      },
+    ]);
+    const abortController = startHealthMonitor({
+      dockerApi: createMockDockerApi({ State: { Running: true, Health: { Status: 'unhealthy' } } }),
+      container: createMonitoredContainer(),
+      containerId: 'container-123',
+      containerName: 'test-container',
+      backupImageTag: '2.0.0',
+      backupScope: { containerName: 'test-container' },
+      window: 300000,
+      interval: 10000,
+      triggerInstance,
+      log,
+    });
+
+    await vi.advanceTimersByTimeAsync(10000);
+
+    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('Cannot verify the source'));
+    expect(stop).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(triggerInstance.recreateContainer).not.toHaveBeenCalled();
+    abortController.abort();
+  });
+
   test('recovers the orphan through the REAL Docker.recreateContainer create-then-start path when start fails', async () => {
     var log = createMockLog();
     var realDocker = new Docker();
+    const prepareRuntimeConfig = vi.spyOn(
+      realDocker.runtimeConfigManager,
+      'getCloneRuntimeConfigOptions',
+    );
+    vi.spyOn(realDocker, 'stopContainer').mockResolvedValue(undefined);
+    vi.spyOn(realDocker, 'removeContainer').mockResolvedValue(undefined);
     vi.spyOn(realDocker, 'cloneContainer').mockReturnValue({ Name: '/test-container' });
 
     var newContainerHandle = {
@@ -1238,6 +1306,9 @@ describe('HealthMonitor', () => {
     dockerApi.createContainer = vi.fn().mockResolvedValue(newContainerHandle);
 
     var triggerInstance = createMockTriggerInstance();
+    triggerInstance.stopAndRemoveContainer = vi.fn(
+      realDocker.stopAndRemoveContainer.bind(realDocker),
+    );
     triggerInstance.recreateContainer = realDocker.recreateContainer.bind(realDocker);
 
     mockGetBackupsByName.mockReturnValue([
@@ -1267,6 +1338,7 @@ describe('HealthMonitor', () => {
 
     await vi.advanceTimersByTimeAsync(10000);
 
+    expect(prepareRuntimeConfig).toHaveBeenCalledTimes(1);
     expect(dockerApi.createContainer).toHaveBeenCalledTimes(1);
     expect(newContainerHandle.start).toHaveBeenCalledTimes(1);
     expect(newContainerHandle.stop).toHaveBeenCalledTimes(1);
@@ -1730,6 +1802,8 @@ describe('HealthMonitor', () => {
         'registry/test-image:1.0.0',
         expect.objectContaining({ id: 'container-123' }),
         log,
+        undefined,
+        undefined,
       );
       expect(mockInsertAudit).toHaveBeenCalledWith(
         expect.objectContaining({

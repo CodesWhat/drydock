@@ -38,7 +38,7 @@ Then mount it as a secret:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.5
+    image: codeswhat/drydock:1.9.0-rc.6
     environment:
       - DD_AUTH_TOTP_KEYRING__FILE=/run/secrets/drydock_totp_keyring
       - DD_AUTH_TOTP_ACTIVE_KEY_ID=2026-10
@@ -71,6 +71,8 @@ node dist/index.js totp <command> [options]
 | `rewrap` | Re-encrypts every TOTP secret under the active key | yes | needed |
 | `remove` | Removes one account's factor and recovery codes | yes | not needed |
 | `rebind` | Moves the factor of a renamed account to the account as it's configured now | yes | needed |
+
+The offline command knows about database users as well as Basic users. A factor that belongs to a user created in **Settings > Users** counts as configured, disabled or not, and shows as orphaned only once that user is deleted. To move a factor to a database user with `rebind`, use `--to-provider users.local`. The factor goes to the database user with the same username, and the command refuses if there isn't one.
 
 `status` only reads, so run it whenever you like:
 
@@ -120,7 +122,7 @@ What the command will and won't do:
 
 | Option | Purpose |
 | --- | --- |
-| `--to-provider <id>` | `rebind` only: the configured Basic provider that takes the factor |
+| `--to-provider <id>` | `rebind` only: a configured Basic provider, or `users.local` for a database user with the same username |
 | `--db <path>` | Work on this database file instead of the configured store. For [drills on a copy](#rehearse-it-on-a-copy) |
 | `--confirm` | Apply the change |
 | `--help` | Show the usage |
@@ -274,7 +276,7 @@ That also ends any session the deleted account still had.
 
 `rebind` holds to a few rules:
 
-- `--to-provider` has to be a Basic provider that's configured now. Its username comes from the configuration.
+- `--to-provider` accepts a configured Basic provider or `users.local`. The Basic provider supplies its configured username. With `users.local`, the command refuses to continue unless a database user with the factor's username exists.
 - The factor's own account has to be gone. A factor that still has its account can't be moved to another.
 - The target can't already have a factor.
 - The key ring has to be able to read the factor. A TOTP secret is tied to its account when it's encrypted, so moving it means decrypting it. If the key is lost, `remove` the factor and enroll again.

@@ -833,3 +833,157 @@ describe('rebind', () => {
     expect(result.err).toContain('More than one factor matches');
   });
 });
+
+describe('database users', () => {
+  function addUser(username: string, disabled = false): void {
+    db?.prepare(
+      `INSERT INTO users (id, username, username_key, password_hash, role, disabled, created_at, updated_at)
+       VALUES (?, ?, ?, 'hash', 'viewer', ?, ?, ?)`,
+    ).run(
+      `id-${username}`,
+      username,
+      username.toLowerCase(),
+      disabled ? 1 : 0,
+      NOW.toISOString(),
+      NOW.toISOString(),
+    );
+  }
+
+  test('a factor of a database user is not orphaned', () => {
+    seed(() => {
+      addUser('dana');
+      enrollFactor('users.local', 'dana', oldRing);
+    });
+    configureKeyring({ k1: OLD_KEY }, 'k1');
+
+    const { out } = run('status');
+
+    expect(out).toContain('users.local / "dana" - account configured');
+    expect(out).not.toContain('ORPHANED');
+  });
+
+  test('a disabled database user keeps its factor out of the orphans', () => {
+    seed(() => {
+      addUser('dana', true);
+      enrollFactor('users.local', 'dana', oldRing);
+    });
+    configureKeyring({ k1: OLD_KEY }, 'k1');
+
+    const { code, out } = run('status');
+    expect(code).toBe(0);
+    expect(out).toContain('users.local / "dana" - account configured');
+    expect(out).not.toContain('ORPHANED');
+  });
+
+  test('a factor whose database user was deleted is orphaned', () => {
+    seed(() => {
+      addUser('dana');
+      enrollFactor('users.local', 'dana', oldRing);
+      enrollFactor('users.local', 'gone', oldRing);
+    });
+    configureKeyring({ k1: OLD_KEY }, 'k1');
+
+    const { out } = run('status');
+
+    expect(out).toContain('users.local / "gone" - ORPHANED');
+    expect(out).toContain('users.local / "dana" - account configured');
+    expect(out.match(/ORPHANED/g)).toHaveLength(1);
+  });
+
+  test('an environment user and a database user with one name each report their own factor', () => {
+    seed(() => {
+      addUser('eve');
+      enrollFactor('users.local', 'eve', oldRing);
+      enrollFactor('basic.eve', 'eve', oldRing);
+    });
+    configureKeyring({ k1: OLD_KEY }, 'k1');
+    configureAccount('eve', 'eve');
+
+    const { out } = run('status');
+
+    expect(out).toContain('users.local / "eve" - account configured');
+    expect(out).toContain('basic.eve / "eve" - account configured');
+    expect(out).not.toContain('ORPHANED');
+  });
+
+  test('a store without a users table has no database users and no error', () => {
+    seed(() => {
+      db?.exec('DROP TABLE users');
+      enrollFactor('users.local', 'dana', oldRing);
+    });
+    configureKeyring({ k1: OLD_KEY }, 'k1');
+
+    const result = run('status');
+
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('users.local / "dana" - ORPHANED');
+  });
+
+  describe('rebind', () => {
+    let eve: EnrolledFactor;
+
+    beforeEach(() => {
+      seed(() => {
+        addUser('dana');
+        addUser('eve');
+        eve = enrollFactor('basic.eve', 'eve', oldRing);
+      });
+      configureKeyring({ k1: OLD_KEY }, 'k1');
+    });
+
+    test('moves the factor to the database user with its own username, and no other', () => {
+      const result = run(
+        'rebind',
+        '--username',
+        'eve',
+        '--to-provider',
+        'users.local',
+        '--confirm',
+      );
+
+      expect(result.code).toBe(0);
+      inspect(() => {
+        expect(totpStore.getFactorBySubject(eve.subjectId)).toBeUndefined();
+        expect(totpStore.getFactorBySubject(deriveSubjectId('users.local', 'eve'))).toMatchObject({
+          factorId: eve.factorId,
+          providerId: 'users.local',
+          username: 'eve',
+        });
+        expect(
+          totpStore.getFactorBySubject(deriveSubjectId('users.local', 'dana')),
+        ).toBeUndefined();
+      });
+    });
+
+    test('refuses when no database user has the factor username', () => {
+      seed(() => undefined);
+      db = createStoreFile(directory);
+      db.prepare('DELETE FROM users WHERE username = ?').run('eve');
+      db.close();
+      db = undefined;
+
+      const result = run(
+        'rebind',
+        '--username',
+        'eve',
+        '--to-provider',
+        'users.local',
+        '--confirm',
+      );
+
+      expect(result.code).toBe(1);
+      expect(result.err).toContain('is not a database user');
+      expect(inspect(() => totpStore.getFactorBySubject(eve.subjectId))).toBeDefined();
+    });
+
+    test('does not list database users as configured Basic providers', () => {
+      configureAccount('bob', 'bob');
+
+      const result = run('rebind', '--username', 'eve', '--to-provider', 'basic.nobody');
+
+      expect(result.code).toBe(1);
+      expect(result.err).toContain('basic.bob / "bob"');
+      expect(result.err).not.toContain('users.local');
+    });
+  });
+});

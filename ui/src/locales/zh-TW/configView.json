@@ -28,6 +28,7 @@
         "read": "讀取所有內容",
         "containersWatch": "檢查容器更新",
         "containersUpdate": "更新並回復容器",
+        "containersControl": "啟動、停止和重新啟動容器",
         "triggersTest": "傳送測試通知",
         "admin": "完整管理權限",
         "apiKeysManage": "管理 API 金鑰"

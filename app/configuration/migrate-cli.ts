@@ -1,5 +1,8 @@
 import fs from 'node:fs';
+import { isAlias, isScalar, isSeq, parseAllDocuments, visit } from 'yaml';
 import { resolveConfiguredPathWithinBase } from '../runtime/paths.js';
+import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
+import { migrateWatchtowerConfigContent } from './migrate-watchtower.js';
 
 const DEFAULT_CONFIG_CANDIDATES = [
   '.env',
@@ -20,8 +23,6 @@ const LEGACY_LABEL_MAPPINGS = [
   ['wud.link.template', 'dd.link.template'],
   ['wud.display.name', 'dd.display.name'],
   ['wud.display.icon', 'dd.display.icon'],
-  ['wud.trigger.include', 'dd.trigger.include'],
-  ['wud.trigger.exclude', 'dd.trigger.exclude'],
   ['wud.inspect.tag.path', 'dd.inspect.tag.path'],
   ['wud.registry.lookup.image', 'dd.registry.lookup.image'],
   ['wud.registry.lookup.url', 'dd.registry.lookup.url'],
@@ -36,12 +37,6 @@ const LEGACY_LABEL_MAPPINGS = [
   ['wud.compose.file', 'dd.compose.file'],
   ['wud.webhook.enabled', 'dd.webhook.enabled'],
   ['wud.display.picture', 'dd.display.picture'],
-] as const;
-
-const WATCHTOWER_LABEL_MAPPINGS = [['com.centurylinklabs.watchtower.enable', 'dd.watch']] as const;
-const TRIGGER_LABEL_MAPPINGS = [
-  ['dd.trigger.include', 'dd.action.include'],
-  ['dd.trigger.exclude', 'dd.action.exclude'],
 ] as const;
 
 const SUPPORTED_MIGRATION_SOURCES = ['auto', 'wud', 'watchtower', 'trigger'] as const;
@@ -68,6 +63,14 @@ interface MigrationResult {
   content: string;
   envReplacements: number;
   labelReplacements: number;
+  requiresTriggerPolicyReview?: boolean;
+  hasUnclassifiedTriggerLabels?: boolean;
+  /** Plain-sentence report lines, e.g. Watchtower labels that have no drydock equal. */
+  notes?: string[];
+  /** How many of the notes need manual work. */
+  manualItems?: number;
+  /** How many Watchtower labels were rewritten. */
+  convertedItems?: number;
 }
 
 interface RunMigrateCliOptions {
@@ -88,18 +91,7 @@ const COMPILED_WUD_LABEL_MAPPINGS = LEGACY_LABEL_MAPPINGS.map(
     [new RegExp(`\\b${escapeForRegExp(legacyLabel)}\\b`, 'g'), newLabel] as const,
 );
 
-const COMPILED_WATCHTOWER_LABEL_MAPPINGS = WATCHTOWER_LABEL_MAPPINGS.map(
-  ([legacyLabel, newLabel]) =>
-    [new RegExp(`\\b${escapeForRegExp(legacyLabel)}\\b`, 'g'), newLabel] as const,
-);
-const COMPILED_TRIGGER_LABEL_MAPPINGS = TRIGGER_LABEL_MAPPINGS.map(
-  ([legacyLabel, newLabel]) =>
-    [new RegExp(`\\b${escapeForRegExp(legacyLabel)}\\b`, 'g'), newLabel] as const,
-);
-type CompiledLabelMapping =
-  | (typeof COMPILED_WUD_LABEL_MAPPINGS)[number]
-  | (typeof COMPILED_WATCHTOWER_LABEL_MAPPINGS)[number]
-  | (typeof COMPILED_TRIGGER_LABEL_MAPPINGS)[number];
+type CompiledLabelMapping = (typeof COMPILED_WUD_LABEL_MAPPINGS)[number];
 
 function replaceWithCount(
   input: string,
@@ -130,93 +122,311 @@ function replaceLabelMappings(content: string, labelMappings: readonly CompiledL
   };
 }
 
-function migrateWudLegacyConfigContent(content: string): MigrationResult {
-  let migratedContent = content;
-  let envReplacements = 0;
-  let labelReplacements = 0;
+/**
+ * WUD 9.x trigger provider directories that Drydock renamed. Applied to the
+ * trigger type segment of env vars and to the type of include/exclude label
+ * entries before the action/notification split is decided.
+ */
+const TRIGGER_TYPE_RENAMES: Record<string, string> = {
+  githubactions: 'githubdispatch',
+  gitlabci: 'gitlabpipeline',
+};
 
-  // .env style or list style env vars using "="
-  for (const pattern of [
+/** WUD 9.x OIDC option names (final segment of WUD_AUTH_OIDC_<NAME>_<KEY>) and their Drydock names. */
+const OIDC_OPTION_RENAMES: Record<string, string> = {
+  RWGROUP: 'OPERATORGROUP',
+  ROGROUP: 'VIEWERGROUP',
+  GROUPSCLAIM: 'GROUPCLAIM',
+  IDTOKENSIGNEDRESPONSEALG: 'IDTOKENSIGNEDALG',
+};
+
+const WUD_OIDC_OPTION_PATTERN =
+  /^AUTH_OIDC_(.+)_(RWGROUP|ROGROUP|GROUPSCLAIM|IDTOKENSIGNEDRESPONSEALG)(__FILE)?$/;
+
+function renameTriggerType(type: string): string {
+  const renamed = TRIGGER_TYPE_RENAMES[type.toLowerCase()];
+  if (!renamed) {
+    return type;
+  }
+  return type === type.toUpperCase() ? renamed.toUpperCase() : renamed;
+}
+
+/**
+ * Rewrite the part of a trigger env key after `TRIGGER_` (<TYPE>_<NAME>_<OPTION>)
+ * to its DD_ACTION_ / DD_NOTIFICATION_ form. The category comes from the same
+ * classifier the trigger registry uses; like the startup rejection message in
+ * configuration/index.ts, only the first segment is read as the type, so a key
+ * with a single segment is classified on that segment.
+ */
+function toCategorizedTriggerEnvKey(triggerRemainder: string): string {
+  const segments = triggerRemainder.split('_');
+  segments[0] = renameTriggerType(segments[0]);
+  const prefix =
+    getTriggerCategoryForType(segments[0]) === 'action' ? 'DD_ACTION_' : 'DD_NOTIFICATION_';
+  return `${prefix}${segments.join('_')}`;
+}
+
+/** Map the part of a WUD_* env key after `WUD_` to its Drydock name. */
+function toDrydockEnvKeyFromWud(suffix: string): string {
+  if (suffix.startsWith('TRIGGER_')) {
+    return toCategorizedTriggerEnvKey(suffix.slice('TRIGGER_'.length));
+  }
+  const oidc = WUD_OIDC_OPTION_PATTERN.exec(suffix);
+  if (oidc) {
+    return `DD_AUTH_OIDC_${oidc[1]}_${OIDC_OPTION_RENAMES[oidc[2]]}${oidc[3] ?? ''}`;
+  }
+  return `DD_${suffix}`;
+}
+
+const ENV_KEY_PATTERNS = {
+  WUD_: [
     /^(\s*export\s+)WUD_([A-Z0-9_]+)(\s*=)/gm,
     /^(\s*-\s*['"]?)WUD_([A-Z0-9_]+)(['"]?\s*=)/gm,
     /^(\s*['"]?)WUD_([A-Z0-9_]+)(['"]?\s*=)/gm,
-  ]) {
+    /^(\s*['"]?)WUD_([A-Z0-9_]+)(['"]?\s*:)/gm,
+  ],
+  DD_TRIGGER_: [
+    /^(\s*export\s+)DD_TRIGGER_([A-Z0-9_]+)(\s*=)/gm,
+    /^(\s*-\s*['"]?)DD_TRIGGER_([A-Z0-9_]+)(['"]?\s*=)/gm,
+    /^(\s*['"]?)DD_TRIGGER_([A-Z0-9_]+)(['"]?\s*=)/gm,
+    /^(\s*['"]?)DD_TRIGGER_([A-Z0-9_]+)(['"]?\s*:)/gm,
+  ],
+} as const;
+
+function replaceEnvKeys(
+  content: string,
+  sourcePrefix: 'WUD_' | 'DD_TRIGGER_',
+  rewriteKey: (suffix: string) => string,
+) {
+  let migratedContent = content;
+  let envReplacements = 0;
+
+  // .env style or list style env vars using "=", then YAML map style env vars using ":"
+  for (const pattern of ENV_KEY_PATTERNS[sourcePrefix]) {
     const replaced = replaceWithCount(
       migratedContent,
       pattern,
-      (_full, prefix, suffix, separator) => `${prefix}DD_${suffix}${separator}`,
+      (_full, prefix, suffix, separator) => `${prefix}${rewriteKey(suffix)}${separator}`,
     );
     migratedContent = replaced.output;
     envReplacements += replaced.count;
   }
 
-  // YAML map style env vars using ":"
-  const yamlMapReplacement = replaceWithCount(
-    migratedContent,
-    /^(\s*['"]?)WUD_([A-Z0-9_]+)(['"]?\s*:)/gm,
-    (_full, prefix, suffix, separator) => `${prefix}DD_${suffix}${separator}`,
-  );
-  migratedContent = yamlMapReplacement.output;
-  envReplacements += yamlMapReplacement.count;
-  const labelReplacementResult = replaceLabelMappings(migratedContent, COMPILED_WUD_LABEL_MAPPINGS);
-  migratedContent = labelReplacementResult.content;
-  labelReplacements = labelReplacementResult.labelReplacements;
+  return { content: migratedContent, envReplacements };
+}
 
+// <indent/list marker/flag/quote> <wud|dd>.trigger.<include|exclude> <key quote> <sep> <value>
+const TRIGGER_LABEL_LINE_PATTERNS = {
+  wud: /^(.*?)(?<![\w.])wud\.trigger\.(include|exclude)(?![\w.-])(['"]?)(\s*[=:]\s*)?(.*)$/gm,
+  dd: /^(.*?)(?<![\w.])dd\.trigger\.(include|exclude)(?![\w.-])(['"]?)(\s*[=:]\s*)?(.*)$/gm,
+} as const;
+const TRIGGER_LABEL_VALUE_PATTERN = /^(["']?)([^"'$\\{}[\]>|]*?)(["']?)(\s*(?:\\\s*|#.*)?)$/;
+// On a docker run line the value is followed by the rest of the command.
+const INLINE_TRIGGER_LABEL_VALUE_PATTERN = /^(["']?)([^"'$\\{}[\]>|\s]*)(["']?)(\s.*|)$/;
+const STRUCTURAL_LABEL_PREFIX_PATTERN = /^\s*(?:-\s*)?["']?$/;
+const INLINE_LABEL_FLAG_PATTERN = /(--label(?:=|\s+)|-l\s+)(["']?)$/;
+const YAML_LABEL_PREFIX_SPANS =
+  /(?:^|\s)#|(?<!\w)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:''|[^'])*(?:'|$))/gu;
+const SHELL_LABEL_PREFIX_SPANS = /\\.|(?:^|\s)#|"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)/gu;
+const INLINE_SHELL_COMMAND_PREFIX = /^\s*(?:(?:sudo\s+)?docker(?:\s+container)?\s+run\b|-\S)/;
+
+interface TriggerLabelEntries {
+  action: string[];
+  notification: string[];
+}
+
+function splitTriggerLabelValue(body: string): TriggerLabelEntries | undefined {
+  const entries = body
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  if (entries.length === 0) {
+    return undefined;
+  }
+  const result: TriggerLabelEntries = { action: [], notification: [] };
+  for (const entry of entries) {
+    if (entry.indexOf('.') <= 0) {
+      // A bare trigger name carries no type, so it can't be classified.
+      result.action.push(entry);
+      result.notification.push(entry);
+      continue;
+    }
+    // An agent trigger id is <agent>.<type>.<name>; otherwise it is <type>.<name>.
+    const parts = entry.split('.');
+    const typeIndex = parts.length >= 3 ? parts.length - 2 : 0;
+    parts[typeIndex] = renameTriggerType(parts[typeIndex]);
+    result[getTriggerCategoryForType(parts[typeIndex])].push(parts.join('.'));
+  }
+  return result;
+}
+
+const LABEL_VALUE_BODY_PATTERN = /^[^"'$\\{}[\]>|]*$/;
+
+function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContinuation = false) {
+  let labelReplacements = 0;
+  let requiresTriggerPolicyReview = false;
+  let hasUnclassifiedTriggerLabels = false;
+  // Everything the callback leaves untouched is migrated again, so several
+  // labels on one line (docker run flags, flow maps) are all rewritten.
+  const rescan = (text: string, shell: boolean): string => {
+    if (text.length === 0) {
+      return text;
+    }
+    const nested = rewriteTriggerLabels(text, source, shell);
+    labelReplacements += nested.labelReplacements;
+    requiresTriggerPolicyReview ||= nested.requiresTriggerPolicyReview;
+    hasUnclassifiedTriggerLabels ||= nested.hasUnclassifiedTriggerLabels;
+    return nested.content;
+  };
+  const output = content.replace(
+    TRIGGER_LABEL_LINE_PATTERNS[source],
+    (
+      full: string,
+      prefix: string,
+      direction: string,
+      keyQuote: string,
+      separator: string | undefined,
+      rest: string,
+    ) => {
+      const flag = INLINE_LABEL_FLAG_PATTERN.exec(prefix);
+      const shell = shellContinuation || INLINE_SHELL_COMMAND_PREFIX.test(prefix);
+      const prefixSpans = shell ? SHELL_LABEL_PREFIX_SPANS : YAML_LABEL_PREFIX_SPANS;
+      if (prefix.match(prefixSpans)?.some((span) => span.trimStart().startsWith('#'))) {
+        return full;
+      }
+      labelReplacements += 1;
+      const fallback = () => {
+        hasUnclassifiedTriggerLabels ||= rest.trim().length > 0;
+        return `${prefix}dd.action.${direction}${keyQuote}${separator ?? ''}${rescan(rest, shell)}`;
+      };
+      if (separator === undefined) {
+        return fallback();
+      }
+      const structural = STRUCTURAL_LABEL_PREFIX_PATTERN.test(prefix);
+      if (!structural && !flag) {
+        return fallback();
+      }
+      let openQuote = '';
+      let body: string;
+      let closeQuote: string;
+      let tail: string;
+      if (flag?.[2]) {
+        // The quote opened before the key, so the value runs to its closing quote.
+        const closeIndex = rest.indexOf(flag[2]);
+        body = closeIndex < 0 ? '' : rest.slice(0, closeIndex);
+        if (closeIndex < 0 || !LABEL_VALUE_BODY_PATTERN.test(body)) {
+          return fallback();
+        }
+        closeQuote = flag[2];
+        tail = rest.slice(closeIndex + 1);
+      } else {
+        const value = (
+          structural ? TRIGGER_LABEL_VALUE_PATTERN : INLINE_TRIGGER_LABEL_VALUE_PATTERN
+        ).exec(rest);
+        if (!value) {
+          return fallback();
+        }
+        [, openQuote, body, closeQuote, tail] = value;
+        const quoteIsBalanced =
+          openQuote === ''
+            ? closeQuote === '' || prefix.endsWith(closeQuote)
+            : closeQuote === openQuote;
+        if (!quoteIsBalanced) {
+          return fallback();
+        }
+      }
+      const entries = splitTriggerLabelValue(body);
+      if (!entries) {
+        return fallback();
+      }
+      const units = (['action', 'notification'] as const)
+        .filter((category) => entries[category].length > 0)
+        .map(
+          (category) =>
+            `dd.${category}.${direction}${keyQuote}${separator}${openQuote}${entries[category].join(',')}${closeQuote}`,
+        );
+      requiresTriggerPolicyReview ||= direction === 'include' && units.length === 1;
+      if (structural) {
+        return units.map((unit) => `${prefix}${unit}${tail}`).join('\n');
+      }
+      return `${prefix}${units.join(` ${flag?.[1]}${flag?.[2]}`)}${rescan(tail, shell)}`;
+    },
+  );
   return {
-    content: migratedContent,
-    envReplacements,
+    content: output,
     labelReplacements,
+    requiresTriggerPolicyReview,
+    hasUnclassifiedTriggerLabels,
   };
 }
 
-function migrateWatchtowerConfigContent(content: string): MigrationResult {
-  const labelReplacementResult = replaceLabelMappings(content, COMPILED_WATCHTOWER_LABEL_MAPPINGS);
+function checkScopedLabel(seen: Set<string>, label: unknown) {
+  if (
+    typeof label !== 'string' ||
+    !/^dd\.(?:action|notification)\.(?:include|exclude)$/.test(label)
+  )
+    return;
+  if (seen.has(label)) {
+    throw new Error(`Migration would duplicate ${label}. Reconcile these labels before migrating.`);
+  }
+  seen.add(label);
+}
+
+function migrateTriggerLabels(content: string, source: 'wud' | 'dd') {
+  const migrated = rewriteTriggerLabels(content, source);
+  if (migrated.labelReplacements > 0) {
+    for (const doc of parseAllDocuments(migrated.content, { uniqueKeys: false })) {
+      visit(doc, {
+        Map(_key, map) {
+          const seen = new Set<string>();
+          for (const { key } of map.items) {
+            if (isScalar(key)) checkScopedLabel(seen, key.value);
+          }
+        },
+        Pair(_key, pair) {
+          if (!isScalar(pair.key) || pair.key.value !== 'labels' || !isSeq(pair.value)) return;
+          const seen = new Set<string>();
+          for (const item of pair.value.items) {
+            const entry = isAlias(item) ? item.resolve(doc) : item;
+            if (isScalar(entry) && typeof entry.value === 'string') {
+              checkScopedLabel(seen, entry.value.split('=', 1)[0]);
+            }
+          }
+        },
+      });
+    }
+  }
+  return migrated;
+}
+
+function migrateWudLegacyConfigContent(content: string): MigrationResult {
+  const envResult = replaceEnvKeys(content, 'WUD_', toDrydockEnvKeyFromWud);
+  const triggerLabelResult = migrateTriggerLabels(envResult.content, 'wud');
+  const labelReplacementResult = replaceLabelMappings(
+    triggerLabelResult.content,
+    COMPILED_WUD_LABEL_MAPPINGS,
+  );
 
   return {
     content: labelReplacementResult.content,
-    envReplacements: 0,
-    labelReplacements: labelReplacementResult.labelReplacements,
+    envReplacements: envResult.envReplacements,
+    requiresTriggerPolicyReview: triggerLabelResult.requiresTriggerPolicyReview,
+    hasUnclassifiedTriggerLabels: triggerLabelResult.hasUnclassifiedTriggerLabels,
+    labelReplacements:
+      triggerLabelResult.labelReplacements + labelReplacementResult.labelReplacements,
   };
 }
 
 function migrateLegacyTriggerConfigContent(content: string): MigrationResult {
-  let migratedContent = content;
-  let envReplacements = 0;
-
-  // .env style or list style env vars using "="
-  for (const pattern of [
-    /^(\s*export\s+)DD_TRIGGER_([A-Z0-9_]+)(\s*=)/gm,
-    /^(\s*-\s*['"]?)DD_TRIGGER_([A-Z0-9_]+)(['"]?\s*=)/gm,
-    /^(\s*['"]?)DD_TRIGGER_([A-Z0-9_]+)(['"]?\s*=)/gm,
-  ]) {
-    const replaced = replaceWithCount(
-      migratedContent,
-      pattern,
-      (_full, prefix, suffix, separator) => `${prefix}DD_ACTION_${suffix}${separator}`,
-    );
-    migratedContent = replaced.output;
-    envReplacements += replaced.count;
-  }
-
-  // YAML map style env vars using ":"
-  const yamlMapReplacement = replaceWithCount(
-    migratedContent,
-    /^(\s*['"]?)DD_TRIGGER_([A-Z0-9_]+)(['"]?\s*:)/gm,
-    (_full, prefix, suffix, separator) => `${prefix}DD_ACTION_${suffix}${separator}`,
-  );
-  migratedContent = yamlMapReplacement.output;
-  envReplacements += yamlMapReplacement.count;
-
-  const labelReplacementResult = replaceLabelMappings(
-    migratedContent,
-    COMPILED_TRIGGER_LABEL_MAPPINGS,
-  );
-  migratedContent = labelReplacementResult.content;
+  const envResult = replaceEnvKeys(content, 'DD_TRIGGER_', toCategorizedTriggerEnvKey);
+  const labelResult = migrateTriggerLabels(envResult.content, 'dd');
 
   return {
-    content: migratedContent,
-    envReplacements,
-    labelReplacements: labelReplacementResult.labelReplacements,
+    content: labelResult.content,
+    envReplacements: envResult.envReplacements,
+    labelReplacements: labelResult.labelReplacements,
+    requiresTriggerPolicyReview: labelResult.requiresTriggerPolicyReview,
+    hasUnclassifiedTriggerLabels: labelResult.hasUnclassifiedTriggerLabels,
   };
 }
 
@@ -254,6 +464,13 @@ export function migrateLegacyConfigContent(
   const triggerResult = migrateLegacyTriggerConfigContent(watchtowerResult.content);
   return {
     content: triggerResult.content,
+    notes: watchtowerResult.notes,
+    manualItems: watchtowerResult.manualItems,
+    convertedItems: watchtowerResult.convertedItems,
+    requiresTriggerPolicyReview:
+      wudResult.requiresTriggerPolicyReview || triggerResult.requiresTriggerPolicyReview,
+    hasUnclassifiedTriggerLabels:
+      wudResult.hasUnclassifiedTriggerLabels || triggerResult.hasUnclassifiedTriggerLabels,
     envReplacements:
       wudResult.envReplacements + watchtowerResult.envReplacements + triggerResult.envReplacements,
     labelReplacements:
@@ -273,6 +490,10 @@ function printHelp(io: MigrateCliIo) {
   io.out('  --dry-run       Show what would change without writing files');
   io.out(`  --source <name> Migration source: ${SUPPORTED_MIGRATION_SOURCES.join(', ')}`);
   io.out('  --help          Show this help');
+  io.out('');
+  io.out(
+    'With --source watchtower (or auto), Watchtower labels and WATCHTOWER_* variables that have no drydock equal are left as is and listed as notes.',
+  );
 }
 
 type ParseOptionStepResult = { kind: 'ok'; nextIndex: number } | { kind: 'error'; error: string };
@@ -460,6 +681,9 @@ type MigrationStats = {
   missingFiles: number;
   envReplacements: number;
   labelReplacements: number;
+  reportedItems: number;
+  manualItems: number;
+  convertedItems: number;
 };
 
 function createMigrationStats(): MigrationStats {
@@ -469,6 +693,9 @@ function createMigrationStats(): MigrationStats {
     missingFiles: 0,
     envReplacements: 0,
     labelReplacements: 0,
+    reportedItems: 0,
+    manualItems: 0,
+    convertedItems: 0,
   };
 }
 
@@ -522,6 +749,9 @@ type ProcessCandidateResult =
       updated: boolean;
       envReplacements: number;
       labelReplacements: number;
+      reportedItems: number;
+      manualItems: number;
+      convertedItems: number;
     }
   | { kind: 'error'; error: string };
 
@@ -554,15 +784,52 @@ function processCandidate(
     }
 
     const originalContent = readResult.content;
-    const migrated = migrateLegacyConfigContent(originalContent, migrateOptions.source);
+    let migrated: MigrationResult;
+    try {
+      migrated = migrateLegacyConfigContent(originalContent, migrateOptions.source);
+    } catch (error) {
+      return {
+        kind: 'error',
+        error: `Failed to migrate "${candidate}": ${formatCliErrorMessage(error)}`,
+      };
+    }
+    const notes = migrated.notes ?? [];
+    if (migrated.hasUnclassifiedTriggerLabels) {
+      if (!migrateOptions.dryRun) {
+        return {
+          kind: 'error',
+          error: `Failed to migrate "${candidate}": Classify unreadable trigger labels manually as dd.action.* or dd.notification.* before writing.`,
+        };
+      }
+      io.err(
+        `Warning for ${candidate}: Check your action and notification labels. The preview lists unreadable legacy values as dd.action.* for manual review. A write would leave this file untouched.`,
+      );
+    }
+    if (migrated.requiresTriggerPolicyReview) {
+      io.err(
+        `Warning for ${candidate}: Check your action and notification labels before deploying. An omitted category keeps its default.`,
+      );
+    }
+    const reportFields = {
+      reportedItems: notes.length,
+      manualItems: migrated.manualItems ?? 0,
+      convertedItems: migrated.convertedItems ?? 0,
+    };
+    const printNotes = () => {
+      for (const note of notes) {
+        io.out(`  NOTE ${candidate}: ${note}`);
+      }
+    };
 
     if (migrated.content === originalContent) {
       io.out(`UNCHANGED ${candidate}`);
+      printNotes();
       return {
         kind: 'processed',
         updated: false,
         envReplacements: migrated.envReplacements,
         labelReplacements: migrated.labelReplacements,
+        ...reportFields,
       };
     }
 
@@ -581,12 +848,14 @@ function processCandidate(
     io.out(
       `${status} ${candidate} (env=${migrated.envReplacements}, labels=${migrated.labelReplacements})`,
     );
+    printNotes();
 
     return {
       kind: 'processed',
       updated: true,
       envReplacements: migrated.envReplacements,
       labelReplacements: migrated.labelReplacements,
+      ...reportFields,
     };
   } finally {
     fs.closeSync(candidateFileDescriptor);
@@ -622,6 +891,9 @@ function processCandidates(
     }
     stats.envReplacements += result.envReplacements;
     stats.labelReplacements += result.labelReplacements;
+    stats.reportedItems += result.reportedItems;
+    stats.manualItems += result.manualItems;
+    stats.convertedItems += result.convertedItems;
   }
 
   return { kind: 'ok', stats };
@@ -643,6 +915,12 @@ function printMigrationSummary(io: MigrateCliIo, stats: MigrationStats, dryRun: 
   io.out(
     `Summary: scanned=${stats.scannedFiles}, updated=${stats.updatedFiles}, missing=${stats.missingFiles}, env_rewrites=${stats.envReplacements}, label_rewrites=${stats.labelReplacements}`,
   );
+  if (stats.reportedItems > 0 || stats.convertedItems > 0) {
+    const noteHint = stats.reportedItems > 0 ? ' (see NOTE lines above)' : '';
+    io.out(
+      `Watchtower report: converted=${stats.convertedItems}, manual=${stats.manualItems}${noteHint}`,
+    );
+  }
   if (dryRun) {
     io.out('Dry-run mode: no files were modified.');
   }

@@ -8,6 +8,36 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.6] - 2026-12-05
+
+### Security
+
+- Container replacement checks cosign labels against the original image by ID. Operator overrides carry over. If the original image is unavailable, a signing key, identity, or issuer label stops replacement before Docker removes the current container, including during rollback. An unverifiable opt-out on its own is dropped.
+- Updated Vue I18n to 11.4.23 and minimatch to 11.0.10 for security fixes.
+
+### Added
+
+- **`config migrate --source watchtower` now converts `com.centurylinklabs.watchtower.depends-on` to `dd.depends_on` and reports everything else.** Labels with no drydock equal (`monitor-only`, `scope`, the `lifecycle.*` hooks and their timeouts, `no-pull`, `stop-signal`) stay untouched, and each one, plus every `WATCHTOWER_*` variable, gets a NOTE line naming what to do by hand. The summary counts converted and manual items, and `--dry-run` prints the same report. There's a new [Migrating from Watchtower](/docs/guides/migrating-from-watchtower) guide with the full label and variable tables.
+- **Settings has a Users tab for admins.** It lists environment and database users with their role, source, status and two-factor state. Admins can create database users, change a role, disable or enable one, reset a password and delete one, and environment users show as read-only. The offline `totp status` and `rebind` commands now count database users, so a database user's factor isn't reported as `ORPHANED`. The roles and authentication docs cover user management, and the Arcane, Dozzle, Portainer and WUD comparison pages list it in their RBAC rows.
+
+### Fixed
+
+- A Docker events reconnect before the first event no longer leaves a gap. The watcher reads the daemon's own clock (`SystemTime` from `/info`) once as a baseline and uses it as the `since` cursor until a real event replaces it, so a container created while the stream was down is picked up on reconnect instead of waiting for the next poll. The first subscription also schedules one inventory scan to cover the time spent reading the clock. If the clock can't be read, a cursorless reconnect schedules one reconcile scan and tries again.
+- An obsolete watcher connection can no longer overwrite the baseline cursor while a newer connection is active.
+- The config migration CLI leaves a file untouched when it can't classify a legacy trigger label. It warns when migrating a one-category include list leaves the other category at its default.
+- The migration CLI distinguishes shell comments from hashes in quoted arguments. Docker rollback uses the inspected image ID when a backup has only a mutable tag, so the restored container uses the image whose defaults were read.
+- A registry response with an invalid manifest media type now returns the usual missing-manifest error even when the value cannot be converted to text.
+- **Role-aware controls on Notifications, Triggers, Notification Outbox, Security and Images.** A viewer no longer sees buttons the server would refuse: rule switches and the template editor are disabled or read-only without `admin`, template preview and outbox retry need `triggers:test`, outbox discard, scanner asset operations, image prune and the trigger policy editors need `admin`, Scan now needs `containers:watch`, the Security update buttons need `containers:update`, and a trigger's Test button follows the scope the server asks for (`containers:update` for action and CI dispatch triggers, `triggers:test` otherwise). Non-admins no longer fetch the admin-only policy editors. The API key form also offers `containers:control` now. The 403 toast stays as the backstop.
+- Docker scanner workers stay out of the watched inventory. Drydock streams the worker logs through the scan output limit to avoid buffering the full Docker response in memory. (#1811)
+- `config migrate --source wud` (and `auto`) no longer writes `DD_TRIGGER_*` for `WUD_TRIGGER_*`, which startup rejects. Trigger env vars now land under `DD_ACTION_*` for `docker`, `dockercompose`, `portainer` and `command` and `DD_NOTIFICATION_*` for every other provider, and `--source trigger` does the same instead of sending everything to `DD_ACTION_*`. `wud.trigger.include` / `wud.trigger.exclude` (and `dd.trigger.*`) are split into `dd.action.*` and `dd.notification.*` labels, keeping thresholds; an entry with no provider type is copied to both. The WUD 9.x renames `GITHUBACTIONS` to `GITHUBDISPATCH`, `GITLABCI` to `GITLABPIPELINE` and the OIDC options `RWGROUP`, `ROGROUP`, `GROUPSCLAIM` and `IDTOKENSIGNEDRESPONSEALG` are applied. A second run changes nothing. The FAQ lists the WUD names that have no Drydock equivalent.
+
+### Changed
+
+- The Playwright e2e suite now covers each role. The QA stack adds `viewer` and `operator` Basic users next to `admin` (random per-launch credentials from `scripts/qa-credentials.mjs`), and a new `roles` project signs in as each one and checks an allowed and a denied action.
+- The README and quick start now state the Docker Engine range Drydock was tested with: 24 through 29, checked on 2026-12-03 with the new `scripts/engine-compat-smoke.sh`, which starts each engine as a nested `docker:<version>-dind` container on a test host and confirms Drydock watches a pinned container and updates it through the API.
+
+- Updated the website's DOMPurify dependency to 3.5.0.
+
 ## [1.9.0-rc.5] - 2026-12-03
 
 ### Security
@@ -4143,7 +4173,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.5...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.6...HEAD
+[1.9.0-rc.6]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.5...v1.9.0-rc.6
 [1.9.0-rc.5]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.4...v1.9.0-rc.5
 [1.9.0-rc.4]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.3...v1.9.0-rc.4
 [1.9.0-rc.3]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.2...v1.9.0-rc.3

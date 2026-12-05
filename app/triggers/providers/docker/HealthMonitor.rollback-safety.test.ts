@@ -186,6 +186,39 @@ afterEach(() => {
 });
 
 describe('rollback restores the pre-update running state', () => {
+  test('creates from the inspected backup image when its tag moves during stop', async () => {
+    const log = createLog();
+    const { dockerApi } = createDockerApi({ replacementRunning: true, unhealthy: true });
+    const docker = createRealDocker(log);
+    vi.mocked(docker.runtimeConfigManager.getCloneRuntimeConfigOptions).mockRestore();
+    vi.spyOn(docker, 'bindPulledImageIdentity').mockResolvedValue({});
+    mockGetBackups.mockReturnValue([{ ...BACKUP, imageDigest: undefined }]);
+
+    const backupId = `sha256:${'a'.repeat(64)}`;
+    const movedId = `sha256:${'b'.repeat(64)}`;
+    let tagImageId = backupId;
+    const getImage = (image: string) => ({
+      inspect: async () => ({
+        Id: image === 'library/nginx:1.0.0' ? tagImageId : image,
+        Config: { Cmd: ['serve'] },
+      }),
+    });
+    const stop = docker.stopContainer.bind(docker);
+    vi.spyOn(docker, 'stopContainer').mockImplementation(async (...args) => {
+      await stop(...args);
+      tagImageId = movedId;
+    });
+
+    const controller = arm({ ...dockerApi, getImage }, docker, log, { mode: 'health' });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(dockerApi.createContainer).toHaveBeenCalledWith(
+      expect.objectContaining({ Image: backupId }),
+    );
+    controller.abort();
+  });
+
   test('a liveness rollback starts the restored container although the replacement was dead', async () => {
     const log = createLog();
     const { dockerApi, state, start } = createDockerApi({ replacementRunning: false });

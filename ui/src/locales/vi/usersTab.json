@@ -1,0 +1,76 @@
+{
+  "usersTab": {
+    "tab": "Người dùng",
+    "title": "Người dùng",
+    "description": "Các tài khoản đăng nhập của phiên bản Drydock này. Quản trị viên quản lý ở đây những tài khoản lưu trong Drydock.",
+    "createButton": "Tạo người dùng",
+    "loading": "Đang tải người dùng...",
+    "empty": "Chưa có người dùng",
+    "environmentHint": "Người dùng từ môi trường được quản lý bằng các biến DD_AUTH_BASIC_* và chỉ đổi được ở đó.",
+    "columns": {
+      "username": "Tên người dùng",
+      "role": "Vai trò",
+      "source": "Nguồn",
+      "status": "Trạng thái",
+      "twoFactor": "2FA"
+    },
+    "roles": {
+      "viewer": "Người xem",
+      "operator": "Người vận hành",
+      "admin": "Quản trị viên"
+    },
+    "source": {
+      "database": "Cơ sở dữ liệu",
+      "environment": "Môi trường"
+    },
+    "status": {
+      "active": "Đang hoạt động",
+      "disabled": "Đã vô hiệu hóa"
+    },
+    "twoFactor": {
+      "on": "Bật",
+      "off": "Tắt"
+    },
+    "shadowed": "Bị che",
+    "shadowedTitle": "Một người dùng từ môi trường trùng tên được ưu tiên, nên tài khoản này không thể đăng nhập.",
+    "actions": {
+      "disable": "Vô hiệu hóa",
+      "enable": "Kích hoạt",
+      "resetPassword": "Đặt lại mật khẩu",
+      "delete": "Xóa"
+    },
+    "roleSelectLabel": "Vai trò của {name}",
+    "form": {
+      "title": "Người dùng mới",
+      "username": "Tên người dùng",
+      "usernameHint": "1 đến 64 ký tự: chữ cái (A-Z, a-z), chữ số và . _ {'@'} -",
+      "password": "Mật khẩu",
+      "passwordHint": "12 đến 1024 ký tự, không có dấu hai chấm",
+      "role": "Vai trò",
+      "submit": "Tạo",
+      "resetTitle": "Đặt lại mật khẩu của {name}",
+      "resetSubmit": "Đặt mật khẩu"
+    },
+    "validation": {
+      "username": "Tên người dùng phải dài 1 đến 64 ký tự: chữ cái (A-Z, a-z), chữ số và . _ {'@'} -",
+      "password": "Mật khẩu phải dài 12 đến 1024 ký tự",
+      "passwordColon": "Mật khẩu không được chứa dấu hai chấm"
+    },
+    "delete": {
+      "header": "Xóa người dùng",
+      "message": "Xóa {name}? Các phiên của họ kết thúc ngay và thiết lập xác thực hai yếu tố bị gỡ bỏ.",
+      "accept": "Xóa"
+    },
+    "errors": {
+      "load": "Không tải được người dùng",
+      "create": "Không tạo được người dùng",
+      "update": "Không cập nhật được người dùng",
+      "delete": "Không xóa được người dùng",
+      "notFound": "Người dùng này không còn tồn tại",
+      "lastAdmin": "Việc này sẽ không còn gì cấp vai trò quản trị viên. Hãy đặt một người dùng khác làm quản trị viên trước.",
+      "selfModification": "Bạn không thể vô hiệu hóa, hạ cấp hoặc xóa tài khoản của chính mình.",
+      "usernameTaken": "Tên người dùng này đã được sử dụng.",
+      "managedByEnvironment": "Người dùng này do môi trường quản lý và chỉ đổi được ở đó."
+    }
+  }
+}
