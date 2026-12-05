@@ -995,6 +995,22 @@ describe('WUD 9.x migration contract', () => {
     expect(migrated.labelReplacements).toBe(0);
   });
 
+  test.each(['"', "'"])(
+    'leaves YAML comments after a plain scalar containing %s intact',
+    (quote) => {
+      const input = [
+        `description: an example (${quote}hello) # dd.trigger.include=slack.ops`,
+        'labels:',
+        '  dd.trigger.include: docker.local',
+        '',
+      ].join('\n');
+      const migrated = migrateLegacyConfigContent(input, 'trigger');
+      expect(migrated.content).toBe(input.replace('  dd.trigger.include:', '  dd.action.include:'));
+      expect(migrated.labelReplacements).toBe(1);
+      expect(migrated.hasUnclassifiedTriggerLabels).toBe(false);
+    },
+  );
+
   test('never emits DD_TRIGGER_ or *.trigger.* for a WUD 9.x fixture, and a second run is a no-op', () => {
     const fixture = [
       'WUD_SERVER_PORT=3000',

@@ -8,6 +8,12 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- Auto-rollback leaves the current container in place if Docker cannot resolve the backup tag to a local image ID.
+- The Docker watcher remembers the original backup tag after an ID-pinned rollback when the restored image has no repository digest.
+- Config migration preserves YAML comments after plain values that contain quotes.
+
 ## [1.9.0-rc.6] - 2026-12-05
 
 ### Security

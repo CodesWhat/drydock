@@ -85,6 +85,8 @@ Two guards stop an admin from locking the instance out:
 
 Managing users needs a signed-in session. API keys, anonymous access and a session that signed in with a recovery code are refused, so a key can't mint a login that outlives it. The full route list is in the [users API reference](/docs/api/users).
 
+Before removing your environment admin, verify in a separate browser session that the database admin can sign in, complete any TOTP challenge and open **Settings > Users**. If sign-in fails with `503` and Drydock logs an orphaned factor, follow the [offline TOTP recovery procedure](/docs/configuration/authentications/two-factor#clearing-an-orphaned-factor) before removing the working admin.
+
 ## How it's checked
 
 - **Basic and database roles are read on every request.** An environment (Basic) user's role comes from the configuration the server is running with. In Compose, apply a change with `docker compose up -d drydock`. For database users, a change in **Settings > Users** applies on their next request.
