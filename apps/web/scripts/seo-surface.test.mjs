@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { buildLlmsTxt } from "../src/lib/llms-txt.ts";
@@ -237,6 +237,19 @@ test("watchtower page title and lead say alternative and name the fork", () => {
   assert.match(source, /heroTitle: "Watchtower alternative/);
   assert.match(source, /nicholas-fedor\/watchtower/);
   assert.match(source, /v1\.7\.1/);
+});
+
+test("watchtower comparison page links to the migration guide and the guide exists", () => {
+  const source = read("../src/lib/comparison-route-data/watchtower.tsx");
+  assert.match(source, /\/docs\/guides\/migrating-from-watchtower/);
+  assert.ok(
+    existsSync(
+      new URL(
+        "../../../content/docs/current/guides/migrating-from-watchtower/index.mdx",
+        import.meta.url,
+      ),
+    ),
+  );
 });
 
 test("WUD appears only as a competitor: no fork or derived-from wording in the site's own copy", () => {

@@ -485,6 +485,23 @@ docker exec drydock node dist/index.js config migrate --file /path/to/compose.ym
 
 See the [Quick start](/docs/quickstart) for the recommended `DD_*` / `dd.*` configuration format.
 
+The migration also applies the WUD 9.x renames:
+
+| WUD 9.x | Drydock |
+| --- | --- |
+| `WUD_TRIGGER_<TYPE>_...` | `DD_ACTION_<TYPE>_...` for `docker`, `dockercompose`, `portainer` and `command`, otherwise `DD_NOTIFICATION_<TYPE>_...` |
+| trigger type `GITHUBACTIONS` | `GITHUBDISPATCH` |
+| trigger type `GITLABCI` | `GITLABPIPELINE` |
+| `WUD_AUTH_OIDC_<NAME>_RWGROUP` | `DD_AUTH_OIDC_<NAME>_OPERATORGROUP` |
+| `WUD_AUTH_OIDC_<NAME>_ROGROUP` | `DD_AUTH_OIDC_<NAME>_VIEWERGROUP` |
+| `WUD_AUTH_OIDC_<NAME>_GROUPSCLAIM` | `DD_AUTH_OIDC_<NAME>_GROUPCLAIM` |
+| `WUD_AUTH_OIDC_<NAME>_IDTOKENSIGNEDRESPONSEALG` | `DD_AUTH_OIDC_<NAME>_IDTOKENSIGNEDALG` |
+| `wud.trigger.include`, `wud.trigger.exclude` | `dd.action.include` / `dd.notification.include` and the matching `exclude` labels, split by provider type |
+
+A WUD include list covered every trigger, so a container limited to a Slack trigger got no update action. Drydock reads an empty `dd.action.include` the same as no label, so the CLI writes only the category that has entries and the other category keeps its default. With the default `AUTO=oninclude`, a container with no `dd.action.include` label gets no update action, so the split is safe as written. If the action trigger runs with `AUTO=true` or `all`, `dd.action.include` is ignored, so keep a container out with `dd.action.exclude=<type>.<name>`. An entry with no provider type is copied to both labels, and a value the CLI can't read (such as `${VAR}`) is moved to `dd.action.*` unchanged, so check those by hand.
+
+Some WUD names have no Drydock equivalent and only get the plain `WUD_` to `DD_` prefix swap, so Drydock ignores or rejects them: `WUD_AUTH_ADMIN_USER` and `WUD_AUTH_ADMIN_PASSWORD`, the Docker Compose `RECREATE` option, `PATHMAPPING_*`, `STRICT_DIGEST`, and the `homeassistant` webhook trigger. Remove or replace these by hand. The CLI doesn't report them yet.
+
 ## Home Assistant wud-card or Homepage widget shows no data
 
 The Home Assistant [wud-card](https://github.com/angryvoegi/wud-card) and Homepage's native `whatsupdocker` widget both speak WUD's old unversioned, bare-array API shape rather than drydock's `/api/v1` envelope. Set `DD_COMPAT_WUDCARD=true` (default `false`) to reshape the handful of endpoints those integrations call back into the shape they expect — see [wud-card compatibility](/docs/configuration/server#wud-card-compatibility) for details, including the CORS setup needed if Home Assistant runs on a different origin than drydock. Homepage doesn't need CORS configuration, since it proxies the request server-side.

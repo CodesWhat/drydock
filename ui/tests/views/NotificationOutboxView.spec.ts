@@ -10,6 +10,7 @@ import {
 } from '@/services/notification-outbox';
 import NotificationOutboxView from '@/views/NotificationOutboxView.vue';
 import { mountWithPlugins } from '../helpers/mount';
+import { actAs, resetAuthority } from '../helpers/role-authority';
 
 // ── router mocks ─────────────────────────────────────────────────────────────
 // `mockRoute` stays the plain object every existing test writes `mockRoute.query = {...}`
@@ -668,6 +669,36 @@ describe('NotificationOutboxView', () => {
       const wrapper = await mountView();
 
       expect(wrapper.text()).toContain('—');
+    });
+  });
+  describe('role gating', () => {
+    afterEach(() => resetAuthority());
+
+    const findButton = (wrapper: Awaited<ReturnType<typeof mountView>>, label: string) =>
+      wrapper.findAll('button').find((b) => b.text().trim() === label);
+
+    it('shows neither retry nor discard to a viewer', async () => {
+      actAs('viewer');
+      const wrapper = await mountView();
+
+      expect(findButton(wrapper, 'Retry')).toBeUndefined();
+      expect(findButton(wrapper, 'Discard')).toBeUndefined();
+    });
+
+    it('shows retry but not discard to an operator', async () => {
+      actAs('operator');
+      const wrapper = await mountView();
+
+      expect(findButton(wrapper, 'Retry')).toBeDefined();
+      expect(findButton(wrapper, 'Discard')).toBeUndefined();
+    });
+
+    it('shows retry and discard to an admin', async () => {
+      actAs('admin');
+      const wrapper = await mountView();
+
+      expect(findButton(wrapper, 'Retry')).toBeDefined();
+      expect(findButton(wrapper, 'Discard')).toBeDefined();
     });
   });
 });

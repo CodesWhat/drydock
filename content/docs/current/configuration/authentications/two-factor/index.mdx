@@ -72,6 +72,8 @@ node dist/index.js totp <command> [options]
 | `remove` | Removes one account's factor and recovery codes | yes | not needed |
 | `rebind` | Moves the factor of a renamed account to the account as it's configured now | yes | needed |
 
+The offline command knows about database users as well as Basic users. A factor that belongs to a user created in **Settings > Users** counts as configured, disabled or not, and shows as orphaned only once that user is deleted. To move a factor to a database user with `rebind`, use `--to-provider users.local`. The factor goes to the database user with the same username, and the command refuses if there isn't one.
+
 `status` only reads, so run it whenever you like:
 
 ```bash

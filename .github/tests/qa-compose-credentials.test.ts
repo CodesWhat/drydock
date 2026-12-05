@@ -56,8 +56,15 @@ describe('QA stack exposure', () => {
   test.each([
     ['DD_AUTH_BASIC_ADMIN_HASH', 'DD_QA_ADMIN_HASH'],
     ['DD_AUTH_BASIC_TOTPE2E_HASH', 'DD_QA_TOTP_HASH'],
+    ['DD_AUTH_BASIC_VIEWER_HASH', 'DD_QA_VIEWER_HASH'],
+    ['DD_AUTH_BASIC_OPERATOR_HASH', 'DD_QA_OPERATOR_HASH'],
   ])('%s comes from the per-launch %s and refuses to start without it', (name, variable) => {
     expect(envValue(name)).toMatch(new RegExp(`^\\$\\{${variable}:\\?[^}]+\\}$`, 'u'));
+  });
+
+  test('the viewer and operator accounts carry their roles', () => {
+    expect(envValue('DD_AUTH_BASIC_VIEWER_ROLE')).toBe('viewer');
+    expect(envValue('DD_AUTH_BASIC_OPERATOR_ROLE')).toBe('operator');
   });
 });
 
@@ -229,6 +236,8 @@ describe('QA credential consumers', () => {
     const runner = steps.find((step) => step.name === 'Run Playwright tests');
     expect(runner?.run).toContain('-e DD_QA_ADMIN_PASSWORD');
     expect(runner?.run).toContain('-e DD_QA_TOTP_PASSWORD');
+    expect(runner?.run).toContain('-e DD_QA_VIEWER_PASSWORD');
+    expect(runner?.run).toContain('-e DD_QA_OPERATOR_PASSWORD');
   });
 
   test('the ZAP job signs in with the generated password, not admin:admin', () => {

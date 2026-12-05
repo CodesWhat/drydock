@@ -75,10 +75,15 @@ rotate|Rollback & Backup|Pre-update image backups with configurable retention an
         rollback on health-check failure, and it checks 27 registries.
       </p>
       <p>
-        Still running Watchtower? This page doubles as a migration guide. Drydock watches the same
-        Docker socket, so label the containers you want tracked with <code>dd.watch=true</code>, add
-        a <code>DD_NOTIFICATION_*</code> trigger for each service you used through Shoutrrr, and
-        turn on a <code>DD_ACTION_*</code> trigger only for the containers you want updated
+        Still running Watchtower? The{" "}
+        <a href="/docs/guides/migrating-from-watchtower" className="underline">
+          Migrating from Watchtower
+        </a>{" "}
+        guide has the label and variable tables, and <code>config migrate --source watchtower</code>{" "}
+        converts the labels that have an equal. Drydock watches the same Docker socket, so label the
+        containers you want tracked with <code>dd.watch=true</code>, add a{" "}
+        <code>DD_NOTIFICATION_*</code> trigger for each service you used through Shoutrrr, and turn
+        on a <code>DD_ACTION_*</code> trigger only for the containers you want updated
         automatically.
       </p>
     </>
@@ -97,6 +102,6 @@ rotate|Rollback & Backup|Pre-update image backups with configurable retention an
   },
   migrationTitle: "Coming from Watchtower?",
   migrationDescription:
-    "Drydock takes a different approach than Watchtower — it's monitor-first rather than update-first. This means you get visibility into what's available before anything changes. Getting started takes one Docker command, and you can have the dashboard running in under a minute.",
+    "Drydock takes a different approach than Watchtower — it's monitor-first rather than update-first. This means you get visibility into what's available before anything changes. Getting started takes one Docker command, and you can have the dashboard running in under a minute. The migration guide at /docs/guides/migrating-from-watchtower covers every Watchtower label and variable.",
   jsonLdName: "Watchtower Alternative: Drydock vs Watchtower",
 } satisfies ComparisonRouteRawConfig;

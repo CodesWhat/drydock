@@ -9,8 +9,9 @@
 //   eval "$(node scripts/qa-credentials.mjs)"                 # shell session
 //   node scripts/qa-credentials.mjs --format=dotenv >> "$GITHUB_ENV"   # CI
 //
-// DD_QA_ADMIN_HASH and DD_QA_TOTP_HASH feed the compose file. The matching
-// DD_QA_ADMIN_PASSWORD and DD_QA_TOTP_PASSWORD feed the Playwright suite.
+// DD_QA_ADMIN_HASH, DD_QA_TOTP_HASH, DD_QA_VIEWER_HASH and DD_QA_OPERATOR_HASH
+// feed the compose file. The matching *_PASSWORD values feed the Playwright
+// suite (the viewer and operator pair drive roles.spec.ts).
 // DD_QA_SESSION_SECRET and DD_QA_AGENT_SECRET feed test/qa-agent-test.yml.
 
 import { argon2Sync, randomBytes } from 'node:crypto';
@@ -54,11 +55,17 @@ function newAccount() {
 export function generateCredentials() {
   const admin = newAccount();
   const totp = newAccount();
+  const viewer = newAccount();
+  const operator = newAccount();
   return {
     DD_QA_ADMIN_PASSWORD: admin.password,
     DD_QA_ADMIN_HASH: admin.hash,
     DD_QA_TOTP_PASSWORD: totp.password,
     DD_QA_TOTP_HASH: totp.hash,
+    DD_QA_VIEWER_PASSWORD: viewer.password,
+    DD_QA_VIEWER_HASH: viewer.hash,
+    DD_QA_OPERATOR_PASSWORD: operator.password,
+    DD_QA_OPERATOR_HASH: operator.hash,
     DD_QA_SESSION_SECRET: randomBytes(SECRET_BYTES).toString('base64url'),
     DD_QA_AGENT_SECRET: randomBytes(SECRET_BYTES).toString('base64url'),
   };

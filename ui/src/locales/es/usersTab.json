@@ -1,0 +1,76 @@
+{
+  "usersTab": {
+    "tab": "Usuarios",
+    "title": "Usuarios",
+    "description": "Cuentas de acceso de esta instancia de Drydock. Los administradores gestionan aquí las cuentas guardadas en Drydock.",
+    "createButton": "Crear usuario",
+    "loading": "Cargando usuarios...",
+    "empty": "Aún no hay usuarios",
+    "environmentHint": "Los usuarios de entorno se gestionan con las variables DD_AUTH_BASIC_* y solo se pueden cambiar ahí.",
+    "columns": {
+      "username": "Usuario",
+      "role": "Rol",
+      "source": "Origen",
+      "status": "Estado",
+      "twoFactor": "2FA"
+    },
+    "roles": {
+      "viewer": "Lector",
+      "operator": "Operador",
+      "admin": "Administrador"
+    },
+    "source": {
+      "database": "Base de datos",
+      "environment": "Entorno"
+    },
+    "status": {
+      "active": "Activo",
+      "disabled": "Desactivado"
+    },
+    "twoFactor": {
+      "on": "Sí",
+      "off": "No"
+    },
+    "shadowed": "Oculto",
+    "shadowedTitle": "Un usuario de entorno con el mismo nombre tiene prioridad, así que esta cuenta no puede iniciar sesión.",
+    "actions": {
+      "disable": "Desactivar",
+      "enable": "Activar",
+      "resetPassword": "Restablecer contraseña",
+      "delete": "Eliminar"
+    },
+    "roleSelectLabel": "Rol de {name}",
+    "form": {
+      "title": "Usuario nuevo",
+      "username": "Nombre de usuario",
+      "usernameHint": "De 1 a 64 caracteres: letras (A-Z, a-z), dígitos y . _ {'@'} -",
+      "password": "Contraseña",
+      "passwordHint": "De 12 a 1024 caracteres, sin dos puntos",
+      "role": "Rol",
+      "submit": "Crear",
+      "resetTitle": "Restablecer la contraseña de {name}",
+      "resetSubmit": "Establecer contraseña"
+    },
+    "validation": {
+      "username": "El nombre de usuario debe tener de 1 a 64 caracteres: letras (A-Z, a-z), dígitos y . _ {'@'} -",
+      "password": "La contraseña debe tener de 12 a 1024 caracteres",
+      "passwordColon": "La contraseña no puede contener dos puntos"
+    },
+    "delete": {
+      "header": "Eliminar usuario",
+      "message": "¿Eliminar a {name}? Sus sesiones terminan de inmediato y se quita su configuración de dos factores.",
+      "accept": "Eliminar"
+    },
+    "errors": {
+      "load": "No se pudieron cargar los usuarios",
+      "create": "No se pudo crear el usuario",
+      "update": "No se pudo actualizar el usuario",
+      "delete": "No se pudo eliminar el usuario",
+      "notFound": "Ese usuario ya no existe",
+      "lastAdmin": "Esto dejaría sin nada que conceda el rol de administrador. Primero haz administrador a otro usuario.",
+      "selfModification": "No puedes desactivar, degradar ni eliminar tu propia cuenta.",
+      "usernameTaken": "Ese nombre de usuario ya está en uso.",
+      "managedByEnvironment": "Este usuario se gestiona desde el entorno y solo se puede cambiar ahí."
+    }
+  }
+}

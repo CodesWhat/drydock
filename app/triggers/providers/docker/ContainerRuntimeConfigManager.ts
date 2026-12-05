@@ -1,3 +1,4 @@
+import { findCosignTrustLabel, isCosignLabelKey } from '../../../security/cosign-policy.js';
 import { isHookLabelKey } from '../../hooks/hook-labels.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
 import { isGateOffLabel, parseGateMode } from './security-gate-label.js';
@@ -162,6 +163,15 @@ function isRuntimeConfigOptions(
     Object.hasOwn(runtimeOptionsOrLogContainer, 'explicitEndpointMacAddresses') ||
     Object.hasOwn(runtimeOptionsOrLogContainer, 'logContainer')
   );
+}
+
+/**
+ * Labels whose trust depends on where they came from: hook labels, the
+ * gate-off label and cosign trust labels. One predicate so the provenance
+ * lookup and the recreate sanitizer can't disagree.
+ */
+function isProvenanceCheckedLabel(key: string, value: string): boolean {
+  return isHookLabelKey(key) || isCosignLabelKey(key) || isGateOffLabel(key, value);
 }
 
 class ContainerRuntimeConfigManager {
@@ -705,12 +715,12 @@ class ContainerRuntimeConfigManager {
     let changed = false;
     const filteredLabels: Record<string, string> = {};
     for (const [labelKey, labelValue] of Object.entries(containerLabels)) {
-      if (isHookLabelKey(labelKey) || isGateOffLabel(labelKey, labelValue)) {
+      if (isProvenanceCheckedLabel(labelKey, labelValue)) {
         const dropReason = this.getHookLabelDropReason(labelKey, labelValue, sourceImageLabels);
         if (dropReason) {
           changed = true;
           logContainer?.info?.(
-            `Dropping hook label ${labelKey} from cloned container spec: ${dropReason}`,
+            `Dropping label ${labelKey} from cloned container spec: ${dropReason}`,
           );
           continue;
         }
@@ -731,9 +741,10 @@ class ContainerRuntimeConfigManager {
     }
     // The gate label is compared by the mode it asks for, so ` OFF ` in the
     // image and `off` on the container count as the same label.
-    const sameAsImage = isHookLabelKey(labelKey)
-      ? sourceImageLabels[labelKey] === labelValue
-      : parseGateMode(sourceImageLabels[labelKey]) === parseGateMode(labelValue);
+    const sameAsImage =
+      isHookLabelKey(labelKey) || isCosignLabelKey(labelKey)
+        ? sourceImageLabels[labelKey] === labelValue
+        : parseGateMode(sourceImageLabels[labelKey]) === parseGateMode(labelValue);
     if (sameAsImage) {
       return 'it comes from the image the container was created from, not from the container';
     }
@@ -757,16 +768,23 @@ class ContainerRuntimeConfigManager {
     logContainer: RuntimeConfigLogger | undefined,
   ): HookLabelProvenance | undefined {
     const containerLabels = currentContainerSpec?.Config?.Labels;
-    const hookLabelKeys = isRecord(containerLabels)
-      ? Object.entries(containerLabels)
-          .filter(([key, value]) => isHookLabelKey(key) || isGateOffLabel(key, value))
-          .map(([key]) => key)
-      : [];
+    if (!isRecord(containerLabels)) {
+      return undefined;
+    }
+    const hookLabelKeys = Object.entries(containerLabels)
+      .filter(([key, value]) => isProvenanceCheckedLabel(key, value))
+      .map(([key]) => key);
     if (hookLabelKeys.length === 0) {
       return undefined;
     }
 
     if (!sourceImageConfig) {
+      const trustLabel = findCosignTrustLabel(containerLabels);
+      if (trustLabel) {
+        throw new Error(
+          `Cannot verify the source of ${trustLabel} because the original image could not be inspected. Restore the image before retrying the update.`,
+        );
+      }
       const containerName = String(currentContainerSpec?.Name ?? '').replace(/^\//, '');
       logContainer?.warn?.(
         `Labels ${hookLabelKeys.join(', ')} on container ${containerName || 'unknown'} will not be carried onto the recreated container: the image it was created from (image ${currentContainerSpec?.Image ?? 'unknown'}) could not be inspected, so they cannot be told apart from image-baked labels. Set them on the container again if they are yours.`,

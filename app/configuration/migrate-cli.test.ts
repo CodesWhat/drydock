@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 
+import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
+
 import { migrateLegacyConfigContent, runConfigMigrateCommandIfRequested } from './migrate-cli.js';
 
 function createIoCollector() {
@@ -135,7 +137,7 @@ labels:
     expect(migrated.labelReplacements).toBe(1);
   });
 
-  test('migrates legacy trigger env vars and labels to action-prefixed aliases', () => {
+  test('migrates legacy trigger env vars and labels by provider category', () => {
     const content = `
 DD_TRIGGER_DOCKER_UPDATE_ENABLED=true
 export DD_TRIGGER_SLACK_NOTIFY_URL=https://hooks.example.com
@@ -150,17 +152,19 @@ labels:
 
     expect(migrated.content).toContain('DD_ACTION_DOCKER_UPDATE_ENABLED=true');
     expect(migrated.content).toContain(
-      'export DD_ACTION_SLACK_NOTIFY_URL=https://hooks.example.com',
+      'export DD_NOTIFICATION_SLACK_NOTIFY_URL=https://hooks.example.com',
     );
     expect(migrated.content).toContain('- DD_ACTION_COMMAND_HOOK_ENABLED=false');
-    expect(migrated.content).toContain('DD_ACTION_TEAMS_ALERT_ENABLED: "true"');
-    expect(migrated.content).toContain('dd.action.include=docker.update:major,slack.notify:minor');
-    expect(migrated.content).toContain('dd.action.exclude: "smtp.alert"');
+    expect(migrated.content).toContain('DD_NOTIFICATION_TEAMS_ALERT_ENABLED: "true"');
+    expect(migrated.content).toContain('- dd.action.include=docker.update:major');
+    expect(migrated.content).toContain('- dd.notification.include=slack.notify:minor');
+    expect(migrated.content).toContain('dd.notification.exclude: "smtp.alert"');
+    expect(migrated.content).not.toContain('dd.action.exclude');
     expect(migrated.envReplacements).toBe(4);
     expect(migrated.labelReplacements).toBe(2);
   });
 
-  test('auto source chains WUD trigger labels into action-prefixed aliases', () => {
+  test('auto source chains WUD trigger labels into category-scoped labels', () => {
     const content = `
 labels:
   - wud.trigger.include=slack.notify:major
@@ -169,10 +173,11 @@ labels:
 
     const migrated = migrateLegacyConfigContent(content, 'auto');
 
-    expect(migrated.content).toContain('- dd.action.include=slack.notify:major');
-    expect(migrated.content).toContain('- dd.action.exclude=smtp.alert');
+    expect(migrated.content).toContain('- dd.notification.include=slack.notify:major');
+    expect(migrated.content).toContain('- dd.notification.exclude=smtp.alert');
+    expect(migrated.content).not.toContain('dd.action.');
     expect(migrated.envReplacements).toBe(0);
-    expect(migrated.labelReplacements).toBe(4);
+    expect(migrated.labelReplacements).toBe(2);
   });
 
   test('avoids partial label matches', () => {
@@ -409,58 +414,58 @@ labels:
 
   test('trigger env replacement: requires ^ anchor (does not replace mid-line)', () => {
     // Mutant removes the ^ anchor, so mid-line occurrences would also be replaced
-    const content = `# DD_TRIGGER_FOO=bar mid-line\nDD_TRIGGER_FOO=bar\n`;
+    const content = `# DD_TRIGGER_DOCKER_FOO=bar mid-line\nDD_TRIGGER_DOCKER_FOO=bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain('DD_ACTION_FOO=bar');
+    expect(migrated.content).toContain('DD_ACTION_DOCKER_FOO=bar');
     // exactly 1 replacement (line-start only)
     expect(migrated.envReplacements).toBe(1);
   });
 
   test('trigger export pattern: requires space+ after export (not single space)', () => {
     // Mutant /^(\s*export\s)DD_TRIGGER_/ would fail on "export  DD_TRIGGER_" (two spaces)
-    const content = `export  DD_TRIGGER_FOO=bar\n`;
+    const content = `export  DD_TRIGGER_DOCKER_FOO=bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain('export  DD_ACTION_FOO=bar');
+    expect(migrated.content).toContain('export  DD_ACTION_DOCKER_FOO=bar');
     expect(migrated.envReplacements).toBe(1);
   });
 
   test('trigger export pattern: requires = not S*= for separator', () => {
     // Mutant /^(\s*export\s+)DD_TRIGGER_([A-Z0-9_]+)(\S*=)/ — \S*= would match " foo=bar"
     // ensure the replacement preserves the trailing space before =
-    const content = `export DD_TRIGGER_FOO =bar\n`;
+    const content = `export DD_TRIGGER_DOCKER_FOO =bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain('export DD_ACTION_FOO =bar');
+    expect(migrated.content).toContain('export DD_ACTION_DOCKER_FOO =bar');
     expect(migrated.envReplacements).toBe(1);
   });
 
   test('trigger export pattern: captures leading whitespace', () => {
     // Mutant /^(\S*export\s+)/ would fail on "  export DD_TRIGGER_" (leading spaces)
-    const content = `  export DD_TRIGGER_FOO=bar\n`;
+    const content = `  export DD_TRIGGER_DOCKER_FOO=bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain('  export DD_ACTION_FOO=bar');
+    expect(migrated.content).toContain('  export DD_ACTION_DOCKER_FOO=bar');
     expect(migrated.envReplacements).toBe(1);
   });
 
   test('trigger list-item: closing quote is optional (captures quoted suffix)', () => {
     // Mutant [^'"]?\s*= in suffix prevents matching when actual trailing quote present
-    const content = `  - 'DD_TRIGGER_FOO=bar'\n  - DD_TRIGGER_BAZ=qux\n`;
+    const content = `  - 'DD_TRIGGER_DOCKER_FOO=bar'\n  - DD_TRIGGER_DOCKER_BAZ=qux\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain("- 'DD_ACTION_FOO=bar'");
-    expect(migrated.content).toContain('- DD_ACTION_BAZ=qux');
+    expect(migrated.content).toContain("- 'DD_ACTION_DOCKER_FOO=bar'");
+    expect(migrated.content).toContain('- DD_ACTION_DOCKER_BAZ=qux');
     expect(migrated.envReplacements).toBe(2);
   });
 
   test('trigger list-item: closing separator is space*= not S*=', () => {
     // Mutant ['"]?\S*= would match things without space before =
-    const content = `"DD_TRIGGER_FOO"=bar\n`;
+    const content = `"DD_TRIGGER_DOCKER_FOO"=bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain('"DD_ACTION_FOO"=bar');
+    expect(migrated.content).toContain('"DD_ACTION_DOCKER_FOO"=bar');
     expect(migrated.envReplacements).toBe(1);
   });
 
   test('trigger list-item: requires space* after dash (not single space only)', () => {
     // Mutant /^(\s*-\s['"]?)/ (single \s after dash) misses multiple spaces
-    const content = `  -  DD_TRIGGER_FOO=bar\n`;
+    const content = `  -  DD_TRIGGER_DOCKER_FOO=bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
     // captured by some pattern
     expect(migrated.envReplacements).toBeGreaterThanOrEqual(1);
@@ -468,106 +473,106 @@ labels:
 
   test('trigger export: does NOT replace mid-line export DD_TRIGGER_ (anchor required)', () => {
     // Kills 181:5 anchor mutant: /(\s*export\s+)DD_TRIGGER_/ vs /^(\s*export\s+)DD_TRIGGER_/
-    const content = `inlinetext  export DD_TRIGGER_FOO=bar\nexport DD_TRIGGER_BAR=baz\n`;
+    const content = `inlinetext  export DD_TRIGGER_DOCKER_FOO=bar\nexport DD_TRIGGER_DOCKER_BAR=baz\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
     expect(migrated.envReplacements).toBe(1);
-    expect(migrated.content).toContain('export DD_ACTION_BAR=baz');
-    expect(migrated.content).toContain('inlinetext  export DD_TRIGGER_FOO=bar');
+    expect(migrated.content).toContain('export DD_ACTION_DOCKER_BAR=baz');
+    expect(migrated.content).toContain('inlinetext  export DD_TRIGGER_DOCKER_FOO=bar');
   });
 
   test('trigger list-item: does NOT replace mid-line - DD_TRIGGER_ (anchor required)', () => {
     // Kills 182:5 anchor mutant
-    const content = `text - DD_TRIGGER_FOO=bar\n  - DD_TRIGGER_BAR=baz\n`;
+    const content = `text - DD_TRIGGER_DOCKER_FOO=bar\n  - DD_TRIGGER_DOCKER_BAR=baz\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
     expect(migrated.envReplacements).toBe(1);
-    expect(migrated.content).toContain('- DD_ACTION_BAR=baz');
-    expect(migrated.content).toContain('text - DD_TRIGGER_FOO=bar');
+    expect(migrated.content).toContain('- DD_ACTION_DOCKER_BAR=baz');
+    expect(migrated.content).toContain('text - DD_TRIGGER_DOCKER_FOO=bar');
   });
 
   test('trigger list-item: matches space before = (kills S*= mutant)', () => {
     // Kills 182:5 ['"]?\S*= mutant
-    const content = `  - DD_TRIGGER_FOO =bar\n`;
+    const content = `  - DD_TRIGGER_DOCKER_FOO =bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain('- DD_ACTION_FOO =bar');
+    expect(migrated.content).toContain('- DD_ACTION_DOCKER_FOO =bar');
     expect(migrated.envReplacements).toBe(1);
   });
 
   test('trigger list-item: trailing quote before = is preserved', () => {
     // Kills 182:5 [^\'"]?\s*= mutant
-    const content = `  - "DD_TRIGGER_FOO"=bar\n`;
+    const content = `  - "DD_TRIGGER_DOCKER_FOO"=bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain('- "DD_ACTION_FOO"=bar');
+    expect(migrated.content).toContain('- "DD_ACTION_DOCKER_FOO"=bar');
     expect(migrated.envReplacements).toBe(1);
   });
 
   test('trigger plain env: matches space before = (kills S*= mutant)', () => {
     // Kills 183:5 ['"]?\S*= mutant
-    const content = `DD_TRIGGER_FOO =bar\n`;
+    const content = `DD_TRIGGER_DOCKER_FOO =bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain('DD_ACTION_FOO =bar');
+    expect(migrated.content).toContain('DD_ACTION_DOCKER_FOO =bar');
     expect(migrated.envReplacements).toBe(1);
   });
 
   test('trigger colon-pattern: matches space before : (kills S*: mutant)', () => {
     // Kills 197:5 ['"]?\S*: mutant — \S*: won't match space before :
-    const content = `DD_TRIGGER_FOO : bar\n`;
+    const content = `DD_TRIGGER_DOCKER_FOO : bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain('DD_ACTION_FOO : bar');
+    expect(migrated.content).toContain('DD_ACTION_DOCKER_FOO : bar');
     expect(migrated.envReplacements).toBe(1);
   });
 
   test('trigger colon-pattern: requires ^ anchor', () => {
     // Mutant removes ^ from /^(\s*['"]?)DD_TRIGGER_([A-Z0-9_]+)(['"]?\s*:)/gm
-    const content = `DD_TRIGGER_FOO: bar\n# prefix DD_TRIGGER_FOO: not start\n`;
+    const content = `DD_TRIGGER_DOCKER_FOO: bar\n# prefix DD_TRIGGER_DOCKER_FOO: not start\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
     expect(migrated.envReplacements).toBe(1);
-    expect(migrated.content).toContain('DD_ACTION_FOO: bar');
+    expect(migrated.content).toContain('DD_ACTION_DOCKER_FOO: bar');
   });
 
   test('trigger plain pattern: prefix is s* not S*', () => {
     // Mutant /^(\S*['"]?)DD_TRIGGER_/ — \S* would NOT match leading whitespace
-    // "  DD_TRIGGER_FOO=bar" should match
-    const content = `  DD_TRIGGER_FOO=bar\n`;
+    // "  DD_TRIGGER_DOCKER_FOO=bar" should match
+    const content = `  DD_TRIGGER_DOCKER_FOO=bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain('  DD_ACTION_FOO=bar');
+    expect(migrated.content).toContain('  DD_ACTION_DOCKER_FOO=bar');
     expect(migrated.envReplacements).toBe(1);
   });
 
   test('trigger env replacement: handles export style', () => {
     const content = `export DD_TRIGGER_SLACK_TOKEN=abc\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain('export DD_ACTION_SLACK_TOKEN=abc');
+    expect(migrated.content).toContain('export DD_NOTIFICATION_SLACK_TOKEN=abc');
     expect(migrated.envReplacements).toBe(1);
   });
 
   test('trigger env replacement: handles quoted list-item style', () => {
-    const content = `  - "DD_TRIGGER_FOO=bar"\n`;
+    const content = `  - "DD_TRIGGER_DOCKER_FOO=bar"\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain('- "DD_ACTION_FOO=bar"');
+    expect(migrated.content).toContain('- "DD_ACTION_DOCKER_FOO=bar"');
     expect(migrated.envReplacements).toBe(1);
   });
 
   test('trigger env replacement: handles YAML map style with colon separator', () => {
-    const content = `  DD_TRIGGER_FOO: bar\n  "DD_TRIGGER_BAZ": qux\n`;
+    const content = `  DD_TRIGGER_DOCKER_FOO: bar\n  "DD_TRIGGER_DOCKER_BAZ": qux\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain('DD_ACTION_FOO: bar');
-    expect(migrated.content).toContain('"DD_ACTION_BAZ": qux');
+    expect(migrated.content).toContain('DD_ACTION_DOCKER_FOO: bar');
+    expect(migrated.content).toContain('"DD_ACTION_DOCKER_BAZ": qux');
     expect(migrated.envReplacements).toBe(2);
   });
 
   test('trigger env replacement: handles single-quoted list-item style', () => {
-    const content = `  - 'DD_TRIGGER_FOO=bar'\n`;
+    const content = `  - 'DD_TRIGGER_DOCKER_FOO=bar'\n`;
     const migrated = migrateLegacyConfigContent(content, 'trigger');
-    expect(migrated.content).toContain("- 'DD_ACTION_FOO=bar'");
+    expect(migrated.content).toContain("- 'DD_ACTION_DOCKER_FOO=bar'");
     expect(migrated.envReplacements).toBe(1);
   });
 
   test('auto mode sums WUD + trigger envReplacements correctly', () => {
     // Both WUD env vars and DD_TRIGGER env vars in same content
-    const content = `WUD_SERVER_PORT=3000\nDD_TRIGGER_FOO=bar\n`;
+    const content = `WUD_SERVER_PORT=3000\nDD_TRIGGER_DOCKER_FOO=bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'auto');
     expect(migrated.content).toContain('DD_SERVER_PORT=3000');
-    expect(migrated.content).toContain('DD_ACTION_FOO=bar');
+    expect(migrated.content).toContain('DD_ACTION_DOCKER_FOO=bar');
     // envReplacements must be sum of both passes (1 + 0 + 1 = 2, watchtower adds 0)
     expect(migrated.envReplacements).toBe(2);
   });
@@ -575,7 +580,7 @@ labels:
   test('auto mode sums WUD + watchtower + trigger envReplacements and labelReplacements', () => {
     const content = [
       'WUD_SERVER_PORT=3000',
-      'DD_TRIGGER_FOO=bar',
+      'DD_TRIGGER_DOCKER_FOO=bar',
       'labels:',
       '  - wud.watch=true',
       '  - com.centurylinklabs.watchtower.enable=true',
@@ -588,7 +593,7 @@ labels:
   });
 
   test('migrateLegacyConfigContent default source is auto (same as explicit auto)', () => {
-    const content = `WUD_SERVER_PORT=3000\nDD_TRIGGER_FOO=bar\n`;
+    const content = `WUD_SERVER_PORT=3000\nDD_TRIGGER_DOCKER_FOO=bar\n`;
     const implicit = migrateLegacyConfigContent(content);
     const explicit = migrateLegacyConfigContent(content, 'auto');
     expect(implicit.content).toBe(explicit.content);
@@ -597,14 +602,14 @@ labels:
   });
 
   test('wud source does not migrate DD_TRIGGER_ vars', () => {
-    const content = `DD_TRIGGER_FOO=bar\n`;
+    const content = `DD_TRIGGER_DOCKER_FOO=bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'wud');
     expect(migrated.content).toBe(content);
     expect(migrated.envReplacements).toBe(0);
   });
 
   test('watchtower source does not migrate WUD_ or DD_TRIGGER_ env vars', () => {
-    const content = `WUD_SERVER_PORT=3000\nDD_TRIGGER_FOO=bar\n`;
+    const content = `WUD_SERVER_PORT=3000\nDD_TRIGGER_DOCKER_FOO=bar\n`;
     const migrated = migrateLegacyConfigContent(content, 'watchtower');
     expect(migrated.content).toBe(content);
     expect(migrated.envReplacements).toBe(0);
@@ -615,6 +620,385 @@ labels:
     const migrated = migrateLegacyConfigContent(content, 'trigger');
     expect(migrated.content).toBe(content);
     expect(migrated.envReplacements).toBe(0);
+  });
+});
+
+describe('WUD 9.x migration contract', () => {
+  const wud = (content: string) => migrateLegacyConfigContent(content, 'wud');
+
+  test.each([
+    ['export WUD_TRIGGER_DOCKER_UP_X=1\n', 'export DD_ACTION_DOCKER_UP_X=1\n'],
+    ['  - WUD_TRIGGER_DOCKER_UP_X=1\n', '  - DD_ACTION_DOCKER_UP_X=1\n'],
+    ['  - "WUD_TRIGGER_DOCKER_UP_X=1"\n', '  - "DD_ACTION_DOCKER_UP_X=1"\n'],
+    ['WUD_TRIGGER_DOCKER_UP_X=1\n', 'DD_ACTION_DOCKER_UP_X=1\n'],
+    ['  "WUD_TRIGGER_DOCKER_UP_X": "1"\n', '  "DD_ACTION_DOCKER_UP_X": "1"\n'],
+    ['  WUD_TRIGGER_DOCKER_UP_X: 1\n', '  DD_ACTION_DOCKER_UP_X: 1\n'],
+    ['export WUD_TRIGGER_SLACK_N_URL=u\n', 'export DD_NOTIFICATION_SLACK_N_URL=u\n'],
+    ['  - WUD_TRIGGER_SLACK_N_URL=u\n', '  - DD_NOTIFICATION_SLACK_N_URL=u\n'],
+    ["  - 'WUD_TRIGGER_SLACK_N_URL=u'\n", "  - 'DD_NOTIFICATION_SLACK_N_URL=u'\n"],
+    ['WUD_TRIGGER_SLACK_N_URL=u\n', 'DD_NOTIFICATION_SLACK_N_URL=u\n'],
+    ['  WUD_TRIGGER_SLACK_N_URL: u\n', '  DD_NOTIFICATION_SLACK_N_URL: u\n'],
+  ])('wud trigger env line %j', (input, expected) => {
+    const migrated = wud(input);
+    expect(migrated.content).toBe(expected);
+    expect(migrated.envReplacements).toBe(1);
+  });
+
+  test('applies the WUD trigger type renames before classifying', () => {
+    const migrated = wud('WUD_TRIGGER_GITHUBACTIONS_CI_TOKEN=a\nWUD_TRIGGER_GITLABCI_CI_URL=b\n');
+    expect(migrated.content).toBe(
+      'DD_NOTIFICATION_GITHUBDISPATCH_CI_TOKEN=a\nDD_NOTIFICATION_GITLABPIPELINE_CI_URL=b\n',
+    );
+    expect(migrated.envReplacements).toBe(2);
+  });
+
+  test('applies the same renames and split in the trigger pass', () => {
+    const migrated = migrateLegacyConfigContent(
+      'DD_TRIGGER_GITHUBACTIONS_CI_X=a\nDD_TRIGGER_SLACK_NOTIFY_URL=u\nDD_TRIGGER_COMMAND_RUN_CMD=c\n',
+      'trigger',
+    );
+    expect(migrated.content).toBe(
+      'DD_NOTIFICATION_GITHUBDISPATCH_CI_X=a\nDD_NOTIFICATION_SLACK_NOTIFY_URL=u\nDD_ACTION_COMMAND_RUN_CMD=c\n',
+    );
+    expect(migrated.envReplacements).toBe(3);
+  });
+
+  test('a trigger line with a single segment follows the startup rejection mapping', () => {
+    const migrated = migrateLegacyConfigContent(
+      'DD_TRIGGER_FOO=1\nDD_TRIGGER_DOCKER=1\n',
+      'trigger',
+    );
+    expect(migrated.content).toBe('DD_NOTIFICATION_FOO=1\nDD_ACTION_DOCKER=1\n');
+  });
+
+  test('renames the four WUD OIDC options, including __FILE variants', () => {
+    const migrated = wud(
+      [
+        'WUD_AUTH_OIDC_SSO_RWGROUP=a',
+        'WUD_AUTH_OIDC_SSO_ROGROUP=b',
+        'WUD_AUTH_OIDC_SSO_GROUPSCLAIM=c',
+        'WUD_AUTH_OIDC_SSO_IDTOKENSIGNEDRESPONSEALG=d',
+        'WUD_AUTH_OIDC_SSO_RWGROUP__FILE=/run/secrets/a',
+        '',
+      ].join('\n'),
+    );
+    expect(migrated.content).toBe(
+      [
+        'DD_AUTH_OIDC_SSO_OPERATORGROUP=a',
+        'DD_AUTH_OIDC_SSO_VIEWERGROUP=b',
+        'DD_AUTH_OIDC_SSO_GROUPCLAIM=c',
+        'DD_AUTH_OIDC_SSO_IDTOKENSIGNEDALG=d',
+        'DD_AUTH_OIDC_SSO_OPERATORGROUP__FILE=/run/secrets/a',
+        '',
+      ].join('\n'),
+    );
+    expect(migrated.envReplacements).toBe(5);
+  });
+
+  test('OIDC renames match only the final segment, so a provider named like a key is untouched', () => {
+    const migrated = wud(
+      'WUD_AUTH_OIDC_ROGROUP_CLIENTID=x\nWUD_AUTH_OIDC_ROGROUP_ROGROUP=y\nWUD_AUTH_OIDC_RWGROUP=z\n',
+    );
+    expect(migrated.content).toBe(
+      'DD_AUTH_OIDC_ROGROUP_CLIENTID=x\nDD_AUTH_OIDC_ROGROUP_VIEWERGROUP=y\nDD_AUTH_OIDC_RWGROUP=z\n',
+    );
+  });
+
+  test('names with no Drydock target keep the plain prefix swap', () => {
+    const migrated = wud('WUD_AUTH_ADMIN_USER=a\nWUD_WATCHER_LOCAL_PATHMAPPING_X=b\n');
+    expect(migrated.content).toBe('DD_AUTH_ADMIN_USER=a\nDD_WATCHER_LOCAL_PATHMAPPING_X=b\n');
+  });
+
+  test.each(['trigger', 'wud', 'auto'] as const)(
+    'reports a scoped label collision and preserves the input file in %s mode',
+    (source) => {
+      withTempDir((cwd) => {
+        const legacy = source === 'trigger' ? 'dd' : 'wud';
+        const file = path.join(cwd, 'compose.yaml');
+        const input = [
+          'labels:',
+          `  ${legacy}.trigger.include: docker.local,slack.ops`,
+          '  "dd.notification.include": smtp.mail',
+        ].join('\n');
+        fs.writeFileSync(file, input);
+        const { io, err } = createIoCollector();
+        const result = runConfigMigrateCommandIfRequested(
+          ['config', 'migrate', '--source', source, '--file', 'compose.yaml'],
+          { cwd, io },
+        );
+        expect(result).toBe(1);
+        expect(err.join('\n')).toContain('dd.notification.include');
+        expect(fs.readFileSync(file, 'utf8')).toBe(input);
+      });
+    },
+  );
+
+  test.each(['"dd.notification.include=smtp.mail"', '*notify'])(
+    'reports duplicate destinations in a Compose labels list before writing (%s)',
+    (existing) => {
+      withTempDir((cwd) => {
+        const file = path.join(cwd, 'compose.yaml');
+        const input = [
+          'x-notify: &notify dd.notification.include=smtp.mail',
+          'labels:',
+          '  - dd.trigger.include=docker.local,slack.ops',
+          `  - ${existing}`,
+        ].join('\n');
+        fs.writeFileSync(file, input);
+        const { io, err } = createIoCollector();
+        expect(runConfigMigrateCommandIfRequested(['config', 'migrate'], { cwd, io })).toBe(1);
+        expect(err.join('\n')).toContain('dd.notification.include');
+        expect(fs.readFileSync(file, 'utf8')).toBe(input);
+      });
+    },
+  );
+
+  test('checks each labels list independently and ignores other Compose lists', () => {
+    const input = [
+      'x-label: &maintainer com.example.maintainer=ops',
+      'services:',
+      '  first:',
+      '    labels: ["dd.notification.include=smtp.mail"]',
+      '  second:',
+      '    labels:',
+      '      - *maintainer',
+      '      - 123',
+      '      - dd.trigger.include=slack.ops',
+      '    command: ["dd.notification.include=a", "dd.notification.include=b"]',
+    ].join('\n');
+    expect(migrateLegacyConfigContent(input).content).toBe(
+      input.replace('dd.trigger.include', 'dd.notification.include'),
+    );
+  });
+
+  test('allows the same scoped label in different mappings', () => {
+    const input = [
+      'services:',
+      '  first:',
+      '    labels:',
+      '      dd.notification.include: smtp.mail',
+      '  second:',
+      '    labels:',
+      '      dd.trigger.include: slack.ops',
+    ].join('\n');
+    expect(migrateLegacyConfigContent(input, 'trigger').content).toBe(
+      input.replace('dd.trigger.include', 'dd.notification.include'),
+    );
+  });
+
+  test('splits a mixed include value into two label lines keeping indent, marker and quoting', () => {
+    const migrated = wud(
+      '    labels:\n      - wud.trigger.include=docker.update:major,slack.notify:minor,gitlabci.build\n',
+    );
+    expect(migrated.content).toBe(
+      '    labels:\n      - dd.action.include=docker.update:major\n      - dd.notification.include=slack.notify:minor,gitlabpipeline.build\n',
+    );
+    expect(migrated.labelReplacements).toBe(1);
+  });
+
+  test.each([
+    [
+      '  - "wud.trigger.include=docker.up,slack.n"\n',
+      '  - "dd.action.include=docker.up"\n  - "dd.notification.include=slack.n"\n',
+    ],
+    [
+      '  wud.trigger.exclude: "docker.up, slack.n:minor"\n',
+      '  dd.action.exclude: "docker.up"\n  dd.notification.exclude: "slack.n:minor"\n',
+    ],
+    [
+      '  "wud.trigger.include": docker.up,smtp.n\n',
+      '  "dd.action.include": docker.up\n  "dd.notification.include": smtp.n\n',
+    ],
+    [
+      'docker run --label wud.trigger.include=docker.up,slack.n img\n',
+      'docker run --label dd.action.include=docker.up --label dd.notification.include=slack.n img\n',
+    ],
+    [
+      'docker run -l "wud.trigger.include=docker.up,slack.n" img\n',
+      'docker run -l "dd.action.include=docker.up" -l "dd.notification.include=slack.n" img\n',
+    ],
+  ])('splits label line %j', (input, expected) => {
+    const migrated = wud(input);
+    expect(migrated.content).toBe(expected);
+    expect(migrated.labelReplacements).toBe(1);
+  });
+
+  test.each([
+    ['wud', 'wud'],
+    ['auto', 'wud'],
+  ])('migrates every trigger label on one line (%s)', (_name, tag) => {
+    const run = tag === 'wud' ? wud : (c: string) => migrateLegacyConfigContent(c, 'auto');
+    const input =
+      'docker run --label wud.trigger.include=slack.n --label wud.trigger.exclude=docker.up img\n' +
+      '  labels: {wud.trigger.include: "slack.n", wud.trigger.exclude: "docker.up"}\n';
+    const migrated = run(input);
+    expect(migrated.content).not.toMatch(/\.trigger\.(include|exclude)/);
+    expect(migrated.content).toContain(
+      'docker run --label dd.notification.include=slack.n --label dd.action.exclude=docker.up img',
+    );
+    expect(migrated.labelReplacements).toBe(4);
+    expect(run(migrated.content).content).toBe(migrated.content);
+  });
+
+  test('migrates every dd.trigger label on one line in the trigger pass', () => {
+    const migrated = migrateLegacyConfigContent(
+      'docker run --label dd.trigger.include=slack.n --label dd.trigger.exclude=docker.up img\n',
+      'trigger',
+    );
+    expect(migrated.content).toBe(
+      'docker run --label dd.notification.include=slack.n --label dd.action.exclude=docker.up img\n',
+    );
+  });
+
+  test.each([
+    [
+      'docker run --label "wud.trigger.include=docker.a, slack.b" img\n',
+      'docker run --label "dd.action.include=docker.a" --label "dd.notification.include=slack.b" img\n',
+    ],
+    [
+      "docker run -l 'wud.trigger.exclude=docker.a, slack.b' img\n",
+      "docker run -l 'dd.action.exclude=docker.a' -l 'dd.notification.exclude=slack.b' img\n",
+    ],
+    [
+      'docker run --label "wud.trigger.include=docker.a, slack.b img\n',
+      'docker run --label "dd.action.include=docker.a, slack.b img\n',
+    ],
+  ])('a quoted flag value with spaces keeps its entries: %j', (input, expected) => {
+    expect(wud(input).content).toBe(expected);
+  });
+
+  test('an agent-qualified trigger id is classified on its provider segment', () => {
+    const migrated = migrateLegacyConfigContent(
+      '  - dd.trigger.exclude=agent1.docker.local,agent1.slack.ops,gitlabci.build\n',
+      'trigger',
+    );
+    expect(migrated.content).toBe(
+      '  - dd.action.exclude=agent1.docker.local\n  - dd.notification.exclude=agent1.slack.ops,gitlabpipeline.build\n',
+    );
+  });
+
+  test('emits only the non-empty category (an empty include label is the same as unset)', () => {
+    const migrated = wud('  - wud.trigger.include=slack.n:major\n');
+    expect(migrated.content).toBe('  - dd.notification.include=slack.n:major\n');
+  });
+
+  test('a bare trigger name is copied to both labels and thresholds are kept', () => {
+    const migrated = wud('  - wud.trigger.include=update,docker.up:patch\n');
+    expect(migrated.content).toBe(
+      '  - dd.action.include=update,docker.up:patch\n  - dd.notification.include=update\n',
+    );
+  });
+
+  test.each([
+    '  - wud.trigger.include=${TRIGGERS}\n',
+    '  wud.trigger.include: >\n',
+    '  - wud.trigger.include=\n',
+    '  - wud.trigger.include\n',
+    '  wud.trigger.include: "slack.n\'\n',
+    '  - wud.trigger.include=slack.n"\n',
+  ])('an unreadable value falls back to dd.action with the value unchanged: %j', (input) => {
+    const migrated = wud(input);
+    expect(migrated.content).toBe(input.replace('wud.trigger.', 'dd.action.'));
+    expect(migrated.labelReplacements).toBe(1);
+  });
+
+  test('a label that is not at a list/map/flag position falls back to dd.action', () => {
+    const migrated = wud('  labels: { wud.trigger.include: "slack.n" }\n');
+    expect(migrated.content).toBe('  labels: { dd.action.include: "slack.n" }\n');
+  });
+
+  test('dd.trigger labels in the trigger pass split the same way', () => {
+    const migrated = migrateLegacyConfigContent(
+      '  - dd.trigger.exclude=docker.up,slack.n\n',
+      'trigger',
+    );
+    expect(migrated.content).toBe(
+      '  - dd.action.exclude=docker.up\n  - dd.notification.exclude=slack.n\n',
+    );
+  });
+
+  test('never emits DD_TRIGGER_ or *.trigger.* for a WUD 9.x fixture, and a second run is a no-op', () => {
+    const fixture = [
+      'WUD_SERVER_PORT=3000',
+      'WUD_TRIGGER_DOCKER_LOCAL_PRUNE=true',
+      'WUD_TRIGGER_DOCKERCOMPOSE_STACK_FILE=/c.yml',
+      'WUD_TRIGGER_SLACK_OPS_URL=https://x',
+      'WUD_TRIGGER_GITHUBACTIONS_CI_REPO=a/b',
+      'WUD_TRIGGER_GITLABCI_CI_URL=https://g',
+      'WUD_TRIGGER_HOMEASSISTANT_HA_URL=http://ha',
+      'WUD_AUTH_OIDC_SSO_RWGROUP=admins',
+      'services:',
+      '  app:',
+      '    environment:',
+      '      WUD_TRIGGER_SMTP_MAIL_HOST: smtp',
+      '      - WUD_TRIGGER_COMMAND_RUN_CMD=ls',
+      '    labels:',
+      '      - wud.watch=true',
+      '      - wud.trigger.include=docker.local:major,slack.ops,mqtt.broker',
+      '      - wud.trigger.exclude=smtp.mail',
+      '',
+    ].join('\n');
+
+    for (const source of ['wud', 'auto'] as const) {
+      const first = migrateLegacyConfigContent(fixture, source);
+      expect(first.content).not.toMatch(/DD_TRIGGER_/);
+      expect(first.content).not.toMatch(/\.trigger\.(include|exclude)/);
+      expect(first.content).not.toMatch(/WUD_TRIGGER_/);
+      const second = migrateLegacyConfigContent(first.content, source);
+      expect(second.content).toBe(first.content);
+      expect(second.envReplacements).toBe(0);
+      expect(second.labelReplacements).toBe(0);
+    }
+    const trigger = migrateLegacyConfigContent(migrateLegacyConfigContent(fixture, 'wud').content);
+    expect(trigger.envReplacements).toBe(0);
+  });
+
+  test('classifier agrees with the startup rejection mapping for every provider directory', async () => {
+    const providersDir = path.join(__dirname, '..', 'triggers', 'providers');
+    const types = fs
+      .readdirSync(providersDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+    expect(types.length).toBeGreaterThan(10);
+
+    const previous = { ...process.env };
+    try {
+      for (const key of Object.keys(process.env)) {
+        if (key.startsWith('DD_')) {
+          delete process.env[key];
+        }
+      }
+      for (const type of types) {
+        process.env[`DD_TRIGGER_${type.toUpperCase()}_NAME_OPT`] = 'x';
+      }
+      vi.resetModules();
+      const configuration = await import('./index.js');
+      let message = '';
+      try {
+        configuration.getTriggerConfigurations();
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      for (const type of types) {
+        const legacyKey = `DD_TRIGGER_${type.toUpperCase()}_NAME_OPT`;
+        const startupLine = message.split('\n').find((line) => line.includes(`${legacyKey} →`));
+        expect(startupLine, legacyKey).toBeDefined();
+        const startupTarget = startupLine?.split('→')[1].trim();
+        const migrated = migrateLegacyConfigContent(`${legacyKey}=x\n`, 'trigger');
+        expect(migrated.content.trim().split('=')[0]).toBe(startupTarget);
+        expect(startupTarget?.startsWith('DD_ACTION_')).toBe(
+          getTriggerCategoryForType(type) === 'action',
+        );
+      }
+    } finally {
+      for (const key of Object.keys(process.env)) {
+        if (!(key in previous)) {
+          delete process.env[key];
+        }
+      }
+      Object.assign(process.env, previous);
+      vi.resetModules();
+    }
   });
 });
 
@@ -998,8 +1382,8 @@ describe('runConfigMigrateCommandIfRequested', () => {
 
       const migrated = fs.readFileSync(composePath, 'utf-8');
       expect(result).toBe(0);
-      expect(migrated).toContain('DD_ACTION_SLACK_NOTIFY_URL: https://hooks.example.com');
-      expect(migrated).toContain('dd.action.include=slack.notify:major');
+      expect(migrated).toContain('DD_NOTIFICATION_SLACK_NOTIFY_URL: https://hooks.example.com');
+      expect(migrated).toContain('dd.notification.include=slack.notify:major');
       expect(collector.out.join('\n')).toContain('UPDATED');
     });
   });
