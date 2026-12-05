@@ -225,6 +225,9 @@ const TRIGGER_LABEL_VALUE_PATTERN = /^(["']?)([^"'$\\{}[\]>|]*?)(["']?)(\s*(?:\\
 const INLINE_TRIGGER_LABEL_VALUE_PATTERN = /^(["']?)([^"'$\\{}[\]>|\s]*)(["']?)(\s.*|)$/;
 const STRUCTURAL_LABEL_PREFIX_PATTERN = /^\s*(?:-\s*)?["']?$/;
 const INLINE_LABEL_FLAG_PATTERN = /(--label(?:=|\s+)|-l\s+)(["']?)$/;
+// Match quoted spans before looking for a YAML or shell comment separator in the prefix.
+const TRIGGER_LABEL_PREFIX_SPANS =
+  /(?:^|\s)#|(?<!\w)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:''|[^'])*(?:'|$))/gu;
 
 interface TriggerLabelEntries {
   action: string[];
@@ -284,7 +287,9 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd') {
       separator: string | undefined,
       rest: string,
     ) => {
-      if (prefix.trimStart().startsWith('#')) {
+      if (
+        prefix.match(TRIGGER_LABEL_PREFIX_SPANS)?.some((span) => span.trimStart().startsWith('#'))
+      ) {
         return full;
       }
       labelReplacements += 1;

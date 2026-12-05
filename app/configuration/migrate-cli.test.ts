@@ -957,6 +957,18 @@ describe('WUD 9.x migration contract', () => {
     expect(migrated.content).toContain('dd.notification.include=slack.ops');
   });
 
+  test('comments after an active value are left alone even when that value contains a hash', () => {
+    const input = [
+      'image: "registry.example/image # sample" # dd.trigger.include=${TRIGGERS}',
+      'labels:',
+      '  dd.trigger.include: "docker.local" # dd.trigger.exclude=sample',
+      '',
+    ].join('\n');
+    const migrated = migrateLegacyConfigContent(input, 'trigger');
+    expect(migrated.content).toBe(input.replace('  dd.trigger.include:', '  dd.action.include:'));
+    expect(migrated.hasUnclassifiedTriggerLabels).toBe(false);
+  });
+
   test('dd.trigger labels in the trigger pass split the same way', () => {
     const migrated = migrateLegacyConfigContent(
       '  - dd.trigger.exclude=docker.up,slack.n\n',
