@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { isAlias, isScalar, isSeq, parseAllDocuments, visit } from 'yaml';
 import { resolveConfiguredPathWithinBase } from '../runtime/paths.js';
 import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
+import { migrateWatchtowerConfigContent } from './migrate-watchtower.js';
 
 const DEFAULT_CONFIG_CANDIDATES = [
   '.env',
@@ -38,8 +39,6 @@ const LEGACY_LABEL_MAPPINGS = [
   ['wud.display.picture', 'dd.display.picture'],
 ] as const;
 
-const WATCHTOWER_LABEL_MAPPINGS = [['com.centurylinklabs.watchtower.enable', 'dd.watch']] as const;
-
 const SUPPORTED_MIGRATION_SOURCES = ['auto', 'wud', 'watchtower', 'trigger'] as const;
 type MigrationSource = (typeof SUPPORTED_MIGRATION_SOURCES)[number];
 
@@ -64,6 +63,12 @@ interface MigrationResult {
   content: string;
   envReplacements: number;
   labelReplacements: number;
+  /** Plain-sentence report lines, e.g. Watchtower labels that have no drydock equal. */
+  notes?: string[];
+  /** How many of the notes need manual work. */
+  manualItems?: number;
+  /** How many Watchtower labels were rewritten. */
+  convertedItems?: number;
 }
 
 interface RunMigrateCliOptions {
@@ -84,13 +89,7 @@ const COMPILED_WUD_LABEL_MAPPINGS = LEGACY_LABEL_MAPPINGS.map(
     [new RegExp(`\\b${escapeForRegExp(legacyLabel)}\\b`, 'g'), newLabel] as const,
 );
 
-const COMPILED_WATCHTOWER_LABEL_MAPPINGS = WATCHTOWER_LABEL_MAPPINGS.map(
-  ([legacyLabel, newLabel]) =>
-    [new RegExp(`\\b${escapeForRegExp(legacyLabel)}\\b`, 'g'), newLabel] as const,
-);
-type CompiledLabelMapping =
-  | (typeof COMPILED_WUD_LABEL_MAPPINGS)[number]
-  | (typeof COMPILED_WATCHTOWER_LABEL_MAPPINGS)[number];
+type CompiledLabelMapping = (typeof COMPILED_WUD_LABEL_MAPPINGS)[number];
 
 function replaceWithCount(
   input: string,
@@ -396,16 +395,6 @@ function migrateWudLegacyConfigContent(content: string): MigrationResult {
   };
 }
 
-function migrateWatchtowerConfigContent(content: string): MigrationResult {
-  const labelReplacementResult = replaceLabelMappings(content, COMPILED_WATCHTOWER_LABEL_MAPPINGS);
-
-  return {
-    content: labelReplacementResult.content,
-    envReplacements: 0,
-    labelReplacements: labelReplacementResult.labelReplacements,
-  };
-}
-
 function migrateLegacyTriggerConfigContent(content: string): MigrationResult {
   const envResult = replaceEnvKeys(content, 'DD_TRIGGER_', toCategorizedTriggerEnvKey);
   const labelResult = migrateTriggerLabels(envResult.content, 'dd');
@@ -451,6 +440,9 @@ export function migrateLegacyConfigContent(
   const triggerResult = migrateLegacyTriggerConfigContent(watchtowerResult.content);
   return {
     content: triggerResult.content,
+    notes: watchtowerResult.notes,
+    manualItems: watchtowerResult.manualItems,
+    convertedItems: watchtowerResult.convertedItems,
     envReplacements:
       wudResult.envReplacements + watchtowerResult.envReplacements + triggerResult.envReplacements,
     labelReplacements:
@@ -470,6 +462,10 @@ function printHelp(io: MigrateCliIo) {
   io.out('  --dry-run       Show what would change without writing files');
   io.out(`  --source <name> Migration source: ${SUPPORTED_MIGRATION_SOURCES.join(', ')}`);
   io.out('  --help          Show this help');
+  io.out('');
+  io.out(
+    'With --source watchtower (or auto), Watchtower labels and WATCHTOWER_* variables that have no drydock equal are left as is and listed as notes.',
+  );
 }
 
 type ParseOptionStepResult = { kind: 'ok'; nextIndex: number } | { kind: 'error'; error: string };
@@ -657,6 +653,9 @@ type MigrationStats = {
   missingFiles: number;
   envReplacements: number;
   labelReplacements: number;
+  reportedItems: number;
+  manualItems: number;
+  convertedItems: number;
 };
 
 function createMigrationStats(): MigrationStats {
@@ -666,6 +665,9 @@ function createMigrationStats(): MigrationStats {
     missingFiles: 0,
     envReplacements: 0,
     labelReplacements: 0,
+    reportedItems: 0,
+    manualItems: 0,
+    convertedItems: 0,
   };
 }
 
@@ -719,6 +721,9 @@ type ProcessCandidateResult =
       updated: boolean;
       envReplacements: number;
       labelReplacements: number;
+      reportedItems: number;
+      manualItems: number;
+      convertedItems: number;
     }
   | { kind: 'error'; error: string };
 
@@ -760,14 +765,27 @@ function processCandidate(
         error: `Failed to migrate "${candidate}": ${formatCliErrorMessage(error)}`,
       };
     }
+    const notes = migrated.notes ?? [];
+    const reportFields = {
+      reportedItems: notes.length,
+      manualItems: migrated.manualItems ?? 0,
+      convertedItems: migrated.convertedItems ?? 0,
+    };
+    const printNotes = () => {
+      for (const note of notes) {
+        io.out(`  NOTE ${candidate}: ${note}`);
+      }
+    };
 
     if (migrated.content === originalContent) {
       io.out(`UNCHANGED ${candidate}`);
+      printNotes();
       return {
         kind: 'processed',
         updated: false,
         envReplacements: migrated.envReplacements,
         labelReplacements: migrated.labelReplacements,
+        ...reportFields,
       };
     }
 
@@ -786,12 +804,14 @@ function processCandidate(
     io.out(
       `${status} ${candidate} (env=${migrated.envReplacements}, labels=${migrated.labelReplacements})`,
     );
+    printNotes();
 
     return {
       kind: 'processed',
       updated: true,
       envReplacements: migrated.envReplacements,
       labelReplacements: migrated.labelReplacements,
+      ...reportFields,
     };
   } finally {
     fs.closeSync(candidateFileDescriptor);
@@ -827,6 +847,9 @@ function processCandidates(
     }
     stats.envReplacements += result.envReplacements;
     stats.labelReplacements += result.labelReplacements;
+    stats.reportedItems += result.reportedItems;
+    stats.manualItems += result.manualItems;
+    stats.convertedItems += result.convertedItems;
   }
 
   return { kind: 'ok', stats };
@@ -848,6 +871,12 @@ function printMigrationSummary(io: MigrateCliIo, stats: MigrationStats, dryRun: 
   io.out(
     `Summary: scanned=${stats.scannedFiles}, updated=${stats.updatedFiles}, missing=${stats.missingFiles}, env_rewrites=${stats.envReplacements}, label_rewrites=${stats.labelReplacements}`,
   );
+  if (stats.reportedItems > 0 || stats.convertedItems > 0) {
+    const noteHint = stats.reportedItems > 0 ? ' (see NOTE lines above)' : '';
+    io.out(
+      `Watchtower report: converted=${stats.convertedItems}, manual=${stats.manualItems}${noteHint}`,
+    );
+  }
   if (dryRun) {
     io.out('Dry-run mode: no files were modified.');
   }

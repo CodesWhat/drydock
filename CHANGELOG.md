@@ -10,6 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Added
 
+- **`config migrate --source watchtower` now converts `com.centurylinklabs.watchtower.depends-on` to `dd.depends_on` and reports everything else.** Labels with no drydock equal (`monitor-only`, `scope`, the `lifecycle.*` hooks and their timeouts, `no-pull`, `stop-signal`) stay untouched, and each one, plus every `WATCHTOWER_*` variable, gets a NOTE line naming what to do by hand. The summary counts converted and manual items, and `--dry-run` prints the same report. There's a new [Migrating from Watchtower](/docs/guides/migrating-from-watchtower) guide with the full label and variable tables.
 - **Settings has a Users tab for admins.** It lists environment and database users with their role, source, status and two-factor state. Admins can create database users, change a role, disable or enable one, reset a password and delete one, and environment users show as read-only. The offline `totp status` and `rebind` commands now count database users, so a database user's factor isn't reported as `ORPHANED`. The roles and authentication docs cover user management, and the Arcane, Dozzle, Portainer and WUD comparison pages list it in their RBAC rows.
 
 ### Fixed
