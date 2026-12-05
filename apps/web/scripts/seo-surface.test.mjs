@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { buildLlmsTxt } from "../src/lib/llms-txt.ts";
@@ -218,7 +218,7 @@ test("roadmap does not claim static-image monitoring shipped and matches the REA
   const v17 = roadmap.find((m) => m.version === "v1.7.0");
   assert.doesNotMatch(v17.items.join(" "), /static-image|Image cleanup/i);
   assert.doesNotMatch(v17.title, /latest stable/i);
-  assert.ok(roadmap.some((m) => m.version === "v1.9.0-rc.5" && m.status === "next"));
+  assert.ok(roadmap.some((m) => m.version === "v1.9.0-rc.6" && m.status === "next"));
   assert.ok(roadmap.some((m) => m.version === "v2.0+"));
   for (const gone of ["v2.1.0", "v2.2.0", "v2.3.0", "v2.4.0", "v3.0.0", "v3.1.0"]) {
     assert.ok(!roadmap.some((m) => m.version === gone), `${gone} is collapsed into v2.0+`);
@@ -237,6 +237,19 @@ test("watchtower page title and lead say alternative and name the fork", () => {
   assert.match(source, /heroTitle: "Watchtower alternative/);
   assert.match(source, /nicholas-fedor\/watchtower/);
   assert.match(source, /v1\.7\.1/);
+});
+
+test("watchtower comparison page links to the migration guide and the guide exists", () => {
+  const source = read("../src/lib/comparison-route-data/watchtower.tsx");
+  assert.match(source, /\/docs\/guides\/migrating-from-watchtower/);
+  assert.ok(
+    existsSync(
+      new URL(
+        "../../../content/docs/current/guides/migrating-from-watchtower/index.mdx",
+        import.meta.url,
+      ),
+    ),
+  );
 });
 
 test("WUD appears only as a competitor: no fork or derived-from wording in the site's own copy", () => {

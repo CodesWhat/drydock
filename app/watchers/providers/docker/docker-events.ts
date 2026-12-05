@@ -252,6 +252,54 @@ export function getDockerEventTimestamp(dockerEvent: unknown): DockerEventTimest
   return undefined;
 }
 
+const DOCKER_SYSTEM_TIME_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:?\d{2})$/;
+
+/**
+ * Parse the daemon clock from a `/info` payload (`SystemTime`, RFC 3339 with 0
+ * to 9 fractional digits and a Z or numeric offset). Returns undefined for
+ * anything else, so a caller can fall back instead of trusting the local clock.
+ */
+export function parseDockerSystemTime(info: unknown): DockerEventTimestamp | undefined {
+  if (!info || typeof info !== 'object') {
+    return undefined;
+  }
+  const { SystemTime: systemTime } = info as { SystemTime?: unknown };
+  if (typeof systemTime !== 'string') {
+    return undefined;
+  }
+  const match = DOCKER_SYSTEM_TIME_PATTERN.exec(systemTime.trim());
+  if (!match) {
+    return undefined;
+  }
+  const [, year, month, day, hour, minute, second, fraction, zone] = match;
+  const parts = [year, month, day, hour, minute, second].map(Number);
+  const [y, mo, d, h, mi, sec] = parts;
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || sec > 59) {
+    return undefined;
+  }
+  const utcMs = Date.UTC(y, mo - 1, d, h, mi, sec);
+  if (Number.isNaN(utcMs) || new Date(utcMs).getUTCDate() !== d) {
+    return undefined;
+  }
+  let offsetMinutes = 0;
+  if (zone !== 'Z') {
+    const digits = zone.replace(':', '');
+    const offsetHours = Number(digits.slice(1, 3));
+    const offsetMins = Number(digits.slice(3, 5));
+    if (offsetHours > 23 || offsetMins > 59) {
+      return undefined;
+    }
+    offsetMinutes = (offsetHours * 60 + offsetMins) * (digits[0] === '-' ? -1 : 1);
+  }
+  const epochSeconds = Math.trunc(utcMs / 1000) - offsetMinutes * 60;
+  if (epochSeconds <= 0) {
+    return undefined;
+  }
+  const nano = BigInt(epochSeconds) * 1_000_000_000n + BigInt((fraction ?? '').padEnd(9, '0'));
+  return { nano, seconds: epochSeconds };
+}
+
 /**
  * The `since` value for a reconnect: seconds, with the nanosecond fraction as a
  * string when `timeNano` is known. Docker treats `since` as inclusive.

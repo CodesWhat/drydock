@@ -28,6 +28,7 @@
         "read": "Đọc mọi thứ",
         "containersWatch": "Kiểm tra cập nhật cho container",
         "containersUpdate": "Cập nhật và khôi phục container",
+        "containersControl": "Khởi động, dừng và khởi động lại container",
         "triggersTest": "Gửi thông báo thử nghiệm",
         "admin": "Toàn quyền quản trị",
         "apiKeysManage": "Quản lý khóa API"

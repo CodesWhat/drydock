@@ -56,7 +56,8 @@ export type ResolveCosignPolicyParams = {
   policy: CosignPolicySettings;
 };
 
-function isCosignLabelKey(key: string): boolean {
+/** True for the bare `dd.security.cosign` label and every `dd.security.cosign.*` child. */
+export function isCosignLabelKey(key: string): boolean {
   return key === COSIGN_LABEL || key.startsWith(`${COSIGN_LABEL}.`);
 }
 
@@ -118,6 +119,10 @@ async function readTrustedLabels(
 
 function getLabelValue(labels: Record<string, string>, key: string): string {
   return (labels[key] ?? '').trim();
+}
+
+export function findCosignTrustLabel(labels: Record<string, string>) {
+  return COSIGN_TRUST_LABELS.find((key) => getLabelValue(labels, key) !== '');
 }
 
 function validateLabelValue(key: string, value: string): string | undefined {
@@ -216,9 +221,7 @@ export async function resolveCosignPolicy(
   // must never loosen the policy: the operator asked for a specific identity,
   // issuer or key, so refuse rather than fall back to the global or unconfigured
   // behaviour. A lone dd.security.cosign=off is ignored, which is the stricter outcome.
-  const discardedTrustLabel = COSIGN_TRUST_LABELS.find(
-    (key) => getLabelValue(unattributable, key) !== '',
-  );
+  const discardedTrustLabel = findCosignTrustLabel(unattributable);
   if (discardedTrustLabel) {
     return fail(
       `${COSIGN_LABEL}* labels could not be attributed because the image could not be inspected`,

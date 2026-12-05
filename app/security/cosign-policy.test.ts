@@ -10,6 +10,7 @@ import {
   COSIGN_LABEL,
   type CosignPolicySettings,
   hasCosignLabels,
+  isCosignLabelKey,
   resolveCosignPolicy,
 } from './cosign-policy.js';
 
@@ -58,6 +59,16 @@ function run(
   });
   return { promise, readImageLabels };
 }
+
+describe('isCosignLabelKey', () => {
+  test('matches the bare label and its children only', () => {
+    expect(isCosignLabelKey('dd.security.cosign')).toBe(true);
+    expect(isCosignLabelKey('dd.security.cosign.identity-regexp')).toBe(true);
+    expect(isCosignLabelKey('dd.security.cosign.key')).toBe(true);
+    expect(isCosignLabelKey('dd.security.cosignx')).toBe(false);
+    expect(isCosignLabelKey('dd.security.gate')).toBe(false);
+  });
+});
 
 describe('hasCosignLabels', () => {
   test('detects the bare label and every dotted label', () => {

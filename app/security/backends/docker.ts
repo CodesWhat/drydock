@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path';
-import { PassThrough, Writable } from 'node:stream';
+import { Writable } from 'node:stream';
+import { ddWatch } from '../../watchers/providers/docker/label.js';
 import { getAbortReason } from '../abort.js';
 
 const DEFAULT_MEMORY_BYTES = 1024 * 1024 * 1024;
@@ -66,8 +67,6 @@ interface DockerScannerStream {
   once?: (event: string, listener: (...args: unknown[]) => void) => unknown;
 }
 
-type DockerScannerLogsSource = DockerScannerStream | Buffer;
-
 interface DockerScannerContainer {
   attach: (options: {
     stream: boolean;
@@ -77,8 +76,9 @@ interface DockerScannerContainer {
   logs: (options: {
     stdout: boolean;
     stderr: boolean;
-    follow: false;
-  }) => Promise<DockerScannerLogsSource>;
+    follow: true;
+    abortSignal: AbortSignal;
+  }) => Promise<DockerScannerStream>;
   start: () => Promise<unknown>;
   wait: () => Promise<{ StatusCode?: number }>;
   stop: (options: { t: number }) => Promise<unknown>;
@@ -294,6 +294,7 @@ function buildContainerConfiguration(
   return {
     Image: options.image,
     Cmd: [...options.args],
+    Labels: { [ddWatch]: 'false' },
     Env: Object.entries(options.env ?? {}).map(([name, value]) => `${name}=${value}`),
     AttachStdout: true,
     AttachStderr: true,
@@ -433,16 +434,16 @@ async function readWorkerLogs(
   client: DockerScannerClient,
   container: DockerScannerContainer,
   maxOutputBytes: number,
+  signal: AbortSignal,
 ): Promise<{ stdout: string; stderr: string }> {
-  const raw = await container.logs({ stdout: true, stderr: true, follow: false });
-  let source: DockerScannerStream;
-  if (Buffer.isBuffer(raw)) {
-    const passThrough = new PassThrough();
-    passThrough.end(raw);
-    source = passThrough;
-  } else {
-    source = raw;
-  }
+  // Dockerode buffers the whole response for follow:false. The worker has already
+  // exited, so follow:true streams the saved logs and ends at EOF.
+  const source = await container.logs({
+    stdout: true,
+    stderr: true,
+    follow: true,
+    abortSignal: signal,
+  });
   const completion = createStreamCompletion(source);
   const collectors = createOutputCollectors(maxOutputBytes);
   void completion.failed.catch(() => undefined);
@@ -681,13 +682,14 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
       if (!Number.isInteger(exitCode)) {
         throw new Error('Scanner worker returned an invalid exit status');
       }
-      let stdout = collectors.stdoutText();
-      let stderr = collectors.stderrText();
+      let stdout: string;
+      let stderr: string;
+      const logsRequest = new AbortController();
       // The attach stream can be cut mid-scan by a proxy in front of the Docker API while the
       // container keeps running, so the logs are the authoritative copy of the output.
       try {
         ({ stdout, stderr } = await Promise.race([
-          readWorkerLogs(options.client, container, runOptions.maxOutputBytes),
+          readWorkerLogs(options.client, container, runOptions.maxOutputBytes, logsRequest.signal),
           timeout.promise,
           cancellation.promise,
         ]));
@@ -699,11 +701,15 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
         ) {
           throw logsError;
         }
+        stdout = collectors.stdoutText();
+        stderr = collectors.stderrText();
         if (streamClosedBeforeExit && exitCode === 0 && !isCompleteJsonOutput(stdout)) {
           throw new Error(
             'Scanner worker attach stream closed before the scanner exited and its logs could not be read; a socket proxy in front of the Docker API may have cut the connection',
           );
         }
+      } finally {
+        logsRequest.abort();
       }
       if (exitCode !== 0) {
         // Inspect before the finally block removes the container, so OOMKilled is still readable.

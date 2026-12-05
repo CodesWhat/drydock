@@ -35,11 +35,12 @@ describe('api-key service', () => {
   });
   afterEach(() => vi.resetAllMocks());
 
-  it('exposes the six scopes the API enforces', () => {
+  it('exposes the seven scopes the API enforces', () => {
     expect([...API_SCOPES]).toStrictEqual([
       'read',
       'containers:watch',
       'containers:update',
+      'containers:control',
       'triggers:test',
       'admin',
       'api-keys:manage',

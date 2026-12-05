@@ -647,6 +647,7 @@ const routes = [
   "/docs/v1.9/deprecations",
   "/docs/v1.9/faq",
   "/docs/v1.9/getting-started",
+  "/docs/v1.9/guides/migrating-from-watchtower",
   "/docs/v1.9/guides/one-shot-scan",
   "/docs/v1.9/guides/security",
   "/docs/v1.9/guides/translations",

@@ -11,13 +11,25 @@ import { isActionProvider } from '../services/action-editor';
 import { useBreakpoints } from '../composables/useBreakpoints';
 import { useSearchFromQuery } from '../composables/useSearchFromQuery';
 import { useViewMode } from '../preferences/useViewMode';
-import { getAllTriggers, getTrigger, runTrigger, getTriggerTypeBadge } from '../services/trigger';
+import { can, useCan } from '../composables/useCan';
+import {
+  getAllTriggers,
+  getTrigger,
+  getTriggerTestScope,
+  getTriggerTypeBadge,
+  runTrigger,
+} from '../services/trigger';
 import { isNotificationProvider, type NotificationIdentity } from '../services/notification-editor';
 import type { ApiComponentResponse } from '../types/api';
 import { isDryRunActionTrigger } from './containers/useContainerTriggers';
 
 const { t } = useI18n();
 const { isMobile } = useBreakpoints();
+const { isAdmin } = useCan();
+
+function canTestTrigger(type: unknown): boolean {
+  return can(getTriggerTestScope(String(type)));
+}
 type TriggerRow = ReturnType<typeof mapTrigger>;
 
 const selectedTrigger = ref<TriggerRow | null>(null);
@@ -298,6 +310,7 @@ onMounted(async () => {
       </template>
       <template #actions="{ row }">
         <AppIconButton
+          v-if="canTestTrigger(row.type)"
           :icon="testingTrigger === row.id ? 'pending' : testResult?.id === row.id ? (testResult.success ? 'check' : 'xmark') : 'play'"
           size="toolbar"
           variant="plain"
@@ -345,6 +358,7 @@ onMounted(async () => {
           <div class="px-4 py-2.5 flex items-center justify-end mt-auto"
                :style="{ backgroundColor: 'var(--dd-bg-elevated)' }">
             <AppIconButton
+              v-if="canTestTrigger(row.type)"
               :icon="testingTrigger === row.id ? 'pending' : testResult?.id === row.id ? (testResult.success ? 'check' : 'xmark') : 'play'"
               size="sm"
               variant="plain"
@@ -403,16 +417,16 @@ onMounted(async () => {
               <div class="mt-0.5">{{ t('triggersView.dryRun.tooltip') }}</div>
             </div>
 
-            <NotificationPolicyEditor v-if="detailOpen && isNotificationProvider(String(selectedTrigger.type))" :trigger="{ id: String(selectedTrigger.id), type: String(selectedTrigger.type), name: String(selectedTrigger.name), agent: selectedTrigger.agent as string | undefined }" @saved="refreshSavedTrigger" />
+            <NotificationPolicyEditor v-if="isAdmin && detailOpen && isNotificationProvider(String(selectedTrigger.type))" :trigger="{ id: String(selectedTrigger.id), type: String(selectedTrigger.type), name: String(selectedTrigger.name), agent: selectedTrigger.agent as string | undefined }" @saved="refreshSavedTrigger" />
             <TriggerSkipsPanel v-if="detailOpen && isNotificationProvider(String(selectedTrigger.type))" :trigger="{ type: String(selectedTrigger.type), name: String(selectedTrigger.name), agent: selectedTrigger.agent as string | undefined }" />
-            <ActionPolicyEditor v-if="detailOpen && isActionProvider(selectedTrigger.type)" :action="{ id: selectedTrigger.id, type: selectedTrigger.type, name: selectedTrigger.name, agent: selectedTrigger.agent }" @saved="refreshSavedTrigger" />
+            <ActionPolicyEditor v-if="isAdmin && detailOpen && isActionProvider(selectedTrigger.type)" :action="{ id: selectedTrigger.id, type: selectedTrigger.type, name: selectedTrigger.name, agent: selectedTrigger.agent }" @saved="refreshSavedTrigger" />
             <DetailField v-for="(val, key) in selectedTrigger.config" :key="key" :label="String(key)" mono>{{ val }}</DetailField>
             <div v-if="Object.keys(selectedTrigger.config).length === 0">
               <div class="text-2xs-plus dd-text-muted">{{ t('triggersView.detail.noConfig') }}</div>
             </div>
 
             <!-- Test trigger button -->
-            <div class="pt-2" :style="{ borderTop: '1px solid var(--dd-border)' }">
+            <div v-if="canTestTrigger(selectedTrigger.type)" class="pt-2" :style="{ borderTop: '1px solid var(--dd-border)' }">
               <AppButton size="none" variant="plain" weight="none" class="inline-flex items-center gap-1.5 px-3 py-1.5 dd-rounded text-2xs-plus font-bold tracking-wide transition-[color,background-color,border-color,opacity,transform,box-shadow]"
                       :style="{ background: testResult?.id === selectedTrigger.id
                         ? (testResult.success ? 'var(--dd-success)' : 'var(--dd-danger)')

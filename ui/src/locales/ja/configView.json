@@ -28,6 +28,7 @@
         "read": "すべて読み取り",
         "containersWatch": "コンテナの更新を確認",
         "containersUpdate": "コンテナの更新とロールバック",
+        "containersControl": "コンテナーの起動、停止、再起動",
         "triggersTest": "テスト通知を送信",
         "admin": "フル管理権限",
         "apiKeysManage": "APIキーの管理"

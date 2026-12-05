@@ -1,0 +1,76 @@
+{
+  "usersTab": {
+    "tab": "Kullanıcılar",
+    "title": "Kullanıcılar",
+    "description": "Bu Drydock örneğinin oturum açma hesapları. Yöneticiler Drydock içinde saklanan hesapları buradan yönetir.",
+    "createButton": "Kullanıcı oluştur",
+    "loading": "Kullanıcılar yükleniyor...",
+    "empty": "Henüz kullanıcı yok",
+    "environmentHint": "Ortam kullanıcıları DD_AUTH_BASIC_* değişkenleriyle yönetilir ve yalnızca orada değiştirilebilir.",
+    "columns": {
+      "username": "Kullanıcı adı",
+      "role": "Rol",
+      "source": "Kaynak",
+      "status": "Durum",
+      "twoFactor": "2FA"
+    },
+    "roles": {
+      "viewer": "Görüntüleyici",
+      "operator": "Operatör",
+      "admin": "Yönetici"
+    },
+    "source": {
+      "database": "Veritabanı",
+      "environment": "Ortam"
+    },
+    "status": {
+      "active": "Etkin",
+      "disabled": "Devre dışı"
+    },
+    "twoFactor": {
+      "on": "Açık",
+      "off": "Kapalı"
+    },
+    "shadowed": "Gölgelenmiş",
+    "shadowedTitle": "Aynı ada sahip bir ortam kullanıcısı öncelikli olduğu için bu hesap oturum açamaz.",
+    "actions": {
+      "disable": "Devre dışı bırak",
+      "enable": "Etkinleştir",
+      "resetPassword": "Parolayı sıfırla",
+      "delete": "Sil"
+    },
+    "roleSelectLabel": "{name} için rol",
+    "form": {
+      "title": "Yeni kullanıcı",
+      "username": "Kullanıcı adı",
+      "usernameHint": "1 ile 64 karakter: harfler (A-Z, a-z), rakamlar ve . _ {'@'} -",
+      "password": "Parola",
+      "passwordHint": "12 ile 1024 karakter, iki nokta üst üste yok",
+      "role": "Rol",
+      "submit": "Oluştur",
+      "resetTitle": "{name} için parolayı sıfırla",
+      "resetSubmit": "Parola belirle"
+    },
+    "validation": {
+      "username": "Kullanıcı adı 1 ile 64 karakter olmalı: harfler (A-Z, a-z), rakamlar ve . _ {'@'} -",
+      "password": "Parola 12 ile 1024 karakter olmalı",
+      "passwordColon": "Parola iki nokta üst üste içermemeli"
+    },
+    "delete": {
+      "header": "Kullanıcıyı sil",
+      "message": "{name} silinsin mi? Oturumları hemen sona erer ve iki aşamalı doğrulama kurulumu kaldırılır.",
+      "accept": "Sil"
+    },
+    "errors": {
+      "load": "Kullanıcılar yüklenemedi",
+      "create": "Kullanıcı oluşturulamadı",
+      "update": "Kullanıcı güncellenemedi",
+      "delete": "Kullanıcı silinemedi",
+      "notFound": "Bu kullanıcı artık yok",
+      "lastAdmin": "Bu, yönetici rolünü veren hiçbir şey bırakmaz. Önce başka bir kullanıcıyı yönetici yapın.",
+      "selfModification": "Kendi hesabınızı devre dışı bırakamaz, düşüremez veya silemezsiniz.",
+      "usernameTaken": "Bu kullanıcı adı zaten alınmış.",
+      "managedByEnvironment": "Bu kullanıcı ortam tarafından yönetilir ve yalnızca orada değiştirilebilir."
+    }
+  }
+}

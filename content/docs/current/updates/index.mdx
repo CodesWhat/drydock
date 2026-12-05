@@ -5,7 +5,17 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** [v1.7.1](/docs/v1.7/updates) is the stable maintenance release. v1.9.0-rc.5 is an opt-in testing candidate of the v1.9 line that adds database users with an admin API, per-container cosign trust policy and a further security hardening pass on top of rc.4's digest counting and Portwing enrollment codes. It begins its own soak when published; it is not v1.9 GA. [v1.8](/docs/v1.8/updates) remains a release candidate line.</Callout>
+<Callout type="warn">**Current release status:** [v1.7.1](/docs/v1.7/updates) is the stable maintenance release. v1.9.0-rc.6 is available for opt-in testing. [v1.8](/docs/v1.8/updates) remains a release candidate line.</Callout>
+
+## v1.9.0-rc.6 Highlights - December 5, 2026
+
+<Callout type="warn">**Back up the complete store directory before upgrading.** This candidate uses store schema 21, introduced in rc.5. An older build refuses a database with a newer schema. Restore the pre-upgrade backup to downgrade. See [storage migration](/docs/configuration/storage#upgrade-from-json).</Callout>
+
+- **Manage users in Settings.** Admins can add database users, change roles, reset passwords and disable accounts. Environment users appear read-only. The UI also uses role permissions to show the actions each user can take. See [roles](/docs/configuration/authentications/roles).
+- **Migrate from WUD and Watchtower.** WUD migration writes the current action and notification variables. Watchtower migration converts supported labels and reports every variable that needs manual migration. See the [Watchtower migration guide](/docs/guides/migrating-from-watchtower).
+- **Docker Engine compatibility.** The [quick start](/docs/quickstart) records the tested range, Docker Engine 24 through 29.
+- **Scanner and watcher fixes.** Drydock streams scanner worker logs through its output limit and keeps those workers out of watched inventory. Docker watchers also reconcile after the first event stream opens following a failed initial subscription.
+- **Cosign labels on replacement.** Drydock checks the original image before carrying signing policy labels over to a replacement container. See the [changelog](/docs/changelog) for the full list of changes.
 
 ## v1.9.0-rc.5 Highlights - December 3, 2026
 
