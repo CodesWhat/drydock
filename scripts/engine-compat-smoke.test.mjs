@@ -17,7 +17,6 @@ const FAKE_DOCKER = `#!/bin/sh
 printf '%s\\n' "$*" >> "$STUB_LOG"
 case "$*" in
   "image inspect docker:"*) exit 1 ;;
-  "inspect -f {{.State.Running}} "*) echo true; exit 0 ;;
   "run -d --privileged "*) exit 0 ;;
   "volume create "*) exit 0 ;;
   "ps -aq --filter "*) echo cid1; exit 0 ;;
@@ -28,6 +27,10 @@ case "$*" in
   "exec "*" docker version --format "*) echo "27.3.1 1.47 1.24"; exit 0 ;;
   "exec "*" docker image inspect "*) echo "registry.example/drydock@sha256:abc123"; exit 0 ;;
   "exec "*" docker inspect -f {{.State.Health.Status}} "*) echo healthy; exit 0 ;;
+  "exec "*" docker inspect -f {{.State.Running}} {{.Config.Image}} "*)
+    [ "$STUB_TARGET_STOPPED" = "1" ] && running=false || running=true
+    if [ "$STUB_UPDATED" = "1" ] && [ -f "$STUB_LOG.updated.$2" ]; then echo "$running nginx:1.26.3-alpine@sha256:1eadbb07820339e8bbfed18c771691970baee292ec4ab2558f1453d26153e22d"; else echo "$running nginx:1.26.0-alpine"; fi
+    exit 0 ;;
   "exec "*" docker inspect -f {{.Config.Image}} "*)
     if [ "$STUB_UPDATED" = "1" ] && [ -f "$STUB_LOG.updated.$2" ]; then echo "nginx:1.26.3-alpine@sha256:1eadbb07820339e8bbfed18c771691970baee292ec4ab2558f1453d26153e22d"; else echo "nginx:1.26.0-alpine"; fi
     exit 0 ;;
@@ -36,10 +39,17 @@ case "$*" in
   "version --format "*) echo "29.9.1 1.56 1.40"; exit 0 ;;
   "image inspect -f "*) echo "registry.example/drydock@sha256:abc123"; exit 0 ;;
   "inspect -f {{.State.Health.Status}} "*) echo healthy; exit 0 ;;
+  "inspect -f {{.State.Running}} {{.Config.Image}} "*)
+    if [ "$STUB_UPDATED" = "1" ] && [ -f "$STUB_LOG.updated.direct" ]; then echo "true nginx:1.26.3-alpine@sha256:1eadbb07820339e8bbfed18c771691970baee292ec4ab2558f1453d26153e22d"; else echo "true nginx:1.26.0-alpine"; fi
+    exit 0 ;;
+  "inspect -f {{.State.Running}} "*) echo true; exit 0 ;;
   "inspect -f {{.Config.Image}} "*)
     if [ "$STUB_UPDATED" = "1" ] && [ -f "$STUB_LOG.updated.direct" ]; then echo "nginx:1.26.3-alpine@sha256:1eadbb07820339e8bbfed18c771691970baee292ec4ab2558f1453d26153e22d"; else echo "nginx:1.26.0-alpine"; fi
     exit 0 ;;
   "logs "*) printf '%s\\n' "$STUB_DD_LOG"; exit 0 ;;
+  "pull busybox:stable")
+    if [ "$STUB_HELPER_PULL_FAIL" = "1" ]; then echo "helper unavailable" >&2; exit 1; fi
+    exit 0 ;;
   "run --rm "*--post-data*) touch "$STUB_LOG.updated.direct"; echo accepted; exit 0 ;;
   "run --rm "*)
     STUB_TARGET_NAME="$(grep -o -- '--name dd-engine-direct-[^ ]*-target' "$STUB_LOG" | head -1 | cut -d' ' -f2)"
@@ -175,6 +185,20 @@ test('an update that never lands is FAIL on the update path only', async () => {
   const result = await run(['--image', IMAGE, '27'], { STUB_UPDATED: '0' });
   assert.equal(result.code, 1);
   assert.match(result.stdout, /^\| 27 \|.*\| PASS \| FAIL \| target did not move/mu);
+});
+
+test('a stopped replacement with the expected image fails the update check', async () => {
+  const result = await run(['--image', IMAGE, '27'], { STUB_TARGET_STOPPED: '1' });
+  assert.equal(result.code, 1);
+  assert.match(result.stdout, /^\| 27 \|.*\| PASS \| FAIL \| target did not move/mu);
+});
+
+test('direct mode reports UNVERIFIED if the API probe image cannot be pulled', async () => {
+  const result = await run(['--image', IMAGE, '--direct'], { STUB_HELPER_PULL_FAIL: '1' });
+  assert.equal(result.code, 3);
+  assert.match(result.stdout, /watch=UNVERIFIED update=UNVERIFIED.*helper unavailable/u);
+  assert.ok(result.calls.includes('pull busybox:stable'));
+  assert.ok(!result.calls.some((line) => line.startsWith('run --rm ')));
 });
 
 test('a docker API version error in the drydock log is FAIL', async () => {

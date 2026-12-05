@@ -907,6 +907,56 @@ describe('WUD 9.x migration contract', () => {
     expect(migrated.content).toBe('  labels: { dd.action.include: "slack.n" }\n');
   });
 
+  test.each([
+    ['wud', 'labels:\n  - wud.trigger.include=$' + '{TRIGGERS}\n'],
+    ['trigger', 'labels: { dd.trigger.include: "slack.n" }\n'],
+    ['auto', 'labels: { dd.trigger.include: "slack.n" }\n'],
+  ])('previews but refuses to write an unclassified trigger label in %s mode', (source, input) => {
+    withTempDir((cwd) => {
+      const file = path.join(cwd, 'compose.yaml');
+      fs.writeFileSync(file, input);
+      const { io, err } = createIoCollector();
+      const result = runConfigMigrateCommandIfRequested(
+        ['config', 'migrate', '--source', source, '--dry-run', '--file', 'compose.yaml'],
+        { cwd, io },
+      );
+      expect(result).toBe(0);
+      expect(err.join('\n')).toMatch(/compose\.yaml.*check.*notification/i);
+      expect(
+        runConfigMigrateCommandIfRequested(
+          ['config', 'migrate', '--source', source, '--file', 'compose.yaml'],
+          { cwd, io },
+        ),
+      ).toBe(1);
+      expect(err.join('\n')).toMatch(/compose\.yaml.*classify.*manually/i);
+      expect(fs.readFileSync(file, 'utf8')).toBe(input);
+    });
+  });
+
+  test('warns about relying on notification defaults after an action-only include', () => {
+    withTempDir((cwd) => {
+      const file = path.join(cwd, 'compose.yaml');
+      fs.writeFileSync(file, 'labels:\n  - wud.trigger.include=docker.local\n');
+      const { io, err } = createIoCollector();
+      expect(
+        runConfigMigrateCommandIfRequested(
+          ['config', 'migrate', '--source', 'auto', '--file', 'compose.yaml'],
+          { cwd, io },
+        ),
+      ).toBe(0);
+      expect(err.join('\n')).toMatch(/compose\.yaml.*notification.*default/i);
+      expect(fs.readFileSync(file, 'utf8')).toContain('dd.action.include=docker.local');
+    });
+  });
+
+  test('a commented example does not block migrating another label', () => {
+    const comment = '# wud.trigger.include=$' + '{TRIGGERS}\n';
+    const migrated = wud(`${comment}labels:\n  - wud.trigger.include=docker.local,slack.ops\n`);
+    expect(migrated.content.startsWith(comment)).toBe(true);
+    expect(migrated.hasUnclassifiedTriggerLabels).toBe(false);
+    expect(migrated.content).toContain('dd.notification.include=slack.ops');
+  });
+
   test('dd.trigger labels in the trigger pass split the same way', () => {
     const migrated = migrateLegacyConfigContent(
       '  - dd.trigger.exclude=docker.up,slack.n\n',

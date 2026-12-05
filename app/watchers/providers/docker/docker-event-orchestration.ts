@@ -199,6 +199,7 @@ const BASELINE_READ_TIMEOUT_MS = 5000;
 async function readDockerEventsBaseline(
   watcher: DockerEventOrchestrationWatcher,
   state: DockerEventStreamState,
+  entryStreamGeneration: number,
 ): Promise<void> {
   if (state.baselineTimestamp !== undefined || state.lastEventTimestamp !== undefined) {
     return;
@@ -217,6 +218,9 @@ async function readDockerEventsBaseline(
         );
       }),
     ]);
+    if (isDockerEventsListenerStale(watcher, entryStreamGeneration)) {
+      return;
+    }
     state.baselineTimestamp = parseDockerSystemTime(info);
     if (state.baselineTimestamp === undefined) {
       watcher.log.debug('Docker daemon info carried no usable SystemTime');
@@ -285,7 +289,7 @@ export async function listenDockerEventsOrchestration(
   const preReadState = getDockerEventStreamState(watcher);
   const hadCursor =
     preReadState.lastEventTimestamp !== undefined || preReadState.baselineTimestamp !== undefined;
-  await readDockerEventsBaseline(watcher, preReadState);
+  await readDockerEventsBaseline(watcher, preReadState, entryStreamGeneration);
   if (isDockerEventsListenerStale(watcher, entryStreamGeneration)) {
     return;
   }

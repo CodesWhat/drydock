@@ -58,7 +58,7 @@ type HookLabelProvenanceContainerSpec = {
   Config?: { Image?: string; Labels?: Record<string, string> | null };
 };
 
-type RuntimeConfigOptions = {
+export type RuntimeConfigOptions = {
   sourceImageConfig?: RuntimeConfigObject;
   targetImageConfig?: RuntimeConfigObject;
   runtimeFieldOrigins?: RuntimeFieldOrigins;

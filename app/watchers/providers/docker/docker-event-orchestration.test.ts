@@ -1011,6 +1011,26 @@ describe('docker events reconnect replay and reconcile', () => {
     expect(watcher.dockerApi.getEvents).not.toHaveBeenCalled();
   });
 
+  test('an obsolete clock read cannot replace the current stream baseline', async () => {
+    const { watcher, info } = createBaselineWatcher();
+    watcher.cleanupDockerEventsStream.mockImplementation(() =>
+      invalidateDockerEventStreamOrchestration(watcher as any),
+    );
+    const obsoleteRead = createDeferred<unknown>();
+    info.mockReturnValueOnce(obsoleteRead.promise);
+    const obsoleteListener = listenDockerEventsOrchestration(watcher as any);
+    await vi.waitFor(() => expect(info).toHaveBeenCalledTimes(1));
+
+    await listenDockerEventsOrchestration(watcher as any);
+    obsoleteRead.resolve({ SystemTime: systemTime(BASELINE_SEC + 5) });
+    await obsoleteListener;
+
+    watcher.dockerEventsReconnectAttempt = 1;
+    await listenDockerEventsOrchestration(watcher as any);
+    expect(watcher.dockerApi.getEvents).toHaveBeenCalledTimes(2);
+    expect(watcher.dockerApi.getEvents.mock.calls[1][0].since).toBe(`${BASELINE_SEC}.000000007`);
+  });
+
   test('an info() that never settles is abandoned after 5 s and the stream still opens', async () => {
     vi.useFakeTimers();
     try {

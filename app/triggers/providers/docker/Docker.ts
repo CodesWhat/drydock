@@ -54,7 +54,9 @@ import { getDockerWatcherSourceKey } from '../../../watchers/providers/docker/co
 import { runHook } from '../../hooks/HookRunner.js';
 import Trigger, { type TriggerConfiguration } from '../Trigger.js';
 import { approvedDigestPullTarget, assertApprovedDigest } from './approved-digest-guard.js';
-import ContainerRuntimeConfigManager from './ContainerRuntimeConfigManager.js';
+import ContainerRuntimeConfigManager, {
+  type RuntimeConfigOptions,
+} from './ContainerRuntimeConfigManager.js';
 import ContainerUpdateExecutor from './ContainerUpdateExecutor.js';
 import { syncComposeFileTag } from './compose-file-sync.js';
 import {
@@ -1890,7 +1892,25 @@ class Docker<
   /**
    * Stop and remove (or wait for auto-removal of) a container.
    */
-  async stopAndRemoveContainer(currentContainer, currentContainerSpec, container, logContainer) {
+  async stopAndRemoveContainer(
+    currentContainer,
+    currentContainerSpec,
+    container,
+    logContainer,
+    rollback?: {
+      dockerApi: Parameters<ContainerRuntimeConfigManager['getCloneRuntimeConfigOptions']>[0];
+      image: string;
+    },
+  ): Promise<RuntimeConfigOptions | undefined> {
+    // Resolve provenance before removing the only running copy, then reuse it for recreation.
+    const rollbackRuntimeConfig = rollback
+      ? await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
+          rollback.dockerApi,
+          currentContainerSpec,
+          rollback.image,
+          logContainer,
+        )
+      : undefined;
     if (currentContainerSpec.State.Running) {
       await this.stopContainer(
         currentContainer,
@@ -1906,6 +1926,7 @@ class Docker<
     } else {
       await this.waitContainerRemoved(currentContainer, container.name, container.id, logContainer);
     }
+    return rollbackRuntimeConfig;
   }
 
   /**
@@ -1919,6 +1940,7 @@ class Docker<
     container,
     logContainer,
     explicitEndpointMacAddresses?: Record<string, string>,
+    rollbackRuntimeConfig?: RuntimeConfigOptions,
   ) {
     // DR-126: resolve clone options through the same helper the update path
     // uses (ContainerUpdateExecutor.prepareContainerUpdateExecution) instead
@@ -1930,12 +1952,14 @@ class Docker<
     // on an unhealthy update, or a manual restore) clones a runtime field the
     // daemon materialized from the newer image (e.g. Entrypoint) verbatim
     // onto the older image, which may not have the referenced file.
-    const cloneRuntimeConfigOptions = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
-      dockerApi,
-      currentContainerSpec,
-      newImage,
-      logContainer,
-    );
+    const cloneRuntimeConfigOptions =
+      rollbackRuntimeConfig ??
+      (await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
+        dockerApi,
+        currentContainerSpec,
+        newImage,
+        logContainer,
+      ));
     const containerToCreateInspect = this.cloneContainer(
       currentContainerSpec,
       newImage,
