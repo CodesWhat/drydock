@@ -214,6 +214,8 @@ docker run -d \
 
 该镜像不包含扫描器二进制文件。设置 `DD_SECURITY_SCANNER=grype` 后，Drydock 会在固定版本的 worker 容器中运行 Grype、Syft 和 cosign。
 
+已在 Docker Engine 24 至 29 上测试（2026-12-03 针对 1.9.0-rc.4 的冒烟测试）。在每个引擎上，Drydock 都能列出被监控的容器、发现更新的标签并完成更新。
+
 有关 Docker Compose、套接字安全、反向代理和替代注册表，请参阅[快速入门指南](https://getdrydock.com/docs/quickstart)。
 
 每个版本的变更内容见 [`CHANGELOG.md`](CHANGELOG.md) 和 [GitHub Releases](https://github.com/CodesWhat/drydock/releases) 页面。
@@ -408,6 +410,13 @@ Trivy 或 Grype 支持的漏洞扫描会在部署之前阻止不安全的更新�
 <summary><strong>从 WUD 迁移（Docker 怎么样？）</strong></summary>
 
 Drydock v1.6 不再在运行时加载 `WUD_*` 环境变量或 `wud.*` 标签。在启动升级服务之前重写它们；持久状态仍然会自动迁移。使用`docker exec -it drydock node dist/index.js config migrate --dry-run`进行预览，然后使用`docker exec -it drydock node dist/index.js config migrate --file .env --file compose.yaml`将配置重写为`DD_*`和`dd.*`命名。
+
+</details>
+
+<details>
+<summary><strong>从 Watchtower 迁移</strong></summary>
+
+Drydock 可以转换在 Drydock 中有对应项的 Watchtower 标签。运行 `docker exec -it drydock node dist/index.js config migrate --source watchtower --dry-run` 进行预览。报告会显示已转换的内容。请手动迁移所有 `WATCHTOWER_*` 变量，以及在 Drydock 中没有对应项的标签。完整步骤见 [Watchtower 迁移指南](https://getdrydock.com/docs/guides/migrating-from-watchtower)。
 
 </details>
 

@@ -12,6 +12,8 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 To get started, deploy the official _**drydock**_ image:
 
+Drydock needs a running Docker Engine and its socket. It was tested with Docker Engine 24 through 29 (API 1.43 to 1.57) in a smoke run on 2026-12-03 against `1.9.0-rc.4`: on each of those engines Drydock listed a watched container, detected the newer tag and updated it through the API. Older engines weren't tested.
+
 Every example below also mounts a persistent `/store` volume. Without it, update history and detection timestamps reset every time the drydock container is recreated.
 
 <Tabs items={["Socket Proxy (Recommended)", "Direct Mount", "Docker CLI"]}>

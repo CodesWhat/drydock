@@ -217,6 +217,8 @@ docker run -d \
 
 İmajda herhangi bir tarayıcı ikili dosyası bulunmaz. `DD_SECURITY_SCANNER=grype` ayarlayın; Drydock, Grype, Syft ve cosign'ı sabitlenmiş işçi konteynerlerinden çalıştırır.
 
+Docker Engine 24 ile 29 arasında test edildi (2026-12-03 tarihli duman testi, 1.9.0-rc.4 ile). Bu motorların her birinde Drydock izlenen bir kapsayıcıyı listeler, daha yeni etiketi görür ve günceller.
+
 Docker Compose, soket güvenliği, ters vekil ve alternatif kayıt defterleri için [Hızlı Başlangıç rehberine](https://getdrydock.com/docs/quickstart) bakın.
 
 Her sürümde nelerin değiştiği [`CHANGELOG.md`](CHANGELOG.md) dosyasında ve [GitHub Releases](https://github.com/CodesWhat/drydock/releases) sayfasında yer alır.
@@ -411,6 +413,13 @@ Trivy veya Grype destekli güvenlik açığı taraması, güvenli olmayan günce
 <summary><strong>WUD (What's Up Docker?) üzerinden geçiş</strong></summary>
 
 Drydock v1.6 artık çalışma zamanında `WUD_*` ortam değişkenlerini veya `wud.*` etiketlerini yüklemez. Yükseltilmiş hizmeti başlatmadan önce bunları yeniden yazın; kalıcı durum hala otomatik olarak geçirilir. Önizleme için `docker exec -it drydock node dist/index.js config migrate --dry-run` komutunu, ardından yapılandırmayı `DD_*` ve `dd.*` adlandırmasına dönüştürmek için `docker exec -it drydock node dist/index.js config migrate --file .env --file compose.yaml` komutunu kullanın.
+
+</details>
+
+<details>
+<summary><strong>Watchtower üzerinden geçiş</strong></summary>
+
+Drydock, Watchtower etiketlerinden Drydock karşılığı olanları dönüştürebilir. Önizleme için `docker exec -it drydock node dist/index.js config migrate --source watchtower --dry-run` komutunu çalıştırın. Rapor, nelerin dönüştürüldüğünü gösterir. Tüm `WATCHTOWER_*` değişkenlerini ve Drydock karşılığı olmayan etiketleri elle taşıyın. Tam anlatım [Watchtower geçiş kılavuzunda](https://getdrydock.com/docs/guides/migrating-from-watchtower) yer alır.
 
 </details>
 

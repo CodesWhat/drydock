@@ -28,6 +28,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Changed
 
 - The Playwright e2e suite now covers each role. The QA stack adds `viewer` and `operator` Basic users next to `admin` (random per-launch credentials from `scripts/qa-credentials.mjs`), and a new `roles` project signs in as each one and checks an allowed and a denied action.
+- The README and quick start now state the Docker Engine range Drydock was tested with: 24 through 29, checked on 2026-12-03 with the new `scripts/engine-compat-smoke.sh`, which starts each engine as a nested `docker:<version>-dind` container on a test host and confirms Drydock watches a pinned container and updates it through the API.
 
 ## [1.9.0-rc.5] - 2026-12-03
 

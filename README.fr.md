@@ -214,6 +214,8 @@ docker run -d \
 
 L'image n'embarque aucun binaire de scanner. Avec `DD_SECURITY_SCANNER=grype`, Drydock exécute Grype, Syft et cosign dans des conteneurs workers épinglés.
 
+Testé avec Docker Engine 24 à 29 (test de fumée du 2026-12-03 sur 1.9.0-rc.4). Sur chacun de ces moteurs, Drydock liste un conteneur surveillé, repère l'étiquette plus récente et le met à jour.
+
 Consultez le [Guide de démarrage rapide](https://getdrydock.com/docs/quickstart) pour Docker Compose, la sécurité des sockets, le proxy inverse et les registres alternatifs.
 
 Les changements de chaque version sont dans [`CHANGELOG.md`](CHANGELOG.md) et sur la page [GitHub Releases](https://github.com/CodesWhat/drydock/releases).
@@ -408,6 +410,13 @@ L'analyse des vulnérabilités basée sur Trivy ou Grype bloque les mises à jou
 <summary><strong>Migration depuis WUD (What's Up Docker ?)</strong></summary>
 
 Drydock v1.6 ne charge plus les variables d'environnement `WUD_*` ou les étiquettes `wud.*` au moment de l'exécution. Réécrivez-les avant de démarrer le service mis à niveau ; l'état persistant migre toujours automatiquement. Utilisez `docker exec -it drydock node dist/index.js config migrate --dry-run` pour prévisualiser, puis `docker exec -it drydock node dist/index.js config migrate --file .env --file compose.yaml` pour réécrire la configuration en dénomination `DD_*` et `dd.*`.
+
+</details>
+
+<details>
+<summary><strong>Migration depuis Watchtower</strong></summary>
+
+Drydock peut convertir les étiquettes Watchtower qui ont un équivalent Drydock. Exécutez `docker exec -it drydock node dist/index.js config migrate --source watchtower --dry-run` pour prévisualiser. Le rapport indique ce qui a été converti. Migrez à la main toutes les variables `WATCHTOWER_*` et les étiquettes sans équivalent dans Drydock. Le guide complet se trouve dans le [guide de migration depuis Watchtower](https://getdrydock.com/docs/guides/migrating-from-watchtower).
 
 </details>
 

@@ -217,6 +217,8 @@ docker run -d \
 
 The image ships no scanner binaries. Set `DD_SECURITY_SCANNER=grype` and Drydock runs Grype, Syft, and cosign from pinned worker containers.
 
+Tested with Docker Engine 24 through 29 (smoke run on 2026-12-03 against 1.9.0-rc.4). Drydock lists a watched container, sees the newer tag and updates it on each of those engines.
+
 See the [Quick Start guide](https://getdrydock.com/docs/quickstart) for Docker Compose, socket security, reverse proxy, and alternative registries.
 
 What changed in each release is in [`CHANGELOG.md`](CHANGELOG.md) and on the [GitHub Releases](https://github.com/CodesWhat/drydock/releases) page.
@@ -411,6 +413,13 @@ Trivy- or Grype-powered vulnerability scanning blocks unsafe updates before they
 <summary><strong>Migrating from WUD (What's Up Docker?)</strong></summary>
 
 Drydock v1.6 no longer loads `WUD_*` environment variables or `wud.*` labels at runtime. Rewrite them before starting the upgraded service; persisted state still migrates automatically. Use `docker exec -it drydock node dist/index.js config migrate --dry-run` to preview, then `docker exec -it drydock node dist/index.js config migrate --file .env --file compose.yaml` to rewrite configuration to `DD_*` and `dd.*` naming.
+
+</details>
+
+<details>
+<summary><strong>Migrating from Watchtower</strong></summary>
+
+Drydock can convert the Watchtower labels that have a Drydock equal. Run `docker exec -it drydock node dist/index.js config migrate --source watchtower --dry-run` to preview. The report shows what converted. Migrate all `WATCHTOWER_*` variables and any labels without a Drydock equivalent by hand. The full walkthrough is in the [Watchtower migration guide](https://getdrydock.com/docs/guides/migrating-from-watchtower).
 
 </details>
 
