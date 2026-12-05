@@ -49,6 +49,12 @@ vi.mock('@/services/api-key', async (importOriginal) => {
   };
 });
 
+const mockListUsers = vi.fn();
+vi.mock('@/services/users', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/users')>();
+  return { ...actual, listUsers: (...args: any[]) => mockListUsers(...args) };
+});
+
 const mockListGroupPolicies = vi.fn();
 vi.mock('@/services/group-policy', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/group-policy')>();
@@ -281,6 +287,7 @@ vi.mock('@/theme/palettes', () => ({
 import { mount } from '@vue/test-utils';
 import { i18n, setI18nLocale } from '@/boot/i18n';
 import ToggleSwitch from '@/components/ToggleSwitch.vue';
+import { setCurrentAuthority } from '@/composables/useCan';
 import { flushPreferences, preferences, resetPreferences } from '@/preferences/store';
 import ConfigView from '@/views/ConfigView.vue';
 
@@ -1241,6 +1248,45 @@ describe('ConfigView', () => {
       const w = factory();
       await vi.waitFor(() => expect(mockListGroupPolicies).toHaveBeenCalled());
       await vi.waitFor(() => expect(w.text()).toContain('No groups or policies yet'));
+    });
+  });
+  describe('users tab', () => {
+    beforeEach(() => {
+      mockListUsers.mockReset().mockResolvedValue([]);
+    });
+
+    afterEach(() => {
+      setCurrentAuthority(undefined);
+    });
+
+    it('is offered to an admin', async () => {
+      setCurrentAuthority({ role: 'admin', scopes: ['read', 'admin'] });
+      const w = factory();
+      await vi.waitFor(() => expect(mockGetUser).toHaveBeenCalled());
+      await nextTick();
+
+      expect(w.findAll('button').some((b) => b.text() === 'Users')).toBe(true);
+    });
+
+    it.each([
+      ['operator', ['read', 'containers:update']],
+      ['viewer', ['read']],
+    ])('is absent for a %s', async (role, scopes) => {
+      setCurrentAuthority({ role, scopes });
+      const w = factory();
+      await vi.waitFor(() => expect(mockGetUser).toHaveBeenCalled());
+      await nextTick();
+
+      expect(w.findAll('button').some((b) => b.text() === 'Users')).toBe(false);
+    });
+
+    it('renders the users tab from the query param and loads the users', async () => {
+      setCurrentAuthority({ role: 'admin', scopes: ['read', 'admin'] });
+      mockRouteQuery.value = { tab: 'users' };
+
+      const w = factory();
+      await vi.waitFor(() => expect(mockListUsers).toHaveBeenCalled());
+      await vi.waitFor(() => expect(w.text()).toContain('No users yet'));
     });
   });
 });

@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { type ComponentOptions, computed, defineComponent, nextTick, ref } from 'vue';
 import { i18n } from '@/boot/i18n';
 import { useEventStreamStore } from '@/stores/eventStream';
+import { actAs, resetAuthority } from '../helpers/role-authority';
 
 const mockGetSecurityVulnerabilityOverview = vi.fn();
 const mockScanContainer = vi.fn();
@@ -186,6 +187,7 @@ const stubs: Record<string, any> = {
       'scanning',
       'runtimeLoading',
       'scannerReady',
+      'canScan',
       'scanProgress',
       'boxed',
     ],
@@ -2643,6 +2645,123 @@ describe('SecurityView', () => {
       expect(w.find('.security-sort-control').exists()).toBe(false);
       expect(w.get('.security-card-table').attributes('data-hoist-card-sort')).toBe('false');
       expect(w.get('.security-card-filter').attributes('data-hide-view-toggle')).toBe('false');
+    });
+  });
+
+  describe('role gating', () => {
+    afterEach(() => resetAuthority());
+
+    async function mountCompact() {
+      mockWindowNarrow.value = true;
+      mockGetSecurityRuntime.mockResolvedValue({
+        ...readyRuntimeStatus(),
+        backend: 'docker',
+        providers: [],
+        assets: [{ provider: 'trivy', state: 'ready' }],
+      });
+      mockContainers([makeContainer()]);
+      const wrapper = factory();
+      await vi.waitFor(() => expect(mockGetSecurityRuntime).toHaveBeenCalledOnce());
+      await flushPromises();
+      return wrapper;
+    }
+
+    async function mountUpdateRow(mode: 'cards' | 'table') {
+      preferences.views.security.mode = mode;
+      mockContainers([
+        makeContainer({
+          id: 'c1',
+          name: 'nginx',
+          displayName: 'nginx',
+          security: {
+            scan: {
+              vulnerabilities: [{ id: 'CVE-1', severity: 'HIGH', packageName: 'openssl' }],
+            },
+          },
+        }),
+      ]);
+      mockGetAllContainers.mockResolvedValue([
+        {
+          id: 'c1',
+          name: 'nginx',
+          displayName: 'nginx',
+          image: { name: 'nginx', tag: { value: '1.25' } },
+          newTag: '1.26',
+          status: 'running',
+          registry: 'dockerhub',
+          updateKind: 'patch',
+          updateMaturity: null,
+          bouncer: 'safe',
+          server: 'Local',
+        },
+      ]);
+      const wrapper = factory({
+        ...securityCardStubs(),
+        ...(mode === 'table' ? { DataTable: securityLinkTableStub } : {}),
+      });
+      await vi.waitFor(() => expect(mockGetSecurityVulnerabilityOverview).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(mockGetAllContainers).toHaveBeenCalledOnce());
+      await flushPromises();
+      return wrapper;
+    }
+
+    it.each([
+      ['viewer', false, false],
+      ['operator', true, false],
+      ['admin', true, true],
+    ] as const)('as %s: scan all %s, asset operation %s', async (role, scanAll, assetOp) => {
+      actAs(role);
+      const wrapper = await mountCompact();
+
+      expect(wrapper.find('.app-icon-button-stub[aria-label="Scan all containers"]').exists()).toBe(
+        scanAll,
+      );
+      expect(wrapper.find('.app-icon-button-stub[aria-label="Warm trivy"]').exists()).toBe(assetOp);
+    });
+
+    it.each([
+      ['viewer', false],
+      ['operator', true],
+      ['admin', true],
+    ] as const)('as %s: empty state scan permission %s', async (role, canScan) => {
+      actAs(role);
+      const wrapper = await mountCompact();
+
+      const emptyState = wrapper.findComponent(stubs.SecurityEmptyState as ComponentOptions<any>);
+      expect(emptyState.exists()).toBe(true);
+      expect(emptyState.props('canScan')).toBe(canScan);
+    });
+
+    it.each([
+      ['viewer', false],
+      ['operator', true],
+    ] as const)(
+      'shows the detail update action only with update permission (%s)',
+      async (role, allowed) => {
+        actAs(role);
+        const wrapper = await mountUpdateRow('table');
+        await wrapper.get('.security-link-table-row').trigger('click');
+        await flushPromises();
+
+        expect(wrapper.find('[data-test="security-detail-update-btn"]').exists()).toBe(allowed);
+      },
+    );
+
+    describe.each([
+      ['cards', 'security-card-update-btn', 'security-card-containers-link'],
+      ['table', 'security-update-btn', 'security-containers-link'],
+    ] as const)('%s update actions', (mode, button, link) => {
+      it.each([
+        ['viewer', false],
+        ['operator', true],
+        ['admin', true],
+      ] as const)('as %s: update button %s', async (role, updateButton) => {
+        actAs(role);
+        const wrapper = await mountUpdateRow(mode);
+
+        expect(wrapper.find(`[data-test="${link}"]`).exists()).toBe(true);
+        expect(wrapper.find(`[data-test="${button}"]`).exists()).toBe(updateButton);
+      });
     });
   });
 

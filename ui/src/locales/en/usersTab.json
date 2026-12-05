@@ -1,0 +1,76 @@
+{
+  "usersTab": {
+    "tab": "Users",
+    "title": "Users",
+    "description": "Sign-in accounts for this Drydock instance. Admins manage the accounts stored in Drydock here.",
+    "createButton": "Create User",
+    "loading": "Loading users...",
+    "empty": "No users yet",
+    "environmentHint": "Environment users are managed by DD_AUTH_BASIC_* variables and can only be changed there.",
+    "columns": {
+      "username": "Username",
+      "role": "Role",
+      "source": "Source",
+      "status": "Status",
+      "twoFactor": "2FA"
+    },
+    "roles": {
+      "viewer": "Viewer",
+      "operator": "Operator",
+      "admin": "Admin"
+    },
+    "source": {
+      "database": "Database",
+      "environment": "Environment"
+    },
+    "status": {
+      "active": "Active",
+      "disabled": "Disabled"
+    },
+    "twoFactor": {
+      "on": "On",
+      "off": "Off"
+    },
+    "shadowed": "Shadowed",
+    "shadowedTitle": "An environment user with the same name takes precedence, so this account cannot sign in.",
+    "actions": {
+      "disable": "Disable",
+      "enable": "Enable",
+      "resetPassword": "Reset password",
+      "delete": "Delete"
+    },
+    "roleSelectLabel": "Role for {name}",
+    "form": {
+      "title": "New user",
+      "username": "Username",
+      "usernameHint": "1 to 64 characters: ASCII letters, digits and . _ {'@'} -",
+      "password": "Password",
+      "passwordHint": "12 to 1024 characters, no colon",
+      "role": "Role",
+      "submit": "Create",
+      "resetTitle": "Reset password for {name}",
+      "resetSubmit": "Set password"
+    },
+    "validation": {
+      "username": "Username must be 1 to 64 characters: ASCII letters, digits and . _ {'@'} -",
+      "password": "Password must be 12 to 1024 characters",
+      "passwordColon": "Password must not contain a colon"
+    },
+    "delete": {
+      "header": "Delete user",
+      "message": "Delete {name}? Their sessions end immediately and their two-factor setup is removed.",
+      "accept": "Delete"
+    },
+    "errors": {
+      "load": "Failed to load users",
+      "create": "Failed to create the user",
+      "update": "Failed to update the user",
+      "delete": "Failed to delete the user",
+      "notFound": "That user no longer exists",
+      "lastAdmin": "This would leave nothing that grants the admin role. Make another user an admin first.",
+      "selfModification": "You can't disable, demote or delete your own account.",
+      "usernameTaken": "That username is already taken.",
+      "managedByEnvironment": "This user is managed by the environment and can only be changed there."
+    }
+  }
+}

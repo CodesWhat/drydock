@@ -1,0 +1,76 @@
+{
+  "usersTab": {
+    "tab": "ユーザー",
+    "title": "ユーザー",
+    "description": "この Drydock インスタンスのサインインアカウントです。管理者は Drydock に保存されたアカウントをここで管理します。",
+    "createButton": "ユーザーを作成",
+    "loading": "ユーザーを読み込み中...",
+    "empty": "ユーザーはまだいません",
+    "environmentHint": "環境ユーザーは DD_AUTH_BASIC_* 変数で管理され、そこでのみ変更できます。",
+    "columns": {
+      "username": "ユーザー名",
+      "role": "ロール",
+      "source": "ソース",
+      "status": "状態",
+      "twoFactor": "2FA"
+    },
+    "roles": {
+      "viewer": "閲覧者",
+      "operator": "オペレーター",
+      "admin": "管理者"
+    },
+    "source": {
+      "database": "データベース",
+      "environment": "環境"
+    },
+    "status": {
+      "active": "有効",
+      "disabled": "無効"
+    },
+    "twoFactor": {
+      "on": "オン",
+      "off": "オフ"
+    },
+    "shadowed": "上書き済み",
+    "shadowedTitle": "同じ名前の環境ユーザーが優先されるため、このアカウントはサインインできません。",
+    "actions": {
+      "disable": "無効にする",
+      "enable": "有効にする",
+      "resetPassword": "パスワードをリセット",
+      "delete": "削除"
+    },
+    "roleSelectLabel": "{name} のロール",
+    "form": {
+      "title": "新規ユーザー",
+      "username": "ユーザー名",
+      "usernameHint": "1〜64文字: 英字 (A-Z, a-z)、数字、. _ {'@'} -",
+      "password": "パスワード",
+      "passwordHint": "12〜1024文字、コロン不可",
+      "role": "ロール",
+      "submit": "作成",
+      "resetTitle": "{name} のパスワードをリセット",
+      "resetSubmit": "パスワードを設定"
+    },
+    "validation": {
+      "username": "ユーザー名は1〜64文字で、英字 (A-Z, a-z)、数字、. _ {'@'} - が使えます",
+      "password": "パスワードは12〜1024文字にしてください",
+      "passwordColon": "パスワードにコロンは使えません"
+    },
+    "delete": {
+      "header": "ユーザーを削除",
+      "message": "{name} を削除しますか? セッションはすぐに終了し、2要素認証の設定も削除されます。",
+      "accept": "削除"
+    },
+    "errors": {
+      "load": "ユーザーを読み込めませんでした",
+      "create": "ユーザーを作成できませんでした",
+      "update": "ユーザーを更新できませんでした",
+      "delete": "ユーザーを削除できませんでした",
+      "notFound": "このユーザーはもう存在しません",
+      "lastAdmin": "管理者ロールを付与するものが何も残らなくなります。先に別のユーザーを管理者にしてください。",
+      "selfModification": "自分自身のアカウントを無効化、降格、削除することはできません。",
+      "usernameTaken": "このユーザー名はすでに使われています。",
+      "managedByEnvironment": "このユーザーは環境で管理されており、そこでのみ変更できます。"
+    }
+  }
+}

@@ -2,10 +2,11 @@ import { flushPromises } from '@vue/test-utils';
 import { defineComponent, nextTick } from 'vue';
 import { i18n, setI18nLocale } from '@/boot/i18n';
 import { preferences, resetPreferences } from '@/preferences/store';
-import { getAllTriggers, getTrigger, runTrigger } from '@/services/trigger';
+import { getAllTriggers, getTrigger, getTriggerTestScope, runTrigger } from '@/services/trigger';
 import TriggersView from '@/views/TriggersView.vue';
 import { dataViewStubs } from '../helpers/data-view-stubs';
 import { mountWithPlugins } from '../helpers/mount';
+import { actAs, actWithScopes, resetAuthority } from '../helpers/role-authority';
 
 const { mockRoute } = vi.hoisted(() => ({
   mockRoute: { query: {} as Record<string, unknown> },
@@ -548,5 +549,149 @@ describe('TriggersView', () => {
     expect(wrapper.get('[data-test="trigger-detail-dry-run-warning"]').text()).toContain(
       'Updates are previewed only',
     );
+  });
+});
+
+describe('TriggersView role gating', () => {
+  const notificationTrigger = makeTrigger({
+    id: 'slack.alerts',
+    name: 'Slack Alerts',
+    type: 'slack',
+  });
+  const actionTrigger = makeTrigger({ id: 'docker.local', name: 'Local', type: 'docker' });
+  const ciTrigger = makeTrigger({ id: 'githubdispatch.ci', name: 'CI', type: 'githubdispatch' });
+
+  const rowsTableStub = defineComponent({
+    props: ['columns', 'rows', 'rowKey', 'selectedKey', 'sortKey', 'sortAsc', 'showActions'],
+    emits: ['row-click', 'update:sort-key', 'update:sort-asc'],
+    template: `
+      <div class="data-table">
+        <template v-for="(row, index) in rows" :key="row.id">
+          <button :class="'open-' + row.type" @click="$emit('row-click', row)">Open</button>
+          <div :class="'actions-' + row.type"><slot name="actions" :row="row" /></div>
+        </template>
+      </div>
+    `,
+  });
+  const iconButtonStub = defineComponent({
+    props: ['icon', 'ariaLabel', 'disabled'],
+    emits: ['click'],
+    template:
+      '<button class="test-run" :data-icon="icon" :disabled="disabled" @click="$emit(\'click\', $event)" />',
+  });
+  const editorStub = (name: string) =>
+    defineComponent({ name, template: `<div class="${name}" />` });
+
+  async function mountRoles(detailOf?: string) {
+    mockGetAllTriggers.mockResolvedValue([notificationTrigger, actionTrigger, ciTrigger]);
+    const wrapper = mountWithPlugins(TriggersView, {
+      global: {
+        stubs: {
+          ...dataViewStubs,
+          DataTable: rowsTableStub,
+          AppIconButton: iconButtonStub,
+          NotificationPolicyEditor: editorStub('notification-editor'),
+          ActionPolicyEditor: editorStub('action-editor'),
+        },
+      },
+    });
+    await flushPromises();
+    if (detailOf) {
+      await wrapper.find(`.open-${detailOf}`).trigger('click');
+      await flushPromises();
+    }
+    return wrapper;
+  }
+
+  const testButtons = (wrapper: any) =>
+    ['slack', 'docker', 'githubdispatch'].map((type) =>
+      wrapper.find(`.actions-${type} .test-run`).exists(),
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetPreferences();
+    mockRoute.query = {};
+  });
+  afterEach(() => resetAuthority());
+
+  it('maps trigger types to the scope the server requires', () => {
+    for (const type of [
+      'docker',
+      'dockercompose',
+      'portainer',
+      'command',
+      'githubdispatch',
+      'gitlabpipeline',
+      'DOCKER',
+    ]) {
+      expect(getTriggerTestScope(type)).toBe('containers:update');
+    }
+    for (const type of ['slack', 'smtp', 'discord', 'http', 'ntfy']) {
+      expect(getTriggerTestScope(type)).toBe('triggers:test');
+    }
+  });
+
+  describe('as a viewer', () => {
+    it('shows no test button and requests no policy editor', async () => {
+      actAs('viewer');
+      mockGetTrigger.mockResolvedValue(notificationTrigger);
+      const wrapper = await mountRoles('slack');
+
+      expect(testButtons(wrapper)).toStrictEqual([false, false, false]);
+      expect(wrapper.find('.detail-content').text()).not.toContain('Test');
+      expect(wrapper.find('.notification-editor').exists()).toBe(false);
+    });
+
+    it('does not render the action policy editor', async () => {
+      actAs('viewer');
+      mockGetTrigger.mockResolvedValue(actionTrigger);
+      const wrapper = await mountRoles('docker');
+
+      expect(wrapper.find('.action-editor').exists()).toBe(false);
+    });
+  });
+
+  describe('as an operator', () => {
+    it('shows the test button for notification, action and CI dispatch triggers', async () => {
+      actAs('operator');
+      const wrapper = await mountRoles();
+
+      expect(testButtons(wrapper)).toStrictEqual([true, true, true]);
+    });
+
+    it('keeps the policy editors away', async () => {
+      actAs('operator');
+      mockGetTrigger.mockResolvedValue(notificationTrigger);
+      const notification = await mountRoles('slack');
+      expect(notification.find('.notification-editor').exists()).toBe(false);
+
+      mockGetTrigger.mockResolvedValue(actionTrigger);
+      const action = await mountRoles('docker');
+      expect(action.find('.action-editor').exists()).toBe(false);
+    });
+  });
+
+  describe('with triggers:test but not containers:update', () => {
+    it('shows only the notification test button', async () => {
+      actWithScopes(['read', 'triggers:test']);
+      const wrapper = await mountRoles();
+
+      expect(testButtons(wrapper)).toStrictEqual([true, false, false]);
+    });
+  });
+
+  describe('as an admin', () => {
+    it('shows every test button and both policy editors', async () => {
+      actAs('admin');
+      mockGetTrigger.mockResolvedValue(notificationTrigger);
+      const notification = await mountRoles('slack');
+      expect(testButtons(notification)).toStrictEqual([true, true, true]);
+      expect(notification.find('.notification-editor').exists()).toBe(true);
+
+      mockGetTrigger.mockResolvedValue(actionTrigger);
+      const action = await mountRoles('docker');
+      expect(action.find('.action-editor').exists()).toBe(true);
+    });
   });
 });

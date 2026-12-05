@@ -53,6 +53,11 @@ describe('SecurityEmptyState', () => {
     expect(wrapper.emitted('scan-now')).toHaveLength(1);
   });
 
+  it('hides the scan button when the user cannot scan', () => {
+    const wrapper = factory({ canScan: false });
+    expect(wrapper.find('[data-testid="security-empty-scan-now"]').exists()).toBe(false);
+  });
+
   it('shows setup guide and scanner message when scanner setup is needed', () => {
     const wrapper = factory({
       scannerSetupNeeded: true,
