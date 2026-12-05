@@ -28,6 +28,7 @@
         "read": "Her şeyi oku",
         "containersWatch": "Konteynerlerde güncelleme kontrolü",
         "containersUpdate": "Konteynerleri güncelle ve geri al",
+        "containersControl": "Konteynerleri başlatma, durdurma ve yeniden başlatma",
         "triggersTest": "Test bildirimleri gönder",
         "admin": "Tam yönetim",
         "apiKeysManage": "API anahtarlarını yönet"

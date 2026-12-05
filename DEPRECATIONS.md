@@ -101,7 +101,7 @@ node dist/index.js config migrate --source trigger --dry-run
 node dist/index.js config migrate --source trigger --file .env --file compose.yaml
 ```
 
-The CLI rewrites legacy trigger keys to action-prefixed aliases by default (`DD_ACTION_*`, `dd.action.*`), which remain fully compatible. It runs as a standalone text-rewriting tool over local config files — it is unaffected by the runtime removal above and stays available indefinitely as the migration path off `DD_TRIGGER_*` / `dd.trigger.*`.
+The CLI picks the replacement from the trigger provider type: `docker`, `dockercompose`, `portainer` and `command` go to `DD_ACTION_*` / `dd.action.*`, every other provider goes to `DD_NOTIFICATION_*` / `dd.notification.*`. A `dd.trigger.include` or `dd.trigger.exclude` value that mixes both kinds is split into one label per category. If a value such as `${TRIGGERS}` can only be resolved at runtime, the CLI copies it unchanged to `dd.action.*`. Check the resolved value and add a matching `dd.notification.*` label for any notification providers. It runs as a standalone text-rewriting tool over local config files — it is unaffected by the runtime removal above and stays available indefinitely as the migration path off `DD_TRIGGER_*` / `dd.trigger.*`.
 
 The v1.8.0 [config file](https://getdrydock.com/docs/configuration/config-file) (`drydock.yml`) does not reopen this door: its two trigger sections are `action:` and `notification:`, mirroring `DD_ACTION_*` / `DD_NOTIFICATION_*` exactly, and there is no `trigger:` section. A file can't carry `DD_TRIGGER_*` under any name.
 

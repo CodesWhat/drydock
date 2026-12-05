@@ -20,6 +20,7 @@ import { resolveConfiguredPath, resolveConfiguredPathWithinBase } from '../runti
 import type { Database } from '../store/db/driver.js';
 import { countUnusedRecoveryCodes, listFactors, type TotpFactorRecord } from '../store/totp.js';
 import { getErrorMessage } from '../util/error.js';
+import { STORED_USERS_PROVIDER_ID, storedUserSubjectId } from './stored-users-authenticator.js';
 import { loadTotpKeyringFromEnv } from './totp-crypto.js';
 import { deriveSubjectId } from './totp-identity.js';
 import {
@@ -211,6 +212,26 @@ function readConfiguredIdentities(): LocalIdentity[] {
     const providerId = `basic.${name.toLowerCase()}`;
     return [{ providerId, username, subjectId: deriveSubjectId(providerId, username) }];
   });
+}
+
+/**
+ * The database users, as the subjects they sign in as. A disabled user still
+ * counts: its factor is kept, and it signs in again once it is enabled. A store
+ * without the table (an older database) has no stored users and is not an error.
+ */
+function readStoredIdentities(db: Database): LocalIdentity[] {
+  const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'");
+  if (table.get() === undefined) {
+    return [];
+  }
+  const rows = db.prepare('SELECT username FROM users ORDER BY username').all() as Array<{
+    username: string;
+  }>;
+  return rows.map(({ username }) => ({
+    providerId: STORED_USERS_PROVIDER_ID,
+    username,
+    subjectId: storedUserSubjectId(username),
+  }));
 }
 
 interface CommandContext {
@@ -465,14 +486,31 @@ function runRebind(context: CommandContext): number {
     return 1;
   }
   const targetProviderId = String(options.toProvider).toLowerCase();
-  const target = identities.find((identity) => identity.providerId === targetProviderId);
+  // Every database user shares one provider id, so the provider alone cannot
+  // name an account: the target is the user with the factor's own username.
+  const sharedProvider = targetProviderId === STORED_USERS_PROVIDER_ID;
+  const candidates = identities.filter(
+    (identity) =>
+      identity.providerId === targetProviderId &&
+      (!sharedProvider || identity.username === factor.username),
+  );
+  if (sharedProvider && candidates.length !== 1) {
+    io.err(
+      `${describeAccount({ providerId: targetProviderId, username: factor.username })} is not a database user, so there is no account to move the factor to. A factor can only move to the database user with its own username.`,
+    );
+    return 1;
+  }
+  const target = candidates[0];
   if (target === undefined) {
-    if (identities.length === 0) {
+    const basicIdentities = identities.filter(
+      (identity) => identity.providerId !== STORED_USERS_PROVIDER_ID,
+    );
+    if (basicIdentities.length === 0) {
       io.err('No Basic provider is configured, so there is no account to move the factor to.');
       return 1;
     }
     io.err(`${JSON.stringify(targetProviderId)} is not a configured Basic provider. Configured:`);
-    for (const identity of identities) {
+    for (const identity of basicIdentities) {
       io.err(`  ${describeAccount(identity)}`);
     }
     return 1;
@@ -575,7 +613,7 @@ export function runTotpCommand(
       db,
       options: parsed.options,
       keyring: readKeyringState(),
-      identities: readConfiguredIdentities(),
+      identities: [...readConfiguredIdentities(), ...readStoredIdentities(db)],
       now: options.now ?? (() => new Date()),
     });
   } catch (error: unknown) {
