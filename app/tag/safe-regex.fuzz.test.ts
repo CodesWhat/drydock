@@ -84,16 +84,47 @@ describe('tag safe regex wrapper fuzz tests', () => {
     },
   );
 
-  fcTest.prop([
-    fc.constantFrom('(a+)+$', '(a*)*b', '(a|aa)+$', '(.*a){12}$', '^(([a-z])+.)+[A-Z]([a-z])+$'),
-    fc.integer({ min: 20, max: 20_000 }),
-  ])('catastrophic-backtracking patterns finish in linear time', (patternText, length) => {
+  const catastrophicPatterns = [
+    '(a+)+$',
+    '(a*)*b',
+    '(a|aa)+$',
+    '(.*a){12}$',
+    '^(([a-z])+.)+[A-Z]([a-z])+$',
+  ];
+  const assertLinearTime = (patternText: string, length: number) => {
     const compiled = compileFilterRegex(patternText, logger);
     expect(compiled).not.toBeNull();
     const started = performance.now();
     expect(typeof compiled?.test(`${'a'.repeat(length)}!`)).toBe('boolean');
+    // Exponential backtracking would take minutes here; the bound only has to
+    // separate that from linear time on a loaded CI runner.
     expect(performance.now() - started).toBeLessThan(2_000);
-  });
+  };
+
+  // 100 runs of up to 20k characters add up on a loaded runner, so the property
+  // gets its own generous timeout. The per-match bound above stays tight.
+  fcTest.prop([fc.constantFrom(...catastrophicPatterns), fc.integer({ min: 20, max: 20_000 })])(
+    'catastrophic-backtracking patterns finish in linear time',
+    (patternText, length) => assertLinearTime(patternText, length),
+    60_000,
+  );
+
+  // Seed 344224447 timed out the property above on a loaded runner. Pinned so
+  // that exact run keeps being exercised.
+  fcTest.prop([fc.constantFrom(...catastrophicPatterns), fc.integer({ min: 20, max: 20_000 })], {
+    seed: 344224447,
+  })(
+    'catastrophic-backtracking patterns finish in linear time (pinned seed 344224447)',
+    (patternText, length) => assertLinearTime(patternText, length),
+    60_000,
+  );
+
+  it.each(catastrophicPatterns)(
+    '%s finishes in linear time at the maximum length',
+    (patternText) => {
+      assertLinearTime(patternText, 20_000);
+    },
+  );
 
   fcTest.prop([
     fc.string({ unit: 'binary', maxLength: 80 }),
