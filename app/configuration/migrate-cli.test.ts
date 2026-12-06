@@ -987,6 +987,13 @@ describe('WUD 9.x migration contract', () => {
     expect(migrated.hasUnclassifiedTriggerLabels).toBe(false);
   });
 
+  test('migrates an inline label after a shell word containing a mid-word hash', () => {
+    const input = 'docker run --env TAG=v1#build --label dd.trigger.include=slack.n img\n';
+    const migrated = migrateLegacyConfigContent(input, 'trigger');
+    expect(migrated.content).toBe(input.replace('dd.trigger.include=', 'dd.notification.include='));
+    expect(migrated.labelReplacements).toBe(1);
+  });
+
   test('leaves a shell example in a YAML plain scalar comment alone', () => {
     const input =
       "description: it's an example # docker run --label dd.trigger.include=slack.n img\n";
