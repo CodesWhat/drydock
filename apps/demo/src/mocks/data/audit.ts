@@ -8,7 +8,7 @@ export const auditEntries: AuditEntry[] = [
     containerName: 'drydock',
     containerImage: 'codeswhat/drydock',
     status: 'info',
-    details: 'Drydock v1.8.0-rc.18 started',
+    details: 'Drydock v1.8.0-rc.19 started',
   },
   {
     id: 'aud-002',
@@ -326,7 +326,7 @@ export const auditEntries: AuditEntry[] = [
     containerName: 'drydock',
     containerImage: 'codeswhat/drydock',
     status: 'info',
-    details: 'Started watching ghcr.io/codeswhat/drydock:1.8.0-rc.18',
+    details: 'Started watching ghcr.io/codeswhat/drydock:1.8.0-rc.19',
   },
   {
     id: 'aud-031',
