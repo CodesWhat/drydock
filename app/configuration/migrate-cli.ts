@@ -226,7 +226,8 @@ const INLINE_TRIGGER_LABEL_VALUE_PATTERN = /^(["']?)([^"'$\\{}[\]>|\s]*)(["']?)(
 const STRUCTURAL_LABEL_PREFIX_PATTERN = /^\s*(?:-\s*)?["']?$/;
 const INLINE_LABEL_FLAG_PATTERN = /(--label(?:=|\s+)|-l\s+)(["']?)$/;
 const SHELL_LABEL_PREFIX_SPANS = /\\.|(?:^|\s)#|"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)/gu;
-const INLINE_SHELL_COMMAND_PREFIX = /^\s*(?:(?:env(?:\s+[A-Za-z_]\w*=\S*)*\s+)?(?:sudo\s+)?docker(?:\s+container)?\s+run\b|-\S)/;
+const INLINE_SHELL_COMMAND_PREFIX =
+  /^\s*(?:(?:env(?:\s+[A-Za-z_]\w*=\S*)*\s+)?(?:sudo\s+)?docker(?:\s+container)?\s+run\b|-\S)/;
 
 function hasLabelPrefixComment(prefix: string, shell: boolean): boolean {
   if (!prefix.includes('#')) return false;
