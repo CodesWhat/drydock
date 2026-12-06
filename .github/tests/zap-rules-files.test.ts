@@ -55,6 +55,10 @@ const PUBLIC_SITE_ONLY_IGNORES = [
   '10051',
   '40038',
   '40040',
+  '10106',
+  '0',
+  '43',
+  '10062',
 ];
 
 test('the shared rules file does not ignore the public-site-only rules', () => {
