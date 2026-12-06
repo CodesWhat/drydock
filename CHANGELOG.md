@@ -8,18 +8,15 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
-<<<<<<< ours
 ### Security
 
 - The edge agent snippet now pins `ghcr.io/codeswhat/portwing:1.7.1`, which fixes a pre-auth connection pool DoS in Portwing 1.7.0.
-||||||| base
-=======
+
 ### Fixed
 
 - Auto-rollback leaves the current container in place if Docker cannot resolve the backup tag to a local image ID.
 - The Docker watcher remembers the original backup tag after an ID-pinned rollback when the restored image has no repository digest.
 - Config migration preserves YAML comments after plain values that contain quotes.
->>>>>>> theirs
 
 ## [1.9.0-rc.6] - 2026-12-05
 
