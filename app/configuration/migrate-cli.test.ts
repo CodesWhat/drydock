@@ -994,6 +994,15 @@ describe('WUD 9.x migration contract', () => {
     expect(migrated.labelReplacements).toBe(1);
   });
 
+  test.each([
+    'env MODE=prod docker run --label note="release #1" --label dd.trigger.include=docker.local alpine\n',
+    'env MODE=prod docker run --label note="release 1" --label dd.trigger.include=docker.local alpine\n',
+  ])('migrates an inline label after an env-prefixed docker run: %s', (input) => {
+    const migrated = migrateLegacyConfigContent(input, 'trigger');
+    expect(migrated.content).toBe(input.replace('dd.trigger.include=', 'dd.action.include='));
+    expect(migrated.labelReplacements).toBe(1);
+  });
+
   test('leaves a shell example in a YAML plain scalar comment alone', () => {
     const input =
       "description: it's an example # docker run --label dd.trigger.include=slack.n img\n";
