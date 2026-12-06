@@ -188,7 +188,7 @@ test('mutation shards give the dry run headroom and keep source-scanning guards 
     'utf8',
   );
   const uiStrykerVitestConfig = readFileSync(
-    new URL('../../ui/vitest.stryker.config.ts', import.meta.url),
+    new URL('../../ui/stryker.vitest.config.ts', import.meta.url),
     'utf8',
   );
 

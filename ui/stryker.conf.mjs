@@ -56,7 +56,7 @@ const config = {
       }
     : {}),
   vitest: {
-    configFile: 'vitest.stryker.config.ts',
+    configFile: 'stryker.vitest.config.ts',
     related: false,
   },
   incremental: true,
