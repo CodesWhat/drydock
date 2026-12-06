@@ -347,7 +347,7 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.8.0-rc.19",
+    version: "v1.8.1-rc.1",
     title: "Fleet Management & SQLite (RC, testing only)",
     emoji: "\u{2699}️",
     status: "next",

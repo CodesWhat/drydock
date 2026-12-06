@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const BASE_VERSION = '1.8.0';
-const RC_VERSION = '1.8.0-rc.19';
+const BASE_VERSION = '1.8.1';
+const RC_VERSION = '1.8.1-rc.1';
 const DEMO_RELEASE_FIXTURES = [
   {
     path: 'apps/demo/src/mocks/data/server.ts',
