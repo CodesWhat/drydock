@@ -8,6 +8,13 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.8.0-rc.19] - 2026-12-06
+
+> [!WARNING]
+> **Release candidate for opt-in testing. SQLite changes the on-disk store.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup imports existing JSON data into SQLite. Downgrading requires restoring the pre-upgrade snapshot; changes made only in SQLite are not carried back.
+
+This candidate is rc.18 plus dependency security updates (the `ws` pre-auth DoS fix, `fast-xml-parser`, and the openssl and busybox base packages), with no code changes. It is intended for promotion to 1.8.0.
+
 ### Security
 
 - Update `ws` to 8.23.1 in the app. 8.21.3 let an unauthenticated client crash the process through `/api/portwing/ws` (GHSA-37g9-w4hg-h9qr, high). No nested `ws` copy is left below 8.23.0, including the one under `mqtt`. The e2e lockfile moves from `ws` 8.22.1 to 8.23.1.
@@ -3857,7 +3864,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.18...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.19...HEAD
+[1.8.0-rc.19]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.18...v1.8.0-rc.19
 [1.8.0-rc.18]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.17...v1.8.0-rc.18
 [1.8.0-rc.17]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.16...v1.8.0-rc.17
 [1.8.0-rc.16]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.15...v1.8.0-rc.16
