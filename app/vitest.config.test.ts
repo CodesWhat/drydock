@@ -24,6 +24,8 @@ describe('vitest coverage configuration', () => {
       '**/api/container/update-age.ts',
       '**/*.test.helpers.ts',
       'vitest.config.ts',
+      'vitest.stryker.config.ts',
+      'vitest.stryker-setup.ts',
       'vitest.coverage-provider.ts',
     ]);
   });

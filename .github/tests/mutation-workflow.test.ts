@@ -82,7 +82,7 @@ test('mutation workflow runs monthly with 27 logical slices and aggregate count 
   )?.run;
 
   expect(aggregateRunScript).toContain('--expected-count 27');
-  expect(aggregateRunScript).toContain('--max-missing 2');
+  expect(aggregateRunScript).not.toContain('--max-missing');
   expect(aggregateRunScript).not.toContain('--allow-missing');
 });
 
@@ -90,7 +90,7 @@ test('mutation aggregate job fails loudly instead of masking missing shards', ()
   const workflow = loadWorkflow(workflowPath);
 
   // Shards stay advisory, but the aggregate job must not be continue-on-error: it is the check
-  // that fails when more than 2 shards are missing or no reports exist.
+  // that fails when any shard produced no report (a failed dry run uploads none).
   expect(workflow.jobs?.stryker?.['continue-on-error']).toBe(true);
   expect(workflow.jobs?.aggregate?.['continue-on-error']).toBeUndefined();
 
@@ -180,4 +180,31 @@ test('mutation workflow slices cover the app and ui Stryker targets without over
 
   expect(overlappingAppFiles).toStrictEqual([]);
   expect(overlappingUiFiles).toStrictEqual([]);
+});
+
+test('mutation shards give the dry run headroom and keep source-scanning guards out of the sandbox', () => {
+  const appStrykerConfig = readFileSync(
+    new URL('../../app/stryker.conf.mjs', import.meta.url),
+    'utf8',
+  );
+  const uiStrykerVitestConfig = readFileSync(
+    new URL('../../ui/stryker.vitest.config.ts', import.meta.url),
+    'utf8',
+  );
+
+  expect(uiStrykerConfig.dryRunTimeoutMinutes).toBeGreaterThanOrEqual(20);
+  expect(appStrykerConfig).toContain('dryRunTimeoutMinutes: 20');
+  // The app shards run in worker threads, where process.umask() cannot be set.
+  expect(appStrykerConfig).toContain("configFile: 'vitest.stryker.config.ts'");
+
+  for (const guard of [
+    'tests/coverage-contract.spec.ts',
+    'tests/i18n/no-raw-text.spec.ts',
+    'tests/i18n/used-keys-exist.spec.ts',
+    'tests/architecture/toastGuard.spec.ts',
+    'tests/architecture/eventStreamGuard.spec.ts',
+    'tests/architecture/updateOperationGuard.spec.ts',
+  ]) {
+    expect(uiStrykerVitestConfig).toContain(`'${guard}'`);
+  }
 });
