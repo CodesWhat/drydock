@@ -19,7 +19,7 @@ test('catch-all headers apply to every path', () => {
 
 test('the API CSP only applies under /api', () => {
   assert.ok(headersFor(rules, '/api/search')['content-security-policy']);
-  assert.ok(headersFor(rules, '/api')['content-security-policy'] === undefined);
+  assert.ok(headersFor(rules, '/api')['content-security-policy']);
   assert.equal(headersFor(rules, '/docs')['content-security-policy'], undefined);
 });
 

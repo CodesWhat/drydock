@@ -44,9 +44,9 @@ function fileFor(pathname) {
 }
 
 createServer((request, response) => {
-  const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1');
   let decoded;
   try {
+    const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1');
     decoded = decodeURIComponent(pathname);
   } catch {
     response.writeHead(400).end();

@@ -23,3 +23,4 @@
 10106	IGNORE	HTTP Only Site - the scans target http://localhost inside the CI job (fleet rule: scanners never target a deployed site). The deployed site is HTTPS-only and sends HSTS (apps/web/vercel.json).
 0	IGNORE	Directory Browsing - false positive, docs pages whose prose mentions a parent directory or an index of advisories; the site serves no directory listings.
 43	IGNORE	Source Code Disclosure - File Inclusion - false positive, matched against the binary body of a /_next/image PNG; the site ships no server-side source in responses.
+10062	IGNORE	PII Disclosure - false positive, ZAP matches a 13-digit number in the public docs page output (/docs/v1.9/configuration/hooks) as a card BIN; the number is not in content/docs and the site is public static docs with no user data, cookies or accounts. The packaged scan scripts only accept plugin IDs, so this ignores the whole plugin on the public sites. Still fires against the app scan.

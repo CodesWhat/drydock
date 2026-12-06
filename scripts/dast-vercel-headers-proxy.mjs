@@ -11,7 +11,11 @@ import { pathToFileURL } from 'node:url';
 // Vercel sources are path-to-regexp patterns. The ones in use are literal
 // paths, "(.*)", ":name*" and regex groups such as "(jpg|png)".
 export function sourceToRegExp(source) {
-  const pattern = source.replace(/:\w+\*/gu, '.*').replace(/:\w+/gu, '[^/]+');
+  // "/:name*" is zero or more segments, so the slash is optional too.
+  const pattern = source
+    .replace(/\/:\w+\*/gu, '(?:/.*)?')
+    .replace(/:\w+\*/gu, '.*')
+    .replace(/:\w+/gu, '[^/]+');
   return new RegExp(`^${pattern}$`, 'u');
 }
 
@@ -45,7 +49,13 @@ function main() {
   const rules = compileHeaderRules(JSON.parse(readFileSync(configPath, 'utf8')));
 
   createServer((incoming, outgoing) => {
-    const { pathname } = new URL(incoming.url ?? '/', 'http://127.0.0.1');
+    let pathname;
+    try {
+      ({ pathname } = new URL(incoming.url ?? '/', 'http://127.0.0.1'));
+    } catch {
+      outgoing.writeHead(400).end();
+      return;
+    }
     const upstream = request(
       {
         host: '127.0.0.1',
