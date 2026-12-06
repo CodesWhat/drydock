@@ -5,14 +5,14 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** [v1.7.1](/docs/v1.7/updates) is the stable maintenance release. v1.8.0-rc.19 is an opt-in testing candidate with dependency security updates. Its soak begins when published; it is not v1.8 GA.</Callout>
+<Callout type="warn">**Current release status:** [v1.7.1](/docs/v1.7/updates) is the stable maintenance release. v1.8.1-rc.1 is an opt-in testing candidate with dependency security updates. Its soak begins when published; it is not v1.8 GA.</Callout>
 
-## v1.8.0-rc.19 Highlights - December 6, 2026
+## v1.8.1-rc.1 Highlights - December 6, 2026
 
 <Callout type="warn">**Testing candidate, not v1.8 GA.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup migrates JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot; changes made only in SQLite do not carry back. Read [storage migration](/docs/configuration/storage#upgrade-from-json) first.</Callout>
 
 - **Dependency security updates only.** Updates `ws` past a pre-auth denial-of-service in the Portwing WebSocket endpoint (GHSA-37g9-w4hg-h9qr), `fast-xml-parser` (GHSA-7cfw-w2rf-f3jc), and the image's openssl and busybox base packages.
-- RC19 is rc.18 with no code changes and includes every rc.18 change below. See the [changelog](https://github.com/CodesWhat/drydock/blob/main/CHANGELOG.md) for the full list. Its soak starts at publication. For production, use [v1.7.1](/docs/v1.7/updates).
+- This maintenance candidate is 1.8.0 (rc.18) with no code changes and includes every rc.18 change below. It is planned for 1.8.1. See the [changelog](https://github.com/CodesWhat/drydock/blob/main/CHANGELOG.md) for the full list. Its soak starts at publication. For production, use [v1.7.1](/docs/v1.7/updates).
 
 ## v1.8.0-rc.18 Highlights - November 30, 2026
 
