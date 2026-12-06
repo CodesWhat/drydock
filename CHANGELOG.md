@@ -16,6 +16,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - Pin Alpine `openssl` to 3.5.10-r0. Alpine stopped serving 3.5.9-r1, so the image build failed on the `apk add` step.
+- Upgrade the image's `busybox`, `busybox-binsh` and `ssl_client` to the current Alpine build (CVE-2026-140044), which the image scan now requires.
 
 ## [1.8.0-rc.18] - 2026-11-30
 
