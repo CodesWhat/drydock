@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- The edge agent snippet now pins `ghcr.io/codeswhat/portwing:1.7.1`, which fixes a pre-auth connection pool DoS in Portwing 1.7.0.
+
 ## [1.9.0-rc.6] - 2026-12-05
 
 ### Security
