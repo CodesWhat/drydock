@@ -14,8 +14,26 @@ import { buildDockerSshOptions } from './docker-ssh-options.js';
 // against an in-process sshd that runs `docker system dial-stdio` by bridging
 // the exec channel to a fake Docker API.
 
-const hostKey = utils.generateKeyPairSync('ed25519');
-const clientKey = utils.generateKeyPairSync('ed25519');
+// ssh2 1.17.0 can emit an Ed25519 key that fails its own round trip (a stripped
+// leading zero in the public key, about 8 in 1,024 pairs). Regenerate until the
+// private and public halves both parse and describe the same key.
+function generateValidEd25519(): { private: string; public: string } {
+  for (let attempt = 0; attempt < 64; attempt += 1) {
+    const pair = utils.generateKeyPairSync('ed25519');
+    const parsedPrivate = utils.parseKey(pair.private);
+    const parsedPublic = utils.parseKey(pair.public);
+    if (parsedPrivate instanceof Error || parsedPublic instanceof Error) {
+      continue;
+    }
+    if (Buffer.compare(parsedPrivate.getPublicSSH(), parsedPublic.getPublicSSH()) === 0) {
+      return pair;
+    }
+  }
+  throw new Error('could not generate a round-trippable Ed25519 key pair');
+}
+
+const hostKey = generateValidEd25519();
+const clientKey = generateValidEd25519();
 const parsedClientPublic = utils.parseKey(clientKey.public);
 if (parsedClientPublic instanceof Error) {
   throw parsedClientPublic;
