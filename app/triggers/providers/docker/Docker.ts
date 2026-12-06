@@ -51,6 +51,7 @@ import { getErrorMessage } from '../../../util/error.js';
 import parse from '../../../util/parse-image-name.js';
 import { sleep } from '../../../util/sleep.js';
 import { getDockerWatcherSourceKey } from '../../../watchers/providers/docker/container-init.js';
+import { ddRuntimeRollbackImage } from '../../../watchers/providers/docker/label.js';
 import { runHook } from '../../hooks/HookRunner.js';
 import Trigger, { type TriggerConfiguration } from '../Trigger.js';
 import { approvedDigestPullTarget, assertApprovedDigest } from './approved-digest-guard.js';
@@ -1903,15 +1904,20 @@ class Docker<
     },
   ): Promise<RuntimeConfigOptions | undefined> {
     // Resolve provenance before removing the only running copy, then reuse it for recreation.
-    const rollbackRuntimeConfig = rollback
-      ? await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
-          rollback.dockerApi,
-          currentContainerSpec,
-          rollback.image,
-          logContainer,
-          !rollback.image.includes('@'),
-        )
-      : undefined;
+    let rollbackRuntimeConfig: RuntimeConfigOptions | undefined;
+    if (rollback) {
+      const pinRollbackImage = !rollback.image.includes('@');
+      rollbackRuntimeConfig = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
+        rollback.dockerApi,
+        currentContainerSpec,
+        rollback.image,
+        logContainer,
+        pinRollbackImage,
+      );
+      if (pinRollbackImage && !rollbackRuntimeConfig.targetImageId) {
+        throw new Error(`Cannot resolve a local image ID for rollback image ${rollback.image}`);
+      }
+    }
     if (currentContainerSpec.State.Running) {
       await this.stopContainer(
         currentContainer,
@@ -1961,13 +1967,20 @@ class Docker<
         newImage,
         logContainer,
       ));
+    const rollbackImageId = rollbackRuntimeConfig?.targetImageId;
     const containerToCreateInspect = this.cloneContainer(
       currentContainerSpec,
-      rollbackRuntimeConfig?.targetImageId ?? newImage,
+      rollbackImageId ?? newImage,
       explicitEndpointMacAddresses
         ? { ...cloneRuntimeConfigOptions, explicitEndpointMacAddresses }
         : cloneRuntimeConfigOptions,
     );
+    if (rollbackImageId) {
+      containerToCreateInspect.Labels = {
+        ...(containerToCreateInspect.Labels as Record<string, string> | undefined),
+        [ddRuntimeRollbackImage]: `${rollbackImageId} ${newImage}`,
+      };
+    }
 
     const newContainer = await this.createContainer(
       dockerApi,

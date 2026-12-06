@@ -85,6 +85,8 @@ Two guards stop an admin from locking the instance out:
 
 Managing users needs a signed-in session. API keys, anonymous access and a session that signed in with a recovery code are refused, so a key can't mint a login that outlives it. The full route list is in the [users API reference](/docs/api/users).
 
+Before removing your environment admin, verify in a separate browser session that the database admin can sign in, complete any TOTP challenge and open **Settings > Users**. If the environment admin has a TOTP factor, remove that factor before deleting the environment account. An orphaned factor blocks local accounts without their own factor from signing in. If sign-in fails with `503` and Drydock logs an orphaned factor, check the startup log first. A Basic provider that failed to register (`Some authentications failed to register`) produces the same `503` and log line, and offline `status` still reports its account as configured. In that case [fix the provider and recreate the container](/docs/configuration/authentications/two-factor#when-the-account-is-still-configured) and don't remove the factor. Otherwise, follow the [offline TOTP recovery procedure](/docs/configuration/authentications/two-factor#clearing-an-orphaned-factor).
+
 ## How it's checked
 
 - **Basic and database roles are read on every request.** An environment (Basic) user's role comes from the configuration the server is running with. In Compose, apply a change with `docker compose up -d drydock`. For database users, a change in **Settings > Users** applies on their next request.

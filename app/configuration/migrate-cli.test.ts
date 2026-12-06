@@ -987,6 +987,22 @@ describe('WUD 9.x migration contract', () => {
     expect(migrated.hasUnclassifiedTriggerLabels).toBe(false);
   });
 
+  test('migrates an inline label after a shell word containing a mid-word hash', () => {
+    const input = 'docker run --env TAG=v1#build --label dd.trigger.include=slack.n img\n';
+    const migrated = migrateLegacyConfigContent(input, 'trigger');
+    expect(migrated.content).toBe(input.replace('dd.trigger.include=', 'dd.notification.include='));
+    expect(migrated.labelReplacements).toBe(1);
+  });
+
+  test.each([
+    'env MODE=prod docker run --label note="release #1" --label dd.trigger.include=docker.local alpine\n',
+    'env MODE=prod docker run --label note="release 1" --label dd.trigger.include=docker.local alpine\n',
+  ])('migrates an inline label after an env-prefixed docker run: %s', (input) => {
+    const migrated = migrateLegacyConfigContent(input, 'trigger');
+    expect(migrated.content).toBe(input.replace('dd.trigger.include=', 'dd.action.include='));
+    expect(migrated.labelReplacements).toBe(1);
+  });
+
   test('leaves a shell example in a YAML plain scalar comment alone', () => {
     const input =
       "description: it's an example # docker run --label dd.trigger.include=slack.n img\n";
@@ -994,6 +1010,22 @@ describe('WUD 9.x migration contract', () => {
     expect(migrated.content).toBe(input);
     expect(migrated.labelReplacements).toBe(0);
   });
+
+  test.each(['"', "'"])(
+    'leaves YAML comments after a plain scalar containing %s intact',
+    (quote) => {
+      const input = [
+        `description: an example (${quote}hello) # dd.trigger.include=slack.ops`,
+        'labels:',
+        '  dd.trigger.include: docker.local',
+        '',
+      ].join('\n');
+      const migrated = migrateLegacyConfigContent(input, 'trigger');
+      expect(migrated.content).toBe(input.replace('  dd.trigger.include:', '  dd.action.include:'));
+      expect(migrated.labelReplacements).toBe(1);
+      expect(migrated.hasUnclassifiedTriggerLabels).toBe(false);
+    },
+  );
 
   test('never emits DD_TRIGGER_ or *.trigger.* for a WUD 9.x fixture, and a second run is a no-op', () => {
     const fixture = [

@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { isAlias, isScalar, isSeq, parseAllDocuments, visit } from 'yaml';
+import { isAlias, isScalar, isSeq, Lexer, parseAllDocuments, visit } from 'yaml';
 import { resolveConfiguredPathWithinBase } from '../runtime/paths.js';
 import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
 import { migrateWatchtowerConfigContent } from './migrate-watchtower.js';
@@ -225,10 +225,18 @@ const TRIGGER_LABEL_VALUE_PATTERN = /^(["']?)([^"'$\\{}[\]>|]*?)(["']?)(\s*(?:\\
 const INLINE_TRIGGER_LABEL_VALUE_PATTERN = /^(["']?)([^"'$\\{}[\]>|\s]*)(["']?)(\s.*|)$/;
 const STRUCTURAL_LABEL_PREFIX_PATTERN = /^\s*(?:-\s*)?["']?$/;
 const INLINE_LABEL_FLAG_PATTERN = /(--label(?:=|\s+)|-l\s+)(["']?)$/;
-const YAML_LABEL_PREFIX_SPANS =
-  /(?:^|\s)#|(?<!\w)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:''|[^'])*(?:'|$))/gu;
 const SHELL_LABEL_PREFIX_SPANS = /\\.|(?:^|\s)#|"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)/gu;
-const INLINE_SHELL_COMMAND_PREFIX = /^\s*(?:(?:sudo\s+)?docker(?:\s+container)?\s+run\b|-\S)/;
+const INLINE_SHELL_COMMAND_PREFIX =
+  /^\s*(?:(?:env(?:\s+[A-Za-z_]\w*=\S*)*\s+)?(?:sudo\s+)?docker(?:\s+container)?\s+run\b|-\S)/;
+
+function hasLabelPrefixComment(prefix: string, shell: boolean): boolean {
+  if (!prefix.includes('#')) return false;
+  const spans = shell ? (prefix.match(SHELL_LABEL_PREFIX_SPANS) ?? []) : new Lexer().lex(prefix);
+  for (const span of spans) {
+    if (span.trimStart().startsWith('#')) return true;
+  }
+  return false;
+}
 
 interface TriggerLabelEntries {
   action: string[];
@@ -290,8 +298,7 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
     ) => {
       const flag = INLINE_LABEL_FLAG_PATTERN.exec(prefix);
       const shell = shellContinuation || INLINE_SHELL_COMMAND_PREFIX.test(prefix);
-      const prefixSpans = shell ? SHELL_LABEL_PREFIX_SPANS : YAML_LABEL_PREFIX_SPANS;
-      if (prefix.match(prefixSpans)?.some((span) => span.trimStart().startsWith('#'))) {
+      if (hasLabelPrefixComment(prefix, shell)) {
         return full;
       }
       labelReplacements += 1;
