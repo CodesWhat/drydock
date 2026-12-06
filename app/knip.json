@@ -2,6 +2,8 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
     "**/*.typecheck.ts",
+    "vitest.stryker.config.ts",
+    "vitest.stryker-setup.ts",
     "registries/providers/acr/Acr.ts",
     "registries/providers/alicr/Alicr.ts",
     "registries/providers/artifactory/Artifactory.ts",
