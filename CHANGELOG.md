@@ -8,6 +8,15 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Update `ws` to 8.23.1 in the app. 8.21.3 let an unauthenticated client crash the process through `/api/portwing/ws` (GHSA-37g9-w4hg-h9qr, high). No nested `ws` copy is left below 8.23.0, including the one under `mqtt`. The e2e lockfile moves from `ws` 8.22.1 to 8.23.1.
+- Update `fast-xml-parser` to 5.12.1 in the app and e2e (GHSA-7cfw-w2rf-f3jc), and patch-bump `minimatch`, `glob`, `cross-spawn`, `terser`, `vue-i18n` and `@intlify/*` in the app, UI and e2e lockfiles and `dompurify` in the website lockfile to clear the open OSV findings.
+
+### Fixed
+
+- Pin Alpine `openssl` to 3.5.10-r0. Alpine stopped serving 3.5.9-r1, so the image build failed on the `apk add` step.
+
 ## [1.8.0-rc.18] - 2026-11-30
 
 > [!WARNING]
