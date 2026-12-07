@@ -173,6 +173,27 @@ describe('watchContainer release-notes budget', () => {
     expect(storeMocks.updateContainerFields).not.toHaveBeenCalled();
   });
 
+  test('drops late notes when the stored image keeps its tags but moved to another repository', async () => {
+    const pending = pendingEnrichment();
+    const container = makeContainer();
+    const watching = watchContainer(container, deps());
+    await vi.advanceTimersByTimeAsync(RELEASE_NOTES_ENRICHMENT_BUDGET_MS);
+    await watching;
+
+    storeMocks.getContainer.mockReturnValue({
+      id: container.id,
+      image: { ...container.image, name: `${container.image.name}-repaired` },
+      result: { tag: '1.4.0' },
+    });
+    pending.finish((draft) => {
+      draft.sourceRepo = 'github.com/o/r';
+      draft.result.releaseNotes = notes;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(storeMocks.updateContainerFields).not.toHaveBeenCalled();
+  });
+
   test('drops late notes when the scan went stale', async () => {
     const pending = pendingEnrichment();
     let stale = false;

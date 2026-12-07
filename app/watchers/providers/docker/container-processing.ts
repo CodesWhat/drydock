@@ -148,6 +148,10 @@ function createEnrichmentDraft(container: Container): Container {
   return draft;
 }
 
+function imageIdentityKey(container: Container): string {
+  return JSON.stringify([container.image?.registry?.url, container.image?.name]);
+}
+
 function applyLateReleaseNotes(
   draft: Container,
   scanned: Container,
@@ -162,8 +166,11 @@ function applyLateReleaseNotes(
   if (
     !stored ||
     stored.result?.tag !== scanned.result?.tag ||
-    stored.image?.tag?.value !== scanned.image?.tag?.value
+    stored.image?.tag?.value !== scanned.image?.tag?.value ||
+    imageIdentityKey(stored) !== imageIdentityKey(scanned)
   ) {
+    // A repaired reference can keep the same tags while pointing at another
+    // registry or repository: notes found for the old one must not attach to it.
     return;
   }
   const patch: Partial<Container> = {};
