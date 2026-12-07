@@ -2398,6 +2398,61 @@ describe('WUD migration edge cases', () => {
       expect(migrated).toContain('DD_NOTIFICATION_GITHUBDISPATCH_DEP_REPOSITORY: o/r');
     });
 
+    test('converts a local repo override of a fully paired anchor', () => {
+      const input = [
+        'x-full: &full',
+        '  WUD_TRIGGER_GITHUBACTIONS_DEP_OWNER: o',
+        '  WUD_TRIGGER_GITHUBACTIONS_DEP_REPO: r',
+        'services:',
+        '  svc:',
+        '    environment:',
+        '      <<: *full',
+        '      WUD_TRIGGER_GITHUBACTIONS_DEP_REPO: own',
+        '  plain:',
+        '    environment:',
+        '      <<: *full',
+        '',
+      ].join('\n');
+      expect(wud(input).content).toBe(
+        [
+          'x-full: &full',
+          '  DD_NOTIFICATION_GITHUBDISPATCH_DEP_REPOSITORY: o/r',
+          'services:',
+          '  svc:',
+          '    environment:',
+          '      <<: *full',
+          '      DD_NOTIFICATION_GITHUBDISPATCH_DEP_REPOSITORY: o/own',
+          '  plain:',
+          '    environment:',
+          '      <<: *full',
+          '',
+        ].join('\n'),
+      );
+    });
+
+    test('keeps the repository generated for an anchored environment another service merges', () => {
+      const input = [
+        'x-owner: &owner',
+        '  WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        'services:',
+        '  web:',
+        '    environment: &base',
+        '      <<: *owner',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_REPO: web',
+        '  api:',
+        '    environment:',
+        '      <<: *base',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        '',
+      ].join('\n');
+      const migrated = wud(input).content;
+      expect(migrated).toContain(
+        '      <<: *owner\n      DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY: alpha/web',
+      );
+      expect(migrated).not.toContain('CI_REPO:');
+      expect(migrated).not.toContain('CI_OWNER:');
+    });
+
     test('leaves options alone when owner and repo are both inherited from different anchors', () => {
       const input = [
         'x-owner: &owner',

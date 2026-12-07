@@ -608,21 +608,20 @@ function mergeGithubActionsRepository(content: string): string {
         inheritors.set(opt.index, (inheritors.get(opt.index) ?? new Set()).add(scope));
       }
       if (!owner || !repo) continue;
-      const inheritedFromPaired = [owner, repo].some(
-        (opt) => opt.scope !== scope && paired.has(`${opt.scope}:${name}`),
-      );
-      if (inheritedFromPaired) continue;
       const anchorOpt = repo.scope === scope ? repo : owner.scope === scope ? owner : undefined;
+      // Both options inherited unchanged: whichever environment declares them converts them.
       if (!anchorOpt) continue;
       edits.set(anchorOpt.index, `${owner.value}/${repo.value}`);
       if (anchorOpt === repo && owner.scope === scope) edits.set(owner.index, null);
       for (const opt of [owner, repo]) {
-        if (opt.scope === scope) continue;
+        if (opt.scope === scope || paired.has(`${opt.scope}:${name}`)) continue;
         consumers.set(opt.index, (consumers.get(opt.index) ?? new Set()).add(scope));
       }
     }
   }
   for (const [index, scopesInheriting] of inheritors) {
+    // Never overwrite an edit already made for another environment.
+    if (edits.has(index)) continue;
     const consumed = consumers.get(index);
     if (consumed && [...scopesInheriting].every((scope) => consumed.has(scope))) {
       edits.set(index, null);
