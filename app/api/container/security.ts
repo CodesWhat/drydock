@@ -436,7 +436,7 @@ async function scanCurrentImage(options: {
   const securityPatch: Partial<ContainerSecurityState> = { scan: scanResult };
 
   // Populate the digest scan cache so scheduled scans can benefit
-  if (context.updateDigestScanCache && pinnedDigest && scanResult.status !== 'error') {
+  if (context.updateDigestScanCache && scanResult.status !== 'error') {
     if (securityConfiguration.scanner === 'trivy') {
       const trivyDbStatus = await context.getTrivyDatabaseStatus();
       context.updateDigestScanCache(pinnedDigest, scanResult, trivyDbStatus?.updatedAt || '');

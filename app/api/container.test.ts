@@ -1854,7 +1854,10 @@ describe('Container Router', () => {
         trigger: {},
         registry: {
           hub: {
-            getImageFullName: vi.fn((image, tag) => `my-registry.example/${image.name}:${tag}`),
+            getImageFullName: vi.fn(
+              (image, tag) =>
+                `my-registry.example/${image.name}${tag.startsWith('sha256:') ? '@' : ':'}${tag}`,
+            ),
             getAuthPull: vi.fn(async () => ({ username: 'user', password: 'token' })),
             match: vi.fn(() => true),
           },
@@ -1883,7 +1886,7 @@ describe('Container Router', () => {
       expect(mockBroadcastScanStarted).toHaveBeenCalledWith('c1');
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledWith(
         expect.objectContaining({
-          image: `my-registry.example/test/app:${SCAN_DIGEST}`,
+          image: `my-registry.example/test/app@${SCAN_DIGEST}`,
           auth: { username: 'user', password: 'token' },
         }),
       );
@@ -1916,7 +1919,10 @@ describe('Container Router', () => {
         trigger: {},
         registry: {
           hub: {
-            getImageFullName: vi.fn((image, tag) => `my-registry/${image.name}:${tag}`),
+            getImageFullName: vi.fn(
+              (image, tag) =>
+                `my-registry/${image.name}${tag.startsWith('sha256:') ? '@' : ':'}${tag}`,
+            ),
             getAuthPull: vi.fn(async () => ({ username: 'user', password: 'token' })),
             match: vi.fn(() => true),
           },
@@ -1970,7 +1976,10 @@ describe('Container Router', () => {
         trigger: {},
         registry: {
           hub: {
-            getImageFullName: vi.fn((image, tag) => `my-registry/${image.name}:${tag}`),
+            getImageFullName: vi.fn(
+              (image, tag) =>
+                `my-registry/${image.name}${tag.startsWith('sha256:') ? '@' : ':'}${tag}`,
+            ),
             getAuthPull: vi.fn(async () => ({ username: 'user', password: 'token' })),
             match: vi.fn(() => true),
           },
@@ -2016,7 +2025,10 @@ describe('Container Router', () => {
         trigger: {},
         registry: {
           hub: {
-            getImageFullName: vi.fn((image, tag) => `my-registry/${image.name}:${tag}`),
+            getImageFullName: vi.fn(
+              (image, tag) =>
+                `my-registry/${image.name}${tag.startsWith('sha256:') ? '@' : ':'}${tag}`,
+            ),
             getAuthPull: vi.fn(async () => ({ username: 'user', password: 'token' })),
             match: vi.fn(() => true),
           },
@@ -2274,7 +2286,10 @@ describe('Container Router', () => {
         trigger: {},
         registry: {
           hub: {
-            getImageFullName: vi.fn((image, tag) => `my-registry/${image.name}:${tag}`),
+            getImageFullName: vi.fn(
+              (image, tag) =>
+                `my-registry/${image.name}${tag.startsWith('sha256:') ? '@' : ':'}${tag}`,
+            ),
             getAuthPull: vi.fn(async () => ({ username: 'user', password: 'token' })),
             match: vi.fn(() => true),
           },
@@ -2303,7 +2318,7 @@ describe('Container Router', () => {
 
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledTimes(2);
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledWith(
-        expect.objectContaining({ image: `my-registry/test/app:${SCAN_DIGEST}` }),
+        expect.objectContaining({ image: `my-registry/test/app@${SCAN_DIGEST}` }),
       );
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledWith(
         expect.objectContaining({ image: 'my-registry/test/app:2.0.0' }),
@@ -2380,7 +2395,10 @@ describe('Container Router', () => {
         trigger: {},
         registry: {
           hub: {
-            getImageFullName: vi.fn((image, tag) => `my-registry/${image.name}:${tag}`),
+            getImageFullName: vi.fn(
+              (image, tag) =>
+                `my-registry/${image.name}${tag.startsWith('sha256:') ? '@' : ':'}${tag}`,
+            ),
             getAuthPull: vi.fn(async () => undefined),
           },
         },

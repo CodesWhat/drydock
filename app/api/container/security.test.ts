@@ -11,7 +11,7 @@ const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}
 
 const AUTH = { username: 'user', password: 'token' };
 const CURRENT_IMAGE = 'my-registry/test/app:1.2.3';
-const PINNED_IMAGE = `my-registry/test/app:sha256:${'b'.repeat(64)}`;
+const PINNED_IMAGE = `my-registry/test/app@sha256:${'b'.repeat(64)}`;
 const UPDATE_IMAGE = 'my-registry/test/app:2.0.0';
 const RUNNING_DIGEST = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
@@ -118,7 +118,7 @@ function createHarness(
     ),
     getContainerImageFullName: vi.fn((targetContainer: any, tagOverride?: string) =>
       tagOverride
-        ? `my-registry/${targetContainer.image.name}:${tagOverride}`
+        ? `my-registry/${targetContainer.image.name}${tagOverride.startsWith('sha256:') ? '@' : ':'}${tagOverride}`
         : `my-registry/${targetContainer.image.name}:${targetContainer.image.tag.value}`,
     ),
     getContainerRegistryAuth: vi.fn(async () => AUTH),
@@ -601,7 +601,7 @@ describe('api/container/security', () => {
       await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
 
       expect(harness.deps.generateImageSbom).toHaveBeenCalledWith(
-        expect.objectContaining({ image: `my-registry/test/app:${RUNNING_DIGEST}` }),
+        expect.objectContaining({ image: `my-registry/test/app@${RUNNING_DIGEST}` }),
       );
       expect(harness.storeContainer.updateContainer.mock.calls[0][0].security.sbom.image).toBe(
         CURRENT_IMAGE,
@@ -756,7 +756,7 @@ describe('api/container/security', () => {
           sbom: { enabled: true, formats: ['spdx-json'] },
         },
       });
-      const pinned = `my-registry/test/app:${RUNNING_DIGEST}`;
+      const pinned = `my-registry/test/app@${RUNNING_DIGEST}`;
       harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
         createScanResult({ image: pinned }),
       );
