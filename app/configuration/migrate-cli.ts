@@ -497,25 +497,55 @@ const GITHUB_DISPATCH_OWNER_REPO_PATTERN =
   /^(\s*(?:export\s+|-\s*)?['"]?)DD_NOTIFICATION_GITHUBDISPATCH_(.+)_(OWNER|REPO)(['"]?\s*[=:]\s*)(['"]?)([^'"\s#]+)(['"]?)[ \t]*(\r?\n|$)/gm;
 
 /**
+ * Start offset of the innermost YAML collection holding each offset, so options
+ * from different Compose services never pair up. A dotenv file parses as a
+ * plain scalar, has no collection, and is one scope.
+ */
+function collectionStartAt(ranges: Array<[number, number]>, offset: number): number {
+  let start = -1;
+  let end = Number.POSITIVE_INFINITY;
+  for (const [rangeStart, rangeEnd] of ranges) {
+    if (offset >= rangeStart && offset < rangeEnd && rangeEnd - rangeStart < end - start) {
+      start = rangeStart;
+      end = rangeEnd;
+    }
+  }
+  return start;
+}
+
+/**
  * WUD's GitHub Actions trigger takes the owner and repository name as two
  * options. Drydock's githubdispatch trigger reads one `repository` option as
- * `owner/repo`, so each complete pair becomes a single _REPOSITORY value.
+ * `owner/repo`, so each complete pair becomes a single _REPOSITORY value. A
+ * pair is scoped to one environment collection (one Compose service, or a
+ * whole dotenv file) and trigger name.
  */
 function mergeGithubActionsRepository(content: string): string {
+  if (!content.includes('DD_NOTIFICATION_GITHUBDISPATCH_')) return content;
+  const ranges: Array<[number, number]> = [];
+  for (const doc of parseAllDocuments(content, { uniqueKeys: false })) {
+    visit(doc, {
+      Collection(_key, node) {
+        if (node.range) ranges.push([node.range[0], node.range[1]]);
+      },
+    });
+  }
+  const scopeKey = (offset: number, name: string) => `${collectionStartAt(ranges, offset)}:${name}`;
   const owners = new Map<string, string>();
   const repos = new Set<string>();
-  for (const [, , name, option, , , value] of content.matchAll(
-    GITHUB_DISPATCH_OWNER_REPO_PATTERN,
-  )) {
-    if (option === 'OWNER') owners.set(name, value);
-    else repos.add(name);
+  for (const match of content.matchAll(GITHUB_DISPATCH_OWNER_REPO_PATTERN)) {
+    const [, prefix, name, option, , , value] = match;
+    const key = scopeKey(match.index + prefix.length, name);
+    if (option === 'OWNER') owners.set(key, value);
+    else repos.add(key);
   }
   return content.replace(
     GITHUB_DISPATCH_OWNER_REPO_PATTERN,
-    (full, prefix, name, option, separator, openQuote, value, closeQuote, eol) => {
-      if (!owners.has(name) || !repos.has(name)) return full;
+    (full, prefix, name, option, separator, openQuote, value, closeQuote, eol, offset) => {
+      const key = scopeKey(offset + prefix.length, name);
+      if (!owners.has(key) || !repos.has(key)) return full;
       if (option === 'OWNER') return '';
-      return `${prefix}DD_NOTIFICATION_GITHUBDISPATCH_${name}_REPOSITORY${separator}${openQuote}${owners.get(name)}/${value}${closeQuote}${eol}`;
+      return `${prefix}DD_NOTIFICATION_GITHUBDISPATCH_${name}_REPOSITORY${separator}${openQuote}${owners.get(key)}/${value}${closeQuote}${eol}`;
     },
   );
 }

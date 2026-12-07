@@ -2294,6 +2294,49 @@ describe('WUD migration edge cases', () => {
       );
     });
 
+    test('keeps same-named triggers in separate compose services apart', () => {
+      const input = [
+        'services:',
+        '  web:',
+        '    environment:',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_REPO: web',
+        '  worker:',
+        '    environment:',
+        '      - WUD_TRIGGER_GITHUBACTIONS_CI_OWNER=beta',
+        '      - WUD_TRIGGER_GITHUBACTIONS_CI_REPO=worker',
+        '',
+      ].join('\n');
+      expect(wud(input).content).toBe(
+        [
+          'services:',
+          '  web:',
+          '    environment:',
+          '      DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY: alpha/web',
+          '  worker:',
+          '    environment:',
+          '      - DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY=beta/worker',
+          '',
+        ].join('\n'),
+      );
+    });
+
+    test('does not pair an owner in one compose service with a repo in another', () => {
+      const input = [
+        'services:',
+        '  web:',
+        '    environment:',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        '  worker:',
+        '    environment:',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_REPO: worker',
+        '',
+      ].join('\n');
+      const migrated = wud(input).content;
+      expect(migrated).toContain('DD_NOTIFICATION_GITHUBDISPATCH_CI_OWNER: alpha');
+      expect(migrated).toContain('DD_NOTIFICATION_GITHUBDISPATCH_CI_REPO: worker');
+    });
+
     test('does not pair options from different triggers', () => {
       const input = 'WUD_TRIGGER_GITHUBACTIONS_A_OWNER=me\nWUD_TRIGGER_GITHUBACTIONS_B_REPO=app\n';
       expect(wud(input).content).toBe(
