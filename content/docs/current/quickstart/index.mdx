@@ -6,7 +6,7 @@ description: "Deploy Drydock with Docker using a socket proxy or direct mount."
 import { Callout } from 'fumadocs-ui/components/callout';
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
-<Callout type="warn">**v1.8.1-rc.1 is an opt-in test build.** These versioned examples pin that RC. For a stable deployment, pin the latest stable release (v1.8.0), `codeswhat/drydock:1.8.0`; v1.7 users can stay on the [v1.7 docs](/docs/v1.7/quickstart). Stop Drydock and back up the complete store directory before upgrading: first startup imports JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot and cannot carry back changes made only in SQLite. See [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json).</Callout>
+<Callout type="warn">**v1.8.1-rc.1 is an opt-in test build.** These versioned examples pin that RC. For a stable deployment, pin the latest stable release (v1.8.0), `codeswhat/drydock:1.8.0`, and set `DD_EXPERIMENTAL_PORTWING=false` until 1.8.1 ships. 1.8.0 carries a pre-auth crash in the Portwing endpoint (GHSA-37g9-w4hg-h9qr), and Portwing edge agents can't connect while that variable is set. v1.7 users can stay on the [v1.7 docs](/docs/v1.7/quickstart). Stop Drydock and back up the complete store directory before upgrading: first startup imports JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot and cannot carry back changes made only in SQLite. See [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json).</Callout>
 
 ## Run the Docker image
 
