@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { isAlias, isScalar, isSeq, Lexer, parseAllDocuments, visit } from 'yaml';
+import { isAlias, isCollection, isScalar, isSeq, Lexer, parseAllDocuments, visit } from 'yaml';
 import { resolveConfiguredPathWithinBase } from '../runtime/paths.js';
 import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
 import { migrateWatchtowerConfigContent } from './migrate-watchtower.js';
@@ -144,10 +144,11 @@ const WUD_OIDC_OPTION_PATTERN =
   /^AUTH_OIDC_(.+)_(RWGROUP|ROGROUP|GROUPSCLAIM|IDTOKENSIGNEDRESPONSEALG)(__FILE)?$/;
 
 function renameTriggerType(type: string): string {
-  const renamed = TRIGGER_TYPE_RENAMES[type.toLowerCase()];
-  if (!renamed) {
+  const key = type.toLowerCase();
+  if (!Object.hasOwn(TRIGGER_TYPE_RENAMES, key)) {
     return type;
   }
+  const renamed = TRIGGER_TYPE_RENAMES[key];
   return type === type.toUpperCase() ? renamed.toUpperCase() : renamed;
 }
 
@@ -268,6 +269,12 @@ function splitTriggerLabelValue(body: string): TriggerLabelEntries | undefined {
   return result;
 }
 
+// A label entry inside a YAML flow mapping: the prefix ends at `{` or `,` (plus an optional key quote).
+const FLOW_LABEL_PREFIX_PATTERN = /[{,]\s*(["']?)$/;
+// Quoted value, or a plain flow scalar that stops at the next `,` or `}`; then the rest of the collection.
+const FLOW_LABEL_VALUE_PATTERN =
+  /^(?:(["'])([^"'$\\{}[\]>|]*)\1|()([^"'$\\{}[\]>|,]*?))(\s*[,}].*|\s*)$/;
+
 const LABEL_VALUE_BODY_PATTERN = /^[^"'$\\{}[\]>|]*$/;
 
 function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContinuation = false) {
@@ -310,13 +317,36 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
         return fallback();
       }
       const structural = STRUCTURAL_LABEL_PREFIX_PATTERN.test(prefix);
-      if (!structural && !flag) {
+      const flowMatch = FLOW_LABEL_PREFIX_PATTERN.exec(prefix);
+      if (!structural && !flag && !flowMatch) {
         return fallback();
       }
       let openQuote = '';
       let body: string;
       let closeQuote: string;
       let tail: string;
+      if (flowMatch) {
+        const flowValue = FLOW_LABEL_VALUE_PATTERN.exec(rest);
+        if (!flowValue || !separator.includes(':')) {
+          return fallback();
+        }
+        openQuote = flowValue[1] ?? '';
+        body = flowValue[1] ? flowValue[2] : flowValue[4];
+        closeQuote = openQuote;
+        tail = flowValue[5];
+        const flowEntries = splitTriggerLabelValue(body);
+        if (!flowEntries) {
+          return fallback();
+        }
+        const flowUnits = (['action', 'notification'] as const)
+          .filter((category) => flowEntries[category].length > 0)
+          .map(
+            (category) =>
+              `dd.${category}.${direction}${keyQuote}${separator}${openQuote}${flowEntries[category].join(',')}${closeQuote}`,
+          );
+        requiresTriggerPolicyReview ||= direction === 'include' && flowUnits.length === 1;
+        return `${prefix}${flowUnits.join(`, ${flowMatch[1]}`)}${rescan(tail, shell)}`;
+      }
       if (flag?.[2]) {
         // The quote opened before the key, so the value runs to its closing quote.
         const closeIndex = rest.indexOf(flag[2]);
@@ -326,6 +356,16 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
         }
         closeQuote = flag[2];
         tail = rest.slice(closeIndex + 1);
+      } else if (!structural && /^["']/.test(rest)) {
+        // The quote opens after the `=` (--label key="a, b"), so the value runs to its closing quote.
+        const closeIndex = rest.indexOf(rest[0], 1);
+        body = closeIndex < 0 ? '' : rest.slice(1, closeIndex);
+        tail = closeIndex < 0 ? '' : rest.slice(closeIndex + 1);
+        if (closeIndex < 0 || !LABEL_VALUE_BODY_PATTERN.test(body) || /^\S/.test(tail)) {
+          return fallback();
+        }
+        openQuote = rest[0];
+        closeQuote = rest[0];
       } else {
         const value = (
           structural ? TRIGGER_LABEL_VALUE_PATTERN : INLINE_TRIGGER_LABEL_VALUE_PATTERN
@@ -367,22 +407,64 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
   };
 }
 
+const MIGRATED_KEY_PATTERN = /^(?:dd\.(?:action|notification)\.(?:include|exclude)|DD_[A-Z0-9_]+)$/;
+// A `KEY=value` line in a .env file, which YAML reads as one plain scalar rather than a map.
+const DOTENV_KEY_PATTERN = /^[ \t]*(?:export[ \t]+)?(DD_[A-Z0-9_]+)[ \t]*=/gm;
+
 function checkScopedLabel(seen: Set<string>, label: unknown) {
-  if (
-    typeof label !== 'string' ||
-    !/^dd\.(?:action|notification)\.(?:include|exclude)$/.test(label)
-  )
-    return;
+  if (typeof label !== 'string' || !MIGRATED_KEY_PATTERN.test(label)) return;
   if (seen.has(label)) {
-    throw new Error(`Migration would duplicate ${label}. Reconcile these labels before migrating.`);
+    throw new Error(`Migration would duplicate ${label}. Reconcile these keys before migrating.`);
   }
   seen.add(label);
 }
 
-function migrateTriggerLabels(content: string, source: 'wud' | 'dd') {
-  const migrated = rewriteTriggerLabels(content, source);
-  if (migrated.labelReplacements > 0) {
-    for (const doc of parseAllDocuments(migrated.content, { uniqueKeys: false })) {
+const PLAIN_TRIGGER_LABEL_KEY_PATTERN =
+  /^(\s*(?:-\s+)?)((?:["']?)(?:wud|dd)\.trigger\.(?:include|exclude)["']?\s*:)\s*([^\s"'#>|&*!{[][^#]*)?$/;
+
+/**
+ * A plain YAML scalar can continue on more-indented lines, which fold to one
+ * space. Join those lines so the whole value is read before it is split.
+ */
+function foldTriggerLabelContinuations(content: string): string {
+  const lines = content.split('\n');
+  const folded: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const key = PLAIN_TRIGGER_LABEL_KEY_PATTERN.exec(line);
+    if (!key) {
+      folded.push(line);
+      continue;
+    }
+    const keyIndent = key[1].length;
+    let value = (key[3] ?? '').trim();
+    let next = index + 1;
+    while (
+      next < lines.length &&
+      lines[next].trim().length > 0 &&
+      !lines[next].includes('#') &&
+      /^\s*/.exec(lines[next])?.[0].length > keyIndent
+    ) {
+      value = value.length > 0 ? `${value} ${lines[next].trim()}` : lines[next].trim();
+      next += 1;
+    }
+    folded.push(next === index + 1 ? line : `${key[1]}${key[2]} ${value}`);
+    index = next - 1;
+  }
+  return folded.join('\n');
+}
+
+function migrateTriggerLabels(content: string, source: 'wud' | 'dd', envReplacements = 0) {
+  const migrated = rewriteTriggerLabels(foldTriggerLabelContinuations(content), source);
+  if (migrated.labelReplacements + envReplacements > 0) {
+    const docs = parseAllDocuments(migrated.content, { uniqueKeys: false });
+    if (!Array.from(docs).some((doc) => isCollection(doc.contents))) {
+      const seen = new Set<string>();
+      for (const [, key] of migrated.content.matchAll(DOTENV_KEY_PATTERN)) {
+        checkScopedLabel(seen, key);
+      }
+    }
+    for (const doc of docs) {
       visit(doc, {
         Map(_key, map) {
           const seen = new Set<string>();
@@ -391,7 +473,12 @@ function migrateTriggerLabels(content: string, source: 'wud' | 'dd') {
           }
         },
         Pair(_key, pair) {
-          if (!isScalar(pair.key) || pair.key.value !== 'labels' || !isSeq(pair.value)) return;
+          if (
+            !isScalar(pair.key) ||
+            (pair.key.value !== 'labels' && pair.key.value !== 'environment') ||
+            !isSeq(pair.value)
+          )
+            return;
           const seen = new Set<string>();
           for (const item of pair.value.items) {
             const entry = isAlias(item) ? item.resolve(doc) : item;
@@ -406,9 +493,40 @@ function migrateTriggerLabels(content: string, source: 'wud' | 'dd') {
   return migrated;
 }
 
+const GITHUB_DISPATCH_OWNER_REPO_PATTERN =
+  /^(\s*(?:export\s+|-\s*)?['"]?)DD_NOTIFICATION_GITHUBDISPATCH_(.+)_(OWNER|REPO)(['"]?\s*[=:]\s*)(['"]?)([^'"\s#]+)(['"]?)[ \t]*(\r?\n|$)/gm;
+
+/**
+ * WUD's GitHub Actions trigger takes the owner and repository name as two
+ * options. Drydock's githubdispatch trigger reads one `repository` option as
+ * `owner/repo`, so each complete pair becomes a single _REPOSITORY value.
+ */
+function mergeGithubActionsRepository(content: string): string {
+  const owners = new Map<string, string>();
+  const repos = new Set<string>();
+  for (const [, , name, option, , , value] of content.matchAll(
+    GITHUB_DISPATCH_OWNER_REPO_PATTERN,
+  )) {
+    if (option === 'OWNER') owners.set(name, value);
+    else repos.add(name);
+  }
+  return content.replace(
+    GITHUB_DISPATCH_OWNER_REPO_PATTERN,
+    (full, prefix, name, option, separator, openQuote, value, closeQuote, eol) => {
+      if (!owners.has(name) || !repos.has(name)) return full;
+      if (option === 'OWNER') return '';
+      return `${prefix}DD_NOTIFICATION_GITHUBDISPATCH_${name}_REPOSITORY${separator}${openQuote}${owners.get(name)}/${value}${closeQuote}${eol}`;
+    },
+  );
+}
+
 function migrateWudLegacyConfigContent(content: string): MigrationResult {
   const envResult = replaceEnvKeys(content, 'WUD_', toDrydockEnvKeyFromWud);
-  const triggerLabelResult = migrateTriggerLabels(envResult.content, 'wud');
+  const triggerLabelResult = migrateTriggerLabels(
+    mergeGithubActionsRepository(envResult.content),
+    'wud',
+    envResult.envReplacements,
+  );
   const labelReplacementResult = replaceLabelMappings(
     triggerLabelResult.content,
     COMPILED_WUD_LABEL_MAPPINGS,
@@ -426,7 +544,7 @@ function migrateWudLegacyConfigContent(content: string): MigrationResult {
 
 function migrateLegacyTriggerConfigContent(content: string): MigrationResult {
   const envResult = replaceEnvKeys(content, 'DD_TRIGGER_', toCategorizedTriggerEnvKey);
-  const labelResult = migrateTriggerLabels(envResult.content, 'dd');
+  const labelResult = migrateTriggerLabels(envResult.content, 'dd', envResult.envReplacements);
 
   return {
     content: labelResult.content,
