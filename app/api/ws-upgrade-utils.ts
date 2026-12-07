@@ -1,5 +1,6 @@
 import { type IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
+import { ipKeyGenerator } from 'express-rate-limit';
 import proxyaddr from 'proxy-addr';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
@@ -252,7 +253,8 @@ export function getDefaultRateLimitKey(request: UpgradeRequest): string {
   if (ipAddress.length === 0) {
     return 'ip:unknown';
   }
-  return `ip:${ipAddress}`;
+  // Collapse IPv6 to its allocation prefix so one /56 is one budget, not 2^72.
+  return `ip:${ipKeyGenerator(ipAddress)}`;
 }
 
 /**
@@ -294,7 +296,7 @@ export function getClientRateLimitKey(
           compileTrust(serverConfiguration.trustproxy as boolean | number | string),
         );
         if (forwarded) {
-          return `ip:${forwarded}`;
+          return `ip:${ipKeyGenerator(forwarded)}`;
         }
       } catch {
         // A malformed trust list or forwarded header falls back to the socket.
@@ -333,11 +335,14 @@ export function createFixedWindowRateLimiter(options: {
   const counters = new Map<string, { count: number; resetAt: number }>();
   let consumeCount = 0;
 
+  // A window is only ever inserted at the end with resetAt = now + windowMs,
+  // so the map is in resetAt order and the sweep can stop at the first live one.
   function evictExpired(now: number): void {
     for (const [entryKey, entry] of counters) {
-      if (now >= entry.resetAt) {
-        counters.delete(entryKey);
+      if (now < entry.resetAt) {
+        return;
       }
+      counters.delete(entryKey);
     }
   }
 

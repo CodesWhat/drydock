@@ -19,6 +19,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - A failed old-image removal after a container update (prune enabled, tag updates) is logged as a warning instead of failing the finished update.
 - A vulnerability scan that finishes after its container moved to a newer image digest no longer overwrites the stored scan state or sends security alerts for the superseded image. This covers scheduled, on-demand and bulk scans.
 - An update cancelled while it waits for a free update slot no longer runs once the slot opens.
+- The SSE per-IP connection limit and the WebSocket upgrade limits for log streams and Portwing agents bucket IPv6 clients by their /56 prefix, so rotating addresses inside one allocation no longer gets a fresh budget for each address.
 - Auto-rollback leaves the current container in place if Docker cannot resolve the backup tag to a local image ID.
 - The Docker watcher remembers the original backup tag after an ID-pinned rollback when the restored image has no repository digest.
 - Config migration preserves YAML comments after plain values that contain quotes.
