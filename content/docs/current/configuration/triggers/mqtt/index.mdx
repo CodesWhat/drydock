@@ -305,6 +305,18 @@ A few things worth knowing before you turn this on:
 - If two containers somehow sanitize down to the same state topic, drydock refuses to guess and drops the command rather than updating the wrong one.
 - Since anyone who can publish to a container's command topic can trigger an update, scope your Home Assistant broker credential tightly: publish-only access to `{topic}/+/+/cmd` and `{topic}/agent/+/+/+/cmd` is all it needs.
 
+### Actions over MQTT
+
+MQTT can run two kinds of actions, both off by default and both on command topics drydock subscribes to (QoS 1):
+
+| Setting | Topic | Payload | Action |
+| --- | --- | --- | --- |
+| `HASS_COMMANDS` | `{state_topic}/cmd` | `install` | Updates the container. |
+| `HASS_BUTTONS` | `{state_topic}/cmd/check` | `PRESS` | Checks the container for updates. |
+| `HASS_BUTTONS` | `{state_topic}/cmd/update` | `PRESS` | Updates the container. |
+
+There are no other MQTT actions: no rollback, no bulk or cross-container commands. Each command targets one container and is rate-limited per container, and an update runs through the same eligibility checks as an update from the UI. Details for each are in the sections above and below.
+
 ### Release summary and link
 
 The update entity carries `release_summary` and `release_url` whenever drydock knows them. The summary is the release title and notes body for the newest version, with whitespace collapsed and cut to Home Assistant's 255 character limit (ending in `…` when it is cut). `release_url` is the container's release link, or the release notes URL when there is no link. A container with neither gets neither field.

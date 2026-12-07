@@ -36,6 +36,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Config migration merges WUD GitHub Actions owner and repo into one `repository` value, no longer aborts on a trigger type named like an `Object.prototype` member, refuses to write a duplicate environment key in a Compose or `.env` file, reads quoted `--label key="a, b"` values, multiline plain YAML values and flow-mapping labels, and the startup rejection for `DD_TRIGGER_GITHUBACTIONS_*` and `DD_TRIGGER_GITLABCI_*` now suggests the renamed provider.
 - The weekly public-site DAST scans no longer scan the deployed sites. The Vercel firewall answered the scanners with 429 challenge pages (ZAP exited 2 on missing-header findings from those pages, Nuclei passed on an empty report), so ZAP and Nuclei now build the site from the checked-out source and scan it on localhost, with a small proxy adding the response headers `apps/web/vercel.json` sets in production. The demo scan serves its build with the `apps/demo/vercel.json` headers. The public-site ZAP rules also ignore the false-positive PII Disclosure, HTTP Only Site, Directory Browsing and Source Code Disclosure alerts. CI only, nothing in the shipped image changes.
 
+### Documentation
+
+- Documented `ALL_PROXY` support and the registry response size caps on the registries page, the API key review acknowledgement on the API keys and authentication pages, and a summary of the MQTT command actions on the MQTT page.
+
 ## [1.9.0-rc.6] - 2026-12-05
 
 ### Security
