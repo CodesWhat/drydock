@@ -358,3 +358,33 @@ test('failed Swarm service inspection preserves the prior digest verdict before 
   expect(stored().result?.digest).toBe(REGISTRY_DIGEST);
   expect(stored().updateAvailable).toBe(true);
 });
+
+test('an older scan must not overwrite a newly accepted image reference', async () => {
+  await frame('dd:container_sync', { containers: [portwingRecord()] });
+  await nativeWatcher.watch();
+  let release!: () => void;
+  let entered = false;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(hub.getImageManifestDigest).mockImplementationOnce(async (_image, localDigest) => {
+    entered = true;
+    await gate;
+    return { digest: localDigest ? RUNNING_DIGEST : REGISTRY_DIGEST, version: 2 } as never;
+  });
+  const olderScan = nativeWatcher.watchContainer(stored());
+  try {
+    await vi.waitFor(() => expect(entered).toBe(true), { timeout: 2000 });
+    const changed = portwingRecord();
+    changed.image.tag.value = '1.0.0';
+    await frame('dd:container_sync', { containers: [changed] });
+    expect(stored().image.tag.value).toBe('1.0.0');
+    expect(stored().result).toBeUndefined();
+    release();
+    await olderScan;
+    expect(stored().image.tag.value).toBe('1.0.0');
+  } finally {
+    release();
+    await olderScan;
+  }
+});

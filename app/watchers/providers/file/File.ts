@@ -374,7 +374,7 @@ class File extends Watcher<FileWatcherConfiguration> {
         await event.emitContainerReport(fallbackReport);
         reports.push(fallbackReport);
       }
-      await event.emitContainerReports(reports);
+      await event.emitContainerReports(reports.filter((report) => !report.superseded));
       if (scanGeneration !== this.scanGeneration) {
         return [];
       }
@@ -414,6 +414,7 @@ class File extends Watcher<FileWatcherConfiguration> {
       isScanStale:
         scanGeneration === undefined ? undefined : () => scanGeneration !== this.scanGeneration,
       isRenamedPredecessorOfReplacement: storeContainer.isRenamedPredecessorOfReplacement,
+      getStoredContainer: storeContainer.getContainer,
     });
   }
 
