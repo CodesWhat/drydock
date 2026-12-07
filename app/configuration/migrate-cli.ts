@@ -1,5 +1,14 @@
 import fs from 'node:fs';
-import { isAlias, isCollection, isScalar, isSeq, Lexer, parseAllDocuments, visit } from 'yaml';
+import {
+  isAlias,
+  isCollection,
+  isMap,
+  isScalar,
+  isSeq,
+  Lexer,
+  parseAllDocuments,
+  visit,
+} from 'yaml';
 import { resolveConfiguredPathWithinBase } from '../runtime/paths.js';
 import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
 import { migrateWatchtowerConfigContent } from './migrate-watchtower.js';
@@ -496,26 +505,135 @@ function migrateTriggerLabels(content: string, source: 'wud' | 'dd', envReplacem
 const GITHUB_DISPATCH_OWNER_REPO_PATTERN =
   /^(\s*(?:export\s+|-\s*)?['"]?)DD_NOTIFICATION_GITHUBDISPATCH_(.+)_(OWNER|REPO)(['"]?\s*[=:]\s*)(['"]?)([^'"\s#]+)(['"]?)[ \t]*(\r?\n|$)/gm;
 
+interface GithubOption {
+  index: number;
+  scope: number;
+  name: string;
+  option: string;
+  value: string;
+}
+
+/**
+ * Collections of a YAML file as `[start, end, merged]`, where `merged` lists the
+ * start offsets of the maps pulled in by `<<: *anchor`. A dotenv file parses as
+ * a plain scalar, has no collection, and is one scope.
+ */
+function collectYamlScopes(content: string) {
+  const ranges: Array<[number, number]> = [];
+  const merges = new Map<number, number[]>();
+  for (const doc of parseAllDocuments(content, { uniqueKeys: false })) {
+    visit(doc, {
+      Collection(_key, node) {
+        const [start, end] = node.range as [number, number, number];
+        ranges.push([start, end]);
+        if (!isMap(node)) return;
+        for (const pair of node.items) {
+          if (!isScalar(pair.key) || pair.key.value !== '<<') continue;
+          const sources = isSeq(pair.value) ? pair.value.items : [pair.value];
+          const starts: number[] = [];
+          for (const source of sources) {
+            const target = isAlias(source) ? source.resolve(doc) : source;
+            if (isMap(target)) starts.push((target.range as [number, number, number])[0]);
+          }
+          merges.set(start, [...(merges.get(start) ?? []), ...starts]);
+        }
+      },
+    });
+  }
+  return { ranges, merges };
+}
+
+function collectionStartAt(ranges: Array<[number, number]>, offset: number): number {
+  let start = -1;
+  let end = Number.POSITIVE_INFINITY;
+  for (const [rangeStart, rangeEnd] of ranges) {
+    if (offset >= rangeStart && offset < rangeEnd && rangeEnd - rangeStart < end - start) {
+      start = rangeStart;
+      end = rangeEnd;
+    }
+  }
+  return start;
+}
+
 /**
  * WUD's GitHub Actions trigger takes the owner and repository name as two
  * options. Drydock's githubdispatch trigger reads one `repository` option as
- * `owner/repo`, so each complete pair becomes a single _REPOSITORY value.
+ * `owner/repo`, so each complete pair becomes a single _REPOSITORY value. A
+ * pair is read from one environment's effective options (its own plus those a
+ * `<<: *anchor` merge key pulls in), per trigger name, so two Compose services
+ * never pair with each other. A merged-in option is dropped from its anchor
+ * once every environment that inherits it has paired it.
  */
 function mergeGithubActionsRepository(content: string): string {
-  const owners = new Map<string, string>();
-  const repos = new Set<string>();
-  for (const [, , name, option, , , value] of content.matchAll(
-    GITHUB_DISPATCH_OWNER_REPO_PATTERN,
-  )) {
-    if (option === 'OWNER') owners.set(name, value);
-    else repos.add(name);
+  if (!content.includes('DD_NOTIFICATION_GITHUBDISPATCH_')) return content;
+  const { ranges, merges } = collectYamlScopes(content);
+  const options: GithubOption[] = [];
+  for (const match of content.matchAll(GITHUB_DISPATCH_OWNER_REPO_PATTERN)) {
+    const [, prefix, name, option, , , value] = match;
+    options.push({
+      index: match.index,
+      scope: collectionStartAt(ranges, match.index + prefix.length),
+      name,
+      option,
+      value,
+    });
+  }
+  const own = new Map<string, GithubOption>();
+  for (const opt of options) own.set(`${opt.scope}:${opt.name}:${opt.option}`, opt);
+  const effective = (scope: number, name: string, option: string, seen: number[]) => {
+    const local = own.get(`${scope}:${name}:${option}`);
+    if (local || seen.includes(scope)) return local;
+    for (const source of merges.get(scope) ?? []) {
+      const inherited = effective(source, name, option, [...seen, scope]);
+      if (inherited) return inherited;
+    }
+    return undefined;
+  };
+  const paired = new Set<string>();
+  for (const opt of options) {
+    if (opt.option === 'OWNER' && own.has(`${opt.scope}:${opt.name}:REPO`)) {
+      paired.add(`${opt.scope}:${opt.name}`);
+    }
+  }
+  const edits = new Map<number, string | null>();
+  const inheritors = new Map<number, Set<number>>();
+  const consumers = new Map<number, Set<number>>();
+  const scopes = new Set([...options.map((opt) => opt.scope), ...merges.keys()]);
+  for (const scope of scopes) {
+    for (const name of new Set(options.map((opt) => opt.name))) {
+      const owner = effective(scope, name, 'OWNER', []);
+      const repo = effective(scope, name, 'REPO', []);
+      for (const opt of [owner, repo]) {
+        if (!opt || opt.scope === scope) continue;
+        inheritors.set(opt.index, (inheritors.get(opt.index) ?? new Set()).add(scope));
+      }
+      if (!owner || !repo) continue;
+      const anchorOpt = repo.scope === scope ? repo : owner.scope === scope ? owner : undefined;
+      // Both options inherited unchanged: whichever environment declares them converts them.
+      if (!anchorOpt) continue;
+      edits.set(anchorOpt.index, `${owner.value}/${repo.value}`);
+      if (anchorOpt === repo && owner.scope === scope) edits.set(owner.index, null);
+      for (const opt of [owner, repo]) {
+        if (opt.scope === scope || paired.has(`${opt.scope}:${name}`)) continue;
+        consumers.set(opt.index, (consumers.get(opt.index) ?? new Set()).add(scope));
+      }
+    }
+  }
+  for (const [index, scopesInheriting] of inheritors) {
+    // Never overwrite an edit already made for another environment.
+    if (edits.has(index)) continue;
+    const consumed = consumers.get(index);
+    if (consumed && [...scopesInheriting].every((scope) => consumed.has(scope))) {
+      edits.set(index, null);
+    }
   }
   return content.replace(
     GITHUB_DISPATCH_OWNER_REPO_PATTERN,
-    (full, prefix, name, option, separator, openQuote, value, closeQuote, eol) => {
-      if (!owners.has(name) || !repos.has(name)) return full;
-      if (option === 'OWNER') return '';
-      return `${prefix}DD_NOTIFICATION_GITHUBDISPATCH_${name}_REPOSITORY${separator}${openQuote}${owners.get(name)}/${value}${closeQuote}${eol}`;
+    (full, prefix, name, _option, separator, openQuote, _value, closeQuote, eol, offset) => {
+      const edit = edits.get(offset);
+      if (edit === undefined) return full;
+      if (edit === null) return '';
+      return `${prefix}DD_NOTIFICATION_GITHUBDISPATCH_${name}_REPOSITORY${separator}${openQuote}${edit}${closeQuote}${eol}`;
     },
   );
 }

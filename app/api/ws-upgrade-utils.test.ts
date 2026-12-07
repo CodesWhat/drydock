@@ -997,7 +997,7 @@ describe('ws-upgrade-utils', () => {
       }
     });
 
-    test('a sweep stops at the first live entry', () => {
+    test('a sweep keeps a live entry that sits ahead of an expired one after the clock moves back', () => {
       vi.useFakeTimers();
       const limiter = createFixedWindowRateLimiter({
         windowMs: 100,
@@ -1007,19 +1007,72 @@ describe('ws-upgrade-utils', () => {
         sweepEvery: 999_999,
       });
       try {
-        // Windows are inserted in resetAt order, so the sweep can stop at the
-        // first live one. Winding the clock back breaks that order on purpose:
-        // the live 'a' sits ahead of the expired 'b', and the sweep never
-        // reaches 'b'.
+        // Winding the clock back puts the live 'a' ahead of the expired 'b' in
+        // insertion order. The sweep still has to reach 'b' and must not evict 'a'.
         vi.setSystemTime(10_000);
         expect(limiter.consume('a')).toBe(true);
         vi.setSystemTime(0);
         expect(limiter.consume('b')).toBe(true);
         vi.setSystemTime(200);
-        // Table full: the sweep stops at live 'a', so the oldest entry ('a')
-        // is dropped to make room instead of the expired 'b'.
+        // Table full: the sweep drops expired 'b' to make room, so live 'a'
+        // keeps its counter and stays limited.
         expect(limiter.consume('c')).toBe(true);
+        expect(limiter.consume('a')).toBe(false);
+      } finally {
+        limiter.destroy();
+        vi.useRealTimers();
+      }
+    });
+
+    test('a full table of live windows is not rescanned for every new key', () => {
+      vi.useFakeTimers();
+      const limiter = createFixedWindowRateLimiter({
+        windowMs: 60_000,
+        max: 1,
+        maxEntries: 3,
+        cleanupIntervalMs: 999_999,
+        sweepEvery: 999_999,
+      });
+      const iterate = vi.spyOn(Map.prototype, Symbol.iterator);
+      try {
         expect(limiter.consume('a')).toBe(true);
+        expect(limiter.consume('b')).toBe(true);
+        expect(limiter.consume('c')).toBe(true);
+        for (let i = 0; i < 20; i += 1) {
+          expect(limiter.consume(`new-${i}`)).toBe(true);
+        }
+        expect(iterate).not.toHaveBeenCalled();
+
+        // Once a window is due the sweep runs again and recomputes the bound.
+        vi.advanceTimersByTime(60_001);
+        expect(limiter.consume('late')).toBe(true);
+        expect(iterate).toHaveBeenCalled();
+      } finally {
+        iterate.mockRestore();
+        limiter.destroy();
+        vi.useRealTimers();
+      }
+    });
+
+    test('a sweep keeps every live window and tracks the earliest one still due', () => {
+      vi.useFakeTimers();
+      const limiter = createFixedWindowRateLimiter({
+        windowMs: 100,
+        max: 1,
+        cleanupIntervalMs: 999_999,
+        sweepEvery: 1,
+      });
+      try {
+        expect(limiter.consume('a')).toBe(true);
+        vi.advanceTimersByTime(10);
+        expect(limiter.consume('b')).toBe(true);
+        vi.advanceTimersByTime(10);
+        expect(limiter.consume('c')).toBe(true);
+        // t=105: 'a' has expired, 'b' and 'c' are still live and limited.
+        vi.advanceTimersByTime(85);
+        expect(limiter.consume('a')).toBe(true);
+        expect(limiter.consume('b')).toBe(false);
+        expect(limiter.consume('c')).toBe(false);
       } finally {
         limiter.destroy();
         vi.useRealTimers();

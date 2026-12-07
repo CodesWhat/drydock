@@ -335,15 +335,27 @@ export function createFixedWindowRateLimiter(options: {
   const counters = new Map<string, { count: number; resetAt: number }>();
   let consumeCount = 0;
 
-  // A window is only ever inserted at the end with resetAt = now + windowMs,
-  // so the map is in resetAt order and the sweep can stop at the first live one.
+  // Lower bound on every live resetAt. Deletes can leave it stale-low, which
+  // only costs one extra sweep that recomputes it; it is never too high, so a
+  // sweep is skipped only when nothing can have expired.
+  let minResetAt = Number.POSITIVE_INFINITY;
+
+  // Full sweep: Date.now() can move backwards, so insertion order is not
+  // guaranteed to be resetAt order and a live window may sit ahead of an
+  // expired one. Never stop early, but skip it while nothing is due.
   function evictExpired(now: number): void {
-    for (const [entryKey, entry] of counters) {
-      if (now < entry.resetAt) {
-        return;
-      }
-      counters.delete(entryKey);
+    if (now < minResetAt) {
+      return;
     }
+    let nextMin = Number.POSITIVE_INFINITY;
+    for (const [entryKey, entry] of counters) {
+      if (now >= entry.resetAt) {
+        counters.delete(entryKey);
+      } else if (entry.resetAt < nextMin) {
+        nextMin = entry.resetAt;
+      }
+    }
+    minResetAt = nextMin;
   }
 
   function getActiveCounter(key: string, now: number) {
@@ -383,6 +395,7 @@ export function createFixedWindowRateLimiter(options: {
           }
         }
         counters.set(key, { count: 1, resetAt: now + windowMs });
+        minResetAt = Math.min(minResetAt, now + windowMs);
         return true;
       }
       if (counter.count >= max) {

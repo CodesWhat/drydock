@@ -18,6 +18,7 @@ import * as storeContainer from '../store/container.js';
 import { getErrorMessage } from '../util/error.js';
 import { uuidv7 } from '../util/uuid.js';
 import { getAbortReason } from './abort.js';
+import { runningImageReplaced } from './digest.js';
 import { resetFastLaneCandidateAttempts, scanFastLaneCandidates } from './fast-lane-candidates.js';
 import { getTrivyDatabaseStatus } from './runtime.js';
 import { clearDigestScanCache, scanImageWithDedup } from './scan.js';
@@ -241,7 +242,7 @@ async function scanDigestGroup(options: {
     const currentGroup: Container[] = [];
     for (const container of group) {
       const current = storeContainer.getContainerRaw(container.id);
-      if (current && current.image?.digest?.value !== digest) {
+      if (current && runningImageReplaced(container, current)) {
         // The container moved to a newer image while the scan ran. The result
         // describes a superseded image, so drop it: no store write, no alert.
         logScheduler.info(

@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import type { SecurityConfiguration } from '../../configuration/index.js';
 import type { SecurityScanCycleCompleteEventPayload } from '../../event/index.js';
 import type { Container } from '../../model/container.js';
-import { isImmutableDigest } from '../../security/digest.js';
+import { isImmutableDigest, runningImageReplaced } from '../../security/digest.js';
 import type { TrivyDatabaseStatus } from '../../security/runtime.js';
 import type { ContainerSecurityScan } from '../../security/scan.js';
 import { beginContainerScan } from '../../security/scan-state.js';
@@ -239,7 +239,7 @@ async function runBulkScan(
             // (container removed or recreated under a new id) skip the write
             // rather than resurrecting a zombie record.
             const current = deps.storeContainer.getContainerRaw(containerId);
-            if (current && current.image?.digest?.value !== containerDigest) {
+            if (current && runningImageReplaced(container, current)) {
               // The container moved to a newer image while the scan ran, so the
               // result describes a superseded image. Drop it from state and alerts.
               superseded = true;

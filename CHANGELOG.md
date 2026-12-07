@@ -19,6 +19,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 - A failed old-image removal after a container update (prune enabled, tag updates) is logged as a warning instead of failing the finished update.
 - A vulnerability scan that finishes after its container moved to a newer image digest no longer overwrites the stored scan state or sends security alerts for the superseded image. This covers scheduled, on-demand and bulk scans.
 - An update cancelled while it waits for a free update slot no longer runs once the slot opens.
+- A cancelled Compose update no longer makes its dependents fail with "No compose updates were applied"; the cancel is treated as a cancel.
+- A security scan is only discarded as stale when the running image id changed. A first digest stored mid-scan, or an index digest normalized to its platform digest, no longer throws the result away.
+- Config migration keeps a WUD GitHub Actions owner and repo paired within one Compose service (or one `.env` file) and trigger name, so two services with a trigger of the same name no longer overwrite each other's owner.
 - The SSE per-IP connection limit and the WebSocket upgrade limits for log streams and Portwing agents bucket IPv6 clients by their /56 prefix, so rotating addresses inside one allocation no longer gets a fresh budget for each address.
 - Auto-rollback leaves the current container in place if Docker cannot resolve the backup tag to a local image ID.
 - The Docker watcher remembers the original backup tag after an ID-pinned rollback when the restored image has no repository digest.
