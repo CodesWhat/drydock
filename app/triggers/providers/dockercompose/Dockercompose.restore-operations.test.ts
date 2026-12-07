@@ -594,6 +594,49 @@ describe('Dockercompose updates cancelled while queued for the update semaphore'
     ]);
   });
 
+  test('trigger() returns normally when its update was cancelled while queued', async () => {
+    trigger.configuration.dryrun = false;
+    const first = makeComposeContainer('first', '/opt/drydock/test/first.yml');
+    const queued = {
+      ...makeComposeContainer('queued', '/opt/drydock/test/queued.yml'),
+      updateAvailable: true,
+    };
+    let releaseFirst: () => void = () => {};
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const processComposeFileSpy = vi
+      .spyOn(trigger, 'processComposeFile')
+      .mockImplementationOnce(async () => {
+        await firstGate;
+        return true;
+      })
+      .mockResolvedValue(true);
+
+    const firstRun = trigger.triggerBatch([first], { operationId: 'op-first' });
+    const queuedRun = trigger.trigger(queued, { operationId: 'op-queued' });
+    await vi.waitFor(() => expect(processComposeFileSpy).toHaveBeenCalledTimes(1));
+    updateOperationStore.requestOperationCancellation('op-queued');
+    releaseFirst();
+
+    await expect(queuedRun).resolves.toBeUndefined();
+    await firstRun;
+    expect(processComposeFileSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('trigger() still throws when an uncancelled update applies nothing', async () => {
+    trigger.configuration.dryrun = false;
+    const queued = {
+      ...makeComposeContainer('queued', '/opt/drydock/test/queued.yml'),
+      updateAvailable: true,
+    };
+    vi.spyOn(trigger, 'processComposeFile').mockResolvedValue(false);
+
+    await expect(trigger.trigger(queued, { operationId: 'op-queued' })).rejects.toThrow(
+      'No compose updates were applied for container queued',
+    );
+  });
+
   test('drops only the cancelled containers from a shared compose file group', async () => {
     const composeFile = '/opt/drydock/test/shared.yml';
     const kept = makeComposeContainer('kept', composeFile);
