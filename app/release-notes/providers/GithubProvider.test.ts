@@ -84,6 +84,12 @@ describe('release-notes/providers/GithubProvider', () => {
   });
 
   describe('outbound proxy', () => {
+    beforeEach(() => {
+      vi.stubEnv('DD_NO_PROXY', '');
+      vi.stubEnv('NO_PROXY', '');
+      vi.stubEnv('no_proxy', '');
+    });
+
     afterEach(() => {
       vi.unstubAllEnvs();
     });
