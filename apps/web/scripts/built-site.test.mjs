@@ -93,11 +93,10 @@ test("archived docs pages canonicalise to themselves, not the current docs", opt
 
 test("pre-release docs lines show a notice linking to the stable line", opts, () => {
   const notice = /Pre-release docs/u;
-  for (const path of ["/docs/v1.9", "/docs/v1.8"]) {
-    const html = read(`server/app${path}.html`);
-    assert.match(html, notice, `${path} has no pre-release notice`);
-    assert.match(html, /href="\/docs\/v1\.7[^"]*"/u, `${path} notice does not link to v1.7`);
-  }
+  const html = read("server/app/docs/v1.9.html");
+  assert.match(html, notice, "/docs/v1.9 has no pre-release notice");
+  assert.match(html, /href="\/docs\/v1\.8[^"]*"/u, "/docs/v1.9 notice does not link to v1.8");
+  assert.doesNotMatch(read("server/app/docs/v1.8.html"), notice);
   assert.doesNotMatch(read("server/app/docs/v1.7.html"), notice);
   assert.doesNotMatch(read("server/app/docs/v1.6.html"), notice);
 });
