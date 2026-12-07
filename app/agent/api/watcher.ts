@@ -91,7 +91,13 @@ export async function watchWatcher(req: Request, res: Response) {
     const enrichedReports = await Promise.all(
       reports.map((report) => {
         const container = report.container;
-        if (!requested.has(container.id) || container.result?.releaseMaturity) return report;
+        if (
+          report.superseded ||
+          !requested.has(container.id) ||
+          container.result?.releaseMaturity
+        ) {
+          return report;
+        }
         return limit(async () => {
           const completedReport = structuredClone(report);
           try {

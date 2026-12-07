@@ -366,6 +366,53 @@ test('fetchPrivateEcrAuthToken should skip the proxy when NO_PROXY matches the E
   }
 });
 
+test.each([
+  ['AWS_ENDPOINT_URL_ECR', 'https://ecr.internal.example'],
+  ['AWS_ENDPOINT_URL', 'https://aws.internal.example'],
+])(
+  'fetchPrivateEcrAuthToken should match NO_PROXY against the SDK endpoint from %s',
+  async (variable, endpoint) => {
+    vi.stubEnv('DD_HTTPS_PROXY', 'http://proxy.internal:3128');
+    vi.stubEnv('DD_NO_PROXY', new URL(endpoint).hostname);
+    vi.stubEnv(variable, endpoint);
+    try {
+      const ecrPrivate = new Ecr();
+      ecrPrivate.configuration = {
+        accesskeyid: 'accesskeyid',
+        secretaccesskey: 'secretaccesskey',
+        region: 'eu-west-1',
+      };
+
+      await expect(ecrPrivate.fetchPrivateEcrAuthToken()).resolves.toBe('QVdTOnh4eHg=');
+
+      expect(mockNodeHttpHandler).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
+test('fetchPrivateEcrAuthToken should fall back to the public endpoint when the SDK endpoint is not a URL', async () => {
+  vi.stubEnv('DD_HTTPS_PROXY', 'http://proxy.internal:3128');
+  vi.stubEnv('AWS_ENDPOINT_URL_ECR', 'not a url');
+  try {
+    const ecrPrivate = new Ecr();
+    ecrPrivate.configuration = {
+      accesskeyid: 'accesskeyid',
+      secretaccesskey: 'secretaccesskey',
+      region: 'eu-west-1',
+    };
+
+    await expect(ecrPrivate.fetchPrivateEcrAuthToken()).resolves.toBe('QVdTOnh4eHg=');
+
+    expect(mockNodeHttpHandler).toHaveBeenCalledWith({
+      httpsAgent: expect.objectContaining({ proxyUrl: expect.any(URL) }),
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 test('fetchPrivateEcrAuthToken should reuse cached private tokens before the refresh window', async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));

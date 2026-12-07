@@ -3779,6 +3779,10 @@ export class AgentClient {
       );
       const reports = response.data;
       const containers = reports.map((report) => report.container);
+      // A superseded report describes an older image than the agent now holds. It keeps its
+      // place in the prune list so a partial response can't drop the container, but it must
+      // not be ingested as authoritative state.
+      const ingestable = reports.filter((report) => !report.superseded).map((r) => r.container);
       // Prune (and stash any same-identity replacement's update policy) before
       // processAuthoritativeContainers() inserts/updates below — insertContainer()
       // consumes the stash as its first action, so it must already exist. See the
@@ -3796,7 +3800,7 @@ export class AgentClient {
           'Watch returned 0 containers; preserving last-known state until the next watch cycle completes',
         );
       }
-      await this.processAuthoritativeContainers(containers);
+      await this.processAuthoritativeContainers(ingestable);
       this.scheduleStatsChanged();
       return reports;
     } catch (error: unknown) {
