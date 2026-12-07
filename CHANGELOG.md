@@ -20,6 +20,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Auto-rollback leaves the current container in place if Docker cannot resolve the backup tag to a local image ID.
 - The Docker watcher remembers the original backup tag after an ID-pinned rollback when the restored image has no repository digest.
 - Config migration preserves YAML comments after plain values that contain quotes.
+- A Portwing agent that goes quiet on a Docker call with no timeout hint (most `GET` and short `POST` calls, or any call to an agent that doesn't advertise `dd:request-timeout`) now returns `504` with `details.reason` set to `response-timeout`, the same as a hinted call, instead of a generic transport failure. The action may still have completed.
 - The weekly public-site DAST scans no longer scan the deployed sites. The Vercel firewall answered the scanners with 429 challenge pages (ZAP exited 2 on missing-header findings from those pages, Nuclei passed on an empty report), so ZAP and Nuclei now build the site from the checked-out source and scan it on localhost, with a small proxy adding the response headers `apps/web/vercel.json` sets in production. The demo scan serves its build with the `apps/demo/vercel.json` headers. The public-site ZAP rules also ignore the false-positive PII Disclosure, HTTP Only Site, Directory Browsing and Source Code Disclosure alerts. CI only, nothing in the shipped image changes.
 
 ## [1.9.0-rc.6] - 2026-12-05
