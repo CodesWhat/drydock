@@ -42,9 +42,8 @@ describe('Dockerfile release defaults', () => {
     // against the registry; this asserts the intent stays written down.
     const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
 
-    expect(dockerfile).toContain(
-      'FROM alpine:3.24@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b AS healthcheck-build',
-    );
+    // Assert the pin's shape, not a literal digest, so Renovate digest bumps stay green.
+    expect(dockerfile).toMatch(/^FROM alpine:3\.24@sha256:[a-f0-9]{64} AS healthcheck-build$/m);
     expect(dockerfile).not.toContain(
       'sha256:2a49bdf71e9fd965a58c1703fd9ddd205b34e5782b692a72dd1d248abb0beb43',
     );

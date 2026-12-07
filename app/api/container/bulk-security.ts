@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import type { SecurityConfiguration } from '../../configuration/index.js';
 import type { SecurityScanCycleCompleteEventPayload } from '../../event/index.js';
 import type { Container } from '../../model/container.js';
-import { isImmutableDigest } from '../../security/digest.js';
+import { runningImageReplaced } from '../../security/digest.js';
 import type { TrivyDatabaseStatus } from '../../security/runtime.js';
 import type { ContainerSecurityScan } from '../../security/scan.js';
 import { beginContainerScan } from '../../security/scan-state.js';
@@ -213,13 +213,12 @@ async function runBulkScan(
         deps.broadcastScanStarted(containerId, cycleId);
         const releaseScanState = beginContainerScan(containerId);
         let status = 'error';
+        let superseded = false;
         try {
-          const { displayImage, scanImage } = resolveCurrentImageScanTarget(
+          const { displayImage, scanImage, pinnedDigest } = resolveCurrentImageScanTarget(
             container,
             deps.getContainerImageFullName,
           );
-          const containerDigest = container.image?.digest?.value;
-          const pinnedDigest = isImmutableDigest(containerDigest) ? containerDigest : undefined;
           const auth = await deps.getContainerRegistryAuth(container);
           const rawScanResult = await deps.scanImageForVulnerabilities({ image: scanImage, auth });
           const scanResult = pinnedDigest
@@ -238,7 +237,21 @@ async function runBulkScan(
             // (container removed or recreated under a new id) skip the write
             // rather than resurrecting a zombie record.
             const current = deps.storeContainer.getContainerRaw(containerId);
-            if (current) {
+            if (!pinnedDigest) {
+              // The scan resolved a mutable tag and the running image has no digest to
+              // verify it against, so its findings may describe a newer image.
+              superseded = true;
+              deps.log.info(
+                `Bulk scan result for container ${containerId} discarded (scan not bound to the running image)`,
+              );
+            } else if (current && runningImageReplaced(container, current)) {
+              // The container moved to a newer image while the scan ran, so the
+              // result describes a superseded image. Drop it from state and alerts.
+              superseded = true;
+              deps.log.info(
+                `Bulk scan result for container ${containerId} discarded (image changed during the scan)`,
+              );
+            } else if (current) {
               deps.storeContainer.updateContainer({
                 ...current,
                 security: {
@@ -256,16 +269,12 @@ async function runBulkScan(
           if (
             deps.updateDigestScanCache &&
             deps.getTrivyDatabaseStatus &&
-            containerDigest &&
+            pinnedDigest &&
             scanResult.status !== 'error'
           ) {
             try {
               const trivyDbStatus = await deps.getTrivyDatabaseStatus();
-              deps.updateDigestScanCache(
-                containerDigest,
-                scanResult,
-                trivyDbStatus?.updatedAt || '',
-              );
+              deps.updateDigestScanCache(pinnedDigest, scanResult, trivyDbStatus?.updatedAt || '');
             } catch (cacheErr: unknown) {
               deps.log.info(
                 `Bulk scan digest cache update failed for container ${containerId} (${deps.getErrorMessage(cacheErr)})`,
@@ -273,7 +282,7 @@ async function runBulkScan(
             }
           }
 
-          if (shouldEmitAlert(scanResult.summary, severity)) {
+          if (!superseded && shouldEmitAlert(scanResult.summary, severity)) {
             const s = scanResult.summary!;
             const details = `critical=${s.critical}, high=${s.high}, medium=${s.medium}, low=${s.low}, unknown=${s.unknown}`;
             await deps.emitSecurityAlert({

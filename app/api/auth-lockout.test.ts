@@ -413,6 +413,81 @@ describe('auth-lockout', () => {
     );
   });
 
+  test('shares one IP lockout across IPv6 addresses in the same /56', async () => {
+    makeAuthenticatorInvalidCredentials();
+    const next = vi.fn();
+
+    for (let index = 0; index < 25; index += 1) {
+      await authenticateLogin(
+        {
+          body: { username: `v6-decoy-${index}` },
+          ip: `2001:db8:abcd:12${index.toString(16).padStart(2, '0')}::1`,
+        } as any,
+        createResponse() as any,
+        next,
+      );
+    }
+
+    // Different address, still inside 2001:db8:abcd:1200::/56.
+    mockAuthenticateRequest.mockClear();
+    const lockedResponse = createResponse();
+    await authenticateLogin(
+      { body: { username: 'v6-fresh' }, ip: '2001:DB8:abcd:12ff::beef' } as any,
+      lockedResponse as any,
+      next,
+    );
+    expect(mockAuthenticateRequest).not.toHaveBeenCalled();
+    expect(lockedResponse.status).toHaveBeenCalledWith(423);
+
+    // A different /56 is untouched.
+    const otherResponse = createResponse();
+    await authenticateLogin(
+      { body: { username: 'v6-other' }, ip: '2001:db8:abce::1' } as any,
+      otherResponse as any,
+      next,
+    );
+    expect(mockAuthenticateRequest).toHaveBeenCalled();
+    expect(otherResponse.status).toHaveBeenCalledWith(401);
+  });
+
+  test('names the IPv6 subnet in the IP abuse notification subject', async () => {
+    makeAuthenticatorInvalidCredentials();
+    const next = vi.fn();
+    for (let index = 0; index < 25; index += 1) {
+      await authenticateLogin(
+        { body: { username: `v6-abuse-${index}` }, ip: '2001:db8:1:ff::7' } as any,
+        createResponse() as any,
+        next,
+      );
+    }
+    const ipEvents = mockEmitAuthAbuse.mock.calls
+      .map((call) => (call as any[])[0])
+      .filter((payload) => payload.scope === 'ip');
+    expect(ipEvents).toHaveLength(1);
+    expect(ipEvents[0].source).toBe('2001:db8:1::/56');
+  });
+
+  test('keeps IPv4 lockout keyed on the exact address', async () => {
+    makeAuthenticatorInvalidCredentials();
+    const next = vi.fn();
+    for (let index = 0; index < 25; index += 1) {
+      await authenticateLogin(
+        { body: { username: `v4-decoy-${index}` }, ip: '203.0.113.50' } as any,
+        createResponse() as any,
+        next,
+      );
+    }
+    mockAuthenticateRequest.mockClear();
+    const neighbour = createResponse();
+    await authenticateLogin(
+      { body: { username: 'v4-neighbour' }, ip: '203.0.113.51' } as any,
+      neighbour as any,
+      next,
+    );
+    expect(mockAuthenticateRequest).toHaveBeenCalled();
+    expect(neighbour.status).toHaveBeenCalledWith(401);
+  });
+
   test('rejects already-locked identities before invoking the authenticator chain', async () => {
     makeAuthenticatorInvalidCredentials();
     const req = {

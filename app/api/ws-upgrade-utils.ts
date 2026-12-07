@@ -1,5 +1,6 @@
 import { type IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
+import { ipKeyGenerator } from 'express-rate-limit';
 import proxyaddr from 'proxy-addr';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
@@ -252,7 +253,8 @@ export function getDefaultRateLimitKey(request: UpgradeRequest): string {
   if (ipAddress.length === 0) {
     return 'ip:unknown';
   }
-  return `ip:${ipAddress}`;
+  // Collapse IPv6 to its allocation prefix so one /56 is one budget, not 2^72.
+  return `ip:${ipKeyGenerator(ipAddress)}`;
 }
 
 /**
@@ -294,7 +296,7 @@ export function getClientRateLimitKey(
           compileTrust(serverConfiguration.trustproxy as boolean | number | string),
         );
         if (forwarded) {
-          return `ip:${forwarded}`;
+          return `ip:${ipKeyGenerator(forwarded)}`;
         }
       } catch {
         // A malformed trust list or forwarded header falls back to the socket.
@@ -333,12 +335,27 @@ export function createFixedWindowRateLimiter(options: {
   const counters = new Map<string, { count: number; resetAt: number }>();
   let consumeCount = 0;
 
+  // Lower bound on every live resetAt. Deletes can leave it stale-low, which
+  // only costs one extra sweep that recomputes it; it is never too high, so a
+  // sweep is skipped only when nothing can have expired.
+  let minResetAt = Number.POSITIVE_INFINITY;
+
+  // Full sweep: Date.now() can move backwards, so insertion order is not
+  // guaranteed to be resetAt order and a live window may sit ahead of an
+  // expired one. Never stop early, but skip it while nothing is due.
   function evictExpired(now: number): void {
+    if (now < minResetAt) {
+      return;
+    }
+    let nextMin = Number.POSITIVE_INFINITY;
     for (const [entryKey, entry] of counters) {
       if (now >= entry.resetAt) {
         counters.delete(entryKey);
+      } else if (entry.resetAt < nextMin) {
+        nextMin = entry.resetAt;
       }
     }
+    minResetAt = nextMin;
   }
 
   function getActiveCounter(key: string, now: number) {
@@ -378,6 +395,7 @@ export function createFixedWindowRateLimiter(options: {
           }
         }
         counters.set(key, { count: 1, resetAt: now + windowMs });
+        minResetAt = Math.min(minResetAt, now + windowMs);
         return true;
       }
       if (counter.count >= max) {

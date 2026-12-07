@@ -60,11 +60,19 @@ describe('parseBasicAuthorization', () => {
     expect(parseBasicAuthorization('Basic ')).toEqual({ outcome: 'malformed' });
   });
 
-  test('truncates a password at its first colon, as passport-http did', () => {
+  test('splits only on the first colon so a password may contain colons (RFC 7617)', () => {
     expect(parseBasicAuthorization(`Basic ${encode('alice:sec:ret')}`)).toEqual({
       outcome: 'credentials',
       userid: 'alice',
-      password: 'sec',
+      password: 'sec:ret',
+    });
+  });
+
+  test('keeps a password that is only colons', () => {
+    expect(parseBasicAuthorization(`Basic ${encode('alice::')}`)).toEqual({
+      outcome: 'credentials',
+      userid: 'alice',
+      password: ':',
     });
   });
 });

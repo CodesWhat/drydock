@@ -351,14 +351,13 @@ jobs:
 
       - name: Aggregate shard scores
         run: |
-          # --max-missing 2: one or two crashed/flaky shards must not block the
-          # dashboard publish for a whole month. Partial data still publishes and
-          # the summary states shards run / shards total. More than 2 missing, or
-          # no reports at all, fails this job.
+          # Every shard must produce a report. A shard that scores low stays advisory (no
+          # threshold is enforced here), but a shard whose dry run failed uploads no
+          # mutation.json, and a quiet partial result is how 22 of 26 shards failed unnoticed
+          # in October. Fewer reports than shards fails this job and turns the run red.
           node scripts/aggregate-stryker-score.mjs \
             --input artifacts/mutation \
             --expected-count 27 \
-            --max-missing 2 \
             --summary-out artifacts/aggregate/summary.json \
             --score-out artifacts/aggregate/mutation-score.json
 

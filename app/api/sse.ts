@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import express from 'express';
+import { ipKeyGenerator } from 'express-rate-limit';
 import type {
   ApprovalEventKind,
   ApprovalEventPayload,
@@ -160,7 +161,8 @@ function sanitizeLastEventId(value: unknown): string | undefined {
 }
 
 function getClientIp(req: Request): string {
-  return req.ip ?? 'unknown';
+  // Collapse IPv6 to its allocation prefix so one /56 shares one connection budget.
+  return req.ip ? ipKeyGenerator(req.ip) : 'unknown';
 }
 
 function formatIpForLog(ip: string): string {

@@ -53,8 +53,7 @@
     },
     "validation": {
       "username": "Username must be 1 to 64 characters: ASCII letters, digits and . _ {'@'} -",
-      "password": "Password must be 12 to 1024 characters",
-      "passwordColon": "Password must not contain a colon"
+      "password": "Password must be 12 to 1024 characters"
     },
     "delete": {
       "header": "Delete user",

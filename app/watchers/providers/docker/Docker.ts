@@ -1357,7 +1357,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
         }
         containerReports.push(fallbackContainerReport);
       }
-      await event.emitContainerReports(containerReports);
+      await event.emitContainerReports(containerReports.filter((report) => !report.superseded));
       // Rechecked after the awaited batch emit above, before lastRunAt and
       // the snapshot: same handler-duration race as the fallback emit loop.
       if (scanGeneration !== this.scanGeneration) {

@@ -160,3 +160,150 @@ test("each scanner's gate reads a report file produced in its own job, never the
   );
   expect(nucleiReferencesZapReport).toBe(false);
 });
+
+// --- Localhost-only targets ---------------------------------------------------
+//
+// Fleet rule (security.md): ZAP and Nuclei never target a deployed site. Each
+// job builds its target from the checked-out source, starts it on localhost
+// inside the job, and scans that. Vercel firewall exemptions are refused, so a
+// deployed host as a target is a regression, not a configuration choice.
+
+const DEMO_JOB = 'dast-demo';
+const DAST_JOBS = [ZAP_JOB, NUCLEI_JOB, DEMO_JOB];
+const LOCAL_TARGET = 'http://localhost:3000';
+
+const SCAN_STEPS_BY_JOB: Record<string, string> = {
+  [ZAP_JOB]: 'Run ZAP full scan',
+  [NUCLEI_JOB]: 'Run Nuclei scan',
+  [DEMO_JOB]: 'Run ZAP baseline scan',
+};
+
+const START_STEPS_BY_JOB: Record<string, string> = {
+  [ZAP_JOB]: 'Start site on localhost',
+  [NUCLEI_JOB]: 'Start site on localhost',
+  [DEMO_JOB]: 'Start demo on localhost',
+};
+
+test('no DAST job targets an https:// deployed host', () => {
+  const workflow = loadWorkflow();
+
+  for (const jobId of DAST_JOBS) {
+    const job = JSON.stringify(workflow.jobs?.[jobId]);
+    // The artifact link in the step summary and the SARIF schema URL are not targets.
+    const targetish = job.match(/https?:\/\/[^\s"\\)]+/gu) ?? [];
+    const offenders = targetish.filter(
+      (url) =>
+        !url.startsWith('http://localhost:') &&
+        !url.startsWith('http://127.0.0.1:') &&
+        !url.startsWith('https://github.com/') &&
+        !url.startsWith('https://json.schemastore.org/'),
+    );
+    expect(offenders, jobId).toEqual([]);
+    expect(job, jobId).not.toMatch(/(?:https?:\/\/|--target=|-u )\S*getdrydock\.com/u);
+  }
+});
+
+test.each(Object.entries(SCAN_STEPS_BY_JOB))('%s scans localhost', (jobId, scanStepName) => {
+  const step = getWorkflowStep(jobId, scanStepName);
+  const target = step?.with?.target?.toString() ?? step?.with?.args?.toString() ?? '';
+
+  expect(target).toContain(LOCAL_TARGET);
+});
+
+test.each(Object.entries(START_STEPS_BY_JOB))(
+  '%s starts its target on 127.0.0.1 before scanning',
+  (jobId, startStepName) => {
+    const steps = loadWorkflow().jobs?.[jobId]?.steps ?? [];
+    const startIndex = steps.findIndex((step) => step.name === startStepName);
+    const scanIndex = steps.findIndex((step) => step.name === SCAN_STEPS_BY_JOB[jobId]);
+
+    expect(startIndex).toBeGreaterThan(-1);
+    expect(scanIndex).toBeGreaterThan(startIndex);
+    const run = steps[startIndex]?.run ?? '';
+    expect(run).toContain('127.0.0.1');
+    expect(run).toContain('3000');
+    // A readiness loop that fails the step, not a bare sleep.
+    expect(run).toContain('curl');
+    expect(run).toContain('exit 1');
+  },
+);
+
+test('the site jobs build apps/web from source before starting it', () => {
+  for (const jobId of [ZAP_JOB, NUCLEI_JOB]) {
+    const steps = loadWorkflow().jobs?.[jobId]?.steps ?? [];
+    const names = steps.map((step) => step.name);
+
+    expect(names.indexOf('Install apps/web dependencies')).toBeGreaterThan(-1);
+    expect(names.indexOf('Sync docs content')).toBeGreaterThan(
+      names.indexOf('Install apps/web dependencies'),
+    );
+    expect(names.indexOf('Build site (Next.js)')).toBeGreaterThan(
+      names.indexOf('Sync docs content'),
+    );
+    expect(names.indexOf('Start site on localhost')).toBeGreaterThan(
+      names.indexOf('Build site (Next.js)'),
+    );
+    expect(getWorkflowStep(jobId, 'Sync docs content')?.run).toContain('sync:docs');
+  }
+});
+
+test('the demo job builds apps/demo from source before starting it', () => {
+  const names = (loadWorkflow().jobs?.[DEMO_JOB]?.steps ?? []).map((step) => step.name);
+
+  expect(names.indexOf('Build demo')).toBeGreaterThan(names.indexOf('Install demo dependencies'));
+  expect(names.indexOf('Start demo on localhost')).toBeGreaterThan(names.indexOf('Build demo'));
+});
+
+test('the site jobs add the vercel.json headers in front of next start', () => {
+  for (const jobId of [ZAP_JOB, NUCLEI_JOB]) {
+    const run = getWorkflowStep(jobId, 'Start site on localhost')?.run ?? '';
+
+    expect(run).toContain('next start -H 127.0.0.1 -p 3001');
+    expect(run).toMatch(/scripts\/dast-vercel-headers-proxy\.mjs"? vercel\.json 3000 3001/u);
+  }
+});
+
+test('the demo is served with its vercel.json headers, not a bare preview server', () => {
+  const run = getWorkflowStep(DEMO_JOB, 'Start demo on localhost')?.run ?? '';
+
+  expect(run).toContain('scripts/serve-dist.mjs');
+  expect(run).not.toContain('vite preview');
+});
+
+test('the ZAP scans keep the pinned image digest and the public-site rules file', () => {
+  for (const [jobId, stepName] of [
+    [ZAP_JOB, 'Run ZAP full scan'],
+    [DEMO_JOB, 'Run ZAP baseline scan'],
+  ] as const) {
+    const withBlock = getWorkflowStep(jobId, stepName)?.with;
+    expect(withBlock?.docker_name?.toString()).toMatch(/@sha256:[0-9a-f]{64}/u);
+    expect(withBlock?.rules_file_name).toBe('.zap/rules-public-site.tsv');
+  }
+});
+
+test('no Vercel challenge handling is left in the workflow', () => {
+  const raw = JSON.stringify(loadWorkflow());
+  expect(raw).not.toContain('preflight');
+  expect(raw).not.toContain('x-vercel-mitigated');
+  expect(raw).not.toContain('dast-vercel-challenge-probe');
+});
+
+test('the ZAP scans throttle the spider and the active scanner', () => {
+  const full = getWorkflowStep(ZAP_JOB, 'Run ZAP full scan')?.with?.cmd_options?.toString() ?? '';
+  expect(full).toMatch(/-config spider\.thread=\d+/u);
+  expect(full).toMatch(/-config scanner\.hostPerScan=1(?:\s|")/u);
+  expect(full).toMatch(/-config scanner\.threadPerHost=\d+/u);
+  expect(full).toMatch(/-config scanner\.delayInMs=\d+/u);
+
+  const baseline =
+    getWorkflowStep(DEMO_JOB, 'Run ZAP baseline scan')?.with?.cmd_options?.toString() ?? '';
+  expect(baseline).toMatch(/-config spider\.thread=\d+/u);
+});
+
+test('the Nuclei severity gate still fails on medium+ findings and on a failed scan', () => {
+  const run = getWorkflowStep(NUCLEI_JOB, 'Enforce Nuclei severity gate (medium+)')?.run ?? '';
+
+  expect(run).toContain('medium|high|critical');
+  expect(run).toContain('SCAN_OUTCOME');
+  expect(run).toContain('exit 1');
+});

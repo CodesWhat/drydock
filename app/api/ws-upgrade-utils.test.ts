@@ -679,6 +679,15 @@ describe('ws-upgrade-utils', () => {
       const request = { socket: { remoteAddress: '   ' } } as any;
       expect(getDefaultRateLimitKey(request)).toBe('ip:unknown');
     });
+
+    test('buckets IPv6 socket addresses by their allocation prefix', () => {
+      const key = (remoteAddress: string) =>
+        getDefaultRateLimitKey({ socket: { remoteAddress } } as any);
+      expect(key('2001:db8:abcd:12::1')).toBe('ip:2001:db8:abcd::/56');
+      expect(key('2001:db8:abcd:12:ffff::9')).toBe(key('2001:db8:abcd:12::1'));
+      expect(key('2001:db8:abcd:1200::1')).not.toBe(key('2001:db8:abcd:12::1'));
+      expect(key('::ffff:192.168.1.1')).toBe('ip:192.168.1.1');
+    });
   });
 
   describe('getClientRateLimitKey', () => {
@@ -703,6 +712,15 @@ describe('ws-upgrade-utils', () => {
       expect(getClientRateLimitKey(request('1.1.1.1, 203.0.113.5'), { trustproxy: '1' })).toBe(
         'ip:10.0.0.1',
       );
+    });
+
+    test('buckets a forwarded IPv6 client by its allocation prefix', () => {
+      expect(
+        getClientRateLimitKey(request('2001:db8:abcd:12::1', '10.0.0.9'), { trustproxy: 1 }),
+      ).toBe('ip:2001:db8:abcd::/56');
+      expect(
+        getClientRateLimitKey(request('2001:db8:abcd:12:ffff::9', '10.0.0.9'), { trustproxy: 1 }),
+      ).toBe('ip:2001:db8:abcd::/56');
     });
 
     test('trust proxy true takes the leftmost forwarded address', () => {
@@ -976,6 +994,88 @@ describe('ws-upgrade-utils', () => {
         expect(limiter.consume('c')).toBe(true);
       } finally {
         limiter.destroy();
+      }
+    });
+
+    test('a sweep keeps a live entry that sits ahead of an expired one after the clock moves back', () => {
+      vi.useFakeTimers();
+      const limiter = createFixedWindowRateLimiter({
+        windowMs: 100,
+        max: 1,
+        maxEntries: 2,
+        cleanupIntervalMs: 999_999,
+        sweepEvery: 999_999,
+      });
+      try {
+        // Winding the clock back puts the live 'a' ahead of the expired 'b' in
+        // insertion order. The sweep still has to reach 'b' and must not evict 'a'.
+        vi.setSystemTime(10_000);
+        expect(limiter.consume('a')).toBe(true);
+        vi.setSystemTime(0);
+        expect(limiter.consume('b')).toBe(true);
+        vi.setSystemTime(200);
+        // Table full: the sweep drops expired 'b' to make room, so live 'a'
+        // keeps its counter and stays limited.
+        expect(limiter.consume('c')).toBe(true);
+        expect(limiter.consume('a')).toBe(false);
+      } finally {
+        limiter.destroy();
+        vi.useRealTimers();
+      }
+    });
+
+    test('a full table of live windows is not rescanned for every new key', () => {
+      vi.useFakeTimers();
+      const limiter = createFixedWindowRateLimiter({
+        windowMs: 60_000,
+        max: 1,
+        maxEntries: 3,
+        cleanupIntervalMs: 999_999,
+        sweepEvery: 999_999,
+      });
+      const iterate = vi.spyOn(Map.prototype, Symbol.iterator);
+      try {
+        expect(limiter.consume('a')).toBe(true);
+        expect(limiter.consume('b')).toBe(true);
+        expect(limiter.consume('c')).toBe(true);
+        for (let i = 0; i < 20; i += 1) {
+          expect(limiter.consume(`new-${i}`)).toBe(true);
+        }
+        expect(iterate).not.toHaveBeenCalled();
+
+        // Once a window is due the sweep runs again and recomputes the bound.
+        vi.advanceTimersByTime(60_001);
+        expect(limiter.consume('late')).toBe(true);
+        expect(iterate).toHaveBeenCalled();
+      } finally {
+        iterate.mockRestore();
+        limiter.destroy();
+        vi.useRealTimers();
+      }
+    });
+
+    test('a sweep keeps every live window and tracks the earliest one still due', () => {
+      vi.useFakeTimers();
+      const limiter = createFixedWindowRateLimiter({
+        windowMs: 100,
+        max: 1,
+        cleanupIntervalMs: 999_999,
+        sweepEvery: 1,
+      });
+      try {
+        expect(limiter.consume('a')).toBe(true);
+        vi.advanceTimersByTime(10);
+        expect(limiter.consume('b')).toBe(true);
+        vi.advanceTimersByTime(10);
+        expect(limiter.consume('c')).toBe(true);
+        // t=105: 'a' has expired, 'b' and 'c' are still live and limited.
+        vi.advanceTimersByTime(85);
+        expect(limiter.consume('a')).toBe(true);
+        expect(limiter.consume('b')).toBe(false);
+        expect(limiter.consume('c')).toBe(false);
+      } finally {
+        limiter.destroy();
+        vi.useRealTimers();
       }
     });
 

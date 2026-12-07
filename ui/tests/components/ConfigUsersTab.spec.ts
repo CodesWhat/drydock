@@ -141,7 +141,6 @@ describe('ConfigUsersTab creation', () => {
     ['bad name', 'correct horse 12'],
     ['a'.repeat(65), 'correct horse 12'],
     ['alice', 'short'],
-    ['alice', 'has:colon-12345'],
   ])('refuses %j / %j without calling the API', async (username, password) => {
     const wrapper = await openForm();
     await fill(wrapper, username, password);
@@ -150,6 +149,19 @@ describe('ConfigUsersTab creation', () => {
 
     expect(createUser).not.toHaveBeenCalled();
     expect(wrapper.text()).toMatch(/must/);
+  });
+
+  it('accepts a password containing colons', async () => {
+    vi.mocked(createUser).mockResolvedValue(user() as never);
+    const wrapper = await openForm();
+    await fill(wrapper, 'alice', 'has:colon-12345');
+
+    await buttonByText(wrapper, 'Create').trigger('click');
+    await flushPromises();
+
+    expect(createUser).toHaveBeenCalledWith(
+      expect.objectContaining({ username: 'alice', password: 'has:colon-12345' }),
+    );
   });
 
   it('creates with the chosen role and refetches', async () => {
@@ -400,5 +412,27 @@ describe('ConfigUsersTab changes', () => {
 
     expect(wrapper.text()).toContain('no longer exists');
     expect(listUsers).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ConfigUsersTab row action layout', () => {
+  it('wraps the row actions inside a sized actions column instead of clipping', async () => {
+    vi.mocked(listUsers).mockResolvedValue([user()] as never);
+    const wrapper = await mountTab();
+
+    const group = rowAt(wrapper).find('[data-testid="user-row-actions"]');
+    expect(group.exists()).toBe(true);
+    expect(group.classes()).toEqual(
+      expect.arrayContaining(['flex', 'flex-wrap', 'justify-end', 'gap-1']),
+    );
+    expect(group.classes()).not.toContain('whitespace-nowrap');
+    // The actions cell is whitespace-nowrap; the group resets it so a label longer than the
+    // column (e.g. French "Réinitialiser le mot de passe" at a larger browser font) wraps
+    // inside its button instead of spilling past the table edge.
+    expect(group.classes()).toContain('whitespace-normal');
+    expect(group.findAll('button')).toHaveLength(3);
+
+    const actionsCol = wrapper.find('colgroup col:last-child');
+    expect(actionsCol.attributes('style')).toContain('width: 240px');
   });
 });

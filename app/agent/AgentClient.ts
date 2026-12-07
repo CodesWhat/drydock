@@ -1235,14 +1235,13 @@ export class AgentClient {
       if (typeof error === 'object' && error !== null) {
         (error as { requestConnected?: boolean }).requestConnected = connectState.connected;
       }
-      // Our own timer fired on a connected, hinted call: the agent went quiet
-      // (a restart, a dropped link), which says nothing about Docker.
-      if (
-        hintMs !== undefined &&
-        connectState.connected &&
-        (error as { code?: unknown } | null)?.code === 'ECONNABORTED'
-      ) {
-        throw new AgentResponseTimeoutError(`Docker request timed out after ${requestTimeoutMs}ms`);
+      // Our own timer fired on a connected call, hinted or not: the agent went
+      // quiet (a restart, a dropped link), which says nothing about Docker.
+      if (connectState.connected && (error as { code?: unknown } | null)?.code === 'ECONNABORTED') {
+        throw Object.assign(
+          new AgentResponseTimeoutError(`Docker request timed out after ${requestTimeoutMs}ms`),
+          { requestConnected: true },
+        );
       }
       throw error;
     });
@@ -3780,6 +3779,10 @@ export class AgentClient {
       );
       const reports = response.data;
       const containers = reports.map((report) => report.container);
+      // A superseded report describes an older image than the agent now holds. It keeps its
+      // place in the prune list so a partial response can't drop the container, but it must
+      // not be ingested as authoritative state.
+      const ingestable = reports.filter((report) => !report.superseded).map((r) => r.container);
       // Prune (and stash any same-identity replacement's update policy) before
       // processAuthoritativeContainers() inserts/updates below — insertContainer()
       // consumes the stash as its first action, so it must already exist. See the
@@ -3797,7 +3800,7 @@ export class AgentClient {
           'Watch returned 0 containers; preserving last-known state until the next watch cycle completes',
         );
       }
-      await this.processAuthoritativeContainers(containers);
+      await this.processAuthoritativeContainers(ingestable);
       this.scheduleStatsChanged();
       return reports;
     } catch (error: unknown) {

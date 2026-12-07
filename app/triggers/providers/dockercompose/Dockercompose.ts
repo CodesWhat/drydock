@@ -2478,6 +2478,17 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       return;
     }
 
+    // An operator cancelled this update while it waited for the update
+    // semaphore. That is not an upstream failure, so dependents must not be
+    // skipped by a thrown error.
+    if (
+      updateOperationStore.isOperationCancelRequested(
+        getRequestedOperationId(container, sanitizeComposeCallerRuntimeContext(runtimeContext)),
+      )
+    ) {
+      return;
+    }
+
     throw new Error(
       `No compose updates were applied for container ${container?.name || 'unknown'}`,
     );
@@ -2686,9 +2697,20 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const semaphore = this.getUpdateSemaphore();
     return Promise.all(
       Array.from(containersByComposeFile.values()).map(
-        async ({ composeFile, composeFiles, containers: containersInFile }) => {
+        async ({ composeFile, composeFiles, containers: queuedContainersInFile }) => {
           const release = await semaphore.acquire();
           try {
+            // An operator can cancel while this group waits for a permit. The
+            // cancel API already closed those operations, so leave them out.
+            const containersInFile = queuedContainersInFile.filter(
+              (container) =>
+                !updateOperationStore.isOperationCancelRequested(
+                  getRequestedOperationId(container, sanitizedRuntimeContext),
+                ),
+            );
+            if (containersInFile.length === 0) {
+              return false;
+            }
             return composeFiles.length > 1
               ? sanitizedRuntimeContext === undefined
                 ? await this.processComposeFile(composeFile, containersInFile, composeFiles)

@@ -10,6 +10,7 @@ const config = {
     '!**/*.fuzz.test.ts',
     '!**/*.typecheck.ts',
     '!test/**',
+    '!vitest.stryker*.ts',
     '!dist/**',
     '!coverage/**',
   ],
@@ -48,7 +49,7 @@ const config = {
       }
     : {}),
   vitest: {
-    configFile: 'vitest.config.ts',
+    configFile: 'vitest.stryker.config.ts',
   },
   incremental: true,
   thresholds: {

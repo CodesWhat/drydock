@@ -66,7 +66,7 @@ export const userPaths = {
       tags: ['Users'],
       summary: 'Create a local user',
       operationId: 'createUser',
-      description: `Creates a database user whose password is stored as an argon2id hash. Usernames are 1 to 64 characters of letters, digits, ".", "_", "@" and "-", unique ignoring case, and cannot be changed later. A name already used by an environment user is a 409 with details.reason managed-by-environment. Passwords are 12 to 1024 characters and cannot contain a colon, which a Basic credential cannot carry. Anonymous access and a session signed in with a recovery code get 403. Audited as user-created. ${SESSION_ONLY_NOTE}`,
+      description: `Creates a database user whose password is stored as an argon2id hash. Usernames are 1 to 64 characters of letters, digits, ".", "_", "@" and "-", unique ignoring case, and cannot be changed later. A name already used by an environment user is a 409 with details.reason managed-by-environment. Passwords are 12 to 1024 characters. Anonymous access and a session signed in with a recovery code get 403. Audited as user-created. ${SESSION_ONLY_NOTE}`,
       requestBody: {
         required: true,
         content: {

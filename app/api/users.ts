@@ -207,11 +207,6 @@ function validatePassword(password: unknown): string | undefined {
   if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
     return `password must be ${MIN_PASSWORD_LENGTH} to ${MAX_PASSWORD_LENGTH} characters`;
   }
-  // The Basic header parser splits on every colon and keeps the first two
-  // fields, so a password containing one could never sign in.
-  if (password.includes(':')) {
-    return 'password must not contain a colon, which cannot be sent in a Basic credential';
-  }
   return undefined;
 }
 

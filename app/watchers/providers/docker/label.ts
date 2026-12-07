@@ -83,6 +83,9 @@ export const ddRegistryLookupUrl = 'dd.registry.lookup.url';
  */
 export const ddWatchDigest = 'dd.watch.digest';
 
+/** Drydock records the original tag alongside the local image ID for tag-only rollbacks. */
+export const ddRuntimeRollbackImage = 'dd.runtime.rollback.image';
+
 /**
  * Optional templated string pointing to a browsable link.
  */

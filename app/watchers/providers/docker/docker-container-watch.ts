@@ -66,5 +66,6 @@ export async function watchDockerContainer(
     isScanStale:
       scanGeneration === undefined ? undefined : () => scanGeneration !== watcher.scanGeneration,
     isRenamedPredecessorOfReplacement: storeContainer.isRenamedPredecessorOfReplacement,
+    getStoredContainer: storeContainer.getContainer,
   });
 }

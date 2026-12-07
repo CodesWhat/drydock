@@ -186,6 +186,30 @@ afterEach(() => {
 });
 
 describe('rollback restores the pre-update running state', () => {
+  test('leaves the replacement running when the tag-only backup cannot be inspected', async () => {
+    const log = createLog();
+    const { dockerApi, state } = createDockerApi({ replacementRunning: true, unhealthy: true });
+    const docker = createRealDocker(log);
+    vi.mocked(docker.runtimeConfigManager.getCloneRuntimeConfigOptions).mockRestore();
+    const current = dockerApi.getContainer('web');
+    const backupImage = 'library/nginx:1.0.0';
+    dockerApi.getImage.mockImplementation(() => ({
+      inspect: async () => {
+        throw new Error('image unavailable');
+      },
+    }));
+
+    await expect(
+      docker.stopAndRemoveContainer(current, await current.inspect(), createMonitored(), log, {
+        dockerApi,
+        image: backupImage,
+      }),
+    ).rejects.toThrow(backupImage);
+
+    expect(state.current.running).toBe(true);
+    expect(state.current.removed).toBe(false);
+  });
+
   test('creates from the inspected backup image when its tag moves during stop', async () => {
     const log = createLog();
     const { dockerApi } = createDockerApi({ replacementRunning: true, unhealthy: true });
@@ -214,7 +238,12 @@ describe('rollback restores the pre-update running state', () => {
     await vi.advanceTimersByTimeAsync(10_000);
 
     expect(dockerApi.createContainer).toHaveBeenCalledWith(
-      expect.objectContaining({ Image: backupId }),
+      expect.objectContaining({
+        Image: backupId,
+        Labels: expect.objectContaining({
+          'dd.runtime.rollback.image': `${backupId} library/nginx:1.0.0`,
+        }),
+      }),
     );
     controller.abort();
   });

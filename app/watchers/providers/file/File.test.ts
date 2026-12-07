@@ -469,6 +469,21 @@ describe('watch', () => {
     expect(reports.map((report) => report.container.name)).toEqual(['nginx', 'redis']);
   });
 
+  test('leaves a superseded report out of the batch event', async () => {
+    writeList('- nginx:1.25.0\n');
+    const watcher = await createWatcher();
+    vi.spyOn(watcher, 'watchContainer').mockImplementationOnce(async (container) => ({
+      container,
+      changed: false,
+      superseded: true,
+    }));
+
+    const reports = await watcher.watch();
+
+    expect(reports).toHaveLength(1);
+    expect(event.emitContainerReports).toHaveBeenCalledWith([]);
+  });
+
   test('discards the results of a scan the watcher was deregistered during', async () => {
     writeList('- nginx:1.25.0\n');
     const watcher = await createWatcher();

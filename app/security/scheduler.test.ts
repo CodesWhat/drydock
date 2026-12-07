@@ -148,11 +148,14 @@ function createContainer(overrides: Record<string, unknown> = {}) {
     name: 'nginx',
     watcher: 'local',
     image: {
-      id: 'sha256:abc',
+      id: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
       registry: { name: 'hub', url: 'docker.io' },
       name: 'library/nginx',
       tag: { value: '1.25', semver: true },
-      digest: { watch: true, value: 'sha256:abc123' },
+      digest: {
+        watch: true,
+        value: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      },
       architecture: 'amd64',
       os: 'linux',
     },
@@ -444,7 +447,10 @@ describe('runScheduledScans', () => {
       image: {
         ...createContainer().image,
         name: 'library/redis',
-        digest: { watch: true, value: 'sha256:def456' },
+        digest: {
+          watch: true,
+          value: 'sha256:8f61ad5cfa0c471c8cbf810ea285cb1e5f9c2c5e5e5e4f58a3229667703e1587',
+        },
       },
     });
     const container3 = createContainer({
@@ -453,7 +459,10 @@ describe('runScheduledScans', () => {
       image: {
         ...createContainer().image,
         name: 'library/postgres',
-        digest: { watch: true, value: 'sha256:ghi789' },
+        digest: {
+          watch: true,
+          value: 'sha256:5eb9480d37ff7490f465d5fad3b425fe4a4c65b46fd4eef160cb1b644df7f1e8',
+        },
       },
     });
     mockGetContainers.mockReturnValue([container1, container2, container3]);
@@ -504,7 +513,10 @@ describe('runScheduledScans', () => {
       image: {
         ...createContainer().image,
         name: 'library/redis',
-        digest: { watch: true, value: 'sha256:def456' },
+        digest: {
+          watch: true,
+          value: 'sha256:8f61ad5cfa0c471c8cbf810ea285cb1e5f9c2c5e5e5e4f58a3229667703e1587',
+        },
       },
     });
     mockGetContainers.mockReturnValue([container1, container2]);
@@ -550,7 +562,10 @@ describe('runScheduledScans', () => {
       image: {
         ...createContainer().image,
         name: 'library/redis',
-        digest: { watch: true, value: 'sha256:def456' },
+        digest: {
+          watch: true,
+          value: 'sha256:8f61ad5cfa0c471c8cbf810ea285cb1e5f9c2c5e5e5e4f58a3229667703e1587',
+        },
       },
     });
     mockGetContainers.mockReturnValue([container1, container2]);
@@ -599,7 +614,10 @@ describe('runScheduledScans', () => {
       image: {
         ...createContainer().image,
         name: 'library/redis',
-        digest: { watch: true, value: 'sha256:def456' },
+        digest: {
+          watch: true,
+          value: 'sha256:8f61ad5cfa0c471c8cbf810ea285cb1e5f9c2c5e5e5e4f58a3229667703e1587',
+        },
       },
     });
     mockGetContainers.mockReturnValue([container1, container2]);
@@ -677,7 +695,10 @@ describe('runScheduledScans', () => {
       name: 'nginx-replica',
       image: {
         ...createContainer().image,
-        digest: { watch: true, value: 'sha256:abc123' },
+        digest: {
+          watch: true,
+          value: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+        },
       },
     });
     const container3 = createContainer({
@@ -686,7 +707,10 @@ describe('runScheduledScans', () => {
       image: {
         ...createContainer().image,
         name: 'library/redis',
-        digest: { watch: true, value: 'sha256:def456' },
+        digest: {
+          watch: true,
+          value: 'sha256:8f61ad5cfa0c471c8cbf810ea285cb1e5f9c2c5e5e5e4f58a3229667703e1587',
+        },
       },
     });
     mockGetContainers.mockReturnValue([container1, container2, container3]);
@@ -712,7 +736,10 @@ describe('runScheduledScans', () => {
       image: {
         ...createContainer().image,
         name: 'library/redis',
-        digest: { watch: true, value: 'sha256:def456' },
+        digest: {
+          watch: true,
+          value: 'sha256:8f61ad5cfa0c471c8cbf810ea285cb1e5f9c2c5e5e5e4f58a3229667703e1587',
+        },
       },
     });
     mockGetContainers.mockReturnValue([container1, container2]);
@@ -724,7 +751,7 @@ describe('runScheduledScans', () => {
     expect(mockScanImageWithDedup).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
-        digest: 'sha256:abc123',
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
         trivyDbUpdatedAt: '2026-03-04T02:55:00.000Z',
       }),
       86400000,
@@ -732,7 +759,7 @@ describe('runScheduledScans', () => {
     expect(mockScanImageWithDedup).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
-        digest: 'sha256:def456',
+        digest: 'sha256:8f61ad5cfa0c471c8cbf810ea285cb1e5f9c2c5e5e5e4f58a3229667703e1587',
         trivyDbUpdatedAt: '2026-03-04T02:55:00.000Z',
       }),
       86400000,
@@ -756,7 +783,7 @@ describe('runScheduledScans', () => {
     );
     expect(mockBroadcastScanCompleted).toHaveBeenCalledWith('c1', 'passed');
     expect(mockLogInfo).toHaveBeenCalledWith(
-      `Digest ${'sha256:abc123'.slice(0, 12)} unchanged, using cached scan`,
+      `Digest ${'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090'.slice(0, 12)} unchanged, using cached scan`,
     );
   });
 
@@ -943,7 +970,10 @@ describe('runScheduledScans', () => {
       image: {
         ...createContainer().image,
         name: 'library/redis',
-        digest: { watch: true, value: 'sha256:def456' },
+        digest: {
+          watch: true,
+          value: 'sha256:8f61ad5cfa0c471c8cbf810ea285cb1e5f9c2c5e5e5e4f58a3229667703e1587',
+        },
       },
     });
     mockGetContainers.mockReturnValue([container1, container2]);
@@ -967,7 +997,10 @@ describe('runScheduledScans', () => {
       image: {
         ...createContainer().image,
         name: 'library/redis',
-        digest: { watch: true, value: 'sha256:def456' },
+        digest: {
+          watch: true,
+          value: 'sha256:8f61ad5cfa0c471c8cbf810ea285cb1e5f9c2c5e5e5e4f58a3229667703e1587',
+        },
       },
     });
     mockGetContainers.mockReturnValue([container1, container2]);
@@ -1019,7 +1052,10 @@ describe('runScheduledScans', () => {
       name: 'nginx-replica',
       image: {
         ...createContainer().image,
-        digest: { watch: true, value: 'sha256:abc123' },
+        digest: {
+          watch: true,
+          value: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+        },
       },
     });
     mockGetContainers.mockReturnValue([container1, container2]);
@@ -1193,7 +1229,9 @@ describe('runScheduledScans', () => {
 
     // */30 * * * * → 30 * 60 * 1000 = 1800000
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       1800000,
     );
   });
@@ -1212,7 +1250,9 @@ describe('runScheduledScans', () => {
 
     // 0 */6 * * * → 6 * 60 * 60 * 1000 = 21600000
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       21600000,
     );
   });
@@ -1227,7 +1267,9 @@ describe('runScheduledScans', () => {
 
     // 0 3 * * * → 24h interval
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       MS_PER_DAY,
     );
   });
@@ -1245,7 +1287,9 @@ describe('runScheduledScans', () => {
     await runScheduledScans();
 
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       86400000,
     );
   });
@@ -1282,7 +1326,9 @@ describe('runScheduledScans', () => {
 
     // 0 3,9 * * * runs at 03:00 and 09:00 each day, so the shortest interval is 6h.
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       21600000,
     );
   });
@@ -1301,7 +1347,9 @@ describe('runScheduledScans', () => {
 
     // 2 -> 10 -> 22 -> wrap to 2 gives a 4h gap.
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       14400000,
     );
   });
@@ -1325,7 +1373,9 @@ describe('runScheduledScans', () => {
 
     expect(parseExpressionSpy).not.toHaveBeenCalled();
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       14400000,
     );
   });
@@ -1353,7 +1403,9 @@ describe('runScheduledScans', () => {
     }
 
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       86400000,
     );
   });
@@ -1370,7 +1422,9 @@ describe('runScheduledScans', () => {
     await runScheduledScans();
 
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       86400000,
     );
   });
@@ -1387,7 +1441,9 @@ describe('runScheduledScans', () => {
     await runScheduledScans();
 
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       86400000,
     );
   });
@@ -1414,7 +1470,9 @@ describe('runScheduledScans', () => {
     }
 
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       86400000,
     );
   });
@@ -1492,7 +1550,9 @@ describe('runScheduledScans', () => {
       'Could not derive cron interval from "0 3 15 * *": cron parser exploded',
     );
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       86400000,
     );
   });
@@ -1525,7 +1585,9 @@ describe('runScheduledScans', () => {
     // */0 → minutes = 0, not > 0 → falls through to hourField check → hourField is '*', starts with '*/' no → falls through
     // dayField is '*', hourField doesn't include '/' or ',' → daily 24h
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       86400000,
     );
   });
@@ -1545,7 +1607,9 @@ describe('runScheduledScans', () => {
     // */0 → hours = 0, not > 0 → falls through to daily check
     // dayField is '*', hourField includes '/' → does not match daily → fallback 24h
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       86400000,
     );
   });
@@ -1564,7 +1628,9 @@ describe('runScheduledScans', () => {
 
     // parseInt('abc') = NaN, not finite → falls through
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       86400000,
     );
   });
@@ -1582,7 +1648,9 @@ describe('runScheduledScans', () => {
     await runScheduledScans();
 
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       86400000,
     );
   });
@@ -1614,7 +1682,7 @@ describe('runScheduledScans', () => {
       expect.objectContaining({
         image: 'docker.io/library/nginx:1.25',
         auth: { username: 'user', password: 'pass' },
-        digest: 'sha256:abc123',
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
         trivyDbUpdatedAt: '2026-03-04T02:55:00.000Z',
       }),
       86400000,
@@ -1750,7 +1818,9 @@ describe('runScheduledScans', () => {
 
     // */15 3 * * * runs every 15 minutes during hour 3.
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       900000,
     );
   });
@@ -1769,7 +1839,9 @@ describe('runScheduledScans', () => {
 
     // 0 */4 1 * * runs every 4 hours on day 1 of each month.
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'sha256:abc123' }),
+      expect.objectContaining({
+        digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+      }),
       14400000,
     );
   });
@@ -1782,7 +1854,10 @@ describe('runScheduledScans', () => {
       image: {
         ...createContainer().image,
         name: 'library/redis',
-        digest: { watch: true, value: 'sha256:def456' },
+        digest: {
+          watch: true,
+          value: 'sha256:8f61ad5cfa0c471c8cbf810ea285cb1e5f9c2c5e5e5e4f58a3229667703e1587',
+        },
       },
     });
     mockGetContainers.mockReturnValue([container1, container2]);
@@ -1977,12 +2052,24 @@ describe('runScheduledScans', () => {
     const container2 = createContainer({
       id: 'c2',
       name: 'nginx-replica',
-      image: { ...createContainer().image, digest: { watch: true, value: 'sha256:abc123' } },
+      image: {
+        ...createContainer().image,
+        digest: {
+          watch: true,
+          value: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+        },
+      },
     });
     const container3 = createContainer({
       id: 'c3',
       name: 'nginx-sidecar',
-      image: { ...createContainer().image, digest: { watch: true, value: 'sha256:abc123' } },
+      image: {
+        ...createContainer().image,
+        digest: {
+          watch: true,
+          value: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+        },
+      },
     });
     mockGetContainers.mockReturnValue([container1, container2, container3]);
 
@@ -2032,7 +2119,13 @@ describe('runScheduledScans', () => {
     const container2 = createContainer({
       id: 'c2',
       name: 'nginx-replica',
-      image: { ...createContainer().image, digest: { watch: true, value: 'sha256:abc123' } },
+      image: {
+        ...createContainer().image,
+        digest: {
+          watch: true,
+          value: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+        },
+      },
     });
     mockGetContainers.mockReturnValue([container1, container2]);
 
@@ -2077,6 +2170,166 @@ describe('runScheduledScans', () => {
     expect(mockUpdateContainer).not.toHaveBeenCalled();
   });
 
+  test('should discard a scan that completes after the container moved to a newer image digest', async () => {
+    // The scan started against sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090, but the container was updated to
+    // a new image while the scan ran. Its result describes a superseded image:
+    // it must not overwrite the stored scan state or raise alerts.
+    const snapshotContainer = createContainer({ id: 'c1' });
+    const movedRecord = createContainer({
+      id: 'c1',
+      image: {
+        ...createContainer().image,
+        id: 'sha256:6c1aa50442a93e42c0eb2907cf4e017cd19547891fa190f3ea473582b0479290',
+        digest: {
+          watch: true,
+          value: 'sha256:7b7c96e146086bf53da524c078305000db39a6450534e3521ff5b666a70bede6',
+        },
+      },
+    });
+    mockGetContainers.mockReturnValue([snapshotContainer]);
+    mockGetContainerRaw.mockReturnValue(movedRecord);
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult({
+        summary: { unknown: 0, low: 0, medium: 0, high: 2, critical: 0 },
+      }),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockUpdateContainer).not.toHaveBeenCalled();
+    expect(mockEmitSecurityAlert).not.toHaveBeenCalled();
+    expect(mockBroadcastScanCompleted).toHaveBeenCalledWith('c1', 'passed');
+  });
+
+  test('should discard a scan of a tag-resolved image that cannot be bound to the running image', async () => {
+    // The registry omitted Docker-Content-Digest, so digest.value is the tag and the scan
+    // resolved the mutable tag. Its findings may describe a newer image than the running one.
+    const tagOnly = createContainer({
+      id: 'c1',
+      image: { ...createContainer().image, digest: { watch: true, value: 'latest' } },
+    });
+    mockGetContainers.mockReturnValue([tagOnly]);
+    mockGetContainerRaw.mockReturnValue(tagOnly);
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult({
+        summary: { unknown: 0, low: 0, medium: 0, high: 2, critical: 0 },
+      }),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockUpdateContainer).not.toHaveBeenCalled();
+    expect(mockEmitSecurityAlert).not.toHaveBeenCalled();
+    expect(mockBroadcastScanCompleted).toHaveBeenCalledWith('c1', 'passed');
+  });
+
+  test('scans each distinct pinned digest separately when containers share a tag-valued digest', async () => {
+    // Two different images whose digest.value fell back to the same tag must not share a
+    // group: each pins its own repo digest, gets its own scan and its own write-back.
+    const pinned = `sha256:${'d'.repeat(64)}`;
+    const otherPinned = `sha256:${'f'.repeat(64)}`;
+    const nginx = createContainer({
+      id: 'c1',
+      image: {
+        ...createContainer().image,
+        digest: { watch: true, value: 'latest', repoDigests: [pinned] },
+      },
+    });
+    const redis = createContainer({
+      id: 'c2',
+      name: 'redis',
+      image: {
+        ...createContainer().image,
+        name: 'library/redis',
+        digest: { watch: true, value: 'latest', repoDigests: [otherPinned] },
+      },
+    });
+    mockGetContainers.mockReturnValue([nginx, redis]);
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult({
+        summary: { unknown: 0, low: 0, medium: 0, high: 2, critical: 0 },
+      }),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockScanImageWithDedup).toHaveBeenCalledTimes(2);
+    expect(mockScanImageWithDedup).toHaveBeenCalledWith(
+      expect.objectContaining({ digest: pinned }),
+      expect.any(Number),
+    );
+    expect(mockScanImageWithDedup).toHaveBeenCalledWith(
+      expect.objectContaining({ digest: otherPinned }),
+      expect.any(Number),
+    );
+    expect(mockUpdateContainer).toHaveBeenCalledTimes(2);
+    expect(mockUpdateContainer).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }));
+    expect(mockUpdateContainer).toHaveBeenCalledWith(expect.objectContaining({ id: 'c2' }));
+  });
+
+  test('should keep a scan when the digest was normalized but the image id is unchanged', async () => {
+    const snapshotContainer = createContainer({ id: 'c1' });
+    const normalizedRecord = createContainer({
+      id: 'c1',
+      image: {
+        ...createContainer().image,
+        digest: {
+          watch: true,
+          value: 'sha256:5ac1f4bb10d8f3ff7dc7c77ee590dbff179f348ce71296b15b8b5585dbd4d2ad',
+        },
+      },
+    });
+    mockGetContainers.mockReturnValue([snapshotContainer]);
+    mockGetContainerRaw.mockReturnValue(normalizedRecord);
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult(),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockUpdateContainer).toHaveBeenCalledTimes(1);
+  });
+
+  test('should only write and alert for containers still on the scanned digest in a shared group', async () => {
+    const stale = createContainer({ id: 'c1' });
+    const fresh = createContainer({ id: 'c2', name: 'nginx2' });
+    mockGetContainers.mockReturnValue([stale, fresh]);
+    mockGetContainerRaw.mockImplementation((id: string) =>
+      id === 'c1'
+        ? createContainer({
+            id: 'c1',
+            image: {
+              ...createContainer().image,
+              id: 'sha256:6c1aa50442a93e42c0eb2907cf4e017cd19547891fa190f3ea473582b0479290',
+              digest: {
+                watch: true,
+                value: 'sha256:7b7c96e146086bf53da524c078305000db39a6450534e3521ff5b666a70bede6',
+              },
+            },
+          })
+        : fresh,
+    );
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult({
+        summary: { unknown: 0, low: 0, medium: 0, high: 2, critical: 0 },
+      }),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockUpdateContainer).toHaveBeenCalledTimes(1);
+    expect(mockUpdateContainer.mock.calls[0][0].id).toBe('c2');
+    expect(mockEmitSecurityAlert).toHaveBeenCalledTimes(1);
+    expect(mockEmitSecurityAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ container: expect.objectContaining({ id: 'c2' }) }),
+    );
+  });
+
   test('should merge security field onto the CURRENT store record, not the stale snapshot, to avoid re-raising cleared update-state', async () => {
     // The snapshot captured at batch-prep time has updateAvailable:true and a
     // stale result tag. By write-back time the container was updated (same id,
@@ -2086,13 +2339,19 @@ describe('runScheduledScans', () => {
     const staleSnapshotContainer = createContainer({
       id: 'c1',
       updateAvailable: true,
-      result: { tag: '1.24', digest: 'sha256:old' },
+      result: {
+        tag: '1.24',
+        digest: 'sha256:cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4',
+      },
       image: {
-        id: 'sha256:abc',
+        id: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
         registry: { name: 'hub', url: 'docker.io' },
         name: 'library/nginx',
         tag: { value: '1.24', semver: true },
-        digest: { watch: true, value: 'sha256:abc123' },
+        digest: {
+          watch: true,
+          value: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+        },
         architecture: 'amd64',
         os: 'linux',
       },
@@ -2102,11 +2361,14 @@ describe('runScheduledScans', () => {
       updateAvailable: false,
       result: undefined,
       image: {
-        id: 'sha256:abc',
+        id: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
         registry: { name: 'hub', url: 'docker.io' },
         name: 'library/nginx',
         tag: { value: '1.25', semver: true },
-        digest: { watch: true, value: 'sha256:abc123' },
+        digest: {
+          watch: true,
+          value: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+        },
         architecture: 'amd64',
         os: 'linux',
       },
