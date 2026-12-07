@@ -1,23 +1,18 @@
 /**
  * Parsing of the `Authorization: Basic` request header.
  *
- * Replaces passport-http's BasicStrategy, and reproduces its parse exactly —
- * including two quirks — so no request changes meaning across the Passport
- * removal:
+ * Replaces passport-http's BasicStrategy and keeps one of its quirks: the
+ * token-count check runs before the scheme check, so a one-token header such
+ * as `Authorization: Bearer` is a 400 even though it is not Basic at all.
  *
- *  - the token-count check runs before the scheme check, so a one-token header
- *    such as `Authorization: Bearer` is a 400 even though it is not Basic at
- *    all;
- *  - the decoded credential is split on every colon and only the first two
- *    fields are read, so a password containing a colon is truncated at it.
- *    That means such a password does not authenticate today, and still does
- *    not. Fixing it is a deliberate change to make on its own, not a side
- *    effect of this refactor.
+ * The decoded credential is split on the first colon only (RFC 7617), so a
+ * password may contain colons. A username cannot, since the first colon ends it.
  */
 
 const BASIC_SCHEME_PATTERN = /^basic$/i;
 const MALFORMED_AUTHORIZATION_STATUS = 400;
 const CREDENTIAL_FIELD_COUNT = 2;
+const CREDENTIAL_SEPARATOR = ':';
 
 interface BasicCredentials {
   readonly userid: string;
@@ -62,12 +57,14 @@ export function parseBasicAuthorization(header: unknown): BasicAuthorization {
     return ABSENT;
   }
 
-  const credentials = Buffer.from(parts[1], 'base64').toString().split(':');
-  if (credentials.length < CREDENTIAL_FIELD_COUNT) {
+  const decoded = Buffer.from(parts[1], 'base64').toString();
+  const separatorIndex = decoded.indexOf(CREDENTIAL_SEPARATOR);
+  if (separatorIndex === -1) {
     return MALFORMED;
   }
 
-  const [userid, password] = credentials;
+  const userid = decoded.slice(0, separatorIndex);
+  const password = decoded.slice(separatorIndex + 1);
   if (!userid || !password) {
     return ABSENT;
   }

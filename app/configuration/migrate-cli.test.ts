@@ -903,14 +903,14 @@ describe('WUD 9.x migration contract', () => {
   });
 
   test('a label that is not at a list/map/flag position falls back to dd.action', () => {
-    const migrated = wud('  labels: { wud.trigger.include: "slack.n" }\n');
-    expect(migrated.content).toBe('  labels: { dd.action.include: "slack.n" }\n');
+    const migrated = wud('  labels: wud.trigger.include: "slack.n"\n');
+    expect(migrated.content).toBe('  labels: dd.action.include: "slack.n"\n');
   });
 
   test.each([
     ['wud', 'labels:\n  - wud.trigger.include=$' + '{TRIGGERS}\n'],
-    ['trigger', 'labels: { dd.trigger.include: "slack.n" }\n'],
-    ['auto', 'labels: { dd.trigger.include: "slack.n" }\n'],
+    ['trigger', 'labels: { dd.trigger.include: "$' + '{T}" }\n'],
+    ['auto', 'labels: { dd.trigger.include: "$' + '{T}" }\n'],
   ])('previews but refuses to write an unclassified trigger label in %s mode', (source, input) => {
     withTempDir((cwd) => {
       const file = path.join(cwd, 'compose.yaml');
@@ -2255,5 +2255,262 @@ describe('runConfigMigrateCommandIfRequested', () => {
       vi.doUnmock('node:fs');
       vi.resetModules();
     }
+  });
+});
+
+describe('WUD migration edge cases', () => {
+  const wud = (content: string) => migrateLegacyConfigContent(content, 'wud');
+  const trigger = (content: string) => migrateLegacyConfigContent(content, 'trigger');
+
+  describe('GitHub Actions owner and repo', () => {
+    test('merges the owner and repo pair into one owner/repo repository value', () => {
+      const migrated = wud(
+        'WUD_TRIGGER_GITHUBACTIONS_CI_OWNER=me\nWUD_TRIGGER_GITHUBACTIONS_CI_REPO=app\nWUD_TRIGGER_GITHUBACTIONS_CI_AUTH_TOKEN=x\n',
+      );
+      expect(migrated.content).toBe(
+        'DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY=me/app\nDD_NOTIFICATION_GITHUBDISPATCH_CI_AUTH_TOKEN=x\n',
+      );
+    });
+
+    test.each([
+      [
+        '  environment:\n    WUD_TRIGGER_GITHUBACTIONS_CI_REPO: "app"\n    WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: "me"\n',
+        '  environment:\n    DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY: "me/app"\n',
+      ],
+      [
+        '  - WUD_TRIGGER_GITHUBACTIONS_CI_OWNER=me\n  - WUD_TRIGGER_GITHUBACTIONS_CI_REPO=app',
+        '  - DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY=me/app',
+      ],
+    ])('handles compose map and list styles: %j', (input, expected) => {
+      expect(wud(input).content).toBe(expected);
+    });
+
+    test('leaves a lone owner or repo option renamed but unmerged', () => {
+      expect(wud('WUD_TRIGGER_GITHUBACTIONS_CI_REPO=app\n').content).toBe(
+        'DD_NOTIFICATION_GITHUBDISPATCH_CI_REPO=app\n',
+      );
+      expect(wud('WUD_TRIGGER_GITHUBACTIONS_CI_OWNER=me\n').content).toBe(
+        'DD_NOTIFICATION_GITHUBDISPATCH_CI_OWNER=me\n',
+      );
+    });
+
+    test('does not pair options from different triggers', () => {
+      const input = 'WUD_TRIGGER_GITHUBACTIONS_A_OWNER=me\nWUD_TRIGGER_GITHUBACTIONS_B_REPO=app\n';
+      expect(wud(input).content).toBe(
+        'DD_NOTIFICATION_GITHUBDISPATCH_A_OWNER=me\nDD_NOTIFICATION_GITHUBDISPATCH_B_REPO=app\n',
+      );
+    });
+  });
+
+  test('looks the provider rename up by own key, not through Object.prototype', () => {
+    expect(trigger('DD_TRIGGER_CONSTRUCTOR_N_X=1\n').content).toBe(
+      'DD_NOTIFICATION_CONSTRUCTOR_N_X=1\n',
+    );
+    expect(wud('WUD_TRIGGER_TOSTRING_N_X=1\n').content).toBe('DD_NOTIFICATION_TOSTRING_N_X=1\n');
+  });
+
+  describe('environment collisions', () => {
+    test.each([
+      'environment:\n  DD_TRIGGER_SLACK_OPS_URL: a\n  DD_NOTIFICATION_SLACK_OPS_URL: b\n',
+      'environment:\n  - DD_TRIGGER_SLACK_OPS_URL=a\n  - DD_NOTIFICATION_SLACK_OPS_URL=b\n',
+    ])('refuses to write a duplicate environment key: %j', (input) => {
+      expect(() => trigger(input)).toThrow(/duplicate DD_NOTIFICATION_SLACK_OPS_URL/);
+    });
+
+    test('the same key in two services stays valid', () => {
+      const input =
+        'a:\n  environment:\n    DD_TRIGGER_SLACK_OPS_URL: a\nb:\n  environment:\n    DD_NOTIFICATION_SLACK_OPS_URL: b\n';
+      expect(trigger(input).content).toBe(
+        'a:\n  environment:\n    DD_NOTIFICATION_SLACK_OPS_URL: a\nb:\n  environment:\n    DD_NOTIFICATION_SLACK_OPS_URL: b\n',
+      );
+    });
+
+    test('an environment list entry that is not a string is ignored', () => {
+      expect(trigger('environment:\n  - 1\n  - DD_TRIGGER_SLACK_OPS_URL=a\n').envReplacements).toBe(
+        1,
+      );
+    });
+
+    test('a label list collision is still refused', () => {
+      expect(() =>
+        trigger(
+          'labels:\n  - dd.trigger.include=docker.local,slack.ops\n  - dd.notification.include=smtp.mail\n',
+        ),
+      ).toThrow(/duplicate dd\.notification\.include/);
+    });
+
+    test('a labels map collision is still refused', () => {
+      expect(() =>
+        trigger(
+          'labels:\n  dd.notification.include: smtp.mail\n  dd.trigger.include: docker.local,slack.ops\n',
+        ),
+      ).toThrow(/duplicate dd\.notification\.include/);
+    });
+
+    test.each([
+      'environment:\n  WUD_WATCHER_LOCAL_HOST: a\n  DD_WATCHER_LOCAL_HOST: b\n',
+      'environment:\n  - DD_WATCHER_LOCAL_HOST=b\n  - WUD_WATCHER_LOCAL_HOST=a\n',
+    ])('refuses a WUD key that collides with a Drydock key: %j', (input) => {
+      expect(() => wud(input)).toThrow(/duplicate DD_WATCHER_LOCAL_HOST/);
+    });
+
+    test.each([
+      [
+        'trigger',
+        'DD_TRIGGER_SLACK_OPS_URL=a\nDD_NOTIFICATION_SLACK_OPS_URL=b\n',
+        'DD_NOTIFICATION_SLACK_OPS_URL',
+      ],
+      [
+        'wud',
+        '# watcher\nexport WUD_WATCHER_LOCAL_HOST=a\nDD_WATCHER_LOCAL_HOST=b\n',
+        'DD_WATCHER_LOCAL_HOST',
+      ],
+    ])('refuses a duplicate key in a %s .env file', (source, input, key) => {
+      expect(() => migrateLegacyConfigContent(input, source as 'trigger' | 'wud')).toThrow(
+        new RegExp(`duplicate ${key}`),
+      );
+    });
+
+    test('distinct .env keys still migrate', () => {
+      expect(wud('WUD_WATCHER_LOCAL_HOST=a\nDD_WATCHER_LOCAL_PORT=b\n').content).toBe(
+        'DD_WATCHER_LOCAL_HOST=a\nDD_WATCHER_LOCAL_PORT=b\n',
+      );
+    });
+  });
+
+  describe('quoted CLI values', () => {
+    test.each([
+      [
+        'docker run --label wud.trigger.exclude="docker.up, slack.n" img\n',
+        'docker run --label dd.action.exclude="docker.up" --label dd.notification.exclude="slack.n" img\n',
+      ],
+      [
+        "docker run --label wud.trigger.exclude='docker.up, slack.n' img\n",
+        "docker run --label dd.action.exclude='docker.up' --label dd.notification.exclude='slack.n' img\n",
+      ],
+      [
+        'docker run --label "wud.trigger.exclude=docker.up, slack.n" img\n',
+        'docker run --label "dd.action.exclude=docker.up" --label "dd.notification.exclude=slack.n" img\n',
+      ],
+      [
+        'docker run --label wud.trigger.exclude=docker.up,slack.n img\n',
+        'docker run --label dd.action.exclude=docker.up --label dd.notification.exclude=slack.n img\n',
+      ],
+    ])('keeps every entry: %j', (input, expected) => {
+      expect(wud(input).content).toBe(expected);
+    });
+
+    test.each([
+      'docker run --label wud.trigger.exclude="docker.up, slack.n img\n',
+      'docker run --label wud.trigger.exclude="docker.up"x img\n',
+      'docker run --label wud.trigger.exclude="$' + '{TRIGGERS}" img\n',
+    ])('an unreadable quoted value falls back to dd.action unchanged: %j', (input) => {
+      const migrated = wud(input);
+      expect(migrated.content).toBe(input.replace('wud.trigger.', 'dd.action.'));
+      expect(migrated.hasUnclassifiedTriggerLabels).toBe(true);
+    });
+  });
+
+  describe('multiline YAML values', () => {
+    test('reads a plain scalar that continues on the next line', () => {
+      expect(wud('labels:\n  wud.trigger.exclude: docker.up,\n    slack.n\n').content).toBe(
+        'labels:\n  dd.action.exclude: docker.up\n  dd.notification.exclude: slack.n\n',
+      );
+    });
+
+    test('reads a value that starts on the line after the key', () => {
+      expect(
+        wud('labels:\n  wud.trigger.include:\n    docker.up,\n    slack.n:minor\n  other: 1\n')
+          .content,
+      ).toBe(
+        'labels:\n  dd.action.include: docker.up\n  dd.notification.include: slack.n:minor\n  other: 1\n',
+      );
+    });
+
+    test('does not swallow a sibling key or a blank line', () => {
+      expect(
+        wud('labels:\n  wud.trigger.exclude: docker.up\n  wud.watch: true\n\nnext: 1\n').content,
+      ).toBe('labels:\n  dd.action.exclude: docker.up\n  dd.watch: true\n\nnext: 1\n');
+    });
+
+    test('leaves a continuation that holds a comment unfolded', () => {
+      const migrated = wud('labels:\n  wud.trigger.exclude: docker.up,\n    # note\n    slack.n\n');
+      expect(migrated.content).toBe(
+        'labels:\n  dd.action.exclude: docker.up\n    # note\n    slack.n\n',
+      );
+    });
+  });
+
+  describe('flow YAML', () => {
+    test.each([
+      [
+        'labels: { wud.trigger.include: "slack.n:minor" }\n',
+        'labels: { dd.notification.include: "slack.n:minor" }\n',
+      ],
+      [
+        'labels: { wud.trigger.include: "docker.up, slack.n" }\n',
+        'labels: { dd.action.include: "docker.up", dd.notification.include: "slack.n" }\n',
+      ],
+      [
+        'labels: { wud.watch: true, wud.trigger.exclude: slack.n, wud.display.name: x }\n',
+        'labels: { dd.watch: true, dd.notification.exclude: slack.n, dd.display.name: x }\n',
+      ],
+      [
+        'labels: { "wud.trigger.exclude": "docker.up,slack.n" }\n',
+        'labels: { "dd.action.exclude": "docker.up", "dd.notification.exclude": "slack.n" }\n',
+      ],
+      [
+        'labels: { wud.trigger.include: docker.up, wud.trigger.exclude: slack.n }\n',
+        'labels: { dd.action.include: docker.up, dd.notification.exclude: slack.n }\n',
+      ],
+    ])('classifies readable flow entries: %j', (input, expected) => {
+      expect(wud(input).content).toBe(expected);
+    });
+
+    test.each([
+      'labels: { wud.trigger.include: "$' + '{T}" }\n',
+      'labels: { wud.trigger.include: "" }\n',
+      'labels: { wud.trigger.include "slack.n" }\n',
+    ])('an unreadable flow value falls back to dd.action: %j', (input) => {
+      const migrated = wud(input);
+      expect(migrated.content).toBe(input.replace('wud.trigger.', 'dd.action.'));
+    });
+  });
+
+  describe('empty category include semantics', () => {
+    test('an include naming one category writes only that label and asks for review', () => {
+      const migrated = wud('labels:\n  wud.trigger.include: docker.up\n');
+      expect(migrated.content).toBe('labels:\n  dd.action.include: docker.up\n');
+      expect(migrated.requiresTriggerPolicyReview).toBe(true);
+    });
+
+    test('an exclude naming one category needs no review', () => {
+      expect(wud('labels:\n  wud.trigger.exclude: docker.up\n').requiresTriggerPolicyReview).toBe(
+        false,
+      );
+    });
+
+    test('an include naming both categories needs no review', () => {
+      expect(
+        wud('labels:\n  wud.trigger.include: docker.up,slack.n\n').requiresTriggerPolicyReview,
+      ).toBe(false);
+    });
+
+    test('the CLI warns that an omitted category keeps its default', () => {
+      withTempDir((cwd) => {
+        fs.writeFileSync(
+          path.join(cwd, 'compose.yaml'),
+          'labels:\n  - wud.trigger.include=docker.up\n',
+        );
+        const { io, err } = createIoCollector();
+        expect(
+          runConfigMigrateCommandIfRequested(
+            ['config', 'migrate', '--source', 'wud', '--dry-run', '--file', 'compose.yaml'],
+            { cwd, io },
+          ),
+        ).toBe(0);
+        expect(err.join('\n')).toMatch(/compose\.yaml.*omitted category keeps its default/);
+      });
+    });
   });
 });

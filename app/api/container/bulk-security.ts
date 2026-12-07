@@ -213,6 +213,7 @@ async function runBulkScan(
         deps.broadcastScanStarted(containerId, cycleId);
         const releaseScanState = beginContainerScan(containerId);
         let status = 'error';
+        let superseded = false;
         try {
           const { displayImage, scanImage } = resolveCurrentImageScanTarget(
             container,
@@ -238,7 +239,14 @@ async function runBulkScan(
             // (container removed or recreated under a new id) skip the write
             // rather than resurrecting a zombie record.
             const current = deps.storeContainer.getContainerRaw(containerId);
-            if (current) {
+            if (current && current.image?.digest?.value !== containerDigest) {
+              // The container moved to a newer image while the scan ran, so the
+              // result describes a superseded image. Drop it from state and alerts.
+              superseded = true;
+              deps.log.info(
+                `Bulk scan result for container ${containerId} discarded (image changed during the scan)`,
+              );
+            } else if (current) {
               deps.storeContainer.updateContainer({
                 ...current,
                 security: {
@@ -273,7 +281,7 @@ async function runBulkScan(
             }
           }
 
-          if (shouldEmitAlert(scanResult.summary, severity)) {
+          if (!superseded && shouldEmitAlert(scanResult.summary, severity)) {
             const s = scanResult.summary!;
             const details = `critical=${s.critical}, high=${s.high}, medium=${s.medium}, low=${s.low}, unknown=${s.unknown}`;
             await deps.emitSecurityAlert({

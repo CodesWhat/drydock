@@ -12115,13 +12115,13 @@ describe('AgentClient', () => {
         }
       });
 
-      test('a controller timeout without a hint keeps the plain transport error', async () => {
+      test('a controller timeout without a hint is also a response timeout', async () => {
         await ack(['dd:request-timeout']);
         const server = await connectThenTimeOut();
         try {
           const failure = await client.requestDockerApi('GET', '/v1.44/info').catch((e) => e);
-          expect(failure).not.toBeInstanceOf(AgentResponseTimeoutError);
-          expect(failure.code).toBe('ECONNABORTED');
+          expect(failure).toBeInstanceOf(AgentResponseTimeoutError);
+          expect(failure.code).toBe('response_timeout');
           expect(failure.requestConnected).toBe(true);
         } finally {
           server.closeAllConnections();
@@ -12399,7 +12399,7 @@ describe('AgentClient', () => {
               }),
           );
           const failure = await client.requestDockerApi('GET', '/v1.44/info').catch((e) => e);
-          expect(failure.code).toBe('ECONNABORTED');
+          expect(failure).toBeInstanceOf(AgentResponseTimeoutError);
           expect(failure.requestConnected).toBe(true);
         });
 

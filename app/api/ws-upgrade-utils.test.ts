@@ -679,6 +679,15 @@ describe('ws-upgrade-utils', () => {
       const request = { socket: { remoteAddress: '   ' } } as any;
       expect(getDefaultRateLimitKey(request)).toBe('ip:unknown');
     });
+
+    test('buckets IPv6 socket addresses by their allocation prefix', () => {
+      const key = (remoteAddress: string) =>
+        getDefaultRateLimitKey({ socket: { remoteAddress } } as any);
+      expect(key('2001:db8:abcd:12::1')).toBe('ip:2001:db8:abcd::/56');
+      expect(key('2001:db8:abcd:12:ffff::9')).toBe(key('2001:db8:abcd:12::1'));
+      expect(key('2001:db8:abcd:1200::1')).not.toBe(key('2001:db8:abcd:12::1'));
+      expect(key('::ffff:192.168.1.1')).toBe('ip:192.168.1.1');
+    });
   });
 
   describe('getClientRateLimitKey', () => {
@@ -703,6 +712,15 @@ describe('ws-upgrade-utils', () => {
       expect(getClientRateLimitKey(request('1.1.1.1, 203.0.113.5'), { trustproxy: '1' })).toBe(
         'ip:10.0.0.1',
       );
+    });
+
+    test('buckets a forwarded IPv6 client by its allocation prefix', () => {
+      expect(
+        getClientRateLimitKey(request('2001:db8:abcd:12::1', '10.0.0.9'), { trustproxy: 1 }),
+      ).toBe('ip:2001:db8:abcd::/56');
+      expect(
+        getClientRateLimitKey(request('2001:db8:abcd:12:ffff::9', '10.0.0.9'), { trustproxy: 1 }),
+      ).toBe('ip:2001:db8:abcd::/56');
     });
 
     test('trust proxy true takes the leftmost forwarded address', () => {
@@ -976,6 +994,35 @@ describe('ws-upgrade-utils', () => {
         expect(limiter.consume('c')).toBe(true);
       } finally {
         limiter.destroy();
+      }
+    });
+
+    test('a sweep stops at the first live entry', () => {
+      vi.useFakeTimers();
+      const limiter = createFixedWindowRateLimiter({
+        windowMs: 100,
+        max: 1,
+        maxEntries: 2,
+        cleanupIntervalMs: 999_999,
+        sweepEvery: 999_999,
+      });
+      try {
+        // Windows are inserted in resetAt order, so the sweep can stop at the
+        // first live one. Winding the clock back breaks that order on purpose:
+        // the live 'a' sits ahead of the expired 'b', and the sweep never
+        // reaches 'b'.
+        vi.setSystemTime(10_000);
+        expect(limiter.consume('a')).toBe(true);
+        vi.setSystemTime(0);
+        expect(limiter.consume('b')).toBe(true);
+        vi.setSystemTime(200);
+        // Table full: the sweep stops at live 'a', so the oldest entry ('a')
+        // is dropped to make room instead of the expired 'b'.
+        expect(limiter.consume('c')).toBe(true);
+        expect(limiter.consume('a')).toBe(true);
+      } finally {
+        limiter.destroy();
+        vi.useRealTimers();
       }
     });
 

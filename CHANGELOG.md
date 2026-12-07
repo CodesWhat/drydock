@@ -14,9 +14,17 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Basic auth passwords containing colons now authenticate. The header is split on the first colon only, as RFC 7617 specifies, instead of truncating the password at its first colon. Creating a database user or resetting its password no longer refuses a password with a colon in it.
+- Alibaba Cloud registries now complete the Bearer challenge flow. The token realm lives on a different Alibaba host (`dockerauth.<region>.aliyuncs.com`, or `dockerauth-intl` for international registries) than the registry, which the shared host check rejected, so challenged requests failed with the original 401. Basic auth is unchanged.
+- A failed old-image removal after a container update (prune enabled, tag updates) is logged as a warning instead of failing the finished update.
+- A vulnerability scan that finishes after its container moved to a newer image digest no longer overwrites the stored scan state or sends security alerts for the superseded image. This covers scheduled, on-demand and bulk scans.
+- An update cancelled while it waits for a free update slot no longer runs once the slot opens.
+- The SSE per-IP connection limit and the WebSocket upgrade limits for log streams and Portwing agents bucket IPv6 clients by their /56 prefix, so rotating addresses inside one allocation no longer gets a fresh budget for each address.
 - Auto-rollback leaves the current container in place if Docker cannot resolve the backup tag to a local image ID.
 - The Docker watcher remembers the original backup tag after an ID-pinned rollback when the restored image has no repository digest.
 - Config migration preserves YAML comments after plain values that contain quotes.
+- A Portwing agent that goes quiet on a Docker call with no timeout hint (most `GET` and short `POST` calls, or any call to an agent that doesn't advertise `dd:request-timeout`) now returns `504` with `details.reason` set to `response-timeout`, the same as a hinted call, instead of a generic transport failure. The action may still have completed.
+- Config migration merges WUD GitHub Actions owner and repo into one `repository` value, no longer aborts on a trigger type named like an `Object.prototype` member, refuses to write a duplicate environment key in a Compose or `.env` file, reads quoted `--label key="a, b"` values, multiline plain YAML values and flow-mapping labels, and the startup rejection for `DD_TRIGGER_GITHUBACTIONS_*` and `DD_TRIGGER_GITLABCI_*` now suggests the renamed provider.
 - The weekly public-site DAST scans no longer scan the deployed sites. The Vercel firewall answered the scanners with 429 challenge pages (ZAP exited 2 on missing-header findings from those pages, Nuclei passed on an empty report), so ZAP and Nuclei now build the site from the checked-out source and scan it on localhost, with a small proxy adding the response headers `apps/web/vercel.json` sets in production. The demo scan serves its build with the `apps/demo/vercel.json` headers. The public-site ZAP rules also ignore the false-positive PII Disclosure, HTTP Only Site, Directory Browsing and Source Code Disclosure alerts. CI only, nothing in the shipped image changes.
 
 ## [1.9.0-rc.6] - 2026-12-05

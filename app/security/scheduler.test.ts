@@ -2077,6 +2077,66 @@ describe('runScheduledScans', () => {
     expect(mockUpdateContainer).not.toHaveBeenCalled();
   });
 
+  test('should discard a scan that completes after the container moved to a newer image digest', async () => {
+    // The scan started against sha256:abc123, but the container was updated to
+    // a new image while the scan ran. Its result describes a superseded image:
+    // it must not overwrite the stored scan state or raise alerts.
+    const snapshotContainer = createContainer({ id: 'c1' });
+    const movedRecord = createContainer({
+      id: 'c1',
+      image: {
+        ...createContainer().image,
+        digest: { watch: true, value: 'sha256:newer999' },
+      },
+    });
+    mockGetContainers.mockReturnValue([snapshotContainer]);
+    mockGetContainerRaw.mockReturnValue(movedRecord);
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult({
+        summary: { unknown: 0, low: 0, medium: 0, high: 2, critical: 0 },
+      }),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockUpdateContainer).not.toHaveBeenCalled();
+    expect(mockEmitSecurityAlert).not.toHaveBeenCalled();
+    expect(mockBroadcastScanCompleted).toHaveBeenCalledWith('c1', 'passed');
+  });
+
+  test('should only write and alert for containers still on the scanned digest in a shared group', async () => {
+    const stale = createContainer({ id: 'c1' });
+    const fresh = createContainer({ id: 'c2', name: 'nginx2' });
+    mockGetContainers.mockReturnValue([stale, fresh]);
+    mockGetContainerRaw.mockImplementation((id: string) =>
+      id === 'c1'
+        ? createContainer({
+            id: 'c1',
+            image: {
+              ...createContainer().image,
+              digest: { watch: true, value: 'sha256:newer999' },
+            },
+          })
+        : fresh,
+    );
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult({
+        summary: { unknown: 0, low: 0, medium: 0, high: 2, critical: 0 },
+      }),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockUpdateContainer).toHaveBeenCalledTimes(1);
+    expect(mockUpdateContainer.mock.calls[0][0].id).toBe('c2');
+    expect(mockEmitSecurityAlert).toHaveBeenCalledTimes(1);
+    expect(mockEmitSecurityAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ container: expect.objectContaining({ id: 'c2' }) }),
+    );
+  });
+
   test('should merge security field onto the CURRENT store record, not the stale snapshot, to avoid re-raising cleared update-state', async () => {
     // The snapshot captured at batch-prep time has updateAvailable:true and a
     // stale result tag. By write-back time the container was updated (same id,

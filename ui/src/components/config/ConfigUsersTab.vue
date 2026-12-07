@@ -116,9 +116,6 @@ function passwordProblem(value: string): string | undefined {
   if (value.length < MIN_PASSWORD_LENGTH || value.length > MAX_PASSWORD_LENGTH) {
     return t('usersTab.validation.password');
   }
-  if (value.includes(':')) {
-    return t('usersTab.validation.passwordColon');
-  }
   return undefined;
 }
 

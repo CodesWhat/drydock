@@ -1235,14 +1235,13 @@ export class AgentClient {
       if (typeof error === 'object' && error !== null) {
         (error as { requestConnected?: boolean }).requestConnected = connectState.connected;
       }
-      // Our own timer fired on a connected, hinted call: the agent went quiet
-      // (a restart, a dropped link), which says nothing about Docker.
-      if (
-        hintMs !== undefined &&
-        connectState.connected &&
-        (error as { code?: unknown } | null)?.code === 'ECONNABORTED'
-      ) {
-        throw new AgentResponseTimeoutError(`Docker request timed out after ${requestTimeoutMs}ms`);
+      // Our own timer fired on a connected call, hinted or not: the agent went
+      // quiet (a restart, a dropped link), which says nothing about Docker.
+      if (connectState.connected && (error as { code?: unknown } | null)?.code === 'ECONNABORTED') {
+        throw Object.assign(
+          new AgentResponseTimeoutError(`Docker request timed out after ${requestTimeoutMs}ms`),
+          { requestConnected: true },
+        );
       }
       throw error;
     });

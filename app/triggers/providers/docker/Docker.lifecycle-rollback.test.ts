@@ -797,6 +797,40 @@ describe('additional docker trigger coverage', () => {
     );
   });
 
+  test('cleanupOldImages should warn instead of throwing when tag image removal fails', async () => {
+    const backupStore = await import('../../../store/backup.js');
+    docker.configuration.prune = true;
+    vi.mocked(backupStore.getBackupsForContainer).mockReturnValue([] as any);
+    vi.spyOn(docker, 'removeImage').mockRejectedValue(new Error('image is in use'));
+    const registryProvider = {
+      getImageFullName: vi.fn(() => 'my-registry/test/test:1.0.0'),
+    };
+    const logContainer = createMockLog('warn');
+
+    await expect(
+      docker.cleanupOldImages(
+        {},
+        registryProvider,
+        {
+          name: 'container-name',
+          watcher: 'test',
+          image: {
+            registry: { name: 'hub', url: 'my-registry' },
+            name: 'test/test',
+            tag: { value: '1.0.0' },
+            digest: {},
+          },
+          updateKind: { kind: 'tag' },
+        },
+        logContainer,
+      ),
+    ).resolves.toBeUndefined();
+
+    expect(logContainer.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Unable to remove previous tag image (image is in use)'),
+    );
+  });
+
   test('cleanupOldImages should skip digest pruning when digest repo is missing', async () => {
     docker.configuration.prune = true;
     const removeImageSpy = vi.spyOn(docker, 'removeImage').mockResolvedValue(undefined);

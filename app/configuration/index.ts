@@ -610,6 +610,12 @@ function mergeRecords(
  */
 const ACTION_TRIGGER_ENV_TYPES = new Set(['docker', 'dockercompose', 'portainer', 'command']);
 
+/** WUD 9.x trigger providers Drydock renamed; `config migrate` applies the same renames. */
+const RENAMED_TRIGGER_ENV_TYPES = new Map([
+  ['githubactions', 'GITHUBDISPATCH'],
+  ['gitlabci', 'GITLABPIPELINE'],
+]);
+
 /**
  * Suggest the DD_ACTION_ / DD_NOTIFICATION_ replacement for a detected
  * DD_TRIGGER_* environment variable, based on the trigger type segment
@@ -618,11 +624,12 @@ const ACTION_TRIGGER_ENV_TYPES = new Set(['docker', 'dockercompose', 'portainer'
 function getLegacyTriggerEnvReplacement(envKeyUpper: string): string {
   const prefix = 'DD_TRIGGER_';
   const remainder = envKeyUpper.slice(prefix.length);
-  const typeSegment = remainder.split('_')[0].toLowerCase();
-  const replacementPrefix = ACTION_TRIGGER_ENV_TYPES.has(typeSegment)
+  const [typeSegment, ...rest] = remainder.split('_');
+  const renamedType = RENAMED_TRIGGER_ENV_TYPES.get(typeSegment.toLowerCase());
+  const replacementPrefix = ACTION_TRIGGER_ENV_TYPES.has(typeSegment.toLowerCase())
     ? 'DD_ACTION_'
     : 'DD_NOTIFICATION_';
-  return `${replacementPrefix}${remainder}`;
+  return `${replacementPrefix}${[renamedType ?? typeSegment, ...rest].join('_')}`;
 }
 
 /**
