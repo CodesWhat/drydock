@@ -125,7 +125,9 @@ Drydock caps how much of a registry response it will read. The caps count decode
 | --- | --- |
 | Tag lists, manifests and image config blobs | 32 MiB |
 | Bearer token endpoint responses | 1 MiB |
-| Provider metadata lookups (Docker Hub tag metadata, GHCR package versions) | 8 MiB |
+| Provider publish-date lookups (Docker Hub tag metadata, GHCR package versions) | 8 MiB |
+
+The Docker Hub source-repository lookup that release notes use doesn't have this cap.
 
 ## Automatic Bearer token exchange
 
