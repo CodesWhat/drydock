@@ -15,6 +15,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - Basic auth passwords containing colons now authenticate. The header is split on the first colon only, as RFC 7617 specifies, instead of truncating the password at its first colon. Creating a database user or resetting its password no longer refuses a password with a colon in it.
+- Alibaba Cloud registries now complete the Bearer challenge flow. The token realm lives on a different Alibaba host (`dockerauth.<region>.aliyuncs.com`, or `dockerauth-intl` for international registries) than the registry, which the shared host check rejected, so challenged requests failed with the original 401. Basic auth is unchanged.
 - Auto-rollback leaves the current container in place if Docker cannot resolve the backup tag to a local image ID.
 - The Docker watcher remembers the original backup tag after an ID-pinned rollback when the restored image has no repository digest.
 - Config migration preserves YAML comments after plain values that contain quotes.
