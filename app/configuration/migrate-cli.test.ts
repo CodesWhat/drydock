@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
+import { parseDocument } from 'yaml';
 
 import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
 
@@ -2453,6 +2454,131 @@ describe('WUD migration edge cases', () => {
       expect(migrated).not.toContain('CI_OWNER:');
     });
 
+    test('keeps an anchor as an empty map when its last option is merged away', () => {
+      const input = [
+        'x-owner: &owner',
+        '  WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        'services:',
+        '  web:',
+        '    environment:',
+        '      <<: *owner',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_REPO: web',
+        '',
+      ].join('\n');
+      const migrated = wud(input).content;
+      expect(migrated).toBe(
+        [
+          'x-owner: &owner {}',
+          'services:',
+          '  web:',
+          '    environment:',
+          '      <<: *owner',
+          '      DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY: alpha/web',
+          '',
+        ].join('\n'),
+      );
+      const doc = parseDocument(migrated);
+      expect(doc.errors).toEqual([]);
+      expect(doc.toJS()['x-owner']).toEqual({});
+    });
+
+    test('restores every emptied anchor and leaves an anchor that was already empty alone', () => {
+      const input = [
+        'x-owner: &owner',
+        '  WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        'x-other: &other',
+        '  WUD_TRIGGER_GITHUBACTIONS_DEP_OWNER: beta',
+        'x-blank: &blank',
+        'services:',
+        '  web:',
+        '    environment:',
+        '      <<: [*owner, *other, *blank]',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_REPO: web',
+        '      WUD_TRIGGER_GITHUBACTIONS_DEP_REPO: dep',
+        '',
+      ].join('\n');
+      const migrated = wud(input).content;
+      expect(migrated).toContain('x-owner: &owner {}\n');
+      expect(migrated).toContain('x-other: &other {}\n');
+      expect(migrated).toContain('x-blank: &blank\n');
+      expect(parseDocument(migrated).errors).toEqual([]);
+    });
+
+    test('keeps a comment after an emptied anchor separated from the restored map', () => {
+      const input = [
+        'x-owner: &owner\t # shared owner',
+        '  WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        'services:',
+        '  web:',
+        '    environment:',
+        '      <<: *owner',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_REPO: web',
+        '',
+      ].join('\n');
+      const migrated = wud(input).content;
+      expect(migrated).toContain('x-owner: &owner {}\t # shared owner\n');
+      const doc = parseDocument(migrated);
+      expect(doc.errors).toEqual([]);
+      expect(doc.toJS()['x-owner']).toEqual({});
+    });
+
+    test('keeps CRLF line breaks when it removes a merged-away option', () => {
+      const input = [
+        'x-owner: &owner',
+        '  WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        'services:',
+        '  web:',
+        '    environment:',
+        '      <<: *owner',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_REPO: web',
+        '',
+      ].join('\r\n');
+      const migrated = wud(input).content;
+      expect(migrated).toBe(
+        [
+          'x-owner: &owner {}',
+          'services:',
+          '  web:',
+          '    environment:',
+          '      <<: *owner',
+          '      DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY: alpha/web',
+          '',
+        ].join('\r\n'),
+      );
+      expect(parseDocument(migrated).errors).toEqual([]);
+    });
+
+    test('matches a reused anchor name by occurrence, not by name', () => {
+      const input = [
+        'x-owner: &owner',
+        '  WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        'services:',
+        '  web:',
+        '    environment:',
+        '      <<: *owner',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_REPO: web',
+        '---',
+        'x-owner: &owner',
+        'other: 1',
+        '',
+      ].join('\n');
+      const migrated = wud(input).content;
+      expect(migrated).toBe(
+        [
+          'x-owner: &owner {}',
+          'services:',
+          '  web:',
+          '    environment:',
+          '      <<: *owner',
+          '      DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY: alpha/web',
+          '---',
+          'x-owner: &owner',
+          'other: 1',
+          '',
+        ].join('\n'),
+      );
+    });
+
     test('leaves options alone when owner and repo are both inherited from different anchors', () => {
       const input = [
         'x-owner: &owner',
@@ -2722,6 +2848,8 @@ describe('WUD migration edge cases', () => {
           ),
         ).toBe(0);
         expect(err.join('\n')).toMatch(/compose\.yaml.*omitted category keeps its default/);
+        expect(err.join('\n')).toContain('action triggers default to AUTO=oninclude');
+        expect(err.join('\n')).toContain('notification triggers default to AUTO=true');
       });
     });
   });

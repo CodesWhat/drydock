@@ -503,7 +503,7 @@ function migrateTriggerLabels(content: string, source: 'wud' | 'dd', envReplacem
 }
 
 const GITHUB_DISPATCH_OWNER_REPO_PATTERN =
-  /^(\s*(?:export\s+|-\s*)?['"]?)DD_NOTIFICATION_GITHUBDISPATCH_(.+)_(OWNER|REPO)(['"]?\s*[=:]\s*)(['"]?)([^'"\s#]+)(['"]?)[ \t]*(\r?\n|$)/gm;
+  /^([ \t]*(?:export\s+|-[ \t]*)?['"]?)DD_NOTIFICATION_GITHUBDISPATCH_(.+)_(OWNER|REPO)(['"]?\s*[=:]\s*)(['"]?)([^'"\s#]+)(['"]?)[ \t]*(\r?\n|$)/gm;
 
 interface GithubOption {
   index: number;
@@ -627,7 +627,7 @@ function mergeGithubActionsRepository(content: string): string {
       edits.set(index, null);
     }
   }
-  return content.replace(
+  const merged = content.replace(
     GITHUB_DISPATCH_OWNER_REPO_PATTERN,
     (full, prefix, name, _option, separator, openQuote, _value, closeQuote, eol, offset) => {
       const edit = edits.get(offset);
@@ -636,6 +636,52 @@ function mergeGithubActionsRepository(content: string): string {
       return `${prefix}DD_NOTIFICATION_GITHUBDISPATCH_${name}_REPOSITORY${separator}${openQuote}${edit}${closeQuote}${eol}`;
     },
   );
+  return restoreEmptiedAnchors(content, merged);
+}
+
+/**
+ * Anchored nodes keyed by name and occurrence (an anchor name may be reused):
+ * those on non-empty maps, and the offsets where an empty anchor's text ends.
+ */
+function collectAnchors(content: string) {
+  const populated = new Set<string>();
+  const empty = new Map<string, number>();
+  const seen = new Map<string, number>();
+  for (const doc of parseAllDocuments(content, { uniqueKeys: false })) {
+    visit(doc, (_key, node) => {
+      if (!isScalar(node) && !isCollection(node)) return;
+      if (!node.anchor) return;
+      const occurrence = seen.get(node.anchor) ?? 0;
+      seen.set(node.anchor, occurrence + 1);
+      const id = `${node.anchor}#${occurrence}`;
+      if (isMap(node) && node.items.length > 0) populated.add(id);
+      if (isScalar(node) && node.value === null) {
+        let end = (node.range as [number, number, number])[0];
+        // An empty node starts after any blanks that precede a trailing comment.
+        while (content[end - 1] === ' ' || content[end - 1] === '\t') end -= 1;
+        empty.set(id, end);
+      }
+    });
+  }
+  return { populated, empty };
+}
+
+/**
+ * Removing the last option under a YAML anchor leaves `key: &anchor` with a null
+ * value, and a later `<<: *anchor` would merge null, which Compose rejects. Keep
+ * such an anchor as an empty map so the merge stays valid.
+ */
+function restoreEmptiedAnchors(before: string, after: string): string {
+  const { populated } = collectAnchors(before);
+  const offsets = [...collectAnchors(after).empty]
+    .filter(([id]) => populated.has(id))
+    .map(([, offset]) => offset)
+    .sort((a, b) => b - a);
+  let result = after;
+  for (const offset of offsets) {
+    result = `${result.slice(0, offset)} {}${result.slice(offset)}`;
+  }
+  return result;
 }
 
 function migrateWudLegacyConfigContent(content: string): MigrationResult {
@@ -1050,7 +1096,7 @@ function processCandidate(
     }
     if (migrated.requiresTriggerPolicyReview) {
       io.err(
-        `Warning for ${candidate}: Check your action and notification labels before deploying. An omitted category keeps its default.`,
+        `Warning for ${candidate}: Check your action and notification labels before deploying. An omitted category keeps its default: action triggers default to AUTO=oninclude, so a container without dd.action.include gets no automatic update, and notification triggers default to AUTO=true, so they still fire for every container.`,
       );
     }
     const reportFields = {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const mockAxiosGet = vi.hoisted(() => vi.fn());
 const mockLogDebug = vi.hoisted(() => vi.fn());
@@ -81,6 +81,56 @@ describe('release-notes/providers/GithubProvider', () => {
       'https://api.github.com/repos/acme/service/releases/tags/v',
       expect.any(Object),
     );
+  });
+
+  describe('outbound proxy', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    test('fetchByTag tunnels through the configured https proxy', async () => {
+      vi.stubEnv('DD_HTTPS_PROXY', 'http://proxy.internal:3128');
+      mockAxiosGet.mockResolvedValueOnce({
+        status: 200,
+        headers: {},
+        data: { tag_name: 'v1.0.0', body: 'notes' },
+      });
+
+      await new GithubProvider().fetchByTag('github.com/acme/service', 'v1.0.0');
+
+      const [url, options] = mockAxiosGet.mock.calls[0];
+      expect(url).toBe('https://api.github.com/repos/acme/service/releases/tags/v1.0.0');
+      expect(options.proxy).toBe(false);
+      expect(options.httpsAgent).toBeDefined();
+      expect(options.url).toBeUndefined();
+    });
+
+    test('fetchRange tunnels through the configured https proxy', async () => {
+      vi.stubEnv('DD_HTTPS_PROXY', 'http://proxy.internal:3128');
+      mockAxiosGet.mockResolvedValueOnce({ status: 200, headers: {}, data: [] });
+
+      await new GithubProvider().fetchRange('github.com/acme/service', '1.0.0', '2.0.0');
+
+      const [, options] = mockAxiosGet.mock.calls[0];
+      expect(options.proxy).toBe(false);
+      expect(options.httpsAgent).toBeDefined();
+    });
+
+    test('NO_PROXY keeps the request direct', async () => {
+      vi.stubEnv('DD_HTTPS_PROXY', 'http://proxy.internal:3128');
+      vi.stubEnv('DD_NO_PROXY', 'api.github.com');
+      mockAxiosGet.mockResolvedValueOnce({
+        status: 200,
+        headers: {},
+        data: { tag_name: 'v1.0.0', body: 'notes' },
+      });
+
+      await new GithubProvider().fetchByTag('github.com/acme/service', 'v1.0.0');
+
+      const [, options] = mockAxiosGet.mock.calls[0];
+      expect(options.proxy).toBe(false);
+      expect(options.httpsAgent).toBeUndefined();
+    });
   });
 
   test('fetchByTag should stop on non-rate-limited 403 responses with no token', async () => {

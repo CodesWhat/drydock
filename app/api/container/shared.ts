@@ -273,21 +273,29 @@ const SHA256_DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/;
 /**
  * Resolve the references for scanning a container's currently running image.
  * `scanImage` pins the running digest so the scanner inspects the image that is
- * actually running even when the mutable tag has since moved. `displayImage`
+ * actually running even when the mutable tag has since moved. `pinnedDigest` is
+ * undefined when the running image cannot be identified by digest, so a scan of the
+ * mutable tag cannot be verified against it. `displayImage`
  * keeps the tag form that is stored on the scan result and compared by the
  * security gate's relative baseline check.
  */
 export function resolveCurrentImageScanTarget(
   container: Container,
   getImageFullName: (container: Container, tagOverride?: string) => string,
-): { displayImage: string; scanImage: string } {
+): { displayImage: string; scanImage: string; pinnedDigest?: string } {
   const displayImage = getImageFullName(container);
-  const digest = container.image?.digest?.value;
-  const scanImage =
-    typeof digest === 'string' && SHA256_DIGEST_PATTERN.test(digest)
-      ? getImageFullName(container, digest)
-      : displayImage;
-  return { displayImage, scanImage };
+  // A registry that omits Docker-Content-Digest leaves the tag in digest.value. The
+  // running image's own repo digests still identify it, so pin to one of those.
+  const candidates = [
+    container.image?.digest?.value,
+    ...(container.image?.digest?.repoDigests ?? []),
+  ];
+  const pinnedDigest = candidates.find(
+    (candidate): candidate is string =>
+      typeof candidate === 'string' && SHA256_DIGEST_PATTERN.test(candidate),
+  );
+  const scanImage = pinnedDigest ? getImageFullName(container, pinnedDigest) : displayImage;
+  return { displayImage, scanImage, pinnedDigest };
 }
 
 export async function resolveContainerRegistryAuth(

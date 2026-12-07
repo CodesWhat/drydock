@@ -70,6 +70,12 @@ interface WatchContainerDependencies {
    * becomes a second row that could take the replacement's retained policy.
    */
   isRenamedPredecessorOfReplacement?: (container: Container) => boolean;
+  /**
+   * Reads the stored container. The watch reads the stored image reference when it starts
+   * and again after the lookups, so an older scan cannot overwrite a reference accepted
+   * while it ran.
+   */
+  getStoredContainer?: (id: string) => Container | undefined;
 }
 
 interface MapContainerToReportDependencies {
@@ -262,6 +268,14 @@ function withoutDigestVerdict(result: ContainerResult): ContainerResult {
   return rest;
 }
 
+function imageReferenceKey(container: Container | undefined): string | undefined {
+  if (!container?.image) {
+    return undefined;
+  }
+  const { registry, name, tag, digest } = container.image;
+  return JSON.stringify([registry?.url, name, tag?.value, digest?.value]);
+}
+
 async function runContainerWatch(
   container: Container,
   {
@@ -273,6 +287,7 @@ async function runContainerWatch(
     emitBatchEvent = false,
     isScanStale,
     isRenamedPredecessorOfReplacement,
+    getStoredContainer,
   }: WatchContainerDependencies,
   watchSeq: number,
 ): Promise<ContainerReport> {
@@ -287,6 +302,7 @@ async function runContainerWatch(
     return { container: containerWithResult, changed: false };
   }
 
+  const imageReferenceAtStart = imageReferenceKey(getStoredContainer?.(container.id));
   const previousResult = containerWithResult.result;
   const previousCurrentReleaseNotes = containerWithResult.currentReleaseNotes;
 
@@ -346,6 +362,20 @@ async function runContainerWatch(
   if (isRenamedPredecessorOfReplacement?.(containerWithResult)) {
     logContainer.debug('Skipping the renamed predecessor of a replacement');
     return { container: containerWithResult, changed: false };
+  }
+
+  // A newer image reference may have been accepted while the lookups ran. An older
+  // scan must not write its result over it.
+  const imageReferenceNow = imageReferenceKey(getStoredContainer?.(container.id));
+  if (
+    imageReferenceNow !== undefined &&
+    imageReferenceNow !== imageReferenceAtStart &&
+    imageReferenceNow !== imageReferenceKey(containerWithResult)
+  ) {
+    logContainer.debug(
+      'Skipping stale scan side effects: the image reference changed while this container was being processed',
+    );
+    return { container: containerWithResult, changed: false, superseded: true };
   }
 
   try {

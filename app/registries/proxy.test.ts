@@ -13,6 +13,7 @@ import {
   resolveProxyForUrl,
   shouldBypassProxy,
   withOutboundProxy,
+  withOutboundProxyFor,
 } from './proxy.js';
 
 function listen(server: net.Server): Promise<number> {
@@ -69,6 +70,24 @@ describe('registries/proxy', () => {
       ['other.com,,', false],
     ])('%p -> %p', (noProxy, expected) => {
       expect(shouldBypassProxy(target, noProxy)).toBe(expected);
+    });
+
+    test.each([
+      ['https://10.1.2.3/', '10.0.0.0/8', true],
+      ['https://11.1.2.3/', '10.0.0.0/8', false],
+      ['https://192.168.1.77:5000/', '192.168.1.0/24, other.com', true],
+      ['https://192.168.2.1/', '192.168.1.0/24', false],
+      ['https://[fd00::5]/', 'fd00::/8', true],
+      ['https://[fe80::5]/', 'fd00::/8', false],
+      ['https://10.1.2.3/', 'fd00::/8', false],
+      ['https://[fd00::5]/', '10.0.0.0/8', false],
+      ['https://registry.example.com/', '10.0.0.0/8', false],
+      ['https://10.1.2.3/', '10.0.0.0/33', false],
+      ['https://10.1.2.3/', '10.0.0.0/abc', false],
+      ['https://10.1.2.3/', '10.0.0.0/8/8', false],
+      ['https://10.1.2.3/', 'nonsense/8', false],
+    ])('CIDR %s against %p -> %p', (url, noProxy, expected) => {
+      expect(shouldBypassProxy(new URL(url), noProxy)).toBe(expected);
     });
 
     test('matches default ports and bracketed ipv6 hosts', () => {
@@ -218,6 +237,28 @@ describe('registries/proxy', () => {
         port: 3128,
         protocol: 'http',
         auth: { username: 'u', password: 'p@x' },
+      });
+    });
+  });
+
+  describe('withOutboundProxyFor', () => {
+    test('proxies the named url without adding a url field to the options', () => {
+      const result = withOutboundProxyFor(
+        'https://api.test/x',
+        { timeout: 5 },
+        {
+          DD_HTTPS_PROXY: 'http://proxy:3128',
+        },
+      );
+      expect(result.url).toBeUndefined();
+      expect(result.proxy).toBe(false);
+      expect(result.httpsAgent).toBeInstanceOf(ConnectProxyAgent);
+      expect(result.timeout).toBe(5);
+    });
+
+    test('leaves options untouched when no proxy is configured', () => {
+      expect(withOutboundProxyFor('https://api.test/x', { timeout: 5 }, {})).toEqual({
+        timeout: 5,
       });
     });
   });

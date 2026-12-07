@@ -1,6 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
-import type net from 'node:net';
+import net from 'node:net';
 import tls from 'node:tls';
 import type { AxiosRequestConfig } from 'axios';
 import { parseProxyConfiguration } from '../triggers/providers/ci-rebuild-shared.js';
@@ -56,9 +56,33 @@ export function assertValidProxyUrl(value: unknown, label: string): string {
   return value;
 }
 
+/** True when `host` is an IP literal inside the `address/prefix` CIDR; malformed CIDRs never match. */
+function matchesCidr(host: string, cidr: string): boolean {
+  const [address, prefixText, ...extra] = cidr.split('/');
+  const hostFamily = net.isIP(host);
+  const family = net.isIP(address);
+  if (
+    !hostFamily ||
+    !family ||
+    hostFamily !== family ||
+    extra.length > 0 ||
+    !/^\d+$/.test(prefixText)
+  ) {
+    return false;
+  }
+  const prefix = Number(prefixText);
+  if (prefix > (family === 4 ? 32 : 128)) {
+    return false;
+  }
+  const list = new net.BlockList();
+  list.addSubnet(address, prefix, family === 4 ? 'ipv4' : 'ipv6');
+  return list.check(host, family === 4 ? 'ipv4' : 'ipv6');
+}
+
 /**
  * NO_PROXY matching: comma separated hosts. `*` matches everything, `example.com`
- * and `.example.com` match the domain and its subdomains, `host:port` pins a port.
+ * and `.example.com` match the domain and its subdomains, `host:port` pins a port,
+ * and an IPv4/IPv6 CIDR (`10.0.0.0/8`, `fd00::/8`) matches IP-literal targets.
  */
 export function shouldBypassProxy(target: URL, noProxy: string | undefined): boolean {
   if (!noProxy) {
@@ -73,6 +97,12 @@ export function shouldBypassProxy(target: URL, noProxy: string | undefined): boo
     }
     if (entry === '*') {
       return true;
+    }
+    if (entry.includes('/')) {
+      if (matchesCidr(targetHost, entry)) {
+        return true;
+      }
+      continue;
     }
     const portMatch = /^(.*):(\d+)$/.exec(entry);
     const hostPattern = (portMatch ? portMatch[1] : entry)
@@ -283,4 +313,17 @@ export function withOutboundProxy(
     };
   }
   return { ...requestOptions, proxy: parseProxyConfiguration(proxyUrl, 'registry') };
+}
+
+/**
+ * Proxy a request that names its URL separately (`axios.get(url, options)`):
+ * resolve the proxy for `url` and return the options without a `url` field.
+ */
+export function withOutboundProxyFor(
+  url: string,
+  requestOptions: AxiosRequestConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): AxiosRequestConfig {
+  const { url: _url, ...proxied } = withOutboundProxy({ ...requestOptions, url }, undefined, env);
+  return proxied;
 }

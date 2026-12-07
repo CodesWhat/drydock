@@ -405,17 +405,25 @@ async function scanCurrentImage(options: {
   alertCount: number;
 }> {
   const { context, container, securityConfiguration, cycleId } = options;
-  const { displayImage: image, scanImage } = resolveCurrentImageScanTarget(
-    container,
-    context.getContainerImageFullName,
-  );
+  const {
+    displayImage: image,
+    scanImage,
+    pinnedDigest,
+  } = resolveCurrentImageScanTarget(container, context.getContainerImageFullName);
   context.log.info(`Running on-demand security scan for ${image}`);
   const auth = await context.getContainerRegistryAuth(container);
   const rawScanResult = await context.scanImageForVulnerabilities({ image: scanImage, auth });
-  const containerDigest = container.image?.digest?.value;
-  const scanResult = containerDigest
-    ? { ...rawScanResult, image, imageDigest: containerDigest }
+  const scanResult = pinnedDigest
+    ? { ...rawScanResult, image, imageDigest: pinnedDigest }
     : { ...rawScanResult, image };
+  if (!pinnedDigest) {
+    // The scan resolved a mutable tag and the running image has no digest to verify it
+    // against, so its findings may describe a newer image. Keep it out of state and alerts.
+    context.log.info(
+      `Security scan result for container ${container.id} discarded (scan not bound to the running image)`,
+    );
+    return { auth, scanResult, securityPatch: {}, alertCount: 0 };
+  }
   const currentRecord = context.storeContainer.getContainerRaw(container.id);
   if (currentRecord && runningImageReplaced(container, currentRecord)) {
     // The container moved to a newer image while the scan ran, so this result
@@ -428,10 +436,10 @@ async function scanCurrentImage(options: {
   const securityPatch: Partial<ContainerSecurityState> = { scan: scanResult };
 
   // Populate the digest scan cache so scheduled scans can benefit
-  if (context.updateDigestScanCache && containerDigest && scanResult.status !== 'error') {
+  if (context.updateDigestScanCache && pinnedDigest && scanResult.status !== 'error') {
     if (securityConfiguration.scanner === 'trivy') {
       const trivyDbStatus = await context.getTrivyDatabaseStatus();
-      context.updateDigestScanCache(containerDigest, scanResult, trivyDbStatus?.updatedAt || '');
+      context.updateDigestScanCache(pinnedDigest, scanResult, trivyDbStatus?.updatedAt || '');
     }
   }
 

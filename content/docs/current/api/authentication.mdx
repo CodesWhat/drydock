@@ -70,3 +70,17 @@ curl -X POST -b cookies.txt -H "Origin: http://drydock:3000" http://drydock:3000
 ```
 
 For a local (Basic) account the other sessions stop working immediately, even if deleting one of the stored session rows fails. For an OIDC session every other stored session of the same user and provider is deleted, and the call answers `500` if a delete fails. Each call writes an `auth-sessions-revoked` audit entry, and a call that fails after ending some sessions records an `incomplete` entry for the ones it ended.
+
+## Acknowledge the API key review
+
+`POST /auth/api-key-review/acknowledge` clears the `apiKeyReviewPending` flag that a recovery-code sign-in sets on the session when active API keys exist. It needs a signed-in session. An API key is refused with `403`, because the review exists to distrust keys. Revoking keys doesn't clear the flag, only this call does.
+
+```bash
+curl -X POST -b cookies.txt -H "Origin: http://drydock:3000" http://drydock:3000/auth/api-key-review/acknowledge
+```
+
+```json
+{ "apiKeyReviewPending": false }
+```
+
+The response carries `Cache-Control: no-store`. See [After a recovery-code sign-in](/docs/configuration/authentications/api-keys#after-a-recovery-code-sign-in) for what sets the flag.

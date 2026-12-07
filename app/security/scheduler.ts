@@ -192,7 +192,7 @@ async function scanDigestGroup(options: {
 
   try {
     const representative = group[0];
-    const { scanImage: image } = resolveCurrentImageScanTarget(
+    const { scanImage: image, pinnedDigest } = resolveCurrentImageScanTarget(
       representative,
       getContainerImageFullName,
     );
@@ -205,8 +205,10 @@ async function scanDigestGroup(options: {
     }
     startedBroadcast = true;
 
+    // Key the scan by the digest it was pinned to: a tag-valued group key could otherwise share
+    // one cached result across different images that fell back to the same tag.
     const { scanResult, fromCache } = await scanImageWithDedup(
-      { image, auth, digest, trivyDbUpdatedAt, signal },
+      { image, auth, digest: pinnedDigest ?? digest, trivyDbUpdatedAt, signal },
       scanIntervalMs,
     );
     if (signal.aborted) {
@@ -242,6 +244,21 @@ async function scanDigestGroup(options: {
     const currentGroup: Container[] = [];
     for (const container of group) {
       const current = storeContainer.getContainerRaw(container.id);
+      if (
+        !pinnedDigest ||
+        resolveCurrentImageScanTarget(container, getContainerImageFullName).pinnedDigest !==
+          pinnedDigest
+      ) {
+        // The scan resolved a mutable tag and the running image has no digest to verify
+        // it against, so its findings may describe a newer image than the one running.
+        // A group keyed by a tag can also hold other images: the result binds only to
+        // containers running the digest that was scanned.
+        logScheduler.info(
+          `Discarding scan for container ${container.id}: scan of ${digest.slice(0, 12)} is not bound to the running image`,
+        );
+        broadcastScanCompleted(container.id, scanResult.status);
+        continue;
+      }
       if (current && runningImageReplaced(container, current)) {
         // The container moved to a newer image while the scan ran. The result
         // describes a superseded image, so drop it: no store write, no alert.

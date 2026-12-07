@@ -14,14 +14,20 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- A slow scan no longer overwrites an image reference accepted while it ran. The watch re-reads the stored registry, name, tag and digest after its lookups and drops its result when a newer reference landed, for example from a Portwing update. Batch triggers don't act on the dropped result either.
+- The per-IP login lockout now keys IPv6 callers by their /56 subnet, the same bucketing the rate limiters use, so rotating addresses inside one allocation no longer dodges it. IPv4 is unchanged, and the abuse notification shows the subnet.
+- The Users tab row actions (Disable, Reset password, Delete) no longer clip at narrow widths or in long translated locales. The actions column is wider, the buttons wrap onto a second line when they run out of room, and a label longer than the column wraps inside its button.
+- The outbound proxy settings now cover the Amazon ECR token request, GitHub release-note fetches and the Docker Hub source-repository lookup behind them, and `NO_PROXY` accepts IPv4 and IPv6 CIDR ranges for registries addressed by IP.
 - Basic auth passwords containing colons now authenticate. The header is split on the first colon only, as RFC 7617 specifies, instead of truncating the password at its first colon. Creating a database user or resetting its password no longer refuses a password with a colon in it.
 - Alibaba Cloud registries now complete the Bearer challenge flow. The token realm lives on a different Alibaba host (`dockerauth.<region>.aliyuncs.com`, or `dockerauth-intl` for international registries) than the registry, which the shared host check rejected, so challenged requests failed with the original 401. Basic auth is unchanged.
 - A failed old-image removal after a container update (prune enabled, tag updates) is logged as a warning instead of failing the finished update.
 - A vulnerability scan that finishes after its container moved to a newer image digest no longer overwrites the stored scan state or sends security alerts for the superseded image. This covers scheduled, on-demand and bulk scans.
+- A vulnerability scan now binds to the running image. It scans the container's repo digest when the registry gave no content digest, and a scan that can only resolve the mutable tag no longer stores findings or sends alerts, since they could describe a newer image than the one running. This covers scheduled, on-demand and bulk scans. Scheduled scans of different images whose digest fell back to the same tag no longer share one result.
 - An update cancelled while it waits for a free update slot no longer runs once the slot opens.
 - A cancelled Compose update no longer makes its dependents fail with "No compose updates were applied"; the cancel is treated as a cancel.
 - A security scan is only discarded as stale when the running image id changed. A first digest stored mid-scan, or an index digest normalized to its platform digest, no longer throws the result away.
 - Config migration keeps a WUD GitHub Actions owner and repo paired within one Compose service (or one `.env` file) and trigger name, so two services with a trigger of the same name no longer overwrite each other's owner.
+- Config migration keeps a YAML anchor as an empty map when it moves the last GitHub Actions option out of it, so a later `<<: *anchor` merge stays valid Compose, and removing a merged-away option no longer joins the previous line in a CRLF file. The migration warning for a WUD include list that names one category now states the defaults for the other: action triggers use `AUTO=oninclude` and notification triggers use `AUTO=true`.
 - The SSE per-IP connection limit and the WebSocket upgrade limits for log streams and Portwing agents bucket IPv6 clients by their /56 prefix, so rotating addresses inside one allocation no longer gets a fresh budget for each address.
 - Auto-rollback leaves the current container in place if Docker cannot resolve the backup tag to a local image ID.
 - The Docker watcher remembers the original backup tag after an ID-pinned rollback when the restored image has no repository digest.
@@ -29,6 +35,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 - A Portwing agent that goes quiet on a Docker call with no timeout hint (most `GET` and short `POST` calls, or any call to an agent that doesn't advertise `dd:request-timeout`) now returns `504` with `details.reason` set to `response-timeout`, the same as a hinted call, instead of a generic transport failure. The action may still have completed.
 - Config migration merges WUD GitHub Actions owner and repo into one `repository` value, no longer aborts on a trigger type named like an `Object.prototype` member, refuses to write a duplicate environment key in a Compose or `.env` file, reads quoted `--label key="a, b"` values, multiline plain YAML values and flow-mapping labels, and the startup rejection for `DD_TRIGGER_GITHUBACTIONS_*` and `DD_TRIGGER_GITLABCI_*` now suggests the renamed provider.
 - The weekly public-site DAST scans no longer scan the deployed sites. The Vercel firewall answered the scanners with 429 challenge pages (ZAP exited 2 on missing-header findings from those pages, Nuclei passed on an empty report), so ZAP and Nuclei now build the site from the checked-out source and scan it on localhost, with a small proxy adding the response headers `apps/web/vercel.json` sets in production. The demo scan serves its build with the `apps/demo/vercel.json` headers. The public-site ZAP rules also ignore the false-positive PII Disclosure, HTTP Only Site, Directory Browsing and Source Code Disclosure alerts. CI only, nothing in the shipped image changes.
+
+### Documentation
+
+- Documented `ALL_PROXY` support and the registry response size caps on the registries page, the API key review acknowledgement on the API keys and authentication pages, and a summary of the MQTT command actions on the MQTT page.
 
 ## [1.9.0-rc.6] - 2026-12-05
 

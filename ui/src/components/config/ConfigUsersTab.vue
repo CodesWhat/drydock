@@ -465,6 +465,7 @@ defineExpose({ load });
           storage-key="config-users"
           :row-interactive="isStaticTableRow"
           show-actions
+          actions-width="240px"
           fixed-layout
         >
           <template #cell-username="{ row }">
@@ -513,7 +514,11 @@ defineExpose({ load });
             </span>
           </template>
           <template #actions="{ row }">
-            <template v-if="row.source === 'database'">
+            <div
+              v-if="row.source === 'database'"
+              class="flex flex-wrap items-center justify-end gap-1 whitespace-normal"
+              data-testid="user-row-actions"
+            >
               <AppButton variant="plain" size="xs" @click="toggleDisabled(row)">
                 {{ row.disabled ? t('usersTab.actions.enable') : t('usersTab.actions.disable') }}
               </AppButton>
@@ -523,7 +528,7 @@ defineExpose({ load });
               <AppButton variant="text-danger" size="xs" @click="confirmDelete(row)">
                 {{ t('usersTab.actions.delete') }}
               </AppButton>
-            </template>
+            </div>
           </template>
         </DataTable>
 

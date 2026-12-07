@@ -416,7 +416,7 @@ Drydock v1.6 lädt zur Laufzeit keine `WUD_*`-Umgebungsvariablen oder `wud.*`-La
 <details>
 <summary><strong>Migration von Watchtower</strong></summary>
 
-Drydock kann die Watchtower-Labels umwandeln, für die es ein Drydock-Gegenstück gibt. Die Anleitung zeigt, wie Sie die Änderungen an Ihrer Compose-Datei vorab prüfen. Der Bericht zeigt, was umgewandelt wurde. Passen Sie alle `WATCHTOWER_*`-Variablen und alle Labels ohne Drydock-Gegenstück von Hand an. Die vollständige Anleitung finden Sie im [Watchtower-Migrationsleitfaden](https://getdrydock.com/docs/guides/migrating-from-watchtower).
+Drydock kann die Watchtower-Labels umwandeln, für die es ein Drydock-Gegenstück gibt. Die [Anleitung zeigt, wie Sie die Änderungen an Ihrer Compose-Datei vorab prüfen](https://getdrydock.com/docs/guides/migrating-from-watchtower#convert-your-compose-files), mit einem Einwegcontainer. Der Bericht zeigt, was umgewandelt wurde. Passen Sie alle `WATCHTOWER_*`-Variablen und alle Labels ohne Drydock-Gegenstück von Hand an. Die vollständige Anleitung finden Sie im [Watchtower-Migrationsleitfaden](https://getdrydock.com/docs/guides/migrating-from-watchtower).
 
 </details>
 
