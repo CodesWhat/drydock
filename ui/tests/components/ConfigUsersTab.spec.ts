@@ -141,7 +141,6 @@ describe('ConfigUsersTab creation', () => {
     ['bad name', 'correct horse 12'],
     ['a'.repeat(65), 'correct horse 12'],
     ['alice', 'short'],
-    ['alice', 'has:colon-12345'],
   ])('refuses %j / %j without calling the API', async (username, password) => {
     const wrapper = await openForm();
     await fill(wrapper, username, password);
@@ -150,6 +149,19 @@ describe('ConfigUsersTab creation', () => {
 
     expect(createUser).not.toHaveBeenCalled();
     expect(wrapper.text()).toMatch(/must/);
+  });
+
+  it('accepts a password containing colons', async () => {
+    vi.mocked(createUser).mockResolvedValue(user() as never);
+    const wrapper = await openForm();
+    await fill(wrapper, 'alice', 'has:colon-12345');
+
+    await buttonByText(wrapper, 'Create').trigger('click');
+    await flushPromises();
+
+    expect(createUser).toHaveBeenCalledWith(
+      expect.objectContaining({ username: 'alice', password: 'has:colon-12345' }),
+    );
   });
 
   it('creates with the chosen role and refetches', async () => {

@@ -53,8 +53,7 @@
     },
     "validation": {
       "username": "De gebruikersnaam moet 1 tot 64 tekens zijn: letters (A-Z, a-z), cijfers en . _ {'@'} -",
-      "password": "Het wachtwoord moet 12 tot 1024 tekens zijn",
-      "passwordColon": "Het wachtwoord mag geen dubbele punt bevatten"
+      "password": "Het wachtwoord moet 12 tot 1024 tekens zijn"
     },
     "delete": {
       "header": "Gebruiker verwijderen",

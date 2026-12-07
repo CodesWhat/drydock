@@ -76,7 +76,7 @@ There are two kinds of user:
 - **Environment users** come from `DD_AUTH_BASIC_*` variables. They show up with an *Environment* badge and are read-only in the UI. Change them in your Compose file, then run `docker compose up -d drydock`.
 - **Database users** are created in the UI (or the [users API](/docs/api/users)) and stored in Drydock. Admins can create them, change their role, disable or enable them, reset their password and delete them. Disabling, a password reset and deleting end that user's open sessions.
 
-A username is 1 to 64 characters from letters, digits and `. _ @ -`. A password is 12 to 1024 characters and can't contain a colon, because the Basic header can't carry one. If an environment user has the same name as a database user, the environment user wins and the database account is marked *Shadowed*.
+A username is 1 to 64 characters from letters, digits and `. _ @ -`. A password is 12 to 1024 characters and may contain colons. If an environment user has the same name as a database user, the environment user wins and the database account is marked *Shadowed*.
 
 Two guards stop an admin from locking the instance out:
 

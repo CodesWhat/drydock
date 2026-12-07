@@ -53,8 +53,7 @@
     },
     "validation": {
       "username": "用户名必须为 1 到 64 个字符：字母 (A-Z, a-z)、数字以及 . _ {'@'} -",
-      "password": "密码必须为 12 到 1024 个字符",
-      "passwordColon": "密码不能包含冒号"
+      "password": "密码必须为 12 到 1024 个字符"
     },
     "delete": {
       "header": "删除用户",
