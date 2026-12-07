@@ -16,7 +16,7 @@ import {
   type CosignTrustMaterial,
   resolveCosignPolicy,
 } from '../../security/cosign-policy.js';
-import { isImmutableDigest } from '../../security/digest.js';
+import { isImmutableDigest, runningImageReplaced } from '../../security/digest.js';
 import { isSecurityFastLaneEnabled } from '../../security/fast-lane.js';
 import {
   getTrivyDatabaseStatus as getTrivyDatabaseStatusDefault,
@@ -417,7 +417,7 @@ async function scanCurrentImage(options: {
     ? { ...rawScanResult, image, imageDigest: containerDigest }
     : { ...rawScanResult, image };
   const currentRecord = context.storeContainer.getContainerRaw(container.id);
-  if (currentRecord && currentRecord.image?.digest?.value !== containerDigest) {
+  if (currentRecord && runningImageReplaced(container, currentRecord)) {
     // The container moved to a newer image while the scan ran, so this result
     // describes a superseded image. Keep it out of the stored state and alerts.
     context.log.info(
@@ -598,7 +598,7 @@ function persistAndBroadcast(options: {
   // The signature and SBOM steps run after the current-image scan returned, so
   // the container can still move to a newer image before this write. Results
   // for the superseded image must not replace what the store now holds.
-  if (current.image?.digest?.value !== container.image?.digest?.value) {
+  if (runningImageReplaced(container, current)) {
     const { scan: _scan, signature: _signature, sbom: _sbom, ...rest } = patchToApply;
     patchToApply = rest;
   }

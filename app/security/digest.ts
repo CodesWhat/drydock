@@ -17,3 +17,20 @@ export function isScannedRefPinnedTo(scannedRef: unknown, digest: unknown): bool
     isImmutableDigest(digest) && typeof scannedRef === 'string' && scannedRef.endsWith(`@${digest}`)
   );
 }
+
+type RunningImageRef = { image?: { id?: unknown; digest?: { value?: unknown } } } | undefined;
+
+/**
+ * Whether the running image behind a stored container differs from the one a scan started on.
+ * The Docker image id is the identity: a watcher stores a first digest, or normalizes an index
+ * digest to its platform digest, without replacing the image. The digest only decides when
+ * either side has no image id.
+ */
+export function runningImageReplaced(scanned: RunningImageRef, current: RunningImageRef): boolean {
+  const scannedId = scanned?.image?.id;
+  const currentId = current?.image?.id;
+  if (scannedId && currentId) {
+    return scannedId !== currentId;
+  }
+  return scanned?.image?.digest?.value !== current?.image?.digest?.value;
+}

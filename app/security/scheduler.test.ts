@@ -2086,6 +2086,7 @@ describe('runScheduledScans', () => {
       id: 'c1',
       image: {
         ...createContainer().image,
+        id: 'sha256:replaced',
         digest: { watch: true, value: 'sha256:newer999' },
       },
     });
@@ -2105,6 +2106,27 @@ describe('runScheduledScans', () => {
     expect(mockBroadcastScanCompleted).toHaveBeenCalledWith('c1', 'passed');
   });
 
+  test('should keep a scan when the digest was normalized but the image id is unchanged', async () => {
+    const snapshotContainer = createContainer({ id: 'c1' });
+    const normalizedRecord = createContainer({
+      id: 'c1',
+      image: {
+        ...createContainer().image,
+        digest: { watch: true, value: 'sha256:platform999' },
+      },
+    });
+    mockGetContainers.mockReturnValue([snapshotContainer]);
+    mockGetContainerRaw.mockReturnValue(normalizedRecord);
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult(),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockUpdateContainer).toHaveBeenCalledTimes(1);
+  });
+
   test('should only write and alert for containers still on the scanned digest in a shared group', async () => {
     const stale = createContainer({ id: 'c1' });
     const fresh = createContainer({ id: 'c2', name: 'nginx2' });
@@ -2115,6 +2137,7 @@ describe('runScheduledScans', () => {
             id: 'c1',
             image: {
               ...createContainer().image,
+              id: 'sha256:replaced',
               digest: { watch: true, value: 'sha256:newer999' },
             },
           })

@@ -531,6 +531,7 @@ describe('api/container/bulk-security', () => {
             id: 'c1',
             name: 'nginx',
             image: {
+              id: 'img-old',
               registry: { name: 'hub', url: 'my-registry' },
               name: 'test/app',
               tag: { value: '1.2.3' },
@@ -544,7 +545,7 @@ describe('api/container/bulk-security', () => {
         const moved = harness.storeContainer.getContainerRaw('c1') as any;
         harness.storeContainer.getContainerRaw.mockReturnValue({
           ...moved,
-          image: { ...moved.image, digest: { watch: true, value: 'sha256:new' } },
+          image: { ...moved.image, id: 'img-new', digest: { watch: true, value: 'sha256:new' } },
         });
         return createScanResult({
           status: 'blocked',
@@ -563,6 +564,37 @@ describe('api/container/bulk-security', () => {
         'blocked',
         expect.any(String),
       );
+    });
+
+    test('keeps the result when the watcher stores a first digest mid-scan without replacing the image', async () => {
+      const harness = createHarness({
+        containers: [
+          {
+            id: 'c1',
+            name: 'nginx',
+            image: {
+              id: 'img-same',
+              registry: { name: 'hub', url: 'my-registry' },
+              name: 'test/app',
+              tag: { value: '1.2.3' },
+              digest: { watch: true },
+            },
+          },
+        ],
+      });
+      harness.deps.scanImageForVulnerabilities.mockImplementationOnce(async () => {
+        const moved = harness.storeContainer.getContainerRaw('c1') as any;
+        harness.storeContainer.getContainerRaw.mockReturnValue({
+          ...moved,
+          image: { ...moved.image, digest: { watch: true, value: 'sha256:first' } },
+        });
+        return createScanResult();
+      });
+
+      await callScanAll(harness.handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     });
 
     test('emits security alert when summary.critical > 0', async () => {

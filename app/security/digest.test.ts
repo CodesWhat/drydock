@@ -1,4 +1,4 @@
-import { isImmutableDigest, isScannedRefPinnedTo } from './digest.js';
+import { isImmutableDigest, isScannedRefPinnedTo, runningImageReplaced } from './digest.js';
 
 describe('isImmutableDigest', () => {
   test('accepts a lowercase sha256 content digest', () => {
@@ -36,5 +36,28 @@ describe('isScannedRefPinnedTo', () => {
 
   test('rejects a digest that is not immutable', () => {
     expect(isScannedRefPinnedTo('registry/app@latest', 'latest')).toBe(false);
+  });
+});
+
+describe('runningImageReplaced', () => {
+  const ref = (id: string | undefined, digest?: string) => ({
+    image: { id, digest: { value: digest } },
+  });
+
+  test('treats a changed image id as a replacement even with the same digest', () => {
+    expect(runningImageReplaced(ref('a', 'sha256:x'), ref('b', 'sha256:x'))).toBe(true);
+  });
+
+  test('ignores digest changes while the image id is unchanged', () => {
+    expect(runningImageReplaced(ref('a', undefined), ref('a', 'sha256:first'))).toBe(false);
+    expect(runningImageReplaced(ref('a', 'sha256:index'), ref('a', 'sha256:platform'))).toBe(false);
+  });
+
+  test('falls back to the digest when an image id is missing', () => {
+    expect(runningImageReplaced(ref(undefined, 'sha256:x'), ref('a', 'sha256:y'))).toBe(true);
+    expect(runningImageReplaced(ref(undefined, 'sha256:x'), ref(undefined, 'sha256:x'))).toBe(
+      false,
+    );
+    expect(runningImageReplaced(undefined, undefined)).toBe(false);
   });
 });
