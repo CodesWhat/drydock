@@ -1024,6 +1024,36 @@ describe('ws-upgrade-utils', () => {
       }
     });
 
+    test('a full table of live windows is not rescanned for every new key', () => {
+      vi.useFakeTimers();
+      const limiter = createFixedWindowRateLimiter({
+        windowMs: 60_000,
+        max: 1,
+        maxEntries: 3,
+        cleanupIntervalMs: 999_999,
+        sweepEvery: 999_999,
+      });
+      const iterate = vi.spyOn(Map.prototype, Symbol.iterator);
+      try {
+        expect(limiter.consume('a')).toBe(true);
+        expect(limiter.consume('b')).toBe(true);
+        expect(limiter.consume('c')).toBe(true);
+        for (let i = 0; i < 20; i += 1) {
+          expect(limiter.consume(`new-${i}`)).toBe(true);
+        }
+        expect(iterate).not.toHaveBeenCalled();
+
+        // Once a window is due the sweep runs again and recomputes the bound.
+        vi.advanceTimersByTime(60_001);
+        expect(limiter.consume('late')).toBe(true);
+        expect(iterate).toHaveBeenCalled();
+      } finally {
+        iterate.mockRestore();
+        limiter.destroy();
+        vi.useRealTimers();
+      }
+    });
+
     test('destroy clears the cleanup interval and map', () => {
       vi.useFakeTimers();
       const limiter = createFixedWindowRateLimiter({
