@@ -1448,6 +1448,80 @@ describe('api/container/security', () => {
       expect(res.status).toHaveBeenCalledWith(200);
     });
 
+    test('discards the current-image scan when the container moved to a newer digest mid-scan', async () => {
+      const initialContainer = createContainer({
+        image: {
+          registry: { name: 'hub', url: 'my-registry' },
+          name: 'test/app',
+          tag: { value: '1.2.3' },
+          digest: { watch: true, value: 'sha256:old' },
+        },
+      });
+      const harness = createHarness({ container: initialContainer });
+      harness.deps.scanImageForVulnerabilities.mockImplementationOnce(async () => {
+        harness.storeContainer.getContainerRaw.mockReturnValue({
+          ...initialContainer,
+          image: { ...initialContainer.image, digest: { watch: true, value: 'sha256:new' } },
+        });
+        return createScanResult({
+          status: 'blocked',
+          summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 3 },
+        });
+      });
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+      expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(1);
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+      expect(persisted.security.scan).toBeUndefined();
+    });
+
+    test('keeps the stored current-image state when the container moves during SBOM generation', async () => {
+      const previousScan = createScanResult({ scannedAt: '2026-03-04T11:00:00.000Z' });
+      const initialContainer = createContainer({
+        image: {
+          registry: { name: 'hub', url: 'my-registry' },
+          name: 'test/app',
+          tag: { value: '1.2.3' },
+          digest: { watch: true, value: 'sha256:old' },
+        },
+        updateAvailable: false,
+        security: { scan: previousScan },
+      });
+      const harness = createHarness({
+        container: initialContainer,
+        securityConfiguration: {
+          enabled: true,
+          scanner: 'trivy',
+          signature: { verify: true },
+          sbom: { enabled: true, formats: ['spdx-json'] },
+        },
+      });
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(createScanResult());
+      harness.deps.verifyImageSignature.mockResolvedValueOnce({
+        verifier: 'cosign',
+        status: 'verified',
+      });
+      harness.deps.generateImageSbom.mockImplementationOnce(async () => {
+        // The scan itself finished before the move; the container moves while
+        // the slower SBOM step for the old image is still running.
+        harness.storeContainer.getContainerRaw.mockReturnValue({
+          ...initialContainer,
+          image: { ...initialContainer.image, digest: { watch: true, value: 'sha256:new' } },
+        });
+        return createSbomResult(CURRENT_IMAGE);
+      });
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(1);
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+      expect(persisted.security.scan).toBe(previousScan);
+      expect(persisted.security.signature).toBeUndefined();
+      expect(persisted.security.sbom).toBeUndefined();
+    });
+
     test('discards update-image results when the candidate moved while the scan was in flight', async () => {
       // scanUpdateImage resolves the update image from the PRE-scan
       // container.result.tag, so its results describe that candidate. The

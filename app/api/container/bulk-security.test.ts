@@ -524,6 +524,47 @@ describe('api/container/bulk-security', () => {
   });
 
   describe('alert emission and cycleId correlation', () => {
+    test('discards a scan that completes after the container moved to a newer image digest', async () => {
+      const harness = createHarness({
+        containers: [
+          {
+            id: 'c1',
+            name: 'nginx',
+            image: {
+              registry: { name: 'hub', url: 'my-registry' },
+              name: 'test/app',
+              tag: { value: '1.2.3' },
+              digest: { watch: true, value: 'sha256:old' },
+            },
+          },
+        ],
+      });
+      harness.deps.scanImageForVulnerabilities.mockImplementationOnce(async () => {
+        // The container is updated to a new image while the scan is running.
+        const moved = harness.storeContainer.getContainerRaw('c1') as any;
+        harness.storeContainer.getContainerRaw.mockReturnValue({
+          ...moved,
+          image: { ...moved.image, digest: { watch: true, value: 'sha256:new' } },
+        });
+        return createScanResult({
+          status: 'blocked',
+          blockingCount: 2,
+          summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 2 },
+        });
+      });
+
+      await callScanAll(harness.handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
+      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledWith(
+        'c1',
+        'blocked',
+        expect.any(String),
+      );
+    });
+
     test('emits security alert when summary.critical > 0', async () => {
       const harness = createHarness({
         containers: [{ id: 'c1', name: 'nginx' }],
@@ -1152,7 +1193,10 @@ describe('api/container/bulk-security', () => {
         ],
       });
       harness.deps.scanImageForVulnerabilities.mockResolvedValue(createScanResult());
-      harness.storeContainer.getContainerRaw.mockImplementation((id: string) => ({ id }));
+      harness.storeContainer.getContainerRaw.mockImplementation((id: string) => ({
+        id,
+        image: { digest: { value: digest } },
+      }));
 
       await callScanAll(harness.handlers);
       await waitForCycleComplete(harness.deps);

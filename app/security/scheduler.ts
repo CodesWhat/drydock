@@ -238,8 +238,19 @@ async function scanDigestGroup(options: {
     // hiccup — see issue #357. After MAX_PRESERVED_SCAN_AGE_MS the stale
     // record is overwritten so a container cannot be stuck as 'passed'
     // indefinitely when Trivy errors persist for weeks.
+    const currentGroup: Container[] = [];
     for (const container of group) {
       const current = storeContainer.getContainerRaw(container.id);
+      if (current && current.image?.digest?.value !== digest) {
+        // The container moved to a newer image while the scan ran. The result
+        // describes a superseded image, so drop it: no store write, no alert.
+        logScheduler.info(
+          `Discarding scan for container ${container.id}: image changed from ${digest.slice(0, 12)} during the scan`,
+        );
+        broadcastScanCompleted(container.id, scanResult.status);
+        continue;
+      }
+      currentGroup.push(container);
       if (!current) {
         // Container is gone (removed or recreated with a new id) — skip to
         // avoid creating a ghost/zombie record in the store.
@@ -275,7 +286,7 @@ async function scanDigestGroup(options: {
 
     const securityConfig = getSchedulerSecurityConfiguration();
     const alertCount = securityConfig.scan.notifications
-      ? await emitPerContainerSecurityAlerts(group, scanResult, cycleId)
+      ? await emitPerContainerSecurityAlerts(currentGroup, scanResult, cycleId)
       : 0;
 
     return { outcome: fromCache ? 'cached' : 'scanned', alertCount };

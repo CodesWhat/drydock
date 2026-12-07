@@ -416,6 +416,15 @@ async function scanCurrentImage(options: {
   const scanResult = containerDigest
     ? { ...rawScanResult, image, imageDigest: containerDigest }
     : { ...rawScanResult, image };
+  const currentRecord = context.storeContainer.getContainerRaw(container.id);
+  if (currentRecord && currentRecord.image?.digest?.value !== containerDigest) {
+    // The container moved to a newer image while the scan ran, so this result
+    // describes a superseded image. Keep it out of the stored state and alerts.
+    context.log.info(
+      `Security scan result for container ${container.id} discarded (image changed during the scan)`,
+    );
+    return { auth, scanResult, securityPatch: {}, alertCount: 0 };
+  }
   const securityPatch: Partial<ContainerSecurityState> = { scan: scanResult };
 
   // Populate the digest scan cache so scheduled scans can benefit
@@ -578,13 +587,20 @@ function persistAndBroadcast(options: {
   // against the current candidate. Current-image `scan`/`signature`/`sbom` are
   // unaffected: those describe the running image, not the update candidate.
   const candidateMoved = hasCandidateIdentityChanged(container.result, current.result);
-  const patchToApply = candidateMoved
+  let patchToApply = candidateMoved
     ? { ...securityPatch, updateScan: undefined, updateSignature: undefined, updateSbom: undefined }
     : securityPatch;
   if (candidateMoved) {
     context.log.info(
       `Update candidate for container ${id} changed during the scan; discarding update-image scan results`,
     );
+  }
+  // The signature and SBOM steps run after the current-image scan returned, so
+  // the container can still move to a newer image before this write. Results
+  // for the superseded image must not replace what the store now holds.
+  if (current.image?.digest?.value !== container.image?.digest?.value) {
+    const { scan: _scan, signature: _signature, sbom: _sbom, ...rest } = patchToApply;
+    patchToApply = rest;
   }
 
   const containerToStore = {
