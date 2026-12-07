@@ -526,3 +526,86 @@ describe('Dockercompose update operation record details', () => {
     expect(updateOperationStore.getOperationById('op-done')?.targetImage).toBeUndefined();
   });
 });
+
+describe('Dockercompose updates cancelled while queued for the update semaphore', () => {
+  let trigger;
+  let db: Database | undefined;
+
+  beforeEach(() => {
+    ({ trigger } = setupDockercomposeTestContext({
+      DockercomposeCtor: Dockercompose,
+      watchMock: watch,
+      getStateMock: getState,
+    }));
+    trigger.configuration.file = undefined;
+    trigger.configuration.concurrency = 1;
+    db = createMigratedMemoryDatabase();
+    updateOperationStore.createCollections(db);
+  });
+
+  afterEach(() => {
+    db?.close();
+    db = undefined;
+  });
+
+  function makeComposeContainer(id: string, composeFile: string) {
+    updateOperationStore.insertOperation({
+      id: `op-${id}`,
+      containerName: id,
+      containerId: id,
+      status: 'queued',
+      phase: 'queued',
+    } as never);
+    return { id, name: id, watcher: 'local', labels: { 'dd.compose.file': composeFile } };
+  }
+
+  test('skips a compose group cancelled while queued and releases the semaphore', async () => {
+    const first = makeComposeContainer('first', '/opt/drydock/test/first.yml');
+    const queued = makeComposeContainer('queued', '/opt/drydock/test/queued.yml');
+    const third = makeComposeContainer('third', '/opt/drydock/test/third.yml');
+    let releaseFirst: () => void = () => {};
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const processComposeFileSpy = vi
+      .spyOn(trigger, 'processComposeFile')
+      .mockImplementationOnce(async () => {
+        await firstGate;
+        return true;
+      })
+      .mockResolvedValue(true);
+
+    const firstRun = trigger.triggerBatch([first], { operationId: 'op-first' });
+    const queuedRun = trigger.triggerBatch([queued], { operationId: 'op-queued' });
+    const thirdRun = trigger.triggerBatch([third], { operationId: 'op-third' });
+    // Let every group reach the semaphore before the operator cancels.
+    await vi.waitFor(() => expect(processComposeFileSpy).toHaveBeenCalledTimes(1));
+    expect(updateOperationStore.requestOperationCancellation('op-queued')?.outcome).toBe(
+      'cancelled',
+    );
+    releaseFirst();
+
+    const results = await Promise.all([firstRun, queuedRun, thirdRun]);
+
+    expect(results).toEqual([[true], [false], [true]]);
+    expect(processComposeFileSpy.mock.calls.map(([, containers]) => containers)).toEqual([
+      [first],
+      [third],
+    ]);
+  });
+
+  test('drops only the cancelled containers from a shared compose file group', async () => {
+    const composeFile = '/opt/drydock/test/shared.yml';
+    const kept = makeComposeContainer('kept', composeFile);
+    const cancelled = makeComposeContainer('cancelled', composeFile);
+    updateOperationStore.requestOperationCancellation('op-cancelled');
+    const processComposeFileSpy = vi.spyOn(trigger, 'processComposeFile').mockResolvedValue(true);
+
+    await trigger.triggerBatch([kept, cancelled], {
+      operationIds: { kept: 'op-kept', cancelled: 'op-cancelled' },
+    });
+
+    expect(processComposeFileSpy).toHaveBeenCalledTimes(1);
+    expect(processComposeFileSpy.mock.calls[0][1]).toEqual([kept]);
+  });
+});

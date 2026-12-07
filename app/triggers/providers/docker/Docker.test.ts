@@ -2221,6 +2221,42 @@ test('triggerBatch runs up to the configured concurrency at once and never above
   expect(maxInFlight).toBeLessThanOrEqual(3);
 });
 
+test('trigger skips an update cancelled while queued and releases the semaphore', async () => {
+  docker.configuration = { ...configurationValid, concurrency: 1 };
+  let releaseFirst: () => void = () => {};
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  const lifecycleSpy = vi
+    .spyOn(docker, 'runContainerUpdateLifecycle')
+    .mockImplementationOnce(async () => {
+      await firstGate;
+    })
+    .mockImplementation(async () => undefined);
+
+  const first = docker.trigger({ name: 'first' }, { operationId: 'op-first' });
+  const queued = docker.trigger({ name: 'queued' }, { operationId: 'op-queued' });
+  const third = docker.trigger({ name: 'third' }, { operationId: 'op-third' });
+  // Operator cancels the queued operation while it waits for a permit.
+  mockIsOperationCancelRequested.mockImplementation(
+    (operationId: string) => operationId === 'op-queued',
+  );
+  releaseFirst();
+  await Promise.all([first, queued, third]);
+
+  const names = lifecycleSpy.mock.calls.map(([container]) => (container as any).name);
+  expect(names).toEqual(['first', 'third']);
+});
+
+test('trigger runs the lifecycle when no operation id is supplied', async () => {
+  const lifecycleSpy = vi.spyOn(docker, 'runContainerUpdateLifecycle').mockResolvedValue(undefined);
+
+  await docker.trigger({ name: 'no-op-id' });
+
+  expect(mockIsOperationCancelRequested).not.toHaveBeenCalled();
+  expect(lifecycleSpy).toHaveBeenCalledTimes(1);
+});
+
 test('triggerBatch: a per-action concurrency override wins over the global default', async () => {
   const prevConcurrency = ddEnvVars.DD_UPDATE_CONCURRENCY;
   ddEnvVars.DD_UPDATE_CONCURRENCY = '1';

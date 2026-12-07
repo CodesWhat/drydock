@@ -3314,6 +3314,15 @@ class Docker<
   async trigger(container, runtimeContext?: unknown) {
     const release = await this.getUpdateSemaphore().acquire();
     try {
+      // An operator can cancel while this update waits for a permit. The
+      // cancel API already closed the operation, so just give the permit back.
+      const requestedOperationId = getRequestedOperationId(container, runtimeContext);
+      if (
+        requestedOperationId &&
+        updateOperationStore.isOperationCancelRequested(requestedOperationId)
+      ) {
+        return;
+      }
       await this.runContainerUpdateLifecycle(container, runtimeContext);
     } finally {
       release();
