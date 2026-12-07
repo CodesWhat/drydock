@@ -2321,6 +2321,120 @@ describe('WUD migration edge cases', () => {
       );
     });
 
+    test('pairs an owner inherited through a merge key with the service repo', () => {
+      const input = [
+        'x-env: &shared',
+        '  WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        '  KEEP: value',
+        'services:',
+        '  web:',
+        '    environment:',
+        '      <<: *shared',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_REPO: web',
+        '  api:',
+        '    environment:',
+        '      <<: [*shared]',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_REPO: api',
+        '',
+      ].join('\n');
+      expect(wud(input).content).toBe(
+        [
+          'x-env: &shared',
+          '  KEEP: value',
+          'services:',
+          '  web:',
+          '    environment:',
+          '      <<: *shared',
+          '      DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY: alpha/web',
+          '  api:',
+          '    environment:',
+          '      <<: [*shared]',
+          '      DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY: alpha/api',
+          '',
+        ].join('\n'),
+      );
+    });
+
+    test('keeps an inherited owner in the anchor when one inheritor cannot pair it', () => {
+      const input = [
+        'x-env: &shared',
+        '  WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        'services:',
+        '  web:',
+        '    environment:',
+        '      <<: *shared',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_REPO: web',
+        '  other:',
+        '    environment:',
+        '      <<: *shared',
+        '',
+      ].join('\n');
+      const migrated = wud(input).content;
+      expect(migrated).toContain('  DD_NOTIFICATION_GITHUBDISPATCH_CI_OWNER: alpha');
+      expect(migrated).toContain('DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY: alpha/web');
+    });
+
+    test('pairs an inherited repo with a local owner and leaves a fully paired anchor alone', () => {
+      const input = [
+        'x-env: &shared',
+        '  WUD_TRIGGER_GITHUBACTIONS_CI_REPO: web',
+        'x-full: &full',
+        '  WUD_TRIGGER_GITHUBACTIONS_DEP_OWNER: o',
+        '  WUD_TRIGGER_GITHUBACTIONS_DEP_REPO: r',
+        'services:',
+        '  web:',
+        '    environment:',
+        '      <<: *shared',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        '  svc:',
+        '    environment:',
+        '      <<: *full',
+        '      WUD_TRIGGER_GITHUBACTIONS_DEP_REPO: own',
+        '',
+      ].join('\n');
+      const migrated = wud(input).content;
+      expect(migrated).not.toContain('CI_REPO:');
+      expect(migrated).toContain('DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY: alpha/web');
+      expect(migrated).toContain('DD_NOTIFICATION_GITHUBDISPATCH_DEP_REPOSITORY: o/r');
+    });
+
+    test('leaves options alone when owner and repo are both inherited from different anchors', () => {
+      const input = [
+        'x-owner: &owner',
+        '  WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        'x-repo: &repo',
+        '  WUD_TRIGGER_GITHUBACTIONS_CI_REPO: web',
+        'services:',
+        '  web:',
+        '    environment:',
+        '      <<: [*owner, *repo]',
+        '      KEEP: value',
+        '',
+      ].join('\n');
+      const migrated = wud(input).content;
+      expect(migrated).toContain('DD_NOTIFICATION_GITHUBDISPATCH_CI_OWNER: alpha');
+      expect(migrated).toContain('DD_NOTIFICATION_GITHUBDISPATCH_CI_REPO: web');
+      expect(migrated).not.toContain('REPOSITORY');
+    });
+
+    test('tolerates inline and empty merge keys next to a pair', () => {
+      const input = [
+        'services:',
+        '  web:',
+        '    environment:',
+        '      <<: { KEEP: value }',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_OWNER: alpha',
+        '      WUD_TRIGGER_GITHUBACTIONS_CI_REPO: web',
+        '  other:',
+        '    environment:',
+        '      <<:',
+        '',
+      ].join('\n');
+      expect(wud(input).content).toContain(
+        'DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY: alpha/web',
+      );
+    });
+
     test('does not pair an owner in one compose service with a repo in another', () => {
       const input = [
         'services:',
