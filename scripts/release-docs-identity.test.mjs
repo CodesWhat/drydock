@@ -3,10 +3,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse as parseYaml } from 'yaml';
 
-const RC_VERSION = '1.9.0-rc.6';
-const PREV_RC_VERSION = '1.9.0-rc.5';
-const RC_DATE = '2026-12-05';
-const RC_DISPLAY_DATE = 'December 5, 2026';
+const RC_VERSION = '1.9.0-rc.7';
+const PREV_RC_VERSION = '1.9.0-rc.6';
+const RC_DATE = '2026-12-07';
+const RC_DISPLAY_DATE = 'December 7, 2026';
 const DOC_ROOTS = [
   'content/docs/current',
   'content/docs/v1.7',
@@ -467,7 +467,7 @@ test('current and archived registry and trigger examples remain operational', ()
     assert.doesNotMatch(logApi, /"component": "(?:registry:hub|api:websocket)"/u);
     assert.match(
       triggers,
-      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.9\.0-rc\.6|:v1\.5\.2)?$/mu,
+      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.9\.0-rc\.7|:v1\.5\.2)?$/mu,
     );
     assert.doesNotMatch(triggers, /^ {2}\.\.\.$/mu);
   }
@@ -838,12 +838,12 @@ function listDocFiles(directory) {
 
 test('findStrayRcPins flags only rc image tags that differ from the expected version', () => {
   const text = [
-    'image: codeswhat/drydock:1.9.0-rc.6',
+    'image: codeswhat/drydock:1.9.0-rc.7',
     'image: ghcr.io/codeswhat/drydock:1.9.0-rc.1',
     'host: drydock:3000',
     'image: codeswhat/drydock:1.5.2',
   ].join('\n');
-  assert.deepEqual(findStrayRcPins(text, '1.9.0-rc.6'), [{ line: 2, pin: 'drydock:1.9.0-rc.1' }]);
+  assert.deepEqual(findStrayRcPins(text, '1.9.0-rc.7'), [{ line: 2, pin: 'drydock:1.9.0-rc.1' }]);
   assert.equal(findStrayRcPins(text, '1.9.0').length, 2);
 });
 
