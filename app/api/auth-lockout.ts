@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { NextFunction, Response } from 'express';
+import { ipKeyGenerator } from 'express-rate-limit';
 import { isBasicAuthorizationHeader } from '../authentications/providers/basic/basic-authorization.js';
 import { type AuthAbuseEventPayload, emitAuthAbuse } from '../event/index.js';
 import log from '../log/index.js';
@@ -270,6 +271,17 @@ function normalizeIdentity(value: unknown): string | undefined {
   }
   const normalized = value.trim().toLowerCase();
   return normalized.length > 0 ? normalized : undefined;
+}
+
+/**
+ * The IP lockout key for a caller. IPv6 addresses collapse to their /56 (the
+ * same bucketing the rate limiters use) so rotating addresses inside one
+ * allocation cannot dodge the lockout; IPv4 stays exact. Entries persisted
+ * under a full IPv6 address are never matched again and expire on their own.
+ */
+function normalizeIpIdentity(value: unknown): string | undefined {
+  const normalized = normalizeIdentity(value);
+  return normalized === undefined ? undefined : ipKeyGenerator(normalized);
 }
 
 /**
@@ -590,11 +602,16 @@ function rejectFailedAttempt(
   const ipLockoutAfterFailure = registerFailedLoginAttempt(
     ipLoginLockouts,
     ipLockoutPolicy,
-    normalizeIdentity(req.ip),
+    normalizeIpIdentity(req.ip),
     failedAt,
     (failedAttempts) => {
       recordAuthIpLockout('basic');
-      notifyAuthAbuse('ip', toAbuseSubject(req.ip), ipLockoutPolicy, failedAttempts);
+      notifyAuthAbuse(
+        'ip',
+        toAbuseSubject(normalizeIpIdentity(req.ip)),
+        ipLockoutPolicy,
+        failedAttempts,
+      );
     },
   );
   const lockoutUntil = Math.max(
@@ -631,7 +648,7 @@ export function rejectIfLockedOut(
   const ipLockoutUntil = getLockoutUntil(
     ipLoginLockouts,
     ipLockoutPolicy,
-    normalizeIdentity(req.ip),
+    normalizeIpIdentity(req.ip),
     now,
   );
   const activeLockoutUntil = Math.max(accountLockoutUntil ?? 0, ipLockoutUntil ?? 0);
@@ -750,7 +767,7 @@ export function clearLoginLockoutsAfterSuccess(
   subjectId?: string,
 ): void {
   clearLoginLockout(accountLoginLockouts, normalizeIdentity(loginIdentity));
-  clearLoginLockout(ipLoginLockouts, normalizeIdentity(req.ip));
+  clearLoginLockout(ipLoginLockouts, normalizeIpIdentity(req.ip));
   if (subjectId !== undefined) {
     try {
       clearFactorFailures(subjectId);

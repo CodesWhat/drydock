@@ -63,7 +63,8 @@ vi.mock('express', () => ({
 vi.mock('express-session', () => ({
   default: vi.fn(() => 'session-middleware'),
 }));
-vi.mock('express-rate-limit', () => ({
+vi.mock('express-rate-limit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('express-rate-limit')>()),
   default: mockRateLimit,
 }));
 

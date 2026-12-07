@@ -15,6 +15,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - A slow scan no longer overwrites an image reference accepted while it ran. The watch re-reads the stored registry, name, tag and digest after its lookups and drops its result when a newer reference landed, for example from a Portwing update. Batch triggers don't act on the dropped result either.
+- The per-IP login lockout now keys IPv6 callers by their /56 subnet, the same bucketing the rate limiters use, so rotating addresses inside one allocation no longer dodges it. IPv4 is unchanged, and the abuse notification shows the subnet.
 - Basic auth passwords containing colons now authenticate. The header is split on the first colon only, as RFC 7617 specifies, instead of truncating the password at its first colon. Creating a database user or resetting its password no longer refuses a password with a colon in it.
 - Alibaba Cloud registries now complete the Bearer challenge flow. The token realm lives on a different Alibaba host (`dockerauth.<region>.aliyuncs.com`, or `dockerauth-intl` for international registries) than the registry, which the shared host check rejected, so challenged requests failed with the original 401. Basic auth is unchanged.
 - A failed old-image removal after a container update (prune enabled, tag updates) is logged as a warning instead of failing the finished update.
