@@ -2029,8 +2029,12 @@ class Docker<
         logContainer.info(`Skipping prune of ${container.image.tag.value} — retained for rollback`);
         return;
       }
-      const oldImage = registry.getImageFullName(container.image, container.image.tag.value);
-      await this.removeImage(dockerApi, oldImage, logContainer);
+      try {
+        const oldImage = registry.getImageFullName(container.image, container.image.tag.value);
+        await this.removeImage(dockerApi, oldImage, logContainer);
+      } catch (e: unknown) {
+        logContainer.warn(`Unable to remove previous tag image (${getErrorMessage(e)})`);
+      }
     } else if (container.updateKind.kind === 'digest' && container.image.digest.repo) {
       if (retainedDigests.has(container.image.digest.repo)) {
         logContainer.info(
