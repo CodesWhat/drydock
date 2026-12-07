@@ -419,7 +419,7 @@ Drydock v1.6 artık çalışma zamanında `WUD_*` ortam değişkenlerini veya `w
 <details>
 <summary><strong>Watchtower üzerinden geçiş</strong></summary>
 
-Drydock, Watchtower etiketlerinden Drydock karşılığı olanları dönüştürebilir. Kılavuz, Compose dosyanızdaki değişiklikleri nasıl önizleyeceğinizi gösterir. Rapor, nelerin dönüştürüldüğünü gösterir. Tüm `WATCHTOWER_*` değişkenlerini ve Drydock karşılığı olmayan etiketleri elle taşıyın. İlk kurulum için [Watchtower geçiş kılavuzunu](https://getdrydock.com/docs/guides/migrating-from-watchtower) izleyin.
+Drydock, Watchtower etiketlerinden Drydock karşılığı olanları dönüştürebilir. [Kılavuz, Compose dosyanızdaki değişiklikleri nasıl önizleyeceğinizi gösterir](https://getdrydock.com/docs/guides/migrating-from-watchtower#convert-your-compose-files), tek kullanımlık bir kapsayıcıyla. Rapor, nelerin dönüştürüldüğünü gösterir. Tüm `WATCHTOWER_*` değişkenlerini ve Drydock karşılığı olmayan etiketleri elle taşıyın. İlk kurulum için [Watchtower geçiş kılavuzunu](https://getdrydock.com/docs/guides/migrating-from-watchtower) izleyin.
 
 </details>
 

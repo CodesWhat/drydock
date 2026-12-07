@@ -145,6 +145,41 @@ describe.each(translatedReadmes)('%s', (readme) => {
   });
 });
 
+const watchtowerPreviewLink =
+  '(https://getdrydock.com/docs/guides/migrating-from-watchtower#convert-your-compose-files)';
+
+describe.each(allReadmes)('%s Watchtower migration', (readme) => {
+  const content = readFileSync(`${repoRoot}/${readme}`, 'utf8');
+
+  test('links the Watchtower guide section with the disposable-container preview', () => {
+    expect(content).toContain(watchtowerPreviewLink);
+  });
+});
+
+describe('Watchtower guide preview section', () => {
+  const guide = readFileSync(
+    `${repoRoot}/content/docs/current/guides/migrating-from-watchtower/index.mdx`,
+    'utf8',
+  );
+  const start = guide.indexOf('\n## Convert your compose files\n');
+  const section = guide.slice(start, guide.indexOf('\n## ', start + 1));
+
+  test('keeps the heading the README anchor points at', () => {
+    expect(start).toBeGreaterThan(-1);
+  });
+
+  test('previews with a disposable container that mounts the Compose directory and passes --file', () => {
+    const command = section.match(/```bash\n([\s\S]*?)\n```/)?.[1] ?? '';
+    expect(command).toContain('docker run --rm');
+    expect(command).toContain('--mount "type=bind,src=$PWD,dst=/migration" --workdir /migration');
+    expect(command).toContain('--source watchtower --dry-run --file compose.yaml');
+  });
+
+  test('names the first release that ships the Watchtower converter', () => {
+    expect(section).toContain('The Watchtower converter and report first ship in `1.9.0-rc.6`.');
+  });
+});
+
 describe.each(allReadmes)('%s release notes', (readme) => {
   const content = readFileSync(`${repoRoot}/${readme}`, 'utf8');
 

@@ -419,7 +419,7 @@ Drydock v1.6 no longer loads `WUD_*` environment variables or `wud.*` labels at 
 <details>
 <summary><strong>Migrating from Watchtower</strong></summary>
 
-Drydock can convert Watchtower labels with a Drydock equivalent. The guide shows how to preview changes against your Compose file. The report shows what converted. Migrate all `WATCHTOWER_*` variables and any labels without a Drydock equivalent by hand. For a first install, follow the [Watchtower migration guide](https://getdrydock.com/docs/guides/migrating-from-watchtower).
+Drydock can convert Watchtower labels with a Drydock equivalent. The [guide shows how to preview changes against your Compose file](https://getdrydock.com/docs/guides/migrating-from-watchtower#convert-your-compose-files) with a disposable container. The report shows what converted. Migrate all `WATCHTOWER_*` variables and any labels without a Drydock equivalent by hand. For a first install, follow the [Watchtower migration guide](https://getdrydock.com/docs/guides/migrating-from-watchtower).
 
 </details>
 

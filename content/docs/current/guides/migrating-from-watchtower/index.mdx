@@ -43,7 +43,7 @@ Drydock's Docker action defaults to `AUTO=oninclude`, so it only updates contain
 
 ## Convert your compose files
 
-From the directory containing your Watchtower Compose file, run the migration with the same Drydock image used above. The disposable container mounts the Compose directory and runs as your user so it can write the migrated files. Start with a preview.
+From the directory containing your Watchtower Compose file, run the migration with the same Drydock image used above. The disposable container mounts the Compose directory and runs as your user so it can write the migrated files. Start with a preview. The Watchtower converter and report first ship in `1.9.0-rc.6`. Earlier tags accept `--source watchtower` but only convert the `enable` label and print no report.
 
 ```bash
 docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
