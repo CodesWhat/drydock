@@ -1054,6 +1054,31 @@ describe('ws-upgrade-utils', () => {
       }
     });
 
+    test('a sweep keeps every live window and tracks the earliest one still due', () => {
+      vi.useFakeTimers();
+      const limiter = createFixedWindowRateLimiter({
+        windowMs: 100,
+        max: 1,
+        cleanupIntervalMs: 999_999,
+        sweepEvery: 1,
+      });
+      try {
+        expect(limiter.consume('a')).toBe(true);
+        vi.advanceTimersByTime(10);
+        expect(limiter.consume('b')).toBe(true);
+        vi.advanceTimersByTime(10);
+        expect(limiter.consume('c')).toBe(true);
+        // t=105: 'a' has expired, 'b' and 'c' are still live and limited.
+        vi.advanceTimersByTime(85);
+        expect(limiter.consume('a')).toBe(true);
+        expect(limiter.consume('b')).toBe(false);
+        expect(limiter.consume('c')).toBe(false);
+      } finally {
+        limiter.destroy();
+        vi.useRealTimers();
+      }
+    });
+
     test('destroy clears the cleanup interval and map', () => {
       vi.useFakeTimers();
       const limiter = createFixedWindowRateLimiter({
