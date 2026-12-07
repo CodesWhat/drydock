@@ -374,7 +374,12 @@ function getContainersWithDigestValues(containers: Container[]): Container[] {
 function groupContainersByDigest(containersWithDigest: Container[]): Map<string, Container[]> {
   const digestGroups = new Map<string, Container[]>();
   for (const container of containersWithDigest) {
-    const digest = container.image?.digest?.value as string;
+    // Group by the digest the scan pins to. Containers that report the same tag but run
+    // different images must not share a group; fall back to the reported value when there
+    // is no pinned digest (those results are discarded at write-back anyway).
+    const digest =
+      resolveCurrentImageScanTarget(container, getContainerImageFullName).pinnedDigest ??
+      (container.image?.digest?.value as string);
     const group = digestGroups.get(digest);
     if (group) {
       group.push(container);

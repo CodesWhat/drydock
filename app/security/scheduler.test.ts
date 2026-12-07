@@ -2225,10 +2225,11 @@ describe('runScheduledScans', () => {
     expect(mockBroadcastScanCompleted).toHaveBeenCalledWith('c1', 'passed');
   });
 
-  test('keys a tag-valued group by the pinned digest and only stores it on containers running that image', async () => {
-    // Two different images whose digest.value fell back to the same tag share one group. The
-    // representative pins its own repo digest, so the result describes only that image.
+  test('scans each distinct pinned digest separately when containers share a tag-valued digest', async () => {
+    // Two different images whose digest.value fell back to the same tag must not share a
+    // group: each pins its own repo digest, gets its own scan and its own write-back.
     const pinned = `sha256:${'d'.repeat(64)}`;
+    const otherPinned = `sha256:${'f'.repeat(64)}`;
     const nginx = createContainer({
       id: 'c1',
       image: {
@@ -2242,7 +2243,7 @@ describe('runScheduledScans', () => {
       image: {
         ...createContainer().image,
         name: 'library/redis',
-        digest: { watch: true, value: 'latest', repoDigests: [`sha256:${'f'.repeat(64)}`] },
+        digest: { watch: true, value: 'latest', repoDigests: [otherPinned] },
       },
     });
     mockGetContainers.mockReturnValue([nginx, redis]);
@@ -2255,18 +2256,18 @@ describe('runScheduledScans', () => {
 
     await runScheduledScans();
 
-    expect(mockScanImageWithDedup).toHaveBeenCalledTimes(1);
+    expect(mockScanImageWithDedup).toHaveBeenCalledTimes(2);
     expect(mockScanImageWithDedup).toHaveBeenCalledWith(
       expect.objectContaining({ digest: pinned }),
       expect.any(Number),
     );
-    expect(mockUpdateContainer).toHaveBeenCalledTimes(1);
-    expect(mockUpdateContainer).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }));
-    expect(mockEmitSecurityAlert).toHaveBeenCalledTimes(1);
-    expect(mockEmitSecurityAlert).toHaveBeenCalledWith(
-      expect.objectContaining({ containerName: expect.stringContaining('nginx') }),
+    expect(mockScanImageWithDedup).toHaveBeenCalledWith(
+      expect.objectContaining({ digest: otherPinned }),
+      expect.any(Number),
     );
-    expect(mockBroadcastScanCompleted).toHaveBeenCalledWith('c2', 'passed');
+    expect(mockUpdateContainer).toHaveBeenCalledTimes(2);
+    expect(mockUpdateContainer).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }));
+    expect(mockUpdateContainer).toHaveBeenCalledWith(expect.objectContaining({ id: 'c2' }));
   });
 
   test('should keep a scan when the digest was normalized but the image id is unchanged', async () => {
