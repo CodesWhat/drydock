@@ -5,7 +5,15 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** [v1.7.1](/docs/v1.7/updates) is the stable maintenance release. v1.8.1-rc.1 is an opt-in testing candidate with dependency security updates. Its soak begins when published; it is not v1.8 GA.</Callout>
+<Callout type="warn">**Current release status:** v1.8.0 is the latest stable release. v1.8.1-rc.1 is an opt-in testing candidate with dependency security updates, and v1.8.1 GA is planned after its soak. [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+
+## v1.8.0 Highlights - December 7, 2026
+
+Consolidates the `1.8.0-rc.1` … `1.8.0-rc.18` prereleases into one GA release. The main themes: a SQLite store with a one-time JSON import, a `drydock.yml` config file with live editors, an approval queue, group policies and release-family maturity, fleet bulk actions with bounded concurrency, an Images page, scoped API keys and TOTP two-factor login, and a long run of registry credential, anonymous-access and image-label hardening. Back up the store before upgrading from v1.7: downgrading means restoring the pre-upgrade snapshot. Users already on `1.8.0-rc.18` receive no additional runtime changes.
+
+1.8.0 ships rc.18 unchanged, and rc.18 carries `ws` 8.21.3, which is affected by GHSA-37g9-w4hg-h9qr. An unauthenticated client can crash the process through `/api/portwing/ws`. Until you're on 1.8.1, set `DD_EXPERIMENTAL_PORTWING=false` to stop Drydock from mounting that endpoint; Portwing edge agents can't connect while it's off. See
+[CHANGELOG.md](https://github.com/CodesWhat/drydock/blob/v1.8.0/CHANGELOG.md#180---2026-12-07)
+for the full release notes.
 
 ## v1.8.1-rc.1 Highlights - December 6, 2026
 
