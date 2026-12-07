@@ -389,7 +389,7 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.9.0-rc.6",
+    version: "v1.9.0-rc.7",
     title: "Policy depth & Ecosystem (RC, testing only)",
     emoji: "\u{1F9ED}",
     status: "next",
