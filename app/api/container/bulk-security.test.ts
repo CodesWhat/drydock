@@ -566,7 +566,7 @@ describe('api/container/bulk-security', () => {
       );
     });
 
-    test('keeps the result when the watcher stores a first digest mid-scan without replacing the image', async () => {
+    test('discards the result when a first digest appears mid-scan, since a tag scan may describe a newer image', async () => {
       const harness = createHarness({
         containers: [
           {
@@ -594,7 +594,8 @@ describe('api/container/bulk-security', () => {
       await callScanAll(harness.handlers);
       await waitForCycleComplete(harness.deps);
 
-      expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(1);
+      expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
+      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
     });
 
     test('emits security alert when summary.critical > 0', async () => {

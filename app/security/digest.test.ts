@@ -49,8 +49,18 @@ describe('runningImageReplaced', () => {
   });
 
   test('ignores digest changes while the image id is unchanged', () => {
-    expect(runningImageReplaced(ref('a', undefined), ref('a', 'sha256:first'))).toBe(false);
     expect(runningImageReplaced(ref('a', 'sha256:index'), ref('a', 'sha256:platform'))).toBe(false);
+  });
+
+  test('treats a digest that appears mid-scan as a replacement even with the same image id', () => {
+    expect(runningImageReplaced(ref('a', undefined), ref('a', 'sha256:first'))).toBe(true);
+    expect(runningImageReplaced(ref(undefined, undefined), ref(undefined, 'sha256:first'))).toBe(
+      true,
+    );
+  });
+
+  test('keeps a scan that started without a digest when none appeared', () => {
+    expect(runningImageReplaced(ref('a', undefined), ref('a', undefined))).toBe(false);
   });
 
   test('falls back to the digest when an image id is missing', () => {
