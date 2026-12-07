@@ -997,7 +997,7 @@ describe('ws-upgrade-utils', () => {
       }
     });
 
-    test('a sweep stops at the first live entry', () => {
+    test('a sweep keeps a live entry that sits ahead of an expired one after the clock moves back', () => {
       vi.useFakeTimers();
       const limiter = createFixedWindowRateLimiter({
         windowMs: 100,
@@ -1007,19 +1007,17 @@ describe('ws-upgrade-utils', () => {
         sweepEvery: 999_999,
       });
       try {
-        // Windows are inserted in resetAt order, so the sweep can stop at the
-        // first live one. Winding the clock back breaks that order on purpose:
-        // the live 'a' sits ahead of the expired 'b', and the sweep never
-        // reaches 'b'.
+        // Winding the clock back puts the live 'a' ahead of the expired 'b' in
+        // insertion order. The sweep still has to reach 'b' and must not evict 'a'.
         vi.setSystemTime(10_000);
         expect(limiter.consume('a')).toBe(true);
         vi.setSystemTime(0);
         expect(limiter.consume('b')).toBe(true);
         vi.setSystemTime(200);
-        // Table full: the sweep stops at live 'a', so the oldest entry ('a')
-        // is dropped to make room instead of the expired 'b'.
+        // Table full: the sweep drops expired 'b' to make room, so live 'a'
+        // keeps its counter and stays limited.
         expect(limiter.consume('c')).toBe(true);
-        expect(limiter.consume('a')).toBe(true);
+        expect(limiter.consume('a')).toBe(false);
       } finally {
         limiter.destroy();
         vi.useRealTimers();

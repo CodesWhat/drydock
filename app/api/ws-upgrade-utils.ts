@@ -335,14 +335,14 @@ export function createFixedWindowRateLimiter(options: {
   const counters = new Map<string, { count: number; resetAt: number }>();
   let consumeCount = 0;
 
-  // A window is only ever inserted at the end with resetAt = now + windowMs,
-  // so the map is in resetAt order and the sweep can stop at the first live one.
+  // Full sweep: Date.now() can move backwards, so insertion order is not
+  // guaranteed to be resetAt order and a live window may sit ahead of an
+  // expired one. Never stop early.
   function evictExpired(now: number): void {
     for (const [entryKey, entry] of counters) {
-      if (now < entry.resetAt) {
-        return;
+      if (now >= entry.resetAt) {
+        counters.delete(entryKey);
       }
-      counters.delete(entryKey);
     }
   }
 
