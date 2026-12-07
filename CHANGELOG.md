@@ -24,6 +24,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - A cancelled Compose update no longer makes its dependents fail with "No compose updates were applied"; the cancel is treated as a cancel.
 - A security scan is only discarded as stale when the running image id changed. A first digest stored mid-scan, or an index digest normalized to its platform digest, no longer throws the result away.
 - Config migration keeps a WUD GitHub Actions owner and repo paired within one Compose service (or one `.env` file) and trigger name, so two services with a trigger of the same name no longer overwrite each other's owner.
+- Config migration keeps a YAML anchor as an empty map when it moves the last GitHub Actions option out of it, so a later `<<: *anchor` merge stays valid Compose, and removing a merged-away option no longer joins the previous line in a CRLF file. The migration warning for a WUD include list that names one category now states the defaults for the other: action triggers use `AUTO=oninclude` and notification triggers use `AUTO=true`.
 - The SSE per-IP connection limit and the WebSocket upgrade limits for log streams and Portwing agents bucket IPv6 clients by their /56 prefix, so rotating addresses inside one allocation no longer gets a fresh budget for each address.
 - Auto-rollback leaves the current container in place if Docker cannot resolve the backup tag to a local image ID.
 - The Docker watcher remembers the original backup tag after an ID-pinned rollback when the restored image has no repository digest.
