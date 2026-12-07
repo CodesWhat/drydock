@@ -3,6 +3,7 @@ import semver from 'semver';
 import logger from '../../log/index.js';
 import { getGhcrTokenFallback } from '../../registries/ghcr-token-fallback.js';
 import { withRetry } from '../../registries/http-retry.js';
+import { withOutboundProxyFor } from '../../registries/proxy.js';
 import { getErrorStatusCode } from '../../util/error.js';
 import type { FetchByTagOptions, ReleaseNotes, ReleaseNotesProviderClient } from '../types.js';
 
@@ -227,13 +228,16 @@ class GithubProvider implements ReleaseNotesProviderClient {
         const envelope = await withRetry<UnknownRecord>(
           () =>
             axios
-              .get(endpoint, {
-                headers: {
-                  Accept: 'application/vnd.github+json',
-                  ...(effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {}),
-                },
-                timeout: 10_000,
-              })
+              .get(
+                endpoint,
+                withOutboundProxyFor(endpoint, {
+                  headers: {
+                    Accept: 'application/vnd.github+json',
+                    ...(effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {}),
+                  },
+                  timeout: 10_000,
+                }),
+              )
               .then((r) => ({
                 status: r.status,
                 headers: r.headers as Record<string, string | undefined>,
@@ -332,13 +336,16 @@ class GithubProvider implements ReleaseNotesProviderClient {
         const envelope = await withRetry<unknown>(
           () =>
             axios
-              .get(listEndpoint, {
-                headers: {
-                  Accept: 'application/vnd.github+json',
-                  ...(effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {}),
-                },
-                timeout: 10_000,
-              })
+              .get(
+                listEndpoint,
+                withOutboundProxyFor(listEndpoint, {
+                  headers: {
+                    Accept: 'application/vnd.github+json',
+                    ...(effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {}),
+                  },
+                  timeout: 10_000,
+                }),
+              )
               .then((r) => ({
                 status: r.status,
                 headers: r.headers as Record<string, string | undefined>,

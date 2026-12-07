@@ -119,7 +119,13 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
 
   async requestPrivateEcrAuthToken(cacheKey = this.getPrivateEcrAuthTokenCacheKey()) {
     const { accesskeyid, region, secretaccesskey } = this.configuration;
-    const httpsAgent = this.withTlsRequestOptions({}).httpsAgent;
+    // The AWS SDK does not read proxy variables, so hand it the same tunnelling
+    // agent the registry's own requests use (undefined when no proxy applies).
+    const ecrSuffix = region?.startsWith('cn-') ? 'amazonaws.com.cn' : 'amazonaws.com';
+    const httpsAgent = this.applyOutboundProxy({
+      url: `https://api.ecr.${region}.${ecrSuffix}`,
+      ...this.withTlsRequestOptions({}),
+    }).httpsAgent;
     const requestHandler = httpsAgent ? new NodeHttpHandler({ httpsAgent }) : undefined;
     const ecr = new ECRClient({
       credentials: {

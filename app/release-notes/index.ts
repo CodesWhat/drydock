@@ -2,6 +2,7 @@ import axios from 'axios';
 import { ddEnvVars } from '../configuration/index.js';
 import logger from '../log/index.js';
 import type { Container, ContainerReleaseNotes } from '../model/container.js';
+import { withOutboundProxyFor } from '../registries/proxy.js';
 import { getErrorMessage } from '../util/error.js';
 import GithubProvider from './providers/GithubProvider.js';
 import type { ReleaseNotes, ReleaseNotesProviderClient } from './types.js';
@@ -189,7 +190,10 @@ async function lookupSourceRepoFromDockerHubTagMetadata(imageName: string, tag: 
   };
 
   try {
-    const tagResponse = await axios.get(tagMetadataUrl, requestOptions);
+    const tagResponse = await axios.get(
+      tagMetadataUrl,
+      withOutboundProxyFor(tagMetadataUrl, requestOptions),
+    );
     const sourceRepoCandidate = normalizeSourceRepo(getSourceRepoFromHubPayload(tagResponse?.data));
     if (sourceRepoCandidate) {
       return sourceRepoCandidate;
@@ -199,9 +203,10 @@ async function lookupSourceRepoFromDockerHubTagMetadata(imageName: string, tag: 
   }
 
   try {
+    const repositoryUrl = `https://hub.docker.com/v2/repositories/${imageName}`;
     const repositoryResponse = await axios.get(
-      `https://hub.docker.com/v2/repositories/${imageName}`,
-      requestOptions,
+      repositoryUrl,
+      withOutboundProxyFor(repositoryUrl, requestOptions),
     );
     return normalizeSourceRepo(getSourceRepoFromHubPayload(repositoryResponse?.data));
   } catch (error: unknown) {

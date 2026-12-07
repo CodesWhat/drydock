@@ -91,7 +91,7 @@ Registry TLS settings apply end to end. `DD_REGISTRY_*_CAFILE`, `_CLIENTCERT`, `
 
 ## Outbound proxy
 
-Registry traffic can go through an HTTP or HTTPS forward proxy. This covers tag-list and manifest requests, Bearer token exchange, and the Docker Hub and GHCR publish-date lookups. HTTPS registries are reached through an HTTP `CONNECT` tunnel, so authenticating proxies work, and the registry's `CAFILE`, `CLIENTCERT`, `CLIENTKEY` and `INSECURE` settings still apply inside the tunnel.
+Registry traffic can go through an HTTP or HTTPS forward proxy. This covers tag-list and manifest requests, Bearer token exchange, the Docker Hub and GHCR publish-date lookups, the Amazon ECR token request, and release-note lookups (GitHub releases and the Docker Hub source-repository lookup). HTTPS registries are reached through an HTTP `CONNECT` tunnel, so authenticating proxies work, and the registry's `CAFILE`, `CLIENTCERT`, `CLIENTKEY` and `INSECURE` settings still apply inside the tunnel.
 
 Set a proxy for one registry with `DD_REGISTRY_{type}_{name}_PROXY`, or for all registry traffic with environment variables:
 
@@ -102,7 +102,7 @@ Set a proxy for one registry with `DD_REGISTRY_{type}_{name}_PROXY`, or for all 
 | `DD_HTTP_PROXY` | Proxy for plain `http://` registries. Falls back to `HTTP_PROXY` / `http_proxy`. |
 | `DD_NO_PROXY` | Comma-separated hosts that bypass the proxy. Falls back to `NO_PROXY` / `no_proxy`. |
 
-`DD_NO_PROXY` entries match the host and its subdomains (`example.com` and `.example.com` both match `registry.example.com`), `host:port` pins a port, and `*` disables proxying. It applies to the per-registry `PROXY` too. CIDR ranges are not supported.
+`DD_NO_PROXY` entries match the host and its subdomains (`example.com` and `.example.com` both match `registry.example.com`), `host:port` pins a port, and `*` disables proxying. An IPv4 or IPv6 CIDR range such as `10.0.0.0/8` or `fd00::/8` matches registries addressed by IP literal; hostnames are never resolved for matching. It applies to the per-registry `PROXY` too.
 
 ```yaml
 services:
@@ -114,7 +114,7 @@ services:
       - DD_REGISTRY_CUSTOM_PRIVATE_PROXY=http://svc:${PROXY_PASSWORD}@proxy.internal:3128
 ```
 
-Credentials in a proxy URL are masked as `[REDACTED]` in the registration log and in the API configuration output, and error messages never include them. URL-encode special characters in the username or password (`@` becomes `%40`). The proxy settings apply to registry traffic only. Amazon ECR's token request uses the AWS SDK and is not routed through the proxy.
+Credentials in a proxy URL are masked as `[REDACTED]` in the registration log and in the API configuration output, and error messages never include them. URL-encode special characters in the username or password (`@` becomes `%40`). The same proxy settings apply to Amazon ECR's token request through the AWS SDK and to release-note lookups against GitHub and Docker Hub.
 
 ## Automatic Bearer token exchange
 

@@ -327,6 +327,45 @@ test('fetchPrivateEcrAuthToken should pass custom TLS settings to the AWS SDK tr
   );
 });
 
+test('fetchPrivateEcrAuthToken should route the AWS SDK through the outbound proxy', async () => {
+  vi.stubEnv('DD_HTTPS_PROXY', 'http://proxy.internal:3128');
+  try {
+    const ecrPrivate = new Ecr();
+    ecrPrivate.configuration = {
+      accesskeyid: 'accesskeyid',
+      secretaccesskey: 'secretaccesskey',
+      region: 'eu-west-1',
+    };
+
+    await expect(ecrPrivate.fetchPrivateEcrAuthToken()).resolves.toBe('QVdTOnh4eHg=');
+
+    expect(mockNodeHttpHandler).toHaveBeenCalledWith({
+      httpsAgent: expect.objectContaining({ proxyUrl: expect.any(URL) }),
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test('fetchPrivateEcrAuthToken should skip the proxy when NO_PROXY matches the ECR endpoint (china region)', async () => {
+  vi.stubEnv('DD_HTTPS_PROXY', 'http://proxy.internal:3128');
+  vi.stubEnv('DD_NO_PROXY', 'api.ecr.cn-north-1.amazonaws.com.cn');
+  try {
+    const ecrPrivate = new Ecr();
+    ecrPrivate.configuration = {
+      accesskeyid: 'accesskeyid',
+      secretaccesskey: 'secretaccesskey',
+      region: 'cn-north-1',
+    };
+
+    await expect(ecrPrivate.fetchPrivateEcrAuthToken()).resolves.toBe('QVdTOnh4eHg=');
+
+    expect(mockNodeHttpHandler).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 test('fetchPrivateEcrAuthToken should reuse cached private tokens before the refresh window', async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
