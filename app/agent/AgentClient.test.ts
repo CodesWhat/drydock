@@ -6167,6 +6167,27 @@ describe('AgentClient', () => {
       expect(result).toBe(reports);
     });
 
+    test('keeps superseded reports in the prune list but does not ingest them', async () => {
+      const reports = [{ container: { id: 'c1' }, superseded: true }, { container: { id: 'c2' } }];
+      axios.post.mockResolvedValue({ data: reports });
+      storeContainer.getContainer.mockReturnValue(undefined);
+      storeContainer.insertContainer.mockImplementation((c) => ({ ...c, updateAvailable: false }));
+      storeContainer.getContainers.mockReturnValue([]);
+      const pruneSpy = vi.spyOn(client as any, 'pruneOldContainers');
+
+      const result = await client.watch('docker', 'local');
+
+      expect(result).toBe(reports);
+      expect(pruneSpy).toHaveBeenCalledWith(
+        [expect.objectContaining({ id: 'c1' }), expect.objectContaining({ id: 'c2' })],
+        'local',
+      );
+      expect(storeContainer.insertContainer).toHaveBeenCalledTimes(1);
+      expect(storeContainer.insertContainer).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'c2' }),
+      );
+    });
+
     test('should throw on failure', async () => {
       axios.post.mockRejectedValue(new Error('watch failed'));
       await expect(client.watch('docker', 'local')).rejects.toThrow('watch failed');
