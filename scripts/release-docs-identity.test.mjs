@@ -262,6 +262,31 @@ test('historical rc.10 notes preserve its post-promotion fixes', () => {
   }
 });
 
+test('v1.8.0 GA is the stable identity while v1.8.1-rc.1 stays the prerelease', () => {
+  const siteConfig = read('apps/web/src/lib/site-config.ts');
+  const siteContent = read('apps/web/src/lib/site-content.ts');
+  const updates = read('content/docs/current/updates/index.mdx');
+  const quickstart = read('content/docs/current/quickstart/index.mdx');
+  const readme = read('README.md');
+  const changelog = read('CHANGELOG.md');
+
+  assert.match(siteConfig, /stableVersion: "1\.8\.0"/u);
+  assert.match(siteConfig, new RegExp(`version: "${escapeRegExp(RC_VERSION)}"`, 'u'));
+  assert.match(
+    siteContent,
+    /version: "v1\.8\.0",[\s\S]{0,500}?status: "released",[\s\S]{0,100}?border-emerald-500/u,
+  );
+  assert.ok(updates.includes('## v1.8.0 Highlights - December 7, 2026'));
+  assert.ok(updates.includes('GHSA-37g9-w4hg-h9qr'));
+  assert.ok(updates.includes('`DD_EXPERIMENTAL_PORTWING=false`'));
+  assert.ok(quickstart.includes('| `1.8.0` | Immutable exact GA release'));
+  assert.ok(readme.includes('**Stable release: [v1.8.0]'));
+  assert.ok(changelog.includes('## [1.8.0] - 2026-12-07'));
+  assert.ok(
+    changelog.includes('[1.8.0]: https://github.com/CodesWhat/drydock/compare/v1.7.0...v1.8.0'),
+  );
+});
+
 test('stable 1.6 and retained 1.7 docs remain available when current advances to 1.8', () => {
   const siteContent = read('apps/web/src/lib/site-content.ts');
   const docsVersions = read('apps/web/scripts/docs-versions.mjs');
@@ -672,6 +697,12 @@ test('v1.6 fail-closed upgrade docs preserve public auth routes and health seman
 test('security policy distinguishes stable and prerelease support', () => {
   const security = read('SECURITY.md');
 
+  assert.ok(
+    security.includes('| Latest stable release (v1.8.0, GA 2026-12-07) | :white_check_mark: |'),
+  );
+  assert.ok(
+    security.includes('| Previous stable release (v1.7.1, GA 2026-11-11) | :white_check_mark: |'),
+  );
   assert.match(security, /Latest stable release/u);
   assert.match(security, /Latest v1\.8 release candidate/u);
   assert.match(security, /Older release candidates are not patched/u);

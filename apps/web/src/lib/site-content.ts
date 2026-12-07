@@ -347,6 +347,20 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
+    version: "v1.8.0",
+    title: "Fleet Management & Live Config (GA 2026-12-07)",
+    emoji: "\u{1F680}",
+    status: "released",
+    dotColor:
+      "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
+    items: [
+      "SQLite store with one-time JSON import",
+      "Approval queue and bulk decisions",
+      "drydock.yml configuration with live editors",
+      "Scoped API keys and TOTP two-factor login",
+    ],
+  },
+  {
     version: "v1.8.1-rc.1",
     title: "Fleet Management & SQLite (RC, testing only)",
     emoji: "\u{2699}️",

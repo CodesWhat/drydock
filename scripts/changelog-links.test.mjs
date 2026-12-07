@@ -58,6 +58,7 @@ test('v1.7 RC and prior releases have a complete chronological comparison-link c
   const expected = new Map([
     ['Unreleased', `${repositoryUrl}/compare/v1.8.1-rc.1...HEAD`],
     ['1.8.1-rc.1', `${repositoryUrl}/compare/v1.8.0-rc.18...v1.8.1-rc.1`],
+    ['1.8.0', `${repositoryUrl}/compare/v1.7.0...v1.8.0`],
     ['1.8.0-rc.17', `${repositoryUrl}/compare/v1.8.0-rc.16...v1.8.0-rc.17`],
     ['1.8.0-rc.16', `${repositoryUrl}/compare/v1.8.0-rc.15...v1.8.0-rc.16`],
     ['1.8.0-rc.15', `${repositoryUrl}/compare/v1.8.0-rc.14...v1.8.0-rc.15`],
@@ -131,6 +132,31 @@ test('v1.7 RC and prior releases have a complete chronological comparison-link c
 
   for (const [label, expectedUrl] of expected) {
     assert.equal(definitions.get(label), expectedUrl, `incorrect or missing [${label}] link`);
+  }
+});
+
+test('real changelog exposes nonempty v1.8.0 GA release notes', () => {
+  const entry = extractChangelogEntry(changelog, 'v1.8.0');
+
+  assert.match(entry, /^## \[1\.8\.0\] - \d{4}-\d{2}-\d{2}$/mu);
+  assert.match(entry, /Consolidates the `1\.8\.0-rc\.1` … `1\.8\.0-rc\.18` prereleases\./u);
+  for (const heading of ['Added', 'Changed', 'Fixed', 'Removed', 'Security']) {
+    assert.match(entry, new RegExp(`^### ${heading}$`, 'mu'));
+  }
+  // The rc sections stay below the GA entry as history; the entry must stop before them.
+  assert.doesNotMatch(entry, /^## \[1\.8\.0-rc\.18\]/mu);
+  assert.match(changelog, /^## \[1\.8\.0-rc\.18\]/mu);
+
+  for (const marker of [
+    'SQLite changes the on-disk store',
+    'GHSA-37g9-w4hg-h9qr',
+    '`DD_EXPERIMENTAL_PORTWING=false`',
+    '**SQLite store.**',
+    '**Approval queue.**',
+    '**BREAKING: MQTT state topics',
+    'Credentials stay with their registry',
+  ]) {
+    assert.ok(entry.includes(marker), `v1.8.0 GA notes must include: ${marker}`);
   }
 });
 

@@ -6,7 +6,7 @@ description: "Deploy Drydock with Docker using a socket proxy or direct mount."
 import { Callout } from 'fumadocs-ui/components/callout';
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
-<Callout type="warn">**v1.8.1-rc.1 is an opt-in test build.** These versioned examples pin that RC. For production, use the latest stable release (v1.7.1) and its [v1.7 docs](/docs/v1.7/quickstart). Stop Drydock and back up the complete store directory before upgrading: first startup imports JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot and cannot carry back changes made only in SQLite. See [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json).</Callout>
+<Callout type="warn">**v1.8.1-rc.1 is an opt-in test build.** These versioned examples pin that RC. For a stable deployment, pin the latest stable release (v1.8.0), `codeswhat/drydock:1.8.0`, and set `DD_EXPERIMENTAL_PORTWING=false` until 1.8.1 ships. 1.8.0 carries a pre-auth crash in the Portwing endpoint (GHSA-37g9-w4hg-h9qr), and Portwing edge agents can't connect while that variable is set. v1.7 users can stay on the [v1.7 docs](/docs/v1.7/quickstart). Stop Drydock and back up the complete store directory before upgrading: first startup imports JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot and cannot carry back changes made only in SQLite. See [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json).</Callout>
 
 ## Run the Docker image
 
@@ -114,15 +114,17 @@ Release tags use the same channel names in every registry:
 | `1.8-rc` | Rolling release-candidate channel; moves to the newest `1.8.1-rc.N` |
 | `1.7.0-rc.24` | Final 1.7.0 candidate, promoted to the 1.7.0 GA on 2026-10-19 |
 | `1.7-rc` | Separate rolling 1.7 candidate channel |
-| `1.7.1` | Immutable exact GA release, promoted unchanged from `1.7.1-rc.7`; best for reproducible deployments |
+| `1.8.0` | Immutable exact GA release, promoted unchanged from `1.8.0-rc.18`; best for reproducible deployments |
+| `1.8` | Rolling stable minor channel for the current stable line; resolves to `1.8.0`; published only for GA releases |
+| `1.7.1` | Immutable exact GA release, promoted unchanged from `1.7.1-rc.7`; final release of the previous stable line |
 | `1.7.0` | Earlier immutable GA release, superseded by the 1.7.1 security maintenance release |
-| `1.7` | Rolling stable minor channel for the current stable line; resolves to `1.7.1`; published only for GA releases |
+| `1.7` | Rolling channel for the previous stable line; resolves to `1.7.1`; published only for GA releases |
 | `1.6.1` | Immutable exact GA release; final release of the frozen previous stable line |
 | `1.6` | Rolling channel for the frozen previous stable line; it no longer moves |
-| `1` | Rolling stable major channel; resolves to `1.7.1`; published only for GA releases |
-| `latest` | Newest GA release; resolves to `1.7.1` and never points at a prerelease |
+| `1` | Rolling stable major channel; resolves to `1.8.0`; published only for GA releases |
+| `latest` | Newest GA release; resolves to `1.8.0` and never points at a prerelease |
 
-Use the exact RC tag when reporting a regression. Use `1.8-rc` only when you intentionally want each candidate cut without editing your Compose file.
+Use the exact version tag when reporting a regression. The 1.8.0 GA image retains the `1.8.0-rc.18` build identity because promotion reuses the tested image. Use `1.8-rc` only when you intentionally want each candidate cut without editing your Compose file.
 
 <Callout type="warn">Authentication is **required by default** on fresh installs. The examples above use Basic auth with username `admin` and password `password`. See the [auth docs](/docs/configuration/authentications) for OIDC, anonymous access, and other options.</Callout>
 
