@@ -11,8 +11,11 @@ const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}
 
 const AUTH = { username: 'user', password: 'token' };
 const CURRENT_IMAGE = 'my-registry/test/app:1.2.3';
+const PINNED_IMAGE = `my-registry/test/app:sha256:${'b'.repeat(64)}`;
 const UPDATE_IMAGE = 'my-registry/test/app:2.0.0';
 const RUNNING_DIGEST = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+const BOUND_DIGEST = `sha256:${'b'.repeat(64)}`;
 
 function createContainer(overrides: Record<string, unknown> = {}) {
   return {
@@ -23,6 +26,7 @@ function createContainer(overrides: Record<string, unknown> = {}) {
       registry: { name: 'hub', url: 'my-registry' },
       name: 'test/app',
       tag: { value: '1.2.3' },
+      digest: { value: BOUND_DIGEST },
     },
     updateAvailable: true,
     result: { tag: '2.0.0' },
@@ -36,6 +40,7 @@ function createScanResult(overrides: Record<string, unknown> = {}) {
     scanner: 'trivy',
     image: CURRENT_IMAGE,
     scannedAt: '2026-03-04T12:00:00.000Z',
+    imageDigest: BOUND_DIGEST,
     status: 'passed',
     blockSeverities: [],
     blockingCount: 0,
@@ -344,7 +349,7 @@ describe('api/container/security', () => {
         bytes: 123,
       };
       const cachedSbom = createSbomResult(CURRENT_IMAGE, {
-        subjectDigest: 'sha256:abc',
+        subjectDigest: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
         documents: undefined,
         documentRefs: { 'spdx-json': documentRef },
       });
@@ -527,7 +532,7 @@ describe('api/container/security', () => {
         'Cached SBOM document is unavailable; regenerating (SBOM document checksum mismatch)',
       );
       expect(harness.deps.generateImageSbom).toHaveBeenCalledWith({
-        image: CURRENT_IMAGE,
+        image: PINNED_IMAGE,
         auth: AUTH,
         formats: ['spdx-json'],
       });
@@ -556,7 +561,9 @@ describe('api/container/security', () => {
             registry: { name: 'hub', url: 'my-registry' },
             name: 'test/app',
             tag: { value: '1.2.3' },
-            digest: { value: 'sha256:abc' },
+            digest: {
+              value: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+            },
           },
         }),
       });
@@ -565,7 +572,7 @@ describe('api/container/security', () => {
       await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
 
       expect(harness.deps.sbomStorage.writeDocument).toHaveBeenCalledWith({
-        subjectDigest: 'sha256:abc',
+        subjectDigest: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
         image: CURRENT_IMAGE,
         format: 'spdx-json',
         document: generatedSbom.documents['spdx-json'],
@@ -668,7 +675,7 @@ describe('api/container/security', () => {
         expect.objectContaining({ id: 'c1' }),
       );
       expect(harness.deps.generateImageSbom).toHaveBeenCalledWith({
-        image: CURRENT_IMAGE,
+        image: PINNED_IMAGE,
         auth: AUTH,
         formats: ['cyclonedx-json'],
       });
@@ -962,7 +969,7 @@ describe('api/container/security', () => {
 
       expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
       expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledWith({
-        image: CURRENT_IMAGE,
+        image: PINNED_IMAGE,
         auth: AUTH,
       });
       expect(harness.deps.verifyImageSignature).toHaveBeenCalledTimes(1);
@@ -1064,7 +1071,7 @@ describe('api/container/security', () => {
       const res = await callScanContainer(harness.handlers);
 
       expect(harness.deps.verifyImageSignature).toHaveBeenNthCalledWith(1, {
-        image: CURRENT_IMAGE,
+        image: PINNED_IMAGE,
         auth: AUTH,
         cosign: expect.any(Object),
       });
@@ -1113,7 +1120,7 @@ describe('api/container/security', () => {
       const res = await callScanContainer(harness.handlers);
 
       expect(harness.deps.generateImageSbom).toHaveBeenNthCalledWith(1, {
-        image: CURRENT_IMAGE,
+        image: PINNED_IMAGE,
         auth: AUTH,
         formats: ['spdx-json'],
       });
@@ -1288,7 +1295,10 @@ describe('api/container/security', () => {
             registry: { name: 'hub', url: 'my-registry' },
             name: 'test/app',
             tag: { value: '1.2.3' },
-            digest: { watch: true, value: 'sha256:abc123' },
+            digest: {
+              watch: true,
+              value: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+            },
           },
         }),
       });
@@ -1300,14 +1310,20 @@ describe('api/container/security', () => {
       expect(harness.storeContainer.updateContainer).toHaveBeenCalledWith(
         expect.objectContaining({
           security: expect.objectContaining({
-            scan: expect.objectContaining({ imageDigest: 'sha256:abc123' }),
+            scan: expect.objectContaining({
+              imageDigest:
+                'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+            }),
           }),
         }),
       );
 
       expect(harness.deps.updateDigestScanCache).toHaveBeenCalledWith(
-        'sha256:abc123',
-        expect.objectContaining({ ...scanResult, imageDigest: 'sha256:abc123' }),
+        'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+        expect.objectContaining({
+          ...scanResult,
+          imageDigest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+        }),
         '2026-03-04T11:55:00.000Z',
       );
     });
@@ -1319,7 +1335,10 @@ describe('api/container/security', () => {
             registry: { name: 'hub', url: 'my-registry' },
             name: 'test/app',
             tag: { value: '1.2.3' },
-            digest: { watch: true, value: 'sha256:abc123' },
+            digest: {
+              watch: true,
+              value: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+            },
           },
         }),
       });
@@ -1330,8 +1349,11 @@ describe('api/container/security', () => {
       await callScanContainer(harness.handlers);
 
       expect(harness.deps.updateDigestScanCache).toHaveBeenCalledWith(
-        'sha256:abc123',
-        expect.objectContaining({ ...scanResult, imageDigest: 'sha256:abc123' }),
+        'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+        expect.objectContaining({
+          ...scanResult,
+          imageDigest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+        }),
         '',
       );
     });
@@ -1361,7 +1383,10 @@ describe('api/container/security', () => {
             registry: { name: 'hub', url: 'my-registry' },
             name: 'test/app',
             tag: { value: '1.2.3' },
-            digest: { watch: true, value: 'sha256:abc123' },
+            digest: {
+              watch: true,
+              value: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+            },
           },
         }),
       });
@@ -1382,7 +1407,10 @@ describe('api/container/security', () => {
               registry: { name: 'hub', url: 'my-registry' },
               name: 'test/app',
               tag: { value: '1.2.3' },
-              digest: { watch: true, value: 'sha256:abc123' },
+              digest: {
+                watch: true,
+                value: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+              },
             },
           }),
           securityConfiguration: {
@@ -1407,7 +1435,10 @@ describe('api/container/security', () => {
   describe('concurrent write-back safety', () => {
     test('does not revert a concurrent watcher update detected while the scan was in flight', async () => {
       const initialContainer = createContainer({
-        result: { tag: 'a', digest: 'sha256:AAA' },
+        result: {
+          tag: 'a',
+          digest: 'sha256:cb1ad2119d8fafb69566510ee712661f9f14b83385006ef92aec47f523a38358',
+        },
         updateDetectedAt: 'T0',
       });
       const harness = createHarness({ container: initialContainer });
@@ -1431,7 +1462,10 @@ describe('api/container/security', () => {
       // was still in flight.
       const liveRecord = {
         ...initialContainer,
-        result: { tag: 'b', digest: 'sha256:BBB' },
+        result: {
+          tag: 'b',
+          digest: 'sha256:dcdb704109a454784b81229d2b05f368692e758bfa33cb61d04c1b93791b0273',
+        },
         updateDetectedAt: 'T1',
       };
       harness.storeContainer.getContainerRaw.mockReturnValue(liveRecord);
@@ -1442,7 +1476,10 @@ describe('api/container/security', () => {
 
       expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(1);
       const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
-      expect(persisted.result).toEqual({ tag: 'b', digest: 'sha256:BBB' });
+      expect(persisted.result).toEqual({
+        tag: 'b',
+        digest: 'sha256:dcdb704109a454784b81229d2b05f368692e758bfa33cb61d04c1b93791b0273',
+      });
       expect(persisted.updateDetectedAt).toBe('T1');
       expect(persisted.security.scan).toEqual(scan);
       expect(res.status).toHaveBeenCalledWith(200);
@@ -1455,7 +1492,10 @@ describe('api/container/security', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
-          digest: { watch: true, value: 'sha256:old' },
+          digest: {
+            watch: true,
+            value: 'sha256:cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4',
+          },
         },
       });
       const harness = createHarness({ container: initialContainer });
@@ -1465,7 +1505,10 @@ describe('api/container/security', () => {
           image: {
             ...initialContainer.image,
             id: 'img-new',
-            digest: { watch: true, value: 'sha256:new' },
+            digest: {
+              watch: true,
+              value: 'sha256:11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437',
+            },
           },
         });
         return createScanResult({
@@ -1489,14 +1532,23 @@ describe('api/container/security', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
-          digest: { watch: true, value: 'sha256:index' },
+          digest: {
+            watch: true,
+            value: 'sha256:1bc04b5291c26a46d918139138b992d2de976d6851d0893b0476b85bfbdfc6e6',
+          },
         },
       });
       const harness = createHarness({ container: initialContainer });
       harness.deps.scanImageForVulnerabilities.mockImplementationOnce(async () => {
         harness.storeContainer.getContainerRaw.mockReturnValue({
           ...initialContainer,
-          image: { ...initialContainer.image, digest: { watch: true, value: 'sha256:platform' } },
+          image: {
+            ...initialContainer.image,
+            digest: {
+              watch: true,
+              value: 'sha256:d294fcce0cc88587843099d85dd805aeef1b09a63b0db1dd3e4dc62a343c1db5',
+            },
+          },
         });
         return createScanResult();
       });
@@ -1505,6 +1557,38 @@ describe('api/container/security', () => {
 
       const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
       expect(persisted.security.scan).toBeDefined();
+    });
+
+    test('discards a tag-resolved current-image scan that cannot be bound to the running image', async () => {
+      const initialContainer = createContainer({
+        image: {
+          id: 'img-same',
+          registry: { name: 'hub', url: 'my-registry' },
+          name: 'test/app',
+          tag: { value: '1.2.3' },
+          digest: { watch: true, value: '1.2.3' },
+        },
+      });
+      const harness = createHarness({ container: initialContainer });
+      harness.storeContainer.getContainerRaw.mockReturnValue({ ...initialContainer });
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({
+          status: 'blocked',
+          summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 3 },
+          imageDigest: undefined,
+        }),
+      );
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledWith({
+        image: CURRENT_IMAGE,
+        auth: AUTH,
+      });
+      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+      expect(harness.deps.updateDigestScanCache).not.toHaveBeenCalled();
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+      expect(persisted.security.scan).toBeUndefined();
     });
 
     test('discards the current-image scan when a first digest appears mid-scan, since a tag scan may describe a newer image', async () => {
@@ -1521,7 +1605,13 @@ describe('api/container/security', () => {
       harness.deps.scanImageForVulnerabilities.mockImplementationOnce(async () => {
         harness.storeContainer.getContainerRaw.mockReturnValue({
           ...initialContainer,
-          image: { ...initialContainer.image, digest: { watch: true, value: 'sha256:first' } },
+          image: {
+            ...initialContainer.image,
+            digest: {
+              watch: true,
+              value: 'sha256:a7937b64b8caa58f03721bb6bacf5c78cb235febe0e70b1b84cd99541461a08e',
+            },
+          },
         });
         return createScanResult({
           status: 'blocked',
@@ -1543,7 +1633,10 @@ describe('api/container/security', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
-          digest: { watch: true, value: 'sha256:old' },
+          digest: {
+            watch: true,
+            value: 'sha256:cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4',
+          },
         },
         updateAvailable: false,
         security: { scan: previousScan },
@@ -1567,7 +1660,13 @@ describe('api/container/security', () => {
         // the slower SBOM step for the old image is still running.
         harness.storeContainer.getContainerRaw.mockReturnValue({
           ...initialContainer,
-          image: { ...initialContainer.image, digest: { watch: true, value: 'sha256:new' } },
+          image: {
+            ...initialContainer.image,
+            digest: {
+              watch: true,
+              value: 'sha256:11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437',
+            },
+          },
         });
         return createSbomResult(CURRENT_IMAGE);
       });
@@ -1588,7 +1687,10 @@ describe('api/container/security', () => {
       // unchanged would attach the old candidate's CVEs and signature to the
       // new pending update.
       const initialContainer = createContainer({
-        result: { tag: '2.0.0', digest: 'sha256:AAA' },
+        result: {
+          tag: '2.0.0',
+          digest: 'sha256:cb1ad2119d8fafb69566510ee712661f9f14b83385006ef92aec47f523a38358',
+        },
         updateDetectedAt: 'T0',
       });
       const harness = createHarness({
@@ -1622,7 +1724,10 @@ describe('api/container/security', () => {
 
       harness.storeContainer.getContainerRaw.mockReturnValue({
         ...initialContainer,
-        result: { tag: '2.1.0', digest: 'sha256:BBB' },
+        result: {
+          tag: '2.1.0',
+          digest: 'sha256:dcdb704109a454784b81229d2b05f368692e758bfa33cb61d04c1b93791b0273',
+        },
         updateDetectedAt: 'T1',
       });
 
@@ -1631,7 +1736,10 @@ describe('api/container/security', () => {
 
       expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(1);
       const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
-      expect(persisted.result).toEqual({ tag: '2.1.0', digest: 'sha256:BBB' });
+      expect(persisted.result).toEqual({
+        tag: '2.1.0',
+        digest: 'sha256:dcdb704109a454784b81229d2b05f368692e758bfa33cb61d04c1b93791b0273',
+      });
       expect(persisted.security.updateScan).toBeUndefined();
       expect(persisted.security.updateSignature).toBeUndefined();
       expect(persisted.security.updateSbom).toBeUndefined();
@@ -1643,7 +1751,10 @@ describe('api/container/security', () => {
 
     test('keeps update-image results when the candidate is unchanged at write-back', async () => {
       const initialContainer = createContainer({
-        result: { tag: '2.0.0', digest: 'sha256:AAA' },
+        result: {
+          tag: '2.0.0',
+          digest: 'sha256:cb1ad2119d8fafb69566510ee712661f9f14b83385006ef92aec47f523a38358',
+        },
       });
       const harness = createHarness({ container: initialContainer });
 
@@ -1657,7 +1768,10 @@ describe('api/container/security', () => {
       await callScanContainer(harness.handlers);
 
       const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
-      expect(persisted.security.updateScan).toEqual(updateScan);
+      expect(persisted.security.updateScan).toEqual({
+        ...updateScan,
+        imageDigest: expect.any(String),
+      });
     });
 
     test('scans the running image pinned by its immutable digest', async () => {
@@ -1693,7 +1807,7 @@ describe('api/container/security', () => {
       const harness = createHarness({ container: initialContainer });
       harness.deps.scanImageForVulnerabilities
         .mockResolvedValueOnce(createScanResult({ image: CURRENT_IMAGE }))
-        .mockResolvedValueOnce(createScanResult({ image: UPDATE_IMAGE }));
+        .mockResolvedValueOnce(createScanResult({ image: UPDATE_IMAGE, imageDigest: undefined }));
       harness.storeContainer.getContainerRaw.mockReturnValue({ ...initialContainer });
 
       await callScanContainer(harness.handlers);
@@ -1830,7 +1944,7 @@ describe('per-container cosign trust policy on demand', () => {
     expect(harness.resolveCosignPolicy).toHaveBeenCalledWith(harness.container);
     expect(harness.deps.verifyImageSignature).toHaveBeenCalledTimes(2);
     expect(harness.deps.verifyImageSignature).toHaveBeenNthCalledWith(1, {
-      image: CURRENT_IMAGE,
+      image: PINNED_IMAGE,
       auth: AUTH,
       cosign: material,
     });
@@ -1899,7 +2013,7 @@ describe('per-container cosign trust policy on demand', () => {
     expect(persisted.security.signature).toMatchObject({
       status: 'error',
       error: 'bad label',
-      image: CURRENT_IMAGE,
+      image: PINNED_IMAGE,
     });
     expect(persisted.security.updateSignature).toMatchObject({
       status: 'error',

@@ -11,6 +11,8 @@ import { createBulkSecurityHandlers, MAX_CONCURRENT_BULK_SCANS } from './bulk-se
 
 const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+const BOUND_DIGEST = `sha256:${'b'.repeat(64)}`;
+
 function createContainer(overrides: Record<string, unknown> = {}) {
   return {
     id: 'c1',
@@ -20,10 +22,20 @@ function createContainer(overrides: Record<string, unknown> = {}) {
       registry: { name: 'hub', url: 'my-registry' },
       name: 'test/app',
       tag: { value: '1.2.3' },
+      digest: { value: BOUND_DIGEST },
     },
     updateAvailable: false,
     security: {},
     ...overrides,
+  };
+}
+
+function tagOnlyImage(digest?: Record<string, unknown>) {
+  return {
+    registry: { name: 'hub', url: 'my-registry' },
+    name: 'test/app',
+    tag: { value: '1.2.3' },
+    ...(digest ? { digest } : {}),
   };
 }
 
@@ -535,7 +547,10 @@ describe('api/container/bulk-security', () => {
               registry: { name: 'hub', url: 'my-registry' },
               name: 'test/app',
               tag: { value: '1.2.3' },
-              digest: { watch: true, value: 'sha256:old' },
+              digest: {
+                watch: true,
+                value: 'sha256:cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4',
+              },
             },
           },
         ],
@@ -545,7 +560,14 @@ describe('api/container/bulk-security', () => {
         const moved = harness.storeContainer.getContainerRaw('c1') as any;
         harness.storeContainer.getContainerRaw.mockReturnValue({
           ...moved,
-          image: { ...moved.image, id: 'img-new', digest: { watch: true, value: 'sha256:new' } },
+          image: {
+            ...moved.image,
+            id: 'img-new',
+            digest: {
+              watch: true,
+              value: 'sha256:11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437',
+            },
+          },
         });
         return createScanResult({
           status: 'blocked',
@@ -586,7 +608,13 @@ describe('api/container/bulk-security', () => {
         const moved = harness.storeContainer.getContainerRaw('c1') as any;
         harness.storeContainer.getContainerRaw.mockReturnValue({
           ...moved,
-          image: { ...moved.image, digest: { watch: true, value: 'sha256:first' } },
+          image: {
+            ...moved.image,
+            digest: {
+              watch: true,
+              value: 'sha256:a7937b64b8caa58f03721bb6bacf5c78cb235febe0e70b1b84cd99541461a08e',
+            },
+          },
         });
         return createScanResult();
       });
@@ -1082,7 +1110,7 @@ describe('api/container/bulk-security', () => {
       expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(2);
       const calls = harness.storeContainer.updateContainer.mock.calls;
       for (const [arg] of calls) {
-        expect(arg.security.scan).toEqual(scan);
+        expect(arg.security.scan).toEqual({ ...scan, imageDigest: BOUND_DIGEST });
       }
     });
 
@@ -1127,7 +1155,7 @@ describe('api/container/bulk-security', () => {
       await waitForCycleComplete(harness.deps);
 
       const [[arg]] = harness.storeContainer.updateContainer.mock.calls;
-      expect(arg.security).toEqual({ scan });
+      expect(arg.security).toEqual({ scan: { ...scan, imageDigest: BOUND_DIGEST } });
     });
 
     test('preserves existing security fields (e.g., sbom) when writing scan', async () => {
@@ -1141,7 +1169,7 @@ describe('api/container/bulk-security', () => {
       await waitForCycleComplete(harness.deps);
 
       const [[arg]] = harness.storeContainer.updateContainer.mock.calls;
-      expect(arg.security.scan).toEqual(scan);
+      expect(arg.security.scan).toEqual({ ...scan, imageDigest: BOUND_DIGEST });
       expect(arg.security.sbom).toEqual({ status: 'generated' });
     });
 
@@ -1191,7 +1219,9 @@ describe('api/container/bulk-security', () => {
               registry: { name: 'hub', url: 'my-registry' },
               name: 'test/app',
               tag: { value: '1.2.3' },
-              digest: { value: 'sha256:abc' },
+              digest: {
+                value: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+              },
             },
           },
         ],
@@ -1203,8 +1233,11 @@ describe('api/container/bulk-security', () => {
       await waitForCycleComplete(harness.deps);
 
       expect(harness.deps.updateDigestScanCache).toHaveBeenCalledWith(
-        'sha256:abc',
-        scan,
+        'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+        {
+          ...scan,
+          imageDigest: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+        },
         '2026-04-01T00:00:00.000Z',
       );
     });
@@ -1258,7 +1291,9 @@ describe('api/container/bulk-security', () => {
               registry: { name: 'hub', url: 'my-registry' },
               name: 'test/app',
               tag: { value: '1.2.3' },
-              digest: { value: 'sha256:abc' },
+              digest: {
+                value: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+              },
             },
           },
         ],
@@ -1273,9 +1308,28 @@ describe('api/container/bulk-security', () => {
       expect(harness.deps.updateDigestScanCache).not.toHaveBeenCalled();
     });
 
+    test('discards a tag-resolved scan that cannot be bound to the running image', async () => {
+      const harness = createHarness({
+        containers: [{ id: 'c1', name: 'nginx', image: tagOnlyImage({ value: '1.2.3' }) }],
+      });
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+        createScanResult({
+          status: 'blocked',
+          summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 2 },
+        }),
+      );
+
+      await callScanAll(harness.handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
+      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+      expect(harness.deps.updateDigestScanCache).not.toHaveBeenCalled();
+    });
+
     test('skips digest scan cache when container has no digest', async () => {
       const harness = createHarness({
-        containers: [{ id: 'c1', name: 'nginx' }],
+        containers: [{ id: 'c1', name: 'nginx', image: tagOnlyImage() }],
       });
       harness.deps.scanImageForVulnerabilities.mockResolvedValue(createScanResult());
 
@@ -1295,7 +1349,9 @@ describe('api/container/bulk-security', () => {
               registry: { name: 'hub', url: 'my-registry' },
               name: 'test/app',
               tag: { value: '1.2.3' },
-              digest: { value: 'sha256:abc' },
+              digest: {
+                value: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+              },
             },
           },
         ],
@@ -1321,7 +1377,9 @@ describe('api/container/bulk-security', () => {
               registry: { name: 'hub', url: 'my-registry' },
               name: 'test/app',
               tag: { value: '1.2.3' },
-              digest: { value: 'sha256:abc' },
+              digest: {
+                value: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+              },
             },
           },
         ],
@@ -1333,7 +1391,14 @@ describe('api/container/bulk-security', () => {
       await callScanAll(harness.handlers);
       await waitForCycleComplete(harness.deps);
 
-      expect(harness.deps.updateDigestScanCache).toHaveBeenCalledWith('sha256:abc', scan, '');
+      expect(harness.deps.updateDigestScanCache).toHaveBeenCalledWith(
+        'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+        {
+          ...scan,
+          imageDigest: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+        },
+        '',
+      );
     });
 
     test('does not revert a concurrent watcher update detected while the scan was in flight', async () => {
@@ -1341,7 +1406,10 @@ describe('api/container/bulk-security', () => {
         id: 'c1',
         name: 'nginx',
         updateAvailable: true,
-        result: { tag: 'a', digest: 'sha256:AAA' },
+        result: {
+          tag: 'a',
+          digest: 'sha256:cb1ad2119d8fafb69566510ee712661f9f14b83385006ef92aec47f523a38358',
+        },
         updateDetectedAt: 'T0',
       });
       const harness = createHarness({ containers: [initialContainer] });
@@ -1365,7 +1433,10 @@ describe('api/container/bulk-security', () => {
       // was still in flight.
       const liveRecord = {
         ...initialContainer,
-        result: { tag: 'b', digest: 'sha256:BBB' },
+        result: {
+          tag: 'b',
+          digest: 'sha256:dcdb704109a454784b81229d2b05f368692e758bfa33cb61d04c1b93791b0273',
+        },
         updateDetectedAt: 'T1',
       };
       harness.storeContainer.getContainerRaw.mockReturnValue(liveRecord);
@@ -1376,9 +1447,12 @@ describe('api/container/bulk-security', () => {
 
       expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(1);
       const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
-      expect(persisted.result).toEqual({ tag: 'b', digest: 'sha256:BBB' });
+      expect(persisted.result).toEqual({
+        tag: 'b',
+        digest: 'sha256:dcdb704109a454784b81229d2b05f368692e758bfa33cb61d04c1b93791b0273',
+      });
       expect(persisted.updateDetectedAt).toBe('T1');
-      expect(persisted.security.scan).toEqual(scan);
+      expect(persisted.security.scan).toEqual({ ...scan, imageDigest: BOUND_DIGEST });
     });
 
     test('skips the write when the container vanished while the scan was in flight', async () => {

@@ -143,6 +143,10 @@ vi.mock('../security/scan', () => ({
   scanImageWithDedup: vi.fn(),
 }));
 
+vi.mock('../security/runtime', () => ({
+  getTrivyDatabaseStatus: vi.fn(async () => ({ updatedAt: '2026-04-01T00:00:00.000Z' })),
+}));
+
 vi.mock('../security/sbom-storage', () => ({
   createSbomStorage: mockCreateSbomStorage,
 }));
@@ -1708,6 +1712,8 @@ describe('Container Router', () => {
     });
   });
 
+  const SCAN_DIGEST = `sha256:${'a'.repeat(64)}`;
+
   describe('scanAll', () => {
     test('should resolve all containers from the store when bulk scan has no containerIds', async () => {
       getSecurityConfiguration.mockReturnValue({
@@ -1748,6 +1754,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         security: {},
       });
@@ -1772,7 +1779,7 @@ describe('Container Router', () => {
       expect(storeContainer.getContainers).not.toHaveBeenCalled();
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledWith(
         expect.objectContaining({
-          image: 'my-registry/test/app:1.2.3',
+          image: `my-registry/test/app@${SCAN_DIGEST}`,
         }),
       );
       expect(res.status).toHaveBeenCalledWith(202);
@@ -1859,6 +1866,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry.example' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         updateKind: { kind: 'tag', remoteValue: '2.0.0' },
         security: {},
@@ -1875,14 +1883,18 @@ describe('Container Router', () => {
       expect(mockBroadcastScanStarted).toHaveBeenCalledWith('c1');
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledWith(
         expect.objectContaining({
-          image: 'my-registry.example/test/app:1.2.3',
+          image: `my-registry.example/test/app:${SCAN_DIGEST}`,
           auth: { username: 'user', password: 'token' },
         }),
       );
       expect(storeContainer.updateContainer).toHaveBeenCalledWith(
         expect.objectContaining({
           security: expect.objectContaining({
-            scan: { ...scanResult, image: 'my-registry.example/test/app:1.2.3' },
+            scan: {
+              ...scanResult,
+              image: 'my-registry.example/test/app:1.2.3',
+              imageDigest: SCAN_DIGEST,
+            },
           }),
         }),
       );
@@ -1972,6 +1984,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         updateKind: { kind: 'tag', remoteValue: '2.0.0' },
         security: {},
@@ -2044,6 +2057,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         security: {},
       });
@@ -2060,7 +2074,7 @@ describe('Container Router', () => {
       expect(storeContainer.updateContainer).toHaveBeenCalledWith(
         expect.objectContaining({
           security: expect.objectContaining({
-            scan: { ...scanResult, image: 'my-registry/test/app:1.2.3' },
+            scan: { ...scanResult, image: 'my-registry/test/app:1.2.3', imageDigest: SCAN_DIGEST },
             signature: signatureResult,
           }),
         }),
@@ -2079,6 +2093,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         security: {},
       });
@@ -2099,7 +2114,7 @@ describe('Container Router', () => {
       expect(storeContainer.updateContainer).toHaveBeenCalledWith(
         expect.objectContaining({
           security: expect.objectContaining({
-            scan: { ...scanResult, image: 'my-registry/test/app:1.2.3' },
+            scan: { ...scanResult, image: 'my-registry/test/app:1.2.3', imageDigest: SCAN_DIGEST },
             sbom: expect.objectContaining({
               status: 'generated',
               documents: undefined,
@@ -2120,6 +2135,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
       });
       getSecurityConfiguration.mockReturnValue({
@@ -2134,7 +2150,7 @@ describe('Container Router', () => {
       expect(storeContainer.updateContainer).toHaveBeenCalledWith(
         expect.objectContaining({
           security: expect.objectContaining({
-            scan: { ...scanResult, image: 'my-registry/test/app:1.2.3' },
+            scan: { ...scanResult, image: 'my-registry/test/app:1.2.3', imageDigest: SCAN_DIGEST },
           }),
         }),
       );
@@ -2270,6 +2286,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         updateAvailable: true,
         result: { tag: '2.0.0' },
@@ -2286,7 +2303,7 @@ describe('Container Router', () => {
 
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledTimes(2);
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledWith(
-        expect.objectContaining({ image: 'my-registry/test/app:1.2.3' }),
+        expect.objectContaining({ image: `my-registry/test/app:${SCAN_DIGEST}` }),
       );
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledWith(
         expect.objectContaining({ image: 'my-registry/test/app:2.0.0' }),
@@ -2294,7 +2311,11 @@ describe('Container Router', () => {
       expect(storeContainer.updateContainer).toHaveBeenCalledWith(
         expect.objectContaining({
           security: expect.objectContaining({
-            scan: { ...currentScanResult, image: 'my-registry/test/app:1.2.3' },
+            scan: {
+              ...currentScanResult,
+              image: 'my-registry/test/app:1.2.3',
+              imageDigest: SCAN_DIGEST,
+            },
             updateScan: updateScanResult,
           }),
         }),
@@ -2316,6 +2337,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         updateAvailable: false,
         security: { updateScan: { status: 'old' } },
@@ -2333,7 +2355,7 @@ describe('Container Router', () => {
       expect(storeContainer.updateContainer).toHaveBeenCalledWith(
         expect.objectContaining({
           security: expect.objectContaining({
-            scan: { ...scanResult, image: 'my-registry/test/app:1.2.3' },
+            scan: { ...scanResult, image: 'my-registry/test/app:1.2.3', imageDigest: SCAN_DIGEST },
             updateScan: undefined,
             updateSignature: undefined,
             updateSbom: undefined,
@@ -2369,6 +2391,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         updateAvailable: true,
         result: { tag: '2.0.0' },
@@ -2386,7 +2409,11 @@ describe('Container Router', () => {
       expect(storeContainer.updateContainer).toHaveBeenCalledWith(
         expect.objectContaining({
           security: expect.objectContaining({
-            scan: { ...currentScanResult, image: 'my-registry/test/app:1.2.3' },
+            scan: {
+              ...currentScanResult,
+              image: 'my-registry/test/app:1.2.3',
+              imageDigest: SCAN_DIGEST,
+            },
           }),
         }),
       );
