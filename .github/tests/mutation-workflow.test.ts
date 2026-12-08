@@ -64,7 +64,7 @@ function splitMutateEntry(entry: WorkflowMatrixEntry): string[] {
     .filter(Boolean);
 }
 
-test('mutation workflow runs monthly with 29 logical slices and aggregate count parity', () => {
+test('mutation workflow runs monthly with 33 logical slices and aggregate count parity', () => {
   const workflow = loadWorkflow(workflowPath);
 
   expect(workflow.on?.schedule).toStrictEqual([{ cron: '15 6 1 * *' }]);
@@ -207,4 +207,24 @@ test('mutation shards give the dry run headroom and keep source-scanning guards 
   ]) {
     expect(uiStrykerVitestConfig).toContain(`'${guard}'`);
   }
+});
+
+test('only the static-heavy shards skip static mutants, through env not inline expressions', () => {
+  const workflow = loadWorkflow(workflowPath);
+  const matrixEntries = (workflow.jobs?.stryker?.strategy?.matrix?.include ?? []) as Array<
+    WorkflowMatrixEntry & { ignore_static?: boolean }
+  >;
+
+  expect(
+    matrixEntries
+      .filter((entry) => entry.ignore_static === true)
+      .map((entry) => entry.name)
+      .sort(),
+  ).toStrictEqual(['app-ops-store-rest', 'ui-composables-go']);
+
+  const runStep = workflow.jobs?.stryker?.steps?.find((step) => step.name === 'Run Stryker');
+  expect(runStep?.env?.IGNORE_STATIC).toBe('${{ matrix.ignore_static || false }}');
+  expect(runStep?.run).toContain('if [[ "${IGNORE_STATIC}" == "true" ]]; then');
+  expect(runStep?.run).toContain('args+=(--ignoreStatic)');
+  expect(runStep?.run).not.toContain('matrix.ignore_static');
 });

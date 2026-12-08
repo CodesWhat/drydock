@@ -127,6 +127,7 @@ jobs:
           - name: app-ops-store-rest
             package: app
             incremental_file: reports/stryker-incremental-app-ops-store-rest.json
+            ignore_static: true
             mutate: >-
               store/**/*.ts,!store/container.ts,!store/update-operation.ts,!store/approval.ts,!store/notification.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-ops-security
@@ -173,6 +174,7 @@ jobs:
           - name: ui-composables-go
             package: ui
             incremental_file: reports/stryker-incremental-ui-composables-go.json
+            ignore_static: true
             mutate: >-
               src/composables/use[G-Og-o]*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
           - name: ui-composables-pz
@@ -272,11 +274,20 @@ jobs:
 
       - name: Run Stryker
         shell: bash
+        env:
+          IGNORE_STATIC: ${{ matrix.ignore_static || false }}
         run: |
           set -euo pipefail
           args=(run --incrementalFile "${{ matrix.incremental_file }}")
           if [[ -n "${{ matrix.mutate }}" ]]; then
             args+=(--mutate "${{ matrix.mutate }}")
+          fi
+          # Static mutants (module-level code) rerun the whole suite per mutant.
+          # On these shards they were 75-95% of the run: ui-composables-go ran the
+          # runner out of memory and app-ops-store-rest hit the six-hour limit
+          # (run 48097040030). Stryker reports them as Ignored instead.
+          if [[ "${IGNORE_STATIC}" == "true" ]]; then
+            args+=(--ignoreStatic)
           fi
           ./node_modules/.bin/stryker "${args[@]}"
         working-directory: ${{ matrix.package }}
