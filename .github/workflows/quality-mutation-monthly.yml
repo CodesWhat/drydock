@@ -54,11 +54,16 @@ jobs:
             incremental_file: reports/stryker-incremental-app-core-api-auth.json
             mutate: >-
               authentications/providers/**/*.ts,api/auth*.ts,api/csrf.ts,api/destructive-confirmation.ts,api/json-content-type.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
-          - name: app-core-agent-config
+          - name: app-core-agent
             package: app
-            incremental_file: reports/stryker-incremental-app-core-agent-config.json
+            incremental_file: reports/stryker-incremental-app-core-agent.json
             mutate: >-
-              agent/**/*.ts,configuration/**/*.ts,index.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              agent/**/*.ts,index.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+          - name: app-core-config
+            package: app
+            incremental_file: reports/stryker-incremental-app-core-config.json
+            mutate: >-
+              configuration/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-core-api-streaming
             package: app
             incremental_file: reports/stryker-incremental-app-core-api-streaming.json
@@ -109,11 +114,16 @@ jobs:
             incremental_file: reports/stryker-incremental-app-ops-watchers-events.json
             mutate: >-
               watchers/Watcher.ts,watchers/registry-webhook-fresh.ts,watchers/providers/docker/digest-cache-lifecycle.ts,watchers/providers/docker/disable-socket-redirects.ts,watchers/providers/docker/docker-event-orchestration.ts,watchers/providers/docker/docker-events.ts,watchers/providers/docker/docker-remote-auth.ts,watchers/providers/docker/fallback-logger.ts,watchers/providers/docker/maintenance.ts,watchers/providers/docker/oidc.ts,watchers/providers/docker/recent-events.ts,watchers/providers/docker/release-notes-enrichment.ts,watchers/providers/docker/socket-version-probe.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
-          - name: app-ops-store-security
+          - name: app-ops-store
             package: app
-            incremental_file: reports/stryker-incremental-app-ops-store-security.json
+            incremental_file: reports/stryker-incremental-app-ops-store.json
             mutate: >-
-              store/**/*.ts,security/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              store/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+          - name: app-ops-security
+            package: app
+            incremental_file: reports/stryker-incremental-app-ops-security.json
+            mutate: >-
+              security/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-ops-registries-core
             package: app
             incremental_file: reports/stryker-incremental-app-ops-registries-core.json
@@ -357,7 +367,7 @@ jobs:
           # in October. Fewer reports than shards fails this job and turns the run red.
           node scripts/aggregate-stryker-score.mjs \
             --input artifacts/mutation \
-            --expected-count 27 \
+            --expected-count 29 \
             --summary-out artifacts/aggregate/summary.json \
             --score-out artifacts/aggregate/mutation-score.json
 
