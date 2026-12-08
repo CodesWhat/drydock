@@ -1215,7 +1215,9 @@ jobs:
           fi
           artifact="dist/drydock-${archive_tag}.tar.gz"
           git archive --format=tar.gz --prefix="drydock-${archive_tag}/" --output="${artifact}" "${SOURCE_SHA}"
-          sha256sum "${artifact}" > "${artifact}.sha256"
+          # Hash from inside dist/ so the file records the bare archive name and
+          # `sha256sum -c` works next to a downloaded archive.
+          (cd dist && sha256sum "drydock-${archive_tag}.tar.gz" > "drydock-${archive_tag}.tar.gz.sha256")
 
       # ────────────────────────────────────────────────────────────────────
       # Defect 2 — artifact provenance at GA: design decision
@@ -1296,12 +1298,12 @@ jobs:
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
         run: |
           set -euo pipefail
-          # Not `sha256sum -c`: the .sha256 file was written as
-          # `sha256sum dist/drydock-<tag>.tar.gz > ...` at repo-root cwd during
-          # the RC build, so it embeds the path "dist/drydock-<tag>.tar.gz".
+          # Not `sha256sum -c`: RCs cut before the bare-filename fix wrote the
+          # .sha256 file as `sha256sum dist/drydock-<tag>.tar.gz > ...` at
+          # repo-root cwd, so those embed the path "dist/drydock-<tag>.tar.gz".
           # The download step above lands the file flat in dist/candidate/, so
-          # -c's embedded-path lookup would miss it regardless of directory —
-          # compare the recorded hash value directly instead.
+          # -c's embedded-path lookup would miss it for those. Newer RCs record
+          # the bare name. Comparing the first field handles both formats.
           artifact="dist/candidate/drydock-${CANDIDATE_TAG}.tar.gz"
           recorded_hash="$(awk '{print $1}' "${artifact}.sha256")"
           actual_hash="$(sha256sum "${artifact}" | awk '{print $1}')"

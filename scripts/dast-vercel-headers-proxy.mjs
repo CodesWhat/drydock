@@ -9,13 +9,14 @@ import { createServer, request } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
 // Vercel sources are path-to-regexp patterns. The ones in use are literal
-// paths, "(.*)", ":name*" and regex groups such as "(jpg|png)".
+// paths, "(.*)", ":name*", regex groups such as "(jpg|png)", and
+// non-capturing or lookahead groups such as "(?:png|jpg)" and "(?!api/)".
 export function sourceToRegExp(source) {
   // "/:name*" is zero or more segments, so the slash is optional too.
   const pattern = source
     .replace(/\/:\w+\*/gu, '(?:/.*)?')
-    .replace(/:\w+\*/gu, '.*')
-    .replace(/:\w+/gu, '[^/]+');
+    .replace(/(?<!\?):\w+\*/gu, '.*')
+    .replace(/(?<!\?):\w+/gu, '[^/]+');
   return new RegExp(`^${pattern}$`, 'u');
 }
 
