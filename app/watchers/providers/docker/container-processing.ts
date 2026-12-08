@@ -306,7 +306,7 @@ async function runContainerWatch(
 
   if (isRenamedPredecessorOfReplacement?.(containerWithResult)) {
     logContainer.debug('Skipping the renamed predecessor of a replacement');
-    return { container: containerWithResult, changed: false };
+    return { container: containerWithResult, changed: false, superseded: true };
   }
 
   const imageReferenceAtStart = imageReferenceKey(getStoredContainer?.(container.id));
@@ -368,7 +368,7 @@ async function runContainerWatch(
   // The lookups above are slow; the replacement may have been stored meanwhile.
   if (isRenamedPredecessorOfReplacement?.(containerWithResult)) {
     logContainer.debug('Skipping the renamed predecessor of a replacement');
-    return { container: containerWithResult, changed: false };
+    return { container: containerWithResult, changed: false, superseded: true };
   }
 
   // A newer image reference may have been accepted while the lookups ran. An older

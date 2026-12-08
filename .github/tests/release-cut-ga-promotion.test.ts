@@ -80,7 +80,7 @@ test('release-cut gates cosign-only artifact steps to prereleases only, with no 
   for (const stepName of prereleaseOnlyCosignSteps) {
     const step = getStep(stepName);
 
-    expect(step?.if).toBe("steps.tag.outputs.is_prerelease == 'true'");
+    expect(step?.if).toBe("inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true'");
   }
 });
 
@@ -92,7 +92,7 @@ test('release-cut additionally gates artifact provenance attestation steps off m
       step?.if,
       `expected step "${stepName}" to require is_prerelease AND skip maintenance cuts`,
     ).toBe(
-      "steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'",
+      "inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'",
     );
   }
 });
@@ -186,4 +186,13 @@ test('release-cut builds the GA-day release artifact under the candidate tag pre
   expect(buildStep?.run).toContain('archive_tag="${RELEASE_TAG}"');
   expect(buildStep?.run).toContain('archive_tag="${CANDIDATE_TAG}"');
   expect(buildStep?.run).toContain('artifact="dist/drydock-${archive_tag}.tar.gz"');
+});
+
+test('release-cut writes the archive checksum from inside dist/ with the bare filename', () => {
+  const step = getStep('Build release artifact');
+
+  expect(step?.run).toContain(
+    '(cd dist && sha256sum "drydock-${archive_tag}.tar.gz" > "drydock-${archive_tag}.tar.gz.sha256")',
+  );
+  expect(step?.run).not.toContain('sha256sum "${artifact}"');
 });

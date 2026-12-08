@@ -349,7 +349,7 @@ test('release-cut image signing retries as a fresh keyless cosign invocation per
   const command = step?.with?.command as string;
 
   expect(step?.run).toBeUndefined();
-  expect(step?.if).toBe("steps.tag.outputs.is_prerelease == 'true'");
+  expect(step?.if).toBe("inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true'");
   expect(step?.['continue-on-error']).toBeUndefined();
   expect(Number(step?.with?.max_attempts)).toBeGreaterThanOrEqual(2);
   expect(command).toContain('"${HOME}/.cosign-image-signer/cosign" sign --yes "${images[@]}"');

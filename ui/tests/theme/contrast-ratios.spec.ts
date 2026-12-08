@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { themeFamilies } from '../../src/theme/palettes';
 
 // WCAG 2.2 normal-text target: contrast ratio >= 4.5:1.
 // https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html
@@ -254,19 +255,17 @@ describe('primary CTA foreground contrast (WCAG 2.2 normal-text target, 4.5:1)',
 // --dd-primary for contrast silently leaves the picker previewing a color the app no longer
 // renders. That is exactly what happened during this contrast pass. Until the duplication is
 // removed, this pins the two together so the next change to either one fails here instead.
-const palettesSource = readFileSync(join(process.cwd(), 'src/theme/palettes.ts'), 'utf8');
-
-function getPaletteAccent(source: string, familyId: string): string {
-  const entry = new RegExp(`id: '${familyId}',[\\s\\S]*?accent: '(#[0-9a-fA-F]{6})'`).exec(source);
-  if (!entry) {
+function getPaletteAccent(familyId: string): string {
+  const family = themeFamilies.find((entry) => entry.id === familyId);
+  if (!family) {
     throw new Error(`No accent found for theme family '${familyId}' in palettes.ts`);
   }
-  return entry[1].toLowerCase();
+  return family.accent.toLowerCase();
 }
 
 describe('theme picker accents match the dark --dd-primary they preview', () => {
   it.each(DARK_THEMES)('$name', ({ name, selector }) => {
-    const accent = getPaletteAccent(palettesSource, name);
+    const accent = getPaletteAccent(name);
     const primary = getHex(extractBlock(tokensSource, selector), '--dd-primary').toLowerCase();
     expect(accent).toBe(primary);
   });

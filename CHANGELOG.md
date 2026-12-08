@@ -8,6 +8,19 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.8] - 2026-12-08
+
+### Changed
+
+- The `release-cut.yml` workflow has a new `rehearsal` input. With it on, a dispatch runs every read-only check for the given tag and candidate (the main sync, version files, CHANGELOG, the GA candidate's age, digest, signatures and attestations) and skips every write: no image push, signing, attestation, git tag or GitHub release. The rendered release notes and a short summary go to the job summary instead. It can't be combined with `soak_override_reason`, so a rehearsal always holds the full seven-day soak.
+
+### Fixed
+
+- A batch trigger no longer acts on the report for a renamed old container that a replacement has superseded. The watch now marks that skip as superseded the same way it does for a stale image reference, so the report stays in the snapshot but is left out of the batch event.
+- `config migrate` now writes an explicit `AUTO=true` for a WUD action trigger (docker, dockercompose or command) that sets no `AUTO`, and prints a note for each one. WUD ran such a trigger for every container, while Drydock defaults action triggers to `AUTO=oninclude`, so migrated configs silently stopped auto-updating unlabeled containers. The line goes after the option's whole value (a `|` or `>` block, or a multi-line quoted or flow value, stays intact), carries quotes only when they enclose the entire value, and is skipped when the scope already inherits an `AUTO` through a `<<: *anchor` merge key. An `AUTO` that a merge source or a flow map already sets is kept, a service that merges `[*a, *b]` keeps the `AUTO` from `b`, and a `.env` file is read with dotenv rules, so a multi-line quoted value stays whole.
+- Release candidate archive checksums now record the bare filename, so `sha256sum -c drydock-<tag>.tar.gz.sha256` passes next to a downloaded archive. They used to name `dist/drydock-<tag>.tar.gz`, which only resolved from the build checkout.
+- The getdrydock.com pages now send `Cross-Origin-Resource-Policy: same-origin`. Images, social cards, favicons and other static files are left alone so README previews and link unfurls still load.
+
 ## [1.9.0-rc.7] - 2026-12-07
 
 ### Security
@@ -4318,7 +4331,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.7...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.8...HEAD
+[1.9.0-rc.8]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.7...v1.9.0-rc.8
 [1.9.0-rc.7]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.6...v1.9.0-rc.7
 [1.9.0-rc.6]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.5...v1.9.0-rc.6
 [1.9.0-rc.5]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.4...v1.9.0-rc.5

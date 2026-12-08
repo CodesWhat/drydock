@@ -64,15 +64,15 @@ function splitMutateEntry(entry: WorkflowMatrixEntry): string[] {
     .filter(Boolean);
 }
 
-test('mutation workflow runs monthly with 27 logical slices and aggregate count parity', () => {
+test('mutation workflow runs monthly with 29 logical slices and aggregate count parity', () => {
   const workflow = loadWorkflow(workflowPath);
 
   expect(workflow.on?.schedule).toStrictEqual([{ cron: '15 6 1 * *' }]);
 
   const matrixEntries = workflow.jobs?.stryker?.strategy?.matrix?.include ?? [];
 
-  expect(matrixEntries).toHaveLength(27);
-  expect(new Set(matrixEntries.map((entry) => entry.name)).size).toBe(27);
+  expect(matrixEntries).toHaveLength(33);
+  expect(new Set(matrixEntries.map((entry) => entry.name)).size).toBe(33);
   expect(new Set(matrixEntries.map((entry) => entry.package))).toStrictEqual(
     new Set(['app', 'ui']),
   );
@@ -81,7 +81,7 @@ test('mutation workflow runs monthly with 27 logical slices and aggregate count 
     (step) => step.name === 'Aggregate shard scores',
   )?.run;
 
-  expect(aggregateRunScript).toContain('--expected-count 27');
+  expect(aggregateRunScript).toContain('--expected-count 33');
   expect(aggregateRunScript).not.toContain('--max-missing');
   expect(aggregateRunScript).not.toContain('--allow-missing');
 });
