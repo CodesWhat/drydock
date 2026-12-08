@@ -5,7 +5,15 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** v1.8.0 is the latest stable release ([v1.8 notes](/docs/v1.8/updates)). v1.9.0-rc.7 is available for opt-in testing. v1.8.1-rc.1 is a testing candidate with dependency security updates, and v1.8.1 GA is planned after its soak. Until you are on 1.8.1, set `DD_EXPERIMENTAL_PORTWING=false` on 1.8.0 (Portwing edge agents can't connect while it is set). [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+<Callout type="warn">**Current release status:** v1.8.0 is the latest stable release ([v1.8 notes](/docs/v1.8/updates)). v1.9.0-rc.8 is available for opt-in testing. v1.8.1-rc.1 is a testing candidate with dependency security updates, and v1.8.1 GA is planned after its soak. Until you are on 1.8.1, set `DD_EXPERIMENTAL_PORTWING=false` on 1.8.0 (Portwing edge agents can't connect while it is set). [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+
+## v1.9.0-rc.8 Highlights - December 8, 2026
+
+<Callout type="warn">**Back up the complete store directory before upgrading.** This candidate uses store schema 21, introduced in rc.5. An older build refuses a database with a newer schema. Restore the pre-upgrade backup to downgrade. See [storage migration](/docs/configuration/storage#upgrade-from-json).</Callout>
+
+- **Migration.** `config migrate` writes an explicit `AUTO=true` for a WUD action trigger that sets no `AUTO`, so migrated configs keep auto-updating unlabeled containers.
+- **Batch triggers.** A batch trigger no longer acts on the report for a renamed old container that a replacement has superseded.
+- **Release and site.** Release candidate archive checksums record the bare filename, and the getdrydock.com pages send `Cross-Origin-Resource-Policy: same-origin`. See the [changelog](/docs/changelog) for the full list of changes.
 
 ## v1.9.0-rc.7 Highlights - December 7, 2026
 
