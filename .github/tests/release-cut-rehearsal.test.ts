@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -266,6 +266,112 @@ describe('release-cut rehearsal mode', () => {
     expect(script).toContain('gh release view');
     expect(script).toContain('is already public');
     expect(script).toContain('exit 1');
+  });
+
+  describe('already-public release check behavior', () => {
+    const check = releaseSteps().find((step) => step.name === 'Refuse an already-public release');
+
+    function runCheck(ghBody: string) {
+      const workdir = mkdtempSync(join(tmpdir(), 'release-cut-public-check-'));
+      try {
+        const bin = join(workdir, 'bin');
+        mkdirSync(bin);
+        writeFileSync(join(bin, 'gh'), `#!/usr/bin/env bash\n${ghBody}\n`, { mode: 0o755 });
+        const scriptPath = join(workdir, 'check.sh');
+        writeFileSync(scriptPath, check?.run ?? '');
+        const result = spawnSync('bash', [scriptPath], {
+          cwd: workdir,
+          encoding: 'utf8',
+          env: {
+            PATH: `${bin}:${process.env.PATH ?? ''}`,
+            TMPDIR: workdir,
+            RELEASE_TAG: 'v1.9.0',
+          },
+        });
+        return { status: result.status, out: `${result.stdout}${result.stderr}` };
+      } finally {
+        rmSync(workdir, { recursive: true, force: true });
+      }
+    }
+
+    test('passes when the release is genuinely not found', () => {
+      const result = runCheck('echo "release not found" >&2; exit 1');
+      expect(result.status).toBe(0);
+    });
+
+    test('fails on any other lookup error (auth, network, rate limit)', () => {
+      for (const message of [
+        'HTTP 401: Bad credentials',
+        'dial tcp: i/o timeout',
+        'HTTP 403: rate limit exceeded',
+      ]) {
+        const result = runCheck(`echo "${message}" >&2; exit 1`);
+        expect(result.status, message).not.toBe(0);
+        expect(result.out).toContain(message);
+      }
+    });
+
+    test('accepts a draft and refuses a public release', () => {
+      expect(runCheck('echo \'{"isDraft":true}\'').status).toBe(0);
+      const pub = runCheck('echo \'{"isDraft":false}\'');
+      expect(pub.status).toBe(1);
+      expect(pub.out).toContain('is already public');
+    });
+  });
+
+  describe('rehearsal summary', () => {
+    const summary = releaseSteps().find((step) => step.name === 'Rehearsal summary');
+
+    function runSummary(env: Record<string, string>) {
+      const workdir = mkdtempSync(join(tmpdir(), 'release-cut-summary-'));
+      try {
+        const bin = join(workdir, 'bin');
+        mkdirSync(bin);
+        writeFileSync(join(bin, 'git'), '#!/usr/bin/env bash\necho deadbeef\n', { mode: 0o755 });
+        const scriptPath = join(workdir, 'summary.sh');
+        const outPath = join(workdir, 'summary.md');
+        writeFileSync(scriptPath, summary?.run ?? '');
+        writeFileSync(outPath, '');
+        const result = spawnSync('bash', [scriptPath], {
+          cwd: workdir,
+          encoding: 'utf8',
+          env: {
+            PATH: `${bin}:${process.env.PATH ?? ''}`,
+            GITHUB_STEP_SUMMARY: outPath,
+            RELEASE_TAG: 'v1.9.0',
+            CANDIDATE_TAG: 'v1.9.0-rc.7',
+            CANDIDATE_DIGEST: 'sha256:abc',
+            SOURCE_SHA: 'cafe',
+            IS_PRERELEASE: 'false',
+            IS_MAINTENANCE_CUT: 'false',
+            ...env,
+          },
+        });
+        expect(result.status).toBe(0);
+        return readFileSync(outPath, 'utf8');
+      } finally {
+        rmSync(workdir, { recursive: true, force: true });
+      }
+    }
+
+    test('receives the maintenance flag through env', () => {
+      expect(summary?.env?.IS_MAINTENANCE_CUT).toBe(
+        '${{ steps.source_ref.outputs.is_maintenance_cut }}',
+      );
+    });
+
+    test('lists provenance checks as run for a normal GA', () => {
+      const out = runSummary({});
+      expect(out).toContain('provenance and SBOM checks');
+      expect(out).toContain('Validations skipped: none');
+    });
+
+    test('lists provenance checks as skipped for a maintenance GA', () => {
+      const out = runSummary({ IS_MAINTENANCE_CUT: 'true' });
+      expect(out).not.toContain('Validations skipped: none');
+      expect(out).toMatch(/skipped for maintenance GA[^\n]*provenance/i);
+      expect(out).not.toMatch(/ran for GA:[^\n]*provenance/i);
+    });
   });
 
   test('inputs reach shell steps through env, never interpolated into run blocks', () => {
