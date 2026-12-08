@@ -168,3 +168,41 @@ test("only development can embed the existing local demo on its fixed port", () 
   assert.ok(production.split("; ").includes("upgrade-insecure-requests"));
   assert.equal(getDirective(development, "upgrade-insecure-requests"), undefined);
 });
+
+test("pages send Cross-Origin-Resource-Policy same-origin, static assets and API do not", () => {
+  const entries = vercelConfig.headers.filter((rule) =>
+    rule.headers.some((header) => header.key === "Cross-Origin-Resource-Policy"),
+  );
+  assert.equal(entries.length, 1);
+  assert.deepEqual(entries[0].headers, [
+    { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
+  ]);
+
+  // Vercel source patterns are anchored path-to-regexp; the leading slash is literal.
+  const matcher = new RegExp(`^${entries[0].source}$`, "u");
+  for (const path of [
+    "/",
+    "/docs",
+    "/docs/current/configuration",
+    "/compare/watchtower",
+    "/security",
+  ]) {
+    assert.ok(matcher.test(path), `${path} should get CORP`);
+  }
+  for (const path of [
+    "/og-image.png",
+    "/favicon.ico",
+    "/favicon-96x96.png",
+    "/apple-touch-icon.png",
+    "/whale.webp",
+    "/docs/screenshot.png",
+    "/fonts/font.woff2",
+    "/site.webmanifest",
+    "/robots.txt",
+    "/llms.txt",
+    "/_next/static/chunks/app.js",
+    "/api/stats",
+  ]) {
+    assert.equal(matcher.test(path), false, `${path} must not get CORP`);
+  }
+});

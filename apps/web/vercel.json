@@ -42,6 +42,15 @@
       ]
     },
     {
+      "source": "/((?!_next/|api/)(?!.*\\.(?:png|jpe?g|gif|webp|avif|svg|ico|woff2?|webmanifest|txt|xml|json|js|css|map)$).*)",
+      "headers": [
+        {
+          "key": "Cross-Origin-Resource-Policy",
+          "value": "same-origin"
+        }
+      ]
+    },
+    {
       "source": "/api/:path*",
       "headers": [
         {

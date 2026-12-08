@@ -76,6 +76,8 @@ interface MigrationResult {
   hasUnclassifiedTriggerLabels?: boolean;
   /** Plain-sentence report lines, e.g. Watchtower labels that have no drydock equal. */
   notes?: string[];
+  /** Action triggers that got an explicit AUTO=true so a WUD trigger without AUTO keeps auto-updating. */
+  preservedAutoNotes?: string[];
   /** How many of the notes need manual work. */
   manualItems?: number;
   /** How many Watchtower labels were rewritten. */
@@ -684,8 +686,96 @@ function restoreEmptiedAnchors(before: string, after: string): string {
   return result;
 }
 
+const WUD_ENV_LINE_PATTERNS = ENV_KEY_PATTERNS.WUD_.map((pattern) => new RegExp(pattern.source));
+
+interface WudTriggerAutoScope {
+  type: string;
+  name: string;
+  hasAuto: boolean;
+  lastLine: number;
+}
+
+/**
+ * WUD ran an action trigger for every container unless AUTO said otherwise, while Drydock
+ * defaults action triggers to AUTO=oninclude. Add AUTO=true next to each WUD action trigger
+ * that sets no AUTO so the migrated config keeps updating the same containers. A trigger is
+ * tracked per YAML scope (the nearest less-indented line above), so an anchored environment
+ * block and a service that overrides it are judged separately.
+ */
+function preserveWudTriggerAutoDefault(content: string): { content: string; notes: string[] } {
+  const lines = content.split('\n');
+  const scopes = new Map<string, WudTriggerAutoScope>();
+  const lineMatches = new Map<number, RegExpExecArray>();
+  const stack: { indent: number; index: number }[] = [];
+
+  for (const [index, rawLine] of lines.entries()) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line.trim() === '' || line.trimStart().startsWith('#')) {
+      continue;
+    }
+    const indent = line.length - line.trimStart().length;
+    while (stack.length > 0 && stack[stack.length - 1].indent >= indent) {
+      stack.pop();
+    }
+    const scope = stack.length > 0 ? stack[stack.length - 1].index : -1;
+    stack.push({ indent, index });
+
+    const match = WUD_ENV_LINE_PATTERNS.map((pattern) => pattern.exec(line)).find(
+      (found) => found !== null,
+    );
+    if (!match?.[2].startsWith('TRIGGER_')) {
+      continue;
+    }
+    const segments = match[2].slice('TRIGGER_'.length).split('_');
+    if (segments.length < 3) {
+      continue;
+    }
+    const type = renameTriggerType(segments[0]);
+    if (getTriggerCategoryForType(type) !== 'action') {
+      continue;
+    }
+    const id = `${scope}|${type.toLowerCase()}|${segments[1]}`;
+    const tracked = scopes.get(id) ?? {
+      type: segments[0],
+      name: segments[1],
+      hasAuto: false,
+      lastLine: index,
+    };
+    tracked.hasAuto ||= segments.slice(2).join('_') === 'AUTO';
+    tracked.lastLine = index;
+    scopes.set(id, tracked);
+    lineMatches.set(index, match);
+  }
+
+  const notes: string[] = [];
+  const missing = [...scopes.values()]
+    .filter((tracked) => !tracked.hasAuto)
+    .sort((a, b) => b.lastLine - a.lastLine);
+  for (const tracked of missing) {
+    const line = lines[tracked.lastLine];
+    const carriageReturn = line.endsWith('\r') ? '\r' : '';
+    const match = lineMatches.get(tracked.lastLine) as RegExpExecArray;
+    const [full, prefix, , separator] = match;
+    const rest = line.slice(full.length).replace(/\r$/, '');
+    // The s flag lets every character match, so this always matches the remainder.
+    const value = /^(\s*)(["']?)(.*?)(["']?)(\s*(?:#.*)?)$/s.exec(rest) as RegExpExecArray;
+    const newRest = `${value[1]}${value[2]}true${value[4]}`;
+    lines.splice(
+      tracked.lastLine + 1,
+      0,
+      `${prefix}WUD_TRIGGER_${tracked.type}_${tracked.name}_AUTO${separator}${newRest}${carriageReturn}`,
+    );
+    notes.unshift(
+      `Added AUTO=true to action trigger ${tracked.type.toLowerCase()}.${tracked.name.toLowerCase()}. WUD ran an action trigger without AUTO for every container, and Drydock defaults it to AUTO=oninclude, so the explicit value keeps your containers updating automatically. Remove it or set AUTO=oninclude to update only containers labeled dd.action.include.`,
+    );
+  }
+  return { content: lines.join('\n'), notes };
+}
+
 function migrateWudLegacyConfigContent(content: string): MigrationResult {
-  const envResult = replaceEnvKeys(content, 'WUD_', toDrydockEnvKeyFromWud);
+  const preserved = preserveWudTriggerAutoDefault(content);
+  const envResult = replaceEnvKeys(preserved.content, 'WUD_', toDrydockEnvKeyFromWud);
+  envResult.envReplacements -= preserved.notes.length;
   const triggerLabelResult = migrateTriggerLabels(
     mergeGithubActionsRepository(envResult.content),
     'wud',
@@ -699,6 +789,7 @@ function migrateWudLegacyConfigContent(content: string): MigrationResult {
   return {
     content: labelReplacementResult.content,
     envReplacements: envResult.envReplacements,
+    preservedAutoNotes: preserved.notes,
     requiresTriggerPolicyReview: triggerLabelResult.requiresTriggerPolicyReview,
     hasUnclassifiedTriggerLabels: triggerLabelResult.hasUnclassifiedTriggerLabels,
     labelReplacements:
@@ -754,6 +845,7 @@ export function migrateLegacyConfigContent(
   return {
     content: triggerResult.content,
     notes: watchtowerResult.notes,
+    preservedAutoNotes: wudResult.preservedAutoNotes,
     manualItems: watchtowerResult.manualItems,
     convertedItems: watchtowerResult.convertedItems,
     requiresTriggerPolicyReview:
@@ -1105,7 +1197,7 @@ function processCandidate(
       convertedItems: migrated.convertedItems ?? 0,
     };
     const printNotes = () => {
-      for (const note of notes) {
+      for (const note of [...(migrated.preservedAutoNotes ?? []), ...notes]) {
         io.out(`  NOTE ${candidate}: ${note}`);
       }
     };

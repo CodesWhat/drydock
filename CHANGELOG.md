@@ -8,6 +8,13 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- A batch trigger no longer acts on the report for a renamed old container that a replacement has superseded. The watch now marks that skip as superseded the same way it does for a stale image reference, so the report stays in the snapshot but is left out of the batch event.
+- `config migrate` now writes an explicit `AUTO=true` for a WUD action trigger (docker, dockercompose or command) that sets no `AUTO`, and prints a note for each one. WUD ran such a trigger for every container, while Drydock defaults action triggers to `AUTO=oninclude`, so migrated configs silently stopped auto-updating unlabeled containers.
+- Release candidate archive checksums now record the bare filename, so `sha256sum -c drydock-<tag>.tar.gz.sha256` passes next to a downloaded archive. They used to name `dist/drydock-<tag>.tar.gz`, which only resolved from the build checkout.
+- The getdrydock.com pages now send `Cross-Origin-Resource-Policy: same-origin`. Images, social cards, favicons and other static files are left alone so README previews and link unfurls still load.
+
 ## [1.9.0-rc.7] - 2026-12-07
 
 ### Security
