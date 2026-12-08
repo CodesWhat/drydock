@@ -1662,11 +1662,20 @@ jobs:
           RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
         run: |
           set -euo pipefail
-          if gh release view "${RELEASE_TAG}" --json isDraft >/tmp/drydock-release-public-check.json 2>/dev/null; then
-            if [ "$(jq -r '.isDraft' /tmp/drydock-release-public-check.json)" != "true" ]; then
+          check_dir="$(mktemp -d)"
+          # Only a confirmed "release not found" means there is no release. Any
+          # other failure (auth, network, rate limit) must not pass this check.
+          if gh release view "${RELEASE_TAG}" --json isDraft >"${check_dir}/release.json" 2>"${check_dir}/err.txt"; then
+            if [ "$(jq -r '.isDraft' "${check_dir}/release.json")" != "true" ]; then
               echo "::error::Release ${RELEASE_TAG} is already public; refusing to alter it."
               exit 1
             fi
+          elif grep -qi 'release not found' "${check_dir}/err.txt"; then
+            echo "No release exists for ${RELEASE_TAG}."
+          else
+            cat "${check_dir}/err.txt" >&2
+            echo "::error::Could not look up release ${RELEASE_TAG}; refusing to treat a failed lookup as no release."
+            exit 1
           fi
 
       - name: Prepare draft GitHub Release and upload signed assets
@@ -1852,6 +1861,7 @@ jobs:
           CANDIDATE_DIGEST: ${{ steps.source.outputs.image_digest }}
           SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
           IS_PRERELEASE: ${{ steps.tag.outputs.is_prerelease }}
+          IS_MAINTENANCE_CUT: ${{ steps.source_ref.outputs.is_maintenance_cut }}
         run: |
           set -euo pipefail
           head_sha="$(git rev-parse HEAD)"
@@ -1864,6 +1874,9 @@ jobs:
             echo "- Validations that ran and passed: input and soak checks, tag and package versions, CHANGELOG entry, release notes, already-public release check."
             if [ "${IS_PRERELEASE}" = "true" ]; then
               echo "- Validations skipped (prerelease rehearsal builds no image): image digest resolution, image binary, image signature, provenance and SBOM checks, release artifact signature and provenance checks."
+            elif [ "${IS_MAINTENANCE_CUT}" = "true" ]; then
+              echo "- Validations that ran for GA: candidate digest in every registry, candidate image binary, image signature, candidate artifact checksum, signature and reproducibility."
+              echo "- Validations skipped for maintenance GA (no SLSA build provenance, see \"Defect 3\"): container build provenance attestation, container SBOM attestation, candidate artifact provenance attestation."
             else
               echo "- Validations that ran for GA: candidate digest in every registry, candidate image binary, image signature, provenance and SBOM checks, candidate artifact checksum, provenance, signature and reproducibility."
               echo "- Validations skipped: none (the write steps are the only thing skipped)."
