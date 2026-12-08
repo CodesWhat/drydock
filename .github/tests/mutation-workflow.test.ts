@@ -227,4 +227,13 @@ test('only the static-heavy shards skip static mutants, through env not inline e
   expect(runStep?.run).toContain('if [[ "${IGNORE_STATIC}" == "true" ]]; then');
   expect(runStep?.run).toContain('args+=(--ignoreStatic)');
   expect(runStep?.run).not.toContain('matrix.ignore_static');
+
+  const cacheStep = workflow.jobs?.stryker?.steps?.find(
+    (step) => step.name === 'Restore Stryker incremental cache',
+  );
+  const policy = "${{ matrix.ignore_static && '-nostatic' || '' }}";
+  expect(cacheStep?.with?.key).toContain(`\${{ matrix.name }}${policy}-`);
+  for (const line of String(cacheStep?.with?.['restore-keys']).trim().split('\n')) {
+    expect(line).toContain(`\${{ matrix.name }}${policy}-`);
+  }
 });
