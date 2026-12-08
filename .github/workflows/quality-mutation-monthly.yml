@@ -262,15 +262,17 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
           path: ${{ matrix.package }}/${{ matrix.incremental_file }}
+          # Shards that skip static mutants get their own key, so a baseline
+          # recorded under the other policy is never reused.
           # Append the run number so every run writes a fresh cache entry
           # (actions/cache never overwrites an existing key). Without this the
           # incremental baseline froze at the first run and the speedup decayed
           # as the project drifted from that stale snapshot. restore-keys still
           # warm-restores the most recent prior baseline by prefix.
-          key: stryker-incremental-${{ matrix.name }}-${{ github.ref_name }}-${{ github.run_number }}
+          key: stryker-incremental-${{ matrix.name }}${{ matrix.ignore_static && '-nostatic' || '' }}-${{ github.ref_name }}-${{ github.run_number }}
           restore-keys: |
-            stryker-incremental-${{ matrix.name }}-${{ github.ref_name }}-
-            stryker-incremental-${{ matrix.name }}-
+            stryker-incremental-${{ matrix.name }}${{ matrix.ignore_static && '-nostatic' || '' }}-${{ github.ref_name }}-
+            stryker-incremental-${{ matrix.name }}${{ matrix.ignore_static && '-nostatic' || '' }}-
 
       - name: Run Stryker
         shell: bash
