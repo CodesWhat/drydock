@@ -680,10 +680,21 @@ jobs:
         run: npm run knip
         working-directory: ui
 
+      # Qlty builds shfmt with `go install`. Pin a Go that satisfies shfmt so the
+      # go command never auto-switches toolchains: on 2026-12-08 the switch asked
+      # for go1.26.12 before it was published and every lint run failed.
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: false
+
       - name: Setup Qlty
         uses: qltysh/qlty-action/install@a46e29cfd54065ae8a2c6b1fd3446aed1b1a4257  # v2.8.0
 
       - name: Qlty check (all plugins, enforced)
+        env:
+          GOTOOLCHAIN: local
         run: ./scripts/qlty-check-gate.sh all
 
       - name: Qlty smells report (advisory)
