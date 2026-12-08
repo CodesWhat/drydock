@@ -421,9 +421,23 @@ describe('watchContainer renamed predecessor skip (DR-147)', () => {
     const report = await watchContainer(createValidatedContainer(), dependencies as any);
 
     expect(report.changed).toBe(false);
+    expect(report.superseded).toBe(true);
     expect(findNewVersion).not.toHaveBeenCalled();
     expect(dependencies.mapContainerToContainerReport).not.toHaveBeenCalled();
     expect(eventMocks.emitContainerReport).not.toHaveBeenCalled();
+  });
+
+  test('marks the report superseded when the replacement lands while the lookup is in flight', async () => {
+    const dependencies = {
+      ...createDependencies(vi.fn().mockResolvedValue({ tag: '1.3.0' })),
+      isRenamedPredecessorOfReplacement: vi.fn().mockReturnValueOnce(false).mockReturnValue(true),
+    };
+
+    const report = await watchContainer(createValidatedContainer(), dependencies as any);
+
+    expect(report.changed).toBe(false);
+    expect(report.superseded).toBe(true);
+    expect(dependencies.mapContainerToContainerReport).not.toHaveBeenCalled();
   });
 });
 

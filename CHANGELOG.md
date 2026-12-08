@@ -8,6 +8,11 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- A batch trigger no longer acts on the report for a renamed old container that a replacement has superseded. The watch now marks that skip as superseded the same way it does for a stale image reference, so the report stays in the snapshot but is left out of the batch event.
+- `config migrate` now writes an explicit `AUTO=true` for a WUD action trigger (docker, dockercompose or command) that sets no `AUTO`, and prints a note for each one. WUD ran such a trigger for every container, while Drydock defaults action triggers to `AUTO=oninclude`, so migrated configs silently stopped auto-updating unlabeled containers.
+
 ## [1.9.0-rc.7] - 2026-12-07
 
 ### Security

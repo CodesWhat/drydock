@@ -1042,6 +1042,32 @@ describe('Docker Watcher', () => {
       );
     });
 
+    test('a renamed-predecessor skip report is left out of the batch event', async () => {
+      docker.getContainers = vi.fn().mockResolvedValue([{ id: 'old' }, { id: 'ok' }]);
+      const okReport = { container: { id: 'ok' }, changed: false };
+      const predecessorContainer = { id: 'old' };
+      docker.watchContainer = vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          const { watchContainer } = await import('./container-processing.js');
+          return watchContainer(
+            predecessorContainer as any,
+            {
+              ensureLogger: vi.fn(),
+              log: { child: vi.fn(() => ({ debug: vi.fn(), warn: vi.fn(), error: vi.fn() })) },
+              findNewVersion: vi.fn(),
+              mapContainerToContainerReport: vi.fn(),
+              isRenamedPredecessorOfReplacement: () => true,
+            } as any,
+          );
+        })
+        .mockResolvedValueOnce(okReport);
+
+      await docker.watch();
+
+      expect(event.emitContainerReports).toHaveBeenCalledWith([okReport]);
+    });
+
     test('should continue processing when one container fails during watch', async () => {
       const mockLog = createMockLog(['warn']);
       docker.log = mockLog;
