@@ -114,11 +114,21 @@ jobs:
             incremental_file: reports/stryker-incremental-app-ops-watchers-events.json
             mutate: >-
               watchers/Watcher.ts,watchers/registry-webhook-fresh.ts,watchers/providers/docker/digest-cache-lifecycle.ts,watchers/providers/docker/disable-socket-redirects.ts,watchers/providers/docker/docker-event-orchestration.ts,watchers/providers/docker/docker-events.ts,watchers/providers/docker/docker-remote-auth.ts,watchers/providers/docker/fallback-logger.ts,watchers/providers/docker/maintenance.ts,watchers/providers/docker/oidc.ts,watchers/providers/docker/recent-events.ts,watchers/providers/docker/release-notes-enrichment.ts,watchers/providers/docker/socket-version-probe.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
-          - name: app-ops-store
+          - name: app-ops-store-container
             package: app
-            incremental_file: reports/stryker-incremental-app-ops-store.json
+            incremental_file: reports/stryker-incremental-app-ops-store-container.json
             mutate: >-
-              store/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              store/container.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+          - name: app-ops-store-ops
+            package: app
+            incremental_file: reports/stryker-incremental-app-ops-store-ops.json
+            mutate: >-
+              store/update-operation.ts,store/approval.ts,store/notification.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+          - name: app-ops-store-rest
+            package: app
+            incremental_file: reports/stryker-incremental-app-ops-store-rest.json
+            mutate: >-
+              store/**/*.ts,!store/container.ts,!store/update-operation.ts,!store/approval.ts,!store/notification.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-ops-security
             package: app
             incremental_file: reports/stryker-incremental-app-ops-security.json
@@ -377,7 +387,7 @@ jobs:
           # in October. Fewer reports than shards fails this job and turns the run red.
           node scripts/aggregate-stryker-score.mjs \
             --input artifacts/mutation \
-            --expected-count 31 \
+            --expected-count 33 \
             --summary-out artifacts/aggregate/summary.json \
             --score-out artifacts/aggregate/mutation-score.json
 
