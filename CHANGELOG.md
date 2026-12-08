@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- The release cut now pins the `org.opencontainers.image.revision` manifest annotation to the built source commit, the way it already did for the image label. The metadata step defaulted it to main's head on maintenance cuts. Shipped images weren't affected because the build never passed that annotation.
+
 ## [1.9.0-rc.8] - 2026-12-08
 
 ### Changed
