@@ -155,11 +155,21 @@ jobs:
             incremental_file: reports/stryker-incremental-ui-views-dashboard.json
             mutate: >-
               src/views/dashboard/**/*.ts,src/views/security/**/*.ts,src/views/*.ts,src/directives/**/*.ts,src/router/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
-          - name: ui-composables
+          - name: ui-composables-af
             package: ui
-            incremental_file: reports/stryker-incremental-ui-composables.json
+            incremental_file: reports/stryker-incremental-ui-composables-af.json
             mutate: >-
-              src/composables/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+              src/composables/use[A-Fa-f]*.ts,src/composables/labelOverrideLists.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+          - name: ui-composables-go
+            package: ui
+            incremental_file: reports/stryker-incremental-ui-composables-go.json
+            mutate: >-
+              src/composables/use[G-Og-o]*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+          - name: ui-composables-pz
+            package: ui
+            incremental_file: reports/stryker-incremental-ui-composables-pz.json
+            mutate: >-
+              src/composables/use[P-Zp-z]*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
           - name: ui-services-am
             package: ui
             incremental_file: reports/stryker-incremental-ui-services-am.json
@@ -367,7 +377,7 @@ jobs:
           # in October. Fewer reports than shards fails this job and turns the run red.
           node scripts/aggregate-stryker-score.mjs \
             --input artifacts/mutation \
-            --expected-count 29 \
+            --expected-count 31 \
             --summary-out artifacts/aggregate/summary.json \
             --score-out artifacts/aggregate/mutation-score.json
 
