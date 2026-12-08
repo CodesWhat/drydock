@@ -187,3 +187,12 @@ test('release-cut builds the GA-day release artifact under the candidate tag pre
   expect(buildStep?.run).toContain('archive_tag="${CANDIDATE_TAG}"');
   expect(buildStep?.run).toContain('artifact="dist/drydock-${archive_tag}.tar.gz"');
 });
+
+test('release-cut writes the archive checksum from inside dist/ with the bare filename', () => {
+  const step = getStep('Build release artifact');
+
+  expect(step?.run).toContain(
+    '(cd dist && sha256sum "drydock-${archive_tag}.tar.gz" > "drydock-${archive_tag}.tar.gz.sha256")',
+  );
+  expect(step?.run).not.toContain('sha256sum "${artifact}"');
+});
