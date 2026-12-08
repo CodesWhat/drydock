@@ -8,6 +8,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.8] - 2026-12-08
+
 ### Changed
 
 - The `release-cut.yml` workflow has a new `rehearsal` input. With it on, a dispatch runs every read-only check for the given tag and candidate (the main sync, version files, CHANGELOG, the GA candidate's age, digest, signatures and attestations) and skips every write: no image push, signing, attestation, git tag or GitHub release. The rendered release notes and a short summary go to the job summary instead. It can't be combined with `soak_override_reason`, so a rehearsal always holds the full seven-day soak.
@@ -4329,7 +4331,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.7...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.8...HEAD
+[1.9.0-rc.8]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.7...v1.9.0-rc.8
 [1.9.0-rc.7]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.6...v1.9.0-rc.7
 [1.9.0-rc.6]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.5...v1.9.0-rc.6
 [1.9.0-rc.5]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.4...v1.9.0-rc.5

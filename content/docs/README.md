@@ -6,7 +6,7 @@
 - `v1.6/`: frozen 1.6 documentation, initialized from the published v1.6.0 docs and corrected only for version-compatible errata; final release is v1.6.1
 - `v1.5/`, `v1.4/`, `v1.3/`: archived documentation
 
-v1.9.0-rc.7 is an opt-in test candidate, not a GA release. Its SQLite migration guidance does not describe v1.7 storage. Keeping an archived docs directory is separate from promising security support; see the root SECURITY.md. The v1.8 line went GA as v1.8.0 on 2026-12-07.
+v1.9.0-rc.8 is an opt-in test candidate, not a GA release. Its SQLite migration guidance does not describe v1.7 storage. Keeping an archived docs directory is separate from promising security support; see the root SECURITY.md. The v1.8 line went GA as v1.8.0 on 2026-12-07.
 
 Each directory contains `meta.json` files that define navigation titles and page ordering.
 
