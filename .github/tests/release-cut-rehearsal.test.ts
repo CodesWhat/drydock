@@ -17,12 +17,44 @@ const workflowPath = fileURLToPath(new URL('../workflows/release-cut.yml', impor
 const REHEARSAL_GATE = /inputs\.rehearsal\s*!=\s*true/;
 // A writer's gate must be the leading conjunct, so no `||` in the existing
 // condition can bypass it.
-const WRITE_GATE = /^inputs\.rehearsal\s*!=\s*true(\s*&&|\s*$)/;
+const WRITE_GATE_LEAD = /^inputs\.rehearsal\s*!=\s*true(\s*&&|\s*$)/;
 // Read-only steps that need a published image: they run for GA (the
 // candidate's registry copies exist) and for real cuts, but not for a
 // prerelease rehearsal, which builds nothing.
-const IMAGE_READ_GATE =
+const IMAGE_READ_GATE_LEAD =
   /^\(inputs\.rehearsal\s*!=\s*true\s*\|\|\s*steps\.tag\.outputs\.is_prerelease\s*==\s*'false'\)(\s*&&|\s*$)/;
+
+// True when the expression has a `||` outside parentheses and string literals.
+// Such a condition is `A || B` at the top level, so B alone can run the step
+// regardless of any rehearsal exclusion in A.
+function hasTopLevelOr(condition: string): boolean {
+  let depth = 0;
+  let quote = '';
+  for (let i = 0; i < condition.length; i += 1) {
+    const char = condition[i];
+    if (quote) {
+      if (char === quote) quote = '';
+    } else if (char === "'" || char === '"') {
+      quote = char;
+    } else if (char === '(') {
+      depth += 1;
+    } else if (char === ')') {
+      depth -= 1;
+    } else if (depth === 0 && char === '|' && condition[i + 1] === '|') {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The rehearsal exclusion must be a top-level conjunct: leading, and with no
+// top-level `||` anywhere that could bypass it.
+const WRITE_GATE = {
+  test: (condition: string) => WRITE_GATE_LEAD.test(condition) && !hasTopLevelOr(condition),
+};
+const IMAGE_READ_GATE = {
+  test: (condition: string) => IMAGE_READ_GATE_LEAD.test(condition) && !hasTopLevelOr(condition),
+};
 
 function releaseSteps(): WorkflowStep[] {
   const steps = loadWorkflow(workflowPath).jobs?.release?.steps;
@@ -97,6 +129,25 @@ describe('release-cut rehearsal mode', () => {
     expect(input?.description).toMatch(/skips every write/i);
   });
 
+  test('the gate matchers reject a condition with a top-level bypassing OR', () => {
+    expect(
+      WRITE_GATE.test("inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true'"),
+    ).toBe(true);
+    expect(WRITE_GATE.test('inputs.rehearsal != true && true || true')).toBe(false);
+    expect(WRITE_GATE.test('inputs.rehearsal != true || always()')).toBe(false);
+    expect(WRITE_GATE.test("inputs.rehearsal != true && (a || b) && c == 'x||y'")).toBe(true);
+    expect(
+      IMAGE_READ_GATE.test(
+        "(inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false') && x",
+      ),
+    ).toBe(true);
+    expect(
+      IMAGE_READ_GATE.test(
+        "(inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false') && x || true",
+      ),
+    ).toBe(false);
+  });
+
   test('finds the publication steps this guard is meant to cover', () => {
     const writers = releaseSteps()
       .filter((step) => writeReasons(step).length > 0)
@@ -164,12 +215,16 @@ describe('release-cut rehearsal mode', () => {
     for (const name of needsImage) {
       const step = steps.find((candidate) => candidate.name === name);
       expect(step, `step "${name}" exists`).toBeDefined();
-      expect((step?.if ?? '').trim(), `step "${name}"`).toMatch(IMAGE_READ_GATE);
+      expect((step?.if ?? '').trim(), `step "${name}"`).toSatisfy((c: string) =>
+        IMAGE_READ_GATE.test(c),
+      );
     }
     for (const name of needsSkippedWrite) {
       const step = steps.find((candidate) => candidate.name === name);
       expect(step, `step "${name}" exists`).toBeDefined();
-      expect((step?.if ?? '').trim(), `step "${name}"`).toMatch(WRITE_GATE);
+      expect((step?.if ?? '').trim(), `step "${name}"`).toSatisfy((c: string) =>
+        WRITE_GATE.test(c),
+      );
     }
   });
 
@@ -195,6 +250,22 @@ describe('release-cut rehearsal mode', () => {
         REHEARSAL_GATE,
       );
     }
+  });
+
+  test('the already-public release check runs in rehearsal and fails on a public release', () => {
+    const steps = releaseSteps();
+    const check = steps.find((step) => step.name === 'Refuse an already-public release');
+    const draft = steps.find(
+      (step) => step.name === 'Prepare draft GitHub Release and upload signed assets',
+    );
+    expect(check).toBeDefined();
+    expect(check?.if ?? '').not.toMatch(REHEARSAL_GATE);
+    expect(writeReasons(check as WorkflowStep)).toEqual([]);
+    expect(steps.indexOf(check as WorkflowStep)).toBeLessThan(steps.indexOf(draft as WorkflowStep));
+    const script = stepScript(check as WorkflowStep);
+    expect(script).toContain('gh release view');
+    expect(script).toContain('is already public');
+    expect(script).toContain('exit 1');
   });
 
   test('inputs reach shell steps through env, never interpolated into run blocks', () => {
@@ -298,9 +369,20 @@ describe('release-cut rehearsal mode', () => {
       expect(script).toContain('no writes performed');
     });
 
+    test('lists skipped validations separately from the ones that ran', () => {
+      const script = summary.run ?? '';
+      expect(script).toContain('IS_PRERELEASE');
+      expect(script).toMatch(/Validations that ran/);
+      expect(script).toMatch(/Validations skipped/);
+      for (const skipped of ['image binary', 'image signature', 'provenance', 'SBOM']) {
+        expect(script).toContain(skipped);
+      }
+      expect(script).not.toContain('Every read-only validation passed');
+    });
+
     test('the real-cut release summary does not run in rehearsal', () => {
       const releaseSummary = steps.find((step) => step.name === 'Release summary');
-      expect((releaseSummary?.if ?? '').trim()).toMatch(WRITE_GATE);
+      expect((releaseSummary?.if ?? '').trim()).toSatisfy((c: string) => WRITE_GATE.test(c));
     });
   });
 
