@@ -272,6 +272,18 @@ describe('POST /users', () => {
     expect(JSON.stringify(audit.mock.calls)).not.toContain(PASSWORD);
   });
 
+  test('accepts a password containing colons, which a Basic credential can carry', async () => {
+    const password = 'has:colon-in-it-1';
+    const result = await call('POST', '/users', 'admin', {
+      username: 'vera',
+      password,
+      role: 'viewer',
+    });
+    expect(result.status).toBe(201);
+    const credential = usersStore.getUserCredentialByUsername('vera');
+    await expect(verifyPassword(password, credential?.passwordHash ?? '')).resolves.toBe(true);
+  });
+
   test.each([
     [{ username: '', password: PASSWORD, role: 'viewer' }, 'username'],
     [{ username: 'a b', password: PASSWORD, role: 'viewer' }, 'username'],
@@ -279,7 +291,6 @@ describe('POST /users', () => {
     [{ username: 'ok', password: 'short', role: 'viewer' }, 'password'],
     [{ username: 'ok', password: 'x'.repeat(1025), role: 'viewer' }, 'password'],
     [{ username: 'ok', password: 12345678901234, role: 'viewer' }, 'password'],
-    [{ username: 'ok', password: 'has:colon-in-it-1', role: 'viewer' }, 'colon'],
     [{ username: 'ok', password: PASSWORD }, 'role'],
     [{ username: 'ok', password: PASSWORD, role: 'root' }, 'role'],
   ])('rejects %j with 400', async (payload, fragment) => {

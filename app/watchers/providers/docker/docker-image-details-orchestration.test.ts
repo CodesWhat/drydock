@@ -2,6 +2,7 @@ import * as configuration from '../../../configuration/index.js';
 import { deriveContainerIdentityKey, getComposeProjectService } from '../../../model/container.js';
 import * as registry from '../../../registry/index.js';
 import * as storeContainer from '../../../store/container.js';
+import parseImageName from '../../../util/parse-image-name.js';
 import {
   addImageDetailsToContainerOrchestration,
   testable_classifyTagPrecision,
@@ -92,6 +93,45 @@ function createHelpers(overrides: Record<string, any> = {}) {
     ...overrides,
   };
 }
+
+describe('tag-only rollback discovery', () => {
+  test.each([
+    'current container',
+    'previous container image',
+    'image defaults',
+    'invalid reference',
+    'repository digest available',
+  ])('uses the original tag only for valid metadata on the %s case', async (source) => {
+    vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+    const imageId = `sha256:${'a'.repeat(64)}`;
+    const otherImageId = `sha256:${'b'.repeat(64)}`;
+    const previousRef = 'ghcr.io/acme/service:1.2.3';
+    const savedRef = source === 'invalid reference' ? 'not an image' : previousRef;
+    const savedId = source === 'previous container image' ? otherImageId : imageId;
+    const labels = { 'dd.runtime.rollback.image': `${savedId} ${savedRef}` };
+    const { watcher, inspectContainer, inspectImage } = createWatcher();
+    inspectContainer.mockResolvedValue({ Config: { Image: imageId } });
+    inspectImage.mockResolvedValue({
+      Id: imageId,
+      RepoTags: ['unrelated/alias:current'],
+      RepoDigests:
+        source === 'repository digest available' ? ['ghcr.io/acme/service@sha256:digest'] : [],
+      Config: { Labels: source === 'image defaults' ? labels : {} },
+    });
+    const resolveImageName = vi.fn(parseImageName);
+
+    await addImageDetailsToContainerOrchestration(
+      watcher as any,
+      createDockerSummaryContainer({ Image: imageId, ImageID: imageId, Labels: labels }),
+      {},
+      createHelpers({ resolveImageName }) as any,
+    );
+
+    expect(resolveImageName.mock.calls[0]?.[0]).toBe(
+      source === 'current container' ? previousRef : imageId,
+    );
+  });
+});
 
 function createErroredStoredContainer(
   digest: { repo?: string; value?: string } = {

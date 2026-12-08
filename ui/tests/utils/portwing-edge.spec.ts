@@ -49,7 +49,7 @@ describe('snippets', () => {
     expect(snippet).toContain("-e DRYDOCK_URL='https://dd.example.com'");
     expect(snippet).toContain("-e AGENT_NAME='it'\\''s-a-name'");
     expect(snippet).toContain('-e PRIVATE_KEY_FILE=/run/secrets/portwing_key');
-    expect(snippet.endsWith('ghcr.io/codeswhat/portwing:1.7.0')).toBe(true);
+    expect(snippet.endsWith('ghcr.io/codeswhat/portwing:1.7.1')).toBe(true);
   });
 
   it('fills the controller URL and agent name into the compose file', () => {
@@ -78,7 +78,7 @@ describe('enrollment code snippets', () => {
     expect(snippet).not.toContain('PRIVATE_KEY_FILE');
     expect(snippet).not.toContain('portwing_ed25519.pem');
     expect(snippet).not.toContain('ALLOW_INSECURE');
-    expect(snippet.endsWith('ghcr.io/codeswhat/portwing:1.7.0')).toBe(true);
+    expect(snippet.endsWith('ghcr.io/codeswhat/portwing:1.7.1')).toBe(true);
   });
 
   it('swaps the secret for ENROLL_CODE in the compose file', () => {

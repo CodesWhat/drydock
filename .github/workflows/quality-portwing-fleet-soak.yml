@@ -18,6 +18,8 @@ on:
       - 'app/configuration/**'
       - 'scripts/portwing-fleet-soak.mjs'
       - 'scripts/lib/slow-consumer-reconnect.mjs'
+      - 'scripts/lib/cancel-phase.mjs'
+      - 'scripts/lib/cleanup-fleet-agents.mjs'
   schedule:
     - cron: '45 7 * * 0'
 

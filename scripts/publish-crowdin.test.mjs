@@ -41,7 +41,7 @@ function fixture(run) {
     const integration = git('rev-parse', 'HEAD');
     writeFileSync(
       join(bin, 'gh'),
-      '#!/usr/bin/env bash\nset -eu\nprintf "%s\\n" "$*" >> "$GH_CALLS"\nif [ "$1 $2 $3 $4" = "api --method POST repos/CodesWhat/drydock/pulls" ]; then echo 9999; fi\nif [ "$1 $2 $3 $4" = "api --method GET repos/CodesWhat/drydock/pulls" ]; then printf "%s" "${GH_EXISTING_PR:-}"; fi\n',
+      '#!/usr/bin/env bash\nset -eu\nprintf "%s\\n" "$*" >> "$GH_CALLS"\ncase " $* " in *" --input - "*) cat >> "$GH_BODIES";; esac\nif [ "$1 $2 $3 $4" = "api --method POST repos/CodesWhat/drydock/pulls" ]; then echo 9999; fi\nif [ "$1 $2 $3 $4" = "api --method GET repos/CodesWhat/drydock/pulls" ]; then printf "%s" "${GH_EXISTING_PR:-}"; fi\n',
       { mode: 0o755 },
     );
     const publish = (options = {}) =>
@@ -54,6 +54,7 @@ function fixture(run) {
           BASE_BRANCH: 'dev/v1.9',
           GH_REPO: 'CodesWhat/drydock',
           GH_CALLS: join(root, 'gh-calls'),
+          GH_BODIES: join(root, 'gh-bodies'),
           GH_EXISTING_PR: options.existingPr ?? '',
         },
       });
@@ -80,6 +81,12 @@ test('publishes new translations without advancing the integration branch', () =
     assert.match(calls, /api --method POST repos\/CodesWhat\/drydock\/pulls -f base=dev\/v1\.9/);
     assert.match(calls, /head=CodesWhat:l10n_crowdin/);
     assert.match(calls, /api --method GET .* -f base=dev\/v1\.9/);
+    // The double must drain the piped labels body, or the publisher's printf can
+    // take SIGPIPE (status 141) when gh exits first.
+    assert.equal(
+      readFileSync(join(root, 'gh-bodies'), 'utf8'),
+      '{"labels":["translations","crowdin"]}',
+    );
   });
 });
 

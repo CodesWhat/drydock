@@ -18,6 +18,7 @@ import * as storeContainer from '../store/container.js';
 import { getErrorMessage } from '../util/error.js';
 import { uuidv7 } from '../util/uuid.js';
 import { getAbortReason } from './abort.js';
+import { runningImageReplaced } from './digest.js';
 import { resetFastLaneCandidateAttempts, scanFastLaneCandidates } from './fast-lane-candidates.js';
 import { getTrivyDatabaseStatus } from './runtime.js';
 import { clearDigestScanCache, scanImageWithDedup } from './scan.js';
@@ -191,7 +192,7 @@ async function scanDigestGroup(options: {
 
   try {
     const representative = group[0];
-    const { scanImage: image } = resolveCurrentImageScanTarget(
+    const { scanImage: image, pinnedDigest } = resolveCurrentImageScanTarget(
       representative,
       getContainerImageFullName,
     );
@@ -204,8 +205,10 @@ async function scanDigestGroup(options: {
     }
     startedBroadcast = true;
 
+    // Key the scan by the digest it was pinned to: a tag-valued group key could otherwise share
+    // one cached result across different images that fell back to the same tag.
     const { scanResult, fromCache } = await scanImageWithDedup(
-      { image, auth, digest, trivyDbUpdatedAt, signal },
+      { image, auth, digest: pinnedDigest ?? digest, trivyDbUpdatedAt, signal },
       scanIntervalMs,
     );
     if (signal.aborted) {
@@ -238,8 +241,34 @@ async function scanDigestGroup(options: {
     // hiccup — see issue #357. After MAX_PRESERVED_SCAN_AGE_MS the stale
     // record is overwritten so a container cannot be stuck as 'passed'
     // indefinitely when Trivy errors persist for weeks.
+    const currentGroup: Container[] = [];
     for (const container of group) {
       const current = storeContainer.getContainerRaw(container.id);
+      if (
+        !pinnedDigest ||
+        resolveCurrentImageScanTarget(container, getContainerImageFullName).pinnedDigest !==
+          pinnedDigest
+      ) {
+        // The scan resolved a mutable tag and the running image has no digest to verify
+        // it against, so its findings may describe a newer image than the one running.
+        // A group keyed by a tag can also hold other images: the result binds only to
+        // containers running the digest that was scanned.
+        logScheduler.info(
+          `Discarding scan for container ${container.id}: scan of ${digest.slice(0, 12)} is not bound to the running image`,
+        );
+        broadcastScanCompleted(container.id, scanResult.status);
+        continue;
+      }
+      if (current && runningImageReplaced(container, current)) {
+        // The container moved to a newer image while the scan ran. The result
+        // describes a superseded image, so drop it: no store write, no alert.
+        logScheduler.info(
+          `Discarding scan for container ${container.id}: image changed from ${digest.slice(0, 12)} during the scan`,
+        );
+        broadcastScanCompleted(container.id, scanResult.status);
+        continue;
+      }
+      currentGroup.push(container);
       if (!current) {
         // Container is gone (removed or recreated with a new id) — skip to
         // avoid creating a ghost/zombie record in the store.
@@ -275,7 +304,7 @@ async function scanDigestGroup(options: {
 
     const securityConfig = getSchedulerSecurityConfiguration();
     const alertCount = securityConfig.scan.notifications
-      ? await emitPerContainerSecurityAlerts(group, scanResult, cycleId)
+      ? await emitPerContainerSecurityAlerts(currentGroup, scanResult, cycleId)
       : 0;
 
     return { outcome: fromCache ? 'cached' : 'scanned', alertCount };
@@ -345,7 +374,12 @@ function getContainersWithDigestValues(containers: Container[]): Container[] {
 function groupContainersByDigest(containersWithDigest: Container[]): Map<string, Container[]> {
   const digestGroups = new Map<string, Container[]>();
   for (const container of containersWithDigest) {
-    const digest = container.image?.digest?.value as string;
+    // Group by the digest the scan pins to. Containers that report the same tag but run
+    // different images must not share a group; fall back to the reported value when there
+    // is no pinned digest (those results are discarded at write-back anyway).
+    const digest =
+      resolveCurrentImageScanTarget(container, getContainerImageFullName).pinnedDigest ??
+      (container.image?.digest?.value as string);
     const group = digestGroups.get(digest);
     if (group) {
       group.push(container);

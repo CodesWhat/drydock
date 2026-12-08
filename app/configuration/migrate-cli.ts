@@ -1,5 +1,14 @@
 import fs from 'node:fs';
-import { isAlias, isScalar, isSeq, parseAllDocuments, visit } from 'yaml';
+import {
+  isAlias,
+  isCollection,
+  isMap,
+  isScalar,
+  isSeq,
+  Lexer,
+  parseAllDocuments,
+  visit,
+} from 'yaml';
 import { resolveConfiguredPathWithinBase } from '../runtime/paths.js';
 import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
 import { migrateWatchtowerConfigContent } from './migrate-watchtower.js';
@@ -144,10 +153,11 @@ const WUD_OIDC_OPTION_PATTERN =
   /^AUTH_OIDC_(.+)_(RWGROUP|ROGROUP|GROUPSCLAIM|IDTOKENSIGNEDRESPONSEALG)(__FILE)?$/;
 
 function renameTriggerType(type: string): string {
-  const renamed = TRIGGER_TYPE_RENAMES[type.toLowerCase()];
-  if (!renamed) {
+  const key = type.toLowerCase();
+  if (!Object.hasOwn(TRIGGER_TYPE_RENAMES, key)) {
     return type;
   }
+  const renamed = TRIGGER_TYPE_RENAMES[key];
   return type === type.toUpperCase() ? renamed.toUpperCase() : renamed;
 }
 
@@ -225,10 +235,18 @@ const TRIGGER_LABEL_VALUE_PATTERN = /^(["']?)([^"'$\\{}[\]>|]*?)(["']?)(\s*(?:\\
 const INLINE_TRIGGER_LABEL_VALUE_PATTERN = /^(["']?)([^"'$\\{}[\]>|\s]*)(["']?)(\s.*|)$/;
 const STRUCTURAL_LABEL_PREFIX_PATTERN = /^\s*(?:-\s*)?["']?$/;
 const INLINE_LABEL_FLAG_PATTERN = /(--label(?:=|\s+)|-l\s+)(["']?)$/;
-const YAML_LABEL_PREFIX_SPANS =
-  /(?:^|\s)#|(?<!\w)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:''|[^'])*(?:'|$))/gu;
 const SHELL_LABEL_PREFIX_SPANS = /\\.|(?:^|\s)#|"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)/gu;
-const INLINE_SHELL_COMMAND_PREFIX = /^\s*(?:(?:sudo\s+)?docker(?:\s+container)?\s+run\b|-\S)/;
+const INLINE_SHELL_COMMAND_PREFIX =
+  /^\s*(?:(?:env(?:\s+[A-Za-z_]\w*=\S*)*\s+)?(?:sudo\s+)?docker(?:\s+container)?\s+run\b|-\S)/;
+
+function hasLabelPrefixComment(prefix: string, shell: boolean): boolean {
+  if (!prefix.includes('#')) return false;
+  const spans = shell ? (prefix.match(SHELL_LABEL_PREFIX_SPANS) ?? []) : new Lexer().lex(prefix);
+  for (const span of spans) {
+    if (span.trimStart().startsWith('#')) return true;
+  }
+  return false;
+}
 
 interface TriggerLabelEntries {
   action: string[];
@@ -260,6 +278,12 @@ function splitTriggerLabelValue(body: string): TriggerLabelEntries | undefined {
   return result;
 }
 
+// A label entry inside a YAML flow mapping: the prefix ends at `{` or `,` (plus an optional key quote).
+const FLOW_LABEL_PREFIX_PATTERN = /[{,]\s*(["']?)$/;
+// Quoted value, or a plain flow scalar that stops at the next `,` or `}`; then the rest of the collection.
+const FLOW_LABEL_VALUE_PATTERN =
+  /^(?:(["'])([^"'$\\{}[\]>|]*)\1|()([^"'$\\{}[\]>|,]*?))(\s*[,}].*|\s*)$/;
+
 const LABEL_VALUE_BODY_PATTERN = /^[^"'$\\{}[\]>|]*$/;
 
 function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContinuation = false) {
@@ -290,8 +314,7 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
     ) => {
       const flag = INLINE_LABEL_FLAG_PATTERN.exec(prefix);
       const shell = shellContinuation || INLINE_SHELL_COMMAND_PREFIX.test(prefix);
-      const prefixSpans = shell ? SHELL_LABEL_PREFIX_SPANS : YAML_LABEL_PREFIX_SPANS;
-      if (prefix.match(prefixSpans)?.some((span) => span.trimStart().startsWith('#'))) {
+      if (hasLabelPrefixComment(prefix, shell)) {
         return full;
       }
       labelReplacements += 1;
@@ -303,13 +326,36 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
         return fallback();
       }
       const structural = STRUCTURAL_LABEL_PREFIX_PATTERN.test(prefix);
-      if (!structural && !flag) {
+      const flowMatch = FLOW_LABEL_PREFIX_PATTERN.exec(prefix);
+      if (!structural && !flag && !flowMatch) {
         return fallback();
       }
       let openQuote = '';
       let body: string;
       let closeQuote: string;
       let tail: string;
+      if (flowMatch) {
+        const flowValue = FLOW_LABEL_VALUE_PATTERN.exec(rest);
+        if (!flowValue || !separator.includes(':')) {
+          return fallback();
+        }
+        openQuote = flowValue[1] ?? '';
+        body = flowValue[1] ? flowValue[2] : flowValue[4];
+        closeQuote = openQuote;
+        tail = flowValue[5];
+        const flowEntries = splitTriggerLabelValue(body);
+        if (!flowEntries) {
+          return fallback();
+        }
+        const flowUnits = (['action', 'notification'] as const)
+          .filter((category) => flowEntries[category].length > 0)
+          .map(
+            (category) =>
+              `dd.${category}.${direction}${keyQuote}${separator}${openQuote}${flowEntries[category].join(',')}${closeQuote}`,
+          );
+        requiresTriggerPolicyReview ||= direction === 'include' && flowUnits.length === 1;
+        return `${prefix}${flowUnits.join(`, ${flowMatch[1]}`)}${rescan(tail, shell)}`;
+      }
       if (flag?.[2]) {
         // The quote opened before the key, so the value runs to its closing quote.
         const closeIndex = rest.indexOf(flag[2]);
@@ -319,6 +365,16 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
         }
         closeQuote = flag[2];
         tail = rest.slice(closeIndex + 1);
+      } else if (!structural && /^["']/.test(rest)) {
+        // The quote opens after the `=` (--label key="a, b"), so the value runs to its closing quote.
+        const closeIndex = rest.indexOf(rest[0], 1);
+        body = closeIndex < 0 ? '' : rest.slice(1, closeIndex);
+        tail = closeIndex < 0 ? '' : rest.slice(closeIndex + 1);
+        if (closeIndex < 0 || !LABEL_VALUE_BODY_PATTERN.test(body) || /^\S/.test(tail)) {
+          return fallback();
+        }
+        openQuote = rest[0];
+        closeQuote = rest[0];
       } else {
         const value = (
           structural ? TRIGGER_LABEL_VALUE_PATTERN : INLINE_TRIGGER_LABEL_VALUE_PATTERN
@@ -360,22 +416,64 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
   };
 }
 
+const MIGRATED_KEY_PATTERN = /^(?:dd\.(?:action|notification)\.(?:include|exclude)|DD_[A-Z0-9_]+)$/;
+// A `KEY=value` line in a .env file, which YAML reads as one plain scalar rather than a map.
+const DOTENV_KEY_PATTERN = /^[ \t]*(?:export[ \t]+)?(DD_[A-Z0-9_]+)[ \t]*=/gm;
+
 function checkScopedLabel(seen: Set<string>, label: unknown) {
-  if (
-    typeof label !== 'string' ||
-    !/^dd\.(?:action|notification)\.(?:include|exclude)$/.test(label)
-  )
-    return;
+  if (typeof label !== 'string' || !MIGRATED_KEY_PATTERN.test(label)) return;
   if (seen.has(label)) {
-    throw new Error(`Migration would duplicate ${label}. Reconcile these labels before migrating.`);
+    throw new Error(`Migration would duplicate ${label}. Reconcile these keys before migrating.`);
   }
   seen.add(label);
 }
 
-function migrateTriggerLabels(content: string, source: 'wud' | 'dd') {
-  const migrated = rewriteTriggerLabels(content, source);
-  if (migrated.labelReplacements > 0) {
-    for (const doc of parseAllDocuments(migrated.content, { uniqueKeys: false })) {
+const PLAIN_TRIGGER_LABEL_KEY_PATTERN =
+  /^(\s*(?:-\s+)?)((?:["']?)(?:wud|dd)\.trigger\.(?:include|exclude)["']?\s*:)\s*([^\s"'#>|&*!{[][^#]*)?$/;
+
+/**
+ * A plain YAML scalar can continue on more-indented lines, which fold to one
+ * space. Join those lines so the whole value is read before it is split.
+ */
+function foldTriggerLabelContinuations(content: string): string {
+  const lines = content.split('\n');
+  const folded: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const key = PLAIN_TRIGGER_LABEL_KEY_PATTERN.exec(line);
+    if (!key) {
+      folded.push(line);
+      continue;
+    }
+    const keyIndent = key[1].length;
+    let value = (key[3] ?? '').trim();
+    let next = index + 1;
+    while (
+      next < lines.length &&
+      lines[next].trim().length > 0 &&
+      !lines[next].includes('#') &&
+      /^\s*/.exec(lines[next])?.[0].length > keyIndent
+    ) {
+      value = value.length > 0 ? `${value} ${lines[next].trim()}` : lines[next].trim();
+      next += 1;
+    }
+    folded.push(next === index + 1 ? line : `${key[1]}${key[2]} ${value}`);
+    index = next - 1;
+  }
+  return folded.join('\n');
+}
+
+function migrateTriggerLabels(content: string, source: 'wud' | 'dd', envReplacements = 0) {
+  const migrated = rewriteTriggerLabels(foldTriggerLabelContinuations(content), source);
+  if (migrated.labelReplacements + envReplacements > 0) {
+    const docs = parseAllDocuments(migrated.content, { uniqueKeys: false });
+    if (!Array.from(docs).some((doc) => isCollection(doc.contents))) {
+      const seen = new Set<string>();
+      for (const [, key] of migrated.content.matchAll(DOTENV_KEY_PATTERN)) {
+        checkScopedLabel(seen, key);
+      }
+    }
+    for (const doc of docs) {
       visit(doc, {
         Map(_key, map) {
           const seen = new Set<string>();
@@ -384,7 +482,12 @@ function migrateTriggerLabels(content: string, source: 'wud' | 'dd') {
           }
         },
         Pair(_key, pair) {
-          if (!isScalar(pair.key) || pair.key.value !== 'labels' || !isSeq(pair.value)) return;
+          if (
+            !isScalar(pair.key) ||
+            (pair.key.value !== 'labels' && pair.key.value !== 'environment') ||
+            !isSeq(pair.value)
+          )
+            return;
           const seen = new Set<string>();
           for (const item of pair.value.items) {
             const entry = isAlias(item) ? item.resolve(doc) : item;
@@ -399,9 +502,195 @@ function migrateTriggerLabels(content: string, source: 'wud' | 'dd') {
   return migrated;
 }
 
+const GITHUB_DISPATCH_OWNER_REPO_PATTERN =
+  /^([ \t]*(?:export\s+|-[ \t]*)?['"]?)DD_NOTIFICATION_GITHUBDISPATCH_(.+)_(OWNER|REPO)(['"]?\s*[=:]\s*)(['"]?)([^'"\s#]+)(['"]?)[ \t]*(\r?\n|$)/gm;
+
+interface GithubOption {
+  index: number;
+  scope: number;
+  name: string;
+  option: string;
+  value: string;
+}
+
+/**
+ * Collections of a YAML file as `[start, end, merged]`, where `merged` lists the
+ * start offsets of the maps pulled in by `<<: *anchor`. A dotenv file parses as
+ * a plain scalar, has no collection, and is one scope.
+ */
+function collectYamlScopes(content: string) {
+  const ranges: Array<[number, number]> = [];
+  const merges = new Map<number, number[]>();
+  for (const doc of parseAllDocuments(content, { uniqueKeys: false })) {
+    visit(doc, {
+      Collection(_key, node) {
+        const [start, end] = node.range as [number, number, number];
+        ranges.push([start, end]);
+        if (!isMap(node)) return;
+        for (const pair of node.items) {
+          if (!isScalar(pair.key) || pair.key.value !== '<<') continue;
+          const sources = isSeq(pair.value) ? pair.value.items : [pair.value];
+          const starts: number[] = [];
+          for (const source of sources) {
+            const target = isAlias(source) ? source.resolve(doc) : source;
+            if (isMap(target)) starts.push((target.range as [number, number, number])[0]);
+          }
+          merges.set(start, [...(merges.get(start) ?? []), ...starts]);
+        }
+      },
+    });
+  }
+  return { ranges, merges };
+}
+
+function collectionStartAt(ranges: Array<[number, number]>, offset: number): number {
+  let start = -1;
+  let end = Number.POSITIVE_INFINITY;
+  for (const [rangeStart, rangeEnd] of ranges) {
+    if (offset >= rangeStart && offset < rangeEnd && rangeEnd - rangeStart < end - start) {
+      start = rangeStart;
+      end = rangeEnd;
+    }
+  }
+  return start;
+}
+
+/**
+ * WUD's GitHub Actions trigger takes the owner and repository name as two
+ * options. Drydock's githubdispatch trigger reads one `repository` option as
+ * `owner/repo`, so each complete pair becomes a single _REPOSITORY value. A
+ * pair is read from one environment's effective options (its own plus those a
+ * `<<: *anchor` merge key pulls in), per trigger name, so two Compose services
+ * never pair with each other. A merged-in option is dropped from its anchor
+ * once every environment that inherits it has paired it.
+ */
+function mergeGithubActionsRepository(content: string): string {
+  if (!content.includes('DD_NOTIFICATION_GITHUBDISPATCH_')) return content;
+  const { ranges, merges } = collectYamlScopes(content);
+  const options: GithubOption[] = [];
+  for (const match of content.matchAll(GITHUB_DISPATCH_OWNER_REPO_PATTERN)) {
+    const [, prefix, name, option, , , value] = match;
+    options.push({
+      index: match.index,
+      scope: collectionStartAt(ranges, match.index + prefix.length),
+      name,
+      option,
+      value,
+    });
+  }
+  const own = new Map<string, GithubOption>();
+  for (const opt of options) own.set(`${opt.scope}:${opt.name}:${opt.option}`, opt);
+  const effective = (scope: number, name: string, option: string, seen: number[]) => {
+    const local = own.get(`${scope}:${name}:${option}`);
+    if (local || seen.includes(scope)) return local;
+    for (const source of merges.get(scope) ?? []) {
+      const inherited = effective(source, name, option, [...seen, scope]);
+      if (inherited) return inherited;
+    }
+    return undefined;
+  };
+  const paired = new Set<string>();
+  for (const opt of options) {
+    if (opt.option === 'OWNER' && own.has(`${opt.scope}:${opt.name}:REPO`)) {
+      paired.add(`${opt.scope}:${opt.name}`);
+    }
+  }
+  const edits = new Map<number, string | null>();
+  const inheritors = new Map<number, Set<number>>();
+  const consumers = new Map<number, Set<number>>();
+  const scopes = new Set([...options.map((opt) => opt.scope), ...merges.keys()]);
+  for (const scope of scopes) {
+    for (const name of new Set(options.map((opt) => opt.name))) {
+      const owner = effective(scope, name, 'OWNER', []);
+      const repo = effective(scope, name, 'REPO', []);
+      for (const opt of [owner, repo]) {
+        if (!opt || opt.scope === scope) continue;
+        inheritors.set(opt.index, (inheritors.get(opt.index) ?? new Set()).add(scope));
+      }
+      if (!owner || !repo) continue;
+      const anchorOpt = repo.scope === scope ? repo : owner.scope === scope ? owner : undefined;
+      // Both options inherited unchanged: whichever environment declares them converts them.
+      if (!anchorOpt) continue;
+      edits.set(anchorOpt.index, `${owner.value}/${repo.value}`);
+      if (anchorOpt === repo && owner.scope === scope) edits.set(owner.index, null);
+      for (const opt of [owner, repo]) {
+        if (opt.scope === scope || paired.has(`${opt.scope}:${name}`)) continue;
+        consumers.set(opt.index, (consumers.get(opt.index) ?? new Set()).add(scope));
+      }
+    }
+  }
+  for (const [index, scopesInheriting] of inheritors) {
+    // Never overwrite an edit already made for another environment.
+    if (edits.has(index)) continue;
+    const consumed = consumers.get(index);
+    if (consumed && [...scopesInheriting].every((scope) => consumed.has(scope))) {
+      edits.set(index, null);
+    }
+  }
+  const merged = content.replace(
+    GITHUB_DISPATCH_OWNER_REPO_PATTERN,
+    (full, prefix, name, _option, separator, openQuote, _value, closeQuote, eol, offset) => {
+      const edit = edits.get(offset);
+      if (edit === undefined) return full;
+      if (edit === null) return '';
+      return `${prefix}DD_NOTIFICATION_GITHUBDISPATCH_${name}_REPOSITORY${separator}${openQuote}${edit}${closeQuote}${eol}`;
+    },
+  );
+  return restoreEmptiedAnchors(content, merged);
+}
+
+/**
+ * Anchored nodes keyed by name and occurrence (an anchor name may be reused):
+ * those on non-empty maps, and the offsets where an empty anchor's text ends.
+ */
+function collectAnchors(content: string) {
+  const populated = new Set<string>();
+  const empty = new Map<string, number>();
+  const seen = new Map<string, number>();
+  for (const doc of parseAllDocuments(content, { uniqueKeys: false })) {
+    visit(doc, (_key, node) => {
+      if (!isScalar(node) && !isCollection(node)) return;
+      if (!node.anchor) return;
+      const occurrence = seen.get(node.anchor) ?? 0;
+      seen.set(node.anchor, occurrence + 1);
+      const id = `${node.anchor}#${occurrence}`;
+      if (isMap(node) && node.items.length > 0) populated.add(id);
+      if (isScalar(node) && node.value === null) {
+        let end = (node.range as [number, number, number])[0];
+        // An empty node starts after any blanks that precede a trailing comment.
+        while (content[end - 1] === ' ' || content[end - 1] === '\t') end -= 1;
+        empty.set(id, end);
+      }
+    });
+  }
+  return { populated, empty };
+}
+
+/**
+ * Removing the last option under a YAML anchor leaves `key: &anchor` with a null
+ * value, and a later `<<: *anchor` would merge null, which Compose rejects. Keep
+ * such an anchor as an empty map so the merge stays valid.
+ */
+function restoreEmptiedAnchors(before: string, after: string): string {
+  const { populated } = collectAnchors(before);
+  const offsets = [...collectAnchors(after).empty]
+    .filter(([id]) => populated.has(id))
+    .map(([, offset]) => offset)
+    .sort((a, b) => b - a);
+  let result = after;
+  for (const offset of offsets) {
+    result = `${result.slice(0, offset)} {}${result.slice(offset)}`;
+  }
+  return result;
+}
+
 function migrateWudLegacyConfigContent(content: string): MigrationResult {
   const envResult = replaceEnvKeys(content, 'WUD_', toDrydockEnvKeyFromWud);
-  const triggerLabelResult = migrateTriggerLabels(envResult.content, 'wud');
+  const triggerLabelResult = migrateTriggerLabels(
+    mergeGithubActionsRepository(envResult.content),
+    'wud',
+    envResult.envReplacements,
+  );
   const labelReplacementResult = replaceLabelMappings(
     triggerLabelResult.content,
     COMPILED_WUD_LABEL_MAPPINGS,
@@ -419,7 +708,7 @@ function migrateWudLegacyConfigContent(content: string): MigrationResult {
 
 function migrateLegacyTriggerConfigContent(content: string): MigrationResult {
   const envResult = replaceEnvKeys(content, 'DD_TRIGGER_', toCategorizedTriggerEnvKey);
-  const labelResult = migrateTriggerLabels(envResult.content, 'dd');
+  const labelResult = migrateTriggerLabels(envResult.content, 'dd', envResult.envReplacements);
 
   return {
     content: labelResult.content,
@@ -807,7 +1096,7 @@ function processCandidate(
     }
     if (migrated.requiresTriggerPolicyReview) {
       io.err(
-        `Warning for ${candidate}: Check your action and notification labels before deploying. An omitted category keeps its default.`,
+        `Warning for ${candidate}: Check your action and notification labels before deploying. An omitted category keeps its default: action triggers default to AUTO=oninclude, so a container without dd.action.include gets no automatic update, and notification triggers default to AUTO=true, so they still fire for every container.`,
       );
     }
     const reportFields = {

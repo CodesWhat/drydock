@@ -29,6 +29,10 @@ const config = {
   // via its own instrumentation — independent of the vitest coverage
   // provider — so this works inside the mutation sandbox.
   coverageAnalysis: 'perTest',
+  // The whole jsdom suite runs once under instrumentation with per-test coverage. The 5 minute
+  // default timed the initial run out on ui-shell-stores and ui-shell-app, so give every shard
+  // the same headroom the app shards have.
+  dryRunTimeoutMinutes: 20,
   reporters: [
     'clear-text',
     'progress',
@@ -52,7 +56,7 @@ const config = {
       }
     : {}),
   vitest: {
-    configFile: 'vitest.stryker.config.ts',
+    configFile: 'stryker.vitest.config.ts',
     related: false,
   },
   incremental: true,

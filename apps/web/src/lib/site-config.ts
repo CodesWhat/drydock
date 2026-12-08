@@ -17,9 +17,9 @@ export const SITE_CONFIG = {
   /** Brand name shown in the header, footer, and metadata. */
   name: "Drydock",
   /** Current release version shown in the hero badge. */
-  version: "1.9.0-rc.6",
+  version: "1.9.0-rc.7",
   /** Latest stable release, shown next to the RC in the hero. */
-  stableVersion: "1.7.1",
+  stableVersion: "1.8.0",
   /** Short product tagline used in page titles and OG metadata. */
   tagline: "Container Update Monitoring",
   /** Default page title: carries the search-intent phrase ("Docker", "self-hosted"). */

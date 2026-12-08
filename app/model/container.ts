@@ -400,6 +400,11 @@ export type ContainerIdentity = Partial<Pick<Container, 'agent' | 'watcher' | 'n
 export interface ContainerReport {
   container: Container;
   changed: boolean;
+  /**
+   * Set when a newer image reference was accepted while this watch ran. The
+   * result was not persisted, and batch report listeners must not act on it.
+   */
+  superseded?: boolean;
 }
 
 const updateCandidateSchema = joi.object({

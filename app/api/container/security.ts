@@ -16,7 +16,7 @@ import {
   type CosignTrustMaterial,
   resolveCosignPolicy,
 } from '../../security/cosign-policy.js';
-import { isImmutableDigest } from '../../security/digest.js';
+import { isImmutableDigest, runningImageReplaced } from '../../security/digest.js';
 import { isSecurityFastLaneEnabled } from '../../security/fast-lane.js';
 import {
   getTrivyDatabaseStatus as getTrivyDatabaseStatusDefault,
@@ -405,24 +405,41 @@ async function scanCurrentImage(options: {
   alertCount: number;
 }> {
   const { context, container, securityConfiguration, cycleId } = options;
-  const { displayImage: image, scanImage } = resolveCurrentImageScanTarget(
-    container,
-    context.getContainerImageFullName,
-  );
+  const {
+    displayImage: image,
+    scanImage,
+    pinnedDigest,
+  } = resolveCurrentImageScanTarget(container, context.getContainerImageFullName);
   context.log.info(`Running on-demand security scan for ${image}`);
   const auth = await context.getContainerRegistryAuth(container);
   const rawScanResult = await context.scanImageForVulnerabilities({ image: scanImage, auth });
-  const containerDigest = container.image?.digest?.value;
-  const scanResult = containerDigest
-    ? { ...rawScanResult, image, imageDigest: containerDigest }
+  const scanResult = pinnedDigest
+    ? { ...rawScanResult, image, imageDigest: pinnedDigest }
     : { ...rawScanResult, image };
+  if (!pinnedDigest) {
+    // The scan resolved a mutable tag and the running image has no digest to verify it
+    // against, so its findings may describe a newer image. Keep it out of state and alerts.
+    context.log.info(
+      `Security scan result for container ${container.id} discarded (scan not bound to the running image)`,
+    );
+    return { auth, scanResult, securityPatch: {}, alertCount: 0 };
+  }
+  const currentRecord = context.storeContainer.getContainerRaw(container.id);
+  if (currentRecord && runningImageReplaced(container, currentRecord)) {
+    // The container moved to a newer image while the scan ran, so this result
+    // describes a superseded image. Keep it out of the stored state and alerts.
+    context.log.info(
+      `Security scan result for container ${container.id} discarded (image changed during the scan)`,
+    );
+    return { auth, scanResult, securityPatch: {}, alertCount: 0 };
+  }
   const securityPatch: Partial<ContainerSecurityState> = { scan: scanResult };
 
   // Populate the digest scan cache so scheduled scans can benefit
-  if (context.updateDigestScanCache && containerDigest && scanResult.status !== 'error') {
+  if (context.updateDigestScanCache && scanResult.status !== 'error') {
     if (securityConfiguration.scanner === 'trivy') {
       const trivyDbStatus = await context.getTrivyDatabaseStatus();
-      context.updateDigestScanCache(containerDigest, scanResult, trivyDbStatus?.updatedAt || '');
+      context.updateDigestScanCache(pinnedDigest, scanResult, trivyDbStatus?.updatedAt || '');
     }
   }
 
@@ -578,13 +595,20 @@ function persistAndBroadcast(options: {
   // against the current candidate. Current-image `scan`/`signature`/`sbom` are
   // unaffected: those describe the running image, not the update candidate.
   const candidateMoved = hasCandidateIdentityChanged(container.result, current.result);
-  const patchToApply = candidateMoved
+  let patchToApply = candidateMoved
     ? { ...securityPatch, updateScan: undefined, updateSignature: undefined, updateSbom: undefined }
     : securityPatch;
   if (candidateMoved) {
     context.log.info(
       `Update candidate for container ${id} changed during the scan; discarding update-image scan results`,
     );
+  }
+  // The signature and SBOM steps run after the current-image scan returned, so
+  // the container can still move to a newer image before this write. Results
+  // for the superseded image must not replace what the store now holds.
+  if (runningImageReplaced(container, current)) {
+    const { scan: _scan, signature: _signature, sbom: _sbom, ...rest } = patchToApply;
+    patchToApply = rest;
   }
 
   const containerToStore = {

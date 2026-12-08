@@ -659,6 +659,21 @@ describe('api/container/shared', () => {
         displayImage: 'repo/app:latest',
         scanImage:
           'repo/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        pinnedDigest: `sha256:${'a'.repeat(64)}`,
+      });
+    });
+
+    test('pins a repo digest of the running image when digest.value is only the tag', () => {
+      const container = {
+        image: {
+          tag: { value: 'latest' },
+          digest: { value: 'latest', repoDigests: ['junk', `sha256:${'c'.repeat(64)}`] },
+        },
+      } as never;
+      expect(resolveCurrentImageScanTarget(container, getName)).toEqual({
+        displayImage: 'repo/app:latest',
+        scanImage: `repo/app@sha256:${'c'.repeat(64)}`,
+        pinnedDigest: `sha256:${'c'.repeat(64)}`,
       });
     });
 
@@ -669,6 +684,7 @@ describe('api/container/shared', () => {
       expect(resolveCurrentImageScanTarget(withDigest(value), getName)).toEqual({
         displayImage: 'repo/app:latest',
         scanImage: 'repo/app:latest',
+        pinnedDigest: undefined,
       });
     });
 

@@ -3,7 +3,10 @@ import type { Container } from '../../../model/container.js';
 const { watchContainerMock } = vi.hoisted(() => ({ watchContainerMock: vi.fn() }));
 
 vi.mock('./container-processing.js', () => ({ watchContainer: watchContainerMock }));
-vi.mock('../../../store/container.js', () => ({ isRenamedPredecessorOfReplacement: vi.fn() }));
+vi.mock('../../../store/container.js', () => ({
+  isRenamedPredecessorOfReplacement: vi.fn(),
+  getContainer: vi.fn(),
+}));
 
 import { watchDockerContainer } from './docker-container-watch.js';
 

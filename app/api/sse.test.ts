@@ -1051,6 +1051,23 @@ describe('SSE Router', () => {
       expect(mockLoggerWarn).not.toHaveBeenCalledWith(expect.stringContaining(ip));
     });
 
+    test('should count IPv6 clients in the same /64 against one per-IP limit', () => {
+      const handler = getHandler();
+
+      for (let i = 0; i < sseRouter._MAX_CONNECTIONS_PER_IP; i++) {
+        handler(createSSERequest(`2001:db8:abcd:12::${i + 1}`), createSSEResponse());
+      }
+
+      const rejectedRes = {
+        ...createSSEResponse(),
+        status: vi.fn().mockReturnThis(),
+        json: vi.fn(),
+      };
+      handler(createSSERequest('2001:db8:abcd:12:ffff::9'), rejectedRes);
+
+      expect(rejectedRes.status).toHaveBeenCalledWith(429);
+    });
+
     test('should log raw source IP in rate-limit warning when DD_SSE_DEBUG_LOG_IP is enabled', () => {
       process.env.DD_SSE_DEBUG_LOG_IP = 'true';
       try {

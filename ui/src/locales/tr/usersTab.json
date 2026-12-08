@@ -53,8 +53,7 @@
     },
     "validation": {
       "username": "Kullanıcı adı 1 ile 64 karakter olmalı: harfler (A-Z, a-z), rakamlar ve . _ {'@'} -",
-      "password": "Parola 12 ile 1024 karakter olmalı",
-      "passwordColon": "Parola iki nokta üst üste içermemeli"
+      "password": "Parola 12 ile 1024 karakter olmalı"
     },
     "delete": {
       "header": "Kullanıcıyı sil",

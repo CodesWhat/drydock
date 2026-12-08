@@ -1300,9 +1300,10 @@ describe('HealthMonitor', () => {
       stop: vi.fn().mockResolvedValue(undefined),
       remove: vi.fn().mockResolvedValue(undefined),
     };
-    var dockerApi = createMockDockerApi({
-      State: { Running: true, Health: { Status: 'unhealthy' } },
-    });
+    var dockerApi = createMockDockerApi(
+      { State: { Running: true, Health: { Status: 'unhealthy' } } },
+      vi.fn().mockResolvedValue({ Id: `sha256:${'a'.repeat(64)}` }),
+    );
     dockerApi.createContainer = vi.fn().mockResolvedValue(newContainerHandle);
 
     var triggerInstance = createMockTriggerInstance();

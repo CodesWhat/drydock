@@ -56,13 +56,19 @@ test('every linked changelog heading has exactly one link definition', () => {
 test('v1.7 RC and prior releases have a complete chronological comparison-link chain', () => {
   const definitions = new Map(getLinkDefinitions(changelog).map(({ label, url }) => [label, url]));
   const expected = new Map([
-    ['Unreleased', `${repositoryUrl}/compare/v1.9.0-rc.6...HEAD`],
+    ['Unreleased', `${repositoryUrl}/compare/v1.9.0-rc.7...HEAD`],
+    ['1.9.0-rc.7', `${repositoryUrl}/compare/v1.9.0-rc.6...v1.9.0-rc.7`],
     ['1.9.0-rc.6', `${repositoryUrl}/compare/v1.9.0-rc.5...v1.9.0-rc.6`],
     ['1.9.0-rc.5', `${repositoryUrl}/compare/v1.9.0-rc.4...v1.9.0-rc.5`],
     ['1.9.0-rc.4', `${repositoryUrl}/compare/v1.9.0-rc.3...v1.9.0-rc.4`],
     ['1.9.0-rc.3', `${repositoryUrl}/compare/v1.9.0-rc.2...v1.9.0-rc.3`],
     ['1.9.0-rc.2', `${repositoryUrl}/compare/v1.9.0-rc.1...v1.9.0-rc.2`],
     ['1.9.0-rc.1', `${repositoryUrl}/compare/v1.8.0-rc.15...v1.9.0-rc.1`],
+    ['1.8.1-rc.1', `${repositoryUrl}/compare/v1.8.0-rc.18...v1.8.1-rc.1`],
+    ['1.8.0', `${repositoryUrl}/compare/v1.7.0...v1.8.0`],
+    ['1.8.0-rc.18', `${repositoryUrl}/compare/v1.8.0-rc.17...v1.8.0-rc.18`],
+    ['1.8.0-rc.17', `${repositoryUrl}/compare/v1.8.0-rc.16...v1.8.0-rc.17`],
+    ['1.8.0-rc.16', `${repositoryUrl}/compare/v1.8.0-rc.15...v1.8.0-rc.16`],
     ['1.8.0-rc.15', `${repositoryUrl}/compare/v1.8.0-rc.14...v1.8.0-rc.15`],
     ['1.8.0-rc.14', `${repositoryUrl}/compare/v1.8.0-rc.13...v1.8.0-rc.14`],
     ['1.8.0-rc.13', `${repositoryUrl}/compare/v1.8.0-rc.12...v1.8.0-rc.13`],
@@ -134,6 +140,31 @@ test('v1.7 RC and prior releases have a complete chronological comparison-link c
 
   for (const [label, expectedUrl] of expected) {
     assert.equal(definitions.get(label), expectedUrl, `incorrect or missing [${label}] link`);
+  }
+});
+
+test('real changelog exposes nonempty v1.8.0 GA release notes', () => {
+  const entry = extractChangelogEntry(changelog, 'v1.8.0');
+
+  assert.match(entry, /^## \[1\.8\.0\] - \d{4}-\d{2}-\d{2}$/mu);
+  assert.match(entry, /Consolidates the `1\.8\.0-rc\.1` … `1\.8\.0-rc\.18` prereleases\./u);
+  for (const heading of ['Added', 'Changed', 'Fixed', 'Removed', 'Security']) {
+    assert.match(entry, new RegExp(`^### ${heading}$`, 'mu'));
+  }
+  // The rc sections stay below the GA entry as history; the entry must stop before them.
+  assert.doesNotMatch(entry, /^## \[1\.8\.0-rc\.18\]/mu);
+  assert.match(changelog, /^## \[1\.8\.0-rc\.18\]/mu);
+
+  for (const marker of [
+    'SQLite changes the on-disk store',
+    'GHSA-37g9-w4hg-h9qr',
+    '`DD_EXPERIMENTAL_PORTWING=false`',
+    '**SQLite store.**',
+    '**Approval queue.**',
+    '**BREAKING: MQTT state topics',
+    'Credentials stay with their registry',
+  ]) {
+    assert.ok(entry.includes(marker), `v1.8.0 GA notes must include: ${marker}`);
   }
 });
 

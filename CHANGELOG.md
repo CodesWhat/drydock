@@ -8,6 +8,43 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.7] - 2026-12-07
+
+### Security
+
+- The edge agent snippet now pins `ghcr.io/codeswhat/portwing:1.7.1`, which fixes a pre-auth connection pool DoS in Portwing 1.7.0.
+
+### Fixed
+
+- A slow scan no longer overwrites an image reference accepted while it ran. The watch re-reads the stored registry, name, tag and digest after its lookups and drops its result when a newer reference landed, for example from a Portwing update. Batch triggers don't act on the dropped result either.
+- The per-IP login lockout now keys IPv6 callers by their /56 subnet, the same bucketing the rate limiters use, so rotating addresses inside one allocation no longer dodges it. IPv4 is unchanged, and the abuse notification shows the subnet.
+- The Users tab row actions (Disable, Reset password, Delete) no longer clip at narrow widths or in long translated locales. The actions column is wider, the buttons wrap onto a second line when they run out of room, and a label longer than the column wraps inside its button.
+- Scheduled security scans now group containers by the digest each one is pinned to, so two containers whose digest watch reports the same tag no longer share one scan. Before, the second image was skipped and stayed unscanned on every cycle.
+- Superseded watch reports from an agent no longer replace a newer image on the controller or trigger a release maturity lookup for the older one.
+- The Amazon ECR token request now matches `NO_PROXY` against the endpoint set by `AWS_ENDPOINT_URL_ECR` or `AWS_ENDPOINT_URL` when one is configured.
+- The outbound proxy settings now cover the Amazon ECR token request, GitHub release-note fetches and the Docker Hub source-repository lookup behind them, and `NO_PROXY` accepts IPv4 and IPv6 CIDR ranges for registries addressed by IP.
+- Basic auth passwords containing colons now authenticate. The header is split on the first colon only, as RFC 7617 specifies, instead of truncating the password at its first colon. Creating a database user or resetting its password no longer refuses a password with a colon in it.
+- Alibaba Cloud registries now complete the Bearer challenge flow. The token realm lives on a different Alibaba host (`dockerauth.<region>.aliyuncs.com`, or `dockerauth-intl` for international registries) than the registry, which the shared host check rejected, so challenged requests failed with the original 401. Basic auth is unchanged.
+- A failed old-image removal after a container update (prune enabled, tag updates) is logged as a warning instead of failing the finished update.
+- A vulnerability scan that finishes after its container moved to a newer image digest no longer overwrites the stored scan state or sends security alerts for the superseded image. This covers scheduled, on-demand and bulk scans.
+- A vulnerability scan now binds to the running image. It scans the container's repo digest when the registry gave no content digest, and a scan that can only resolve the mutable tag no longer stores findings or sends alerts, since they could describe a newer image than the one running. This covers scheduled, on-demand and bulk scans. Scheduled scans of different images whose digest fell back to the same tag no longer share one result.
+- An update cancelled while it waits for a free update slot no longer runs once the slot opens.
+- A cancelled Compose update no longer makes its dependents fail with "No compose updates were applied"; the cancel is treated as a cancel.
+- A security scan is only discarded as stale when the running image id changed. A first digest stored mid-scan, or an index digest normalized to its platform digest, no longer throws the result away.
+- Config migration keeps a WUD GitHub Actions owner and repo paired within one Compose service (or one `.env` file) and trigger name, so two services with a trigger of the same name no longer overwrite each other's owner.
+- Config migration keeps a YAML anchor as an empty map when it moves the last GitHub Actions option out of it, so a later `<<: *anchor` merge stays valid Compose, and removing a merged-away option no longer joins the previous line in a CRLF file. The migration warning for a WUD include list that names one category now states the defaults for the other: action triggers use `AUTO=oninclude` and notification triggers use `AUTO=true`.
+- The SSE per-IP connection limit and the WebSocket upgrade limits for log streams and Portwing agents bucket IPv6 clients by their /56 prefix, so rotating addresses inside one allocation no longer gets a fresh budget for each address.
+- Auto-rollback leaves the current container in place if Docker cannot resolve the backup tag to a local image ID.
+- The Docker watcher remembers the original backup tag after an ID-pinned rollback when the restored image has no repository digest.
+- Config migration preserves YAML comments after plain values that contain quotes.
+- A Portwing agent that goes quiet on a Docker call with no timeout hint (most `GET` and short `POST` calls, or any call to an agent that doesn't advertise `dd:request-timeout`) now returns `504` with `details.reason` set to `response-timeout`, the same as a hinted call, instead of a generic transport failure. The action may still have completed.
+- Config migration merges WUD GitHub Actions owner and repo into one `repository` value, no longer aborts on a trigger type named like an `Object.prototype` member, refuses to write a duplicate environment key in a Compose or `.env` file, reads quoted `--label key="a, b"` values, multiline plain YAML values and flow-mapping labels, and the startup rejection for `DD_TRIGGER_GITHUBACTIONS_*` and `DD_TRIGGER_GITLABCI_*` now suggests the renamed provider.
+- The weekly public-site DAST scans no longer scan the deployed sites. The Vercel firewall answered the scanners with 429 challenge pages (ZAP exited 2 on missing-header findings from those pages, Nuclei passed on an empty report), so ZAP and Nuclei now build the site from the checked-out source and scan it on localhost, with a small proxy adding the response headers `apps/web/vercel.json` sets in production. The demo scan serves its build with the `apps/demo/vercel.json` headers. The public-site ZAP rules also ignore the false-positive PII Disclosure, HTTP Only Site, Directory Browsing and Source Code Disclosure alerts. CI only, nothing in the shipped image changes.
+
+### Documentation
+
+- Documented `ALL_PROXY` support and the registry response size caps on the registries page, the API key review acknowledgement on the API keys and authentication pages, and a summary of the MQTT command actions on the MQTT page.
+
 ## [1.9.0-rc.6] - 2026-12-05
 
 ### Security
@@ -358,6 +395,114 @@ This candidate includes every rc.1 change. It adds image preloading for held upd
 ### Documentation
 
 - The getting started guide now says a fresh install starts in `manual` update mode and that action triggers default to `AUTO=oninclude`, so containers need a `dd.action.include` label before they auto-update. The combined example notes the socket proxy needs `POST=1` and `NETWORKS=1`, and the quickstart tells you to change the default `admin` / `password` after your first login.
+
+## [1.8.1-rc.1] - 2026-12-06
+
+> [!WARNING]
+> **Release candidate for opt-in testing. SQLite changes the on-disk store.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup imports existing JSON data into SQLite. Downgrading requires restoring the pre-upgrade snapshot; changes made only in SQLite are not carried back.
+
+This is a maintenance candidate on the 1.8 line. It is 1.8.0 (rc.18) plus dependency security updates (the `ws` pre-auth DoS fix, `fast-xml-parser`, and the openssl and busybox base packages), with no code changes. It is planned for 1.8.1.
+
+### Security
+
+- Update `ws` to 8.23.1 in the app. 8.21.3 let an unauthenticated client crash the process through `/api/portwing/ws` (GHSA-37g9-w4hg-h9qr, high). No nested `ws` copy is left below 8.23.0, including the one under `mqtt`. The e2e lockfile moves from `ws` 8.22.1 to 8.23.1.
+- Update `fast-xml-parser` to 5.12.1 in the app and e2e (GHSA-7cfw-w2rf-f3jc), and patch-bump `minimatch`, `glob`, `cross-spawn`, `terser`, `vue-i18n` and `@intlify/*` in the app, UI and e2e lockfiles and `dompurify` in the website lockfile to clear the open OSV findings.
+
+### Fixed
+
+- Pin Alpine `openssl` to 3.5.10-r0. Alpine stopped serving 3.5.9-r1, so the image build failed on the `apk add` step.
+- Upgrade the image's `busybox`, `busybox-binsh` and `ssl_client` to the current Alpine build (CVE-2026-140044), which the image scan now requires.
+
+## [1.8.0] - 2026-12-07
+
+> [!WARNING]
+> **SQLite changes the on-disk store.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup imports existing JSON data into SQLite. Downgrading requires restoring the intended pre-upgrade JSON snapshot and any separate session file; changes made only in SQLite are not carried back. A fresh v1.8 installation has no pre-upgrade JSON snapshot. Start with a copy of your store and test containers.
+
+Consolidates the `1.8.0-rc.1` … `1.8.0-rc.18` prereleases. Users upgrading from `1.7.x` get everything below; users already on `1.8.0-rc.18` receive no additional runtime changes.
+
+> [!IMPORTANT]
+> **Security note.** 1.8.0 ships rc.18 unchanged, and rc.18 carries `ws` 8.21.3, which is affected by GHSA-37g9-w4hg-h9qr: an unauthenticated client can crash the process through `/api/portwing/ws`. Until you're on 1.8.1, set `DD_EXPERIMENTAL_PORTWING=false`. That stops Drydock from mounting the Portwing WebSocket endpoint and key routes, so Portwing edge agents can't connect while it's off. 1.8.1 updates `ws` to 8.23.1. 1.8.1-rc.1 is available now, and GA is planned after its soak.
+
+### Added
+
+- **SQLite store.** All live collections and login sessions now live in one SQLite database (`DD_STORE_DB_FILE`). First startup imports a legacy JSON store, including the matching sibling session file for a custom `DD_STORE_FILE`. Existing backups are never overwritten, an unreadable import stops startup, skipped legacy documents are counted and logged, and fresh installs create SQLite directly. Before a schema migration Drydock writes a restore snapshot next to the database, and an older build refuses a database a newer one migrated.
+- **Config file and live configuration.** `drydock.yml` loads beneath the environment and mirrors the `DD_*` tree, with `${NAME}` and `${NAME:-default}` interpolation, `config validate` and `config export` subcommands, and `GET /api/v1/config`, `POST /api/v1/config/validate` and `POST /api/v1/config/reload`. `DD_CONFIG_WATCH=true` reloads on change. `PUT /api/v1/config/:section` and revision-checked editors in the UI write selected local file-owned settings back for watchers, notifications and actions. Database-owned settings and container labels stay separate.
+- **Approval queue.** Updates that need a person collect in a queue with release notes and hold reasons, an `/approvals` view with a live count, an `update-pending-approval` notification, and approve, reject and defer actions, including bulk decisions through `POST /api/v1/approvals/bulk`. An update approved from the queue is held to the digest that was approved.
+- **Update policy.** Persistent group policies with an editor and an effective-policy inspector show where every setting comes from. Release-family maturity can skip the first N stable releases per SemVer major or CalVer year/month, with an optional age fallback. Durable label overrides cover display name, icon, dependencies and notification and action routing. Actions can default to manual updates with `MANUAL=all` and let labeled containers opt into `AUTO`.
+- **Fleet controls.** Selective bulk updates with a confirm dialog, bounded update concurrency (`DD_UPDATE_CONCURRENCY`), container filters and grouping by agent, registry, status, tag type or label, fleet health with inventory-only refresh, and a dependency view with child-before-parent update guards ([#219](https://github.com/CodesWhat/drydock/discussions/219)). The maintenance window now scopes to installs by default (`DD_WATCHER_{name}_MAINTENANCE_WINDOW_SCOPE`).
+- **Images page.** Lists every image on each host with usage and age, and prunes dangling or unused images behind a confirmation.
+- **Authentication.** Scoped, rotatable API keys (`ddk_` bearer keys with six scopes), TOTP two-factor login for local accounts with recovery codes, an encrypted key ring, an offline `totp` command and a settings section, and a first-party authenticator chain in place of Passport. OIDC bearer tokens are opt-in and checked against Drydock's own client.
+- **Actions and integrations.** A Portainer stack update action. Per-event topics, priorities and action buttons for ntfy. Per-group notification triggers. Home Assistant gets live install progress and one device per container ([#210](https://github.com/CodesWhat/drydock/issues/210)), and plain MQTT topics can carry an agent segment. Basic Podman socket detection. Category routes `/api/v1/actions` and `/api/v1/notification-triggers`. Webhook secrets that Docker Hub, Quay, Harbor and ACR can actually send.
+- **Portwing.** Controller-assisted key rotation for compatible agents, binary request bodies over edge connections, and clearer timeout and unreachable errors from the Docker bridge.
+- **Security scanning.** Grype is the default scanner and scanners run in pinned, hardened worker containers instead of inside the image. cosign verification is a worker provider as well. `DD_SECURITY_WORKER_MEMORY` and `DD_SECURITY_GRYPE_MAXOUTPUTBYTES` size workers and output for large images.
+- **UI.** Optional dashboard cards and a Recent Activity widget, an offline and server-unreachable banner with last-known data, recent notification skips per trigger, a toast queue, a compact agent table, and loading placeholders. New Prometheus lockout counters. The website and demo were redesigned, and the docs gain a config-file guide and a two-factor key ring guide.
+- **Drydock is MIT licensed** (was AGPL-3.0).
+
+### Changed
+
+- **BREAKING: MQTT state topics and the Home Assistant `unique_id` are keyed by container identity, not name.** A rename or Compose recreate no longer changes them. The state topic is now `${topic}/${watcher}/${identitySlug}`, so existing subscribers and Home Assistant entities need updating.
+- **A maintenance window now means when installs happen, not when Drydock looks.** Scans, discovery and the container list keep running outside the window.
+- **A stable release shows its own version** instead of the release candidate it was promoted from. The full build identity stays in the build field.
+- Docker and Compose updates, and rollbacks, pin the pulled image by digest for verification and the replacement create. Compose updates now follow `include:` files and recreate containers that share a replaced container's network or volumes (the Gluetun pattern).
+- Containers keep anonymous volumes when recreated, and a Compose image set through a variable is refused instead of flattened to a literal tag.
+- Registry tag listing continues from the container's current tag on registries that list oldest first, so very large repositories such as GHCR no longer hide new releases (#1453).
+- `/api/v1/triggers` is deprecated in favor of the new category routes and sends deprecation headers. See `DEPRECATIONS.md`.
+- Registry and trigger configuration masking follows one rule: any present, non-empty value is redacted.
+- The base image is Node.js 24.22.3 on Alpine 3.24.4, with Alpine packages pinned to current revisions.
+- The getdrydock.com site prerenders its pages, sends a static CSP, honors Do Not Track and Global Privacy Control, and publishes `security.txt`.
+
+### Fixed
+
+- **Updates.** A same-tag update no longer leaves the old image's environment, labels, entrypoint and command on the new container. A disabled healthcheck no longer gates an update (#1284). A container whose tag no longer matches `dd.tag.include` isn't offered older tags (#1499). Update policy survives agent and controller handoffs, recreation and self-update (#1280). Self-update works through a TCP watcher or socket proxy (#1663) and no longer gets refused on every second update (#1525). Self-updates send `update-applied` and `update-failed` notifications (#1501). A pending update keeps its approval queue row when its candidate flips between digest and tag (#1500).
+- **Compose and Portainer.** Compose-file-once batches no longer pull the wrong image for a container, rewrite the file after a rejected scan, or recreate only the first replica of a scaled service. A rollback of a Compose container no longer redeploys the update it was undoing. Portainer pins keep an explicit `docker.io/` prefix and gate the image it actually pulled.
+- **Registries and detection.** Locally built and `docker load`ed images are no longer looked up in a registry under the containerd image store (#1506). Variant suffixes must match exactly, so `-alpine` no longer jumps to `-alpine-perl`. Containers on a floating tag first seen before v1.5.0-rc.17 are rechecked for digest changes. Monthly and longer watcher schedules no longer expire scans after 1 ms.
+- **Agents and Portwing.** A half-open event stream is detected and reconnected, a recreated agent container keeps its policy, newly discovered Portwing containers keep their owning agent (#1583), digest events refresh image details first (#1584), a revoked key can be re-added, and a disconnected edge agent can't publish over its replacement. Agent-owned containers enforce their watcher's maintenance window.
+- **Notifications.** A manual check during a scan no longer fires a notification twice, a stuck once-reservation no longer blocks a trigger forever, and digest-mode exclusions are logged. Home Assistant discovery works for Compose containers (#1472), and agent-owned containers publish state to the topic discovery names. The Portainer action accepts an HTTP URL when `ALLOWHTTP=true` is set through the environment (#1473).
+- **Sessions and authentication.** Ending or expiring a session closes every stream it opened. The concurrent-session limit counts only live sessions. `POST /auth/login` no longer accepts a session cookie as the credential, and "remember me" works again. A spent recovery code is returned when its login fails with a server error. Basic `Authorization` headers on API routes share the login lockout, with their own concurrency cap (`DD_AUTH_MAX_CONCURRENT_HEADER_ATTEMPTS`).
+- **UI.** Light themes meet 4.5:1 contrast, each page has one `h1`, the Update Status panel shows the Auto badge, the Dependencies view from 1.7.1 is back, and offline and error states use the selected language. Translations are filled in across all 16 non-English locales, and a new test fails on hard-coded UI strings.
+- **Store.** Dependency settings dropped by the early SQLite store are kept again, and a `dd.json` left next to `dd.sqlite` logs a warning. Failed config writes say when the file is read-only or busy.
+- **Docs.** The docs quick start runs as written, the agents page says registries must be configured on every agent, and the maintenance window page covers manual rechecks.
+
+### Removed
+
+- **LokiJS and `connect-loki`.** Legacy JSON is read only for the one-time upgrade import.
+- **`GET /auth/strategies`.** Deprecated since v1.6.0, it now returns a `410` tombstone. Use `GET /api/v1/auth/status`.
+- **The Trivy binary and cosign package in the image.** Both now run as pinned workers. If you set `DD_SECURITY_SCANNER=trivy`, you'll see a deprecation warning, and Drydock needs permission to create and attach containers on its Docker socket, or a Trivy server (`DD_SECURITY_BACKEND=remote`) or mounted binary (`DD_SECURITY_TRIVY_COMMAND`).
+
+### Security
+
+- **Credentials stay with their registry.** Scans, updates, rollbacks and backup restores only receive a registry credential when the configured registry serves the image's own host and port. Private ECR authorization is attached only to HTTPS ECR hosts in the configured region, GitLab registries match on exact host and port, and registry URLs can no longer carry `user:password@` credentials. If a credential was ever embedded in a URL, rotate it.
+- **Anonymous access can't mint credentials.** API key creation, Edge agent key registration and configuration writes return `403` for anonymous access, and the environment reveal endpoint requires a signed-in user. If you ran with `DD_ANONYMOUS_AUTH_CONFIRM=true`, review your API keys and Edge agent keys. API keys can no longer write the `auth` section or a command through the configuration file, and a recovery-code session can't create keys or write configuration.
+- **Image-supplied data is not trusted.** Lifecycle hook labels baked into an image are not run or carried to recreated containers. Compose project and service labels baked into an image are ignored. Remote Portwing hosts don't start hooks or edit Compose files on the controller. Compose file paths from labels must stay inside the allowed roots.
+- **Sensitive environment values are redacted at rest.** Names containing a standalone `KEY` segment, passwords, tokens and URLs with credentials are redacted in the store, the API and the debug dump, and existing stores are cleaned on first start (#1523). Backups and retained JSON files made before the upgrade are not scrubbed.
+- **Scans use the running digest,** so an update gate can't compare a candidate against its own scan. An API key limited to `triggers:test` can no longer run an agent's action trigger through the type segment.
+- **Webhook and metrics hardening.** `/metrics` throttles credential guesses, and static webhook secrets are compared in constant time, masked in logs and rate limited on failure.
+- Dependency and image updates cover Node.js 24.22.3, OpenSSL, libexpat, Git, libcurl, zlib, busybox, `nodemailer`, `qs`, `re2js`, `joi`, `follow-redirects`, `body-parser`, `fast-xml-parser`, `undici` and the website's `next` and `dompurify`, among others.
+
+## [1.8.0-rc.18] - 2026-11-30
+
+> [!WARNING]
+> **Release candidate for opt-in testing. SQLite changes the on-disk store.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup imports existing JSON data into SQLite. Downgrading requires restoring the pre-upgrade snapshot; changes made only in SQLite are not carried back.
+
+This candidate includes every rc.17 change plus security fixes for registry credential routing, ECR authorization, digest-bound approvals, anonymous-access writes and Compose identity. Its soak starts when this candidate is published.
+
+### Security
+
+- Private ECR authorization is now only attached to a request whose parsed URL is HTTPS, on the default port, without userinfo, and for an ECR registry host in the configured region. A registry URL taken from a stored or agent-reported container record that points anywhere else is refused before the ECR token is requested or sent. The same check now gates the pull credential handed to security scans, so a scan of a container whose stored registry URL is not an approved ECR host gets no ECR credential.
+- The ECR pull credential check is no longer opt-in. Every pull path (Docker and Docker Compose updates, rollback pulls and the manual rollback API) now passes the registry URL it pulls from, and a missing or unapproved target is refused before the credential is fetched.
+- Images from the public ECR gallery (`public.ecr.aws`) keep working when a private ECR instance is configured: they take the anonymous gallery token path and never receive the private credential.
+- An update approved from the approval queue is now held to the digest that was approved. A digest-bound approval pulls that digest directly and then points the tag at it, instead of pulling the tag, so a publisher who moved the tag after approval can't get different content installed than the operator saw. Drydock still compares the pulled digest with the approved one as a backstop, and aborts the install with an audit entry before the running container is touched when they differ. The approved digest also survives a restart while the update waits in the queue. A tag-only approval is unchanged. A digest-bound approval for a container on a remote agent is refused with a 409 and nothing is dispatched, because the agent can't hold the install to the digest yet.
+- The container environment reveal endpoint (`POST /api/v1/containers/:id/env/reveal`) now requires a signed-in user. Under anonymous access it returns `403` and no longer reads the live environment from Docker or an agent. Sessions, Basic and OIDC logins are unchanged, and API keys were already refused.
+- API key creation and Edge agent key registration now return `403` (`details.reason` is `anonymous-enrollment`) when the request comes from anonymous access, so a credential that outlives a switch to authenticated access needs a named issuer. Listing and revoking are unchanged. If you ran with `DD_ANONYMOUS_AUTH_CONFIRM=true` on an earlier version, review your API keys and Edge agent keys and revoke any you don't recognise.
+- Writing the configuration file (`PUT /api/v1/config/:section` and the watcher, notification and action editors) now returns `403` (`details.reason` is `anonymous-enrollment`) when the request comes from anonymous access. A Basic account or other secret written into the file by anonymous access would keep working after you turned anonymous access off. Reading the configuration is unchanged.
+- Registry credentials are now bound to the registry they belong to. Scans, updates, rollbacks and backup restores only receive a registry credential when the configured registry serves the image's own host and port, and the pull reference lands on that same host. A `custom` registry matches by host and port instead of a URL substring, private ECR no longer matches a URL that only ends in an ECR hostname in its path or query, and Docker Hub no longer lets a dotted first segment of an image name become the registry host. A container whose registry comes from an agent or a lookup label and doesn't match pulls and scans without credentials.
+- Pin Alpine libexpat to 2.11.0-r0. Alpine replaced 2.10.0-r0 in the v3.24 repository, which broke every image build with a `libexpat-2.11.0-r0: breaks: world[libexpat=2.10.0-r0]` error.
+- API keys can no longer write the `auth` section of the configuration file. `PUT /api/v1/config/auth` now answers `403` with `details.reason` set to `api-key-auth-configuration` for any API key, whatever its scopes, so a key can't add a sign-in account that outlives it. Sign in with a user session to change authentication configuration. Other sections stay within the `admin` scope.
+- API keys can no longer write a command through the configuration file either. `PUT /api/v1/config/:section` now answers `403` with `details.reason` set to `api-key-command-configuration` when the body sets a command action (`action.command.*`), a scanner `command` (`security.<provider>.command`) or scanner `args` (`security.<provider>.args`). Other keys in those sections, and every write from a user session, are unchanged. Trivy and Syft extra arguments now also refuse a short flag with its value attached (`-ftemplate`, `-o/path`) and Trivy refuses `--template` and `-t`.
+- A container no longer takes its Compose project and service from `com.docker.compose.*` labels that its image bakes in. Docker merges image labels into the container's, so an image could claim another service's project and service, share its identity and so its rollback history, update policy and overrides. Compose labels with the same value as the image's own are now ignored, including on containers already stored, which are corrected on the next watch cycle. A container that was only keyed this way falls back to its watcher and name.
+- A Compose service running an image built by `docker compose build` keeps its Compose identity. The build stamps the same project and service labels onto the image, so a container Compose created is recognised by its container-only labels (config hash, container number) and its labels are kept. Rollback no longer offers or restores a backup recorded for a different image than the container's own, so backups an image-forged identity left in a service's history can't be restored into it.
+- Docker updates that run on the controller for a remote Portwing-managed host no longer start lifecycle hook commands on the controller, and no longer edit controller-local Compose files, based on labels reported by the remote workload. Hook labels on agent-owned containers are ignored and recorded in the audit log by label name only, and Compose file sync only applies to containers on the host Drydock runs on. Hooks for those hosts run from a Drydock agent on that host. Containers from a local watcher pointed at a remote TCP daemon are not agent-owned, so they still run hooks and Compose sync on the Drydock host.
+- Registry URLs can no longer carry credentials. The `url` option of the custom, Artifactory, Codeberg, Forgejo, Gitea, Harbor and Nexus registries, and the `url` and `authurl` options of the GitLab and Mau registries, now reject a `user:password@` section and name the login, password, auth and token options as the place for credentials. As a second layer, registry configuration is stripped of any URL credentials before it is written to the startup log, returned by the registry and debug APIs, or kept in the browser's last-known cache, and credentials already stored in a container's registry URL are removed at startup. A registry whose URL still carries credentials needs them moved to the dedicated options, and any credential that was embedded in a URL should be rotated.
 
 ## [1.8.0-rc.17] - 2026-11-21
 
@@ -4173,13 +4318,17 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.6...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.7...HEAD
+[1.9.0-rc.7]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.6...v1.9.0-rc.7
 [1.9.0-rc.6]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.5...v1.9.0-rc.6
 [1.9.0-rc.5]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.4...v1.9.0-rc.5
 [1.9.0-rc.4]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.3...v1.9.0-rc.4
 [1.9.0-rc.3]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.2...v1.9.0-rc.3
 [1.9.0-rc.2]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.1...v1.9.0-rc.2
 [1.9.0-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.15...v1.9.0-rc.1
+[1.8.1-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.18...v1.8.1-rc.1
+[1.8.0]: https://github.com/CodesWhat/drydock/compare/v1.7.0...v1.8.0
+[1.8.0-rc.18]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.17...v1.8.0-rc.18
 [1.8.0-rc.17]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.16...v1.8.0-rc.17
 [1.8.0-rc.16]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.15...v1.8.0-rc.16
 [1.8.0-rc.15]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.14...v1.8.0-rc.15

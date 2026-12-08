@@ -53,8 +53,7 @@
     },
     "validation": {
       "username": "O nome de usuário deve ter de 1 a 64 caracteres: letras (A-Z, a-z), dígitos e . _ {'@'} -",
-      "password": "A senha deve ter de 12 a 1024 caracteres",
-      "passwordColon": "A senha não pode conter dois-pontos"
+      "password": "A senha deve ter de 12 a 1024 caracteres"
     },
     "delete": {
       "header": "Excluir usuário",

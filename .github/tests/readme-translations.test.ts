@@ -109,7 +109,7 @@ describe.each(translatedReadmes)('%s', (readme) => {
 
   test('carries the security and SQLite RC migration warnings', () => {
     expect(content.match(/^> \[!WARNING\]$/gm)).toHaveLength(2);
-    expect(content).toContain('1.9.0-rc.6');
+    expect(content).toContain('1.9.0-rc.7');
     expect(content).toContain('SQLite');
     expect(content).toContain('`401`');
     expect(content).toContain('`503`');
@@ -142,6 +142,41 @@ describe.each(translatedReadmes)('%s', (readme) => {
     for (const prose of forbiddenSourceEnglishProse) {
       expect(content, `unexpected source-English prose: ${prose}`).not.toContain(prose);
     }
+  });
+});
+
+const watchtowerPreviewLink =
+  '(https://getdrydock.com/docs/guides/migrating-from-watchtower#convert-your-compose-files)';
+
+describe.each(allReadmes)('%s Watchtower migration', (readme) => {
+  const content = readFileSync(`${repoRoot}/${readme}`, 'utf8');
+
+  test('links the Watchtower guide section with the disposable-container preview', () => {
+    expect(content).toContain(watchtowerPreviewLink);
+  });
+});
+
+describe('Watchtower guide preview section', () => {
+  const guide = readFileSync(
+    `${repoRoot}/content/docs/current/guides/migrating-from-watchtower/index.mdx`,
+    'utf8',
+  );
+  const start = guide.indexOf('\n## Convert your compose files\n');
+  const section = guide.slice(start, guide.indexOf('\n## ', start + 1));
+
+  test('keeps the heading the README anchor points at', () => {
+    expect(start).toBeGreaterThan(-1);
+  });
+
+  test('previews with a disposable container that mounts the Compose directory and passes --file', () => {
+    const command = section.match(/```bash\n([\s\S]*?)\n```/)?.[1] ?? '';
+    expect(command).toContain('docker run --rm');
+    expect(command).toContain('--mount "type=bind,src=$PWD,dst=/migration" --workdir /migration');
+    expect(command).toContain('--source watchtower --dry-run --file compose.yaml');
+  });
+
+  test('names the first release that ships the Watchtower converter', () => {
+    expect(section).toContain('The Watchtower converter and report first ship in `1.9.0-rc.6`.');
   });
 });
 

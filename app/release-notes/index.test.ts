@@ -386,6 +386,36 @@ describe('release-notes service', () => {
     expect(mockAxiosGet).not.toHaveBeenCalled();
   });
 
+  test('resolveSourceRepoForContainer should send Docker Hub metadata lookups through the outbound proxy', async () => {
+    vi.stubEnv('DD_HTTPS_PROXY', 'http://proxy.internal:3128');
+    try {
+      mockAxiosGet.mockRejectedValueOnce(new Error('tag metadata failed'));
+      mockAxiosGet.mockResolvedValueOnce({
+        data: { source: 'https://github.com/acme/service' },
+      });
+
+      const resolution = await resolveSourceRepoForContainer({
+        image: {
+          name: 'acme/service',
+          tag: { value: '2.1.0' },
+          registry: { url: 'docker.io' },
+        },
+        labels: {},
+      } as any);
+
+      expect(resolution).toEqual({ sourceRepo: 'github.com/acme/service', trusted: true });
+      expect(mockAxiosGet).toHaveBeenCalledTimes(2);
+      for (const [url, options] of mockAxiosGet.mock.calls) {
+        expect(url).toMatch(/^https:\/\/hub\.docker\.com\/v2\/repositories\/acme\/service/);
+        expect(options.proxy).toBe(false);
+        expect(options.httpsAgent).toBeDefined();
+        expect(options.url).toBeUndefined();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   test('resolveSourceRepoForContainer should fall back to repository metadata after tag lookup failure', async () => {
     mockAxiosGet.mockRejectedValueOnce(new Error('tag metadata failed'));
     mockAxiosGet.mockResolvedValueOnce({

@@ -47,10 +47,10 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Update the Playwright Docker image pinned in the E2E workflow",
-      "managerFilePatterns": ["/^\\.github/workflows/e2e-playwright\\.yml$/"],
+      "description": "Update the Playwright Docker image pinned in the E2E and CI workflows. The pin is `<image>:<tag>@sha256:<index digest>`, so the tag and digest move together and stay in step with the @playwright/test package bump.",
+      "managerFilePatterns": ["/^\\.github/workflows/(e2e-playwright|ci-verify)\\.yml$/"],
       "matchStrings": [
-        "PLAYWRIGHT_IMAGE:\\s+(?<depName>mcr\\.microsoft\\.com/playwright):(?<currentValue>v\\d+\\.\\d+\\.\\d+-noble)"
+        "PLAYWRIGHT_IMAGE:\\s+(?<depName>mcr\\.microsoft\\.com/playwright):(?<currentValue>v\\d+\\.\\d+\\.\\d+-noble)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<compatibility>noble)$"

@@ -28,13 +28,13 @@
     "@iconify-json/fa6-solid": "1.2.4",
     "@iconify-json/heroicons": "1.2.3",
     "@iconify-json/iconoir": "1.2.12",
-    "@iconify-json/lucide": "1.2.161",
+    "@iconify-json/lucide": "1.2.164",
     "@iconify-json/ph": "1.2.2",
-    "@iconify-json/tabler": "1.2.47",
+    "@iconify-json/tabler": "1.2.49",
     "@tailwindcss/node": "4.3.5",
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "25.9.12",
-    "@vitejs/plugin-vue": "6.0.11",
+    "@vitejs/plugin-vue": "6.1.1",
     "typescript": "5.9.3",
     "vite": "7.3.8",
     "vitest": "4.1.12"
@@ -44,7 +44,7 @@
     "yaml": "2.9.1",
     "esbuild": "0.28.2",
     "nanoid": "6.0.2",
-    "source-map-js": "1.2.4"
+    "source-map-js": "1.3.0"
   },
   "msw": {
     "workerDirectory": [

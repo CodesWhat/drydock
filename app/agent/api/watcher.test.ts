@@ -132,6 +132,20 @@ describe('agent API watcher', () => {
       expect(res.json).toHaveBeenCalledWith([resolved, { container: c2 }]);
     });
 
+    test('does not collect maturity for superseded reports', async () => {
+      req.params = { type: 'docker', name: 'local' };
+      req.body = { collectReleaseMaturityFor: ['c1'] };
+      const superseded = { container: { id: 'c1' }, changed: false, superseded: true };
+      const watcher = {
+        watch: vi.fn().mockResolvedValue([superseded]),
+        watchContainer: vi.fn(),
+      };
+      registry.getState.mockReturnValue({ watcher: { 'docker.local': watcher } });
+      await watcherApi.watchWatcher(req, res);
+      expect(watcher.watchContainer).not.toHaveBeenCalled();
+      expect(res.json).toHaveBeenCalledWith([superseded]);
+    });
+
     test('collects requested proofs with concurrency ten and preserves report order', async () => {
       req.params = { type: 'docker', name: 'local' };
       const reports = Array.from({ length: 12 }, (_, index) => ({

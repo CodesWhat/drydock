@@ -2234,6 +2234,18 @@ describe('legacy DD_TRIGGER_* startup failure', () => {
     );
   });
 
+  test.each([
+    ['DD_TRIGGER_GITHUBACTIONS_CI_REPOSITORY', 'DD_NOTIFICATION_GITHUBDISPATCH_CI_REPOSITORY'],
+    ['DD_TRIGGER_GITLABCI_BUILD_URL', 'DD_NOTIFICATION_GITLABPIPELINE_BUILD_URL'],
+  ])('names the renamed provider in the suggestion for %s', async (legacyKey, replacement) => {
+    const freshConfiguration = await importFreshConfiguration();
+    freshConfiguration.ddEnvVars[legacyKey] = 'x';
+
+    expect(() => freshConfiguration.getTriggerConfigurations()).toThrowError(
+      new RegExp(`${legacyKey} → ${replacement}`),
+    );
+  });
+
   test('suggests DD_ACTION_* for action trigger types (docker, dockercompose, portainer, command)', async () => {
     const freshConfiguration = await importFreshConfiguration();
     freshConfiguration.ddEnvVars.DD_TRIGGER_DOCKERCOMPOSE_LOCAL_PRUNE = 'true';

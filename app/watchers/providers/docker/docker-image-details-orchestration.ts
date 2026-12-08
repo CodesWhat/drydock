@@ -15,6 +15,7 @@ import {
   type TagPrecision,
 } from '../../../tag/precision.js';
 import { getErrorMessage } from '../../../util/error.js';
+import parseImageName from '../../../util/parse-image-name.js';
 import { omitImageInheritedComposeLabels } from './compose-label-provenance.js';
 import {
   getDockerWatcherRegistryId,
@@ -41,7 +42,7 @@ import {
 import { isLocallyBuiltImage } from './docker-image-origin.js';
 import { normalizeContainer } from './image-comparison.js';
 import { ACCESS_GRANT_LABELS, getInspectableImageRef } from './image-label-provenance.js';
-import { ddActionAuto } from './label.js';
+import { ddActionAuto, ddRuntimeRollbackImage } from './label.js';
 import {
   areRuntimeDetailsEqual,
   getRuntimeDetailsFromContainerSummary,
@@ -827,6 +828,20 @@ function resolveImageReferenceForParsing(
   return normalizedInspectImageReference;
 }
 
+function resolveRollbackTag(
+  imageReference: string,
+  image: DockerImageInspectPayload,
+  label: string | undefined,
+): string | undefined {
+  if (!label || imageReference !== image.Id || image.RepoDigests?.length) return undefined;
+  if (label === image.Config?.Labels?.[ddRuntimeRollbackImage]) return undefined;
+  const idPrefix = `${image.Id} `;
+  if (!label.startsWith(idPrefix)) return undefined;
+  const reference = label.slice(idPrefix.length);
+  const { tag, digest } = parseImageName(reference);
+  return tag && !digest ? reference : undefined;
+}
+
 function resolveContainerImageState(
   context: ResolveContainerImageStateContext,
 ): ResolvedContainerImageState | undefined {
@@ -840,8 +855,10 @@ function resolveContainerImageState(
     helpers,
   } = context;
   const containerLabels: Record<string, string> = container.Labels || {};
+  const imageReference = resolveImageReferenceForParsing(container.Image, containerInspect);
   const parsedImage = helpers.resolveImageName(
-    resolveImageReferenceForParsing(container.Image, containerInspect),
+    resolveRollbackTag(imageReference, image, containerLabels[ddRuntimeRollbackImage]) ??
+      imageReference,
     image,
     dockerContainerName,
   );

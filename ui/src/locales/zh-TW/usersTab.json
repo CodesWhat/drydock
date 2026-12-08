@@ -53,8 +53,7 @@
     },
     "validation": {
       "username": "使用者名稱必須為 1 到 64 個字元：字母 (A-Z, a-z)、數字以及 . _ {'@'} -",
-      "password": "密碼必須為 12 到 1024 個字元",
-      "passwordColon": "密碼不可包含冒號"
+      "password": "密碼必須為 12 到 1024 個字元"
     },
     "delete": {
       "header": "刪除使用者",

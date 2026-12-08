@@ -1024,6 +1024,24 @@ describe('Docker Watcher', () => {
       expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('Processing failed'));
     });
 
+    test('leaves a superseded report out of the batch event but keeps it in the snapshot', async () => {
+      docker.getContainers = vi.fn().mockResolvedValue([{ id: 'stale' }, { id: 'ok' }]);
+      const staleReport = { container: { id: 'stale' }, changed: false, superseded: true };
+      const okReport = { container: { id: 'ok' }, changed: false };
+      docker.watchContainer = vi
+        .fn()
+        .mockResolvedValueOnce(staleReport)
+        .mockResolvedValueOnce(okReport);
+
+      const result = await docker.watch();
+
+      expect(result).toEqual([staleReport, okReport]);
+      expect(event.emitContainerReports).toHaveBeenCalledWith([okReport]);
+      expect(event.emitWatcherSnapshot).toHaveBeenCalledWith(
+        expect.objectContaining({ containers: [staleReport.container, okReport.container] }),
+      );
+    });
+
     test('should continue processing when one container fails during watch', async () => {
       const mockLog = createMockLog(['warn']);
       docker.log = mockLog;

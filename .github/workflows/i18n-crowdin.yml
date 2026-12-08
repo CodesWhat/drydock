@@ -341,7 +341,7 @@ jobs:
         # credentials (id + private key) don't expire, so this can't silently
         # re-break a year from now the way a PAT would. The token they mint is
         # deliberately short-lived: fresh per run, dead in an hour.
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
         with:
           app-id: ${{ secrets.CROWDIN_APP_ID }}
           private-key: ${{ secrets.CROWDIN_APP_PRIVATE_KEY }}

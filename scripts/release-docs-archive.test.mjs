@@ -192,11 +192,11 @@ test('v1.7 archive preserves the promoted rc.7 source with exact release and cre
   assert.ok(!config.includes('!content/docs/v1.7-errata.json'));
 });
 
-test('v1.8 archive preserves the published rc.16 docs byte for byte', () => {
+test('v1.8 archive preserves the published v1.8.0 GA docs byte for byte', () => {
   const record = JSON.parse(readFileSync('content/docs/v1.8-provenance.json', 'utf8'));
   const root = 'content/docs/v1.8';
   assert.equal(record.version, 'v1.8');
-  assert.equal(record.sourceTag, 'v1.8.0-rc.16');
+  assert.equal(record.sourceTag, 'v1.8.0');
   assert.equal(git('rev-parse', `${record.sourceTag}^{commit}`), record.sourceCommit);
   assert.equal(
     git('rev-parse', `${record.sourceCommit}:content/docs/current`),

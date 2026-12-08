@@ -131,6 +131,10 @@ A key that holds `api-keys:manage` can create more keys, but only within its own
 
 If your account has two-factor authentication and you signed in with a recovery code, that session can list and revoke keys but can't create one. A key keeps working after the second factor is reset, so a sign-in that only proved a recovery code isn't allowed to leave a new one behind. Sign in with a code from your authenticator app to create keys again.
 
+### Acknowledging the key review
+
+A recovery-code sign-in also flags the session for an API key review, as long as at least one key is still active (not revoked or expired) and the signed-in role holds `api-keys:manage`. Keys are instance-wide, so any active key counts. Drydock doesn't revoke keys for you, since that could break automation you rely on. Instead the UI sends you to the key list and holds you there until you acknowledge the review. Revoking a key doesn't clear the flag, only acknowledging does. The flag lives on the session, so signing out ends it. Changing your two-factor factor through the API regenerates the session and carries the pending review over to the new one. If another admin removes `api-keys:manage` from your role while the flag is set, the next navigation releases the UI hold without an acknowledgement. The flag stays on the session and takes effect again if the role regains `api-keys:manage`. A key caller is never held for a review. See the [acknowledge route](/docs/api/authentication#acknowledge-the-api-key-review).
+
 ## Anonymous access
 
 With [anonymous access](/docs/configuration/authentications#anonymous-access) enabled, nobody is identified, so nobody can create a key. The request gets a `403` whose `details.reason` is `anonymous-enrollment`. A key keeps working after anonymous access is switched off, so it has to come from a named user. Anonymous access can still list and revoke keys. If you ran anonymous access on an earlier version, review the key list for keys you don't recognise and revoke them.
