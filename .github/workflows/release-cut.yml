@@ -129,7 +129,7 @@ jobs:
               echo "::error::rehearsal keeps the full seven-day soak: leave soak_override_reason empty when rehearsal is true."
               exit 1
             fi
-            echo "::notice::Rehearsal: every read-only validation runs, every write is skipped."
+            echo "::notice::Rehearsal: every applicable read-only validation runs, every write is skipped. Prerelease rehearsals skip the image-binary, image-signature, provenance and SBOM checks because no image is built."
           fi
 
           if [ -z "${SOURCE_REF}" ]; then
@@ -1653,6 +1653,22 @@ jobs:
             echo "</details>"
           } >> "${GITHUB_STEP_SUMMARY}"
 
+      # Read-only, so it runs in a rehearsal too: rehearsing an already-released
+      # tag must fail the same way a real cut does. A draft release is fine
+      # (that is the recovery path); only a public one is refused.
+      - name: Refuse an already-public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "${RELEASE_TAG}" --json isDraft >/tmp/drydock-release-public-check.json 2>/dev/null; then
+            if [ "$(jq -r '.isDraft' /tmp/drydock-release-public-check.json)" != "true" ]; then
+              echo "::error::Release ${RELEASE_TAG} is already public; refusing to alter it."
+              exit 1
+            fi
+          fi
+
       - name: Prepare draft GitHub Release and upload signed assets
         if: inputs.rehearsal != true
         env:
@@ -1835,6 +1851,7 @@ jobs:
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
           CANDIDATE_DIGEST: ${{ steps.source.outputs.image_digest }}
           SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+          IS_PRERELEASE: ${{ steps.tag.outputs.is_prerelease }}
         run: |
           set -euo pipefail
           head_sha="$(git rev-parse HEAD)"
@@ -1844,5 +1861,12 @@ jobs:
             echo "- candidate_tag: \`${CANDIDATE_TAG:-n/a (prerelease)}\`"
             echo "- candidate_digest: \`${CANDIDATE_DIGEST:-n/a (prerelease)}\`"
             echo "- Head SHA: \`${head_sha}\` (release source \`${SOURCE_SHA}\`)"
-            echo "- Every read-only validation passed; no writes performed."
+            echo "- Validations that ran and passed: input and soak checks, tag and package versions, CHANGELOG entry, release notes, already-public release check."
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              echo "- Validations skipped (prerelease rehearsal builds no image): image digest resolution, image binary, image signature, provenance and SBOM checks, release artifact signature and provenance checks."
+            else
+              echo "- Validations that ran for GA: candidate digest in every registry, candidate image binary, image signature, provenance and SBOM checks, candidate artifact checksum, provenance, signature and reproducibility."
+              echo "- Validations skipped: none (the write steps are the only thing skipped)."
+            fi
+            echo "- Result: no writes performed."
           } >> "$GITHUB_STEP_SUMMARY"
