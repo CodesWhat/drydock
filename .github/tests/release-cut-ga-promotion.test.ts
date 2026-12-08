@@ -80,7 +80,7 @@ test('release-cut gates cosign-only artifact steps to prereleases only, with no 
   for (const stepName of prereleaseOnlyCosignSteps) {
     const step = getStep(stepName);
 
-    expect(step?.if).toBe("steps.tag.outputs.is_prerelease == 'true'");
+    expect(step?.if).toBe("inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true'");
   }
 });
 
@@ -92,7 +92,7 @@ test('release-cut additionally gates artifact provenance attestation steps off m
       step?.if,
       `expected step "${stepName}" to require is_prerelease AND skip maintenance cuts`,
     ).toBe(
-      "steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'",
+      "inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'",
     );
   }
 });

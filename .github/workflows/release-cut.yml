@@ -41,6 +41,11 @@ on:
         required: false
         type: string
         default: ""
+      rehearsal:
+        description: "Rehearsal: runs every read-only validation for the given release_tag, candidate_tag and candidate_digest inputs and skips every write (no image or tag publishing, signing, attestation, git tag or GitHub release). Cannot be combined with soak_override_reason."
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -111,9 +116,21 @@ jobs:
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
           CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
           SOAK_OVERRIDE_REASON: ${{ inputs.soak_override_reason }}
+          REHEARSAL: ${{ inputs.rehearsal }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+
+          # A rehearsal exists to prove the real seven-day soak gate would pass,
+          # so a shortened soak can't be part of one. Reject any non-blank
+          # value up front, before anything else runs.
+          if [ "${REHEARSAL:-false}" = "true" ]; then
+            if [ -n "${SOAK_OVERRIDE_REASON}" ]; then
+              echo "::error::rehearsal keeps the full seven-day soak: leave soak_override_reason empty when rehearsal is true."
+              exit 1
+            fi
+            echo "::notice::Rehearsal: every read-only validation runs, every write is skipped."
+          fi
 
           if [ -z "${SOURCE_REF}" ]; then
             {
@@ -826,7 +843,7 @@ jobs:
 
       - name: Build and push staging image
         id: build
-        if: steps.tag.outputs.is_prerelease == 'true'
+        if: inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true'
         continue-on-error: true  # allow manifest retry path on transient push failures
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
@@ -869,7 +886,7 @@ jobs:
       # Drop this once buildkit ships the fix.
       - name: Retry full build on total build failure
         id: build-retry
-        if: steps.tag.outputs.is_prerelease == 'true' && steps.build.outcome == 'failure' && steps.build.outputs.digest == ''
+        if: inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true' && steps.build.outcome == 'failure' && steps.build.outputs.digest == ''
         continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
@@ -886,7 +903,7 @@ jobs:
 
       - name: Retry manifest publish on transient registry failure
         id: manifest-retry
-        if: steps.tag.outputs.is_prerelease == 'true' && steps.build.outcome == 'failure' && steps.build.outputs.digest != ''
+        if: inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true' && steps.build.outcome == 'failure' && steps.build.outputs.digest != ''
         env:
           BUILD_DIGEST: ${{ steps.build.outputs.digest }}
           TAGS: ${{ steps.staging_meta.outputs.tags }}
@@ -933,6 +950,7 @@ jobs:
 
       - name: Resolve image digest
         id: digest
+        if: (inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false')
         env:
           CANDIDATE_DIGEST: ${{ steps.source.outputs.image_digest }}
           RETRY_DIGEST: ${{ steps.manifest-retry.outputs.digest }}
@@ -973,6 +991,7 @@ jobs:
       # the binaries that actually ship, per platform, before anything is
       # signed, tagged, or promoted to a public tag.
       - name: Verify image binaries match their platform
+        if: (inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false')
         env:
           DIGEST: ${{ steps.digest.outputs.value }}
           TAGS: ${{ steps.image_refs.outputs.tags }}
@@ -1014,7 +1033,7 @@ jobs:
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
 
       - name: Sign container images
-        if: steps.tag.outputs.is_prerelease == 'true'
+        if: inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true'
         env:
           DIGEST: ${{ steps.digest.outputs.value }}
           TAGS: ${{ steps.image_refs.outputs.tags }}
@@ -1040,6 +1059,7 @@ jobs:
       # short retry fails a correctly signed image. Poll for up to about 15
       # minutes; ghcr and Quay normally verify on the first attempt.
       - name: Verify container image signatures
+        if: (inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false')
         env:
           DIGEST: ${{ steps.digest.outputs.value }}
           TAGS: ${{ steps.image_refs.outputs.tags }}
@@ -1115,7 +1135,7 @@ jobs:
 
       - name: Attest container build provenance
         id: attest_container_image
-        if: steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
+        if: inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-name: ghcr.io/${{ steps.target.outputs.repo_lower }}
@@ -1123,7 +1143,7 @@ jobs:
           push-to-registry: true
 
       - name: Verify container build provenance attestation
-        if: steps.source_ref.outputs.is_maintenance_cut != 'true'
+        if: (inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false') && steps.source_ref.outputs.is_maintenance_cut != 'true'
         env:
           DIGEST: ${{ steps.digest.outputs.value }}
           GHCR_REPO: ${{ steps.target.outputs.repo_lower }}
@@ -1139,6 +1159,7 @@ jobs:
             --bundle-from-oci >/dev/null
 
       - name: Generate container SBOM
+        if: (inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false')
         env:
           DIGEST: ${{ steps.digest.outputs.value }}
           GHCR_REPO: ${{ steps.target.outputs.repo_lower }}
@@ -1161,7 +1182,7 @@ jobs:
 
       - name: Attest container SBOM
         id: attest_container_sbom
-        if: steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
+        if: inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
         with:
           subject-name: ghcr.io/${{ steps.target.outputs.repo_lower }}
@@ -1171,7 +1192,7 @@ jobs:
           push-to-registry: true
 
       - name: Verify container SBOM attestation
-        if: steps.source_ref.outputs.is_maintenance_cut != 'true'
+        if: (inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false') && steps.source_ref.outputs.is_maintenance_cut != 'true'
         env:
           DIGEST: ${{ steps.digest.outputs.value }}
           GHCR_REPO: ${{ steps.target.outputs.repo_lower }}
@@ -1406,7 +1427,7 @@ jobs:
           (cd dist && sha256sum "drydock-${RELEASE_TAG}.tar.gz" > "drydock-${RELEASE_TAG}.tar.gz.sha256")
 
       - name: Sign release artifact
-        if: steps.tag.outputs.is_prerelease == 'true'
+        if: inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true'
         env:
           RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
@@ -1441,7 +1462,7 @@ jobs:
             fi
 
       - name: Verify release artifact signature
-        if: steps.tag.outputs.is_prerelease == 'true'
+        if: inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true'
         env:
           RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
         run: |
@@ -1458,13 +1479,13 @@ jobs:
 
       - name: Attest release artifact provenance
         id: attest_release_artifact
-        if: steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
+        if: inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-path: dist/drydock-${{ steps.next.outputs.release_tag }}.tar.gz
 
       - name: Export release provenance asset
-        if: steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
+        if: inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
         env:
           RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
           BUNDLE_PATH: ${{ steps.attest_release_artifact.outputs.bundle-path }}
@@ -1474,7 +1495,7 @@ jobs:
           cp "${BUNDLE_PATH}" "${artifact}.intoto.jsonl"
 
       - name: Verify release artifact provenance attestation
-        if: steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
+        if: inputs.rehearsal != true && steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
         env:
           RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
           GH_TOKEN: ${{ github.token }}
@@ -1612,7 +1633,28 @@ jobs:
 
           echo "path=${notes_path}" >> "$GITHUB_OUTPUT"
 
+      # Rehearsal only: the notes file is normally attached to a draft GitHub
+      # Release below. A rehearsal has no release, so show what would have been
+      # published in the job summary instead. Nothing is uploaded anywhere.
+      - name: Preview release notes in the job summary
+        if: inputs.rehearsal == true
+        env:
+          RELEASE_NOTES_PATH: ${{ steps.release_notes.outputs.path }}
+          RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Release notes preview for \`${RELEASE_TAG}\`"
+            echo ""
+            echo "<details><summary>Rendered release body (rehearsal, not published)</summary>"
+            echo ""
+            cat "${RELEASE_NOTES_PATH}"
+            echo ""
+            echo "</details>"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
       - name: Prepare draft GitHub Release and upload signed assets
+        if: inputs.rehearsal != true
         env:
           GH_TOKEN: ${{ github.token }}
           IS_PRERELEASE: ${{ steps.tag.outputs.is_prerelease }}
@@ -1680,6 +1722,7 @@ jobs:
       # ────────────────────────────────────────────────────────────────────
 
       - name: Publish release image tags
+        if: inputs.rehearsal != true
         env:
           DIGEST: ${{ steps.digest.outputs.value }}
           SOURCE_REFS: ${{ steps.image_refs.outputs.tags }}
@@ -1720,6 +1763,7 @@ jobs:
             done <<< "${TAGS}"
 
       - name: Push release tag
+        if: inputs.rehearsal != true
         env:
           RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
           SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
@@ -1740,6 +1784,7 @@ jobs:
           fi
 
       - name: Publish GitHub Release
+        if: inputs.rehearsal != true
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
@@ -1757,6 +1802,7 @@ jobs:
             fi
 
       - name: Release summary
+        if: inputs.rehearsal != true
         env:
           SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
           RELEASE_LEVEL: ${{ steps.next.outputs.release_level }}
@@ -1780,4 +1826,23 @@ jobs:
             if [ "${IS_MAINTENANCE_CUT}" = "true" ]; then
               echo "- Maintenance cut: built from \`${SOURCE_BRANCH}\`, not \`main\` — no SLSA build-provenance attestation (see \"Defect 3\" comment in this workflow); cosign signature only."
             fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Rehearsal summary
+        if: inputs.rehearsal == true
+        env:
+          RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          CANDIDATE_DIGEST: ${{ steps.source.outputs.image_digest }}
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          {
+            echo "### Rehearsal summary"
+            echo "- release_tag: \`${RELEASE_TAG}\`"
+            echo "- candidate_tag: \`${CANDIDATE_TAG:-n/a (prerelease)}\`"
+            echo "- candidate_digest: \`${CANDIDATE_DIGEST:-n/a (prerelease)}\`"
+            echo "- Head SHA: \`${head_sha}\` (release source \`${SOURCE_SHA}\`)"
+            echo "- Every read-only validation passed; no writes performed."
           } >> "$GITHUB_STEP_SUMMARY"
