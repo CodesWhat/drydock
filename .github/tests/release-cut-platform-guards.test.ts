@@ -55,7 +55,9 @@ test('release-cut reads the shipped binaries of every platform it publishes', ()
   // #1021 shipped x86-64 arm64 images for seven release candidates. A GA
   // promotes an RC digest without rebuilding, so this guard has to run on the
   // promotion path too or the broken digest walks straight through.
-  expect(step?.if).toBeUndefined();
+  // Only a prerelease rehearsal skips it (nothing was built, so there is no
+  // image to read); GA rehearsals and every real cut still run it.
+  expect(step?.if).toBe("(inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false')");
 });
 
 test('release-cut verifies platform binaries after the build and before it publishes anything', () => {

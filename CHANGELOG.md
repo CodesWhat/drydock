@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Changed
+
+- The `release-cut.yml` workflow has a new `rehearsal` input. With it on, a dispatch runs every read-only check for the given tag and candidate (the main sync, version files, CHANGELOG, the GA candidate's age, digest, signatures and attestations) and skips every write: no image push, signing, attestation, git tag or GitHub release. The rendered release notes and a short summary go to the job summary instead. It can't be combined with `soak_override_reason`, so a rehearsal always holds the full seven-day soak.
+
 ### Fixed
 
 - A batch trigger no longer acts on the report for a renamed old container that a replacement has superseded. The watch now marks that skip as superseded the same way it does for a stale image reference, so the report stays in the snapshot but is left out of the batch event.
