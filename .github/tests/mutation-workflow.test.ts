@@ -71,8 +71,8 @@ test('mutation workflow runs monthly with 29 logical slices and aggregate count 
 
   const matrixEntries = workflow.jobs?.stryker?.strategy?.matrix?.include ?? [];
 
-  expect(matrixEntries).toHaveLength(29);
-  expect(new Set(matrixEntries.map((entry) => entry.name)).size).toBe(29);
+  expect(matrixEntries).toHaveLength(31);
+  expect(new Set(matrixEntries.map((entry) => entry.name)).size).toBe(31);
   expect(new Set(matrixEntries.map((entry) => entry.package))).toStrictEqual(
     new Set(['app', 'ui']),
   );
@@ -81,7 +81,7 @@ test('mutation workflow runs monthly with 29 logical slices and aggregate count 
     (step) => step.name === 'Aggregate shard scores',
   )?.run;
 
-  expect(aggregateRunScript).toContain('--expected-count 29');
+  expect(aggregateRunScript).toContain('--expected-count 31');
   expect(aggregateRunScript).not.toContain('--max-missing');
   expect(aggregateRunScript).not.toContain('--allow-missing');
 });
