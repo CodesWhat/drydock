@@ -628,12 +628,12 @@ describe('WUD 9.x migration contract', () => {
   const wud = (content: string) => migrateLegacyConfigContent(content, 'wud');
 
   test.each([
-    ['export WUD_TRIGGER_DOCKER_UP_X=1\n', 'export DD_ACTION_DOCKER_UP_X=1\n'],
-    ['  - WUD_TRIGGER_DOCKER_UP_X=1\n', '  - DD_ACTION_DOCKER_UP_X=1\n'],
-    ['  - "WUD_TRIGGER_DOCKER_UP_X=1"\n', '  - "DD_ACTION_DOCKER_UP_X=1"\n'],
-    ['WUD_TRIGGER_DOCKER_UP_X=1\n', 'DD_ACTION_DOCKER_UP_X=1\n'],
-    ['  "WUD_TRIGGER_DOCKER_UP_X": "1"\n', '  "DD_ACTION_DOCKER_UP_X": "1"\n'],
-    ['  WUD_TRIGGER_DOCKER_UP_X: 1\n', '  DD_ACTION_DOCKER_UP_X: 1\n'],
+    ['export WUD_TRIGGER_DOCKER_UP_AUTO=1\n', 'export DD_ACTION_DOCKER_UP_AUTO=1\n'],
+    ['  - WUD_TRIGGER_DOCKER_UP_AUTO=1\n', '  - DD_ACTION_DOCKER_UP_AUTO=1\n'],
+    ['  - "WUD_TRIGGER_DOCKER_UP_AUTO=1"\n', '  - "DD_ACTION_DOCKER_UP_AUTO=1"\n'],
+    ['WUD_TRIGGER_DOCKER_UP_AUTO=1\n', 'DD_ACTION_DOCKER_UP_AUTO=1\n'],
+    ['  "WUD_TRIGGER_DOCKER_UP_AUTO": "1"\n', '  "DD_ACTION_DOCKER_UP_AUTO": "1"\n'],
+    ['  WUD_TRIGGER_DOCKER_UP_AUTO: 1\n', '  DD_ACTION_DOCKER_UP_AUTO: 1\n'],
     ['export WUD_TRIGGER_SLACK_N_URL=u\n', 'export DD_NOTIFICATION_SLACK_N_URL=u\n'],
     ['  - WUD_TRIGGER_SLACK_N_URL=u\n', '  - DD_NOTIFICATION_SLACK_N_URL=u\n'],
     ["  - 'WUD_TRIGGER_SLACK_N_URL=u'\n", "  - 'DD_NOTIFICATION_SLACK_N_URL=u'\n"],
@@ -2851,6 +2851,164 @@ describe('WUD migration edge cases', () => {
         expect(err.join('\n')).toContain('action triggers default to AUTO=oninclude');
         expect(err.join('\n')).toContain('notification triggers default to AUTO=true');
       });
+    });
+  });
+});
+
+describe('WUD action trigger without AUTO (WUD-AUTO-UNSET)', () => {
+  const wud = (content: string) => migrateLegacyConfigContent(content, 'wud');
+
+  test('writes AUTO=true for a .env action trigger that has no AUTO', () => {
+    const migrated = wud('WUD_TRIGGER_DOCKER_LOCAL_PRUNE=true\n');
+    expect(migrated.content).toBe(
+      'DD_ACTION_DOCKER_LOCAL_PRUNE=true\nDD_ACTION_DOCKER_LOCAL_AUTO=true\n',
+    );
+    expect(migrated.envReplacements).toBe(1);
+    expect(migrated.preservedAutoNotes).toHaveLength(1);
+    expect(migrated.preservedAutoNotes?.[0]).toContain('docker.local');
+    expect(migrated.preservedAutoNotes?.[0]).toContain('AUTO=true');
+  });
+
+  test('ignores a WUD trigger variable that names no option', () => {
+    const migrated = wud('WUD_TRIGGER_DOCKER_LOCAL=true\n');
+    expect(migrated.content).not.toContain('_AUTO=true');
+    expect(migrated.preservedAutoNotes ?? []).toEqual([]);
+  });
+
+  test.each(['docker', 'dockercompose', 'command'])('covers the %s action type', (type) => {
+    const migrated = wud(`WUD_TRIGGER_${type.toUpperCase()}_X_PRUNE=true\n`);
+    expect(migrated.content).toContain(`DD_ACTION_${type.toUpperCase()}_X_AUTO=true\n`);
+  });
+
+  test.each([
+    ['WUD_TRIGGER_DOCKER_LOCAL_AUTO=false\n', 'DD_ACTION_DOCKER_LOCAL_AUTO=false\n'],
+    ['WUD_TRIGGER_DOCKER_LOCAL_AUTO=oninclude\n', 'DD_ACTION_DOCKER_LOCAL_AUTO=oninclude\n'],
+  ])('keeps an explicit AUTO untouched: %j', (input, expected) => {
+    const migrated = wud(input);
+    expect(migrated.content).toBe(expected);
+    expect(migrated.preservedAutoNotes ?? []).toEqual([]);
+  });
+
+  test('does not add AUTO to notification triggers', () => {
+    const migrated = wud('WUD_TRIGGER_SLACK_N_URL=u\n');
+    expect(migrated.content).toBe('DD_NOTIFICATION_SLACK_N_URL=u\n');
+    expect(migrated.preservedAutoNotes ?? []).toEqual([]);
+  });
+
+  test('handles each trigger separately and only adds the missing AUTO', () => {
+    const migrated = wud(
+      'WUD_TRIGGER_DOCKER_A_PRUNE=true\nWUD_TRIGGER_DOCKER_B_AUTO=false\nWUD_TRIGGER_DOCKER_A_THRESHOLD=minor\n',
+    );
+    expect(migrated.content).toBe(
+      'DD_ACTION_DOCKER_A_PRUNE=true\nDD_ACTION_DOCKER_B_AUTO=false\nDD_ACTION_DOCKER_A_THRESHOLD=minor\nDD_ACTION_DOCKER_A_AUTO=true\n',
+    );
+    expect(migrated.content).toContain('DD_ACTION_DOCKER_B_AUTO=false');
+    expect(migrated.content.match(/DD_ACTION_DOCKER_A_AUTO=true/g)).toHaveLength(1);
+    expect(migrated.content.match(/DD_ACTION_DOCKER_B_AUTO/g)).toHaveLength(1);
+    expect(migrated.preservedAutoNotes).toHaveLength(1);
+  });
+
+  test('compose list env gets a matching list line', () => {
+    const migrated = wud(
+      [
+        'services:',
+        '  drydock:',
+        '    environment:',
+        '      - WUD_TRIGGER_DOCKER_LOCAL_PRUNE=true',
+        '',
+      ].join('\n'),
+    );
+    expect(migrated.content).toBe(
+      [
+        'services:',
+        '  drydock:',
+        '    environment:',
+        '      - DD_ACTION_DOCKER_LOCAL_PRUNE=true',
+        '      - DD_ACTION_DOCKER_LOCAL_AUTO=true',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  test('compose map env keeps the key and value quoting', () => {
+    const migrated = wud(
+      ['environment:', '  "WUD_TRIGGER_DOCKER_LOCAL_PRUNE": "true"', ''].join('\n'),
+    );
+    expect(migrated.content).toBe(
+      [
+        'environment:',
+        '  "DD_ACTION_DOCKER_LOCAL_PRUNE": "true"',
+        '  "DD_ACTION_DOCKER_LOCAL_AUTO": "true"',
+        '',
+      ].join('\n'),
+    );
+    expect(parseDocument(migrated.content).errors).toHaveLength(0);
+  });
+
+  test('quoted list item keeps its closing quote', () => {
+    const migrated = wud('environment:\n  - "WUD_TRIGGER_DOCKER_LOCAL_PRUNE=true"\n');
+    expect(migrated.content).toBe(
+      'environment:\n  - "DD_ACTION_DOCKER_LOCAL_PRUNE=true"\n  - "DD_ACTION_DOCKER_LOCAL_AUTO=true"\n',
+    );
+  });
+
+  test('anchored environment: AUTO lands in the anchor, a service override keeps its own AUTO', () => {
+    const input = [
+      'x-env: &base',
+      '  WUD_TRIGGER_DOCKER_LOCAL_PRUNE: true',
+      'services:',
+      '  a:',
+      '    environment:',
+      '      <<: *base',
+      '  b:',
+      '    environment:',
+      '      <<: *base',
+      '      WUD_TRIGGER_DOCKER_LOCAL_AUTO: false',
+      '',
+    ].join('\n');
+    const migrated = wud(input);
+    const doc = parseDocument(migrated.content, { merge: true }).toJS();
+    expect(doc.services.a.environment.DD_ACTION_DOCKER_LOCAL_AUTO).toBe(true);
+    expect(doc.services.b.environment.DD_ACTION_DOCKER_LOCAL_AUTO).toBe(false);
+    expect(migrated.content).not.toContain('WUD_');
+  });
+
+  test('the same trigger in two services gets AUTO in each when neither sets it', () => {
+    const migrated = wud(
+      [
+        'services:',
+        '  a:',
+        '    environment:',
+        '      - WUD_TRIGGER_DOCKER_LOCAL_PRUNE=true',
+        '  b:',
+        '    environment:',
+        '      - WUD_TRIGGER_DOCKER_LOCAL_PRUNE=true',
+        '',
+      ].join('\n'),
+    );
+    expect(migrated.content.match(/DD_ACTION_DOCKER_LOCAL_AUTO=true/g)).toHaveLength(2);
+  });
+
+  test('auto source also preserves the AUTO default and keeps CRLF endings', () => {
+    const migrated = migrateLegacyConfigContent('WUD_TRIGGER_DOCKER_LOCAL_PRUNE=true\r\n', 'auto');
+    expect(migrated.content).toBe(
+      'DD_ACTION_DOCKER_LOCAL_PRUNE=true\r\nDD_ACTION_DOCKER_LOCAL_AUTO=true\r\n',
+    );
+    expect(migrated.preservedAutoNotes).toHaveLength(1);
+  });
+
+  test('the migrate command prints the note and writes the AUTO line', () => {
+    withTempDir((cwd) => {
+      const file = path.join(cwd, '.env');
+      fs.writeFileSync(file, 'WUD_TRIGGER_DOCKER_LOCAL_PRUNE=true\n');
+      const { io, out } = createIoCollector();
+      const result = runConfigMigrateCommandIfRequested(
+        ['config', 'migrate', '--source', 'wud', '--file', '.env'],
+        { cwd, io },
+      );
+      expect(result).toBe(0);
+      expect(fs.readFileSync(file, 'utf8')).toContain('DD_ACTION_DOCKER_LOCAL_AUTO=true');
+      expect(out.join('\n')).toContain('docker.local');
     });
   });
 });
