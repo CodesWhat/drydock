@@ -521,8 +521,14 @@ interface YamlEntry {
   end: number;
   /** The quote character enclosing the whole value, or '' when it isn't quoted. */
   quote: string;
-  /** A scalar or flow value: lines inside it are text, not further entries. */
+  /** A scalar value: lines inside it are text, not further entries. */
   opaque: boolean;
+}
+
+/** Where a map's last `<<` merge key starts and where its value ends. */
+interface MergeKey {
+  start: number;
+  end: number;
 }
 
 const YAML_QUOTE_CHARS: Record<string, string> = { QUOTE_DOUBLE: '"', QUOTE_SINGLE: "'" };
@@ -533,7 +539,7 @@ function recordYamlEntry(entries: Map<number, YamlEntry>, keyNode: Node, valueNo
   entries.set((keyNode.range as [number, number, number])[0], {
     end: (value.range as [number, number, number])[1],
     quote: isScalar(value) ? (YAML_QUOTE_CHARS[value.type as string] ?? '') : '',
-    opaque: !isCollection(value) || Boolean(value.flow),
+    opaque: !isCollection(value),
   });
 }
 
@@ -546,12 +552,15 @@ function recordYamlEntry(entries: Map<number, YamlEntry>, keyNode: Node, valueNo
 function collectYamlScopes(content: string) {
   const ranges: Array<[number, number]> = [];
   const merges = new Map<number, number[]>();
+  const mergeKeys = new Map<number, MergeKey>();
+  const flows = new Set<number>();
   const entries = new Map<number, YamlEntry>();
   for (const doc of parseAllDocuments(content, { uniqueKeys: false })) {
     visit(doc, {
       Collection(_key, node) {
         const [start, end] = node.range as [number, number, number];
         ranges.push([start, end]);
+        if (node.flow) flows.add(start);
         if (!isMap(node)) {
           for (const item of node.items) {
             if (isScalar(item)) recordYamlEntry(entries, item, item);
@@ -561,6 +570,10 @@ function collectYamlScopes(content: string) {
         for (const pair of node.items) {
           recordYamlEntry(entries, pair.key as Node, pair.value as Node | null);
           if (!isScalar(pair.key) || pair.key.value !== '<<') continue;
+          mergeKeys.set(start, {
+            start: (pair.key.range as [number, number, number])[0],
+            end: (pair.value as Node).range?.[1] as number,
+          });
           const sources = isSeq(pair.value) ? pair.value.items : [pair.value];
           const starts: number[] = [];
           for (const source of sources) {
@@ -572,7 +585,7 @@ function collectYamlScopes(content: string) {
       },
     });
   }
-  return { ranges, merges, entries };
+  return { ranges, merges, mergeKeys, flows, entries };
 }
 
 function collectionStartAt(ranges: Array<[number, number]>, offset: number): number {
@@ -731,15 +744,54 @@ interface WudTriggerAutoScope {
   quote: string;
 }
 
+interface WudAutoInsertion {
+  /** The line index the new line goes in front of. */
+  at: number;
+  line: string;
+  type: string;
+  name: string;
+}
+
+// The first assignment of a .env file: only blank lines and comments come before it.
+const DOTENV_FILE_PATTERN = /^(?:[ \t]*(?:#.*)?\r?\n)*[ \t]*(?:export[ \t]+)?[\w.-]+[ \t]*=/;
+// One .env assignment. A quoted value runs to its closing quote, across lines if it must.
+const DOTENV_ASSIGNMENT_PATTERN =
+  /^[ \t]*(?:export[ \t]+)?[\w.-]+[ \t]*=[ \t]*(?:'(?:\\'|[^'])*'|"(?:\\"|[^"])*"|`(?:\\`|[^`])*`|[^\r\n]*)/gm;
+
+/**
+ * The scopes of a file for the AUTO pass. A .env file is one scope whose assignments follow
+ * dotenv rules, because YAML would read `OTHER='a: b` as a key and misplace the value ends.
+ */
+function collectAutoScopes(content: string) {
+  if (!DOTENV_FILE_PATTERN.test(content)) {
+    return collectYamlScopes(content);
+  }
+  const entries = new Map<number, YamlEntry>();
+  for (const match of content.matchAll(DOTENV_ASSIGNMENT_PATTERN)) {
+    entries.set(match.index, { end: match.index + match[0].length, quote: '', opaque: true });
+  }
+  return {
+    ranges: [] as Array<[number, number]>,
+    merges: new Map<number, number[]>(),
+    mergeKeys: new Map<number, MergeKey>(),
+    flows: new Set<number>(),
+    entries,
+  };
+}
+
 /**
  * WUD ran an action trigger for every container unless AUTO said otherwise, while Drydock
- * defaults action triggers to AUTO=oninclude. Add AUTO=true after the last option of each WUD
- * action trigger that sets no AUTO so the migrated config keeps updating the same containers.
+ * defaults action triggers to AUTO=oninclude. Add AUTO=true to each WUD action trigger that
+ * resolves no AUTO so the migrated config keeps updating the same containers.
+ *
  * A trigger is tracked per YAML collection, so an anchored environment block and a service
- * that overrides it are judged separately, and an AUTO a collection inherits through a
- * `<<: *anchor` merge key counts as its own. The new line goes after the whole value of the
- * last option (a block scalar or a multi-line value included) and carries quotes only when
- * they enclose that entire value.
+ * that overrides it are judged separately. A collection resolves a key like YAML merge does:
+ * its own entry first, then each `<<: *anchor` source in order. The line goes into the
+ * outermost collection where it changes no other collection's resolved AUTO, so a service
+ * that merges `[*a, *b]` with an AUTO only in `b` keeps it, and the collections that do need
+ * their own line get one. It follows the whole value of the last option (a block scalar or a
+ * multi-line value included) and carries quotes only when they enclose that entire value. A
+ * flow map or sequence takes the entry in front of the last option instead, with a comma.
  */
 function preserveWudTriggerAutoDefault(content: string): { content: string; notes: string[] } {
   const lines = content.split('\n');
@@ -772,9 +824,22 @@ function preserveWudTriggerAutoDefault(content: string): { content: string; note
     lineStarts.push(lineStart);
     lineStart += line.length + 1;
   }
-  const lineOf = (offset: number) => lineStarts.filter((start) => start <= offset).length - 1;
+  // The last line that starts at or before the offset.
+  const lineOf = (offset: number) => {
+    let low = 0;
+    let high = lineStarts.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (lineStarts[middle] <= offset) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return low;
+  };
 
-  const { ranges, merges, entries } = collectYamlScopes(content);
+  const { ranges, merges, mergeKeys, flows, entries } = collectAutoScopes(content);
   const entryByLine = new Map<number, { endLine: number; quote: string }>();
   const insideValue = new Set<number>();
   // Entries are recorded outer first. Setting in reverse leaves the outermost one on a line.
@@ -813,23 +878,17 @@ function preserveWudTriggerAutoDefault(content: string): { content: string; note
     });
   }
 
-  // A merge source with this trigger either has an AUTO or gets one added, so both count.
-  const inheritsAuto = (scope: number, triggerKey: string, visited: number[]): boolean =>
-    (merges.get(scope) ?? []).some(
-      (source) =>
-        !visited.includes(source) &&
-        (scopes.has(`${source}|${triggerKey}`) ||
-          inheritsAuto(source, triggerKey, [...visited, source])),
-    );
+  const byTrigger = new Map<string, Map<number, WudTriggerAutoScope>>();
+  for (const tracked of scopes.values()) {
+    const owners = byTrigger.get(tracked.triggerKey) ?? new Map<number, WudTriggerAutoScope>();
+    owners.set(tracked.scope, tracked);
+    byTrigger.set(tracked.triggerKey, owners);
+  }
 
-  const notes: string[] = [];
-  const missing = [...scopes.values()]
-    .filter(
-      (tracked) =>
-        !tracked.hasAuto && !inheritsAuto(tracked.scope, tracked.triggerKey, [tracked.scope]),
-    )
-    .sort((a, b) => b.endLine - a.endLine);
-  for (const tracked of missing) {
+  const lastLine = lines.length - 1;
+  const lineIndent = (line: number) =>
+    lines[line].slice(0, lines[line].length - lines[line].trimStart().length);
+  const ownerLine = (tracked: WudTriggerAutoScope) => {
     const keyLine = lines[tracked.index];
     const carriageReturn = keyLine.endsWith('\r') ? '\r' : '';
     const [full, prefix, , separator] = tracked.match;
@@ -839,13 +898,93 @@ function preserveWudTriggerAutoDefault(content: string): { content: string; note
     const newRest = separator.endsWith(':')
       ? `${spacing || ' '}${tracked.quote}true${tracked.quote}`
       : `${spacing}true${tracked.quote}`;
-    lines.splice(
-      tracked.endLine + 1,
-      0,
-      `${prefix}WUD_TRIGGER_${tracked.type}_${tracked.name}_AUTO${separator}${newRest}${carriageReturn}`,
+    const comma = flows.has(tracked.scope) ? ',' : '';
+    return `${prefix}WUD_TRIGGER_${tracked.type}_${tracked.name}_AUTO${separator}${newRest}${comma}${carriageReturn}`;
+  };
+  // A flow collection can't take a new line after its last entry, and a keep-chomped block
+  // scalar ending the file in a spaces-only line would swallow a terminator: go in front.
+  const ownerAt = (tracked: WudTriggerAutoScope) =>
+    flows.has(tracked.scope) ||
+    (tracked.endLine === lastLine &&
+      tracked.endLine > tracked.index &&
+      lines[tracked.endLine].trim() === '')
+      ? tracked.index
+      : tracked.endLine + 1;
+
+  const insertions: WudAutoInsertion[] = [];
+  for (const owners of byTrigger.values()) {
+    const [{ type, name }] = [...owners.values()];
+    const sourcesOf = (scope: number) => merges.get(scope) ?? [];
+    // The scope that supplies this trigger's AUTO to `scope`: its own, else the first merge
+    // source that has one. Cycles resolve to nothing.
+    const resolve = (scope: number, withAuto: Set<number>, seen: number[]): number | undefined => {
+      if (withAuto.has(scope)) return scope;
+      if (seen.includes(scope)) return undefined;
+      for (const source of sourcesOf(scope)) {
+        const found = resolve(source, withAuto, [...seen, scope]);
+        if (found !== undefined) return found;
+      }
+      return undefined;
+    };
+    const present = (scope: number, seen: number[]): boolean =>
+      owners.has(scope) ||
+      (!seen.includes(scope) &&
+        sourcesOf(scope).some((source) => present(source, [...seen, scope])));
+    const depth = (scope: number, seen: number[]): number =>
+      seen.includes(scope)
+        ? 0
+        : 1 + Math.max(0, ...sourcesOf(scope).map((source) => depth(source, [...seen, scope])));
+
+    const originalAuto = new Set(
+      [...owners.values()].filter((tracked) => tracked.hasAuto).map((tracked) => tracked.scope),
     );
+    const nodes = [...new Set([...owners.keys(), ...merges.keys()])]
+      .filter((scope) => present(scope, []))
+      .sort((a, b) => depth(a, []) - depth(b, []));
+    const originalSupplier = new Map(
+      nodes.map((scope) => [scope, resolve(scope, originalAuto, [])]),
+    );
+    const withAuto = new Set(originalAuto);
+    // Sources come first, so a shared anchor is tried before the scopes that merge it.
+    for (const scope of nodes) {
+      if (originalSupplier.get(scope) !== undefined || resolve(scope, withAuto, []) !== undefined) {
+        continue;
+      }
+      const trial = new Set(withAuto).add(scope);
+      const changesAnother = nodes.some(
+        (other) =>
+          originalSupplier.get(other) !== undefined &&
+          resolve(other, trial, []) !== originalSupplier.get(other),
+      );
+      if (changesAnother) continue;
+      withAuto.add(scope);
+      const tracked = owners.get(scope);
+      if (tracked) {
+        insertions.push({ at: ownerAt(tracked), line: ownerLine(tracked), type, name });
+        continue;
+      }
+      // A scope that only merges the trigger in: the line goes after its merge key.
+      const mergeKey = mergeKeys.get(scope) as MergeKey;
+      const mergeLine = lineOf(mergeKey.start);
+      if (!lines[mergeLine].trimStart().startsWith('<<')) {
+        withAuto.delete(scope);
+        continue;
+      }
+      const carriageReturn = lines[mergeLine].endsWith('\r') ? '\r' : '';
+      insertions.push({
+        at: lineOf(mergeKey.end - 1) + 1,
+        line: `${lineIndent(mergeLine)}WUD_TRIGGER_${type}_${name}_AUTO: true${carriageReturn}`,
+        type,
+        name,
+      });
+    }
+  }
+
+  const notes: string[] = [];
+  for (const insertion of insertions.sort((a, b) => b.at - a.at)) {
+    lines.splice(insertion.at, 0, insertion.line);
     notes.unshift(
-      `Added AUTO=true to action trigger ${tracked.type.toLowerCase()}.${tracked.name.toLowerCase()}. WUD ran an action trigger without AUTO for every container, and Drydock defaults it to AUTO=oninclude, so the explicit value keeps your containers updating automatically. Remove it or set AUTO=oninclude to update only containers labeled dd.action.include.`,
+      `Added AUTO=true to action trigger ${insertion.type.toLowerCase()}.${insertion.name.toLowerCase()}. WUD ran an action trigger without AUTO for every container, and Drydock defaults it to AUTO=oninclude, so the explicit value keeps your containers updating automatically. Remove it or set AUTO=oninclude to update only containers labeled dd.action.include.`,
     );
   }
   return { content: lines.join('\n'), notes };
