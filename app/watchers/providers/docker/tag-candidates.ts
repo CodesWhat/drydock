@@ -416,7 +416,8 @@ function isStrictFamilyMatch(
 
   return candidateShape.numericSegments.every((segment, index) => {
     if (!hasLeadingZero(segment)) return true;
-    if (hasLeadingZero(referenceShape.numericSegments[index])) return true;
+    const referenceSegment = referenceShape.numericSegments[index];
+    if (referenceSegment !== undefined && hasLeadingZero(referenceSegment)) return true;
     // Candidate has a leading zero but reference doesn't.
     // Only allow this for CalVer tags where zero-padded months are normal.
     return isCalVer;
