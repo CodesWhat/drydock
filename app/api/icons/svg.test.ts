@@ -262,4 +262,98 @@ describe('icons/svg', () => {
 
     expect(sanitized).toContain('<rect');
   });
+
+  describe('CSS-escaped url references', () => {
+    const sanitizeRect = (attributes: string) =>
+      sanitizeSvgPayload(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" ${attributes}/></svg>`,
+        ),
+      ).toString('utf8');
+
+    test.each([
+      ['fill', 'u\\72l(http://evil.example/x)'],
+      ['fill', '\\75rl(http://evil.example/x)'],
+      ['fill', 'url\\28 http://evil.example/x)'],
+      ['fill', 'u\\000072l(http://evil.example/x)'],
+      ['fill', '\\75\\72\\6c(http://evil.example/x)'],
+      ['stroke', 'u\\72l(http://evil.example/x)'],
+      ['clip-path', 'u\\72l(http://evil.example/x)'],
+      ['mask', 'u\\72l(http://evil.example/x)'],
+      ['href', 'u\\72l(http://evil.example/x)'],
+      ['filter', 'u\\72l(http://evil.example/x)'],
+      ['style', 'fill:u\\72l(http://evil.example/x)'],
+      ['style', 'fill:\\75rl(http://evil.example/x)'],
+      ['style', 'fill:url\\28 http://evil.example/x)'],
+      ['style', 'fill:j\\61vascript:alert(1)'],
+      ['style', 'width:\\65xpression(alert(1))'],
+      ['fill', 'u&#92;72l(http://evil.example/x)'],
+      ['fill', 'u&amp;#92;72l(http://evil.example/x)'],
+    ])('drops a %s value written with CSS escapes: %s', (name, value) => {
+      const sanitized = sanitizeRect(`${name}="${value}"`);
+
+      expect(sanitized).toContain('<rect width="1" height="1"/>');
+      expect(sanitized).not.toContain('evil.example');
+      expect(sanitized).not.toContain('\\');
+    });
+
+    test('keeps a plain local url reference', () => {
+      expect(sanitizeRect('fill="url(#g)"')).toContain('fill="url(#g)"');
+    });
+  });
+
+  describe('case-sensitive element names', () => {
+    const wrap = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
+
+    test.each(['linearGradient', 'radialGradient', 'clipPath'])(
+      'round trips %s with its canonical case',
+      (element) => {
+        const sanitized = sanitizeSvgPayload(
+          Buffer.from(wrap(`<defs><${element} id="a"></${element}></defs>`)),
+        ).toString('utf8');
+
+        expect(sanitized).toBe(wrap(`<defs><${element} id="a"/></defs>`));
+      },
+    );
+
+    test.each([
+      ['LINEARGRADIENT', 'linearGradient'],
+      ['lineargradient', 'linearGradient'],
+      ['RadialGradient', 'radialGradient'],
+      ['CLIPPATH', 'clipPath'],
+      ['RECT', 'rect'],
+    ])('writes %s as %s', (input, output) => {
+      const sanitized = sanitizeSvgPayload(Buffer.from(wrap(`<${input}/>`))).toString('utf8');
+
+      expect(sanitized).toBe(wrap(`<${output}/>`));
+    });
+
+    test('keeps gradient and clip path references resolvable by id', () => {
+      const sanitized = sanitizeSvgPayload(
+        Buffer.from(
+          wrap(
+            '<defs><linearGradient id="lg"><stop offset="0" stop-color="#fff"/></linearGradient><radialGradient id="rg" gradientUnits="userSpaceOnUse"><stop offset="1" stop-color="#000"/></radialGradient><clipPath id="cp"><rect width="1" height="1"/></clipPath></defs><rect width="2" height="2" fill="url(#lg)" stroke="url(#rg)" clip-path="url(#cp)"/>',
+          ),
+        ),
+      ).toString('utf8');
+
+      for (const [id, element] of [
+        ['lg', 'linearGradient'],
+        ['rg', 'radialGradient'],
+        ['cp', 'clipPath'],
+      ]) {
+        expect(sanitized).toContain(`url(#${id})`);
+        expect(sanitized).toMatch(new RegExp(`<${element} id="${id}"`));
+      }
+      expect(sanitized).not.toMatch(/<(?:lineargradient|radialgradient|clippath)\b/u);
+    });
+
+    test('keeps foreignObject out', () => {
+      const sanitized = sanitizeSvgPayload(
+        Buffer.from(wrap('<foreignObject width="1" height="1"/><rect/>')),
+      ).toString('utf8');
+
+      expect(sanitized).toBe(wrap('<rect/>'));
+    });
+  });
 });
