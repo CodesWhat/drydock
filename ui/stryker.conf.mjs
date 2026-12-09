@@ -16,6 +16,7 @@ const config = {
     '!src/icons.ts',
     '!src/i18n/locales.ts',
     '!src/**/*.typecheck.ts',
+    '!src/**/*.test.helpers.ts',
     '!src/**/*.d.ts',
     '!dist/**',
     '!coverage/**',

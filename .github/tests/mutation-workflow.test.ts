@@ -39,6 +39,7 @@ const expectedAppMutatePatterns = [
   'prometheus/**/*.ts',
   '!**/*.d.ts',
   '!**/*.test.ts',
+  '!**/*.test.helpers.ts',
   '!**/*.fuzz.test.ts',
   '!**/*.typecheck.ts',
   '!test/**',
@@ -180,6 +181,25 @@ test('mutation workflow slices cover the app and ui Stryker targets without over
 
   expect(overlappingAppFiles).toStrictEqual([]);
   expect(overlappingUiFiles).toStrictEqual([]);
+});
+
+test('mutation shards exclude *.test.helpers.ts files and never list one', () => {
+  const workflow = loadWorkflow(workflowPath);
+  const matrixEntries = workflow.jobs?.stryker?.strategy?.matrix?.include ?? [];
+
+  for (const entry of matrixEntries) {
+    const patterns = splitMutateEntry(entry);
+
+    expect(patterns, `${entry.name} must exclude test helper files`).toContain(
+      '!**/*.test.helpers.ts',
+    );
+    expect(
+      patterns.filter(
+        (pattern) => !pattern.startsWith('!') && pattern.endsWith('.test.helpers.ts'),
+      ),
+      `${entry.name} must not list a test helper file`,
+    ).toStrictEqual([]);
+  }
 });
 
 test('mutation shards give the dry run headroom and keep source-scanning guards out of the sandbox', () => {
