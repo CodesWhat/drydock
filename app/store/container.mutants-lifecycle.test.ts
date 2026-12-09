@@ -275,6 +275,58 @@ describe('stashed lifecycle timestamps on insert', () => {
     expect(inserted).toMatchObject(stashedAt);
   });
 
+  test('a rejected insert leaves the stash intact for the next valid insert', () => {
+    stashPredecessor();
+    const stashRecords = updateLifecycleCacheStore.listRecords().length;
+    const rejected = {
+      ...withUpdate({ id: 'new', name: 'svc', watcher: 'local' }),
+      details: { ports: [], volumes: [] },
+    };
+
+    expect(() => container.insertContainer(rejected)).toThrow('"details.env"');
+
+    expect(container._getUpdateLifecycleCacheForTests().size).toBe(1);
+    expect(updateLifecycleCacheStore.listRecords()).toHaveLength(stashRecords);
+    const inserted = container.insertContainer(
+      withUpdate({ id: 'new', name: 'svc', watcher: 'local' }),
+    );
+    expect(inserted).toMatchObject(stashedAt);
+    expect(container._getUpdateLifecycleCacheForTests().size).toBe(0);
+  });
+
+  test('a rejected insert leaves the cached security state for the next valid insert', () => {
+    const security = {
+      scan: {
+        scanner: 'trivy',
+        image: 'registry/image:1.2.3',
+        scannedAt: NOW.toISOString(),
+        status: 'passed',
+        blockSeverities: [],
+        blockingCount: 0,
+        summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 0 },
+        vulnerabilities: [],
+      },
+    };
+    container.cacheSecurityState('local', 'svc', security);
+    try {
+      expect(() =>
+        container.insertContainer({
+          ...createContainerFixture({ id: 'new', name: 'svc', watcher: 'local' }),
+          details: { ports: [], volumes: [] },
+        }),
+      ).toThrow('"details.env"');
+
+      expect(container.getCachedSecurityState('local', 'svc')).toEqual(security);
+      const inserted = container.insertContainer(
+        createContainerFixture({ id: 'new', name: 'svc', watcher: 'local' }),
+      );
+      expect(inserted.security).toEqual(security);
+      expect(container.getCachedSecurityState('local', 'svc')).toBeUndefined();
+    } finally {
+      container.clearAllCachedSecurityState();
+    }
+  });
+
   test('keeps the timestamps a replacement already carries', () => {
     stashPredecessor();
     const own = {

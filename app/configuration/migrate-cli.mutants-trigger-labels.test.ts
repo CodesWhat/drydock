@@ -413,3 +413,41 @@ describe('multi-line plain label values', () => {
     );
   });
 });
+
+describe('trigger label separators stay on their own line', () => {
+  test('an empty YAML map value does not read the next line as its value', () => {
+    const migrated = migrateWud('labels:\n  wud.trigger.include:\n  dd.watch: slack.n\n');
+
+    expect(migrated.content).toBe('labels:\n  dd.action.include:\n  dd.watch: slack.n\n');
+    expect(migrated.hasUnclassifiedTriggerLabels).toBe(false);
+  });
+
+  test('an empty list item value does not read the next line as its value', () => {
+    const migrated = migrateWud('labels:\n  - wud.trigger.include=\n  - foo=slack.n\n');
+
+    expect(migrated.content).toBe('labels:\n  - dd.action.include=\n  - foo=slack.n\n');
+    expect(migrated.hasUnclassifiedTriggerLabels).toBe(false);
+  });
+
+  test('an empty value in a .env style line does not read the next line as its value', () => {
+    const migrated = migrateWud('wud.trigger.include=\nOTHER=slack.n\n');
+
+    expect(migrated.content).toBe('dd.action.include=\nOTHER=slack.n\n');
+    expect(migrated.hasUnclassifiedTriggerLabels).toBe(false);
+  });
+
+  test('a key with no separator does not pick one up from the next line', () => {
+    const migrated = migrateWud('labels:\n  - wud.trigger.include\n  - =slack.n\n');
+
+    expect(migrated.content).toBe('labels:\n  - dd.action.include\n  - =slack.n\n');
+  });
+
+  test('an env key does not take its = from the next line', () => {
+    expect(migrateWud('WUD_WATCHER_LOCAL_HOST\n=localhost\n').content).toBe(
+      'WUD_WATCHER_LOCAL_HOST\n=localhost\n',
+    );
+    expect(migrateWud('  - "WUD_WATCHER_LOCAL_HOST"\n  - =x\n').content).toBe(
+      '  - "WUD_WATCHER_LOCAL_HOST"\n  - =x\n',
+    );
+  });
+});
