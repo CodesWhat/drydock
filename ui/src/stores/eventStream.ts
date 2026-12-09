@@ -244,7 +244,7 @@ export const useEventStreamStore = defineStore('eventStream', () => {
     subscribers.set(event, eventSubscribers);
     return () => {
       eventSubscribers.delete(subscriber);
-      if (eventSubscribers.size === 0) {
+      if (eventSubscribers.size === 0 && subscribers.get(event) === eventSubscribers) {
         subscribers.delete(event);
       }
     };
