@@ -1,5 +1,6 @@
 import {
   enforceOidcAccessPolicy,
+  extractGroups,
   isOidcAccessPolicyConfigured,
   OidcAccessDeniedError,
 } from './access-policy.js';
@@ -213,5 +214,78 @@ describe('enforceOidcAccessPolicy', () => {
 
     expect(attempt).toThrow('email is not on the allowlist');
     expect(attempt).not.toThrow(/secret\.person|private\.test/);
+  });
+});
+
+describe('OidcAccessDeniedError', () => {
+  test('carries its name, reason and prefixed message', () => {
+    const error = new OidcAccessDeniedError('nope');
+    expect(error.name).toBe('OidcAccessDeniedError');
+    expect(error.reason).toBe('nope');
+    expect(error.message).toBe('OIDC access denied: nope');
+  });
+});
+
+describe('extractGroups', () => {
+  test('keeps only string entries of an array claim', () => {
+    expect(extractGroups(['a', 1, null, 'b', {}])).toEqual(['a', 'b']);
+  });
+
+  test('splits a string claim on commas and whitespace and drops empty entries', () => {
+    expect(extractGroups(' a, b,,c  d ,')).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  test('is empty for a claim that is neither an array nor a string', () => {
+    expect(extractGroups(42)).toEqual([]);
+    expect(extractGroups(undefined)).toEqual([]);
+    expect(extractGroups({ groups: ['a'] })).toEqual([]);
+  });
+});
+
+describe('isOidcAccessPolicyConfigured per option', () => {
+  test.each([
+    [{ allowedemails: 'a@one.test' }, true],
+    [{ allowedemaildomains: 'one.test' }, true],
+    [{ requiredgroup: 'admins' }, true],
+    [{ allowedemaildomains: ' , ' }, false],
+    [{ requiredgroup: '   ' }, false],
+  ])('%j -> %s', (configuration, expected) => {
+    expect(isOidcAccessPolicyConfigured(configuration)).toBe(expected);
+  });
+});
+
+describe('enforceOidcAccessPolicy edge cases', () => {
+  test('trims the email claim before matching', () => {
+    expect(() =>
+      enforceOidcAccessPolicy(
+        { allowedemails: 'a@one.test' },
+        { email: '  A@one.test  ', email_verified: true },
+      ),
+    ).not.toThrow();
+  });
+
+  test('only strips a leading at-sign from a configured domain', () => {
+    expect(() =>
+      enforceOidcAccessPolicy(
+        { allowedemaildomains: 'a@b.com' },
+        { email: 'x@ab.com', email_verified: true },
+      ),
+    ).toThrow('email is not on the allowlist');
+  });
+
+  test('an empty configured domain never admits an email with no domain part', () => {
+    const config = { allowedemaildomains: '@' };
+    expect(() => enforceOidcAccessPolicy(config, { email: 'user@', email_verified: true })).toThrow(
+      'email is not on the allowlist',
+    );
+    expect(() => enforceOidcAccessPolicy(config, { email: 'user', email_verified: true })).toThrow(
+      'email is not on the allowlist',
+    );
+  });
+
+  test('trims the required group before comparing', () => {
+    expect(() =>
+      enforceOidcAccessPolicy({ requiredgroup: ' admins ' }, { groups: ['admins'] }),
+    ).not.toThrow();
   });
 });

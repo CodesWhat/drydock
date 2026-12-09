@@ -283,6 +283,50 @@ describe('auth-strategies', () => {
       );
     });
 
+    test('gives no hint when one Basic user sits beside a non-Basic role granter', () => {
+      mockGetState.mockReturnValue({
+        authentication: {
+          alice: roleAuthentication(
+            'basic.alice',
+            'basic',
+            { role: 'admin', explicit: false },
+            { readsBasicHeader: true },
+          ),
+          sso: roleAuthentication('oidc.sso', 'oidc', { role: 'admin', explicit: false }),
+        },
+      });
+
+      registerAuthenticators({} as Application);
+
+      expect(mockInfo).toHaveBeenCalledTimes(1);
+      expect(mockInfo).toHaveBeenCalledWith(
+        'Authentication roles: basic.alice=admin, oidc.sso=admin',
+      );
+    });
+
+    test('gives no hint when any Basic user has an explicit role', () => {
+      mockGetState.mockReturnValue({
+        authentication: {
+          alice: roleAuthentication(
+            'basic.alice',
+            'basic',
+            { role: 'admin', explicit: false },
+            { readsBasicHeader: true },
+          ),
+          bob: roleAuthentication(
+            'basic.bob',
+            'basic',
+            { role: 'viewer', explicit: true },
+            { readsBasicHeader: true },
+          ),
+        },
+      });
+
+      registerAuthenticators({} as Application);
+
+      expect(mockInfo).toHaveBeenCalledTimes(1);
+    });
+
     test('gives no hint for a single Basic user', () => {
       mockGetState.mockReturnValue({
         authentication: {

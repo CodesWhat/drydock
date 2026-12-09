@@ -1,4 +1,6 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
@@ -51,6 +53,7 @@ vi.mock('undici', async (importOriginal) => {
 });
 
 import Oidc from './Oidc.js';
+import { OIDC_DEFAULT_ROLE_VALUES } from './role-mapping.js';
 
 const app = express();
 
@@ -2772,6 +2775,44 @@ test('getMaxConcurrentSessionsPerUser should use default when maxconcurrentsessi
   }
 });
 
+test.each([0, -2])(
+  'getMaxConcurrentSessionsPerUser falls back to the default cap of 5 when maxconcurrentsessions is %s',
+  async (configured) => {
+    mockSuccessfulGrant(openidClientMock);
+    const getServerConfigurationSpy = vi.spyOn(configuration, 'getServerConfiguration');
+    getServerConfigurationSpy.mockReturnValue({
+      session: { maxconcurrentsessions: configured },
+    } as ReturnType<typeof configuration.getServerConfiguration>);
+
+    try {
+      const session = createSessionWithPending({ 'valid-state': createPendingCheck() });
+      const req = createCallbackReq('/auth/oidc/default/cb?code=abc&state=valid-state', session);
+      req.sessionID = 'current-session';
+      const stored: Record<string, unknown> = {};
+      for (let day = 1; day <= 6; day += 1) {
+        stored[`session-${day}`] = {
+          passport: { user: JSON.stringify({ username: 'user@example.com' }) },
+          cookie: { expires: `2026-01-0${day}T00:00:00.000Z` },
+        };
+      }
+      req.sessionStore = {
+        all: vi.fn((done) => done(null, stored)),
+        destroy: vi.fn((_sid, done) => done()),
+      };
+      const res = createRes();
+
+      await oidc.callback(req, res);
+
+      // 6 existing + the new login against a cap of 5 means the 2 oldest go.
+      expect(req.sessionStore.destroy).toHaveBeenCalledTimes(2);
+      expect(req.sessionStore.destroy).toHaveBeenCalledWith('session-1', expect.any(Function));
+      expect(req.sessionStore.destroy).toHaveBeenCalledWith('session-2', expect.any(Function));
+    } finally {
+      getServerConfigurationSpy.mockRestore();
+    }
+  },
+);
+
 test('getMaxConcurrentSessionsPerUser should use default when maxconcurrentsessions is a float', async () => {
   mockSuccessfulGrant(openidClientMock);
   const getServerConfigurationSpy = vi.spyOn(configuration, 'getServerConfiguration');
@@ -4746,5 +4787,491 @@ describe('idtokensignedalg', () => {
     oidc.client = undefined;
     await oidc.initAuthentication();
     expect(openidClientMock.discovery.mock.calls[0][2]).toBe('secret');
+  });
+});
+
+describe('survivor killers: redaction, state checks, locks and config', () => {
+  async function sanitizedMessage(message: string): Promise<string> {
+    oidc.client = undefined;
+    oidc.logoutUrl = undefined;
+    openidClientMock.discovery = vi.fn().mockRejectedValue(new Error(message));
+    await oidc.initAuthentication();
+    const warning = (oidc.log.warn as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+    const prefix = 'OIDC discovery unavailable during startup (';
+    const suffix = '). Drydock will retry on the next authentication attempt.';
+    expect(warning.startsWith(prefix)).toBe(true);
+    expect(warning.endsWith(suffix)).toBe(true);
+    return warning.slice(prefix.length, warning.length - suffix.length);
+  }
+
+  function withPublicUrl<T>(fn: () => T): T {
+    const previous = configuration.ddEnvVars.DD_PUBLIC_URL;
+    configuration.ddEnvVars.DD_PUBLIC_URL = 'https://dd.example.com';
+    try {
+      return fn();
+    } finally {
+      if (previous === undefined) {
+        delete configuration.ddEnvVars.DD_PUBLIC_URL;
+      } else {
+        configuration.ddEnvVars.DD_PUBLIC_URL = previous;
+      }
+    }
+  }
+
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  function gatedSession(gate?: { promise: Promise<void> }) {
+    return {
+      reload: vi.fn((cb: () => void) => cb()),
+      save: vi.fn((cb: () => void) => {
+        if (gate) {
+          void gate.promise.then(() => cb());
+        } else {
+          cb();
+        }
+      }),
+    };
+  }
+
+  describe('error message redaction', () => {
+    test('redacts http URLs that cannot be parsed, up to the next whitespace', async () => {
+      expect(await sanitizedMessage('GET http://[::1 failed')).toBe('GET [unparseable URL] failed');
+    });
+
+    test('redacts a multi-space Bearer credential in full', async () => {
+      expect(await sanitizedMessage('a Bearer   abcdef123456== b')).toBe('a Bearer [REDACTED] b');
+    });
+
+    test('redacts a full single-space Bearer credential, not just its first character', async () => {
+      expect(await sanitizedMessage('a Bearer abcdef123456 b')).toBe('a Bearer [REDACTED] b');
+    });
+
+    test('redacts every private IPv4 range with multi-digit octets and optional ports', async () => {
+      expect(
+        await sanitizedMessage('10.111.222.133:8443 192.168.111.222 172.20.111.222:8443 end'),
+      ).toBe('[internal-addr] [internal-addr] [internal-addr] end');
+    });
+
+    test('redacts the full port of a private address', async () => {
+      expect(await sanitizedMessage('connect 10.1.2.3:44321 refused')).toBe(
+        'connect [internal-addr] refused',
+      );
+    });
+
+    test('redacts an absolute path at the start of the message, whole', async () => {
+      expect(await sanitizedMessage('/var/lib/drydock/store/dd.sqlite is locked')).toBe(
+        '[path] is locked',
+      );
+    });
+
+    test('redacts a multi-segment absolute path after whitespace, whole', async () => {
+      expect(await sanitizedMessage('open /var/lib/drydock/store/dd.sqlite failed')).toBe(
+        'open [path] failed',
+      );
+    });
+  });
+
+  describe('OIDC state and pending check validation', () => {
+    function validate(state: string, pending: Record<string, any>) {
+      const session = createSessionWithPending(pending);
+      const req = createCallbackReq(`/auth/oidc/default/cb?code=abc&state=${state}`, session);
+      const res = createRes();
+      const result = oidc.validateCallbackData(req, res, 'default');
+      return { result, res };
+    }
+
+    const MISSING_STATE = { error: 'OIDC callback is missing state. Please retry authentication.' };
+    const MISMATCH = {
+      error: 'OIDC session state mismatch or expired. Please retry authentication.',
+    };
+
+    test('rejects a state with an invalid prefix as malformed', () => {
+      const { result, res } = validate('%21%21abcdefgh', { 'valid-state': createPendingCheck() });
+      expect(result).toBeUndefined();
+      expect(res.json).toHaveBeenCalledWith(MISSING_STATE);
+    });
+
+    test('rejects a state with an invalid suffix as malformed', () => {
+      const { result, res } = validate('abcdefgh%21%21', { 'valid-state': createPendingCheck() });
+      expect(result).toBeUndefined();
+      expect(res.json).toHaveBeenCalledWith(MISSING_STATE);
+    });
+
+    test('enforces the 8 to 256 character bounds on state', () => {
+      const short = validate('abcdefg', { abcdefg: createPendingCheck() });
+      expect(short.result).toBeUndefined();
+      expect(short.res.json).toHaveBeenCalledWith(MISSING_STATE);
+
+      const min = validate('abcdefgh', { abcdefgh: createPendingCheck() });
+      expect(min.result?.callbackState).toBe('abcdefgh');
+
+      const max = 'a'.repeat(256);
+      expect(validate(max, { [max]: createPendingCheck() }).result?.callbackState).toBe(max);
+
+      const long = 'a'.repeat(257);
+      const tooLong = validate(long, { [long]: createPendingCheck() });
+      expect(tooLong.result).toBeUndefined();
+      expect(tooLong.res.json).toHaveBeenCalledWith(MISSING_STATE);
+    });
+
+    test('drops a pending check whose code verifier is an empty string', () => {
+      const { result, res } = validate('valid-state', {
+        'valid-state': { codeVerifier: '', createdAt: Date.now() },
+      });
+      expect(result).toBeUndefined();
+      expect(res.json).toHaveBeenCalledWith(MISMATCH);
+    });
+
+    test('treats an empty stored state as absent and keys on the map key', () => {
+      const { result } = validate('valid-state', {
+        'valid-state': { state: '', codeVerifier: 'verifier', createdAt: Date.now() },
+      });
+      expect(result?.oidcCheck.state).toBe('valid-state');
+      expect(result?.oidcCheck.codeVerifier).toBe('verifier');
+    });
+
+    test('drops a pending check that is not a plain object', () => {
+      const check = Object.assign(() => undefined, {
+        codeVerifier: 'verifier',
+        createdAt: Date.now(),
+      });
+      const { result, res } = validate('valid-state', { 'valid-state': check });
+      expect(result).toBeUndefined();
+      expect(res.json).toHaveBeenCalledWith(MISMATCH);
+    });
+
+    test('redirect tolerates a null stored entry for the strategy', async () => {
+      const session: any = { save: vi.fn((cb) => cb()), oidc: { default: null } };
+      const res = createRes();
+      await oidc.redirect(createReq({ session }), res);
+      expect(res.status).not.toHaveBeenCalled();
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ redirect: 'https://idp/auth' }),
+      );
+      expect(Object.keys(session.oidc.default.pending)).toHaveLength(1);
+    });
+  });
+
+  describe('buildNextOidcChecks and persistCallbackSession', () => {
+    const pending = {
+      first: { state: 'first', codeVerifier: 'v1', createdAt: 1 },
+      second: { state: 'second', codeVerifier: 'v2', createdAt: 2 },
+    };
+
+    test('returns an empty record when the session has no oidc entry', () => {
+      expect(oidc.buildNextOidcChecks({}, 'default', pending, 'first')).toEqual({});
+      expect(oidc.buildNextOidcChecks(undefined, 'default', pending, 'first')).toEqual({});
+    });
+
+    test('returns an empty record when the session oidc entry is not an object', () => {
+      expect(oidc.buildNextOidcChecks({ oidc: 'abc' } as any, 'default', pending, 'first')).toEqual(
+        {},
+      );
+    });
+
+    test('does not create an oidc entry on a session that had none', async () => {
+      const session: any = { save: vi.fn((cb) => cb()) };
+      await oidc.persistCallbackSession(
+        createReq({ session }),
+        'default',
+        pending,
+        'first',
+        undefined,
+      );
+      expect(session.oidc).toBeUndefined();
+    });
+  });
+
+  describe('session lock chaining', () => {
+    test('a finishing lock does not release a later waiter, and cleans up its own entry', async () => {
+      const deleteSpy = vi.spyOn(Map.prototype, 'delete');
+      try {
+        const gate1 = deferred();
+        const gate2 = deferred();
+        const gate3 = deferred();
+        const s1 = gatedSession(gate1);
+        const s2 = gatedSession(gate2);
+        const s3 = gatedSession(gate3);
+        const sid = 'chain-session';
+        const p1 = oidc.redirect(createReq({ sessionID: sid, session: s1 }), createRes());
+        await flush();
+        const p2 = oidc.redirect(createReq({ sessionID: sid, session: s2 }), createRes());
+        await flush();
+        expect(s1.reload).toHaveBeenCalledTimes(1);
+        expect(s2.reload).not.toHaveBeenCalled();
+
+        gate1.resolve();
+        await flush();
+        await p1;
+        expect(s2.reload).toHaveBeenCalledTimes(1);
+        expect(deleteSpy).not.toHaveBeenCalledWith(sid);
+
+        const p3 = oidc.redirect(createReq({ sessionID: sid, session: s3 }), createRes());
+        await flush();
+        expect(s3.reload).not.toHaveBeenCalled();
+
+        gate2.resolve();
+        await flush();
+        await p2;
+        expect(s3.reload).toHaveBeenCalledTimes(1);
+
+        gate3.resolve();
+        await p3;
+        expect(deleteSpy).toHaveBeenCalledWith(sid);
+      } finally {
+        deleteSpy.mockRestore();
+      }
+    });
+
+    test('requests without a session id are not serialized', async () => {
+      const gate = deferred();
+      const s1 = gatedSession(gate);
+      const s2 = gatedSession();
+      const p1 = oidc.redirect(createReq({ session: s1 }), createRes());
+      await flush();
+      const p2 = oidc.redirect(createReq({ session: s2 }), createRes());
+      await flush();
+      expect(s2.reload).toHaveBeenCalledTimes(1);
+      await p2;
+      gate.resolve();
+      await p1;
+    });
+
+    test('a numeric session id does not take the session lock', async () => {
+      const gate = deferred();
+      const s1 = gatedSession(gate);
+      const s2 = gatedSession();
+      const p1 = oidc.redirect(createReq({ sessionID: 999, session: s1 }), createRes());
+      await flush();
+      const p2 = oidc.redirect(createReq({ sessionID: 999, session: s2 }), createRes());
+      await flush();
+      expect(s2.reload).toHaveBeenCalledTimes(1);
+      await p2;
+      gate.resolve();
+      await p1;
+    });
+  });
+
+  describe('concurrent session limit configuration', () => {
+    test.each([0, -2])('maxconcurrentsessions=%s falls back to the default cap', async (value) => {
+      mockSuccessfulGrant(openidClientMock);
+      const spy = vi.spyOn(configuration, 'getServerConfiguration');
+      spy.mockReturnValue({
+        session: { maxconcurrentsessions: value },
+      } as ReturnType<typeof configuration.getServerConfiguration>);
+      try {
+        const session = createSessionWithPending({ 'valid-state': createPendingCheck() });
+        const req = createCallbackReq('/auth/oidc/default/cb?code=abc&state=valid-state', session);
+        req.sessionID = 'current-session';
+        const stored = (expires: string) => ({
+          passport: { user: JSON.stringify({ username: 'user@example.com' }) },
+          cookie: { expires },
+        });
+        req.sessionStore = {
+          all: vi.fn((done) =>
+            done(null, {
+              'session-a': stored('2026-01-01T00:00:00.000Z'),
+              'session-b': stored('2026-01-02T00:00:00.000Z'),
+            }),
+          ),
+          destroy: vi.fn((_sid, done) => done()),
+        };
+        const res = createRes();
+
+        await oidc.callback(req, res);
+
+        expect(req.sessionStore.destroy).not.toHaveBeenCalled();
+        expect(res.redirect).toHaveBeenCalledWith('https://dd.example.com');
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
+  describe('bearer header parsing', () => {
+    beforeEach(() => {
+      oidc.configuration = { ...configurationValid, bearer: true };
+    });
+
+    test('logs the strategy execution at debug level', async () => {
+      await oidc.authenticateBearer({ headers: {} });
+      expect(oidc.log.debug).toHaveBeenCalledWith('Executing oidc strategy');
+    });
+
+    test('ignores a Bearer that is not at the start of the header', async () => {
+      const verify = vi.spyOn(oidc, 'verify');
+      await expect(
+        oidc.authenticateBearer({ headers: { authorization: 'Basic Bearer abcdef' } }),
+      ).resolves.toBeUndefined();
+      expect(verify).not.toHaveBeenCalled();
+    });
+
+    test('ignores a header with trailing content after the credential', async () => {
+      const verify = vi.spyOn(oidc, 'verify');
+      await expect(
+        oidc.authenticateBearer({ headers: { authorization: 'Bearer abc def' } }),
+      ).resolves.toBeUndefined();
+      expect(verify).not.toHaveBeenCalled();
+    });
+
+    test('accepts several spaces between the scheme and the credential', async () => {
+      const verify = vi
+        .spyOn(oidc, 'verify')
+        .mockImplementation(async (_token, done) => done(null, { username: 'u' }));
+      await expect(
+        oidc.authenticateBearer({ headers: { authorization: 'Bearer   abcdef' } }),
+      ).resolves.toBeDefined();
+      expect(verify).toHaveBeenCalledWith('abcdef', expect.any(Function));
+    });
+
+    test('omits the role key when the user has no role', async () => {
+      vi.spyOn(oidc, 'verify').mockImplementation(async (_token, done) =>
+        done(null, { username: 'u' }),
+      );
+      const principal = await oidc.authenticateBearer({
+        headers: { authorization: 'Bearer abcdef' },
+      });
+      expect(principal).toStrictEqual({ kind: 'oidc', username: 'u' });
+    });
+
+    test('does not repeat the disabled warning just inside the interval', async () => {
+      oidc.configuration = { ...configurationValid, bearer: false };
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      const headers = { authorization: 'Bearer abcdef' };
+      await oidc.authenticateBearer({ headers });
+      nowSpy.mockReturnValue(1_000_000 + 5 * 60 * 1000 - 1);
+      await oidc.authenticateBearer({ headers });
+      expect(oidc.log.warn).toHaveBeenCalledTimes(1);
+      nowSpy.mockRestore();
+    });
+  });
+
+  describe('identity shape', () => {
+    test('completeLogin leaves role off the principal when the user has none', () => {
+      oidc.type = 'oidc';
+      oidc.name = 'default';
+      const req: any = createReq({ session: {} });
+      oidc.completeLogin(req, createRes(), { username: 'u' }, 0n);
+      expect(Object.hasOwn(req.principal, 'role')).toBe(false);
+    });
+
+    test('getUserFromAccessToken leaves role off the user when none is mapped', async () => {
+      openidClientMock.fetchUserInfo = vi.fn().mockResolvedValue({ email: 'user@example.com' });
+      const user = await oidc.getUserFromAccessToken('access', 'sub-1');
+      expect(Object.hasOwn(user, 'role')).toBe(false);
+    });
+  });
+
+  describe('configuration', () => {
+    test.each([
+      'beareraudiences',
+      'allowedemails',
+      'allowedemaildomains',
+      'requiredgroup',
+      'admingroup',
+      'operatorgroup',
+      'viewergroup',
+    ])('accepts an empty %s', (key) => {
+      withPublicUrl(() => {
+        expect(() =>
+          oidc.validateConfiguration({ ...configurationValid, [key]: '' } as any),
+        ).not.toThrow();
+      });
+    });
+
+    test('rejects an unknown defaultrole with the allowed values in the message', () => {
+      withPublicUrl(() => {
+        expect(() =>
+          oidc.validateConfiguration({ ...configurationValid, defaultrole: 'bogus' } as any),
+        ).toThrowError(`"defaultrole" must be one of ${OIDC_DEFAULT_ROLE_VALUES.join(', ')}`);
+      });
+    });
+
+    test('maskConfiguration does not invent an insecure key', () => {
+      oidc.configuration = { ...configurationValid } as any;
+      expect(Object.hasOwn(oidc.maskConfiguration(), 'insecure')).toBe(false);
+    });
+
+    test('names the CA certificate path in its validation error', async () => {
+      oidc.client = undefined;
+      oidc.configuration = { ...configurationValid, cafile: '   ' } as any;
+      await oidc.initAuthentication();
+      expect(oidc.log.warn).toHaveBeenCalledWith(
+        expect.stringContaining('OIDC CA certificate path cannot be empty'),
+      );
+    });
+
+    test('insecure mode disables certificate verification on the dispatcher', async () => {
+      oidc.client = undefined;
+      oidc.logoutUrl = undefined;
+      mockUndiciFetch.mockResolvedValue(new Response(null, { status: 200 }) as Response);
+      oidc.configuration = { ...configurationValid, insecure: true } as any;
+      openidClientMock.discovery = vi.fn().mockResolvedValue({});
+      openidClientMock.buildEndSessionUrl = vi.fn().mockReturnValue(new URL('https://idp/logout'));
+      await oidc.initAuthentication();
+      const customFetch = openidClientMock.discovery.mock.calls[0][4][openidClientMock.customFetch];
+      await customFetch('https://idp.example.com/.well-known/openid-configuration', {});
+      const init = mockUndiciFetch.mock.calls[0][1] as { dispatcher?: unknown };
+      const options = getUndiciAgentOptions(init.dispatcher) as {
+        connect?: Record<string, unknown>;
+      };
+      expect(options.connect?.rejectUnauthorized).toBe(false);
+    });
+  });
+
+  describe('rate limiter', () => {
+    async function hit() {
+      const server = express();
+      oidc.name = 'default';
+      oidc.getAuthenticator(server as any);
+      const listener = await new Promise<http.Server>((resolve) => {
+        const s = server.listen(0, '127.0.0.1', () => resolve(s));
+      });
+      try {
+        const { port } = listener.address() as AddressInfo;
+        return await new Promise<http.IncomingMessage>((resolve, reject) => {
+          http
+            .get(
+              {
+                host: '127.0.0.1',
+                port,
+                path: '/auth/oidc/default/anything',
+                agent: false,
+                headers: { 'x-forwarded-for': '203.0.113.9' },
+              },
+              (response) => {
+                response.resume();
+                resolve(response);
+              },
+            )
+            .on('error', reject);
+        });
+      } finally {
+        listener.closeAllConnections();
+        listener.close();
+      }
+    }
+
+    test('sends standard headers for 50 requests per 15 minutes and no legacy headers', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const response = await hit();
+        expect(response.headers['ratelimit-limit']).toBe('50');
+        expect(Number(response.headers['ratelimit-reset'])).toBeGreaterThan(890);
+        expect(Number(response.headers['ratelimit-reset'])).toBeLessThanOrEqual(900);
+        expect(response.headers['x-ratelimit-limit']).toBeUndefined();
+        expect(errorSpy).not.toHaveBeenCalled();
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
   });
 });

@@ -886,6 +886,12 @@ describe('Basic Authentication', () => {
       ).toBe(400);
     });
 
+    test('does not throw for a request that carries no headers', () => {
+      const authenticator = basic.getAuthenticator();
+
+      expect(authenticator.getFailureStatus?.({} as never)).toBeUndefined();
+    });
+
     test('leaves the chain on its default status for valid credentials', () => {
       const authenticator = basic.getAuthenticator();
 
