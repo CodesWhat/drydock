@@ -1103,3 +1103,147 @@ describe('CSRF denial audit', () => {
     expect(mockRecordAuthzDenial).not.toHaveBeenCalled();
   });
 });
+
+describe('CSRF middleware mutation guards', () => {
+  const run = (req: ReturnType<typeof createReq>) => {
+    const res = createRes();
+    const next = vi.fn();
+    requireSameOriginForMutations(req, res, next);
+    return { res, next };
+  };
+
+  test('the reverse proxy 403 carries the exact guidance text', () => {
+    const { res } = run(
+      createReq({
+        method: 'POST',
+        protocol: 'http',
+        headers: {
+          cookie: 'drydock.sid=s%3Atest',
+          host: 'drydock.example.com',
+          origin: 'https://drydock.example.com',
+          'x-forwarded-proto': 'https',
+        },
+      }),
+    );
+    expect(res.json).toHaveBeenCalledWith({
+      error:
+        'CSRF validation failed. If Drydock is behind a reverse proxy that terminates TLS, ' +
+        'set DD_SERVER_TRUSTPROXY=1 and restart \u2014 without it Drydock sees the request as ' +
+        'http:// while your browser uses https://. ' +
+        'See https://getdrydock.com/docs/faq#csrf-validation-failed-403-behind-a-reverse-proxy',
+    });
+  });
+
+  test('trims and lowercases the protocol and accepts a trailing colon', () => {
+    const { next } = run(
+      createReq({
+        method: 'POST',
+        protocol: ' HTTPS: ',
+        headers: {
+          cookie: 'drydock.sid=s%3Atest',
+          host: 'drydock.example.com',
+          origin: 'https://drydock.example.com',
+        },
+      }),
+    );
+    expect(next).toHaveBeenCalled();
+  });
+
+  test('only strips a trailing colon from the protocol', () => {
+    const { res, next } = run(
+      createReq({
+        method: 'POST',
+        protocol: 'ht:tps',
+        headers: {
+          cookie: 'drydock.sid=s%3Atest',
+          host: 'drydock.example.com',
+          origin: 'https://drydock.example.com',
+        },
+      }),
+    );
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(403);
+  });
+
+  test('refuses a protocol that is neither http nor https even when the origin matches it', () => {
+    const { res, next } = run(
+      createReq({
+        method: 'POST',
+        protocol: 'ftp',
+        headers: {
+          cookie: 'drydock.sid=s%3Atest',
+          host: 'drydock.example.com',
+          origin: 'ftp://drydock.example.com',
+        },
+      }),
+    );
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(403);
+  });
+
+  test('refuses a request with no Host header instead of building an origin from undefined', () => {
+    const { res, next } = run(
+      createReq({
+        method: 'POST',
+        protocol: 'https',
+        headers: { cookie: 'drydock.sid=s%3Atest', origin: 'https://undefined' },
+      }),
+    );
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(403);
+  });
+
+  test('should reject a non-http protocol even when the origin parses to the same opaque origin', () => {
+    const req = createReq({
+      method: 'POST',
+      protocol: 'ftp',
+      headers: { host: 'example.com', origin: 'custom://example.com' },
+    });
+    const res = createRes();
+    const next = vi.fn();
+
+    requireSameOriginForMutations(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(403);
+  });
+
+  test('should not throw when the request has no app and still compare against the Host header', () => {
+    const req = {
+      ...createReq({
+        method: 'POST',
+        headers: {
+          host: 'example.com',
+          origin: 'http://example.com',
+          'x-forwarded-host': 'evil.test',
+        },
+      }),
+      app: undefined,
+    };
+    const res = createRes();
+    const next = vi.fn();
+
+    expect(() => requireSameOriginForMutations(req as never, res, next)).not.toThrow();
+
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  test('should use the generic message when the connection is already https', () => {
+    const req = createReq({
+      method: 'POST',
+      protocol: 'https',
+      headers: {
+        host: 'example.com',
+        origin: 'https://evil.test',
+        'x-forwarded-proto': 'https',
+      },
+    });
+    const res = createRes();
+    const next = vi.fn();
+
+    requireSameOriginForMutations(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+  });
+});

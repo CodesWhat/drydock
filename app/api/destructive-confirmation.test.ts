@@ -122,4 +122,15 @@ describe('requireDestructiveActionConfirmation', () => {
       error: 'Confirmation required: X-DD-Confirm-Action=Delete-Container',
     });
   });
+
+  test('a blank header never satisfies a blank action value', () => {
+    const middleware = requireDestructiveActionConfirmation('   ');
+    const res = createMockResponse();
+    const next = vi.fn();
+
+    middleware({ headers: { 'x-dd-confirm-action': '   ' } } as any, res as any, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(428);
+  });
 });

@@ -275,6 +275,9 @@ describe('getSessionSecretKey', () => {
       expect.stringContaining('DD_SESSION_SECRET is not set'),
     );
     expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('/store/dd.json'));
+    expect(mockLog.warn).toHaveBeenCalledWith(
+      expect.stringContaining('ensure the store directory is not world-readable.'),
+    );
   });
 
   test('warn is emitted exactly once when DD_SESSION_SECRET is unset and no stored secret exists', () => {
@@ -399,6 +402,64 @@ describe('auth-session', () => {
     expect(operation).toHaveBeenCalledTimes(1);
     // Blank key should NOT set any entry in the lock map (bypasses lock path entirely)
     expect(testable_basicSessionLocks.has('')).toBe(false);
+  });
+
+  test('testable_withBasicSessionLock does not serialize operations that share a blank key', async () => {
+    let releaseFirst = () => undefined;
+    const firstOperation = vi.fn().mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        }),
+    );
+    const secondOperation = vi.fn().mockResolvedValue('second-result');
+
+    const firstPromise = testable_withBasicSessionLock('', firstOperation);
+    const secondPromise = testable_withBasicSessionLock('', secondOperation);
+
+    await expect(secondPromise).resolves.toBe('second-result');
+    expect(firstOperation).toHaveBeenCalledTimes(1);
+    expect(testable_basicSessionLocks.size).toBe(0);
+
+    releaseFirst();
+    await expect(firstPromise).resolves.toBeUndefined();
+  });
+
+  test('testable_withBasicSessionLock keeps the newer lock registered when an older operation finishes', async () => {
+    let releaseFirst = () => undefined;
+    let releaseSecond = () => undefined;
+    const firstOperation = vi.fn().mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        }),
+    );
+    const secondOperation = vi.fn().mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseSecond = resolve;
+        }),
+    );
+
+    const firstPromise = testable_withBasicSessionLock('alice', firstOperation);
+    const secondPromise = testable_withBasicSessionLock('alice', secondOperation);
+    await vi.waitFor(() => expect(firstOperation).toHaveBeenCalledTimes(1));
+
+    releaseFirst();
+    await firstPromise;
+    await vi.waitFor(() => expect(secondOperation).toHaveBeenCalledTimes(1));
+
+    // The second login still holds the lock, so a third one must queue behind it.
+    expect(testable_basicSessionLocks.has('alice')).toBe(true);
+    const thirdOperation = vi.fn().mockResolvedValue('third-result');
+    const thirdPromise = testable_withBasicSessionLock('alice', thirdOperation);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(thirdOperation).not.toHaveBeenCalled();
+
+    releaseSecond();
+    await secondPromise;
+    await expect(thirdPromise).resolves.toBe('third-result');
+    expect(testable_basicSessionLocks.has('alice')).toBe(false);
   });
 
   test('testable_withBasicSessionLock should handle rejected previous lock promises', async () => {
