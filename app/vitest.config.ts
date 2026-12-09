@@ -58,6 +58,9 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    // One seed per run for the *.fuzz.test.ts files (FUZZ_SEED, FUZZ_NUM_RUNS).
+    globalSetup: ['./test/fuzz-global-setup.ts'],
+    setupFiles: ['./test/fuzz-setup.ts'],
     // Coverage writes can race with clean-up; keep file execution serial.
     fileParallelism: false,
     // No test-level retry (house standard: root-cause or quarantine, never

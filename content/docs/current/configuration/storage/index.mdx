@@ -76,6 +76,20 @@ docker run \
 </Tab>
 </Tabs>
 
+## Troubleshooting
+
+### Startup fails with "unable to open database file"
+
+Drydock can't create or open the database in the store folder. The error names the file, the user and whether the folder is writable. The usual cause is a bind-mounted `/store` that the container user can't write to. By default Drydock runs as UID 1000 (`node`), so on the host:
+
+```bash
+chown -R 1000:1000 /path/to/your/store
+```
+
+The image entrypoint also checks the folder before starting the app and stops with the same fix.
+
+There's no `PUID` or `PGID` setting. To run as a different user, set `user: "<uid>:<gid>"` on the service in your compose file and make the store folder writable by that user. The privilege drop only happens when the container starts as root, so a non-root start skips it. A new named volume is owned by `node` with mode `0700`, so it needs a `chown` for a different user too. If you mount the Docker socket directly instead of using a socket proxy, that user also needs the socket's group, added with `group_add`.
+
 ## Downgrade Notes
 
 Rolling back from v1.8 to v1.7 or earlier needs `dd.json` back, not `dd.sqlite`: stop drydock, rename `<DD_STORE_PATH>/<DD_STORE_FILE>.pre-1.8.bak` back to `<DD_STORE_FILE>` (`dd.json.pre-1.8.bak` → `dd.json` with the defaults), then move the database file (`<DD_STORE_PATH>/<DD_STORE_DB_FILE>`, `dd.sqlite` with the defaults) and its `-wal` and `-shm` files aside before you start the older build. Before upgrading to v1.8 again, remove those moved-aside database files too, so the one-time import runs on the restored `dd.json` instead of finding an existing database. The older build only has what existed at the moment of the v1.8 upgrade's one-time import — anything written afterward (new containers, settings changes, sessions) lived in `dd.sqlite` alone and does not roll back with it.

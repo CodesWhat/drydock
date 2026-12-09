@@ -247,6 +247,7 @@ jobs:
     outputs:
       runtime: ${{ steps.filter.outputs.runtime == 'true' || steps.filter-self.outputs.filter == 'true' }}
       web: ${{ steps.filter.outputs.web == 'true' || steps.filter-self.outputs.filter == 'true' }}
+      app: ${{ steps.filter.outputs.app == 'true' || steps.filter-self.outputs.filter == 'true' }}
 
     steps:
       - name: Harden Runner
@@ -404,8 +405,11 @@ jobs:
 
   fuzz:
     name: "Fuzz Testing"
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    needs: [security-actions]
+    # PRs run it only when app/** changed (the default profile, so the check stays
+    # quick). A failed path filter runs it anyway rather than skipping it.
+    # schedule and workflow_dispatch run the deep profile below.
+    if: ${{ !cancelled() && needs.security-actions.result == 'success' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.app == 'true'))) }}
+    needs: [security-actions, changes]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -444,6 +448,13 @@ jobs:
       - name: Run fuzz tests
         id: fuzz-run
         continue-on-error: true
+        env:
+          # Deep profile for the scheduled sweep and manual dispatch: 100x
+          # fast-check's default of 100 runs per property (about 70s of tests
+          # locally). PRs and pushes to main get the default profile. The seed
+          # stays unset so each run draws a fresh one; app/test/fuzz-global-setup.ts
+          # logs it as `fuzz profile: numRuns=<n> seed=<seed>`.
+          FUZZ_NUM_RUNS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '10000' || '' }}
         run: |
           set -euo pipefail
           mkdir -p ../artifacts/fuzz
@@ -458,11 +469,29 @@ jobs:
         run: |
           set -euo pipefail
 
+          # The profile line is logged once at the start of the run. A missing
+          # log (the run died before vitest started) leaves the line empty.
+          profile_line=""
+          if [ -f artifacts/fuzz/fuzz-test.log ]; then
+            profile_line="$({ grep -m1 '^fuzz profile: numRuns=' artifacts/fuzz/fuzz-test.log || true; })"
+          fi
+          repro_env=""
+          if [[ "${profile_line}" =~ numRuns=([0-9]+|default)\ seed=(-?[0-9]+) ]]; then
+            if [ "${BASH_REMATCH[1]}" != "default" ]; then
+              repro_env="FUZZ_SEED=${BASH_REMATCH[2]} FUZZ_NUM_RUNS=${BASH_REMATCH[1]} "
+            else
+              repro_env="FUZZ_SEED=${BASH_REMATCH[2]} "
+            fi
+          fi
+
           if [ "${FUZZ_OUTCOME}" = "success" ]; then
             echo "failed=false" >> "$GITHUB_OUTPUT"
             {
               echo "### Fuzz Testing"
               echo "- Result: PASS"
+              if [ -n "${profile_line}" ]; then
+                echo "- Profile: \`${profile_line}\`"
+              fi
               echo "- Log artifact: \`fuzz-log-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\`"
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -473,6 +502,12 @@ jobs:
             echo "### Fuzz Testing"
             echo "- Result: FAIL"
             echo "- AI_ACTION_REQUIRED: inspect fuzz log artifact and failing seed/case before merge."
+            if [ -n "${profile_line}" ]; then
+              echo "- Profile: \`${profile_line}\`"
+              echo "- Reproduce from \`app/\`: \`${repro_env}npx vitest run '.fuzz.test.ts'\`"
+            else
+              echo "- Profile: not logged (the run ended before vitest started)."
+            fi
             echo "- Log artifact: \`fuzz-log-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
