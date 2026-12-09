@@ -135,11 +135,25 @@ function normalizeDashboardLayouts(data: Record<string, unknown>): void {
 }
 
 /**
+ * Drop every object section whose persisted value is not a plain object (a string,
+ * number, array or null from a corrupt or hand-edited save). `deepMerge` would
+ * otherwise copy that value over the whole default section.
+ */
+function dropMalformedSections(data: Record<string, unknown>): void {
+  for (const [key, fallback] of Object.entries(DEFAULTS)) {
+    if (isRecord(fallback) && key in data && !isRecord(data[key])) {
+      delete data[key];
+    }
+  }
+}
+
+/**
  * Remove invalid enum values from persisted preferences so that
  * deepMerge preserves defaults for those fields instead of
  * overwriting them with stale/renamed values (e.g. 'drydock' theme).
  */
 function sanitize(data: Record<string, unknown>): void {
+  dropMalformedSections(data);
   normalizeDashboardLayouts(data);
   sanitizeTheme(data);
   sanitizeLocale(data);
@@ -154,11 +168,7 @@ function sanitize(data: Record<string, unknown>): void {
 
 function sanitizeLocale(data: Record<string, unknown>): void {
   const locale = data.locale;
-  if (locale === undefined) {
-    return;
-  }
   if (!isRecord(locale)) {
-    delete data.locale;
     return;
   }
   if ('language' in locale && !isValidLocale(locale.language)) {
@@ -259,11 +269,7 @@ function sanitizeContainers(data: Record<string, unknown>): void {
 
 function sanitizeTables(data: Record<string, unknown>): void {
   const tables = data.tables;
-  if (tables === undefined) {
-    return;
-  }
   if (!isRecord(tables)) {
-    delete data.tables;
     return;
   }
 
@@ -353,11 +359,7 @@ function sanitizeViews(data: Record<string, unknown>): void {
 
 function sanitizeSync(data: Record<string, unknown>): void {
   const sync = data.sync;
-  if (sync === undefined) {
-    return;
-  }
   if (!isRecord(sync)) {
-    delete data.sync;
     return;
   }
   if ('enabled' in sync && typeof sync.enabled !== 'boolean') {

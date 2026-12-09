@@ -1455,4 +1455,42 @@ describe('preferences migration', () => {
       expect(result.views.images.hiddenColumns).toEqual(['tag']);
     });
   });
+
+  describe('malformed saved sections', () => {
+    it.each([
+      'locale',
+      'theme',
+      'font',
+      'icons',
+      'appearance',
+      'layout',
+      'containers',
+      'dashboard',
+      'tables',
+      'views',
+      'sync',
+    ] as const)('falls back to the default %s section when it is saved as a string', (section) => {
+      const result = migrate({ schemaVersion: DEFAULTS.schemaVersion, [section]: 'oops' });
+      expect(result[section]).toEqual(DEFAULTS[section]);
+    });
+
+    it.each([
+      ['an array', []],
+      ['a number', 5],
+      ['null', null],
+    ])('falls back to the default theme section when it is saved as %s', (_label, theme) => {
+      const result = migrate({ schemaVersion: DEFAULTS.schemaVersion, theme });
+      expect(result.theme).toEqual(DEFAULTS.theme);
+    });
+
+    it('keeps the other sections when one section is malformed', () => {
+      const result = migrate({
+        schemaVersion: DEFAULTS.schemaVersion,
+        theme: 'oops',
+        font: { family: 'jetbrains-mono' },
+      });
+      expect(result.theme).toEqual(DEFAULTS.theme);
+      expect(result.font.family).toBe('jetbrains-mono');
+    });
+  });
 });
