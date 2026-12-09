@@ -1,10 +1,12 @@
-import { execFile } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import log from '../../log/index.js';
 import { buildHookCommandEnvironment } from '../../runtime/child-process-env.js';
 import { isHooksExecutionEnabled } from './hook-flags.js';
 
 const MAX_OUTPUT_BYTES = 10 * 1024; // 10 KB
 const DEFAULT_TIMEOUT_MS = 60_000; // 1 minute
+// How long a hook gets to exit after SIGTERM before its process group is SIGKILLed.
+export const HOOK_KILL_GRACE_MS = 2_000;
 const HOOKS_DISABLED_MESSAGE =
   'Lifecycle hooks are disabled. Set DD_HOOKS_ENABLED=true to enable execution.';
 const INVALID_HOOK_COMMAND_MESSAGE =
@@ -30,7 +32,6 @@ interface HookResult {
 }
 
 type HookLogger = Pick<typeof log, 'info' | 'warn'>;
-type HookOutput = string | Buffer;
 
 /**
  * Extract the first whitespace-delimited token from a hook command string.
@@ -92,8 +93,23 @@ function checkAllowedCommand(command: string, hookLog: HookLogger): string | nul
   return `Hook command "${firstToken}" is not in DD_HOOKS_ALLOWED_COMMANDS allowlist`;
 }
 
-function isTimedOut(error: NodeJS.ErrnoException | null): boolean {
-  return Boolean(error && 'killed' in error && error.killed === true);
+/**
+ * Signal the hook's whole process group. The hook runs detached, so its pid is
+ * also its group id and the signal reaches every descendant, not only `sh`. A
+ * group that is already gone (ESRCH) is not an error; any other failure falls
+ * back to signalling the shell itself.
+ */
+function signalHookGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid === undefined) {
+    return;
+  }
+  try {
+    process.kill(-child.pid, signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+      child.kill(signal);
+    }
+  }
 }
 
 function isHookWhitespace(character: string): boolean {
@@ -235,35 +251,6 @@ function isAllowedHookCommand(command: string): boolean {
   return sawToken;
 }
 
-function resolveExitCode(
-  error: NodeJS.ErrnoException | null,
-  fallbackExitCode: number | null,
-  timedOut: boolean,
-): number {
-  if (timedOut) return 1;
-  const exitCode = error?.code ?? fallbackExitCode ?? 0;
-  return typeof exitCode === 'number' ? exitCode : 1;
-}
-
-function toTruncatedText(output: HookOutput): string {
-  return typeof output === 'string' ? output.slice(0, MAX_OUTPUT_BYTES) : '';
-}
-
-function createHookResult(
-  error: NodeJS.ErrnoException | null,
-  stdout: HookOutput,
-  stderr: HookOutput,
-  fallbackExitCode: number | null,
-): HookResult {
-  const timedOut = isTimedOut(error);
-  return {
-    exitCode: resolveExitCode(error, fallbackExitCode, timedOut),
-    stdout: toTruncatedText(stdout),
-    stderr: toTruncatedText(stderr),
-    timedOut,
-  };
-}
-
 function logHookResult(
   hookLog: HookLogger,
   label: string,
@@ -288,7 +275,13 @@ function logHookResult(
  *
  * Hook commands are restricted to a single command invocation with arguments,
  * quoted strings, and simple $VAR expansions before being executed via
- * `execFile` with `/bin/sh -c`.
+ * `/bin/sh -c`.
+ *
+ * The hook runs in its own process group. Past its timeout the whole group gets
+ * SIGTERM, and SIGKILL once HOOK_KILL_GRACE_MS has gone by, so a hook that
+ * ignores SIGTERM or leaves a descendant holding its output pipes can't stall
+ * the update. Output past MAX_OUTPUT_BYTES per stream stops the hook the same
+ * way.
  */
 export async function runHook(command: string, options: HookRunnerOptions): Promise<HookResult> {
   const hookLog: HookLogger = log.child({ hook: options.label });
@@ -330,26 +323,85 @@ export async function runHook(command: string, options: HookRunnerOptions): Prom
   hookLog.info(`Running ${options.label} hook`);
 
   return new Promise<HookResult>((resolve) => {
-    let child: ReturnType<typeof execFile> | undefined;
-    const callback = (
-      error: NodeJS.ErrnoException | null,
-      stdout: HookOutput,
-      stderr: HookOutput,
-    ) => {
-      const result = createHookResult(error, stdout, stderr, child?.exitCode ?? null);
+    const child = spawn('/bin/sh', ['-c', command], {
+      env: buildHookCommandEnvironment(options.env),
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let timedOut = false;
+    let overflowed = false;
+    let stopping = false;
+    let timeoutTimer: NodeJS.Timeout | undefined;
+    let graceTimer: NodeJS.Timeout | undefined;
+
+    const settle = (exitCode: number) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timeoutTimer);
+      clearTimeout(graceTimer);
+      const result: HookResult = {
+        exitCode: timedOut || overflowed ? 1 : exitCode,
+        stdout,
+        stderr,
+        timedOut,
+      };
       logHookResult(hookLog, options.label, timeout, result);
       resolve(result);
     };
 
-    child = execFile(
-      '/bin/sh',
-      ['-c', command],
-      {
-        timeout,
-        maxBuffer: MAX_OUTPUT_BYTES,
-        env: buildHookCommandEnvironment(options.env),
-      },
-      callback,
+    const stop = () => {
+      if (stopping) {
+        return;
+      }
+      stopping = true;
+      signalHookGroup(child, 'SIGTERM');
+      graceTimer = setTimeout(() => {
+        signalHookGroup(child, 'SIGKILL');
+        child.stdout.destroy();
+        child.stderr.destroy();
+        settle(1);
+      }, HOOK_KILL_GRACE_MS);
+    };
+
+    const capture = (
+      stream: NodeJS.ReadableStream,
+      read: () => string,
+      write: (v: string) => void,
+    ) => {
+      stream.setEncoding('utf8');
+      stream.on('data', (chunk: string) => {
+        const next = read() + chunk;
+        write(next.slice(0, MAX_OUTPUT_BYTES));
+        if (next.length > MAX_OUTPUT_BYTES) {
+          overflowed = true;
+          stop();
+        }
+      });
+    };
+    capture(
+      child.stdout,
+      () => stdout,
+      (value) => (stdout = value),
     );
+    capture(
+      child.stderr,
+      () => stderr,
+      (value) => (stderr = value),
+    );
+
+    child.on('error', () => settle(1));
+    child.on('close', (code) => settle(code ?? 1));
+
+    if (timeout > 0) {
+      timeoutTimer = setTimeout(() => {
+        timedOut = true;
+        stop();
+      }, timeout);
+    }
   });
 }

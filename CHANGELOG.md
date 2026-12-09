@@ -26,6 +26,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - A container insert that fails validation no longer throws away the cached security scan result, the stashed update timestamps or the retained update policy for that container. They stay put, so the next valid insert still picks them up.
 - OIDC sign-in no longer lets an IdP email with nothing before the `@`, such as `@example.com`, through just because its domain is on `DD_AUTH_OIDC_<name>_ALLOWEDEMAILDOMAINS`.
 - A corrupt or hand-edited saved preferences entry with a string where a settings section belongs now falls back to the defaults for that section instead of breaking it.
+- A pre- or post-update hook that ignores its stop signal no longer stalls the update past its timeout. Drydock now stops the hook's whole process group and force-kills it after a short grace period. A hook killed by a signal now reports a failure instead of exit code 0.
 
 ## [1.9.0-rc.8] - 2026-12-08
 
