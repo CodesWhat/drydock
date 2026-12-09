@@ -84,6 +84,20 @@ EOF
 fi
 
 # ── Application start ──
+# Fail early with a readable message when the store folder exists but the final
+# user can't write to it. Otherwise the app dies on SQLite's bare "unable to open
+# database file". A missing folder is fine: the app creates it.
+STORE_DIR="${DD_STORE_PATH:-/store}"
+if [ -d "$STORE_DIR" ] && [ ! -w "$STORE_DIR" ]; then
+	cat >&2 <<EOF
+Drydock can't write to the store folder $STORE_DIR as uid $(id -u) (gid $(id -g)).
+
+Fix: make the host folder mounted at $STORE_DIR writable by that user, e.g.
+  chown -R $(id -u):$(id -g) <host path>
+EOF
+	exit 1
+fi
+
 # if the first argument starts with `-`, prepend `node dist/index`
 if [[ ${1#-} != "$1" ]]; then
 	set -- node dist/index "$@"

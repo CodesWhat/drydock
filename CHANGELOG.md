@@ -14,6 +14,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- When the store folder isn't writable, startup now says which path and which user instead of SQLite's bare "unable to open database file", and the image entrypoint stops early with the chown fix. Reported in #1870.
 - The watcher no longer fails a container's check when the registry lists a tag with a leading-zero fourth segment, such as `1.2.3.04`. The release-maturity lookup read a version segment that didn't exist and threw.
 - The release cut now pins the `org.opencontainers.image.revision` manifest annotation to the built source commit, the way it already did for the image label. The metadata step defaulted it to main's head on maintenance cuts. Shipped images weren't affected because the build never passed that annotation.
 
