@@ -35,3 +35,10 @@ runtime:
 web:
   - 'apps/web/**'
   - 'content/docs/**'
+
+# The backend fuzz suite (app/**/*.fuzz.test.ts) runs on PRs that change the
+# app, not on every runtime-only change. The ci-verify workflow is included so
+# an edit to the fuzz job itself exercises it.
+app:
+  - 'app/**'
+  - '.github/workflows/ci-verify.yml'

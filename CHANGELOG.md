@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Changed
+
+- The fuzz suite now runs on pull requests that change `app/**`, not only on main and the schedule. The scheduled and manually dispatched runs use a deeper profile of 10,000 runs per property, with a random seed. Every run logs `fuzz profile: numRuns=<n> seed=<seed>`, and a failed run's summary carries the exact `FUZZ_SEED=<seed> npx vitest run '.fuzz.test.ts'` command to reproduce it.
+
 ### Fixed
 
 - The watcher no longer fails a container's check when the registry lists a tag with a leading-zero fourth segment, such as `1.2.3.04`. The release-maturity lookup read a version segment that didn't exist and threw.

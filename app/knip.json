@@ -72,7 +72,7 @@
   ],
   "project": ["**/*.ts"],
   "ignoreBinaries": ["biome", "cc", "openssl"],
-  "ignoreDependencies": ["fast-check", "@stryker-mutator/api", "@vitest/coverage-custom"],
+  "ignoreDependencies": ["@stryker-mutator/api", "@vitest/coverage-custom"],
   "vitest": {
     "entry": ["**/*.test.ts"]
   }
