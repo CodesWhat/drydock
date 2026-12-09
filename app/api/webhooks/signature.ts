@@ -42,12 +42,15 @@ export function verifyRegistryWebhookSignature({
   }
 
   const expectedSignature = createHmac('sha256', secret).update(payload).digest('hex');
-  const receivedBuffer = Buffer.from(normalizedSignature, 'hex');
-  const expectedBuffer = Buffer.from(expectedSignature, 'hex');
 
-  if (receivedBuffer.length !== expectedBuffer.length) {
+  // Buffer.from(hex, 'hex') silently drops an odd trailing nibble, so require
+  // the exact digest length before decoding.
+  if (normalizedSignature.length !== expectedSignature.length) {
     return { valid: false, reason: 'invalid-signature' };
   }
+
+  const receivedBuffer = Buffer.from(normalizedSignature, 'hex');
+  const expectedBuffer = Buffer.from(expectedSignature, 'hex');
 
   if (!timingSafeEqual(receivedBuffer, expectedBuffer)) {
     return { valid: false, reason: 'invalid-signature' };
