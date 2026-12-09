@@ -497,11 +497,15 @@ export function getNotificationRules(): NotificationRule[] {
   return cloneRules(rulesNormalized);
 }
 
+function normalizeRuleId(id: unknown): string | undefined {
+  return typeof id === 'string' && id.length > 0 ? id.toLowerCase() : undefined;
+}
+
 /**
  * Get one notification rule by id.
  */
 export function getNotificationRule(id: string): NotificationRule | undefined {
-  const idNormalized = id?.toLowerCase();
+  const idNormalized = normalizeRuleId(id);
   if (!idNormalized) {
     return undefined;
   }
@@ -527,7 +531,10 @@ export function updateNotificationRule(
     return undefined;
   }
   const database = db;
-  const idNormalized = id?.toLowerCase();
+  const idNormalized = normalizeRuleId(id);
+  if (!idNormalized) {
+    return undefined;
+  }
   const ruleCurrent = readStoredRule(database, idNormalized);
   if (!ruleCurrent) {
     return undefined;

@@ -33,6 +33,23 @@ describe('enforceOidcAccessPolicy', () => {
     ).toThrow('email is not on the allowlist');
   });
 
+  test('denies an email with an empty local part even when its domain is listed', () => {
+    const config = { allowedemaildomains: 'allowed.test' };
+    expect(() =>
+      enforceOidcAccessPolicy(config, { email: '@allowed.test', email_verified: true }),
+    ).toThrow('email is not on the allowlist');
+    expect(() =>
+      enforceOidcAccessPolicy(config, { email: 'a@allowed.test', email_verified: true }),
+    ).not.toThrow();
+  });
+
+  test('denies an email with an empty local part even when the exact address is listed', () => {
+    const config = { allowedemails: '@allowed.test' };
+    expect(() =>
+      enforceOidcAccessPolicy(config, { email: '@allowed.test', email_verified: true }),
+    ).toThrow('email is not on the allowlist');
+  });
+
   test('email and domain lists are alternatives', () => {
     const config = { allowedemails: 'a@one.test', allowedemaildomains: 'two.test' };
     expect(() =>

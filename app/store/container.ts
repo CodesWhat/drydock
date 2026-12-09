@@ -1561,8 +1561,11 @@ function isAuthoritativeOverrideLayer(overrides, authoritativeEmptyOverrides = f
 /**
  * Take the retained entry stashed under `cacheKey`, if any. The entry is consumed
  * either way, so a stale policy can never attach to a later, unrelated container.
+ *
+ * The removal itself is pushed onto `consumed` rather than done here, so the caller can
+ * run it only once the container being inserted has validated.
  */
-function takeRetainedUpdatePolicyEntry(cacheKey: string | undefined) {
+function takeRetainedUpdatePolicyEntry(cacheKey: string | undefined, consumed: Array<() => void>) {
   if (cacheKey === undefined) {
     return undefined;
   }
@@ -1570,8 +1573,10 @@ function takeRetainedUpdatePolicyEntry(cacheKey: string | undefined) {
   if (!entry) {
     return undefined;
   }
-  updatePolicyRetentionCache.delete(cacheKey);
-  updatePolicyRetentionCacheStore.deleteRecord(cacheKey);
+  consumed.push(() => {
+    updatePolicyRetentionCache.delete(cacheKey);
+    updatePolicyRetentionCacheStore.deleteRecord(cacheKey);
+  });
   return entry;
 }
 
@@ -1697,7 +1702,7 @@ function getLivePredecessorUpdatePolicyOverrides(
  * Controller-local inserts keep the name-agnostic match, which is what carries a policy
  * across a compose service redeployed under a new container name.
  */
-function takeIdentityRetainedUpdatePolicyEntry(incoming) {
+function takeIdentityRetainedUpdatePolicyEntry(incoming, consumed: Array<() => void>) {
   const cacheKey = deriveContainerIdentityKey(incoming);
   const entry = cacheKey === undefined ? undefined : updatePolicyRetentionCache.get(cacheKey);
   if (!entry) {
@@ -1711,11 +1716,11 @@ function takeIdentityRetainedUpdatePolicyEntry(incoming) {
       return undefined;
     }
     if (entry.containerName === undefined && getComposeProjectService(incoming) !== undefined) {
-      takeRetainedUpdatePolicyEntry(cacheKey);
+      takeRetainedUpdatePolicyEntry(cacheKey, consumed);
       return undefined;
     }
   }
-  return takeRetainedUpdatePolicyEntry(cacheKey);
+  return takeRetainedUpdatePolicyEntry(cacheKey, consumed);
 }
 
 /**
@@ -1737,6 +1742,7 @@ function takeIdentityRetainedUpdatePolicyEntry(incoming) {
  */
 function takeUnexpiredRetainedUpdatePolicyOverrides(
   incoming,
+  consumed: Array<() => void>,
 ): container.ContainerUpdatePolicy | undefined {
   const nowMs = Date.now();
   const identityKey = deriveContainerIdentityKey(incoming);
@@ -1744,8 +1750,11 @@ function takeUnexpiredRetainedUpdatePolicyOverrides(
   const keys = [...updatePolicyRetentionCache.keys()];
   const positionOf = (key: string | undefined) => (key === undefined ? -1 : keys.indexOf(key));
   const [candidate] = [
-    { entry: takeIdentityRetainedUpdatePolicyEntry(incoming), position: positionOf(identityKey) },
-    { entry: takeRetainedUpdatePolicyEntry(idKey), position: positionOf(idKey) },
+    {
+      entry: takeIdentityRetainedUpdatePolicyEntry(incoming, consumed),
+      position: positionOf(identityKey),
+    },
+    { entry: takeRetainedUpdatePolicyEntry(idKey, consumed), position: positionOf(idKey) },
   ]
     .filter(({ entry }) => entry !== undefined && entry.expiresAt > nowMs)
     .sort((first, second) => second.position - first.position);
@@ -1765,9 +1774,9 @@ function takeUnexpiredRetainedUpdatePolicyOverrides(
  * #1280: when neither is stashed, the predecessor may simply not have been deleted yet
  * (see getLivePredecessorUpdatePolicyOverrides).
  */
-function restoreRetainedUpdatePolicy(container) {
+function restoreRetainedUpdatePolicy(container, consumed: Array<() => void>) {
   const retainedOverrides =
-    takeUnexpiredRetainedUpdatePolicyOverrides(container) ??
+    takeUnexpiredRetainedUpdatePolicyOverrides(container, consumed) ??
     getLivePredecessorUpdatePolicyOverrides(container);
   if (!retainedOverrides) {
     return;
@@ -1930,7 +1939,11 @@ function applyLabelOwnedLayer(
  * @param container
  */
 export function insertContainer(container, context?: ContainerLifecycleEventContext) {
-  restoreRetainedUpdatePolicy(container);
+  // The retained update policy, the cached security state and the lifecycle stash are read
+  // now but only dropped once the container validates, so a rejected insert leaves all three
+  // for the next attempt.
+  const consumeCaches: Array<() => void> = [];
+  restoreRetainedUpdatePolicy(container, consumeCaches);
   // #386: skip the security-state cache entirely for remote-agent containers;
   // the cache is only written by the controller's local Docker trigger and is
   // meaningless (and cross-contaminating) for containers owned by an agent.
@@ -1939,12 +1952,16 @@ export function insertContainer(container, context?: ContainerLifecycleEventCont
     const cachedSecurity = getCachedSecurityState(container.watcher, container.name);
     if (cachedSecurity && !container.security) {
       container.security = cachedSecurity;
-      clearCachedSecurityState(container.watcher, container.name);
+      consumeCaches.push(() => clearCachedSecurityState(container.watcher, container.name));
     }
     const lifecycleCacheKey = deriveContainerIdentityKey(container);
     const lifecycleEntry = lifecycleCacheKey
       ? updateLifecycleCache.get(lifecycleCacheKey)
       : undefined;
+    const dropLifecycleEntry = () => {
+      updateLifecycleCache.delete(lifecycleCacheKey);
+      updateLifecycleCacheStore.deleteRecord(lifecycleCacheKey);
+    };
     if (lifecycleEntry) {
       if (lifecycleEntry.expiresAt <= Date.now()) {
         updateLifecycleCache.delete(lifecycleCacheKey);
@@ -1975,15 +1992,16 @@ export function insertContainer(container, context?: ContainerLifecycleEventCont
             container.maturityGatePendingSince = lifecycleEntry.maturityGatePendingSince;
           }
         }
-        updateLifecycleCache.delete(lifecycleCacheKey);
-        updateLifecycleCacheStore.deleteRecord(lifecycleCacheKey);
+        consumeCaches.push(dropLifecycleEntry);
       } else {
-        updateLifecycleCache.delete(lifecycleCacheKey);
-        updateLifecycleCacheStore.deleteRecord(lifecycleCacheKey);
+        consumeCaches.push(dropLifecycleEntry);
       }
     }
   }
   const containerToSave = validateContainer(finalizeGroupPolicyLayer(container));
+  for (const consume of consumeCaches) {
+    consume();
+  }
   normalizeContainerTriggerLabelFields(containerToSave);
   applyLabelOwnedLayer(containerToSave, undefined);
   containerToSave.updateDetectedAt = getUpdateDetectedAt(undefined, containerToSave);

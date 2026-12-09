@@ -79,6 +79,42 @@ describe('useEventStreamStore', () => {
     expect(second).not.toHaveBeenCalled();
   });
 
+  it('ignores a repeated unsubscribe so a later subscriber on the same event keeps receiving', () => {
+    const store = useEventStreamStore();
+    const first = vi.fn();
+    const second = vi.fn();
+
+    const unsubscribeFirst = store.subscribe('update-applied', first);
+    unsubscribeFirst();
+    store.subscribe('update-applied', second);
+
+    unsubscribeFirst();
+    store.publish('update-applied', { operationId: 'op-1' });
+
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledWith(
+      { operationId: 'op-1' },
+      expect.objectContaining({ event: 'update-applied' }),
+    );
+  });
+
+  it('treats a double unsubscribe with no other subscriber as a no-op', () => {
+    const store = useEventStreamStore();
+    const listener = vi.fn();
+
+    const unsubscribe = store.subscribe('update-applied', listener);
+    unsubscribe();
+    expect(() => unsubscribe()).not.toThrow();
+
+    store.publish('update-applied', { operationId: 'op-1' });
+    expect(listener).not.toHaveBeenCalled();
+
+    const later = vi.fn();
+    store.subscribe('update-applied', later);
+    store.publish('update-applied', { operationId: 'op-2' });
+    expect(later).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a bounded recent event history in chronological order', () => {
     const store = useEventStreamStore();
 

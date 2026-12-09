@@ -1044,6 +1044,165 @@ describe('useOperationDisplayHold', () => {
       expect(hold.heldOperations.value.get(operation.id)?.displayUntil).toBe(t0 + 1500);
     });
 
+    it('falls back to the name when a hold has an identityKey but no ids and the container has no identityKey', async () => {
+      const hold = await loadComposable();
+      const operation = makeOperation({ id: 'op-reconcile-key-hold-name-match' });
+      const t0 = Date.now();
+
+      hold.holdOperationDisplay({
+        operationId: operation.id,
+        operation,
+        identityKey: 'k',
+        containerName: 'web',
+        now: t0,
+      });
+
+      reconcileByRowOperation(
+        hold,
+        [makeContainer({ id: 'c', identityKey: '', name: 'web', updateOperation: undefined })],
+        t0,
+      );
+
+      expect(hold.heldOperations.value.get(operation.id)?.displayUntil).toBe(t0 + 1500);
+    });
+
+    it('prefers an earlier name-fallback match over a later identityKey match, like the linear scan', async () => {
+      const hold = await loadComposable();
+      const operation = makeOperation({ id: 'op-reconcile-name-before-key' });
+      const t0 = Date.now();
+
+      hold.holdOperationDisplay({
+        operationId: operation.id,
+        operation,
+        identityKey: 'k',
+        containerName: 'web',
+        now: t0,
+      });
+
+      reconcileByRowOperation(
+        hold,
+        [
+          makeContainer({ id: 'a', identityKey: '', name: 'web', updateOperation: undefined }),
+          makeContainer({
+            id: 'b',
+            identityKey: 'k',
+            name: 'other',
+            updateOperation: makeOperation({
+              id: 'op-reconcile-name-before-key',
+              status: 'in-progress',
+            }),
+          }),
+        ],
+        t0,
+      );
+
+      expect(hold.heldOperations.value.get(operation.id)?.displayUntil).toBe(t0 + 1500);
+    });
+
+    it('does not name-match a container whose identityKey conflicts with the hold identityKey', async () => {
+      const hold = await loadComposable();
+      const operation = makeOperation({ id: 'op-reconcile-key-conflict' });
+      const t0 = Date.now();
+
+      hold.holdOperationDisplay({
+        operationId: operation.id,
+        operation,
+        identityKey: 'k',
+        containerName: 'web',
+        now: t0,
+      });
+
+      reconcileByRowOperation(
+        hold,
+        [makeContainer({ id: 'c', identityKey: 'other', name: 'web', updateOperation: undefined })],
+        t0,
+      );
+
+      expect(hold.heldOperations.value.get(operation.id)?.displayUntil).toBe(t0 + 10 * 60 * 1000);
+    });
+
+    it('skips same-name containers the hold identityKey rules out and stops once a lower index already matched', async () => {
+      const hold = await loadComposable();
+      const operation = makeOperation({ id: 'op-reconcile-name-candidates' });
+      const t0 = Date.now();
+
+      hold.holdOperationDisplay({
+        operationId: operation.id,
+        operation,
+        identityKey: 'k',
+        containerName: 'web',
+        now: t0,
+      });
+
+      reconcileByRowOperation(
+        hold,
+        [
+          makeContainer({ id: 'a', identityKey: 'other', name: 'web', updateOperation: undefined }),
+          makeContainer({ id: 'b', identityKey: 'k', name: 'web', updateOperation: undefined }),
+          makeContainer({
+            id: 'c',
+            identityKey: '',
+            name: 'web',
+            updateOperation: makeOperation({
+              id: 'op-reconcile-name-candidates',
+              status: 'in-progress',
+            }),
+          }),
+        ],
+        t0,
+      );
+
+      // 'a' is ruled out by its conflicting identityKey, 'b' matches by key and
+      // is idle, and 'c' (a later name candidate) must not override it.
+      expect(hold.heldOperations.value.get(operation.id)?.displayUntil).toBe(t0 + 1500);
+    });
+
+    it('matches an id-only hold with no name and ignores containers with an empty name', async () => {
+      const hold = await loadComposable();
+      const operation = makeOperation({ id: 'op-reconcile-no-name' });
+      const t0 = Date.now();
+
+      hold.holdOperationDisplay({
+        operationId: operation.id,
+        operation,
+        containerId: 'c',
+        now: t0,
+      });
+
+      reconcileByRowOperation(
+        hold,
+        [
+          makeContainer({ id: 'x', identityKey: 'x', name: '', updateOperation: undefined }),
+          makeContainer({ id: 'c', identityKey: 'c', name: '', updateOperation: undefined }),
+        ],
+        t0,
+      );
+
+      expect(hold.heldOperations.value.get(operation.id)?.displayUntil).toBe(t0 + 1500);
+    });
+
+    it('does not reconcile a named hold when no container carries that name or key', async () => {
+      const hold = await loadComposable();
+      const operation = makeOperation({ id: 'op-reconcile-name-absent' });
+      const t0 = Date.now();
+
+      hold.holdOperationDisplay({
+        operationId: operation.id,
+        operation,
+        containerId: 'gone',
+        containerName: 'missing',
+        now: t0,
+      });
+
+      reconcileByRowOperation(
+        hold,
+        [makeContainer({ id: 'c', identityKey: 'c', name: 'web', updateOperation: undefined })],
+        t0,
+      );
+
+      expect(hold.heldOperations.value.get(operation.id)?.displayUntil).toBe(t0 + 10 * 60 * 1000);
+    });
+
     it('falls back to the linear scan for a name-only hold (no containerId/newContainerId/identityKey)', async () => {
       const hold = await loadComposable();
       const operation = makeOperation({ id: 'op-reconcile-name-only' });

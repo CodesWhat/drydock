@@ -14,10 +14,15 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- An update's in-progress display could linger after the update finished when the held operation was tracked by identity key and the container list only matched it by name. Reconciling now matches the same way as the rest of the hold logic.
+- A view could stop updating live after a component unsubscribed from an event twice, which dropped the live subscribers registered after it. Repeated unsubscribes are now ignored.
 - When the store folder isn't writable, startup now says which path and which user instead of SQLite's bare "unable to open database file", and the image entrypoint stops early with the chown fix. Reported in #1870.
 - The watcher no longer fails a container's check when the registry lists a tag with a leading-zero fourth segment, such as `1.2.3.04`. The release-maturity lookup read a version segment that didn't exist and threw.
 - The release cut now pins the `org.opencontainers.image.revision` manifest annotation to the built source commit, the way it already did for the image label. The metadata step defaulted it to main's head on maintenance cuts. Shipped images weren't affected because the build never passed that annotation.
 - Registry webhook signature checks now reject a signature with extra or non-hex characters after a valid digest. Before, the decoder dropped them and the signature still matched. It wasn't a forgery, since the digest itself still had to be right.
+- `drydock config migrate` no longer reads the line after an empty `wud.trigger.include:` or `wud.trigger.include=` label as its value. The label keeps its empty value and the next line is left alone.
+- A container insert that fails validation no longer throws away the cached security scan result, the stashed update timestamps or the retained update policy for that container. They stay put, so the next valid insert still picks them up.
+- OIDC sign-in no longer lets an IdP email with nothing before the `@`, such as `@example.com`, through just because its domain is on `DD_AUTH_OIDC_<name>_ALLOWEDEMAILDOMAINS`.
 
 ## [1.9.0-rc.8] - 2026-12-08
 

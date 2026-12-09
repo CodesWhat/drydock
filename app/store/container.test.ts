@@ -5204,6 +5204,25 @@ describe('updatePolicyRetentionCache carry-forward (#496)', () => {
     expect(container._getUpdatePolicyRetentionCacheForTests().size).toBe(0);
   });
 
+  test('a rejected insert leaves the retained updatePolicy for the next valid insert', () => {
+    mountWith([
+      { data: makePolicyFixture({ id: 'policy-rejected-old', updatePolicy: MATURITY_POLICY }) },
+    ]);
+
+    container.deleteContainer('policy-rejected-old', { replacementExpected: true });
+    expect(() =>
+      container.insertContainer({
+        ...makePolicyFixture({ id: 'policy-rejected-new' }),
+        details: { ports: [], volumes: [] },
+      }),
+    ).toThrow('"details.env"');
+
+    expect(container._getUpdatePolicyRetentionCacheForTests().size).toBe(1);
+    const inserted = container.insertContainer(makePolicyFixture({ id: 'policy-rejected-new' }));
+    expect(inserted.updatePolicy).toEqual(MATURITY_POLICY);
+    expect(container._getUpdatePolicyRetentionCacheForTests().size).toBe(0);
+  });
+
   test('does not apply a retained policy to an unrelated container name', () => {
     const oldFixture = makePolicyFixture({
       id: 'policy-other-old',
