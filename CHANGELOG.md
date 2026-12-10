@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- Notification templates document `container.image.softwareVersion` and `container.result.softwareVersion`, the OCI versions of the running and new image, so digest updates on floating tags can show `2.8.0 → 2.9.1` instead of digests ([#1901](https://github.com/CodesWhat/drydock/discussions/1901)).
+
 ### Changed
 
 - The fuzz suite now runs on pull requests that change `app/**`, not only on main and the schedule. The scheduled and manually dispatched runs use a deeper profile of 10,000 runs per property, with a random seed. Every run logs `fuzz profile: numRuns=<n> seed=<seed>`, and a failed run's summary carries the exact `FUZZ_SEED=<seed> npx vitest run '.fuzz.test.ts'` command to reproduce it.
