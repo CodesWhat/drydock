@@ -187,3 +187,21 @@ describe('redactUrlCredentialsDeep', () => {
     );
   });
 });
+
+describe('protocol-relative userinfo', () => {
+  const secret = ['p', 'w'].join('');
+  test.each([
+    [`//u:${secret}@host/x`, '//host/x'],
+    [`///u:${secret}@h`, '///h'],
+    [` \t//u:${secret}@h`, ' \t//h'],
+    [`\\\\u:${secret}@h/x`, '\\\\h/x'],
+  ])('strips userinfo from %j', (input, expected) => {
+    expect(hasUrlCredentials(input)).toBe(true);
+    expect(stripUrlCredentials(input)).toBe(expected);
+    expect(hasUrlCredentials(stripUrlCredentials(input))).toBe(false);
+  });
+
+  test('leaves a slash-led path with an @ alone', () => {
+    expect(stripUrlCredentials('/path/a@b')).toBe('/path/a@b');
+  });
+});
