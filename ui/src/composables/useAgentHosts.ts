@@ -66,8 +66,10 @@ function resolveHost(agentName: string | undefined, fallback: string): string {
   if (!agentName) {
     return fallback;
   }
-  const host = hostsByAgent.value[agentName];
-  return host && host.length > 0 ? host : fallback;
+  const host = Object.hasOwn(hostsByAgent.value, agentName)
+    ? hostsByAgent.value[agentName]
+    : undefined;
+  return typeof host === 'string' && host.length > 0 ? host : fallback;
 }
 
 /** Portwing agents have no env reveal route, so the UI hides the control for their containers. */
