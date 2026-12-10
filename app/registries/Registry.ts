@@ -286,6 +286,66 @@ function isRedirectError(error: unknown): boolean {
   );
 }
 
+const CONFIG_BLOB_ACCEPT =
+  'application/vnd.oci.image.config.v1+json, application/vnd.docker.container.image.v1+json, application/json';
+
+function getRedirectLocation(error: unknown): string | undefined {
+  const headers = (error as { response?: { headers?: Record<string, unknown> } })?.response
+    ?.headers;
+  const location = headers?.location ?? headers?.Location;
+  return typeof location === 'string' && location.trim().length > 0 ? location.trim() : undefined;
+}
+
+/**
+ * Decide whether a config blob redirect is safe to follow once. The target is resolved against
+ * the request URL. Only https is accepted, plus http on the registry's own origin (a plain-http
+ * private registry redirecting within itself). A target naming userinfo is refused, since axios
+ * would turn it into a basic auth header. `sameOrigin` tells the caller whether the registry
+ * credentials may travel with the follow-up.
+ */
+function resolveConfigBlobRedirect(
+  requestUrl: string,
+  registryUrl: string,
+  location: string | undefined,
+): { url: string; sameOrigin: boolean } | undefined {
+  if (location === undefined) {
+    return undefined;
+  }
+  try {
+    const target = new URL(location, requestUrl);
+    if (target.username !== '' || target.password !== '') {
+      return undefined;
+    }
+    const sameOrigin = target.origin === new URL(registryUrl).origin;
+    if (target.protocol === 'https:' || (target.protocol === 'http:' && sameOrigin)) {
+      return { url: target.toString(), sameOrigin };
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function extractConfigBlobMetadata(
+  configResponse: RegistryManifestConfigResponse | undefined,
+): Pick<RegistryManifest, 'created' | 'softwareVersion'> {
+  const metadata: Pick<RegistryManifest, 'created' | 'softwareVersion'> = {};
+  if (
+    typeof configResponse?.created === 'string' &&
+    !Number.isNaN(Date.parse(configResponse.created))
+  ) {
+    metadata.created = configResponse.created;
+  }
+  const version = configResponse?.config?.Labels?.['org.opencontainers.image.version'];
+  if (typeof version === 'string') {
+    const trimmedVersion = version.trim();
+    if (trimmedVersion.length > 0 && trimmedVersion.length <= 256) {
+      metadata.softwareVersion = trimmedVersion;
+    }
+  }
+  return metadata;
+}
+
 /**
  * Filter a manifest list to find the best match for the requested platform.
  * Returns the matched manifest entry or undefined.
@@ -1022,41 +1082,18 @@ class Registry<
     image: ContainerImage,
     digest: string,
   ): Promise<Pick<RegistryManifest, 'created' | 'softwareVersion'> | undefined> {
+    const blobUrl = `${image.registry.url}/${image.name}/blobs/${digest}`;
     try {
       const configResponse = await this.callRegistry<RegistryManifestConfigResponse>({
         image,
         method: 'get',
-        url: `${image.registry.url}/${image.name}/blobs/${digest}`,
-        headers: {
-          Accept:
-            'application/vnd.oci.image.config.v1+json, application/vnd.docker.container.image.v1+json, application/json',
-        },
+        url: blobUrl,
+        headers: { Accept: CONFIG_BLOB_ACCEPT },
       });
-      const metadata: Pick<RegistryManifest, 'created' | 'softwareVersion'> = {};
-      if (
-        typeof configResponse?.created === 'string' &&
-        !Number.isNaN(Date.parse(configResponse.created))
-      ) {
-        metadata.created = configResponse.created;
-      }
-      const version = configResponse?.config?.Labels?.['org.opencontainers.image.version'];
-      if (typeof version === 'string') {
-        const trimmedVersion = version.trim();
-        if (trimmedVersion.length > 0 && trimmedVersion.length <= 256) {
-          metadata.softwareVersion = trimmedVersion;
-        }
-      }
-      return metadata;
+      return extractConfigBlobMetadata(configResponse);
     } catch (error: unknown) {
       if (isRedirectError(error)) {
-        const status = (error as { response: { status: number } }).response.status;
-        this.log.debug(
-          `Skipping optional created date for ${this.getImageFullName(
-            image,
-            digest,
-          )}: registry redirected the config blob request (status ${status}) and redirects are not followed`,
-        );
-        return undefined;
+        return this.followConfigBlobRedirect(image, digest, blobUrl, error);
       }
       this.log.debug(
         `Unable to fetch image config blob created date for ${this.getImageFullName(
@@ -1066,6 +1103,94 @@ class Registry<
       );
       throw error;
     }
+  }
+
+  /**
+   * Registries such as GHCR and Docker Hub answer a config blob GET with a redirect to a signed
+   * CDN URL. The metadata is optional, so this follows that redirect exactly once and never
+   * throws: a missing or unsafe Location, a second redirect or a failed request all leave the
+   * metadata unknown. A same-origin target goes through the normal authenticated registry call.
+   * A cross-origin target is requested directly, with no registry credentials, no registry TLS
+   * settings and no further redirects; the signed URL carries its own access.
+   */
+  private async followConfigBlobRedirect(
+    image: ContainerImage,
+    digest: string,
+    blobUrl: string,
+    redirectError: unknown,
+  ): Promise<Pick<RegistryManifest, 'created' | 'softwareVersion'> | undefined> {
+    const status = (redirectError as { response: { status: number } }).response.status;
+    const skip = (reason: string) => {
+      this.log.debug(
+        `Skipping optional created date for ${this.getImageFullName(
+          image,
+          digest,
+        )}: registry redirected the config blob request (status ${status}) and redirects are not followed (${reason})`,
+      );
+      return undefined;
+    };
+
+    const target = resolveConfigBlobRedirect(
+      blobUrl,
+      image.registry.url,
+      getRedirectLocation(redirectError),
+    );
+    if (target === undefined) {
+      return skip('missing, invalid or unsafe Location');
+    }
+    try {
+      const configResponse = target.sameOrigin
+        ? await this.callRegistry<RegistryManifestConfigResponse>({
+            image,
+            method: 'get',
+            url: target.url,
+            headers: { Accept: CONFIG_BLOB_ACCEPT },
+          })
+        : await this.fetchConfigBlobWithoutCredentials(target.url);
+      return extractConfigBlobMetadata(configResponse);
+    } catch (error: unknown) {
+      // The target URL is signed, so only its origin and path are logged.
+      const parsed = new URL(target.url);
+      return skip(
+        `the single redirect to ${parsed.origin}${parsed.pathname} failed: ${getErrorMessage(error)}`,
+      );
+    }
+  }
+
+  /**
+   * GET a cross-origin redirect target without anything that belongs to the registry: it is
+   * built directly instead of through authenticate(), so no Authorization header, basic auth or
+   * registry TLS agent is attached. The outbound proxy still applies (honouring NO_PROXY),
+   * because the host is reached from the same network as the registry.
+   */
+  private async fetchConfigBlobWithoutCredentials(
+    url: string,
+  ): Promise<RegistryManifestConfigResponse> {
+    await acquireToken(getBucketForUrl(url));
+    const requestOptions = this.applyOutboundProxy({
+      url,
+      method: 'get',
+      headers: { Accept: CONFIG_BLOB_ACCEPT },
+      responseType: 'json',
+      timeout: getRegistryRequestTimeoutMs(),
+      maxRedirects: 0,
+      maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
+      httpAgent: DEFAULT_HTTP_KEEP_ALIVE_AGENT,
+      httpsAgent: DEFAULT_HTTPS_KEEP_ALIVE_AGENT,
+    });
+    const envelope = await withRetry<RegistryManifestConfigResponse>(
+      () =>
+        axios<RegistryManifestConfigResponse>(requestOptions).then((r) => ({
+          status: r.status,
+          headers: r.headers as Record<string, string | undefined>,
+          data: r.data,
+        })),
+      {
+        logger: this.log,
+        requestLabel: this.buildRequestLabel(url, 'get'),
+      },
+    );
+    return envelope.data;
   }
 
   async callRegistry<T = unknown>(options: {

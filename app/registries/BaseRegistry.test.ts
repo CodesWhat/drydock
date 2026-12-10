@@ -1612,6 +1612,33 @@ test('stale tag lookups cannot overwrite a newer poll cycle cache', async () => 
   expect(superGetTagsSpy).toHaveBeenCalledTimes(2);
 });
 
+test('getImageManifestDigest keeps the OCI software version on a poll cycle cache hit', async () => {
+  const superGetImageManifestDigestSpy = vi
+    .spyOn(Registry.prototype, 'getImageManifestDigest')
+    .mockResolvedValue({
+      digest: 'sha256:manifest-789',
+      created: '2026-03-10T12:00:00.000Z',
+      version: 2,
+      softwareVersion: '2.0.2',
+    });
+
+  baseRegistry.startDigestCachePollCycle();
+  const image = {
+    name: 'linuxserver/prowlarr',
+    tag: { value: 'latest' },
+    architecture: 'amd64',
+    os: 'linux',
+    registry: { url: 'https://ghcr.io/v2' },
+  };
+
+  const first = await baseRegistry.getImageManifestDigest(image);
+  const second = await baseRegistry.getImageManifestDigest(image);
+
+  expect(superGetImageManifestDigestSpy).toHaveBeenCalledTimes(1);
+  expect(first.softwareVersion).toBe('2.0.2');
+  expect(second.softwareVersion).toBe('2.0.2');
+});
+
 test('getImageManifestDigest should deduplicate concurrent lookups within a poll cycle', async () => {
   let resolveDigest: (manifest: { digest: string; created: string; version: number }) => void;
   const superGetImageManifestDigestSpy = vi

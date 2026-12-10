@@ -207,6 +207,311 @@ describe('remote software-version metadata', () => {
   });
 });
 
+describe('config blob redirects', () => {
+  const REGISTRY_V2 = 'https://registry.example/v2';
+  const CDN_URL = 'https://cdn.example/blobs/sha256:config?sig=abc&expires=1';
+  const CONFIG_BODY = {
+    created: '2026-08-02T12:00:00.000Z',
+    config: { Labels: { 'org.opencontainers.image.version': '2.0.2' } },
+  };
+
+  function redirectResponseError(status: number, location?: string) {
+    return Object.assign(new Error(`Request failed with status code ${status}`), {
+      response: { status, headers: location === undefined ? {} : { location } },
+    });
+  }
+
+  function blobRedirectRegistry(onBlob: (options: any) => unknown) {
+    const instance = createMockedRegistry();
+    instance.callRegistry = vi.fn((options) => {
+      if (options.method === 'head') {
+        return { headers: { 'docker-content-digest': 'sha256:candidate' } };
+      }
+      if (options.url.endsWith('/blobs/sha256:config')) {
+        return onBlob(options);
+      }
+      return {
+        schemaVersion: 2,
+        mediaType: 'application/vnd.oci.image.manifest.v1+json',
+        config: { digest: 'sha256:config' },
+      };
+    });
+    return instance;
+  }
+
+  function lookup(instance: any) {
+    return instance.getImageManifestDigest(imageInput({ registry: { url: REGISTRY_V2 } }));
+  }
+
+  async function mockedAxios() {
+    const { default: axios } = (await import('axios')) as any;
+    axios.mockReset();
+    return axios;
+  }
+
+  test('follows a cross-origin https redirect once and reads the metadata from it', async () => {
+    const axios = await mockedAxios();
+    axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, CDN_URL);
+    });
+
+    expect(await lookup(instance)).toEqual({
+      digest: 'sha256:candidate',
+      version: 2,
+      created: '2026-08-02T12:00:00.000Z',
+      softwareVersion: '2.0.2',
+    });
+    expect(axios).toHaveBeenCalledTimes(1);
+    const request = axios.mock.calls[0][0];
+    expect(request.url).toBe(CDN_URL);
+    expect(request.method).toBe('get');
+    expect(request.maxRedirects).toBe(0);
+    expect(request.timeout).toBe(getRegistryRequestTimeoutMs());
+    expect(request.maxContentLength).toBe(REGISTRY_MAX_RESPONSE_BYTES);
+    expect(request.headers.Accept).toContain('application/vnd.oci.image.config.v1+json');
+  });
+
+  test.each([301, 302, 303, 307, 308])('follows a %i redirect', async (status) => {
+    const axios = await mockedAxios();
+    axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(status, CDN_URL);
+    });
+
+    expect((await lookup(instance)).softwareVersion).toBe('2.0.2');
+  });
+
+  test('sends no credentials to a cross-origin target', async () => {
+    const axios = await mockedAxios();
+    axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, CDN_URL);
+    });
+    const authenticate = vi.spyOn(instance, 'authenticate').mockImplementation(async (_i, o) => ({
+      ...o,
+      headers: { ...o.headers, Authorization: 'Bearer registry-secret' },
+      auth: { username: 'user', password: 'pass' },
+    }));
+
+    await lookup(instance);
+
+    const request = axios.mock.calls[0][0];
+    const headerNames = Object.keys(request.headers).map((name) => name.toLowerCase());
+    expect(headerNames).not.toContain('authorization');
+    expect(headerNames).not.toContain('cookie');
+    expect(request.auth).toBeUndefined();
+    expect(request.withCredentials).not.toBe(true);
+    expect(authenticate).not.toHaveBeenCalled();
+  });
+
+  test('does not apply the registry TLS agent to a cross-origin target', async () => {
+    const axios = await mockedAxios();
+    axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, CDN_URL);
+    });
+    (instance as any).httpsAgent = { registryCa: true };
+
+    await lookup(instance);
+
+    expect(axios.mock.calls[0][0].httpsAgent).not.toEqual({ registryCa: true });
+  });
+
+  test('routes a cross-origin hop through the configured outbound proxy', async () => {
+    const axios = await mockedAxios();
+    axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, CDN_URL);
+    });
+    (instance as any).configuration = { proxy: 'http://proxy.example:3128' };
+
+    await lookup(instance);
+
+    const request = axios.mock.calls[0][0];
+    expect(request.proxy).toBe(false);
+    expect(request.httpsAgent?.constructor?.name).toBe('ConnectProxyAgent');
+  });
+
+  test('refuses an http target on a different origin', async () => {
+    const axios = await mockedAxios();
+    const debugSpy = vi.fn();
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, 'http://cdn.example/blobs/sha256:config?sig=abc');
+    });
+    instance.log = { debug: debugSpy } as any;
+
+    expect(await lookup(instance)).toEqual({ digest: 'sha256:candidate', version: 2 });
+    expect(axios).not.toHaveBeenCalled();
+    expect(debugSpy.mock.calls.map(([msg]) => msg).join('\n')).not.toContain('sig=abc');
+  });
+
+  test('refuses a target carrying userinfo', async () => {
+    const axios = await mockedAxios();
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, 'https://user:pass@cdn.example/blobs/sha256:config');
+    });
+
+    expect(await lookup(instance)).toEqual({ digest: 'sha256:candidate', version: 2 });
+    expect(axios).not.toHaveBeenCalled();
+  });
+
+  test('refuses a target on an unsupported scheme', async () => {
+    const axios = await mockedAxios();
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, 'ftp://cdn.example/blobs/sha256:config');
+    });
+
+    expect(await lookup(instance)).toEqual({ digest: 'sha256:candidate', version: 2 });
+    expect(axios).not.toHaveBeenCalled();
+  });
+
+  test('does not follow a second redirect from a cross-origin target', async () => {
+    const axios = await mockedAxios();
+    axios.mockRejectedValue(redirectResponseError(302, 'https://other-cdn.example/blob'));
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, CDN_URL);
+    });
+
+    expect(await lookup(instance)).toEqual({ digest: 'sha256:candidate', version: 2 });
+    expect(axios).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not follow a second redirect from a same-origin target', async () => {
+    const instance = blobRedirectRegistry((options) => {
+      if (options.url === `${REGISTRY_V2}/image/blobs/sha256:config`) {
+        throw redirectResponseError(307, '/v2/image/blobs/hop1');
+      }
+      throw redirectResponseError(307, '/v2/image/blobs/hop2');
+    });
+    const axios = await mockedAxios();
+
+    expect(await lookup(instance)).toEqual({ digest: 'sha256:candidate', version: 2 });
+    expect(axios).not.toHaveBeenCalled();
+    const blobCalls = (instance.callRegistry as any).mock.calls.filter(([o]) =>
+      o.url.includes('/blobs/'),
+    );
+    expect(blobCalls).toHaveLength(2);
+  });
+
+  test('returns no metadata when the redirect has no Location', async () => {
+    const axios = await mockedAxios();
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307);
+    });
+
+    expect(await lookup(instance)).toEqual({ digest: 'sha256:candidate', version: 2 });
+    expect(axios).not.toHaveBeenCalled();
+  });
+
+  test('reads a Location header delivered with capitalised casing', async () => {
+    const axios = await mockedAxios();
+    axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+    const instance = blobRedirectRegistry(() => {
+      throw Object.assign(new Error('redirect'), {
+        response: { status: 307, headers: { Location: CDN_URL } },
+      });
+    });
+
+    expect((await lookup(instance)).softwareVersion).toBe('2.0.2');
+  });
+
+  test.each(['', '   '])('treats a blank Location %j as missing', async (location) => {
+    const axios = await mockedAxios();
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, location);
+    });
+
+    expect(await lookup(instance)).toEqual({ digest: 'sha256:candidate', version: 2 });
+    expect(axios).not.toHaveBeenCalled();
+  });
+
+  test('refuses to follow when the registry URL cannot be parsed', async () => {
+    const axios = await mockedAxios();
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, CDN_URL);
+    });
+
+    expect(await instance.getImageManifestDigest(imageInput())).toEqual({
+      digest: 'sha256:candidate',
+      version: 2,
+    });
+    expect(axios).not.toHaveBeenCalled();
+  });
+
+  test('returns no metadata when the Location is not a valid URL', async () => {
+    const axios = await mockedAxios();
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, 'https://');
+    });
+
+    expect(await lookup(instance)).toEqual({ digest: 'sha256:candidate', version: 2 });
+    expect(axios).not.toHaveBeenCalled();
+  });
+
+  test('returns no metadata and does not throw when the redirected request fails', async () => {
+    const axios = await mockedAxios();
+    axios.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 403'), {
+        response: { status: 403 },
+      }),
+    );
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, CDN_URL);
+    });
+
+    expect(await lookup(instance)).toEqual({ digest: 'sha256:candidate', version: 2 });
+  });
+
+  test('follows a same-origin redirect through the authenticated registry call', async () => {
+    const axios = await mockedAxios();
+    const instance = blobRedirectRegistry((options) => {
+      if (options.url === `${REGISTRY_V2}/image/blobs/sha256:config`) {
+        throw redirectResponseError(307, '/v2/storage/blobs/sha256:config');
+      }
+      return CONFIG_BODY;
+    });
+
+    expect((await lookup(instance)).softwareVersion).toBe('2.0.2');
+    expect(axios).not.toHaveBeenCalled();
+    const blobUrls = (instance.callRegistry as any).mock.calls
+      .map(([o]) => o.url)
+      .filter((url) => url.includes('/blobs/'));
+    expect(blobUrls).toEqual([
+      `${REGISTRY_V2}/image/blobs/sha256:config`,
+      'https://registry.example/v2/storage/blobs/sha256:config',
+    ]);
+  });
+
+  test('follows a same-origin plain-http redirect on an http registry', async () => {
+    const axios = await mockedAxios();
+    const instance = blobRedirectRegistry((options) => {
+      if (options.url === 'http://registry.local:5000/v2/image/blobs/sha256:config') {
+        throw redirectResponseError(
+          307,
+          'http://registry.local:5000/v2/storage/blobs/sha256:config',
+        );
+      }
+      return CONFIG_BODY;
+    });
+
+    const result = await instance.getImageManifestDigest(
+      imageInput({ registry: { url: 'http://registry.local:5000/v2' } }),
+    );
+    expect(result.softwareVersion).toBe('2.0.2');
+    expect(axios).not.toHaveBeenCalled();
+  });
+
+  test('still propagates a non-redirect failure of the first blob request', async () => {
+    await mockedAxios();
+    const instance = blobRedirectRegistry(() => {
+      throw Object.assign(new Error('boom'), { response: { status: 500 } });
+    });
+
+    await expect(lookup(instance)).rejects.toThrow('boom');
+  });
+});
+
 test('base64Encode should decode credentials', async () => {
   expect(Registry.base64Encode('username', 'password')).toEqual('dXNlcm5hbWU6cGFzc3dvcmQ=');
 });
