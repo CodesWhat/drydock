@@ -381,6 +381,8 @@ describe('HookExecutor mutants', () => {
       expect(config.hookPost).toBe('echo operator');
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn.mock.calls[0][0]).toContain('label dd.hook.pre on container web');
+      expect(warn.mock.calls[0][0]).not.toContain('echo baked');
+      expect(warn.mock.calls[0][0]).not.toContain('echo operator');
       expect(recordHookAudit).toHaveBeenCalledTimes(1);
       const [action, auditContainer, status, details] = recordHookAudit.mock.calls[0];
       expect(action).toBe('hook-label-ignored');
