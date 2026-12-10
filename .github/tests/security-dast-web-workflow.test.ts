@@ -16,6 +16,7 @@
 // reintroduce silently. If this file is ever deleted because "the workflow
 // passes fine," that is exactly the blind spot it exists to close.
 
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -306,4 +307,25 @@ test('the Nuclei severity gate still fails on medium+ findings and on a failed s
   expect(run).toContain('medium|high|critical');
   expect(run).toContain('SCAN_OUTCOME');
   expect(run).toContain('exit 1');
+});
+
+test('public-site SARIF conversions pass the public-site rules file, the app scan does not', () => {
+  const readText = (name: string) =>
+    readFileSync(fileURLToPath(new URL(`../workflows/${name}`, import.meta.url)), 'utf8');
+  const converterCalls = (text: string) =>
+    [...text.matchAll(/node scripts\/zap-json-to-sarif\.mjs(?:[^\n\\]|\\\n)*/g)].map(
+      (match) => match[0],
+    );
+
+  const publicCalls = converterCalls(readText('security-dast-web.yml'));
+  expect(publicCalls).toHaveLength(2);
+  for (const call of publicCalls) {
+    expect(call).toContain('--ignore-rules=.zap/rules-public-site.tsv');
+  }
+
+  const appCalls = converterCalls(readText('ci-verify.yml'));
+  expect(appCalls.length).toBeGreaterThan(0);
+  for (const call of appCalls) {
+    expect(call).not.toContain('--ignore-rules');
+  }
 });
