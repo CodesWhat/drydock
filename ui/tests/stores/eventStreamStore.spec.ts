@@ -79,6 +79,59 @@ describe('useEventStreamStore', () => {
     expect(second).not.toHaveBeenCalled();
   });
 
+  it('ignores a repeated unsubscribe so a later subscriber on the same event keeps receiving', () => {
+    const store = useEventStreamStore();
+    const first = vi.fn();
+    const second = vi.fn();
+
+    const unsubscribeFirst = store.subscribe('update-applied', first);
+    unsubscribeFirst();
+    store.subscribe('update-applied', second);
+
+    unsubscribeFirst();
+    store.publish('update-applied', { operationId: 'op-1' });
+
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledWith(
+      { operationId: 'op-1' },
+      expect.objectContaining({ event: 'update-applied' }),
+    );
+  });
+
+  it('ignores a stale unsubscribe when the same callback re-subscribed to a live set', () => {
+    const store = useEventStreamStore();
+    const shared = vi.fn();
+    const other = vi.fn();
+
+    const staleUnsubscribe = store.subscribe('update-applied', shared);
+    store.subscribe('update-applied', other);
+    staleUnsubscribe();
+    store.subscribe('update-applied', shared);
+
+    staleUnsubscribe();
+    store.publish('update-applied', { operationId: 'op-1' });
+
+    expect(shared).toHaveBeenCalledTimes(1);
+    expect(other).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats a double unsubscribe with no other subscriber as a no-op', () => {
+    const store = useEventStreamStore();
+    const listener = vi.fn();
+
+    const unsubscribe = store.subscribe('update-applied', listener);
+    unsubscribe();
+    expect(() => unsubscribe()).not.toThrow();
+
+    store.publish('update-applied', { operationId: 'op-1' });
+    expect(listener).not.toHaveBeenCalled();
+
+    const later = vi.fn();
+    store.subscribe('update-applied', later);
+    store.publish('update-applied', { operationId: 'op-2' });
+    expect(later).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a bounded recent event history in chronological order', () => {
     const store = useEventStreamStore();
 

@@ -85,21 +85,18 @@ function pruneResponsiveDashboardLayouts(
     return undefined;
   }
 
-  if (!isRecord(dashboard.gridLayouts)) {
-    delete dashboard.gridLayouts;
-    return undefined;
-  }
-
-  for (const key of Object.keys(dashboard.gridLayouts)) {
+  // dropMalformedSections already removed a gridLayouts that is not a plain object.
+  const gridLayouts = dashboard.gridLayouts as Record<string, unknown>;
+  for (const key of Object.keys(gridLayouts)) {
     if (
       !(DASHBOARD_LAYOUT_BREAKPOINTS as readonly string[]).includes(key) ||
-      !Array.isArray(dashboard.gridLayouts[key])
+      !Array.isArray(gridLayouts[key])
     ) {
-      delete dashboard.gridLayouts[key];
+      delete gridLayouts[key];
     }
   }
 
-  return dashboard.gridLayouts;
+  return gridLayouts;
 }
 
 function normalizeLegacyGridLayout(
@@ -135,11 +132,33 @@ function normalizeDashboardLayouts(data: Record<string, unknown>): void {
 }
 
 /**
+ * Drop every object section, at any depth, whose persisted value is not a plain object
+ * (a string, number, array or null from a corrupt or hand-edited save). `deepMerge` would
+ * otherwise copy that value over the whole default section, such as `containers.sort`.
+ */
+function dropMalformedSections(
+  data: Record<string, unknown>,
+  defaults: Record<string, unknown> = DEFAULTS as unknown as Record<string, unknown>,
+): void {
+  for (const [key, fallback] of Object.entries(defaults)) {
+    if (!isRecord(fallback) || !(key in data)) {
+      continue;
+    }
+    if (isRecord(data[key])) {
+      dropMalformedSections(data[key], fallback);
+    } else {
+      delete data[key];
+    }
+  }
+}
+
+/**
  * Remove invalid enum values from persisted preferences so that
  * deepMerge preserves defaults for those fields instead of
  * overwriting them with stale/renamed values (e.g. 'drydock' theme).
  */
 function sanitize(data: Record<string, unknown>): void {
+  dropMalformedSections(data);
   normalizeDashboardLayouts(data);
   sanitizeTheme(data);
   sanitizeLocale(data);
@@ -154,11 +173,7 @@ function sanitize(data: Record<string, unknown>): void {
 
 function sanitizeLocale(data: Record<string, unknown>): void {
   const locale = data.locale;
-  if (locale === undefined) {
-    return;
-  }
   if (!isRecord(locale)) {
-    delete data.locale;
     return;
   }
   if ('language' in locale && !isValidLocale(locale.language)) {
@@ -209,33 +224,29 @@ function sanitizeContainers(data: Record<string, unknown>): void {
   if (containers && typeof containers === 'object') {
     const c = containers as Record<string, unknown>;
     deleteIfInvalid(c, 'tableActions', TABLE_ACTIONS);
+    // dropMalformedSections already removed a fleet or manualGroups that is not a plain object.
     if ('fleet' in c) {
-      if (!isRecord(c.fleet)) {
-        delete c.fleet;
-      } else {
-        for (const key of ['agent', 'registry', 'labelKey', 'labelValue', 'groupLabel']) {
-          if (typeof c.fleet[key] !== 'string') delete c.fleet[key];
-        }
-        deleteIfInvalid(c.fleet, 'groupBy', new Set(FLEET_GROUP_DIMENSIONS));
-        deleteIfInvalid(c.fleet, 'tagType', new Set(FLEET_TAG_TYPES));
-        deleteIfInvalid(c.fleet, 'labelMatch', new Set(['exists', 'equals', 'missing']));
+      const fleet = c.fleet as Record<string, unknown>;
+      for (const key of ['agent', 'registry', 'labelKey', 'labelValue', 'groupLabel']) {
+        if (typeof fleet[key] !== 'string') delete fleet[key];
       }
+      deleteIfInvalid(fleet, 'groupBy', new Set(FLEET_GROUP_DIMENSIONS));
+      deleteIfInvalid(fleet, 'tagType', new Set(FLEET_TAG_TYPES));
+      deleteIfInvalid(fleet, 'labelMatch', new Set(['exists', 'equals', 'missing']));
     }
 
     if ('manualGroups' in c) {
-      if (!isRecord(c.manualGroups)) {
-        delete c.manualGroups;
-      } else {
-        c.manualGroups = Object.fromEntries(
-          Object.entries(c.manualGroups).flatMap(([identityKey, groupName]) => {
+      c.manualGroups = Object.fromEntries(
+        Object.entries(c.manualGroups as Record<string, unknown>).flatMap(
+          ([identityKey, groupName]) => {
             const normalizedIdentityKey = identityKey.trim();
             const normalizedGroupName = typeof groupName === 'string' ? groupName.trim() : '';
             return normalizedIdentityKey && normalizedGroupName
               ? [[normalizedIdentityKey, normalizedGroupName]]
               : [];
-          }),
-        );
-      }
+          },
+        ),
+      );
     }
 
     if ('columns' in c) {
@@ -259,23 +270,16 @@ function sanitizeContainers(data: Record<string, unknown>): void {
 
 function sanitizeTables(data: Record<string, unknown>): void {
   const tables = data.tables;
-  if (tables === undefined) {
-    return;
-  }
   if (!isRecord(tables)) {
-    delete data.tables;
     return;
   }
 
-  const columnWidths = tables.columnWidths;
-  if (columnWidths === undefined) {
-    return;
-  }
-  if (!isRecord(columnWidths)) {
-    delete tables.columnWidths;
+  if (tables.columnWidths === undefined) {
     return;
   }
 
+  // dropMalformedSections already removed a columnWidths that is not a plain object.
+  const columnWidths = tables.columnWidths as Record<string, unknown>;
   for (const [tableKey, tableWidths] of Object.entries(columnWidths)) {
     if (!isRecord(tableWidths)) {
       delete columnWidths[tableKey];
@@ -321,31 +325,24 @@ function sanitizeViews(data: Record<string, unknown>): void {
   const views = data.views;
   if (views && typeof views === 'object') {
     const v = views as Record<string, unknown>;
+    // dropMalformedSections already removed any view section that is not a plain object.
     if ('logs' in v) {
-      if (!isRecord(v.logs)) {
-        delete v.logs;
-      } else {
-        const logs = v.logs as Record<string, unknown>;
-        if ('newestFirst' in logs && !isBoolean(logs.newestFirst)) {
-          delete logs.newestFirst;
-        }
+      const logs = v.logs as Record<string, unknown>;
+      if ('newestFirst' in logs && !isBoolean(logs.newestFirst)) {
+        delete logs.newestFirst;
       }
     }
     for (const viewKey of VIEW_KEYS_WITH_HIDDEN_COLUMNS) {
       if (!(viewKey in v)) {
         continue;
       }
-      if (!isRecord(v[viewKey])) {
-        delete v[viewKey];
-      } else {
-        sanitizeViewHiddenColumns(v[viewKey] as Record<string, unknown>, viewKey);
-        if (viewKey === 'agents') {
-          deleteIfInvalid(
-            v[viewKey] as Record<string, unknown>,
-            'density',
-            new Set(['normal', 'compact']),
-          );
-        }
+      sanitizeViewHiddenColumns(v[viewKey] as Record<string, unknown>, viewKey);
+      if (viewKey === 'agents') {
+        deleteIfInvalid(
+          v[viewKey] as Record<string, unknown>,
+          'density',
+          new Set(['normal', 'compact']),
+        );
       }
     }
   }
@@ -353,11 +350,7 @@ function sanitizeViews(data: Record<string, unknown>): void {
 
 function sanitizeSync(data: Record<string, unknown>): void {
   const sync = data.sync;
-  if (sync === undefined) {
-    return;
-  }
   if (!isRecord(sync)) {
-    delete data.sync;
     return;
   }
   if ('enabled' in sync && typeof sync.enabled !== 'boolean') {

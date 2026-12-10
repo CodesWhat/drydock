@@ -130,7 +130,8 @@ jobs:
         run: |
           node scripts/zap-json-to-sarif.mjs \
             --input=report_json.json \
-            --output=artifacts/zap/zap-web-getdrydock.sarif
+            --output=artifacts/zap/zap-web-getdrydock.sarif \
+            --ignore-rules=.zap/rules-public-site.tsv
 
       - name: Upload ZAP SARIF
         if: always() && hashFiles('artifacts/zap/zap-web-getdrydock.sarif') != ''
@@ -520,7 +521,8 @@ jobs:
         run: |
           node scripts/zap-json-to-sarif.mjs \
             --input=report_json.json \
-            --output=artifacts/zap/zap-web-demo-baseline.sarif
+            --output=artifacts/zap/zap-web-demo-baseline.sarif \
+            --ignore-rules=.zap/rules-public-site.tsv
 
       - name: Upload ZAP SARIF
         if: always() && hashFiles('artifacts/zap/zap-web-demo-baseline.sarif') != ''

@@ -31,4 +31,19 @@ describe('Authentication Base Class', () => {
       'getStrategyDescription must be implemented',
     );
   });
+
+  test('init runs and awaits the provider initAuthentication hook', async () => {
+    let finished = false;
+    class SlowAuthentication extends Authentication {
+      async initAuthentication() {
+        await Promise.resolve();
+        finished = true;
+      }
+    }
+    const slow = new SlowAuthentication();
+
+    await slow.init();
+
+    expect(finished).toBe(true);
+  });
 });

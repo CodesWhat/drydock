@@ -267,6 +267,23 @@ describe('useDashboardComputed servers', () => {
     expect(state.servers.value.find((row) => row.name === 'edge-d')?.host).toBe('edge-d.local');
   });
 
+  it('names a watcher with an empty name Local, matching getWatcherName', () => {
+    const watchers = [{ name: '', configuration: { socket: '/var/run/docker.sock' } }];
+    const containers: Container[] = [
+      makeBaseContainer({ id: 'l-1', server: 'Local', status: 'running' }),
+    ];
+    const state = createState({ watchers, containers });
+
+    expect(state.servers.value).toEqual([
+      {
+        name: 'Local',
+        host: 'unix:///var/run/docker.sock',
+        status: 'connected',
+        containers: { running: 1, total: 1 },
+      },
+    ]);
+  });
+
   it('includes non-agent remote watchers with correct container counts', () => {
     const watchers = [
       { name: 'local', configuration: { socket: '/var/run/docker.sock' } },

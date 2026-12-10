@@ -986,9 +986,7 @@ function toWatcherServerRow(
   watcher: unknown,
   countsByServer: Map<string, ServerContainerCounts>,
 ): DashboardServerRow {
-  const watcherRecord = watcher as Record<string, unknown>;
-  const rawName = typeof watcherRecord.name === 'string' ? watcherRecord.name : 'local';
-  const serverName = deriveWatcherServerName(rawName);
+  const serverName = deriveWatcherServerName(getWatcherName(watcher));
   const counts = toServerContainerCounts(countsByServer, serverName);
 
   return {

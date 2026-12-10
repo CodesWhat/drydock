@@ -9,6 +9,7 @@ const mockGetSecurityConfiguration = vi.hoisted(() => vi.fn());
 const mockLogInfo = vi.hoisted(() => vi.fn());
 const mockLogError = vi.hoisted(() => vi.fn());
 const mockLogWarn = vi.hoisted(() => vi.fn());
+const logChildCalls = vi.hoisted(() => [] as unknown[][]);
 
 const mockHasValidCommandPath = vi.hoisted(() => vi.fn());
 const mockNoteBundledTrivyRemoval = vi.hoisted(() => vi.fn());
@@ -25,9 +26,11 @@ const warmupFactoryControl = vi.hoisted(() => ({
   options: undefined as
     | {
         execute: (operation: () => Promise<void>) => Promise<void>;
+        failureCooldownMs: number;
         getConfiguration: () => unknown;
         run: (command: { command: string; args: string[]; timeoutMs: number }) => Promise<void>;
         onFailure: (error: unknown) => void;
+        timeoutMs: number;
       }
     | undefined,
 }));
@@ -48,12 +51,15 @@ vi.mock('../configuration/index.js', async () => {
 
 vi.mock('../log/index.js', () => ({
   default: {
-    child: () => ({
-      info: (...args: unknown[]) => mockLogInfo(...args),
-      warn: (...args: unknown[]) => mockLogWarn(...args),
-      error: (...args: unknown[]) => mockLogError(...args),
-      debug: vi.fn(),
-    }),
+    child: (...args: unknown[]) => {
+      logChildCalls.push(args);
+      return {
+        info: (...logArgs: unknown[]) => mockLogInfo(...logArgs),
+        warn: (...logArgs: unknown[]) => mockLogWarn(...logArgs),
+        error: (...logArgs: unknown[]) => mockLogError(...logArgs),
+        debug: vi.fn(),
+      };
+    },
   },
 }));
 
@@ -3539,6 +3545,27 @@ describe('cosign worker verification', () => {
     expect(mockDockerRuntime.run).not.toHaveBeenCalled();
   });
 
+  test('rejects a whitespace only key file and accepts one exactly at the size limit', async () => {
+    const keyFile = path.join(keyDirectory, 'cosign.pub');
+    mockGetSecurityConfiguration.mockReturnValue(cosignConfiguration('docker', { key: keyFile }));
+
+    fs.writeFileSync(keyFile, ' \n\t\n');
+    const blank = await verifyImageSignature({ image: 'registry.example.com/app:1' });
+
+    expect(blank.status).toBe('error');
+    expect(blank.error).toBe(
+      'DD_SECURITY_COSIGN_KEY must be a non-empty key file of at most 65536 bytes to run Cosign in a worker',
+    );
+    expect(mockDockerRuntime.run).not.toHaveBeenCalled();
+
+    fs.writeFileSync(keyFile, 'k'.repeat(64 * 1024));
+    mockDockerRuntime.run.mockResolvedValueOnce('{}');
+    const exact = await verifyImageSignature({ image: 'registry.example.com/app:1' });
+
+    expect(exact.status).toBe('verified');
+    expect(mockDockerRuntime.run).toHaveBeenCalledTimes(1);
+  });
+
   test('classifies a worker signature failure as unverified', async () => {
     mockGetSecurityConfiguration.mockReturnValue(cosignConfiguration('docker'));
     mockDockerRuntime.run.mockRejectedValueOnce(new Error('no matching signatures'));
@@ -3909,5 +3936,1354 @@ describe('cosign trust material', () => {
     ]);
     expect(invocation.env.COSIGN_PUBLIC_KEY).toBe('PEM-ACME');
     expect(result.keyless).toBe(false);
+  });
+});
+
+describe('scan decisions pinned by mutation testing', () => {
+  type ExecCallback = (error: Error | null, stdout: string, stderr: string) => void;
+  type ExecError = NodeJS.ErrnoException & { killed?: boolean; signal?: string };
+
+  const emptyTrivyOutput = JSON.stringify({ Results: [] });
+
+  function trivyOutput(vulnerabilities: Array<Record<string, unknown>>, target = '/app') {
+    return JSON.stringify({ Results: [{ Target: target, Vulnerabilities: vulnerabilities }] });
+  }
+
+  function grypeOutput(matches: Array<Record<string, unknown>>) {
+    return JSON.stringify({ matches });
+  }
+
+  /** Answers every command with the same stdout. */
+  function stubExecSuccess(stdout: string = emptyTrivyOutput) {
+    const execFileMock = vi.fn((_command, _args, _options, callback: ExecCallback) => {
+      callback(null, stdout, '');
+      return { exitCode: 0 };
+    });
+    childProcessControl.execFileImpl = execFileMock;
+    return execFileMock;
+  }
+
+  /** Fails after execFile returned, so the child handle exists when the callback runs. */
+  function stubExecFailure(
+    properties: Partial<ExecError>,
+    stderr: string,
+    exitCode: number | null = null,
+  ) {
+    const execFileMock = vi.fn((_command, _args, _options, callback: ExecCallback) => {
+      const error = Object.assign(new Error('command failed'), properties);
+      setImmediate(() => callback(error, '', stderr));
+      return { exitCode };
+    });
+    childProcessControl.execFileImpl = execFileMock;
+    return execFileMock;
+  }
+
+  function useConfiguration(overrides: Record<string, unknown>) {
+    mockGetSecurityConfiguration.mockReturnValue({ ...createEnabledConfiguration(), ...overrides });
+  }
+
+  describe('command failures', () => {
+    test.each([
+      [
+        'ETIMEDOUT without a kill',
+        { code: 'ETIMEDOUT' },
+        'registry stalled',
+        'Trivy process timed out after 150000ms (configured timeout 120000ms): registry stalled',
+      ],
+      [
+        'a client side deadline in stderr',
+        { code: '1' },
+        'context deadline exceeded',
+        'Trivy command timed out after 120000ms: context deadline exceeded',
+      ],
+    ])(
+      'reports %s as a timeout and keeps the scanner message',
+      async (_label, properties, stderr, expected) => {
+        stubExecFailure(properties, stderr);
+
+        const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+        expect(result.status).toBe('error');
+        expect(result.error).toBe(expected);
+      },
+    );
+
+    test.each([
+      ['a signal other than SIGTERM', { code: '1', killed: true, signal: 'SIGKILL' }],
+      ['SIGTERM without the killed flag', { code: '1', killed: false, signal: 'SIGTERM' }],
+      ['the killed flag without a signal', { code: '1', killed: true }],
+    ])('does not report %s as a timeout', async (_label, properties) => {
+      stubExecFailure(properties, 'scanner crashed');
+
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result.status).toBe('error');
+      expect(result.error).toBe('Trivy command failed (exit=1): scanner crashed');
+    });
+
+    test('names the error code, the child exit code or unknown as the exit value', async () => {
+      stubExecFailure({ code: 'ERR_SPAWN' }, 'boom');
+      await expect(scanImageForVulnerabilities({ image: 'img:test' })).resolves.toMatchObject({
+        error: 'Trivy command failed (exit=ERR_SPAWN): boom',
+      });
+
+      stubExecFailure({}, 'boom', 2);
+      await expect(scanImageForVulnerabilities({ image: 'img:test' })).resolves.toMatchObject({
+        error: 'Trivy command failed (exit=2): boom',
+      });
+
+      // The callback fires before execFile returns, so there is no child handle yet.
+      childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+        (callback as ExecCallback)(new Error('command failed'), '', 'boom');
+        return { exitCode: 3 };
+      };
+      await expect(scanImageForVulnerabilities({ image: 'img:test' })).resolves.toMatchObject({
+        error: 'Trivy command failed (exit=unknown): boom',
+      });
+    });
+
+    test('treats an empty or missing stdout as an empty document', async () => {
+      useConfiguration({ sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' } });
+      childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+        (callback as ExecCallback)(null, undefined as unknown as string, '');
+        return { exitCode: 0 };
+      };
+
+      const result = await generateImageSbom({ image: 'img:test' });
+
+      expect(result.status).toBe('error');
+      expect(result.error).toBe('spdx-json: Unexpected end of JSON input');
+    });
+  });
+
+  describe('transient failure classification', () => {
+    async function countCommandAttempts(properties: Partial<ExecError>, stderr: string) {
+      let attempts = 0;
+      childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+        attempts += 1;
+        if (attempts === 1) {
+          const error = Object.assign(new Error('command failed'), properties);
+          setImmediate(() => (callback as ExecCallback)(error, '', stderr));
+        } else {
+          setImmediate(() => (callback as ExecCallback)(null, emptyTrivyOutput, ''));
+        }
+        return { exitCode: 1 };
+      };
+      await scanImageForVulnerabilities({ image: 'img:test', retryTransient: true });
+      return attempts;
+    }
+
+    test.each([
+      ['ECONNRESET', { code: 'ECONNRESET' }, 'upstream failure'],
+      ['EAI_AGAIN', { code: 'EAI_AGAIN' }, 'upstream failure'],
+      ['ECONNREFUSED', { code: 'ECONNREFUSED' }, 'upstream failure'],
+      ['temporarily unavailable', { code: '1' }, 'Service Temporarily Unavailable'],
+      ['temporary', { code: '1' }, 'temporary registry failure'],
+      ['connection reset', { code: '1' }, 'read tcp: connection reset by peer'],
+      ['connection refused', { code: '1' }, 'dial tcp: connection refused'],
+      ['no such host', { code: '1' }, 'lookup registry.example.com: no such host'],
+      ['database lock', { code: '1' }, 'vulnerability database is locked'],
+      ['database download', { code: '1' }, 'database download failed'],
+      ['database update', { code: '1' }, 'database needs an update'],
+      ['failed download of the db', { code: '1' }, 'failed to download vulnerability db'],
+      ['failed download of the db, tight', { code: '1' }, 'failed to download db'],
+    ])('retries a %s failure once', async (_label, properties, stderr) => {
+      await expect(countCommandAttempts(properties, stderr)).resolves.toBe(2);
+    });
+
+    test.each([
+      ['permission denied', { code: '1' }, 'permission denied'],
+      ['a corrupt database', { code: '1' }, 'database is corrupt'],
+      ['a manifest download failure', { code: '1' }, 'failed to download manifest'],
+      ['a closed connection', { code: '1' }, 'connection closed'],
+    ])('does not retry %s', async (_label, properties, stderr) => {
+      await expect(countCommandAttempts(properties, stderr)).resolves.toBe(1);
+    });
+
+    async function countWorkerAttempts(message: string) {
+      useConfiguration({ scanner: 'grype', backend: 'docker' });
+      mockDockerRuntime.run
+        .mockRejectedValueOnce(new Error(message))
+        .mockResolvedValue(grypeOutput([]));
+      await scanImageForVulnerabilities({ image: 'img:test', retryTransient: true });
+      return mockDockerRuntime.run.mock.calls.length;
+    }
+
+    test.each([
+      'request timed out',
+      'i/o TIMEOUT',
+      'connection reset by peer',
+      'connection refused',
+      'temporary failure',
+      'lookup registry: no such host',
+      'pull of the image failed',
+      'pull access unavailable',
+      'pull failed',
+      'database is locked',
+      'database refresh needs a download',
+      'database update failed',
+    ])('retries a plain Error from the worker runtime saying "%s"', async (message) => {
+      await expect(countWorkerAttempts(message)).resolves.toBe(2);
+    });
+
+    test.each(['authentication failed', 'pull complete', 'database is corrupt'])(
+      'does not retry a plain Error from the worker runtime saying "%s"',
+      async (message) => {
+        await expect(countWorkerAttempts(message)).resolves.toBe(1);
+      },
+    );
+  });
+
+  describe('worker output limits', () => {
+    test.each([
+      ['a prefix', 'docker: Scanner worker output exceeded 1024 bytes'],
+      ['a suffix', 'Scanner worker output exceeded 1024 bytes and more'],
+      ['a missing size', 'Scanner worker output exceeded  bytes'],
+    ])('passes a worker error with %s through unchanged', async (_label, message) => {
+      useConfiguration({ backend: 'docker' });
+      mockDockerRuntime.run.mockRejectedValueOnce(new Error(message));
+      await expect(scanImageForVulnerabilities({ image: 'img:test' })).resolves.toMatchObject({
+        error: message,
+      });
+
+      useConfiguration({ backend: 'docker', scanner: 'grype' });
+      mockDockerRuntime.run.mockRejectedValueOnce(new Error(message));
+      await expect(scanImageForVulnerabilities({ image: 'img:test' })).resolves.toMatchObject({
+        error: message,
+      });
+    });
+  });
+
+  describe('aborting', () => {
+    test('rejects a scan whose signal is already aborted without starting any work', async () => {
+      const controller = new AbortController();
+      controller.abort('cancelled with a string');
+
+      await expect(
+        scanImageForVulnerabilities({ image: 'img:test', signal: controller.signal }),
+      ).rejects.toMatchObject({ name: 'AbortError', message: 'Security scan aborted' });
+
+      expect(mockWarmTrivyDatabase).not.toHaveBeenCalled();
+      expect(mockHasValidCommandPath).not.toHaveBeenCalled();
+    });
+
+    test('fails a cosign verification whose signal is already aborted before the command starts', async () => {
+      const controller = new AbortController();
+      controller.abort('cancelled with a string');
+      const execFileMock = stubExecSuccess('{}');
+
+      const result = await verifyImageSignature({ image: 'img:test', signal: controller.signal });
+
+      expect(execFileMock).not.toHaveBeenCalled();
+      expect(result.status).toBe('error');
+      expect(result.error).toBe('Security scan aborted');
+    });
+
+    test('drops a stuck Trivy queue when it is reset', async () => {
+      const kill = vi.fn(() => true);
+      const controller = new AbortController();
+      childProcessControl.execFileImpl = () => ({ exitCode: null, kill });
+      const stuck = scanImageForVulnerabilities({
+        image: 'img:stuck',
+        signal: controller.signal,
+      }).catch(() => undefined);
+      await vi.waitFor(() => expect(mockHasValidCommandPath).toHaveBeenCalled());
+      await vi.waitFor(() => expect(kill).not.toHaveBeenCalled());
+
+      _resetTrivyQueueForTesting();
+      stubExecSuccess();
+      const outcome = await Promise.race([
+        scanImageForVulnerabilities({ image: 'img:next' }),
+        new Promise((resolve) => setTimeout(() => resolve('queue still blocked'), 500)),
+      ]);
+
+      expect(outcome).toMatchObject({ status: 'passed' });
+      controller.abort(new Error('test cleanup'));
+      await stuck;
+    });
+  });
+
+  describe('command lifecycle', () => {
+    test('starts no heartbeat when the command finished before execFile returned', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      try {
+        stubExecSuccess();
+
+        const result = await scanImageForVulnerabilities({ image: 'img:sync' });
+
+        expect(result.status).toBe('passed');
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(mockLogInfo).not.toHaveBeenCalledWith(expect.stringContaining('still scanning'));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test('reports a cosign verification cancelled mid-run with the default abort message', async () => {
+      const kill = vi.fn(() => true);
+      const execFileMock = vi.fn(() => ({ exitCode: null, kill }));
+      childProcessControl.execFileImpl = execFileMock;
+      const controller = new AbortController();
+
+      const verification = verifyImageSignature({ image: 'img:test', signal: controller.signal });
+      await vi.waitFor(() => expect(execFileMock).toHaveBeenCalled());
+      controller.abort('cancelled with a string');
+      const result = await verification;
+
+      expect(kill).toHaveBeenCalledWith('SIGTERM');
+      expect(result.status).toBe('error');
+      expect(result.error).toBe('Security scan aborted');
+    });
+
+    test('falls back to a generic message when a worker rejects with nothing usable', async () => {
+      useConfiguration({ backend: 'docker' });
+      mockDockerRuntime.run.mockRejectedValueOnce(null);
+
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result.status).toBe('error');
+      expect(result.error).toBe('Unknown security scan error');
+    });
+  });
+
+  describe('trivy report parsing', () => {
+    test('normalizes severities regardless of case and surrounding whitespace', async () => {
+      stubExecSuccess(
+        trivyOutput([
+          { VulnerabilityID: 'CVE-1', Severity: ' critical ' },
+          { VulnerabilityID: 'CVE-2', Severity: 'High' },
+          { VulnerabilityID: 'CVE-3', Severity: 'medium\n' },
+          { VulnerabilityID: 'CVE-4', Severity: 'low' },
+          { VulnerabilityID: 'CVE-5', Severity: 'catastrophic' },
+          { VulnerabilityID: 'CVE-6' },
+        ]),
+      );
+
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result.vulnerabilities.map((vulnerability) => vulnerability.severity)).toEqual([
+        'CRITICAL',
+        'HIGH',
+        'MEDIUM',
+        'LOW',
+        'UNKNOWN',
+        'UNKNOWN',
+      ]);
+      expect(result.summary).toEqual({ unknown: 2, low: 1, medium: 1, high: 1, critical: 1 });
+      expect(result.status).toBe('blocked');
+      expect(result.blockingCount).toBe(2);
+    });
+
+    test('records critical and high ids in sorted order', async () => {
+      stubExecSuccess(
+        trivyOutput([
+          { VulnerabilityID: 'CVE-2', Severity: 'CRITICAL' },
+          { VulnerabilityID: 'CVE-1', Severity: 'CRITICAL' },
+          { VulnerabilityID: 'CVE-9', Severity: 'HIGH' },
+          { VulnerabilityID: 'CVE-3', Severity: 'HIGH' },
+          { VulnerabilityID: 'CVE-5', Severity: 'LOW' },
+        ]),
+      );
+
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result.severityIds).toEqual({
+        critical: ['CVE-1', 'CVE-2'],
+        high: ['CVE-3', 'CVE-9'],
+      });
+    });
+
+    test('accepts output that is exactly as large as the configured limit', async () => {
+      const output = trivyOutput([{ VulnerabilityID: 'CVE-1', Severity: 'LOW' }]);
+      useConfiguration({
+        trivy: { ...createEnabledConfiguration().trivy, maxOutputBytes: Buffer.byteLength(output) },
+      });
+      stubExecSuccess(output);
+
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result.status).toBe('passed');
+      expect(result.vulnerabilities).toHaveLength(1);
+    });
+
+    test('tolerates null documents, results, vulnerabilities and missing fields', async () => {
+      stubExecSuccess('null');
+      await expect(scanImageForVulnerabilities({ image: 'img:test' })).resolves.toMatchObject({
+        status: 'passed',
+        vulnerabilities: [],
+      });
+
+      stubExecSuccess(
+        JSON.stringify({
+          Results: [null, { Target: '/app', Vulnerabilities: [null] }, { Vulnerabilities: null }],
+        }),
+      );
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result.status).toBe('passed');
+      expect(result.vulnerabilities).toEqual([
+        {
+          id: 'unknown-vulnerability',
+          target: '/app',
+          packageName: undefined,
+          installedVersion: undefined,
+          fixedVersion: undefined,
+          severity: 'UNKNOWN',
+          title: undefined,
+          primaryUrl: undefined,
+        },
+      ]);
+      expect(result.vulnerabilities[0]).not.toHaveProperty('scanners');
+    });
+
+    test('keeps every Trivy field on the stored vulnerability', async () => {
+      stubExecSuccess(
+        trivyOutput([
+          {
+            VulnerabilityID: 'CVE-1',
+            Severity: 'HIGH',
+            PkgName: 'openssl',
+            InstalledVersion: '3.0.0',
+            FixedVersion: '3.0.1',
+            Title: 'overflow',
+            PrimaryURL: 'https://avd.example/CVE-1',
+          },
+        ]),
+      );
+
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result.vulnerabilities).toEqual([
+        {
+          id: 'CVE-1',
+          target: '/app',
+          packageName: 'openssl',
+          installedVersion: '3.0.0',
+          fixedVersion: '3.0.1',
+          severity: 'HIGH',
+          title: 'overflow',
+          primaryUrl: 'https://avd.example/CVE-1',
+        },
+      ]);
+    });
+  });
+
+  describe('scan result decisions', () => {
+    test.each([
+      ['the scanner is disabled', { enabled: false, scanner: 'trivy' }],
+      ['the scanner is not recognised', { enabled: true, scanner: 'clair' }],
+      ['the scanner is disabled and not recognised', { enabled: false, scanner: 'clair' }],
+    ])('returns the misconfiguration error when %s', async (_label, overrides) => {
+      useConfiguration(overrides);
+      const execFileMock = stubExecSuccess();
+
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result).toMatchObject({
+        status: 'error',
+        error: 'Security scanner is disabled or misconfigured',
+        blockSeverities: ['CRITICAL', 'HIGH'],
+      });
+      expect(execFileMock).not.toHaveBeenCalled();
+    });
+
+    test('logs a finished scan at info level and a clean scan never at error level', async () => {
+      stubExecSuccess(
+        trivyOutput([
+          { VulnerabilityID: 'CVE-1', Severity: 'CRITICAL' },
+          { VulnerabilityID: 'CVE-2', Severity: 'LOW' },
+        ]),
+      );
+
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result.status).toBe('blocked');
+      expect(mockLogInfo).toHaveBeenCalledWith('Scan finished (2 vulnerabilities, 1 blocking)');
+      expect(mockLogError).not.toHaveBeenCalled();
+    });
+
+    test('does not log a failed scan as finished', async () => {
+      stubExecFailure({ code: '1' }, 'boom');
+
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result.error).toBe('Trivy command failed (exit=1): boom');
+      expect(mockLogError).toHaveBeenCalledWith(
+        'Security scan failed (Trivy command failed (exit=1): boom)',
+      );
+      expect(mockLogInfo).not.toHaveBeenCalledWith(expect.stringContaining('Scan finished'));
+    });
+
+    test('a single provider keeps its findings without provenance and without an error key', async () => {
+      stubExecSuccess(trivyOutput([{ VulnerabilityID: 'CVE-1', Severity: 'LOW' }]));
+
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result.status).toBe('passed');
+      expect(result.vulnerabilities[0]).not.toHaveProperty('scanners');
+      expect(result).not.toHaveProperty('error');
+    });
+
+    test('blocked findings win over a failed provider and a failed provider alone is an error', async () => {
+      useConfiguration({ scanner: 'both' });
+      childProcessControl.execFileImpl = (command, _args, _options, callback) => {
+        if (command === 'trivy') {
+          (callback as ExecCallback)(
+            Object.assign(new Error('failed'), { code: '1' }),
+            '',
+            'trivy exploded',
+          );
+        } else {
+          (callback as ExecCallback)(
+            Object.assign(new Error('failed'), { code: '2' }),
+            '',
+            'grype exploded',
+          );
+        }
+        return { exitCode: 1 };
+      };
+
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result.status).toBe('error');
+      expect(result.error).toBe(
+        'Trivy: Trivy command failed (exit=1): trivy exploded; Grype: Grype command failed (exit=2): grype exploded',
+      );
+    });
+
+    test('labels a failed Grype provider as Grype', async () => {
+      useConfiguration({ scanner: 'both' });
+      childProcessControl.execFileImpl = (command, _args, _options, callback) => {
+        if (command === 'trivy') {
+          (callback as ExecCallback)(null, emptyTrivyOutput, '');
+        } else {
+          (callback as ExecCallback)(
+            Object.assign(new Error('failed'), { code: '2' }),
+            '',
+            'grype exploded',
+          );
+        }
+        return { exitCode: 0 };
+      };
+
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result.status).toBe('error');
+      expect(result.error).toBe('Grype: Grype command failed (exit=2): grype exploded');
+    });
+  });
+
+  describe('merging both providers', () => {
+    const grypeMatch = (overrides: {
+      id?: string;
+      severity?: string;
+      path?: string;
+      name?: string;
+      version?: string;
+      versions?: string[];
+      description?: string;
+      dataSource?: string;
+    }) => ({
+      artifact: {
+        name: overrides.name ?? 'openssl',
+        version: overrides.version ?? '3.0.0',
+        locations: [{ path: overrides.path ?? '/lib' }],
+      },
+      vulnerability: {
+        id: overrides.id ?? 'CVE-1',
+        severity: overrides.severity ?? 'High',
+        ...(overrides.versions ? { fix: { versions: overrides.versions } } : {}),
+        ...(overrides.description ? { description: overrides.description } : {}),
+        ...(overrides.dataSource ? { dataSource: overrides.dataSource } : {}),
+      },
+    });
+
+    function runBoth(
+      trivyResults: Array<{ Target?: string; Vulnerabilities: Array<Record<string, unknown>> }>,
+      grypeMatches: Array<Record<string, unknown>>,
+    ) {
+      useConfiguration({ scanner: 'both' });
+      childProcessControl.execFileImpl = (command, _args, _options, callback) => {
+        (callback as ExecCallback)(
+          null,
+          command === 'trivy'
+            ? JSON.stringify({ Results: trivyResults })
+            : grypeOutput(grypeMatches),
+          '',
+        );
+        return { exitCode: 0 };
+      };
+      return scanImageForVulnerabilities({ image: 'img:test' });
+    }
+
+    const trivyBase = {
+      VulnerabilityID: 'CVE-1',
+      Severity: 'HIGH',
+      PkgName: 'openssl',
+      InstalledVersion: '3.0.0',
+    };
+
+    test('merges a finding that both providers report for the same package', async () => {
+      const result = await runBoth(
+        [{ Target: '/lib', Vulnerabilities: [trivyBase] }],
+        [grypeMatch({})],
+      );
+
+      expect(result.vulnerabilities).toHaveLength(1);
+      expect(result.vulnerabilities[0].scanners).toEqual(['grype', 'trivy']);
+    });
+
+    test.each([
+      ['target', { path: '/usr/lib' }],
+      ['package', { name: 'libssl' }],
+      ['installed version', { version: '3.0.1' }],
+    ])('keeps findings apart when only the %s differs', async (_label, overrides) => {
+      const result = await runBoth(
+        [{ Target: '/lib', Vulnerabilities: [trivyBase] }],
+        [grypeMatch(overrides)],
+      );
+
+      expect(result.vulnerabilities).toHaveLength(2);
+      expect(result.vulnerabilities.map((vulnerability) => vulnerability.scanners)).toEqual([
+        ['trivy'],
+        ['grype'],
+      ]);
+    });
+
+    test('does not let concatenated identity parts collide', async () => {
+      const result = await runBoth(
+        [
+          { Target: 'ab', Vulnerabilities: [{ VulnerabilityID: 'CVE-1', Severity: 'LOW' }] },
+          { Target: 'b', Vulnerabilities: [{ VulnerabilityID: 'CVE-1a', Severity: 'LOW' }] },
+        ],
+        [],
+      );
+
+      expect(result.vulnerabilities.map((vulnerability) => vulnerability.id)).toEqual([
+        'CVE-1',
+        'CVE-1a',
+      ]);
+    });
+
+    test('never lowers the severity of a duplicate', async () => {
+      const result = await runBoth(
+        [{ Target: '/lib', Vulnerabilities: [{ ...trivyBase, Severity: 'CRITICAL' }] }],
+        [grypeMatch({ severity: 'Low' })],
+      );
+
+      expect(result.vulnerabilities).toHaveLength(1);
+      expect(result.vulnerabilities[0].severity).toBe('CRITICAL');
+      expect(result.status).toBe('blocked');
+    });
+
+    test('fills missing fix, title and url from the second provider and keeps the first provider otherwise', async () => {
+      const filled = await runBoth(
+        [{ Target: '/lib', Vulnerabilities: [trivyBase] }],
+        [
+          grypeMatch({
+            versions: ['3.0.2'],
+            description: 'grype title',
+            dataSource: 'https://grype.example/CVE-1',
+          }),
+        ],
+      );
+
+      expect(filled.vulnerabilities[0]).toMatchObject({
+        fixedVersion: '3.0.2',
+        title: 'grype title',
+        primaryUrl: 'https://grype.example/CVE-1',
+      });
+
+      const kept = await runBoth(
+        [
+          {
+            Target: '/lib',
+            Vulnerabilities: [
+              {
+                ...trivyBase,
+                FixedVersion: '3.0.1',
+                Title: 'trivy title',
+                PrimaryURL: 'https://trivy.example/CVE-1',
+              },
+            ],
+          },
+        ],
+        [
+          grypeMatch({
+            versions: ['3.0.2'],
+            description: 'grype title',
+            dataSource: 'https://grype.example/CVE-1',
+          }),
+        ],
+      );
+
+      expect(kept.vulnerabilities[0]).toMatchObject({
+        fixedVersion: '3.0.1',
+        title: 'trivy title',
+        primaryUrl: 'https://trivy.example/CVE-1',
+      });
+    });
+  });
+
+  describe('trivy arguments', () => {
+    test('builds the exact vulnerability scan arguments', async () => {
+      const execFileMock = stubExecSuccess();
+
+      await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(execFileMock.mock.calls[0][0]).toBe('trivy');
+      expect(execFileMock.mock.calls[0][1]).toEqual([
+        'image',
+        '--quiet',
+        '--format',
+        'json',
+        '--timeout',
+        '120s',
+        '--scanners',
+        'vuln',
+        '--severity',
+        'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL',
+        'img:test',
+      ]);
+    });
+
+    test('builds the exact SBOM arguments without scan-only flags', async () => {
+      const execFileMock = stubExecSuccess(JSON.stringify({ bomFormat: 'CycloneDX' }));
+      useConfiguration({ sbom: { enabled: true, formats: ['spdx-json'], generator: 'trivy' } });
+
+      await generateImageSbom({ image: 'img:test' });
+
+      expect(execFileMock.mock.calls[0][1]).toEqual([
+        'image',
+        '--quiet',
+        '--format',
+        'spdx-json',
+        '--timeout',
+        '120s',
+        'img:test',
+      ]);
+    });
+
+    test('adds the server, image source, platform and extra arguments in order', async () => {
+      useConfiguration({
+        trivy: {
+          ...createEnabledConfiguration().trivy,
+          server: 'http://trivy:4954',
+          imageSrc: 'remote',
+          extraArgs: ['--skip-dirs', '/cache'],
+        },
+      });
+      const execFileMock = stubExecSuccess();
+
+      await scanImageForVulnerabilities({ image: 'img:test', platform: 'linux/arm64' });
+
+      expect(execFileMock.mock.calls[0][1].slice(10)).toEqual([
+        '--server',
+        'http://trivy:4954',
+        '--image-src',
+        'remote',
+        '--platform',
+        'linux/arm64',
+        '--skip-dirs',
+        '/cache',
+        'img:test',
+      ]);
+    });
+
+    test.each([[['--platform', 'linux/amd64']], [['--platform=linux/amd64']]])(
+      'keeps an operator platform %j instead of adding one',
+      async (extraArgs) => {
+        useConfiguration({ trivy: { ...createEnabledConfiguration().trivy, extraArgs } });
+        const execFileMock = stubExecSuccess();
+
+        await scanImageForVulnerabilities({ image: 'img:test', platform: 'linux/arm64' });
+
+        expect(execFileMock.mock.calls[0][1]).not.toContain('linux/arm64');
+        expect(execFileMock.mock.calls[0][1]).toEqual(expect.arrayContaining(extraArgs));
+      },
+    );
+
+    test.each(['--output', '--timeout', '--server', '--scanners', '--severity'])(
+      'rejects extra argument %s and its attached value form',
+      async (flag) => {
+        for (const argument of [flag, `${flag}=value`]) {
+          useConfiguration({
+            trivy: { ...createEnabledConfiguration().trivy, extraArgs: [argument] },
+          });
+
+          const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+          expect(result.status).toBe('error');
+          expect(result.error).toBe(`Trivy extra arguments cannot override ${flag}`);
+        }
+      },
+    );
+
+    test('rejects a short flag with a value attached even when the value ends in dashes', async () => {
+      useConfiguration({
+        trivy: { ...createEnabledConfiguration().trivy, extraArgs: ['-ftemplate--'] },
+      });
+
+      const result = await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(result.error).toBe('Trivy extra arguments cannot override -f');
+    });
+
+    test('runs a custom Trivy command for scans and SBOMs and names Trivy when an SBOM fails', async () => {
+      useConfiguration({
+        trivy: { ...createEnabledConfiguration().trivy, command: '/opt/tools/trivy' },
+        sbom: { enabled: true, formats: ['spdx-json'], generator: 'trivy' },
+      });
+      const execFileMock = stubExecSuccess();
+      await scanImageForVulnerabilities({ image: 'img:test' });
+      expect(execFileMock.mock.calls[0][0]).toBe('/opt/tools/trivy');
+
+      stubExecFailure({ code: '1' }, 'boom');
+      const sbom = await generateImageSbom({ image: 'img:test' });
+
+      expect(sbom.error).toBe('spdx-json: Trivy command failed (exit=1): boom');
+    });
+
+    test('rejects an invalid Trivy command path with a message naming the command', async () => {
+      useConfiguration({
+        trivy: { ...createEnabledConfiguration().trivy, command: '../bin/trivy' },
+      });
+      mockHasValidCommandPath.mockReturnValue(false);
+      const execFileMock = stubExecSuccess();
+
+      const scan = await scanImageForVulnerabilities({ image: 'img:test' });
+      const sbom = await generateImageSbom({ image: 'img:test' });
+
+      expect(scan.error).toBe(
+        'Trivy command "../bin/trivy" is invalid; use a command name or absolute path',
+      );
+      expect(sbom.error).toBe(
+        'spdx-json: Trivy command "../bin/trivy" is invalid; use a command name or absolute path',
+      );
+      expect(execFileMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('syft', () => {
+    const syftConfiguration = (syft: Record<string, unknown> = {}) => ({
+      sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' },
+      syft: { ...createEnabledConfiguration().syft, ...syft },
+    });
+
+    test('runs the configured command with the 50 MB buffer and exact arguments', async () => {
+      useConfiguration(syftConfiguration({ command: '/opt/tools/syft' }));
+      const execFileMock = stubExecSuccess(JSON.stringify({ spdxVersion: 'SPDX-2.3' }));
+
+      const result = await generateImageSbom({ image: 'img:test', platform: 'linux/arm64' });
+
+      expect(result.status).toBe('generated');
+      expect(execFileMock).toHaveBeenCalledWith(
+        '/opt/tools/syft',
+        ['registry:img:test', '--output', 'spdx-json', '--platform', 'linux/arm64'],
+        expect.objectContaining({ maxBuffer: 50 * 1024 * 1024, timeout: 120000 }),
+        expect.any(Function),
+      );
+    });
+
+    test.each([[['--platform', 'linux/amd64']], [['--platform=linux/amd64']]])(
+      'keeps an operator platform %j instead of adding one',
+      async (extraArgs) => {
+        useConfiguration(syftConfiguration({ extraArgs }));
+        const execFileMock = stubExecSuccess(JSON.stringify({}));
+
+        await generateImageSbom({ image: 'img:test', platform: 'linux/arm64' });
+
+        expect(execFileMock.mock.calls[0][1]).toEqual([
+          'registry:img:test',
+          '--output',
+          'spdx-json',
+          ...extraArgs,
+        ]);
+      },
+    );
+
+    test('passes unrelated extra arguments next to the platform', async () => {
+      useConfiguration(syftConfiguration({ extraArgs: ['--scope', 'all-layers'] }));
+      const execFileMock = stubExecSuccess(JSON.stringify({}));
+
+      await generateImageSbom({ image: 'img:test', platform: 'linux/arm64' });
+
+      expect(execFileMock.mock.calls[0][1]).toEqual([
+        'registry:img:test',
+        '--output',
+        'spdx-json',
+        '--platform',
+        'linux/arm64',
+        '--scope',
+        'all-layers',
+      ]);
+    });
+
+    test.each(['--output', '--file'])(
+      'rejects extra argument %s and its attached value form',
+      async (flag) => {
+        for (const argument of [flag, `${flag}=value`]) {
+          useConfiguration(syftConfiguration({ extraArgs: [argument] }));
+
+          const result = await generateImageSbom({ image: 'img:test' });
+
+          expect(result.error).toBe(`spdx-json: Syft extra arguments cannot override ${flag}`);
+        }
+      },
+    );
+
+    test('names Syft when the command fails and when the command path is invalid', async () => {
+      useConfiguration(syftConfiguration());
+      stubExecFailure({ code: '1' }, 'boom');
+      await expect(generateImageSbom({ image: 'img:test' })).resolves.toMatchObject({
+        error: 'spdx-json: Syft command failed (exit=1): boom',
+      });
+
+      useConfiguration(syftConfiguration({ command: '../bin/syft' }));
+      mockHasValidCommandPath.mockReturnValue(false);
+      const execFileMock = stubExecSuccess(JSON.stringify({}));
+      await expect(generateImageSbom({ image: 'img:test' })).resolves.toMatchObject({
+        error:
+          'spdx-json: Syft command "../bin/syft" is invalid; use a command name or absolute path',
+      });
+      expect(execFileMock).not.toHaveBeenCalled();
+    });
+
+    test('runs Syft in the worker with the 50 MB output limit', async () => {
+      useConfiguration({ ...syftConfiguration(), backend: 'docker' });
+      mockDockerRuntime.run.mockResolvedValueOnce(JSON.stringify({}));
+
+      await generateImageSbom({ image: 'img:test' });
+
+      expect(mockDockerRuntime.run).toHaveBeenCalledWith({
+        provider: 'syft',
+        args: ['registry:img:test', '--output', 'spdx-json'],
+        env: expect.any(Object),
+        timeoutMs: 120000,
+        maxOutputBytes: 50 * 1024 * 1024,
+        signal: undefined,
+      });
+    });
+  });
+
+  describe('worker assets', () => {
+    test('does not warm the Trivy or Grype worker image when it is ready', async () => {
+      useConfiguration({ backend: 'docker' });
+      await scanImageForVulnerabilities({ image: 'img:test' });
+      useConfiguration({ backend: 'docker', scanner: 'grype' });
+      mockDockerRuntime.run.mockResolvedValueOnce(grypeOutput([]));
+      await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(mockDockerRuntime.assets.warm).not.toHaveBeenCalled();
+    });
+
+    test('warns once per scan about the bundled Trivy removal only when Trivy falls back to the worker', async () => {
+      vi.stubEnv('PATH', '');
+      useConfiguration({
+        backend: 'auto',
+        trivy: { ...createEnabledConfiguration().trivy, commandExplicit: false },
+      });
+
+      await scanImageForVulnerabilities({ image: 'img:test' });
+
+      // One note from warming the worker image and one from running the scan in it.
+      expect(mockNoteBundledTrivyRemoval).toHaveBeenCalledTimes(2);
+
+      mockNoteBundledTrivyRemoval.mockClear();
+      useConfiguration({ backend: 'docker' });
+      await scanImageForVulnerabilities({ image: 'img:test' });
+
+      expect(mockNoteBundledTrivyRemoval).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('trivy database warm-up adapter', () => {
+    test('uses a ten minute deadline, a fifteen minute failure cooldown and a 512 KiB buffer', async () => {
+      const adapter = warmupFactoryControl.options;
+      expect(adapter?.timeoutMs).toBe(10 * 60 * 1000);
+      expect(adapter?.failureCooldownMs).toBe(15 * 60 * 1000);
+      const execFileMock = stubExecSuccess('');
+
+      await adapter?.run({ command: 'trivy', args: ['image'], timeoutMs: 600_000 });
+
+      expect(execFileMock).toHaveBeenCalledWith(
+        'trivy',
+        ['image'],
+        expect.objectContaining({ maxBuffer: 512 * 1024, timeout: 630_000 }),
+        expect.any(Function),
+      );
+    });
+
+    test('rejects an invalid command path naming the command', async () => {
+      mockHasValidCommandPath.mockReturnValueOnce(false);
+
+      await expect(
+        warmupFactoryControl.options?.run({ command: '../trivy', args: [], timeoutMs: 600_000 }),
+      ).rejects.toThrow('Trivy command "../trivy" is invalid; use a command name or absolute path');
+    });
+
+    test('logs a warm-up failure with its reason and falls back to a generic reason', () => {
+      warmupFactoryControl.options?.onFailure(new Error('registry unavailable'));
+      warmupFactoryControl.options?.onFailure(undefined);
+
+      expect(mockLogWarn).toHaveBeenNthCalledWith(
+        1,
+        "Trivy database warm-up failed (registry unavailable); the scan will continue with Trivy's normal database handling",
+      );
+      expect(mockLogWarn).toHaveBeenNthCalledWith(
+        2,
+        "Trivy database warm-up failed (Unknown Trivy database warm-up error); the scan will continue with Trivy's normal database handling",
+      );
+    });
+  });
+
+  describe('logger bindings', () => {
+    test('creates the heartbeat and warm-up loggers with their component names', () => {
+      expect(logChildCalls).toContainEqual([{ component: 'security.scan' }]);
+      expect(logChildCalls).toContainEqual([{ component: 'security.trivy-warmup' }]);
+    });
+
+    test('binds the scanner and image to the scan logger', async () => {
+      stubExecSuccess();
+
+      await scanImageForVulnerabilities({ image: 'img:scan' });
+
+      expect(logChildCalls).toContainEqual([
+        { component: 'security.scan', scanner: 'trivy', image: 'img:scan' },
+      ]);
+    });
+
+    test('binds the verifier and image to the signature logger', async () => {
+      stubExecSuccess('{}');
+
+      await verifyImageSignature({ image: 'img:signed' });
+
+      expect(logChildCalls).toContainEqual([
+        { component: 'security.signature', verifier: 'cosign', image: 'img:signed' },
+      ]);
+    });
+
+    test('binds the generator, image and formats to the SBOM logger', async () => {
+      useConfiguration({
+        sbom: { enabled: true, formats: ['spdx-json', 'cyclonedx-json'], generator: 'trivy' },
+      });
+      stubExecSuccess(JSON.stringify({}));
+
+      await generateImageSbom({ image: 'img:sbom' });
+
+      expect(logChildCalls).toContainEqual([
+        {
+          component: 'security.sbom',
+          generator: 'trivy',
+          image: 'img:sbom',
+          formats: 'spdx-json,cyclonedx-json',
+        },
+      ]);
+    });
+  });
+
+  describe('signature verification', () => {
+    test('logs the number of signatures on success and the failure class otherwise', async () => {
+      stubExecSuccess('[{"a":1},{"b":2}]');
+      const verified = await verifyImageSignature({ image: 'img:test' });
+      expect(verified).toMatchObject({ status: 'verified', signatures: 2 });
+      expect(mockLogInfo).toHaveBeenCalledWith('Signature verification passed (2 signatures)');
+
+      stubExecFailure({ code: '1' }, 'no matching signatures');
+      const unverified = await verifyImageSignature({ image: 'img:test' });
+      expect(unverified.status).toBe('unverified');
+      expect(mockLogWarn).toHaveBeenCalledWith(
+        'Signature verification unverified (Cosign command failed (exit=1): no matching signatures)',
+      );
+    });
+
+    test('counts only the JSON objects of line-delimited output', async () => {
+      stubExecSuccess('{"a":1}\n42\nnull\n"text"\n{"b":2}\n');
+
+      const result = await verifyImageSignature({ image: 'img:test' });
+
+      expect(result.signatures).toBe(2);
+    });
+  });
+
+  describe('SBOM generation results', () => {
+    test('requests only the formats that were asked for and falls back to the configured ones', async () => {
+      useConfiguration({
+        sbom: { enabled: true, formats: ['cyclonedx-json'], generator: 'trivy' },
+      });
+      stubExecSuccess(JSON.stringify({}));
+
+      const requested = await generateImageSbom({ image: 'img:test', formats: ['spdx-json'] });
+      const empty = await generateImageSbom({ image: 'img:test', formats: [] });
+      const unset = await generateImageSbom({ image: 'img:test' });
+
+      expect(requested.formats).toEqual(['spdx-json']);
+      expect(empty.formats).toEqual(['cyclonedx-json']);
+      expect(unset.formats).toEqual(['cyclonedx-json']);
+    });
+
+    test('uses an explicit Trivy generator even when Grype scans', async () => {
+      useConfiguration({
+        scanner: 'grype',
+        sbom: { enabled: true, formats: ['spdx-json'], generator: 'trivy' },
+      });
+      const execFileMock = stubExecSuccess(JSON.stringify({}));
+
+      const result = await generateImageSbom({ image: 'img:test' });
+
+      expect(result.generator).toBe('trivy');
+      expect(execFileMock.mock.calls[0][0]).toBe('trivy');
+    });
+
+    test('reports a full success without an error and logs each generated format', async () => {
+      useConfiguration({
+        sbom: { enabled: true, formats: ['spdx-json', 'cyclonedx-json'], generator: 'trivy' },
+      });
+      stubExecSuccess(JSON.stringify({}));
+
+      const result = await generateImageSbom({ image: 'img:test' });
+
+      expect(result.status).toBe('generated');
+      expect(result).not.toHaveProperty('error');
+      expect(mockLogInfo).toHaveBeenCalledWith(
+        'SBOM generation finished (spdx-json, cyclonedx-json)',
+      );
+      expect(mockLogWarn).not.toHaveBeenCalled();
+    });
+
+    test('joins every failed format when only some formats generate', async () => {
+      useConfiguration({
+        sbom: {
+          enabled: true,
+          formats: ['spdx-json', 'cyclonedx-json'],
+          generator: 'trivy',
+        },
+      });
+      let calls = 0;
+      childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+        calls += 1;
+        (callback as ExecCallback)(null, calls === 1 ? '{}' : 'not json', '');
+        return { exitCode: 0 };
+      };
+
+      const partial = await generateImageSbom({ image: 'img:test' });
+
+      expect(partial.status).toBe('generated');
+      expect(partial.formats).toEqual(['spdx-json']);
+      expect(partial.error).toMatch(/^cyclonedx-json: /);
+      expect(mockLogWarn).toHaveBeenCalledWith(
+        expect.stringMatching(/^SBOM generation partially failed \(cyclonedx-json: /),
+      );
+      expect(mockLogInfo).not.toHaveBeenCalledWith(
+        expect.stringContaining('SBOM generation finished'),
+      );
+
+      childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+        (callback as ExecCallback)(null, 'not json', '');
+        return { exitCode: 0 };
+      };
+      const failed = await generateImageSbom({ image: 'img:test' });
+
+      expect(failed.status).toBe('error');
+      expect(failed.error?.split('; ')).toEqual([
+        expect.stringMatching(/^spdx-json: /),
+        expect.stringMatching(/^cyclonedx-json: /),
+      ]);
+    });
+  });
+
+  describe('digest cache', () => {
+    const noTrivyDbUpdate = '2025-03-01T00:00:00Z';
+
+    async function dedupScan(
+      digest: string,
+      intervalMs = 3_600_000,
+      trivyDbUpdatedAt = noTrivyDbUpdate,
+    ) {
+      return scanImageWithDedup(
+        { image: 'registry.example.com/cache:test', digest, trivyDbUpdatedAt },
+        intervalMs,
+      );
+    }
+
+    test('holds an errored digest for exactly fifteen minutes and not past a database update', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+        const execFileMock = stubExecFailure({ code: '1' }, 'registry unavailable');
+        const first = await dedupScan('sha256:err');
+        expect(first.fromCache).toBe(false);
+        expect(execFileMock).toHaveBeenCalledTimes(1);
+
+        vi.setSystemTime(new Date('2026-01-01T00:01:00Z'));
+        await expect(dedupScan('sha256:err')).resolves.toMatchObject({ fromCache: true });
+
+        vi.setSystemTime(new Date('2026-01-01T00:14:59.999Z'));
+        await expect(dedupScan('sha256:err')).resolves.toMatchObject({ fromCache: true });
+        expect(execFileMock).toHaveBeenCalledTimes(1);
+
+        await expect(
+          dedupScan('sha256:err', 3_600_000, '2025-04-01T00:00:00Z'),
+        ).resolves.toMatchObject({ fromCache: false });
+        expect(execFileMock).toHaveBeenCalledTimes(2);
+
+        vi.setSystemTime(new Date('2026-01-01T00:29:59.999Z'));
+        await expect(dedupScan('sha256:err')).resolves.toMatchObject({ fromCache: false });
+        expect(execFileMock).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test('rescans once the retry floor has elapsed exactly', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+        const execFileMock = stubExecFailure({ code: '1' }, 'registry unavailable');
+        await dedupScan('sha256:floor');
+
+        vi.setSystemTime(new Date('2026-01-01T00:15:00Z'));
+        await expect(dedupScan('sha256:floor')).resolves.toMatchObject({ fromCache: false });
+        expect(execFileMock).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test('refreshes the position of a re-stored digest so the oldest entry is evicted first', () => {
+      const result = createMockScanResult();
+      for (let index = 0; index < DIGEST_SCAN_CACHE_MAX_ENTRIES; index += 1) {
+        updateDigestScanCache(`sha256:lru-${index}`, result, noTrivyDbUpdate);
+      }
+      updateDigestScanCache('sha256:lru-0', result, noTrivyDbUpdate);
+      updateDigestScanCache('sha256:lru-new', result, noTrivyDbUpdate);
+
+      expect(getDigestScanCacheSize()).toBe(DIGEST_SCAN_CACHE_MAX_ENTRIES);
+      stubExecSuccess();
+      return Promise.all([dedupScan('sha256:lru-0'), dedupScan('sha256:lru-1')]).then(
+        ([kept, evicted]) => {
+          expect(kept.fromCache).toBe(true);
+          expect(evicted.fromCache).toBe(false);
+        },
+      );
+    });
+
+    test('a cache hit protects that digest from eviction', async () => {
+      const result = createMockScanResult();
+      for (let index = 0; index < DIGEST_SCAN_CACHE_MAX_ENTRIES; index += 1) {
+        updateDigestScanCache(`sha256:hit-${index}`, result, noTrivyDbUpdate);
+      }
+      await expect(dedupScan('sha256:hit-0')).resolves.toMatchObject({ fromCache: true });
+      updateDigestScanCache('sha256:hit-new', result, noTrivyDbUpdate);
+      stubExecSuccess();
+
+      await expect(dedupScan('sha256:hit-0')).resolves.toMatchObject({ fromCache: true });
+      await expect(dedupScan('sha256:hit-1')).resolves.toMatchObject({ fromCache: false });
+    });
+
+    describe('a scan shared by several callers', () => {
+      let callbacks: ExecCallback[];
+
+      beforeEach(() => {
+        callbacks = [];
+        childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+          callbacks.push(callback as ExecCallback);
+          return { exitCode: null, kill: vi.fn(() => true) };
+        };
+      });
+
+      const transientFailure = () =>
+        Object.assign(new Error('command failed'), { code: 'ECONNRESET' });
+
+      test('is not retried when no caller asked for retries', async () => {
+        const first = dedupScan('sha256:shared');
+        await vi.waitFor(() => expect(callbacks).toHaveLength(1));
+        const second = dedupScan('sha256:shared');
+
+        callbacks[0](transientFailure(), '', 'reset');
+        const [firstResult, secondResult] = await Promise.all([first, second]);
+
+        expect(callbacks).toHaveLength(1);
+        expect(firstResult.scanResult.status).toBe('error');
+        expect(secondResult.scanResult).toEqual(firstResult.scanResult);
+      });
+
+      test('is retried once when a joining caller asks for retries', async () => {
+        const first = dedupScan('sha256:shared');
+        await vi.waitFor(() => expect(callbacks).toHaveLength(1));
+        const second = scanImageWithDedup(
+          { image: 'img:test', digest: 'sha256:shared', retryTransient: true },
+          3_600_000,
+        );
+
+        callbacks[0](transientFailure(), '', 'reset');
+        await vi.waitFor(() => expect(callbacks).toHaveLength(2));
+        callbacks[1](null, emptyTrivyOutput, '');
+        const [firstResult, secondResult] = await Promise.all([first, second]);
+
+        expect(firstResult.scanResult.status).toBe('passed');
+        expect(secondResult.scanResult.status).toBe('passed');
+      });
+    });
+
+    test('rejects an aborted waiter with the default abort error', async () => {
+      const kill = vi.fn(() => true);
+      childProcessControl.execFileImpl = () => ({ exitCode: null, kill });
+      const controller = new AbortController();
+      const waiting = scanImageWithDedup(
+        { image: 'img:test', digest: 'sha256:abort', signal: controller.signal },
+        3_600_000,
+      );
+      await vi.waitFor(() => expect(mockHasValidCommandPath).toHaveBeenCalled());
+
+      controller.abort('cancelled with a string');
+
+      await expect(waiting).rejects.toMatchObject({
+        name: 'AbortError',
+        message: 'Security scan aborted',
+      });
+    });
+
+    test('a finished scan of an abandoned digest does not drop the scan that replaced it', async () => {
+      const releases: Array<() => void> = [];
+      mockWarmTrivyDatabase.mockImplementation(
+        () =>
+          new Promise<string>((resolve) => {
+            releases.push(() => resolve('ready'));
+          }),
+      );
+      stubExecSuccess();
+      const controller = new AbortController();
+
+      const abandoned = scanImageWithDedup(
+        { image: 'img:test', digest: 'sha256:replaced', signal: controller.signal },
+        3_600_000,
+      );
+      abandoned.catch(() => undefined);
+      await vi.waitFor(() => expect(releases).toHaveLength(1));
+      controller.abort(new Error('caller left'));
+      await expect(abandoned).rejects.toThrow('caller left');
+
+      const replacement = scanImageWithDedup(
+        { image: 'img:test', digest: 'sha256:replaced' },
+        3_600_000,
+      );
+      await vi.waitFor(() => expect(releases).toHaveLength(2));
+
+      // The abandoned scan only notices its cancellation now, after the replacement started.
+      releases[0]();
+      await new Promise((resolve) => setImmediate(resolve));
+      const joiner = scanImageWithDedup(
+        { image: 'img:test', digest: 'sha256:replaced' },
+        3_600_000,
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(releases).toHaveLength(2);
+
+      releases[1]();
+      await expect(replacement).resolves.toMatchObject({ fromCache: false });
+      await expect(joiner).resolves.toMatchObject({ fromCache: false });
+    });
   });
 });

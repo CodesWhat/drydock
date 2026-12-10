@@ -370,3 +370,12 @@ describe('getBucketForUrl regex anchoring', () => {
     expect(bucket.burst).toBe(10);
   });
 });
+
+describe('getBucketForUrl memoization', () => {
+  test('shares one config per host, so distinct paths and signed query strings do not add cache entries', () => {
+    const first = getBucketForUrl('https://cdn.example.test/blobs/sha256:a?sig=1');
+    const second = getBucketForUrl('https://cdn.example.test/blobs/sha256:b?sig=2');
+    expect(second).toBe(first);
+    expect(first.key).toBe('cdn.example.test');
+  });
+});

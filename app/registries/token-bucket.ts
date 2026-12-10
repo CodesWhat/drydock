@@ -88,24 +88,27 @@ const HOST_CONFIGS: Array<{ pattern: RegExp; ratePerSec: number; burst: number }
 const DEFAULT_RATE_PER_SEC = 5;
 const DEFAULT_BURST = 10;
 
-/** Memoized BucketConfig by full URL string to avoid repeated URL allocations per tick. */
+/**
+ * Memoized BucketConfig by hostname. Keying by the full URL grew without bound, because every
+ * registry path (and every signed CDN redirect URL) is unique.
+ */
 const bucketConfigCache = new Map<string, BucketConfig>();
 
 /**
  * Map a full URL to its bucket config (key + rate limits).
- * Results are memoized by URL string — same URL always returns the same object instance.
+ * Results are memoized by hostname, so URLs on the same host share one object instance.
  */
 export function getBucketForUrl(url: string): BucketConfig {
-  const cached = bucketConfigCache.get(url);
-  if (cached) {
-    return cached;
-  }
-
   let hostname: string;
   try {
     hostname = new URL(url).hostname;
   } catch {
     hostname = url;
+  }
+
+  const cached = bucketConfigCache.get(hostname);
+  if (cached) {
+    return cached;
   }
 
   let config: BucketConfig | undefined;
@@ -120,6 +123,6 @@ export function getBucketForUrl(url: string): BucketConfig {
     config = { key: hostname, ratePerSec: DEFAULT_RATE_PER_SEC, burst: DEFAULT_BURST };
   }
 
-  bucketConfigCache.set(url, config);
+  bucketConfigCache.set(hostname, config);
   return config;
 }

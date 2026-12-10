@@ -158,6 +158,82 @@ describe('store/db/driver', () => {
     });
   });
 
+  describe('open failures', () => {
+    const asRoot = process.getuid?.() === 0;
+
+    test('names the path, the user and the fix when the folder is not writable', () => {
+      fs.chmodSync(storeDirectory, 0o555);
+      try {
+        if (asRoot) {
+          return;
+        }
+        let thrown: unknown;
+        try {
+          openDatabase(databasePath);
+        } catch (error) {
+          thrown = error;
+        }
+        expect(thrown).toBeInstanceOf(StoreError);
+        const error = thrown as StoreError;
+        expect(error.code).toBe('SQLITE_CANTOPEN');
+        expect(error.cause).toBeDefined();
+        expect(error.message).toContain(`open ${databasePath} as uid ${process.getuid?.()}`);
+        expect(error.message).toContain(`gid ${process.getgid?.()}`);
+        expect(error.message).toContain(`${storeDirectory} is not writable`);
+        expect(error.message).toContain('chown -R 1000:1000');
+      } finally {
+        fs.chmodSync(storeDirectory, 0o755);
+      }
+    });
+
+    test('says the folder is missing when it does not exist', () => {
+      const missing = path.join(storeDirectory, 'nope', 'dd.sqlite');
+      expect(() => openDatabase(missing)).toThrow(
+        expect.objectContaining({
+          code: 'SQLITE_CANTOPEN',
+          message: expect.stringContaining(`the folder ${path.dirname(missing)} doesn't exist`),
+        }),
+      );
+    });
+
+    test('does not claim the folder is unwritable when it is writable', () => {
+      // A directory sitting where the database file should be cannot be opened.
+      fs.mkdirSync(databasePath);
+      let message = '';
+      try {
+        openDatabase(databasePath);
+      } catch (error) {
+        message = (error as StoreError).message;
+        expect((error as StoreError).code).toBe('SQLITE_CANTOPEN');
+      }
+      expect(message).toContain(databasePath);
+      expect(message).toContain(`${storeDirectory} is writable`);
+      expect(message).not.toContain('is not writable');
+    });
+
+    test('still explains the failure where the platform has no getuid', () => {
+      const missing = path.join(storeDirectory, 'nope', 'dd.sqlite');
+      const getuid = vi.spyOn(process, 'getuid').mockReturnValue(undefined as never);
+      try {
+        expect(() => openDatabase(missing)).toThrow(/as an unknown user/);
+      } finally {
+        getuid.mockRestore();
+      }
+    });
+
+    test('leaves other open errors untouched', () => {
+      let thrown: unknown;
+      try {
+        openDatabase('bad\0path');
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(StoreError);
+      expect((thrown as StoreError).code).toBe('STORE_ERROR');
+      expect((thrown as StoreError).message).not.toContain("Drydock can't create or open");
+    });
+  });
+
   describe('applyJournalMode', () => {
     test('reports wal when the filesystem grants it', () => {
       expect(applyJournalMode(open(databasePath), databasePath)).toBe('wal');

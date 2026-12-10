@@ -108,4 +108,27 @@ describe('verifyRegistryWebhookSignature', () => {
       }),
     ).toStrictEqual({ valid: false, reason: 'missing-signature' });
   });
+
+  test('rejects a valid signature followed by one extra hex digit', () => {
+    const payload = Buffer.from('{"event":"push"}');
+    const secret = 'super-secret';
+    const signature = signPayload(payload, secret);
+
+    expect(
+      verifyRegistryWebhookSignature({ payload, secret, signature: `${signature}a` }),
+    ).toStrictEqual({ valid: false, reason: 'invalid-signature' });
+    expect(
+      verifyRegistryWebhookSignature({ payload, secret, signature: `sha256=${signature}0` }),
+    ).toStrictEqual({ valid: false, reason: 'invalid-signature' });
+  });
+
+  test('rejects a valid signature followed by a non-hex character', () => {
+    const payload = Buffer.from('{"event":"push"}');
+    const secret = 'super-secret';
+    const signature = signPayload(payload, secret);
+
+    expect(
+      verifyRegistryWebhookSignature({ payload, secret, signature: `${signature}g` }).valid,
+    ).toBe(false);
+  });
 });

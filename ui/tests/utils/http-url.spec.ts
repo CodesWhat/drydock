@@ -20,6 +20,13 @@ describe('isHttpUrl', () => {
     expect(isHttpUrl(value)).toBe(false);
   });
 
+  it.each(['\u00a0https://example.com/notes', '\u2003https://example.com'])(
+    'rejects Unicode whitespace the URL parser keeps (%j)',
+    (value) => {
+      expect(isHttpUrl(value)).toBe(false);
+    },
+  );
+
   it.each([undefined, null, 42, {}])('rejects the non-string %s', (value) => {
     expect(isHttpUrl(value)).toBe(false);
   });

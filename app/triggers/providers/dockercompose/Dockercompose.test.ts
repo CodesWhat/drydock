@@ -2591,23 +2591,18 @@ describe('Dockercompose Trigger', () => {
     ).toBe(false);
   });
 
-  test('withComposeFileLock should execute immediately when lock is already held by this process', async () => {
+  test('withComposeFileLock should execute immediately when the calling context already holds the lock', async () => {
     const filePath = '/opt/drydock/test/compose.yml';
-    trigger._composeFileLocksHeld.add(filePath);
     const operation = vi.fn().mockResolvedValue('ok');
+    vi.mocked(fs.writeFile).mockClear();
 
-    try {
-      const result = await trigger.withComposeFileLock(filePath, operation);
-      expect(result).toBe('ok');
-      expect(operation).toHaveBeenCalledWith(filePath);
-      expect(fs.writeFile).not.toHaveBeenCalledWith(
-        `${filePath}.drydock.lock`,
-        expect.any(String),
-        { flag: 'wx' },
-      );
-    } finally {
-      trigger._composeFileLocksHeld.delete(filePath);
-    }
+    const result = await trigger.withComposeFileLock(filePath, () =>
+      trigger.withComposeFileLock(filePath, operation),
+    );
+
+    expect(result).toBe('ok');
+    expect(operation).toHaveBeenCalledWith(filePath);
+    expect(fs.writeFile).toHaveBeenCalledTimes(1);
   });
 
   test('waitForComposeFileLockChange should return false when timeout is not positive', async () => {

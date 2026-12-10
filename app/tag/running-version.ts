@@ -55,7 +55,8 @@ function stripLeadingZeros(segment: string): string {
 
 /**
  * True when the candidate stays inside the running version's ceiling. A candidate
- * that cannot supply the segments the ceiling needs is rejected (fail safe).
+ * that cannot supply the segments the ceiling needs is rejected (fail safe), and
+ * so is a running version too short to carry them.
  */
 export function isWithinCeiling(
   ceiling: TagCeiling,
@@ -69,9 +70,11 @@ export function isWithinCeiling(
   const depth = ceiling === 'major' ? 1 : 2;
   for (let index = 0; index < depth; index += 1) {
     const candidateSegment = candidateShape.numericSegments[index];
+    const runningSegment = running.segments[index];
     if (
       candidateSegment === undefined ||
-      stripLeadingZeros(candidateSegment) !== stripLeadingZeros(running.segments[index])
+      runningSegment === undefined ||
+      stripLeadingZeros(candidateSegment) !== stripLeadingZeros(runningSegment)
     ) {
       return false;
     }

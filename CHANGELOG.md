@@ -8,6 +8,51 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.9] - 2026-12-10
+
+### Added
+
+- Notification templates document `container.image.softwareVersion` and `container.result.softwareVersion`, the OCI versions of the running and new image, so digest updates on floating tags can show `2.8.0 → 2.9.1` instead of digests ([#1901](https://github.com/CodesWhat/drydock/discussions/1901)).
+
+### Changed
+
+- The fuzz suite now runs on pull requests that change `app/**`, not only on main and the schedule. The scheduled and manually dispatched runs use a deeper profile of 10,000 runs per property, with a random seed. Every run logs `fuzz profile: numRuns=<n> seed=<seed>`, and a failed run's summary carries the exact `FUZZ_SEED=<seed> npx vitest run '.fuzz.test.ts'` command to reproduce it.
+
+### Fixed
+
+- Images whose registry serves config blobs through a redirect (GHCR, lscr.io and similar) now report their OCI version and creation date, so `container.result.softwareVersion` is no longer empty on their updates ([#1908](https://github.com/CodesWhat/drydock/issues/1908)). The redirect is followed once, over https, without registry credentials. The per-poll digest cache also keeps the version for a second container that shares the image.
+- The registry rate limiter caches its per-host settings by hostname instead of by full request URL, so memory no longer grows a little with every unique registry path checked.
+- A command action whose output goes past the 1 MiB buffer now fails with "Command execution failed (output limit exceeded)". Before, it failed with only a generic "Command execution failed".
+- A GAR registry configured with a bare value such as `DD_REGISTRY_GAR_X=something` now fails validation with a message naming `clientemail` and `privatekey`. Before, it was accepted and quietly fell back to anonymous access. An image with no registry URL now reports that instead of `Invalid URL`.
+- A Compose file inside a directory whose name starts with `..` (for example `/stacks/..foo/compose.yml`) is now mapped through its bind mount. Before, it was treated as escaping the mount and left unmapped.
+- A Docker watcher with an empty name now shows as Local in the dashboard server list, with the container counts of the local server, instead of a nameless row.
+- When an update succeeded and failed events arrive for the same operation before the toast shows, you now see only the failure. A late success can no longer hide it.
+- A tooltip whose text is cleared no longer leaves the old text behind as the hover title, and an element with its own `title` keeps it when the tooltip text changes.
+- A release note link with a non-breaking space or other Unicode whitespace before the URL is no longer shown as a link, since the browser would have read it as a relative path.
+- A corrupted saved container sort or filter setting no longer replaces the default sort and filters when preferences load. The bad value is dropped and the default stays.
+- Listeners on the event stream can no longer be removed by an old unsubscribe call that runs a second time, which could silence a newer listener using the same callback.
+- An agent named `constructor` or after another built-in object property no longer shows a garbage host in the container list. The host lookup only reads names the controller actually returned.
+- The audit log throttle no longer writes a duplicate entry for a failure it just recorded when more than 1,000 distinct failures are being tracked. A key audited again after its window now counts as the newest entry, so eviction drops a genuinely older one.
+- A Rocket.Chat notification missing `USER_ID` or `AUTH_TOKEN` now fails configuration with a clear validation error. Before, it passed validation and then crashed with a `TypeError` while registering.
+- Credential redaction now strips userinfo from protocol-relative URLs such as `//user:password@registry/path`. A registry URL written that way still worked, since Drydock prepends `https://`, but its credentials showed in API responses and the UI cache.
+- Error messages shown in the UI and notifications now fully redact Digest and AWS SigV4 authorization headers, credentials in URLs, and password or secret fields. Before, part of the credential could show.
+- Credential redaction now strips userinfo from a URL with leading whitespace when its host is one the URL parser rejects, such as `\n  http:user:password@094`. The textual fallback was anchored at the first character, so the password stayed in API responses and the UI cache.
+- `isWithinCeiling` no longer throws when the running version has fewer segments than the ceiling needs. It returns false.
+- Two updates to services in the same compose file no longer run their file edits at the same time. The second now waits for the first's lock instead of skipping it, so one update can't overwrite the other's change.
+- An update's in-progress display could linger after the update finished when the held operation was tracked by identity key and the container list only matched it by name. Reconciling now matches the same way as the rest of the hold logic.
+- A view could stop updating live after a component unsubscribed from an event twice, which dropped the live subscribers registered after it. Repeated unsubscribes are now ignored.
+- Icons that use gradients or clip paths render again. The sanitizer was lowercasing element names like `linearGradient`, which SVG doesn't recognize.
+- The icon sanitizer now drops `url()` references written with CSS escapes, such as `u\72l(...)`. They used to pass through and could load an outside resource.
+- When the store folder isn't writable, startup now says which path and which user instead of SQLite's bare "unable to open database file", and the image entrypoint stops early with the chown fix. Reported in #1870.
+- The watcher no longer fails a container's check when the registry lists a tag with a leading-zero fourth segment, such as `1.2.3.04`. The release-maturity lookup read a version segment that didn't exist and threw.
+- The release cut now pins the `org.opencontainers.image.revision` manifest annotation to the built source commit, the way it already did for the image label. The metadata step defaulted it to main's head on maintenance cuts. Shipped images weren't affected because the build never passed that annotation.
+- Registry webhook signature checks now reject a signature with extra or non-hex characters after a valid digest. Before, the decoder dropped them and the signature still matched. It wasn't a forgery, since the digest itself still had to be right.
+- `drydock config migrate` no longer reads the line after an empty `wud.trigger.include:` or `wud.trigger.include=` label as its value. The label keeps its empty value and the next line is left alone.
+- A container insert that fails validation no longer throws away the cached security scan result, the stashed update timestamps or the retained update policy for that container. They stay put, so the next valid insert still picks them up.
+- OIDC sign-in no longer lets an IdP email with nothing before the `@`, such as `@example.com`, through just because its domain is on `DD_AUTH_OIDC_<name>_ALLOWEDEMAILDOMAINS`.
+- A corrupt or hand-edited saved preferences entry with a string where a settings section belongs now falls back to the defaults for that section instead of breaking it.
+- A pre- or post-update hook that ignores its stop signal no longer stalls the update past its timeout. Drydock now stops the hook's whole process group and force-kills it after a short grace period. A hook killed by a signal now reports a failure instead of exit code 0.
+
 ## [1.9.0-rc.8] - 2026-12-08
 
 ### Changed
@@ -4331,7 +4376,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.8...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.9...HEAD
+[1.9.0-rc.9]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.8...v1.9.0-rc.9
 [1.9.0-rc.8]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.7...v1.9.0-rc.8
 [1.9.0-rc.7]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.6...v1.9.0-rc.7
 [1.9.0-rc.6]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.5...v1.9.0-rc.6

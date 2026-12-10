@@ -23,11 +23,18 @@ export function gitEnv(): NodeJS.ProcessEnv {
   }
   return {
     ...env,
-    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_COUNT: '4',
     GIT_CONFIG_KEY_0: 'gc.auto',
     GIT_CONFIG_VALUE_0: '0',
     GIT_CONFIG_KEY_1: 'protocol.version',
     GIT_CONFIG_VALUE_1: '2',
+    // git fetch/commit spawn a detached `git maintenance run --auto` that outlives the
+    // command and can touch .git/shallow while the next fixture command reads it
+    // ("shallow file has changed since we read it"). gc.auto=0 alone doesn't stop it.
+    GIT_CONFIG_KEY_2: 'maintenance.auto',
+    GIT_CONFIG_VALUE_2: 'false',
+    GIT_CONFIG_KEY_3: 'gc.autoDetach',
+    GIT_CONFIG_VALUE_3: 'false',
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_AUTHOR_NAME: 'Fixture',

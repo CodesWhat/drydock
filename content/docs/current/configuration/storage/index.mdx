@@ -5,7 +5,7 @@ description: "Persist drydock state by mounting /store as a volume."
 
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
-The SQLite storage and import behavior below first appears in v1.8.0-rc.1 and remains available in v1.9.0-rc.8 opt-in test builds. Stop Drydock and back up the complete store directory before upgrading. v1.7 and earlier releases persist their state in `dd.json`; do not apply the v1.8 downgrade procedure to an installation that has not been upgraded.
+The SQLite storage and import behavior below first appears in v1.8.0-rc.1 and remains available in v1.9.0-rc.9 opt-in test builds. Stop Drydock and back up the complete store directory before upgrading. v1.7 and earlier releases persist their state in `dd.json`; do not apply the v1.8 downgrade procedure to an installation that has not been upgraded.
 
 If you want the state to persist after the container removal, you need to mount `/store` as a volume.
 
@@ -59,7 +59,7 @@ The snapshot and downgrade check first shipped in v1.8.0-rc.6. Builds up to v1.8
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.8
+    image: codeswhat/drydock:1.9.0-rc.9
     ...
     volumes:
       - /path-on-my-host:/store
@@ -71,10 +71,24 @@ services:
 docker run \
   -v /path-on-my-host:/store \
   ...
-  codeswhat/drydock:1.9.0-rc.8
+  codeswhat/drydock:1.9.0-rc.9
 ```
 </Tab>
 </Tabs>
+
+## Troubleshooting
+
+### Startup fails with "unable to open database file"
+
+Drydock can't create or open the database in the store folder. The error names the file, the user and whether the folder is writable. The usual cause is a bind-mounted `/store` that the container user can't write to. By default Drydock runs as UID 1000 (`node`), so on the host:
+
+```bash
+chown -R 1000:1000 /path/to/your/store
+```
+
+The image entrypoint also checks the folder before starting the app and stops with the same fix.
+
+There's no `PUID` or `PGID` setting. To run as a different user, set `user: "<uid>:<gid>"` on the service in your compose file and make the store folder writable by that user. The privilege drop only happens when the container starts as root, so a non-root start skips it. A new named volume is owned by `node` with mode `0700`, so it needs a `chown` for a different user too. If you mount the Docker socket directly instead of using a socket proxy, that user also needs the socket's group, added with `group_add`.
 
 ## Downgrade Notes
 

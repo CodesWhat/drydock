@@ -249,3 +249,96 @@ test('fails closed for an opaque token when only JWKS is available', async () =>
     'cannot be verified',
   );
 });
+
+describe('verifyBearerBinding accepted algorithms', () => {
+  test.each([
+    ['RS384', 'RS384'],
+    ['RS512', 'RS512'],
+    ['PS256', 'PS256'],
+    ['PS384', 'PS384'],
+    ['PS512', 'PS512'],
+    ['ES256', 'ES256'],
+    ['ES384', 'ES384'],
+    ['ES512', 'ES512'],
+    ['EdDSA', 'EdDSA'],
+  ])('accepts a token signed with %s', async (alg) => {
+    const pair = await generateKeyPair(alg, { extractable: true });
+    const jwk = { ...(await exportJWK(pair.publicKey)), kid: 'k2', alg, use: 'sig' };
+    const keys = createLocalJWKSet({ keys: [jwk] });
+    const token = await new SignJWT({ aud: CLIENT_ID })
+      .setProtectedHeader({ alg, kid: 'k2' })
+      .setIssuer(ISSUER)
+      .setSubject('user-1')
+      .setExpirationTime('5m')
+      .sign(pair.privateKey);
+    await expect(verifyBearerBinding(token, { ...base, getKey: keys })).resolves.toEqual({
+      subject: 'user-1',
+    });
+  });
+});
+
+describe('verifyBearerBinding binding and introspection edges', () => {
+  const now = 1_800_000_000;
+  const tolerance = 30;
+  const introspecting = (claims: Record<string, unknown>) => ({
+    ...base,
+    introspect: vi.fn().mockResolvedValue({ active: true, client_id: CLIENT_ID, ...claims }),
+    nowSeconds: () => now,
+    clockToleranceSeconds: tolerance,
+  });
+
+  test('routes a five-segment encrypted token to introspection, not JWKS verification', async () => {
+    const header = Buffer.from(JSON.stringify({ alg: 'RSA-OAEP', enc: 'A128GCM' })).toString(
+      'base64url',
+    );
+    const token = `${header}.a.b.c.d`;
+    const introspect = vi.fn().mockResolvedValue({ active: true, client_id: CLIENT_ID });
+    await expect(
+      verifyBearerBinding(token, { ...base, getKey, introspect }),
+    ).resolves.toBeDefined();
+    expect(introspect).toHaveBeenCalledWith(token);
+  });
+
+  test.each([
+    ['absent', {}],
+    ['numeric', { aud: 42 }],
+  ])('a %s aud never matches a configured audience', async (_label, extra) => {
+    const token = await sign(extra);
+    await expect(
+      verifyBearerBinding(token, { ...base, audiences: ['Stryker was here'], getKey }),
+    ).rejects.toThrow('not issued for this client');
+  });
+
+  test('an empty subject reads as no subject', async () => {
+    await expect(verifyBearerBinding('opaque', introspecting({ sub: '' }))).resolves.toEqual({
+      subject: undefined,
+    });
+  });
+
+  test('rejects an expired introspection result against the real clock', async () => {
+    const introspect = vi.fn().mockResolvedValue({ active: true, client_id: CLIENT_ID, exp: 1000 });
+    await expect(verifyBearerBinding('opaque', { ...base, introspect })).rejects.toThrow('expired');
+  });
+
+  test('exp is expired exactly at exp plus tolerance and valid one second before', async () => {
+    const exp = now - tolerance;
+    await expect(verifyBearerBinding('opaque', introspecting({ exp }))).rejects.toThrow('expired');
+    await expect(
+      verifyBearerBinding('opaque', introspecting({ exp: exp + 1 })),
+    ).resolves.toBeDefined();
+  });
+
+  test('nbf is valid exactly at nbf minus tolerance and not yet valid one second earlier', async () => {
+    const nbf = now + tolerance;
+    await expect(verifyBearerBinding('opaque', introspecting({ nbf }))).resolves.toBeDefined();
+    await expect(verifyBearerBinding('opaque', introspecting({ nbf: nbf + 1 }))).rejects.toThrow(
+      'not yet valid',
+    );
+  });
+
+  test('a token whose nbf is in the past is valid', async () => {
+    await expect(
+      verifyBearerBinding('opaque', introspecting({ nbf: now - 3600 })),
+    ).resolves.toBeDefined();
+  });
+});

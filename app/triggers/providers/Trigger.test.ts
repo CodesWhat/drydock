@@ -3429,6 +3429,79 @@ test('renderSimpleBody should keep short releaseNotes body unchanged', () => {
   expect(renderedBody).toBe('short body');
 });
 
+const softwareVersionContainer = (overrides: Record<string, unknown> = {}) =>
+  ({
+    name: 'grafana',
+    displayName: 'Grafana',
+    image: { tag: { value: 'latest' }, softwareVersion: '2.8.0' },
+    result: { tag: 'latest', softwareVersion: '2.9.1' },
+    updateKind: { kind: 'digest', localValue: 'sha256:aaa', remoteValue: 'sha256:bbb' },
+    ...overrides,
+  }) as any;
+
+test('renderSimpleBody should expose image and result softwareVersion on a digest update', () => {
+  trigger.configuration.simplebody =
+    '${container.displayName}: ${container.image.softwareVersion} → ${container.result.softwareVersion}';
+
+  expect(trigger.renderSimpleBody(softwareVersionContainer())).toBe('Grafana: 2.8.0 → 2.9.1');
+});
+
+test('renderSimpleTitle should expose image and result softwareVersion', () => {
+  trigger.configuration.simpletitle =
+    '${container.name} ${container.image.softwareVersion} → ${container.result.softwareVersion}';
+
+  expect(trigger.renderSimpleTitle(softwareVersionContainer())).toBe('grafana 2.8.0 → 2.9.1');
+});
+
+test('renderBatchBody should expose softwareVersion for every container', () => {
+  trigger.configuration.simplebody =
+    '${container.name} ${container.image.softwareVersion} → ${container.result.softwareVersion}';
+
+  expect(
+    trigger.renderBatchBody([
+      softwareVersionContainer(),
+      softwareVersionContainer({
+        name: 'loki',
+        image: { tag: { value: 'latest' }, softwareVersion: '3.0.0' },
+        result: { tag: 'latest', softwareVersion: '3.1.0' },
+      }),
+    ]),
+  ).toBe('- grafana 2.8.0 → 2.9.1\n\n- loki 3.0.0 → 3.1.0\n');
+});
+
+test('renderSimpleBody should render empty softwareVersion without throwing', () => {
+  trigger.configuration.simplebody =
+    '[${container.image.softwareVersion}] [${container.result.softwareVersion}]';
+
+  expect(
+    trigger.renderSimpleBody(
+      softwareVersionContainer({
+        image: { tag: { value: 'latest' } },
+        result: { tag: 'latest' },
+      }),
+    ),
+  ).toBe('[] []');
+});
+
+test('renderSimpleBody should fall back with a ternary when softwareVersion is missing', () => {
+  trigger.configuration.simplebody =
+    '${container.result.softwareVersion ? container.result.softwareVersion : container.updateKind.remoteValue}';
+
+  expect(trigger.renderSimpleBody(softwareVersionContainer())).toBe('2.9.1');
+  expect(trigger.renderSimpleBody(softwareVersionContainer({ result: { tag: 'latest' } }))).toBe(
+    'sha256:bbb',
+  );
+});
+
+test('renderSimpleBody does not support || as a softwareVersion fallback', () => {
+  trigger.configuration.simplebody =
+    '${container.result.softwareVersion || container.updateKind.remoteValue}';
+
+  expect(
+    trigger.renderSimpleBody(softwareVersionContainer({ result: { tag: 'latest' } })),
+  ).not.toBe('sha256:bbb');
+});
+
 test('renderBatchTitle should replace placeholders when called', async () => {
   expect(
     trigger.renderBatchTitle([

@@ -39,7 +39,9 @@
  * INTEGER is read as a JavaScript number. Nothing in the schema exceeds 2^53
  * (the largest values stored are epoch milliseconds).
  */
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import logger from '../../log/index.js';
 
@@ -171,6 +173,41 @@ export function normalizeSqliteError(error: unknown): StoreError {
     return new StoreConstraintError(message, code, { cause: error });
   }
   return new StoreError(message, code, { cause: error });
+}
+
+const SQLITE_CANTOPEN_CODE = 'SQLITE_CANTOPEN';
+
+function describeProcessUser(): string {
+  const uid = process.getuid?.();
+  const gid = process.getgid?.();
+  return uid === undefined || gid === undefined ? 'an unknown user' : `uid ${uid} (gid ${gid})`;
+}
+
+/**
+ * SQLite reports every open failure as "unable to open database file", which
+ * names neither the file nor the user. The usual cause is a bind-mounted store
+ * folder the container user cannot write to, so say which path, which user and
+ * whether the folder is writable.
+ */
+function explainCantOpen(location: string, error: StoreError): StoreError {
+  const directory = path.dirname(location);
+  const user = describeProcessUser();
+  let detail: string;
+  if (!fs.existsSync(directory)) {
+    detail = `the folder ${directory} doesn't exist. Create it, or point DD_STORE_PATH at a folder that does.`;
+  } else {
+    try {
+      fs.accessSync(directory, fs.constants.W_OK);
+      detail = `${directory} is writable, so check that ${location} is a regular file and that the volume is mounted read-write.`;
+    } catch {
+      detail = `${directory} is not writable. Make the host folder mounted at ${directory} writable by that user, e.g. \`chown -R 1000:1000 <host path>\`.`;
+    }
+  }
+  return new StoreError(
+    `Drydock can't create or open ${location} as ${user}: ${detail}`,
+    SQLITE_CANTOPEN_CODE,
+    { cause: error },
+  );
 }
 
 function guard<T>(run: () => T): T {
@@ -331,17 +368,29 @@ export function applyOpenPragmas(db: Database, busyTimeoutMs: number, journalMod
 export function openDatabase(location: string, options: OpenDatabaseOptions = {}): Database {
   const readOnly = options.readOnly === true;
   const busyTimeoutMs = options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS;
-  const raw = guard(
-    () =>
-      new sqlite.DatabaseSync(location, {
-        open: true,
-        readOnly,
-        timeout: busyTimeoutMs,
-        allowExtension: false,
-        enableForeignKeyConstraints: true,
-        enableDoubleQuotedStringLiterals: false,
-      }),
-  );
+  let raw: DatabaseSync;
+  try {
+    raw = guard(
+      () =>
+        new sqlite.DatabaseSync(location, {
+          open: true,
+          readOnly,
+          timeout: busyTimeoutMs,
+          allowExtension: false,
+          enableForeignKeyConstraints: true,
+          enableDoubleQuotedStringLiterals: false,
+        }),
+    );
+  } catch (error: unknown) {
+    if (
+      error instanceof StoreError &&
+      error.code === SQLITE_CANTOPEN_CODE &&
+      location !== MEMORY_DATABASE_LOCATION
+    ) {
+      throw explainCantOpen(location, error);
+    }
+    throw error;
+  }
 
   const statementCache = new Map<string, Statement>();
   let savepointDepth = 0;

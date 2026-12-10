@@ -132,6 +132,8 @@ import {
   getBasicHeaderIdentity,
   hasBasicAuthorizationHeader,
   initializeLoginLockoutState,
+  rejectFailedHeaderAuthentication,
+  rejectFailedReauthentication,
   rejectFailedSecondFactor,
   rejectIfFactorLocked,
   rejectIfLockedOut,
@@ -3345,6 +3347,467 @@ describe('auth-lockout', () => {
       expect([...lockouts.keys()].filter((key) => key.startsWith('flood-')).length).toBeGreaterThan(
         0,
       );
+    });
+  });
+
+  describe('tuning, boundaries and lifecycle pinned', () => {
+    const T0 = Date.parse('2026-03-01T12:00:00.000Z');
+    const windowMs = testable_accountLockoutPolicy.windowMs;
+    const entry = (lockedUntil: number, lastAttemptAt: number, failedAttempts = 2) => ({
+      failedAttempts,
+      windowStartAt: lastAttemptAt,
+      lockedUntil,
+      lastAttemptAt,
+    });
+    const reqFrom = (ip: string, headers: Record<string, string> = {}, body: unknown = {}) =>
+      ({ ip, headers, body }) as any;
+
+    async function loadFreshLockoutModule(env: Record<string, string>) {
+      const saved = Object.keys(env).map((name) => [name, process.env[name]] as const);
+      Object.entries(env).forEach(([name, value]) => {
+        process.env[name] = value;
+      });
+      vi.resetModules();
+      try {
+        return await import('./auth-lockout.js');
+      } finally {
+        saved.forEach(([name, value]) => {
+          if (value === undefined) {
+            delete process.env[name];
+          } else {
+            process.env[name] = value;
+          }
+        });
+      }
+    }
+
+    describe('environment tuning is read from the documented variables', () => {
+      const env = {
+        DD_AUTH_LOCKOUT_WINDOW_MS: '1234',
+        DD_AUTH_LOCKOUT_DURATION_MS: '5678',
+        DD_AUTH_IP_LOCKOUT_MAX_ATTEMPTS: '2',
+        DD_AUTH_LOCKOUT_PRUNE_INTERVAL_MS: '2000',
+        DD_AUTH_MAX_CONCURRENT_LOGIN_ATTEMPTS: '3',
+        DD_AUTH_MAX_CONCURRENT_HEADER_ATTEMPTS: '1',
+      };
+
+      test('the account policy takes the shared window and duration', async () => {
+        const mod = await loadFreshLockoutModule(env);
+        expect(mod.testable_accountLockoutPolicy).toEqual({
+          maxAttempts: 5,
+          windowMs: 1234,
+          lockoutMs: 5678,
+        });
+      });
+
+      test('the account lock lasts the configured duration', async () => {
+        const mod = await loadFreshLockoutModule(env);
+        vi.useFakeTimers();
+        vi.setSystemTime(T0);
+        for (let i = 0; i < 4; i += 1) {
+          mod.rejectFailedSecondFactor(reqFrom(`198.51.100.${i}`), createResponse() as any, 'ann');
+        }
+        const res = createResponse();
+        mod.rejectFailedSecondFactor(reqFrom('198.51.100.9'), res as any, 'ann');
+        expect(mockSendErrorResponse).toHaveBeenLastCalledWith(
+          res,
+          423,
+          'Account temporarily locked due to repeated failed login attempts',
+        );
+        expect(res.setHeader).toHaveBeenCalledWith('Retry-After', '6');
+        mod.resetLoginLockoutStateForTests();
+      });
+
+      test('the account failure window is the configured one', async () => {
+        const mod = await loadFreshLockoutModule(env);
+        vi.useFakeTimers();
+        vi.setSystemTime(T0);
+        for (let i = 0; i < 4; i += 1) {
+          mod.rejectFailedSecondFactor(reqFrom(`198.51.100.${i}`), createResponse() as any, 'bea');
+        }
+        vi.setSystemTime(T0 + 2000);
+        const res = createResponse();
+        mod.rejectFailedSecondFactor(reqFrom('198.51.100.9'), res as any, 'bea');
+        expect(mockSendErrorResponse).toHaveBeenLastCalledWith(res, 401, 'Unauthorized');
+        mod.resetLoginLockoutStateForTests();
+      });
+
+      test('the IP lock uses its own threshold and the configured duration', async () => {
+        const mod = await loadFreshLockoutModule(env);
+        vi.useFakeTimers();
+        vi.setSystemTime(T0);
+        mod.rejectFailedSecondFactor(reqFrom('198.51.100.7'), createResponse() as any, 'cy');
+        const res = createResponse();
+        mod.rejectFailedSecondFactor(reqFrom('198.51.100.7'), res as any, 'di');
+        expect(mockSendErrorResponse).toHaveBeenLastCalledWith(
+          res,
+          423,
+          'Account temporarily locked due to repeated failed login attempts',
+        );
+        expect(res.setHeader).toHaveBeenCalledWith('Retry-After', '6');
+        mod.resetLoginLockoutStateForTests();
+      });
+
+      test('the IP failure window is the configured one', async () => {
+        const mod = await loadFreshLockoutModule(env);
+        vi.useFakeTimers();
+        vi.setSystemTime(T0);
+        mod.rejectFailedSecondFactor(reqFrom('198.51.100.8'), createResponse() as any, 'ed');
+        vi.setSystemTime(T0 + 2000);
+        const res = createResponse();
+        mod.rejectFailedSecondFactor(reqFrom('198.51.100.8'), res as any, 'flo');
+        expect(mockSendErrorResponse).toHaveBeenLastCalledWith(res, 401, 'Unauthorized');
+        mod.resetLoginLockoutStateForTests();
+      });
+
+      test('the maintenance sweep runs on the configured prune interval', async () => {
+        const mod = await loadFreshLockoutModule(env);
+        const intervalSpy = vi.spyOn(globalThis, 'setInterval');
+        try {
+          mod.initializeLoginLockoutState();
+          expect(intervalSpy).toHaveBeenCalledWith(expect.any(Function), 2000);
+        } finally {
+          mod.resetLoginLockoutStateForTests();
+          intervalSpy.mockRestore();
+        }
+      });
+
+      test('the concurrent login cap is the configured one', async () => {
+        const mod = await loadFreshLockoutModule(env);
+        const req = reqFrom('198.51.100.10');
+        const slots = [1, 2, 3].map(() =>
+          mod.acquireLoginAttemptSlot(req, createResponse() as any, 'gus'),
+        );
+        slots.forEach((slot) => {
+          expect(slot).toBeTypeOf('function');
+        });
+        expect(mod.acquireLoginAttemptSlot(req, createResponse() as any, 'gus')).toBeUndefined();
+        mod.resetLoginLockoutStateForTests();
+      });
+
+      test('the concurrent header cap is the configured one', async () => {
+        const mod = await loadFreshLockoutModule(env);
+        const req = reqFrom('198.51.100.11');
+        expect(mod.acquireHeaderAttemptSlot(req, createResponse() as any, 'hal')).toBeTypeOf(
+          'function',
+        );
+        expect(mod.acquireHeaderAttemptSlot(req, createResponse() as any, 'hal')).toBeUndefined();
+        mod.resetLoginLockoutStateForTests();
+      });
+    });
+
+    test('a first initialisation restores persisted locks', async () => {
+      const mod = await loadFreshLockoutModule({});
+      vi.useFakeTimers();
+      vi.setSystemTime(T0);
+      lockoutStateFiles.set(
+        LOCKOUT_STATE_PATH,
+        JSON.stringify({ account: { alice: entry(T0 + 600_000, T0, 5) }, ip: {} }),
+      );
+
+      mod.initializeLoginLockoutState();
+
+      expect(mod.rejectIfLockedOut(reqFrom('203.0.113.99'), createResponse() as any, 'alice')).toBe(
+        true,
+      );
+      mod.resetLoginLockoutStateForTests();
+    });
+
+    test('the lock gauges count only entries still locked at this instant', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(T0);
+      const entries = {
+        ending: entry(T0, T0),
+        unlocked: entry(0, T0),
+        active: entry(T0 + 1000, T0),
+      };
+      lockoutStateFiles.set(LOCKOUT_STATE_PATH, JSON.stringify({ account: entries, ip: entries }));
+
+      initializeLoginLockoutState();
+
+      expect(mockSetAuthAccountLockedTotal).toHaveBeenLastCalledWith(1);
+      expect(mockSetAuthIpLockedTotal).toHaveBeenLastCalledWith(1);
+    });
+
+    test('an account name is matched trimmed and case-insensitively', () => {
+      for (let i = 0; i < 5; i += 1) {
+        rejectFailedSecondFactor(reqFrom(`203.0.113.${100 + i}`), createResponse() as any, 'alice');
+      }
+
+      expect(
+        rejectIfLockedOut(reqFrom('203.0.113.150'), createResponse() as any, '  ALICE  '),
+      ).toBe(true);
+    });
+
+    test('a blank Authorization header defers to the body username and still reaches the chain', async () => {
+      makeAuthenticatorInvalidCredentials();
+      const req = reqFrom('203.0.113.151', { authorization: '   ' }, { username: 'bob' });
+
+      await authenticateLogin(req, createResponse() as any, vi.fn());
+
+      expect(mockAuthenticateRequest).toHaveBeenCalledTimes(1);
+      expect(mockRecordLoginAuditEvent).toHaveBeenCalledWith(
+        req,
+        'error',
+        'Authentication failed (invalid credentials)',
+        'bob',
+      );
+    });
+
+    test('a non-Basic Authorization header is refused without reaching the chain or leaking a slot', async () => {
+      for (const authorization of ['Bearer abc', 'Basic', 'Basicx abc']) {
+        const res = createResponse();
+        await authenticateLogin(reqFrom('203.0.113.152', { authorization }), res as any, vi.fn());
+        expect(mockSendErrorResponse).toHaveBeenLastCalledWith(res, 401, 'Unauthorized');
+      }
+      expect(mockAuthenticateRequest).not.toHaveBeenCalled();
+      expect(mockSendErrorResponse).not.toHaveBeenCalledWith(
+        expect.anything(),
+        429,
+        expect.anything(),
+      );
+    });
+
+    test.each(['Basic', 'basic', 'BASIC'])(
+      'a %s scheme header reaches the chain and logs in',
+      async (scheme) => {
+        const encoded = Buffer.from('alice:secret').toString('base64');
+        makeAuthenticatorSuccess('alice');
+        const next = vi.fn();
+
+        await authenticateLogin(
+          reqFrom('203.0.113.153', { authorization: `${scheme} ${encoded}` }),
+          createResponse() as any,
+          next,
+        );
+
+        expect(mockAuthenticateRequest).toHaveBeenCalledTimes(1);
+        expect(next).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    test('a header that only ends with the Basic scheme is refused without reaching the chain', async () => {
+      const res = createResponse();
+      const next = vi.fn();
+
+      await authenticateLogin(
+        reqFrom('203.0.113.154', { authorization: 'Bearer basic ' }),
+        res as any,
+        next,
+      );
+
+      expect(mockAuthenticateRequest).not.toHaveBeenCalled();
+      expect(next).not.toHaveBeenCalled();
+      expect(mockSendErrorResponse).toHaveBeenCalledWith(res, 401, 'Unauthorized');
+    });
+
+    test('hasBasicAuthorizationHeader is false without headers or without an Authorization header', () => {
+      expect(hasBasicAuthorizationHeader({} as any)).toBe(false);
+      expect(hasBasicAuthorizationHeader({ headers: {} } as any)).toBe(false);
+    });
+
+    test('a header with surrounding whitespace is still read as Basic', () => {
+      const encoded = Buffer.from('alice:secret').toString('base64');
+      const req = { headers: { authorization: `  Basic ${encoded}  ` } } as any;
+      expect(hasBasicAuthorizationHeader(req)).toBe(true);
+      expect(getBasicHeaderIdentity(req)).toBe('alice');
+    });
+
+    test('overflow pruning evicts an entry whose lock ends exactly now', () => {
+      const lockouts = new Map<string, ReturnType<typeof entry>>();
+      for (let i = 0; i < LOCKOUT_TRACKED_IDENTITIES_CAP_FOR_TESTS; i += 1) {
+        lockouts.set(`locked-${i}`, entry(T0 + 60_000, T0 - 1000 + i));
+      }
+      lockouts.set('ending', entry(T0, T0 - 5000));
+
+      testable_pruneLockoutEntries(lockouts, testable_accountLockoutPolicy, T0);
+
+      expect(lockouts.has('ending')).toBe(false);
+      expect(lockouts.size).toBe(LOCKOUT_TRACKED_IDENTITIES_CAP_FOR_TESTS);
+    });
+
+    test('an entry whose lock ends exactly now and whose window lapsed starts over', () => {
+      const lockouts = new Map([['stale', entry(T0, T0 - windowMs - 1, 4)]]);
+
+      const result = testable_registerFailedLoginAttempt(
+        lockouts,
+        testable_accountLockoutPolicy,
+        'stale',
+        T0,
+      );
+
+      expect(result).toBeUndefined();
+      expect(lockouts.get('stale')?.failedAttempts).toBe(1);
+    });
+
+    test('hitting the threshold on the instant a lock ends starts a new lockout episode', () => {
+      const lockouts = new Map([
+        ['edge', entry(T0, T0 - 1000, testable_accountLockoutPolicy.maxAttempts - 1)],
+      ]);
+      const onLockoutStart = vi.fn();
+
+      const result = testable_registerFailedLoginAttempt(
+        lockouts,
+        testable_accountLockoutPolicy,
+        'edge',
+        T0,
+        onLockoutStart,
+      );
+
+      expect(onLockoutStart).toHaveBeenCalledWith(testable_accountLockoutPolicy.maxAttempts);
+      expect(result).toBe(T0 + testable_accountLockoutPolicy.lockoutMs);
+    });
+
+    test('making room drops every expired unlocked entry, not just the oldest overflow', () => {
+      const lockouts = new Map([
+        ['expired-a', entry(0, T0 - windowMs - 2000)],
+        ['expired-b', entry(0, T0 - windowMs - 1000)],
+        ['live-1', entry(0, T0 - 3000)],
+        ['live-2', entry(0, T0 - 2000)],
+        ['live-3', entry(0, T0 - 1000)],
+      ]);
+
+      testable_makeTrackedIdentityCapacity(lockouts, testable_accountLockoutPolicy, T0);
+
+      expect([...lockouts.keys()].sort()).toEqual(['live-1', 'live-2', 'live-3']);
+    });
+
+    test('below the cap nothing is touched, even an expired entry', () => {
+      const lockouts = new Map([
+        ['expired', entry(0, T0 - windowMs - 1000)],
+        ['live', entry(0, T0 - 1000)],
+      ]);
+
+      testable_makeTrackedIdentityCapacity(lockouts, testable_accountLockoutPolicy, T0);
+
+      expect([...lockouts.keys()].sort()).toEqual(['expired', 'live']);
+    });
+
+    test('a lookup on the instant a lock ends forgets the lapsed entry and persists', async () => {
+      const mod = await loadFreshLockoutModule({
+        DD_AUTH_LOCKOUT_WINDOW_MS: '1000',
+        DD_AUTH_LOCKOUT_DURATION_MS: '5000',
+        DD_AUTH_ACCOUNT_LOCKOUT_MAX_ATTEMPTS: '2',
+      });
+      vi.useFakeTimers();
+      vi.setSystemTime(T0);
+      mod.rejectFailedSecondFactor(reqFrom('203.0.113.160'), createResponse() as any, 'carol');
+      mod.rejectFailedSecondFactor(reqFrom('203.0.113.161'), createResponse() as any, 'carol');
+      vi.advanceTimersByTime(5000);
+      expect(JSON.parse(lockoutStateFiles.get(LOCKOUT_STATE_PATH) ?? '{}').account).toHaveProperty(
+        'carol',
+      );
+
+      expect(
+        mod.rejectIfLockedOut(reqFrom('203.0.113.162'), createResponse() as any, 'carol'),
+      ).toBe(false);
+      vi.advanceTimersByTime(250);
+
+      expect(JSON.parse(lockoutStateFiles.get(LOCKOUT_STATE_PATH) ?? '{}').account).toEqual({});
+      mod.resetLoginLockoutStateForTests();
+    });
+
+    test('the account lockout threshold comes from DD_AUTH_ACCOUNT_LOCKOUT_MAX_ATTEMPTS', async () => {
+      const mod = await loadFreshLockoutModule({
+        DD_AUTH_LOCKOUT_WINDOW_MS: '60000',
+        DD_AUTH_LOCKOUT_DURATION_MS: '60000',
+        DD_AUTH_ACCOUNT_LOCKOUT_MAX_ATTEMPTS: '2',
+      });
+      vi.useFakeTimers();
+      vi.setSystemTime(T0);
+      mod.rejectFailedSecondFactor(reqFrom('203.0.113.163'), createResponse() as any, 'erin');
+      expect(mod.rejectIfLockedOut(reqFrom('203.0.113.164'), createResponse() as any, 'erin')).toBe(
+        false,
+      );
+
+      mod.rejectFailedSecondFactor(reqFrom('203.0.113.165'), createResponse() as any, 'erin');
+
+      expect(mod.rejectIfLockedOut(reqFrom('203.0.113.166'), createResponse() as any, 'erin')).toBe(
+        true,
+      );
+      mod.resetLoginLockoutStateForTests();
+    });
+
+    test('a persisted factor lock that has just lapsed does not lock', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(T0);
+      mockRecordFactorFailure.mockReturnValue({ failures: 1, lockedUntil: T0 });
+      const res = createResponse();
+
+      rejectFailedSecondFactor(reqFrom('203.0.113.170'), res as any, 'dave', 'subject-dave');
+
+      expect(mockSendErrorResponse).toHaveBeenCalledWith(res, 401, 'Unauthorized');
+    });
+
+    test('a failed reauthentication without a subject skips the persisted budget and answers 403', () => {
+      const req = reqFrom('203.0.113.171');
+      const res = createResponse();
+
+      rejectFailedReauthentication(req, res as any, 'alice');
+
+      expect(mockRecordFactorFailure).not.toHaveBeenCalled();
+      expect(mockRecordLoginAuditEvent).toHaveBeenCalledWith(
+        req,
+        'error',
+        'Authentication failed (invalid reauthentication)',
+        'alice',
+      );
+      expect(mockSendErrorResponse).toHaveBeenCalledWith(res, 403, 'Reauthentication failed');
+    });
+
+    test('a failed reauthentication with a subject counts against its persisted budget', () => {
+      rejectFailedReauthentication(
+        reqFrom('203.0.113.172'),
+        createResponse() as any,
+        'alice',
+        'subject-alice',
+      );
+
+      expect(mockRecordFactorFailure).toHaveBeenCalledWith(
+        expect.objectContaining({ subjectId: 'subject-alice', username: 'alice' }),
+      );
+    });
+
+    test('a failed header authentication audits the invalid credentials and hands off to the caller', () => {
+      const encoded = Buffer.from('alice:wrong').toString('base64');
+      const req = reqFrom('203.0.113.173', { authorization: `Basic ${encoded}` });
+      const res = createResponse();
+      const sendFailure = vi.fn();
+
+      rejectFailedHeaderAuthentication(req, res as any, sendFailure);
+
+      expect(mockRecordLoginAuditEvent).toHaveBeenCalledWith(
+        req,
+        'error',
+        'Authentication failed (invalid credentials)',
+        'alice',
+      );
+      expect(sendFailure).toHaveBeenCalledWith(res);
+    });
+
+    test('reset clears the maintenance and persist timers only when they exist', () => {
+      const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+      const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+      try {
+        resetLoginLockoutStateForTests();
+        expect(clearIntervalSpy).not.toHaveBeenCalledWith(undefined);
+        expect(clearTimeoutSpy).not.toHaveBeenCalledWith(undefined);
+
+        initializeLoginLockoutState();
+        rejectFailedSecondFactor(reqFrom('203.0.113.174'), createResponse() as any, 'erin');
+        resetLoginLockoutStateForTests();
+
+        expect(clearIntervalSpy).toHaveBeenCalledWith(expect.anything());
+        expect(clearTimeoutSpy).toHaveBeenCalledWith(expect.anything());
+        clearIntervalSpy.mockClear();
+        clearTimeoutSpy.mockClear();
+        resetLoginLockoutStateForTests();
+        expect(clearIntervalSpy).not.toHaveBeenCalledWith(undefined);
+        expect(clearTimeoutSpy).not.toHaveBeenCalledWith(undefined);
+      } finally {
+        clearIntervalSpy.mockRestore();
+        clearTimeoutSpy.mockRestore();
+      }
     });
   });
 });

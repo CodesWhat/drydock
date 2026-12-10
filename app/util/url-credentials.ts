@@ -14,7 +14,8 @@ const URL_USERINFO_PATTERN = /^([a-z][a-z0-9+.-]*:[/\\]*)[^/\\?#]*@/i;
  * Values that already start with an http(s) scheme are covered by the parsed check. `mailto:` is
  * the one opaque scheme where `name@host` is an address rather than credentials.
  */
-const SCHEMELESS_USERINFO_PATTERN = /^(\s*)[^/\\?#]*@/;
+// Leading slashes are kept with the prefix: `//user:pw@host` is protocol-relative userinfo.
+const SCHEMELESS_USERINFO_PATTERN = /^(\s*[/\\]*)[^/\\?#]*@/;
 const HTTP_SCHEME_PATTERN = /^\s*(?:https?:|mailto:)/i;
 
 function hasSchemelessUserinfo(value: string): boolean {
@@ -36,7 +37,8 @@ function hasParsedUserinfo(value: string): boolean {
     return parsed.username.length > 0 || parsed.password.length > 0;
   } catch {
     // Not parseable as an absolute URL: fall back to the textual form.
-    return URL_USERINFO_PATTERN.test(value);
+    // The URL parser skips leading whitespace, so the anchored pattern has to as well.
+    return URL_USERINFO_PATTERN.test(value.trimStart());
   }
 }
 
@@ -55,6 +57,11 @@ export function stripUrlCredentials(value: string): string {
   const stripped = value.replace(URL_USERINFO_PATTERN, '$1');
   if (!hasUrlCredentials(stripped)) {
     return stripped;
+  }
+  const trimmed = value.trimStart();
+  const strippedTrimmed = trimmed.replace(URL_USERINFO_PATTERN, '$1');
+  if (strippedTrimmed !== trimmed && !hasUrlCredentials(strippedTrimmed)) {
+    return strippedTrimmed;
   }
   // The parser found userinfo the textual form missed (e.g. leading whitespace it ignores).
   // Reaching here means `value` parsed, so clear it on the parsed URL instead.

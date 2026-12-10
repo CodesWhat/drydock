@@ -83,8 +83,9 @@ export function enforceOidcAccessPolicy(
       throw new OidcAccessDeniedError('email is not verified');
     }
     const at = email.lastIndexOf('@');
-    const domain = at >= 0 ? email.slice(at + 1) : '';
-    if (!emails.includes(email) && !(domain !== '' && domains.includes(domain))) {
+    // An address with nothing before the @ names no mailbox, so no entry admits it.
+    const domain = at > 0 ? email.slice(at + 1) : '';
+    if (at <= 0 || (!emails.includes(email) && !(domain !== '' && domains.includes(domain)))) {
       throw new OidcAccessDeniedError('email is not on the allowlist');
     }
   }
