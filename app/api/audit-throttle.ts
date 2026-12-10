@@ -67,6 +67,8 @@ export function shouldAuditWithinWindow(key: string, now: number = Date.now()): 
   if (last !== undefined && now - last < AUDIT_WINDOW_MS) {
     return false;
   }
+  // Re-insert so a re-audited key moves to the newest end of the eviction order.
+  lastAuditedAt.delete(key);
   if (lastAuditedAt.size >= MAX_TRACKED_KEYS) {
     for (const [trackedKey, at] of lastAuditedAt) {
       if (now - at >= AUDIT_WINDOW_MS) {
