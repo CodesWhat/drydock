@@ -8,6 +8,7 @@ import { describe, test } from 'node:test';
 import {
   convertZapJsonToSarif,
   IGNORED_ZAP_PLUGIN_IDS,
+  parseIgnoreRules,
   stripMarkup,
 } from './zap-json-to-sarif.mjs';
 
@@ -414,5 +415,108 @@ describe('zap-json-to-sarif', () => {
 
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Usage: zap-json-to-sarif\.mjs/);
+  });
+
+  describe('--ignore-rules', () => {
+    const rules = [
+      '# comment',
+      '',
+      '10015\tIGNORE\tcached by design',
+      '10055\tIGNORE\tCSP. Stays visible in code scanning (not in the set).',
+      '10020\tWARN\tkeep',
+      'garbage-line-without-tabs',
+      '\tIGNORE\tno id',
+      '90022\tignore\tlowercase action',
+    ].join('\n');
+
+    test('parses IGNORE rows, skips comments, blanks, malformed and keep-visible rows', () => {
+      assert.deepEqual([...parseIgnoreRules(rules)].sort(), ['10015', '90022']);
+    });
+
+    test('drops plugins the rules file ignores and keeps the rest', () => {
+      const report = {
+        site: [
+          {
+            '@name': 'http://localhost',
+            alerts: [
+              { pluginid: '10015', alertRef: '10015', riskcode: '1' },
+              { pluginid: '90022', alertRef: '90022-1', riskcode: '1' },
+              { pluginid: '10055', alertRef: '10055-1', riskcode: '1' },
+              { pluginid: '10020', alertRef: '10020-1', riskcode: '2' },
+              { pluginid: '10049', alertRef: '10049-1', riskcode: '0' },
+            ],
+          },
+        ],
+      };
+      const sarif = convertZapJsonToSarif(report, { ignoredPluginIds: parseIgnoreRules(rules) });
+      assert.deepEqual(sarif.runs[0].results.map((r) => r.ruleId).sort(), ['10020-1', '10055-1']);
+    });
+
+    test('without the option behavior is unchanged', () => {
+      const report = {
+        site: [{ alerts: [{ pluginid: '10015', alertRef: '10015', riskcode: '1' }] }],
+      };
+      assert.equal(convertZapJsonToSarif(report).runs[0].results.length, 1);
+    });
+
+    test('CLI applies the rules file and fails loudly when it is missing', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'zap-sarif-'));
+      try {
+        const input = join(dir, 'in.json');
+        const output = join(dir, 'out.sarif');
+        const rulesPath = join(dir, 'rules.tsv');
+        writeFileSync(
+          input,
+          JSON.stringify({
+            site: [
+              {
+                alerts: [
+                  { pluginid: '10015', alertRef: '10015', riskcode: '1' },
+                  { pluginid: '10020', alertRef: '10020-1', riskcode: '2' },
+                ],
+              },
+            ],
+          }),
+        );
+        writeFileSync(rulesPath, rules);
+        const script = new URL('./zap-json-to-sarif.mjs', import.meta.url).pathname;
+
+        execFileSync('node', [
+          script,
+          `--input=${input}`,
+          `--output=${output}`,
+          `--ignore-rules=${rulesPath}`,
+        ]);
+        const kept = JSON.parse(readFileSync(output, 'utf8')).runs[0].results;
+        assert.deepEqual(
+          kept.map((r) => r.ruleId),
+          ['10020-1'],
+        );
+
+        execFileSync('node', [
+          script,
+          `--input=${input}`,
+          `--output=${output}`,
+          '--ignore-rules',
+          rulesPath,
+        ]);
+        assert.equal(JSON.parse(readFileSync(output, 'utf8')).runs[0].results.length, 1);
+
+        const missing = spawnSync(
+          'node',
+          [
+            script,
+            `--input=${input}`,
+            `--output=${output}`,
+            `--ignore-rules=${join(dir, 'nope.tsv')}`,
+          ],
+          { encoding: 'utf8' },
+        );
+        assert.equal(missing.status, 1);
+        assert.match(missing.stderr, /Cannot read --ignore-rules file/);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 });
