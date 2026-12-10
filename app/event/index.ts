@@ -261,6 +261,8 @@ export interface ContainerStateAlertEventPayload {
   restartCount?: number;
   /** Restart loop only: window length in seconds. */
   windowSeconds?: number;
+  /** An agent replayed the underlying event after a reconnect; `reason` says so. */
+  replayed?: boolean;
 }
 
 export interface AuthAbuseEventPayload {

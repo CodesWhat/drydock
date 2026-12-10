@@ -28,6 +28,7 @@ import {
 } from './AgentResponseTooLargeError.js';
 import { EdgeKeyRotationController } from './edge-key-rotation.js';
 import { addAgent, getAgent, removeAgent } from './index.js';
+import { CAPABILITY_EVENT_REPLAY } from './portwing-container-events.js';
 import {
   CAPABILITY_CANCEL,
   CAPABILITY_REQUEST_TIMEOUT,
@@ -236,6 +237,7 @@ export class EdgeAgentAdapter {
   readonly supportsRequestTimeout: boolean;
   readonly supportsCancel: boolean;
   readonly supportsUpdateDigest: boolean;
+  readonly supportsEventReplay: boolean;
   private uploadingBytes = 0;
   private readonly client: AgentClient;
   private readonly ws: WebSocketLike;
@@ -288,6 +290,7 @@ export class EdgeAgentAdapter {
       options.capabilities?.includes(CAPABILITY_REQUEST_TIMEOUT) ?? false;
     this.supportsCancel = options.capabilities?.includes(CAPABILITY_CANCEL) ?? false;
     this.supportsUpdateDigest = options.capabilities?.includes(CAPABILITY_UPDATE_DIGEST) ?? false;
+    this.supportsEventReplay = options.capabilities?.includes(CAPABILITY_EVENT_REPLAY) ?? false;
     this.client = client;
     this.ws = ws;
     this.agentName = client.name;

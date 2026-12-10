@@ -5054,6 +5054,61 @@ describe('AgentClient', () => {
         );
       });
 
+      describe('event-replay', () => {
+        const NOW = 1_700_000_000_000;
+        const die = (ms: number, extra: Record<string, unknown> = {}) => ({
+          containerId: 'c1',
+          name: 'nginx',
+          action: 'die',
+          exitCode: 3,
+          timeNano: `${ms}000000`,
+          dedupeKey: `c1:${ms}000000:die`,
+          ...extra,
+        });
+
+        beforeEach(() => {
+          vi.setSystemTime(NOW);
+        });
+
+        test('a standard agent that advertised event-replay dedupes and marks catch-up events', async () => {
+          await client.handleEvent('dd:ack', { version: '1.0.0', capabilities: ['event-replay'] });
+          await client.handleEvent('dd:container-event', die(NOW - 60_000, { replayed: true }));
+          await client.handleEvent('dd:container-event', die(NOW - 60_000, { replayed: true }));
+          await vi.advanceTimersByTimeAsync(2000);
+          expect(event.emitContainerStateAlert).toHaveBeenCalledTimes(1);
+          expect(event.emitContainerStateAlert).toHaveBeenCalledWith(
+            expect.objectContaining({ replayed: true }),
+          );
+        });
+
+        test('an edge agent that advertised event-replay in its hello is capable', async () => {
+          client.edgeAdapter = { supportsEventReplay: true } as never;
+          await client.handleEvent('dd:container-event', die(NOW - 60_000));
+          await vi.advanceTimersByTimeAsync(2000);
+          await client.handleEvent('dd:container-event', die(NOW - 60_000));
+          await vi.advanceTimersByTimeAsync(2000);
+          expect(event.emitContainerStateAlert).toHaveBeenCalledTimes(1);
+        });
+
+        test('an agent that did not advertise event-replay is not deduped', async () => {
+          await client.handleEvent('dd:container-event', die(NOW - 60_000));
+          await vi.advanceTimersByTimeAsync(2000);
+          await client.handleEvent('dd:container-event', die(NOW - 60_000));
+          await vi.advanceTimersByTimeAsync(2000);
+          expect(event.emitContainerStateAlert).toHaveBeenCalledTimes(2);
+        });
+
+        test('the negotiated capability is replaced by the next ack', async () => {
+          await client.handleEvent('dd:ack', { version: '1.0.0', capabilities: ['event-replay'] });
+          await client.handleEvent('dd:ack', { version: '1.0.0', capabilities: [] });
+          await client.handleEvent('dd:container-event', die(NOW - 60_000));
+          await vi.advanceTimersByTimeAsync(2000);
+          await client.handleEvent('dd:container-event', die(NOW - 60_000));
+          await vi.advanceTimersByTimeAsync(2000);
+          expect(event.emitContainerStateAlert).toHaveBeenCalledTimes(2);
+        });
+      });
+
       test('should drop pending events when the client stops', async () => {
         await client.handleEvent('dd:container-event', {
           containerId: 'c1',

@@ -270,6 +270,130 @@ describe('ContainerStateAlertTracker', () => {
   });
 });
 
+describe('ContainerStateAlertTracker event time (catch-up events)', () => {
+  const MINUTE = 60_000;
+  const T0 = 1_700_000_000_000;
+  const at = (offsetMs: number) => ({ eventTimeMs: T0 + offsetMs });
+
+  test('one tick of crashes spread over more than the window is not a restart loop', async () => {
+    const { tracker, emit } = build();
+    for (let i = 0; i < 4; i += 1) {
+      tracker.observe(dockerEvent('die', { exitCode: '1' }), at(i * 10 * MINUTE));
+    }
+    await settle();
+    expect(emit).toHaveBeenCalledTimes(4);
+    expect(emit).not.toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'container-restart-loop' }),
+    );
+    tracker.dispose();
+  });
+
+  test('one tick of crashes inside the window, by event time, is a restart loop', async () => {
+    const { tracker, emit } = build();
+    for (let i = 0; i < 3; i += 1) {
+      tracker.observe(dockerEvent('die', { exitCode: '1' }), at(i * 30_000));
+    }
+    await settle();
+    expect(emit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'container-restart-loop', restartCount: 3 }),
+    );
+    tracker.dispose();
+  });
+
+  test('oom, die and stop for one crash stay one alert when their event times are close', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('oom'), at(0));
+    tracker.observe(dockerEvent('die', { exitCode: '137' }), at(5));
+    tracker.observe(dockerEvent('stop'), at(9));
+    await settle();
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'container-oom-killed' }));
+    tracker.dispose();
+  });
+
+  test('a stop after its crash was already flushed is ignored', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('die', { exitCode: '1' }), at(0));
+    tracker.observe(dockerEvent('stop'), at(10 * MINUTE));
+    await settle();
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'container-exited' }));
+    tracker.dispose();
+  });
+
+  test('an older event arriving after a newer one merges into the same crash', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('die', { exitCode: '1' }), at(100));
+    tracker.observe(dockerEvent('oom'), at(0));
+    await settle();
+    expect(emit).toHaveBeenCalledTimes(1);
+    tracker.dispose();
+  });
+
+  test('an event without an event time merges into a pending crash that has one', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('die', { exitCode: '1' }), at(0));
+    tracker.observe(dockerEvent('stop'));
+    await settle();
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'container-stopped' }));
+    tracker.dispose();
+  });
+
+  test('a caught-up crash is marked and its reason says so', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('die', { exitCode: '2' }), { ...at(0), replayed: true });
+    await settle();
+    expect(emit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'container-exited',
+        reason: 'exit code 2 (caught up after reconnect)',
+        replayed: true,
+      }),
+    );
+    tracker.dispose();
+  });
+
+  test('a live crash carries no replayed field and an unchanged reason', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('die', { exitCode: '2' }), { ...at(0), replayed: false });
+    await settle();
+    const payload = emit.mock.calls[0][0];
+    expect(payload.reason).toBe('exit code 2');
+    expect(payload).not.toHaveProperty('replayed');
+    tracker.dispose();
+  });
+
+  test('a caught-up oom kill and restart loop are marked too', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('oom'), { ...at(0), replayed: true });
+    tracker.observe(dockerEvent('die', { exitCode: '137' }), { ...at(1), replayed: true });
+    await settle();
+    expect(emit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'container-oom-killed',
+        reason: 'out of memory (caught up after reconnect)',
+        replayed: true,
+      }),
+    );
+    for (let i = 1; i < 3; i += 1) {
+      tracker.observe(dockerEvent('die', { exitCode: '1' }), {
+        eventTimeMs: T0 + i * 10_000,
+        replayed: true,
+      });
+    }
+    await settle();
+    expect(emit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'container-restart-loop',
+        reason: 'restart loop (caught up after reconnect)',
+        replayed: true,
+      }),
+    );
+    tracker.dispose();
+  });
+});
+
 describe('isDrydockInitiatedStateChange', () => {
   const now = Date.parse('2026-11-17T12:00:00.000Z');
 

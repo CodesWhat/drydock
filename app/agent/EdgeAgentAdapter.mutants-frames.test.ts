@@ -94,7 +94,13 @@ describe('edge adapter module wiring', () => {
       expect(adapter.supportsRequestTimeout).toBe(false);
       expect(adapter.supportsCancel).toBe(false);
       expect(adapter.supportsUpdateDigest).toBe(false);
+      expect(adapter.supportsEventReplay).toBe(false);
     }
+  });
+
+  test('supportsEventReplay follows the event-replay capability only', () => {
+    expect(setup({ capabilities: ['event-replay'] }).adapter.supportsEventReplay).toBe(true);
+    expect(setup({ capabilities: ['dd:cancel'] }).adapter.supportsEventReplay).toBe(false);
   });
 
   test('each capability flag follows only its own advertised capability', () => {

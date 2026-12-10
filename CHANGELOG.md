@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- Portwing agents that advertise `event-replay` now catch up on container events they missed during a disconnect without double-alerting. Drydock drops events it already handled, counts restart loops by event time instead of arrival time, and marks a caught-up crash alert with "(caught up after reconnect)".
+
 ### Changed
 
 - The fuzz suite now runs on pull requests that change `app/**`, not only on main and the schedule. The scheduled and manually dispatched runs use a deeper profile of 10,000 runs per property, with a random seed. Every run logs `fuzz profile: numRuns=<n> seed=<seed>`, and a failed run's summary carries the exact `FUZZ_SEED=<seed> npx vitest run '.fuzz.test.ts'` command to reproduce it.

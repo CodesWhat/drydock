@@ -35,10 +35,16 @@ export function getRestartLoopConfigurationSchema(joi: typeof Joi) {
 
 type UnknownRecord = Record<string, unknown>;
 
+/** Suffix added to the reason of an alert for an event the agent replayed after a reconnect. */
+const CAUGHT_UP_SUFFIX = ' (caught up after reconnect)';
+
 interface PendingStateEvent {
   exitCode?: number;
   oom: boolean;
   stopped: boolean;
+  /** Latest Docker event time seen for this crash, when the source supplies one. */
+  eventTimeMs?: number;
+  replayed: boolean;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -54,6 +60,14 @@ export interface ContainerStateAlertDependencies {
   emit: (payload: ContainerStateAlertEventPayload) => Promise<void>;
   log: ContainerStateAlertLog;
   now?: () => number;
+}
+
+/** What a source with its own event clock (a Portwing agent catching up) adds to an event. */
+export interface ContainerStateEventContext {
+  /** Docker event time in ms. Windows restart loops instead of the receive time. */
+  eventTimeMs?: number;
+  /** The event was replayed after a reconnect rather than seen live. */
+  replayed?: boolean;
 }
 
 export interface ContainerStateAlertOptions {
@@ -122,7 +136,7 @@ export class ContainerStateAlertTracker {
     return this.deps.now ? this.deps.now() : Date.now();
   }
 
-  observe(dockerEvent: unknown): void {
+  observe(dockerEvent: unknown, context: ContainerStateEventContext = {}): void {
     const record = asRecord(dockerEvent);
     if (!record || this.disposed) {
       return;
@@ -136,7 +150,19 @@ export class ContainerStateAlertTracker {
       return;
     }
 
+    const { eventTimeMs } = context;
     let entry = this.pending.get(containerId);
+    if (
+      entry?.eventTimeMs !== undefined &&
+      eventTimeMs !== undefined &&
+      eventTimeMs - entry.eventTimeMs > this.settleMs
+    ) {
+      // A catch-up burst delivers many crashes in one tick; their event times say they are
+      // separate crashes, so close the pending one instead of coalescing them into it.
+      clearTimeout(entry.timer);
+      void this.settle(containerId);
+      entry = undefined;
+    }
     if (!entry) {
       if (action === 'stop') {
         // A `stop` with no `die` ahead of it is not a state change we have not seen.
@@ -145,11 +171,19 @@ export class ContainerStateAlertTracker {
       entry = {
         oom: false,
         stopped: false,
+        replayed: false,
         timer: setTimeout(() => {
           void this.settle(containerId);
         }, this.settleMs),
       };
       this.pending.set(containerId, entry);
+    }
+
+    if (eventTimeMs !== undefined) {
+      entry.eventTimeMs = Math.max(entry.eventTimeMs ?? eventTimeMs, eventTimeMs);
+    }
+    if (context.replayed === true) {
+      entry.replayed = true;
     }
 
     if (action === 'oom') {
@@ -204,8 +238,11 @@ export class ContainerStateAlertTracker {
       // The container may already be gone (auto-remove); the events carry enough to classify.
     }
 
-    const now = this.now();
-    const base = { containerName: container.name, container, exitCode };
+    const now = entry.eventTimeMs ?? this.now();
+    const caughtUp = entry.replayed ? { replayed: true } : {};
+    const withSuffix = (reason: string) =>
+      entry.replayed ? `${reason}${CAUGHT_UP_SUFFIX}` : reason;
+    const base = { containerName: container.name, container, exitCode, ...caughtUp };
 
     if (!entry.stopped) {
       const loop = this.recordCrash(containerId, now);
@@ -213,7 +250,7 @@ export class ContainerStateAlertTracker {
         await this.deps.emit({
           ...base,
           kind: 'container-restart-loop',
-          reason: 'restart loop',
+          reason: withSuffix('restart loop'),
           restartCount: loop,
           windowSeconds: this.windowMs / 1000,
         });
@@ -225,14 +262,26 @@ export class ContainerStateAlertTracker {
     }
 
     if (oomKilled) {
-      await this.deps.emit({ ...base, kind: 'container-oom-killed', reason: 'out of memory' });
+      await this.deps.emit({
+        ...base,
+        kind: 'container-oom-killed',
+        reason: withSuffix('out of memory'),
+      });
       return;
     }
     if (entry.stopped || exitCode === 0) {
-      await this.deps.emit({ ...base, kind: 'container-stopped', reason: describeExit(exitCode) });
+      await this.deps.emit({
+        ...base,
+        kind: 'container-stopped',
+        reason: withSuffix(describeExit(exitCode)),
+      });
       return;
     }
-    await this.deps.emit({ ...base, kind: 'container-exited', reason: describeExit(exitCode) });
+    await this.deps.emit({
+      ...base,
+      kind: 'container-exited',
+      reason: withSuffix(describeExit(exitCode)),
+    });
   }
 
   /** Record a crash; returns the crash count when it newly completes a restart loop. */
