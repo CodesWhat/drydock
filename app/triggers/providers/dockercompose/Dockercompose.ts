@@ -1014,10 +1014,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   _hostToContainerBindMountsLoadPromise: Promise<void> | null = null;
   _hostToContainerBindMounts: HostToContainerBindMount[] = [];
 
-  get _composeFileLocksHeld() {
-    return this._composeFileLockManager._composeFileLocksHeld;
-  }
-
   get _composeCacheMaxEntries() {
     return this._composeFileParser._composeCacheMaxEntries;
   }
