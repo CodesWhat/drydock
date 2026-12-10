@@ -14,6 +14,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Error messages shown in the UI and notifications now fully redact Digest and AWS SigV4 authorization headers, credentials in URLs, and password or secret fields. Before, part of the credential could show.
 - `isWithinCeiling` no longer throws when the running version has fewer segments than the ceiling needs. It returns false.
 - Two updates to services in the same compose file no longer run their file edits at the same time. The second now waits for the first's lock instead of skipping it, so one update can't overwrite the other's change.
 - An update's in-progress display could linger after the update finished when the held operation was tracked by identity key and the container list only matched it by name. Reconciling now matches the same way as the rest of the hold logic.
