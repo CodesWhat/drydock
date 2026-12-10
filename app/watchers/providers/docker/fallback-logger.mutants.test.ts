@@ -93,10 +93,20 @@ describe('docker fallback logger mutant coverage', () => {
     });
   });
 
-  test('a call with an undefined first argument gets the fallback message', () => {
+  test('a call with an undefined first argument keeps the message argument', () => {
     const out = capture();
-    createStderrFallbackLogger().info(undefined, 'ignored?');
-    expect(out.records()[0].msg).toBe('watcher logger fallback event');
+    createStderrFallbackLogger().info(undefined, 'x');
+    const record = out.records()[0];
+    expect(record.msg).toBe('x');
+    expect(record).not.toHaveProperty('context');
+  });
+
+  test('a call with an undefined first and non-string second argument keeps the second as an arg', () => {
+    const out = capture();
+    createStderrFallbackLogger().info(undefined, { a: 1 });
+    const record = out.records()[0];
+    expect(record.msg).toBe('watcher logger fallback event');
+    expect(record.args).toStrictEqual([{ a: 1 }]);
   });
 
   test('a call with no arguments gets the fallback message and nothing else', () => {

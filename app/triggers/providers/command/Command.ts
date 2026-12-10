@@ -124,6 +124,11 @@ export function resetShellExecutionWarningStateForTests() {
 
 function describeCommandFailure(error: unknown): string {
   const failure = error as { code?: unknown; signal?: unknown; killed?: unknown };
+  // Checked first: execFile also kills the child (killed, SIGTERM) when the
+  // output limit is hit, which would otherwise read as a timeout.
+  if (failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+    return 'Command execution failed (output limit exceeded)';
+  }
   if (failure.killed === true || failure.signal === 'SIGTERM') {
     return 'Command execution failed (timed out)';
   }
