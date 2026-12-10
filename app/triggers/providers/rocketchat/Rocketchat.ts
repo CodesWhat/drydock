@@ -43,12 +43,16 @@ class Rocketchat extends Trigger<RocketchatConfiguration> {
         .uri({ scheme: ['http', 'https'] })
         .replace(/\/$/, '')
         .required(),
-      user: this.joi.object({
-        id: this.joi.string().required(),
-      }),
-      auth: this.joi.object({
-        token: this.joi.string().trim().required(),
-      }),
+      user: this.joi
+        .object({
+          id: this.joi.string().required(),
+        })
+        .required(),
+      auth: this.joi
+        .object({
+          token: this.joi.string().trim().required(),
+        })
+        .required(),
       channel: this.joi.string().required(),
       alias: this.joi.string(),
       avatar: this.joi.string(),

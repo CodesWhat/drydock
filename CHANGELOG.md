@@ -20,6 +20,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - An agent named `constructor` or after another built-in object property no longer shows a garbage host in the container list. The host lookup only reads names the controller actually returned.
 - The audit log throttle no longer writes a duplicate entry for a failure it just recorded when more than 1,000 distinct failures are being tracked. A key audited again after its window now counts as the newest entry, so eviction drops a genuinely older one.
+- A Rocket.Chat notification missing `USER_ID` or `AUTH_TOKEN` now fails configuration with a clear validation error. Before, it passed validation and then crashed with a `TypeError` while registering.
 - Error messages shown in the UI and notifications now fully redact Digest and AWS SigV4 authorization headers, credentials in URLs, and password or secret fields. Before, part of the credential could show.
 - `isWithinCeiling` no longer throws when the running version has fewer segments than the ceiling needs. It returns false.
 - Two updates to services in the same compose file no longer run their file edits at the same time. The second now waits for the first's lock instead of skipping it, so one update can't overwrite the other's change.
