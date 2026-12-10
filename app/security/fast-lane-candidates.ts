@@ -14,7 +14,8 @@ import {
   isSecurityFastLaneEnabled,
   needsFastLaneCandidateScan,
 } from './fast-lane.js';
-import { type ContainerSecurityScan, scanImageForVulnerabilities } from './scan.js';
+import { getTrivyDatabaseStatus } from './runtime.js';
+import { type ContainerSecurityScan, scanImageWithDedup } from './scan.js';
 
 const logFastLane = log.child({ component: 'security.fast-lane' });
 
@@ -79,6 +80,14 @@ function isScanUsableFor(
   );
 }
 
+async function readTrivyDatabaseUpdatedAt(): Promise<string | undefined> {
+  try {
+    return (await getTrivyDatabaseStatus())?.updatedAt;
+  } catch {
+    return undefined;
+  }
+}
+
 async function scanCandidateDigest(
   representative: Container,
   digest: string,
@@ -93,7 +102,21 @@ async function scanCandidateDigest(
       log: logFastLane,
       sanitizeLogParam,
     });
-    const scanResult = await scanImageForVulnerabilities({ image, auth, signal });
+    // The fast lane decides whether a held update may skip its hold, so it takes a fresh
+    // verdict: no cached result (`reuseCachedResult: false`). It still joins a scan of this exact
+    // digest already running (scheduled scan or update gate) instead of starting a second one,
+    // and the finished scan refreshes the digest cache for them.
+    const { scanResult } = await scanImageWithDedup(
+      {
+        image,
+        auth,
+        digest,
+        trivyDbUpdatedAt: await readTrivyDatabaseUpdatedAt(),
+        reuseCachedResult: false,
+        signal,
+      },
+      0,
+    );
     return scanResult.status === 'error' ? undefined : { ...scanResult, imageDigest: digest };
   } catch (error: unknown) {
     logFastLane.warn(

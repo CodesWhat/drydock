@@ -1775,15 +1775,33 @@ function getScannerFingerprint(assetUpdatedAt: string): string {
   return `${configuration.scanner}:${configuration.backend}:${assetUpdatedAt}`;
 }
 
+/**
+ * One scanner run per image digest, shared by every caller.
+ *
+ * By default a fresh cached result (same scanner fingerprint, inside `scanIntervalMs`) is served
+ * and an in-flight scan of the same key is joined. That suits the scheduled scan, bulk "scan
+ * all" and the update gate, where an unchanged digest needs no new verdict.
+ *
+ * `reuseCachedResult: false` is for a deliberate rescan (a user clicking "scan" on one
+ * container, the fast lane's candidate scan). It never serves the cache or the error retry
+ * floor, so the result is always from a scan that started after the request, or from one
+ * already in flight for the exact same key. The finished result still refreshes the cache for
+ * later callers.
+ */
 export async function scanImageWithDedup(
-  options: ScanImageOptions & { digest: string; trivyDbUpdatedAt?: string },
+  options: ScanImageOptions & {
+    digest: string;
+    trivyDbUpdatedAt?: string;
+    reuseCachedResult?: boolean;
+  },
   scanIntervalMs: number,
 ): Promise<{ scanResult: ContainerSecurityScan; fromCache: boolean }> {
   throwIfAborted(options.signal);
   // A platform-aware scan is keyed by digest and platform so two children of one index never
   // share a verdict. Callers that pass no platform keep the digest-only key.
   const key = options.platform ? `${options.digest}|${options.platform}` : options.digest;
-  const cached = digestScanCache.get(key);
+  const reuseCachedResult = options.reuseCachedResult !== false;
+  const cached = reuseCachedResult ? digestScanCache.get(key) : undefined;
   const dbUpdatedAt = options.trivyDbUpdatedAt;
   const scannerFingerprint = getScannerFingerprint(dbUpdatedAt || '');
 
@@ -1810,7 +1828,7 @@ export async function scanImageWithDedup(
   // floor window, return the recorded error without spawning Trivy again.
   // This bounds retry frequency under aggressive cron schedules or registry
   // outages without letting the error propagate forever. Issue #357.
-  const floorEntry = errorRetryFloor.get(key);
+  const floorEntry = reuseCachedResult ? errorRetryFloor.get(key) : undefined;
   if (
     floorEntry !== undefined &&
     floorEntry.scannerFingerprint === scannerFingerprint &&

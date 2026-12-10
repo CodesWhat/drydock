@@ -817,6 +817,66 @@ describe('api/container/security', () => {
     });
   });
 
+  describe('scanContainer digest sharing', () => {
+    function createSharedScanHarness() {
+      const harness = createHarness({
+        container: createContainer({
+          image: {
+            registry: { name: 'hub', url: 'my-registry' },
+            name: 'test/app',
+            tag: { value: '1.2.3' },
+            digest: { value: RUNNING_DIGEST },
+          },
+          updateAvailable: false,
+        }),
+      });
+      const scanImageWithDedup = vi.fn(async () => ({
+        scanResult: createScanResult({ image: `my-registry/test/app@${RUNNING_DIGEST}` }),
+        fromCache: false,
+      }));
+      const handlers = createSecurityHandlers({ ...harness.deps, scanImageWithDedup } as any);
+      return { harness, scanImageWithDedup, handlers };
+    }
+
+    test('joins an in-flight scan of the digest but never accepts a cached result', async () => {
+      const { harness, scanImageWithDedup, handlers } = createSharedScanHarness();
+
+      await callScanContainer(handlers);
+
+      expect(scanImageWithDedup).toHaveBeenCalledTimes(1);
+      expect(scanImageWithDedup).toHaveBeenCalledWith(
+        {
+          image: `my-registry/test/app@${RUNNING_DIGEST}`,
+          auth: AUTH,
+          digest: RUNNING_DIGEST,
+          trivyDbUpdatedAt: '2026-03-04T11:55:00.000Z',
+          reuseCachedResult: false,
+        },
+        0,
+      );
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
+      // the shared scan writes the digest cache itself
+      expect(harness.deps.updateDigestScanCache).not.toHaveBeenCalled();
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+      expect(persisted.security.scan).toMatchObject({
+        image: CURRENT_IMAGE,
+        imageDigest: RUNNING_DIGEST,
+      });
+    });
+
+    test('still broadcasts progress and completes the cycle for the container', async () => {
+      const { harness, handlers } = createSharedScanHarness();
+
+      await callScanContainer(handlers);
+
+      expect(harness.deps.broadcastScanStarted).toHaveBeenCalledWith('c1');
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledWith('c1', 'passed');
+      expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: 'on-demand-single', scannedCount: 1 }),
+      );
+    });
+  });
+
   describe('scanContainer transient scanning state', () => {
     beforeEach(() => {
       _resetContainerScanStateForTesting();

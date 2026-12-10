@@ -2520,6 +2520,86 @@ describe('scanImageWithDedup', () => {
     expect(execFileMock).toHaveBeenCalledTimes(2);
   });
 
+  describe('reuseCachedResult: false (deliberate rescan)', () => {
+    function captureScans() {
+      const commandCallbacks: Array<(error: Error | null, stdout: string, stderr: string) => void> =
+        [];
+      childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+        commandCallbacks.push(callback);
+        return { exitCode: 0 };
+      };
+      return commandCallbacks;
+    }
+
+    test('runs a real scan even when a fresh cache entry exists, then refreshes the cache', async () => {
+      const commandCallbacks = captureScans();
+      const options = {
+        image: 'registry.example.com/app:rescan',
+        digest: 'sha256:rescan-fresh',
+        trivyDbUpdatedAt: '2025-01-01T00:00:00Z',
+      };
+
+      const first = scanImageWithDedup(options, 3_600_000);
+      await vi.waitFor(() => expect(commandCallbacks).toHaveLength(1));
+      commandCallbacks[0]?.(null, JSON.stringify({ Results: [] }), '');
+      await expect(first).resolves.toMatchObject({ fromCache: false });
+
+      await expect(scanImageWithDedup(options, 3_600_000)).resolves.toMatchObject({
+        fromCache: true,
+      });
+      expect(commandCallbacks).toHaveLength(1);
+
+      const rescan = scanImageWithDedup({ ...options, reuseCachedResult: false }, 3_600_000);
+      await vi.waitFor(() => expect(commandCallbacks).toHaveLength(2));
+      commandCallbacks[1]?.(null, JSON.stringify({ Results: [] }), '');
+      await expect(rescan).resolves.toMatchObject({ fromCache: false });
+    });
+
+    test('joins an in-flight scan of the same digest instead of starting another', async () => {
+      const commandCallbacks = captureScans();
+      const options = {
+        image: 'registry.example.com/app:join',
+        digest: 'sha256:rescan-join',
+        trivyDbUpdatedAt: '2025-01-01T00:00:00Z',
+      };
+
+      const first = scanImageWithDedup({ ...options, reuseCachedResult: false }, 3_600_000);
+      await vi.waitFor(() => expect(commandCallbacks).toHaveLength(1));
+      const second = scanImageWithDedup({ ...options, reuseCachedResult: false }, 3_600_000);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(commandCallbacks).toHaveLength(1);
+
+      commandCallbacks[0]?.(null, JSON.stringify({ Results: [] }), '');
+      await expect(Promise.all([first, second])).resolves.toEqual([
+        expect.objectContaining({ fromCache: false }),
+        expect.objectContaining({ fromCache: false }),
+      ]);
+      expect(commandCallbacks).toHaveLength(1);
+    });
+
+    test('is not served the error retry floor of a previous failed scan', async () => {
+      const commandCallbacks = captureScans();
+      const options = {
+        image: 'registry.example.com/app:floor',
+        digest: 'sha256:rescan-floor',
+        trivyDbUpdatedAt: '2025-01-01T00:00:00Z',
+      };
+
+      const failing = scanImageWithDedup(options, 0);
+      await vi.waitFor(() => expect(commandCallbacks).toHaveLength(1));
+      commandCallbacks[0]?.(new Error('registry down'), '', 'registry down');
+      await expect(failing).resolves.toMatchObject({ scanResult: { status: 'error' } });
+
+      const rescan = scanImageWithDedup({ ...options, reuseCachedResult: false }, 0);
+      await vi.waitFor(() => expect(commandCallbacks).toHaveLength(2));
+      commandCallbacks[1]?.(null, JSON.stringify({ Results: [] }), '');
+      await expect(rescan).resolves.toMatchObject({
+        fromCache: false,
+        scanResult: { status: 'passed' },
+      });
+    });
+  });
+
   test('does not retry a scheduler-only shared scan after a transient failure', async () => {
     const commandCallbacks: Array<(error: Error | null, stdout: string, stderr: string) => void> =
       [];
