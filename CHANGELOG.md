@@ -8,6 +8,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.9] - 2026-12-10
+
 ### Added
 
 - Notification templates document `container.image.softwareVersion` and `container.result.softwareVersion`, the OCI versions of the running and new image, so digest updates on floating tags can show `2.8.0 → 2.9.1` instead of digests ([#1901](https://github.com/CodesWhat/drydock/discussions/1901)).
@@ -4374,7 +4376,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.8...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.9...HEAD
+[1.9.0-rc.9]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.8...v1.9.0-rc.9
 [1.9.0-rc.8]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.7...v1.9.0-rc.8
 [1.9.0-rc.7]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.6...v1.9.0-rc.7
 [1.9.0-rc.6]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.5...v1.9.0-rc.6
