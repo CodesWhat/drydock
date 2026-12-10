@@ -11,7 +11,8 @@ const URL_USERINFO_PATTERN = /^([a-z][a-z0-9+.-]*:[/\\]*)[^/\\?#]*@/i;
  * Values that already start with an http(s) scheme are covered by the parsed check. `mailto:` is
  * the one opaque scheme where `name@host` is an address rather than credentials.
  */
-const SCHEMELESS_USERINFO_PATTERN = /^(\s*)[^/\\?#]*@/;
+// Leading slashes are kept with the prefix: `//user:pw@host` is protocol-relative userinfo.
+const SCHEMELESS_USERINFO_PATTERN = /^(\s*[/\\]*)[^/\\?#]*@/;
 const HTTP_SCHEME_PATTERN = /^\s*(?:https?:|mailto:)/i;
 
 function hasSchemelessUserinfo(value: string): boolean {
