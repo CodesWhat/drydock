@@ -80,7 +80,7 @@ export class AudiencePinStore {
     }
     const parsed: unknown = JSON.parse(raw);
     const pins = new Map<string, string>();
-    if (parsed && typeof parsed === 'object') {
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       for (const [name, agentId] of Object.entries(parsed)) {
         if (isValidAgentId(agentId)) pins.set(name, agentId);
       }

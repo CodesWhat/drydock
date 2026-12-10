@@ -19,6 +19,37 @@ const ZAP_INFORMATION_URI = 'https://www.zaproxy.org/';
 // in .zap/rules.tsv instead.
 export const IGNORED_ZAP_PLUGIN_IDS = new Set(['10049', '10109']);
 
+// Optional `--ignore-rules=<tsv>` (or `--ignore-rules <tsv>`): a ZAP rules file
+// (tab-separated plugin id, action, reason; `#` comments and blank lines are
+// skipped). Every plugin marked IGNORE is dropped from the SARIF too, so
+// findings the rules file already settles stop reopening as new code-scanning
+// alerts whenever a new page URL shows up. Exception: an IGNORE row whose
+// reason contains "Stays visible in code scanning" (case-insensitive) is gate
+// suppressed only and stays in the SARIF. A missing rules file is a hard
+// error. Without the flag, only IGNORED_ZAP_PLUGIN_IDS applies.
+const KEEP_VISIBLE_MARKER = /stays visible in code scanning/i;
+
+export function parseIgnoreRules(tsvText) {
+  const ids = new Set();
+  for (const line of String(tsvText).split(/\r?\n/)) {
+    if (line.trim() === '' || line.trimStart().startsWith('#')) {
+      continue;
+    }
+    const [pluginId, action, ...reason] = line.split('\t');
+    if (action === undefined || pluginId.trim() === '') {
+      continue;
+    }
+    if (action.trim().toUpperCase() !== 'IGNORE') {
+      continue;
+    }
+    if (KEEP_VISIBLE_MARKER.test(reason.join('\t'))) {
+      continue;
+    }
+    ids.add(pluginId.trim());
+  }
+  return ids;
+}
+
 function asArray(value) {
   if (Array.isArray(value)) {
     return value;
@@ -215,13 +246,14 @@ function buildResult(alert, instance, siteName) {
   };
 }
 
-export function convertZapJsonToSarif(zapReport) {
+export function convertZapJsonToSarif(zapReport, { ignoredPluginIds = new Set() } = {}) {
   const ruleMap = new Map();
   const results = [];
 
   for (const site of asArray(zapReport?.site)) {
     for (const alert of asArray(site?.alerts)) {
-      if (IGNORED_ZAP_PLUGIN_IDS.has(String(alert.pluginid))) {
+      const pluginId = String(alert.pluginid);
+      if (IGNORED_ZAP_PLUGIN_IDS.has(pluginId) || ignoredPluginIds.has(pluginId)) {
         continue;
       }
       const id = ruleId(alert);
@@ -259,9 +291,15 @@ export function convertZapJsonToSarif(zapReport) {
 }
 
 function parseArgs(argv) {
-  const options = { input: '', output: '' };
-  for (const arg of argv) {
-    if (arg.startsWith('--input=')) {
+  const options = { input: '', output: '', ignoreRules: '' };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--ignore-rules') {
+      options.ignoreRules = argv[i + 1] ?? '';
+      i += 1;
+    } else if (arg.startsWith('--ignore-rules=')) {
+      options.ignoreRules = arg.slice('--ignore-rules='.length);
+    } else if (arg.startsWith('--input=')) {
       options.input = arg.slice('--input='.length);
     } else if (arg.startsWith('--output=')) {
       options.output = arg.slice('--output='.length);
@@ -278,11 +316,31 @@ function fail(message) {
 function main() {
   const options = parseArgs(process.argv.slice(2));
   if (!options.input || !options.output) {
-    fail('Usage: zap-json-to-sarif.mjs --input=<zap-json-report> --output=<sarif-output>');
+    fail(
+      'Usage: zap-json-to-sarif.mjs --input=<zap-json-report> --output=<sarif-output> [--ignore-rules=<rules-tsv>]',
+    );
+  }
+
+  let ignoredPluginIds = new Set();
+  if (
+    process.argv
+      .slice(2)
+      .some((arg) => arg === '--ignore-rules' || arg.startsWith('--ignore-rules='))
+  ) {
+    if (!options.ignoreRules) {
+      fail('--ignore-rules needs a path to a ZAP rules tsv');
+    }
+    let rulesText;
+    try {
+      rulesText = readFileSync(options.ignoreRules, 'utf8');
+    } catch (error) {
+      fail(`Cannot read --ignore-rules file ${options.ignoreRules}: ${error.message}`);
+    }
+    ignoredPluginIds = parseIgnoreRules(rulesText);
   }
 
   const zapReport = JSON.parse(readFileSync(options.input, 'utf8'));
-  const sarif = convertZapJsonToSarif(zapReport);
+  const sarif = convertZapJsonToSarif(zapReport, { ignoredPluginIds });
   mkdirSync(dirname(options.output), { recursive: true });
   writeFileSync(options.output, `${JSON.stringify(sarif, null, 2)}\n`, 'utf8');
 }

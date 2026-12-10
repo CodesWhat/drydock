@@ -43,7 +43,7 @@ Trigger references in an override are checked when you save: each must match a r
 
 ## Edit notification delivery policy in the UI
 
-The notification and action policy editors were introduced in v1.8.0-rc.1 and remain available in v1.9.0-rc.8 builds. They require a writable [configuration file](/docs/configuration/config-file).
+The notification and action policy editors were introduced in v1.8.0-rc.1 and remain available in v1.9.0-rc.9 builds. They require a writable [configuration file](/docs/configuration/config-file).
 
 Open a notification provider in **Triggers**, then choose **Edit notification policy**. The editor fetches a fresh configuration snapshot only when you open it or explicitly reload it. It edits `threshold`, `once`, `mode`, `securitymode`, `digestcron`, and `resolvenotifications`, plus `securitydigesttitle` and `securitydigestbody` when the server provides them. The two boolean fields use Yes/No choices and are saved as booleans, including `false`. Older servers retain the six-field editor with template controls unavailable.
 
@@ -357,7 +357,7 @@ Two more rules, both **disabled by default**.
 
 **`auth-abuse`** reuses the existing login lockout, so it needs no threshold of its own. Failed passwords and failed second-factor codes both count toward it. Tune it with `DD_AUTH_ACCOUNT_LOCKOUT_MAX_ATTEMPTS`, `DD_AUTH_IP_LOCKOUT_MAX_ATTEMPTS`, `DD_AUTH_LOCKOUT_WINDOW_MS` and `DD_AUTH_LOCKOUT_DURATION_MS` (see [authentication](/docs/configuration/authentications)). You get one alert when a lockout starts, not one per attempt while it holds. An account lockout names the username the same way the failed-login entry in the audit log does, and an address lockout names the address. Passwords and codes are never included. In templates, `event.scope` is `account` or `ip`, and `event.username`, `event.source`, `event.failedAttempts`, `event.windowSeconds` and `event.lockoutSeconds` describe it.
 
-**`agent-version-mismatch`** compares base releases, so `1.9.0-rc.8` matches `1.9.0`. An agent alerts once per mismatching version. It alerts again if it comes back on a different wrong version, and the state clears when it reconnects on a matching version. A patch-only difference is ignored unless you set `DD_ALERTS_AGENTVERSIONPATCH=true`. A version that is not valid semver (`unknown`, `local`) is skipped. In templates, `event.agentName`, `event.agentVersion`, `event.controllerVersion` and `event.difference` (`major`, `minor` or `patch`) are set.
+**`agent-version-mismatch`** compares base releases, so `1.9.0-rc.9` matches `1.9.0`. An agent alerts once per mismatching version. It alerts again if it comes back on a different wrong version, and the state clears when it reconnects on a matching version. A patch-only difference is ignored unless you set `DD_ALERTS_AGENTVERSIONPATCH=true`. A version that is not valid semver (`unknown`, `local`) is skipped. In templates, `event.agentName`, `event.agentVersion`, `event.controllerVersion` and `event.difference` (`major`, `minor` or `patch`) are set.
 
 | Env var | Required | Description | Supported values | Default value when missing |
 | --- | :---: | --- | --- | --- |
@@ -527,6 +527,7 @@ Template strings use `${expression}` placeholders. Drydock provides two sets of 
 | `container.image.architecture` | Image architecture | `amd64` |
 | `container.image.os` | Image OS | `linux` |
 | `container.image.created` | Image creation date | `2024-01-15T10:30:00Z` |
+| `container.image.softwareVersion` | Installed application version from the image's `org.opencontainers.image.version` label, when the image sets one | `2.8.0` |
 | `container.updateKind.kind` | Update type: `tag`, `digest`, or `unknown` | `tag` |
 | `container.updateKind.localValue` | Current version (tag or digest) | `1.24.0` |
 | `container.updateKind.remoteValue` | New version (tag or digest) | `1.25.0` |
@@ -534,6 +535,7 @@ Template strings use `${expression}` placeholders. Drydock provides two sets of 
 | `container.result.tag` | New tag value from the registry | `1.25.0` |
 | `container.result.digest` | New digest value from the registry | `sha256:def456...` |
 | `container.result.created` | Creation date of the new image | `2024-02-01T08:00:00Z` |
+| `container.result.softwareVersion` | Application version of the new image from the same label, when the registry config has one | `2.9.1` |
 | `container.result.link` | Link to the release (when a link template is configured) | `https://github.com/org/repo/releases/tag/v1.25.0` |
 | `releaseNotes` | Structured release notes for the available update target, when available | `{ title, body, url, publishedAt, provider }` |
 | `currentReleaseNotes` | Structured release notes for the currently running tag, when available | `{ title, body, url, publishedAt, provider }` |
@@ -576,6 +578,18 @@ Inside `${...}` you can use:
 
 **Allowed string methods:** `substring`, `slice`, `toLowerCase`, `toUpperCase`, `trim`, `trimStart`, `trimEnd`, `replace`, `split`, `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`, `includes`, `charAt`, `padStart`, `padEnd`, `repeat`, `toString`.
 
+**Floating tags:** an update on a tag like `latest` is a digest update, so `container.updateKind.localValue` and `container.updateKind.remoteValue` are digests. When the image sets the OCI version label, print the application versions instead:
+
+```text
+${container.name}: ${container.image.softwareVersion} → ${container.result.softwareVersion}
+```
+
+Both variables render empty when the image or registry doesn't provide a version. To fall back to the digest, use a ternary:
+
+```text
+${container.result.softwareVersion ? container.result.softwareVersion : container.updateKind.remoteValue}
+```
+
 ## Examples
 
 <Tabs items={["Docker Compose", "Docker"]}>
@@ -584,7 +598,7 @@ Inside `${...}` you can use:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.8
+    image: codeswhat/drydock:1.9.0-rc.9
     ...
     environment:
       - DD_NOTIFICATION_SMTP_GMAIL_SIMPLETITLE=Container $${container.name} can be updated
@@ -597,7 +611,7 @@ services:
 docker run \
   -e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLETITLE=Container ${container.name} can be updated' \
   -e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=Container ${container.name} can be updated from ${container.updateKind.localValue.substring(0, 15)} to ${container.updateKind.remoteValue.substring(0, 15)}' \
-  codeswhat/drydock:1.9.0-rc.8
+  codeswhat/drydock:1.9.0-rc.9
 ```
 </Tab>
 </Tabs>

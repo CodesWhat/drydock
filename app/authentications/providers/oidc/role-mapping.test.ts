@@ -58,4 +58,10 @@ describe('resolveOidcRole', () => {
   test('an explicit admin default applies without groups', () => {
     expect(resolveOidcRole({ defaultrole: 'admin' }, {})).toBe('admin');
   });
+
+  test('the none denial carries its reason', () => {
+    expect(() => resolveOidcRole({ admingroup: 'a', defaultrole: 'none' }, {})).toThrow(
+      'OIDC access denied: no group maps to a role',
+    );
+  });
 });

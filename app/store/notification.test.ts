@@ -231,6 +231,7 @@ describe('getNotificationRule', () => {
 
     expect(notification.getNotificationRule('')).toBeUndefined();
     expect(notification.getNotificationRule(undefined as unknown as string)).toBeUndefined();
+    expect(notification.getNotificationRule(42 as unknown as string)).toBeUndefined();
   });
 });
 
@@ -296,6 +297,17 @@ describe('updateNotificationRule', () => {
     notification.createCollections(db);
 
     expect(notification.updateNotificationRule('missing', { enabled: false })).toBeUndefined();
+  });
+
+  test('returns undefined for a missing or non-string id instead of throwing', () => {
+    notification.createCollections(db);
+
+    for (const id of [undefined, null, '', 42, {}]) {
+      expect(
+        notification.updateNotificationRule(id as unknown as string, { enabled: false }),
+      ).toBeUndefined();
+    }
+    expect(notification.getNotificationRule('update-applied')?.enabled).toBe(true);
   });
 
   test('returns undefined when the store has not been created', async () => {

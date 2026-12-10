@@ -36,7 +36,6 @@ function resolveLogTarget(
 export function useContainerLogs(input: UseContainerLogsInput) {
   const { t } = useI18n();
   const containerLogsCache = ref<Record<string, string[]>>({});
-  const containerLogsLoading = ref<Record<string, boolean>>({});
 
   async function loadContainerLogs(target: LogTarget, force = false) {
     const { cacheKey, containerId } = resolveLogTarget(target, input.containerIdMap.value);
@@ -49,7 +48,6 @@ export function useContainerLogs(input: UseContainerLogsInput) {
     if (!force && containerLogsCache.value[cacheKey]) {
       return;
     }
-    containerLogsLoading.value[cacheKey] = true;
     try {
       const result = await fetchContainerLogs(containerId, 100);
       const logs = result?.logs ?? '';
@@ -58,8 +56,6 @@ export function useContainerLogs(input: UseContainerLogsInput) {
         : [t('containerComponents.logs.noLogs')];
     } catch {
       containerLogsCache.value[cacheKey] = [t('containerComponents.logs.loadFailed')];
-    } finally {
-      containerLogsLoading.value[cacheKey] = false;
     }
   }
 

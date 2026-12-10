@@ -436,7 +436,7 @@ test('ci-verify can dispatch the complete release-candidate matrix manually', ()
   expect(workflow.jobs?.test?.if).toBe('always()');
 
   expect(workflow.jobs?.codeql?.needs).toStrictEqual(['security-actions']);
-  expect(workflow.jobs?.fuzz?.needs).toStrictEqual(['security-actions']);
+  expect(workflow.jobs?.fuzz?.needs).toStrictEqual(['security-actions', 'changes']);
   expect(workflow.jobs?.web?.needs).toStrictEqual(['changes']);
   expect(workflow.jobs?.['dast-zap-baseline']?.needs).toStrictEqual(['build']);
   expect(workflow.jobs?.e2e?.needs).toStrictEqual(['build', 'changes']);

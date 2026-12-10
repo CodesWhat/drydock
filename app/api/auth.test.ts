@@ -2941,6 +2941,30 @@ describe('Auth Router', () => {
       );
     });
 
+    test.each([
+      ['a session without regenerate', { cookie: {} }],
+      ['a session whose regenerate is not a function', { cookie: {}, regenerate: 'nope' }],
+    ])('login should fail closed with %s', async (_label, session) => {
+      const handler = getRouteHandler('post', '/login');
+      const req = {
+        principal: { kind: 'basic', username: 'john', identity: BASIC_IDENTITY },
+        session,
+      };
+      const res = createResponse();
+
+      await handler(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to establish session' });
+      expect(mockRecordAuditEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'auth-login',
+          status: 'error',
+          details: expect.stringContaining('session unavailable'),
+        }),
+      );
+    });
+
     test('login should record failed login audit when session regeneration fails', async () => {
       const handler = getRouteHandler('post', '/login');
       const req = {

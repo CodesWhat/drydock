@@ -193,16 +193,16 @@ function toDrydockEnvKeyFromWud(suffix: string): string {
 
 const ENV_KEY_PATTERNS = {
   WUD_: [
-    /^(\s*export\s+)WUD_([A-Z0-9_]+)(\s*=)/gm,
-    /^(\s*-\s*['"]?)WUD_([A-Z0-9_]+)(['"]?\s*=)/gm,
-    /^(\s*['"]?)WUD_([A-Z0-9_]+)(['"]?\s*=)/gm,
-    /^(\s*['"]?)WUD_([A-Z0-9_]+)(['"]?\s*:)/gm,
+    /^(\s*export\s+)WUD_([A-Z0-9_]+)([ \t]*=)/gm,
+    /^(\s*-\s*['"]?)WUD_([A-Z0-9_]+)(['"]?[ \t]*=)/gm,
+    /^(\s*['"]?)WUD_([A-Z0-9_]+)(['"]?[ \t]*=)/gm,
+    /^(\s*['"]?)WUD_([A-Z0-9_]+)(['"]?[ \t]*:)/gm,
   ],
   DD_TRIGGER_: [
-    /^(\s*export\s+)DD_TRIGGER_([A-Z0-9_]+)(\s*=)/gm,
-    /^(\s*-\s*['"]?)DD_TRIGGER_([A-Z0-9_]+)(['"]?\s*=)/gm,
-    /^(\s*['"]?)DD_TRIGGER_([A-Z0-9_]+)(['"]?\s*=)/gm,
-    /^(\s*['"]?)DD_TRIGGER_([A-Z0-9_]+)(['"]?\s*:)/gm,
+    /^(\s*export\s+)DD_TRIGGER_([A-Z0-9_]+)([ \t]*=)/gm,
+    /^(\s*-\s*['"]?)DD_TRIGGER_([A-Z0-9_]+)(['"]?[ \t]*=)/gm,
+    /^(\s*['"]?)DD_TRIGGER_([A-Z0-9_]+)(['"]?[ \t]*=)/gm,
+    /^(\s*['"]?)DD_TRIGGER_([A-Z0-9_]+)(['"]?[ \t]*:)/gm,
   ],
 } as const;
 
@@ -230,8 +230,8 @@ function replaceEnvKeys(
 
 // <indent/list marker/flag/quote> <wud|dd>.trigger.<include|exclude> <key quote> <sep> <value>
 const TRIGGER_LABEL_LINE_PATTERNS = {
-  wud: /^(.*?)(?<![\w.])wud\.trigger\.(include|exclude)(?![\w.-])(['"]?)(\s*[=:]\s*)?(.*)$/gm,
-  dd: /^(.*?)(?<![\w.])dd\.trigger\.(include|exclude)(?![\w.-])(['"]?)(\s*[=:]\s*)?(.*)$/gm,
+  wud: /^(.*?)(?<![\w.])wud\.trigger\.(include|exclude)(?![\w.-])(['"]?)([ \t]*[=:][ \t]*)?(.*)$/gm,
+  dd: /^(.*?)(?<![\w.])dd\.trigger\.(include|exclude)(?![\w.-])(['"]?)([ \t]*[=:][ \t]*)?(.*)$/gm,
 } as const;
 const TRIGGER_LABEL_VALUE_PATTERN = /^(["']?)([^"'$\\{}[\]>|]*?)(["']?)(\s*(?:\\\s*|#.*)?)$/;
 // On a docker run line the value is followed by the rest of the command.
@@ -506,7 +506,7 @@ function migrateTriggerLabels(content: string, source: 'wud' | 'dd', envReplacem
 }
 
 const GITHUB_DISPATCH_OWNER_REPO_PATTERN =
-  /^([ \t]*(?:export\s+|-[ \t]*)?['"]?)DD_NOTIFICATION_GITHUBDISPATCH_(.+)_(OWNER|REPO)(['"]?\s*[=:]\s*)(['"]?)([^'"\s#]+)(['"]?)[ \t]*(\r?\n|$)/gm;
+  /^([ \t]*(?:export\s+|-[ \t]*)?['"]?)DD_NOTIFICATION_GITHUBDISPATCH_(.+)_(OWNER|REPO)(['"]?[ \t]*[=:][ \t]*)(['"]?)([^'"\s#]+)(['"]?)[ \t]*(\r?\n|$)/gm;
 
 interface GithubOption {
   index: number;

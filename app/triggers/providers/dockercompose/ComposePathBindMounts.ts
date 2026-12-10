@@ -88,7 +88,7 @@ export function mapComposePathToContainerBindMount(
     if (!relativeComposePath || relativeComposePath === '.') {
       return bindMount.destination;
     }
-    if (relativeComposePath.startsWith('..') || path.isAbsolute(relativeComposePath)) {
+    if (relativeComposePath.split(path.sep)[0] === '..' || path.isAbsolute(relativeComposePath)) {
       continue;
     }
     return path.join(bindMount.destination, relativeComposePath);

@@ -7,6 +7,7 @@ const config = {
     '**/*.ts',
     '!**/*.d.ts',
     '!**/*.test.ts',
+    '!**/*.test.helpers.ts',
     '!**/*.fuzz.test.ts',
     '!**/*.typecheck.ts',
     '!test/**',

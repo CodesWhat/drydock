@@ -1,11 +1,17 @@
-const { mockRecordAuditEvent, mockRecordAuthzDenied, mockWarn } = vi.hoisted(() => ({
+const { mockRecordAuditEvent, mockRecordAuthzDenied, mockWarn, childArgs } = vi.hoisted(() => ({
+  childArgs: [] as unknown[],
   mockWarn: vi.fn(),
   mockRecordAuditEvent: vi.fn(),
   mockRecordAuthzDenied: vi.fn(),
 }));
 
 vi.mock('../log/index.js', () => ({
-  default: { child: () => ({ warn: mockWarn, info: vi.fn(), debug: vi.fn(), error: vi.fn() }) },
+  default: {
+    child: (bindings: unknown) => {
+      childArgs.push(bindings);
+      return { warn: mockWarn, info: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    },
+  },
 }));
 vi.mock('./audit-events.js', () => ({ recordAuditEvent: mockRecordAuditEvent }));
 vi.mock('../prometheus/auth.js', () => ({ recordAuthzDenied: mockRecordAuthzDenied }));
@@ -192,5 +198,23 @@ describe('recordAuthzDenial', () => {
     expect(mockRecordAuditEvent).toHaveBeenCalledTimes(1002);
     recordAuthzDenial(person('viewer', 'u999') as never, { scope: 'admin' }, 5_002);
     expect(mockRecordAuditEvent).toHaveBeenCalledTimes(1002);
+  });
+
+  test('logs under the authz-denial component', () => {
+    expect(childArgs).toContainEqual({ component: 'authz-denial' });
+  });
+
+  test('does not share a throttle slot between an unnamed actor and one named like the fallback text', () => {
+    const route = { method: 'POST', baseUrl: '/api/v1/containers', route: { path: '/:id/stop' } };
+    recordAuthzDenial({ ...route } as never, { scope: 'admin' }, 1_000);
+    recordAuthzDenial(
+      {
+        ...route,
+        principal: { kind: 'anonymous', username: 'Stryker was here!', role: 'viewer' },
+      } as never,
+      { scope: 'admin' },
+      1_001,
+    );
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(2);
   });
 });

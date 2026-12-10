@@ -38,112 +38,113 @@ jobs:
             package: app
             incremental_file: reports/stryker-incremental-app-core-api-container.json
             mutate: >-
-              api/container/**/*.ts,api/container.ts,api/container-actions.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              api/container/**/*.ts,api/container.ts,api/container-actions.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-core-api-openapi
             package: app
             incremental_file: reports/stryker-incremental-app-core-api-openapi.json
             mutate: >-
-              api/openapi/**/*.ts,api/openapi-contract.ts,api/openapi.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              api/openapi/**/*.ts,api/openapi-contract.ts,api/openapi.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-core-api-webhooks
             package: app
             incremental_file: reports/stryker-incremental-app-core-api-webhooks.json
             mutate: >-
-              api/webhooks/**/*.ts,api/webhook.ts,api/webhooks.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              api/webhooks/**/*.ts,api/webhook.ts,api/webhooks.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-core-api-auth
             package: app
             incremental_file: reports/stryker-incremental-app-core-api-auth.json
             mutate: >-
-              authentications/providers/**/*.ts,api/auth*.ts,api/csrf.ts,api/destructive-confirmation.ts,api/json-content-type.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              authentications/providers/**/*.ts,api/auth*.ts,api/csrf.ts,api/destructive-confirmation.ts,api/json-content-type.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-core-agent
             package: app
             incremental_file: reports/stryker-incremental-app-core-agent.json
             mutate: >-
-              agent/**/*.ts,index.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              agent/**/*.ts,index.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-core-config
             package: app
             incremental_file: reports/stryker-incremental-app-core-config.json
             mutate: >-
-              configuration/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              configuration/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-core-api-streaming
             package: app
             incremental_file: reports/stryker-incremental-app-core-api-streaming.json
             mutate: >-
-              event/**/*.ts,api/sse*.ts,api/ws-upgrade-utils.ts,api/log-stream*.ts,log/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              event/**/*.ts,api/sse*.ts,api/ws-upgrade-utils.ts,api/log-stream*.ts,log/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-core-api-routes
             package: app
             incremental_file: reports/stryker-incremental-app-core-api-routes.json
             mutate: >-
-              api/agent.ts,api/api.ts,api/app.ts,api/audit*.ts,api/backup.ts,api/component.ts,api/debug.ts,api/docker-trigger.ts,api/error-response.ts,api/group.ts,api/header-value.ts,api/health.ts,api/helpers.ts,api/icons.ts,api/icons/**/*.ts,api/index.ts,api/internal-self-update.ts,api/log.ts,api/notification-outbox.ts,api/notification.ts,api/operation.ts,api/pagination-links.ts,api/preview.ts,api/prometheus.ts,api/rate-limit-key.ts,api/registry.ts,api/server.ts,api/settings.ts,api/stats.ts,api/store.ts,api/trigger.ts,api/update-operations.ts,api/ui.ts,api/watcher.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              api/agent.ts,api/api.ts,api/app.ts,api/audit*.ts,api/backup.ts,api/component.ts,api/debug.ts,api/docker-trigger.ts,api/error-response.ts,api/group.ts,api/header-value.ts,api/health.ts,api/helpers.ts,api/icons.ts,api/icons/**/*.ts,api/index.ts,api/internal-self-update.ts,api/log.ts,api/notification-outbox.ts,api/notification.ts,api/operation.ts,api/pagination-links.ts,api/preview.ts,api/prometheus.ts,api/rate-limit-key.ts,api/registry.ts,api/server.ts,api/settings.ts,api/stats.ts,api/store.ts,api/trigger.ts,api/update-operations.ts,api/ui.ts,api/watcher.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-core-domain-support
             package: app
             incremental_file: reports/stryker-incremental-app-core-domain-support.json
             mutate: >-
-              debug/**/*.ts,model/**/*.ts,notifications/trigger-policy.ts,docker/legacy-label.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              debug/**/*.ts,model/**/*.ts,notifications/trigger-policy.ts,docker/legacy-label.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-orch-trigger-docker
             package: app
             incremental_file: reports/stryker-incremental-app-orch-trigger-docker.json
             mutate: >-
-              triggers/providers/docker/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              triggers/providers/docker/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-orch-trigger-dockercompose
             package: app
             incremental_file: reports/stryker-incremental-app-orch-trigger-dockercompose.json
             mutate: >-
-              triggers/providers/dockercompose/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              triggers/providers/dockercompose/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-orch-trigger-runtime
             package: app
             incremental_file: reports/stryker-incremental-app-orch-trigger-runtime.json
             mutate: >-
-              triggers/providers/Trigger.ts,triggers/providers/trigger-*.ts,triggers/providers/exec-stream.ts,triggers/hooks/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              triggers/providers/Trigger.ts,triggers/providers/trigger-*.ts,triggers/providers/exec-stream.ts,triggers/hooks/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-orch-trigger-notify-primary
             package: app
             incremental_file: reports/stryker-incremental-app-orch-trigger-notify-primary.json
             mutate: >-
-              triggers/providers/apprise/**/*.ts,triggers/providers/discord/**/*.ts,triggers/providers/googlechat/**/*.ts,triggers/providers/gotify/**/*.ts,triggers/providers/http/**/*.ts,triggers/providers/ifttt/**/*.ts,triggers/providers/kafka/**/*.ts,triggers/providers/matrix/**/*.ts,triggers/providers/mattermost/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              triggers/providers/apprise/**/*.ts,triggers/providers/discord/**/*.ts,triggers/providers/googlechat/**/*.ts,triggers/providers/gotify/**/*.ts,triggers/providers/http/**/*.ts,triggers/providers/ifttt/**/*.ts,triggers/providers/kafka/**/*.ts,triggers/providers/matrix/**/*.ts,triggers/providers/mattermost/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-orch-trigger-notify-secondary
             package: app
             incremental_file: reports/stryker-incremental-app-orch-trigger-notify-secondary.json
             mutate: >-
-              triggers/providers/command/**/*.ts,triggers/providers/mock/**/*.ts,triggers/providers/mqtt/**/*.ts,triggers/providers/ntfy/**/*.ts,triggers/providers/pushover/**/*.ts,triggers/providers/rocketchat/**/*.ts,triggers/providers/slack/**/*.ts,triggers/providers/smtp/**/*.ts,triggers/providers/teams/**/*.ts,triggers/providers/telegram/**/*.ts,release-notes/**/*.ts,registry/**/*.ts,runtime/**/*.ts,util/**/*.ts,tag/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              triggers/providers/command/**/*.ts,triggers/providers/mock/**/*.ts,triggers/providers/mqtt/**/*.ts,triggers/providers/ntfy/**/*.ts,triggers/providers/pushover/**/*.ts,triggers/providers/rocketchat/**/*.ts,triggers/providers/slack/**/*.ts,triggers/providers/smtp/**/*.ts,triggers/providers/teams/**/*.ts,triggers/providers/telegram/**/*.ts,release-notes/**/*.ts,registry/**/*.ts,runtime/**/*.ts,util/**/*.ts,tag/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-ops-watchers-runtime
             package: app
             incremental_file: reports/stryker-incremental-app-ops-watchers-runtime.json
             mutate: >-
-              watchers/providers/docker/Docker.ts,watchers/providers/docker/Docker.containers.test.helpers.ts,watchers/providers/docker/container-*.ts,watchers/providers/docker/container-processing.ts,watchers/providers/docker/docker-helpers.ts,watchers/providers/docker/docker-image-details-orchestration.ts,watchers/providers/docker/image-comparison.ts,watchers/providers/docker/label.ts,watchers/providers/docker/runtime-details.ts,watchers/providers/docker/tag-candidates.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              watchers/providers/docker/Docker.ts,watchers/providers/docker/container-*.ts,watchers/providers/docker/container-processing.ts,watchers/providers/docker/docker-helpers.ts,watchers/providers/docker/docker-image-details-orchestration.ts,watchers/providers/docker/image-comparison.ts,watchers/providers/docker/label.ts,watchers/providers/docker/runtime-details.ts,watchers/providers/docker/tag-candidates.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-ops-watchers-events
             package: app
             incremental_file: reports/stryker-incremental-app-ops-watchers-events.json
             mutate: >-
-              watchers/Watcher.ts,watchers/registry-webhook-fresh.ts,watchers/providers/docker/digest-cache-lifecycle.ts,watchers/providers/docker/disable-socket-redirects.ts,watchers/providers/docker/docker-event-orchestration.ts,watchers/providers/docker/docker-events.ts,watchers/providers/docker/docker-remote-auth.ts,watchers/providers/docker/fallback-logger.ts,watchers/providers/docker/maintenance.ts,watchers/providers/docker/oidc.ts,watchers/providers/docker/recent-events.ts,watchers/providers/docker/release-notes-enrichment.ts,watchers/providers/docker/socket-version-probe.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              watchers/Watcher.ts,watchers/registry-webhook-fresh.ts,watchers/providers/docker/digest-cache-lifecycle.ts,watchers/providers/docker/disable-socket-redirects.ts,watchers/providers/docker/docker-event-orchestration.ts,watchers/providers/docker/docker-events.ts,watchers/providers/docker/docker-remote-auth.ts,watchers/providers/docker/fallback-logger.ts,watchers/providers/docker/maintenance.ts,watchers/providers/docker/oidc.ts,watchers/providers/docker/recent-events.ts,watchers/providers/docker/release-notes-enrichment.ts,watchers/providers/docker/socket-version-probe.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-ops-store-container
             package: app
             incremental_file: reports/stryker-incremental-app-ops-store-container.json
             mutate: >-
-              store/container.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              store/container.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-ops-store-ops
             package: app
             incremental_file: reports/stryker-incremental-app-ops-store-ops.json
             mutate: >-
-              store/update-operation.ts,store/approval.ts,store/notification.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              store/update-operation.ts,store/approval.ts,store/notification.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-ops-store-rest
             package: app
             incremental_file: reports/stryker-incremental-app-ops-store-rest.json
+            ignore_static: true
             mutate: >-
-              store/**/*.ts,!store/container.ts,!store/update-operation.ts,!store/approval.ts,!store/notification.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              store/**/*.ts,!store/container.ts,!store/update-operation.ts,!store/approval.ts,!store/notification.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-ops-security
             package: app
             incremental_file: reports/stryker-incremental-app-ops-security.json
             mutate: >-
-              security/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              security/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-ops-registries-core
             package: app
             incremental_file: reports/stryker-incremental-app-ops-registries-core.json
             mutate: >-
-              registries/BaseRegistry.ts,registries/Registry.ts,registries/configuration.ts,registries/ghcr-token-fallback.ts,registries/http-retry.ts,registries/image-reference.ts,registries/token-bucket.ts,registries/providers/custom/**/*.ts,registries/providers/shared/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              registries/BaseRegistry.ts,registries/Registry.ts,registries/configuration.ts,registries/ghcr-token-fallback.ts,registries/http-retry.ts,registries/image-reference.ts,registries/token-bucket.ts,registries/providers/custom/**/*.ts,registries/providers/shared/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           - name: app-ops-registries-remote
             package: app
             incremental_file: reports/stryker-incremental-app-ops-registries-remote.json
             mutate: >-
-              registries/providers/acr/**/*.ts,registries/providers/alicr/**/*.ts,registries/providers/artifactory/**/*.ts,registries/providers/codeberg/**/*.ts,registries/providers/dhi/**/*.ts,registries/providers/docr/**/*.ts,registries/providers/ecr/**/*.ts,registries/providers/forgejo/**/*.ts,registries/providers/gar/**/*.ts,registries/providers/gcr/**/*.ts,registries/providers/ghcr/**/*.ts,registries/providers/gitea/**/*.ts,registries/providers/gitlab/**/*.ts,registries/providers/harbor/**/*.ts,registries/providers/hub/**/*.ts,registries/providers/ibmcr/**/*.ts,registries/providers/lscr/**/*.ts,registries/providers/mau/**/*.ts,registries/providers/nexus/**/*.ts,registries/providers/ocir/**/*.ts,registries/providers/quay/**/*.ts,registries/providers/trueforge/**/*.ts,stats/**/*.ts,prometheus/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
+              registries/providers/acr/**/*.ts,registries/providers/alicr/**/*.ts,registries/providers/artifactory/**/*.ts,registries/providers/codeberg/**/*.ts,registries/providers/dhi/**/*.ts,registries/providers/docr/**/*.ts,registries/providers/ecr/**/*.ts,registries/providers/forgejo/**/*.ts,registries/providers/gar/**/*.ts,registries/providers/gcr/**/*.ts,registries/providers/ghcr/**/*.ts,registries/providers/gitea/**/*.ts,registries/providers/gitlab/**/*.ts,registries/providers/harbor/**/*.ts,registries/providers/hub/**/*.ts,registries/providers/ibmcr/**/*.ts,registries/providers/lscr/**/*.ts,registries/providers/mau/**/*.ts,registries/providers/nexus/**/*.ts,registries/providers/ocir/**/*.ts,registries/providers/quay/**/*.ts,registries/providers/trueforge/**/*.ts,stats/**/*.ts,prometheus/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!test/**,!dist/**,!coverage/**
           # The UI source is split into 9 slices sized to match the app slices.
           # ui-shell (stores / preferences / app) and ui-services (am / nz) are
           # each split further by size — bundled, their high-fan-in stores and
@@ -159,57 +160,58 @@ jobs:
             package: ui
             incremental_file: reports/stryker-incremental-ui-views-containers.json
             mutate: >-
-              src/views/containers/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+              src/views/containers/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
           - name: ui-views-dashboard
             package: ui
             incremental_file: reports/stryker-incremental-ui-views-dashboard.json
             mutate: >-
-              src/views/dashboard/**/*.ts,src/views/security/**/*.ts,src/views/*.ts,src/directives/**/*.ts,src/router/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+              src/views/dashboard/**/*.ts,src/views/security/**/*.ts,src/views/*.ts,src/directives/**/*.ts,src/router/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
           - name: ui-composables-af
             package: ui
             incremental_file: reports/stryker-incremental-ui-composables-af.json
             mutate: >-
-              src/composables/use[A-Fa-f]*.ts,src/composables/labelOverrideLists.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+              src/composables/use[A-Fa-f]*.ts,src/composables/labelOverrideLists.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
           - name: ui-composables-go
             package: ui
             incremental_file: reports/stryker-incremental-ui-composables-go.json
+            ignore_static: true
             mutate: >-
-              src/composables/use[G-Og-o]*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+              src/composables/use[G-Og-o]*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
           - name: ui-composables-pz
             package: ui
             incremental_file: reports/stryker-incremental-ui-composables-pz.json
             mutate: >-
-              src/composables/use[P-Zp-z]*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+              src/composables/use[P-Zp-z]*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
           - name: ui-services-am
             package: ui
             incremental_file: reports/stryker-incremental-ui-services-am.json
             mutate: >-
-              src/services/[a-m]*.ts,src/types/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+              src/services/[a-m]*.ts,src/types/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
           - name: ui-services-nz
             package: ui
             incremental_file: reports/stryker-incremental-ui-services-nz.json
             mutate: >-
-              src/services/[n-z]*.ts,src/theme/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+              src/services/[n-z]*.ts,src/theme/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
           - name: ui-utils
             package: ui
             incremental_file: reports/stryker-incremental-ui-utils.json
             mutate: >-
-              src/utils/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+              src/utils/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
           - name: ui-shell-stores
             package: ui
             incremental_file: reports/stryker-incremental-ui-shell-stores.json
             mutate: >-
-              src/stores/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+              src/stores/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
           - name: ui-shell-preferences
             package: ui
             incremental_file: reports/stryker-incremental-ui-shell-preferences.json
             mutate: >-
-              src/preferences/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+              src/preferences/**/*.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
           - name: ui-shell-app
             package: ui
             incremental_file: reports/stryker-incremental-ui-shell-app.json
             mutate: >-
-              src/components/**/*.ts,src/boot/**/*.ts,src/layouts/**/*.ts,src/i18n/**/*.ts,src/main.ts,src/icons.ts,!src/boot/i18n.ts,!src/icons.ts,!src/i18n/locales.ts,!**/*.d.ts,!**/*.test.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
+              src/components/**/*.ts,src/boot/**/*.ts,src/layouts/**/*.ts,src/i18n/**/*.ts,src/main.ts,src/icons.ts,!src/boot/i18n.ts,!src/icons.ts,!src/i18n/locales.ts,!**/*.d.ts,!**/*.test.ts,!**/*.test.helpers.ts,!**/*.fuzz.test.ts,!**/*.typecheck.ts,!dist/**,!coverage/**
 
     steps:
       - name: Harden Runner
@@ -260,23 +262,34 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
           path: ${{ matrix.package }}/${{ matrix.incremental_file }}
+          # Shards that skip static mutants get their own key, so a baseline
+          # recorded under the other policy is never reused.
           # Append the run number so every run writes a fresh cache entry
           # (actions/cache never overwrites an existing key). Without this the
           # incremental baseline froze at the first run and the speedup decayed
           # as the project drifted from that stale snapshot. restore-keys still
           # warm-restores the most recent prior baseline by prefix.
-          key: stryker-incremental-${{ matrix.name }}-${{ github.ref_name }}-${{ github.run_number }}
+          key: stryker-incremental-${{ matrix.name }}${{ matrix.ignore_static && '-nostatic' || '' }}-${{ github.ref_name }}-${{ github.run_number }}
           restore-keys: |
-            stryker-incremental-${{ matrix.name }}-${{ github.ref_name }}-
-            stryker-incremental-${{ matrix.name }}-
+            stryker-incremental-${{ matrix.name }}${{ matrix.ignore_static && '-nostatic' || '' }}-${{ github.ref_name }}-
+            stryker-incremental-${{ matrix.name }}${{ matrix.ignore_static && '-nostatic' || '' }}-
 
       - name: Run Stryker
         shell: bash
+        env:
+          IGNORE_STATIC: ${{ matrix.ignore_static || false }}
         run: |
           set -euo pipefail
           args=(run --incrementalFile "${{ matrix.incremental_file }}")
           if [[ -n "${{ matrix.mutate }}" ]]; then
             args+=(--mutate "${{ matrix.mutate }}")
+          fi
+          # Static mutants (module-level code) rerun the whole suite per mutant.
+          # On these shards they were 75-95% of the run: ui-composables-go ran the
+          # runner out of memory and app-ops-store-rest hit the six-hour limit
+          # (run 48097040030). Stryker reports them as Ignored instead.
+          if [[ "${IGNORE_STATIC}" == "true" ]]; then
+            args+=(--ignoreStatic)
           fi
           ./node_modules/.bin/stryker "${args[@]}"
         working-directory: ${{ matrix.package }}

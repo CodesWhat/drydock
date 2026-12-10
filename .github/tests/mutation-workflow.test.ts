@@ -39,6 +39,7 @@ const expectedAppMutatePatterns = [
   'prometheus/**/*.ts',
   '!**/*.d.ts',
   '!**/*.test.ts',
+  '!**/*.test.helpers.ts',
   '!**/*.fuzz.test.ts',
   '!**/*.typecheck.ts',
   '!test/**',
@@ -64,7 +65,7 @@ function splitMutateEntry(entry: WorkflowMatrixEntry): string[] {
     .filter(Boolean);
 }
 
-test('mutation workflow runs monthly with 29 logical slices and aggregate count parity', () => {
+test('mutation workflow runs monthly with 33 logical slices and aggregate count parity', () => {
   const workflow = loadWorkflow(workflowPath);
 
   expect(workflow.on?.schedule).toStrictEqual([{ cron: '15 6 1 * *' }]);
@@ -182,6 +183,25 @@ test('mutation workflow slices cover the app and ui Stryker targets without over
   expect(overlappingUiFiles).toStrictEqual([]);
 });
 
+test('mutation shards exclude *.test.helpers.ts files and never list one', () => {
+  const workflow = loadWorkflow(workflowPath);
+  const matrixEntries = workflow.jobs?.stryker?.strategy?.matrix?.include ?? [];
+
+  for (const entry of matrixEntries) {
+    const patterns = splitMutateEntry(entry);
+
+    expect(patterns, `${entry.name} must exclude test helper files`).toContain(
+      '!**/*.test.helpers.ts',
+    );
+    expect(
+      patterns.filter(
+        (pattern) => !pattern.startsWith('!') && pattern.endsWith('.test.helpers.ts'),
+      ),
+      `${entry.name} must not list a test helper file`,
+    ).toStrictEqual([]);
+  }
+});
+
 test('mutation shards give the dry run headroom and keep source-scanning guards out of the sandbox', () => {
   const appStrykerConfig = readFileSync(
     new URL('../../app/stryker.conf.mjs', import.meta.url),
@@ -206,5 +226,34 @@ test('mutation shards give the dry run headroom and keep source-scanning guards 
     'tests/architecture/updateOperationGuard.spec.ts',
   ]) {
     expect(uiStrykerVitestConfig).toContain(`'${guard}'`);
+  }
+});
+
+test('only the static-heavy shards skip static mutants, through env not inline expressions', () => {
+  const workflow = loadWorkflow(workflowPath);
+  const matrixEntries = (workflow.jobs?.stryker?.strategy?.matrix?.include ?? []) as Array<
+    WorkflowMatrixEntry & { ignore_static?: boolean }
+  >;
+
+  expect(
+    matrixEntries
+      .filter((entry) => entry.ignore_static === true)
+      .map((entry) => entry.name)
+      .sort(),
+  ).toStrictEqual(['app-ops-store-rest', 'ui-composables-go']);
+
+  const runStep = workflow.jobs?.stryker?.steps?.find((step) => step.name === 'Run Stryker');
+  expect(runStep?.env?.IGNORE_STATIC).toBe('${{ matrix.ignore_static || false }}');
+  expect(runStep?.run).toContain('if [[ "${IGNORE_STATIC}" == "true" ]]; then');
+  expect(runStep?.run).toContain('args+=(--ignoreStatic)');
+  expect(runStep?.run).not.toContain('matrix.ignore_static');
+
+  const cacheStep = workflow.jobs?.stryker?.steps?.find(
+    (step) => step.name === 'Restore Stryker incremental cache',
+  );
+  const policy = "${{ matrix.ignore_static && '-nostatic' || '' }}";
+  expect(cacheStep?.with?.key).toContain(`\${{ matrix.name }}${policy}-`);
+  for (const line of String(cacheStep?.with?.['restore-keys']).trim().split('\n')) {
+    expect(line).toContain(`\${{ matrix.name }}${policy}-`);
   }
 });

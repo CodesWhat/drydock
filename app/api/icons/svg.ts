@@ -5,7 +5,9 @@ const SVG_ATTRIBUTES_KEY = ':@';
 const SVG_TEXT_KEY = '#text';
 const MAX_UNICODE_CODE_POINT = 0x10ffff;
 
-const ALLOWED_SVG_ELEMENTS = new Set([
+// SVG element names are case-sensitive, so each allowed element is keyed by its
+// lowercase form (how input is matched) and written back in its canonical case.
+const ALLOWED_SVG_ELEMENT_NAMES = [
   'svg',
   'title',
   'desc',
@@ -18,12 +20,16 @@ const ALLOWED_SVG_ELEMENTS = new Set([
   'polyline',
   'polygon',
   'rect',
-  'lineargradient',
-  'radialgradient',
+  'linearGradient',
+  'radialGradient',
   'stop',
-  'clippath',
+  'clipPath',
   'mask',
-]);
+];
+
+const ALLOWED_SVG_ELEMENTS = new Map(
+  ALLOWED_SVG_ELEMENT_NAMES.map((name) => [name.toLowerCase(), name]),
+);
 
 const ALLOWED_SVG_ATTRIBUTES = new Set([
   'aria-hidden',
@@ -170,6 +176,13 @@ function containsUnsafeProtocol(value: string) {
   );
 }
 
+// CSS reads `u\72l(` as `url(`, so the url() checks below can't see an escaped
+// reference. No icon needs a backslash in an attribute value, so any value
+// carrying one is dropped instead of decoded.
+function containsCssEscape(value: string) {
+  return decodeXmlCharacterReferences(value).includes('\\');
+}
+
 function containsOnlyLocalUrlReferences(value: string) {
   const decodedValue = decodeXmlCharacterReferences(value);
   const urlReferences = decodedValue.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/giu);
@@ -187,7 +200,7 @@ function isSafeSvgAttributeValue(attributeName: string, attributeValue: unknown)
   if (typeof attributeValue !== 'string') {
     return false;
   }
-  if (containsUnsafeProtocol(attributeValue)) {
+  if (containsUnsafeProtocol(attributeValue) || containsCssEscape(attributeValue)) {
     return false;
   }
   if (URL_REFERENCE_ATTRIBUTES.has(attributeName)) {
@@ -262,18 +275,18 @@ function sanitizeSvgNode(node: unknown, parentElementName?: string): SvgNode | n
     return { [SVG_TEXT_KEY]: text };
   }
 
-  const normalizedElementName = elementName.toLowerCase();
-  if (!ALLOWED_SVG_ELEMENTS.has(normalizedElementName)) {
+  const outputElementName = ALLOWED_SVG_ELEMENTS.get(elementName.toLowerCase());
+  if (!outputElementName) {
     return null;
   }
 
   // c8 ignore next 3: fast-xml-parser with preserveOrder:true always puts children in an array; defensive guard
   /* c8 ignore next 3 */
   const children = Array.isArray(svgNode[elementName])
-    ? sanitizeSvgNodes(svgNode[elementName], normalizedElementName)
+    ? sanitizeSvgNodes(svgNode[elementName], outputElementName)
     : [];
   const sanitizedNode: SvgNode = {
-    [normalizedElementName]: children,
+    [outputElementName]: children,
   };
   const sanitizedAttributes = sanitizeSvgAttributes(svgNode[SVG_ATTRIBUTES_KEY]);
   if (sanitizedAttributes) {

@@ -42,13 +42,20 @@ class Gar extends BaseRegistry<GarRegistryConfiguration> {
   }
 
   getConfigurationSchema() {
-    return this.joi.alternatives([
-      this.joi.string().allow(''),
-      this.joi.object().keys({
-        clientemail: this.joi.string().required(),
-        privatekey: this.joi.string().required(),
-      }),
-    ]);
+    return this.joi
+      .alternatives([
+        this.joi.string().valid(''),
+        this.joi.object().keys({
+          clientemail: this.joi.string().required(),
+          privatekey: this.joi.string().required(),
+        }),
+      ])
+      .messages({
+        'alternatives.match':
+          'GAR configuration must be an empty value (anonymous) or an object with "clientemail" and "privatekey" (service account)',
+        'alternatives.types':
+          'GAR configuration must be an empty value (anonymous) or an object with "clientemail" and "privatekey" (service account)',
+      });
   }
 
   maskConfiguration() {
@@ -70,6 +77,9 @@ class Gar extends BaseRegistry<GarRegistryConfiguration> {
     }
 
     const registryHostname = this.getRegistryHostname(image.registry?.url || '');
+    if (!registryHostname) {
+      throw new Error(`Unable to authenticate registry ${this.getId()}: image has no registry url`);
+    }
     const tokenUrl = new URL('/v2/token', `https://${registryHostname}`);
     tokenUrl.searchParams.set('scope', `repository:${image.name}:pull`);
     tokenUrl.searchParams.set('service', registryHostname);

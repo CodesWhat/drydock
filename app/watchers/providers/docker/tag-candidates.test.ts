@@ -8,6 +8,7 @@ import {
   getCurrentPrefix,
   getFirstDigitIndex,
   getNumericTagShape,
+  getReleaseMaturityLookupCandidates,
   getTagCandidates,
   isPrereleaseSuffix,
 } from './tag-candidates.js';
@@ -2829,5 +2830,31 @@ describe('running-version variables in include/exclude', () => {
     });
     const result = getTagCandidates(container, ['1.2.4', '1.3.0', '2.0.0'], makeLog());
     expect(result.tags).toEqual(['1.2.4']);
+  });
+
+  describe('release-maturity lookup with a leading-zero segment beyond the reference', () => {
+    const log = { warn: vi.fn(), debug: vi.fn() };
+    const lookup = (current: string, tags: string[]) =>
+      getReleaseMaturityLookupCandidates(
+        createContainer({ image: { tag: { value: current, semver: true } } }),
+        tags,
+        log,
+      ).map((source) => source.tag);
+
+    test('does not throw and excludes 1.2.3.04 for a three-segment reference', () => {
+      expect(() => lookup('1.2.3', ['1.2.4', '1.2.3.04'])).not.toThrow();
+      expect(lookup('1.2.3', ['1.2.4', '1.2.3.04'])).not.toContain('1.2.3.04');
+      expect(lookup('1.2.3', ['1.2.4', '1.2.3.04'])).toContain('1.2.4');
+    });
+
+    test('does not throw and excludes 1.2.3.04 for a four-segment reference', () => {
+      expect(() => lookup('1.2.3.4', ['1.2.3.5', '1.2.3.04'])).not.toThrow();
+      expect(lookup('1.2.3.4', ['1.2.3.5', '1.2.3.04'])).not.toContain('1.2.3.04');
+    });
+
+    test('still accepts a zero-padded segment beyond the reference for CalVer', () => {
+      expect(() => lookup('2025.11.1', ['2025.11.2', '2025.11.1.05'])).not.toThrow();
+      expect(lookup('2025.11.1', ['2025.11.2', '2025.11.1.05'])).toContain('2025.11.2');
+    });
   });
 });

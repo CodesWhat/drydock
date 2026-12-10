@@ -797,6 +797,11 @@ jobs:
           # the true source commit on every maintenance cut where they differ.
           labels: |
             org.opencontainers.image.revision=${{ steps.source.outputs.source_sha }}
+          # The manifest annotation defaults to github.sha too. The build steps
+          # don't pass annotations, but pin the computed value so it can't
+          # name main's head if they ever do.
+          annotations: |
+            org.opencontainers.image.revision=${{ steps.source.outputs.source_sha }}
 
       - name: Docker staging metadata
         id: staging_meta
@@ -814,6 +819,11 @@ jobs:
           # Same override as the "Docker metadata" step above: pin the
           # revision label to SOURCE_SHA, not github.sha.
           labels: |
+            org.opencontainers.image.revision=${{ steps.source.outputs.source_sha }}
+          # The manifest annotation defaults to github.sha too. The build steps
+          # don't pass annotations, but pin the computed value so it can't
+          # name main's head if they ever do.
+          annotations: |
             org.opencontainers.image.revision=${{ steps.source.outputs.source_sha }}
 
       - name: Validate GA candidate digest in every registry

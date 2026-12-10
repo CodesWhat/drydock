@@ -192,6 +192,26 @@ test('release-cut pins the revision label to the release source SHA, not github.
   expect(releaseStepText).not.toContain('org.opencontainers.image.revision=${{ github.sha }}');
 });
 
+// REL-ANNOTATION-REVISION: metadata-action also computes a manifest-level
+// annotation whose revision defaults to github.sha. The build steps never pass
+// it today (v1.8.1-rc.1 shipped with only the correct label), but the computed
+// output and DOCKER_METADATA_OUTPUT_ANNOTATIONS env still named main's head.
+// Pin it to the source SHA too so nothing can pick up the wrong value later.
+test('release-cut pins the revision annotation to the release source SHA', () => {
+  for (const name of ['Docker metadata', 'Docker staging metadata']) {
+    expect(blockLines(getStep(name)?.with?.annotations)).toStrictEqual([
+      'org.opencontainers.image.revision=${{ steps.source.outputs.source_sha }}',
+    ]);
+  }
+
+  for (const name of ['Build and push staging image', 'Retry full build on total build failure']) {
+    const annotations = getStep(name)?.with?.annotations;
+    if (annotations !== undefined) {
+      expect(annotations).toBe('${{ steps.meta.outputs.annotations }}');
+    }
+  }
+});
+
 test('release-cut defines external registry repositories once at job scope', () => {
   const workflow = loadWorkflow(workflowPath);
   const releaseJob = workflow.jobs?.release;

@@ -1,24 +1,37 @@
-import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import { resetAllowlistWarningStateForTests, runHook } from './HookRunner.js';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { HOOK_KILL_GRACE_MS, resetAllowlistWarningStateForTests, runHook } from './HookRunner.js';
+import { createFakeChild, type FakeChild, finishFakeChild } from './HookRunner.test.helpers.js';
 
 var { childProcessMockControl, hookLogMock } = vi.hoisted(() => ({
   childProcessMockControl: {
     execFileImpl: null as null | ((...args: unknown[]) => unknown),
+    spawnImpl: null as null | ((...args: unknown[]) => unknown),
   },
   hookLogMock: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
 vi.mock('node:child_process', async () => {
   var actual = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+  var { bridgeLegacyStub } = await import('./HookRunner.test.helpers.js');
 
   return {
     ...actual,
-    execFile: (...args: unknown[]) => {
+    spawn: (...args: unknown[]) => {
+      if (childProcessMockControl.spawnImpl !== null) {
+        return childProcessMockControl.spawnImpl(...args);
+      }
       if (childProcessMockControl.execFileImpl !== null) {
-        return childProcessMockControl.execFileImpl(...args);
+        return (
+          bridgeLegacyStub(childProcessMockControl.execFileImpl as never) as (
+            ...callArgs: unknown[]
+          ) => unknown
+        )(...args);
       }
 
-      return (actual.execFile as (...callArgs: unknown[]) => unknown)(...args);
+      return (actual.spawn as (...callArgs: unknown[]) => unknown)(...args);
     },
   };
 });
@@ -35,6 +48,7 @@ describe('HookRunner', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     childProcessMockControl.execFileImpl = null;
+    childProcessMockControl.spawnImpl = null;
     process.env.DD_HOOKS_ENABLED = 'true';
     resetAllowlistWarningStateForTests();
   });
@@ -247,31 +261,6 @@ describe('HookRunner', () => {
     // Just confirm it runs without specifying timeout
     var result = await runHook('echo ok', { label: 'test' });
     expect(result.exitCode).toBe(0);
-  });
-
-  test('should fall back to exit code 0 and empty outputs for non-string callback data', async () => {
-    childProcessMockControl.execFileImpl = (
-      _: string,
-      __: readonly string[],
-      ___: unknown,
-      callback: (...args: unknown[]) => void,
-    ) => {
-      var fakeChild = { exitCode: null };
-      setImmediate(() =>
-        callback(null, Buffer.from('binary-stdout'), Buffer.from('binary-stderr')),
-      );
-      return fakeChild;
-    };
-
-    try {
-      const result = await runHook('echo ignored', { label: 'test' });
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe('');
-      expect(result.stderr).toBe('');
-      expect(result.timedOut).toBe(false);
-    } finally {
-      childProcessMockControl.execFileImpl = null;
-    }
   });
 
   // ---- isHooksExecutionEnabled (line 29): trim().toLowerCase() mutations ----
@@ -543,53 +532,6 @@ describe('HookRunner', () => {
     }
   });
 
-  // ---- resolveExitCode (line 181-183): timedOut=true forces exitCode=1 ----
-  test('timedOut result has exitCode=1 regardless of error code', async () => {
-    childProcessMockControl.execFileImpl = (
-      _: string,
-      __: readonly string[],
-      ___: unknown,
-      callback: (...args: unknown[]) => void,
-    ) => {
-      const err = Object.assign(new Error('killed'), { killed: true, code: 'ETIMEDOUT' });
-      const fakeChild = { exitCode: null };
-      setImmediate(() => callback(err, '', ''));
-      return fakeChild;
-    };
-
-    try {
-      const result = await runHook('echo ok', { label: 'test' });
-      expect(result.timedOut).toBe(true);
-      expect(result.exitCode).toBe(1);
-    } finally {
-      childProcessMockControl.execFileImpl = null;
-    }
-  });
-
-  // ---- createHookResult: child?.exitCode (line 264) ----
-  test('should use child.exitCode from process when error code is not numeric', async () => {
-    childProcessMockControl.execFileImpl = (
-      _: string,
-      __: readonly string[],
-      ___: unknown,
-      callback: (...args: unknown[]) => void,
-    ) => {
-      const fakeChild = { exitCode: 3 };
-      // Error without numeric code, error without killed=true
-      const err = Object.assign(new Error('exit'), { code: undefined });
-      setImmediate(() => callback(err, 'out', 'err'));
-      return fakeChild;
-    };
-
-    try {
-      const result = await runHook('echo ok', { label: 'test' });
-      // exitCode comes from child.exitCode=3 (fallbackExitCode)
-      expect(result.exitCode).toBe(3);
-    } finally {
-      childProcessMockControl.execFileImpl = null;
-    }
-  });
-
   // ---- logHookResult: exitCode strings (lines 211, 216, 220) ----
   test('logHookResult messages contain the label name', async () => {
     childProcessMockControl.execFileImpl = (
@@ -758,6 +700,425 @@ describe('HookRunner', () => {
       expect(execFileCalls).toBe(0);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain('not in DD_HOOKS_ALLOWED_COMMANDS');
+    });
+  });
+
+  describe('timeout enforcement', () => {
+    const originalAllowed = process.env.DD_HOOKS_ALLOWED_COMMANDS;
+    const scratchDirs: string[] = [];
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      childProcessMockControl.execFileImpl = null;
+      if (originalAllowed === undefined) {
+        delete process.env.DD_HOOKS_ALLOWED_COMMANDS;
+      } else {
+        process.env.DD_HOOKS_ALLOWED_COMMANDS = originalAllowed;
+      }
+      for (const dir of scratchDirs.splice(0)) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    function createScratchDir() {
+      const dir = mkdtempSync(join(tmpdir(), 'dd-hook-'));
+      scratchDirs.push(dir);
+      return dir;
+    }
+
+    function writeHookScript(dir: string, lines: string[]) {
+      const script = join(dir, 'hook.sh');
+      writeFileSync(script, `#!/bin/sh\n${lines.join('\n')}\n`, { mode: 0o755 });
+      return script;
+    }
+
+    function readPid(file: string) {
+      return Number.parseInt(readFileSync(file, 'utf8').trim(), 10);
+    }
+
+    function isGone(pid: number) {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'ESRCH';
+      }
+    }
+
+    async function expectGone(...pids: number[]) {
+      const deadline = Date.now() + 2000;
+      while (pids.some((pid) => !isGone(pid)) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      for (const pid of pids) {
+        expect(isGone(pid)).toBe(true);
+      }
+    }
+
+    test('a hook that ignores SIGTERM settles within the grace period and is gone afterwards', async () => {
+      delete process.env.DD_HOOKS_ALLOWED_COMMANDS;
+      const dir = createScratchDir();
+      const script = writeHookScript(dir, [
+        "trap '' TERM",
+        'echo $$ > "$HOOK_PID_FILE"',
+        'sleep 30 &',
+        'echo $! > "$HOOK_GRANDCHILD_FILE"',
+        'wait',
+      ]);
+      const pidFile = join(dir, 'pid');
+      const grandchildFile = join(dir, 'grandchild');
+
+      const startedAt = Date.now();
+      const result = await runHook(script, {
+        label: 'test',
+        timeout: 300,
+        env: { HOOK_PID_FILE: pidFile, HOOK_GRANDCHILD_FILE: grandchildFile },
+      });
+
+      expect(Date.now() - startedAt).toBeLessThan(8000);
+      expect(result.timedOut).toBe(true);
+      expect(result.exitCode).toBe(1);
+      await expectGone(readPid(pidFile), readPid(grandchildFile));
+    }, 20_000);
+
+    test('a hook that ignores SIGTERM in a plain foreground sleep is gone afterwards', async () => {
+      delete process.env.DD_HOOKS_ALLOWED_COMMANDS;
+      const dir = createScratchDir();
+      const script = writeHookScript(dir, [
+        "trap '' TERM",
+        'echo $$ > "$HOOK_PID_FILE"',
+        'sleep 30',
+      ]);
+      const pidFile = join(dir, 'pid');
+
+      const startedAt = Date.now();
+      const result = await runHook(script, {
+        label: 'test',
+        timeout: 300,
+        env: { HOOK_PID_FILE: pidFile },
+      });
+
+      expect(Date.now() - startedAt).toBeLessThan(8000);
+      expect(result.timedOut).toBe(true);
+      await expectGone(readPid(pidFile));
+    }, 20_000);
+
+    test('a grandchild that keeps stdout open after the hook exits does not stall the result', async () => {
+      delete process.env.DD_HOOKS_ALLOWED_COMMANDS;
+      const dir = createScratchDir();
+      const script = writeHookScript(dir, [
+        'sleep 30 &',
+        'echo $! > "$HOOK_GRANDCHILD_FILE"',
+        'exit 0',
+      ]);
+      const grandchildFile = join(dir, 'grandchild');
+
+      const startedAt = Date.now();
+      const result = await runHook(script, {
+        label: 'test',
+        timeout: 300,
+        env: { HOOK_GRANDCHILD_FILE: grandchildFile },
+      });
+
+      expect(Date.now() - startedAt).toBeLessThan(8000);
+      expect(result.timedOut).toBe(true);
+      expect(result.exitCode).toBe(1);
+      await expectGone(readPid(grandchildFile));
+    }, 20_000);
+
+    test('a grandchild that ignores SIGTERM and holds stdout open is force-killed', async () => {
+      delete process.env.DD_HOOKS_ALLOWED_COMMANDS;
+      const dir = createScratchDir();
+      const script = writeHookScript(dir, [
+        "trap '' TERM",
+        'sleep 30 &',
+        'echo $! > "$HOOK_GRANDCHILD_FILE"',
+        'exit 0',
+      ]);
+      const grandchildFile = join(dir, 'grandchild');
+
+      const startedAt = Date.now();
+      const result = await runHook(script, {
+        label: 'test',
+        timeout: 300,
+        env: { HOOK_GRANDCHILD_FILE: grandchildFile },
+      });
+
+      expect(Date.now() - startedAt).toBeLessThan(8000);
+      expect(result.timedOut).toBe(true);
+      await expectGone(readPid(grandchildFile));
+    }, 20_000);
+
+    test('a hook that finishes before its timeout is left alone', async () => {
+      const killSpy = vi.spyOn(process, 'kill');
+
+      const result = await runHook('echo done', { label: 'test', timeout: 5000 });
+
+      expect(result).toStrictEqual({ exitCode: 0, stdout: 'done\n', stderr: '', timedOut: false });
+      expect(killSpy).not.toHaveBeenCalled();
+    });
+
+    test('a failing hook keeps its exit code and a flooding hook is still capped', async () => {
+      const failed = await runHook('exit 7', { label: 'test', timeout: 5000 });
+      expect(failed.exitCode).toBe(7);
+      expect(failed.timedOut).toBe(false);
+
+      const flooded = await runHook('node -e "process.stdout.write(\'x\'.repeat(200000))"', {
+        label: 'test',
+        timeout: 5000,
+      });
+      expect(flooded.stdout.length).toBeLessThanOrEqual(10 * 1024);
+      expect(flooded.exitCode).toBe(1);
+      expect(flooded.timedOut).toBe(false);
+    });
+
+    describe('with a stubbed process', () => {
+      function stubHangingChild(pid: number | null = 4242) {
+        const fake: FakeChild = createFakeChild(pid ?? undefined);
+        let options: Record<string, unknown> = {};
+        childProcessMockControl.spawnImpl = (
+          _file: string,
+          _args: readonly string[],
+          spawnOptions: Record<string, unknown>,
+        ) => {
+          options = spawnOptions;
+          return fake;
+        };
+        return { fake, getOptions: () => options };
+      }
+
+      function errno(code: string) {
+        return Object.assign(new Error(code), { code });
+      }
+
+      test('starts the hook in its own process group with no stdin', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(process, 'kill').mockImplementation(() => true);
+        const { fake, getOptions } = stubHangingChild();
+
+        const pending = runHook('echo hi', { label: 'test' });
+        finishFakeChild(fake, { stdout: 'out' });
+        await pending;
+
+        expect(getOptions().detached).toBe(true);
+        expect(getOptions().stdio).toEqual(['ignore', 'pipe', 'pipe']);
+        expect(fake.stdout.setEncoding).toHaveBeenCalledWith('utf8');
+        expect(fake.stderr.setEncoding).toHaveBeenCalledWith('utf8');
+      });
+
+      test('signals the whole group at the timeout, using the default of 60s', async () => {
+        vi.useFakeTimers();
+        const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+        const { fake } = stubHangingChild();
+
+        const pending = runHook('echo hi', { label: 'test' });
+        fake.stdout.emit('data', 'partial');
+        fake.stderr.emit('data', 'warn');
+        await vi.advanceTimersByTimeAsync(59_999);
+        expect(killSpy).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(killSpy).toHaveBeenCalledTimes(1);
+        expect(killSpy).toHaveBeenCalledWith(-4242, 'SIGTERM');
+
+        fake.emit('close', null, 'SIGTERM');
+        const result = await pending;
+
+        expect(result).toStrictEqual({
+          exitCode: 1,
+          stdout: 'partial',
+          stderr: 'warn',
+          timedOut: true,
+        });
+        await vi.advanceTimersByTimeAsync(HOOK_KILL_GRACE_MS * 2);
+        expect(killSpy).toHaveBeenCalledTimes(1);
+      });
+
+      test('force-kills the group after the grace period, destroys stdio and settles', async () => {
+        vi.useFakeTimers();
+        const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+        const { fake } = stubHangingChild();
+
+        const pending = runHook('echo hi', { label: 'test', timeout: 500 });
+        fake.stdout.emit('data', 'so far');
+        await vi.advanceTimersByTimeAsync(500);
+        expect(killSpy).toHaveBeenLastCalledWith(-4242, 'SIGTERM');
+        await vi.advanceTimersByTimeAsync(HOOK_KILL_GRACE_MS - 1);
+        expect(killSpy).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+
+        expect(killSpy).toHaveBeenLastCalledWith(-4242, 'SIGKILL');
+        expect(fake.stdout.destroy).toHaveBeenCalledTimes(1);
+        expect(fake.stderr.destroy).toHaveBeenCalledTimes(1);
+        expect(await pending).toStrictEqual({
+          exitCode: 1,
+          stdout: 'so far',
+          stderr: '',
+          timedOut: true,
+        });
+        const timedOutWarnings = () =>
+          hookLogMock.warn.mock.calls.filter(([message]) => String(message).includes('timed out'));
+        expect(timedOutWarnings()).toEqual([['Hook test timed out after 500ms']]);
+
+        fake.emit('close', null, 'SIGKILL');
+        expect(timedOutWarnings()).toHaveLength(1);
+      });
+
+      test('a group that is already gone (ESRCH) is not an error', async () => {
+        vi.useFakeTimers();
+        const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => {
+          throw errno('ESRCH');
+        });
+        const { fake } = stubHangingChild();
+
+        const pending = runHook('echo hi', { label: 'test', timeout: 100 });
+        await vi.advanceTimersByTimeAsync(100 + HOOK_KILL_GRACE_MS);
+
+        expect((await pending).timedOut).toBe(true);
+        expect(killSpy).toHaveBeenCalledTimes(2);
+        expect(fake.kill).not.toHaveBeenCalled();
+      });
+
+      test('falls back to signalling the shell when the group cannot be signalled', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(process, 'kill').mockImplementation(() => {
+          throw errno('EPERM');
+        });
+        const { fake } = stubHangingChild();
+
+        const pending = runHook('echo hi', { label: 'test', timeout: 100 });
+        await vi.advanceTimersByTimeAsync(100);
+        expect(fake.kill).toHaveBeenCalledWith('SIGTERM');
+        await vi.advanceTimersByTimeAsync(HOOK_KILL_GRACE_MS);
+        expect(fake.kill).toHaveBeenLastCalledWith('SIGKILL');
+
+        expect((await pending).timedOut).toBe(true);
+      });
+
+      test('a child without a pid has no group to signal but the result still settles', async () => {
+        vi.useFakeTimers();
+        const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+        const { fake } = stubHangingChild(null);
+
+        const pending = runHook('echo hi', { label: 'test', timeout: 100 });
+        await vi.advanceTimersByTimeAsync(100 + HOOK_KILL_GRACE_MS);
+
+        expect((await pending).timedOut).toBe(true);
+        expect(killSpy).not.toHaveBeenCalled();
+        expect(fake.kill).not.toHaveBeenCalled();
+      });
+
+      test('a timeout of 0 means no limit', async () => {
+        vi.useFakeTimers();
+        const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+        const { fake } = stubHangingChild();
+
+        const pending = runHook('echo hi', { label: 'test', timeout: 0 });
+        await vi.advanceTimersByTimeAsync(3_600_000);
+        expect(killSpy).not.toHaveBeenCalled();
+
+        finishFakeChild(fake, { stdout: 'ok' });
+        expect((await pending).timedOut).toBe(false);
+      });
+
+      test('no timer is left running once the hook has finished', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(process, 'kill').mockImplementation(() => true);
+        const { fake } = stubHangingChild();
+
+        const pending = runHook('echo hi', { label: 'test', timeout: 100 });
+        finishFakeChild(fake, { stdout: 'ok' });
+        await pending;
+
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      test('a signal-terminated hook that was not timed out reports exit code 1', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(process, 'kill').mockImplementation(() => true);
+        const { fake } = stubHangingChild();
+
+        const pending = runHook('echo hi', { label: 'test' });
+        fake.emit('close', null, 'SIGKILL');
+
+        expect(await pending).toStrictEqual({
+          exitCode: 1,
+          stdout: '',
+          stderr: '',
+          timedOut: false,
+        });
+      });
+
+      test('a spawn failure settles as a failed hook', async () => {
+        vi.useFakeTimers();
+        const { fake } = stubHangingChild(null);
+
+        const pending = runHook('echo hi', { label: 'test' });
+        fake.emit('error', errno('ENOENT'));
+        fake.emit('close', -2, null);
+
+        expect(await pending).toStrictEqual({
+          exitCode: 1,
+          stdout: '',
+          stderr: '',
+          timedOut: false,
+        });
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      test('output past the buffer cap stops the hook, keeps the capped text and is not a timeout', async () => {
+        vi.useFakeTimers();
+        const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+        const { fake } = stubHangingChild();
+
+        const pending = runHook('echo hi', { label: 'test' });
+        fake.stdout.emit('data', 'a'.repeat(10 * 1024));
+        expect(killSpy).not.toHaveBeenCalled();
+        fake.stdout.emit('data', 'b');
+        expect(killSpy).toHaveBeenCalledTimes(1);
+        expect(killSpy).toHaveBeenCalledWith(-4242, 'SIGTERM');
+        fake.stdout.emit('data', 'c');
+        expect(killSpy).toHaveBeenCalledTimes(1);
+        fake.emit('close', 0, null);
+
+        const result = await pending;
+        expect(result.stdout).toBe('a'.repeat(10 * 1024));
+        expect(result.exitCode).toBe(1);
+        expect(result.timedOut).toBe(false);
+      });
+
+      test('a hook that floods stderr and ignores SIGTERM is force-killed after the grace period', async () => {
+        vi.useFakeTimers();
+        const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+        const { fake } = stubHangingChild();
+
+        const pending = runHook('echo hi', { label: 'test', timeout: 60_000 });
+        fake.stderr.emit('data', 'e'.repeat(20_000));
+        await vi.advanceTimersByTimeAsync(HOOK_KILL_GRACE_MS);
+
+        expect(killSpy).toHaveBeenLastCalledWith(-4242, 'SIGKILL');
+        const result = await pending;
+        expect(result.stderr).toBe('e'.repeat(10 * 1024));
+        expect(result.exitCode).toBe(1);
+        expect(result.timedOut).toBe(false);
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      test('a timeout that arrives while already stopping does not signal twice', async () => {
+        vi.useFakeTimers();
+        const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+        const { fake } = stubHangingChild();
+
+        const pending = runHook('echo hi', { label: 'test', timeout: 1000 });
+        fake.stdout.emit('data', 'a'.repeat(20_000));
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(killSpy).toHaveBeenCalledTimes(1);
+        fake.emit('close', null, 'SIGTERM');
+
+        const result = await pending;
+        expect(result.timedOut).toBe(true);
+        expect(result.exitCode).toBe(1);
+      });
     });
   });
 });

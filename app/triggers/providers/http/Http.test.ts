@@ -21,11 +21,13 @@ vi.mock('../../../log/index.js', () => ({
 
 var dnsMockControl = vi.hoisted(() => ({
   lookupImpl: null as null | ((hostname: string) => Promise<{ address: string; family: number }[]>),
+  calls: [] as { hostname: string; options: unknown }[],
 }));
 
 vi.mock('node:dns/promises', async () => {
   return {
     lookup: (hostname: string, options: unknown) => {
+      dnsMockControl.calls.push({ hostname, options });
       if (dnsMockControl.lookupImpl !== null) {
         return dnsMockControl.lookupImpl(hostname);
       }
@@ -283,6 +285,24 @@ describe('HTTP Trigger', () => {
       2,
       expect.objectContaining({ data: [agentPayload, { id: 'c1', updateEligibility: {} }] }),
     );
+  });
+
+  test.each([
+    ['null', null],
+    ['a string', 'plain text payload'],
+    ['a number', 42],
+  ])('should pass %s payloads through without throwing', async (_label, payload) => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    enrichMock.fn.mockImplementation((value) => value);
+    await http.register('trigger', 'http', 'test', {
+      url: 'https://example.com/webhook',
+    });
+
+    await http.trigger(payload);
+
+    expect(enrichMock.fn).toHaveBeenCalledWith(payload);
+    expect(axios).toHaveBeenCalledWith(expect.objectContaining({ data: payload }));
   });
 
   test('should add updateEligibility to each container of a raw batch payload', async () => {
@@ -796,6 +816,48 @@ describe('isMetadataAddress helper', () => {
   });
 });
 
+describe('isMetadataAddress — anchoring and link-local boundaries', () => {
+  test.each(['9169.254.1.1', '169.254.1.1x', '169.254.1.1.5', 'x169.254.1.1'])(
+    'IPv4 link-local pattern is anchored: %s is NOT blocked',
+    (address) => {
+      expect(isMetadataAddress(address)).toBe(false);
+    },
+  );
+
+  test.each(['z::ffff:169.254.1.1', '::ffff:169.254.1.1.5', '::ffff:169.254.1.1x'])(
+    'dotted-quad mapped pattern is anchored: %s is NOT blocked',
+    (address) => {
+      expect(isMetadataAddress(address)).toBe(false);
+    },
+  );
+
+  test.each(['z::ffff:a9fe:a9fe', '::ffff:a9fe:a9fe1', '::ffff:a9fe:a9fe:5'])(
+    'hex-pair mapped pattern is anchored: %s is NOT blocked',
+    (address) => {
+      expect(isMetadataAddress(address)).toBe(false);
+    },
+  );
+
+  test.each(['fe80::1', 'fe90::1', 'fea0::1', 'feb0::1', 'febf::1', 'FEBF::1'])(
+    '%s is in fe80::/10 and is blocked',
+    (address) => {
+      expect(isMetadataAddress(address)).toBe(true);
+    },
+  );
+
+  test.each(['fec0::1', 'fe70::1', 'xfe80::1', 'xfe90::1', 'ff80::1', 'abcfe80'])(
+    '%s is outside fe80::/10 and is NOT blocked',
+    (address) => {
+      expect(isMetadataAddress(address)).toBe(false);
+    },
+  );
+
+  test('a bare fe80 prefix without a colon is still treated as link-local', () => {
+    expect(isMetadataAddress('fe80')).toBe(true);
+    expect(isMetadataAddress('fe80abcd')).toBe(true);
+  });
+});
+
 describe('isMetadataAddress — IPv4-mapped IPv6 normalization', () => {
   // --- blocked ---
   test('::ffff:169.254.169.254 (dotted-quad mapped) is blocked', () => {
@@ -1120,6 +1182,163 @@ describe('HTTP Trigger SSRF guard', () => {
   });
 });
 
+describe('HTTP Trigger SSRF guard — mutation-pinned behavior', () => {
+  let http;
+
+  const callLookup = (requestOptions, hostname: string, lookupOptions: object) =>
+    new Promise<unknown[]>((resolve) => {
+      requestOptions.lookup(hostname, lookupOptions, (...args: unknown[]) => resolve(args));
+    });
+
+  beforeEach(async () => {
+    http = new Http();
+    vi.clearAllMocks();
+    dnsMockControl.lookupImpl = null;
+    dnsMockControl.calls.length = 0;
+  });
+
+  afterEach(() => {
+    dnsMockControl.lookupImpl = null;
+  });
+
+  async function requestOptionsFor(configuration: object) {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    await http.register('trigger', 'http', 'test', {
+      url: 'https://lookup.example/webhook',
+      ...configuration,
+    });
+    await http.trigger({ name: 'test' });
+    dnsMockControl.calls.length = 0;
+    return axios.mock.calls[0][0];
+  }
+
+  test('a hostname that merely starts with an IPv4-looking label still goes through DNS', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    await http.register('trigger', 'http', 'test', {
+      url: 'http://1.2.3.4.example.com/webhook',
+    });
+    dnsMockControl.lookupImpl = async () => [{ address: '169.254.169.254', family: 4 }];
+
+    await expect(http.trigger({ name: 'test' })).rejects.toThrow(
+      'HTTP trigger blocked: "1.2.3.4.example.com" resolves to metadata/link-local address "169.254.169.254". Set allowmetadata=true to override.',
+    );
+    expect(axios).not.toHaveBeenCalled();
+  });
+
+  test('literal metadata IP error message names the host', async () => {
+    await http.register('trigger', 'http', 'test', {
+      url: 'http://169.254.169.254/latest',
+    });
+
+    await expect(http.trigger({ name: 'test' })).rejects.toThrow(
+      'HTTP trigger blocked: "169.254.169.254" is a metadata/link-local address. Set allowmetadata=true to override.',
+    );
+  });
+
+  test('guard applies when allowmetadata is absent from the configuration', async () => {
+    const { default: axios } = await import('axios');
+    http.configuration = { url: 'http://169.254.169.254/latest', method: 'GET' };
+
+    await expect(http.sendHttpRequest({ name: 'test' })).rejects.toThrow(/metadata.*address/i);
+    expect(axios).not.toHaveBeenCalled();
+  });
+
+  test('installs the safe lookup when allowmetadata is absent from the configuration', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    http.configuration = { url: 'https://example.com/webhook', method: 'GET' };
+
+    await http.sendHttpRequest({ name: 'test' });
+
+    expect(typeof axios.mock.calls[0][0].lookup).toBe('function');
+  });
+
+  test('allowmetadata=true installs no lookup at all', async () => {
+    const { default: axios } = await import('axios');
+    axios.mockResolvedValue({ data: {} });
+    await http.register('trigger', 'http', 'test', {
+      url: 'https://example.com/webhook',
+      allowmetadata: true,
+    });
+
+    await http.trigger({ name: 'test' });
+
+    expect(axios.mock.calls[0][0]).not.toHaveProperty('lookup');
+  });
+
+  test.each([4, 6])('forwards family %i to the DNS lookup', async (family) => {
+    const requestOptions = await requestOptionsFor({});
+    dnsMockControl.lookupImpl = async () => [{ address: '203.0.113.10', family }];
+
+    await callLookup(requestOptions, 'lookup.example', { family });
+
+    expect(dnsMockControl.calls).toHaveLength(1);
+    expect(dnsMockControl.calls[0].options).toStrictEqual({ all: true, family });
+  });
+
+  test.each([
+    ['an unsupported number', { family: 5 }],
+    ['a string', { family: '4' }],
+    ['zero', { family: 0 }],
+    ['no family', {}],
+  ])('omits family from the DNS lookup for %s', async (_label, lookupOptions) => {
+    const requestOptions = await requestOptionsFor({});
+    dnsMockControl.lookupImpl = async () => [{ address: '203.0.113.10', family: 4 }];
+
+    await callLookup(requestOptions, 'lookup.example', lookupOptions);
+
+    expect(dnsMockControl.calls).toHaveLength(1);
+    expect(dnsMockControl.calls[0].options).toStrictEqual({ all: true });
+  });
+
+  test('blocked-address error carries the exact message and an empty address', async () => {
+    const requestOptions = await requestOptionsFor({});
+    dnsMockControl.lookupImpl = async () => [{ address: '169.254.169.254', family: 4 }];
+
+    const [error, address, family] = await callLookup(requestOptions, 'rebind.example', {});
+
+    expect((error as Error).message).toBe(
+      'HTTP trigger blocked: "rebind.example" resolves to metadata/link-local address "169.254.169.254". Set allowmetadata=true to override.',
+    );
+    expect(address).toBe('');
+    expect(family).toBeUndefined();
+  });
+
+  test('empty-result error carries the exact message and an empty address', async () => {
+    const requestOptions = await requestOptionsFor({});
+    dnsMockControl.lookupImpl = async () => [];
+
+    const [error, address] = await callLookup(requestOptions, 'empty.example', {});
+
+    expect((error as Error).message).toBe(
+      'HTTP trigger DNS lookup returned no addresses for "empty.example"',
+    );
+    expect(address).toBe('');
+  });
+
+  test('resolver failure is passed through with an empty address', async () => {
+    const requestOptions = await requestOptionsFor({});
+    const failure = new Error('resolver failed');
+    dnsMockControl.lookupImpl = async () => {
+      throw failure;
+    };
+
+    const [error, address] = await callLookup(requestOptions, 'broken.example', {});
+
+    expect(error).toBe(failure);
+    expect(address).toBe('');
+
+    dnsMockControl.lookupImpl = async () => {
+      throw 'plain text failure';
+    };
+    const [wrapped, wrappedAddress] = await callLookup(requestOptions, 'broken.example', {});
+    expect((wrapped as Error).message).toBe('plain text failure');
+    expect(wrappedAddress).toBe('');
+  });
+});
+
 describe('HTTP Trigger credential masking', () => {
   let http;
 
@@ -1156,6 +1375,24 @@ describe('HTTP Trigger credential masking', () => {
     });
     expect(JSON.stringify(masked)).not.toContain('sekret-bearer-value');
     expect(JSON.stringify(masked)).not.toContain('sekret-password-value');
+  });
+
+  test('maskConfiguration should only mask the secret fields that are set', async () => {
+    http.configuration = {
+      url: 'https://example.com/webhook',
+      method: 'POST',
+      auth: { type: 'BASIC', user: 'operator', password: 'sekret-password-value' },
+      allowmetadata: false,
+    };
+
+    const masked = http.maskConfiguration();
+
+    expect(masked.auth).toStrictEqual({
+      type: 'BASIC',
+      user: 'operator',
+      password: '[REDACTED]',
+    });
+    expect(masked.auth).not.toHaveProperty('bearer');
   });
 
   test('maskConfiguration should return the configuration unchanged when no auth is set', async () => {
