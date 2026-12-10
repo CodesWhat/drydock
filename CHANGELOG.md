@@ -18,6 +18,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Images whose registry serves config blobs through a redirect (GHCR, lscr.io and similar) now report their OCI version and creation date, so `container.result.softwareVersion` is no longer empty on their updates ([#1908](https://github.com/CodesWhat/drydock/issues/1908)). The redirect is followed once, over https, without registry credentials. The per-poll digest cache also keeps the version for a second container that shares the image.
 - An agent named `constructor` or after another built-in object property no longer shows a garbage host in the container list. The host lookup only reads names the controller actually returned.
 - The audit log throttle no longer writes a duplicate entry for a failure it just recorded when more than 1,000 distinct failures are being tracked. A key audited again after its window now counts as the newest entry, so eviction drops a genuinely older one.
 - A Rocket.Chat notification missing `USER_ID` or `AUTH_TOKEN` now fails configuration with a clear validation error. Before, it passed validation and then crashed with a `TypeError` while registering.

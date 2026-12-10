@@ -28,6 +28,7 @@ vi.mock('../../../log/index.js', () => ({
 }));
 
 import { validate } from '../../../model/container.js';
+import Registry from '../../../registries/Registry.js';
 import { createContainerFixture } from '../../../test/helpers.js';
 import { findNewVersion, normalizeContainer, probeManifestDigest } from './image-comparison.js';
 import {
@@ -172,6 +173,59 @@ describe('image-comparison', () => {
     expect(result).toHaveProperty('softwareVersion', '2026.8.2');
     expect(result.tag).toBe('latest');
     expect(current.image).toHaveProperty('softwareVersion', '2026.7.5');
+  });
+
+  test('sets result.softwareVersion when the remote config blob arrives through a redirect', async () => {
+    const instance = new Registry();
+    instance.log = { debug: vi.fn(), warn: vi.fn(), error: vi.fn(), info: vi.fn() } as never;
+    const redirectError = Object.assign(new Error('Request failed with status code 307'), {
+      response: {
+        status: 307,
+        headers: { location: 'https://pkg-containers.example/blobs/sha256:config?sig=abc' },
+      },
+    });
+    instance.callRegistry = vi.fn((options: { method?: string; url: string }) => {
+      if (options.method === 'head') {
+        return { headers: { 'docker-content-digest': 'sha256:remote' } };
+      }
+      if (options.url.endsWith('/blobs/sha256:config')) {
+        throw redirectError;
+      }
+      return {
+        schemaVersion: 2,
+        mediaType: 'application/vnd.oci.image.manifest.v1+json',
+        config: { digest: 'sha256:config' },
+      };
+    }) as never;
+    const cdnFetch = vi
+      .spyOn(instance as never, 'fetchConfigBlobWithoutCredentials')
+      .mockResolvedValue({
+        created: '2026-08-02T12:00:00.000Z',
+        config: { Labels: { 'org.opencontainers.image.version': 'v2.0.2.5116-ls99' } },
+      } as never);
+    Object.assign(instance, {
+      getTags: vi.fn().mockResolvedValue(['latest']),
+      normalizeImage: identityNormalizeImage,
+    });
+    mockGetState.mockReturnValue({ registry: { hub: instance } });
+    const current = createFloatingAliasContainer();
+    current.image.tag.value = 'latest';
+    current.image.tag.semver = false;
+    Object.assign(current.image, {
+      architecture: 'amd64',
+      os: 'linux',
+      registry: { name: 'hub', url: 'https://ghcr.io/v2' },
+    });
+
+    const result = await findNewVersion(current as never, {
+      error: vi.fn(),
+      warn: vi.fn(),
+      debug: vi.fn(),
+    });
+
+    expect(cdnFetch).toHaveBeenCalled();
+    expect(result).toHaveProperty('softwareVersion', 'v2.0.2.5116-ls99');
+    expect(result).toHaveProperty('created', '2026-08-02T12:00:00.000Z');
   });
 
   test('records the manifest list digest beside the platform digest, and drops it when the registry gives none', async () => {
