@@ -8,12 +8,17 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- Notification templates document `container.image.softwareVersion` and `container.result.softwareVersion`, the OCI versions of the running and new image, so digest updates on floating tags can show `2.8.0 → 2.9.1` instead of digests ([#1901](https://github.com/CodesWhat/drydock/discussions/1901)).
+
 ### Changed
 
 - The fuzz suite now runs on pull requests that change `app/**`, not only on main and the schedule. The scheduled and manually dispatched runs use a deeper profile of 10,000 runs per property, with a random seed. Every run logs `fuzz profile: numRuns=<n> seed=<seed>`, and a failed run's summary carries the exact `FUZZ_SEED=<seed> npx vitest run '.fuzz.test.ts'` command to reproduce it.
 
 ### Fixed
 
+- Error messages shown in the UI and notifications now fully redact Digest and AWS SigV4 authorization headers, credentials in URLs, and password or secret fields. Before, part of the credential could show.
 - `isWithinCeiling` no longer throws when the running version has fewer segments than the ceiling needs. It returns false.
 - Two updates to services in the same compose file no longer run their file edits at the same time. The second now waits for the first's lock instead of skipping it, so one update can't overwrite the other's change.
 - An update's in-progress display could linger after the update finished when the held operation was tracked by identity key and the container list only matched it by name. Reconciling now matches the same way as the rest of the hold logic.

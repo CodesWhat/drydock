@@ -527,6 +527,7 @@ Template strings use `${expression}` placeholders. Drydock provides two sets of 
 | `container.image.architecture` | Image architecture | `amd64` |
 | `container.image.os` | Image OS | `linux` |
 | `container.image.created` | Image creation date | `2024-01-15T10:30:00Z` |
+| `container.image.softwareVersion` | Installed application version from the image's `org.opencontainers.image.version` label, when the image sets one | `2.8.0` |
 | `container.updateKind.kind` | Update type: `tag`, `digest`, or `unknown` | `tag` |
 | `container.updateKind.localValue` | Current version (tag or digest) | `1.24.0` |
 | `container.updateKind.remoteValue` | New version (tag or digest) | `1.25.0` |
@@ -534,6 +535,7 @@ Template strings use `${expression}` placeholders. Drydock provides two sets of 
 | `container.result.tag` | New tag value from the registry | `1.25.0` |
 | `container.result.digest` | New digest value from the registry | `sha256:def456...` |
 | `container.result.created` | Creation date of the new image | `2024-02-01T08:00:00Z` |
+| `container.result.softwareVersion` | Application version of the new image from the same label, when the registry config has one | `2.9.1` |
 | `container.result.link` | Link to the release (when a link template is configured) | `https://github.com/org/repo/releases/tag/v1.25.0` |
 | `releaseNotes` | Structured release notes for the available update target, when available | `{ title, body, url, publishedAt, provider }` |
 | `currentReleaseNotes` | Structured release notes for the currently running tag, when available | `{ title, body, url, publishedAt, provider }` |
@@ -575,6 +577,18 @@ Inside `${...}` you can use:
 - **String and number literals** -- `"hello"`, `42`
 
 **Allowed string methods:** `substring`, `slice`, `toLowerCase`, `toUpperCase`, `trim`, `trimStart`, `trimEnd`, `replace`, `split`, `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`, `includes`, `charAt`, `padStart`, `padEnd`, `repeat`, `toString`.
+
+**Floating tags:** an update on a tag like `latest` is a digest update, so `container.updateKind.localValue` and `container.updateKind.remoteValue` are digests. When the image sets the OCI version label, print the application versions instead:
+
+```text
+${container.name}: ${container.image.softwareVersion} → ${container.result.softwareVersion}
+```
+
+Both variables render empty when the image or registry doesn't provide a version. To fall back to the digest, use a ternary:
+
+```text
+${container.result.softwareVersion ? container.result.softwareVersion : container.updateKind.remoteValue}
+```
 
 ## Examples
 
