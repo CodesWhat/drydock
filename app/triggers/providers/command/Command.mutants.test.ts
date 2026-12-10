@@ -295,12 +295,12 @@ describe('real child process', () => {
     expect(Date.now() - startedAt).toBeLessThan(2000);
   });
 
-  test('output past the buffer limit fails the run with the plain message, not a code or a timeout', async () => {
+  test('output past the buffer limit is reported as an exceeded output limit, not a timeout', async () => {
     childProcessMockControl.execFileImpl = null;
     const cmd = await registerCommand({ cmd: 'head -c 2000000 /dev/zero | tr "\\0" a' });
 
     const failure = await cmd.trigger({ name: 'web' }).catch((error: Error) => error);
 
-    expect((failure as Error).message).toBe('Command execution failed');
+    expect((failure as Error).message).toBe('Command execution failed (output limit exceeded)');
   });
 });

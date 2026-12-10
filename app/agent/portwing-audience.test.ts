@@ -112,6 +112,13 @@ describe('AudiencePinStore', () => {
     expect(store.get('good')).toBeUndefined();
   });
 
+  test('a JSON array pin file is treated as empty, not as pins keyed by index', () => {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify([AGENT_ID]));
+    const store = new AudiencePinStore(filePath);
+    expect(store.get('0')).toBeUndefined();
+  });
+
   test('a prototype-looking agent name is just a name', () => {
     const store = new AudiencePinStore(filePath);
     store.set('__proto__', AGENT_ID);
