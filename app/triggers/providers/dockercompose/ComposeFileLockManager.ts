@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { watch } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -16,6 +17,13 @@ interface ErrorWithCode {
   code?: unknown;
 }
 
+/**
+ * Compose file paths whose lock the current async call chain already holds.
+ * Re-entrancy is decided here, per async context, so an unrelated concurrent
+ * caller on the same manager still queues instead of skipping the lock.
+ */
+const composeFileLocksHeldByContext = new AsyncLocalStorage<ReadonlySet<string>>();
+
 function hasErrorCode(error: unknown, code: string): boolean {
   return !!error && typeof error === 'object' && (error as ErrorWithCode).code === code;
 }
@@ -25,6 +33,7 @@ function hasErrorCode(error: unknown, code: string): boolean {
  * and lock-file change notifications.
  */
 class ComposeFileLockManager {
+  /** Paths this instance currently holds the lock for. Not used to decide re-entrancy. */
   _composeFileLocksHeld = new Set<string>();
   private static readonly composeFileLockQueue = new Map<string, Promise<void>>();
   private readonly getLog?: () => { warn?: (message: string) => void } | undefined;
@@ -122,8 +131,10 @@ class ComposeFileLockManager {
     operation: (resolvedFilePath: string) => Promise<unknown>,
   ) {
     const lockFilePath = await this.acquireComposeFileLock(filePath);
+    const heldByContext = new Set(composeFileLocksHeldByContext.getStore());
+    heldByContext.add(filePath);
     try {
-      return await operation(filePath);
+      return await composeFileLocksHeldByContext.run(heldByContext, () => operation(filePath));
     } finally {
       await this.releaseComposeFileLock(filePath, lockFilePath);
     }
@@ -193,7 +204,7 @@ class ComposeFileLockManager {
     operation: (resolvedFilePath: string) => Promise<unknown>,
   ): Promise<unknown> {
     const filePath = this.resolveComposeFilePath(file);
-    if (this._composeFileLocksHeld.has(filePath)) {
+    if (composeFileLocksHeldByContext.getStore()?.has(filePath)) {
       return operation(filePath);
     }
 
