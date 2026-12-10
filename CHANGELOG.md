@@ -14,6 +14,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- `isWithinCeiling` no longer throws when the running version has fewer segments than the ceiling needs. It returns false.
 - An update's in-progress display could linger after the update finished when the held operation was tracked by identity key and the container list only matched it by name. Reconciling now matches the same way as the rest of the hold logic.
 - A view could stop updating live after a component unsubscribed from an event twice, which dropped the live subscribers registered after it. Repeated unsubscribes are now ignored.
 - Icons that use gradients or clip paths render again. The sanitizer was lowercasing element names like `linearGradient`, which SVG doesn't recognize.

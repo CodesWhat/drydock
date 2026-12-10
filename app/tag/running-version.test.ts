@@ -73,6 +73,12 @@ describe('canApplyCeiling / isWithinCeiling', () => {
     expect(isWithinCeiling('minor', running, '1')).toBe(false);
     expect(isWithinCeiling('major', running, 'latest')).toBe(false);
   });
+
+  test('running version shorter than the ceiling needs is rejected without throwing', () => {
+    const short = getRunningVersion('940')!;
+    expect(isWithinCeiling('minor', short, '940.0')).toBe(false);
+    expect(isWithinCeiling('major', short, '940.1')).toBe(true);
+  });
 });
 
 describe('substituteRunningVersionVariables', () => {
