@@ -38,6 +38,12 @@ describe('Gar mutation guards', () => {
       expect(gar.validateConfiguration('' as never)).toStrictEqual({});
     });
 
+    test('rejects a bare non-empty string instead of silently going anonymous', () => {
+      expect(() => gar.validateConfiguration('some-bare-value' as never)).toThrow(
+        /clientemail.*privatekey|service account/i,
+      );
+    });
+
     test('requires both the client email and the private key in object form', () => {
       expect(() => gar.validateConfiguration({ clientemail: CLIENT_EMAIL })).toThrow(
         '"privatekey" is required',

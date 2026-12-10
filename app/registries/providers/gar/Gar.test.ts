@@ -322,7 +322,7 @@ test('match should gracefully handle missing registry URL', async () => {
   ).toBeFalsy();
 });
 
-test('authenticate should throw a URL error when registry URL is missing', async () => {
+test('authenticate should name the missing registry URL instead of a bare Invalid URL', async () => {
   await expect(
     gar.authenticate(
       {
@@ -331,7 +331,7 @@ test('authenticate should throw a URL error when registry URL is missing', async
       },
       { headers: {} },
     ),
-  ).rejects.toThrow('Invalid URL');
+  ).rejects.toThrow('image has no registry url');
 });
 
 test('authenticate should pass httpsAgent to axios when insecure=true', async () => {
