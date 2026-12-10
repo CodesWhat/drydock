@@ -460,6 +460,30 @@ describe('tooltip directive', () => {
     beforeUnmount?.(el);
   });
 
+  it('clears the fallback title when the binding is emptied while not hovered', () => {
+    const el = createAnchor();
+    mounted?.(el, binding('First'));
+    expect(el.getAttribute('title')).toBe('First');
+
+    updated?.(el, binding(''));
+    expect(el.hasAttribute('title')).toBe(false);
+
+    updated?.(el, binding('Second'));
+    expect(el.getAttribute('title')).toBe('Second');
+  });
+
+  it('keeps the element own native title across binding updates', () => {
+    const el = createAnchor();
+    el.setAttribute('title', 'Native');
+    mounted?.(el, binding('A'));
+
+    updated?.(el, binding('B'));
+    expect(el.getAttribute('title')).toBe('Native');
+
+    updated?.(el, binding(''));
+    expect(el.getAttribute('title')).toBe('Native');
+  });
+
   it('adopts a differing title the component sets on its own mid-flight as the new fallback', () => {
     const el = createAnchor();
     mounted?.(el, binding('tooltip text'));

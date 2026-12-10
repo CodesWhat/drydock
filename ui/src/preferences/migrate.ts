@@ -135,13 +135,21 @@ function normalizeDashboardLayouts(data: Record<string, unknown>): void {
 }
 
 /**
- * Drop every object section whose persisted value is not a plain object (a string,
- * number, array or null from a corrupt or hand-edited save). `deepMerge` would
- * otherwise copy that value over the whole default section.
+ * Drop every object section, at any depth, whose persisted value is not a plain object
+ * (a string, number, array or null from a corrupt or hand-edited save). `deepMerge` would
+ * otherwise copy that value over the whole default section, such as `containers.sort`.
  */
-function dropMalformedSections(data: Record<string, unknown>): void {
-  for (const [key, fallback] of Object.entries(DEFAULTS)) {
-    if (isRecord(fallback) && key in data && !isRecord(data[key])) {
+function dropMalformedSections(
+  data: Record<string, unknown>,
+  defaults: Record<string, unknown> = DEFAULTS as unknown as Record<string, unknown>,
+): void {
+  for (const [key, fallback] of Object.entries(defaults)) {
+    if (!isRecord(fallback) || !(key in data)) {
+      continue;
+    }
+    if (isRecord(data[key])) {
+      dropMalformedSections(data[key], fallback);
+    } else {
       delete data[key];
     }
   }

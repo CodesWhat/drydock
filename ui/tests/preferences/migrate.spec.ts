@@ -1494,3 +1494,32 @@ describe('preferences migration', () => {
     });
   });
 });
+
+describe('migrate nested malformed sections', () => {
+  it.each([
+    ['sort', 'name'],
+    ['sort', null],
+    ['sort', ['name']],
+    ['filters', 'running'],
+    ['filters', 7],
+  ])('keeps the default containers.%s when it was saved as %j', (key, value) => {
+    const result = migrate({
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      containers: { [key]: value },
+    });
+
+    expect((result.containers as Record<string, unknown>)[key]).toEqual(
+      (DEFAULTS.containers as Record<string, unknown>)[key],
+    );
+  });
+
+  it('still keeps a valid nested object next to a malformed sibling', () => {
+    const result = migrate({
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      containers: { sort: 'bad', filters: { status: 'running' } },
+    });
+
+    expect(result.containers.sort).toEqual(DEFAULTS.containers.sort);
+    expect(result.containers.filters.status).toBe('running');
+  });
+});
