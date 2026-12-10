@@ -130,4 +130,26 @@ describe('ComposePathBindMounts', () => {
       relativeSpy.mockRestore();
     }
   });
+
+  test('mapComposePathToContainerBindMount maps directories whose names merely start with ..', () => {
+    expect(
+      mapComposePathToContainerBindMount('/host/stacks/..foo/c.yml', [
+        { source: '/host/stacks', destination: '/container/stacks' },
+      ]),
+    ).toBe('/container/stacks/..foo/c.yml');
+  });
+
+  test('mapComposePathToContainerBindMount still skips a first segment of exactly ..', () => {
+    const relativeSpy = vi.spyOn(path, 'relative').mockReturnValueOnce('../x');
+
+    try {
+      expect(
+        mapComposePathToContainerBindMount('/host/stacks/c.yml', [
+          { source: '/host/stacks', destination: '/container/stacks' },
+        ]),
+      ).toBe('/host/stacks/c.yml');
+    } finally {
+      relativeSpy.mockRestore();
+    }
+  });
 });

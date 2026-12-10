@@ -233,7 +233,8 @@ export const tooltip: ObjectDirective<HTMLElement, BindingValue> = {
       state.originalTitle = currentTitle;
       state.fallbackTitle = currentTitle;
     } else if (state.hadTitle) {
-      state.fallbackTitle = text || state.originalTitle;
+      // The element's own native title wins over the binding text, as on mount.
+      state.fallbackTitle = state.originalTitle ?? (text || null);
     } else {
       state.fallbackTitle = text || null;
     }
@@ -255,7 +256,6 @@ export const tooltip: ObjectDirective<HTMLElement, BindingValue> = {
 
     if (!text) {
       state.hide();
-      return;
     }
     syncTitle(el, state);
   },

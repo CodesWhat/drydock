@@ -66,8 +66,13 @@ function writeFallbackLogRecord(
         rest.unshift(second);
       }
     }
+  } else if (typeof second === 'string') {
+    record.msg = second;
   } else {
     record.msg = 'watcher logger fallback event';
+    if (second !== undefined) {
+      rest.unshift(second);
+    }
   }
 
   if (rest.length > 0) {

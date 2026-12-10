@@ -98,6 +98,23 @@ describe('useEventStreamStore', () => {
     );
   });
 
+  it('ignores a stale unsubscribe when the same callback re-subscribed to a live set', () => {
+    const store = useEventStreamStore();
+    const shared = vi.fn();
+    const other = vi.fn();
+
+    const staleUnsubscribe = store.subscribe('update-applied', shared);
+    store.subscribe('update-applied', other);
+    staleUnsubscribe();
+    store.subscribe('update-applied', shared);
+
+    staleUnsubscribe();
+    store.publish('update-applied', { operationId: 'op-1' });
+
+    expect(shared).toHaveBeenCalledTimes(1);
+    expect(other).toHaveBeenCalledTimes(1);
+  });
+
   it('treats a double unsubscribe with no other subscriber as a no-op', () => {
     const store = useEventStreamStore();
     const listener = vi.fn();

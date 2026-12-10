@@ -37,6 +37,7 @@ let installed = false;
 type DedupKind = 'applied' | 'failed' | 'batch';
 
 interface PendingToast {
+  kind: DedupKind;
   containerId?: string;
   newContainerId?: string;
   containerName?: string;
@@ -154,6 +155,7 @@ export function useGlobalUpdateToast() {
   }
 
   function queuePending(args: {
+    kind: DedupKind;
     operationId?: string;
     containerId?: string;
     newContainerId?: string;
@@ -161,6 +163,16 @@ export function useGlobalUpdateToast() {
     fire: () => void;
   }) {
     const key = args.operationId ?? `_anon_${++pendingNonce}`;
+    const existing = pendingToasts.get(key);
+    if (existing) {
+      // One pending toast per operation. A failure is never hidden by a success,
+      // so a stale `applied` is dropped; otherwise the latest terminal event
+      // replaces the pending one and its safety timer is cleared, not leaked.
+      if (existing.kind === 'failed' && args.kind === 'applied') {
+        return;
+      }
+      removePending(key);
+    }
     const timer = setTimeout(() => {
       const entry = pendingToasts.get(key);
       // c8 ignore next -- defensive guard; timer is cleared by removePending before it fires
@@ -170,6 +182,7 @@ export function useGlobalUpdateToast() {
       args.fire();
     }, UPDATE_TOAST_FALLBACK_DELAY_MS);
     pendingToasts.set(key, {
+      kind: args.kind,
       containerId: args.containerId,
       newContainerId: args.newContainerId,
       containerName: args.containerName,
@@ -225,6 +238,7 @@ export function useGlobalUpdateToast() {
     }
     const name = getDetailString(detail.containerName) ?? 'container';
     queuePending({
+      kind: 'applied',
       operationId,
       containerId: getDetailString(detail.containerId),
       newContainerId: getDetailString(detail.newContainerId),
@@ -256,6 +270,7 @@ export function useGlobalUpdateToast() {
       rollbackReason === OPERATOR_CANCELLED_ROLLBACK_REASON ||
       error === OPERATOR_CANCELLED_ERROR_MESSAGE;
     queuePending({
+      kind: 'failed',
       operationId,
       containerId: getDetailString(detail.containerId),
       newContainerId: getDetailString(detail.newContainerId),

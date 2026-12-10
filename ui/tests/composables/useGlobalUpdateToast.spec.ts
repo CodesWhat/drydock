@@ -67,6 +67,46 @@ describe('useGlobalUpdateToast', () => {
     }
   });
 
+  describe('same operation, both terminal events', () => {
+    it('shows only the failure when update-failed arrives after update-applied', async () => {
+      const { wrapper, toast } = mountGlobalToast();
+      const before = toast.toasts.value.length;
+
+      dispatch('dd:sse-update-applied', { containerName: 'nginx', operationId: 'op-both-1' });
+      dispatch('dd:sse-update-failed', {
+        containerName: 'nginx',
+        operationId: 'op-both-1',
+        error: 'boom',
+      });
+      await settle();
+
+      const newToasts = toast.toasts.value.slice(before);
+      expect(newToasts).toHaveLength(1);
+      expect(newToasts[0].tone).toBe('error');
+
+      wrapper.unmount();
+    });
+
+    it('never lets a stale update-applied replace a pending failure', async () => {
+      const { wrapper, toast } = mountGlobalToast();
+      const before = toast.toasts.value.length;
+
+      dispatch('dd:sse-update-failed', {
+        containerName: 'nginx',
+        operationId: 'op-both-2',
+        error: 'boom',
+      });
+      dispatch('dd:sse-update-applied', { containerName: 'nginx', operationId: 'op-both-2' });
+      await settle();
+
+      const newToasts = toast.toasts.value.slice(before);
+      expect(newToasts).toHaveLength(1);
+      expect(newToasts[0].tone).toBe('error');
+
+      wrapper.unmount();
+    });
+  });
+
   describe('dd:sse-update-applied', () => {
     it('fires success toast after settle delay', async () => {
       const { wrapper, toast } = mountGlobalToast();

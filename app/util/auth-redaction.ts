@@ -16,11 +16,12 @@ const DELIMITERS = String.raw`[\r\n"',;}\]]`;
 // Group 1 is the key and separator. Group 2 is the value, one of:
 //   a closed quoted string (escapes allowed), redacted up to the matching quote;
 //   an unterminated quoted string, redacted through the end of the line;
+//   an already-redacted Basic/Bearer value, kept as is so a second pass doesn't grow a `]`;
 //   a Basic/Bearer value, a single credential that stops at the first delimiter;
 //   anything else (Digest, AWS SigV4, unknown schemes), redacted through the end
 //   of the line because those schemes carry commas, quotes and semicolons.
 const AUTHORIZATION_HEADER_VALUE_PATTERN = new RegExp(
-  String.raw`\b(authorization["']?\s*[:=]\s*)(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|["'][^\r\n]*|(?:basic|bearer)[^\r\n"',;}\]]*?(?=${FOLLOWING_SENSITIVE_KEY}|${DELIMITERS}|$)|[^\r\n]*?(?=${FOLLOWING_SENSITIVE_KEY}|[\r\n]|$))`,
+  String.raw`\b(authorization["']?\s*[:=]\s*)(${DOUBLE_QUOTED}|${SINGLE_QUOTED}|["'][^\r\n]*|(?:basic|bearer)\s+\[REDACTED\](?=[\s"',;}\]]|$)|(?:basic|bearer)[^\r\n"',;}\]]*?(?=${FOLLOWING_SENSITIVE_KEY}|${DELIMITERS}|$)|[^\r\n]*?(?=${FOLLOWING_SENSITIVE_KEY}|[\r\n]|$))`,
   'gi',
 );
 // The lookbehind (instead of \b) starts a match only at the beginning of a

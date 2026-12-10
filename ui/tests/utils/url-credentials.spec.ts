@@ -88,3 +88,18 @@ describe('redactUrlCredentialsDeep', () => {
     expect(redactUrlCredentialsDeep(7)).toBe(7);
   });
 });
+
+describe('redactUrlCredentialsDeep fallbacks', () => {
+  const pw = ['secret', '99'].join('');
+
+  it('strips userinfo from an indented URL whose host the URL parser rejects', () => {
+    const out = redactUrlCredentialsDeep(`\n  http:a:${pw}@094`);
+    expect(out).not.toContain(pw);
+  });
+
+  it('clears userinfo on the parsed URL when a tab inside the scheme hides it from the textual form', () => {
+    const out = redactUrlCredentialsDeep(`ht\ttp://user:${pw}@registry.example/v2`);
+    expect(out).not.toContain(pw);
+    expect(out).toBe('http://registry.example/v2');
+  });
+});

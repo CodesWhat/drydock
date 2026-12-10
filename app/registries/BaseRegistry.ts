@@ -36,6 +36,7 @@ type RegistryManifestLookupResult = Awaited<ReturnType<Registry['getImageManifes
 type DigestCacheEntry = {
   digest: string;
   created?: string;
+  softwareVersion?: string;
   version?: number;
   indexDigest?: string;
   fetchedAt: number;
@@ -521,6 +522,7 @@ class BaseRegistry<
       return {
         digest: cachedEntry.digest,
         created: cachedEntry.created,
+        ...(cachedEntry.softwareVersion ? { softwareVersion: cachedEntry.softwareVersion } : {}),
         version: cachedEntry.version,
         ...(cachedEntry.indexDigest ? { indexDigest: cachedEntry.indexDigest } : {}),
       };
@@ -545,6 +547,7 @@ class BaseRegistry<
         this.digestManifestCache.set(cacheKey, {
           digest: manifest.digest,
           created: manifest.created,
+          softwareVersion: manifest.softwareVersion,
           version: manifest.version,
           indexDigest: manifest.indexDigest,
           fetchedAt: Date.now(),

@@ -18,11 +18,23 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Images whose registry serves config blobs through a redirect (GHCR, lscr.io and similar) now report their OCI version and creation date, so `container.result.softwareVersion` is no longer empty on their updates ([#1908](https://github.com/CodesWhat/drydock/issues/1908)). The redirect is followed once, over https, without registry credentials. The per-poll digest cache also keeps the version for a second container that shares the image.
+- The registry rate limiter caches its per-host settings by hostname instead of by full request URL, so memory no longer grows a little with every unique registry path checked.
+- A command action whose output goes past the 1 MiB buffer now fails with "Command execution failed (output limit exceeded)". Before, it failed with only a generic "Command execution failed".
+- A GAR registry configured with a bare value such as `DD_REGISTRY_GAR_X=something` now fails validation with a message naming `clientemail` and `privatekey`. Before, it was accepted and quietly fell back to anonymous access. An image with no registry URL now reports that instead of `Invalid URL`.
+- A Compose file inside a directory whose name starts with `..` (for example `/stacks/..foo/compose.yml`) is now mapped through its bind mount. Before, it was treated as escaping the mount and left unmapped.
+- A Docker watcher with an empty name now shows as Local in the dashboard server list, with the container counts of the local server, instead of a nameless row.
+- When an update succeeded and failed events arrive for the same operation before the toast shows, you now see only the failure. A late success can no longer hide it.
+- A tooltip whose text is cleared no longer leaves the old text behind as the hover title, and an element with its own `title` keeps it when the tooltip text changes.
+- A release note link with a non-breaking space or other Unicode whitespace before the URL is no longer shown as a link, since the browser would have read it as a relative path.
+- A corrupted saved container sort or filter setting no longer replaces the default sort and filters when preferences load. The bad value is dropped and the default stays.
+- Listeners on the event stream can no longer be removed by an old unsubscribe call that runs a second time, which could silence a newer listener using the same callback.
 - An agent named `constructor` or after another built-in object property no longer shows a garbage host in the container list. The host lookup only reads names the controller actually returned.
 - The audit log throttle no longer writes a duplicate entry for a failure it just recorded when more than 1,000 distinct failures are being tracked. A key audited again after its window now counts as the newest entry, so eviction drops a genuinely older one.
 - A Rocket.Chat notification missing `USER_ID` or `AUTH_TOKEN` now fails configuration with a clear validation error. Before, it passed validation and then crashed with a `TypeError` while registering.
 - Credential redaction now strips userinfo from protocol-relative URLs such as `//user:password@registry/path`. A registry URL written that way still worked, since Drydock prepends `https://`, but its credentials showed in API responses and the UI cache.
 - Error messages shown in the UI and notifications now fully redact Digest and AWS SigV4 authorization headers, credentials in URLs, and password or secret fields. Before, part of the credential could show.
+- Credential redaction now strips userinfo from a URL with leading whitespace when its host is one the URL parser rejects, such as `\n  http:user:password@094`. The textual fallback was anchored at the first character, so the password stayed in API responses and the UI cache.
 - `isWithinCeiling` no longer throws when the running version has fewer segments than the ceiling needs. It returns false.
 - Two updates to services in the same compose file no longer run their file edits at the same time. The second now waits for the first's lock instead of skipping it, so one update can't overwrite the other's change.
 - An update's in-progress display could linger after the update finished when the held operation was tracked by identity key and the container list only matched it by name. Reconciling now matches the same way as the rest of the hold logic.
