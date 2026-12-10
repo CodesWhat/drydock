@@ -204,4 +204,16 @@ describe('protocol-relative userinfo', () => {
   test('leaves a slash-led path with an @ alone', () => {
     expect(stripUrlCredentials('/path/a@b')).toBe('/path/a@b');
   });
+
+  test('strips userinfo from an indented URL whose host the URL parser rejects', () => {
+    const stripped = stripUrlCredentials('\n  http:a:secret99@094');
+    expect(stripped).not.toContain('secret99');
+    expect(hasUrlCredentials(stripped)).toBe(false);
+  });
+
+  test('clears userinfo on the parsed URL when a tab inside the scheme hides it from the textual form', () => {
+    const stripped = stripUrlCredentials('ht\ttp://user:secret99@registry.example/v2');
+    expect(stripped).not.toContain('secret99');
+    expect(hasUrlCredentials(stripped)).toBe(false);
+  });
 });

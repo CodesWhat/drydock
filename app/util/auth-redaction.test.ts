@@ -279,4 +279,12 @@ describe('scrubAuthorizationHeaderValues', () => {
       expect(elapsed).toBeLessThan(budgetMs);
     });
   });
+
+  test('is idempotent on an already-redacted Basic or Bearer value', () => {
+    for (const scheme of ['Basic', 'Bearer', 'basic']) {
+      const once = scrubAuthorizationHeaderValues(`authorization:${scheme} abcdefgh12345678`);
+      expect(once).toBe(`authorization:${scheme} [REDACTED]`);
+      expect(scrubAuthorizationHeaderValues(once)).toBe(once);
+    }
+  });
 });
