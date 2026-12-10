@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { watch } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -16,6 +17,23 @@ interface ErrorWithCode {
   code?: unknown;
 }
 
+/** Revocable marker for one lock acquisition; cleared when that lock is released. */
+interface ComposeFileLockToken {
+  held: boolean;
+}
+
+/**
+ * Compose file paths whose lock the current async call chain already holds,
+ * each with the token of the acquisition that granted it. Re-entrancy is
+ * decided here, per async context, so an unrelated concurrent caller on the
+ * same manager still queues instead of skipping the lock. The token is revoked
+ * on release, so a descendant that outlives the operation (a fire-and-forget
+ * promise, a timer) no longer counts as holding the lock.
+ */
+const composeFileLocksHeldByContext = new AsyncLocalStorage<
+  ReadonlyMap<string, ComposeFileLockToken>
+>();
+
 function hasErrorCode(error: unknown, code: string): boolean {
   return !!error && typeof error === 'object' && (error as ErrorWithCode).code === code;
 }
@@ -25,6 +43,7 @@ function hasErrorCode(error: unknown, code: string): boolean {
  * and lock-file change notifications.
  */
 class ComposeFileLockManager {
+  /** Paths this instance currently holds the lock for. Not used to decide re-entrancy. */
   _composeFileLocksHeld = new Set<string>();
   private static readonly composeFileLockQueue = new Map<string, Promise<void>>();
   private readonly getLog?: () => { warn?: (message: string) => void } | undefined;
@@ -122,9 +141,13 @@ class ComposeFileLockManager {
     operation: (resolvedFilePath: string) => Promise<unknown>,
   ) {
     const lockFilePath = await this.acquireComposeFileLock(filePath);
+    const lockToken: ComposeFileLockToken = { held: true };
+    const heldByContext = new Map(composeFileLocksHeldByContext.getStore());
+    heldByContext.set(filePath, lockToken);
     try {
-      return await operation(filePath);
+      return await composeFileLocksHeldByContext.run(heldByContext, () => operation(filePath));
     } finally {
+      lockToken.held = false;
       await this.releaseComposeFileLock(filePath, lockFilePath);
     }
   }
@@ -193,7 +216,7 @@ class ComposeFileLockManager {
     operation: (resolvedFilePath: string) => Promise<unknown>,
   ): Promise<unknown> {
     const filePath = this.resolveComposeFilePath(file);
-    if (this._composeFileLocksHeld.has(filePath)) {
+    if (composeFileLocksHeldByContext.getStore()?.get(filePath)?.held) {
       return operation(filePath);
     }
 
