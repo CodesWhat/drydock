@@ -412,6 +412,7 @@ describe('compose-file-sync mutants: allowed roots containment', () => {
   test('a sibling directory sharing the root name prefix is outside it', async () => {
     const dir = makeCaseDir();
     const file = writeCompose(path.join(dir, 'stacks-extra', 'docker-compose.yml'));
+    fsSync.mkdirSync(path.join(dir, 'stacks'), { recursive: true });
     const log = makeLog();
     const result = await syncComposeFileTag({
       labels: { [CONFIG_FILES]: file, [SERVICE]: 'app' },
@@ -617,6 +618,8 @@ describe('compose-file-sync mutants: writing', () => {
     const dir = makeCaseDir();
     const file = writeCompose(path.join(dir, 'docker-compose.yml'));
     const writeSpy = vi.spyOn(fs, 'writeFile');
+    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    vi.spyOn(Math, 'random').mockReturnValueOnce(0.1).mockReturnValueOnce(0.2);
     await syncComposeFileTag({
       labels: { [CONFIG_FILES]: file, [SERVICE]: 'app' },
       imageLabels: {},
