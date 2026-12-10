@@ -245,6 +245,33 @@ describe('tooltip directive', () => {
     expect(getTooltipEl()).toBeNull();
   });
 
+  it('falls back to the binding text on update when the native title reads back as null', () => {
+    const el = createAnchor();
+    const hasAttributeSpy = vi
+      .spyOn(el, 'hasAttribute')
+      .mockImplementation((name) =>
+        name === 'title' ? true : HTMLElement.prototype.hasAttribute.call(el, name),
+      );
+    const getAttributeSpy = vi
+      .spyOn(el, 'getAttribute')
+      .mockImplementation((name) =>
+        name === 'title' ? null : HTMLElement.prototype.getAttribute.call(el, name),
+      );
+
+    try {
+      mounted?.(el, binding('First'));
+      updated?.(el, binding('Second'));
+      expect(HTMLElement.prototype.getAttribute.call(el, 'title')).toBe('Second');
+
+      updated?.(el, binding(''));
+      expect(HTMLElement.prototype.hasAttribute.call(el, 'title')).toBe(false);
+    } finally {
+      beforeUnmount?.(el);
+      hasAttributeSpy.mockRestore();
+      getAttributeSpy.mockRestore();
+    }
+  });
+
   it('sets data-placement attribute for positioning', () => {
     const el = createAnchor();
     mounted?.(el, binding('Positioned'));
@@ -458,6 +485,30 @@ describe('tooltip directive', () => {
     expect(el.getAttribute('title')).toBe('second');
 
     beforeUnmount?.(el);
+  });
+
+  it('clears the fallback title when the binding is emptied while not hovered', () => {
+    const el = createAnchor();
+    mounted?.(el, binding('First'));
+    expect(el.getAttribute('title')).toBe('First');
+
+    updated?.(el, binding(''));
+    expect(el.hasAttribute('title')).toBe(false);
+
+    updated?.(el, binding('Second'));
+    expect(el.getAttribute('title')).toBe('Second');
+  });
+
+  it('keeps the element own native title across binding updates', () => {
+    const el = createAnchor();
+    el.setAttribute('title', 'Native');
+    mounted?.(el, binding('A'));
+
+    updated?.(el, binding('B'));
+    expect(el.getAttribute('title')).toBe('Native');
+
+    updated?.(el, binding(''));
+    expect(el.getAttribute('title')).toBe('Native');
   });
 
   it('adopts a differing title the component sets on its own mid-flight as the new fallback', () => {
