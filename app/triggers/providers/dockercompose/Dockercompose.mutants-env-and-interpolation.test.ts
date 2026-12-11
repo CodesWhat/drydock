@@ -292,6 +292,32 @@ describe('Dockercompose mutation hardening: env files, interpolation and image m
       expect(() => refuse('app:${TAG:-latest}')).toThrow('a variable (TAG) in');
     });
 
+    const variablesOf = (current: string) => {
+      try {
+        refuse(current);
+      } catch (error) {
+        return /\(([^)]*)\) in /.exec((error as Error).message)?.[1].split(', ');
+      }
+      return [];
+    };
+
+    test.each([
+      ['repo:$TAG$$X', ['TAG']],
+      ['$$TAG', []],
+      ['$$$TAG', ['TAG']],
+      ['${TAG}$$', ['TAG']],
+      ['repo:$$', []],
+      ['repo:$$${TAG}', ['TAG']],
+      ['repo:$${TAG}', []],
+    ])('keeps $$ escapes from changing the variables found in %s', (current, expected) => {
+      expect(variablesOf(current)).toEqual(expected);
+    });
+
+    test('does not resolve an escaped $${VAR} as an interpolation', () => {
+      expect(testable_resolveComposeInterpolation('$${A}', { A: 'v' })).toBe('$${A}');
+      expect(testable_resolveComposeInterpolation('$$${A}', { A: 'v' })).toBe('$$v');
+    });
+
     test('treats an escaped $$ as a literal dollar', () => {
       expect(() => refuse('app:$$LITERAL')).not.toThrow();
       expect(() => refuse('app:1')).not.toThrow();
