@@ -226,6 +226,10 @@ describe('runtime details mutation pins', () => {
       ]);
     });
 
+    test('skips a bare entry that is only a separator', () => {
+      expect(formatContainerEnv(['=', ' = '])).toEqual([]);
+    });
+
     test('skips blank keys', () => {
       expect(formatContainerEnv(['  =x', '   '])).toEqual([]);
     });

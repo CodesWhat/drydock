@@ -57,6 +57,17 @@ describe('Docker watcher mutation follow-ups: watch and enumeration', () => {
     registry.getState.mockReturnValue({ registry: {}, watcher: {} });
   });
 
+  describe('mapContainerToContainerReport', () => {
+    test('lets the report mapper ensure the logger too', () => {
+      docker.log = { ...createMockLog(), child: () => createMockLog() };
+      const ensureLogger = vi.spyOn(docker, 'ensureLogger');
+
+      docker.mapContainerToContainerReport({ id: 'c1', name: 'one', watcher: 'test' });
+
+      expect(ensureLogger).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe('watch', () => {
     const summaries = [{ id: 'c1', name: 'one' }];
 
@@ -72,6 +83,21 @@ describe('Docker watcher mutation follow-ups: watch and enumeration', () => {
         { enrichmentErrors: 0 },
         { scanGeneration: 0 },
       );
+    });
+
+    test('discards the results and says why when the watcher is deregistered mid-scan', async () => {
+      docker.watchContainer = vi.fn(async () => {
+        docker.scanGeneration += 1;
+        return { container: { id: 'c1' } };
+      });
+
+      const reports = await docker.watch();
+
+      expect(reports).toEqual([]);
+      expect(docker.log.debug).toHaveBeenCalledWith(
+        'Discarding the results of this scan because the watcher was deregistered while it was still processing containers',
+      );
+      expect(event.emitWatcherSnapshot).not.toHaveBeenCalled();
     });
 
     test('stays quiet and flags a complete scan when nothing failed to enrich', async () => {

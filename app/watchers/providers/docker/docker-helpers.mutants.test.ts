@@ -378,6 +378,38 @@ describe('docker-helpers mutation hardening', () => {
         warnSpy.mockRestore();
       });
 
+      test.each([
+        ['ghcr.io', false],
+        ['ghcr.io:5000', false],
+        ['ghcr.io:50', false],
+        ['ghcr.io:a5000', true],
+        ['ghcr.io:5000a', true],
+        ['ghcr.io:v2', true],
+        [`ghcr.io@sha256:${'cd'.repeat(32)}`, true],
+      ])('a bare registry host %s warns about an ignored tag: %s', (value, warns) => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        const result = getImageForRegistryLookup(image(value));
+        expect(result.name).toBe('library/nginx');
+        expect(warnSpy).toHaveBeenCalledTimes(warns ? 1 : 0);
+        warnSpy.mockRestore();
+      });
+
+      test('a slash-containing value with a dot after the slash is not a bare registry host', () => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        const result = getImageForRegistryLookup(image('team/svc.v2'));
+        expect(result.name).toBe('team/svc.v2');
+        warnSpy.mockRestore();
+      });
+
+      test('the ignored tag warning names the lookup value and the image', () => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        getImageForRegistryLookup(image('redis:7.2-warn-text'));
+        expect(warnSpy).toHaveBeenCalledWith(
+          'The tag or digest in dd.registry.lookup.image "redis:7.2-warn-text" for image library/nginx is ignored. Only the registry and image name are used.',
+        );
+        warnSpy.mockRestore();
+      });
+
       test('an untagged bare name does not warn', () => {
         const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
         getImageForRegistryLookup(image('busybox'));
