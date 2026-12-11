@@ -3535,6 +3535,45 @@ describe('Auth Router', () => {
       expect(res.status).toHaveBeenCalledWith(200);
     });
 
+    test('routes a rejected proceed through the failure path when the username is empty', async () => {
+      // Both audit writes throw, so proceed() itself rejects: the success audit
+      // fails inside proceedWithLogin and so does the error audit its catch runs.
+      // The third write (from the failure path) succeeds.
+      mockRecordAuditEvent
+        .mockImplementationOnce(() => {
+          throw new Error('audit store down (success)');
+        })
+        .mockImplementationOnce(() => {
+          throw new Error('audit store down (error)');
+        });
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => {
+        unhandled.push(reason);
+      };
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        const handler = getRouteHandler('post', '/login');
+        const req: any = {
+          principal: { kind: 'basic', username: '', identity: BASIC_IDENTITY },
+          session: { cookie: {}, regenerate: vi.fn((done) => done()) },
+        };
+        const res = createResponse();
+
+        await Promise.race([handler(req, res), new Promise((resolve) => setTimeout(resolve, 100))]);
+        // unhandledRejection fires on a later tick
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(unhandled).toEqual([]);
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(log.warn).toHaveBeenCalledWith(
+          expect.stringContaining('Unable to enforce session limit before login'),
+        );
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+        mockRecordAuditEvent.mockReset();
+      }
+    });
+
     test('enforces session limit when authenticatedUsername is non-empty', async () => {
       // Line 170: ConditionalExpression false mutant — would always skip
       mockGetServerConfiguration.mockReturnValue({

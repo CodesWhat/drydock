@@ -319,7 +319,12 @@ function enforceLoginSessionLimit(
 ): void {
   const authenticatedUsername = getAuthenticatedUsername(req);
   if (authenticatedUsername.length === 0) {
-    void proceed();
+    // Same failure path enforceSessionLimitBeforeLogin takes for a rejected proceed.
+    proceed().catch((error: unknown) => {
+      const errorMessage = `Unable to enforce session limit before login (${getErrorMessage(error)})`;
+      log.warn(errorMessage);
+      failLogin(errorMessage, { logWarning: false });
+    });
     return;
   }
 
