@@ -222,6 +222,34 @@ describe('reloadConfiguration', () => {
     expect(configFileSecretPaths[key]).toBeUndefined();
   });
 
+  test('never tracks a secret-file path for a setting that is env-sourced without a real process variable', async () => {
+    const key = 'DD_NOTIFICATION_DISCORD_PRIVATE_URL';
+    const credentialPath = path.join(tempDir, 'ignored-env-sourced');
+    fs.writeFileSync(credentialPath, 'ignored', { mode: 0o600 });
+    ddEnvVars[key] = 'https://discord.example/env';
+    configFileSources[key] = 'env';
+    writeConfig(
+      `notification:\n  discord:\n    private:\n      url:\n        _file: ${credentialPath}\n`,
+    );
+    await reloadConfiguration();
+    expect(ddEnvVars[key]).toBe('https://discord.example/env');
+    expect(configFileSecretPaths[key]).toBeUndefined();
+  });
+
+  test('never tracks an interpolated secret-file path for a setting the environment sets as a literal', async () => {
+    const key = 'DD_WATCHER_LOCAL_CRON';
+    const filePath = path.join(tempDir, 'file-cron-literal');
+    fs.writeFileSync(filePath, '0 4 * * *', { mode: 0o600 });
+    vi.stubEnv(key, '0 3 * * *');
+    vi.stubEnv('CRON_FILE', filePath);
+    ddEnvVars[key] = '0 3 * * *';
+    configFileSources[key] = 'env';
+    writeConfig('watcher:\n  local:\n    cron:\n      _file: ${CRON_FILE}\n');
+    await reloadConfiguration();
+    expect(ddEnvVars[key]).toBe('0 3 * * *');
+    expect(configFileSecretPaths[key]).toBeUndefined();
+  });
+
   test('never tracks an interpolated secret-file path for a setting the environment names by secret file', async () => {
     const key = 'DD_WATCHER_LOCAL_CRON';
     const envPath = path.join(tempDir, 'env-cron');
@@ -458,8 +486,9 @@ describe('reloadConfiguration', () => {
         { ruleId: 'update-available', triggerId: 'slack.ops' },
       ]);
       expect(warnMessages).toHaveLength(1);
-      expect(warnMessages[0]).toContain('update-available');
-      expect(warnMessages[0]).toContain('slack.ops');
+      expect(warnMessages[0]).toBe(
+        'Notification rule "update-available" references trigger "slack.ops", which no longer resolves after this reload; the rule was left unchanged.',
+      );
     });
 
     test('reports a rule pointing at a trigger this reload renamed', async () => {
