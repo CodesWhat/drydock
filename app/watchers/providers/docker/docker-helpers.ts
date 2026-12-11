@@ -655,6 +655,33 @@ export function shouldUpdateDisplayNameFromContainerName(
   );
 }
 
+const warnedLookupImageTags = new Set<string>();
+
+function warnLookupImageTagIgnored(imageName: string, lookupImage: string) {
+  const warnKey = `${imageName}|${lookupImage}`;
+  if (warnedLookupImageTags.has(warnKey)) {
+    return;
+  }
+  warnedLookupImageTags.add(warnKey);
+  log.warn(
+    `The tag or digest in dd.registry.lookup.image "${lookupImage}" for image ${imageName} is ignored. Only the registry and image name are used.`,
+  );
+}
+
+/**
+ * A slash-free lookup value (a trailing `@sha256:...` digest is ignored) is a registry hostname only when the part
+ * before the first colon is `localhost` or has a dot (`ghcr.io`, `localhost:5000`,
+ * `registry.example.com:5000`). Anything else, such as `telegraf`, `redis:7` or
+ * `myregistry:5000`, is a Docker Hub image name.
+ */
+function isBareRegistryHost(value: string) {
+  if (value.includes('/')) {
+    return false;
+  }
+  const host = value.split('@', 1)[0].split(':', 1)[0];
+  return host === 'localhost' || host.includes('.');
+}
+
 /**
  * Build an image candidate used for registry matching and tag lookups.
  * The lookup value can be:
@@ -690,7 +717,16 @@ export function getImageForRegistryLookup(image: ContainerImage) {
   const parsedDomain = parsedLookupImage.domain;
 
   // If only a registry hostname was provided, keep the original image name.
-  if (parsedPath && !parsedDomain && !lookupImageTrimmed.includes('/')) {
+  if (parsedPath && !parsedDomain && isBareRegistryHost(lookupImageTrimmed)) {
+    // A port (`host:5000`) is dropped silently. Anything else after the colon is not
+    // a port and is ignored with a warning.
+    const suffix = lookupImageTrimmed.slice(lookupImageTrimmed.indexOf(':') + 1);
+    if (
+      parsedLookupImage.digest ||
+      (lookupImageTrimmed.includes(':') && !/^[0-9]+$/.test(suffix))
+    ) {
+      warnLookupImageTagIgnored(image.name, lookupImageTrimmed);
+    }
     return {
       ...image,
       registry: {
@@ -704,12 +740,20 @@ export function getImageForRegistryLookup(image: ContainerImage) {
     return image;
   }
 
+  if (parsedLookupImage.tag || parsedLookupImage.digest) {
+    warnLookupImageTagIgnored(image.name, lookupImageTrimmed);
+  }
+
+  // A name without a registry or namespace is a Docker Hub library image, as Docker resolves it.
+  const lookupName =
+    parsedDomain || lookupImageTrimmed.includes('/') ? parsedPath : `library/${parsedPath}`;
+
   return {
     ...image,
     registry: {
       ...image.registry,
       url: parsedDomain || 'registry-1.docker.io',
     },
-    name: parsedPath,
+    name: lookupName,
   };
 }

@@ -25,10 +25,11 @@ import {
 } from '../../security/runtime.js';
 import { offloadSbomDocuments } from '../../security/sbom-migration.js';
 import type { SbomStorage } from '../../security/sbom-storage.js';
-import type {
-  ContainerSecuritySbom,
-  ContainerSecurityScan,
-  ContainerSignatureVerification,
+import {
+  type ContainerSecuritySbom,
+  type ContainerSecurityScan,
+  type ContainerSignatureVerification,
+  SharedLocalImage,
 } from '../../security/scan.js';
 import { beginContainerScan } from '../../security/scan-state.js';
 import { uuidv7 } from '../../util/uuid.js';
@@ -402,17 +403,40 @@ async function handleGetContainerSbom(
   }
 }
 
-async function scanCurrentImage(options: {
-  context: ResolvedSecurityHandlerContext;
-  container: Container;
-  securityConfiguration: SecurityConfiguration;
-  cycleId: string;
-}): Promise<{
+interface CurrentImageScanOutcome {
   auth: RegistryAuth | undefined;
   scanResult: ContainerSecurityScan;
   securityPatch: Partial<ContainerSecurityState>;
   alertCount: number;
-}> {
+}
+
+interface CurrentImageScanOptions {
+  context: ResolvedSecurityHandlerContext;
+  container: Container;
+  securityConfiguration: SecurityConfiguration;
+  cycleId: string;
+}
+
+/**
+ * A locally built image is exported from its engine once per scan click: the vulnerability
+ * scan and the SBOM read the same archive, which is deleted when the scan ends.
+ */
+async function scanCurrentImage(
+  options: CurrentImageScanOptions,
+): Promise<CurrentImageScanOutcome> {
+  const localSource = options.context.resolveLocalImageSource?.(options.container);
+  const localImage = localSource ? new SharedLocalImage(localSource) : undefined;
+  try {
+    return await scanCurrentImageWithSource(options, localImage);
+  } finally {
+    await localImage?.release();
+  }
+}
+
+async function scanCurrentImageWithSource(
+  options: CurrentImageScanOptions,
+  localImage: SharedLocalImage | undefined,
+): Promise<CurrentImageScanOutcome> {
   const { context, container, securityConfiguration, cycleId } = options;
   const {
     displayImage: image,
@@ -424,7 +448,7 @@ async function scanCurrentImage(options: {
   const rawScanResult = await context.scanImageForVulnerabilities({
     image: scanImage,
     auth,
-    localImage: context.resolveLocalImageSource?.(container),
+    localImage,
   });
   const scanResult = pinnedDigest
     ? { ...rawScanResult, image, imageDigest: pinnedDigest }
@@ -473,12 +497,17 @@ async function scanCurrentImage(options: {
   }
 
   if (securityConfiguration.signature.verify) {
-    securityPatch.signature = await verifyImageSignatureWithPolicy({
-      context,
-      container,
-      image: scanImage,
-      auth,
-    });
+    // A local image has no registry copy: `repo@<image id>` can't exist there, and trying it
+    // would send registry credentials for nothing. Clear any signature state from before.
+    securityPatch.signature =
+      container.image?.isLocalImage === true
+        ? undefined
+        : await verifyImageSignatureWithPolicy({
+            context,
+            container,
+            image: scanImage,
+            auth,
+          });
   }
 
   if (securityConfiguration.sbom.enabled) {
@@ -486,7 +515,7 @@ async function scanCurrentImage(options: {
       image: scanImage,
       auth,
       formats: securityConfiguration.sbom.formats,
-      localImage: context.resolveLocalImageSource?.(container),
+      localImage,
     });
     securityPatch.sbom = await offloadSbomDocuments({
       sbom: { ...generatedSbom, image },

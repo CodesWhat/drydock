@@ -19,6 +19,7 @@ function setup(storedSkipTags: string[] | undefined, current = '2.0.0') {
   registryMocks.getState.mockReturnValue({
     registry: {
       registry: {
+        match: () => true,
         normalizeImage: (image: unknown) => image,
         getTags: vi.fn().mockResolvedValue(TAGS),
       },

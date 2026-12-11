@@ -82,7 +82,9 @@ describe('Docker Watcher', () => {
           digest: { watch: false },
         },
       };
-      setRegistryState({ hub: { getTags: vi.fn().mockResolvedValue(['1.0.0', '2.0.0']) } });
+      setRegistryState({
+        hub: { match: () => true, getTags: vi.fn().mockResolvedValue(['1.0.0', '2.0.0']) },
+      });
       const logChild = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
       const result = await docker.findNewVersion(container, logChild);
       expect(logChild.warn).toHaveBeenCalledWith(expect.stringContaining('Invalid regex pattern'));
@@ -101,7 +103,9 @@ describe('Docker Watcher', () => {
           digest: { watch: false },
         },
       };
-      setRegistryState({ hub: { getTags: vi.fn().mockResolvedValue(['1.0.0', '2.0.0']) } });
+      setRegistryState({
+        hub: { match: () => true, getTags: vi.fn().mockResolvedValue(['1.0.0', '2.0.0']) },
+      });
       hMockTag.isGreater.mockReturnValue(true);
       const logChild = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
       await docker.findNewVersion(container, logChild);
@@ -118,7 +122,9 @@ describe('Docker Watcher', () => {
           digest: { watch: false },
         },
       };
-      setRegistryState({ hub: { getTags: vi.fn().mockResolvedValue(['2.0.0']) } });
+      setRegistryState({
+        hub: { match: () => true, getTags: vi.fn().mockResolvedValue(['2.0.0']) },
+      });
       const logChild = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
       await docker.findNewVersion(container, logChild);
       expect(logChild.warn).toHaveBeenCalledWith(
@@ -134,7 +140,9 @@ describe('Docker Watcher', () => {
           digest: { watch: false },
         },
       };
-      setRegistryState({ hub: { getTags: vi.fn().mockResolvedValue(['latest', 'stable']) } });
+      setRegistryState({
+        hub: { match: () => true, getTags: vi.fn().mockResolvedValue(['latest', 'stable']) },
+      });
       const logChild = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
       await docker.findNewVersion(container, logChild);
       expect(logChild.warn).toHaveBeenCalledWith(
@@ -152,7 +160,7 @@ describe('Docker Watcher', () => {
           digest: { watch: false },
         },
       };
-      setRegistryState({ hub: { getTags: vi.fn().mockResolvedValue([]) } });
+      setRegistryState({ hub: { match: () => true, getTags: vi.fn().mockResolvedValue([]) } });
       const logChild = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
       const result = await docker.findNewVersion(container, logChild);
       expect(result.tag).toBe('sha256:abc123def456');
@@ -170,7 +178,7 @@ describe('Docker Watcher', () => {
           digest: { watch: false },
         },
       };
-      setRegistryState({ hub: { getTags: vi.fn().mockResolvedValue([]) } });
+      setRegistryState({ hub: { match: () => true, getTags: vi.fn().mockResolvedValue([]) } });
       const logChild = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
       const result = await docker.findNewVersion(container, logChild);
       expect(result.tag).toBe('unknown');
@@ -187,6 +195,7 @@ describe('Docker Watcher', () => {
         },
       };
       const mockRegistry = {
+        match: () => true,
         getTags: vi.fn().mockResolvedValue(['latest', '2.27.5', '2.27.4']),
         getImageManifestDigest: vi
           .fn()
@@ -230,6 +239,7 @@ describe('Docker Watcher', () => {
         },
       };
       const mockRegistry = {
+        match: () => true,
         getTags: vi.fn().mockResolvedValue(['latest', '3.0.0', '2.27.5']),
         getImageManifestDigest: vi
           .fn()
@@ -270,7 +280,9 @@ describe('Docker Watcher', () => {
           digest: { watch: false },
         },
       };
-      setRegistryState({ hub: { getTags: vi.fn().mockResolvedValue(['1.0.0', '2.0.0']) } });
+      setRegistryState({
+        hub: { match: () => true, getTags: vi.fn().mockResolvedValue(['1.0.0', '2.0.0']) },
+      });
       const logChild = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
       await docker.findNewVersion(container, logChild);
       expect(logChild.warn).toHaveBeenCalledWith(
@@ -407,7 +419,9 @@ describe('Docker Watcher', () => {
           digest: { watch: false },
         },
       };
-      setRegistryState({ hub: { getTags: vi.fn().mockResolvedValue(['1.0.0', '2.0.0']) } });
+      setRegistryState({
+        hub: { match: () => true, getTags: vi.fn().mockResolvedValue(['1.0.0', '2.0.0']) },
+      });
       hMockTag.isGreater.mockReturnValue(true);
       const logChild = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
       await docker.findNewVersion(container, logChild);
@@ -424,7 +438,9 @@ describe('Docker Watcher', () => {
           digest: { watch: false },
         },
       };
-      setRegistryState({ hub: { getTags: vi.fn().mockResolvedValue(['1.0.0', '2.0.0']) } });
+      setRegistryState({
+        hub: { match: () => true, getTags: vi.fn().mockResolvedValue(['1.0.0', '2.0.0']) },
+      });
       hMockTag.isGreater.mockReturnValue(true);
       const logChild = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
       await docker.findNewVersion(container, logChild);
@@ -443,7 +459,10 @@ describe('Docker Watcher', () => {
         includeTags: '.*',
       };
       setRegistryState({
-        hub: { getTags: vi.fn().mockResolvedValue(['latest', 'stable', '1.0.0']) },
+        hub: {
+          match: () => true,
+          getTags: vi.fn().mockResolvedValue(['latest', 'stable', '1.0.0']),
+        },
       });
       hMockTag.transform.mockImplementation((_transform, tag) =>
         tag === 'latest' ? 'nonnumeric' : tag,
@@ -480,6 +499,7 @@ describe('Docker Watcher', () => {
         },
       };
       const mockRegistry = {
+        match: () => true,
         getTags: vi.fn().mockResolvedValue(['1.0.0']),
         getImageManifestDigest: vi.fn().mockResolvedValue({
           digest: 'sha256:def456',
@@ -506,6 +526,7 @@ describe('Docker Watcher', () => {
         },
       };
       const mockRegistry = {
+        match: () => true,
         getTags: vi.fn().mockResolvedValue(['1.0.0']),
         getImageManifestDigest: vi.fn().mockResolvedValue({
           digest: 'sha256:def456',

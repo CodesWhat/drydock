@@ -12,7 +12,11 @@ describe('Docker.probeChannelManifest', () => {
     const getImageManifestDigest = vi.fn().mockResolvedValue({ digest: 'sha256:old' });
     registryMocks.getState.mockReturnValue({
       registry: {
-        registry: { normalizeImage: (image: unknown) => image, getImageManifestDigest },
+        registry: {
+          match: () => true,
+          normalizeImage: (image: unknown) => image,
+          getImageManifestDigest,
+        },
       },
     });
     const container = createContainerFixture({

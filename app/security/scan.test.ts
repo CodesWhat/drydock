@@ -114,6 +114,7 @@ import {
   DIGEST_SCAN_CACHE_MAX_ENTRIES,
   generateImageSbom,
   getDigestScanCacheSize,
+  SharedLocalImage,
   scanImageForVulnerabilities,
   scanImageWithDedup,
   toPositiveInteger,
@@ -5622,6 +5623,184 @@ describe('locally built images', () => {
     const directory = (await mkdtempSpy.mock.results[0].value) as string;
     expect(fs.existsSync(directory)).toBe(false);
     mkdtempSpy.mockRestore();
+  });
+
+  test('a file that cannot be opened is reported before the engine export is requested', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const controller = new AbortController();
+    const addListener = vi.spyOn(controller.signal, 'addEventListener');
+    const mkdtempSpy = vi.spyOn(fs.promises, 'mkdtemp');
+    const openSpy = vi
+      .spyOn(fs.promises, 'open')
+      .mockRejectedValueOnce(Object.assign(new Error('too many open files'), { code: 'EMFILE' }));
+    const localImage = createLocalImage();
+
+    const result = await scanImageForVulnerabilities({
+      image,
+      localImage,
+      signal: controller.signal,
+    });
+
+    expect(result.status).toBe('error');
+    expect(result.error).toContain('too many open files');
+    expect(localImage.exportImage).not.toHaveBeenCalled();
+    expect(addListener).not.toHaveBeenCalledWith('abort', expect.anything(), expect.anything());
+    const directory = (await mkdtempSpy.mock.results[0].value) as string;
+    expect(fs.existsSync(directory)).toBe(false);
+    openSpy.mockRestore();
+    mkdtempSpy.mockRestore();
+  });
+
+  test('a full disk mid-stream destroys the engine stream, drops the listener and cleans up', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const controller = new AbortController();
+    const removeListener = vi.spyOn(controller.signal, 'removeEventListener');
+    const mkdtempSpy = vi.spyOn(fs.promises, 'mkdtemp');
+    const realOpen = fs.promises.open.bind(fs.promises);
+    const openSpy = vi.spyOn(fs.promises, 'open').mockImplementationOnce(async (...args) => {
+      const handle = await (realOpen as (...a: unknown[]) => Promise<fs.promises.FileHandle>)(
+        ...args,
+      );
+      vi.spyOn(handle, 'appendFile').mockRejectedValue(
+        Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }),
+      );
+      return handle;
+    });
+    const engineStream = new Readable({ read() {} });
+    engineStream.push(Buffer.from('first-chunk'));
+    const localImage = { imageId, exportImage: vi.fn(async () => engineStream) };
+
+    const result = await scanImageForVulnerabilities({
+      image,
+      localImage,
+      signal: controller.signal,
+    });
+
+    expect(result.error).toContain('no space left on device');
+    expect(result.error).toContain(`${os.tmpdir()} is full`);
+    expect(engineStream.destroyed).toBe(true);
+    expect(removeListener).toHaveBeenCalledWith('abort', expect.any(Function));
+    const directory = (await mkdtempSpy.mock.results[0].value) as string;
+    expect(fs.existsSync(directory)).toBe(false);
+    openSpy.mockRestore();
+    mkdtempSpy.mockRestore();
+  });
+
+  test('an export that fails before it returns a stream leaves nothing behind', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const controller = new AbortController();
+    const mkdtempSpy = vi.spyOn(fs.promises, 'mkdtemp');
+    const localImage = {
+      imageId,
+      exportImage: vi.fn(async () => {
+        throw new Error('engine refused');
+      }),
+    };
+
+    const result = await scanImageForVulnerabilities({
+      image,
+      localImage,
+      signal: controller.signal,
+    });
+
+    expect(result.error).toContain('engine refused');
+    const directory = (await mkdtempSpy.mock.results[0].value) as string;
+    expect(fs.existsSync(directory)).toBe(false);
+    mkdtempSpy.mockRestore();
+  });
+
+  describe('a shared export', () => {
+    test('serves the scan of both providers and the SBOM of one click with a single export', async () => {
+      useLocalConfiguration({
+        scanner: 'both',
+        sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' },
+      });
+      const seen = stubScanner(JSON.stringify({ Results: [], matches: [], spdxVersion: 'x' }));
+      const localImage = createLocalImage();
+      const shared = new SharedLocalImage(localImage);
+
+      await scanImageForVulnerabilities({ image, localImage: shared });
+      await generateImageSbom({ image, localImage: shared });
+
+      expect(localImage.exportImage).toHaveBeenCalledTimes(1);
+      expect(seen.map((entry) => entry.command).sort()).toEqual(['grype', 'syft', 'trivy']);
+      expect(new Set(seen.map((entry) => entry.archivePath)).size).toBe(1);
+      expect(seen.every((entry) => entry.archiveContent === 'docker-save-bytes')).toBe(true);
+      expect(fs.existsSync(seen[0].archivePath)).toBe(true);
+
+      await shared.release();
+
+      expect(fs.existsSync(path.dirname(seen[0].archivePath))).toBe(false);
+    });
+
+    test('keeps the image id of its source and delegates a plain export to it', async () => {
+      const localImage = createLocalImage();
+      const shared = new SharedLocalImage(localImage);
+
+      expect(shared.imageId).toBe(imageId);
+      await shared.exportImage();
+
+      expect(localImage.exportImage).toHaveBeenCalledTimes(1);
+    });
+
+    test('exports nothing when no scan used it, and releasing twice is harmless', async () => {
+      const localImage = createLocalImage();
+      const shared = new SharedLocalImage(localImage);
+
+      await shared.release();
+      await shared.release();
+
+      expect(localImage.exportImage).not.toHaveBeenCalled();
+    });
+
+    test('hands every caller the same failure without exporting again', async () => {
+      useLocalConfiguration({
+        scanner: 'grype',
+        sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' },
+      });
+      const execFileMock = vi.fn();
+      childProcessControl.execFileImpl = execFileMock;
+      const localImage = {
+        imageId,
+        exportImage: vi.fn(async () => {
+          throw new Error('engine connection reset');
+        }),
+      };
+      const shared = new SharedLocalImage(localImage);
+
+      const scanResult = await scanImageForVulnerabilities({ image, localImage: shared });
+      const sbomResult = await generateImageSbom({ image, localImage: shared });
+      await shared.release();
+
+      expect(scanResult.error).toContain('engine connection reset');
+      expect(sbomResult.error).toContain('engine connection reset');
+      expect(localImage.exportImage).toHaveBeenCalledTimes(1);
+      expect(execFileMock).not.toHaveBeenCalled();
+    });
+
+    test('a cancelled scan rejects with the abort reason and release removes the directory', async () => {
+      useLocalConfiguration({ scanner: 'grype' });
+      const controller = new AbortController();
+      const abortError = Object.assign(new Error('scan cancelled'), { name: 'AbortError' });
+      const mkdtempSpy = vi.spyOn(fs.promises, 'mkdtemp');
+      const localImage = {
+        imageId,
+        exportImage: vi.fn(async () => {
+          controller.abort(abortError);
+          return Readable.from([Buffer.from('bytes')]);
+        }),
+      };
+      const shared = new SharedLocalImage(localImage);
+
+      await expect(
+        scanImageForVulnerabilities({ image, localImage: shared, signal: controller.signal }),
+      ).rejects.toBe(abortError);
+      await shared.release();
+
+      const directory = (await mkdtempSpy.mock.results[0].value) as string;
+      expect(fs.existsSync(directory)).toBe(false);
+      mkdtempSpy.mockRestore();
+    });
   });
 
   test('a disabled scanner exports nothing', async () => {

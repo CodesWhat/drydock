@@ -91,7 +91,10 @@ interface DockerScannerContainer {
     follow: true;
     abortSignal: AbortSignal;
   }) => Promise<DockerScannerStream>;
-  putArchive: (file: NodeJS.ReadableStream, options: { path: string }) => Promise<unknown>;
+  putArchive: (
+    file: NodeJS.ReadableStream,
+    options: { path: string; abortSignal?: AbortSignal },
+  ) => Promise<unknown>;
   start: () => Promise<unknown>;
   wait: () => Promise<{ StatusCode?: number }>;
   stop: (options: { t: number }) => Promise<unknown>;
@@ -303,22 +306,32 @@ function validateRunOptions(options: DockerScannerRunOptions): void {
   }
 }
 
+/**
+ * Copies the archive into the worker. Aborting `signal` destroys the tar read stream over the
+ * host file and cancels the upload, so a copy that lost the race to a timeout or a cancelled
+ * scan stops holding the file open.
+ */
 async function copyInputArchive(
   container: DockerScannerContainer,
   inputArchive: DockerScannerInputArchive,
   scratchTarget: string,
+  signal: AbortSignal,
 ): Promise<void> {
   let tarStream: ReturnType<typeof createSingleFileTar> | undefined;
+  const destroyOnAbort = () => tarStream?.destroy();
+  signal.addEventListener('abort', destroyOnAbort, { once: true });
   try {
     const { size } = await fs.promises.stat(inputArchive.hostPath);
     tarStream = createSingleFileTar(inputArchive.hostPath, inputArchive.fileName, size);
-    await container.putArchive(tarStream, { path: scratchTarget });
+    await container.putArchive(tarStream, { path: scratchTarget, abortSignal: signal });
   } catch (error: unknown) {
     tarStream?.destroy();
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(
       `Could not copy the exported image into the scanner worker (${reason}). The copy uses PUT /containers/{id}/archive, which a Docker socket proxy in front of the scanner Docker API must allow, and it needs free space for the image under Docker's data root.`,
     );
+  } finally {
+    signal.removeEventListener('abort', destroyOnAbort);
   }
 }
 
@@ -674,6 +687,7 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
     const timeout = waitForTimeout(remainingTimeoutMs, runOptions.timeoutMs);
     let container: DockerScannerContainer | undefined;
     let createContainerPromise: Promise<DockerScannerContainer> | undefined;
+    const copyCancellation = new AbortController();
     try {
       createContainerPromise = options.client.createContainer(
         buildContainerConfiguration(runOptions, options.cacheDir, hardening),
@@ -687,7 +701,12 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
         // The anonymous scratch volume exists from creation, so the archive can be copied in
         // before the worker starts. It is removed with the worker (remove with v: true).
         await Promise.race([
-          copyInputArchive(container, runOptions.inputArchive, hardening.scratchTarget as string),
+          copyInputArchive(
+            container,
+            runOptions.inputArchive,
+            hardening.scratchTarget as string,
+            copyCancellation.signal,
+          ),
           timeout.promise,
           cancellation.promise,
         ]);
@@ -775,6 +794,8 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
       }
       return { exitCode, stdout, stderr } as DockerScannerRunResult;
     } catch (error: unknown) {
+      // A copy still running when the run fails, times out or is cancelled stops here.
+      copyCancellation.abort();
       const aborted = cancellation.isAbort(error);
       if (
         (error instanceof DockerScannerTimeoutError || aborted) &&

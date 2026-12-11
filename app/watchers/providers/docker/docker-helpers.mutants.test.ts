@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
+import log from '../../../log/index.js';
 import type { ContainerImage } from '../../../model/container.js';
 import {
   canonicalizeContainerName,
@@ -350,6 +351,129 @@ describe('docker-helpers mutation hardening', () => {
       const result = getImageForRegistryLookup(image('HTTPS://Registry.Example.com:5000/v2/'));
       expect(result.registry.url).toBe('registry.example.com');
       expect(result.name).toBe('library/nginx');
+    });
+
+    describe('bare lookup values', () => {
+      const fakeDigest = `sha256:${'ab'.repeat(32)}`;
+
+      test.each(['telegraf', 'telegraf:1.39.3-alpine', `telegraf@${fakeDigest}`])(
+        '%s resolves to the Docker Hub library image',
+        (value) => {
+          const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+          const result = getImageForRegistryLookup(image(value));
+          expect(result.registry.url).toBe('registry-1.docker.io');
+          expect(result.name).toBe('library/telegraf');
+          warnSpy.mockRestore();
+        },
+      );
+
+      test('a tag or digest in the lookup value warns once per image and value', () => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        const tagged = `redis:7.2-warn-once`;
+        getImageForRegistryLookup(image(tagged));
+        getImageForRegistryLookup(image(tagged));
+        getImageForRegistryLookup(image(`redis@${fakeDigest}`));
+        expect(warnSpy).toHaveBeenCalledTimes(2);
+        expect(warnSpy.mock.calls[0][0]).toContain('is ignored');
+        warnSpy.mockRestore();
+      });
+
+      test('an untagged bare name does not warn', () => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        getImageForRegistryLookup(image('busybox'));
+        expect(warnSpy).not.toHaveBeenCalled();
+        warnSpy.mockRestore();
+      });
+
+      test('a slash-containing value with a tag still ignores it and warns', () => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        const result = getImageForRegistryLookup(image('ghcr.io/team/svc:2.0.0-slash'));
+        expect(result.registry.url).toBe('ghcr.io');
+        expect(result.name).toBe('team/svc');
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        warnSpy.mockRestore();
+      });
+
+      test.each([
+        ['ghcr.io', 'ghcr.io'],
+        ['registry.example.com:5000', 'registry.example.com'],
+        ['localhost', 'localhost'],
+        ['localhost:5000', 'localhost'],
+      ])('%s stays a hostname-only lookup', (value, url) => {
+        const input = image(value);
+        const result = getImageForRegistryLookup(input);
+        expect(result.registry.url).toBe(url);
+        expect(result.name).toBe('library/nginx');
+      });
+
+      test.each([
+        ['postgres:16', 'library/postgres'],
+        ['node:22', 'library/node'],
+        ['myregistry:5000', 'library/myregistry'],
+      ])('%s is a Docker Hub image, not host:port', (value, name) => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        const result = getImageForRegistryLookup(image(value));
+        expect(result.registry.url).toBe('registry-1.docker.io');
+        expect(result.name).toBe(name);
+        warnSpy.mockRestore();
+      });
+
+      test('numeric-tag Hub images warn once about the ignored tag', () => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        const first = getImageForRegistryLookup(image('redis:7'));
+        getImageForRegistryLookup(image('redis:7'));
+        expect(first.registry.url).toBe('registry-1.docker.io');
+        expect(first.name).toBe('library/redis');
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy.mock.calls[0][0]).toContain('is ignored');
+        warnSpy.mockRestore();
+      });
+
+      test('a port on an undotted host with an image path stays a registry form', () => {
+        const result = getImageForRegistryLookup(image('myregistry:5000/team/service'));
+        expect(result.registry.url).toBe('myregistry:5000');
+        expect(result.name).toBe('team/service');
+      });
+
+      test('a dotted host pinned by digest classifies like the bare host', () => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        const pinned = getImageForRegistryLookup(image(`mirror.azurecr.io@${fakeDigest}`));
+        const plain = getImageForRegistryLookup(image('mirror.azurecr.io'));
+        expect(pinned.registry.url).toBe('mirror.azurecr.io');
+        expect(pinned.registry.url).toBe(plain.registry.url);
+        expect(pinned.name).toBe(plain.name);
+        warnSpy.mockRestore();
+      });
+
+      test('a dotted host pinned by an all-digit digest still warns about the ignored digest', () => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        const digits = `sha256:${'1'.repeat(64)}`;
+        const result = getImageForRegistryLookup(image(`mirror.azurecr.io@${digits}`));
+        expect(result.registry.url).toBe('mirror.azurecr.io');
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy.mock.calls[0][0]).toContain('is ignored');
+        warnSpy.mockRestore();
+      });
+
+      test('a dotted host with a non-numeric suffix is a hostname and warns once', () => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        const first = getImageForRegistryLookup(image('mirror.azurecr.io:stable'));
+        getImageForRegistryLookup(image('mirror.azurecr.io:stable'));
+        expect(first.registry.url).toBe('mirror.azurecr.io');
+        expect(first.name).toBe('library/nginx');
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy.mock.calls[0][0]).toContain('is ignored');
+        warnSpy.mockRestore();
+      });
+
+      test('registry-qualified and url values are unchanged', () => {
+        const qualified = getImageForRegistryLookup(image('lscr.io/linuxserver/x'));
+        expect(qualified.registry.url).toBe('lscr.io');
+        expect(qualified.name).toBe('linuxserver/x');
+        const url = getImageForRegistryLookup(image('https://mirror.example.com/v2/'));
+        expect(url.registry.url).toBe('mirror.example.com');
+        expect(url.name).toBe('library/nginx');
+      });
     });
 
     test('a lookup url is used when no lookup image is set', () => {
