@@ -1,4 +1,4 @@
-import { auditDateBound, imageAge, timeAgo } from '@/utils/audit-helpers';
+import { actionIcon, auditDateBound, imageAge, timeAgo } from '@/utils/audit-helpers';
 
 const NOW = new Date('2026-06-15T12:00:00.000Z');
 const MIN = 60_000;
@@ -124,6 +124,17 @@ describe('audit-helpers mutation guards', () => {
       expect(imageAge('')).toBe('—');
       expect(imageAge(undefined)).toBe('—');
       expect(imageAge('nope')).toBe('—');
+    });
+  });
+
+  describe('actionIcon exact matches', () => {
+    it('maps the exact container lifecycle failure actions to the failure icon', () => {
+      expect(actionIcon('container-exited')).toBe('xmark');
+      expect(actionIcon('container-oom-killed')).toBe('xmark');
+    });
+
+    it('falls back to the info icon for an empty action', () => {
+      expect(actionIcon('')).toBe('info');
     });
   });
 });

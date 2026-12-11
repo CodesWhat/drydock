@@ -116,7 +116,7 @@ export function parseAnsiSegments(input: string): AnsiTextSegment[] {
     });
   }
 
-  return segments.filter((segment) => segment.text.length > 0);
+  return segments;
 }
 
 export function stripAnsiCodes(input: string): string {
