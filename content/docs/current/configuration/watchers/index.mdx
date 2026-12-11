@@ -73,6 +73,7 @@ and label-backed settings are not made editable by this four-field feature.
 | `DD_WATCHER_{watcher_name}_MATURITY_MIN_AGE_DAYS` | ⚪ | Default minimum image age when `MATURITY_MODE=mature`; a container label or UI/API override can replace it | integer (`1` to `365`) | `7` |
 | `DD_WATCHER_{watcher_name}_MATURITY_SKIP_RELEASES` | ⚪ | v1.8.0-rc.1: skip the first N distinct stable releases in each candidate family when mature mode is enabled | integer (`0` to `100`) | `0` (disabled) |
 | `DD_WATCHER_{watcher_name}_MATURITY_RELEASE_FALLBACK_DAYS` | ⚪ | v1.8.0-rc.1: optional age fallback for unavailable or insufficient release evidence; the day minimum still applies | integer (`0` to `365`) | `0` (disabled) |
+| `DD_WATCHER_{watcher_name}_PROXYWARNING` | ⚪ | Log a startup warning when this watcher connects straight to a local Docker socket instead of a socket proxy. Watchers that use `HOST` never warn, see [Running Behind a Socket Proxy](/docs/guides/socket-proxy) | `true`, `false` | `true` |
 | `DD_WATCHER_{watcher_name}_PROVIDER` | ⚪ | Watcher provider. `file` reads a static image list instead of a Docker host, see [File Watcher](/docs/configuration/watchers/file) | `docker`, `file` | `docker` |
 | `DD_WATCHER_{watcher_name}_PORT` | ⚪ | Docker port of the host to watch (the SSH port when `PROTOCOL=ssh`) | | `2375` (`22` for `ssh`) |
 | `DD_WATCHER_{watcher_name}_PROTOCOL` | ⚪ | Docker remote API protocol | `http`, `https`, `ssh` | `http` |
@@ -429,6 +430,8 @@ Drydock needs to communicate with the Docker Engine API to monitor containers an
 | **Break-glass root mode** | Full Docker API + host root | Root | Trivial | Yes |
 
 ### Option 1: Socket proxy (recommended)
+
+For the sockguard config, what each feature needs, and moving off Tecnativa, see [Running Behind a Socket Proxy](/docs/guides/socket-proxy).
 
 A socket proxy runs as a separate container with access to the Docker socket and exposes only the API endpoints Drydock needs. Drydock connects to the proxy over HTTP, so no socket mount is required at all.
 

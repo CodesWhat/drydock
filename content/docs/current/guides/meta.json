@@ -2,6 +2,7 @@
   "title": "Guides",
   "pages": [
     "security",
+    "socket-proxy",
     "verifying-releases",
     "one-shot-scan",
     "migrating-from-watchtower",

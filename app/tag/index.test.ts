@@ -62,6 +62,20 @@ describe('parse', () => {
 });
 
 describe('isGreater', () => {
+  test.each([
+    { v1: '1.2.3', v2: '1.2.3', expected: false, desc: 'equal versions' },
+    { v1: '3.3.0', v2: '3.3', expected: false, desc: 'equal versions of different precision' },
+    { v1: '1.2.4', v2: '1.2.3', expected: true, desc: 'higher patch' },
+    { v1: '1.2.3', v2: '1.2.4', expected: false, desc: 'lower patch' },
+    { v1: '1.2.3', v2: '1.2.3-alpha1', expected: true, desc: 'release over prerelease' },
+    { v1: '1.2.3', v2: 'latest', expected: false, desc: 'valid vs invalid version' },
+    { v1: 'latest', v2: 'stable', expected: false, desc: 'both invalid versions' },
+  ])('is strict for $desc: $v1 > $v2 = $expected', ({ v1, v2, expected }) => {
+    expect(semver.isGreater(v1, v2)).toBe(expected);
+  });
+});
+
+describe('isGreaterOrEqual', () => {
   const comparisonTests = [
     // Equal versions
     { v1: '1.2.3', v2: '1.2.3', expected: true, desc: 'equal versions' },
@@ -164,7 +178,7 @@ describe('isGreater', () => {
   test.each(comparisonTests)(
     'should handle $desc: $v1 >= $v2 = $expected',
     ({ v1, v2, expected }) => {
-      expect(semver.isGreater(v1, v2)).toBe(expected);
+      expect(semver.isGreaterOrEqual(v1, v2)).toBe(expected);
     },
   );
 });
