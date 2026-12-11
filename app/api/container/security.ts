@@ -18,6 +18,7 @@ import {
 } from '../../security/cosign-policy.js';
 import { isImmutableDigest, runningImageReplaced } from '../../security/digest.js';
 import { isSecurityFastLaneEnabled } from '../../security/fast-lane.js';
+import type { LocalImageSource } from '../../security/local-image-source.js';
 import {
   getTrivyDatabaseStatus as getTrivyDatabaseStatusDefault,
   type TrivyDatabaseStatus,
@@ -65,11 +66,18 @@ interface SecurityHandlerDependencies {
     image: string;
     auth?: RegistryAuth;
     formats?: SecuritySbomFormat[];
+    localImage?: LocalImageSource;
   }) => Promise<ContainerSecuritySbom>;
   scanImageForVulnerabilities: (options: {
     image: string;
     auth?: RegistryAuth;
+    localImage?: LocalImageSource;
   }) => Promise<ContainerSecurityScan>;
+  /**
+   * The source of a locally built image, which has no registry copy and is scanned from an
+   * export out of its Docker engine. Resolves undefined for an image a registry holds.
+   */
+  resolveLocalImageSource?: (container: Container) => LocalImageSource | undefined;
   verifyImageSignature: (options: {
     image: string;
     auth?: RegistryAuth;
@@ -326,6 +334,7 @@ async function handleGetContainerSbom(
       image: scanImage,
       auth,
       formats: [sbomFormat],
+      localImage: context.resolveLocalImageSource?.(container),
     });
     const generatedSbom = { ...rawSbom, image };
     const generatedDocument = generatedSbom.documents?.[sbomFormat];
@@ -412,7 +421,11 @@ async function scanCurrentImage(options: {
   } = resolveCurrentImageScanTarget(container, context.getContainerImageFullName);
   context.log.info(`Running on-demand security scan for ${image}`);
   const auth = await context.getContainerRegistryAuth(container);
-  const rawScanResult = await context.scanImageForVulnerabilities({ image: scanImage, auth });
+  const rawScanResult = await context.scanImageForVulnerabilities({
+    image: scanImage,
+    auth,
+    localImage: context.resolveLocalImageSource?.(container),
+  });
   const scanResult = pinnedDigest
     ? { ...rawScanResult, image, imageDigest: pinnedDigest }
     : { ...rawScanResult, image };
@@ -473,6 +486,7 @@ async function scanCurrentImage(options: {
       image: scanImage,
       auth,
       formats: securityConfiguration.sbom.formats,
+      localImage: context.resolveLocalImageSource?.(container),
     });
     securityPatch.sbom = await offloadSbomDocuments({
       sbom: { ...generatedSbom, image },

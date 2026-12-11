@@ -3,6 +3,7 @@ import type { SecurityConfiguration } from '../../configuration/index.js';
 import type { SecurityScanCycleCompleteEventPayload } from '../../event/index.js';
 import type { Container } from '../../model/container.js';
 import { runningImageReplaced } from '../../security/digest.js';
+import type { LocalImageSource } from '../../security/local-image-source.js';
 import type { TrivyDatabaseStatus } from '../../security/runtime.js';
 import type { ContainerSecurityScan } from '../../security/scan.js';
 import { beginContainerScan } from '../../security/scan-state.js';
@@ -44,7 +45,10 @@ interface BulkSecurityHandlerDependencies {
   scanImageForVulnerabilities: (options: {
     image: string;
     auth?: { username?: string; password?: string };
+    localImage?: LocalImageSource;
   }) => Promise<ContainerSecurityScan>;
+  /** Source of a locally built image, scanned from the Docker engine instead of a registry. */
+  resolveLocalImageSource?: (container: Container) => LocalImageSource | undefined;
   emitSecurityAlert: (payload: BulkSecurityAlertPayload) => Promise<void>;
   emitSecurityScanCycleComplete: (payload: SecurityScanCycleCompleteEventPayload) => Promise<void>;
   fullName: (container: Container) => string;
@@ -220,7 +224,11 @@ async function runBulkScan(
             deps.getContainerImageFullName,
           );
           const auth = await deps.getContainerRegistryAuth(container);
-          const rawScanResult = await deps.scanImageForVulnerabilities({ image: scanImage, auth });
+          const rawScanResult = await deps.scanImageForVulnerabilities({
+            image: scanImage,
+            auth,
+            localImage: deps.resolveLocalImageSource?.(container),
+          });
           const scanResult = pinnedDigest
             ? { ...rawScanResult, image: displayImage, imageDigest: pinnedDigest }
             : { ...rawScanResult, image: displayImage };

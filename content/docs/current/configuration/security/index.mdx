@@ -99,6 +99,16 @@ services:
 
 The Security toolbar shows each worker's digest and version and offers touch-friendly **Pull** and **Warm** actions. The equivalent API is `POST /api/v1/server/security/assets/{provider}/{operation}`, with `provider=trivy|grype|syft|cosign` and `operation=pull|warm`. Pull/warm start, success, and failure are written to the audit log.
 
+## Locally built images
+
+A registry scan needs a registry copy of the image. An image you built on the Docker host (or loaded with `docker load`) and never pushed has none, so Drydock scans it from the Docker engine that runs the container: it exports the image once with `docker save` to a private temporary directory, points Grype, Syft and Trivy at that archive (`docker-archive:` for Grype and Syft, `--input` for Trivy) and deletes it when the scan ends. Registry credentials are not used, and the scan result is cached by image ID, so containers sharing one local image share one scan.
+
+Drydock treats an image as local when the watcher reports no pull origin for it: no `RepoDigests` on the classic image store, or no pull identity on the containerd image store (where every named image carries a `name@digest` entry whether it was pulled or not). A digest in the reference does not make an image a registry image.
+
+- **Local command:** the archive is written under the process temporary directory (`TMPDIR`, usually `/tmp`), which needs free space for one image.
+- **Scanner worker:** the worker has no Docker socket and keeps none. Drydock copies the archive into the worker's scratch volume before it starts, using `PUT /containers/{id}/archive` on the scanner Docker API. A socket proxy in front of that API must allow it, and Docker's data root needs free space for the image. A failure names the copy step rather than the registry.
+- **Remote agents:** a controller can't export an image from an agent's engine, so a locally built image on an agent reports that scanning it is not supported. Push it to a registry to scan it.
+
 ## Trivy
 
 <Callout type="warn">**The Trivy binary is no longer bundled in the image (removed in v1.8.0).** `DD_SECURITY_SCANNER=trivy` and `both` still work, but Trivy now runs in the pinned Trivy worker. Drydock logs one warning per process and shows the change in the deprecation banner. Recommended: switch to `DD_SECURITY_SCANNER=grype`. See [DEPRECATIONS](https://github.com/CodesWhat/drydock/blob/main/DEPRECATIONS.md).</Callout>

@@ -18,8 +18,9 @@ import * as storeContainer from '../store/container.js';
 import { getErrorMessage } from '../util/error.js';
 import { uuidv7 } from '../util/uuid.js';
 import { getAbortReason } from './abort.js';
-import { runningImageReplaced } from './digest.js';
+import { getLocalImageId, runningImageReplaced } from './digest.js';
 import { resetFastLaneCandidateAttempts, scanFastLaneCandidates } from './fast-lane-candidates.js';
+import { createLocalImageSourceResolver } from './local-image.js';
 import { getTrivyDatabaseStatus } from './runtime.js';
 import { clearDigestScanCache, scanImageWithDedup } from './scan.js';
 import { beginContainerScan } from './scan-state.js';
@@ -61,6 +62,10 @@ async function getContainerRegistryAuth(container: Container) {
     sanitizeLogParam,
   });
 }
+
+const resolveLocalImageSource = createLocalImageSourceResolver({
+  getWatchers: () => registry.getState().watcher || {},
+});
 
 function getSimpleHourListIntervalMs(cronExpression: string): number | undefined {
   const simpleHourListPattern = /^(\d{1,2})\s+(\d{1,2}(?:,\d{1,2})+)\s+\*\s+\*\s+\*$/;
@@ -208,7 +213,14 @@ async function scanDigestGroup(options: {
     // Key the scan by the digest it was pinned to: a tag-valued group key could otherwise share
     // one cached result across different images that fell back to the same tag.
     const { scanResult, fromCache } = await scanImageWithDedup(
-      { image, auth, digest: pinnedDigest ?? digest, trivyDbUpdatedAt, signal },
+      {
+        image,
+        auth,
+        digest: pinnedDigest ?? digest,
+        trivyDbUpdatedAt,
+        signal,
+        localImage: resolveLocalImageSource(representative),
+      },
       scanIntervalMs,
     );
     if (signal.aborted) {
@@ -365,9 +377,11 @@ function isScheduledScannerEnabled(
 }
 
 function getContainersWithDigestValues(containers: Container[]): Container[] {
+  // A locally built image has no registry digest to report, but its image id identifies it.
   return containers.filter(
     (container: Container) =>
-      container.image?.digest?.value && typeof container.image.digest.value === 'string',
+      (container.image?.digest?.value && typeof container.image.digest.value === 'string') ||
+      getLocalImageId(container) !== undefined,
   );
 }
 

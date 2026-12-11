@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   getCosignTrustPolicyConfiguration,
   getSecurityConfiguration,
@@ -22,6 +24,7 @@ import {
 } from './backend-resolution.js';
 import type { CosignTrustMaterial } from './cosign-policy.js';
 import { isImmutableDigest, isScannedRefPinnedTo } from './digest.js';
+import { type LocalImageSource, LocalImageUnsupportedError } from './local-image-source.js';
 import {
   buildGrypeInvocation,
   buildGrypeOutputLimitMessage,
@@ -31,6 +34,7 @@ import { hasValidCommandPath } from './runtime.js';
 import { platformsMatch, readTrivyPlatform, ScanPlatformMismatchError } from './scan-platform.js';
 import { parseScannerJson } from './scanner-json.js';
 import { getDefaultScannerRuntime } from './scanner-runtime.js';
+import { SCANNER_WORKER_SCRATCH_TARGET } from './scanner-worker-paths.js';
 import { createTrivyDatabaseWarmup } from './trivy-warmup.js';
 
 export { SECURITY_SBOM_FORMATS, toPositiveInteger };
@@ -119,8 +123,22 @@ export interface ContainerSecuritySbom {
   error?: string;
 }
 
+/** An image exported from the Docker engine to a file, for the scanners to read. */
+interface LocalImageArchive {
+  hostPath: string;
+  fileName: string;
+}
+
 interface ScanImageOptions {
   image: string;
+  /**
+   * Set for a locally built image, which has no registry copy. The scan exports it from the
+   * Docker engine once, runs every scanner against that archive, and deletes it afterwards.
+   * Registry credentials and `platform` belong to a registry pull and are not used.
+   */
+  localImage?: LocalImageSource;
+  /** Set by the scan itself once `localImage` is exported; callers leave it unset. */
+  archive?: LocalImageArchive;
   /** `os/arch[/variant]` the scanner must scan; unset keeps the scanner's own selection. */
   platform?: string;
   retryTransient?: boolean;
@@ -575,6 +593,7 @@ function buildTrivyArgs(
   configuration: ReturnType<typeof getSecurityConfiguration>,
   outputFormat: 'json' | SecuritySbomFormat,
   platform?: string,
+  archiveMode = false,
 ) {
   const args = [
     'image',
@@ -593,12 +612,13 @@ function buildTrivyArgs(
     args.push('--server', configuration.trivy.server);
   }
 
-  if (configuration.trivy.imageSrc) {
+  // An archive is read from disk, so the image source order and platform do not apply.
+  if (configuration.trivy.imageSrc && !archiveMode) {
     args.push('--image-src', configuration.trivy.imageSrc);
   }
 
   const trivyExtraArgs = configuration.trivy.extraArgs || [];
-  if (platform && !hasPlatformArg(trivyExtraArgs)) {
+  if (platform && !archiveMode && !hasPlatformArg(trivyExtraArgs)) {
     args.push('--platform', platform);
   }
 
@@ -641,6 +661,25 @@ function wrapTrivyWorkerFailure(error: unknown, configuration: SecurityConfigura
   return error;
 }
 
+function resolveArchiveReference(
+  archive: LocalImageArchive,
+  execution: 'command' | 'worker',
+): string {
+  return execution === 'command'
+    ? archive.hostPath
+    : `${SCANNER_WORKER_SCRATCH_TARGET}/${archive.fileName}`;
+}
+
+/** The trailing Trivy arguments naming what to scan: a registry reference or an archive. */
+function buildTrivyTargetArgs(
+  options: ScanImageOptions,
+  execution: 'command' | 'worker',
+): string[] {
+  return options.archive
+    ? ['--input', resolveArchiveReference(options.archive, execution)]
+    : [options.image];
+}
+
 async function runTrivyWorker(
   invocation: Omit<Parameters<ReturnType<typeof getDefaultScannerRuntime>['run']>[0], 'provider'>,
   configuration: SecurityConfiguration,
@@ -669,7 +708,11 @@ function runTrivyVulnerabilityCommand(
         `Trivy command "${sanitizeLogParam(trivyCommand)}" is invalid; use a command name or absolute path`,
       );
     }
-    const args = [...buildTrivyArgs(configuration, 'json', options.platform), options.image];
+    const localCommand = usesLocalCommand('trivy', configuration);
+    const args = [
+      ...buildTrivyArgs(configuration, 'json', options.platform, options.archive !== undefined),
+      ...buildTrivyTargetArgs(options, localCommand ? 'command' : 'worker'),
+    ];
 
     const invocation = {
       command: trivyCommand,
@@ -682,12 +725,13 @@ function runTrivyVulnerabilityCommand(
       commandName: 'Trivy',
       image: options.image,
     };
-    if (usesLocalCommand('trivy', configuration)) {
+    if (localCommand) {
       return runCommand({ ...invocation, signal: options.signal });
     }
     return runTrivyWorker(
       {
         args,
+        inputArchive: options.archive,
         env: invocation.env,
         timeoutMs: invocation.timeout,
         maxOutputBytes: invocation.maxBuffer,
@@ -710,7 +754,11 @@ function runTrivySbomCommand(
         `Trivy command "${sanitizeLogParam(trivyCommand)}" is invalid; use a command name or absolute path`,
       );
     }
-    const args = [...buildTrivyArgs(configuration, format, options.platform), options.image];
+    const localCommand = usesLocalCommand('trivy', configuration);
+    const args = [
+      ...buildTrivyArgs(configuration, format, options.platform, options.archive !== undefined),
+      ...buildTrivyTargetArgs(options, localCommand ? 'command' : 'worker'),
+    ];
 
     const invocation = {
       command: trivyCommand,
@@ -723,12 +771,13 @@ function runTrivySbomCommand(
       commandName: 'Trivy',
       image: options.image,
     };
-    if (usesLocalCommand('trivy', configuration)) {
+    if (localCommand) {
       return runCommand({ ...invocation, signal: options.signal });
     }
     return runTrivyWorker(
       {
         args,
+        inputArchive: options.archive,
         env: invocation.env,
         timeoutMs: invocation.timeout,
         maxOutputBytes: invocation.maxBuffer,
@@ -757,14 +806,24 @@ function runGrypeVulnerabilityCommand(
   options: ScanImageOptions,
   configuration: ReturnType<typeof getSecurityConfiguration>,
 ): Promise<string> {
-  const invocation = buildGrypeInvocation(options, configuration.grype);
-  if (usesLocalCommand('grype', configuration)) {
+  const localCommand = usesLocalCommand('grype', configuration);
+  const invocation = buildGrypeInvocation(
+    {
+      ...options,
+      archivePath: options.archive
+        ? resolveArchiveReference(options.archive, localCommand ? 'command' : 'worker')
+        : undefined,
+    },
+    configuration.grype,
+  );
+  if (localCommand) {
     return runCommand({ ...invocation, image: options.image, signal: options.signal });
   }
   return getDefaultScannerRuntime()
     .run({
       provider: 'grype',
       args: invocation.args,
+      inputArchive: options.archive,
       env: invocation.env,
       timeoutMs: invocation.timeout,
       maxOutputBytes: invocation.maxBuffer,
@@ -820,15 +879,20 @@ function runSyftSbomCommand(
     );
   }
   const syftExtraArgs = configuration.syft.extraArgs || [];
+  const localCommand = usesLocalCommand('syft', configuration);
   const args = [
-    `registry:${options.image}`,
+    options.archive
+      ? `docker-archive:${resolveArchiveReference(options.archive, localCommand ? 'command' : 'worker')}`
+      : `registry:${options.image}`,
     '--output',
     format,
-    ...(options.platform && !hasPlatformArg(syftExtraArgs) ? ['--platform', options.platform] : []),
+    ...(options.platform && !options.archive && !hasPlatformArg(syftExtraArgs)
+      ? ['--platform', options.platform]
+      : []),
     ...validateProviderExtraArgs('Syft', syftExtraArgs, ['--output', '-o', '--file']),
   ];
   const env = buildSyftEnvironment(options);
-  if (usesLocalCommand('syft', configuration)) {
+  if (localCommand) {
     return runCommand({
       command,
       args,
@@ -843,6 +907,7 @@ function runSyftSbomCommand(
   return getDefaultScannerRuntime().run({
     provider: 'syft',
     args,
+    inputArchive: options.archive,
     env,
     timeoutMs: configuration.syft.timeout,
     maxOutputBytes: MAX_SYFT_OUTPUT_BYTES,
@@ -1222,6 +1287,98 @@ function getScanErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+const LOCAL_IMAGE_ARCHIVE_NAME = 'local-image.tar';
+
+/** The locally built image could not be exported from its engine; the message is shown as is. */
+class LocalImageExportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LocalImageExportError';
+  }
+}
+
+function describeLocalImageExportFailure(image: string, error: unknown): string {
+  if (error instanceof LocalImageUnsupportedError) {
+    return error.message;
+  }
+  const reason = getScanErrorMessage(error, 'Unknown export error');
+  const diskHint =
+    (error as NodeJS.ErrnoException | undefined)?.code === 'ENOSPC'
+      ? ` ${os.tmpdir()} is full; free space there or point TMPDIR at a larger volume.`
+      : '';
+  return `Could not export locally built image ${image} from the Docker engine (${reason}).${diskHint}`;
+}
+
+async function exportLocalImageArchive(
+  source: LocalImageSource,
+  directory: string,
+  signal: AbortSignal | undefined,
+): Promise<LocalImageArchive> {
+  const archive = {
+    hostPath: path.join(directory, LOCAL_IMAGE_ARCHIVE_NAME),
+    fileName: LOCAL_IMAGE_ARCHIVE_NAME,
+  };
+  const stream = await source.exportImage();
+  // Streamed to disk chunk by chunk: a locally built image can be gigabytes. A cancelled scan
+  // destroys the engine stream, which ends the read loop with the abort reason.
+  const abortStream = () => {
+    (stream as { destroy?: (error?: Error) => void }).destroy?.(
+      getAbortReason(signal as AbortSignal, 'Security scan aborted'),
+    );
+  };
+  signal?.addEventListener('abort', abortStream, { once: true });
+  const file = await fs.promises.open(archive.hostPath, 'w', 0o600);
+  try {
+    for await (const chunk of stream) {
+      throwIfAborted(signal);
+      await file.appendFile(chunk);
+    }
+  } finally {
+    signal?.removeEventListener('abort', abortStream);
+    await file.close();
+  }
+  if ((await fs.promises.stat(archive.hostPath)).size === 0) {
+    throw new Error('the engine returned an empty image archive');
+  }
+  return archive;
+}
+
+/**
+ * Run `scan` against `options`, first exporting a locally built image from its Docker engine
+ * to a private temporary directory and handing the scan the archive instead of a registry
+ * reference. The directory goes away when the scan ends, whatever the outcome. Registry
+ * credentials are dropped: nothing in this mode talks to a registry. Registry images run as is.
+ * An export failure throws LocalImageExportError; a cancelled scan throws its abort reason.
+ */
+async function withScanTarget<T>(
+  options: ScanImageOptions,
+  scan: (target: ScanImageOptions) => Promise<T>,
+): Promise<T> {
+  const { localImage } = options;
+  if (!localImage) {
+    return scan(options);
+  }
+  let directory: string | undefined;
+  let archive: LocalImageArchive;
+  try {
+    directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'drydock-local-image-'));
+    archive = await exportLocalImageArchive(localImage, directory, options.signal);
+  } catch (error: unknown) {
+    if (directory) {
+      await fs.promises.rm(directory, { recursive: true, force: true });
+    }
+    if (options.signal?.aborted) {
+      throw getAbortReason(options.signal, 'Security scan aborted');
+    }
+    throw new LocalImageExportError(describeLocalImageExportFailure(options.image, error));
+  }
+  try {
+    return await scan({ ...options, auth: undefined, localImage: undefined, archive });
+  } finally {
+    await fs.promises.rm(directory, { recursive: true, force: true });
+  }
+}
+
 /** Run a vulnerability scan with the configured provider set. */
 export async function scanImageForVulnerabilities(
   options: ScanImageOptions,
@@ -1249,9 +1406,18 @@ export async function scanImageForVulnerabilities(
 
   const scanner = configuration.scanner as SecurityScanner;
   const providers: Array<'trivy' | 'grype'> = scanner === 'both' ? ['trivy', 'grype'] : [scanner];
-  const providerResults = await Promise.all(
-    providers.map((provider) => scanWithProvider(provider, options, configuration)),
-  );
+  let providerResults: ProviderScanResult[];
+  try {
+    providerResults = await withScanTarget(options, (target) =>
+      Promise.all(providers.map((provider) => scanWithProvider(provider, target, configuration))),
+    );
+  } catch (error: unknown) {
+    if (!(error instanceof LocalImageExportError)) {
+      throw error;
+    }
+    logSecurity.error(`Security scan failed (${sanitizeLogParam(error.message)})`);
+    return mapToErrorResult(options.image, blockSeverities, error.message, scanner);
+  }
   const errors = providerResults
     .filter((result) => result.error)
     .map((result) =>
@@ -1373,17 +1539,27 @@ export async function generateImageSbom(
   const generatedFormats: SecuritySbomFormat[] = [];
   const errors: string[] = [];
 
-  for (const format of formats) {
-    try {
-      const sbomOutput =
-        generator === 'trivy'
-          ? await runTrivySbomCommand(options, configuration, format)
-          : await runSyftSbomCommand(options, configuration, format);
-      documentMap.set(format, JSON.parse(sbomOutput));
-      generatedFormats.push(format);
-    } catch (error: unknown) {
-      errors.push(`${format}: ${getScanErrorMessage(error, 'Unknown SBOM generation error')}`);
+  try {
+    await withScanTarget(options, async (target) => {
+      for (const format of formats) {
+        try {
+          const sbomOutput =
+            generator === 'trivy'
+              ? await runTrivySbomCommand(target, configuration, format)
+              : await runSyftSbomCommand(target, configuration, format);
+          documentMap.set(format, JSON.parse(sbomOutput));
+          generatedFormats.push(format);
+        } catch (error: unknown) {
+          errors.push(`${format}: ${getScanErrorMessage(error, 'Unknown SBOM generation error')}`);
+        }
+      }
+    });
+  } catch (error: unknown) {
+    if (!(error instanceof LocalImageExportError)) {
+      throw error;
     }
+    logSecurity.warn(sanitizeLogParam(error.message));
+    return mapToSbomErrorResult(options.image, formats, error.message, generator);
   }
 
   const generatedDocuments: Partial<Record<SecuritySbomFormat, unknown>> =

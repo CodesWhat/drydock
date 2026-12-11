@@ -1,7 +1,9 @@
+import fs from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { Writable } from 'node:stream';
 import { ddWatch } from '../../watchers/providers/docker/label.js';
 import { getAbortReason } from '../abort.js';
+import { createSingleFileTar } from './tar-file.js';
 
 const DEFAULT_MEMORY_BYTES = 1024 * 1024 * 1024;
 const DEFAULT_PIDS_LIMIT = 64;
@@ -14,6 +16,7 @@ const DEFAULT_PULL_TIMEOUT_MS = 10 * 60 * 1000;
 const PINNED_IMAGE_PATTERN = /^[^\s@]+@sha256:[a-fA-F0-9]{64}$/;
 const ENVIRONMENT_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const VOLUME_CACHE_PATTERN = /^volume:([A-Za-z0-9][A-Za-z0-9_.-]{0,127})$/;
+const INPUT_ARCHIVE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 
 export interface DockerScannerRegistryAuth {
   username?: string;
@@ -40,10 +43,19 @@ export interface DockerScannerBackendOptions {
   hardening?: DockerScannerHardeningOptions;
 }
 
+/** A file on the Drydock host that is copied into the worker's scratch volume before it starts. */
+interface DockerScannerInputArchive {
+  /** Absolute path of the file on the host. */
+  hostPath: string;
+  /** Name the file gets inside the scratch volume. */
+  fileName: string;
+}
+
 export interface DockerScannerRunOptions {
   image: string;
   args: string[];
   env?: Record<string, string>;
+  inputArchive?: DockerScannerInputArchive;
   timeoutMs: number;
   maxOutputBytes: number;
   auth?: DockerScannerRegistryAuth;
@@ -79,6 +91,7 @@ interface DockerScannerContainer {
     follow: true;
     abortSignal: AbortSignal;
   }) => Promise<DockerScannerStream>;
+  putArchive: (file: NodeJS.ReadableStream, options: { path: string }) => Promise<unknown>;
   start: () => Promise<unknown>;
   wait: () => Promise<{ StatusCode?: number }>;
   stop: (options: { t: number }) => Promise<unknown>;
@@ -279,6 +292,34 @@ function validateRunOptions(options: DockerScannerRunOptions): void {
   assertPositiveInteger(options.timeoutMs, 'timeoutMs');
   assertPositiveInteger(options.maxOutputBytes, 'maxOutputBytes');
   validateRegistryAuth(options.auth);
+  if (options.inputArchive !== undefined) {
+    const { hostPath, fileName } = options.inputArchive;
+    if (!isAbsolute(hostPath) || hostPath.includes('\0')) {
+      throw new Error('inputArchive.hostPath must be an absolute path without null bytes');
+    }
+    if (!INPUT_ARCHIVE_NAME_PATTERN.test(fileName)) {
+      throw new Error('inputArchive.fileName must be a plain file name');
+    }
+  }
+}
+
+async function copyInputArchive(
+  container: DockerScannerContainer,
+  inputArchive: DockerScannerInputArchive,
+  scratchTarget: string,
+): Promise<void> {
+  let tarStream: ReturnType<typeof createSingleFileTar> | undefined;
+  try {
+    const { size } = await fs.promises.stat(inputArchive.hostPath);
+    tarStream = createSingleFileTar(inputArchive.hostPath, inputArchive.fileName, size);
+    await container.putArchive(tarStream, { path: scratchTarget });
+  } catch (error: unknown) {
+    tarStream?.destroy();
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Could not copy the exported image into the scanner worker (${reason}). The copy uses PUT /containers/{id}/archive, which a Docker socket proxy in front of the scanner Docker API must allow, and it needs free space for the image under Docker's data root.`,
+    );
+  }
 }
 
 function bytesToTmpfsMegabytes(bytes: number): number {
@@ -599,6 +640,11 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
 
   async function run(runOptions: DockerScannerRunOptions): Promise<DockerScannerRunResult> {
     validateRunOptions(runOptions);
+    if (runOptions.inputArchive && !hardening.scratchTarget) {
+      throw new Error(
+        'Scanning a locally built image in a scanner worker needs a scratch volume to hold the exported image, and this worker has none. Run the scanner as a local command instead (set DD_SECURITY_<PROVIDER>_COMMAND), or push the image to a registry.',
+      );
+    }
     if (runOptions.signal?.aborted) {
       throw getAbortReason(runOptions.signal, 'Scanner worker aborted');
     }
@@ -637,6 +683,15 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
         timeout.promise,
         cancellation.promise,
       ]);
+      if (runOptions.inputArchive) {
+        // The anonymous scratch volume exists from creation, so the archive can be copied in
+        // before the worker starts. It is removed with the worker (remove with v: true).
+        await Promise.race([
+          copyInputArchive(container, runOptions.inputArchive, hardening.scratchTarget as string),
+          timeout.promise,
+          cancellation.promise,
+        ]);
+      }
       const stream = await Promise.race([
         container.attach({ stream: true, stdout: true, stderr: true }),
         timeout.promise,

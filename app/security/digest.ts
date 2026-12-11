@@ -18,6 +18,24 @@ export function isScannedRefPinnedTo(scannedRef: unknown, digest: unknown): bool
   );
 }
 
+type LocalImageRef = { image?: { isLocalImage?: unknown; id?: unknown } } | undefined;
+
+/**
+ * The Docker image id of a container's image when that image was built or loaded locally, and
+ * so has no copy in any registry. The watcher sets `image.isLocalImage` from the engine's own
+ * inspect data: no RepoDigests on the classic store, or no pull identity on the containerd
+ * store, where a named image reports `name@digest` in RepoDigests whether it was pulled or
+ * not. A digest in the reference therefore proves nothing; this flag does. The image id is the
+ * identity of such an image, so it also keys the scan cache and the write-back binding.
+ */
+export function getLocalImageId(container: LocalImageRef): string | undefined {
+  const image = container?.image;
+  if (image?.isLocalImage !== true) {
+    return undefined;
+  }
+  return isImmutableDigest(image.id) ? image.id : undefined;
+}
+
 type RunningImageRef = { image?: { id?: unknown; digest?: { value?: unknown } } } | undefined;
 
 /**
