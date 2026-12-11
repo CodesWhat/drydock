@@ -14,6 +14,13 @@
  *
  * A role change needs no session work, the role is read per request. Disable,
  * delete and a password reset cut the user's sessions at once.
+ *
+ * Keys are the credential that outlives a session, so a change that lowers a
+ * person's authority also ends the keys they minted that the new role no
+ * longer covers (everything, on disable or delete). A key is checked against
+ * its scopes rather than its minter on each request, and an OIDC or
+ * environment-configured minter cannot be looked up later, so the cut has to
+ * happen here, when the change is made.
  */
 import express, { type Request, type Response } from 'express';
 import nocache from 'nocache';
@@ -43,6 +50,7 @@ import {
 } from '../store/users.js';
 import { destroyOtherSubjectSessions } from '../util/session-limit.js';
 import { refuseAnonymousEnrollment } from './anonymous-enrollment.js';
+import { revokeKeysBeyondRole } from './api-key-revocation.js';
 import { recordAuditEvent } from './audit-events.js';
 import type { AuthRequest } from './auth-types.js';
 import { getAuthenticators } from './authenticator-registry.js';
@@ -157,6 +165,15 @@ function adminGrantRemainsWithout(user: StoredUser): boolean {
 
 function isEnabledAdmin(user: StoredUser): boolean {
   return user.role === 'admin' && !user.disabled;
+}
+
+/**
+ * Who is making the change, spelled the way a revocation records it. Only
+ * called from handlers behind `scoped(SESSION_ONLY, ...)`, which refuse a
+ * request without a principal before the handler runs.
+ */
+function getRevoker(req: Request): string {
+  return `user:${(req as Required<Pick<AuthRequest, 'principal'>>).principal.username}`;
 }
 
 /** Cut every session of a stored user, now. */
@@ -375,6 +392,12 @@ async function patchStoredUser(req: Request, res: Response): Promise<void> {
     ...(passwordHash === undefined ? {} : { passwordHash }),
   }) as StoredUser;
 
+  // Keys go first: the session cleanup below can reject, and a key
+  // authenticates without looking the user up, so nothing may sit between the
+  // change and its revocation.
+  if (parsed.role !== undefined || parsed.disabled !== undefined) {
+    revokeKeysBeyondRole(updated.username, updated.disabled ? null : updated.role, getRevoker(req));
+  }
   if (parsed.disabled === true || passwordHash !== undefined) {
     await revokeUserSessions(req, updated);
   }
@@ -400,6 +423,9 @@ async function deleteStoredUser(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  // Keys first, before anything that can fail: once the row is gone a retry
+  // is a 404, and a key authenticates without a user lookup.
+  revokeKeysBeyondRole(user.username, null, getRevoker(req));
   deleteUser(user.id);
   removeUserFactor(user);
   await revokeUserSessions(req, user);

@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Disabling, deleting or demoting a user now revokes the API keys they created, so a removed admin's keys stop working.
+
 ### Fixed
 
 - Vulnerability scans and SBOMs work for locally built images that were never pushed to a registry. Drydock exports them from the Docker engine instead of asking the registry, which failed with 401 ([#1914](https://github.com/CodesWhat/drydock/issues/1914)). Scanner workers get the export through their scratch volume, so a Docker socket proxy in front of the scanner Docker API has to allow `PUT /containers/{id}/archive`. A locally built image on a remote agent reports that scanning it isn't supported.
