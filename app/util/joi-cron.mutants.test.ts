@@ -61,6 +61,13 @@ describe('joiCron overlapping list items', () => {
     expect(check(expression).error?.message).toBe(`"${expression}" must be a cron expression`);
   });
 
+  test.each(['  9,9 * * * *', '9,9 * * * *  ', ' \t9,9  *  * * *\n'])(
+    'accepts %j, surrounding whitespace is not a field',
+    (expression) => {
+      expect(check(expression).error).toBeUndefined();
+    },
+  );
+
   test('every item of every field is checked, not just one', () => {
     // First field fine, last field invalid.
     expect(check('9,9 * * * 1,x').error).toBeDefined();

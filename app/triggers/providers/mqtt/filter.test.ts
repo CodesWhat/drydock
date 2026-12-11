@@ -263,3 +263,86 @@ describe('HASS_ATTRIBUTE_PRESETS', () => {
     );
   });
 });
+
+describe('filterContainer path traversal', () => {
+  test('returns null and undefined roots unchanged', () => {
+    expect(filterContainer(null, ['a'])).toBeNull();
+    expect(filterContainer(undefined, ['a'])).toBeUndefined();
+    expect(filterContainerInclude(null, ['a'])).toBeNull();
+  });
+
+  test('a null intermediate or leaf parent is left alone', () => {
+    expect(filterContainer({ a: null }, ['a.b.c'])).toEqual({ a: null });
+    expect(filterContainer({ a: null }, ['a.b'])).toEqual({ a: null });
+    expect(filterContainer({ a: { b: null } }, ['a.b.c.d'])).toEqual({ a: { b: null } });
+  });
+
+  test('a missing parent is left alone', () => {
+    expect(filterContainer({ keep: 1 }, ['x.y'])).toEqual({ keep: 1 });
+    expect(filterContainer({ keep: 1 }, ['x.y.z.w'])).toEqual({ keep: 1 });
+  });
+
+  test('a primitive parent is never deleted from, even for non-configurable keys', () => {
+    expect(filterContainer({ a: 'abc' }, ['a.length'])).toEqual({ a: 'abc' });
+    expect(filterContainer({ a: 'abc' }, ['a.0'])).toEqual({ a: 'abc' });
+  });
+
+  test('a path never walks from a primitive into its prototype', () => {
+    const marker = '__filterTestMarker';
+    Object.defineProperty(Number.prototype, marker, {
+      value: 1,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      filterContainer({ a: 5 }, [`a.__proto__.${marker}`]);
+      expect(Object.getOwnPropertyDescriptor(Number.prototype, marker)).toBeDefined();
+    } finally {
+      delete (Number.prototype as unknown as Record<string, unknown>)[marker];
+    }
+  });
+
+  test('deep paths clone every ancestor and leave the source and unrelated branches alone', () => {
+    const untouched = { keep: true };
+    const source = {
+      a: { b: { c: { d: 1, e: 2 }, sibling: untouched }, other: untouched },
+      z: untouched,
+    };
+
+    const result = filterContainer(source, ['a.b.c.d']);
+
+    expect(result).toEqual({
+      a: { b: { c: { e: 2 }, sibling: { keep: true } }, other: { keep: true } },
+      z: { keep: true },
+    });
+    expect(source.a.b.c).toEqual({ d: 1, e: 2 });
+    expect(result.a).not.toBe(source.a);
+    expect(result.a.b).not.toBe(source.a.b);
+    expect(result.a.b.c).not.toBe(source.a.b.c);
+    expect(result.a.b.sibling).toBe(untouched);
+    expect(result.a.other).toBe(untouched);
+    expect(result.z).toBe(untouched);
+  });
+
+  test('a later path under an already removed parent is skipped', () => {
+    const source = { a: { b: { c: { d: 1, e: 2 } } }, keep: 1 };
+
+    const result = filterContainer(source, ['a.b', 'a.b.c.d']);
+
+    expect(result).toEqual({ a: {}, keep: 1 });
+    expect(source.a.b.c).toEqual({ d: 1, e: 2 });
+  });
+
+  test('accessor properties can be excluded from the clone', () => {
+    const withGetter = Object.create(null, {
+      name: { value: 'test', enumerable: true },
+      computed: { get: () => 'resolved', enumerable: true },
+    });
+
+    const result = filterContainer(withGetter, ['computed']);
+    expect(Object.keys(result)).toEqual(['name']);
+
+    const included = filterContainerInclude(withGetter, ['name']);
+    expect(Object.keys(included)).toEqual(['name']);
+  });
+});

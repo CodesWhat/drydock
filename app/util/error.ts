@@ -67,7 +67,7 @@ export function getErrorChainMessage(error: unknown, fallback = DEFAULT_ERROR_ME
     }
     const message = getErrorMessage(current, '');
     if (message) {
-      const code = (current as { code?: unknown } | null)?.code;
+      const code = (current as { code?: unknown }).code;
       parts.push(typeof code === 'string' && code.trim() !== '' ? `${message} [${code}]` : message);
     }
     const next = (current as { cause?: unknown } | null)?.cause;

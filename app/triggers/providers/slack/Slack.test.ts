@@ -34,6 +34,14 @@ test('validateConfiguration should return validated configuration when valid', a
   expect(validatedConfiguration).toStrictEqual(configurationValid);
 });
 
+test('validateConfiguration should keep the title enabled by default', async () => {
+  const validatedConfiguration = slack.validateConfiguration({
+    token: 'token',
+    channel: 'channel',
+  });
+  expect(validatedConfiguration.disabletitle).toBe(false);
+});
+
 test('validateConfiguration should throw error when invalid', async () => {
   expect(() => {
     slack.validateConfiguration({});

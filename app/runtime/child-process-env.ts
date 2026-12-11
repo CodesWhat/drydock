@@ -22,7 +22,7 @@ type ChildProcessEnv = Record<string, string>;
 function buildAllowlistedEnvironment(
   parentEnv: NodeJS.ProcessEnv,
   allowedKeys: ReadonlySet<string>,
-  allowedPrefixes: readonly string[] = [],
+  allowedPrefixes: readonly string[],
 ): ChildProcessEnv {
   const env: ChildProcessEnv = {};
 

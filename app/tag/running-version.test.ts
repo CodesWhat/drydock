@@ -38,6 +38,13 @@ describe('getRunningVersion', () => {
   test('returns null for non-semver tags', () => {
     expect(getRunningVersion('latest')).toBeNull();
   });
+
+  test('only the separators leading the suffix are dropped from the flavor', () => {
+    expect(getRunningVersion('1.2.3rc-1')?.flavor).toBe('rc-1');
+    expect(getRunningVersion('1.2.3-_beta')?.flavor).toBe('beta');
+    expect(getRunningVersion('1.2.3+-build.7')?.flavor).toBe('build.7');
+    expect(getRunningVersion('1.2.3-alpine-3.19')?.flavor).toBe('alpine-3.19');
+  });
 });
 
 describe('canApplyCeiling / isWithinCeiling', () => {
@@ -67,6 +74,14 @@ describe('canApplyCeiling / isWithinCeiling', () => {
     expect(isWithinCeiling('minor', { segments: ['2025', '0'], flavor: '' }, '2025.00.1')).toBe(
       true,
     );
+  });
+
+  test('only leading zeros are ignored when comparing segments', () => {
+    expect(isWithinCeiling('major', { segments: ['007'], flavor: '' }, '7.1')).toBe(true);
+    expect(isWithinCeiling('major', { segments: ['7'], flavor: '' }, '0007.1')).toBe(true);
+    expect(isWithinCeiling('major', { segments: ['1'], flavor: '' }, '10.0')).toBe(false);
+    expect(isWithinCeiling('major', { segments: ['10'], flavor: '' }, '1.0')).toBe(false);
+    expect(isWithinCeiling('major', { segments: ['100'], flavor: '' }, '1.0')).toBe(false);
   });
 
   test('candidate without the needed segment or numeric shape is rejected', () => {

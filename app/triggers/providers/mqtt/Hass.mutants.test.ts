@@ -177,6 +177,11 @@ describe('entity icon and picture', () => {
     },
   );
 
+  test('an icon that merely ends with an http scheme is still normalised', async () => {
+    expect((await publishedUpdate({ displayIcon: 'mdi-http://' })).icon).toBe('mdi:http://');
+    expect((await publishedUpdate({ displayIcon: 'fa-https://' })).icon).toBe('fa:https://');
+  });
+
   test('trims the icon and falls back to the docker icon when none is set', async () => {
     expect((await publishedUpdate({ displayIcon: '  mdi-home  ' })).icon).toBe('mdi:home');
     expect((await publishedUpdate({ displayIcon: undefined })).icon).toBe('mdi:docker');
@@ -564,6 +569,71 @@ describe('button command handling', () => {
       status: 'refused',
       reason: 'Rate limited, try again shortly',
     });
+  });
+});
+
+describe('button command debug logs', () => {
+  async function pressWith(payload: string) {
+    const made = makeHass({ hass: { buttons: true } });
+    await made.hass.initCommandSubscription();
+    const listener = made.client.on.mock.calls.find(([event]) => event === 'message')?.[1];
+    listener('topic/local/nginx/cmd/update', Buffer.from(payload), { retain: false });
+    await flush();
+    return made;
+  }
+
+  test('a button message with an unexpected payload is logged and ignored', async () => {
+    const { log } = await pressWith('RELEASE');
+    expect(log.debug).toHaveBeenCalledWith(
+      'Ignoring hass button message on [topic/local/nginx/cmd/update] with unexpected payload',
+    );
+    expect(containerStore.getContainers).not.toHaveBeenCalled();
+  });
+
+  test('a button press for an untracked container is logged and ignored', async () => {
+    const { log } = await pressWith('PRESS');
+    expect(log.debug).toHaveBeenCalledWith(
+      'No tracked container for hass button topic [topic/local/nginx/cmd/update]',
+    );
+  });
+});
+
+describe('active state topics per agent', () => {
+  const stored = [
+    { id: 'c1', name: 'web', watcher: 'local', agent: 'a1' },
+    { id: 'c2', name: 'db', watcher: 'local', agent: 'a2' },
+    { id: 'c3', name: 'api', watcher: 'local' },
+    { id: 'c4', name: 'cache', watcher: 'local', agent: 'a1' },
+  ];
+
+  test('with the agent topic segment on, only containers of the same agent count', () => {
+    const { hass } = makeHass({ hass: { agenttopicsegment: true } });
+    vi.spyOn(containerStore, 'getContainers').mockReturnValue(stored as any);
+
+    expect(
+      hass.getActiveContainerStateTopicsForWatcher({ watcherName: 'local', agentValue: 'a1' }),
+    ).toEqual(new Set(['topic/agent/a1/local/web', 'topic/agent/a1/local/cache']));
+    expect(
+      hass.getActiveContainerStateTopicsForWatcher({ watcherName: 'local', agentValue: undefined }),
+    ).toEqual(new Set(['topic/local/api']));
+    expect(
+      hass.getActiveContainerStateTopicsForWatcher({
+        watcherName: 'local',
+        agentValue: 'a1',
+        excludingContainerId: 'c1',
+      }),
+    ).toEqual(new Set(['topic/agent/a1/local/cache']));
+  });
+
+  test('with the agent topic segment off, every container of the watcher counts', () => {
+    const { hass } = makeHass({ hass: { agenttopicsegment: false } });
+    vi.spyOn(containerStore, 'getContainers').mockReturnValue(stored as any);
+
+    expect(
+      hass.getActiveContainerStateTopicsForWatcher({ watcherName: 'local', agentValue: 'a1' }),
+    ).toEqual(
+      new Set(['topic/local/web', 'topic/local/db', 'topic/local/api', 'topic/local/cache']),
+    );
   });
 });
 
