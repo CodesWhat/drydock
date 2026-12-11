@@ -75,6 +75,34 @@ describe('Docker watcher mutation follow-ups: lifecycle', () => {
       });
     });
 
+    test('warns once that a direct socket watcher is not behind a proxy', async () => {
+      await prepareForInit({ socket: '/var/run/docker.sock' });
+
+      await docker.init();
+
+      const proxyWarnings = vi
+        .mocked(docker.log.warn)
+        .mock.calls.filter(([message]) => String(message).includes('socket proxy'));
+      expect(proxyWarnings).toHaveLength(1);
+      expect(proxyWarnings[0][0]).toContain('DD_WATCHER_TEST_PROXYWARNING=false');
+    });
+
+    test('does not warn when PROXYWARNING is false', async () => {
+      await prepareForInit({ socket: '/var/run/docker.sock', proxywarning: false });
+
+      await docker.init();
+
+      expect(docker.log.warn).not.toHaveBeenCalledWith(expect.stringContaining('socket proxy'));
+    });
+
+    test('does not warn for a TCP host watcher', async () => {
+      await prepareForInit({ host: 'socket-proxy', port: 2375 });
+
+      await docker.init();
+
+      expect(docker.log.warn).not.toHaveBeenCalledWith(expect.stringContaining('socket proxy'));
+    });
+
     test('the cron tick scans with the schedule reason', async () => {
       await prepareForInit();
       await docker.init();

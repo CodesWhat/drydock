@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- Drydock logs a startup warning for each watcher that connects straight to a local Docker socket instead of a socket proxy. Watchers that use `DD_WATCHER_{name}_HOST` never warn. Set `DD_WATCHER_{name}_PROXYWARNING=false` to silence it. The new [Running Behind a Socket Proxy](https://getdrydock.com/docs/guides/socket-proxy) guide has a sockguard config for Drydock, the calls each feature needs, and a Tecnativa migration. A test now fails when Drydock makes a Docker API call that the guide doesn't list.
+
 ### Fixed
 
 - A Compose image like `repo:$TAG$$X` now reports the variable `TAG` when Drydock refuses to flatten an interpolated image. Before, the `$$` escape was deleted instead of kept as a literal dollar, so the refusal named a made-up `TAGX`. An escaped `$${VAR}` is also no longer resolved as an interpolation.
