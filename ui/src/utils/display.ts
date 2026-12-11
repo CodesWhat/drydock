@@ -88,7 +88,7 @@ export function updateKindColor(kind: string | null) {
   if (kind === 'major') return { bg: 'var(--dd-danger-muted)', text: 'var(--dd-danger)' };
   if (kind === 'minor') return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning)' };
   if (kind === 'patch') return { bg: 'var(--dd-primary-muted)', text: 'var(--dd-primary)' };
-  if (kind === 'digest') return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral)' };
+  if (kind === 'digest') return { bg: 'var(--dd-caution-muted)', text: 'var(--dd-caution)' };
   if (kind == null) return { bg: 'transparent', text: 'transparent' };
   // Unrecognized-but-present kind (malformed/future backend data): a visible
   // neutral badge beats a silently invisible one (#display-honesty item 6).
@@ -118,7 +118,7 @@ export function suggestedTagColor() {
 /**
  * Color for the pin-gate informational insight badge (#498). Uses the `info`
  * token, which none of the four `updateKindColor()` kinds use (major=danger,
- * minor=warning, patch=primary, digest=neutral) — this badge must never
+ * minor=warning, patch=primary, digest=caution) — this badge must never
  * share a color with any of them, since an insight badge and an actionable
  * update-kind badge can legitimately render side by side on the same row.
  */

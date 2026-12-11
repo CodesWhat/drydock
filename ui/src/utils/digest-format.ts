@@ -27,3 +27,38 @@ export function formatShortDigest(digest: string): string {
 
   return `${prefix}${hex.slice(0, SHORT_HEX_LENGTH)}…`;
 }
+
+const INLINE_HEX_LENGTH = 7;
+
+/** Prefix-less 7-hex form of a digest, small enough to sit inline in a list row or card. */
+export function formatInlineDigest(digest: string): string {
+  const hex = digest.startsWith(SHA256_PREFIX) ? digest.slice(SHA256_PREFIX.length) : digest;
+  return hex.slice(0, INLINE_HEX_LENGTH);
+}
+
+export interface DigestDelta {
+  from: string;
+  to: string;
+  fromFull: string;
+  toFull: string;
+}
+
+/**
+ * Digest change for a digest-only update, or null for any other update. The short forms are
+ * prefix-less on purpose: the Version column's #356/#370 guard forbids a visible `sha256:` there,
+ * so this feeds the update-state cell instead.
+ */
+export function getDigestDelta(container: {
+  updateKind?: string | null;
+  currentDigest?: string | null;
+  newDigest?: string | null;
+}): DigestDelta | null {
+  const { updateKind, currentDigest, newDigest } = container;
+  if (updateKind !== 'digest' || !currentDigest || !newDigest) return null;
+  return {
+    from: formatInlineDigest(currentDigest),
+    to: formatInlineDigest(newDigest),
+    fromFull: currentDigest,
+    toFull: newDigest,
+  };
+}
