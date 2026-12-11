@@ -370,6 +370,29 @@ describe('filterRecreatedContainerAliases', () => {
       expect(reasonFor(1_700_000_000)).toBe('alias-allowed-no-collision');
     });
 
+    test('a Created value that is zero or negative says nothing about the age', () => {
+      vi.setSystemTime(10_000);
+
+      expect(reasonFor(0)).toBe('alias-allowed-no-collision');
+      expect(reasonFor(-5)).toBe('alias-allowed-no-collision');
+      expect(reasonFor('-5')).toBe('alias-allowed-no-collision');
+    });
+
+    test('a numeric Created string of zero is read as a date, not as the epoch', () => {
+      const zeroAsDate = Date.parse('0');
+      vi.setSystemTime(zeroAsDate + 10_000);
+
+      expect(reasonFor('0')).toBe('fresh-recreated-alias');
+    });
+
+    test('a blank or unparseable Created string says nothing about the age', () => {
+      vi.setSystemTime(10_000);
+
+      expect(reasonFor('')).toBe('alias-allowed-no-collision');
+      expect(reasonFor('   ')).toBe('alias-allowed-no-collision');
+      expect(reasonFor('not a date')).toBe('alias-allowed-no-collision');
+    });
+
     test('reads a Created value of exactly 10^12 as milliseconds', () => {
       vi.setSystemTime(1_000_000_001_000);
 

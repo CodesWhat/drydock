@@ -643,23 +643,19 @@ export function isDockerWatcher(
 
 function getRecreatedContainerBaseName(container: { Id?: unknown; Names?: string[] }) {
   const containerId = typeof container.Id === 'string' ? container.Id : '';
-  if (containerId === '') {
-    return undefined;
-  }
 
   // Use raw name (not canonicalized) so the alias pattern is still detectable
   const containerName = getRawContainerName(container);
-  if (containerName === '') {
-    return undefined;
-  }
 
+  // The pattern needs a 12-character prefix and a non-empty base name, so a
+  // missing id or name never yields a base name here.
   const recreatedNameMatch = containerName.match(RECREATED_CONTAINER_NAME_PATTERN);
   if (!recreatedNameMatch) {
     return undefined;
   }
 
   const [, shortIdPrefix, baseName] = recreatedNameMatch;
-  if (baseName === '' || !containerId.toLowerCase().startsWith(shortIdPrefix.toLowerCase())) {
+  if (!containerId.toLowerCase().startsWith(shortIdPrefix.toLowerCase())) {
     return undefined;
   }
 
@@ -683,9 +679,6 @@ function getContainerCreatedAtMs(container: Record<string, unknown>): number | u
   }
 
   const createdValue = created.trim();
-  if (createdValue === '') {
-    return undefined;
-  }
 
   const numericCreatedValue = Number(createdValue);
   if (Number.isFinite(numericCreatedValue) && numericCreatedValue > 0) {
@@ -728,13 +721,6 @@ function buildDockerContainerNameToIds<T extends DockerContainerSummaryLike>(con
           .filter((name) => name !== ''),
       ),
     );
-
-    if (normalizedContainerNames.length === 0) {
-      const fallbackName = getContainerName(container);
-      if (fallbackName !== '') {
-        normalizedContainerNames.push(fallbackName);
-      }
-    }
 
     for (const containerName of normalizedContainerNames) {
       const idsForName = dockerContainerNameToIds.get(containerName) || new Set<string>();
@@ -798,7 +784,7 @@ export function filterRecreatedContainerAliases<T extends DockerContainerSummary
     const displayContainerName = containerName || '(unknown)';
     const recreatedContainerBaseName = getRecreatedContainerBaseName(container);
 
-    if (!recreatedContainerBaseName || containerId === '') {
+    if (!recreatedContainerBaseName) {
       containersToWatch.push(container);
       decisions.push({
         timestamp: nowIso,

@@ -345,8 +345,8 @@ function isPrecisionOnlyExtension(shorterTemplate: string, longerTemplate: strin
 
 /**
  * #501: `allowPrereleaseToGA` scopes the #498 prerelease->GA widening to the
- * informational insight path only (computePinGateInsight). It defaults to
- * false, so the actionable path — which shares this function via
+ * informational insight path only (computePinGateInsight). Every other caller
+ * passes false, so the actionable path — which shares this function via
  * isSemverFamilyMatch/isStrictFamilyMatch — never treats a bare GA release as
  * an actionable update candidate for a prerelease-pinned container, even
  * under dd.tag.family=loose or a permissive includeTags filter.
@@ -354,7 +354,7 @@ function isPrecisionOnlyExtension(shorterTemplate: string, longerTemplate: strin
 function isSuffixCompatible(
   referenceSuffix: string,
   candidateSuffix: string,
-  allowPrereleaseToGA = false,
+  allowPrereleaseToGA: boolean,
 ): boolean {
   if (referenceSuffix === '') {
     return candidateSuffix === '';
@@ -433,7 +433,7 @@ function isSemverFamilyMatch(
   referenceShape: NumericTagShape | null,
   referenceGroups: number | undefined,
   tagFamilyPolicy: TagFamilyPolicy,
-  allowPrereleaseToGA = false,
+  allowPrereleaseToGA: boolean,
 ): boolean {
   if (!referenceShape || referenceGroups === undefined) {
     return true;
@@ -686,7 +686,7 @@ function filterSemverCandidatesOnePass(
   tagFamilyPolicy: TagFamilyPolicy,
   applyPrefixFilter: boolean,
   allowIncludeFilterRecovery: boolean,
-  allowPrereleaseToGA = false,
+  allowPrereleaseToGA: boolean,
   ceilingState: CeilingState | undefined = undefined,
 ): { filteredTags: string[]; currentPrefix: string; stats: SemverCandidateFilterStats } {
   const currentTag = container.image.tag.value;

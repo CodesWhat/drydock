@@ -133,6 +133,7 @@ describe('ContainerStateAlertTracker', () => {
     await settle();
     expect(emit).not.toHaveBeenCalled();
     expect(deps.inspectContainer).not.toHaveBeenCalled();
+    expect(deps.log.debug).not.toHaveBeenCalled();
   });
 
   test('stops Drydock performs during an update or rollback are suppressed', async () => {
@@ -286,6 +287,11 @@ describe('isDrydockInitiatedStateChange', () => {
       ops: [{ status: 'succeeded', completedAt: '2026-11-17T11:00:00.000Z' }],
       expected: false,
     },
+    {
+      label: 'a terminal operation that finished exactly one grace period ago',
+      ops: [{ status: 'succeeded', completedAt: '2026-11-17T11:59:00.000Z' }],
+      expected: false,
+    },
     { label: 'no operations', ops: [], expected: false },
   ])('$label => $expected', ({ ops, expected }) => {
     mockGetOperations.mockReturnValue(ops);
@@ -338,4 +344,170 @@ test('restart loop configuration schema enforces sane bounds', async () => {
   expect(schema.validate({ threshold: 3, window: 300 }).error).toBeUndefined();
   expect(schema.validate({ threshold: 1 }).error).toBeDefined();
   expect(schema.validate({ window: 0 }).error).toBeDefined();
+});
+
+describe('ContainerStateAlertTracker event parsing', () => {
+  test('an empty top-level id falls back to the actor id', async () => {
+    const { tracker, deps } = build();
+    tracker.observe({ Action: 'die', id: '', Actor: { ID: 'c1', Attributes: {} } });
+    await settle();
+    expect(deps.getContainer).toHaveBeenCalledWith('c1');
+  });
+
+  test('a non-string top-level id falls back to the actor id', async () => {
+    const { tracker, deps } = build();
+    tracker.observe({ Action: 'die', id: 42, Actor: { ID: 'c1', Attributes: {} } });
+    await settle();
+    expect(deps.getContainer).toHaveBeenCalledTimes(1);
+    expect(deps.getContainer).toHaveBeenCalledWith('c1');
+  });
+
+  test('a non-string or empty actor id is not a container id', async () => {
+    const { tracker, deps } = build();
+    tracker.observe({ Action: 'die', Actor: { ID: 7 } });
+    tracker.observe({ Action: 'die', Actor: { ID: '' } });
+    await settle();
+    expect(deps.getContainer).not.toHaveBeenCalled();
+  });
+
+  test('an event with neither an id nor an actor is ignored without throwing', async () => {
+    const { tracker, deps } = build();
+    expect(() => tracker.observe({ Action: 'die' })).not.toThrow();
+    await settle();
+    expect(deps.getContainer).not.toHaveBeenCalled();
+  });
+
+  test('a die event without an actor still alerts with no exit code', async () => {
+    const { tracker, emit } = build();
+    expect(() => tracker.observe({ Action: 'die', id: 'c1' })).not.toThrow();
+    await settle();
+    expect(emit).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'container-exited', exitCode: undefined }),
+    );
+  });
+
+  test('a die event whose actor has no attributes still alerts with no exit code', async () => {
+    const { tracker, emit } = build();
+    expect(() => tracker.observe({ Action: 'die', Actor: { ID: 'c1' } })).not.toThrow();
+    await settle();
+    expect(emit).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'container-exited', exitCode: undefined }),
+    );
+  });
+});
+
+describe('ContainerStateAlertTracker timing and payloads', () => {
+  test('waits the default settle window before classifying', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('die', { exitCode: '1' }));
+    await vi.advanceTimersByTimeAsync(STATE_ALERT_SETTLE_MS - 1);
+    expect(emit).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(emit).toHaveBeenCalledTimes(1);
+  });
+
+  test('honours a configured settle window', async () => {
+    const { tracker, emit } = build({}, { settleMs: 100 });
+    tracker.observe(dockerEvent('die', { exitCode: '1' }));
+    await vi.advanceTimersByTimeAsync(99);
+    expect(emit).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(emit).toHaveBeenCalledTimes(1);
+  });
+
+  test('dispose clears the pending settle timers and nothing is evaluated afterwards', async () => {
+    const { tracker, emit, deps } = build();
+    tracker.observe(dockerEvent('die', { exitCode: '1' }));
+    expect(vi.getTimerCount()).toBe(1);
+    tracker.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+    await settle();
+    expect(emit).not.toHaveBeenCalled();
+    expect(deps.log.debug).not.toHaveBeenCalled();
+  });
+
+  test('the restart loop alert carries its reason', async () => {
+    const { tracker, emit } = build({}, { restartLoopThreshold: 2 });
+    tracker.observe(dockerEvent('die', { exitCode: '1' }));
+    await settle();
+    tracker.observe(dockerEvent('die', { exitCode: '1' }));
+    await settle();
+    expect(emit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'container-restart-loop', reason: 'restart loop' }),
+    );
+  });
+
+  test('the oom alert carries its reason', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('oom'));
+    tracker.observe(dockerEvent('die', { exitCode: '137' }));
+    await settle();
+    expect(emit).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'container-oom-killed', reason: 'out of memory' }),
+    );
+  });
+
+  test('explicit stops never count toward a restart loop', async () => {
+    const { tracker, emit } = build({}, { restartLoopThreshold: 2 });
+    for (let i = 0; i < 3; i++) {
+      tracker.observe(dockerEvent('die', { exitCode: '143' }));
+      tracker.observe(dockerEvent('stop'));
+      await settle();
+    }
+    expect(emit.mock.calls.map(([payload]) => payload.kind)).toEqual([
+      'container-stopped',
+      'container-stopped',
+      'container-stopped',
+    ]);
+  });
+
+  test('a crash exactly one window after the previous one is not part of the same loop', async () => {
+    const times = [0, 60_000];
+    const now = vi.fn(() => times.shift() as number);
+    const { tracker, emit } = build(
+      { now },
+      { restartLoopThreshold: 2, restartLoopWindowSeconds: 60 },
+    );
+    for (let i = 0; i < 2; i++) {
+      tracker.observe(dockerEvent('die', { exitCode: '1' }));
+      await settle();
+    }
+    expect(emit.mock.calls.map(([payload]) => payload.kind)).toEqual([
+      'container-exited',
+      'container-exited',
+    ]);
+  });
+
+  test('per-crash alerts resume exactly one window after a loop was reported', async () => {
+    const times = [0, 1000, 61_000];
+    const now = vi.fn(() => times.shift() as number);
+    const { tracker, emit } = build(
+      { now },
+      { restartLoopThreshold: 2, restartLoopWindowSeconds: 60 },
+    );
+    for (let i = 0; i < 3; i++) {
+      tracker.observe(dockerEvent('die', { exitCode: '1' }));
+      await settle();
+    }
+    expect(emit.mock.calls.map(([payload]) => payload.kind)).toEqual([
+      'container-exited',
+      'container-restart-loop',
+      'container-exited',
+    ]);
+  });
+});
+
+test('the wired tracker suppresses alerts for a container Drydock is updating', async () => {
+  mockGetContainer.mockReturnValue(container);
+  mockGetOperations.mockReturnValue([{ status: 'in-progress' }]);
+  mockEmit.mockClear();
+  const tracker = createContainerStateAlertTracker({
+    dockerApi: { getContainer: () => ({ inspect: vi.fn().mockResolvedValue({}) }) },
+    log: { debug: vi.fn() },
+    configuration: {},
+  });
+  tracker.observe(dockerEvent('die', { exitCode: '137' }));
+  await settle();
+  expect(mockEmit).not.toHaveBeenCalled();
+  tracker.dispose();
 });

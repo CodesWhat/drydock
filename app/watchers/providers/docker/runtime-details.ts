@@ -227,9 +227,6 @@ function getContainerMountDestination(mount: UnknownRecord): string {
 }
 
 function formatVolumeBinding(source: string, destination: string): string {
-  if (source === '' && destination === '') {
-    return '';
-  }
   if (source !== '' && destination !== '') {
     return `${source}:${destination}`;
   }
@@ -246,11 +243,9 @@ export function formatContainerEnv(envVars: unknown): ContainerRuntimeDetails['e
       continue;
     }
     const separatorIndex = envEntry.indexOf('=');
-    const key = separatorIndex >= 0 ? envEntry.slice(0, separatorIndex).trim() : envEntry.trim();
+    // normalizeRuntimeEnvList below trims keys and drops the blank ones.
+    const key = separatorIndex >= 0 ? envEntry.slice(0, separatorIndex) : envEntry;
     const value = separatorIndex >= 0 ? envEntry.slice(separatorIndex + 1) : '';
-    if (key === '') {
-      continue;
-    }
     parsedEnv.push({ key, value });
   }
   return normalizeRuntimeEnvList(parsedEnv);
