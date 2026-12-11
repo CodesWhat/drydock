@@ -8,10 +8,14 @@
  * stays open, so revocation has to reach the connections as well as the store.
  * The whole cascade goes over, because a child's stream is just as dead as the
  * parent's.
+ *
+ * It also owns the ownership questions, since "which keys did this person
+ * mint" is the same walk whether it gates a list or a demotion.
  */
 
 import log from '../log/index.js';
 import {
+  type ApiKeyRecord,
   type ApiKeyRevocationResult,
   clearPendingRevocationAudit,
   listApiKeys,
@@ -29,8 +33,56 @@ import { closeSseClientsForRevokedApiKeys } from './sse.js';
  * `createdBy` as the store writes it for a key a person minted from a session.
  * @param username - the session's username
  */
-function creatorOfSessionKey(username: string): string {
+export function creatorOfSessionKey(username: string): string {
   return `user:${username.trim()}`;
+}
+
+/**
+ * The key at the top of a key's minting chain, or null when the chain is
+ * broken (a parent that no longer exists) or loops. The walk is bounded by a
+ * visited set because the chain is read back off disk, and an unbounded walk
+ * over a corrupted one would hang the request.
+ * @param record - the key to start from
+ * @param byId - every key, indexed
+ */
+function findRootKey(
+  record: ApiKeyRecord,
+  byId: ReadonlyMap<string, ApiKeyRecord>,
+): ApiKeyRecord | null {
+  const visited = new Set<string>([record.keyId]);
+  let current = record;
+  while (current.parentKeyId !== null) {
+    const parent = byId.get(current.parentKeyId);
+    if (parent === undefined || visited.has(parent.keyId)) {
+      return null;
+    }
+    visited.add(parent.keyId);
+    current = parent;
+  }
+  return current;
+}
+
+/**
+ * Index keys by id, for the ownership walk.
+ * @param records
+ */
+export function indexKeys(records: readonly ApiKeyRecord[]): Map<string, ApiKeyRecord> {
+  return new Map(records.map((record) => [record.keyId, record]));
+}
+
+/**
+ * Was this key minted by `username`, or by a key that traces back to a key
+ * `username` minted? A broken chain is not owned: fail closed.
+ * @param record - the key in question
+ * @param byId - every key, indexed
+ * @param username - the session's username
+ */
+export function isOwnedByUser(
+  record: ApiKeyRecord,
+  byId: ReadonlyMap<string, ApiKeyRecord>,
+  username: string,
+): boolean {
+  return findRootKey(record, byId)?.createdBy === creatorOfSessionKey(username);
 }
 
 /**

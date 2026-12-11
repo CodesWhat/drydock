@@ -160,8 +160,15 @@ describe('POST /api/v1/api-keys', () => {
     expect(createPath.description).toContain('may not mint a key that outlives it');
   });
 
-  test('documents that a session is exempt from the ceilings', () => {
-    expect(createPath.description).toContain('A session is not subject to either ceiling');
+  test('documents that a session is held to its role rather than to the key ceilings', () => {
+    expect(createPath.description).toContain('A session has no expiry ceiling');
+    expect(createPath.description).toContain('an operator may grant only the scopes');
+    expect(createPath.responses[403].description).toContain('role holds');
+  });
+
+  test('documents that an operator sees only their own keys, and a viewer is refused', () => {
+    expect(listPath.description).toContain('sees and revokes only the keys it minted');
+    expect(revokePath.description).toContain('answers 404');
   });
 });
 
@@ -200,7 +207,7 @@ describe('DELETE /api/v1/api-keys/{keyId}', () => {
   });
 
   test('documents a 404 for an unknown key', () => {
-    expect(revokePath.responses[404].description).toBe('No key found with the given keyId');
+    expect(revokePath.responses[404].description).toContain('No key found with the given keyId');
   });
 });
 

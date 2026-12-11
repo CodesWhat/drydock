@@ -127,7 +127,14 @@ interface SearchResultItem {
   searchable: string;
 }
 
-const { role: currentRole, isAdmin: currentIsAdmin } = useCan();
+const {
+  role: currentRole,
+  isAdmin: currentIsAdmin,
+  canManageApiKeys: currentCanManageApiKeys,
+} = useCan();
+
+// An operator has no Settings entry but manages their own API keys, so the user menu gets one.
+const showApiKeysMenuItem = computed(() => currentCanManageApiKeys.value && !currentIsAdmin.value);
 
 // Settings belong to admins; everyone else keeps Profile in the user menu.
 const navGroups = computed<NavGroup[]>(() =>
@@ -1731,6 +1738,10 @@ onUnmounted(() => {
                 <AppButton size="md" variant="plain" weight="medium" class="w-full text-start flex items-center gap-2 dd-text" @click="showUserMenu = false; router.push({ path: ROUTES.CONFIG, query: { tab: 'profile' } })">
                   <AppIcon name="user" :size="11" class="dd-text-muted" />
                   {{ t('appShell.layout.topbar.profile') }}
+                </AppButton>
+                <AppButton v-if="showApiKeysMenuItem" size="md" variant="plain" weight="medium" class="w-full text-start flex items-center gap-2 dd-text" data-testid="user-menu-api-keys" @click="showUserMenu = false; router.push({ path: ROUTES.CONFIG, query: { tab: 'apiKeys' } })">
+                  <AppIcon name="key" :size="11" class="dd-text-muted" />
+                  {{ t('configView.tabs.apiKeys') }}
                 </AppButton>
                 <div class="my-0.5" :style="{ borderTop: '1px solid var(--dd-border)' }" />
                 <AppButton size="md" variant="plain" weight="medium" class="w-full text-start flex items-center gap-2" style="color: var(--dd-danger);"

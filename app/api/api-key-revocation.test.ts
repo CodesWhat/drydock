@@ -21,7 +21,13 @@ vi.mock('../log/index.js', () => ({
 import * as apiKeyStore from '../store/api-key.js';
 import type { Database } from '../store/db/driver.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
-import { revokeApiKeyCascade, revokeKeysBeyondRole } from './api-key-revocation.js';
+import {
+  creatorOfSessionKey,
+  indexKeys,
+  isOwnedByUser,
+  revokeApiKeyCascade,
+  revokeKeysBeyondRole,
+} from './api-key-revocation.js';
 
 let db: Database;
 
@@ -49,6 +55,53 @@ beforeEach(() => {
 
 afterEach(() => {
   db.close();
+});
+
+describe('creatorOfSessionKey', () => {
+  test('is the spelling the store writes, trimmed', () => {
+    expect(creatorOfSessionKey('  olive ')).toBe('user:olive');
+    expect(mintFor('olive', ['read']).record.createdBy).toBe(creatorOfSessionKey('olive'));
+  });
+});
+
+describe('isOwnedByUser', () => {
+  test('a key the person minted is theirs, and another person is not the owner', () => {
+    const key = mintFor('olive', ['read']).record;
+    const byId = indexKeys(apiKeyStore.listApiKeys());
+
+    expect(isOwnedByUser(key, byId, 'olive')).toBe(true);
+    expect(isOwnedByUser(key, byId, 'pat')).toBe(false);
+  });
+
+  test('a descendant, however deep, belongs to the owner of the root', () => {
+    const root = mintFor('olive', ['read', 'api-keys:manage']).record;
+    const child = mintChild(root.keyId, ['read', 'api-keys:manage']).record;
+    const grandchild = mintChild(child.keyId, ['read']).record;
+    const byId = indexKeys(apiKeyStore.listApiKeys());
+
+    expect(isOwnedByUser(grandchild, byId, 'olive')).toBe(true);
+    expect(isOwnedByUser(grandchild, byId, 'pat')).toBe(false);
+  });
+
+  test('a chain whose parent is gone is not owned', () => {
+    const root = mintFor('olive', ['read', 'api-keys:manage']).record;
+    const child = mintChild(root.keyId, ['read']).record;
+    const byId = indexKeys(apiKeyStore.listApiKeys().filter((key) => key.keyId !== root.keyId));
+
+    expect(isOwnedByUser(child, byId, 'olive')).toBe(false);
+  });
+
+  test('a chain that loops terminates and is not owned', () => {
+    const first = mintFor('olive', ['read', 'api-keys:manage']).record;
+    const second = mintChild(first.keyId, ['read']).record;
+    db.prepare('UPDATE api_keys SET parent_key_id = ? WHERE key_id = ?').run(
+      second.keyId,
+      first.keyId,
+    );
+    const byId = indexKeys(apiKeyStore.listApiKeys());
+
+    expect(isOwnedByUser(second, byId, 'olive')).toBe(false);
+  });
 });
 
 describe('revokeApiKeyCascade', () => {

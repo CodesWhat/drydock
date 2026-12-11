@@ -18,7 +18,7 @@ import { ROLE_DENIED_MESSAGE, type RouteScope, resolveRoleFloor } from './route-
 
 const EXPECTED_ROLE_MATRIX = [
   'DELETE /api/v1/agents/:name/audience-pin → admin',
-  'DELETE /api/v1/api-keys/:keyId → admin',
+  'DELETE /api/v1/api-keys/:keyId → operator',
   'DELETE /api/v1/auth/totp-enrollments/:id → viewer',
   'DELETE /api/v1/auth/totp-factor → viewer',
   'DELETE /api/v1/containers/:id → admin',
@@ -40,7 +40,7 @@ const EXPECTED_ROLE_MATRIX = [
   'GET /api/v1/agents/:name/key-rotation → admin',
   'GET /api/v1/agents/:name/log/entries → viewer',
   'GET /api/v1/agents/roster → viewer',
-  'GET /api/v1/api-keys → admin',
+  'GET /api/v1/api-keys → operator',
   'GET /api/v1/app → viewer',
   'GET /api/v1/approvals → viewer',
   'GET /api/v1/approvals/:id → viewer',
@@ -134,7 +134,7 @@ const EXPECTED_ROLE_MATRIX = [
   'POST /api/v1/actions/:type/:name → handler',
   'POST /api/v1/actions/:type/:name/:agent → handler',
   'POST /api/v1/agents/:name/key-rotation → admin',
-  'POST /api/v1/api-keys → admin',
+  'POST /api/v1/api-keys → operator',
   'POST /api/v1/approvals/:id/approve → operator',
   'POST /api/v1/approvals/:id/defer → operator',
   'POST /api/v1/approvals/:id/reject → operator',
@@ -375,6 +375,9 @@ describe('role matrix', () => {
     expect(effectiveFloor(floorOf('PATCH /api/v1/settings') as LiveRoute)).toBe('admin');
     expect(effectiveFloor(floorOf('DELETE /api/v1/containers/:id') as LiveRoute)).toBe('admin');
     expect(effectiveFloor(floorOf('GET /api/v1/config') as LiveRoute)).toBe('admin');
-    expect(effectiveFloor(floorOf('POST /api/v1/api-keys') as LiveRoute)).toBe('admin');
+    // Key management is the one admin-scoped surface an operator reaches: the
+    // handlers cap what an operator can mint at their own role and show them
+    // only their own keys.
+    expect(effectiveFloor(floorOf('POST /api/v1/api-keys') as LiveRoute)).toBe('operator');
   });
 });

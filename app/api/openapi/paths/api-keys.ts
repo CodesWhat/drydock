@@ -130,7 +130,10 @@ const keyIdPathParam = {
 const managementSecurity = [{ apiKeyBearerAuth: [] }, { sessionAuth: [] }] as const;
 
 const ceilingNote =
-  'When the caller is itself an API key, it may only grant scopes it holds and may not mint a key that outlives it. A session is not subject to either ceiling.';
+  'When the caller is itself an API key, it may only grant scopes it holds and may not mint a key that outlives it. A session has no expiry ceiling, and its scope ceiling is its role: an operator may grant only the scopes the operator role holds, never `admin` or `api-keys:manage`, and an admin may grant any.';
+
+const visibilityNote =
+  'A session whose role does not hold `api-keys:manage` (an operator) reaches this endpoint but sees and revokes only the keys it minted and the keys those keys minted. A viewer is refused with 403.';
 
 export const apiKeyPaths = {
   '/api/v1/api-keys': {
@@ -138,8 +141,7 @@ export const apiKeyPaths = {
       tags: ['API Keys'],
       summary: 'List API keys',
       operationId: 'listApiKeys',
-      description:
-        'Returns every key — active, expired and revoked — newest first, paged on a cursor rather than an offset so a key minted mid-walk cannot displace one that has not been read yet. The stored digest is never returned; each entry carries a truncated displayPrefix instead.',
+      description: `Returns every key — active, expired and revoked — newest first, paged on a cursor rather than an offset so a key minted mid-walk cannot displace one that has not been read yet. The stored digest is never returned; each entry carries a truncated displayPrefix instead. ${visibilityNote}`,
       security: managementSecurity,
       parameters: keysetQueryParams,
       responses: {
@@ -161,7 +163,9 @@ export const apiKeyPaths = {
         }),
         400: errorResponse('The cursor was not one this API issued'),
         401: errorResponse('Authentication required'),
-        403: errorResponse('The calling API key is missing the api-keys:manage scope'),
+        403: errorResponse(
+          'The calling API key is missing the api-keys:manage scope, or the calling session is a viewer',
+        ),
       },
     },
     post: {
@@ -203,7 +207,7 @@ export const apiKeyPaths = {
         400: errorResponse('Malformed request — unknown scope, missing name, or invalid expiry'),
         401: errorResponse('Authentication required'),
         403: errorResponse(
-          'The calling API key is missing the api-keys:manage scope, the request exceeds its scope or expiry ceiling, or the calling session signed in with a recovery code',
+          "The calling API key is missing the api-keys:manage scope, the request exceeds its scope or expiry ceiling, the request exceeds the scopes the calling session's role holds (`details.scopes` lists them), the calling session is a viewer, or the calling session signed in with a recovery code",
         ),
       },
     },
@@ -213,8 +217,7 @@ export const apiKeyPaths = {
       tags: ['API Keys'],
       summary: 'Revoke an API key',
       operationId: 'revokeApiKey',
-      description:
-        'Revokes the key and, transitively, every key it minted. A key may not revoke itself or the key that minted it, because either would let a compromised key cut the branch it is being hunted from.',
+      description: `Revokes the key and, transitively, every key it minted. A key may not revoke itself or the key that minted it, because either would let a compromised key cut the branch it is being hunted from. ${visibilityNote} A key an operator does not own answers 404, the same as one that does not exist.`,
       security: managementSecurity,
       parameters: [keyIdPathParam, destructiveConfirmationHeaderParam('api-key-revoke')],
       responses: {
@@ -234,9 +237,11 @@ export const apiKeyPaths = {
         }),
         401: errorResponse('Authentication required'),
         403: errorResponse(
-          'The calling API key is missing the api-keys:manage scope, or is trying to revoke itself or its parent',
+          'The calling API key is missing the api-keys:manage scope or is trying to revoke itself or its parent, or the calling session is a viewer',
         ),
-        404: errorResponse('No key found with the given keyId'),
+        404: errorResponse(
+          'No key found with the given keyId, or the calling session is an operator and the key is not one it owns',
+        ),
       },
     },
   },

@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- Operators can now create, list and revoke API keys from Settings or the API, limited to the scopes the operator role holds and to the keys they minted. Lowering a user's role in Settings > Users revokes the keys they minted that the new role no longer covers.
+
 ### Fixed
 
 - An API key revocation whose audit row failed to write is now recorded with the revocation and replayed by the next revocation, so a retry no longer skips the already-revoked keys and leaves the `api-key-revoked` event missing.

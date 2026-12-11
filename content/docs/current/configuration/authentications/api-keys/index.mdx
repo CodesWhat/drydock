@@ -125,7 +125,7 @@ too, along with every sibling branch under it.
 
 ## Minting from another key
 
-A key that holds `api-keys:manage` can create more keys, but only within its own limits: it can't grant a scope it doesn't hold, and it can't grant `api-keys:manage` off the back of `admin`. A logged-in human isn't subject to either ceiling.
+A key that holds `api-keys:manage` can create more keys, but only within its own limits: it can't grant a scope it doesn't hold, and it can't grant `api-keys:manage` off the back of `admin`. A logged-in human has no expiry ceiling, and their scope ceiling is their role. An admin can grant any scope. An operator can grant only the scopes the operator role holds, so never `admin` or `api-keys:manage`, and sees and revokes only their own keys. A viewer can't manage keys. See [API keys](/docs/configuration/authentications/roles#api-keys) under roles for what happens to a person's keys when their role is lowered.
 
 ## After a recovery-code sign-in
 

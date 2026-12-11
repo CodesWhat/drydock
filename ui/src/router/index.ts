@@ -9,7 +9,7 @@ import {
   requestStaleChunkReload,
 } from '@/bootstrap/stale-chunk-recovery';
 import { useApiKeyReview } from '@/composables/useApiKeyReview';
-import { can, setCurrentAuthority } from '@/composables/useCan';
+import { can, canManageApiKeys, setCurrentAuthority } from '@/composables/useCan';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { hydrateFromServer, syncAuthenticatedUser } from '@/preferences/sync';
 import { getUser } from '@/services/auth';
@@ -127,7 +127,11 @@ function isAdminOnlyConfigRoute(to: RouteLocationNormalized): boolean {
     return false;
   }
   const tab = Array.isArray(to.query.tab) ? to.query.tab[0] : to.query.tab;
-  return !(typeof tab === 'string' && SELF_SERVICE_CONFIG_TABS.has(tab));
+  if (typeof tab === 'string' && SELF_SERVICE_CONFIG_TABS.has(tab)) {
+    return false;
+  }
+  // An operator mints and revokes their own keys, so the key list is theirs too.
+  return !(tab === 'apiKeys' && canManageApiKeys());
 }
 
 /**

@@ -37,11 +37,22 @@ export function can(scope: string): boolean {
   return scopes.value.includes(scope);
 }
 
+/**
+ * Can the current user open the API keys screen? Key management is declared
+ * `api-keys:manage`, which only an admin holds, but the server lets an operator
+ * in too (they mint within their own scopes and see their own keys), so the
+ * operator role counts here even though its scope list does not carry it.
+ */
+export function canManageApiKeys(): boolean {
+  return can('api-keys:manage') || role.value === 'operator';
+}
+
 export function useCan() {
   return {
     role: readonly(role),
     scopes: readonly(scopes),
     can,
+    canManageApiKeys: computed(canManageApiKeys),
     isAdmin: computed(() => scopes.value === undefined || scopes.value.includes('admin')),
   };
 }

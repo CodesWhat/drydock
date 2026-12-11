@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent } from 'vue';
 import ConfigApiKeysTab from '@/components/config/ConfigApiKeysTab.vue';
 import { useApiKeyReview } from '@/composables/useApiKeyReview';
+import { setCurrentAuthority } from '@/composables/useCan';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
 import { createApiKey, listApiKeys, revokeApiKey } from '@/services/api-key';
 import { acknowledgeApiKeyReview } from '@/services/auth';
@@ -196,6 +197,53 @@ describe('ConfigApiKeysTab creation', () => {
       'admin',
       'api-keys:manage',
     ]);
+  });
+
+  describe('with a known role', () => {
+    afterEach(() => setCurrentAuthority(undefined));
+
+    const scopeValues = (wrapper: Awaited<ReturnType<typeof mountTab>>) =>
+      wrapper.findAll('input[type="checkbox"]').map((input) => input.attributes('value'));
+
+    it('offers an operator only the scopes the operator role holds', async () => {
+      setCurrentAuthority({
+        role: 'operator',
+        scopes: [
+          'read',
+          'containers:watch',
+          'containers:update',
+          'containers:control',
+          'triggers:test',
+        ],
+      });
+      const wrapper = await openForm();
+
+      expect(scopeValues(wrapper)).toStrictEqual([
+        'read',
+        'containers:watch',
+        'containers:update',
+        'containers:control',
+        'triggers:test',
+      ]);
+    });
+
+    it('offers an admin every scope', async () => {
+      setCurrentAuthority({
+        role: 'admin',
+        scopes: [
+          'read',
+          'containers:watch',
+          'containers:update',
+          'containers:control',
+          'triggers:test',
+          'admin',
+          'api-keys:manage',
+        ],
+      });
+      const wrapper = await openForm();
+
+      expect(scopeValues(wrapper)).toHaveLength(7);
+    });
   });
 
   it('refuses to submit without a name', async () => {
