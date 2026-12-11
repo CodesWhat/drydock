@@ -29,7 +29,14 @@ function getLineStartOffset(text: string, offset: number) {
 
 function getLineIndentationAtOffset(text: string, offset: number) {
   const lineStart = getLineStartOffset(text, offset);
-  return text.slice(lineStart, offset);
+  // Leading whitespace only: an explicit key (`? name`) puts its `? ` marker
+  // between the line start and the key.
+  return /^[ \t]*/.exec(text.slice(lineStart, offset))![0];
+}
+
+function isExplicitKeyAtOffset(text: string, offset: number) {
+  const lineStart = getLineStartOffset(text, offset);
+  return text.slice(lineStart, offset).trimStart().startsWith('?');
 }
 
 function getServiceChildIndentation(
@@ -132,6 +139,11 @@ function buildComposeServiceImageTextEdit(
   }
 
   const serviceKeyOffset = servicePair.key!.range![0];
+  if (isExplicitKeyAtOffset(composeFileText, serviceKeyOffset)) {
+    throw new Error(
+      `Unable to insert compose image for explicit-key service ${serviceName} without image key`,
+    );
+  }
   const serviceIndentation = getLineIndentationAtOffset(composeFileText, serviceKeyOffset);
   const imageIndentation = getServiceChildIndentation(
     composeFileText,

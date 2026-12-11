@@ -586,13 +586,17 @@ function resolveComposeInterpolation(
   }
 
   return value.replace(
-    /\$\{([_a-zA-Z][_a-zA-Z0-9]*)(?:(:-|-)([^}]*))?\}/g,
+    /\$\$|\$\{([_a-zA-Z][_a-zA-Z0-9]*)(?:(:-|-)([^}]*))?\}/g,
     (
       expression,
-      variableName: string,
+      variableName: string | undefined,
       operator: string | undefined,
       fallback: string | undefined,
     ) => {
+      // An escaped `$$` is a literal dollar: leave it, and whatever follows it, alone.
+      if (variableName === undefined) {
+        return expression;
+      }
       const configuredValue = environment[variableName];
       if (configuredValue !== undefined && (operator !== ':-' || configuredValue !== '')) {
         return configuredValue;
@@ -609,7 +613,7 @@ const COMPOSE_ESCAPED_DOLLAR = '\u0000';
 
 /**
  * Names of the variables a compose `image:` value interpolates. An escaped
- * `$$` is a literal dollar sign, not an interpolation, so it is dropped first.
+ * `$$` is a literal dollar sign, not an interpolation, so it is masked first.
  * Covers `$VAR`, `${VAR}`, `${VAR:-default}` and `${VAR?err}`.
  */
 function getComposeImageInterpolationVariables(image: unknown): string[] {
@@ -617,7 +621,7 @@ function getComposeImageInterpolationVariables(image: unknown): string[] {
     return [];
   }
   const names = new Set<string>();
-  const withoutEscapes = image.replaceAll('$$', '');
+  const withoutEscapes = image.replaceAll('$$', COMPOSE_ESCAPED_DOLLAR);
   for (const match of withoutEscapes.matchAll(
     /\$(?:\{([_a-zA-Z][_a-zA-Z0-9]*)[^}]*\}|([_a-zA-Z][_a-zA-Z0-9]*))/g,
   )) {
