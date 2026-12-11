@@ -1300,6 +1300,22 @@ export const openApiSchemas = {
         type: 'string',
         description: 'Only set when the lookup resolved a digest for this tag.',
       },
+      indexDigest: {
+        type: 'string',
+        description:
+          'Digest of the manifest list the digest was picked from. Only set alongside digest, and only for a multi-arch image.',
+      },
+      releaseMaturity: {
+        type: 'object',
+        description:
+          'Earlier releases of this candidate line in the tag list. Only set when an update policy counts releases and the tag has a concrete version inside the running pin.',
+        properties: {
+          version: { type: 'string' },
+          family: { type: 'string' },
+          earlierReleases: { type: 'integer', minimum: 0 },
+        },
+        required: ['version', 'family', 'earlierReleases'],
+      },
       semverDiff: { type: 'string', enum: ['patch', 'minor', 'major'] },
     },
     required: ['tag', 'semverDiff'],

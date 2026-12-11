@@ -7,9 +7,10 @@
  * notification, the approval item and the update itself all name its tag.
  */
 
+import { evaluateSecurityFastLane } from '../security/fast-lane.js';
 import type { UpdateCandidate, UpdateCandidateType } from '../tag/update-candidates.js';
 import { isThresholdReached } from '../triggers/providers/trigger-threshold.js';
-import type { Container } from './container.js';
+import { type Container, isUpdateSuppressed } from './container.js';
 import { isTagSkipped } from './skip-scope.js';
 
 /** Highest change first: the best candidate inside the threshold is the largest one. */
@@ -26,13 +27,26 @@ export function isSeparateUpdateTypesEnabled(
   return trigger?.configuration?.separateupdatetypes === true;
 }
 
-/** The container with `candidate` as its result and update kind; the original is untouched. */
+/**
+ * The container with `candidate` as its result and update kind; the original is untouched.
+ * A fast lane verdict belongs to the candidate it was evaluated for, so the primary's is not
+ * inherited: the selected candidate is evaluated on its own digests and scan. The same goes for
+ * the holds the verdict lifts (snooze, maturity): whether the candidate is available is decided
+ * for the candidate, not carried over from a primary that a fast lane had let through.
+ */
 function withCandidate(container: Container, candidate: UpdateCandidate): Container {
-  return {
-    ...container,
+  const { securityFastLane: _primaryFastLane, ...rest } = container;
+  const unevaluated: Container = {
+    ...rest,
     result: {
       tag: candidate.tag,
       ...(candidate.digest === undefined ? {} : { digest: candidate.digest }),
+      ...(candidate.digest === undefined || candidate.indexDigest === undefined
+        ? {}
+        : { indexDigest: candidate.indexDigest }),
+      ...(candidate.releaseMaturity === undefined
+        ? {}
+        : { releaseMaturity: candidate.releaseMaturity }),
       updateCandidates: container.result?.updateCandidates,
     },
     updateKind: {
@@ -43,6 +57,26 @@ function withCandidate(container: Container, candidate: UpdateCandidate): Contai
     },
     updateAvailable: true,
   };
+  const securityFastLane = evaluateSecurityFastLane(unevaluated);
+  const selected = securityFastLane ? { ...unevaluated, securityFastLane } : unevaluated;
+  return { ...selected, updateAvailable: !isCandidateSuppressed(selected) };
+}
+
+/**
+ * Whether the selected candidate is held by its own snooze, maturity age or release count.
+ * The release count reads the candidate's own evidence. A candidate with none (the tag list
+ * showed no concrete release for it inside the running pin) has nothing to count, so the count
+ * is left out of this decision rather than holding it forever; its age and the snooze still
+ * apply.
+ */
+function isCandidateSuppressed(selected: Container): boolean {
+  const policy = selected.updatePolicy;
+  const countsReleases = (policy?.maturitySkipReleases ?? 0) > 0;
+  const withoutCount =
+    countsReleases && selected.result?.releaseMaturity === undefined
+      ? { ...selected, updatePolicy: { ...policy, maturitySkipReleases: 0 } }
+      : selected;
+  return isUpdateSuppressed(withoutCount, selected.updateKind);
 }
 
 /**
@@ -69,7 +103,7 @@ export function selectCandidateWithinThreshold(container: Container, threshold: 
       continue;
     }
     const selected = withCandidate(container, candidate);
-    if (isThresholdReached(selected, threshold)) {
+    if (selected.updateAvailable && isThresholdReached(selected, threshold)) {
       return selected;
     }
   }

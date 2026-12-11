@@ -407,9 +407,17 @@ export interface ContainerReport {
   superseded?: boolean;
 }
 
+const releaseMaturityEvidenceSchema = joi.object({
+  version: joi.string().max(256).required(),
+  family: joi.string().max(256).required(),
+  earlierReleases: joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).required(),
+});
+
 const updateCandidateSchema = joi.object({
   tag: joi.string().min(1).required(),
   digest: joi.string(),
+  indexDigest: joi.string(),
+  releaseMaturity: releaseMaturityEvidenceSchema,
   semverDiff: joi.string().valid('major', 'minor', 'patch').required(),
 });
 
@@ -733,11 +741,7 @@ const schema = joi.object({
     indexDigest: joi.string(),
     created: joi.string().isoDate(),
     softwareVersion: joi.string().max(256),
-    releaseMaturity: joi.object({
-      version: joi.string().max(256).required(),
-      family: joi.string().max(256).required(),
-      earlierReleases: joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).required(),
-    }),
+    releaseMaturity: releaseMaturityEvidenceSchema,
     channelMaturity: joi.object({
       source: joi.string().valid('channel').required(),
       channel: joi.string().max(1024).required(),
@@ -1531,8 +1535,9 @@ export function getCanonicalContainerName(name: string): string {
   return canonicalName;
 }
 
-// Production export: needed by store/container.ts to gate lifecycle timestamps
-// on raw-update presence rather than the suppression-aware updateAvailable getter.
+// Production exports: hasRawUpdate is needed by store/container.ts to gate lifecycle timestamps
+// on raw-update presence rather than the suppression-aware updateAvailable getter, and
+// isUpdateSuppressed by separate-update-types.ts to decide availability for a selected candidate.
 // The following exports are meant for testing only
 export {
   addLinkProperty as testable_addLinkProperty,
@@ -1544,6 +1549,7 @@ export {
   getRawUpdateKind as testable_getRawUpdateKind,
   hasRawUpdate,
   hasRawUpdate as testable_hasRawUpdate,
+  isUpdateSuppressed,
   isUpdateSuppressed as testable_isUpdateSuppressed,
   resultChangedFunction as testable_resultChangedFunction,
 };

@@ -2765,6 +2765,59 @@ describe('image-comparison', () => {
       expect(result.updateCandidates?.patch).toEqual({ tag: '1.2.4', semverDiff: 'patch' });
     });
 
+    test('gives each candidate its own release-count evidence from the tag list when a policy counts releases', async () => {
+      mockTags(['1.2.4', '1.2.5', '1.3.0', '1.4.2', '2.0.0', '3.1.0']);
+      const container = createSemverContainer({
+        updatePolicy: { maturityMode: 'mature', maturitySkipReleases: 1 },
+      });
+      const result = await findNewVersion(container as never, log());
+      expect(result.updateCandidates).toEqual({
+        patch: {
+          tag: '1.2.5',
+          semverDiff: 'patch',
+          releaseMaturity: { version: '1.2.5', family: '1', earlierReleases: 1 },
+        },
+        minor: {
+          tag: '1.4.2',
+          semverDiff: 'minor',
+          releaseMaturity: { version: '1.4.2', family: '1', earlierReleases: 3 },
+        },
+        major: {
+          tag: '3.1.0',
+          semverDiff: 'major',
+          releaseMaturity: { version: '3.1.0', family: '3', earlierReleases: 0 },
+        },
+      });
+    });
+
+    test('adds no evidence to a candidate whose release is not in the running pin, and no registry call for any', async () => {
+      const lookup = vi.fn();
+      mockGetState.mockReturnValue({
+        registry: {
+          hub: {
+            getTags: vi.fn().mockResolvedValue(['1.3', '2.0']),
+            getImageManifestDigest: lookup,
+            match: () => true,
+            normalizeImage: identityNormalizeImage,
+          },
+        },
+      });
+      const container = createSemverContainer(
+        {
+          includeTags: '^\\d',
+          updatePolicy: { maturityMode: 'mature', maturitySkipReleases: 1 },
+        },
+        '1.2',
+      );
+      const result = await findNewVersion(container as never, log());
+      const candidates = Object.values(result.updateCandidates ?? {});
+      expect(candidates.length).toBeGreaterThan(0);
+      for (const candidate of candidates) {
+        expect(candidate).not.toHaveProperty('releaseMaturity');
+      }
+      expect(lookup).not.toHaveBeenCalled();
+    });
+
     test('records no candidates for a non-semver running tag', async () => {
       mockTags(['1.0.0', '2.0.0']);
       const container = createSemverContainer({ includeTags: '^\\d' }, 'latest');
@@ -2791,6 +2844,239 @@ describe('image-comparison', () => {
       const container = createSemverContainer({}, 'stable');
       const result = await findNewVersion(container as never, log());
       expect(result.updateCandidates).toBeUndefined();
+    });
+  });
+
+  describe('fast lane tag candidate digests', () => {
+    const PLATFORM = `sha256:${'b'.repeat(64)}`;
+    const INDEX = `sha256:${'e'.repeat(64)}`;
+    const FAST_LANE_LABELS = { 'dd.security.fastlane': 'true' };
+
+    function mockRegistry(manifest: unknown | Error, tags = ['1.2.4', '1.3.0']) {
+      const getImageManifestDigest =
+        manifest instanceof Error
+          ? vi.fn().mockRejectedValue(manifest)
+          : vi.fn().mockResolvedValue(manifest);
+      mockGetState.mockReturnValue({
+        registry: {
+          hub: {
+            getTags: vi.fn().mockResolvedValue(tags),
+            getImageManifestDigest,
+            match: () => true,
+            normalizeImage: identityNormalizeImage,
+          },
+        },
+      });
+      return getImageManifestDigest;
+    }
+
+    function createContainer(overrides: Record<string, unknown> = {}, digestWatch = false) {
+      return {
+        image: {
+          id: 'image-1',
+          registry: { name: 'hub' },
+          name: 'library/app',
+          tag: { value: '1.2.3', semver: true, tagPrecision: 'specific' },
+          digest: digestWatch ? { watch: true, repo: 'sha256:local' } : { watch: false },
+          architecture: 'amd64',
+          os: 'linux',
+        },
+        tagFamily: 'loose',
+        labels: FAST_LANE_LABELS,
+        ...overrides,
+      };
+    }
+
+    const log = () => ({ error: vi.fn(), warn: vi.fn(), debug: vi.fn() });
+
+    afterEach(() => {
+      delete process.env.DD_SECURITY_FASTLANE;
+    });
+
+    test('records the platform and index digests of the new tag for an opted-in container', async () => {
+      const lookup = mockRegistry({ digest: PLATFORM, indexDigest: INDEX, version: 2 });
+      const result = await findNewVersion(createContainer() as never, log());
+      expect(result.tag).toBe('1.3.0');
+      expect(result.digest).toBe(PLATFORM);
+      expect(result.indexDigest).toBe(INDEX);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(lookup.mock.calls[0][0].tag.value).toBe('1.3.0');
+      expect(lookup.mock.calls[0][0].architecture).toBe('amd64');
+    });
+
+    test('resolves the digests once and shares them with the primary update candidate', async () => {
+      const lookup = mockRegistry({ digest: PLATFORM, indexDigest: INDEX, version: 2 });
+      const result = await findNewVersion(createContainer() as never, log());
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(result.updateCandidates?.minor).toEqual({
+        tag: '1.3.0',
+        digest: PLATFORM,
+        indexDigest: INDEX,
+        semverDiff: 'minor',
+      });
+      expect(result.updateCandidates?.patch).toEqual({ tag: '1.2.4', semverDiff: 'patch' });
+    });
+
+    test('does not record the created date, which would read as a registry-side update', async () => {
+      mockRegistry({
+        digest: PLATFORM,
+        indexDigest: INDEX,
+        created: '2026-04-01T00:00:00.000Z',
+        version: 2,
+      });
+      const result = await findNewVersion(createContainer() as never, log());
+      expect(result.created).toBeUndefined();
+    });
+
+    test('records only the platform digest on a single-arch image', async () => {
+      mockRegistry({ digest: PLATFORM, version: 2 });
+      const result = await findNewVersion(createContainer() as never, log());
+      expect(result.digest).toBe(PLATFORM);
+      expect(result).not.toHaveProperty('indexDigest');
+    });
+
+    test('is enabled by the global default as well as the label', async () => {
+      process.env.DD_SECURITY_FASTLANE = 'true';
+      mockRegistry({ digest: PLATFORM, indexDigest: INDEX, version: 2 });
+      const result = await findNewVersion(createContainer({ labels: {} }) as never, log());
+      expect(result.digest).toBe(PLATFORM);
+    });
+
+    test('makes no extra lookup for a container that is not opted in', async () => {
+      const lookup = mockRegistry({ digest: PLATFORM, indexDigest: INDEX, version: 2 });
+      const result = await findNewVersion(createContainer({ labels: {} }) as never, log());
+      expect(lookup).not.toHaveBeenCalled();
+      expect(result.digest).toBeUndefined();
+      expect(result.indexDigest).toBeUndefined();
+    });
+
+    test('makes no extra lookup when digest watch already resolved the digests', async () => {
+      const lookup = mockRegistry({ digest: PLATFORM, indexDigest: INDEX, version: 2 });
+      await findNewVersion(createContainer({ labels: {} }, true) as never, log());
+      const withoutFastLane = lookup.mock.calls.length;
+
+      lookup.mockClear();
+      const result = await findNewVersion(createContainer({}, true) as never, log());
+      expect(lookup).toHaveBeenCalledTimes(withoutFastLane);
+      expect(result.digest).toBe(PLATFORM);
+      expect(result.indexDigest).toBe(INDEX);
+    });
+
+    test('makes no lookup when there is no newer tag', async () => {
+      const lookup = mockRegistry({ digest: PLATFORM, version: 2 }, ['1.0.0', '1.2.3']);
+      const result = await findNewVersion(createContainer() as never, log());
+      expect(lookup).not.toHaveBeenCalled();
+      expect(result.digest).toBeUndefined();
+    });
+
+    test('leaves the candidate without digests, and the update intact, when the lookup fails', async () => {
+      mockRegistry(new Error('registry unavailable'));
+      const logger = log();
+      const result = await findNewVersion(createContainer() as never, logger);
+      expect(result.tag).toBe('1.3.0');
+      expect(result.digest).toBeUndefined();
+      expect(result.indexDigest).toBeUndefined();
+      expect(result.lookupError).toBeUndefined();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('registry unavailable'));
+    });
+
+    test('records nothing when the registry returned no real content digest', async () => {
+      mockRegistry({ digest: '1.3.0', indexDigest: INDEX, version: 2 });
+      const result = await findNewVersion(createContainer() as never, log());
+      expect(result.digest).toBeUndefined();
+      expect(result.indexDigest).toBeUndefined();
+    });
+
+    test('records nothing when the platform digest could not be tied to a verified index', async () => {
+      // The registry reached the platform through a manifest list but the list digest could
+      // not be verified, so it must not pass for a single-arch image.
+      mockRegistry({ digest: PLATFORM, indexUnverified: true, version: 2 });
+      const logger = log();
+      const result = await findNewVersion(createContainer() as never, logger);
+      expect(result.tag).toBe('1.3.0');
+      expect(result.digest).toBeUndefined();
+      expect(result.indexDigest).toBeUndefined();
+      expect(result.updateCandidates?.minor).toEqual({ tag: '1.3.0', semverDiff: 'minor' });
+      expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining('1.3.0'));
+    });
+
+    test('records nothing when the platform digest does not match the entry the verified index selected', async () => {
+      mockRegistry({
+        digest: PLATFORM,
+        indexDigest: INDEX,
+        platformBindingMismatch: true,
+        version: 2,
+      });
+      const result = await findNewVersion(createContainer() as never, log());
+      expect(result.tag).toBe('1.3.0');
+      expect(result.digest).toBeUndefined();
+      expect(result.indexDigest).toBeUndefined();
+    });
+
+    test('digest watch still matches the local digest against the verified index when the platform digest disagrees', async () => {
+      const lookup = mockRegistry({
+        digest: PLATFORM,
+        indexDigest: INDEX,
+        platformBindingMismatch: true,
+        version: 2,
+      });
+      const container = createContainer({}, true);
+      Object.assign(container.image.digest, { repo: INDEX, value: INDEX });
+      const result = await findNewVersion(container as never, log());
+      // One lookup for the candidate, matched raw against the index: no anchor lookup and no
+      // lookup error for an unchanged tag.
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(result.lookupError).toBeUndefined();
+      expect(container.image.digest.repo).toBe(INDEX);
+      expect(result.digest).toBe(PLATFORM);
+    });
+
+    test('does not let the recorded digest switch on the release-maturity alias probe', async () => {
+      const lookup = mockRegistry({ digest: PLATFORM, indexDigest: INDEX, version: 2 }, [
+        '1.2',
+        '1.2.4',
+        '1.2.5',
+        '1.3',
+      ]);
+      // A running tag pinned to 1.2 has no release evidence for a 1.3.0 candidate, which is
+      // what sends the lookup to the alias probe over the 1.2.x tags.
+      const pinned = (digestWatch: boolean) => {
+        const base = createContainer({}, digestWatch);
+        return createContainer(
+          {
+            image: { ...base.image, tag: { value: '1.2', semver: true, tagPrecision: 'specific' } },
+            includeTags: '^1\\.',
+            updatePolicy: { maturityMode: 'mature', maturitySkipReleases: 2 },
+          },
+          digestWatch,
+        );
+      };
+      const options = { collectReleaseMaturity: true };
+
+      // Control: with a digest already recorded (digest watch), the alias probe does run.
+      const watched = await findNewVersion(pinned(true) as never, log(), options);
+      expect(watched.releaseMaturity).toBeDefined();
+      const probeCalls = lookup.mock.calls.filter(([image]) =>
+        ['1.2.4', '1.2.5'].includes(image.tag.value),
+      );
+      expect(probeCalls.length).toBeGreaterThan(0);
+
+      // The fast lane's digest must not switch it on: one lookup, for the candidate itself.
+      lookup.mockClear();
+      const result = await findNewVersion(pinned(false) as never, log(), options);
+      expect(result.tag).toBe('1.3');
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(lookup.mock.calls[0][0].tag.value).toBe('1.3');
+      expect(result.releaseMaturity).toBeUndefined();
+      expect(result.digest).toBe(PLATFORM);
+      expect(result.indexDigest).toBe(INDEX);
+    });
+
+    test('drops an index digest that is not a real content digest', async () => {
+      mockRegistry({ digest: PLATFORM, indexDigest: 'latest', version: 2 });
+      const result = await findNewVersion(createContainer() as never, log());
+      expect(result.digest).toBeUndefined();
+      expect(result.indexDigest).toBeUndefined();
     });
   });
   describe('release proof cache across scans', () => {

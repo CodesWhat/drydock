@@ -39,6 +39,12 @@ Drydock compares two scans that already exist: the latest scan of the running im
 
 An update that only fixes medium or low findings doesn't qualify, and neither does one that brings in a new critical, even if it fixes others.
 
+### Newer tags and newer digests
+
+A newer tag (`1.2.3` to `1.2.4`) goes through exactly the same checks as a newer digest of the running tag. What the checks bind to is the candidate's platform digest, so a tag update needs one. With digest watching on, the lookup already provides it. Without digest watching, Drydock looks up the new tag's platform digest and, for a multi-arch image, its manifest list digest, once per watch, and only for containers that opted in to the fast lane. If that lookup fails, the registry doesn't return a real `sha256:` digest, or the image is multi-arch and its manifest list can't be verified against the platform digest, the update isn't fast-laned and the normal holds apply. A candidate recorded by an older version has no digest until the next watch, so it isn't fast-laned until then either.
+
+With `separateupdatetypes`, a candidate other than the primary is checked on its own digests and its own scan. It never takes on the primary's fast lane, or a snooze or maturity hold that the primary's fast lane lifted.
+
 The fast lane never starts a scan storm. An unscanned candidate simply isn't on the fast lane. For opted-in containers, the [scheduled scan](/docs/configuration/security#scheduled-scanning) scans each pending candidate once, with the same worker count as the rest of the scheduled scan, and the on-demand scan of a container scans its candidate even when a snooze or maturity hold is hiding the update. Containers pending the same candidate digest share one scan, and a candidate is scanned once per candidate digest and running scan, so a failed scan isn't retried until the candidate or the running scan changes.
 
 ## What it lifts

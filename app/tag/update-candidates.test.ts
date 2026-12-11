@@ -32,6 +32,50 @@ describe('computeUpdateCandidates', () => {
     expect(result?.patch).toEqual({ tag: '2.3.5', semverDiff: 'patch' });
   });
 
+  test('attaches the known index digest next to the digest, to the matching tag only', () => {
+    const result = computeUpdateCandidates(['3.0.0', '2.3.5'], '2.3.4', undefined, {
+      tag: '3.0.0',
+      digest: 'sha256:abc',
+      indexDigest: 'sha256:def',
+    });
+    expect(result?.major).toEqual({
+      tag: '3.0.0',
+      digest: 'sha256:abc',
+      indexDigest: 'sha256:def',
+      semverDiff: 'major',
+    });
+    expect(result?.patch).toEqual({ tag: '2.3.5', semverDiff: 'patch' });
+  });
+
+  test('never records an index digest without the platform digest it belongs to', () => {
+    const result = computeUpdateCandidates(['3.0.0', '2.3.5'], '2.3.4', undefined, {
+      tag: '3.0.0',
+      indexDigest: 'sha256:def',
+    });
+    expect(result?.major).toEqual({ tag: '3.0.0', semverDiff: 'major' });
+  });
+
+  test('attaches the evidence the callback returns to the chosen candidate of each type only', () => {
+    const asked: string[] = [];
+    const result = computeUpdateCandidates(
+      ['3.0.0', '2.3.7', '2.3.6'],
+      '2.3.4',
+      undefined,
+      {},
+      (tag) => {
+        asked.push(tag);
+        return tag === '2.3.7' ? undefined : { version: tag, family: '3', earlierReleases: 2 };
+      },
+    );
+    expect(result?.major).toEqual({
+      tag: '3.0.0',
+      semverDiff: 'major',
+      releaseMaturity: { version: '3.0.0', family: '3', earlierReleases: 2 },
+    });
+    expect(result?.patch).toEqual({ tag: '2.3.7', semverDiff: 'patch' });
+    expect(asked).toEqual(['3.0.0', '2.3.7']);
+  });
+
   test('classifies against the transformed running tag', () => {
     const transform = '^release-(\\d+\\.\\d+\\.\\d+) => $1';
     const result = computeUpdateCandidates(

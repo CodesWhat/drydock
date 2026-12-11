@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- The security fast lane now covers a newer tag, like 1.2.3 to 1.2.4, and not only a newer digest of the running tag. Before, a tag update only qualified when digest watching was on, because that was the only thing that looked up the candidate's digest. For an opted-in container without digest watch, Drydock now looks up the new tag's platform digest and manifest list digest once per watch (none of this happens for containers that haven't opted in), keeps them on the candidate, and runs it through the same checks as a digest update. If the lookup fails, the registry doesn't return a real digest, or a multi-arch image's manifest list can't be verified against the platform digest, the update just isn't fast-laned and goes through the normal holds. Those digests don't switch on the release-count maturity lookups. Stored candidates from before this keep loading and aren't fast-laned until the next watch records their digests. With `separateupdatetypes`, a candidate that isn't the primary no longer inherits the primary's fast lane, or a snooze or maturity hold it lifted. The candidate is checked on its own digests and scan, and its holds are decided for it. When a policy counts releases, each candidate now records its own earlier-release count from the tag list the watch already has, so a secondary candidate isn't held by the primary's count or blocked for lack of one.
+
 ### Fixed
 
 - A Compose image like `repo:$TAG$$X` now reports the variable `TAG` when Drydock refuses to flatten an interpolated image. Before, the `$$` escape was deleted instead of kept as a literal dollar, so the refusal named a made-up `TAGX`. An escaped `$${VAR}` is also no longer resolved as an interpolation.

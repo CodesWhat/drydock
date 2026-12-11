@@ -187,6 +187,7 @@ describe('remote software-version metadata', () => {
     expect(await instance.getImageManifestDigest(imageInput({ architecture: 'arm64' }))).toEqual({
       digest: 'sha256:arm',
       version: 2,
+      indexUnverified: true,
       softwareVersion: '9.0.2',
     });
   });
@@ -209,6 +210,7 @@ describe('remote software-version metadata', () => {
     expect(await instance.getImageManifestDigest(imageInput())).toEqual({
       digest: 'sha256:config',
       version: 1,
+      indexUnverified: true,
       softwareVersion: '2.0.2',
     });
   });
@@ -2206,6 +2208,7 @@ describe('getImageManifestDigest', () => {
     await expect(registryMocked.getImageManifestDigest(imageInput())).resolves.toStrictEqual({
       version: 2,
       digest: '123456789',
+      indexUnverified: true,
     });
   });
 
@@ -2229,6 +2232,7 @@ describe('getImageManifestDigest', () => {
         legacy?: boolean;
         indexBytes?: unknown;
         indexFetchError?: Error;
+        platformHeader?: string;
       } = {},
     ) {
       const registryMocked = createMockedRegistry();
@@ -2258,7 +2262,7 @@ describe('getImageManifestDigest', () => {
           return { data: 'indexBytes' in options ? options.indexBytes : listBytes(PLATFORM) };
         }
         if (callOptions.url?.includes('/blobs/')) return {};
-        return { headers: { 'docker-content-digest': PLATFORM } };
+        return { headers: { 'docker-content-digest': options.platformHeader ?? PLATFORM } };
       };
       return { registryMocked, calls };
     }
@@ -2288,7 +2292,37 @@ describe('getImageManifestDigest', () => {
     ])('leaves the index digest unknown for %s', async (_label, header) => {
       const { registryMocked } = multiArchRegistry(header);
       const result = await registryMocked.getImageManifestDigest(imageInput());
-      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM, indexUnverified: true });
+    });
+
+    test('a platform digest answered for the entry that is not the one the list selected is marked, and the verified index is kept', async () => {
+      // The verified index selects PLATFORM, but the registry answered the platform lookup with
+      // another digest. The index is still the one a pull records, so digest watch keeps matching
+      // against it; the mark tells the fast lane not to pair the two, since a scan of OTHER
+      // would otherwise qualify an install of PLATFORM.
+      const { registryMocked } = multiArchRegistry(INDEX, { platformHeader: OTHER });
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result).toStrictEqual({
+        version: 2,
+        digest: OTHER,
+        indexDigest: INDEX,
+        platformBindingMismatch: true,
+      });
+    });
+
+    test('a platform digest that disagrees with the list and an index that cannot be verified is just unverified', async () => {
+      const { registryMocked } = multiArchRegistry('latest', { platformHeader: OTHER });
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result).toStrictEqual({ version: 2, digest: OTHER, indexUnverified: true });
+    });
+
+    test('marks an unverifiable index for a legacy image config entry as well', async () => {
+      const { registryMocked } = multiArchRegistry('latest', { legacy: true });
+      await expect(registryMocked.getImageManifestDigest(imageInput())).resolves.toStrictEqual({
+        version: 1,
+        digest: PLATFORM,
+        indexUnverified: true,
+      });
     });
 
     test('a digest reference is its own list digest and costs no extra HEAD', async () => {
@@ -2306,7 +2340,7 @@ describe('getImageManifestDigest', () => {
       const hostile = listBytes(OTHER);
       const { registryMocked } = multiArchRegistry(sha256Of(hostile), { indexBytes: hostile });
       const result = await registryMocked.getImageManifestDigest(imageInput());
-      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM, indexUnverified: true });
     });
 
     test('does not trust an index that lists the approved digest under another platform', async () => {
@@ -2322,7 +2356,7 @@ describe('getImageManifestDigest', () => {
       );
       const { registryMocked } = multiArchRegistry(sha256Of(hostile), { indexBytes: hostile });
       const result = await registryMocked.getImageManifestDigest(imageInput());
-      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM, indexUnverified: true });
     });
 
     test('does not trust an index digest whose bytes do not hash to it', async () => {
@@ -2330,7 +2364,7 @@ describe('getImageManifestDigest', () => {
       // bytes are not the content that digest addresses.
       const { registryMocked } = multiArchRegistry(`sha256:${'9'.repeat(64)}`);
       const result = await registryMocked.getImageManifestDigest(imageInput());
-      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM, indexUnverified: true });
     });
 
     test('reads an index served as a typed array view', async () => {
@@ -2359,7 +2393,7 @@ describe('getImageManifestDigest', () => {
       const header = Buffer.isBuffer(indexBytes) ? sha256Of(indexBytes) : INDEX;
       const { registryMocked } = multiArchRegistry(header, { indexBytes });
       const result = await registryMocked.getImageManifestDigest(imageInput());
-      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM, indexUnverified: true });
     });
 
     test('leaves the index digest unknown when the index cannot be fetched by digest', async () => {
@@ -2367,7 +2401,7 @@ describe('getImageManifestDigest', () => {
         indexFetchError: new Error('blocked'),
       });
       const result = await registryMocked.getImageManifestDigest(imageInput());
-      expect(result).toStrictEqual({ version: 2, digest: PLATFORM });
+      expect(result).toStrictEqual({ version: 2, digest: PLATFORM, indexUnverified: true });
     });
 
     describe('when the matched entry is itself an index', () => {
@@ -2422,6 +2456,7 @@ describe('getImageManifestDigest', () => {
         const registryMocked = nestedRegistry(goodNested, nestedBytes(OTHER));
         const result = await registryMocked.getImageManifestDigest(imageInput());
         expect(result).not.toHaveProperty('indexDigest');
+        expect(result).toHaveProperty('indexUnverified', true);
       });
 
       test('does not record the index digest when the nested index lists the digest under another platform', async () => {
@@ -2462,9 +2497,9 @@ describe('getImageManifestDigest', () => {
         mediaType: v2,
         config: { digest: 'digest_x', mediaType: 'application/vnd.docker.container.image.v1+json' },
       });
-      expect(await registryMocked.getImageManifestDigest(imageInput())).not.toHaveProperty(
-        'indexDigest',
-      );
+      const result = await registryMocked.getImageManifestDigest(imageInput());
+      expect(result).not.toHaveProperty('indexDigest');
+      expect(result).not.toHaveProperty('indexUnverified');
     });
   });
 
@@ -2490,6 +2525,7 @@ describe('getImageManifestDigest', () => {
     await expect(registryMocked.getImageManifestDigest(imageInput())).resolves.toStrictEqual({
       version: 1,
       digest: 'digest_x',
+      indexUnverified: true,
     });
   });
 
@@ -2578,7 +2614,7 @@ describe('getImageManifestDigest', () => {
             )
           : undefined,
       );
-      expect(result).toStrictEqual({ version: 2, digest: 'head_digest' });
+      expect(result).toStrictEqual({ version: 2, digest: 'head_digest', indexUnverified: true });
     });
 
     test('infers an index from the body shape when there is no Content-Type', async () => {
@@ -2588,7 +2624,7 @@ describe('getImageManifestDigest', () => {
           manifests: [platformManifest('amd64', 'linux', 'digest_x', DOCKER_V2)],
         }),
       );
-      expect(result).toStrictEqual({ version: 2, digest: 'head_digest' });
+      expect(result).toStrictEqual({ version: 2, digest: 'head_digest', indexUnverified: true });
     });
 
     test('infers a docker single manifest from the body shape', async () => {
@@ -3019,7 +3055,7 @@ describe('getImageManifestDigest', () => {
     const result = await registryMocked.getImageManifestDigest(
       imageInput({ architecture: 'arm', variant: 'v7' }),
     );
-    expect(result).toStrictEqual({ version: 2, digest: 'variant-digest' });
+    expect(result).toStrictEqual({ version: 2, digest: 'variant-digest', indexUnverified: true });
   });
 
   test('should handle oci.image.config.v1+json media type', async () => {
@@ -3034,7 +3070,11 @@ describe('getImageManifestDigest', () => {
         ),
       ]);
     const result = await registryMocked.getImageManifestDigest(imageInput());
-    expect(result).toStrictEqual({ version: 1, digest: 'digest_oci_config' });
+    expect(result).toStrictEqual({
+      version: 1,
+      digest: 'digest_oci_config',
+      indexUnverified: true,
+    });
   });
 
   test('should handle no matching platform in manifest list', async () => {
@@ -3091,7 +3131,11 @@ describe('getImageManifestDigest', () => {
     const result = await registryMocked.getImageManifestDigest(
       imageInput({ architecture: 'arm', variant: 'v7' }),
     );
-    expect(result).toStrictEqual({ version: 2, digest: 'first-match-digest' });
+    expect(result).toStrictEqual({
+      version: 2,
+      digest: 'first-match-digest',
+      indexUnverified: true,
+    });
   });
 
   test('should propagate network errors from callRegistry during manifest fetch', async () => {
@@ -3256,6 +3300,7 @@ describe('getImageManifestDigest', () => {
     expect(result).toStrictEqual({
       version: 1,
       digest: 'digest_x',
+      indexUnverified: true,
       created: '2026-04-10T12:34:56.000Z',
     });
   });
@@ -3280,7 +3325,7 @@ describe('getImageManifestDigest', () => {
     });
 
     const result = await registryMocked.getImageManifestDigest(imageInput());
-    expect(result).toStrictEqual({ version: 1, digest: 'digest_x' });
+    expect(result).toStrictEqual({ version: 1, digest: 'digest_x', indexUnverified: true });
   });
 
   test('should propagate errors from head request during manifest digest resolution', async () => {
@@ -3375,7 +3420,11 @@ describe('getImageManifestDigest', () => {
     const result = await registryMocked.getImageManifestDigest(
       imageInput({ architecture: 'amd64', variant: 'v8' }),
     );
-    expect(result).toStrictEqual({ version: 2, digest: 'single-match-digest' });
+    expect(result).toStrictEqual({
+      version: 2,
+      digest: 'single-match-digest',
+      indexUnverified: true,
+    });
   });
 
   test('should use first match when variant is undefined and multiple matches exist', async () => {
@@ -3404,7 +3453,7 @@ describe('getImageManifestDigest', () => {
     const result = await registryMocked.getImageManifestDigest(
       imageInput({ architecture: 'arm', variant: undefined }),
     );
-    expect(result).toStrictEqual({ version: 2, digest: 'first-digest' });
+    expect(result).toStrictEqual({ version: 2, digest: 'first-digest', indexUnverified: true });
   });
 
   test('should select variant match precisely (m.platform.variant === variant)', async () => {
@@ -3443,7 +3492,11 @@ describe('getImageManifestDigest', () => {
       imageInput({ architecture: 'arm', variant: 'v7' }),
     );
     // Must select v7's digest, not v6 or v8
-    expect(result).toStrictEqual({ version: 2, digest: 'exact-variant-digest' });
+    expect(result).toStrictEqual({
+      version: 2,
+      digest: 'exact-variant-digest',
+      indexUnverified: true,
+    });
     // The HEAD request must have been called with digest_v7
     const headCall = (registryMocked.callRegistry as ReturnType<typeof vi.fn>).mock.calls.find(
       (c) => c[0].method === 'head',
@@ -3479,7 +3532,11 @@ describe('getImageManifestDigest', () => {
     const result = await registryMocked.getImageManifestDigest(
       imageInput({ architecture: 'arm', variant: 'v9' }),
     );
-    expect(result).toStrictEqual({ version: 2, digest: 'fallback-digest' });
+    expect(result).toStrictEqual({
+      version: 2,
+      digest: 'fallback-digest',
+      indexUnverified: true,
+    });
     const headCall = (registryMocked.callRegistry as ReturnType<typeof vi.fn>).mock.calls.find(
       (c) => c[0].method === 'head',
     );
@@ -3525,7 +3582,11 @@ describe('getImageManifestDigest', () => {
     const result = await registryMocked.getImageManifestDigest(
       imageInput({ architecture: 'arm', variant: undefined }),
     );
-    expect(result).toStrictEqual({ version: 2, digest: 'first-has-variant-digest' });
+    expect(result).toStrictEqual({
+      version: 2,
+      digest: 'first-has-variant-digest',
+      indexUnverified: true,
+    });
     const headCall = (registryMocked.callRegistry as ReturnType<typeof vi.fn>).mock.calls.find(
       (c) => c[0].method === 'head',
     );
@@ -3552,7 +3613,11 @@ describe('getImageManifestDigest', () => {
       ),
     );
     const result = await registryMocked.getImageManifestDigest(imageInput());
-    expect(result).toStrictEqual({ version: 2, digest: 'oci-index-digest' });
+    expect(result).toStrictEqual({
+      version: 2,
+      digest: 'oci-index-digest',
+      indexUnverified: true,
+    });
   });
 
   test('should handle schemaVersion 2 single manifest (isSingleManifest OCI type)', async () => {
@@ -3651,6 +3716,7 @@ describe('getImageManifestDigest', () => {
     expect(result).toStrictEqual({
       version: 1,
       digest: 'sha256:legacy-digest',
+      indexUnverified: true,
       created: '2026-01-15T10:30:00.000Z',
     });
     // The debug log should contain the digest
@@ -3973,7 +4039,11 @@ describe('getImageManifestDigest', () => {
     });
 
     const result = await registryMocked.getImageManifestDigest(imageInput());
-    expect(result).toStrictEqual({ version: 2, digest: 'sha256:real-image-manifest' });
+    expect(result).toStrictEqual({
+      version: 2,
+      digest: 'sha256:real-image-manifest',
+      indexUnverified: true,
+    });
     // Confirm the HEAD request resolved the real manifest, not the attestation
     const headCall = (registryMocked.callRegistry as ReturnType<typeof vi.fn>).mock.calls.find(
       (c) => c[0].method === 'head',
@@ -4019,7 +4089,11 @@ describe('getImageManifestDigest', () => {
     );
 
     const result = await registryMocked.getImageManifestDigest(imageInput());
-    expect(result).toStrictEqual({ version: 2, digest: 'sha256:valid-head-digest' });
+    expect(result).toStrictEqual({
+      version: 2,
+      digest: 'sha256:valid-head-digest',
+      indexUnverified: true,
+    });
     const headCall = (registryMocked.callRegistry as ReturnType<typeof vi.fn>).mock.calls.find(
       (c) => c[0].method === 'head',
     );
@@ -4077,7 +4151,11 @@ describe('getImageManifestDigest', () => {
     });
 
     const result = await registryMocked.getImageManifestDigest(imageInput());
-    expect(result).toStrictEqual({ version: 2, digest: 'sha256:goauthentik-manifest' });
+    expect(result).toStrictEqual({
+      version: 2,
+      digest: 'sha256:goauthentik-manifest',
+      indexUnverified: true,
+    });
   });
 });
 
@@ -4106,6 +4184,7 @@ describe('getImageManifestDigest logging', () => {
     ).resolves.toStrictEqual({
       version: 2,
       digest: 'sha256:resolved',
+      indexUnverified: true,
     });
 
     expect(rootDebugSpy).not.toHaveBeenCalled();
