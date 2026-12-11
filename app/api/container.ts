@@ -10,6 +10,7 @@ import { sanitizeLogParam } from '../log/sanitize.js';
 import { fullName } from '../model/container.js';
 import * as registry from '../registry/index.js';
 import { createConfiguredSbomStorage } from '../security/configured-sbom-storage.js';
+import { createLocalImageSourceResolver } from '../security/local-image.js';
 import {
   generateImageSbom,
   SECURITY_SBOM_FORMATS,
@@ -218,6 +219,10 @@ const containerStatsCollector = createContainerStatsCollector({
   getWatchers: getRegisteredWatchers,
 });
 
+const resolveLocalImageSource = createLocalImageSourceResolver({
+  getWatchers: getRegisteredWatchers,
+});
+
 const securityHandlers = createSecurityHandlers({
   storeContainer,
   getSecurityConfiguration,
@@ -229,6 +234,7 @@ const securityHandlers = createSecurityHandlers({
   generateImageSbom,
   scanImageForVulnerabilities,
   verifyImageSignature,
+  resolveLocalImageSource,
   emitSecurityAlert,
   emitSecurityScanCycleComplete,
   fullName,
@@ -252,6 +258,7 @@ const bulkSecurityHandlers = createBulkSecurityHandlers({
   },
   getSecurityConfiguration,
   scanImageForVulnerabilities,
+  resolveLocalImageSource,
   emitSecurityAlert,
   emitSecurityScanCycleComplete,
   fullName,

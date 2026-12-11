@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-const { mockGetState, mockSuggestTag } = vi.hoisted(() => ({
+const { mockGetState, mockSuggestTag, mockDnsLookup } = vi.hoisted(() => ({
   mockGetState: vi.fn(),
   mockSuggestTag: vi.fn(),
+  mockDnsLookup: vi.fn(),
 }));
+
+vi.mock('node:dns/promises', () => ({ lookup: mockDnsLookup }));
 
 vi.mock('../../../registry/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../registry/index.js')>();
@@ -95,7 +98,9 @@ describe('probeManifestDigest', () => {
   test('is true while the registry serves the digest, asked of the lookup image', async () => {
     const getImageManifestDigest = vi.fn().mockResolvedValue({ digest: 'sha256:old' });
     mockGetState.mockReturnValue({
-      registry: { hub: { normalizeImage: identityNormalizeImage, getImageManifestDigest } },
+      registry: {
+        hub: { match: () => true, normalizeImage: identityNormalizeImage, getImageManifestDigest },
+      },
     });
 
     await expect(probeManifestDigest(container(), 'sha256:old')).resolves.toBe(true);
@@ -114,7 +119,9 @@ describe('probeManifestDigest', () => {
         Object.assign(new Error('manifest unknown'), { response: { status: 404 } }),
       );
     mockGetState.mockReturnValue({
-      registry: { hub: { normalizeImage: identityNormalizeImage, getImageManifestDigest } },
+      registry: {
+        hub: { match: () => true, normalizeImage: identityNormalizeImage, getImageManifestDigest },
+      },
     });
 
     await expect(probeManifestDigest(container(), 'sha256:old')).resolves.toBe(false);
@@ -127,7 +134,9 @@ describe('probeManifestDigest', () => {
   ])('rejects on %s instead of reading it as a dropped manifest', async (_label, error) => {
     const getImageManifestDigest = vi.fn().mockRejectedValue(error);
     mockGetState.mockReturnValue({
-      registry: { hub: { normalizeImage: identityNormalizeImage, getImageManifestDigest } },
+      registry: {
+        hub: { match: () => true, normalizeImage: identityNormalizeImage, getImageManifestDigest },
+      },
     });
 
     await expect(probeManifestDigest(container(), 'sha256:old')).rejects.toBe(error);
@@ -145,6 +154,7 @@ describe('image-comparison', () => {
     vi.clearAllMocks();
     clearReleaseProofCache();
     mockSuggestTag.mockReturnValue(null);
+    mockDnsLookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
   });
 
   test('retains the remote candidate version separately from the installed alias version', async () => {
@@ -158,6 +168,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest', '2026.8.2']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -205,6 +216,7 @@ describe('image-comparison', () => {
       } as never);
     Object.assign(instance, {
       getTags: vi.fn().mockResolvedValue(['latest']),
+      match: () => true,
       normalizeImage: identityNormalizeImage,
     });
     mockGetState.mockReturnValue({ registry: { hub: instance } });
@@ -235,6 +247,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest']),
           getImageManifestDigest: lookup,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -288,6 +301,7 @@ describe('image-comparison', () => {
           hub: {
             getTags: vi.fn().mockResolvedValue([tag, ...tags]),
             getImageManifestDigest: lookup,
+            match: () => true,
             normalizeImage: identityNormalizeImage,
           },
         },
@@ -310,6 +324,7 @@ describe('image-comparison', () => {
       registry: {
         hub: {
           getTags: vi.fn().mockResolvedValue(['2.0.0', '2.0.1', '2.0.2', '2.0.3', '2.0.4']),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -334,6 +349,7 @@ describe('image-comparison', () => {
       registry: {
         hub: {
           getTags: vi.fn().mockResolvedValue(['5.01.4', '5.1.5']),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -359,6 +375,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['9', '9.0.0', '9.0.1', '10.0.0', '10.0.1']),
           getImageManifestDigest: lookup,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -408,6 +425,7 @@ describe('image-comparison', () => {
           hub: {
             getTags: vi.fn().mockResolvedValue([tag, ...tags]),
             getImageManifestDigest: lookup,
+            match: () => true,
             normalizeImage: identityNormalizeImage,
           },
         },
@@ -449,6 +467,7 @@ describe('image-comparison', () => {
               'v2.0.14',
             ]),
           getImageManifestDigest: lookup,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -488,6 +507,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['2', '2.0.0', '2.0.1']),
           getImageManifestDigest: lookup,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -521,6 +541,7 @@ describe('image-comparison', () => {
               'release-2.0.3',
             ]),
           getImageManifestDigest: lookup,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -566,6 +587,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['2', '2.0.0']),
           getImageManifestDigest: lookup,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -593,6 +615,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['9', 'V9.0.0', 'V9.0.1', 'V9.0.2', 'V9.0.3']),
           getImageManifestDigest: lookup,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -621,6 +644,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['9', '9.0.0', '9.0.1', '9.0.2', 'v9.0.2']),
           getImageManifestDigest: lookup,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -658,6 +682,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest', aliases[0], ...aliases, '9.0.8']),
           getImageManifestDigest: lookup,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -685,6 +710,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -705,6 +731,7 @@ describe('image-comparison', () => {
           hub: {
             getTags: vi.fn().mockResolvedValue(['latest', 'stable']),
             getImageManifestDigest,
+            match: () => true,
             normalizeImage: identityNormalizeImage,
           },
         },
@@ -754,6 +781,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest', 'stable']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -772,6 +800,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest', 'stable']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -800,6 +829,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['alpha', 'beta']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -818,6 +848,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['16-alpine', '16.1-alpine', '17-alpine']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -840,6 +871,7 @@ describe('image-comparison', () => {
         hub: {
           getTags,
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -863,6 +895,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['1.1.0']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt: vi.fn().mockResolvedValue(publishedAt),
           publishedAtIsPushDate: true,
@@ -891,6 +924,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['1.1.0']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt: vi.fn().mockResolvedValue(publishedAt),
           publishedAtIsPushDate: false,
@@ -919,6 +953,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['1.1.0']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt: vi.fn().mockResolvedValue(publishedAt),
         },
@@ -981,6 +1016,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -1007,6 +1043,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -1036,6 +1073,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt,
           publishedAtIsPushDate: true,
@@ -1060,6 +1098,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt: vi.fn().mockResolvedValue(publishedAt),
           publishedAtIsPushDate: false,
@@ -1080,6 +1119,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt: vi.fn().mockRejectedValue(new Error('registry timeout')),
           publishedAtIsPushDate: true,
@@ -1102,6 +1142,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt: vi.fn().mockRejectedValue(new Error('timeout')),
         },
@@ -1123,6 +1164,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt: vi.fn().mockResolvedValue(null),
           publishedAtIsPushDate: true,
@@ -1144,6 +1186,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest', 'stable']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt: vi.fn().mockResolvedValue('2026-05-01T12:00:00.000Z'),
           publishedAtIsPushDate: true,
@@ -1170,6 +1213,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['stable', 'edge']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -1196,6 +1240,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['latest']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -1231,6 +1276,7 @@ describe('image-comparison', () => {
           hub: {
             getTags: vi.fn().mockResolvedValue(['16-alpine']),
             getImageManifestDigest,
+            match: () => true,
             normalizeImage: identityNormalizeImage,
           },
         },
@@ -1501,6 +1547,7 @@ describe('image-comparison', () => {
           hub: {
             getTags: vi.fn().mockResolvedValue(['16.1.0', '16.2.0']),
             getImageManifestDigest,
+            match: () => true,
             normalizeImage: identityNormalizeImage,
           },
         },
@@ -1610,6 +1657,7 @@ describe('image-comparison', () => {
           hub: {
             getTags: vi.fn().mockResolvedValue(['1.0.0', '1.1.0', '2.0.0']),
             getImageManifestDigest,
+            match: () => true,
             normalizeImage: identityNormalizeImage,
           },
         },
@@ -1639,6 +1687,7 @@ describe('image-comparison', () => {
           hub: {
             getTags: vi.fn().mockResolvedValue(['1.0.0', '1.1.0', '2.0.0']),
             getImageManifestDigest,
+            match: () => true,
             normalizeImage: identityNormalizeImage,
           },
         },
@@ -1667,6 +1716,7 @@ describe('image-comparison', () => {
           hub: {
             getTags: vi.fn().mockResolvedValue(['latest']),
             getImageManifestDigest,
+            match: () => true,
             normalizeImage: identityNormalizeImage,
           },
         },
@@ -1684,6 +1734,7 @@ describe('image-comparison', () => {
           hub: {
             getTags: vi.fn().mockRejectedValue(new Error('tag listing failed')),
             getImageManifestDigest: createManifestLookup(),
+            match: () => true,
             normalizeImage: identityNormalizeImage,
           },
         },
@@ -1709,6 +1760,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['1.2.3', '1.2.4', '2.0.0']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -1735,6 +1787,7 @@ describe('image-comparison', () => {
         hub: {
           getTags,
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -1767,6 +1820,7 @@ describe('image-comparison', () => {
         hub: {
           getTags,
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -1798,6 +1852,7 @@ describe('image-comparison', () => {
         hub: {
           getTags,
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -1831,6 +1886,7 @@ describe('image-comparison', () => {
         hub: {
           getTags,
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -1857,6 +1913,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['1.2.3', '1.2.4', '2.0.0']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -1885,6 +1942,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['1.2.3', '1.2.4', '2.0.0']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -1915,6 +1973,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['1.2.3', '1.2.4', '2.0.0']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -1947,6 +2006,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['1.0.0', '1.1.0', '2.0.0']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -1981,6 +2041,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['2026.7.1', '2026.8.0.dev202607050315']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -2016,6 +2077,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['168', '1.43.3']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -2047,6 +2109,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['168', '1.43.3']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -2078,6 +2141,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['168', '1.43.3']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -2099,6 +2163,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['9', '10']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: identityNormalizeImage,
         },
       },
@@ -2117,6 +2182,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue([]),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt,
           publishedAtIsPushDate: true,
@@ -2146,6 +2212,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['1.1.0']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt: vi.fn().mockResolvedValue(null),
           publishedAtIsPushDate: true,
@@ -2173,6 +2240,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['1.1.0']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt: vi.fn().mockRejectedValue(new Error('API error')),
         },
@@ -2200,6 +2268,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['1.1.0']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt: vi.fn().mockRejectedValue(new Error('401 Unauthorized')),
         },
@@ -2227,6 +2296,7 @@ describe('image-comparison', () => {
         hub: {
           getTags: vi.fn().mockResolvedValue(['1.1.0']),
           getImageManifestDigest: createManifestLookup(),
+          match: () => true,
           normalizeImage: identityNormalizeImage,
           getImagePublishedAt: vi.fn().mockRejectedValue(new Error('timeout')),
         },
@@ -2566,6 +2636,7 @@ describe('image-comparison', () => {
               created: '2026-04-01T00:00:00.000Z',
               version: 2,
             }),
+            match: () => true,
             normalizeImage: identityNormalizeImage,
           },
         },
@@ -2733,7 +2804,12 @@ describe('image-comparison', () => {
       const getTags = vi.fn().mockResolvedValue(tags);
       mockGetState.mockReturnValue({
         registry: {
-          hub: { getTags, getImageManifestDigest: lookup, normalizeImage: identityNormalizeImage },
+          hub: {
+            match: () => true,
+            getTags,
+            getImageManifestDigest: lookup,
+            normalizeImage: identityNormalizeImage,
+          },
         },
       });
       const current = createFloatingAliasContainer({

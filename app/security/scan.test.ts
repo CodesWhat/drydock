@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { vi } from 'vitest';
 import { ddEnvVars } from '../configuration/index.js';
 import { createScannerAssetManager } from './assets.js';
+import { LocalImageUnsupportedError } from './local-image-source.js';
 
 const mockGetSecurityConfiguration = vi.hoisted(() => vi.fn());
 const mockLogInfo = vi.hoisted(() => vi.fn());
@@ -112,6 +114,7 @@ import {
   DIGEST_SCAN_CACHE_MAX_ENTRIES,
   generateImageSbom,
   getDigestScanCacheSize,
+  SharedLocalImage,
   scanImageForVulnerabilities,
   scanImageWithDedup,
   toPositiveInteger,
@@ -5284,6 +5287,661 @@ describe('scan decisions pinned by mutation testing', () => {
       releases[1]();
       await expect(replacement).resolves.toMatchObject({ fromCache: false });
       await expect(joiner).resolves.toMatchObject({ fromCache: false });
+    });
+  });
+});
+
+describe('locally built images', () => {
+  // Built from parts so the fixtures never look like a real digest.
+  const imageId = ['sha256', '1'.repeat(64)].join(':');
+  const image = `app1@${imageId}`;
+  const auth = { username: 'registry-user', password: 'registry-secret' };
+
+  function createLocalImage(chunks: string[] = ['docker-', 'save-', 'bytes']) {
+    return {
+      imageId,
+      exportImage: vi.fn(async () => Readable.from(chunks.map((chunk) => Buffer.from(chunk)))),
+    };
+  }
+
+  function useLocalConfiguration(overrides: Record<string, unknown> = {}) {
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...createEnabledConfiguration(),
+      ...overrides,
+    });
+  }
+
+  type SeenCommand = {
+    command: string;
+    args: string[];
+    env: NodeJS.ProcessEnv;
+    archivePath: string;
+    archiveContent: string | undefined;
+  };
+
+  function stubScanner(stdout: string) {
+    const seen: SeenCommand[] = [];
+    childProcessControl.execFileImpl = (command, args, options, callback) => {
+      const commandArgs = args as string[];
+      const source = commandArgs.find((argument) => argument.startsWith('docker-archive:'));
+      const inputIndex = commandArgs.indexOf('--input');
+      const archivePath =
+        inputIndex >= 0
+          ? commandArgs[inputIndex + 1]
+          : (source ?? '').slice('docker-archive:'.length);
+      const archiveExists = fs.existsSync(archivePath);
+      seen.push({
+        command: command as string,
+        args: commandArgs,
+        env: (options as { env: NodeJS.ProcessEnv }).env,
+        archivePath,
+        archiveContent: archiveExists ? fs.readFileSync(archivePath, 'utf8') : undefined,
+      });
+      (callback as (error: null, out: string, err: string) => void)(null, stdout, '');
+      return { exitCode: 0 };
+    };
+    return seen;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('Trivy scans an exported archive with --input and ignores registry settings', async () => {
+    const trivy = createEnabledConfiguration().trivy;
+    useLocalConfiguration({ trivy: { ...trivy, imageSrc: 'remote' } });
+    const seen = stubScanner(JSON.stringify({ Results: [] }));
+    const localImage = createLocalImage();
+
+    const result = await scanImageForVulnerabilities({
+      image,
+      localImage,
+      auth,
+      platform: 'linux/arm64',
+    });
+
+    expect(result).toMatchObject({ status: 'passed', scannedRef: image });
+    expect(localImage.exportImage).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveLength(1);
+    const { args, env, archivePath, archiveContent } = seen[0];
+    expect(args.slice(-2)).toEqual(['--input', archivePath]);
+    expect(args).not.toContain(image);
+    expect(args).not.toContain('--image-src');
+    expect(args).not.toContain('--platform');
+    expect(env.TRIVY_USERNAME).toBeUndefined();
+    expect(env.TRIVY_PASSWORD).toBeUndefined();
+    expect(archiveContent).toBe('docker-save-bytes');
+  });
+
+  test('Grype scans a docker-archive source and gets no registry credentials', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const seen = stubScanner(JSON.stringify({ matches: [] }));
+
+    const result = await scanImageForVulnerabilities({
+      image,
+      localImage: createLocalImage(),
+      auth,
+    });
+
+    expect(result.status).toBe('passed');
+    const { command, args, env, archivePath, archiveContent } = seen[0];
+    expect(command).toBe('grype');
+    expect(args).toEqual(['--output', 'json', `docker-archive:${archivePath}`]);
+    expect(env.SYFT_REGISTRY_AUTH_USERNAME).toBeUndefined();
+    expect(env.SYFT_REGISTRY_AUTH_PASSWORD).toBeUndefined();
+    expect(archiveContent).toBe('docker-save-bytes');
+  });
+
+  test('Syft generates the SBOM from a docker-archive source', async () => {
+    useLocalConfiguration({ sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' } });
+    const seen = stubScanner(JSON.stringify({ spdxVersion: 'SPDX-2.3' }));
+
+    const result = await generateImageSbom({
+      image,
+      localImage: createLocalImage(),
+      auth,
+      platform: 'linux/arm64',
+    });
+
+    expect(result.status).toBe('generated');
+    const { command, args, env, archivePath } = seen[0];
+    expect(command).toBe('syft');
+    expect(args).toEqual([`docker-archive:${archivePath}`, '--output', 'spdx-json']);
+    expect(env.SYFT_REGISTRY_AUTH_PASSWORD).toBeUndefined();
+  });
+
+  test('Trivy generates the SBOM from the archive too', async () => {
+    useLocalConfiguration({
+      sbom: { enabled: true, formats: ['cyclonedx-json'], generator: 'trivy' },
+    });
+    const seen = stubScanner(JSON.stringify({ bomFormat: 'CycloneDX' }));
+
+    const result = await generateImageSbom({ image, localImage: createLocalImage() });
+
+    expect(result.status).toBe('generated');
+    expect(seen[0].args.slice(-2)).toEqual(['--input', seen[0].archivePath]);
+  });
+
+  test('one export serves every provider and every SBOM format of a call', async () => {
+    useLocalConfiguration({
+      scanner: 'both',
+      sbom: { enabled: true, formats: ['spdx-json', 'cyclonedx-json'], generator: 'syft' },
+    });
+    const seen = stubScanner(JSON.stringify({ Results: [], matches: [], spdxVersion: 'x' }));
+    const scanSource = createLocalImage();
+    const sbomSource = createLocalImage();
+
+    await scanImageForVulnerabilities({ image, localImage: scanSource });
+    await generateImageSbom({ image, localImage: sbomSource });
+
+    expect(scanSource.exportImage).toHaveBeenCalledTimes(1);
+    expect(sbomSource.exportImage).toHaveBeenCalledTimes(1);
+    expect(seen.map((entry) => entry.command).sort()).toEqual(['grype', 'syft', 'syft', 'trivy']);
+    const scanArchives = new Set(seen.slice(0, 2).map((entry) => entry.archivePath));
+    expect(scanArchives.size).toBe(1);
+  });
+
+  test('deletes the exported archive and its directory after a successful scan', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const seen = stubScanner(JSON.stringify({ matches: [] }));
+
+    await scanImageForVulnerabilities({ image, localImage: createLocalImage() });
+
+    expect(seen[0].archiveContent).toBeDefined();
+    expect(fs.existsSync(path.dirname(seen[0].archivePath))).toBe(false);
+  });
+
+  test('deletes the exported archive when the scanner fails', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    let archivePath = '';
+    childProcessControl.execFileImpl = (_command, args, _options, callback) => {
+      archivePath = (args as string[]).at(-1)?.slice('docker-archive:'.length) ?? '';
+      (callback as (error: Error, out: string, err: string) => void)(
+        Object.assign(new Error('failed'), { code: 1 }),
+        '',
+        'scanner exploded',
+      );
+      return { exitCode: 1 };
+    };
+
+    const result = await scanImageForVulnerabilities({ image, localImage: createLocalImage() });
+
+    expect(result.status).toBe('error');
+    expect(result.error).toContain('scanner exploded');
+    expect(archivePath).not.toBe('');
+    expect(fs.existsSync(path.dirname(archivePath))).toBe(false);
+  });
+
+  test('deletes the partial archive and reports the failure when the export stream breaks', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const execFileMock = vi.fn();
+    childProcessControl.execFileImpl = execFileMock;
+    const mkdtempSpy = vi.spyOn(fs.promises, 'mkdtemp');
+    const localImage = {
+      imageId,
+      exportImage: vi.fn(async () =>
+        Readable.from(
+          (async function* () {
+            yield Buffer.from('partial');
+            throw new Error('engine connection reset');
+          })(),
+        ),
+      ),
+    };
+
+    const result = await scanImageForVulnerabilities({ image, localImage });
+
+    expect(result.status).toBe('error');
+    expect(result.error).toBe(
+      `Could not export locally built image ${image} from the Docker engine (engine connection reset).`,
+    );
+    expect(execFileMock).not.toHaveBeenCalled();
+    const directory = (await mkdtempSpy.mock.results[0].value) as string;
+    expect(fs.existsSync(directory)).toBe(false);
+    mkdtempSpy.mockRestore();
+  });
+
+  test('reports a temporary directory that cannot be created, before touching the engine', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const mkdtempSpy = vi
+      .spyOn(fs.promises, 'mkdtemp')
+      .mockRejectedValueOnce(new Error('EACCES: permission denied'));
+    const localImage = createLocalImage();
+
+    const result = await scanImageForVulnerabilities({ image, localImage });
+
+    expect(result.error).toContain('EACCES: permission denied');
+    expect(localImage.exportImage).not.toHaveBeenCalled();
+    mkdtempSpy.mockRestore();
+  });
+
+  test('reports an engine that returns an empty archive', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+
+    const result = await scanImageForVulnerabilities({
+      image,
+      localImage: createLocalImage([]),
+    });
+
+    expect(result.error).toContain('the engine returned an empty image archive');
+  });
+
+  test('names the full disk when the archive cannot be written', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const localImage = {
+      imageId,
+      exportImage: vi.fn(async () => {
+        throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+      }),
+    };
+
+    const result = await scanImageForVulnerabilities({ image, localImage });
+
+    expect(result.error).toContain('no space left on device');
+    expect(result.error).toContain(`${os.tmpdir()} is full`);
+  });
+
+  test('shows an unsupported image message as is, without a registry attempt', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const execFileMock = vi.fn();
+    childProcessControl.execFileImpl = execFileMock;
+    const message =
+      'Container app1 runs a locally built image on agent "edge", which has no registry copy.';
+    const localImage = {
+      imageId,
+      exportImage: vi.fn(async () => {
+        throw new LocalImageUnsupportedError(message);
+      }),
+    };
+
+    const scanResult = await scanImageForVulnerabilities({ image, localImage });
+    const sbomResult = await generateImageSbom({ image, localImage });
+
+    expect(scanResult).toMatchObject({ status: 'error', error: message });
+    expect(sbomResult).toMatchObject({ status: 'error', error: message });
+    expect(execFileMock).not.toHaveBeenCalled();
+  });
+
+  test('a cancelled scan rejects with the abort reason and removes the archive directory', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const controller = new AbortController();
+    const abortError = Object.assign(new Error('scan cancelled'), { name: 'AbortError' });
+    const mkdtempSpy = vi.spyOn(fs.promises, 'mkdtemp');
+    const localImage = {
+      imageId,
+      exportImage: vi.fn(async () => {
+        controller.abort(abortError);
+        return Readable.from([Buffer.from('bytes')]);
+      }),
+    };
+
+    await expect(
+      scanImageForVulnerabilities({ image, localImage, signal: controller.signal }),
+    ).rejects.toBe(abortError);
+
+    const directory = (await mkdtempSpy.mock.results[0].value) as string;
+    expect(fs.existsSync(directory)).toBe(false);
+    mkdtempSpy.mockRestore();
+  });
+
+  test('a cancelled SBOM export rejects with the abort reason instead of an error result', async () => {
+    useLocalConfiguration({ sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' } });
+    const controller = new AbortController();
+    const abortError = Object.assign(new Error('sbom cancelled'), { name: 'AbortError' });
+    const localImage = {
+      imageId,
+      exportImage: vi.fn(async () => {
+        controller.abort(abortError);
+        return Readable.from([Buffer.from('bytes')]);
+      }),
+    };
+
+    await expect(generateImageSbom({ image, localImage, signal: controller.signal })).rejects.toBe(
+      abortError,
+    );
+  });
+
+  test('a scan cancelled while the engine stream is idle destroys it and cleans up', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const controller = new AbortController();
+    const abortError = Object.assign(new Error('scan cancelled'), { name: 'AbortError' });
+    const idle = new Readable({ read() {} });
+    const mkdtempSpy = vi.spyOn(fs.promises, 'mkdtemp');
+    const localImage = { imageId, exportImage: vi.fn(async () => idle) };
+
+    const scan = scanImageForVulnerabilities({ image, localImage, signal: controller.signal });
+    await vi.waitFor(() => expect(localImage.exportImage).toHaveBeenCalled());
+    await new Promise((resolve) => setImmediate(resolve));
+    controller.abort(abortError);
+
+    await expect(scan).rejects.toBe(abortError);
+    expect(idle.destroyed).toBe(true);
+    const directory = (await mkdtempSpy.mock.results[0].value) as string;
+    expect(fs.existsSync(directory)).toBe(false);
+    mkdtempSpy.mockRestore();
+  });
+
+  test('a file that cannot be opened is reported before the engine export is requested', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const controller = new AbortController();
+    const addListener = vi.spyOn(controller.signal, 'addEventListener');
+    const mkdtempSpy = vi.spyOn(fs.promises, 'mkdtemp');
+    const openSpy = vi
+      .spyOn(fs.promises, 'open')
+      .mockRejectedValueOnce(Object.assign(new Error('too many open files'), { code: 'EMFILE' }));
+    const localImage = createLocalImage();
+
+    const result = await scanImageForVulnerabilities({
+      image,
+      localImage,
+      signal: controller.signal,
+    });
+
+    expect(result.status).toBe('error');
+    expect(result.error).toContain('too many open files');
+    expect(localImage.exportImage).not.toHaveBeenCalled();
+    expect(addListener).not.toHaveBeenCalledWith('abort', expect.anything(), expect.anything());
+    const directory = (await mkdtempSpy.mock.results[0].value) as string;
+    expect(fs.existsSync(directory)).toBe(false);
+    openSpy.mockRestore();
+    mkdtempSpy.mockRestore();
+  });
+
+  test('a full disk mid-stream destroys the engine stream, drops the listener and cleans up', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const controller = new AbortController();
+    const removeListener = vi.spyOn(controller.signal, 'removeEventListener');
+    const mkdtempSpy = vi.spyOn(fs.promises, 'mkdtemp');
+    const realOpen = fs.promises.open.bind(fs.promises);
+    const openSpy = vi.spyOn(fs.promises, 'open').mockImplementationOnce(async (...args) => {
+      const handle = await (realOpen as (...a: unknown[]) => Promise<fs.promises.FileHandle>)(
+        ...args,
+      );
+      vi.spyOn(handle, 'appendFile').mockRejectedValue(
+        Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }),
+      );
+      return handle;
+    });
+    const engineStream = new Readable({ read() {} });
+    engineStream.push(Buffer.from('first-chunk'));
+    const localImage = { imageId, exportImage: vi.fn(async () => engineStream) };
+
+    const result = await scanImageForVulnerabilities({
+      image,
+      localImage,
+      signal: controller.signal,
+    });
+
+    expect(result.error).toContain('no space left on device');
+    expect(result.error).toContain(`${os.tmpdir()} is full`);
+    expect(engineStream.destroyed).toBe(true);
+    expect(removeListener).toHaveBeenCalledWith('abort', expect.any(Function));
+    const directory = (await mkdtempSpy.mock.results[0].value) as string;
+    expect(fs.existsSync(directory)).toBe(false);
+    openSpy.mockRestore();
+    mkdtempSpy.mockRestore();
+  });
+
+  test('an export that fails before it returns a stream leaves nothing behind', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const controller = new AbortController();
+    const mkdtempSpy = vi.spyOn(fs.promises, 'mkdtemp');
+    const localImage = {
+      imageId,
+      exportImage: vi.fn(async () => {
+        throw new Error('engine refused');
+      }),
+    };
+
+    const result = await scanImageForVulnerabilities({
+      image,
+      localImage,
+      signal: controller.signal,
+    });
+
+    expect(result.error).toContain('engine refused');
+    const directory = (await mkdtempSpy.mock.results[0].value) as string;
+    expect(fs.existsSync(directory)).toBe(false);
+    mkdtempSpy.mockRestore();
+  });
+
+  describe('a shared export', () => {
+    test('serves the scan of both providers and the SBOM of one click with a single export', async () => {
+      useLocalConfiguration({
+        scanner: 'both',
+        sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' },
+      });
+      const seen = stubScanner(JSON.stringify({ Results: [], matches: [], spdxVersion: 'x' }));
+      const localImage = createLocalImage();
+      const shared = new SharedLocalImage(localImage);
+
+      await scanImageForVulnerabilities({ image, localImage: shared });
+      await generateImageSbom({ image, localImage: shared });
+
+      expect(localImage.exportImage).toHaveBeenCalledTimes(1);
+      expect(seen.map((entry) => entry.command).sort()).toEqual(['grype', 'syft', 'trivy']);
+      expect(new Set(seen.map((entry) => entry.archivePath)).size).toBe(1);
+      expect(seen.every((entry) => entry.archiveContent === 'docker-save-bytes')).toBe(true);
+      expect(fs.existsSync(seen[0].archivePath)).toBe(true);
+
+      await shared.release();
+
+      expect(fs.existsSync(path.dirname(seen[0].archivePath))).toBe(false);
+    });
+
+    test('keeps the image id of its source and delegates a plain export to it', async () => {
+      const localImage = createLocalImage();
+      const shared = new SharedLocalImage(localImage);
+
+      expect(shared.imageId).toBe(imageId);
+      await shared.exportImage();
+
+      expect(localImage.exportImage).toHaveBeenCalledTimes(1);
+    });
+
+    test('exports nothing when no scan used it, and releasing twice is harmless', async () => {
+      const localImage = createLocalImage();
+      const shared = new SharedLocalImage(localImage);
+
+      await shared.release();
+      await shared.release();
+
+      expect(localImage.exportImage).not.toHaveBeenCalled();
+    });
+
+    test('hands every caller the same failure without exporting again', async () => {
+      useLocalConfiguration({
+        scanner: 'grype',
+        sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' },
+      });
+      const execFileMock = vi.fn();
+      childProcessControl.execFileImpl = execFileMock;
+      const localImage = {
+        imageId,
+        exportImage: vi.fn(async () => {
+          throw new Error('engine connection reset');
+        }),
+      };
+      const shared = new SharedLocalImage(localImage);
+
+      const scanResult = await scanImageForVulnerabilities({ image, localImage: shared });
+      const sbomResult = await generateImageSbom({ image, localImage: shared });
+      await shared.release();
+
+      expect(scanResult.error).toContain('engine connection reset');
+      expect(sbomResult.error).toContain('engine connection reset');
+      expect(localImage.exportImage).toHaveBeenCalledTimes(1);
+      expect(execFileMock).not.toHaveBeenCalled();
+    });
+
+    test('a cancelled scan rejects with the abort reason and release removes the directory', async () => {
+      useLocalConfiguration({ scanner: 'grype' });
+      const controller = new AbortController();
+      const abortError = Object.assign(new Error('scan cancelled'), { name: 'AbortError' });
+      const mkdtempSpy = vi.spyOn(fs.promises, 'mkdtemp');
+      const localImage = {
+        imageId,
+        exportImage: vi.fn(async () => {
+          controller.abort(abortError);
+          return Readable.from([Buffer.from('bytes')]);
+        }),
+      };
+      const shared = new SharedLocalImage(localImage);
+
+      await expect(
+        scanImageForVulnerabilities({ image, localImage: shared, signal: controller.signal }),
+      ).rejects.toBe(abortError);
+      await shared.release();
+
+      const directory = (await mkdtempSpy.mock.results[0].value) as string;
+      expect(fs.existsSync(directory)).toBe(false);
+      mkdtempSpy.mockRestore();
+    });
+  });
+
+  test('a disabled scanner exports nothing', async () => {
+    useLocalConfiguration({ enabled: false, scanner: '' });
+    const localImage = createLocalImage();
+
+    const result = await scanImageForVulnerabilities({ image, localImage });
+
+    expect(result.status).toBe('error');
+    expect(localImage.exportImage).not.toHaveBeenCalled();
+  });
+
+  test('a registry image never touches the export and keeps its registry source and credentials', async () => {
+    useLocalConfiguration({ scanner: 'grype' });
+    const execFileMock = vi.fn((_command, _args, _options, callback) => {
+      callback(null, JSON.stringify({ matches: [] }), '');
+      return { exitCode: 0 };
+    });
+    childProcessControl.execFileImpl = execFileMock;
+
+    await scanImageForVulnerabilities({ image: 'registry.example/app:1', auth });
+
+    expect(execFileMock).toHaveBeenCalledWith(
+      'grype',
+      ['--output', 'json', 'registry:registry.example/app:1'],
+      expect.objectContaining({
+        env: expect.objectContaining({ SYFT_REGISTRY_AUTH_PASSWORD: 'registry-secret' }),
+      }),
+      expect.any(Function),
+    );
+  });
+
+  describe('in a Docker worker', () => {
+    test('Grype gets the archive copied into the scratch volume and reads it from there', async () => {
+      useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
+      let hostArchive: { hostPath: string; fileName: string } | undefined;
+      let hostContent: string | undefined;
+      mockDockerRuntime.run.mockImplementationOnce(async (invocation: { inputArchive?: never }) => {
+        hostArchive = invocation.inputArchive;
+        hostContent = fs.readFileSync((hostArchive as { hostPath: string }).hostPath, 'utf8');
+        return JSON.stringify({ matches: [] });
+      });
+
+      const result = await scanImageForVulnerabilities({
+        image,
+        localImage: createLocalImage(),
+        auth,
+      });
+
+      expect(result.status).toBe('passed');
+      expect(mockDockerRuntime.run).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'grype',
+          args: ['--output', 'json', 'docker-archive:/scratch/local-image.tar'],
+          inputArchive: {
+            hostPath: expect.stringContaining('local-image.tar'),
+            fileName: 'local-image.tar',
+          },
+          env: expect.not.objectContaining({ SYFT_REGISTRY_AUTH_PASSWORD: expect.anything() }),
+        }),
+      );
+      expect(hostContent).toBe('docker-save-bytes');
+      expect(fs.existsSync(path.dirname((hostArchive as { hostPath: string }).hostPath))).toBe(
+        false,
+      );
+    });
+
+    test('Trivy reads --input from the scratch volume', async () => {
+      useLocalConfiguration({
+        backend: 'docker',
+        trivy: { ...createEnabledConfiguration().trivy, commandExplicit: false },
+      });
+      mockDockerRuntime.run.mockResolvedValueOnce(JSON.stringify({ Results: [] }));
+
+      await scanImageForVulnerabilities({ image, localImage: createLocalImage() });
+
+      const invocation = mockDockerRuntime.run.mock.calls[0][0] as {
+        args: string[];
+        inputArchive: unknown;
+      };
+      expect(invocation.args.slice(-2)).toEqual(['--input', '/scratch/local-image.tar']);
+      expect(invocation.inputArchive).toBeDefined();
+    });
+
+    test('Syft reads the SBOM source from the scratch volume', async () => {
+      useLocalConfiguration({
+        backend: 'docker',
+        sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' },
+      });
+      mockDockerRuntime.run.mockResolvedValueOnce(JSON.stringify({ spdxVersion: 'SPDX-2.3' }));
+
+      await generateImageSbom({ image, localImage: createLocalImage() });
+
+      expect(mockDockerRuntime.run).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'syft',
+          args: ['docker-archive:/scratch/local-image.tar', '--output', 'spdx-json'],
+          inputArchive: expect.objectContaining({ fileName: 'local-image.tar' }),
+        }),
+      );
+    });
+
+    test('surfaces the worker scratch error and still removes the host archive', async () => {
+      useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
+      let hostPath = '';
+      mockDockerRuntime.run.mockImplementationOnce(
+        async (invocation: { inputArchive: { hostPath: string } }) => {
+          hostPath = invocation.inputArchive.hostPath;
+          throw new Error(
+            'Scanning a locally built image in a scanner worker needs a scratch volume to hold the exported image, and this worker has none.',
+          );
+        },
+      );
+
+      const result = await scanImageForVulnerabilities({ image, localImage: createLocalImage() });
+
+      expect(result.status).toBe('error');
+      expect(result.error).toContain('needs a scratch volume');
+      expect(result.error).not.toContain('UNAUTHORIZED');
+      expect(fs.existsSync(path.dirname(hostPath))).toBe(false);
+    });
+  });
+
+  describe('digest cache', () => {
+    test('two containers on one local image share one export and one scan', async () => {
+      useLocalConfiguration({ scanner: 'grype' });
+      const seen = stubScanner(JSON.stringify({ matches: [] }));
+      const localImage = createLocalImage();
+      const scanOptions = { image, localImage, digest: imageId };
+
+      const first = await scanImageWithDedup(scanOptions, 3_600_000);
+      const second = await scanImageWithDedup(
+        { ...scanOptions, localImage: createLocalImage() },
+        3_600_000,
+      );
+
+      expect(first.fromCache).toBe(false);
+      expect(second.fromCache).toBe(true);
+      expect(second.scanResult).toMatchObject({ imageDigest: imageId, scannedRef: image });
+      expect(localImage.exportImage).toHaveBeenCalledTimes(1);
+      expect(seen).toHaveLength(1);
     });
   });
 });

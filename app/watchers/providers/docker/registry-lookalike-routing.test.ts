@@ -31,8 +31,10 @@ vi.mock('../../../log/index.js', () => ({
   },
 }));
 
+import Acr from '../../../registries/providers/acr/Acr.js';
 import Ghcr from '../../../registries/providers/ghcr/Ghcr.js';
-import { findNewVersion, normalizeContainer } from './image-comparison.js';
+import Hub from '../../../registries/providers/hub/Hub.js';
+import { findNewVersion, normalizeContainer, probeManifestDigest } from './image-comparison.js';
 
 const OPERATOR_CREDENTIAL = 'ghp_operator_personal_access_credential';
 
@@ -95,5 +97,136 @@ describe('registry lookalike routing', () => {
 
     expect(normalized.image.registry.name).toBe('ghcr.private');
     expect(normalized.image.registry.url).toBe('https://ghcr.io/v2');
+  });
+});
+
+// A container stored with a resolved tag keeps the registry provider it was bound
+// to earlier. When the lookup label now points somewhere else (a classification
+// change between versions, or a label edit), the provider that supplies
+// credentials must be the one matched against the URL actually requested.
+describe('stored provider binding versus the current lookup label', () => {
+  const ACR_SECRET = 'acr-client-secret-value';
+  const ACR_CLIENT_ID = 'acr-client-id-value';
+  const ACR_BASIC = Buffer.from(`${ACR_CLIENT_ID}:${ACR_SECRET}`).toString('base64');
+  let acr: Acr;
+  let hub: Hub;
+
+  function createBoundContainer(lookupImage?: string) {
+    return {
+      id: 'c2',
+      name: 'bound',
+      watcher: 'docker',
+      image: {
+        id: 'sha256:def',
+        registry: {
+          name: 'acr.private',
+          url: 'https://myacr.azurecr.io/v2',
+          ...(lookupImage ? { lookupImage } : {}),
+        },
+        name: 'team/app',
+        tag: { value: '1.0.0', semver: true },
+        digest: { watch: false },
+        architecture: 'amd64',
+        os: 'linux',
+      },
+    };
+  }
+
+  function expectNoAcrCredentialsSent() {
+    const serialized = JSON.stringify(mockAxios.mock.calls);
+    expect(serialized).not.toContain(ACR_SECRET);
+    expect(serialized).not.toContain(ACR_BASIC);
+    expect(serialized).not.toContain('azurecr.io');
+    const urls = mockAxios.mock.calls.map(([request]) => String(request.url));
+    expect(urls.some((url) => new URL(url).hostname === 'registry-1.docker.io')).toBe(true);
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mockAxios.mockResolvedValue({ data: { tags: ['1.0.0'], token: 'anon' }, headers: {} });
+    acr = new Acr();
+    await acr.register('registry', 'acr', 'private', {
+      clientid: ACR_CLIENT_ID,
+      clientsecret: ACR_SECRET,
+    });
+    hub = new Hub();
+    await hub.register('registry', 'hub', 'public', {});
+  });
+
+  describe('lookup now resolves to Docker Hub', () => {
+    test('findNewVersion sends no ACR credentials', async () => {
+      mockGetState.mockReturnValue({ registry: { 'acr.private': acr, 'hub.public': hub } });
+
+      await findNewVersion(createBoundContainer('redis:7') as never, createContainerLogger());
+
+      expect(mockAxios).toHaveBeenCalled();
+      expectNoAcrCredentialsSent();
+    });
+
+    test('probeManifestDigest sends no ACR credentials', async () => {
+      mockGetState.mockReturnValue({ registry: { 'acr.private': acr, 'hub.public': hub } });
+
+      // The mocked transport serves no manifest, so the probe rejects. Only the requests matter.
+      await probeManifestDigest(
+        createBoundContainer('redis:7') as never,
+        `sha256:${'ab'.repeat(32)}`,
+      ).catch(() => undefined);
+
+      expect(mockAxios).toHaveBeenCalled();
+      expectNoAcrCredentialsSent();
+    });
+  });
+
+  describe('lookup resolves to Docker Hub but no Hub provider matches', () => {
+    test('findNewVersion sends zero requests and reports the lookup error', async () => {
+      mockGetState.mockReturnValue({ registry: { 'acr.private': acr } });
+      const logContainer = createContainerLogger();
+
+      const result = await findNewVersion(createBoundContainer('redis:7') as never, logContainer);
+
+      expect(mockAxios).not.toHaveBeenCalled();
+      expect(logContainer.error).toHaveBeenCalledWith('Unsupported registry (acr.private)');
+      expect(result.lookupError).toBe('no configured registry matches https://myacr.azurecr.io/v2');
+    });
+
+    test('probeManifestDigest sends zero requests and reports the manifest as gone', async () => {
+      mockGetState.mockReturnValue({ registry: { 'acr.private': acr } });
+
+      const present = await probeManifestDigest(
+        createBoundContainer('redis:7') as never,
+        `sha256:${'ab'.repeat(32)}`,
+      );
+
+      expect(present).toBe(false);
+      expect(mockAxios).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('an untagged ACR hostname lookup', () => {
+    test('findNewVersion still uses ACR', async () => {
+      mockGetState.mockReturnValue({ registry: { 'acr.private': acr, 'hub.public': hub } });
+
+      await findNewVersion(
+        createBoundContainer('mirror.azurecr.io') as never,
+        createContainerLogger(),
+      );
+
+      expect(mockAxios).toHaveBeenCalled();
+      const urls = mockAxios.mock.calls.map(([request]) => String(request.url));
+      expect(urls.every((url) => new URL(url).hostname === 'mirror.azurecr.io')).toBe(true);
+    });
+
+    test('probeManifestDigest still uses ACR', async () => {
+      mockGetState.mockReturnValue({ registry: { 'acr.private': acr, 'hub.public': hub } });
+
+      await probeManifestDigest(
+        createBoundContainer('mirror.azurecr.io') as never,
+        `sha256:${'ab'.repeat(32)}`,
+      ).catch(() => undefined);
+
+      expect(mockAxios).toHaveBeenCalled();
+      const urls = mockAxios.mock.calls.map(([request]) => String(request.url));
+      expect(urls.every((url) => new URL(url).hostname === 'mirror.azurecr.io')).toBe(true);
+    });
   });
 });

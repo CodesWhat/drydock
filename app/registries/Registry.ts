@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
+import { lookup as dnsLookup } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
 import axios, { type AxiosRequestConfig, type AxiosResponse, type Method } from 'axios';
 import type { ContainerImage } from '../model/container.js';
 import { getSummaryTags } from '../prometheus/registry.js';
@@ -286,6 +288,13 @@ function isRedirectError(error: unknown): boolean {
   );
 }
 
+/** The largest delay a timer (and so AbortSignal.timeout) accepts; larger values throw or misfire. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+function getRedirectDeadlineMs(): number {
+  return Math.min(getRegistryRequestTimeoutMs(), MAX_TIMER_DELAY_MS);
+}
+
 const CONFIG_BLOB_ACCEPT =
   'application/vnd.oci.image.config.v1+json, application/vnd.docker.container.image.v1+json, application/json';
 
@@ -326,15 +335,128 @@ function resolveConfigBlobRedirect(
   }
 }
 
+/**
+ * Destinations a cross-origin config blob redirect must never reach: this-network, loopback,
+ * private, CGNAT, link-local, unique-local, multicast and reserved ranges. An IPv4-mapped IPv6
+ * address is checked against the IPv4 entries by net.BlockList itself.
+ */
+const BLOCKED_REDIRECT_ADDRESSES = (() => {
+  const list = new net.BlockList();
+  for (const [network, prefix] of [
+    ['0.0.0.0', 8],
+    ['10.0.0.0', 8],
+    ['100.64.0.0', 10],
+    ['127.0.0.0', 8],
+    ['169.254.0.0', 16],
+    ['172.16.0.0', 12],
+    ['192.168.0.0', 16],
+    ['224.0.0.0', 4],
+    ['240.0.0.0', 4],
+  ] as const) {
+    list.addSubnet(network, prefix, 'ipv4');
+  }
+  list.addAddress('::', 'ipv6');
+  list.addAddress('::1', 'ipv6');
+  list.addSubnet('fc00::', 7, 'ipv6');
+  list.addSubnet('fe80::', 10, 'ipv6');
+  list.addSubnet('ff00::', 8, 'ipv6');
+  return list;
+})();
+
+const INTERNAL_HOSTNAME_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'];
+
+function isBlockedRedirectAddress(address: string): boolean {
+  return BLOCKED_REDIRECT_ADDRESSES.check(address, net.isIP(address) === 4 ? 'ipv4' : 'ipv6');
+}
+
+/**
+ * True when a cross-origin redirect target must not be requested: an IP literal in a blocked
+ * range, a name that can only be internal (localhost, single label, .local, .internal,
+ * .home.arpa), or a name that resolves to a blocked address. A failed lookup refuses too.
+ * No CDN allowlist: private registries redirect blobs to S3, GCS or CloudFront presigned URLs.
+ */
+async function isRefusedRedirectHost(hostname: string): Promise<boolean> {
+  const host = hostname
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '')
+    .toLowerCase();
+  if (net.isIP(host) !== 0) {
+    return isBlockedRedirectAddress(host);
+  }
+  if (
+    host === 'localhost' ||
+    !host.includes('.') ||
+    INTERNAL_HOSTNAME_SUFFIXES.some((suffix) => host.endsWith(suffix))
+  ) {
+    return true;
+  }
+  try {
+    const records = await dnsLookup(host, { all: true });
+    return (
+      records.length === 0 || records.some((record) => isBlockedRedirectAddress(record.address))
+    );
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Wait for `work`, but give up when `signal` aborts first. Resolves undefined at the deadline,
+ * so only use it with work that never rejects and never resolves undefined itself.
+ */
+function settleBeforeDeadline<T>(work: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  return new Promise((resolve) => {
+    const onAbort = () => resolve(undefined);
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(resolve).finally(() => {
+      signal.removeEventListener('abort', onAbort);
+    });
+  });
+}
+
+/**
+ * Socket-level DNS for a cross-origin redirect target. The pre-check in isRefusedRedirectHost
+ * resolves the name once; a second resolution at connect time could answer differently (DNS
+ * rebinding), so the connection resolves here and refuses a blocked address itself. Hostname
+ * stays on the request, so Host and SNI are untouched.
+ */
+export const checkedRedirectLookup: net.LookupFunction = (hostname, options, callback) => {
+  dnsLookup(hostname, { all: true }).then(
+    (records) => {
+      if (
+        records.length === 0 ||
+        records.some((record) => isBlockedRedirectAddress(record.address))
+      ) {
+        callback(
+          Object.assign(new Error(`${hostname} resolves to a blocked address`), {
+            code: 'ERR_BLOCKED_ADDRESS',
+          }) as NodeJS.ErrnoException,
+          '',
+          0,
+        );
+        return;
+      }
+      if (options.all) {
+        (callback as unknown as (err: null, addresses: typeof records) => void)(null, records);
+        return;
+      }
+      callback(null, records[0].address, records[0].family);
+    },
+    (error: NodeJS.ErrnoException) => callback(error, '', 0),
+  );
+};
+
 function extractConfigBlobMetadata(
   configResponse: RegistryManifestConfigResponse | undefined,
 ): Pick<RegistryManifest, 'created' | 'softwareVersion'> {
   const metadata: Pick<RegistryManifest, 'created' | 'softwareVersion'> = {};
-  if (
-    typeof configResponse?.created === 'string' &&
-    !Number.isNaN(Date.parse(configResponse.created))
-  ) {
-    metadata.created = configResponse.created;
+  if (typeof configResponse?.created === 'string') {
+    // The store validates created as an ISO date, so a parseable value in any other format
+    // (e.g. "December 1, 2026") is normalised rather than allowed to discard the watch result.
+    const createdAt = new Date(configResponse.created);
+    if (!Number.isNaN(createdAt.getTime())) {
+      metadata.created = createdAt.toISOString();
+    }
   }
   const version = configResponse?.config?.Labels?.['org.opencontainers.image.version'];
   if (typeof version === 'string') {
@@ -399,6 +521,10 @@ function handleSchemaV1(response: RegistryManifestResponse): RegistryManifest {
 // Shared keep-alive agents for default registry traffic.
 const DEFAULT_HTTP_KEEP_ALIVE_AGENT = new http.Agent({ keepAlive: true });
 const DEFAULT_HTTPS_KEEP_ALIVE_AGENT = new https.Agent({ keepAlive: true });
+// Agents for cross-origin config blob redirects that go out directly: they re-check every
+// address at connect time (see checkedRedirectLookup).
+const REDIRECT_HTTP_AGENT = new http.Agent({ keepAlive: true, lookup: checkedRedirectLookup });
+const REDIRECT_HTTPS_AGENT = new https.Agent({ keepAlive: true, lookup: checkedRedirectLookup });
 
 /**
  * Docker Registry Abstract class.
@@ -1111,7 +1237,9 @@ class Registry<
    * throws: a missing or unsafe Location, a second redirect or a failed request all leave the
    * metadata unknown. A same-origin target goes through the normal authenticated registry call.
    * A cross-origin target is requested directly, with no registry credentials, no registry TLS
-   * settings and no further redirects; the signed URL carries its own access.
+   * settings and no further redirects; the signed URL carries its own access. It is refused when
+   * it points at an internal, private, loopback or link-local destination, and bounded by one
+   * deadline covering the headers, the body and any retries.
    */
   private async followConfigBlobRedirect(
     image: ContainerImage,
@@ -1138,19 +1266,33 @@ class Registry<
     if (target === undefined) {
       return skip('missing, invalid or unsafe Location');
     }
+    // The signed URL is never logged, so only its origin and path appear below.
+    const parsed = new URL(target.url);
+    // One deadline covers the DNS pre-check, the request and its retries.
+    const deadline = target.sameOrigin ? undefined : AbortSignal.timeout(getRedirectDeadlineMs());
+    if (deadline) {
+      const refused = await settleBeforeDeadline(isRefusedRedirectHost(parsed.hostname), deadline);
+      if (refused === undefined) {
+        return skip('timed out resolving the redirect target');
+      }
+      if (refused) {
+        return skip(
+          `the redirect target ${parsed.origin}${parsed.pathname} is an internal, private, loopback or link-local destination`,
+        );
+      }
+    }
     try {
-      const configResponse = target.sameOrigin
-        ? await this.callRegistry<RegistryManifestConfigResponse>({
-            image,
-            method: 'get',
-            url: target.url,
-            headers: { Accept: CONFIG_BLOB_ACCEPT },
-          })
-        : await this.fetchConfigBlobWithoutCredentials(target.url);
+      const configResponse =
+        deadline === undefined
+          ? await this.callRegistry<RegistryManifestConfigResponse>({
+              image,
+              method: 'get',
+              url: target.url,
+              headers: { Accept: CONFIG_BLOB_ACCEPT },
+            })
+          : await this.fetchConfigBlobWithoutCredentials(target.url, deadline);
       return extractConfigBlobMetadata(configResponse);
     } catch (error: unknown) {
-      // The target URL is signed, so only its origin and path are logged.
-      const parsed = new URL(target.url);
       return skip(
         `the single redirect to ${parsed.origin}${parsed.pathname} failed: ${getErrorMessage(error)}`,
       );
@@ -1162,22 +1304,39 @@ class Registry<
    * built directly instead of through authenticate(), so no Authorization header, basic auth or
    * registry TLS agent is attached. The outbound proxy still applies (honouring NO_PROXY),
    * because the host is reached from the same network as the registry.
+   *
+   * A direct request uses agents that re-check the resolved addresses at connect time, so the
+   * name cannot rebind to an internal address after the caller's pre-check. When a proxy
+   * applies, the proxy resolves the name instead, and that pre-check is the only enforcement.
+   * `deadline` is the one signal for the whole redirect hop; it is not recreated per retry.
    */
   private async fetchConfigBlobWithoutCredentials(
     url: string,
+    deadline: AbortSignal,
   ): Promise<RegistryManifestConfigResponse> {
     await acquireToken(getBucketForUrl(url));
-    const requestOptions = this.applyOutboundProxy({
+    const timeoutMs = getRedirectDeadlineMs();
+    const proxied = this.applyOutboundProxy({
       url,
       method: 'get',
       headers: { Accept: CONFIG_BLOB_ACCEPT },
       responseType: 'json',
-      timeout: getRegistryRequestTimeoutMs(),
+      timeout: timeoutMs,
+      // axios' timeout only covers the response headers; this signal also ends a body that
+      // drips forever, and it is shared with the DNS pre-check and retries.
+      signal: deadline,
       maxRedirects: 0,
       maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
       httpAgent: DEFAULT_HTTP_KEEP_ALIVE_AGENT,
       httpsAgent: DEFAULT_HTTPS_KEEP_ALIVE_AGENT,
     });
+    // The proxy helper swaps in its own agent (https) or sets `proxy` (http); neither means the
+    // request goes out directly. The pinned agents stay off proxied requests: their lookup would
+    // also run for the connection to the proxy, which is commonly on a private address.
+    const direct = !proxied.proxy && proxied.httpsAgent === DEFAULT_HTTPS_KEEP_ALIVE_AGENT;
+    const requestOptions: AxiosRequestConfig = direct
+      ? { ...proxied, httpAgent: REDIRECT_HTTP_AGENT, httpsAgent: REDIRECT_HTTPS_AGENT }
+      : proxied;
     const envelope = await withRetry<RegistryManifestConfigResponse>(
       () =>
         axios<RegistryManifestConfigResponse>(requestOptions).then((r) => ({
@@ -1188,6 +1347,7 @@ class Registry<
       {
         logger: this.log,
         requestLabel: this.buildRequestLabel(url, 'get'),
+        signal: deadline,
       },
     );
     return envelope.data;

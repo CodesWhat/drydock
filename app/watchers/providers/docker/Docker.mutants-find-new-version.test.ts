@@ -16,6 +16,7 @@ describe('Docker.findNewVersion with a stored row that has no update policy', ()
     registryMocks.getState.mockReturnValue({
       registry: {
         registry: {
+          match: () => true,
           normalizeImage: (image: unknown) => image,
           getTags: vi.fn().mockResolvedValue(['2.0.0', '2.1.0']),
         },

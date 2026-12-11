@@ -8,6 +8,21 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.10] - 2026-12-11
+
+### Security
+
+- Disabling, deleting or demoting a user now revokes the API keys they created, so a removed admin's keys stop working. If the audit row for a revocation can't be written, the remaining keys are still revoked and their streams closed before the change fails, and the user's sessions are still ended.
+- The config blob redirect follow added in rc.9 now refuses a cross-origin target that is a private, loopback, link-local, CGNAT or multicast address, an internal name (`localhost`, single-label, `.local`, `.internal`, `.home.arpa`), or a name that resolves to one of those or fails to resolve. A hostile registry could otherwise make drydock send a credential-free GET from its own network. The cross-origin request also has a hard deadline of the registry request timeout, so a CDN that drips a body after the headers can no longer stall a watch. The deadline now also covers the DNS check and the retry waits, so a long `Retry-After` can't stretch it. A direct request re-checks the resolved address when it connects, so a name that flips to an internal address after the check is refused too. Through a proxy, the proxy does the resolving and the check before the request is the only guard. A `DD_OUTBOUND_HTTP_TIMEOUT_MS` above 2147483647 is capped for this deadline instead of throwing or firing early.
+
+### Fixed
+
+- A config `created` value in a non-ISO format, such as `December 1, 2026`, is now converted to ISO. Before, the store rejected it and the whole watch result for that image was discarded. A value that can't be parsed is dropped.
+- `dd.registry.lookup.image` set to a Docker Hub image without a namespace, like `telegraf:1.39.3-alpine` or `redis:7`, now looks up `library/telegraf` or `library/redis` on Docker Hub instead of treating the name as a registry hostname. Only a dotted name or `localhost` is read as a host, so a private registry on an undotted host needs the full image path (`myregistry:5000/team/app`). A tag or digest in the label is ignored, with a one-time warning, and a dotted host pinned by digest (`mirror.azurecr.io@sha256:...`) reads the same as the bare host. A container saved with an earlier registry now picks its registry from the current lookup label, so credentials for the old registry are never sent to the new one.
+- Vulnerability scans and SBOMs work for locally built images that were never pushed to a registry. Drydock exports them from the Docker engine instead of asking the registry, which failed with 401 ([#1914](https://github.com/CodesWhat/drydock/issues/1914)). Scanner workers get the export through their scratch volume, so a Docker socket proxy in front of the scanner Docker API has to allow `PUT /containers/{id}/archive`. A locally built image on a remote agent reports that scanning it isn't supported.
+- Signature verification is skipped for locally built images, so Drydock no longer tries to verify `repo@<image id>` against a registry, which can't have it, and no longer sends registry credentials for it. Any signature state stored from before is cleared on the next scan.
+- Scanning a locally built image exports it from the Docker engine once per scan, so the vulnerability scan and the SBOM share one export, and a bulk scan exports it once per image instead of once per container. Containers on different agents never share that export, even when the watcher name and image id match.
+
 ## [1.9.0-rc.9] - 2026-12-10
 
 ### Added
@@ -4376,7 +4391,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.9...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.10...HEAD
+[1.9.0-rc.10]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.9...v1.9.0-rc.10
 [1.9.0-rc.9]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.8...v1.9.0-rc.9
 [1.9.0-rc.8]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.7...v1.9.0-rc.8
 [1.9.0-rc.7]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.6...v1.9.0-rc.7

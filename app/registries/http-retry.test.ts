@@ -908,3 +908,54 @@ describe('withRetry', () => {
     expect(mockLogger.debug).toHaveBeenCalledWith(expect.stringContaining('5000ms'));
   });
 });
+
+describe('withRetry with a deadline signal', () => {
+  test('a long Retry-After ends at the deadline instead of sleeping through it', async () => {
+    const request = vi.fn().mockRejectedValue(makeAxiosError(429, { 'retry-after': '60' }));
+    const started = Date.now();
+
+    await expect(withRetry(request, { signal: AbortSignal.timeout(50) })).rejects.toMatchObject({
+      name: 'TimeoutError',
+    });
+
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  test('a network backoff ends at the deadline with the signal reason', async () => {
+    const reason = new Error('deadline hit');
+    const controller = new AbortController();
+    const request = vi.fn().mockRejectedValue(makeNetworkError('ETIMEDOUT'));
+    setTimeout(() => controller.abort(reason), 50);
+
+    await expect(
+      withRetry(request, { signal: controller.signal, backoffBaseMs: 60_000 }),
+    ).rejects.toBe(reason);
+
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  test('an already aborted signal makes no attempt', async () => {
+    const reason = new Error('already over');
+    const request = vi.fn();
+
+    await expect(withRetry(request, { signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
+
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  test('a live signal does not change a normal retry', async () => {
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(makeAxiosError(503))
+      .mockResolvedValueOnce({ status: 200, headers: {}, data: 'ok' });
+
+    const response = await withRetry(request, {
+      signal: new AbortController().signal,
+      backoffBaseMs: 1,
+    });
+
+    expect(response.data).toBe('ok');
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+});

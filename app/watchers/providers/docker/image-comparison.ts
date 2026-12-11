@@ -219,13 +219,15 @@ export function normalizeContainer(container: Container) {
   return validateContainer(containerWithNormalizedImage);
 }
 
-/** Get the Docker Registry by name. */
-function getRegistry(registryName: string): Registry {
-  const registryToReturn = getRegistries()[registryName];
-  if (!registryToReturn) {
-    throw new Error(`Unsupported Registry ${registryName}`);
-  }
-  return registryToReturn;
+/**
+ * Resolve the registry provider for a container from the registry the queries
+ * will actually hit: the lookup-substituted image, not the provider name stored
+ * with the container. A stored name can be stale (classification changed between
+ * versions, or the lookup label was edited), and the provider chosen here supplies
+ * the credentials, so it has to be the one matched against the requested URL.
+ */
+function resolveRegistryProvider(container: Container): Registry | undefined {
+  return pickRegistryProvider(getImageForRegistryLookup(container.image));
 }
 
 /**
@@ -418,10 +420,8 @@ export async function probeManifestDigest(
   digest: string,
   options: RegistryLookupOptions = {},
 ): Promise<boolean> {
-  let registryProvider: ReturnType<typeof getRegistry>;
-  try {
-    registryProvider = getRegistry(container.image.registry.name);
-  } catch {
+  const registryProvider = resolveRegistryProvider(container);
+  if (!registryProvider) {
     return false;
   }
   try {
@@ -454,10 +454,9 @@ export async function findNewVersion(
   const lookupOptions: RegistryLookupOptions = {
     usePollCycleCache: useRegistryPollCache,
   };
-  let registryProvider: ContainerTagLookupProvider;
-  try {
-    registryProvider = getRegistry(container.image.registry.name);
-  } catch {
+  const registryProvider: ContainerTagLookupProvider | undefined =
+    resolveRegistryProvider(container);
+  if (!registryProvider) {
     logContainer.error(`Unsupported registry (${container.image.registry.name})`);
     return {
       tag: container.image.tag.value,

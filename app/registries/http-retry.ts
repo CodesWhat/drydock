@@ -52,6 +52,11 @@ export interface WithRetryOptions {
    * costs the full request timeout.
    */
   maxNetworkRetries?: number;
+  /**
+   * Overall deadline. Backoff sleeps end when it aborts, no attempt starts
+   * after it has, and the retry stops with the signal's reason.
+   */
+  signal?: AbortSignal;
 }
 
 function isAxiosError(err: unknown): err is {
@@ -95,6 +100,21 @@ function getNetworkErrorCode(err: unknown): string | undefined {
   return undefined;
 }
 
+/** Sleep for `ms`, ending early with the signal's reason when it aborts. */
+async function sleepUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) {
+    await sleep(ms);
+    return;
+  }
+  signal.throwIfAborted();
+  try {
+    await sleep(ms, signal);
+  } catch {
+    // The only way an abortable sleep rejects is the signal firing.
+    throw signal.reason;
+  }
+}
+
 export async function withRetry<T>(
   request: RetryableHttpRequest<T>,
   options: WithRetryOptions = {},
@@ -110,12 +130,14 @@ export async function withRetry<T>(
     requestLabel = '',
     retryableNetworkErrorCodes = ['ECONNABORTED', 'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN'],
     maxNetworkRetries = 2,
+    signal,
   } = options;
 
   let lastError: unknown;
   let networkRetryCount = 0;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    signal?.throwIfAborted();
     try {
       const response = await request();
       return response;
@@ -150,7 +172,7 @@ export async function withRetry<T>(
           `${label} after ${delay}ms (attempt ${networkRetryCount}/${maxNetworkRetries}, reason: ${code})`,
         );
 
-        await sleep(delay);
+        await sleepUnlessAborted(delay, signal);
         continue;
       }
 
@@ -180,7 +202,7 @@ export async function withRetry<T>(
         `${label} after ${delay}ms (attempt ${attempt + 1}/${maxRetries}, reason: HTTP ${status})`,
       );
 
-      await sleep(delay);
+      await sleepUnlessAborted(delay, signal);
     }
   }
 
