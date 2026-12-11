@@ -160,3 +160,31 @@ describe('responsiveAutoHiddenColumns', () => {
     ).toEqual([]);
   });
 });
+
+describe('normalizeTableColumnSizing finite guards', () => {
+  it('treats a 99% legacy width as a full fill', () => {
+    expect(flexOf('99%')).toBe(1);
+    expect(flexOf('50%')).toBe(0.5);
+  });
+
+  it('gives a whitespace-only legacy width no flex', () => {
+    expect(flexOf('   ')).toBe(0);
+  });
+
+  it('ignores a legacy percentage too large to be finite', () => {
+    expect(flexOf(`${'9'.repeat(400)}%`)).toBe(0);
+  });
+
+  it('ignores non-finite explicit sizes, flex and priority', () => {
+    const normalized = normalizeTableColumnSizing({
+      key: 'c',
+      size: Number.POSITIVE_INFINITY,
+      flex: Number.POSITIVE_INFINITY,
+      priority: Number.POSITIVE_INFINITY,
+    });
+    expect(normalized.size).toBe(160);
+    expect(normalized.flex).toBe(0);
+    expect(normalized.priority).toBe(0);
+    expect(normalizeTableColumnSizing({ key: 'c', priority: Number.NaN }).priority).toBe(0);
+  });
+});

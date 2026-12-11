@@ -21,6 +21,16 @@ describe('error utils', () => {
     expect(errorMessage({ code: 'E_UNKNOWN' }, 'Default message')).toBe('Default message');
   });
 
+  it('uses a generic default message when no fallback is given', () => {
+    expect(errorMessage({ code: 'E_UNKNOWN' })).toBe('Unknown error');
+    expect(errorMessage(undefined)).toBe('Unknown error');
+  });
+
+  it('treats an opaque value as an empty message when comparing', () => {
+    expect(errorMessageEquals(undefined, '')).toBe(true);
+    expect(errorMessageEquals({ code: 'E_UNKNOWN' }, '')).toBe(true);
+  });
+
   it('matches exact error messages after normalization', () => {
     expect(
       errorMessageEquals(
