@@ -275,6 +275,7 @@ describe('watchContainer digest lookup failure with unresolvable local anchors',
         registry: {
           getTags: vi.fn().mockResolvedValue(['16-alpine']),
           getImageManifestDigest,
+          match: () => true,
           normalizeImage: <T>(image: T) => image,
         },
       },

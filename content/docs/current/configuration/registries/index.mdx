@@ -150,6 +150,8 @@ The realm authority is validated against the registry's own configured authority
 
 The `dd.registry.lookup.image` container label redirects tag and manifest queries to an alternative image reference (e.g. check Docker Hub's `library/nextcloud` for a container running from a private mirror). In v1.5.0, this substitution is applied only at query boundaries (`getTags`, `getImageManifestDigest`, `getImagePublishedAt`) and no longer overwrites the container's deploy identity (`image.name`, `image.registry.url`). This means compose-file rewrites and container recreates always use the original image, not the lookup target.
 
+A dotted name or `localhost` is a registry host (`ghcr.io`, `localhost:5000`). A single-label name is a Docker Hub image, even with a numeric tag: `telegraf` is read as `library/telegraf` and `redis:7` as `library/redis`. A tag or digest in the label is ignored. For a private registry on an undotted host with a port, give the full image path (`myregistry:5000/team/app`).
+
 Un-prefixed images (e.g. `nginx:1.0`) now default to `docker.io` for the registry URL.
 
 ### Credentials for security scans
