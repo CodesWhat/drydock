@@ -165,6 +165,21 @@ describe('API index mutation pins', () => {
     expect(mockLoggerChild).toHaveBeenCalledWith({ component: 'api' });
   });
 
+  test('logs at debug level that the API and UI are disabled', async () => {
+    await startApi({ enabled: false });
+
+    expect(mockLog.debug).toHaveBeenCalledWith('API/UI disabled');
+    expect(mockApp.listen).not.toHaveBeenCalled();
+  });
+
+  test('logs at debug level which port the API and UI start on', async () => {
+    await startApi({ port: 4321 });
+
+    expect(mockLog.debug).toHaveBeenCalledWith(
+      'API/UI enabled => Start Http listener on port 4321',
+    );
+  });
+
   test('hides the x-powered-by header', async () => {
     await startApi();
 

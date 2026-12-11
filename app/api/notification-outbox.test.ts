@@ -830,4 +830,74 @@ describe('Notification Outbox Router', () => {
       expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
     });
   });
+
+  describe('payload and trigger registry edges', () => {
+    const baseEntry = {
+      id: 'entry-edge',
+      eventName: 'update-available',
+      triggerId: 'slack.ops',
+      attempts: 5,
+      maxAttempts: 5,
+      nextAttemptAt: '2026-01-01T00:00:00.000Z',
+      status: 'dead-letter',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      failedAt: '2026-01-01T01:00:00.000Z',
+    };
+
+    function listPayload(payload: unknown) {
+      mockFindAllOutboxEntries.mockReturnValueOnce([{ ...baseEntry, payload }] as any);
+      outboxRouter.init();
+      const handler = mockRouter.get.mock.calls.find((c) => c[0] === '/')[1];
+      const res = createMockResponse();
+      handler({ query: { status: 'dead-letter' } }, res);
+      return (res.json as ReturnType<typeof vi.fn>).mock.calls[0][0].data[0].payload;
+    }
+
+    test('keeps only string, number and boolean values of the allowed fields', () => {
+      const payload = listPayload({
+        containerId: null,
+        containerName: ['a'],
+        reason: { nested: 'x' },
+        status: false,
+        blockingCount: 3,
+        agentName: 'agent-a',
+      });
+
+      expect(payload).toStrictEqual({ status: false, blockingCount: 3, agentName: 'agent-a' });
+    });
+
+    test('leaves the container key out when there is no container summary', () => {
+      const payload = listPayload({ containerId: 'c1' });
+
+      expect(Object.keys(payload)).toEqual(['containerId']);
+    });
+
+    test('fails closed when the registry state carries no trigger map', () => {
+      mockGetState.mockReturnValue({});
+      mockGetOutboxEntry.mockReturnValueOnce({
+        ...baseEntry,
+        payload: {},
+        triggerId: 'command.deploy',
+      } as any);
+      outboxRouter.init();
+      const handler = mockRouter.post.mock.calls.find((c) => c[0] === '/:id/retry')[1];
+      const res = createMockResponse();
+
+      handler(
+        {
+          params: { id: 'entry-edge' },
+          principal: {
+            kind: 'api-key',
+            keyId: 'abcdef012345',
+            name: 'ci',
+            scopes: ['triggers:test'],
+          },
+        },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(mockRequeueDeadLetterEntry).not.toHaveBeenCalled();
+    });
+  });
 });

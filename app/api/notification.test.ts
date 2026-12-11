@@ -644,4 +644,105 @@ describe('Notification Router', () => {
       error: 'Internal server error',
     });
   });
+
+  describe('payload edge handling', () => {
+    function getHandlerFor(method: 'patch' | 'post', route: string) {
+      notificationRouter.init();
+      return mockRouter[method].mock.calls.find((call) => call[0] === route)[1];
+    }
+
+    test('strips unknown fields from a notification rule update', () => {
+      const res = createMockResponse();
+
+      getHandlerFor('patch', '/:id')(
+        { params: { id: 'update-available' }, body: { enabled: false, unexpected: 'x' } },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(mockUpdateNotificationRule).toHaveBeenCalledWith('update-available', {
+        enabled: false,
+      });
+    });
+
+    test('lists every unsupported trigger in an update, comma separated', () => {
+      const res = createMockResponse();
+
+      getHandlerFor('patch', '/:id')(
+        {
+          params: { id: 'update-available' },
+          body: { triggers: ['docker.update', 'nope.one'] },
+        },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unsupported notification triggers: docker.update, nope.one',
+      });
+    });
+
+    test('lists every unsupported template trigger in an update, comma separated', () => {
+      const res = createMockResponse();
+
+      getHandlerFor('patch', '/:id')(
+        {
+          params: { id: 'update-available' },
+          body: {
+            templates: {
+              'docker.update': { simpleTitle: 'a' },
+              'nope.one': { simpleTitle: 'b' },
+            },
+          },
+        },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unsupported notification triggers: docker.update, nope.one',
+      });
+    });
+
+    test('strips unknown fields from a preview request', () => {
+      const res = createMockResponse();
+
+      getHandlerFor('post', '/:id/preview')(
+        {
+          params: { id: 'update-available' },
+          body: { triggerId: 'slack.ops', templates: { simpleTitle: 'Hi' }, unexpected: 'x' },
+        },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(mockPreviewNotificationTemplates).toHaveBeenCalledWith('update-available', {
+        simpleTitle: 'Hi',
+      });
+    });
+
+    test('rejects a preview request without a trigger id as invalid parameters', () => {
+      const res = createMockResponse();
+
+      getHandlerFor('post', '/:id/preview')({ params: { id: 'update-available' }, body: {} }, res);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Invalid request parameters' });
+      expect(mockGetNotificationRule).not.toHaveBeenCalled();
+    });
+
+    test('reports an unknown rule when a preview request carries no rule id', () => {
+      const res = createMockResponse();
+      mockGetNotificationRule.mockReturnValueOnce(undefined);
+
+      getHandlerFor('post', '/:id/preview')(
+        { params: {}, body: { triggerId: 'slack.ops', templates: {} } },
+        res,
+      );
+
+      expect(mockGetNotificationRule).toHaveBeenCalledWith(undefined);
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Notification rule not found' });
+    });
+  });
 });

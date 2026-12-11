@@ -312,6 +312,19 @@ describe('notification simulation, local route', () => {
     );
   });
 
+  test('logs the trigger and container at debug level before running it', async () => {
+    slack();
+
+    await runTrigger(
+      { params: { type: 'slack', name: 'default' }, body: { id: 'c1' } } as never,
+      createMockResponse(),
+    );
+
+    expect(mockLog.debug).toHaveBeenCalledWith(
+      'Running trigger slack.default (container={"id":"c1","updateKind":{"kind":"unknown","semverDiff":"unknown"}})',
+    );
+  });
+
   test('logs the container a notification ran for', async () => {
     slack();
     const res = createMockResponse();

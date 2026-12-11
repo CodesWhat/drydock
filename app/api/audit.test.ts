@@ -792,3 +792,73 @@ describe('Audit Router export', () => {
     expect(allowed.statusCode).toBe(200);
   });
 });
+
+describe('Audit Router mutation hardening', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetAuditEntries.mockReturnValue({ entries: [], total: 0 });
+  });
+
+  const handlerFor = (route: string) => {
+    auditRouter.init();
+    return mockRouter.get.mock.calls.find((c) => c[0] === route)[1];
+  };
+
+  test('accepts an actor filter of exactly the maximum length', () => {
+    const actor = 'a'.repeat(200);
+    const res = createMockResponse();
+    handlerFor('/')(createMockRequest({ query: { actor } }), res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockGetAuditEntries).toHaveBeenCalledWith({ skip: 0, limit: 50, actor });
+  });
+
+  test('names the actor parameter when the actor filter is invalid', () => {
+    const res = createMockResponse();
+    handlerFor('/')(createMockRequest({ query: { actor: 'bad\nactor' } }), res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid actor query parameter' });
+  });
+
+  test.each([
+    ['limit', ' 5'],
+    ['limit', '1e2'],
+    ['limit', '0x10'],
+    ['limit', ''],
+    ['offset', ' 5'],
+    ['offset', '1e1'],
+    ['offset', '0x10'],
+  ])('falls back to the default when %s is %j', (name, value) => {
+    handlerFor('/')(createMockRequest({ query: { [name]: value } }), createMockResponse());
+
+    expect(mockGetAuditEntries).toHaveBeenCalledWith({ skip: 0, limit: 50 });
+  });
+
+  test('names the format parameter when the export format is unknown', () => {
+    const res = createMockResponse();
+    handlerFor('/export')(createMockRequest({ query: { format: 'xml' } }), res);
+
+    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid format query parameter' });
+  });
+
+  test('stamps the export filename with dashes instead of colons and dots', () => {
+    const res = createMockResponse();
+    handlerFor('/export')(createMockRequest({ query: {} }), res);
+
+    expect(String(res.getHeader('content-disposition'))).toMatch(
+      /^attachment; filename="drydock-audit-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.csv"$/,
+    );
+  });
+
+  test('writes null export values as empty cells', () => {
+    mockGetAuditEntries.mockReturnValue({
+      entries: [{ id: '1', action: 'update-applied', status: 'success', details: null }],
+      total: 1,
+    });
+    const res = createMockResponse();
+    handlerFor('/export')(createMockRequest({ query: {} }), res);
+
+    expect(String(res.body).split('\r\n')[1]).toBe('1,,,,update-applied,,,,,,,,,success,');
+  });
+});

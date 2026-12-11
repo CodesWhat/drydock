@@ -15,6 +15,19 @@ vi.mock('../configuration', () => ({
   getLogBufferEnabled: vi.fn(() => true),
 }));
 
+const mockLog = vi.hoisted(() => ({
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  debug: vi.fn(),
+  child: vi.fn(),
+}));
+
+vi.mock('../log/index.js', () => {
+  mockLog.child.mockReturnValue(mockLog);
+  return { default: mockLog };
+});
+
 const mockAssetManager = vi.hoisted(() => ({
   pull: vi.fn(async (provider: string) => ({ provider, state: 'ready' })),
   warm: vi.fn(async (provider: string) => ({ provider, state: 'ready' })),
@@ -404,5 +417,95 @@ describe('Server Router', () => {
 
     expect(mockRes.status).toHaveBeenCalledWith(503);
     expect(mockRes.json).toHaveBeenCalledWith({ error: 'Scanner asset operation failed' });
+  });
+
+  describe('edge cases', () => {
+    async function getConfiguration(serverConfig: Record<string, unknown>) {
+      const { getServerConfiguration } = await import('../configuration/index.js');
+      vi.mocked(getServerConfiguration).mockReturnValueOnce(serverConfig as never);
+      const router = serverRouter.init();
+      const mockRes = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+      await router.get.mock.calls[0][1]({}, mockRes);
+      return mockRes.json.mock.calls[0][0].configuration;
+    }
+
+    function getAssetRoute() {
+      const router = serverRouter.init();
+      return router.post.mock.calls.find(
+        (call) => call[0] === '/security/assets/:provider/:operation',
+      )[1];
+    }
+
+    test('omits public settings the server configuration does not define', async () => {
+      const configuration = await getConfiguration({ port: 3000 });
+      expect(Object.keys(configuration).sort()).toEqual(['port', 'webhook']);
+    });
+
+    test('keeps a truthy non-object tls value as-is', async () => {
+      const configuration = await getConfiguration({ port: 3000, tls: 'enabled' });
+      expect(configuration.tls).toBe('enabled');
+    });
+
+    test('keeps a null tls value as-is', async () => {
+      const configuration = await getConfiguration({ port: 3000, tls: null });
+      expect(configuration.tls).toBeNull();
+    });
+
+    test('reports an unset scrape credential for a null metrics block', async () => {
+      const configuration = await getConfiguration({ port: 3000, metrics: null });
+      expect(configuration.metrics).toEqual({ auth: undefined, tokenConfigured: false });
+    });
+
+    test('reports an unset scrape credential when metrics defines no credential', async () => {
+      const configuration = await getConfiguration({ port: 3000, metrics: { auth: true } });
+      expect(configuration.metrics).toEqual({ auth: true, tokenConfigured: false });
+    });
+
+    test('rejects a scanner asset request that carries no route params', async () => {
+      const mockRes = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+      await getAssetRoute()({}, mockRes);
+
+      expect(mockRes.status).toHaveBeenCalledWith(400);
+      expect(mockRes.json).toHaveBeenCalledWith({ error: 'Unsupported scanner asset operation' });
+    });
+
+    test('pulls a scanner asset without authentication when the body is missing', async () => {
+      const mockRes = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+      await getAssetRoute()({ params: { provider: 'trivy', operation: 'pull' } }, mockRes);
+
+      expect(mockAssetManager.pull).toHaveBeenCalledWith('trivy', undefined);
+      expect(mockRes.status).toHaveBeenCalledWith(200);
+    });
+
+    test('pulls a scanner asset without authentication when the body is null', async () => {
+      const mockRes = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+      await getAssetRoute()(
+        { params: { provider: 'trivy', operation: 'pull' }, body: null },
+        mockRes,
+      );
+
+      expect(mockAssetManager.pull).toHaveBeenCalledWith('trivy', undefined);
+      expect(mockRes.status).toHaveBeenCalledWith(200);
+    });
+
+    test('logs a security runtime lookup failure', async () => {
+      const { getSecurityRuntimeStatus } = await import('../security/runtime.js');
+      vi.mocked(getSecurityRuntimeStatus).mockRejectedValueOnce(new Error('runtime down'));
+      const router = serverRouter.init();
+      const mockRes = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+      await router.get.mock.calls.find((call) => call[0] === '/security/runtime')[1]({}, mockRes);
+
+      expect(mockLog.warn).toHaveBeenCalledWith(
+        'Error loading security runtime status (runtime down)',
+      );
+    });
+
+    test('logs a failed scanner asset operation with its name and reason', async () => {
+      mockAssetManager.warm.mockRejectedValueOnce(new Error('warm exploded'));
+      const mockRes = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+      await getAssetRoute()({ params: { provider: 'syft', operation: 'warm' } }, mockRes);
+
+      expect(mockLog.warn).toHaveBeenCalledWith('Scanner asset warm failed (warm exploded)');
+    });
   });
 });

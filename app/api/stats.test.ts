@@ -71,6 +71,17 @@ describe('Stats Router', () => {
     expect(mockAggregator.start).toHaveBeenCalledTimes(1);
   });
 
+  test('init() starts a fresh aggregator again after the aggregation was stopped', () => {
+    statsRouter.init();
+    statsRouter.stopStatsAggregation();
+    expect(mockAggregator.stop).toHaveBeenCalledTimes(1);
+
+    statsRouter.init();
+
+    expect(createContainerStatsAggregator).toHaveBeenCalledTimes(2);
+    expect(mockAggregator.start).toHaveBeenCalledTimes(2);
+  });
+
   test('init() passes store + registry accessors to the aggregator factory', () => {
     statsRouter.init();
 

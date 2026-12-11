@@ -136,6 +136,18 @@ describe('Debug Router', () => {
     expect(res.send).toHaveBeenCalledWith('{"metadata":{"timestamp":"2026-03-18T00:00:00.000Z"}}');
   });
 
+  test('falls back to 30 minutes when the minutes value is not a string', async () => {
+    mockCollectDebugDump.mockResolvedValue({});
+    mockSerializeDebugDump.mockReturnValue('{}');
+
+    debugRouter.init();
+    const handler = mockRouter.get.mock.calls.find((call) => call[0] === '/dump')?.at(-1);
+
+    await handler({ query: { minutes: 45 } }, createResponse());
+
+    expect(mockCollectDebugDump).toHaveBeenCalledWith({ recentMinutes: 30 });
+  });
+
   test('uses minutes query parameter when provided', async () => {
     mockCollectDebugDump.mockResolvedValue({});
     mockSerializeDebugDump.mockReturnValue('{}');
