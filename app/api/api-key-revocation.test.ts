@@ -1,0 +1,145 @@
+/**
+ * The shared revocation path, on a real in-memory store: the cascade and the
+ * role rule are the whole point, and a mocked store would only assert that the
+ * code calls itself.
+ */
+const { mockRecordRevoked, mockCloseSseClients, mockCloseStreams } = vi.hoisted(() => ({
+  mockRecordRevoked: vi.fn(),
+  mockCloseSseClients: vi.fn(),
+  mockCloseStreams: vi.fn(),
+}));
+
+vi.mock('./api-key-audit.js', () => ({ recordApiKeyRevokedAuditEvent: mockRecordRevoked }));
+vi.mock('./sse.js', () => ({ closeSseClientsForRevokedApiKeys: mockCloseSseClients }));
+vi.mock('./session-streams.js', () => ({ closeStreamsForRevokedApiKeys: mockCloseStreams }));
+vi.mock('../log/index.js', () => ({
+  default: {
+    child: vi.fn(() => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() })),
+  },
+}));
+
+import * as apiKeyStore from '../store/api-key.js';
+import type { Database } from '../store/db/driver.js';
+import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
+import { revokeApiKeyCascade, revokeKeysBeyondRole } from './api-key-revocation.js';
+
+let db: Database;
+
+function mintFor(username: string, scopes: string[], name = `${username}-key`) {
+  return apiKeyStore.createApiKey({ name, scopes, createdBy: { kind: 'user', username } });
+}
+
+function mintChild(parentKeyId: string, scopes: string[], name = 'child') {
+  return apiKeyStore.createApiKey({
+    name,
+    scopes,
+    createdBy: { kind: 'api-key', keyId: parentKeyId },
+  });
+}
+
+function statusOf(keyId: string): string | null {
+  return apiKeyStore.findApiKeyById(keyId)?.revokedAt ?? null;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  db = createMigratedMemoryDatabase();
+  apiKeyStore.createCollections(db);
+});
+
+afterEach(() => {
+  db.close();
+});
+
+describe('revokeApiKeyCascade', () => {
+  test('revokes the cascade, audits it and closes every stream it had open', () => {
+    const root = mintFor('olive', ['read', 'api-keys:manage']).record;
+    const child = mintChild(root.keyId, ['read']).record;
+
+    const result = revokeApiKeyCascade(root.keyId, 'user:scott');
+
+    expect(result?.revokedKeyIds).toEqual([root.keyId, child.keyId]);
+    expect(statusOf(child.keyId)).not.toBeNull();
+    expect(mockRecordRevoked).toHaveBeenCalledWith(root.keyId, 'user:scott', [
+      root.keyId,
+      child.keyId,
+    ]);
+    expect(mockCloseSseClients).toHaveBeenCalledWith([root.keyId, child.keyId]);
+    expect(mockCloseStreams).toHaveBeenCalledWith([root.keyId, child.keyId]);
+  });
+
+  test('an unknown key is null and touches nothing', () => {
+    expect(revokeApiKeyCascade('0'.repeat(12), 'user:scott')).toBeNull();
+    expect(mockRecordRevoked).not.toHaveBeenCalled();
+    expect(mockCloseSseClients).not.toHaveBeenCalled();
+    expect(mockCloseStreams).not.toHaveBeenCalled();
+  });
+});
+
+describe('revokeKeysBeyondRole', () => {
+  test('lowering to viewer revokes a wider key and its children, and keeps a read-only key', () => {
+    const wide = mintFor('olive', ['read', 'containers:update'], 'wide').record;
+    const wideChild = mintChild(wide.keyId, ['read'], 'wide-child').record;
+    const readOnly = mintFor('olive', ['read'], 'read-only').record;
+
+    const revoked = revokeKeysBeyondRole('olive', 'viewer', 'user:scott');
+
+    expect(revoked.sort()).toEqual([wide.keyId, wideChild.keyId].sort());
+    expect(statusOf(wide.keyId)).not.toBeNull();
+    expect(statusOf(wideChild.keyId)).not.toBeNull();
+    expect(statusOf(readOnly.keyId)).toBeNull();
+    expect(apiKeyStore.findApiKeyById(wide.keyId)?.revokedBy).toBe('user:scott');
+  });
+
+  test('a key holding a scope the new role lacks goes, even when its other scopes fit', () => {
+    const key = mintFor('olive', ['read', 'admin']).record;
+
+    revokeKeysBeyondRole('olive', 'operator', 'user:scott');
+
+    expect(statusOf(key.keyId)).not.toBeNull();
+  });
+
+  test('keys within the new role are left alone', () => {
+    const key = mintFor('olive', ['read', 'containers:update']).record;
+
+    expect(revokeKeysBeyondRole('olive', 'operator', 'user:scott')).toEqual([]);
+    expect(statusOf(key.keyId)).toBeNull();
+  });
+
+  test('a null role, an account that is gone, revokes every key the person minted', () => {
+    const first = mintFor('olive', ['read'], 'one').record;
+    const second = mintFor('olive', ['containers:update'], 'two').record;
+
+    const revoked = revokeKeysBeyondRole('olive', null, 'user:scott');
+
+    expect(revoked.sort()).toEqual([first.keyId, second.keyId].sort());
+  });
+
+  test("another person's keys are left alone", () => {
+    const other = mintFor('pat', ['containers:update']).record;
+    const bootstrap = mintFor('scott', ['api-keys:manage'], 'bootstrap').record;
+
+    revokeKeysBeyondRole('olive', null, 'user:scott');
+
+    expect(statusOf(other.keyId)).toBeNull();
+    expect(statusOf(bootstrap.keyId)).toBeNull();
+    expect(mockRecordRevoked).not.toHaveBeenCalled();
+  });
+
+  test('matches the creator name without regard to case, because over-revoking is the safe side', () => {
+    const key = mintFor('Olive', ['containers:update']).record;
+
+    revokeKeysBeyondRole('olive', 'viewer', 'user:scott');
+
+    expect(statusOf(key.keyId)).not.toBeNull();
+  });
+
+  test('an already revoked key is not revoked again or audited again', () => {
+    const key = mintFor('olive', ['containers:update']).record;
+    apiKeyStore.revokeApiKey(key.keyId, { revokedBy: 'user:scott' });
+
+    expect(revokeKeysBeyondRole('olive', null, 'user:other')).toEqual([]);
+    expect(mockRecordRevoked).not.toHaveBeenCalled();
+    expect(apiKeyStore.findApiKeyById(key.keyId)?.revokedBy).toBe('user:scott');
+  });
+});
