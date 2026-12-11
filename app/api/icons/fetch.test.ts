@@ -353,10 +353,12 @@ describe('icons/fetch', () => {
         cachePath: '/store/icons/homarr/exact-limit.png',
       });
 
-      expect(mockWriteIconAtomically).toHaveBeenCalledWith(
-        '/store/icons/homarr/exact-limit.png',
-        payload,
-      );
+      // Compare the 2 MiB buffer by identity: a deep equality walk over every
+      // byte outlasts the test timeout under CI coverage instrumentation.
+      expect(mockWriteIconAtomically).toHaveBeenCalledTimes(1);
+      const [writtenPath, writtenPayload] = mockWriteIconAtomically.mock.calls[0];
+      expect(writtenPath).toBe('/store/icons/homarr/exact-limit.png');
+      expect(writtenPayload).toBe(payload);
     });
   });
 
