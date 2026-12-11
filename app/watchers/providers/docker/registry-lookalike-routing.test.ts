@@ -138,7 +138,7 @@ describe('stored provider binding versus the current lookup label', () => {
     expect(serialized).not.toContain(ACR_BASIC);
     expect(serialized).not.toContain('azurecr.io');
     const urls = mockAxios.mock.calls.map(([request]) => String(request.url));
-    expect(urls.some((url) => url.includes('registry-1.docker.io'))).toBe(true);
+    expect(urls.some((url) => new URL(url).hostname === 'registry-1.docker.io')).toBe(true);
   }
 
   beforeEach(async () => {
@@ -213,7 +213,7 @@ describe('stored provider binding versus the current lookup label', () => {
 
       expect(mockAxios).toHaveBeenCalled();
       const urls = mockAxios.mock.calls.map(([request]) => String(request.url));
-      expect(urls.every((url) => url.includes('mirror.azurecr.io'))).toBe(true);
+      expect(urls.every((url) => new URL(url).hostname === 'mirror.azurecr.io')).toBe(true);
     });
 
     test('probeManifestDigest still uses ACR', async () => {
@@ -226,7 +226,7 @@ describe('stored provider binding versus the current lookup label', () => {
 
       expect(mockAxios).toHaveBeenCalled();
       const urls = mockAxios.mock.calls.map(([request]) => String(request.url));
-      expect(urls.every((url) => url.includes('mirror.azurecr.io'))).toBe(true);
+      expect(urls.every((url) => new URL(url).hostname === 'mirror.azurecr.io')).toBe(true);
     });
   });
 });

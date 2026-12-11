@@ -232,7 +232,11 @@ async function runBulkScan(
           const scanOptions = { image: scanImage, auth, localImage };
           let scanRequest: Promise<ContainerSecurityScan>;
           if (localImage) {
-            const scanKey = `${container.watcher}:${localImage.imageId}`;
+            const scanKey = JSON.stringify([
+              container.agent ?? '',
+              container.watcher,
+              localImage.imageId,
+            ]);
             scanRequest =
               localImageScans.get(scanKey) ?? deps.scanImageForVulnerabilities(scanOptions);
             localImageScans.set(scanKey, scanRequest);

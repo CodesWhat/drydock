@@ -435,6 +435,16 @@ describe('docker-helpers mutation hardening', () => {
         expect(result.name).toBe('team/service');
       });
 
+      test('a dotted host pinned by digest classifies like the bare host', () => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        const pinned = getImageForRegistryLookup(image(`mirror.azurecr.io@${fakeDigest}`));
+        const plain = getImageForRegistryLookup(image('mirror.azurecr.io'));
+        expect(pinned.registry.url).toBe('mirror.azurecr.io');
+        expect(pinned.registry.url).toBe(plain.registry.url);
+        expect(pinned.name).toBe(plain.name);
+        warnSpy.mockRestore();
+      });
+
       test('a dotted host with a non-numeric suffix is a hostname and warns once', () => {
         const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
         const first = getImageForRegistryLookup(image('mirror.azurecr.io:stable'));

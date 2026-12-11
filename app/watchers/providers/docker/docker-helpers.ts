@@ -669,16 +669,16 @@ function warnLookupImageTagIgnored(imageName: string, lookupImage: string) {
 }
 
 /**
- * A slash-free, `@`-free lookup value is a registry hostname only when the part
+ * A slash-free lookup value (a trailing `@sha256:...` digest is ignored) is a registry hostname only when the part
  * before the first colon is `localhost` or has a dot (`ghcr.io`, `localhost:5000`,
  * `registry.example.com:5000`). Anything else, such as `telegraf`, `redis:7` or
  * `myregistry:5000`, is a Docker Hub image name.
  */
 function isBareRegistryHost(value: string) {
-  if (value.includes('/') || value.includes('@')) {
+  if (value.includes('/')) {
     return false;
   }
-  const host = value.split(':', 1)[0];
+  const host = value.split('@', 1)[0].split(':', 1)[0];
   return host === 'localhost' || host.includes('.');
 }
 

@@ -1551,11 +1551,15 @@ describe('api/container/bulk-security locally built images', () => {
   describe('replicas of one local image', () => {
     const otherImageId = ['sha256', '6'.repeat(64)].join(':');
 
-    function createReplica(id: string, overrides: { imageId?: string; watcher?: string } = {}) {
+    function createReplica(
+      id: string,
+      overrides: { imageId?: string; watcher?: string; agent?: string } = {},
+    ) {
       const base = createLocalContainer(id);
       return {
         ...base,
         ...(overrides.watcher ? { watcher: overrides.watcher } : {}),
+        ...(overrides.agent ? { agent: overrides.agent } : {}),
         image: { ...base.image, id: overrides.imageId ?? localImageId },
       };
     }
@@ -1642,6 +1646,22 @@ describe('api/container/bulk-security locally built images', () => {
           createReplica('a-1', { watcher: 'local' }),
           createReplica('a-2', { watcher: 'local' }),
           createReplica('b-1', { watcher: 'edge' }),
+        ],
+      });
+      const handlers = createHandlersFor(harness);
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(2);
+    });
+
+    test('a controller and an agent container with the same watcher and image id do not share a scan', async () => {
+      const harness = createHarness({
+        containers: [
+          createReplica('c-1', { watcher: 'local' }),
+          createReplica('agent-1', { watcher: 'local', agent: 'edge-agent' }),
+          createReplica('agent-2', { watcher: 'local', agent: 'edge-agent' }),
         ],
       });
       const handlers = createHandlersFor(harness);
