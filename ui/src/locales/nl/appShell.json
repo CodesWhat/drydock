@@ -12,6 +12,13 @@
     "toast": {
       "dismiss": "Negeren"
     },
+    "starNudge": {
+      "title": "Bevalt Drydock?",
+      "body": "Een GitHub-ster helpt anderen het te vinden.",
+      "star": "Ster geven op GitHub",
+      "notNow": "Nu niet",
+      "dismiss": "Negeren"
+    },
     "logViewer": {
       "toolbar": {
         "resume": "Hervatten",
@@ -111,6 +118,7 @@
         "documentation": "Documentatie",
         "github": "GitHub",
         "changelog": "Wijzigingslog",
+        "starPrompt": "Bevalt Drydock? Geef het een ster op GitHub",
         "close": "Sluiten"
       },
       "search": {

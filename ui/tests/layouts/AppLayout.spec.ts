@@ -1583,6 +1583,15 @@ describe('AppLayout', () => {
       return `${document.body.textContent ?? ''}${wrapper.text()}`;
     }
 
+    it('links to star the repo on GitHub with a safe rel', async () => {
+      await openAboutDialog({ name: 'drydock', version: '1.6.1' });
+      const link = document.body.querySelector('a[data-test="about-star-link"]');
+      expect(link?.getAttribute('href')).toBe('https://github.com/CodesWhat/drydock');
+      expect(link?.getAttribute('target')).toBe('_blank');
+      expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
+      expect(link?.textContent?.trim()).toBe('Like Drydock? Star it on GitHub');
+    });
+
     it('shows the base version as the headline and the build beneath it', async () => {
       const rendered = await openAboutDialog({
         name: 'drydock',

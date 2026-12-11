@@ -12,6 +12,13 @@
     "toast": {
       "dismiss": "閉じる"
     },
+    "starNudge": {
+      "title": "Drydock を気に入りましたか？",
+      "body": "GitHub のスターは、ほかの人が見つける助けになります。",
+      "star": "GitHub でスターを付ける",
+      "notNow": "今はしない",
+      "dismiss": "閉じる"
+    },
     "logViewer": {
       "toolbar": {
         "resume": "再開",
@@ -111,6 +118,7 @@
         "documentation": "ドキュメント",
         "github": "GitHub",
         "changelog": "変更履歴",
+        "starPrompt": "Drydock を気に入ったら GitHub でスターをお願いします",
         "close": "閉じる"
       },
       "search": {

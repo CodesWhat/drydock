@@ -12,6 +12,13 @@
     "toast": {
       "dismiss": "關閉"
     },
+    "starNudge": {
+      "title": "喜歡 Drydock 嗎？",
+      "body": "在 GitHub 上按一個 Star，能幫助更多人發現它。",
+      "star": "在 GitHub 上 Star",
+      "notNow": "暫不",
+      "dismiss": "關閉"
+    },
     "logViewer": {
       "toolbar": {
         "resume": "恢復",
@@ -111,6 +118,7 @@
         "documentation": "文件",
         "github": "GitHub",
         "changelog": "更新日誌",
+        "starPrompt": "喜歡 Drydock？到 GitHub 上按個 Star",
         "close": "關閉"
       },
       "search": {

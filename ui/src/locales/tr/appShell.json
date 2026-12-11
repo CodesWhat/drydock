@@ -12,6 +12,13 @@
     "toast": {
       "dismiss": "Reddet"
     },
+    "starNudge": {
+      "title": "Drydock'ı beğendiniz mi?",
+      "body": "GitHub'da verilen bir yıldız, başkalarının onu bulmasına yardımcı olur.",
+      "star": "GitHub'da yıldızla",
+      "notNow": "Şimdi değil",
+      "dismiss": "Reddet"
+    },
     "logViewer": {
       "toolbar": {
         "resume": "Devam et",
@@ -111,6 +118,7 @@
         "documentation": "Dokümantasyon",
         "github": "GitHub",
         "changelog": "Değişiklik günlüğü",
+        "starPrompt": "Drydock'ı beğendiniz mi? GitHub'da yıldızlayın",
         "close": "Kapat"
       },
       "search": {

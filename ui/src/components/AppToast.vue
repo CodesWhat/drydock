@@ -2,6 +2,7 @@
 import { useI18n } from 'vue-i18n';
 import { useToast, type ToastTone } from '@/composables/useToast';
 import AppIconButton from '@/components/AppIconButton.vue';
+import StarNudgeCard from '@/components/StarNudgeCard.vue';
 
 const { t } = useI18n();
 
@@ -78,6 +79,7 @@ function toneStyles(tone: ToastTone) {
           />
         </div>
       </TransitionGroup>
+      <StarNudgeCard />
     </div>
   </Teleport>
 </template>
