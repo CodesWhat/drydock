@@ -837,3 +837,59 @@ describe('API keys die before a session cleanup that can fail', () => {
     expect(live(readKey.apiKey)).toBe(false);
   });
 });
+
+describe('a failing revocation audit insert', () => {
+  const live = (apiKey: string) => apiKeyStore.verifyApiKey(apiKey) !== null;
+
+  function mintRoot(username: string) {
+    return apiKeyStore.createApiKey({
+      name: `${username}-root`,
+      scopes: ['read', 'admin'],
+      createdBy: { kind: 'user', username },
+    });
+  }
+
+  beforeEach(() => {
+    attachSessionStore = true;
+    mockDestroy.mockResolvedValue(undefined);
+    audit.mockImplementation((event: { action: string }) => {
+      if (event.action === 'api-key-revoked') {
+        throw new Error('audit insert failed');
+      }
+    });
+  });
+
+  afterEach(() => {
+    audit.mockReset();
+  });
+
+  test('PATCH disabled:true still revokes the keys and the sessions, then fails', async () => {
+    const ann = await seed('ann', 'admin');
+    await seed('bea', 'admin');
+    const first = mintRoot('ann');
+    const second = apiKeyStore.createApiKey({
+      name: 'ann-second',
+      scopes: ['read'],
+      createdBy: { kind: 'user', username: 'ann' },
+    });
+
+    const result = await call('PATCH', `/users/${ann.id}`, 'admin', { disabled: true });
+
+    expect(result.status).toBe(500);
+    expect(mockDestroy).toHaveBeenCalled();
+    expect(live(first.apiKey)).toBe(false);
+    expect(live(second.apiKey)).toBe(false);
+  });
+
+  test('DELETE still destroys the sessions and revokes the keys, then fails', async () => {
+    const ann = await seed('ann', 'admin');
+    await seed('bea', 'admin');
+    const key = mintRoot('ann');
+
+    const result = await call('DELETE', `/users/${ann.id}`, 'admin');
+
+    expect(result.status).toBe(500);
+    expect(mockDestroy).toHaveBeenCalled();
+    expect(live(key.apiKey)).toBe(false);
+  });
+});

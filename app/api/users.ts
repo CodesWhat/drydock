@@ -395,11 +395,20 @@ async function patchStoredUser(req: Request, res: Response): Promise<void> {
   // Keys go first: the session cleanup below can reject, and a key
   // authenticates without looking the user up, so nothing may sit between the
   // change and its revocation.
-  if (parsed.role !== undefined || parsed.disabled !== undefined) {
-    revokeKeysBeyondRole(updated.username, updated.disabled ? null : updated.role, getRevoker(req));
-  }
-  if (parsed.disabled === true || passwordHash !== undefined) {
-    await revokeUserSessions(req, updated);
+  // A failing audit insert in the key revocation must not skip the session
+  // cleanup, so the sessions go in a finally and the error still propagates.
+  try {
+    if (parsed.role !== undefined || parsed.disabled !== undefined) {
+      revokeKeysBeyondRole(
+        updated.username,
+        updated.disabled ? null : updated.role,
+        getRevoker(req),
+      );
+    }
+  } finally {
+    if (parsed.disabled === true || passwordHash !== undefined) {
+      await revokeUserSessions(req, updated);
+    }
   }
   const changed = PATCHABLE_FIELDS.filter((field) => parsed[field] !== undefined);
   auditUserEvent('user-updated', `Updated user ${updated.username}: ${changed.join(', ')}`);
@@ -425,7 +434,14 @@ async function deleteStoredUser(req: Request, res: Response): Promise<void> {
 
   // Keys first, before anything that can fail: once the row is gone a retry
   // is a 404, and a key authenticates without a user lookup.
-  revokeKeysBeyondRole(user.username, null, getRevoker(req));
+  // If the key revocation's audit insert fails, the sessions still go and the
+  // error propagates; the user row stays, so a retry finds it.
+  try {
+    revokeKeysBeyondRole(user.username, null, getRevoker(req));
+  } catch (error: unknown) {
+    await revokeUserSessions(req, user);
+    throw error;
+  }
   deleteUser(user.id);
   removeUserFactor(user);
   await revokeUserSessions(req, user);

@@ -10,7 +10,9 @@
  * parent's.
  */
 
+import log from '../log/index.js';
 import { type ApiKeyRevocationResult, listApiKeys, revokeApiKey } from '../store/api-key.js';
+import { getErrorMessage } from '../util/error.js';
 import { recordApiKeyRevokedAuditEvent } from './api-key-audit.js';
 import { hasRoleScope, type Role } from './roles.js';
 import type { ApiScope } from './route-scopes.js';
@@ -26,8 +28,32 @@ function creatorOfSessionKey(username: string): string {
 }
 
 /**
+ * Revoke and cut the streams, then audit. The audit goes last and its failure
+ * is returned instead of thrown, so a failing audit insert never leaves a
+ * dead key's streams open or stops the caller revoking the next key.
+ */
+function revokeAndAudit(
+  keyId: string,
+  revokedBy: string,
+): { result: ApiKeyRevocationResult | null; auditError?: unknown } {
+  const result = revokeApiKey(keyId, { revokedBy });
+  if (result === null) {
+    return { result: null };
+  }
+  closeSseClientsForRevokedApiKeys(result.revokedKeyIds);
+  closeStreamsForRevokedApiKeys(result.revokedKeyIds);
+  try {
+    recordApiKeyRevokedAuditEvent(keyId, revokedBy, result.revokedKeyIds);
+  } catch (auditError: unknown) {
+    return { result, auditError };
+  }
+  return { result };
+}
+
+/**
  * Revoke a key and its descendants, record it, and cut their streams.
- * Returns null when no such key exists.
+ * Returns null when no such key exists. The revocation and the stream cut
+ * stand even when the audit insert fails; that failure is thrown afterwards.
  * @param keyId
  * @param revokedBy - `user:<name>` or `api-key:<id>`
  */
@@ -35,13 +61,10 @@ export function revokeApiKeyCascade(
   keyId: string,
   revokedBy: string,
 ): ApiKeyRevocationResult | null {
-  const result = revokeApiKey(keyId, { revokedBy });
-  if (result === null) {
-    return null;
+  const { result, auditError } = revokeAndAudit(keyId, revokedBy);
+  if (auditError !== undefined) {
+    throw auditError;
   }
-  recordApiKeyRevokedAuditEvent(keyId, revokedBy, result.revokedKeyIds);
-  closeSseClientsForRevokedApiKeys(result.revokedKeyIds);
-  closeStreamsForRevokedApiKeys(result.revokedKeyIds);
   return result;
 }
 
@@ -60,6 +83,8 @@ export function revokeApiKeyCascade(
  * @param username - the person whose keys to review
  * @param role - the role they now hold, or null when the account is gone
  * @param revokedBy - who is making the change, as `user:<name>`
+ * Every matching key is revoked and its streams closed before an audit
+ * failure surfaces: the failures are logged and thrown together at the end.
  * @returns every key id revoked, descendants included
  */
 export function revokeKeysBeyondRole(
@@ -69,6 +94,7 @@ export function revokeKeysBeyondRole(
 ): string[] {
   const creator = creatorOfSessionKey(username).toLowerCase();
   const revoked: string[] = [];
+  const auditErrors: unknown[] = [];
   for (const record of listApiKeys()) {
     if (record.revokedAt !== null || record.parentKeyId !== null) {
       continue;
@@ -81,10 +107,25 @@ export function revokeKeysBeyondRole(
     if (stillCovered) {
       continue;
     }
-    const result = revokeApiKeyCascade(record.keyId, revokedBy);
+    const { result, auditError } = revokeAndAudit(record.keyId, revokedBy);
     if (result !== null) {
       revoked.push(...result.revokedKeyIds);
     }
+    if (auditError !== undefined) {
+      auditErrors.push(auditError);
+    }
+  }
+  if (auditErrors.length > 0) {
+    const logger = log.child({ component: 'api-key-revocation' });
+    for (const error of auditErrors) {
+      logger.error(
+        `Could not record the API key revocation audit event: ${getErrorMessage(error)}`,
+      );
+    }
+    throw new AggregateError(
+      auditErrors,
+      `Revoked ${revoked.length} API key(s) for ${username}, but ${auditErrors.length} revocation audit event(s) could not be recorded`,
+    );
   }
   return revoked;
 }

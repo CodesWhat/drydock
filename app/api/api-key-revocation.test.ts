@@ -76,6 +76,44 @@ describe('revokeApiKeyCascade', () => {
   });
 });
 
+describe('a failing audit insert', () => {
+  test('revokeApiKeyCascade closes the streams, then throws the audit error', () => {
+    const root = mintFor('olive', ['read']).record;
+    mockRecordRevoked.mockImplementationOnce(() => {
+      throw new Error('audit insert failed');
+    });
+
+    expect(() => revokeApiKeyCascade(root.keyId, 'user:scott')).toThrow('audit insert failed');
+
+    expect(statusOf(root.keyId)).not.toBeNull();
+    expect(mockCloseSseClients).toHaveBeenCalledWith([root.keyId]);
+    expect(mockCloseStreams).toHaveBeenCalledWith([root.keyId]);
+  });
+
+  test('revokeKeysBeyondRole revokes the second key and closes both streams when the first audit fails', () => {
+    const first = mintFor('olive', ['read'], 'one').record;
+    const second = mintFor('olive', ['read'], 'two').record;
+    mockRecordRevoked.mockImplementationOnce(() => {
+      throw new Error('audit insert failed');
+    });
+
+    let thrown: unknown;
+    try {
+      revokeKeysBeyondRole('olive', null, 'user:scott');
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).errors).toHaveLength(1);
+    expect(statusOf(first.keyId)).not.toBeNull();
+    expect(statusOf(second.keyId)).not.toBeNull();
+    expect(mockCloseSseClients).toHaveBeenCalledTimes(2);
+    expect(mockCloseStreams).toHaveBeenCalledTimes(2);
+    expect(mockRecordRevoked).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('revokeKeysBeyondRole', () => {
   test('skips a key that is gone from the store by the time it is revoked', () => {
     const live = mintFor('olive', ['read', 'admin']).record;
