@@ -1494,3 +1494,58 @@ describe('api/container/bulk-security', () => {
     });
   });
 });
+
+describe('api/container/bulk-security locally built images', () => {
+  // Built from parts so the fixtures never look like real digests.
+  const localImageId = ['sha256', '5'.repeat(64)].join(':');
+  const localSource = { imageId: localImageId, exportImage: vi.fn() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    _resetContainerScanStateForTesting();
+  });
+
+  function createLocalContainer(id: string) {
+    return {
+      id,
+      name: `app-${id}`,
+      image: {
+        id: localImageId,
+        isLocalImage: true,
+        registry: { name: 'hub', url: 'my-registry' },
+        name: 'test/app',
+        tag: { value: '1.2.3' },
+        digest: { watch: false },
+      },
+    };
+  }
+
+  test('scans local images from the engine export and registry images without one', async () => {
+    const harness = createHarness({
+      containers: [createLocalContainer('local-1'), { id: 'registry-1' }],
+    });
+    const resolveLocalImageSource = vi.fn((container: { image?: { isLocalImage?: boolean } }) =>
+      container.image?.isLocalImage ? localSource : undefined,
+    );
+    const handlers = createBulkSecurityHandlers({
+      ...harness.deps,
+      resolveLocalImageSource,
+    } as never);
+
+    await callScanAll(handlers);
+    await waitForCycleComplete(harness.deps);
+
+    const calls = harness.deps.scanImageForVulnerabilities.mock.calls as unknown as Array<
+      [{ image: string; localImage?: unknown }]
+    >;
+    const localCall = calls.find(([options]) => options.image.endsWith(`@${localImageId}`));
+    const registryCall = calls.find(([options]) => options.image.endsWith(`@${BOUND_DIGEST}`));
+    expect(localCall?.[0].localImage).toBe(localSource);
+    expect(registryCall?.[0].localImage).toBeUndefined();
+    expect(harness.deps.updateDigestScanCache).toHaveBeenCalledWith(
+      localImageId,
+      expect.anything(),
+      expect.any(String),
+    );
+  });
+});

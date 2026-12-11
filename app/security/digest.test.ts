@@ -1,4 +1,9 @@
-import { isImmutableDigest, isScannedRefPinnedTo, runningImageReplaced } from './digest.js';
+import {
+  getLocalImageId,
+  isImmutableDigest,
+  isScannedRefPinnedTo,
+  runningImageReplaced,
+} from './digest.js';
 
 describe('isImmutableDigest', () => {
   test('accepts a lowercase sha256 content digest', () => {
@@ -69,5 +74,27 @@ describe('runningImageReplaced', () => {
       false,
     );
     expect(runningImageReplaced(undefined, undefined)).toBe(false);
+  });
+});
+
+describe('getLocalImageId', () => {
+  const imageId = `sha256:${'d'.repeat(64)}`;
+
+  test('returns the image id of a locally built image', () => {
+    expect(getLocalImageId({ image: { isLocalImage: true, id: imageId } })).toBe(imageId);
+  });
+
+  test.each([
+    ['a registry image', { isLocalImage: false, id: imageId }],
+    ['an image with no origin flag', { id: imageId }],
+    ['a local image with no id', { isLocalImage: true }],
+    ['a local image with a malformed id', { isLocalImage: true, id: 'sha256:abc' }],
+  ])('returns nothing for %s', (_label, image) => {
+    expect(getLocalImageId({ image })).toBeUndefined();
+  });
+
+  test('returns nothing for a container with no image record', () => {
+    expect(getLocalImageId({})).toBeUndefined();
+    expect(getLocalImageId(undefined)).toBeUndefined();
   });
 });

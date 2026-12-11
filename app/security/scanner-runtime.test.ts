@@ -116,6 +116,28 @@ test('executes provider invocations in hardened Docker workers with bounded prov
   });
 });
 
+test('hands an input archive to the Docker backend untouched', async () => {
+  const grype = createBackend();
+  const runtime = createScannerRuntime({
+    configuration: createConfiguration({ scanner: 'grype', sbom: { enabled: false } }),
+    backends: { grype },
+  });
+  const inputArchive = {
+    hostPath: '/tmp/drydock-local-image-x/local-image.tar',
+    fileName: 'local-image.tar',
+  };
+
+  await runtime.run({
+    provider: 'grype',
+    args: ['docker-archive:/scratch/local-image.tar'],
+    timeoutMs: 1000,
+    maxOutputBytes: 1024,
+    inputArchive,
+  });
+
+  expect(grype.run).toHaveBeenCalledWith(expect.objectContaining({ inputArchive }));
+});
+
 test('forwards scanner cancellation to the Docker backend', async () => {
   const trivy = createBackend();
   const runtime = createScannerRuntime({

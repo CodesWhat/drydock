@@ -1,5 +1,9 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, test, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Readable } from 'node:stream';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createDockerScannerBackend, type DockerScannerRegistryAuth } from './docker.js';
 
 const PINNED_IMAGE = `registry.example.com/security/trivy@sha256:${'a'.repeat(64)}`;
@@ -15,6 +19,8 @@ type HarnessOptions = {
   streamEndsOnDemux?: boolean;
   wait?: () => Promise<{ StatusCode: number }>;
   containerInspect?: () => Promise<unknown>;
+  hardening?: { scratchTarget?: string };
+  putArchive?: (stream: Readable, options: { path: string }) => Promise<unknown>;
 };
 
 function createHarness(options: HarnessOptions = {}) {
@@ -31,6 +37,7 @@ function createHarness(options: HarnessOptions = {}) {
     kill: vi.fn(async () => undefined),
     remove: vi.fn(async () => undefined),
     inspect: vi.fn(options.containerInspect || (async () => ({ State: { OOMKilled: false } }))),
+    putArchive: vi.fn(options.putArchive || (async () => undefined)),
   };
   const createContainer = vi.fn(async () => container);
   const inspect = vi.fn(async () =>
@@ -67,6 +74,7 @@ function createHarness(options: HarnessOptions = {}) {
   const backend = createDockerScannerBackend({
     client,
     cacheDir: '/var/lib/drydock/scanner-cache/trivy',
+    hardening: options.hardening,
   });
 
   return {
@@ -1229,5 +1237,126 @@ describe('createDockerScannerBackend', () => {
       image: PINNED_IMAGE,
       digest: `sha256:${'a'.repeat(64)}`,
     });
+  });
+});
+
+describe('createDockerScannerBackend input archive', () => {
+  const runOptions = {
+    image: PINNED_IMAGE,
+    args: ['docker-archive:/scratch/local-image.tar'],
+    timeoutMs: 1_000,
+    maxOutputBytes: 1024,
+  };
+  let directory: string;
+  let archivePath: string;
+
+  beforeEach(() => {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'drydock-backend-test-'));
+    archivePath = path.join(directory, 'local-image.tar');
+    fs.writeFileSync(archivePath, 'image-bytes');
+  });
+
+  afterEach(() => {
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  test('copies the archive into the scratch volume before the worker starts', async () => {
+    let uploaded = Buffer.alloc(0);
+    const { backend, container, createContainer } = createHarness({
+      stdout: '{}',
+      hardening: { scratchTarget: '/scratch' },
+      putArchive: async (stream) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of stream) {
+          chunks.push(Buffer.from(chunk));
+        }
+        uploaded = Buffer.concat(chunks);
+      },
+    });
+
+    await backend.run({
+      ...runOptions,
+      inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
+    });
+
+    expect(container.putArchive).toHaveBeenCalledWith(expect.anything(), { path: '/scratch' });
+    expect(container.putArchive.mock.invocationCallOrder[0]).toBeLessThan(
+      container.start.mock.invocationCallOrder[0],
+    );
+    expect(createContainer.mock.invocationCallOrder[0]).toBeLessThan(
+      container.putArchive.mock.invocationCallOrder[0],
+    );
+    expect(uploaded.subarray(0, 15).toString('utf8')).toBe('local-image.tar');
+    expect(uploaded.subarray(512, 512 + 11).toString('utf8')).toBe('image-bytes');
+    expect(container.remove).toHaveBeenCalledWith({ force: true, v: true });
+  });
+
+  test('does not touch the archive API when no input archive is given', async () => {
+    const { backend, container } = createHarness({
+      stdout: '{}',
+      hardening: { scratchTarget: '/scratch' },
+    });
+
+    await backend.run(runOptions);
+
+    expect(container.putArchive).not.toHaveBeenCalled();
+  });
+
+  test('fails with what to configure when the worker has no scratch volume', async () => {
+    const { backend, createContainer } = createHarness({ stdout: '{}' });
+
+    await expect(
+      backend.run({
+        ...runOptions,
+        inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
+      }),
+    ).rejects.toThrow(/locally built image.*scratch volume.*DD_SECURITY_.*_COMMAND/s);
+    expect(createContainer).not.toHaveBeenCalled();
+  });
+
+  test('names the copy as the failure and still removes the worker', async () => {
+    const { backend, container } = createHarness({
+      stdout: '{}',
+      hardening: { scratchTarget: '/scratch' },
+      putArchive: async () => {
+        throw new Error('no space left on device');
+      },
+    });
+
+    await expect(
+      backend.run({
+        ...runOptions,
+        inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
+      }),
+    ).rejects.toThrow(/Could not copy the exported image into the scanner worker.*no space left/s);
+    expect(container.start).not.toHaveBeenCalled();
+    expect(container.remove).toHaveBeenCalledWith({ force: true, v: true });
+  });
+
+  test('reports a copy failure that is not an Error object', async () => {
+    const { backend } = createHarness({
+      stdout: '{}',
+      hardening: { scratchTarget: '/scratch' },
+      putArchive: async () => {
+        throw 'connection reset';
+      },
+    });
+
+    await expect(
+      backend.run({
+        ...runOptions,
+        inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
+      }),
+    ).rejects.toThrow(/Could not copy the exported image.*connection reset/s);
+  });
+
+  test.each([
+    ['a relative host path', { hostPath: 'local-image.tar', fileName: 'local-image.tar' }],
+    ['a file name with a slash', { hostPath: '/tmp/x.tar', fileName: '../x.tar' }],
+    ['an empty file name', { hostPath: '/tmp/x.tar', fileName: '' }],
+  ])('rejects %s', async (_label, inputArchive) => {
+    const { backend } = createHarness({ stdout: '{}', hardening: { scratchTarget: '/scratch' } });
+
+    await expect(backend.run({ ...runOptions, inputArchive })).rejects.toThrow(/inputArchive/);
   });
 });

@@ -11,6 +11,11 @@ export function buildGrypeOutputLimitMessage(maxOutputBytes: number): string {
 
 export interface GrypeInvocationOptions {
   image: string;
+  /**
+   * Scan this `docker save` archive (a `docker-archive:` source) instead of the registry
+   * reference. The platform and credentials belong to a registry pull, so they are dropped.
+   */
+  archivePath?: string;
   platform?: string;
   auth?: {
     username?: string;
@@ -184,7 +189,7 @@ export function buildGrypeInvocation(
   }
 
   const env = { ...process.env };
-  if (options.auth?.password !== undefined) {
+  if (options.auth?.password !== undefined && options.archivePath === undefined) {
     env.SYFT_REGISTRY_AUTH_USERNAME = options.auth.username ?? '';
     env.SYFT_REGISTRY_AUTH_PASSWORD = options.auth.password;
   }
@@ -198,9 +203,13 @@ export function buildGrypeInvocation(
     args: [
       '--output',
       'json',
-      ...(options.platform && !operatorSetsPlatform ? ['--platform', options.platform] : []),
+      ...(options.platform && !operatorSetsPlatform && options.archivePath === undefined
+        ? ['--platform', options.platform]
+        : []),
       ...extraArgs,
-      `registry:${options.image}`,
+      options.archivePath === undefined
+        ? `registry:${options.image}`
+        : `docker-archive:${options.archivePath}`,
     ],
     env,
     timeout: configuration.timeout,
