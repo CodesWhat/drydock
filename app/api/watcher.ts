@@ -35,10 +35,6 @@ function paginateWatcherItems(
   watchers: ApiComponent[],
   pagination: { limit: number; offset: number },
 ): ApiComponent[] {
-  if (pagination.offset >= watchers.length) {
-    return [];
-  }
-
   if (pagination.limit === 0) {
     return watchers.slice(pagination.offset);
   }
@@ -130,7 +126,7 @@ export function getWatchers(req: Request, res: Response): void {
     total: allItems.length,
     limit: pagination.limit,
     offset: pagination.offset,
-    hasMore: pagination.limit > 0 && pagination.offset + data.length < allItems.length,
+    hasMore: pagination.offset + data.length < allItems.length,
   });
 }
 

@@ -291,4 +291,127 @@ describe('icons/fetch', () => {
     expect(mockAxiosGet).toHaveBeenCalledTimes(2);
     expect(mockWriteIconAtomically).toHaveBeenCalledTimes(1);
   });
+
+  describe('payload validation edges', () => {
+    const fetchSvg = (slug: string) =>
+      fetchAndCacheIconOnce({
+        provider: 'simple',
+        slug,
+        cachePath: `/store/icons/simple/${slug}.svg`,
+      });
+
+    test('accepts an svg payload that starts with a byte order mark', async () => {
+      mockAxiosGet.mockResolvedValue({ data: Buffer.from('\uFEFF<svg viewBox="0 0 1 1"></svg>') });
+
+      await fetchSvg('bom');
+
+      expect(mockWriteIconAtomically).toHaveBeenCalledTimes(1);
+    });
+
+    test('rejects a payload with a byte order mark inside the svg tag name', async () => {
+      mockAxiosGet.mockResolvedValue({ data: Buffer.from('<\uFEFFsvg></svg>') });
+
+      await expect(fetchSvg('inner-bom')).rejects.toThrow(/expected svg bytes/i);
+    });
+
+    test('rejects an svg tag that is not at the start of a non-xml payload', async () => {
+      mockAxiosGet.mockResolvedValue({ data: Buffer.from('hello <svg></svg>') });
+
+      await expect(fetchSvg('leading-text')).rejects.toThrow(/expected svg bytes/i);
+    });
+
+    test('rejects an xml prolog with no svg element', async () => {
+      mockAxiosGet.mockResolvedValue({ data: Buffer.from('<?xml version="1.0"?><html></html>') });
+
+      await expect(fetchSvg('xml-only')).rejects.toThrow(/expected svg bytes/i);
+    });
+
+    test('only looks for the svg element in the first 2048 bytes', async () => {
+      mockAxiosGet.mockResolvedValue({
+        data: Buffer.from(`<?xml version="1.0"?><!-- ${'a'.repeat(3000)} --><svg></svg>`),
+      });
+
+      await expect(fetchSvg('late-svg')).rejects.toThrow(/expected svg bytes/i);
+    });
+
+    test('reports an empty payload as out of bounds', async () => {
+      mockAxiosGet.mockResolvedValue({ data: Buffer.alloc(0) });
+
+      await expect(fetchSvg('empty')).rejects.toThrow(/size is out of bounds/i);
+    });
+
+    test('accepts a payload of exactly the download limit', async () => {
+      const payload = Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        Buffer.alloc(2 * 1024 * 1024 - 8),
+      ]);
+      mockAxiosGet.mockResolvedValue({ data: payload });
+
+      await fetchAndCacheIconOnce({
+        provider: 'homarr',
+        slug: 'exact-limit',
+        cachePath: '/store/icons/homarr/exact-limit.png',
+      });
+
+      expect(mockWriteIconAtomically).toHaveBeenCalledWith(
+        '/store/icons/homarr/exact-limit.png',
+        payload,
+      );
+    });
+  });
+
+  describe('in-flight tracking', () => {
+    test('fetches different slugs of one provider independently', async () => {
+      mockAxiosGet.mockReturnValue(new Promise(() => {}));
+      mockGetIconInFlightTimeoutMs.mockReturnValue(10);
+
+      const first = fetchAndCacheIconOnce({
+        provider: 'simple',
+        slug: 'one',
+        cachePath: '/store/icons/simple/one.svg',
+      });
+      const second = fetchAndCacheIconOnce({
+        provider: 'simple',
+        slug: 'two',
+        cachePath: '/store/icons/simple/two.svg',
+      });
+
+      const outcomes = Promise.allSettled([first, second]);
+
+      expect(first).not.toBe(second);
+      await vi.waitFor(() => expect(mockAxiosGet).toHaveBeenCalledTimes(2));
+      expect((await outcomes).map((outcome) => outcome.status)).toEqual(['rejected', 'rejected']);
+    });
+
+    test('clears the timeout timer once the fetch settles', async () => {
+      vi.useFakeTimers();
+
+      await fetchAndCacheIconOnce({
+        provider: 'simple',
+        slug: 'timer-cleanup',
+        cachePath: '/store/icons/simple/timer-cleanup.svg',
+      });
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test('forgets pending fetches when the in-flight map is cleared', async () => {
+      mockAxiosGet.mockReturnValue(new Promise(() => {}));
+      mockGetIconInFlightTimeoutMs.mockReturnValue(10);
+      const request = {
+        provider: 'simple',
+        slug: 'cleared',
+        cachePath: '/store/icons/simple/cleared.svg',
+      } as const;
+
+      const first = fetchAndCacheIconOnce(request);
+      clearInFlightIconFetchesForTests();
+      const second = fetchAndCacheIconOnce(request);
+
+      const outcomes = Promise.allSettled([first, second]);
+
+      expect(second).not.toBe(first);
+      expect((await outcomes).map((outcome) => outcome.status)).toEqual(['rejected', 'rejected']);
+    });
+  });
 });

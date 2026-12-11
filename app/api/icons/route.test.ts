@@ -8,6 +8,8 @@ describe('icon proxy route contract', () => {
   test.each([
     ['/icons/selfhst/docker', true],
     ['/icons/selfhst/docker/', true],
+    ['/icons/selfhst/d', true],
+    ['/icons/selfhst/d/', true],
     ['/icons', false],
     ['/icons/selfhst', false],
     ['/icons/selfhst/docker/extra', false],

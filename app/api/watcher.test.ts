@@ -928,4 +928,84 @@ describe('Watcher Router', () => {
       statsSpy.mockRestore();
     }
   });
+
+  describe('pagination and agent-less containers', () => {
+    const makeWatcher = (name: string) => ({
+      type: 'docker',
+      name,
+      configuration: {},
+      maskConfiguration: vi.fn(() => ({})),
+      getMetadata: vi.fn(() => ({})),
+    });
+    const threeWatchers = () => ({
+      watcher: {
+        'docker.a': makeWatcher('a'),
+        'docker.b': makeWatcher('b'),
+        'docker.c': makeWatcher('c'),
+      },
+    });
+
+    test('skips the offset when no limit is given', async () => {
+      registry.getState.mockReturnValue(threeWatchers());
+      const res = createMockResponse();
+      await watcherRouter.getWatchers({ query: { offset: '1' } }, res);
+
+      const payload = res.json.mock.calls[0][0];
+      expect(payload.data.map((item) => item.id)).toEqual(['docker.b', 'docker.c']);
+      expect(payload.hasMore).toBe(false);
+    });
+
+    test('reports no more pages when the limit exceeds the remaining items', async () => {
+      registry.getState.mockReturnValue(threeWatchers());
+      const res = createMockResponse();
+      await watcherRouter.getWatchers({ query: { limit: '10' } }, res);
+
+      const payload = res.json.mock.calls[0][0];
+      expect(payload.data).toHaveLength(3);
+      expect(payload.hasMore).toBe(false);
+    });
+
+    test('reports no more pages when the page ends exactly at the last item', async () => {
+      registry.getState.mockReturnValue(threeWatchers());
+      const res = createMockResponse();
+      await watcherRouter.getWatchers({ query: { limit: '2', offset: '1' } }, res);
+
+      const payload = res.json.mock.calls[0][0];
+      expect(payload.data.map((item) => item.id)).toEqual(['docker.b', 'docker.c']);
+      expect(payload.hasMore).toBe(false);
+    });
+
+    const emptyAgentContainer = {
+      id: 'c1',
+      watcher: 'local',
+      agent: '',
+      status: 'running',
+      updateAvailable: false,
+      image: { id: 'img-a' },
+    };
+
+    test('getWatchers counts containers with an empty agent against the controller watcher', async () => {
+      registry.getState.mockReturnValue({ watcher: { 'docker.local': makeWatcher('local') } });
+      storeContainer.getContainersForStats.mockReturnValue([emptyAgentContainer]);
+      const res = createMockResponse();
+      await watcherRouter.getWatchers({ query: {} }, res);
+
+      expect(res.json.mock.calls[0][0].data[0].metadata).toEqual({
+        containers: { total: 1, running: 1, stopped: 0, updatesAvailable: 0 },
+        images: 1,
+      });
+    });
+
+    test('getWatcher counts containers with an empty agent against the controller watcher', async () => {
+      registry.getState.mockReturnValue({ watcher: { 'docker.local': makeWatcher('local') } });
+      storeContainer.getContainersForStats.mockReturnValue([emptyAgentContainer]);
+      const res = createMockResponse();
+      await watcherRouter.getWatcher({ params: { type: 'docker', name: 'local' } }, res);
+
+      expect(res.json.mock.calls[0][0].metadata).toEqual({
+        containers: { total: 1, running: 1, stopped: 0, updatesAvailable: 0 },
+        images: 1,
+      });
+    });
+  });
 });

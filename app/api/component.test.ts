@@ -72,6 +72,22 @@ describe('Component Router', () => {
       expect(JSON.stringify(result)).not.toContain('s3cr3t-pass');
     });
 
+    test('should leave url credentials alone for components that are not registries', () => {
+      const url = `https://ci-user:${['s3cr3t', 'pass'].join('-')}@watcher.example.com:2375`;
+      const comp = {
+        type: 'docker',
+        name: 'remote',
+        maskConfiguration: vi.fn(() => ({ host: url })),
+      };
+
+      expect(component.mapComponentToItem('docker.remote', comp, 'watcher').configuration).toEqual({
+        host: url,
+      });
+      expect(component.mapComponentToItem('docker.remote', comp).configuration).toEqual({
+        host: url,
+      });
+    });
+
     test('should strip url credentials from registry configuration without maskConfiguration', () => {
       // Test fixture credentials - not real secrets
       const comp = {
@@ -603,6 +619,41 @@ describe('Component Router', () => {
       getByIdHandler({ params: { agent: 'myagent', type: 'docker', name: 'hub' } }, res);
 
       expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    describe('pagination edges', () => {
+      function listWith(query: Record<string, string>) {
+        registry.getState.mockReturnValue({
+          watcher: {
+            'docker.a': { type: 'docker', name: 'a', maskConfiguration: vi.fn(() => ({})) },
+            'docker.b': { type: 'docker', name: 'b', maskConfiguration: vi.fn(() => ({})) },
+            'docker.c': { type: 'docker', name: 'c', maskConfiguration: vi.fn(() => ({})) },
+          },
+        });
+        component.init('watcher');
+        const getAllHandler = mockRouter.get.mock.calls.find((c) => c[0] === '/')[1];
+        const res = createMockResponse();
+        getAllHandler({ query }, res);
+        return res.json.mock.calls[0][0];
+      }
+
+      test('skips the offset when no limit is given', () => {
+        const payload = listWith({ offset: '1' });
+        expect(payload.data.map((item) => item.id)).toEqual(['docker.b', 'docker.c']);
+        expect(payload.hasMore).toBe(false);
+      });
+
+      test('reports no more pages when the limit exceeds the remaining items', () => {
+        const payload = listWith({ limit: '10' });
+        expect(payload.data).toHaveLength(3);
+        expect(payload.hasMore).toBe(false);
+      });
+
+      test('reports no more pages when the page ends exactly at the last item', () => {
+        const payload = listWith({ limit: '2', offset: '1' });
+        expect(payload.data.map((item) => item.id)).toEqual(['docker.b', 'docker.c']);
+        expect(payload.hasMore).toBe(false);
+      });
     });
 
     describe('filter', () => {

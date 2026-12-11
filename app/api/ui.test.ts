@@ -21,6 +21,7 @@ vi.mock('../runtime/paths', () => ({
 }));
 
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import * as uiRouter from './ui.js';
 
 describe('UI Router', () => {
@@ -43,6 +44,18 @@ describe('UI Router', () => {
       'rate-limit-middleware',
       expect.any(Function),
     );
+  });
+
+  test('should configure the SPA fallback rate limiter', () => {
+    uiRouter.init();
+
+    expect(rateLimit).toHaveBeenCalledWith({
+      windowMs: 900000,
+      max: 500,
+      standardHeaders: true,
+      legacyHeaders: false,
+      validate: { xForwardedForHeader: false },
+    });
   });
 
   test('should apply rate limiting only to SPA document fallback requests', () => {

@@ -47,9 +47,6 @@ function paginateComponentList(
   components: ApiComponent[],
   pagination: ComponentListPagination,
 ): ApiComponent[] {
-  if (pagination.offset >= components.length) {
-    return [];
-  }
   if (pagination.limit === 0) {
     return components.slice(pagination.offset);
   }
@@ -136,7 +133,7 @@ function getAll(req: Request, res: Response, kind: ComponentKind, filter?: Compo
     total: allItems.length,
     limit: pagination.limit,
     offset: pagination.offset,
-    hasMore: pagination.limit > 0 && pagination.offset + data.length < allItems.length,
+    hasMore: pagination.offset + data.length < allItems.length,
   });
 }
 
