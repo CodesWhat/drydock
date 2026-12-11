@@ -1548,4 +1548,138 @@ describe('api/container/bulk-security locally built images', () => {
       expect.any(String),
     );
   });
+  describe('replicas of one local image', () => {
+    const otherImageId = ['sha256', '6'.repeat(64)].join(':');
+
+    function createReplica(id: string, overrides: { imageId?: string; watcher?: string } = {}) {
+      const base = createLocalContainer(id);
+      return {
+        ...base,
+        ...(overrides.watcher ? { watcher: overrides.watcher } : {}),
+        image: { ...base.image, id: overrides.imageId ?? localImageId },
+      };
+    }
+
+    function createHandlersFor(harness: ReturnType<typeof createHarness>) {
+      const resolveLocalImageSource = vi.fn(
+        (container: { image?: { isLocalImage?: boolean; id?: string } }) =>
+          container.image?.isLocalImage
+            ? { imageId: container.image.id as string, exportImage: vi.fn() }
+            : undefined,
+      );
+      return createBulkSecurityHandlers({
+        ...harness.deps,
+        resolveLocalImageSource,
+      } as never);
+    }
+
+    test('ten replicas share one scan and each still gets its own result', async () => {
+      const replicas = Array.from({ length: 10 }, (_, index) => createReplica(`replica-${index}`));
+      const harness = createHarness({ containers: replicas });
+      let release: (() => void) | undefined;
+      harness.deps.scanImageForVulnerabilities.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve(createScanResult() as never);
+          }),
+      );
+      const handlers = createHandlersFor(harness);
+
+      await callScanAll(handlers);
+      await vi.waitFor(() => expect(release).toBeDefined());
+      await new Promise((resolve) => setImmediate(resolve));
+      release?.();
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledTimes(10);
+      expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(10);
+      const stored = harness.storeContainer.updateContainer.mock.calls.map(
+        ([container]) => (container as { id: string }).id,
+      );
+      expect(new Set(stored).size).toBe(10);
+      for (const [container] of harness.storeContainer.updateContainer.mock.calls) {
+        expect((container as any).security.scan).toMatchObject({
+          image: 'my-registry/test/app:1.2.3',
+          imageDigest: localImageId,
+        });
+      }
+    });
+
+    test('later waves reuse a scan that already finished', async () => {
+      const replicas = Array.from({ length: 9 }, (_, index) => createReplica(`replica-${index}`));
+      const harness = createHarness({ containers: replicas });
+      const handlers = createHandlersFor(harness);
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledTimes(9);
+    });
+
+    test('two different local images are scanned once each', async () => {
+      const harness = createHarness({
+        containers: [
+          createReplica('a-1'),
+          createReplica('a-2'),
+          createReplica('b-1', { imageId: otherImageId }),
+          createReplica('b-2', { imageId: otherImageId }),
+        ],
+      });
+      const handlers = createHandlersFor(harness);
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(2);
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledTimes(4);
+    });
+
+    test('the same image id on two watchers is scanned once per watcher', async () => {
+      const harness = createHarness({
+        containers: [
+          createReplica('a-1', { watcher: 'local' }),
+          createReplica('a-2', { watcher: 'local' }),
+          createReplica('b-1', { watcher: 'edge' }),
+        ],
+      });
+      const handlers = createHandlersFor(harness);
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(2);
+    });
+
+    test('registry images are scanned one by one as before', async () => {
+      const harness = createHarness({
+        containers: [{ id: 'r-1' }, { id: 'r-2' }, { id: 'r-3' }],
+      });
+      const handlers = createHandlersFor(harness);
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(3);
+    });
+
+    test('a failed shared scan fails every replica without scanning again', async () => {
+      const harness = createHarness({
+        containers: [createReplica('a-1'), createReplica('a-2')],
+      });
+      harness.deps.scanImageForVulnerabilities.mockRejectedValue(new Error('export failed'));
+      const handlers = createHandlersFor(harness);
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+      expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledTimes(2);
+      expect(harness.deps.log.info).toHaveBeenCalledWith(
+        expect.stringContaining('Bulk scan failed for container a-2 (export failed)'),
+      );
+    });
+  });
 });

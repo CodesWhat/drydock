@@ -1279,7 +1279,10 @@ describe('createDockerScannerBackend input archive', () => {
       inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
     });
 
-    expect(container.putArchive).toHaveBeenCalledWith(expect.anything(), { path: '/scratch' });
+    expect(container.putArchive).toHaveBeenCalledWith(expect.anything(), {
+      path: '/scratch',
+      abortSignal: expect.any(AbortSignal),
+    });
     expect(container.putArchive.mock.invocationCallOrder[0]).toBeLessThan(
       container.start.mock.invocationCallOrder[0],
     );
@@ -1331,6 +1334,84 @@ describe('createDockerScannerBackend input archive', () => {
     ).rejects.toThrow(/Could not copy the exported image into the scanner worker.*no space left/s);
     expect(container.start).not.toHaveBeenCalled();
     expect(container.remove).toHaveBeenCalledWith({ force: true, v: true });
+  });
+
+  describe('when the copy loses the race', () => {
+    function createStalledCopy() {
+      const copy: { stream?: Readable; options?: { abortSignal?: AbortSignal } } = {};
+      const putArchive = (stream: Readable, putOptions: { path: string }) => {
+        copy.stream = stream;
+        copy.options = putOptions as { abortSignal?: AbortSignal };
+        return new Promise<never>(() => undefined);
+      };
+      return { copy, putArchive };
+    }
+
+    test('a timeout destroys the archive read stream and aborts the upload', async () => {
+      const { copy, putArchive } = createStalledCopy();
+      const { backend, container } = createHarness({
+        stdout: '{}',
+        hardening: { scratchTarget: '/scratch' },
+        putArchive,
+      });
+
+      await expect(
+        backend.run({
+          ...runOptions,
+          timeoutMs: 50,
+          inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
+        }),
+      ).rejects.toThrow(/timed out after 50ms/);
+
+      expect(container.start).not.toHaveBeenCalled();
+      expect(container.remove).toHaveBeenCalledWith({ force: true, v: true });
+      expect(copy.stream?.destroyed).toBe(true);
+      expect(copy.options?.abortSignal?.aborted).toBe(true);
+    });
+
+    test('a cancelled scan destroys the archive read stream and aborts the upload', async () => {
+      const { copy, putArchive } = createStalledCopy();
+      const { backend, container } = createHarness({
+        stdout: '{}',
+        hardening: { scratchTarget: '/scratch' },
+        putArchive,
+      });
+      const controller = new AbortController();
+      const abortError = Object.assign(new Error('scan cancelled'), { name: 'AbortError' });
+
+      const run = backend.run({
+        ...runOptions,
+        timeoutMs: 10_000,
+        signal: controller.signal,
+        inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
+      });
+      await vi.waitFor(() => expect(container.putArchive).toHaveBeenCalled());
+      controller.abort(abortError);
+
+      await expect(run).rejects.toBe(abortError);
+      expect(container.start).not.toHaveBeenCalled();
+      expect(container.remove).toHaveBeenCalledWith({ force: true, v: true });
+      expect(copy.stream?.destroyed).toBe(true);
+      expect(copy.options?.abortSignal?.aborted).toBe(true);
+    });
+
+    test('a copy that finishes in time leaves the upload signal untouched', async () => {
+      let uploadSignal: AbortSignal | undefined;
+      const { backend } = createHarness({
+        stdout: '{}',
+        hardening: { scratchTarget: '/scratch' },
+        putArchive: async (_stream, putOptions) => {
+          uploadSignal = (putOptions as { abortSignal?: AbortSignal }).abortSignal;
+        },
+      });
+
+      await backend.run({
+        ...runOptions,
+        inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
+      });
+
+      expect(uploadSignal?.aborted).toBe(false);
+    });
   });
 
   test('reports a copy failure that is not an Error object', async () => {

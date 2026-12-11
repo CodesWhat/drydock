@@ -1318,7 +1318,10 @@ async function exportLocalImageArchive(
     hostPath: path.join(directory, LOCAL_IMAGE_ARCHIVE_NAME),
     fileName: LOCAL_IMAGE_ARCHIVE_NAME,
   };
-  const stream = await source.exportImage();
+  // The file opens before the engine export is requested, so a failure here never leaves an
+  // export stream open behind it.
+  const file = await fs.promises.open(archive.hostPath, 'w', 0o600);
+  let stream: NodeJS.ReadableStream | undefined;
   // Streamed to disk chunk by chunk: a locally built image can be gigabytes. A cancelled scan
   // destroys the engine stream, which ends the read loop with the abort reason.
   const abortStream = () => {
@@ -1326,15 +1329,16 @@ async function exportLocalImageArchive(
       getAbortReason(signal as AbortSignal, 'Security scan aborted'),
     );
   };
-  signal?.addEventListener('abort', abortStream, { once: true });
-  const file = await fs.promises.open(archive.hostPath, 'w', 0o600);
   try {
+    stream = await source.exportImage();
+    signal?.addEventListener('abort', abortStream, { once: true });
     for await (const chunk of stream) {
       throwIfAborted(signal);
       await file.appendFile(chunk);
     }
   } finally {
     signal?.removeEventListener('abort', abortStream);
+    (stream as { destroy?: () => void } | undefined)?.destroy?.();
     await file.close();
   }
   if ((await fs.promises.stat(archive.hostPath)).size === 0) {
@@ -1343,11 +1347,76 @@ async function exportLocalImageArchive(
   return archive;
 }
 
+interface ExportedLocalImage {
+  archive: LocalImageArchive;
+  directory: string;
+}
+
+/**
+ * Export a locally built image from its Docker engine to a private temporary directory. The
+ * caller deletes the directory. An export failure throws LocalImageExportError; a cancelled
+ * scan throws its abort reason. Nothing is left behind when it throws.
+ */
+async function exportLocalImage(
+  image: string,
+  source: LocalImageSource,
+  signal: AbortSignal | undefined,
+): Promise<ExportedLocalImage> {
+  let directory: string | undefined;
+  try {
+    directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'drydock-local-image-'));
+    const archive = await exportLocalImageArchive(source, directory, signal);
+    return { archive, directory };
+  } catch (error: unknown) {
+    if (directory) {
+      await fs.promises.rm(directory, { recursive: true, force: true });
+    }
+    if (signal?.aborted) {
+      throw getAbortReason(signal, 'Security scan aborted');
+    }
+    throw new LocalImageExportError(describeLocalImageExportFailure(image, error));
+  }
+}
+
+/**
+ * A locally built image whose engine export is shared by every scan that is handed it: the
+ * first one to need the archive exports it, the rest reuse the file, and `release` deletes it.
+ * The vulnerability scan and the SBOM of one scan click use the same export this way. The
+ * export is lazy, so a source nothing scans is never exported. Release it in a `finally`.
+ */
+export class SharedLocalImage implements LocalImageSource {
+  readonly imageId: string;
+  private exported: Promise<ExportedLocalImage> | undefined;
+
+  constructor(private readonly source: LocalImageSource) {
+    this.imageId = source.imageId;
+  }
+
+  exportImage = (): Promise<NodeJS.ReadableStream> => this.source.exportImage();
+
+  /** @internal The archive on disk; exported on the first call, the same one afterwards. */
+  prepare(image: string, signal: AbortSignal | undefined): Promise<LocalImageArchive> {
+    this.exported ??= exportLocalImage(image, this.source, signal);
+    return this.exported.then(({ archive }) => archive);
+  }
+
+  /** Delete the exported archive, if any scan exported one. */
+  async release(): Promise<void> {
+    const exported = this.exported;
+    this.exported = undefined;
+    const result = await exported?.catch(() => undefined);
+    if (result) {
+      await fs.promises.rm(result.directory, { recursive: true, force: true });
+    }
+  }
+}
+
 /**
  * Run `scan` against `options`, first exporting a locally built image from its Docker engine
  * to a private temporary directory and handing the scan the archive instead of a registry
- * reference. The directory goes away when the scan ends, whatever the outcome. Registry
- * credentials are dropped: nothing in this mode talks to a registry. Registry images run as is.
+ * reference. The directory goes away when the scan ends, whatever the outcome, unless the
+ * source is a SharedLocalImage, whose owner releases it. Registry credentials are dropped:
+ * nothing in this mode talks to a registry. Registry images run as is.
  * An export failure throws LocalImageExportError; a cancelled scan throws its abort reason.
  */
 async function withScanTarget<T>(
@@ -1358,20 +1427,11 @@ async function withScanTarget<T>(
   if (!localImage) {
     return scan(options);
   }
-  let directory: string | undefined;
-  let archive: LocalImageArchive;
-  try {
-    directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'drydock-local-image-'));
-    archive = await exportLocalImageArchive(localImage, directory, options.signal);
-  } catch (error: unknown) {
-    if (directory) {
-      await fs.promises.rm(directory, { recursive: true, force: true });
-    }
-    if (options.signal?.aborted) {
-      throw getAbortReason(options.signal, 'Security scan aborted');
-    }
-    throw new LocalImageExportError(describeLocalImageExportFailure(options.image, error));
+  if (localImage instanceof SharedLocalImage) {
+    const archive = await localImage.prepare(options.image, options.signal);
+    return scan({ ...options, auth: undefined, localImage: undefined, archive });
   }
+  const { archive, directory } = await exportLocalImage(options.image, localImage, options.signal);
   try {
     return await scan({ ...options, auth: undefined, localImage: undefined, archive });
   } finally {

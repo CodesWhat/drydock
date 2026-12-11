@@ -207,6 +207,10 @@ async function runBulkScan(
   const { containers, cycleId, requestId, startedAt, severity, signal } = options;
   let alertCount = 0;
   let completedCount = 0;
+  // Replicas of one locally built image would each export it from the engine and scan it, so
+  // one scan per watcher and image id serves them all. The promise is stored before it is
+  // awaited, so containers in the same wave and in later waves reuse it.
+  const localImageScans = new Map<string, Promise<ContainerSecurityScan>>();
 
   try {
     await runConcurrently(
@@ -224,11 +228,18 @@ async function runBulkScan(
             deps.getContainerImageFullName,
           );
           const auth = await deps.getContainerRegistryAuth(container);
-          const rawScanResult = await deps.scanImageForVulnerabilities({
-            image: scanImage,
-            auth,
-            localImage: deps.resolveLocalImageSource?.(container),
-          });
+          const localImage = deps.resolveLocalImageSource?.(container);
+          const scanOptions = { image: scanImage, auth, localImage };
+          let scanRequest: Promise<ContainerSecurityScan>;
+          if (localImage) {
+            const scanKey = `${container.watcher}:${localImage.imageId}`;
+            scanRequest =
+              localImageScans.get(scanKey) ?? deps.scanImageForVulnerabilities(scanOptions);
+            localImageScans.set(scanKey, scanRequest);
+          } else {
+            scanRequest = deps.scanImageForVulnerabilities(scanOptions);
+          }
+          const rawScanResult = await scanRequest;
           const scanResult = pinnedDigest
             ? { ...rawScanResult, image: displayImage, imageDigest: pinnedDigest }
             : { ...rawScanResult, image: displayImage };
