@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- Vulnerability scans and SBOMs work for locally built images that were never pushed to a registry. Drydock exports them from the Docker engine instead of asking the registry, which failed with 401 ([#1914](https://github.com/CodesWhat/drydock/issues/1914)). Scanner workers get the export through their scratch volume, so a Docker socket proxy in front of the scanner Docker API has to allow `PUT /containers/{id}/archive`. A locally built image on a remote agent reports that scanning it isn't supported.
+
 ## [1.9.0-rc.9] - 2026-12-10
 
 ### Added
@@ -20,7 +24,6 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
-- Vulnerability scans and SBOMs work for locally built images that were never pushed to a registry. Drydock exports them from the Docker engine instead of asking the registry, which failed with 401 ([#1914](https://github.com/CodesWhat/drydock/issues/1914)). Scanner workers get the export through their scratch volume, so a Docker socket proxy in front of the scanner Docker API has to allow `PUT /containers/{id}/archive`. A locally built image on a remote agent reports that scanning it isn't supported.
 - Images whose registry serves config blobs through a redirect (GHCR, lscr.io and similar) now report their OCI version and creation date, so `container.result.softwareVersion` is no longer empty on their updates ([#1908](https://github.com/CodesWhat/drydock/issues/1908)). The redirect is followed once, over https, without registry credentials. The per-poll digest cache also keeps the version for a second container that shares the image.
 - The registry rate limiter caches its per-host settings by hostname instead of by full request URL, so memory no longer grows a little with every unique registry path checked.
 - A command action whose output goes past the 1 MiB buffer now fails with "Command execution failed (output limit exceeded)". Before, it failed with only a generic "Command execution failed".
