@@ -669,6 +669,25 @@ describe('preferences migration', () => {
 
       expect(result.views.logs.newestFirst).toBe(DEFAULTS.views.logs.newestFirst);
     });
+
+    it('should default the Security group-by-image toggle to off and keep a saved value', () => {
+      expect(DEFAULTS.views.security.groupByImage).toBe(false);
+      const saved = migrate({
+        schemaVersion: DEFAULTS.schemaVersion,
+        views: { security: { groupByImage: true } },
+      });
+      expect(saved.views.security.groupByImage).toBe(true);
+      const missing = migrate({ schemaVersion: DEFAULTS.schemaVersion, views: { security: {} } });
+      expect(missing.views.security.groupByImage).toBe(false);
+    });
+
+    it('should reset a non-boolean Security group-by-image value to the default', () => {
+      const result = migrate({
+        schemaVersion: DEFAULTS.schemaVersion,
+        views: { security: { groupByImage: 'yes' as any } },
+      });
+      expect(result.views.security.groupByImage).toBe(false);
+    });
   });
 
   describe('schema v6 → v7 migration (softwareVersion column)', () => {

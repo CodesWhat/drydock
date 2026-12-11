@@ -1923,6 +1923,9 @@ describe('api/container/crud', () => {
         images: [
           {
             image: 'nginx',
+            containerName: 'nginx',
+            imageName: 'library/nginx:1.0.0',
+            imageKey: 'library/nginx:1.0.0',
             containerIds: ['c1', 'c2'],
             updateSummary: {
               critical: 0,
@@ -2003,6 +2006,9 @@ describe('api/container/crud', () => {
         images: [
           {
             image: 'nginx',
+            containerName: 'nginx',
+            imageName: 'library/nginx:1.0.0',
+            imageKey: 'library/nginx:1.0.0',
             containerIds: ['c1'],
             vulnerabilities: [],
           },
@@ -2082,6 +2088,9 @@ describe('api/container/crud', () => {
         images: [
           {
             image: 'nginx',
+            containerName: 'nginx',
+            imageName: 'library/nginx:1.0.0',
+            imageKey: 'library/nginx:1.0.0',
             containerIds: ['c1'],
             vulnerabilities: [
               {
@@ -2167,6 +2176,9 @@ describe('api/container/crud', () => {
       expect(payload.images).toEqual([
         {
           image: 'nginx',
+          containerName: 'nginx',
+          imageName: 'library/nginx:1.0.0',
+          imageKey: 'library/nginx:1.0.0',
           containerIds: ['c1'],
           vulnerabilities: [
             {
@@ -2184,6 +2196,9 @@ describe('api/container/crud', () => {
         },
         {
           image: 'redis',
+          containerName: 'redis',
+          imageName: 'library/nginx:1.0.0',
+          imageKey: 'library/nginx:1.0.0',
           containerIds: ['c2'],
           vulnerabilities: [
             {
@@ -2259,6 +2274,9 @@ describe('api/container/crud', () => {
       expect(payload.images).toEqual([
         {
           image: 'nginx',
+          containerName: 'nginx',
+          imageName: 'library/nginx:1.0.0',
+          imageKey: 'library/nginx:1.0.0',
           containerIds: ['c1'],
           updateSummary: {
             unknown: 5,

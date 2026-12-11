@@ -29,7 +29,14 @@ interface SecurityViewVulnerability {
 }
 
 interface SecurityImageVulnerabilityGroup {
+  /** Container label (display name or name). Kept under this name for v1 API compatibility. */
   image: string;
+  /** Same value as `image`, under a name that says what it is. */
+  containerName: string;
+  /** Image reference as repo:tag (repo@digest for a digest-pinned tag). */
+  imageName: string;
+  /** Identity of the image content: its digest or id, else `imageName`. Shared by containers on one image. */
+  imageKey: string;
   containerIds: string[];
   updateSummary?: ContainerSecuritySummary;
   vulnerabilities: SecurityViewVulnerability[];
@@ -149,7 +156,7 @@ function normalizeSecurityVulnerability(vulnerability: unknown): SecurityViewVul
   };
 }
 
-function resolveSecurityImageName(container: Container): string {
+function resolveSecurityContainerName(container: Container): string {
   const displayName = readStringField(container.displayName)?.trim();
   if (displayName) {
     return displayName;
@@ -159,6 +166,31 @@ function resolveSecurityImageName(container: Container): string {
     return name;
   }
   return 'unknown';
+}
+
+function readNonEmptyString(value: unknown): string | undefined {
+  const text = readStringField(value)?.trim();
+  return text ? text : undefined;
+}
+
+function resolveSecurityImageName(container: Container): string {
+  const name = readNonEmptyString(container.image?.name);
+  const tag = readNonEmptyString(container.image?.tag?.value);
+  if (!name) {
+    return tag ?? readNonEmptyString(container.image?.id) ?? 'unknown';
+  }
+  if (!tag) {
+    return name;
+  }
+  return tag.startsWith('sha256:') ? `${name}@${tag}` : `${name}:${tag}`;
+}
+
+function resolveSecurityImageKey(container: Container, imageName: string): string {
+  return (
+    readNonEmptyString(container.image?.digest?.value) ??
+    readNonEmptyString(container.image?.id) ??
+    imageName
+  );
 }
 
 function paginateFlattenedVulnerabilities(
@@ -198,7 +230,7 @@ function collectScanFailure(
   if (!failure) {
     return;
   }
-  const image = resolveSecurityImageName(container);
+  const image = resolveSecurityContainerName(container);
   const key = `${image}\u0000${failure.error}`;
   const existing = failures.get(key);
   if (existing) {
@@ -218,9 +250,13 @@ function appendContainerScanData(
     return undefined;
   }
 
-  const image = resolveSecurityImageName(container);
+  const image = resolveSecurityContainerName(container);
+  const imageName = resolveSecurityImageName(container);
   const existingGroup = images.get(image) || {
     image,
+    containerName: image,
+    imageName,
+    imageKey: resolveSecurityImageKey(container, imageName),
     containerIds: [],
     vulnerabilities: [],
   };
@@ -295,6 +331,9 @@ function buildPaginatedImageGroups(
     if (!group) {
       group = {
         image: template.image,
+        containerName: template.containerName,
+        imageName: template.imageName,
+        imageKey: template.imageKey,
         containerIds: [...template.containerIds],
         vulnerabilities: [],
         ...(template.updateSummary ? { updateSummary: template.updateSummary } : {}),

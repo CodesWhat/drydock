@@ -20,7 +20,12 @@ import {
 export type { Vulnerability } from '../views/security/securityViewTypes';
 
 export interface ImageSummary {
+  /** Row key: the container name, or the image key when grouped by image. */
   image: string;
+  /** Primary text: the container name, or the image reference when grouped by image. */
+  label: string;
+  /** Secondary text: the image reference, or the containers on it when grouped by image. */
+  subLabel?: string;
   critical: number;
   high: number;
   medium: number;
@@ -95,6 +100,7 @@ function readNumericSortValue(summary: ImageSummary, field: SecurityNumericSortF
 interface UseVulnerabilitiesOptions {
   securitySortField: Ref<string>;
   securitySortAsc: Ref<boolean>;
+  groupByImage?: Ref<boolean>;
   containers?: Ref<Container[]>;
 }
 
@@ -103,10 +109,17 @@ interface UpdateScanSummary extends ContainerSecuritySummary {}
 type VulnerabilityOverview = Awaited<ReturnType<typeof getSecurityVulnerabilityOverview>>;
 type VulnerabilityOverviewImage = VulnerabilityOverview['images'][number];
 
+/** Identity of one API group (one container) as the overview reports it. */
+interface OverviewGroupMeta {
+  imageName?: string;
+  imageKey: string;
+}
+
 type ParsedOverviewVulnerabilities = {
   vulnerabilities: Vulnerability[];
   imageContainerMap: Record<string, string[]>;
   updateSummaryMap: Record<string, UpdateScanSummary>;
+  groupMetaMap: Record<string, OverviewGroupMeta>;
   latestScanAt: string | null;
   scanFailures: ScanFailure[];
 };
@@ -115,6 +128,7 @@ interface VulnerabilityStateRefs {
   securityVulnerabilities: Ref<Vulnerability[]>;
   containerIdsByImage: Ref<Record<string, string[]>>;
   updateScanSummaries: Ref<Record<string, UpdateScanSummary>>;
+  groupMeta: Ref<Record<string, OverviewGroupMeta>>;
   latestSecurityScanAt: Ref<string | null>;
   totalContainerCount: Ref<number>;
   scannedContainerCount: Ref<number>;
@@ -179,11 +193,16 @@ function parseOverviewVulnerabilities(
   const vulnerabilities: Vulnerability[] = [];
   const imageContainerMap: Record<string, string[]> = {};
   const updateSummaryMap: Record<string, UpdateScanSummary> = {};
+  const groupMetaMap: Record<string, OverviewGroupMeta> = {};
   const latestScanAt = chooseLatestTimestamp(null, overview.latestScannedAt);
 
   const imageOverviews = Array.isArray(overview.images) ? overview.images : [];
   for (const imageOverview of imageOverviews) {
     const imageName = imageOverview.image || 'unknown';
+    groupMetaMap[imageName] = {
+      imageName: imageOverview.imageName || undefined,
+      imageKey: imageOverview.imageKey || imageName,
+    };
 
     const imageContainerIds = normalizeContainerIds(imageOverview.containerIds);
     if (imageContainerIds.length > 0) {
@@ -216,8 +235,84 @@ function parseOverviewVulnerabilities(
     vulnerabilities,
     imageContainerMap,
     updateSummaryMap,
+    groupMetaMap,
     latestScanAt,
     scanFailures,
+  };
+}
+
+interface SecurityRowData {
+  vulnerabilities: Vulnerability[];
+  containerIdsByImage: Record<string, string[]>;
+  updateSummaries: Record<string, UpdateScanSummary>;
+  labels: Record<string, { label: string; subLabel?: string }>;
+}
+
+/**
+ * Shape the per-container overview groups into table rows. By container, each group is a row
+ * labelled with the container and subtitled with its image. By image, containers that share an
+ * image key collapse into one row; a shared image has one scan result, so only the first
+ * group's vulnerabilities and update summary count, which keeps totals from doubling.
+ */
+function buildSecurityRowData(
+  vulnerabilities: Vulnerability[],
+  containerIdsByGroup: Record<string, string[]>,
+  updateSummaries: Record<string, UpdateScanSummary>,
+  groupMeta: Record<string, OverviewGroupMeta>,
+  groupByImage: boolean,
+): SecurityRowData {
+  if (!groupByImage) {
+    const labels: SecurityRowData['labels'] = {};
+    for (const [group, meta] of Object.entries(groupMeta)) {
+      labels[group] = { label: group, subLabel: meta.imageName };
+    }
+    return { vulnerabilities, containerIdsByImage: containerIdsByGroup, updateSummaries, labels };
+  }
+
+  const representativeGroups = new Set<string>();
+  const keyByGroup: Record<string, string> = {};
+  const containerIdsByImage: Record<string, string[]> = {};
+  const containerNamesByKey = new Map<string, string[]>();
+  const imageNameByKey = new Map<string, string | undefined>();
+  const groupedUpdateSummaries: Record<string, UpdateScanSummary> = {};
+
+  for (const [group, meta] of Object.entries(groupMeta)) {
+    const key = meta.imageKey;
+    keyByGroup[group] = key;
+    let names = containerNamesByKey.get(key);
+    if (!names) {
+      names = [];
+      containerNamesByKey.set(key, names);
+      representativeGroups.add(group);
+      imageNameByKey.set(key, meta.imageName);
+      if (updateSummaries[group]) {
+        groupedUpdateSummaries[key] = updateSummaries[group];
+      }
+    }
+    names.push(group);
+    const merged = containerIdsByImage[key] ?? [];
+    for (const id of containerIdsByGroup[group] ?? []) {
+      if (!merged.includes(id)) merged.push(id);
+    }
+    if (merged.length > 0) containerIdsByImage[key] = merged;
+  }
+
+  const groupedVulnerabilities: Vulnerability[] = [];
+  for (const vulnerability of vulnerabilities) {
+    if (representativeGroups.has(vulnerability.image)) {
+      groupedVulnerabilities.push({ ...vulnerability, image: keyByGroup[vulnerability.image] });
+    }
+  }
+
+  const labels: SecurityRowData['labels'] = {};
+  for (const [key, names] of containerNamesByKey) {
+    labels[key] = { label: imageNameByKey.get(key) ?? names[0], subLabel: names.join(', ') };
+  }
+  return {
+    vulnerabilities: groupedVulnerabilities,
+    containerIdsByImage,
+    updateSummaries: groupedUpdateSummaries,
+    labels,
   };
 }
 
@@ -243,6 +338,7 @@ function buildVulnerabilitiesByImage(
 function createImageSummary(image: string): ImageSummary {
   return {
     image,
+    label: image,
     critical: 0,
     high: 0,
     medium: 0,
@@ -334,13 +430,14 @@ function buildImageSummaries(
   updateSummaries: Record<string, UpdateScanSummary>,
   containerIdsByImage: Record<string, string[]>,
   containers: Container[],
+  labels: SecurityRowData['labels'],
 ): ImageSummary[] {
   const map = new Map<string, ImageSummary>();
 
   for (const vulnerability of vulnerabilities) {
     let summary = map.get(vulnerability.image);
     if (!summary) {
-      summary = createImageSummary(vulnerability.image);
+      summary = { ...createImageSummary(vulnerability.image), ...labels[vulnerability.image] };
       map.set(vulnerability.image, summary);
     }
     incrementImageSummary(summary, vulnerability);
@@ -395,7 +492,7 @@ function sortSummaries(
   sorted.sort((a, b) => {
     let cmp = 0;
     if (field === 'image') {
-      cmp = a.image.localeCompare(b.image);
+      cmp = a.label.localeCompare(b.label);
     } else {
       const av = readNumericSortValue(a, field);
       const bv = readNumericSortValue(b, field);
@@ -425,6 +522,7 @@ function applyOverviewToState(overview: VulnerabilityOverview, state: Vulnerabil
   state.securityVulnerabilities.value = parsedOverview.vulnerabilities;
   state.containerIdsByImage.value = parsedOverview.imageContainerMap;
   state.updateScanSummaries.value = parsedOverview.updateSummaryMap;
+  state.groupMeta.value = parsedOverview.groupMetaMap;
   state.latestSecurityScanAt.value = parsedOverview.latestScanAt;
   state.scanFailures.value = parsedOverview.scanFailures;
 }
@@ -433,6 +531,7 @@ function clearVulnerabilityState(state: VulnerabilityStateRefs) {
   state.securityVulnerabilities.value = [];
   state.containerIdsByImage.value = {};
   state.updateScanSummaries.value = {};
+  state.groupMeta.value = {};
   state.latestSecurityScanAt.value = null;
   state.scanFailures.value = [];
   state.totalContainerCount.value = 0;
@@ -466,13 +565,15 @@ function createFetchVulnerabilities(
 export function useVulnerabilities({
   securitySortField,
   securitySortAsc,
+  groupByImage,
   containers,
 }: UseVulnerabilitiesOptions) {
   const t = i18n.global.t;
   const loading = ref(true);
   const error = ref<string | null>(null);
   const securityVulnerabilities = ref<Vulnerability[]>([]);
-  const containerIdsByImage = ref<Record<string, string[]>>({});
+  const containerIdsByGroup = ref<Record<string, string[]>>({});
+  const groupMeta = ref<Record<string, OverviewGroupMeta>>({});
   const latestSecurityScanAt = ref<string | null>(null);
   const updateScanSummaries = ref<Record<string, UpdateScanSummary>>({});
   const totalContainerCount = ref(0);
@@ -492,16 +593,29 @@ export function useVulnerabilities({
     secFilterFix.value = 'all';
   }
 
+  const rowData = computed(() =>
+    buildSecurityRowData(
+      securityVulnerabilities.value,
+      containerIdsByGroup.value,
+      updateScanSummaries.value,
+      groupMeta.value,
+      groupByImage?.value ?? false,
+    ),
+  );
+
+  const containerIdsByImage = computed(() => rowData.value.containerIdsByImage);
+
   const vulnerabilitiesByImage = computed<Record<string, Vulnerability[]>>(() =>
-    buildVulnerabilitiesByImage(securityVulnerabilities.value),
+    buildVulnerabilitiesByImage(rowData.value.vulnerabilities),
   );
 
   const imageSummaries = computed<ImageSummary[]>(() =>
     buildImageSummaries(
-      securityVulnerabilities.value,
-      updateScanSummaries.value,
-      containerIdsByImage.value,
+      rowData.value.vulnerabilities,
+      rowData.value.updateSummaries,
+      rowData.value.containerIdsByImage,
       containers?.value ?? [],
+      rowData.value.labels,
     ),
   );
 
@@ -517,8 +631,9 @@ export function useVulnerabilities({
 
   const vulnerabilityState = {
     securityVulnerabilities,
-    containerIdsByImage,
+    containerIdsByImage: containerIdsByGroup,
     updateScanSummaries,
+    groupMeta,
     latestSecurityScanAt,
     totalContainerCount,
     scannedContainerCount,

@@ -18,6 +18,7 @@ const detailPanelStub = defineComponent({
 
 const selectedImage = {
   image: 'ghcr.io/acme/web:1.0.0',
+  label: 'ghcr.io/acme/web:1.0.0',
   critical: 1,
   high: 2,
   medium: 3,

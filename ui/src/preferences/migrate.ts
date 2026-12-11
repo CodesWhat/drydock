@@ -332,6 +332,12 @@ function sanitizeViews(data: Record<string, unknown>): void {
         delete logs.newestFirst;
       }
     }
+    if ('security' in v) {
+      const security = v.security as Record<string, unknown>;
+      if ('groupByImage' in security && !isBoolean(security.groupByImage)) {
+        delete security.groupByImage;
+      }
+    }
     for (const viewKey of VIEW_KEYS_WITH_HIDDEN_COLUMNS) {
       if (!(viewKey in v)) {
         continue;

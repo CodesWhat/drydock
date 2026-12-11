@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Changed
+
+- The Security view now shows each container's image on its row, and a Group by image toggle collapses containers that share an image into one row, counting the shared scan once ([#1811](https://github.com/CodesWhat/drydock/issues/1811)). The vulnerability overview API keeps `image` as the container name and adds `containerName`, `imageName` and `imageKey`.
+
 ## [1.9.0-rc.9] - 2026-12-10
 
 ### Added
