@@ -53,7 +53,7 @@ describe('transform formulas', () => {
     try {
       expect(semver.transform(5 as unknown as string, 'v1.2.3')).toBe('v1.2.3');
       expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining('Error when applying transform function [5]'),
+        'Error when applying transform function [5] to tag [v1.2.3]',
       );
       expect(debug).toHaveBeenCalledWith(expect.any(TypeError));
     } finally {

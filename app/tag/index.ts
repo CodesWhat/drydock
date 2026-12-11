@@ -168,7 +168,9 @@ export function transform(transformFormula: string, originalTag: string) {
       throw e;
     }
     // Upon error; log & fallback to original tag value
-    log.warn(`Error when applying transform function [${transformFormula}]to tag [${originalTag}]`);
+    log.warn(
+      `Error when applying transform function [${transformFormula}] to tag [${originalTag}]`,
+    );
     log.debug(e);
     return originalTag;
   }

@@ -346,3 +346,43 @@ describe('filterContainer path traversal', () => {
     expect(Object.keys(included)).toEqual(['name']);
   });
 });
+
+describe('filterContainer prototype-unsafe paths', () => {
+  test.each([
+    '__proto__.toString',
+    'a.__proto__.toString',
+    'constructor.prototype.toString',
+    'a.prototype.x',
+  ])('the path %s changes nothing', (path) => {
+    const originalToString = Object.prototype.toString;
+    const source = { a: { x: 1 }, keep: 2 };
+
+    const result = filterContainer(source, [path]);
+
+    expect(Object.prototype.toString).toBe(originalToString);
+    expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+    expect(result.toString).toBe(originalToString);
+    expect(result).toEqual({ a: { x: 1 }, keep: 2 });
+    expect(Object.getPrototypeOf(result.a)).toBe(Object.prototype);
+  });
+
+  test('safe paths in the same list are still applied', () => {
+    const result = filterContainer({ a: { x: 1, y: 2 }, keep: 2 }, ['__proto__.toString', 'a.x']);
+    expect(result).toEqual({ a: { y: 2 }, keep: 2 });
+  });
+
+  test('an own property that happens to be named like an unsafe segment is left alone', () => {
+    const source = JSON.parse('{"__proto__": {"toString": "own"}, "keep": 1}');
+    const result = filterContainer(source, ['__proto__.toString']);
+    expect(Object.getOwnPropertyDescriptor(result, '__proto__')?.value).toEqual({
+      toString: 'own',
+    });
+  });
+
+  test('include filtering only ever looks at own top-level keys', () => {
+    const originalToString = Object.prototype.toString;
+    const result = filterContainerInclude({ a: 1, b: 2 }, ['__proto__', 'constructor', 'a']);
+    expect(result).toEqual({ a: 1 });
+    expect(Object.prototype.toString).toBe(originalToString);
+  });
+});
