@@ -189,6 +189,40 @@ describe('buildGrypeInvocation', () => {
     });
   });
 
+  test('scans an exported image archive instead of a registry reference', () => {
+    const invocation = buildGrypeInvocation(
+      { image: 'app1@sha256:id', archivePath: '/tmp/drydock-local-image-x/local-image.tar' },
+      { timeout: 60_000, maxOutputBytes: 128 * MIB, extraArgs: ['--only-fixed'] },
+    );
+
+    expect(invocation.args).toEqual([
+      '--output',
+      'json',
+      '--only-fixed',
+      'docker-archive:/tmp/drydock-local-image-x/local-image.tar',
+    ]);
+  });
+
+  test('drops the platform and registry credentials in archive mode', () => {
+    const invocation = buildGrypeInvocation(
+      {
+        image: 'app1@sha256:id',
+        platform: 'linux/arm64',
+        auth: { username: 'user', password: 'secret' },
+        archivePath: '/scratch/local-image.tar',
+      },
+      { timeout: 60_000, maxOutputBytes: 128 * MIB },
+    );
+
+    expect(invocation.args).toEqual([
+      '--output',
+      'json',
+      'docker-archive:/scratch/local-image.tar',
+    ]);
+    expect(invocation.env.SYFT_REGISTRY_AUTH_USERNAME).toBeUndefined();
+    expect(invocation.env.SYFT_REGISTRY_AUTH_PASSWORD).toBeUndefined();
+  });
+
   test('falls back to the grype command and preserves the inherited environment', () => {
     const invocation = buildGrypeInvocation(
       { image: 'alpine:3.22' },

@@ -1,4 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { Readable } from 'node:stream';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { SharedLocalImage } from '../../security/scan.js';
 import {
   _resetContainerScanStateForTesting,
   beginContainerScan,
@@ -2055,5 +2059,243 @@ describe('per-container cosign trust policy on demand', () => {
     expect(harness.deps.log.warn).toHaveBeenCalledWith(
       expect.stringContaining('could not be inspected'),
     );
+  });
+});
+
+describe('api/container/security locally built images', () => {
+  // Built from parts so the fixtures never look like real digests.
+  const localImageId = ['sha256', '4'.repeat(64)].join(':');
+  const localSource = { imageId: localImageId, exportImage: vi.fn() };
+  const sbomConfiguration = {
+    enabled: true,
+    scanner: 'trivy',
+    signature: { verify: false },
+    sbom: { enabled: true, formats: ['spdx-json' as const] },
+  };
+
+  function createLocalContainer(overrides: Record<string, unknown> = {}) {
+    return createContainer({
+      image: {
+        id: localImageId,
+        isLocalImage: true,
+        registry: { name: 'hub', url: 'my-registry' },
+        name: 'test/app',
+        tag: { value: '1.2.3' },
+        digest: { watch: false },
+      },
+      updateAvailable: false,
+      result: undefined,
+      ...overrides,
+    });
+  }
+
+  function createHandlers(harness: ReturnType<typeof createHarness>) {
+    const resolveLocalImageSource = vi.fn((container: { image?: { isLocalImage?: boolean } }) =>
+      container.image?.isLocalImage ? localSource : undefined,
+    );
+    return {
+      resolveLocalImageSource,
+      handlers: createSecurityHandlers({ ...harness.deps, resolveLocalImageSource } as never),
+    };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    _resetContainerScanStateForTesting();
+  });
+
+  test('scans a local image from its engine export, pinned and cached by image id', async () => {
+    const harness = createHarness({
+      container: createLocalContainer(),
+      securityConfiguration: sbomConfiguration,
+    });
+    const { handlers } = createHandlers(harness);
+    const pinned = `my-registry/test/app@${localImageId}`;
+    harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+      createScanResult({ image: pinned, scannedRef: pinned }),
+    );
+    harness.deps.generateImageSbom.mockResolvedValueOnce(createSbomResult(pinned));
+
+    await callScanContainer(handlers);
+
+    expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledWith({
+      image: pinned,
+      auth: AUTH,
+      localImage: expect.any(SharedLocalImage),
+    });
+    expect(harness.deps.generateImageSbom).toHaveBeenCalledWith(
+      expect.objectContaining({ image: pinned, localImage: expect.any(SharedLocalImage) }),
+    );
+    const scanSource = harness.deps.scanImageForVulnerabilities.mock.calls[0][0].localImage;
+    expect(scanSource.imageId).toBe(localImageId);
+    expect(harness.deps.generateImageSbom.mock.calls[0][0].localImage).toBe(scanSource);
+    const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+    expect(persisted.security.scan).toMatchObject({
+      image: CURRENT_IMAGE,
+      imageDigest: localImageId,
+    });
+    expect(harness.deps.updateDigestScanCache).toHaveBeenCalledWith(
+      localImageId,
+      expect.objectContaining({ image: CURRENT_IMAGE }),
+      expect.any(String),
+    );
+  });
+
+  test('generates the on-demand SBOM of a local image from its engine export', async () => {
+    const harness = createHarness({
+      container: createLocalContainer(),
+      securityConfiguration: sbomConfiguration,
+    });
+    const { handlers } = createHandlers(harness);
+    harness.deps.generateImageSbom.mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE));
+
+    await callGetContainerSbom(handlers, { format: 'spdx-json' });
+
+    expect(harness.deps.generateImageSbom).toHaveBeenCalledWith(
+      expect.objectContaining({
+        image: `my-registry/test/app@${localImageId}`,
+        formats: ['spdx-json'],
+        localImage: localSource,
+      }),
+    );
+  });
+
+  test('never verifies a signature for a local image and clears the one it had', async () => {
+    const harness = createHarness({
+      container: createLocalContainer({
+        security: { signature: createSignatureResult(CURRENT_IMAGE) },
+      }),
+      securityConfiguration: {
+        ...sbomConfiguration,
+        sbom: { enabled: false, formats: [] },
+      } as never,
+    });
+    harness.deps.getSecurityConfiguration.mockReturnValue({
+      enabled: true,
+      scanner: 'trivy',
+      signature: { verify: true },
+      sbom: { enabled: false, formats: [] },
+    });
+    const resolveCosignPolicy = vi.fn().mockResolvedValue({
+      action: 'verify',
+      material: { key: '', identity: '', identityRegexp: '', issuer: '', issuerRegexp: '' },
+      warnings: [],
+    });
+    const { resolveLocalImageSource } = createHandlers(harness);
+    const handlers = createSecurityHandlers({
+      ...harness.deps,
+      resolveLocalImageSource,
+      resolveCosignPolicy,
+    } as never);
+    harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(createScanResult());
+
+    await callScanContainer(handlers);
+
+    expect(harness.deps.verifyImageSignature).not.toHaveBeenCalled();
+    expect(resolveCosignPolicy).not.toHaveBeenCalled();
+    expect(harness.deps.getContainerRegistryAuth).toHaveBeenCalled();
+    const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+    expect(persisted.security.scan).toBeDefined();
+    expect(persisted.security.signature).toBeUndefined();
+  });
+
+  test('one scan click exports a local image once for the scan and the SBOM, then deletes it', async () => {
+    const harness = createHarness({
+      container: createLocalContainer(),
+      securityConfiguration: sbomConfiguration,
+    });
+    const source = {
+      imageId: localImageId,
+      exportImage: vi.fn(async () => Readable.from([Buffer.from('docker-save-bytes')])),
+    };
+    const archivePaths: string[] = [];
+    const useSharedExport = async (options: { image: string; localImage: SharedLocalImage }) => {
+      const archive = await options.localImage.prepare(options.image, undefined);
+      archivePaths.push(archive.hostPath);
+      expect(fs.readFileSync(archive.hostPath, 'utf8')).toBe('docker-save-bytes');
+    };
+    harness.deps.scanImageForVulnerabilities.mockImplementation(async (options: never) => {
+      await useSharedExport(options);
+      return createScanResult();
+    });
+    harness.deps.generateImageSbom.mockImplementation(async (options: never) => {
+      await useSharedExport(options);
+      return createSbomResult(CURRENT_IMAGE);
+    });
+    const handlers = createSecurityHandlers({
+      ...harness.deps,
+      resolveLocalImageSource: () => source,
+    } as never);
+
+    await callScanContainer(handlers);
+
+    expect(source.exportImage).toHaveBeenCalledTimes(1);
+    expect(archivePaths).toHaveLength(2);
+    expect(archivePaths[1]).toBe(archivePaths[0]);
+    expect(fs.existsSync(path.dirname(archivePaths[0]))).toBe(false);
+  });
+
+  test('deletes the shared export when the image is replaced before the SBOM step', async () => {
+    const harness = createHarness({
+      container: createLocalContainer(),
+      securityConfiguration: sbomConfiguration,
+    });
+    const source = {
+      imageId: localImageId,
+      exportImage: vi.fn(async () => Readable.from([Buffer.from('docker-save-bytes')])),
+    };
+    let archivePath = '';
+    harness.deps.scanImageForVulnerabilities.mockImplementation(async (options: never) => {
+      const { localImage, image } = options as { localImage: SharedLocalImage; image: string };
+      archivePath = (await localImage.prepare(image, undefined)).hostPath;
+      harness.storeContainer.getContainerRaw.mockReturnValue(
+        createLocalContainer({
+          image: {
+            id: ['sha256', '5'.repeat(64)].join(':'),
+            isLocalImage: true,
+            registry: { name: 'hub', url: 'my-registry' },
+            name: 'test/app',
+            tag: { value: '1.2.3' },
+            digest: { watch: false },
+          },
+        }) as never,
+      );
+      return createScanResult();
+    });
+    const handlers = createSecurityHandlers({
+      ...harness.deps,
+      resolveLocalImageSource: () => source,
+    } as never);
+
+    await callScanContainer(handlers);
+
+    expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
+    expect(source.exportImage).toHaveBeenCalledTimes(1);
+    expect(archivePath).not.toBe('');
+    expect(fs.existsSync(path.dirname(archivePath))).toBe(false);
+  });
+
+  test('hands a registry image no local source', async () => {
+    const harness = createHarness({ securityConfiguration: sbomConfiguration });
+    const { handlers, resolveLocalImageSource } = createHandlers(harness);
+    harness.deps.scanImageForVulnerabilities.mockResolvedValue(createScanResult());
+    harness.deps.generateImageSbom.mockResolvedValue(createSbomResult(CURRENT_IMAGE));
+
+    await callScanContainer(handlers);
+
+    expect(resolveLocalImageSource).toHaveBeenCalled();
+    for (const [options] of harness.deps.scanImageForVulnerabilities.mock.calls) {
+      expect(options.localImage).toBeUndefined();
+    }
+    expect(harness.deps.scanImageForVulnerabilities.mock.calls[0][0].image).toBe(PINNED_IMAGE);
+  });
+
+  test('scans a local image with the resolver left out as before', async () => {
+    const harness = createHarness({ container: createLocalContainer() });
+    harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(createScanResult());
+
+    await callScanContainer(harness.handlers);
+
+    expect(harness.deps.scanImageForVulnerabilities.mock.calls[0][0].localImage).toBeUndefined();
   });
 });

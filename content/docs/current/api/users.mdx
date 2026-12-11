@@ -7,7 +7,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 Database users sign in with a username and password like a Basic user, but they live in the Drydock store and an admin manages them at runtime. Every route below needs the `admin` role and a signed-in session. An API key gets `403` whatever its scopes, and so does an anonymous caller or a recovery-code session on any write.
 
-A user's role is read on every request, so a role change, disable or delete takes effect on that user's next request. Disabling a user, resetting a password and deleting a user also end that user's open sessions. API keys the user created are not tied to the account and keep working, so revoke a removed admin's keys under [API Keys](/docs/api/api-keys) as well.
+A user's role is read on every request, so a role change, disable or delete takes effect on that user's next request. Disabling a user, resetting a password and deleting a user also end that user's open sessions. Disabling or deleting a user also revokes the API keys that user created, and so does a role change that leaves a key holding a scope the new role doesn't, along with every key those keys created. The revocation is audited like a manual one and closes the keys' open streams. Roles that come from `DD_AUTH_BASIC_*` or OIDC group claims change outside Drydock, so revoke those users' keys by hand under [API Keys](/docs/api/api-keys).
 
 <Callout type="info">Users defined with `DD_AUTH_BASIC_*` are listed here read-only. They win a name collision: a database user whose name matches an environment user (ignoring case) is marked `shadowed` and cannot sign in.</Callout>
 

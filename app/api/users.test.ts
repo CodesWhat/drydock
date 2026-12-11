@@ -25,6 +25,7 @@ vi.mock('../registry/index.js', () => ({ getState: mockGetState }));
 vi.mock('../util/session-limit.js', () => ({ destroyOtherSubjectSessions: mockDestroy }));
 
 import { hashPassword, verifyPassword } from '../authentications/providers/basic/password-hash.js';
+import * as apiKeyStore from '../store/api-key.js';
 import type { Database } from '../store/db/driver.js';
 import * as totpStore from '../store/totp.js';
 import * as usersStore from '../store/users.js';
@@ -47,6 +48,7 @@ const PASSWORD = 'correct-horse-battery';
 let db: Database;
 let server: http.Server;
 let baseUrl: string;
+let attachSessionStore = false;
 
 const ADMIN_PRINCIPAL = { kind: 'session', username: 'ops', role: 'admin' };
 
@@ -118,7 +120,8 @@ async function call(method: string, path: string, who: string, body?: unknown) {
     body: body === undefined || method === 'GET' ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
-  return { status: response.status, body: text ? JSON.parse(text) : undefined, text };
+  const isJson = (response.headers.get('content-type') ?? '').includes('json');
+  return { status: response.status, body: isJson && text ? JSON.parse(text) : undefined, text };
 }
 
 async function seed(username: string, role: usersStore.UserRole = 'viewer') {
@@ -146,6 +149,9 @@ beforeAll(async () => {
   app.use(express.json());
   app.use((req, _res, next) => {
     (req as PrincipalCarrier).principal = principalFor(String(req.get('x-who')));
+    if (attachSessionStore) {
+      (req as unknown as { sessionStore: object }).sessionStore = {};
+    }
     next();
   });
   app.use('/users', usersRouter.init());
@@ -162,10 +168,12 @@ afterAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  attachSessionStore = false;
   mockGetState.mockReturnValue({ authentication: {} });
   db = createMigratedMemoryDatabase();
   totpStore.createCollections(db);
   usersStore.createCollections(db);
+  apiKeyStore.createCollections(db);
   clearAuthenticators();
   registerAuthenticator(storedUsersAuthenticator);
 });
@@ -596,5 +604,292 @@ describe('a store failure that is not a name conflict', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('API keys a user minted, when their authority drops', () => {
+  function mintAs(username: string, scopes: string[], name = `${username}-key`) {
+    return apiKeyStore.createApiKey({ name, scopes, createdBy: { kind: 'user', username } }).record;
+  }
+  const revokedAt = (keyId: string) => apiKeyStore.findApiKeyById(keyId)?.revokedAt ?? null;
+  const revokeAudits = () =>
+    audit.mock.calls.filter(([event]) => event.action === 'api-key-revoked');
+
+  test('demoting an admin to operator revokes the key holding admin scopes, with its descendants', async () => {
+    const ann = await seed('ann', 'admin');
+    await seed('bea', 'admin');
+    const adminKey = mintAs('ann', ['read', 'admin', 'api-keys:manage'], 'admin-key');
+    const child = apiKeyStore.createApiKey({
+      name: 'admin-child',
+      scopes: ['read'],
+      createdBy: { kind: 'api-key', keyId: adminKey.keyId },
+    }).record;
+    const opKey = mintAs('ann', ['read', 'containers:update'], 'op-key');
+
+    const result = await call('PATCH', `/users/${ann.id}`, 'admin', { role: 'operator' });
+
+    expect(result.status).toBe(200);
+    expect(revokedAt(adminKey.keyId)).not.toBeNull();
+    expect(revokedAt(child.keyId)).not.toBeNull();
+    expect(apiKeyStore.findApiKeyById(adminKey.keyId)?.revokedBy).toBe('user:ops');
+    expect(revokedAt(opKey.keyId)).toBeNull();
+  });
+
+  test('demoting an admin to viewer revokes every key beyond read', async () => {
+    const ann = await seed('ann', 'admin');
+    await seed('bea', 'admin');
+    const adminKey = mintAs('ann', ['read', 'admin'], 'admin-key');
+    const opKey = mintAs('ann', ['read', 'containers:update'], 'op-key');
+    const readKey = mintAs('ann', ['read'], 'read-key');
+
+    await call('PATCH', `/users/${ann.id}`, 'admin', { role: 'viewer' });
+
+    expect(revokedAt(adminKey.keyId)).not.toBeNull();
+    expect(revokedAt(opKey.keyId)).not.toBeNull();
+    expect(revokedAt(readKey.keyId)).toBeNull();
+  });
+
+  test('a role left unchanged, a raise, or a password change revokes nothing', async () => {
+    const ann = await seed('ann', 'admin');
+    const olive = await seed('olive', 'operator');
+    const annKey = mintAs('ann', ['read', 'admin']);
+    const oliveKey = mintAs('olive', ['containers:update']);
+
+    await call('PATCH', `/users/${ann.id}`, 'admin', { role: 'admin' });
+    await call('PATCH', `/users/${olive.id}`, 'admin', { role: 'admin' });
+    await call('PATCH', `/users/${ann.id}`, 'admin', { password: 'a-new-long-password' });
+
+    expect(revokedAt(annKey.keyId)).toBeNull();
+    expect(revokedAt(oliveKey.keyId)).toBeNull();
+    expect(revokeAudits()).toHaveLength(0);
+  });
+
+  test('disabling a user revokes every key they minted, audits it, and leaves another admin alone', async () => {
+    const ann = await seed('ann', 'admin');
+    await seed('bea', 'admin');
+    const keys = [mintAs('ann', ['read'], 'one'), mintAs('ann', ['read', 'admin'], 'two')];
+    const beas = mintAs('bea', ['read', 'admin']);
+
+    await call('PATCH', `/users/${ann.id}`, 'admin', { disabled: true });
+
+    for (const key of keys) {
+      expect(revokedAt(key.keyId)).not.toBeNull();
+    }
+    expect(revokedAt(beas.keyId)).toBeNull();
+    expect(revokeAudits()).toHaveLength(2);
+    expect(revokeAudits()[0][0].details).toContain('by=user:ops');
+  });
+
+  test('re-enabling a user revokes nothing', async () => {
+    const olive = await seed('olive', 'operator');
+    const key = mintAs('olive', ['containers:update']);
+
+    await call('PATCH', `/users/${olive.id}`, 'admin', { disabled: false });
+
+    expect(revokedAt(key.keyId)).toBeNull();
+  });
+
+  test('deleting a user revokes every key they minted and leaves another admin alone', async () => {
+    const ann = await seed('ann', 'admin');
+    await seed('bea', 'admin');
+    const key = mintAs('ann', ['read', 'admin']);
+    const beas = mintAs('bea', ['read', 'admin']);
+
+    expect((await call('DELETE', `/users/${ann.id}`, 'admin')).status).toBe(204);
+
+    expect(revokedAt(key.keyId)).not.toBeNull();
+    expect(revokedAt(beas.keyId)).toBeNull();
+    expect(revokeAudits()).toHaveLength(1);
+  });
+
+  test('a refused change revokes nothing', async () => {
+    const ann = await seed('ann', 'admin');
+    await seed('bea', 'admin');
+    const key = mintAs('ann', ['admin']);
+
+    const demote = await call('PATCH', `/users/${ann.id}`, 'user:ann', { role: 'viewer' });
+
+    expect(demote.status).toBe(409);
+    expect(revokedAt(key.keyId)).toBeNull();
+  });
+});
+
+describe('API keys die before a session cleanup that can fail', () => {
+  const live = (apiKey: string) => apiKeyStore.verifyApiKey(apiKey) !== null;
+  const revokeRows = () => audit.mock.calls.filter(([event]) => event.action === 'api-key-revoked');
+
+  function mintPair(username: string) {
+    const root = apiKeyStore.createApiKey({
+      name: `${username}-root`,
+      scopes: ['read', 'admin'],
+      createdBy: { kind: 'user', username },
+    });
+    const child = apiKeyStore.createApiKey({
+      name: `${username}-child`,
+      scopes: ['read'],
+      createdBy: { kind: 'api-key', keyId: root.record.keyId },
+    });
+    return { root, child };
+  }
+
+  beforeEach(() => {
+    attachSessionStore = true;
+    mockDestroy.mockRejectedValue(new Error('session store down'));
+  });
+
+  test('DELETE kills the keys even when the session destroy rejects, and a retry is a 404', async () => {
+    const ann = await seed('ann', 'admin');
+    await seed('bea', 'admin');
+    const annKeys = mintPair('ann');
+    const beaKeys = mintPair('bea');
+
+    const result = await call('DELETE', `/users/${ann.id}`, 'admin');
+
+    expect(result.status).toBe(500);
+    expect(mockDestroy).toHaveBeenCalled();
+    expect(live(annKeys.root.apiKey)).toBe(false);
+    expect(live(annKeys.child.apiKey)).toBe(false);
+    expect(live(beaKeys.root.apiKey)).toBe(true);
+    expect((await call('DELETE', `/users/${ann.id}`, 'admin')).status).toBe(404);
+  });
+
+  test('PATCH disabled:true kills the keys even when the session destroy rejects', async () => {
+    const ann = await seed('ann', 'admin');
+    await seed('bea', 'admin');
+    const annKeys = mintPair('ann');
+    const beaKeys = mintPair('bea');
+
+    const result = await call('PATCH', `/users/${ann.id}`, 'admin', { disabled: true });
+
+    expect(result.status).toBe(500);
+    expect(mockDestroy).toHaveBeenCalled();
+    expect(live(annKeys.root.apiKey)).toBe(false);
+    expect(live(annKeys.child.apiKey)).toBe(false);
+    expect(live(beaKeys.root.apiKey)).toBe(true);
+  });
+
+  test('a refused DELETE leaves the keys alone', async () => {
+    const ann = await seed('ann', 'admin');
+    const annKeys = mintPair('ann');
+
+    const result = await call('DELETE', `/users/${ann.id}`, 'admin');
+
+    expect(result.status).toBe(409);
+    expect(live(annKeys.root.apiKey)).toBe(true);
+  });
+
+  test('disable then re-enable keeps the keys revoked and writes no new revocation rows', async () => {
+    mockDestroy.mockResolvedValue(undefined);
+    const olive = await seed('olive', 'operator');
+    const oliveKeys = mintPair('olive');
+
+    expect((await call('PATCH', `/users/${olive.id}`, 'admin', { disabled: true })).status).toBe(
+      200,
+    );
+    const rowsAfterDisable = revokeRows().length;
+    expect(rowsAfterDisable).toBeGreaterThan(0);
+    expect(live(oliveKeys.root.apiKey)).toBe(false);
+
+    expect((await call('PATCH', `/users/${olive.id}`, 'admin', { disabled: false })).status).toBe(
+      200,
+    );
+
+    expect(live(oliveKeys.root.apiKey)).toBe(false);
+    expect(live(oliveKeys.child.apiKey)).toBe(false);
+    expect(revokeRows()).toHaveLength(rowsAfterDisable);
+  });
+
+  test('one PATCH of disabled:true with the same admin role revokes every key', async () => {
+    mockDestroy.mockResolvedValue(undefined);
+    const ann = await seed('ann', 'admin');
+    await seed('bea', 'admin');
+    const annKeys = mintPair('ann');
+    const readKey = apiKeyStore.createApiKey({
+      name: 'ann-read',
+      scopes: ['read'],
+      createdBy: { kind: 'user', username: 'ann' },
+    });
+
+    const result = await call('PATCH', `/users/${ann.id}`, 'admin', {
+      disabled: true,
+      role: 'admin',
+    });
+
+    expect(result.status).toBe(200);
+    expect(live(annKeys.root.apiKey)).toBe(false);
+    expect(live(annKeys.child.apiKey)).toBe(false);
+    expect(live(readKey.apiKey)).toBe(false);
+  });
+
+  test('a role change on an already-disabled user is judged with a null role', async () => {
+    mockDestroy.mockResolvedValue(undefined);
+    const olive = await seed('olive', 'operator');
+    usersStore.updateUser(olive.id, { disabled: true });
+    const readKey = apiKeyStore.createApiKey({
+      name: 'olive-read',
+      scopes: ['read'],
+      createdBy: { kind: 'user', username: 'olive' },
+    });
+
+    const result = await call('PATCH', `/users/${olive.id}`, 'admin', { role: 'admin' });
+
+    expect(result.status).toBe(200);
+    expect(live(readKey.apiKey)).toBe(false);
+  });
+});
+
+describe('a failing revocation audit insert', () => {
+  const live = (apiKey: string) => apiKeyStore.verifyApiKey(apiKey) !== null;
+
+  function mintRoot(username: string) {
+    return apiKeyStore.createApiKey({
+      name: `${username}-root`,
+      scopes: ['read', 'admin'],
+      createdBy: { kind: 'user', username },
+    });
+  }
+
+  beforeEach(() => {
+    attachSessionStore = true;
+    mockDestroy.mockResolvedValue(undefined);
+    audit.mockImplementation((event: { action: string }) => {
+      if (event.action === 'api-key-revoked') {
+        throw new Error('audit insert failed');
+      }
+    });
+  });
+
+  afterEach(() => {
+    audit.mockReset();
+  });
+
+  test('PATCH disabled:true still revokes the keys and the sessions, then fails', async () => {
+    const ann = await seed('ann', 'admin');
+    await seed('bea', 'admin');
+    const first = mintRoot('ann');
+    const second = apiKeyStore.createApiKey({
+      name: 'ann-second',
+      scopes: ['read'],
+      createdBy: { kind: 'user', username: 'ann' },
+    });
+
+    const result = await call('PATCH', `/users/${ann.id}`, 'admin', { disabled: true });
+
+    expect(result.status).toBe(500);
+    expect(mockDestroy).toHaveBeenCalled();
+    expect(live(first.apiKey)).toBe(false);
+    expect(live(second.apiKey)).toBe(false);
+  });
+
+  test('DELETE still destroys the sessions and revokes the keys, then fails', async () => {
+    const ann = await seed('ann', 'admin');
+    await seed('bea', 'admin');
+    const key = mintRoot('ann');
+
+    const result = await call('DELETE', `/users/${ann.id}`, 'admin');
+
+    expect(result.status).toBe(500);
+    expect(mockDestroy).toHaveBeenCalled();
+    expect(live(key.apiKey)).toBe(false);
   });
 });

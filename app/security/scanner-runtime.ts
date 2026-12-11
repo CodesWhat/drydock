@@ -12,11 +12,13 @@ import {
   resolveProviderExecution,
 } from './backend-resolution.js';
 import { createDockerScannerBackend } from './backends/docker.js';
+import { SCANNER_WORKER_SCRATCH_TARGET } from './scanner-worker-paths.js';
 
 type ScannerBackend = {
   run(options: {
     image: string;
     args: string[];
+    inputArchive?: { hostPath: string; fileName: string };
     env?: Record<string, string>;
     timeoutMs: number;
     maxOutputBytes: number;
@@ -57,6 +59,8 @@ type ScannerRuntimeConfiguration = BackendResolutionConfiguration & {
 export interface ScannerWorkerInvocation {
   provider: ScannerAssetProviderId;
   args: string[];
+  /** A host file to copy into the worker's scratch volume (at SCANNER_WORKER_SCRATCH_TARGET) before it starts. */
+  inputArchive?: { hostPath: string; fileName: string };
   env?: NodeJS.ProcessEnv | Record<string, string>;
   timeoutMs: number;
   maxOutputBytes: number;
@@ -82,9 +86,9 @@ const PROVIDER_CACHE_ENV: Record<ScannerAssetProviderId, Record<string, string>>
   // TMPDIR points at a per-worker scratch volume (removed with the worker) because the 64 MiB
   // tmpfs cannot hold the Grype database download or Syft/Trivy image layer extraction, and the
   // shared cache volume would keep whatever an interrupted worker leaves behind.
-  trivy: { TRIVY_CACHE_DIR: '/cache', TMPDIR: '/scratch' },
-  grype: { GRYPE_DB_CACHE_DIR: '/cache', TMPDIR: '/scratch' },
-  syft: { SYFT_CACHE_DIR: '/cache', TMPDIR: '/scratch' },
+  trivy: { TRIVY_CACHE_DIR: '/cache', TMPDIR: SCANNER_WORKER_SCRATCH_TARGET },
+  grype: { GRYPE_DB_CACHE_DIR: '/cache', TMPDIR: SCANNER_WORKER_SCRATCH_TARGET },
+  syft: { SYFT_CACHE_DIR: '/cache', TMPDIR: SCANNER_WORKER_SCRATCH_TARGET },
   cosign: { HOME: '/tmp', TUF_ROOT: '/tmp/tuf' },
 };
 
@@ -200,6 +204,7 @@ export function createScannerRuntime(options: CreateScannerRuntimeOptions): {
     const result = await backend.run({
       image: getWorkerImage(options.configuration, invocation.provider),
       args: invocation.args,
+      inputArchive: invocation.inputArchive,
       env: filterWorkerEnvironment(invocation.provider, invocation.env),
       timeoutMs: invocation.timeoutMs,
       maxOutputBytes: invocation.maxOutputBytes,
@@ -310,7 +315,7 @@ export function getDefaultScannerRuntime(): ReturnType<typeof createScannerRunti
           hardening: {
             networkMode: configuration.docker.network,
             memoryBytes: configuration.docker.workerMemoryBytes,
-            ...(provider === 'cosign' ? {} : { scratchTarget: '/scratch' }),
+            ...(provider === 'cosign' ? {} : { scratchTarget: SCANNER_WORKER_SCRATCH_TARGET }),
           },
         }),
       ];

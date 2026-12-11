@@ -688,6 +688,45 @@ describe('api/container/shared', () => {
       });
     });
 
+    test('pins a locally built image by its image id, whatever digest it reports', () => {
+      const imageId = `sha256:${'e'.repeat(64)}`;
+      const container = {
+        image: {
+          id: imageId,
+          isLocalImage: true,
+          tag: { value: 'latest' },
+          digest: { value: `sha256:${'f'.repeat(64)}`, repoDigests: [`sha256:${'9'.repeat(64)}`] },
+        },
+      } as never;
+      expect(resolveCurrentImageScanTarget(container, getName)).toEqual({
+        displayImage: 'repo/app:latest',
+        scanImage: `repo/app@${imageId}`,
+        pinnedDigest: imageId,
+      });
+    });
+
+    test('pins a locally built image that has no digest at all', () => {
+      const imageId = `sha256:${'e'.repeat(64)}`;
+      const container = {
+        image: { id: imageId, isLocalImage: true, tag: { value: 'latest' } },
+      } as never;
+      expect(resolveCurrentImageScanTarget(container, getName).pinnedDigest).toBe(imageId);
+    });
+
+    test('keeps the registry digest for a pulled image even when it carries an image id', () => {
+      const container = {
+        image: {
+          id: `sha256:${'e'.repeat(64)}`,
+          isLocalImage: false,
+          tag: { value: 'latest' },
+          digest: { value: `sha256:${'f'.repeat(64)}` },
+        },
+      } as never;
+      expect(resolveCurrentImageScanTarget(container, getName).pinnedDigest).toBe(
+        `sha256:${'f'.repeat(64)}`,
+      );
+    });
+
     test('falls back to the tag reference when the container has no digest record', () => {
       const container = { image: { tag: { value: 'latest' } } } as never;
       expect(resolveCurrentImageScanTarget(container, getName).scanImage).toBe('repo/app:latest');

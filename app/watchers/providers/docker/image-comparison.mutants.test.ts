@@ -87,7 +87,7 @@ function createFloatingContainer(overrides: Record<string, unknown> = {}) {
 }
 
 function registerProvider(provider: Record<string, unknown>) {
-  const fullProvider = { normalizeImage: identityNormalizeImage, ...provider };
+  const fullProvider = { match: () => true, normalizeImage: identityNormalizeImage, ...provider };
   mockGetState.mockReturnValue({ registry: { hub: fullProvider } });
   return fullProvider as any;
 }

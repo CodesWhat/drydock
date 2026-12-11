@@ -2531,3 +2531,110 @@ describe('transient container scanning state', () => {
     expect(isContainerScanning('c1')).toBe(false);
   });
 });
+
+describe('locally built images', () => {
+  // Built from parts so the fixtures never look like real digests.
+  const localImageId = ['sha256', '7'.repeat(64)].join(':');
+
+  function createLocalContainer(overrides: Record<string, unknown> = {}) {
+    const base = createContainer();
+    return createContainer({
+      id: 'local-1',
+      name: 'app1',
+      image: {
+        ...base.image,
+        id: localImageId,
+        name: 'app1',
+        isLocalImage: true,
+        digest: { watch: false },
+      },
+      ...overrides,
+    });
+  }
+
+  test('scans a local image that reports no registry digest, keyed by its image id', async () => {
+    const get = vi.fn(async () => 'archive-stream');
+    const getImage = vi.fn(() => ({ get }));
+    mockGetState.mockReturnValue({
+      registry: {},
+      watcher: { 'docker.local': { dockerApi: { getImage } } },
+    });
+    mockGetContainers.mockReturnValue([createLocalContainer()]);
+    mockScanImageWithDedup.mockResolvedValue({ scanResult: createScanResult(), fromCache: false });
+
+    await runScheduledScans();
+
+    expect(mockScanImageWithDedup).toHaveBeenCalledTimes(1);
+    const [options] = mockScanImageWithDedup.mock.calls[0];
+    expect(options.digest).toBe(localImageId);
+    expect(options.image).toBe('docker.io/library/nginx:1.25');
+    expect(options.localImage.imageId).toBe(localImageId);
+    expect(getImage).not.toHaveBeenCalled();
+    await expect(options.localImage.exportImage()).resolves.toBe('archive-stream');
+    expect(getImage).toHaveBeenCalledWith(localImageId);
+    expect(mockUpdateContainer).toHaveBeenCalledTimes(1);
+  });
+
+  test('two containers on one local image share a single scan', async () => {
+    mockGetState.mockReturnValue({
+      registry: {},
+      watcher: { 'docker.local': { dockerApi: { getImage: vi.fn() } } },
+    });
+    mockGetContainers.mockReturnValue([
+      createLocalContainer(),
+      createLocalContainer({ id: 'local-2', name: 'app1-replica' }),
+    ]);
+    mockScanImageWithDedup.mockResolvedValue({ scanResult: createScanResult(), fromCache: false });
+
+    await runScheduledScans();
+
+    expect(mockScanImageWithDedup).toHaveBeenCalledTimes(1);
+    expect(mockUpdateContainer).toHaveBeenCalledTimes(2);
+  });
+
+  test('hands over an unsupported source when the registry has no watchers at all', async () => {
+    mockGetState.mockReturnValue({});
+    mockGetContainers.mockReturnValue([createLocalContainer()]);
+    mockScanImageWithDedup.mockResolvedValue({ scanResult: createScanResult(), fromCache: false });
+
+    await runScheduledScans();
+
+    const [options] = mockScanImageWithDedup.mock.calls[0];
+    await expect(options.localImage.exportImage()).rejects.toThrow(/no engine connection/);
+  });
+
+  test('a registry image is scanned from the registry with no local source', async () => {
+    mockGetContainers.mockReturnValue([createContainer()]);
+    mockScanImageWithDedup.mockResolvedValue({ scanResult: createScanResult(), fromCache: false });
+
+    await runScheduledScans();
+
+    const [options] = mockScanImageWithDedup.mock.calls[0];
+    expect(options.localImage).toBeUndefined();
+    expect(options.digest).toBe(
+      'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
+    );
+  });
+
+  test('a local image on an agent is handed over as unsupported, not as a registry pull', async () => {
+    mockGetContainers.mockReturnValue([createLocalContainer({ agent: 'edge' })]);
+    mockScanImageWithDedup.mockResolvedValue({ scanResult: createScanResult(), fromCache: false });
+
+    await runScheduledScans();
+
+    const [options] = mockScanImageWithDedup.mock.calls[0];
+    await expect(options.localImage.exportImage()).rejects.toThrow(/agent "edge"/);
+  });
+
+  test('skips a container that is neither a registry image with a digest nor a local image', async () => {
+    mockGetContainers.mockReturnValue([
+      createLocalContainer({
+        image: { ...createLocalContainer().image, isLocalImage: false },
+      }),
+    ]);
+
+    await runScheduledScans();
+
+    expect(mockScanImageWithDedup).not.toHaveBeenCalled();
+  });
+});

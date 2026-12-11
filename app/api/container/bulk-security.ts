@@ -3,6 +3,7 @@ import type { SecurityConfiguration } from '../../configuration/index.js';
 import type { SecurityScanCycleCompleteEventPayload } from '../../event/index.js';
 import type { Container } from '../../model/container.js';
 import { runningImageReplaced } from '../../security/digest.js';
+import type { LocalImageSource } from '../../security/local-image-source.js';
 import type { TrivyDatabaseStatus } from '../../security/runtime.js';
 import type { ContainerSecurityScan } from '../../security/scan.js';
 import { beginContainerScan } from '../../security/scan-state.js';
@@ -44,7 +45,10 @@ interface BulkSecurityHandlerDependencies {
   scanImageForVulnerabilities: (options: {
     image: string;
     auth?: { username?: string; password?: string };
+    localImage?: LocalImageSource;
   }) => Promise<ContainerSecurityScan>;
+  /** Source of a locally built image, scanned from the Docker engine instead of a registry. */
+  resolveLocalImageSource?: (container: Container) => LocalImageSource | undefined;
   emitSecurityAlert: (payload: BulkSecurityAlertPayload) => Promise<void>;
   emitSecurityScanCycleComplete: (payload: SecurityScanCycleCompleteEventPayload) => Promise<void>;
   fullName: (container: Container) => string;
@@ -203,6 +207,10 @@ async function runBulkScan(
   const { containers, cycleId, requestId, startedAt, severity, signal } = options;
   let alertCount = 0;
   let completedCount = 0;
+  // Replicas of one locally built image would each export it from the engine and scan it, so
+  // one scan per watcher and image id serves them all. The promise is stored before it is
+  // awaited, so containers in the same wave and in later waves reuse it.
+  const localImageScans = new Map<string, Promise<ContainerSecurityScan>>();
 
   try {
     await runConcurrently(
@@ -220,7 +228,22 @@ async function runBulkScan(
             deps.getContainerImageFullName,
           );
           const auth = await deps.getContainerRegistryAuth(container);
-          const rawScanResult = await deps.scanImageForVulnerabilities({ image: scanImage, auth });
+          const localImage = deps.resolveLocalImageSource?.(container);
+          const scanOptions = { image: scanImage, auth, localImage };
+          let scanRequest: Promise<ContainerSecurityScan>;
+          if (localImage) {
+            const scanKey = JSON.stringify([
+              container.agent ?? '',
+              container.watcher,
+              localImage.imageId,
+            ]);
+            scanRequest =
+              localImageScans.get(scanKey) ?? deps.scanImageForVulnerabilities(scanOptions);
+            localImageScans.set(scanKey, scanRequest);
+          } else {
+            scanRequest = deps.scanImageForVulnerabilities(scanOptions);
+          }
+          const rawScanResult = await scanRequest;
           const scanResult = pinnedDigest
             ? { ...rawScanResult, image: displayImage, imageDigest: pinnedDigest }
             : { ...rawScanResult, image: displayImage };

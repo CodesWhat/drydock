@@ -129,6 +129,12 @@ Drydock caps how much of a registry response it will read. The caps count decode
 
 The Docker Hub source-repository lookup that release notes use doesn't have this cap.
 
+## Config blob redirects
+
+Some registries (GHCR, lscr.io and many private ones) answer an image config blob request with a redirect to a signed CDN or object-store URL. Drydock reads the OCI version and created date from that blob, so it follows the redirect once. A redirect back to the registry's own origin goes through the normal authenticated request. A redirect to another origin is fetched over https with no registry credentials and no registry TLS settings, and the whole request has to finish within the registry request timeout.
+
+A cross-origin redirect is refused when it points at a loopback, private, link-local, CGNAT, multicast or other reserved IP address, at `localhost` or a single-label name, at a `.local`, `.internal` or `.home.arpa` name, or at a name that resolves to one of those addresses (or doesn't resolve at all). Any public host is allowed, so S3, GCS and CloudFront presigned URLs keep working. When a redirect is refused, the update is still checked, but the created date and OCI version stay empty for that image. If your registry stores blobs on a host with an internal name, that image won't report them.
+
 ## Automatic Bearer token exchange
 
 When a registry responds to a tag-list or manifest request with `401 Unauthorized` and a `WWW-Authenticate` header containing a `Bearer realm=…,service=…,scope=…` challenge, drydock automatically performs the standard Docker Registry v2 token-auth flow: it fetches a token from the realm endpoint (anonymously for public images, or with the configured credentials for private ones) and retries the request once. The Bearer challenge can appear alongside other schemes such as `Basic`, and token responses may use either `token` or `access_token`.
@@ -143,6 +149,8 @@ The realm authority is validated against the registry's own configured authority
 ## Registry lookup image (`dd.registry.lookup.image`)
 
 The `dd.registry.lookup.image` container label redirects tag and manifest queries to an alternative image reference (e.g. check Docker Hub's `library/nextcloud` for a container running from a private mirror). In v1.5.0, this substitution is applied only at query boundaries (`getTags`, `getImageManifestDigest`, `getImagePublishedAt`) and no longer overwrites the container's deploy identity (`image.name`, `image.registry.url`). This means compose-file rewrites and container recreates always use the original image, not the lookup target.
+
+A dotted name or `localhost` is a registry host (`ghcr.io`, `localhost:5000`). A single-label name is a Docker Hub image, even with a numeric tag: `telegraf` is read as `library/telegraf` and `redis:7` as `library/redis`. A tag or digest in the label is ignored. For a private registry on an undotted host with a port, give the full image path (`myregistry:5000/team/app`).
 
 Un-prefixed images (e.g. `nginx:1.0`) now default to `docker.io` for the registry URL.
 

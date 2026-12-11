@@ -5,7 +5,16 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** v1.8.0 is the latest stable release ([v1.8 notes](/docs/v1.8/updates)). v1.9.0-rc.9 is available for opt-in testing. v1.8.1-rc.1 is a testing candidate with dependency security updates, and v1.8.1 GA is planned after its soak. Until you are on 1.8.1, set `DD_EXPERIMENTAL_PORTWING=false` on 1.8.0 (Portwing edge agents can't connect while it is set). [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+<Callout type="warn">**Current release status:** v1.8.0 is the latest stable release ([v1.8 notes](/docs/v1.8/updates)). v1.9.0-rc.10 is available for opt-in testing. v1.8.1-rc.1 is a testing candidate with dependency security updates, and v1.8.1 GA is planned after its soak. Until you are on 1.8.1, set `DD_EXPERIMENTAL_PORTWING=false` on 1.8.0 (Portwing edge agents can't connect while it is set). [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+
+## v1.9.0-rc.10 Highlights - December 11, 2026
+
+<Callout type="warn">**Back up the complete store directory before upgrading.** This candidate uses store schema 21, introduced in rc.5. An older build refuses a database with a newer schema. Restore the pre-upgrade backup to downgrade. See [storage migration](/docs/configuration/storage#upgrade-from-json).</Callout>
+
+- **Local images.** Locally built images that were never pushed to a registry can now be scanned for vulnerabilities and get SBOMs ([#1914](https://github.com/CodesWhat/drydock/issues/1914)).
+- **Config blob redirects.** The redirect follow added in rc.9 now refuses private and internal targets and has a hard deadline, so a hostile registry can't make drydock reach into your network or stall a watch.
+- **API keys.** Disabling, deleting or demoting a user now revokes the API keys they created.
+- **Registry lookup.** A bare `dd.registry.lookup.image` like `redis:7` now means Docker Hub. See the [changelog](/docs/changelog) for the full list of changes.
 
 ## v1.9.0-rc.9 Highlights - December 10, 2026
 

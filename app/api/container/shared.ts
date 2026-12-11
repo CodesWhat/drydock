@@ -4,6 +4,7 @@ import {
   referenceTargetsRegistry,
   registryComponentServesImage,
 } from '../../registries/registry-binding.js';
+import { getLocalImageId } from '../../security/digest.js';
 import { withTransientScanState } from '../../security/scan-state.js';
 import { getErrorMessage, getErrorStatusCode } from '../../util/error.js';
 
@@ -277,13 +278,25 @@ const SHA256_DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/;
  * undefined when the running image cannot be identified by digest, so a scan of the
  * mutable tag cannot be verified against it. `displayImage`
  * keeps the tag form that is stored on the scan result and compared by the
- * security gate's relative baseline check.
+ * security gate's relative baseline check. A locally built image is pinned by its
+ * image id instead, since no registry holds a digest for it.
  */
 export function resolveCurrentImageScanTarget(
   container: Container,
   getImageFullName: (container: Container, tagOverride?: string) => string,
 ): { displayImage: string; scanImage: string; pinnedDigest?: string } {
   const displayImage = getImageFullName(container);
+  // A locally built image has no registry copy, so the scan reads it from the Docker engine
+  // and its image id is the pin. The reference built from it only names the scan for logs and
+  // results; no scanner is ever pointed at it.
+  const localImageId = getLocalImageId(container);
+  if (localImageId) {
+    return {
+      displayImage,
+      scanImage: getImageFullName(container, localImageId),
+      pinnedDigest: localImageId,
+    };
+  }
   // A registry that omits Docker-Content-Digest leaves the tag in digest.value. The
   // running image's own repo digests still identify it, so pin to one of those.
   const candidates = [
