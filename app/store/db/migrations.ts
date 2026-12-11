@@ -12,6 +12,7 @@ import logger from '../../log/index.js';
 import type { Database } from './driver.js';
 import {
   AGENT_ENROLLMENT_CODES_SQL,
+  API_KEY_RESTRICTIONS_SQL,
   API_KEY_REVOCATION_AUDIT_SQL,
   AUDIT_ACTOR_ROLE_SQL,
   AUDIT_ACTOR_SQL,
@@ -83,6 +84,9 @@ export const USERS_MIGRATION_VERSION = 21;
 
 /** Audit rows an API key revocation still owes, replayed until they are written. */
 export const API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION = 22;
+
+/** Optional agent, watcher and group allowlists on API keys (RBAC-SCOPE-KEYS). */
+export const API_KEY_RESTRICTIONS_MIGRATION_VERSION = 23;
 
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -310,6 +314,11 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
     // New table with no legacy source, so there is no collection importer for it.
     note: 'add api_key_revocation_audit so a failed revocation audit is replayed, not lost',
     sql: API_KEY_REVOCATION_AUDIT_SQL,
+  },
+  {
+    version: API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+    note: 'add api_key_restriction for agent, watcher and group allowlists on API keys (RBAC-SCOPE-KEYS)',
+    sql: API_KEY_RESTRICTIONS_SQL,
   },
 ];
 

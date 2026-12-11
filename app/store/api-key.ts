@@ -6,7 +6,9 @@
  * `string[]` on the public record but lives as rows in the `api_key_scope(key_id,
  * scope)` join table, ordered by insertion (`rowid`) so a projected record's
  * `scopes` array comes back in the same order it was created with. That split
- * is what makes "which keys hold admin" a query rather than a scan.
+ * is what makes "which keys hold admin" a query rather than a scan. The optional
+ * resource allowlists (`restrictions`) are the same shape in the
+ * `api_key_restriction(key_id, kind, value)` join table.
  *
  * The credential is `ddk_<keyId>_<secret>`: `ddk_` is a fixed, greppable prefix
  * for secret scanners, `keyId` is 12 lowercase hex characters and is the
@@ -36,6 +38,9 @@ export const API_KEY_ID_BYTES = 6;
 /** 32 random bytes rendered as 43 base64url characters. */
 export const API_KEY_SECRET_BYTES = 32;
 export const API_KEY_NAME_MAX_LENGTH = 64;
+/** Longest single allowlist entry, and the most entries one dimension may carry. */
+export const API_KEY_RESTRICTION_MAX_LENGTH = 128;
+export const API_KEY_RESTRICTION_MAX_ENTRIES = 64;
 export const API_KEY_SCHEMA_VERSION = 1;
 /** The shape a well-formed credential must have, and the .gitleaks.toml rule. */
 export const API_KEY_PATTERN = /^ddk_([0-9a-f]{12})_([A-Za-z0-9_-]{43})$/;
@@ -53,6 +58,18 @@ const API_KEY_PRUNE_INSERT_INTERVAL = 100;
 const API_KEY_PRUNE_TIMER_INTERVAL_MS = 60 * 60 * 1000;
 const API_KEY_USAGE_FLUSH_TIMER_INTERVAL_MS = API_KEY_LAST_USED_THROTTLE_MS;
 
+/**
+ * Optional resource allowlists on a key. A dimension that is absent places no
+ * limit on that dimension; one that is present limits the key to exactly the
+ * listed values. Present and empty is never valid, so no key silently matches
+ * nothing. The agent allowlist names the controller's own containers `@controller`.
+ */
+export interface ApiKeyRestrictions {
+  agents?: string[];
+  watchers?: string[];
+  groups?: string[];
+}
+
 export interface ApiKeyRecord {
   schemaVersion: number;
   /** 12 lowercase hex — primary key, indexed, safe to log and to show in the UI. */
@@ -61,6 +78,8 @@ export interface ApiKeyRecord {
   /** base64(sha256(secret)). Never the secret itself. */
   secretHash: string;
   scopes: string[];
+  /** Absent for an unrestricted key, which is every key minted before restrictions existed. */
+  restrictions?: ApiKeyRestrictions;
   createdAt: string;
   /** `user:<username>` or `api-key:<parentKeyId>`. */
   createdBy: string;
@@ -84,6 +103,7 @@ export type ApiKeyCreator = { kind: 'user'; username: string } | { kind: 'api-ke
 export interface CreateApiKeyInput {
   name: string;
   scopes: string[];
+  restrictions?: ApiKeyRestrictions;
   createdBy: ApiKeyCreator;
   expiresAt?: string | null;
   rateLimitMax?: number;
@@ -185,12 +205,41 @@ function fetchScopes(database: Database, keyId: string): string[] {
     .map((row) => String(row.scope));
 }
 
+const RESTRICTION_DIMENSIONS = [
+  { field: 'agents', kind: 'agent' },
+  { field: 'watchers', kind: 'watcher' },
+  { field: 'groups', kind: 'group' },
+] as const;
+
+type RestrictionField = (typeof RESTRICTION_DIMENSIONS)[number]['field'];
+
+/** Fold `api_key_restriction` rows into the record shape, or undefined when there are none. */
+function foldRestrictions(rows: { kind: string; value: string }[]): ApiKeyRestrictions | undefined {
+  const restrictions: ApiKeyRestrictions = {};
+  for (const { field, kind } of RESTRICTION_DIMENSIONS) {
+    const values = rows.filter((row) => row.kind === kind).map((row) => row.value);
+    if (values.length > 0) {
+      restrictions[field] = values;
+    }
+  }
+  return Object.keys(restrictions).length > 0 ? restrictions : undefined;
+}
+
+function fetchRestrictions(database: Database, keyId: string): ApiKeyRestrictions | undefined {
+  return foldRestrictions(
+    database
+      .prepare('SELECT kind, value FROM api_key_restriction WHERE key_id = ? ORDER BY rowid')
+      .all(keyId)
+      .map((row) => ({ kind: String(row.kind), value: String(row.value) })),
+  );
+}
+
 /**
  * Build the public record from a raw `api_keys` row plus its already-fetched
- * scopes. `lastUsedAt` reflects the in-memory buffer, so a read is never up to
- * a minute stale just because the throttle has not fired.
+ * scopes and restrictions. `lastUsedAt` reflects the in-memory buffer, so a
+ * read is never up to a minute stale just because the throttle has not fired.
  */
-function rowToRecord(row: Row, scopes: string[]): ApiKeyRecord {
+function rowToRecord(row: Row, scopes: string[], restrictions?: ApiKeyRestrictions): ApiKeyRecord {
   const keyId = String(row.key_id);
   const record: ApiKeyRecord = {
     schemaVersion: Number(row.schema_version),
@@ -207,6 +256,9 @@ function rowToRecord(row: Row, scopes: string[]): ApiKeyRecord {
       (row.last_used_at === null ? null : String(row.last_used_at)),
     revokedAt: row.revoked_at === null ? null : String(row.revoked_at),
   };
+  if (restrictions !== undefined) {
+    record.restrictions = restrictions;
+  }
   if (row.rate_limit_max !== null && row.rate_limit_max !== undefined) {
     record.rateLimitMax = Number(row.rate_limit_max);
   }
@@ -225,7 +277,7 @@ function findRecord(keyId: string): ApiKeyRecord | null {
   if (!row) {
     return null;
   }
-  return rowToRecord(row, fetchScopes(database, keyId));
+  return rowToRecord(row, fetchScopes(database, keyId), fetchRestrictions(database, keyId));
 }
 
 function normalizeName(name: string): string {
@@ -261,6 +313,72 @@ function normalizeScopes(scopes: string[]): string[] {
     }
   }
   return normalized;
+}
+
+function normalizeRestrictionEntries(field: RestrictionField, entries: unknown): string[] {
+  if (!Array.isArray(entries)) {
+    throw new ApiKeyValidationError(`API key restrictions ${field} must be an array`);
+  }
+  if (entries.length === 0) {
+    throw new ApiKeyValidationError(
+      `API key restrictions ${field} must not be empty (omit it to leave ${field} unrestricted)`,
+    );
+  }
+  const normalized: string[] = [];
+  for (const entry of entries) {
+    const trimmed = typeof entry === 'string' ? entry.trim() : '';
+    if (trimmed.length === 0) {
+      throw new ApiKeyValidationError(
+        `API key restrictions ${field} entries must be non-empty strings`,
+      );
+    }
+    if (trimmed.length > API_KEY_RESTRICTION_MAX_LENGTH) {
+      throw new ApiKeyValidationError(
+        `API key restrictions ${field} entries must be at most ${API_KEY_RESTRICTION_MAX_LENGTH} characters`,
+      );
+    }
+    if (!normalized.includes(trimmed)) {
+      normalized.push(trimmed);
+    }
+  }
+  if (normalized.length > API_KEY_RESTRICTION_MAX_ENTRIES) {
+    throw new ApiKeyValidationError(
+      `API key restrictions ${field} must have at most ${API_KEY_RESTRICTION_MAX_ENTRIES} entries`,
+    );
+  }
+  return normalized;
+}
+
+/**
+ * Validate and canonicalise a key's restrictions: trimmed, deduplicated with
+ * first-seen order kept, bounded, and never present-but-empty. Returns
+ * undefined when nothing restricts the key, which is the one spelling of
+ * "unrestricted" the rest of the code has to understand. Unknown dimensions are
+ * refused rather than ignored, because a misspelled `agent` that was dropped
+ * would mint a key with no restriction at all.
+ * @param restrictions - the caller's input, validated as untrusted
+ */
+export function normalizeApiKeyRestrictions(
+  restrictions: ApiKeyRestrictions | undefined,
+): ApiKeyRestrictions | undefined {
+  if (restrictions === undefined) {
+    return undefined;
+  }
+  if (restrictions === null || typeof restrictions !== 'object' || Array.isArray(restrictions)) {
+    throw new ApiKeyValidationError('API key restrictions must be an object');
+  }
+  const known = new Set<string>(RESTRICTION_DIMENSIONS.map(({ field }) => field));
+  const unknown = Object.keys(restrictions).filter((field) => !known.has(field));
+  if (unknown.length > 0) {
+    throw new ApiKeyValidationError(`Unknown API key restriction(s): ${unknown.join(', ')}`);
+  }
+  const normalized: ApiKeyRestrictions = {};
+  for (const { field } of RESTRICTION_DIMENSIONS) {
+    if (restrictions[field] !== undefined) {
+      normalized[field] = normalizeRestrictionEntries(field, restrictions[field]);
+    }
+  }
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
 }
 
 function normalizeExpiresAt(expiresAt: string | null | undefined, now: Date): string | null {
@@ -380,6 +498,7 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
   const now = input.now ?? new Date();
   const name = normalizeName(input.name);
   const scopes = normalizeScopes(input.scopes);
+  const restrictions = normalizeApiKeyRestrictions(input.restrictions);
   const expiresAt = normalizeExpiresAt(input.expiresAt, now);
   const rateLimitMax = normalizeRateLimitMax(input.rateLimitMax);
   const { createdBy, parentKeyId } = resolveCreator(input.createdBy, database);
@@ -410,6 +529,14 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
     for (const scope of scopes) {
       insertScope.run(keyId, scope);
     }
+    const insertRestriction = database.prepare(
+      'INSERT INTO api_key_restriction (key_id, kind, value) VALUES (?, ?, ?)',
+    );
+    for (const { field, kind } of RESTRICTION_DIMENSIONS) {
+      for (const value of restrictions?.[field] ?? []) {
+        insertRestriction.run(keyId, kind, value);
+      }
+    }
   });
 
   apiKeyInsertsSincePrune += 1;
@@ -418,7 +545,10 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
     apiKeyInsertsSincePrune = 0;
   }
 
-  log.info({ keyId, name, scopes, parentKeyId }, 'Created API key');
+  log.info(
+    { keyId, name, scopes, parentKeyId, ...(restrictions ? { restrictions } : {}) },
+    'Created API key',
+  );
 
   const record: ApiKeyRecord = {
     schemaVersion: API_KEY_SCHEMA_VERSION,
@@ -433,6 +563,9 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
     lastUsedAt: null,
     revokedAt: null,
   };
+  if (restrictions !== undefined) {
+    record.restrictions = restrictions;
+  }
   if (rateLimitMax !== undefined) {
     record.rateLimitMax = rateLimitMax;
   }
@@ -463,7 +596,27 @@ export function listApiKeys(): ApiKeyRecord[] {
       scopesByKey.set(keyId, [scope]);
     }
   }
-  return rows.map((row) => rowToRecord(row, scopesByKey.get(String(row.key_id)) ?? []));
+  const restrictionRowsByKey = new Map<string, { kind: string; value: string }[]>();
+  for (const restrictionRow of database
+    .prepare('SELECT key_id, kind, value FROM api_key_restriction ORDER BY rowid')
+    .all()) {
+    const keyId = String(restrictionRow.key_id);
+    const entry = { kind: String(restrictionRow.kind), value: String(restrictionRow.value) };
+    const existing = restrictionRowsByKey.get(keyId);
+    if (existing) {
+      existing.push(entry);
+    } else {
+      restrictionRowsByKey.set(keyId, [entry]);
+    }
+  }
+  return rows.map((row) => {
+    const keyId = String(row.key_id);
+    return rowToRecord(
+      row,
+      scopesByKey.get(keyId) ?? [],
+      foldRestrictions(restrictionRowsByKey.get(keyId) ?? []),
+    );
+  });
 }
 
 /**
@@ -767,7 +920,8 @@ export function flushApiKeyUsage(now: Date = new Date()): number {
 /**
  * Drop revoked rows past the retention window and return how many went.
  * A row whose revokedAt cannot be parsed is kept rather than guessed at.
- * Deleting the row cascades to its `api_key_scope` rows via the foreign key.
+ * Deleting the row cascades to its `api_key_scope` and `api_key_restriction`
+ * rows via the foreign key.
  * @param options
  */
 export function pruneRevokedApiKeys(options: { retentionDays?: number; now?: Date } = {}): number {

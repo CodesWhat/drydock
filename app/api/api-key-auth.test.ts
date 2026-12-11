@@ -114,6 +114,28 @@ describe('authentication', () => {
     expect(principal).not.toHaveProperty('rateLimitMax');
   });
 
+  test('carries the key restrictions, as a copy, and omits them for an unrestricted key', async () => {
+    const restricted = mintKey({
+      restrictions: { agents: ['edge-a'], groups: ['media', 'infra'] },
+    });
+    const unrestricted = mintKey();
+
+    const principal = await apiKeyAuthenticator.authenticate(
+      request(`Bearer ${restricted.apiKey}`),
+    );
+    expect(principal).toMatchObject({
+      restrictions: { agents: ['edge-a'], groups: ['media', 'infra'] },
+    });
+    (principal as { restrictions: { agents: string[] } }).restrictions.agents.push('tampered');
+    expect(apiKeyStore.findApiKeyById(restricted.record.keyId)?.restrictions?.agents).toEqual([
+      'edge-a',
+    ]);
+
+    expect(
+      await apiKeyAuthenticator.authenticate(request(`Bearer ${unrestricted.apiKey}`)),
+    ).not.toHaveProperty('restrictions');
+  });
+
   test('carries parentKeyId for a key minted by another key', async () => {
     const parent = mintKey({ scopes: ['api-keys:manage'] });
     const child = mintKey({

@@ -11,6 +11,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Added
 
 - Operators can now create, list and revoke API keys from Settings or the API, limited to the scopes the operator role holds and to the keys they minted. Lowering a user's role in Settings > Users revokes the keys they minted that the new role no longer covers.
+- API keys can be restricted to some agents, watchers or groups with `restrictions` when you create them. A restricted key only sees and acts on matching containers (the controller's own are the reserved agent name `@controller`, which no agent can take, so an agent named `local` stays separate from them), and every route it can't scope answers 403. An out-of-scope container is a 404, the same as one that doesn't exist, so a key can't probe for it. A restricted key can only create keys at least as restricted as itself.
 
 ### Fixed
 

@@ -47,6 +47,7 @@ import {
 } from './rate-limit-key.js';
 import * as registryRouter from './registry.js';
 import { auditFailedMutations } from './request-failure-audit.js';
+import { restrictedKeyGuard } from './restricted-key-guard.js';
 import { mountRouter, scoped } from './route-scopes.js';
 import * as selfUpdateRouter from './self-update.js';
 import * as serverRouter from './server.js';
@@ -186,6 +187,11 @@ export function init(): express.Router {
   router.use(requireSameOriginForMutations);
   router.use(bindAuditActor);
   router.use(auditFailedMutations);
+
+  // Default deny for a key restricted to some agents, watchers or groups: only
+  // the routes that apply the restrictions are reachable. After the failure
+  // audit so its refusals are recorded like any other failed request.
+  router.use(restrictedKeyGuard);
 
   // Mount app router (authenticated — exposes version info)
   mountRouter(router, '/app', appRouter.init());

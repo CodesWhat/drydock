@@ -9,6 +9,7 @@
  * so, and the two questions are asked with two different helpers.
  */
 
+import type { ApiKeyRestrictions } from '../store/api-key.js';
 import type { Role } from './roles.js';
 import type { LocalIdentityFields } from './totp-identity.js';
 
@@ -84,6 +85,8 @@ interface ApiKeyPrincipal extends PrincipalBase {
   readonly scopes: readonly string[];
   /** Null for a key minted from a human session; those never cascade. */
   readonly parentKeyId: string | null;
+  /** Agent, watcher and group allowlists from the verified record; absent when unrestricted. */
+  readonly restrictions?: ApiKeyRestrictions;
   /** Per-key request ceiling; falls back to the global limit when absent. */
   readonly rateLimitMax?: number;
 }

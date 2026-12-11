@@ -48,6 +48,7 @@ import {
   ANCESTOR_REVOKE_MESSAGE,
   EXPIRY_CEILING_MESSAGE,
   INVALID_CURSOR_MESSAGE,
+  RESTRICTION_CEILING_MESSAGE,
   ROLE_CEILING_MESSAGE,
   SCOPE_CEILING_MESSAGE,
   SELF_REVOKE_MESSAGE,
@@ -1570,4 +1571,204 @@ describe('viewer access', () => {
       expect(mockRecordAuthzDenial).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+describe('restrictions', () => {
+  const MANAGE_SCOPES = ['api-keys:manage', 'read'];
+
+  function restrictedCaller(restrictions: apiKeyStore.ApiKeyRestrictions) {
+    const parent = mint('restricted-parent', MANAGE_SCOPES, { restrictions });
+    return {
+      parent,
+      request: (body: Record<string, unknown>) =>
+        keyRequest(
+          {
+            keyId: parent.record.keyId,
+            scopes: MANAGE_SCOPES,
+            restrictions,
+          } as Parameters<typeof keyRequest>[0],
+          { body },
+        ),
+    };
+  }
+
+  test('a session mints a restricted key, and create, list and audit all carry it', () => {
+    const res = createMockResponse();
+    const restrictions = { agents: ['edge-a', 'local'], groups: ['media'] };
+
+    handlerFor('post', '/')(
+      sessionRequest({ body: { name: 'media-bot', scopes: ['read'], restrictions } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(bodyOf(res)).toMatchObject({ restrictions });
+    expect(mockRecordCreated).toHaveBeenCalledWith(
+      bodyOf(res).keyId,
+      'user:scott',
+      ['read'],
+      restrictions,
+    );
+
+    const listRes = createMockResponse();
+    handlerFor('get', '/')(sessionRequest(), listRes);
+    expect((bodyOf(listRes).data as { restrictions: unknown }[])[0].restrictions).toEqual(
+      restrictions,
+    );
+  });
+
+  test('an unrestricted key has no restrictions in any response', () => {
+    const res = createMockResponse();
+    handlerFor('post', '/')(sessionRequest({ body: { name: 'plain', scopes: ['read'] } }), res);
+    expect(bodyOf(res)).not.toHaveProperty('restrictions');
+
+    const listRes = createMockResponse();
+    handlerFor('get', '/')(sessionRequest(), listRes);
+    expect((bodyOf(listRes).data as object[])[0]).not.toHaveProperty('restrictions');
+  });
+
+  test('the list response hands back copies of the stored restrictions', () => {
+    mint('media-bot', ['read'], { restrictions: { agents: ['edge-a'] } });
+    const first = createMockResponse();
+    handlerFor('get', '/')(sessionRequest(), first);
+    (
+      (bodyOf(first).data as { restrictions: { agents: string[] } }[])[0].restrictions
+        .agents as string[]
+    ).push('tampered');
+
+    const second = createMockResponse();
+    handlerFor('get', '/')(sessionRequest(), second);
+    expect(
+      (bodyOf(second).data as { restrictions: { agents: string[] } }[])[0].restrictions.agents,
+    ).toEqual(['edge-a']);
+  });
+
+  test.each([
+    ['an empty dimension', { agents: [] }, /agents must not be empty/],
+    ['an unknown dimension', { agent: ['edge-a'] }, /Unknown API key restriction/],
+    ['a non-object', 'edge-a', /must be an object/],
+    ['a blank entry', { groups: [' '] }, /non-empty strings/],
+  ])('rejects %s with 400 and stores nothing', (_label, restrictions, message) => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      sessionRequest({ body: { name: 'bad', scopes: ['read'], restrictions } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(bodyOf(res).error).toMatch(message);
+    expect(apiKeyStore.listApiKeys()).toEqual([]);
+    expect(mockRecordCreated).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['an empty object', {}],
+    ['null', null],
+  ])('%s as restrictions mints an unrestricted key', (_label, restrictions) => {
+    const res = createMockResponse();
+    handlerFor('post', '/')(
+      sessionRequest({ body: { name: 'empty', scopes: ['read'], restrictions } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(bodyOf(res)).not.toHaveProperty('restrictions');
+    expect(mockRecordCreated).toHaveBeenCalledWith(bodyOf(res).keyId, 'user:scott', ['read']);
+  });
+
+  test('an unrestricted key may mint a restricted one', () => {
+    const parent = mint('open', MANAGE_SCOPES);
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      keyRequest(
+        { keyId: parent.record.keyId, scopes: MANAGE_SCOPES },
+        { body: { name: 'child', scopes: ['read'], restrictions: { agents: ['edge-a'] } } },
+      ),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(bodyOf(res)).toMatchObject({ restrictions: { agents: ['edge-a'] } });
+  });
+
+  describe('a restricted key minting', () => {
+    test('may narrow to a subset of its own list, and add a dimension', () => {
+      const caller = restrictedCaller({ agents: ['edge-a', 'edge-b'], groups: ['media'] });
+      const res = createMockResponse();
+
+      handlerFor('post', '/')(
+        caller.request({
+          name: 'narrower',
+          scopes: ['read'],
+          restrictions: { agents: ['edge-b'], groups: ['media'], watchers: ['prod'] },
+        }),
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(bodyOf(res)).toMatchObject({
+        parentKeyId: caller.parent.record.keyId,
+        restrictions: { agents: ['edge-b'], groups: ['media'], watchers: ['prod'] },
+      });
+    });
+
+    test('may mint a child with exactly its own restrictions', () => {
+      const caller = restrictedCaller({ agents: ['edge-a'] });
+      const res = createMockResponse();
+
+      handlerFor('post', '/')(
+        caller.request({ name: 'same', scopes: ['read'], restrictions: { agents: ['edge-a'] } }),
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(201);
+    });
+
+    test.each([
+      ['widening a list', { agents: ['edge-a', 'edge-z'] }, ['agents']],
+      ['swapping a value', { agents: ['edge-z'] }, ['agents']],
+      ['dropping a dimension', { watchers: ['prod'] }, ['agents']],
+      ['omitting restrictions', undefined, ['agents']],
+      ['an empty restrictions object', {}, ['agents']],
+    ])('is refused with 403 for %s, and nothing is stored', (_label, restrictions, exceeded) => {
+      const caller = restrictedCaller({ agents: ['edge-a'] });
+      const res = createMockResponse();
+
+      handlerFor('post', '/')(
+        caller.request({ name: 'wider', scopes: ['read'], restrictions }),
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(bodyOf(res)).toStrictEqual({
+        error: RESTRICTION_CEILING_MESSAGE,
+        details: { restrictions: exceeded },
+      });
+      expect(apiKeyStore.listApiKeys()).toHaveLength(1);
+      expect(mockRecordCreated).not.toHaveBeenCalled();
+    });
+
+    test('names every dimension it dropped', () => {
+      const caller = restrictedCaller({ agents: ['edge-a'], groups: ['media'] });
+      const res = createMockResponse();
+
+      handlerFor('post', '/')(caller.request({ name: 'wider', scopes: ['read'] }), res);
+
+      expect(bodyOf(res)).toMatchObject({ details: { restrictions: ['agents', 'groups'] } });
+    });
+
+    test('still gets a 400 for malformed restrictions before any ceiling answer', () => {
+      const caller = restrictedCaller({ agents: ['edge-a'] });
+      const res = createMockResponse();
+
+      handlerFor('post', '/')(
+        caller.request({ name: 'bad', scopes: ['read'], restrictions: { agents: [] } }),
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(400);
+    });
+  });
 });

@@ -1992,6 +1992,163 @@ describe('createGetContainersHandler', () => {
   });
 });
 
+describe('a list for a key restricted to some containers', () => {
+  const agentA1 = createContainer({ id: 'a1', name: 'alpha', agent: 'edge-a' });
+  const agentA2 = createContainer({ id: 'a2', name: 'bravo', agent: 'edge-a' });
+  const agentB1 = createContainer({ id: 'b1', name: 'charlie', agent: 'edge-b' });
+  const local1 = createContainer({ id: 'l1', name: 'delta' });
+  const fleet = [agentA1, agentB1, local1, agentA2];
+  const inEdgeA = (container: Container) => container.agent === 'edge-a';
+
+  function contextFor(everything: Container[]): CrudHandlerContext {
+    return {
+      ...createMockContext(),
+      getContainersFromStore: vi.fn(() => everything),
+      getContainersRawFromStore: vi.fn(() => everything),
+      getContainerCountFromStore: vi.fn(() => everything.length),
+      redactContainersRuntimeEnv: vi.fn((items: Container[]) => items),
+    };
+  }
+
+  test('only returns containers inside the restrictions, and counts only those', () => {
+    const response = buildContainerListResponse(
+      contextFor(fleet),
+      {} as any,
+      '/api/v1/containers',
+      inEdgeA,
+    );
+
+    expect(response.data.map((container) => container.id)).toEqual(['a1', 'a2']);
+    expect(response.total).toBe(2);
+    expect(response.hasMore).toBe(false);
+  });
+
+  test('filters before it pages, so totals and page boundaries describe the scoped list', () => {
+    const context = contextFor(fleet);
+    const first = buildContainerListResponse(
+      context,
+      { limit: '1', offset: '0' } as any,
+      '/api/v1/containers',
+      inEdgeA,
+    );
+    const second = buildContainerListResponse(
+      context,
+      { limit: '1', offset: '1' } as any,
+      '/api/v1/containers',
+      inEdgeA,
+    );
+
+    expect(first.data.map((container) => container.id)).toEqual(['a1']);
+    expect(first.total).toBe(2);
+    expect(first.hasMore).toBe(true);
+    expect(second.data.map((container) => container.id)).toEqual(['a2']);
+    expect(second.total).toBe(2);
+    expect(second.hasMore).toBe(false);
+    // Out-of-scope rows never reach the store's own counter, which would count the whole fleet.
+    expect(context.getContainerCountFromStore).not.toHaveBeenCalled();
+  });
+
+  test('a list with nothing inside the restrictions is empty, not an error', () => {
+    const response = buildContainerListResponse(
+      contextFor([agentB1, local1]),
+      {} as any,
+      '/api/v1/containers',
+      inEdgeA,
+    );
+
+    expect(response.data).toEqual([]);
+    expect(response.total).toBe(0);
+  });
+
+  test('dependency badge counts only see edges between containers inside the restrictions', () => {
+    const db = createContainer({ id: 'a1', name: 'db', agent: 'edge-a' });
+    const inScopeDependent = createContainer({
+      id: 'a2',
+      name: 'api',
+      agent: 'edge-a',
+      dependsOn: ['db'],
+    } as any);
+    const outOfScopeDependent = createContainer({
+      id: 'b1',
+      name: 'other',
+      agent: 'edge-b',
+      dependsOn: ['db'],
+    } as any);
+    const context = contextFor([db, inScopeDependent, outOfScopeDependent]);
+
+    const response = buildContainerListResponse(context, {} as any, '/api/v1/containers', inEdgeA);
+
+    expect(response.data.find((container) => container.id === 'a1')).toEqual(
+      expect.objectContaining({ dependentCount: 1 }),
+    );
+  });
+
+  test('a maturity-filtered list is scoped when the key is restricted and whole when it is not', () => {
+    const context = contextFor(fleet);
+    const query = { maturity: 'hot' } as any;
+
+    const scoped = buildContainerListResponse(context, query, '/api/v1/containers', inEdgeA);
+    const unscoped = buildContainerListResponse(context, query, '/api/v1/containers');
+
+    // No fixture has a mature update, so the maturity filter empties both. What
+    // matters is that the full-collection path ran for each without a scope filter.
+    expect(scoped.total).toBe(0);
+    expect(unscoped.total).toBe(0);
+    expect(context.getContainersFromStore).toHaveBeenCalledTimes(2);
+  });
+
+  test('an unrestricted list is untouched: the store still counts and pages', () => {
+    const context = contextFor(fleet);
+
+    const response = buildContainerListResponse(
+      context,
+      { limit: '2', offset: '0' } as any,
+      '/api/v1/containers',
+    );
+
+    expect(context.getContainerCountFromStore).toHaveBeenCalled();
+    expect(response.total).toBe(fleet.length);
+  });
+
+  describe('through the request handler', () => {
+    function restrictedRequest(restrictions?: Record<string, string[]>) {
+      return {
+        query: {},
+        principal: {
+          kind: 'api-key',
+          username: 'bot',
+          keyId: 'abcdef012345',
+          scopes: ['read'],
+          parentKeyId: null,
+          ...(restrictions ? { restrictions } : {}),
+        },
+      } as any;
+    }
+
+    test('applies the filter from the key on the request', () => {
+      const handler = createGetContainersHandler(contextFor(fleet));
+      const res = { status: vi.fn().mockReturnThis(), json: vi.fn() } as any;
+
+      handler(restrictedRequest({ agents: ['edge-b', '@controller'] }), res);
+
+      const body = res.json.mock.calls[0][0];
+      expect(body.data.map((container: Container) => container.id)).toEqual(['b1', 'l1']);
+      expect(body.total).toBe(2);
+    });
+
+    test('leaves an unrestricted key and a session with the whole fleet', () => {
+      for (const req of [restrictedRequest(), { query: {} }]) {
+        const handler = createGetContainersHandler(contextFor(fleet));
+        const res = { status: vi.fn().mockReturnThis(), json: vi.fn() } as any;
+
+        handler(req, res);
+
+        expect(res.json.mock.calls[0][0].total).toBe(fleet.length);
+      }
+    });
+  });
+});
+
 describe('eligibility on a container projected for the API', () => {
   test('still names the Drydock override that blocks the trigger', () => {
     const overridden = createContainer({

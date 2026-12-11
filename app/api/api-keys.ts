@@ -32,6 +32,12 @@
  *     own ancestry, because either would let a compromised key cut the branch
  *     it is being hunted from.
  *
+ *   - **Non-widening restrictions.** A key can carry agent, watcher and group
+ *     allowlists. A key that has them can only mint keys that have them too:
+ *     every dimension it restricts must be present on the child, listing only
+ *     values the parent lists. Dropping a dimension or widening a list is the
+ *     same ladder as minting a broader scope, so it is refused the same way.
+ *
  * There is no rotate verb. Rotation is create-new-then-revoke-old, which the
  * store already supports by letting two keys be valid at once, so a third
  * verb would only be a worse spelling of two calls.
@@ -49,14 +55,17 @@ import {
   API_KEY_PREFIX,
   type ApiKeyCreator,
   type ApiKeyRecord,
+  type ApiKeyRestrictions,
   ApiKeyValidationError,
   createApiKey,
   findApiKeyById,
   isApiKeyExpired,
   listApiKeys,
+  normalizeApiKeyRestrictions,
 } from '../store/api-key.js';
 import { refuseAnonymousEnrollment } from './anonymous-enrollment.js';
 import { recordApiKeyCreatedAuditEvent } from './api-key-audit.js';
+import { exceedsRestrictionCeiling } from './api-key-restrictions.js';
 import { indexKeys, isOwnedByUser, revokeApiKeyCascade } from './api-key-revocation.js';
 import type { AuthRequest } from './auth-types.js';
 import { recordAuthzDenial } from './authz-denial.js';
@@ -93,6 +102,8 @@ export const ANCESTOR_REVOKE_MESSAGE =
   'An API key cannot revoke the key that minted it, or any key further up that chain';
 export const SCOPE_CEILING_MESSAGE = 'An API key cannot grant scopes it does not hold itself';
 export const ROLE_CEILING_MESSAGE = 'A user cannot grant scopes their role does not hold';
+export const RESTRICTION_CEILING_MESSAGE =
+  'An API key cannot mint a key with wider restrictions than its own';
 export const EXPIRY_CEILING_MESSAGE = 'An API key cannot mint a key that outlives it';
 export const INVALID_CURSOR_MESSAGE =
   'Invalid cursor. Use the nextCursor value from a previous response.';
@@ -106,6 +117,7 @@ interface ApiKeyView {
   /** `ddk_<keyId>…`, safe to show and to log. Never the credential. */
   displayPrefix: string;
   scopes: string[];
+  restrictions?: ApiKeyRestrictions;
   status: ApiKeyStatus;
   createdAt: string;
   createdBy: string;
@@ -153,6 +165,11 @@ function toView(record: ApiKeyRecord, now: Date): ApiKeyView {
     lastUsedAt: record.lastUsedAt,
     revokedAt: record.revokedAt,
   };
+  if (record.restrictions !== undefined) {
+    view.restrictions = Object.fromEntries(
+      Object.entries(record.restrictions).map(([field, values]) => [field, [...values]]),
+    );
+  }
   if (record.revokedBy !== undefined) {
     view.revokedBy = record.revokedBy;
   }
@@ -437,8 +454,12 @@ function createKey(req: Request, res: Response): void {
   const callingKey = getCallingKey(req);
 
   let scopes: string[];
+  let restrictions: ApiKeyRestrictions | undefined;
   try {
     scopes = validateScopeNames(body.scopes);
+    restrictions = normalizeApiKeyRestrictions(
+      (body.restrictions ?? undefined) as ApiKeyRestrictions | undefined,
+    );
   } catch (error: unknown) {
     sendErrorResponse(res, 400, (error as Error).message);
     return;
@@ -470,6 +491,14 @@ function createKey(req: Request, res: Response): void {
       sendErrorResponse(res, 403, EXPIRY_CEILING_MESSAGE);
       return;
     }
+    const widened = exceedsRestrictionCeiling(callingKey.restrictions, restrictions);
+    if (widened.length > 0) {
+      sendErrorResponse(res, 403, {
+        message: RESTRICTION_CEILING_MESSAGE,
+        details: { restrictions: widened },
+      });
+      return;
+    }
   }
 
   let created: ReturnType<typeof createApiKey>;
@@ -477,6 +506,7 @@ function createKey(req: Request, res: Response): void {
     created = createApiKey({
       name: typeof body.name === 'string' ? body.name : '',
       scopes,
+      ...(restrictions !== undefined ? { restrictions } : {}),
       createdBy: getCreator(req),
       expiresAt: typeof body.expiresAt === 'string' ? body.expiresAt : null,
       ...(body.rateLimitMax !== undefined ? { rateLimitMax: body.rateLimitMax as number } : {}),
@@ -493,6 +523,7 @@ function createKey(req: Request, res: Response): void {
     created.record.keyId,
     created.record.createdBy,
     created.record.scopes,
+    ...(created.record.restrictions !== undefined ? [created.record.restrictions] : []),
   );
 
   // The only time the credential is ever returned. It is not stored and no

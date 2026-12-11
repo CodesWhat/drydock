@@ -14,6 +14,7 @@ import {
   requestContainerUpdates,
 } from '../updates/request-update.js';
 import { getErrorMessage } from '../util/error.js';
+import { getContainerScopeFilter } from './api-key-restrictions.js';
 import { recordAuditEvent } from './audit-events.js';
 import { toApiContainer } from './container/shared.js';
 import {
@@ -260,9 +261,13 @@ async function updateContainers(req: Request, res: Response) {
   const containers: Container[] = [];
   const rejected: BulkUpdateResponseItem[] = [];
 
+  // A key restricted to some containers asks for ids outside them like it asks
+  // for ids that do not exist: one rejected entry, with nothing to tell them apart.
+  const inScope = getContainerScopeFilter(req);
+
   for (const id of containerIds) {
     const container = storeContainer.getContainer(id);
-    if (!container) {
+    if (!container || (inScope && !inScope(container))) {
       rejected.push({
         containerId: id,
         containerName: id,

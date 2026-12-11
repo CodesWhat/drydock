@@ -675,3 +675,21 @@ CREATE TABLE api_key_revocation_audit (
   revoked_at      TEXT NOT NULL
 ) STRICT;
 `;
+
+/**
+ * Migration 23: optional resource restrictions on an API key (RBAC-SCOPE-KEYS).
+ *
+ * One row per allowlist entry, like `api_key_scope`, ordered by `rowid` so a
+ * record reads back in the order it was minted with. `kind` is the dimension:
+ * a request reaches a container only when, for every kind the key has rows
+ * for, the container matches at least one of that kind's values. A key with no
+ * rows is unrestricted, which is every key minted before this migration.
+ */
+export const API_KEY_RESTRICTIONS_SQL = `
+CREATE TABLE api_key_restriction (
+  key_id TEXT NOT NULL REFERENCES api_keys(key_id) ON DELETE CASCADE,
+  kind   TEXT NOT NULL CHECK (kind IN ('agent', 'watcher', 'group')),
+  value  TEXT NOT NULL,
+  PRIMARY KEY (key_id, kind, value)
+) STRICT;
+`;

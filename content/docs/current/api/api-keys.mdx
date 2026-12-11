@@ -39,6 +39,7 @@ curl -X POST http://drydock:3000/api/v1/api-keys \
 | `name` | 🔴 | Human-readable name |
 | `scopes` | 🔴 | Array of scope names. An unknown name is rejected with `400` |
 | `expiresAt` | ⚪ | ISO-8601 expiry. Omit or send `null` for a key that never expires |
+| `restrictions` | ⚪ | Limits the key to some agents, watchers or groups: `{ "agents": [], "watchers": [], "groups": [] }`, each optional but never empty. The controller's own containers are the agent `@controller`. See [restrictions](/docs/configuration/authentications/api-keys#restricting-a-key-to-agents-watchers-or-groups). The key and list responses carry it too, and leave it out for an unrestricted key |
 | `rateLimitMax` | ⚪ | Per-key request ceiling per 15 minutes. Omit to use the server-wide limit |
 
 Responses:
@@ -46,10 +47,10 @@ Responses:
 | Status | Meaning |
 | --- | --- |
 | `201` | Created — the body carries the credential |
-| `400` | Unknown scope, missing name, or an invalid expiry |
-| `403` | The calling key lacks `api-keys:manage`, the request exceeds its scope or expiry ceiling, the request asks for a scope the calling session's role doesn't hold (`details.scopes` lists them), the calling session is a viewer, the calling session signed in with a recovery code, or the caller is anonymous (`details.reason` is `anonymous-enrollment`) |
+| `400` | Unknown scope, missing name, an invalid expiry, or invalid restrictions (an empty list, an unknown dimension, or an entry over the limits) |
+| `403` | The calling key lacks `api-keys:manage`, the request exceeds its scope, expiry or restriction ceiling (`details.restrictions` lists the dimensions that went wider), the request asks for a scope the calling session's role doesn't hold (`details.scopes` lists them), the calling session is a viewer, the calling session signed in with a recovery code, or the caller is anonymous (`details.reason` is `anonymous-enrollment`) |
 
-When the caller is itself a key, two ceilings apply. It can't grant a scope it doesn't hold, and it can't mint a key that outlives it.
+When the caller is itself a key, three ceilings apply. It can't grant a scope it doesn't hold, it can't mint a key that outlives it, and if it has restrictions, the new key must have them too, listing only values the caller lists.
 
 A session has no expiry ceiling, and its scope ceiling is its role. An operator can grant `read`, `containers:watch`, `containers:update`, `containers:control` and `triggers:test`, and nothing else. Asking for `admin`, `api-keys:manage` or any other scope the role doesn't hold gets a `403` listing the scopes that went over, and nothing is stored. An admin can grant any scope. Because an operator can't grant `api-keys:manage`, a key an operator minted can never mint keys of its own.
 

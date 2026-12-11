@@ -155,9 +155,32 @@ describe('POST /api/v1/api-keys', () => {
     expect(schema.properties.apiKey.description).toContain('nowhere else');
   });
 
-  test('documents both minting ceilings on the 403', () => {
-    expect(createPath.responses[403].description).toContain('scope or expiry ceiling');
+  test('documents the minting ceilings on the 403', () => {
+    expect(createPath.responses[403].description).toContain('scope, expiry or restriction ceiling');
     expect(createPath.description).toContain('may not mint a key that outlives it');
+    expect(createPath.description).toContain('restricted at least as tightly');
+  });
+
+  test('documents restrictions on the request and on every key a response returns', () => {
+    const requestSchema = createPath.requestBody.content['application/json'].schema as {
+      properties: { restrictions: { properties: Record<string, { minItems: number }> } };
+    };
+    const record = listPath.responses[200].content['application/json'].schema.properties.data.items;
+
+    for (const restrictions of [
+      requestSchema.properties.restrictions,
+      record.properties.restrictions,
+      (schemaOf(createPath.responses[201]) as { properties: Record<string, unknown> }).properties
+        .restrictions,
+    ]) {
+      expect(
+        Object.keys((restrictions as typeof record.properties.restrictions).properties),
+      ).toEqual(['agents', 'watchers', 'groups']);
+    }
+    expect(requestSchema.properties.restrictions.properties.agents.minItems).toBe(1);
+    // Optional: an unrestricted key omits it.
+    expect(record.required).not.toContain('restrictions');
+    expect(createPath.responses[400].description).toContain('invalid restrictions');
   });
 
   test('documents that a session is held to its role rather than to the key ceilings', () => {

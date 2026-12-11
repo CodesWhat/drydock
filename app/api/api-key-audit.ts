@@ -12,7 +12,7 @@
  */
 
 import { recordAuthApiKeyFailure } from '../prometheus/auth.js';
-import { parseApiKey } from '../store/api-key.js';
+import { type ApiKeyRestrictions, parseApiKey } from '../store/api-key.js';
 import { recordAuditEvent } from './audit-events.js';
 
 /** Stand-in for the container an API key event does not have. */
@@ -153,17 +153,21 @@ export function recordApiKeyAuthFailureAuditEvent(credential: string, now = new 
  * @param keyId
  * @param createdBy - `user:<username>` or `api-key:<parentKeyId>`
  * @param scopes
+ * @param restrictions - the key's agent, watcher and group allowlists, when it has any
  */
 export function recordApiKeyCreatedAuditEvent(
   keyId: string,
   createdBy: string,
   scopes: readonly string[],
+  restrictions?: ApiKeyRestrictions,
 ): void {
+  const restricted =
+    restrictions === undefined ? '' : `; restrictions=${JSON.stringify(restrictions)}`;
   recordAuditEvent({
     action: 'api-key-created',
     status: 'success',
     containerName: API_KEY_AUDIT_SENTINEL,
-    details: `Created API key ${keyId}; by=${createdBy}; scopes=${scopes.join(',')}`,
+    details: `Created API key ${keyId}; by=${createdBy}; scopes=${scopes.join(',')}${restricted}`,
   });
 }
 
