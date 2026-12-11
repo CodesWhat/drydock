@@ -915,7 +915,7 @@ class Hass {
     }
 
     // #386 — pass agent so stale topics use the same namespace as the current one
-    const agentName = normalizeAgentValue(container?.agent);
+    const agentName = normalizeAgentValue(container.agent);
 
     const containerId = this.getContainerId(container);
     if (containerId) {
@@ -1313,11 +1313,11 @@ class Hass {
       ...staleStateTopics.filter((stateTopic) => stateTopic !== containerStateSensor.topic),
     ];
     if (this.configuration.hass.discovery) {
-      const watcherName = typeof container?.watcher === 'string' ? container.watcher : '';
+      const watcherName = typeof container.watcher === 'string' ? container.watcher : '';
       const excludingContainerId = this.getContainerId(container);
-      const replacementExpected = container?.replacementExpected === true;
+      const replacementExpected = container.replacementExpected === true;
       // #386 — forward agent so cleanup is scoped to the same agent namespace
-      const agentValue = normalizeAgentValue(container?.agent);
+      const agentValue = normalizeAgentValue(container.agent);
       const activeFromStore = this.getActiveContainerStateTopicsForWatcher({
         watcherName,
         excludingContainerId,
@@ -1375,7 +1375,7 @@ class Hass {
   }
 
   private async updateContainerSensorsNow(container) {
-    const containerAgentName = normalizeAgentValue(container?.agent);
+    const containerAgentName = normalizeAgentValue(container.agent);
     const watcherSensorPrefix = this.getWatcherTopicPrefix({
       watcherName: container.watcher,
       agentName: containerAgentName,
@@ -1552,7 +1552,7 @@ class Hass {
   async updateWatcherSensors({ watcher, isRunning }) {
     const watcherStatusTopicPrefix = this.getWatcherTopicPrefix({
       watcherName: watcher.name,
-      agentName: normalizeAgentValue(watcher?.agent),
+      agentName: normalizeAgentValue(watcher.agent),
     });
     const watcherStatusSensor = {
       kind: 'binary_sensor',
@@ -1735,7 +1735,7 @@ class Hass {
     if (watcherName === '') {
       return [];
     }
-    const agentName = normalizeAgentValue(container?.agent);
+    const agentName = normalizeAgentValue(container.agent);
     const legacyContainerNames = new Set<string>([
       getSanitizedCanonicalContainerName(container),
       ...getStaleSanitizedContainerNameCandidates(container),

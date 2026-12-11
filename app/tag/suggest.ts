@@ -44,7 +44,7 @@ export function suggest(
   tags: string[],
   logger: TagSuggestionLogger = {},
 ): string | null {
-  const currentTagValue = container?.image?.tag?.value;
+  const currentTagValue = container.image?.tag?.value;
   if (!isLatestOrUntagged(currentTagValue)) {
     return null;
   }

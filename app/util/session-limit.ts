@@ -168,7 +168,13 @@ function listStoredSessions(sessionStore: SessionStoreLike): Promise<StoredSessi
 
 function destroyStoredSession(sessionStore: SessionStoreLike, sid: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    sessionStore.destroy?.(sid, (error?: unknown) => {
+    // A revocation that cannot delete the row must say so; never settling would
+    // hang the request that asked for it.
+    if (typeof sessionStore.destroy !== 'function') {
+      reject(new Error('session store does not support destroy'));
+      return;
+    }
+    sessionStore.destroy(sid, (error?: unknown) => {
       if (error) {
         reject(error);
         return;

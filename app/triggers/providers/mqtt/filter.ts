@@ -48,6 +48,13 @@ function cloneObjectShallow<T extends object>(value: T): T {
   return clone as T;
 }
 
+// Segments that reach an object's prototype chain instead of its own data.
+const UNSAFE_PATH_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function hasUnsafeSegment(segments: string[]): boolean {
+  return segments.some((segment) => UNSAFE_PATH_SEGMENTS.has(segment));
+}
+
 /**
  * Delete a property from an object by dot-path (e.g. "security.sbom.documents").
  */
@@ -115,6 +122,9 @@ export function filterContainer<T>(container: T, excludePaths: string[]): T {
 
   for (const path of excludePaths) {
     const segments = path.split('.');
+    if (hasUnsafeSegment(segments)) {
+      continue;
+    }
     clonePathAncestors(sourceRoot, clone, segments);
     deleteBySegments(clone, segments);
   }

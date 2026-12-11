@@ -45,6 +45,34 @@ describe('diffComponentConfigurations', () => {
     });
   });
 
+  test('sorts every returned list regardless of map insertion order', () => {
+    const current = new Map([
+      ['slack.z', '{"v":1}'],
+      ['slack.b', '{"v":1}'],
+      ['slack.y', '{"v":1}'],
+      ['slack.a', '{"v":1}'],
+      ['gotify.q', '{"v":1}'],
+      ['gotify.c', '{"v":1}'],
+      ['ntfy.r', '{"v":1}'],
+      ['ntfy.d', '{"v":1}'],
+    ]);
+    const desired = new Map([
+      ['http.y', '{}'],
+      ['http.b', '{}'],
+      ['slack.y', '{"v":2}'],
+      ['slack.a', '{"v":2}'],
+      ['gotify.q', '{"v":1}'],
+      ['gotify.c', '{"v":1}'],
+    ]);
+
+    expect(diffComponentConfigurations(current, desired)).toStrictEqual({
+      add: ['http.b', 'http.y'],
+      change: ['slack.a', 'slack.y'],
+      remove: ['ntfy.d', 'ntfy.r', 'slack.b', 'slack.z'],
+      unchanged: ['gotify.c', 'gotify.q'],
+    });
+  });
+
   test('handles an empty current and an empty desired map', () => {
     expect(diffComponentConfigurations(new Map(), new Map())).toStrictEqual({
       add: [],

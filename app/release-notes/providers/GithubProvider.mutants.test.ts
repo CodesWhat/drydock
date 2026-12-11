@@ -230,6 +230,23 @@ describe('release-notes/providers/GithubProvider mutation pins', () => {
       expect(noticeCalls()).toHaveLength(1);
     });
 
+    test('a blank tag makes no request and logs no forwarding notice', async () => {
+      const credential = 'c'.repeat(24);
+      const provider = new GithubProvider();
+
+      const notes = await provider.fetchByTag('github.com/acme/service', '   ', credential, {
+        allowToken: false,
+      });
+
+      expect(notes).toBeUndefined();
+      expect(mockAxiosGet).not.toHaveBeenCalled();
+      expect(
+        mockLogDebug.mock.calls.filter(([message]) =>
+          String(message).includes('forwarded to untrusted source repo'),
+        ),
+      ).toHaveLength(0);
+    });
+
     test('the range untrusted-source notice follows the same conditions', async () => {
       const credential = 'b'.repeat(24);
       mockAxiosGet.mockResolvedValue(ok([]));

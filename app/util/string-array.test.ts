@@ -11,6 +11,12 @@ describe('uniqStrings', () => {
     ]);
   });
 
+  test('keeps whitespace and empty strings unless trim or removeEmpty is requested', () => {
+    expect(uniqStrings([' a ', 'a', ' a ', ''])).toEqual([' a ', 'a', '']);
+    expect(uniqStrings([' a ', 'a', ''], { removeEmpty: true })).toEqual([' a ', 'a']);
+    expect(uniqStrings([' a ', 'a', ''], { trim: true })).toEqual(['a', '']);
+  });
+
   test('returns an empty array for non-array inputs', () => {
     expect(uniqStrings(undefined)).toEqual([]);
     expect(uniqStrings('not-an-array')).toEqual([]);

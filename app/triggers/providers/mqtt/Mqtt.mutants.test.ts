@@ -417,6 +417,14 @@ describe('published payload', () => {
     expect(payload.image_tag_value).toBe('1.25');
   });
 
+  test('publishing logs the topic the state lands on', async () => {
+    mqtt.configuration = baseConfiguration;
+    mqtt.client = fakeBroker() as never;
+    const debug = vi.spyOn(mqtt.log, 'debug');
+    await mqtt.trigger(container);
+    expect(debug).toHaveBeenCalledWith('Publish container result to dd/container/local/web');
+  });
+
   test('a container-stage exclude still removes the nested path', async () => {
     mqtt.configuration = { ...(baseConfiguration as object), exclude: 'image.tag' } as never;
     const broker = fakeBroker();
