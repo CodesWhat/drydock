@@ -634,12 +634,6 @@ function mergeGithubActionsRepository(content: string): string {
     }
     return undefined;
   };
-  const paired = new Set<string>();
-  for (const opt of options) {
-    if (opt.option === 'OWNER' && own.has(`${opt.scope}:${opt.name}:REPO`)) {
-      paired.add(`${opt.scope}:${opt.name}`);
-    }
-  }
   const edits = new Map<number, string | null>();
   const inheritors = new Map<number, Set<number>>();
   const consumers = new Map<number, Set<number>>();
@@ -659,7 +653,6 @@ function mergeGithubActionsRepository(content: string): string {
       edits.set(anchorOpt.index, `${owner.value}/${repo.value}`);
       if (anchorOpt === repo && owner.scope === scope) edits.set(owner.index, null);
       for (const opt of [owner, repo]) {
-        if (opt.scope === scope || paired.has(`${opt.scope}:${name}`)) continue;
         consumers.set(opt.index, (consumers.get(opt.index) ?? new Set()).add(scope));
       }
     }
