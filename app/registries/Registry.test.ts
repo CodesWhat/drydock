@@ -31,7 +31,7 @@ vi.mock('./token-bucket.js', () => ({
 }));
 
 import BaseRegistry from './BaseRegistry.js';
-import Registry from './Registry.js';
+import Registry, { checkedRedirectLookup } from './Registry.js';
 
 // --- Factory helpers (not used inside vi.mock, safe to define here) ---
 
@@ -763,7 +763,141 @@ describe('config blob redirects', () => {
     });
   });
 
+  describe('connect-time address check', () => {
+    function lookupOnce(options: object) {
+      return new Promise<unknown[]>((resolve) => {
+        (checkedRedirectLookup as any)('cdn.example', options, (...args: unknown[]) =>
+          resolve(args),
+        );
+      });
+    }
+
+    test('passes every checked address on for an all:true lookup', async () => {
+      dnsLookupMock.mockResolvedValue([
+        { address: '93.184.216.34', family: 4 },
+        { address: '2606:2800:220:1::1', family: 6 },
+      ]);
+
+      const [error, addresses] = await lookupOnce({ all: true });
+
+      expect(error).toBeNull();
+      expect(addresses).toEqual([
+        { address: '93.184.216.34', family: 4 },
+        { address: '2606:2800:220:1::1', family: 6 },
+      ]);
+      expect(dnsLookupMock).toHaveBeenCalledWith('cdn.example', { all: true });
+    });
+
+    test('passes the first checked address on for a single-address lookup', async () => {
+      const [error, address, family] = await lookupOnce({});
+
+      expect(error).toBeNull();
+      expect(address).toBe('93.184.216.34');
+      expect(family).toBe(4);
+    });
+
+    test('refuses a name that now resolves to a blocked address, even beside a public one', async () => {
+      dnsLookupMock.mockResolvedValue([
+        { address: '93.184.216.34', family: 4 },
+        { address: '127.0.0.1', family: 4 },
+      ]);
+
+      const [error] = await lookupOnce({ all: true });
+
+      expect(error).toMatchObject({ code: 'ERR_BLOCKED_ADDRESS' });
+    });
+
+    test('refuses a name that resolves to nothing', async () => {
+      dnsLookupMock.mockResolvedValue([]);
+
+      const [error] = await lookupOnce({ all: true });
+
+      expect(error).toMatchObject({ code: 'ERR_BLOCKED_ADDRESS' });
+    });
+
+    test('passes a failed lookup on as the error', async () => {
+      const failure = Object.assign(new Error('queryA ENOTFOUND'), { code: 'ENOTFOUND' });
+      dnsLookupMock.mockRejectedValue(failure);
+
+      const [error] = await lookupOnce({ all: true });
+
+      expect(error).toBe(failure);
+    });
+
+    test('a direct request uses agents that check addresses at connect time', async () => {
+      const axios = await mockedAxios();
+      axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+      const instance = blobRedirectRegistry(() => {
+        throw redirectResponseError(307, CDN_URL);
+      });
+
+      await lookup(instance);
+
+      const request = axios.mock.calls[0][0];
+      expect(request.httpsAgent.options.lookup).toBe(checkedRedirectLookup);
+      expect(request.httpsAgent.options.keepAlive).toBe(true);
+      expect(request.httpAgent.options.lookup).toBe(checkedRedirectLookup);
+    });
+
+    test('a proxied request keeps the checking agents off the proxy connection', async () => {
+      const axios = await mockedAxios();
+      axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+      const instance = blobRedirectRegistry(() => {
+        throw redirectResponseError(307, CDN_URL);
+      });
+      (instance as any).configuration = { proxy: 'http://proxy.example:3128' };
+
+      await lookup(instance);
+
+      const request = axios.mock.calls[0][0];
+      expect(request.httpsAgent.options?.lookup).toBeUndefined();
+      expect(request.httpAgent.options.lookup).toBeUndefined();
+    });
+  });
+
   describe('cross-origin request deadline', () => {
+    test('hands the one deadline signal to the retry helper', async () => {
+      const axios = await mockedAxios();
+      axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+      const { withRetry } = await import('./http-retry.js');
+      (withRetry as ReturnType<typeof vi.fn>).mockClear();
+      const instance = blobRedirectRegistry(() => {
+        throw redirectResponseError(307, CDN_URL);
+      });
+
+      await lookup(instance);
+
+      const [, options] = (withRetry as ReturnType<typeof vi.fn>).mock.calls.at(-1) as [
+        unknown,
+        { signal: AbortSignal },
+      ];
+      expect(options.signal).toBe(axios.mock.calls[0][0].signal);
+    });
+
+    test('gives up without a request when the DNS pre-check outlasts the deadline', async () => {
+      const axios = await mockedAxios();
+      const deadline = new AbortController();
+      const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+      dnsLookupMock.mockReturnValue(new Promise(() => undefined));
+      const instance = blobRedirectRegistry(() => {
+        throw redirectResponseError(307, CDN_URL);
+      });
+      const debugSpy = vi.spyOn(instance.log, 'debug');
+
+      try {
+        const pending = lookup(instance);
+        await vi.waitFor(() => expect(dnsLookupMock).toHaveBeenCalled());
+        deadline.abort();
+        expect(await pending).toEqual({ digest: 'sha256:candidate', version: 2 });
+        expect(axios).not.toHaveBeenCalled();
+        expect(debugSpy.mock.calls.map(([message]) => String(message)).join('\n')).toContain(
+          'timed out resolving the redirect target',
+        );
+      } finally {
+        timeoutSpy.mockRestore();
+        debugSpy.mockRestore();
+      }
+    });
     test('puts a request-timeout abort signal on the cross-origin request', async () => {
       const axios = await mockedAxios();
       axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
