@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
+import { lookup as dnsLookup } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
 import axios, { type AxiosRequestConfig, type AxiosResponse, type Method } from 'axios';
 import type { ContainerImage } from '../model/container.js';
 import { getSummaryTags } from '../prometheus/registry.js';
@@ -326,15 +328,82 @@ function resolveConfigBlobRedirect(
   }
 }
 
+/**
+ * Destinations a cross-origin config blob redirect must never reach: this-network, loopback,
+ * private, CGNAT, link-local, unique-local, multicast and reserved ranges. An IPv4-mapped IPv6
+ * address is checked against the IPv4 entries by net.BlockList itself.
+ */
+const BLOCKED_REDIRECT_ADDRESSES = (() => {
+  const list = new net.BlockList();
+  for (const [network, prefix] of [
+    ['0.0.0.0', 8],
+    ['10.0.0.0', 8],
+    ['100.64.0.0', 10],
+    ['127.0.0.0', 8],
+    ['169.254.0.0', 16],
+    ['172.16.0.0', 12],
+    ['192.168.0.0', 16],
+    ['224.0.0.0', 4],
+    ['240.0.0.0', 4],
+  ] as const) {
+    list.addSubnet(network, prefix, 'ipv4');
+  }
+  list.addAddress('::', 'ipv6');
+  list.addAddress('::1', 'ipv6');
+  list.addSubnet('fc00::', 7, 'ipv6');
+  list.addSubnet('fe80::', 10, 'ipv6');
+  list.addSubnet('ff00::', 8, 'ipv6');
+  return list;
+})();
+
+const INTERNAL_HOSTNAME_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'];
+
+function isBlockedRedirectAddress(address: string): boolean {
+  return BLOCKED_REDIRECT_ADDRESSES.check(address, net.isIP(address) === 4 ? 'ipv4' : 'ipv6');
+}
+
+/**
+ * True when a cross-origin redirect target must not be requested: an IP literal in a blocked
+ * range, a name that can only be internal (localhost, single label, .local, .internal,
+ * .home.arpa), or a name that resolves to a blocked address. A failed lookup refuses too.
+ * No CDN allowlist: private registries redirect blobs to S3, GCS or CloudFront presigned URLs.
+ */
+async function isRefusedRedirectHost(hostname: string): Promise<boolean> {
+  const host = hostname
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '')
+    .toLowerCase();
+  if (net.isIP(host) !== 0) {
+    return isBlockedRedirectAddress(host);
+  }
+  if (
+    host === 'localhost' ||
+    !host.includes('.') ||
+    INTERNAL_HOSTNAME_SUFFIXES.some((suffix) => host.endsWith(suffix))
+  ) {
+    return true;
+  }
+  try {
+    const records = await dnsLookup(host, { all: true });
+    return (
+      records.length === 0 || records.some((record) => isBlockedRedirectAddress(record.address))
+    );
+  } catch {
+    return true;
+  }
+}
+
 function extractConfigBlobMetadata(
   configResponse: RegistryManifestConfigResponse | undefined,
 ): Pick<RegistryManifest, 'created' | 'softwareVersion'> {
   const metadata: Pick<RegistryManifest, 'created' | 'softwareVersion'> = {};
-  if (
-    typeof configResponse?.created === 'string' &&
-    !Number.isNaN(Date.parse(configResponse.created))
-  ) {
-    metadata.created = configResponse.created;
+  if (typeof configResponse?.created === 'string') {
+    // The store validates created as an ISO date, so a parseable value in any other format
+    // (e.g. "December 1, 2026") is normalised rather than allowed to discard the watch result.
+    const createdAt = new Date(configResponse.created);
+    if (!Number.isNaN(createdAt.getTime())) {
+      metadata.created = createdAt.toISOString();
+    }
   }
   const version = configResponse?.config?.Labels?.['org.opencontainers.image.version'];
   if (typeof version === 'string') {
@@ -1111,7 +1180,9 @@ class Registry<
    * throws: a missing or unsafe Location, a second redirect or a failed request all leave the
    * metadata unknown. A same-origin target goes through the normal authenticated registry call.
    * A cross-origin target is requested directly, with no registry credentials, no registry TLS
-   * settings and no further redirects; the signed URL carries its own access.
+   * settings and no further redirects; the signed URL carries its own access. It is refused when
+   * it points at an internal, private, loopback or link-local destination, and bounded by one
+   * deadline covering the headers, the body and any retries.
    */
   private async followConfigBlobRedirect(
     image: ContainerImage,
@@ -1138,6 +1209,13 @@ class Registry<
     if (target === undefined) {
       return skip('missing, invalid or unsafe Location');
     }
+    // The signed URL is never logged, so only its origin and path appear below.
+    const parsed = new URL(target.url);
+    if (!target.sameOrigin && (await isRefusedRedirectHost(parsed.hostname))) {
+      return skip(
+        `the redirect target ${parsed.origin}${parsed.pathname} is an internal, private, loopback or link-local destination`,
+      );
+    }
     try {
       const configResponse = target.sameOrigin
         ? await this.callRegistry<RegistryManifestConfigResponse>({
@@ -1149,8 +1227,6 @@ class Registry<
         : await this.fetchConfigBlobWithoutCredentials(target.url);
       return extractConfigBlobMetadata(configResponse);
     } catch (error: unknown) {
-      // The target URL is signed, so only its origin and path are logged.
-      const parsed = new URL(target.url);
       return skip(
         `the single redirect to ${parsed.origin}${parsed.pathname} failed: ${getErrorMessage(error)}`,
       );
@@ -1167,12 +1243,16 @@ class Registry<
     url: string,
   ): Promise<RegistryManifestConfigResponse> {
     await acquireToken(getBucketForUrl(url));
+    const timeoutMs = getRegistryRequestTimeoutMs();
     const requestOptions = this.applyOutboundProxy({
       url,
       method: 'get',
       headers: { Accept: CONFIG_BLOB_ACCEPT },
       responseType: 'json',
-      timeout: getRegistryRequestTimeoutMs(),
+      timeout: timeoutMs,
+      // axios' timeout only covers the response headers; this signal also ends a body that
+      // drips forever. It is created once, so a retry cannot extend the deadline.
+      signal: AbortSignal.timeout(timeoutMs),
       maxRedirects: 0,
       maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
       httpAgent: DEFAULT_HTTP_KEEP_ALIVE_AGENT,

@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-const { mockGetState, mockSuggestTag } = vi.hoisted(() => ({
+const { mockGetState, mockSuggestTag, mockDnsLookup } = vi.hoisted(() => ({
   mockGetState: vi.fn(),
   mockSuggestTag: vi.fn(),
+  mockDnsLookup: vi.fn(),
 }));
+
+vi.mock('node:dns/promises', () => ({ lookup: mockDnsLookup }));
 
 vi.mock('../../../registry/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../registry/index.js')>();
@@ -145,6 +148,7 @@ describe('image-comparison', () => {
     vi.clearAllMocks();
     clearReleaseProofCache();
     mockSuggestTag.mockReturnValue(null);
+    mockDnsLookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
   });
 
   test('retains the remote candidate version separately from the installed alias version', async () => {

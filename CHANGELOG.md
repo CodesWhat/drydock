@@ -11,9 +11,11 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Security
 
 - Disabling, deleting or demoting a user now revokes the API keys they created, so a removed admin's keys stop working.
+- The config blob redirect follow added in rc.9 now refuses a cross-origin target that is a private, loopback, link-local, CGNAT or multicast address, an internal name (`localhost`, single-label, `.local`, `.internal`, `.home.arpa`), or a name that resolves to one of those or fails to resolve. A hostile registry could otherwise make drydock send a credential-free GET from its own network. The cross-origin request also has a hard deadline of the registry request timeout, so a CDN that drips a body after the headers can no longer stall a watch.
 
 ### Fixed
 
+- A config `created` value in a non-ISO format, such as `December 1, 2026`, is now converted to ISO. Before, the store rejected it and the whole watch result for that image was discarded. A value that can't be parsed is dropped.
 - Vulnerability scans and SBOMs work for locally built images that were never pushed to a registry. Drydock exports them from the Docker engine instead of asking the registry, which failed with 401 ([#1914](https://github.com/CodesWhat/drydock/issues/1914)). Scanner workers get the export through their scratch volume, so a Docker socket proxy in front of the scanner Docker API has to allow `PUT /containers/{id}/archive`. A locally built image on a remote agent reports that scanning it isn't supported.
 
 ## [1.9.0-rc.9] - 2026-12-10
