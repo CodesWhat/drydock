@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createDockerScannerBackend } from './docker.js';
 
@@ -418,6 +419,109 @@ describe('inspectImage', () => {
       id: `sha256:${'b'.repeat(64)}`,
       digest: `sha256:${DIGEST}`,
       version: '0.70.0',
+    });
+  });
+});
+
+describe('input archive copy', () => {
+  function createArchiveBackend() {
+    const harness = createHarness({ stdout: '{}' });
+    const container = harness.container as typeof harness.container & {
+      putArchive: ReturnType<typeof vi.fn>;
+    };
+    container.putArchive = vi.fn(async () => undefined);
+    const backend = createDockerScannerBackend({
+      client: harness.client as never,
+      cacheDir: '/var/lib/drydock/scanner-cache/trivy',
+      hardening: { scratchTarget: '/scratch' },
+    });
+    return { ...harness, backend, container };
+  }
+
+  test('a missing host file is reported as a failed copy and uploads nothing', async () => {
+    const { backend, container } = createArchiveBackend();
+
+    await expect(
+      backend.run({
+        ...runOptions,
+        inputArchive: {
+          hostPath: '/nonexistent-drydock-test-dir/local-image.tar',
+          fileName: 'local-image.tar',
+        },
+      }),
+    ).rejects.toThrow(
+      /^Could not copy the exported image into the scanner worker \(ENOENT[^)]*\)\. The copy uses PUT \/containers\/\{id\}\/archive/,
+    );
+    expect(container.putArchive).not.toHaveBeenCalled();
+    expect(container.start).not.toHaveBeenCalled();
+    expect(container.remove).toHaveBeenCalledWith({ force: true, v: true });
+  });
+
+  test('cancelling while the host file is still being sized leaves no stream to destroy', async () => {
+    const { backend } = createArchiveBackend();
+    let failStat: ((error: Error) => void) | undefined;
+    const statSpy = vi.spyOn(fs.promises, 'stat').mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          failStat = reject;
+        }),
+    );
+    const controller = new AbortController();
+    const abortError = Object.assign(new Error('scan cancelled'), { name: 'AbortError' });
+
+    const run = backend.run({
+      ...runOptions,
+      signal: controller.signal,
+      inputArchive: { hostPath: '/tmp/drydock-test-local-image.tar', fileName: 'local-image.tar' },
+    });
+    await vi.waitFor(() => expect(statSpy).toHaveBeenCalled());
+    controller.abort(abortError);
+
+    await expect(run).rejects.toBe(abortError);
+    failStat?.(new Error('stat interrupted'));
+    await new Promise((resolve) => setImmediate(resolve));
+    statSpy.mockRestore();
+  });
+});
+
+describe('stream failures', () => {
+  test('an attach stream error ends the run with that error', async () => {
+    const harness = createHarness({ streamEndsOnDemux: false });
+    harness.client.modem.demuxStream.mockImplementation(() => {
+      queueMicrotask(() => harness.stream.emit('error', new Error('socket hang up')));
+    });
+
+    await expect(harness.backend.run(runOptions)).rejects.toThrow('socket hang up');
+  });
+
+  test('an attach stream error that is not an Error is wrapped in one', async () => {
+    const harness = createHarness({ streamEndsOnDemux: false });
+    harness.client.modem.demuxStream.mockImplementation(() => {
+      queueMicrotask(() => harness.stream.emit('error', 'plain failure'));
+    });
+
+    const error = await harness.backend.run(runOptions).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe('plain failure');
+  });
+
+  test('a logs stream error falls back to the output seen on the attach stream', async () => {
+    const harness = createHarness({ logs: async () => new EventEmitter() });
+    harness.client.modem.demuxStream.mockImplementation(
+      (source: EventEmitter, stdout: NodeJS.WritableStream) => {
+        if (source === harness.stream) {
+          stdout.write(Buffer.from('{"from":"attach"}'));
+          queueMicrotask(() => source.emit('end'));
+          return;
+        }
+        queueMicrotask(() => source.emit('error', new Error('logs cut')));
+      },
+    );
+
+    await expect(harness.backend.run(runOptions)).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: '{"from":"attach"}',
     });
   });
 });

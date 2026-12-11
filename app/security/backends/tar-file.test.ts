@@ -81,6 +81,48 @@ describe('createSingleFileTar', () => {
     expect(() => createSingleFileTar('/unused', 'n'.repeat(101), 1)).toThrow(/at most 100/);
   });
 
+  async function readHeader(name: string, size: number): Promise<Buffer> {
+    const stream = createSingleFileTar('/unused-drydock-test-source', name, size);
+    const first = Buffer.from((await stream[Symbol.asyncIterator]().next()).value as Buffer);
+    stream.destroy();
+    return first;
+  }
+
+  test('keeps the octal size encoding up to its largest value and switches one past it', async () => {
+    const largestOctal = 8 ** 11 - 1;
+
+    const octal = await readHeader('a.tar', largestOctal);
+    const binary = await readHeader('a.tar', largestOctal + 1);
+
+    expect(octal.subarray(124, 136).toString('ascii')).toBe('77777777777\0');
+    expect(binary[124]).toBe(0x80);
+    expect(binary.readBigUInt64BE(128)).toBe(BigInt(largestOctal + 1));
+  });
+
+  test('marks the entry as a regular ustar file with its version and a padded checksum', async () => {
+    const header = await readHeader('a.tar', 3);
+
+    expect(header.subarray(156, 157).toString('ascii')).toBe('0');
+    expect(header.subarray(257, 263).toString('ascii')).toBe('ustar\0');
+    expect(header.subarray(263, 265).toString('ascii')).toBe('00');
+    const unsigned = Buffer.from(header);
+    unsigned.fill(0x20, 148, 156);
+    const expected = unsigned.reduce((sum, byte) => sum + byte, 0);
+    expect(header.subarray(148, 156).toString('ascii')).toBe(
+      `${expected.toString(8).padStart(6, '0')}\0 `,
+    );
+    expect(header.subarray(100, 108).toString('ascii')).toBe('0000644\0');
+    expect(header.subarray(108, 116).toString('ascii')).toBe('0000000\0');
+    expect(header.subarray(116, 124).toString('ascii')).toBe('0000000\0');
+    expect(header.subarray(136, 148).toString('ascii')).toBe('00000000000\0');
+  });
+
+  test('accepts a name of exactly 100 bytes and counts bytes rather than characters', () => {
+    expect(() => createSingleFileTar('/unused', 'n'.repeat(100), 1)).not.toThrow();
+    expect(() => createSingleFileTar('/unused', 'é'.repeat(50), 1)).not.toThrow();
+    expect(() => createSingleFileTar('/unused', 'é'.repeat(51), 1)).toThrow(/at most 100/);
+  });
+
   test('fails the stream when the source file is missing', async () => {
     const stream = createSingleFileTar(path.join(directory, 'missing.bin'), 'a.tar', 3);
 
