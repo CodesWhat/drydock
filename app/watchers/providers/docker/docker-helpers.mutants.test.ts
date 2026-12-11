@@ -445,6 +445,16 @@ describe('docker-helpers mutation hardening', () => {
         warnSpy.mockRestore();
       });
 
+      test('a dotted host pinned by an all-digit digest still warns about the ignored digest', () => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        const digits = `sha256:${'1'.repeat(64)}`;
+        const result = getImageForRegistryLookup(image(`mirror.azurecr.io@${digits}`));
+        expect(result.registry.url).toBe('mirror.azurecr.io');
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy.mock.calls[0][0]).toContain('is ignored');
+        warnSpy.mockRestore();
+      });
+
       test('a dotted host with a non-numeric suffix is a hostname and warns once', () => {
         const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
         const first = getImageForRegistryLookup(image('mirror.azurecr.io:stable'));

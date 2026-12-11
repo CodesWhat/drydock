@@ -288,6 +288,13 @@ function isRedirectError(error: unknown): boolean {
   );
 }
 
+/** The largest delay a timer (and so AbortSignal.timeout) accepts; larger values throw or misfire. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+function getRedirectDeadlineMs(): number {
+  return Math.min(getRegistryRequestTimeoutMs(), MAX_TIMER_DELAY_MS);
+}
+
 const CONFIG_BLOB_ACCEPT =
   'application/vnd.oci.image.config.v1+json, application/vnd.docker.container.image.v1+json, application/json';
 
@@ -1262,9 +1269,7 @@ class Registry<
     // The signed URL is never logged, so only its origin and path appear below.
     const parsed = new URL(target.url);
     // One deadline covers the DNS pre-check, the request and its retries.
-    const deadline = target.sameOrigin
-      ? undefined
-      : AbortSignal.timeout(getRegistryRequestTimeoutMs());
+    const deadline = target.sameOrigin ? undefined : AbortSignal.timeout(getRedirectDeadlineMs());
     if (deadline) {
       const refused = await settleBeforeDeadline(isRefusedRedirectHost(parsed.hostname), deadline);
       if (refused === undefined) {
@@ -1310,7 +1315,7 @@ class Registry<
     deadline: AbortSignal,
   ): Promise<RegistryManifestConfigResponse> {
     await acquireToken(getBucketForUrl(url));
-    const timeoutMs = getRegistryRequestTimeoutMs();
+    const timeoutMs = getRedirectDeadlineMs();
     const proxied = this.applyOutboundProxy({
       url,
       method: 'get',

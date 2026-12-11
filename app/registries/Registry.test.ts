@@ -824,34 +824,57 @@ describe('config blob redirects', () => {
       expect(error).toBe(failure);
     });
 
-    test('a direct request uses agents that check addresses at connect time', async () => {
-      const axios = await mockedAxios();
-      axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
-      const instance = blobRedirectRegistry(() => {
-        throw redirectResponseError(307, CDN_URL);
+    describe('proxy routing', () => {
+      beforeEach(() => {
+        for (const key of [
+          'DD_HTTP_PROXY',
+          'DD_HTTPS_PROXY',
+          'DD_NO_PROXY',
+          'HTTP_PROXY',
+          'HTTPS_PROXY',
+          'NO_PROXY',
+          'http_proxy',
+          'https_proxy',
+          'no_proxy',
+          'ALL_PROXY',
+          'all_proxy',
+        ]) {
+          vi.stubEnv(key, '');
+        }
+      });
+      afterEach(() => {
+        vi.unstubAllEnvs();
       });
 
-      await lookup(instance);
+      test('a direct request uses agents that check addresses at connect time', async () => {
+        const axios = await mockedAxios();
+        axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+        const instance = blobRedirectRegistry(() => {
+          throw redirectResponseError(307, CDN_URL);
+        });
 
-      const request = axios.mock.calls[0][0];
-      expect(request.httpsAgent.options.lookup).toBe(checkedRedirectLookup);
-      expect(request.httpsAgent.options.keepAlive).toBe(true);
-      expect(request.httpAgent.options.lookup).toBe(checkedRedirectLookup);
-    });
+        await lookup(instance);
 
-    test('a proxied request keeps the checking agents off the proxy connection', async () => {
-      const axios = await mockedAxios();
-      axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
-      const instance = blobRedirectRegistry(() => {
-        throw redirectResponseError(307, CDN_URL);
+        const request = axios.mock.calls[0][0];
+        expect(request.httpsAgent.options.lookup).toBe(checkedRedirectLookup);
+        expect(request.httpsAgent.options.keepAlive).toBe(true);
+        expect(request.httpAgent.options.lookup).toBe(checkedRedirectLookup);
       });
-      (instance as any).configuration = { proxy: 'http://proxy.example:3128' };
 
-      await lookup(instance);
+      test('a proxied request keeps the checking agents off the proxy connection', async () => {
+        const axios = await mockedAxios();
+        axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+        const instance = blobRedirectRegistry(() => {
+          throw redirectResponseError(307, CDN_URL);
+        });
+        (instance as any).configuration = { proxy: 'http://proxy.example:3128' };
 
-      const request = axios.mock.calls[0][0];
-      expect(request.httpsAgent.options?.lookup).toBeUndefined();
-      expect(request.httpAgent.options.lookup).toBeUndefined();
+        await lookup(instance);
+
+        const request = axios.mock.calls[0][0];
+        expect(request.httpsAgent.options?.lookup).toBeUndefined();
+        expect(request.httpAgent.options.lookup).toBeUndefined();
+      });
     });
   });
 
@@ -914,6 +937,28 @@ describe('config blob redirects', () => {
         expect(axios.mock.calls[0][0].timeout).toBe(getRegistryRequestTimeoutMs());
       } finally {
         timeoutSpy.mockRestore();
+      }
+    });
+
+    test('clamps an oversized request timeout to the largest timer delay', async () => {
+      const axios = await mockedAxios();
+      axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+      vi.stubEnv('DD_OUTBOUND_HTTP_TIMEOUT_MS', '4294967296');
+      const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
+      const instance = blobRedirectRegistry(() => {
+        throw redirectResponseError(307, CDN_URL);
+      });
+
+      try {
+        expect(await lookup(instance)).toEqual(
+          expect.objectContaining({ digest: 'sha256:candidate' }),
+        );
+        expect(timeoutSpy).toHaveBeenCalledWith(2_147_483_647);
+        expect(axios.mock.calls[0][0].timeout).toBe(2_147_483_647);
+        expect(axios.mock.calls[0][0].signal.aborted).toBe(false);
+      } finally {
+        timeoutSpy.mockRestore();
+        vi.unstubAllEnvs();
       }
     });
 

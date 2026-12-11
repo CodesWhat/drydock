@@ -721,7 +721,10 @@ export function getImageForRegistryLookup(image: ContainerImage) {
     // A port (`host:5000`) is dropped silently. Anything else after the colon is not
     // a port and is ignored with a warning.
     const suffix = lookupImageTrimmed.slice(lookupImageTrimmed.indexOf(':') + 1);
-    if (lookupImageTrimmed.includes(':') && !/^[0-9]+$/.test(suffix)) {
+    if (
+      parsedLookupImage.digest ||
+      (lookupImageTrimmed.includes(':') && !/^[0-9]+$/.test(suffix))
+    ) {
       warnLookupImageTagIgnored(image.name, lookupImageTrimmed);
     }
     return {
