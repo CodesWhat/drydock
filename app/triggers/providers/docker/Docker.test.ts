@@ -7103,6 +7103,62 @@ describe('additional direct wrapper coverage', () => {
     expect(startSpy).not.toHaveBeenCalled();
   });
 
+  test('recreateContainer writes the captured Compose inline config files after create and before start', async () => {
+    const order: string[] = [];
+    vi.spyOn(docker, 'cloneContainer').mockReturnValue({} as any);
+    const createdContainer = {
+      putArchive: vi.fn(async () => {
+        order.push('putArchive');
+      }),
+    };
+    vi.spyOn(docker, 'createContainer').mockImplementation(async () => {
+      order.push('create');
+      return createdContainer as any;
+    });
+    vi.spyOn(docker, 'startContainer').mockImplementation(async () => {
+      order.push('start');
+    });
+    const archive = Buffer.from('tar');
+
+    await docker.recreateContainer(
+      {} as any,
+      { State: { Running: true } } as any,
+      'repo/image:new',
+      { name: 'c1' } as any,
+      createMockLog('info', 'warn', 'debug'),
+      undefined,
+      undefined,
+      { entries: [{ target: '/etc/app/inline.txt', archive }] },
+    );
+
+    expect(createdContainer.putArchive).toHaveBeenCalledWith(archive, { path: '/' });
+    expect(order).toEqual(['create', 'putArchive', 'start']);
+  });
+
+  test('recreateContainer still starts the container when writing a captured inline config fails', async () => {
+    vi.spyOn(docker, 'cloneContainer').mockReturnValue({} as any);
+    const createdContainer = { putArchive: vi.fn().mockRejectedValue(new Error('read-only')) };
+    vi.spyOn(docker, 'createContainer').mockResolvedValue(createdContainer as any);
+    const startSpy = vi.spyOn(docker, 'startContainer').mockResolvedValue();
+    const log = createMockLog('info', 'warn', 'debug');
+
+    await docker.recreateContainer(
+      {} as any,
+      { State: { Running: true } } as any,
+      'repo/image:new',
+      { name: 'c1' } as any,
+      log,
+      undefined,
+      undefined,
+      { entries: [{ target: '/etc/app/inline.txt', archive: Buffer.from('tar') }] },
+    );
+
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(log.warn).toHaveBeenCalledWith(
+      'Unable to restore inline config /etc/app/inline.txt (read-only)',
+    );
+  });
+
   test('recreateContainer attaches the created container to the error when start fails after a successful create', async () => {
     vi.spyOn(docker, 'cloneContainer').mockReturnValue({} as any);
     const createdContainer = { start: vi.fn(), stop: vi.fn(), remove: vi.fn() };
