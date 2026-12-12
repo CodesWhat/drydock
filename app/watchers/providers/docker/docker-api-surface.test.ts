@@ -1,7 +1,8 @@
 // Pins the Docker Engine API calls Drydock makes against the sockguard preset
 // documented in content/docs/current/guides/socket-proxy/index.mdx. A new
 // Dockerode call anywhere in app/ fails the first test until it is added to
-// DOCKER_API_OPERATIONS, and every operation's endpoint must then be allowed
+// DOCKER_API_OPERATIONS (app/docker/api-surface.ts, which is also the
+// PortwingDockerBridge route allowlist), and every operation's endpoint must then be allowed
 // by the documented preset and listed on the docs page. The scan is textual
 // (receiver name plus method), so a call through an unusual receiver name can
 // slip past it; it exists to make an ordinary new call loud, not to prove the
@@ -11,56 +12,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
-type Tier = 'read' | 'update' | 'cleanup' | 'scanner' | 'exec';
-
-interface Endpoint {
-  method: string;
-  path: string;
-}
-
-interface Operation {
-  tier: Tier;
-  endpoints: Endpoint[];
-}
+import {
+  DOCKER_API_OPERATIONS,
+  type DockerApiEndpoint as Endpoint,
+  type DockerApiTier as Tier,
+} from '../../../docker/api-surface.js';
 
 const ep = (method: string, endpointPath: string): Endpoint => ({ method, path: endpointPath });
-
-// Operation keys are `<kind>.<method>` for Dockerode handles (container, image,
-// network, exec) and `api.<method>` for calls on the client itself.
-const DOCKER_API_OPERATIONS: Record<string, Operation> = {
-  'api.listContainers': { tier: 'read', endpoints: [ep('GET', '/containers/json')] },
-  'api.listImages': { tier: 'read', endpoints: [ep('GET', '/images/json')] },
-  'api.info': { tier: 'read', endpoints: [ep('GET', '/info')] },
-  'api.version': { tier: 'read', endpoints: [ep('GET', '/version')] },
-  'api.getEvents': { tier: 'read', endpoints: [ep('GET', '/events')] },
-  'api.getService': { tier: 'read', endpoints: [ep('GET', '/services/{id}')] },
-  'api.listNetworks': { tier: 'read', endpoints: [ep('GET', '/networks')] },
-  'api.df': { tier: 'cleanup', endpoints: [ep('GET', '/system/df')] },
-  'api.pruneNetworks': { tier: 'cleanup', endpoints: [ep('POST', '/networks/prune')] },
-  'api.pruneBuilder': { tier: 'cleanup', endpoints: [ep('POST', '/build/prune')] },
-  'api.pruneImages': { tier: 'cleanup', endpoints: [ep('POST', '/images/prune')] },
-  'api.pull': { tier: 'update', endpoints: [ep('POST', '/images/create')] },
-  'api.createContainer': { tier: 'update', endpoints: [ep('POST', '/containers/create')] },
-  'container.inspect': { tier: 'read', endpoints: [ep('GET', '/containers/{id}/json')] },
-  'container.stats': { tier: 'read', endpoints: [ep('GET', '/containers/{id}/stats')] },
-  'container.logs': { tier: 'scanner', endpoints: [ep('GET', '/containers/{id}/logs')] },
-  'container.attach': { tier: 'scanner', endpoints: [ep('POST', '/containers/{id}/attach')] },
-  'container.putArchive': { tier: 'scanner', endpoints: [ep('PUT', '/containers/{id}/archive')] },
-  'container.start': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/start')] },
-  'container.stop': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/stop')] },
-  'container.restart': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/restart')] },
-  'container.kill': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/kill')] },
-  'container.rename': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/rename')] },
-  'container.wait': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/wait')] },
-  'container.remove': { tier: 'update', endpoints: [ep('DELETE', '/containers/{id}')] },
-  'container.exec': { tier: 'exec', endpoints: [ep('POST', '/containers/{id}/exec')] },
-  'exec.start': { tier: 'exec', endpoints: [ep('POST', '/exec/{id}/start')] },
-  'exec.inspect': { tier: 'exec', endpoints: [ep('GET', '/exec/{id}/json')] },
-  'image.inspect': { tier: 'read', endpoints: [ep('GET', '/images/{name}/json')] },
-  'image.remove': { tier: 'update', endpoints: [ep('DELETE', '/images/{name}')] },
-  'volume.remove': { tier: 'cleanup', endpoints: [ep('DELETE', '/volumes/{id}')] },
-  'network.connect': { tier: 'update', endpoints: [ep('POST', '/networks/{id}/connect')] },
-};
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const REPO_ROOT = path.resolve(APP_ROOT, '..');
