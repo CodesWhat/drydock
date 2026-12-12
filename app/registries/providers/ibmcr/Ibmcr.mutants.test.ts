@@ -56,6 +56,44 @@ describe('Ibmcr mutation guards', () => {
     test('rejects unknown keys', () => {
       expect(() => ibmcr.validateConfiguration({ nope: 'x' })).toThrow();
     });
+
+    describe('every forbidden credential pair is reported on its own', () => {
+      // Several pairs are also covered by the login/password pairing rule, so a
+      // plain throw can't tell them apart. Collect every violation instead.
+      function violations(configuration: Record<string, unknown>): string[] {
+        const { error } = ibmcr.getConfigurationSchema().validate(configuration, {
+          abortEarly: false,
+        });
+        const messages: string[] = [];
+        const collect = (details: { message: string; context?: { details?: unknown } }[]) => {
+          for (const detail of details) {
+            messages.push(detail.message);
+            if (Array.isArray(detail.context?.details)) {
+              collect(detail.context.details as never);
+            }
+          }
+        };
+        collect((error?.details ?? []) as never);
+        return messages;
+      }
+
+      const everything = {
+        login: 'user',
+        password: 'secret',
+        apikey: 'key',
+        auth: validAuth,
+      };
+
+      test.each([
+        ['login', 'auth'],
+        ['password', 'auth'],
+        ['apikey', 'auth'],
+        ['apikey', 'password'],
+        ['apikey', 'login'],
+      ])('forbids %s together with %s', (key, peer) => {
+        expect(violations(everything)).toContain(`"${key}" conflict with forbidden peer "${peer}"`);
+      });
+    });
   });
 
   describe('init', () => {

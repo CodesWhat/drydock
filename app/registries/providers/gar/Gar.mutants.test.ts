@@ -216,4 +216,17 @@ describe('Gar mutation guards', () => {
       await expect(noEmail.getAuthPull()).resolves.toBeUndefined();
     });
   });
+
+  describe('configuration error message', () => {
+    const expected =
+      'GAR configuration must be an empty value (anonymous) or an object with "clientemail" and "privatekey" (service account)';
+
+    test('explains the accepted shapes when the configuration matches neither', () => {
+      expect(() => gar.validateConfiguration('not-empty' as never)).toThrow(expected);
+    });
+
+    test('explains the accepted shapes when the configuration is the wrong type', () => {
+      expect(() => gar.validateConfiguration(5 as never)).toThrow(expected);
+    });
+  });
 });
