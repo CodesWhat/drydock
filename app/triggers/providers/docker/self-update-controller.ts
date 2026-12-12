@@ -202,6 +202,10 @@ class SelfUpdateController {
     try {
       await oldContainer.stop();
     } catch (error: unknown) {
+      if (isContainerNotFoundError(error)) {
+        this.logState('STOP_OLD_ALREADY_REMOVED', getErrorMessage(error, String(error)));
+        return;
+      }
       if (!isContainerAlreadyStoppedError(error)) {
         throw error;
       }
@@ -212,7 +216,15 @@ class SelfUpdateController {
     this.logState('WAIT_OLD_STOPPED');
     await waitForPredicate(
       async () => {
-        const containerInspect = await this.inspectContainer(this.config.oldContainerId);
+        let containerInspect: ContainerInspectState;
+        try {
+          containerInspect = await this.inspectContainer(this.config.oldContainerId);
+        } catch (error: unknown) {
+          if (isContainerNotFoundError(error)) {
+            return { ok: true, details: 'old container already removed' };
+          }
+          throw error;
+        }
         return {
           ok: !containerInspect?.State?.Running,
           details: `old-running=${String(containerInspect?.State?.Running)}`,
@@ -376,6 +388,20 @@ class SelfUpdateController {
     const newContainer = this.docker.getContainer(this.config.newContainerId);
     let rollbackRestoreSucceeded = true;
     let rollbackRestartSucceeded = true;
+
+    // With no old container there is nothing to restore, so removing the candidate would
+    // leave nothing running.
+    try {
+      await oldContainer.inspect();
+    } catch (inspectError: unknown) {
+      if (isContainerNotFoundError(inspectError)) {
+        this.logState(
+          'ROLLBACK_SKIPPED_OLD_MISSING',
+          `${reason}; old container ${this.config.oldContainerId} no longer exists, keeping the new container`,
+        );
+        throw error;
+      }
+    }
 
     try {
       this.logState('CLEANUP_CANDIDATE');
