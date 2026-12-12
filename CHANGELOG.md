@@ -17,6 +17,8 @@ Promotes `1.8.1-rc.1` to GA unchanged: the same image, with no rebuild. This is 
 
 If you set `DD_EXPERIMENTAL_PORTWING=false` on 1.8.0 to avoid GHSA-37g9-w4hg-h9qr, you can remove it after upgrading, and Portwing edge agents can connect again.
 
+If you're running a `1.8.1-rc.1` pin, switch the tag to `1.8.1` (or `1.8`/`latest`) by hand. Drydock doesn't offer the GA tag as an update from an RC pin.
+
 ### Security
 
 - Update `ws` to 8.23.1 in the app. 8.21.3 let an unauthenticated client crash the process through `/api/portwing/ws` (GHSA-37g9-w4hg-h9qr, high). No nested `ws` copy is left below 8.23.0, including the one under `mqtt`. The e2e lockfile moves from `ws` 8.22.1 to 8.23.1.

@@ -13,7 +13,7 @@ Promotes `1.8.1-rc.1` to GA unchanged: same image, no rebuild. It is v1.8.0 plus
 
 - **Dependency security updates only.** Updates `ws` to 8.23.1 past a pre-auth denial-of-service in the Portwing WebSocket endpoint (GHSA-37g9-w4hg-h9qr), `fast-xml-parser` to 5.12.1 (GHSA-7cfw-w2rf-f3jc), and the image's openssl and busybox base packages.
 - If you set `DD_EXPERIMENTAL_PORTWING=false` as a workaround on 1.8.0, you can remove it after upgrading; Portwing edge agents can connect again.
-- Users already on `1.8.1-rc.1` receive no additional runtime changes. See the [changelog](https://github.com/CodesWhat/drydock/blob/main/CHANGELOG.md) for the full list.
+- Users already on `1.8.1-rc.1` receive no additional runtime changes. If you're running a `1.8.1-rc.1` pin, switch the tag to `1.8.1` (or `1.8`/`latest`) by hand; Drydock doesn't offer the GA tag as an update from an RC pin. See the [changelog](https://github.com/CodesWhat/drydock/blob/main/CHANGELOG.md) for the full list.
 
 ## v1.8.0 Highlights - December 7, 2026
 
