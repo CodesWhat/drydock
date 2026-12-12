@@ -865,7 +865,7 @@ export function getNotificationEvent(
     container,
     'notificationEvent',
   );
-  if (!notificationEvent || typeof notificationEvent !== 'object') {
+  if (!notificationEvent) {
     return undefined;
   }
 
