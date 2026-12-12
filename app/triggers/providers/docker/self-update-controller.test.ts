@@ -750,6 +750,47 @@ describe('self-update-controller orchestration', () => {
     expect(oldContainer.start).toHaveBeenCalledTimes(1);
   });
 
+  test('fails the wait and still rolls back when old container inspect fails with a non-404 error', async () => {
+    const oldContainer = createOldContainer({
+      inspect: vi
+        .fn()
+        .mockRejectedValueOnce(Object.assign(new Error('inspect exploded'), { statusCode: 500 }))
+        .mockResolvedValue({ State: { Running: false }, Name: '/drydock-old-123' }),
+    });
+    const newContainer = createNewContainer();
+    mockDocker(oldContainer, newContainer);
+
+    await expect(runSelfUpdateController()).rejects.toThrow('inspect exploded');
+
+    expect(newContainer.start).not.toHaveBeenCalled();
+    expect(newContainer.remove).toHaveBeenCalledWith({ force: true });
+    expect(oldContainer.start).toHaveBeenCalledTimes(1);
+    expect(getLoggedStates().some((line) => line.includes('ROLLBACK_SKIPPED_OLD_MISSING'))).toBe(
+      false,
+    );
+  });
+
+  test('continues the rollback when the old container existence check fails with a non-404 error', async () => {
+    const oldContainer = createOldContainer({
+      inspect: vi
+        .fn()
+        .mockResolvedValueOnce({ State: { Running: false }, Name: '/drydock' })
+        .mockRejectedValue(new Error('docker daemon busy')),
+    });
+    const newContainer = createNewContainer({
+      start: vi.fn().mockRejectedValue(new Error('start failed')),
+    });
+    mockDocker(oldContainer, newContainer);
+
+    await expect(runSelfUpdateController()).rejects.toThrow('start failed');
+
+    expect(newContainer.remove).toHaveBeenCalledWith({ force: true });
+    expect(oldContainer.start).toHaveBeenCalledTimes(1);
+    expect(getLoggedStates().some((line) => line.includes('ROLLBACK_SKIPPED_OLD_MISSING'))).toBe(
+      false,
+    );
+  });
+
   test('keeps old container name unchanged when inspect name is missing during rollback', async () => {
     const oldContainer = createOldContainer({
       inspect: vi.fn().mockResolvedValue({ State: { Running: false } }),
