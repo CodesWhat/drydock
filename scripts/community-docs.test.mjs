@@ -65,7 +65,7 @@ test('the roadmap preserves unfinished community requests', () => {
     /^\s*version: "([^"]+)"/mu,
   )?.[1];
   assert.ok(candidate, 'the site must identify the current candidate');
-  assert.ok(section.includes(`available for testing in v${candidate}`));
+  assert.ok(section.includes(`available in v${candidate}`));
 });
 
 test('the current translation guide matches the UI-only Crowdin mapping', () => {

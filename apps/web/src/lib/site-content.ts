@@ -361,18 +361,17 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.8.1-rc.1",
-    title: "Fleet Management & SQLite (RC, testing only)",
-    emoji: "\u{2699}️",
-    status: "next",
+    version: "v1.8.1",
+    title: "Dependency security updates (GA 2026-12-14)",
+    emoji: "\u{1F6E1}️",
+    status: "released",
     dotColor:
-      "border-orange-400 bg-orange-50 text-orange-500 dark:border-orange-500 dark:bg-orange-950 dark:text-orange-400",
+      "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
     items: [
-      "Landed: drydock.yml configuration with environment overrides",
-      "Landed: revision-checked editors for selected local file-owned settings",
-      "Landed: fleet bulk actions with confirmation and bounded update concurrency",
-      "Landed: SQLite persistence and one-time legacy JSON import",
-      "Landed: Images page with inventory and prune",
+      "ws update for the Portwing pre-auth crash (GHSA-37g9-w4hg-h9qr)",
+      "fast-xml-parser update",
+      "openssl and busybox base package updates",
+      "No code changes from v1.8.0",
     ],
   },
   {

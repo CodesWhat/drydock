@@ -5,7 +5,15 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** v1.8.0 is the latest stable release. v1.8.1-rc.1 is an opt-in testing candidate with dependency security updates, and v1.8.1 GA is planned after its soak. [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+<Callout type="warn">**Current release status:** v1.8.1 is the latest stable release. It promotes v1.8.1-rc.1 unchanged and carries dependency security updates. [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+
+## v1.8.1 Highlights - December 14, 2026
+
+Promotes `1.8.1-rc.1` to GA unchanged: same image, no rebuild. It is v1.8.0 plus dependency security updates, with no code changes.
+
+- **Dependency security updates only.** Updates `ws` to 8.23.1 past a pre-auth denial-of-service in the Portwing WebSocket endpoint (GHSA-37g9-w4hg-h9qr), `fast-xml-parser` to 5.12.1 (GHSA-7cfw-w2rf-f3jc), and the image's openssl and busybox base packages.
+- If you set `DD_EXPERIMENTAL_PORTWING=false` as a workaround on 1.8.0, you can remove it after upgrading; Portwing edge agents can connect again.
+- Users already on `1.8.1-rc.1` receive no additional runtime changes. If you're running a `1.8.1-rc.1` pin, switch the tag to `1.8.1` (or `1.8`/`latest`) by hand; Drydock doesn't offer the GA tag as an update from an RC pin. See the [changelog](https://github.com/CodesWhat/drydock/blob/main/CHANGELOG.md) for the full list.
 
 ## v1.8.0 Highlights - December 7, 2026
 

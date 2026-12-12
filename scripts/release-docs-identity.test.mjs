@@ -4,6 +4,7 @@ import test from 'node:test';
 import { parse as parseYaml } from 'yaml';
 
 const RC_VERSION = '1.8.1-rc.1';
+const GA_VERSION = '1.8.1';
 const PREV_RC_VERSION = '1.8.0-rc.18';
 const RC_DATE = '2026-12-06';
 const RC_DISPLAY_DATE = 'December 6, 2026';
@@ -116,6 +117,8 @@ test('public release surfaces identify the v1.8 release candidate', () => {
   // version (e.g. 1.6.0). Both shapes drive every assertion below directly from the
   // constant — no shape-specific literal is hand-maintained, and no shape throws.
   const rcSuffixMatch = /^(.*-rc\.)(\d+)$/u.exec(RC_VERSION);
+  // 1.8.1 is GA, promoted unchanged from RC_VERSION, so the site version is the base.
+  const escapedGaVersion = escapeRegExp(GA_VERSION);
 
   // The README version badge reads live from shields' github/v/release endpoint,
   // so there is no static badge string to assert against RC_VERSION — but the
@@ -129,7 +132,7 @@ test('public release surfaces identify the v1.8 release candidate', () => {
     'README must carry the live release badge',
   );
   assert.doesNotMatch(readme, /<summary><strong>[^<]*v\d+\.\d+[^<]*<\/strong><\/summary>/u);
-  assert.match(siteConfig, new RegExp(`version: "${escapedRcVersion}"`, 'u'));
+  assert.match(siteConfig, new RegExp(`version: "${escapedGaVersion}"`, 'u'));
   assert.ok(updates.includes(`## v${RC_VERSION} Highlights - ${RC_DISPLAY_DATE}`));
   // The app and agent APIs report the base version as `version` and the full build
   // identity as `build`. A GA image is the promoted candidate, so at the GA cut the
@@ -174,13 +177,20 @@ test('public release surfaces identify the v1.8 release candidate', () => {
   );
 
   if (rcSuffixMatch) {
-    // Prerelease shape: the quickstart tag matrix must show this exact candidate as an
-    // "Immutable release candidate" row, and must not still show any OTHER rc number under
-    // the same prefix (a stale/un-bumped candidate row left behind by a partial release cut).
+    // This candidate has been promoted to GA: its quickstart row records the promotion and
+    // the GA tag has its own row. No OTHER rc number may remain under the same prefix
+    // (a stale/un-bumped candidate row left behind by a partial release cut).
     const [, rcPrefix, rcNumber] = rcSuffixMatch;
     assert.match(
       quickstart,
-      new RegExp(`\\| \`${escapedRcVersion}\` \\| Immutable release candidate`, 'u'),
+      new RegExp(
+        `\\| \`${escapedRcVersion}\` \\| Final 1\\.8\\.1 candidate, promoted unchanged`,
+        'u',
+      ),
+    );
+    assert.match(
+      quickstart,
+      new RegExp(`\\| \`${escapedGaVersion}\` \\| Immutable exact GA release`, 'u'),
     );
     assert.doesNotMatch(
       quickstart,
@@ -203,7 +213,7 @@ test('public release surfaces identify the v1.8 release candidate', () => {
   assert.ok(changelog.includes(`## [${RC_VERSION}] - ${RC_DATE}`));
   assert.ok(
     changelog.includes(
-      `[Unreleased]: https://github.com/CodesWhat/drydock/compare/v${RC_VERSION}...HEAD`,
+      `[Unreleased]: https://github.com/CodesWhat/drydock/compare/v${GA_VERSION}...HEAD`,
     ),
   );
   assert.ok(
@@ -262,7 +272,7 @@ test('historical rc.10 notes preserve its post-promotion fixes', () => {
   }
 });
 
-test('v1.8.0 GA is the stable identity while v1.8.1-rc.1 stays the prerelease', () => {
+test('v1.8.1 GA is the stable identity and v1.8.0 stays in the release history', () => {
   const siteConfig = read('apps/web/src/lib/site-config.ts');
   const siteContent = read('apps/web/src/lib/site-content.ts');
   const updates = read('content/docs/current/updates/index.mdx');
@@ -270,8 +280,28 @@ test('v1.8.0 GA is the stable identity while v1.8.1-rc.1 stays the prerelease', 
   const readme = read('README.md');
   const changelog = read('CHANGELOG.md');
 
-  assert.match(siteConfig, /stableVersion: "1\.8\.0"/u);
-  assert.match(siteConfig, new RegExp(`version: "${escapeRegExp(RC_VERSION)}"`, 'u'));
+  assert.match(siteConfig, /stableVersion: "1\.8\.1"/u);
+  assert.match(siteConfig, /\bversion: "1\.8\.1"/u);
+  assert.match(
+    siteContent,
+    /version: "v1\.8\.1",[\s\S]{0,500}?status: "released",[\s\S]{0,100}?border-emerald-500/u,
+  );
+  assert.ok(updates.includes('## v1.8.1 Highlights - December 14, 2026'));
+  assert.ok(updates.includes('GHSA-37g9-w4hg-h9qr'));
+  assert.ok(quickstart.includes('| `1.8.1` | Immutable exact GA release'));
+  assert.ok(readme.includes('**Stable release: [v1.8.1]'));
+  assert.ok(changelog.includes('## [1.8.1] - 2026-12-14'));
+  assert.ok(
+    changelog.includes('[1.8.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0...v1.8.1'),
+  );
+});
+
+test('v1.8.0 GA stays recorded in the release history', () => {
+  const siteContent = read('apps/web/src/lib/site-content.ts');
+  const updates = read('content/docs/current/updates/index.mdx');
+  const quickstart = read('content/docs/current/quickstart/index.mdx');
+  const changelog = read('CHANGELOG.md');
+
   assert.match(
     siteContent,
     /version: "v1\.8\.0",[\s\S]{0,500}?status: "released",[\s\S]{0,100}?border-emerald-500/u,
@@ -279,8 +309,7 @@ test('v1.8.0 GA is the stable identity while v1.8.1-rc.1 stays the prerelease', 
   assert.ok(updates.includes('## v1.8.0 Highlights - December 7, 2026'));
   assert.ok(updates.includes('GHSA-37g9-w4hg-h9qr'));
   assert.ok(updates.includes('`DD_EXPERIMENTAL_PORTWING=false`'));
-  assert.ok(quickstart.includes('| `1.8.0` | Immutable exact GA release'));
-  assert.ok(readme.includes('**Stable release: [v1.8.0]'));
+  assert.ok(quickstart.includes('| `1.8.0` | Earlier immutable GA release'));
   assert.ok(changelog.includes('## [1.8.0] - 2026-12-07'));
   assert.ok(
     changelog.includes('[1.8.0]: https://github.com/CodesWhat/drydock/compare/v1.7.0...v1.8.0'),
@@ -301,7 +330,7 @@ test('stable 1.6 and retained 1.7 docs remain available when current advances to
   assert.match(
     siteContent,
     new RegExp(
-      `version: "v${escapeRegExp(RC_VERSION)}",[\\s\\S]{0,500}?status: "next",[\\s\\S]{0,100}?border-orange-400`,
+      `version: "v${escapeRegExp(GA_VERSION)}",[\\s\\S]{0,500}?status: "released",[\\s\\S]{0,100}?border-emerald-500`,
       'u',
     ),
   );
@@ -454,7 +483,7 @@ test('current and archived registry and trigger examples remain operational', ()
     assert.doesNotMatch(logApi, /"component": "(?:registry:hub|api:websocket)"/u);
     assert.match(
       triggers,
-      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.8\.1-rc\.1|:v1\.5\.2)?$/mu,
+      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.8\.1|:v1\.5\.2)?$/mu,
     );
     assert.doesNotMatch(triggers, /^ {2}\.\.\.$/mu);
   }
@@ -698,13 +727,13 @@ test('security policy distinguishes stable and prerelease support', () => {
   const security = read('SECURITY.md');
 
   assert.ok(
-    security.includes('| Latest stable release (v1.8.0, GA 2026-12-07) | :white_check_mark: |'),
+    security.includes('| Latest stable release (v1.8.1, GA 2026-12-14) | :white_check_mark: |'),
   );
   assert.ok(
     security.includes('| Previous stable release (v1.7.1, GA 2026-11-11) | :white_check_mark: |'),
   );
   assert.match(security, /Latest stable release/u);
-  assert.match(security, /Latest v1\.8 release candidate/u);
+  assert.doesNotMatch(security, /release candidate \(v1\.8\.1-rc\.1/u);
   assert.match(security, /Older release candidates are not patched/u);
   assert.doesNotMatch(security, /\|\s*latest\s*\|/iu);
 });

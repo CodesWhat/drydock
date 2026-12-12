@@ -14,13 +14,19 @@ export function Hero() {
         <div className="website-hero-grid">
           <div>
             <p className="website-version">
-              v{SITE_CONFIG.stableVersion} <span>stable</span> <span aria-hidden="true">·</span>{" "}
-              <Link
-                href={`${DOCS_ROOT}/configuration/storage#upgrade-from-json`}
-                className="underline underline-offset-4"
-              >
-                {rcSeries} RC <span>available to test</span>
-              </Link>
+              v{SITE_CONFIG.stableVersion} <span>stable</span>
+              {SITE_CONFIG.version !== SITE_CONFIG.stableVersion && (
+                <>
+                  {" "}
+                  <span aria-hidden="true">·</span>{" "}
+                  <Link
+                    href={`${DOCS_ROOT}/configuration/storage#upgrade-from-json`}
+                    className="underline underline-offset-4"
+                  >
+                    {rcSeries} RC <span>available to test</span>
+                  </Link>
+                </>
+              )}
             </p>
             <h1 id="hero-heading" className="website-display">
               Know what changed <span>before anything updates</span>
