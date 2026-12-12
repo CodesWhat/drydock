@@ -371,12 +371,85 @@ describe('filterContainer prototype-unsafe paths', () => {
     expect(result).toEqual({ a: { y: 2 }, keep: 2 });
   });
 
-  test('an own property that happens to be named like an unsafe segment is left alone', () => {
-    const source = JSON.parse('{"__proto__": {"toString": "own"}, "keep": 1}');
+  test('an own __proto__ key is excluded without touching the clone prototype', () => {
+    const source = JSON.parse('{"__proto__": {"toString": "own", "y": 1}, "keep": 1}');
     const result = filterContainer(source, ['__proto__.toString']);
-    expect(Object.getOwnPropertyDescriptor(result, '__proto__')?.value).toEqual({
+    expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(result, '__proto__')?.value).toEqual({ y: 1 });
+    // The source is never mutated.
+    expect(Object.getOwnPropertyDescriptor(source, '__proto__')?.value).toEqual({
       toString: 'own',
+      y: 1,
     });
+  });
+
+  test('an own top-level __proto__ key can be excluded', () => {
+    const source = JSON.parse('{"__proto__": {"a": 1}, "keep": 1}');
+    const result = filterContainer(source, ['__proto__']);
+    expect(Object.hasOwn(result, '__proto__')).toBe(false);
+    expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+    expect(result).toEqual({ keep: 1 });
+  });
+
+  test.each(['constructor', 'prototype', '__proto__'])(
+    'an own label named %s is excluded',
+    (name) => {
+      const labels = JSON.parse(`{"${name}": "x", "keep": "y"}`);
+      const result = filterContainer({ labels, id: 1 }, [`labels.${name}`]);
+      expect(Object.hasOwn(result.labels, name)).toBe(false);
+      expect(result.labels.keep).toBe('y');
+      expect(Object.getPrototypeOf(result.labels)).toBe(Object.prototype);
+      // The source labels are untouched.
+      expect(Object.hasOwn(labels, name)).toBe(true);
+    },
+  );
+
+  test('an own nested constructor object is traversed and cleaned', () => {
+    const source = { constructor: { prototype: { x: 1, y: 2 } }, keep: 1 };
+    const result = filterContainer(source, ['constructor.prototype.x']);
+    expect(result.constructor).toEqual({ prototype: { y: 2 } });
+    expect(source.constructor).toEqual({ prototype: { x: 1, y: 2 } });
+  });
+
+  test('a path through an inherited property is a no-op', () => {
+    const inherited = Object.create({ shared: { x: 1 } });
+    inherited.own = 1;
+    const result = filterContainer({ child: inherited }, ['child.shared.x']);
+    expect((Object.getPrototypeOf(result.child) as any).shared).toEqual({ x: 1 });
+    expect(result.child.own).toBe(1);
+  });
+
+  test('an inherited leaf property is not deleted from the prototype', () => {
+    const proto = { shared: 1 };
+    const inherited = Object.create(proto);
+    const result = filterContainer({ child: inherited }, ['child.shared']);
+    expect(proto.shared).toBe(1);
+    expect(result.child.shared).toBe(1);
+  });
+
+  test.each([
+    '__proto__.polluted',
+    'constructor.prototype.polluted',
+    'a.constructor.prototype.polluted',
+    'a.__proto__.polluted',
+    'constructor.polluted',
+  ])('excluding %s never reads or mutates Object.prototype', (path) => {
+    const before = Object.getOwnPropertyNames(Object.prototype).sort();
+    Object.defineProperty(Object.prototype, 'polluted', {
+      value: 1,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const result = filterContainer({ a: { x: 1 }, keep: 2 }, [path]);
+      expect((Object.prototype as any).polluted).toBe(1);
+      expect(result).toEqual({ a: { x: 1 }, keep: 2 });
+      expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+    } finally {
+      delete (Object.prototype as any).polluted;
+    }
+    expect(Object.getOwnPropertyNames(Object.prototype).sort()).toEqual(before);
+    expect(typeof Object.prototype.constructor).toBe('function');
   });
 
   test('include filtering only ever looks at own top-level keys', () => {

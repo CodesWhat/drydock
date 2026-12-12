@@ -48,26 +48,22 @@ function cloneObjectShallow<T extends object>(value: T): T {
   return clone as T;
 }
 
-// Segments that reach an object's prototype chain instead of its own data.
-const UNSAFE_PATH_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
-
-function hasUnsafeSegment(segments: string[]): boolean {
-  return segments.some((segment) => UNSAFE_PATH_SEGMENTS.has(segment));
-}
-
 /**
- * Delete a property from an object by dot-path (e.g. "security.sbom.documents").
+ * Delete an own property from an object by dot-path (e.g. "security.sbom.documents").
+ * Only own properties are followed or deleted, so a segment such as `constructor`
+ * or `__proto__` removes a data key of that name and never reaches the prototype chain.
  */
 function deleteBySegments(obj: Record<string, unknown>, segments: string[]): void {
   let current: unknown = obj;
   for (let i = 0; i < segments.length - 1; i++) {
-    if (current == null || typeof current !== 'object') {
+    if (!isRecord(current) || !Object.hasOwn(current, segments[i])) {
       return;
     }
-    current = (current as Record<string, unknown>)[segments[i]];
+    current = current[segments[i]];
   }
-  if (current != null && typeof current === 'object') {
-    delete (current as Record<string, unknown>)[segments[segments.length - 1]];
+  const leaf = segments[segments.length - 1];
+  if (isRecord(current) && Object.hasOwn(current, leaf)) {
+    delete current[leaf];
   }
 }
 
@@ -89,14 +85,18 @@ function clonePathAncestors(
     }
 
     const key = segments[i];
+    if (!Object.hasOwn(sourceCurrent, key) || !Object.hasOwn(cloneCurrent, key)) {
+      return;
+    }
     const sourceChild = sourceCurrent[key];
     if (!isRecord(sourceChild)) {
       return;
     }
 
-    const cloneChild = cloneCurrent[key];
-    if (cloneChild === sourceChild) {
-      cloneCurrent[key] = cloneObjectShallow(sourceChild);
+    // defineProperty, not assignment: assigning to an own `__proto__` key would
+    // hit the Object.prototype setter and swap the clone's prototype instead.
+    if (cloneCurrent[key] === sourceChild) {
+      Object.defineProperty(cloneCurrent, key, { value: cloneObjectShallow(sourceChild) });
     }
 
     sourceCurrent = sourceChild;
@@ -122,9 +122,6 @@ export function filterContainer<T>(container: T, excludePaths: string[]): T {
 
   for (const path of excludePaths) {
     const segments = path.split('.');
-    if (hasUnsafeSegment(segments)) {
-      continue;
-    }
     clonePathAncestors(sourceRoot, clone, segments);
     deleteBySegments(clone, segments);
   }
