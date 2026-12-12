@@ -311,6 +311,65 @@ describe('auth-lockout mutation guards', () => {
     });
   });
 
+  describe('loading a damaged persisted state', () => {
+    const lockedEntry = () => ({
+      failedAttempts: 5,
+      windowStartAt: T0 - 1000,
+      lockedUntil: T0 + 60_000,
+      lastAttemptAt: T0,
+    });
+    const isLocked = (identity: string, ip: string) =>
+      lockout.rejectIfLockedOut({ ip } as any, createResponse() as any, identity);
+
+    test('a null entry is skipped and the locks stored after it still apply', async () => {
+      lockout = await loadLockout();
+      const { default: log } = await import('../log/index.js');
+      stateFile = JSON.stringify({
+        account: { broken: null, 'still-locked': lockedEntry() },
+        ip: { '203.0.113.9': lockedEntry() },
+      });
+
+      lockout.initializeLoginLockoutState();
+
+      expect(isLocked('still-locked', '198.51.100.1')).toBe(true);
+      expect(isLocked('someone-else', '203.0.113.9')).toBe(true);
+      expect(log.warn).not.toHaveBeenCalled();
+    });
+
+    test('a missing or null account section does not stop the ip locks from loading', async () => {
+      lockout = await loadLockout();
+      const { default: log } = await import('../log/index.js');
+      stateFile = JSON.stringify({ account: null, ip: { '203.0.113.9': lockedEntry() } });
+
+      lockout.initializeLoginLockoutState();
+
+      expect(isLocked('someone-else', '203.0.113.9')).toBe(true);
+      expect(log.warn).not.toHaveBeenCalled();
+    });
+
+    test('a missing ip section does not stop the account locks from loading', async () => {
+      lockout = await loadLockout();
+      const { default: log } = await import('../log/index.js');
+      stateFile = JSON.stringify({ account: { 'still-locked': lockedEntry() } });
+
+      lockout.initializeLoginLockoutState();
+
+      expect(isLocked('still-locked', '198.51.100.1')).toBe(true);
+      expect(log.warn).not.toHaveBeenCalled();
+    });
+
+    test('a state file holding a bare null is ignored without a load warning', async () => {
+      lockout = await loadLockout();
+      const { default: log } = await import('../log/index.js');
+      stateFile = 'null';
+
+      lockout.initializeLoginLockoutState();
+
+      expect(log.warn).not.toHaveBeenCalled();
+      expect(isLocked('anyone', '198.51.100.1')).toBe(false);
+    });
+  });
+
   describe('lockout thresholds and expiry (defaults)', () => {
     test('the fifth failure locks the account for 15 minutes and the lock lifts exactly then', async () => {
       lockout = await loadLockout();

@@ -213,20 +213,6 @@ const IMAGE_TO_ICON: Record<string, string> = {
 };
 
 /**
- * Well-known namespace prefixes whose org name should be stripped
- * to get the base software name.
- */
-const STRIP_NAMESPACES = [
-  'library',
-  'linuxserver',
-  'lscr.io/linuxserver',
-  'bitnami',
-  'lsiobase',
-  'hotio',
-  'ghcr.io',
-];
-
-/**
  * Extract the base software name from a Docker image name.
  *
  * Examples:
@@ -252,21 +238,8 @@ function extractBaseName(imageName: string): string {
     name = name.substring(0, tagIdx);
   }
 
-  // Strip known namespace prefixes
-  for (const ns of STRIP_NAMESPACES) {
-    const prefix = `${ns}/`;
-    if (name.startsWith(prefix)) {
-      name = name.substring(prefix.length);
-    }
-  }
-
-  // Take only the last path segment (handles "org/repo" -> "repo")
-  const lastSlashIdx = name.lastIndexOf('/');
-  if (lastSlashIdx !== -1) {
-    name = name.substring(lastSlashIdx + 1);
-  }
-
-  return name;
+  // Take only the last path segment (handles "org/repo" and registry/namespace prefixes)
+  return name.substring(name.lastIndexOf('/') + 1);
 }
 
 /**

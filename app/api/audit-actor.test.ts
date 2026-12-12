@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { getAuditActor, getAuditActorRole } from '../store/audit-actor.js';
+import { getAuditActor, getAuditActorRole, runWithAuditActor } from '../store/audit-actor.js';
 import { bindAuditActor, getAuditActorForRequest, getAuditRoleForRequest } from './audit-actor.js';
 import type { AuthenticatedPrincipal } from './principal.js';
 
@@ -26,6 +26,13 @@ describe('getAuditActorForRequest', () => {
     ['a blank username', { kind: 'session', username: '   ' }, undefined],
   ])('names the actor for %s', (_label, principal, expected) => {
     expect(getAuditActorForRequest(req(principal))).toBe(expected);
+  });
+
+  test('treats a principal without a username as blank', () => {
+    expect(getAuditActorForRequest(req({ kind: 'session' }))).toBeUndefined();
+    expect(
+      getAuditActorForRequest(req({ kind: 'api-key', keyId: 'k3', scopes: [], parentKeyId: null })),
+    ).toBe('api-key:k3');
   });
 
   test('truncates an overlong username', () => {
@@ -81,6 +88,16 @@ describe('bindAuditActor', () => {
       },
     );
     expect(seen).toBeUndefined();
+  });
+
+  test('leaves an already bound actor untouched for an unauthenticated request', () => {
+    let seen: string | undefined;
+    runWithAuditActor('outer', () => {
+      bindAuditActor(req(), {} as Response, () => {
+        seen = getAuditActor();
+      });
+    });
+    expect(seen).toBe('outer');
   });
 
   test('leaves the actor unset for an unauthenticated request', () => {

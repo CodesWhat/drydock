@@ -72,6 +72,13 @@ describe('api/container/request-helpers', () => {
       ).toEqual({ limit: 200, offset: 0 });
     });
 
+    test.each([null, undefined])('returns defaults for a %s query', (query) => {
+      expect(normalizeLimitOffsetPagination(query as any, { maxLimit: 200 })).toEqual({
+        limit: 0,
+        offset: 0,
+      });
+    });
+
     test('returns defaults for non-object query input', () => {
       expect(normalizeLimitOffsetPagination('' as any, { maxLimit: 200 })).toEqual({
         limit: 0,

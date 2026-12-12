@@ -235,7 +235,7 @@ class Ntfy extends Trigger<NtfyConfiguration> {
       data: body,
       timeout: getOutboundHttpTimeoutMs(),
     };
-    if (auth?.user && auth?.password) {
+    if (auth?.user && auth.password) {
       options.auth = {
         username: auth.user,
         password: auth.password,

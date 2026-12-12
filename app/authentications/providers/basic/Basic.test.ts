@@ -721,6 +721,20 @@ describe('Basic Authentication', () => {
       );
     });
 
+    test('an empty username never matches, even against an empty configured user', async () => {
+      basic.configuration = { user: '', hash: createArgon2Hash('password') };
+      await expect(basic.verifyPasswordForUser('', 'password')).resolves.toBe(false);
+    });
+
+    test('a non-string password is refused without running the hash', async () => {
+      mockArgon2.mockClear();
+      await expect(basic.verifyPasswordForUser('testuser', undefined as never)).resolves.toBe(
+        false,
+      );
+      await expect(basic.verifyPasswordForUser('testuser', 42 as never)).resolves.toBe(false);
+      expect(mockArgon2).not.toHaveBeenCalled();
+    });
+
     test('runs the password hash even when the user does not match, so timing does not tell', async () => {
       mockArgon2.mockClear();
       await basic.verifyPasswordForUser('someone-else', 'password');

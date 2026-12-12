@@ -172,6 +172,17 @@ describe('Agent API on real Express', () => {
     expect(handlerCalls).not.toHaveBeenCalled();
   });
 
+  test('advertises the overall rate limit with standard headers only for authenticated calls', async () => {
+    const response = await fetch(`${baseUrl}/api/containers`, {
+      headers: { 'x-dd-agent-secret': SECRET },
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('ratelimit-limit')).toBe('6000');
+    expect(response.headers.has('x-ratelimit-limit')).toBe(false);
+    expect(response.headers.has('x-ratelimit-remaining')).toBe(false);
+  });
+
   test('keeps /health unauthenticated', async () => {
     const response = await fetch(`${baseUrl}/health`);
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { buildImageReference } from './image-reference.js';
+import { buildImageReference, cleanRegistryUrl } from './image-reference.js';
 
 describe('buildImageReference', () => {
   test('uses colon separator for a plain tag', () => {
@@ -44,6 +44,21 @@ describe('buildImageReference', () => {
   test('leaves a plain host with no scheme or /v2 unchanged', () => {
     const result = buildImageReference('fallback-registry', 'test/app', '1.2.3');
     expect(result).toBe('fallback-registry/test/app:1.2.3');
+  });
+
+  test('only strips a scheme at the start of the registry URL', () => {
+    expect(cleanRegistryUrl('registry.example.com/mirror/https://cache')).toBe(
+      'registry.example.com/mirror/https://cache',
+    );
+  });
+
+  test('only strips /v2 at the end of the registry URL', () => {
+    expect(cleanRegistryUrl('https://registry.example.com/v2/team')).toBe(
+      'registry.example.com/v2/team',
+    );
+    expect(cleanRegistryUrl('https://registry.example.com/v2/team/v2/')).toBe(
+      'registry.example.com/v2/team',
+    );
   });
 
   test('does NOT strip /v2 from the middle of an image name', () => {

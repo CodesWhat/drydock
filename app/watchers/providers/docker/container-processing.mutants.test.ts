@@ -1,6 +1,7 @@
 import * as event from '../../../event/index.js';
 import { createContainerFixture } from '../../../test/helpers.js';
 import {
+  MAX_PENDING_RELEASE_NOTES_LOOKUPS,
   mapContainerToContainerReport,
   RELEASE_NOTES_ENRICHMENT_BUDGET_MS,
   watchContainer,
@@ -504,5 +505,126 @@ describe('mapContainerToContainerReport change detection', () => {
     expect(storeMocks.insertContainer).toHaveBeenCalledWith(input);
     expect(report).toEqual({ container: input, changed: true });
     expect(storeMocks.updateContainerFields).not.toHaveBeenCalled();
+  });
+});
+
+describe('watch debug output', () => {
+  test('logs the start of a watch', async () => {
+    const dependencies = deps();
+    await watchContainer(rawContainer(), dependencies);
+    expect(dependencies.logger.debug).toHaveBeenCalledWith('Start watching');
+  });
+
+  test('a renamed predecessor is skipped up front without a lookup', async () => {
+    const dependencies = deps({ isRenamedPredecessorOfReplacement: vi.fn(() => true) });
+    const report = await watchContainer(rawContainer(), dependencies);
+    expect(report).toMatchObject({ changed: false, superseded: true });
+    expect(dependencies.findNewVersion).not.toHaveBeenCalled();
+    expect(dependencies.logger.debug).toHaveBeenCalledWith(
+      'Skipping the renamed predecessor of a replacement',
+    );
+  });
+
+  test('a replacement stored while the lookups ran supersedes the container', async () => {
+    const isRenamedPredecessorOfReplacement = vi
+      .fn()
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    const dependencies = deps({ isRenamedPredecessorOfReplacement });
+    const report = await watchContainer(rawContainer(), dependencies);
+    expect(report).toMatchObject({ changed: false, superseded: true });
+    expect(dependencies.findNewVersion).toHaveBeenCalledTimes(1);
+    expect(dependencies.logger.debug).toHaveBeenCalledWith(
+      'Skipping the renamed predecessor of a replacement',
+    );
+  });
+
+  test('logs why a stale scan skips its side effects', async () => {
+    const dependencies = deps({ isScanStale: () => true });
+    await watchContainer(rawContainer(), dependencies);
+    expect(dependencies.logger.debug).toHaveBeenCalledWith(
+      'Skipping stale scan side effects — the watcher was deregistered while this container was being processed',
+    );
+  });
+
+  test('logs when the release notes lookup overruns its budget', async () => {
+    const dependencies = deps();
+    await overrun(rawContainer(), dependencies);
+    expect(dependencies.logger.debug).toHaveBeenCalledWith(
+      `Release notes lookup exceeded ${RELEASE_NOTES_ENRICHMENT_BUDGET_MS}ms; persisting the result without notes`,
+    );
+  });
+
+  test('logs when late release notes are attached to the stored container', async () => {
+    const container = rawContainer();
+    const dependencies = deps();
+    const pending = await overrun(container, dependencies);
+    storeMocks.getContainer.mockReturnValue({
+      id: container.id,
+      image: structuredClone(container.image),
+      result: { tag: '1.4.0' },
+    });
+    pending.finish((draft) => {
+      draft.sourceRepo = 'github.com/o/r';
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dependencies.logger.debug).toHaveBeenCalledWith(
+      'Attached release notes after the watch cycle persisted the result',
+    );
+  });
+
+  test('logs and skips the lookup when too many are already pending', async () => {
+    vi.mocked(enrichContainerWithReleaseNotes).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          outstanding.push(resolve);
+        }),
+    );
+    const watches: Promise<unknown>[] = [];
+    for (let i = 0; i < MAX_PENDING_RELEASE_NOTES_LOOKUPS; i++) {
+      watches.push(watchContainer(rawContainer({ id: `cap-${i}` }), deps()));
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    const dependencies = deps();
+    await watchContainer(rawContainer({ id: 'cap-over' }), dependencies);
+    expect(dependencies.logger.debug).toHaveBeenCalledWith(
+      'Too many release notes lookups still pending; persisting the result without notes',
+    );
+    expect(enrichContainerWithReleaseNotes).toHaveBeenCalledTimes(
+      MAX_PENDING_RELEASE_NOTES_LOOKUPS,
+    );
+    outstanding.splice(0).forEach((resolve) => resolve());
+    await Promise.all(watches);
+  });
+
+  test('logs when a container is stored for the first time', () => {
+    storeMocks.getPendingFreshStateAfterManualUpdateAt.mockReturnValue(undefined);
+    storeMocks.getContainer.mockReturnValue(undefined);
+    const dependencies = deps();
+    mapContainerToContainerReport(
+      { id: 'c1', name: 'demo', watcher: 'local', result: { tag: '1.4.0' } } as any,
+      dependencies,
+    );
+    expect(dependencies.logger.debug).toHaveBeenCalledWith('Container watched for the first time');
+  });
+
+  test('logs a stale update detection that is suppressed after a manual update', () => {
+    storeMocks.getPendingFreshStateAfterManualUpdateAt.mockReturnValue(5000);
+    const dependencies = deps();
+    mapContainerToContainerReport(
+      {
+        id: 'c1',
+        name: 'demo',
+        watcher: 'local',
+        image: { name: 'organization/image' },
+        result: { tag: '1.4.0' },
+        updateAvailable: true,
+      } as any,
+      dependencies,
+      1000,
+    );
+    expect(dependencies.logger.debug).toHaveBeenCalledWith(
+      'Suppressing stale update detection from a watch that started before the manual update completed',
+    );
   });
 });

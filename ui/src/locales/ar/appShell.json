@@ -12,6 +12,13 @@
     "toast": {
       "dismiss": "إغلاق"
     },
+    "starNudge": {
+      "title": "هل يعجبك Drydock؟",
+      "body": "نجمة على GitHub تساعد الآخرين على اكتشافه.",
+      "star": "أضف نجمة على GitHub",
+      "notNow": "ليس الآن",
+      "dismiss": "إغلاق"
+    },
     "logViewer": {
       "toolbar": {
         "resume": "استئناف",
@@ -111,6 +118,7 @@
         "documentation": "التوثيق",
         "github": "GitHub",
         "changelog": "سجل التغييرات",
+        "starPrompt": "هل يعجبك Drydock؟ أضف نجمة على GitHub",
         "close": "إغلاق"
       },
       "search": {

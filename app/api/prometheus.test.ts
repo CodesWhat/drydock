@@ -285,6 +285,41 @@ describe('Prometheus Router', () => {
       expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized' });
     });
 
+    test('should reject a header whose first seven characters are not the bearer scheme', () => {
+      initMetricsTokenAuth();
+      const req = { headers: { authorization: `Xearer ${testToken}` } };
+      const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+      const next = vi.fn();
+
+      prometheusRouter.authenticateMetricsToken(req, res, next);
+
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(401);
+    });
+
+    test('should refuse every bearer once init has found no configured token', () => {
+      getServerConfiguration.mockReturnValue({ metrics: { auth: true } });
+      prometheusRouter.init();
+      const req = { headers: { authorization: `Bearer ${testToken}` } };
+      const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+      const next = vi.fn();
+
+      prometheusRouter.authenticateMetricsToken(req, res, next);
+
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized' });
+    });
+
+    test('should fall back to the authenticator chain when no metrics configuration exists', () => {
+      getServerConfiguration.mockReturnValue({});
+
+      const router = prometheusRouter.init();
+
+      expect(router.use).toHaveBeenCalledWith(mockRequireAuthentication);
+      expect(router.use).not.toHaveBeenCalledWith(prometheusRouter.authenticateMetricsToken);
+    });
+
     test('should fall back to the authenticator chain when token is empty string', () => {
       getServerConfiguration.mockReturnValue({
         metrics: {

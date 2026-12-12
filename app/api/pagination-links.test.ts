@@ -81,6 +81,19 @@ describe('buildPaginationLinks', () => {
     });
   });
 
+  test('ignores a query that is a string instead of an object', () => {
+    const links = buildPaginationLinks({
+      basePath: '/api/items',
+      query: 'abc',
+      limit: 5,
+      offset: 0,
+      total: 5,
+      returnedCount: 5,
+    });
+
+    expect(links).toEqual({ self: '/api/items?limit=5&offset=0' });
+  });
+
   test('does not include next link when there are no more results', () => {
     const links = buildPaginationLinks({
       basePath: '/api/items',

@@ -1622,6 +1622,31 @@ describe('docker tag candidates module', () => {
     expect(result.tags[0]).toBe('v5.0.0');
   });
 
+  test('keeps semver-equal tags tied (stable order) when the plain semver fallback ranks them', () => {
+    const container = createContainer({
+      image: {
+        tag: {
+          value: 'nightly',
+          semver: false,
+        },
+      },
+      includeTags: '^v',
+      transformTags: '(.+) => $1\nx',
+    });
+    const log = { warn: vi.fn(), debug: vi.fn() };
+
+    const forward = getTagCandidates(container, ['v1.2.3', 'v1.2.3.0', 'v5.0.0'], log);
+    const reversed = getTagCandidates(container, ['v1.2.3.0', 'v1.2.3', 'v5.0.0'], log);
+
+    const lowerFirst = getTagCandidates(container, ['v1.2.3', 'v5.0.0'], log);
+    const higherFirst = getTagCandidates(container, ['v5.0.0', 'v1.2.3'], log);
+
+    expect(lowerFirst.tags).toEqual(['v5.0.0', 'v1.2.3']);
+    expect(higherFirst.tags).toEqual(['v5.0.0', 'v1.2.3']);
+    expect(forward.tags).toEqual(['v5.0.0', 'v1.2.3', 'v1.2.3.0']);
+    expect(reversed.tags).toEqual(['v5.0.0', 'v1.2.3.0', 'v1.2.3']);
+  });
+
   describe('pin-gate informational insight (#498)', () => {
     test('computes the informational insight tag for a pinned specific-precision tag', () => {
       const container = createContainer({

@@ -88,8 +88,9 @@ vi.mock('../runtime/paths', async () => {
   };
 });
 
+const mockIconsLog = vi.hoisted(() => ({ warn: vi.fn(), info: vi.fn() }));
 vi.mock('../log', () => ({
-  default: { child: vi.fn(() => ({ warn: vi.fn(), info: vi.fn() })) },
+  default: { child: vi.fn(() => mockIconsLog) },
 }));
 vi.mock('./rate-limit-key.js', () => ({
   createAuthenticatedRouteRateLimitKeyGenerator: mockCreateAuthenticatedRouteRateLimitKeyGenerator,
@@ -1646,6 +1647,121 @@ describe('Icons Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error: 'Failed to clear icon cache',
       });
+    });
+  });
+
+  describe('request edge handling', () => {
+    const cachedStat = () =>
+      mockStat.mockResolvedValue({ mtimeMs: Date.now(), size: 1024, isFile: () => true });
+
+    test('ignores unknown request params', async () => {
+      cachedStat();
+      const handler = getHandler();
+      const res = createResponse();
+
+      await handler({ params: { provider: 'homarr', slug: 'docker', extra: 'x' } }, res);
+
+      expect(res.status).not.toHaveBeenCalled();
+      expect(res.sendFile).toHaveBeenCalledWith('docker.png', { root: '/store/icons/homarr' });
+    });
+
+    test('prefers a usable cached icon over a bundled one', async () => {
+      cachedStat();
+      mockAccess.mockResolvedValue(undefined);
+      const handler = getHandler();
+      const res = createResponse();
+
+      await handler({ params: { provider: 'selfhst', slug: 'docker' } }, res);
+
+      expect(res.sendFile).toHaveBeenCalledWith('docker.png', { root: '/store/icons/selfhst' });
+    });
+
+    test('returns 502 when the upstream error carries no response', async () => {
+      mockAccess.mockRejectedValue(new Error('not found'));
+      mockAxiosGet.mockRejectedValue(new Error('socket hang up'));
+      mockAxiosIsAxiosError.mockReturnValue(true);
+      const handler = getHandler();
+      const res = createResponse();
+
+      await handler({ params: { provider: 'simple', slug: 'docker' } }, res);
+
+      expect(res.status).toHaveBeenCalledWith(502);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to fetch icon simple/docker' });
+    });
+
+    test('returns 502 for an upstream status that does not mean the icon is missing', async () => {
+      mockAccess.mockRejectedValue(new Error('not found'));
+      mockAxiosGet.mockRejectedValue(
+        Object.assign(new Error('server error'), { response: { status: 500 } }),
+      );
+      mockAxiosIsAxiosError.mockReturnValue(true);
+      const handler = getHandler();
+      const res = createResponse();
+
+      await handler({ params: { provider: 'simple', slug: 'docker' } }, res);
+
+      expect(res.status).toHaveBeenCalledWith(502);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to fetch icon simple/docker' });
+    });
+
+    test('logs the provider, slug and reason when the upstream fetch fails', async () => {
+      mockAccess.mockRejectedValue(new Error('not found'));
+      mockAxiosGet.mockRejectedValue(new Error('socket hang up'));
+      const handler = getHandler();
+
+      await handler({ params: { provider: 'simple', slug: 'docker' } }, createResponse());
+
+      expect(mockIconsLog.warn).toHaveBeenCalledWith(
+        'Unable to fetch icon provider=simple slug=docker (socket hang up)',
+      );
+    });
+
+    test('returns 404 metadata naming the fetch failure when an image fallback is unavailable', async () => {
+      mockAccess.mockRejectedValue(new Error('not found'));
+      mockAxiosGet.mockRejectedValue(new Error('socket hang up'));
+      const handler = getHandler();
+      const res = createResponse();
+
+      await handler(
+        {
+          params: { provider: 'simple', slug: 'docker' },
+          headers: { accept: 'image/png' },
+        },
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to fetch icon simple/docker',
+        fallbackIcon: 'fab fa-docker',
+      });
+    });
+
+    test('logs how many cached icons were cleared', async () => {
+      mockReaddir
+        .mockResolvedValueOnce([{ name: 'simple', isDirectory: () => true }])
+        .mockResolvedValueOnce(['docker.svg', 'nginx.svg']);
+
+      await getDeleteHandler()({}, createResponse());
+
+      expect(mockIconsLog.info).toHaveBeenCalledWith('Cleared 2 cached icons');
+    });
+
+    test('logs why clearing the icon cache failed', async () => {
+      mockReaddir.mockResolvedValueOnce([
+        {
+          name: 'broken',
+          isDirectory: () => {
+            throw new Error('dir entry failure');
+          },
+        },
+      ]);
+
+      await getDeleteHandler()({}, createResponse());
+
+      expect(mockIconsLog.warn).toHaveBeenCalledWith(
+        'Failed to clear icon cache: dir entry failure',
+      );
     });
   });
 });

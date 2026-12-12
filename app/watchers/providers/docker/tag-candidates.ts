@@ -7,6 +7,7 @@ import { isLocalBaseLookup, isPinGateGoverned, type TagFamilyPolicy } from '../.
 import { compileFilterRegex } from '../../../tag/filter-regex.js';
 import {
   diff as diffSemver,
+  isGreaterOrEqual as isGreaterOrEqualSemver,
   isGreater as isGreaterSemver,
   parse as parseSemver,
   transform as transformTag,
@@ -345,8 +346,8 @@ function isPrecisionOnlyExtension(shorterTemplate: string, longerTemplate: strin
 
 /**
  * #501: `allowPrereleaseToGA` scopes the #498 prerelease->GA widening to the
- * informational insight path only (computePinGateInsight). It defaults to
- * false, so the actionable path — which shares this function via
+ * informational insight path only (computePinGateInsight). Every other caller
+ * passes false, so the actionable path — which shares this function via
  * isSemverFamilyMatch/isStrictFamilyMatch — never treats a bare GA release as
  * an actionable update candidate for a prerelease-pinned container, even
  * under dd.tag.family=loose or a permissive includeTags filter.
@@ -354,7 +355,7 @@ function isPrecisionOnlyExtension(shorterTemplate: string, longerTemplate: strin
 function isSuffixCompatible(
   referenceSuffix: string,
   candidateSuffix: string,
-  allowPrereleaseToGA = false,
+  allowPrereleaseToGA: boolean,
 ): boolean {
   if (referenceSuffix === '') {
     return candidateSuffix === '';
@@ -433,7 +434,7 @@ function isSemverFamilyMatch(
   referenceShape: NumericTagShape | null,
   referenceGroups: number | undefined,
   tagFamilyPolicy: TagFamilyPolicy,
-  allowPrereleaseToGA = false,
+  allowPrereleaseToGA: boolean,
 ): boolean {
   if (!referenceShape || referenceGroups === undefined) {
     return true;
@@ -502,14 +503,9 @@ function isGreaterCandidateTag(
     return shapeComparison > 0;
   }
 
-  if (!isGreaterSemver(transformedTag, currentTransformedTag)) {
-    return false;
-  }
-  // isGreaterSemver implements >= (semver.gte) for backwards compatibility,
-  // so floating aliases like "3.3" and "3.3.0" both pass the >= check in both
-  // directions. Reject candidates that are semver-equal to current — they are
-  // aliases, not higher versions.
-  return !isGreaterSemver(currentTransformedTag, transformedTag);
+  // Strict: floating aliases like "3.3" and "3.3.0" are semver-equal to the
+  // current tag. They are aliases, not higher versions.
+  return isGreaterSemver(transformedTag, currentTransformedTag);
 }
 
 function trackCrossFamilyGreaterDrop(
@@ -686,7 +682,7 @@ function filterSemverCandidatesOnePass(
   tagFamilyPolicy: TagFamilyPolicy,
   applyPrefixFilter: boolean,
   allowIncludeFilterRecovery: boolean,
-  allowPrereleaseToGA = false,
+  allowPrereleaseToGA: boolean,
   ceilingState: CeilingState | undefined = undefined,
 ): { filteredTags: string[]; currentPrefix: string; stats: SemverCandidateFilterStats } {
   const currentTag = container.image.tag.value;
@@ -975,8 +971,12 @@ function sortSemverDescending(
         return counterComparison;
       }
     }
-    const greater = isGreaterSemver(b.transformed, a.transformed);
-    return greater ? 1 : -1;
+    if (isGreaterSemver(b.transformed, a.transformed)) {
+      return 1;
+    }
+    // Semver-equal tags tie. Returning -1 here as well made the comparator
+    // inconsistent (a < b and b < a), so their order depended on the sort.
+    return isGreaterOrEqualSemver(b.transformed, a.transformed) ? 0 : -1;
   });
   for (let i = 0; i < tags.length; i += 1) {
     tags[i] = transformed[i].tag;

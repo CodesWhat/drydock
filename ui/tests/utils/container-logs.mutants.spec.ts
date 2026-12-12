@@ -23,6 +23,23 @@ describe('container-logs mutant killers', () => {
     });
   });
 
+  describe('parseAnsiSegments empty text', () => {
+    it('emits no segment for back-to-back escape sequences or empty input', () => {
+      expect(parseAnsiSegments('')).toEqual([]);
+      expect(parseAnsiSegments(`${ESC}[1m${ESC}[31m`)).toEqual([]);
+      expect(parseAnsiSegments(`A${ESC}[1m${ESC}[31mB`)).toEqual([
+        { text: 'A', color: null, bold: false, dim: false },
+        { text: 'B', color: 'red', bold: true, dim: false },
+      ]);
+    });
+
+    it('emits no trailing segment after a final escape sequence', () => {
+      expect(parseAnsiSegments(`A${ESC}[0m`)).toEqual([
+        { text: 'A', color: null, bold: false, dim: false },
+      ]);
+    });
+  });
+
   describe('extractJsonLogLevel', () => {
     it('returns null for non-object input without throwing', () => {
       expect(extractJsonLogLevel(null)).toBeNull();

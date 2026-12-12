@@ -170,6 +170,40 @@ describe('UI under DD_SERVER_BASEPATH', () => {
     expect(body).not.toContain('secret');
   });
 
+  test('caches a rewritten body after the first read', async () => {
+    await startApp('/drydock');
+    const first = await get('/drydock/registerSW.js');
+    fs.writeFileSync(path.join(uiDirectory, 'registerSW.js'), 'changed()');
+    const second = await get('/drydock/registerSW.js');
+    expect(second.body).toBe(first.body);
+    expect(second.body).toContain('/drydock/sw.js');
+  });
+
+  test('only answers GET requests from the rewrite cache', async () => {
+    await startApp('/drydock');
+    const head = await fetch(`${baseUrl}/drydock/registerSW.js`, { method: 'HEAD' });
+    expect(head.headers.get('content-length')).toBe(String(Buffer.byteLength(REGISTER_SW)));
+    const post = await fetch(`${baseUrl}/drydock/registerSW.js`, { method: 'POST' });
+    expect(post.status).toBe(404);
+  });
+
+  test('only sets no-cache on the service worker registration script', async () => {
+    await startApp('/drydock');
+    expect((await get('/drydock/site.webmanifest')).headers.get('cache-control')).not.toBe(
+      'no-cache',
+    );
+    expect((await get('/drydock/fonts/x/400.css')).headers.get('cache-control')).not.toBe(
+      'no-cache',
+    );
+  });
+
+  test('serves the html shell with an html content type', async () => {
+    await startApp('/drydock');
+    expect((await get('/drydock/containers/abc')).headers.get('content-type')).toContain(
+      'text/html',
+    );
+  });
+
   test('does not rewrite anything without a base path', async () => {
     await startApp('');
     const response = await get('/');
@@ -182,6 +216,18 @@ describe('UI under DD_SERVER_BASEPATH', () => {
 describe('rewrite helpers', () => {
   test('rewriteIndexHtml escapes the base path in the meta tag', () => {
     expect(rewriteIndexHtml('<head></head>', '/a')).toContain('content="/a"');
+  });
+
+  test('rewriteIndexHtml escapes ampersands, quotes and angle brackets in the base path', () => {
+    expect(rewriteIndexHtml('<head></head>', '/a&b"c<d')).toBe(
+      '<head>\n    <meta name="dd-base-path" content="/a&amp;b&quot;c&lt;d"></head>',
+    );
+  });
+
+  test('rewriteIndexHtml injects the meta tag only after the head opening tag', () => {
+    expect(rewriteIndexHtml('<html><head></head></html>', '/a')).toBe(
+      '<html><head>\n    <meta name="dd-base-path" content="/a"></head></html>',
+    );
   });
 
   test('rewriteRegisterServiceWorker leaves unrelated scripts alone', () => {

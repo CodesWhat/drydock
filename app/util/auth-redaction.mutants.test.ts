@@ -230,4 +230,39 @@ describe('scrubAuthorizationHeaderValues mutation guards', () => {
       );
     });
   });
+
+  describe('unterminated quoted values', () => {
+    test.each(['"', "'"])(
+      'an unterminated %s Authorization value is redacted to the end of the line without a closing quote',
+      (quote) => {
+        expect(
+          scrubAuthorizationHeaderValues(`Authorization: ${quote}Bearer ${secret}\nnext line`),
+        ).toBe(`Authorization: ${quote}Bearer ${R}\nnext line`);
+        expect(scrubAuthorizationHeaderValues(`Authorization: ${quote}${secret}`)).toBe(
+          `Authorization: ${quote}${R}`,
+        );
+      },
+    );
+
+    test.each(['"', "'"])(
+      'an unterminated %s credential field value keeps its opening quote and adds no closing one',
+      (quote) => {
+        expect(scrubAuthorizationHeaderValues(`password=${quote}${secret}`)).toBe(
+          `password=${quote}${R}`,
+        );
+        expect(scrubAuthorizationHeaderValues(`token: ${quote}${secret} tail`)).toBe(
+          `token: ${quote}${R} tail`,
+        );
+      },
+    );
+
+    test.each(['"', "'"])('a closed %s value keeps both quotes', (quote) => {
+      expect(scrubAuthorizationHeaderValues(`password=${quote}${secret}${quote}`)).toBe(
+        `password=${quote}${R}${quote}`,
+      );
+      expect(
+        scrubAuthorizationHeaderValues(`Authorization: ${quote}Bearer ${secret}${quote}`),
+      ).toBe(`Authorization: ${quote}Bearer ${R}${quote}`);
+    });
+  });
 });

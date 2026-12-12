@@ -90,7 +90,7 @@ export function getContainerStateTopic({
     baseTopic,
     watcherName: container.watcher as string,
     containerName: getContainerIdentitySlug(container),
-    agentName: normalizeAgentValue(container?.agent),
+    agentName: normalizeAgentValue(container.agent),
     agentTopicSegment,
   });
 }

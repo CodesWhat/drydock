@@ -167,6 +167,7 @@ import {
   OIDC_GRANT_TYPE_PATHS,
 } from './oidc.js';
 import { detectPodmanCompatibility } from './podman-detection.js';
+import { warnIfSocketNotProxied } from './socket-proxy-warning.js';
 import { filterBySegmentCount, getCurrentPrefix, getFirstDigitIndex } from './tag-candidates.js';
 import { getDockerMaturityConfigurationSchema, withStoredSkipTags } from './update-policy.js';
 import {
@@ -431,6 +432,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
   getConfigurationSchema() {
     return joi.object().keys({
       socket: this.joi.string().default('/var/run/docker.sock'),
+      proxywarning: this.joi.boolean().default(true),
       host: this.joi.string(),
       protocol: this.joi.string().valid('http', 'https', 'ssh'),
       port: this.joi
@@ -734,6 +736,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     this.ensureLogger();
     this.isWatcherDeregistered = false;
     this.warnIfNarrowMaintenanceWindow();
+    warnIfSocketNotProxied({ ...this.configuration, name: this.name }, this.log);
     await warnIfCurlHealthcheckOverride(this.log);
     await this.initWatcher();
     await detectPodmanCompatibility(this);

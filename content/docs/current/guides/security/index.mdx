@@ -47,7 +47,7 @@ services:
       start_period: 5s
 
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.10
+    image: codeswhat/drydock:1.9.0-rc.11
     depends_on:
       socket-proxy:
         condition: service_healthy
@@ -82,7 +82,7 @@ services:
       start_period: 5s
 
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.10
+    image: codeswhat/drydock:1.9.0-rc.11
     depends_on:
       sockguard:
         condition: service_healthy
@@ -90,6 +90,8 @@ services:
       - DD_WATCHER_LOCAL_HOST=sockguard
       - DD_WATCHER_LOCAL_PORT=2375
 ```
+
+For the Drydock-specific config, read-only versus update access and migrating from Tecnativa, see [Running Behind a Socket Proxy](/docs/guides/socket-proxy).
 
 The preset's allow-rules are the security boundary, in the same spirit as the proxy's environment flags — everything not explicitly allowed is denied.
 
@@ -423,7 +425,7 @@ services:
       start_period: 5s
 
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.10
+    image: codeswhat/drydock:1.9.0-rc.11
     depends_on:
       socket-proxy:
         condition: service_healthy

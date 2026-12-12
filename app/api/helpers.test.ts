@@ -85,6 +85,41 @@ describe('sanitizeApiError', () => {
     expect(mockLogWarn).toHaveBeenCalledWith(expect.stringContaining('"name" is required'));
   });
 
+  test('logs the trimmed detail messages joined with commas, skipping blank ones', () => {
+    const error = {
+      isJoi: true,
+      message: 'fallback message',
+      details: [{ message: '  first problem ' }, { message: '   ' }, { message: 'second problem' }],
+    };
+
+    expect(sanitizeApiError(error)).toBe('Invalid request parameters');
+    expect(mockLogWarn).toHaveBeenCalledWith(
+      'API validation error (first problem, second problem)',
+    );
+  });
+
+  test('skips empty entries in the details list', () => {
+    const error = {
+      isJoi: true,
+      message: 'fallback message',
+      details: [null, undefined, { message: 'real problem' }],
+    };
+
+    expect(sanitizeApiError(error)).toBe('Invalid request parameters');
+    expect(mockLogWarn).toHaveBeenCalledWith('API validation error (real problem)');
+  });
+
+  test.each([
+    ['null', null],
+    ['undefined', undefined],
+    ['an object without isJoi', { message: 'plain failure', details: [{ message: 'x' }] }],
+    ['an object with a non-true isJoi', { isJoi: 'yes', message: 'odd failure', details: [] }],
+  ])('treats %s as an internal error', (_label, error) => {
+    expect(sanitizeApiError(error)).toBe('Internal server error');
+    expect(mockLogError).toHaveBeenCalledWith(expect.stringContaining('Unhandled API error'));
+    expect(mockLogWarn).not.toHaveBeenCalled();
+  });
+
   test('returns generic internal server message for unexpected errors', () => {
     expect(sanitizeApiError(new Error('database offline'))).toBe('Internal server error');
     expect(mockLogError).toHaveBeenCalledWith(expect.stringContaining('database offline'));

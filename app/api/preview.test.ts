@@ -21,15 +21,23 @@ vi.mock('../registry', () => ({
   })),
 }));
 
+const { mockPreviewLog, mockRecordAuditEvent } = vi.hoisted(() => ({
+  mockPreviewLog: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+  mockRecordAuditEvent: vi.fn(),
+}));
+
 vi.mock('../log', () => ({
   default: {
     warn: vi.fn(),
-    child: vi.fn(() => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() })),
+    child: vi.fn(() => mockPreviewLog),
   },
 }));
 
+vi.mock('./audit-events.js', () => ({ recordAuditEvent: mockRecordAuditEvent }));
+
 import * as registry from '../registry/index.js';
 import * as storeContainer from '../store/container.js';
+import { NO_DOCKER_TRIGGER_FOUND_ERROR } from './docker-trigger.js';
 import * as previewRouter from './preview.js';
 import * as previewErrors from './preview-errors.js';
 
@@ -497,6 +505,121 @@ describe('Preview Router', () => {
           code: 'open-trigger-settings',
           href: '/triggers',
         },
+      });
+    });
+  });
+
+  describe('logging, auditing and trigger selection', () => {
+    const container = { id: 'c1', watcher: 'local' };
+    const stateWith = (trigger) =>
+      registry.getState.mockReturnValue({ trigger: { 'docker.default': trigger } });
+
+    test('previews through a trigger that only offers manual updates', async () => {
+      const previewResult = { containerName: 'my-app' };
+      stateWith({
+        type: 'docker',
+        configuration: { auto: 'none' },
+        getId: () => 'docker.default',
+        preview: vi.fn().mockResolvedValue(previewResult),
+      });
+      storeContainer.getContainer.mockReturnValue(container);
+
+      const res = await callPreview();
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith(previewResult);
+    });
+
+    test('logs the missing trigger with the container id', async () => {
+      storeContainer.getContainer.mockReturnValue(container);
+      registry.getState.mockReturnValue({ trigger: {} });
+
+      await callPreview();
+
+      expect(mockPreviewLog.warn).toHaveBeenCalledWith(`${NO_DOCKER_TRIGGER_FOUND_ERROR} (c1)`);
+    });
+
+    test('audits a successful preview as info', async () => {
+      stateWith({
+        type: 'docker',
+        getId: () => 'docker.default',
+        preview: vi.fn().mockResolvedValue({ containerName: 'my-app' }),
+      });
+      storeContainer.getContainer.mockReturnValue(container);
+
+      await callPreview();
+
+      expect(mockRecordAuditEvent).toHaveBeenCalledWith({
+        action: 'preview',
+        container,
+        status: 'info',
+      });
+    });
+
+    test('logs and audits a container the watcher could not find', async () => {
+      stateWith({
+        type: 'docker',
+        getId: () => 'docker.default',
+        preview: vi.fn().mockResolvedValue({ error: 'Container not found in Docker' }),
+      });
+      storeContainer.getContainer.mockReturnValue(container);
+
+      await callPreview();
+
+      expect(mockPreviewLog.warn).toHaveBeenCalledWith(
+        'Container c1 was not found by its configured watcher (Container not found in Docker)',
+      );
+      expect(mockRecordAuditEvent).toHaveBeenCalledWith({
+        action: 'preview',
+        container,
+        status: 'error',
+        details: 'container-runtime-not-found: Container not found in Docker',
+      });
+    });
+
+    test('logs and audits an untyped preview failure with its reason', async () => {
+      stateWith({
+        type: 'docker',
+        getId: () => 'docker.default',
+        preview: vi.fn().mockRejectedValue(new Error('opaque preview failure')),
+      });
+      storeContainer.getContainer.mockReturnValue(container);
+
+      await callPreview();
+
+      expect(mockPreviewLog.warn).toHaveBeenCalledWith(
+        'Error previewing container c1 (opaque preview failure)',
+      );
+      expect(mockRecordAuditEvent).toHaveBeenCalledWith({
+        action: 'preview',
+        container,
+        status: 'error',
+        details: 'preview-runtime-error: opaque preview failure',
+      });
+    });
+
+    test('logs and audits a typed preview failure with the sanitized reason', async () => {
+      stateWith({
+        type: 'docker',
+        getId: () => 'docker.default',
+        preview: vi.fn().mockRejectedValue(
+          Object.assign(new Error('request failed: 401 Unauthorized'), {
+            response: { status: 401 },
+          }),
+        ),
+      });
+      storeContainer.getContainer.mockReturnValue(container);
+
+      await callPreview();
+
+      expect(mockPreviewLog.warn).toHaveBeenCalledWith(
+        'Error previewing container c1 (request failed: 401 Unauthorized)',
+      );
+      expect(mockRecordAuditEvent).toHaveBeenCalledWith({
+        action: 'preview',
+        container,
+        status: 'error',
+        details: 'registry-auth-failed: request failed: 401 Unauthorized',
       });
     });
   });

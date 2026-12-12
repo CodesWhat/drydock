@@ -859,6 +859,16 @@ describe('Agent API index', () => {
         await expect(init()).rejects.toThrow('Error reading secret file: undefined');
       });
 
+      test.each([null, undefined])('should not dereference a thrown %s value', async (thrown) => {
+        process.env.DD_AGENT_SECRET_FILE = '/bad';
+        const fs = await import('node:fs');
+        fs.default.readFileSync.mockImplementation(() => {
+          throw thrown;
+        });
+        await expect(init()).rejects.toThrow('Error reading secret file: undefined');
+        expect(mockLog.error).toHaveBeenCalledWith('Error reading secret file: ');
+      });
+
       test('should return message property when error is an object with message', async () => {
         process.env.DD_AGENT_SECRET_FILE = '/bad';
         const fs = await import('node:fs');

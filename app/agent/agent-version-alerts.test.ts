@@ -87,6 +87,11 @@ describe('checkAgentVersion', () => {
     expect(checkAgentVersion('edge', '1.8.0', '1.9.0')).toBe('unchanged');
   });
 
+  test('ignores surrounding whitespace in a reported version', () => {
+    expect(checkAgentVersion('edge', ' 1.8.0\n', '1.9.0')).toBe('alerted');
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({ agentVersion: '1.8.0' }));
+  });
+
   test('uses the controller version when none is passed', () => {
     ddEnvVars.DD_VERSION = '1.9.0';
     try {

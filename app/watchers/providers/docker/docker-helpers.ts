@@ -326,13 +326,7 @@ export function getImageReferenceCandidatesFromParsedImage(parsedImage: ParsedIm
 
 export function getImgsetSpecificity(imagePattern: string, parsedImage: ParsedImageLike) {
   const patternCandidates = getImageReferenceCandidatesFromPattern(imagePattern);
-  if (patternCandidates.length === 0) {
-    return -1;
-  }
   const imageCandidates = getImageReferenceCandidatesFromParsedImage(parsedImage);
-  if (imageCandidates.length === 0) {
-    return -1;
-  }
   const imageCandidateSet = new Set(imageCandidates);
 
   const hasMatch = patternCandidates.some((patternCandidate) =>
@@ -552,52 +546,22 @@ function isDockerHubDomain(domain?: string) {
   return domain.endsWith('.docker.io');
 }
 
-function hasDigestPinnedTag(currentTag?: string) {
-  return typeof currentTag === 'string' && currentTag.startsWith('sha256:');
-}
-
-function hasDigestBackedSummaryReference(currentTag?: string, summaryImageReference?: string) {
-  if (typeof summaryImageReference !== 'string') {
-    return false;
-  }
-  if (!summaryImageReference.includes('sha256:')) {
-    return false;
-  }
-  if (typeof currentTag !== 'string') {
-    return false;
-  }
-  if (currentTag === '' || currentTag === 'unknown') {
-    return false;
-  }
-  return true;
-}
-
 function hasMeaningfulDigestComparisonTag(currentTag?: string) {
   return typeof currentTag === 'string' && currentTag !== '' && currentTag !== 'unknown';
 }
 
 function shouldWatchDigestForUnlabeledImage(context: DigestWatchContext) {
-  const { currentTag, summaryImageReference } = context;
-
-  // Digest-pinned images have no meaningful tag-comparison path, so enable
-  // digest watching even on Docker Hub when the current ref is already sha256-based.
-  if (hasDigestPinnedTag(currentTag)) {
-    return true;
-  }
-
-  // Some runtimes expose digest-backed summary image refs while container inspect
-  // still recovers the configured floating tag (for example `:latest`).
-  // Keep digest watch enabled for that special case so update detection does not
-  // regress back to "suggested tag only" on Docker Hub.
-  if (hasDigestBackedSummaryReference(currentTag, summaryImageReference)) {
-    return true;
-  }
+  const { currentTag } = context;
 
   // Floating tags (v3, 1, 1.4, latest, stable) AND fully-pinned specific tags
   // (1.4.5, v1.13.3) both compare by digest by default so a rebuilt image
   // republished under the same tag is detected. Cross-version climbing for
   // pinned tags stays opt-in via dd.tag.include / dd.tag.family=loose (see
   // the specific-tag pin gate in tag-candidates.ts).
+  //
+  // This also covers digest-pinned refs (`sha256:...` tags) and runtimes that
+  // expose a digest-backed summary reference while inspect still recovers a
+  // floating tag such as `:latest`: both carry a meaningful current tag.
   return hasMeaningfulDigestComparisonTag(currentTag);
 }
 

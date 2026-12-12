@@ -12,6 +12,13 @@
     "toast": {
       "dismiss": "Odrzuć"
     },
+    "starNudge": {
+      "title": "Podoba Ci się Drydock?",
+      "body": "Gwiazdka na GitHubie pomaga innym go znaleźć.",
+      "star": "Daj gwiazdkę na GitHubie",
+      "notNow": "Nie teraz",
+      "dismiss": "Odrzuć"
+    },
     "logViewer": {
       "toolbar": {
         "resume": "Wznów",
@@ -111,6 +118,7 @@
         "documentation": "Dokumentacja",
         "github": "GitHub",
         "changelog": "Dziennik zmian",
+        "starPrompt": "Podoba Ci się Drydock? Daj gwiazdkę na GitHubie",
         "close": "Zamknij"
       },
       "search": {

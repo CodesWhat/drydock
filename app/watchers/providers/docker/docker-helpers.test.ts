@@ -563,6 +563,31 @@ describe('docker helper extraction module', () => {
     expect(getImageReferenceCandidatesFromPattern('INVALID[')).toEqual(['invalid[']);
   });
 
+  test('logs the pattern it could not parse when falling back to the normalized value', () => {
+    const debugSpy = vi.spyOn(log, 'debug').mockImplementation(() => undefined);
+
+    getImageReferenceCandidatesFromPattern('  Bad[Pattern ');
+
+    expect(debugSpy).toHaveBeenCalledWith(
+      'Invalid imgset image pattern "Bad[Pattern" - using normalized value',
+    );
+    debugSpy.mockRestore();
+  });
+
+  test('logs the lookup url it could not parse when keeping the image defaults', () => {
+    const debugSpy = vi.spyOn(log, 'debug').mockImplementation(() => undefined);
+
+    getImageForRegistryLookup({
+      name: 'library/nginx',
+      registry: { lookupUrl: ' http://[ ', url: 'registry.example.com' },
+    } as any);
+
+    expect(debugSpy).toHaveBeenCalledWith(
+      'Invalid registry lookup URL "http://[" - using image defaults',
+    );
+    debugSpy.mockRestore();
+  });
+
   test('extracts inspect path and semver tag from transformed value', () => {
     const inspect = {
       Config: {

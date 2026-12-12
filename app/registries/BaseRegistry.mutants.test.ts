@@ -573,6 +573,58 @@ describe('tag list cache key for an image with no registry', () => {
   });
 });
 
+describe('credential rejection of a non-Error failure', () => {
+  test('rethrows it untouched even when its message reads like a rejected credential', async () => {
+    const failure = { message: 'token request failed (Request failed with status code 401)' };
+    vi.spyOn(registry, 'authenticateBearerFromAuthUrl').mockRejectedValue(failure);
+
+    await expect(
+      registry.authenticateBearerFromAuthUrlWithPublicFallback(
+        { headers: {}, url: REQUEST_URL },
+        AUTH_URL,
+        'x'.repeat(12),
+      ),
+    ).rejects.toBe(failure);
+  });
+});
+
+describe('bearer challenge fallbacks', () => {
+  const challengeFor = (value: string) =>
+    registry.resolveBearerChallengeOptions({ headers: {}, url: REQUEST_URL }, value, image());
+
+  test('quietly skips a header that is not a Bearer challenge', async () => {
+    const log = { debug: vi.fn(), warn: vi.fn() };
+    registry.log = log;
+
+    await expect(challengeFor('Basic realm="registry"')).resolves.toBeUndefined();
+
+    expect(log.debug).not.toHaveBeenCalled();
+    expect(axios).not.toHaveBeenCalled();
+  });
+
+  test('skips a malformed realm without asking for a token, and logs it', async () => {
+    const log = { debug: vi.fn(), warn: vi.fn() };
+    registry.log = log;
+
+    await expect(challengeFor('Bearer realm="not a url"')).resolves.toBeUndefined();
+
+    expect(axios).not.toHaveBeenCalled();
+    expect(log.debug).toHaveBeenCalledTimes(1);
+    expect(log.debug).toHaveBeenCalledWith(
+      expect.stringContaining('realm URL is malformed ("not a url"), falling back'),
+    );
+  });
+});
+
+describe('matchRegistryHost with a registry url that is not a string', () => {
+  test.each([
+    ['undefined', undefined, 'undefined'],
+    ['a number', 123, '0.0.0.123'],
+  ])('does not match %s against the host it would stringify to', (_label, url, baseHost) => {
+    expect(registry.matchRegistryHost({ registry: { url } }, baseHost)).toBe(false);
+  });
+});
+
 describe('credential rejection status set', () => {
   test('does not treat a single listed status as the default pair', async () => {
     vi.mocked(axios).mockRejectedValue(new Error('Request failed with status code 403'));

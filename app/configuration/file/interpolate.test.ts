@@ -42,6 +42,14 @@ describe('interpolateConfigTree', () => {
     ).toThrow(/registry\.ghcr\.private\.token.*GHCR_TOKEN/s);
   });
 
+  test('the unset variable error spells out the exact reason', () => {
+    expect(() =>
+      interpolateConfigTree({ registry: { ghcr: { private: { token: '${GHCR_TOKEN}' } } } }, {}),
+    ).toThrow(
+      'registry.ghcr.private.token: references environment variable "GHCR_TOKEN", which is not set and has no ":-default" fallback',
+    );
+  });
+
   test('no partial substitution: a value that is not entirely a ${...} reference is left literally as is', () => {
     const result = interpolateConfigTree({ server: { name: 'prefix-${SERVER_NAME}' } }, {});
     expect(result.tree).toStrictEqual({ server: { name: 'prefix-${SERVER_NAME}' } });

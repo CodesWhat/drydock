@@ -95,6 +95,7 @@ describe('tag/family', () => {
       expect(isLocalBaseLookup(local('  '))).toBe(false);
       expect(isLocalBaseLookup(local('library/nginx', false))).toBe(false);
       expect(isLocalBaseLookup({ image: { tag: {} } })).toBe(false);
+      expect(isLocalBaseLookup({ image: { isLocalImage: true, tag: {} } })).toBe(false);
     });
 
     test('lifts the pin gate for a local image with a lookup image only', () => {

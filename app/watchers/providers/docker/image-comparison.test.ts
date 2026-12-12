@@ -1034,6 +1034,9 @@ describe('image-comparison', () => {
     const result = await findNewVersion(container as never, log);
     expect(result.noUpdateReason).toBe('Running by digest — no tag to compare');
     expect(result.tag).toBe('unknown');
+    expect(log.debug).toHaveBeenCalledWith(
+      'Digest-only image — no tag available for version comparison',
+    );
   });
 
   test('digest-only container skips handleDigestWatch when digest.repo is missing', async () => {
@@ -1811,6 +1814,9 @@ describe('image-comparison', () => {
       'Locally-built image (no repository digest) — registry not queried',
     );
     expect(result.tag).toBe('0.3.0-qa');
+    expect(log.debug).toHaveBeenCalledWith(
+      'Locally-built image (no repository digest) — registry not queried',
+    );
   });
 
   test('looks up the declared upstream base for a locally-built image with an explicit lookup label', async () => {

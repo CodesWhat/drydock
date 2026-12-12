@@ -413,6 +413,15 @@ describe('agent API container', () => {
       expect(res.json).toHaveBeenCalledWith({ error: 'Container log download exceeds 16 MiB' });
     });
 
+    test('accepts a buffered response of exactly the download limit', async () => {
+      mockWatcherWith({ logs: vi.fn().mockResolvedValue(Buffer.alloc(16 * 1024 * 1024)) });
+
+      await containerApi.getContainerLogs(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.status).not.toHaveBeenCalledWith(413);
+    });
+
     test('cancels the Docker read when the controller drops the request', async () => {
       const dockerStream = Object.assign(new EventEmitter(), { destroy: vi.fn() });
       const dial = vi.fn((_options, callback) => callback(null, dockerStream));
@@ -496,6 +505,29 @@ describe('agent API container', () => {
       req.params.id = 'c1';
       await containerApi.getContainerEnv(req, res);
       expect(res.status).toHaveBeenCalledWith(500);
+    });
+
+    test('names the container in the missing-watcher error', async () => {
+      storeContainer.getContainer.mockReturnValue({ id: 'c1', name: 'n', watcher: 'local' });
+      registry.getState.mockReturnValue({ watcher: {}, trigger: {} });
+      req.params.id = 'c1';
+      await containerApi.getContainerEnv(req, res);
+      expect(res.json).toHaveBeenCalledWith({ error: 'No watcher found for container c1' });
+    });
+
+    test('returns an empty env when the inspect output has no Config object', async () => {
+      useWatcher(vi.fn().mockResolvedValue({}));
+      await containerApi.getContainerEnv(req, res);
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({ env: [] });
+    });
+
+    test('logs the container id and message when the inspect fails', async () => {
+      useWatcher(vi.fn().mockRejectedValue(new Error('docker down')));
+      await containerApi.getContainerEnv(req, res);
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        'Error fetching container env for c1 (docker down)',
+      );
     });
 
     test('returns the live env parsed from the inspect output', async () => {

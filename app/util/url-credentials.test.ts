@@ -76,6 +76,12 @@ describe('stripUrlCredentials', () => {
     );
   });
 
+  test('keeps the rest of an indented url byte for byte when clearing its userinfo', () => {
+    expect(stripUrlCredentials(' https://user:pass@registry.example')).toBe(
+      'https://registry.example',
+    );
+  });
+
   test('leaves non-http opaque values with an at sign untouched', () => {
     expect(stripUrlCredentials('mailto:ops@example.com')).toBe('mailto:ops@example.com');
   });

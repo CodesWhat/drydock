@@ -29,7 +29,32 @@ function getLineStartOffset(text: string, offset: number) {
 
 function getLineIndentationAtOffset(text: string, offset: number) {
   const lineStart = getLineStartOffset(text, offset);
-  return text.slice(lineStart, offset);
+  // Leading whitespace only: an explicit key (`? name`) puts its `? ` marker
+  // between the line start and the key.
+  return /^[ \t]*/.exec(text.slice(lineStart, offset))![0];
+}
+
+// Read the `?` indicator from the CST rather than the key's own line: the
+// indicator can sit alone on the line above the key scalar.
+function getExplicitKeyIndicatorOffset(mapNode: unknown, keyOffset: number) {
+  const cstItems = (
+    mapNode as {
+      srcToken?: {
+        items: { start: { type: string; offset: number }[]; key?: { offset: number } }[];
+      };
+    }
+  ).srcToken?.items;
+  const item = cstItems?.find((candidate) => candidate.key?.offset === keyOffset);
+  return item?.start.find((token) => token.type === 'explicit-key-ind')?.offset;
+}
+
+function isExplicitKeyAtOffset(mapNode: unknown, text: string, keyOffset: number) {
+  if (getExplicitKeyIndicatorOffset(mapNode, keyOffset) !== undefined) {
+    return true;
+  }
+  // A document parsed without source tokens has no CST; fall back to the key's own line.
+  const lineStart = getLineStartOffset(text, keyOffset);
+  return text.slice(lineStart, keyOffset).trimStart().startsWith('?');
 }
 
 function getServiceChildIndentation(
@@ -41,7 +66,11 @@ function getServiceChildIndentation(
   // Prefer the indentation the file already uses for this service's own keys.
   if (yaml.isMap(serviceValueNode) && serviceValueNode.items.length > 0) {
     const firstChildKey = serviceValueNode.items[0].key as { range: number[] };
-    return getLineIndentationAtOffset(composeFileText, firstChildKey.range[0]);
+    // An own-line `?` indicator carries the indentation, not the key scalar below it.
+    const indicatorOffset =
+      getExplicitKeyIndicatorOffset(serviceValueNode, firstChildKey.range[0]) ??
+      firstChildKey.range[0];
+    return getLineIndentationAtOffset(composeFileText, indicatorOffset);
   }
   // No children to copy: reuse the step between the services key and its entries.
   const servicesPair = getMapPairByKey(composeDoc.contents, 'services');
@@ -132,6 +161,11 @@ function buildComposeServiceImageTextEdit(
   }
 
   const serviceKeyOffset = servicePair.key!.range![0];
+  if (isExplicitKeyAtOffset(servicesNode, composeFileText, serviceKeyOffset)) {
+    throw new Error(
+      `Unable to insert compose image for explicit-key service ${serviceName} without image key`,
+    );
+  }
   const serviceIndentation = getLineIndentationAtOffset(composeFileText, serviceKeyOffset);
   const imageIndentation = getServiceChildIndentation(
     composeFileText,

@@ -56,6 +56,22 @@ export function isGreater(version1: string, version2: string) {
   if (version1Semver === null || version2Semver === null) {
     return false;
   }
+  return semver.gt(version1Semver, version2Semver);
+}
+
+/**
+ * Return true if version1 is semver greater than or equal to version2.
+ * @param version1
+ * @param version2
+ */
+export function isGreaterOrEqual(version1: string, version2: string) {
+  const version1Semver = parse(version1);
+  const version2Semver = parse(version2);
+
+  // No comparison possible
+  if (version1Semver === null || version2Semver === null) {
+    return false;
+  }
   return semver.gte(version1Semver, version2Semver);
 }
 
@@ -168,7 +184,9 @@ export function transform(transformFormula: string, originalTag: string) {
       throw e;
     }
     // Upon error; log & fallback to original tag value
-    log.warn(`Error when applying transform function [${transformFormula}]to tag [${originalTag}]`);
+    log.warn(
+      `Error when applying transform function [${transformFormula}] to tag [${originalTag}]`,
+    );
     log.debug(e);
     return originalTag;
   }
