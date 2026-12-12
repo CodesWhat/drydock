@@ -103,7 +103,8 @@ test("hero shows stable first and links the RC to its migration warning", () => 
   assert.match(hero, /available to test/);
   assert.match(hero, /upgrade-from-json/);
   assert.doesNotMatch(hero, /SITE_CONFIG\.version\}/);
-  assert.match(siteConfig.SITE_CONFIG.version, /rc/);
+  // The RC pill only renders while a candidate is ahead of the stable release.
+  assert.match(hero, /SITE_CONFIG\.version !== SITE_CONFIG\.stableVersion/);
 });
 
 test("homepage comparison swaps Portainer for WUD and takes its cells from the README matrix", () => {
