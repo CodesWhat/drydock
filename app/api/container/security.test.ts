@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import * as configuration from '../../configuration/index.js';
 import { SharedLocalImage } from '../../security/scan.js';
 import {
   _resetContainerScanStateForTesting,
@@ -10,6 +11,29 @@ import {
 } from '../../security/scan-state.js';
 import { createMockResponse } from '../../test/helpers.js';
 import { createDefaultCosignPolicyResolver, createSecurityHandlers } from './security.js';
+
+vi.mock('../../configuration/index.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../configuration/index.js')>();
+  return {
+    ...actual,
+    getCosignTrustPolicyConfiguration: vi.fn(actual.getCosignTrustPolicyConfiguration),
+  };
+});
+
+// The default resolver reads DD_SECURITY_COSIGN_* through the configuration module,
+// so pin the default policy instead of inheriting whatever the environment sets.
+beforeEach(() => {
+  vi.mocked(configuration.getCosignTrustPolicyConfiguration).mockReturnValue({
+    identityRegexp: '',
+    issuerRegexp: '',
+    unconfigured: 'verify',
+    keysDir: '',
+  });
+});
+
+afterEach(() => {
+  vi.mocked(configuration.getCosignTrustPolicyConfiguration).mockReset();
+});
 
 const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
