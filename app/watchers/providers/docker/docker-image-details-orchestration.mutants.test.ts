@@ -566,6 +566,18 @@ describe('image fields refreshed for a stored container', () => {
     expect(result?.sourceRepo).toBeUndefined();
   });
 
+  test('refreshes a stored image that has neither a registry nor a tag without failing', async () => {
+    const { result } = await refresh({
+      stored: createStored({
+        image: { ...createStored().image, registry: undefined, tag: undefined },
+      }),
+      requireImageDetails: true,
+      image: { Id: 'image-old', RepoDigests: ['ghcr.io/acme/service@sha256:old'] },
+    });
+
+    expect(result?.image.digest.repoDigests).toEqual(['sha256:old']);
+  });
+
   test('swallows an image inspect failure unless image details are required', async () => {
     const stored = createStored();
 

@@ -250,6 +250,21 @@ test('init should default url/authurl when configuration is undefined', async ()
   });
 });
 
+test('init should keep an object configuration instead of resetting it to defaults', async () => {
+  const mauCustom = new Mau();
+  mauCustom.configuration = {
+    url: 'https://dock.example.test',
+    authurl: 'https://auth.example.test',
+    token: TEST_TOKEN,
+  };
+  await mauCustom.init();
+  expect(mauCustom.configuration).toStrictEqual({
+    url: 'https://dock.example.test',
+    authurl: 'https://auth.example.test',
+    token: TEST_TOKEN,
+  });
+});
+
 test('init should convert string configuration to object defaults', async () => {
   const mauString = new Mau();
   mauString.configuration = 'legacy-string-config';

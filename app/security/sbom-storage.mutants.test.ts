@@ -745,4 +745,42 @@ describe('SBOM storage mutation pins', () => {
       }
     });
   });
+
+  describe('directory sync handle', () => {
+    test('closes the directory handle after syncing it, and when the sync fails', async () => {
+      const storage = createSbomStorage({ rootDir });
+      const directoryHandles: Array<{
+        sync: ReturnType<typeof vi.fn>;
+        close: ReturnType<typeof vi.fn>;
+      }> = [];
+      let failSync = false;
+      vi.spyOn(fs.promises, 'open').mockImplementation(async (target, flags, mode) => {
+        if (flags === fs.constants.O_RDONLY) {
+          const fake = {
+            sync: vi.fn(async () => {
+              if (failSync) {
+                throw errnoError('EINVAL');
+              }
+            }),
+            close: vi.fn(async () => undefined),
+          };
+          directoryHandles.push(fake);
+          return fake as never;
+        }
+        return realOpen(target, flags as never, mode);
+      });
+
+      await storage.writeDocument(writeInput({ n: 1 }));
+      failSync = true;
+      await expect(storage.writeDocument(writeInput({ n: 2 }))).resolves.toMatchObject({
+        bytes: expect.any(Number),
+      });
+
+      expect(directoryHandles.length).toBeGreaterThanOrEqual(2);
+      for (const handle of directoryHandles) {
+        expect(handle.sync).toHaveBeenCalledTimes(1);
+        expect(handle.close).toHaveBeenCalledTimes(1);
+      }
+    });
+  });
 });

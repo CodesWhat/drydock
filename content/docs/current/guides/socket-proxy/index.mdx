@@ -1,0 +1,277 @@
+---
+title: "Running Behind a Socket Proxy"
+description: "Put sockguard or Tecnativa docker-socket-proxy in front of the Docker socket: the Drydock sockguard config, read-only versus update access, migrating from Tecnativa, and the startup warning."
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+A socket proxy sits between Drydock and the Docker daemon and only lets through the API calls you allow. Drydock then connects to the proxy over HTTP, so the container never mounts the Docker socket itself. [sockguard](https://github.com/CodesWhat/sockguard) is the recommended proxy. It's default-deny, matches on method and path, and ships presets written for Drydock. Tecnativa [docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy) works too, and the [migration section](#migrate-from-tecnativa) below maps its flags to sockguard rules.
+
+This page covers the setup, which API calls each feature needs, and the startup warning. The comparison with TLS, rootless and direct mounts is in [Docker Socket Security](/docs/configuration/watchers#docker-socket-security).
+
+## The startup warning
+
+When a watcher connects to a local Unix socket (the default `/var/run/docker.sock`, or any `DD_WATCHER_{name}_SOCKET` path), Drydock logs one warning for that watcher at startup:
+
+```text
+Watcher 'local' connects straight to the Docker socket (/var/run/docker.sock), which gives Drydock full control of the Docker daemon. Put a socket proxy such as sockguard in front of it and point the watcher at the proxy host. See https://getdrydock.com/docs/guides/socket-proxy. To silence this warning, set DD_WATCHER_LOCAL_PROXYWARNING=false.
+```
+
+Watchers that use `DD_WATCHER_{name}_HOST` (plain HTTP, HTTPS or SSH) never warn. A watcher owned by a remote agent doesn't warn on the controller either, because the controller isn't touching that socket. The agent process warns about its own socket the same way a controller does. To silence the warning for a watcher, set `PROXYWARNING` to `false`:
+
+```yaml
+environment:
+  - DD_WATCHER_LOCAL_PROXYWARNING=false
+```
+
+Do this when the socket you mount is already a filtered one, for example a sockguard listener bind-mounted into the container. Drydock can't tell a proxy socket from the real one by looking at the path.
+
+## Set up sockguard
+
+Run sockguard next to Drydock and point the watcher at it:
+
+```yaml
+services:
+  sockguard:
+    image: codeswhat/sockguard
+    group_add:
+      - "${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./sockguard.yaml:/etc/sockguard/sockguard.yaml:ro
+    environment:
+      - SOCKGUARD_LISTEN_ADDRESS=:2375
+      - SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true
+      - SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true
+    restart: unless-stopped
+
+  drydock:
+    image: codeswhat/drydock:1.9.0-rc.11
+    depends_on:
+      - sockguard
+    environment:
+      - DD_WATCHER_LOCAL_HOST=sockguard
+      - DD_WATCHER_LOCAL_PORT=2375
+    ports:
+      - 3000:3000
+```
+
+Don't publish port `2375`. Drydock reaches sockguard over the private Compose network by service name, and the plain TCP settings above are only safe there. `DOCKER_SOCK_GID` is the group ID of `/var/run/docker.sock` on the host, so sockguard can read it without running as root.
+
+Here's the `sockguard.yaml` for Drydock. It covers watching and updating containers, and it's the same rule set as the `drydock.yaml` preset in the sockguard repo, trimmed to the calls Drydock makes. If your sockguard release ships a newer `drydock.yaml`, prefer that one.
+
+```yaml title="sockguard.yaml"
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+# Drydock recreates a container from its own inspect output, so the
+# response redactions have to stay off or the recreate loses its env,
+# binds and network settings.
+response:
+  redact_mount_paths: false
+  redact_container_env: false
+  redact_network_topology: false
+
+request_body:
+  container_remove:
+    allow_force: true
+  container_create:
+    # Host paths of containers Drydock will recreate that bind-mount host
+    # directories. Empty denies every bind-mounted workload.
+    allowed_bind_mounts: []
+    # Recreates replay the daemon's explicit runtime, usually runc.
+    allowed_runtimes:
+      - runc
+  image_pull:
+    allow_all_registries: true
+
+rules:
+  # Health and metadata
+  - match: { method: GET, path: "/_ping" }
+    action: allow
+  - match: { method: HEAD, path: "/_ping" }
+    action: allow
+  - match: { method: GET, path: "/version" }
+    action: allow
+  - match: { method: GET, path: "/info" }
+    action: allow
+  - match: { method: GET, path: "/events" }
+    action: allow
+
+  # Reads: watching, inspecting, container stats
+  - match: { method: GET, path: "/containers/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/json" }
+    action: allow
+  - match: { method: GET, path: "/containers/*/stats" }
+    action: allow
+  - match: { method: GET, path: "/images/json" }
+    action: allow
+  - match: { method: GET, path: "/images/**/json" }
+    action: allow
+  - match: { method: GET, path: "/networks" }
+    action: allow
+  - match: { method: GET, path: "/networks/*" }
+    action: allow
+  - match: { method: GET, path: "/services" }
+    action: allow
+  - match: { method: GET, path: "/services/*" }
+    action: allow
+
+  # Updates: pull, recreate, switch over, clean up
+  - match: { method: POST, path: "/images/create" }
+    action: allow
+  - match: { method: POST, path: "/containers/create" }
+    action: allow
+  - match: { method: POST, path: "/containers/*/start" }
+    action: allow
+  - match: { method: POST, path: "/containers/*/stop" }
+    action: allow
+  - match: { method: POST, path: "/containers/*/restart" }
+    action: allow
+  - match: { method: POST, path: "/containers/*/kill" }
+    action: allow
+  - match: { method: POST, path: "/containers/*/rename" }
+    action: allow
+  - match: { method: POST, path: "/containers/*/wait" }
+    action: allow
+  - match: { method: DELETE, path: "/containers/*" }
+    action: allow
+  - match: { method: DELETE, path: "/images/**" }
+    action: allow
+  - match: { method: POST, path: "/networks/*/connect" }
+    action: allow
+
+  # Everything else
+  - match: { method: "*", path: "/**" }
+    action: deny
+    reason: "not allowed by drydock preset"
+```
+
+<Callout type="info">
+sockguard denies endpoint configs that pin a static IP or MAC address unless its policy allows them, so macvlan and static-IP containers need `request_body.network` set before Drydock can recreate them. The sockguard [drydock preset](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock.yaml) comments cover each option.
+</Callout>
+
+## Read-only versus updates
+
+Which calls Drydock makes depends on what you turn on. The rules in the config above split into two groups, and you can drop the second one when you only want to watch.
+
+**Watching (read-only).** These are all `GET`, so a config with only these rules can't change anything on the host:
+
+| Call | Used for |
+| --- | --- |
+| `GET /containers/json` | List containers |
+| `GET /containers/{id}/json` | Inspect a container and its labels |
+| `GET /containers/{id}/stats` | Live container stats in the UI |
+| `GET /images/json` | List images |
+| `GET /images/{name}/json` | Inspect image tags, digests and architecture |
+| `GET /events` | Stream container lifecycle events |
+| `GET /networks` | List networks, which cleanup policies read |
+| `GET /services/{id}` | Read Swarm service labels |
+| `GET /info` | Daemon hostname for notifications |
+| `GET /version` | Daemon API version |
+
+**Updating.** These need a [Docker trigger](/docs/configuration/triggers/docker) and let Drydock change the host, so keep them only when you want updates or start/stop/restart actions from Drydock:
+
+| Call | Used for |
+| --- | --- |
+| `POST /images/create` | Pull the new image |
+| `POST /containers/create` | Create the replacement container |
+| `POST /containers/{id}/start` | Start it |
+| `POST /containers/{id}/stop` | Stop the old one |
+| `POST /containers/{id}/restart` | Restart a container or a dependent |
+| `POST /containers/{id}/kill` | Force a stuck container down |
+| `POST /containers/{id}/rename` | Swap names during the switch over |
+| `POST /containers/{id}/wait` | Wait for a container to finish stopping |
+| `DELETE /containers/{id}` | Remove the old container |
+| `DELETE /images/{name}` | Remove the old image when pruning is on |
+| `POST /networks/{id}/connect` | Attach extra networks to the replacement |
+
+For a watch-only deployment, delete the update rules and the `request_body` section. Leave the final deny rule in place. Drydock still scans and notifies, and trying to update fails with a clear denial from the proxy.
+
+### Optional add-ons
+
+These calls are denied by the config above. Add a block only when you use the feature.
+
+**Cleanup policies.** The [cleanup](/docs/configuration/cleanup) feature reads disk usage and prunes. Put these rules above the final deny rule:
+
+| Call | Used for |
+| --- | --- |
+| `GET /system/df` | Disk usage and unused volumes |
+| `POST /networks/prune` | Prune unused networks |
+| `POST /build/prune` | Prune the build cache |
+| `POST /images/prune` | Prune dangling images from the API |
+| `DELETE /volumes/{id}` | Remove an unused volume |
+
+```yaml title="sockguard-cleanup.yaml"
+rules:
+  - match: { method: GET, path: "/system/df" }
+    action: allow
+  - match: { method: POST, path: "/networks/prune" }
+    action: allow
+  - match: { method: POST, path: "/build/prune" }
+    action: allow
+  - match: { method: POST, path: "/images/prune" }
+    action: allow
+  - match: { method: GET, path: "/volumes/*" }
+    action: allow
+  - match: { method: DELETE, path: "/volumes/*" }
+    action: allow
+```
+
+**Self-update and post-start hooks.** Updating Drydock itself, and running a Compose `post_start` hook, create an exec inside a container. Drydock uses these calls:
+
+| Call | Used for |
+| --- | --- |
+| `POST /containers/{id}/exec` | Create the exec |
+| `POST /exec/{id}/start` | Run it |
+| `GET /exec/{id}/json` | Read the exit code |
+
+Don't allow exec with a blanket rule. Use sockguard's [`drydock-with-selfupdate.yaml`](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock-with-selfupdate.yaml) preset instead, which pins the exec to the exact finalize command and its environment. Compose stacks need networks and volumes created too, which [`drydock-with-compose.yaml`](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock-with-compose.yaml) covers.
+
+**Security scanner workers.** Scanning with the Docker backend creates short-lived worker containers and moves files in and out of them, which needs `GET /containers/{id}/logs`, `POST /containers/{id}/attach` and `PUT /containers/{id}/archive` on top of the update calls. Point `DD_SECURITY_DOCKER_HOST` at a separate sockguard instance with its own config rather than widening the one that serves your watcher.
+
+## Migrate from Tecnativa
+
+Tecnativa grants whole API sections with environment flags. sockguard lists method and path pairs, so the rules are more specific than the flags they replace. This is how the flags from the [Tecnativa config](/docs/configuration/watchers#option-1-socket-proxy-recommended) map over:
+
+| Tecnativa flag | What it opens | sockguard rules |
+| --- | --- | --- |
+| `CONTAINERS=1` | Every `GET` under `/containers` | `GET /containers/json`, `GET /containers/*/json`, `GET /containers/*/stats` |
+| `IMAGES=1` | Every `GET` under `/images` | `GET /images/json`, `GET /images/**/json` |
+| `EVENTS=1` | `/events` (on by default) | `GET /events` |
+| `SERVICES=1` | Swarm service reads | `GET /services`, `GET /services/*` |
+| `INFO=1` | `/info` | `GET /info` |
+| `NETWORKS=1` | Every `GET` under `/networks` | `GET /networks`, `GET /networks/*` |
+| `PING=1`, `VERSION=1` | `/_ping`, `/version` (on by default) | `GET /_ping`, `HEAD /_ping`, `GET /version` |
+| `POST=1` | Every non-`GET` method on the sections above | The `POST` and `DELETE` rules in the update group |
+
+`POST=1` is the broad one. With `CONTAINERS=1` it also allows create and rename on every container, and Tecnativa only has a few per-action flags (`ALLOW_START`, `ALLOW_STOP`, `ALLOW_RESTARTS`) beside it. The update rules above allow only the calls Drydock makes, and `request_body` also inspects what a create or pull is asking for.
+
+To switch over:
+
+1. Add the sockguard service and `sockguard.yaml` from above next to the existing proxy. Keep the proxy running while you test.
+2. Start sockguard and make sure it stays up. A bad config makes it exit with the validation error in its log.
+3. Change `DD_WATCHER_{name}_HOST` to the sockguard service name. The port stays `2375`.
+4. Restart Drydock and open the watcher in the UI. A watcher that lists containers and shows the daemon hostname in notifications is reading through the proxy correctly.
+5. Run one update on a test container. A `403` from the proxy names the denied method and path in its access log, so add that rule and try again.
+6. Remove the Tecnativa service.
+
+<Callout type="warn">
+If you were relying on `INFO=1` for the daemon hostname, keep `GET /info` allowed. Without it, notifications fall back to the container's short ID unless you set `DD_SERVER_NAME`.
+</Callout>
+
+Updating the proxy container itself through Drydock severs its own connection mid-update. See [infrastructure container (socket proxy)](/docs/configuration/triggers/docker#infrastructure-container-socket-proxy) for the setup that avoids it.
+
+## Check what the proxy blocks
+
+sockguard writes an access log line for every denied request. If an update rolls back or a view comes up empty after you switch, search the proxy log for `deny` and compare the method and path against the tables above. Drydock's own test suite pins this list against the config on this page, so a Drydock release that makes a new Docker API call updates the page in the same change.

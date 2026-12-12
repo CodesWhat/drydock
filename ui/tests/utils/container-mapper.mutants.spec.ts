@@ -798,4 +798,82 @@ describe('container-mapper mutation pins', () => {
       ).toBe('my-container');
     });
   });
+
+  describe('object guards reject callable look-alikes', () => {
+    const callableWith = (props: Record<string, unknown>) => Object.assign(() => undefined, props);
+
+    it('ignores a callable update policy', () => {
+      const mapped = mapApiContainer(
+        makeApiContainer({
+          updateKind: { kind: 'tag', remoteValue: '1.26' },
+          updatePolicy: callableWith({ snoozeUntil: '2999-01-01T00:00:00.000Z' }),
+        }),
+      );
+      expect(mapped.updatePolicyState).toBeUndefined();
+    });
+
+    it('ignores null and callable update insight and candidates', () => {
+      const mapped = mapApiContainer(
+        makeApiContainer({
+          result: {
+            updateInsight: callableWith({ tag: '1.26', kind: 'minor' }),
+            updateCandidates: callableWith({ patch: { tag: '1.25.1' } }),
+          },
+        }),
+      );
+      expect(mapped.updateInsight).toBeUndefined();
+      expect(mapped.updateCandidates).toBeUndefined();
+    });
+
+    it('drops callable runtime env entries', () => {
+      const mapped = mapApiContainer(
+        makeApiContainer({
+          details: {
+            env: [callableWith({ key: 'A', value: '1' }), { key: 'B', value: '2' }],
+          },
+        }),
+      );
+      expect(mapped.details.env).toEqual([{ key: 'B', value: '2' }]);
+    });
+
+    it('rejects callable release notes', () => {
+      expect(
+        normalizeReleaseNotes(
+          callableWith({
+            title: 'T',
+            body: 'B',
+            url: 'https://example.com/r',
+            publishedAt: '2026-01-01T00:00:00.000Z',
+            provider: 'github',
+          }) as any,
+        ),
+      ).toBeNull();
+    });
+
+    it('ignores callable eligibility, blockers, update mode and action policy', () => {
+      expect(
+        mapApiContainer(
+          makeApiContainer({
+            updateEligibility: callableWith({
+              eligible: true,
+              evaluatedAt: '2026-08-20T00:00:00.000Z',
+            }),
+          }),
+        ).updateEligibility,
+      ).toBeUndefined();
+
+      const mapped = mapApiContainer(
+        makeApiContainer({
+          updateEligibility: eligibilityWith({
+            blockers: [callableWith({ reason: 'snoozed', message: 'Snoozed' }), null],
+            updateMode: callableWith({ value: 'auto', source: 'global' }),
+            actionPolicy: callableWith({ state: 'auto' }),
+          }),
+        }),
+      );
+      expect(mapped.updateEligibility?.blockers).toEqual([]);
+      expect(mapped.updateEligibility?.updateMode).toBeUndefined();
+      expect(mapped.updateEligibility?.actionPolicy).toBeUndefined();
+    });
+  });
 });

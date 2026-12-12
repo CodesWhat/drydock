@@ -58,6 +58,16 @@ vi.mock('express', () => ({
   default: { Router: vi.fn(() => mockRouter) },
 }));
 
+vi.mock('../updates/update-locks.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../updates/update-locks.js')>();
+  return { ...actual, withContainerUpdateLocks: vi.fn(actual.withContainerUpdateLocks) };
+});
+
+vi.mock('./audit-events.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./audit-events.js')>();
+  return { ...actual, recordAuditEvent: vi.fn(actual.recordAuditEvent) };
+});
+
 vi.mock('nocache', () => ({ default: vi.fn(() => 'nocache-middleware') }));
 
 vi.mock('../store/container', () => ({
@@ -94,7 +104,8 @@ vi.mock('../log', () => ({
 }));
 
 import { registerRollbackMonitor } from '../triggers/providers/docker/rollback-monitor-registry.js';
-import { withContainerUpdateLocks } from '../updates/update-locks.js';
+import { buildContainerLockKey, withContainerUpdateLocks } from '../updates/update-locks.js';
+import { recordAuditEvent } from './audit-events.js';
 import * as backupRouter from './backup.js';
 
 function getHandler(method, path) {
@@ -2194,6 +2205,171 @@ describe('Backup Router', () => {
       expect(newContainerHandle.remove).toHaveBeenCalledWith({ force: true });
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({ error: 'Unable to complete container action' });
+    });
+  });
+
+  describe('rollback edge handling', () => {
+    const container = {
+      id: 'c1',
+      name: 'nginx-edge',
+      watcher: 'local',
+      image: { registry: { name: 'hub' }, tag: { value: '2.0.0' } },
+    };
+    const edgeBackup = {
+      id: 'b1',
+      containerId: 'c1',
+      containerName: 'nginx-edge',
+      containerIdentityKey: '::local::nginx-edge',
+      imageName: 'library/nginx',
+      imageTag: '1.24',
+      imageDigest: `sha256:${'a'.repeat(64)}`,
+    };
+
+    function setup(overrides = {}, registryOverrides = {}) {
+      mockGetContainer.mockReturnValue(container);
+      mockGetBackupsByName.mockReturnValue([edgeBackup]);
+      mockGetBackup.mockReturnValue(edgeBackup);
+      const trigger = {
+        type: 'docker',
+        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        pullImage: vi.fn().mockResolvedValue(undefined),
+        getCurrentContainer: vi.fn().mockResolvedValue({}),
+        inspectContainer: vi.fn().mockResolvedValue({ Id: 'old-id', State: { Running: true } }),
+        stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
+        recreateContainer: vi.fn().mockResolvedValue(undefined),
+        recreateSharedNamespaceDependents: vi.fn().mockResolvedValue([]),
+        ...overrides,
+      };
+      mockGetState.mockReturnValue({
+        trigger: { 'docker.default': trigger },
+        registry: { hub: { getAuthPull: vi.fn().mockResolvedValue({}), ...registryOverrides } },
+      });
+      return trigger;
+    }
+
+    test('does not treat a non-string trigger name as a Portainer origin', async () => {
+      setup();
+      mockGetBackupsByName.mockReturnValue([
+        { ...edgeBackup, triggerName: { toString: () => 'portainer.default' } },
+      ]);
+      const res = createMockResponse();
+      await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    test('lists every backup when the container image carries no registry', () => {
+      mockGetContainer.mockReturnValue({ id: 'c1', name: 'nginx-edge', image: {} });
+      mockGetBackupsByName.mockReturnValue([edgeBackup]);
+      const res = createMockResponse();
+      getHandler('get', '/:id/backups')(createMockRequest({ params: { id: 'c1' } }), res);
+
+      expect(res.json).toHaveBeenCalledWith({ data: [edgeBackup], total: 1 });
+    });
+
+    test.each([
+      ['no registry state', undefined],
+      ['a registry state without registries', {}],
+    ])('lists every backup when there is %s', (_label, state) => {
+      mockGetContainer.mockReturnValue(container);
+      mockGetBackupsByName.mockReturnValue([edgeBackup]);
+      mockGetState.mockReturnValue(state);
+      const res = createMockResponse();
+      getHandler('get', '/:id/backups')(createMockRequest({ params: { id: 'c1' } }), res);
+
+      expect(res.json).toHaveBeenCalledWith({ data: [edgeBackup], total: 1 });
+    });
+
+    test('accepts an explicit backupId when the registry cannot name the image', async () => {
+      const trigger = setup();
+      const res = createMockResponse();
+      await getHandler('post', '/:id/rollback')(
+        createMockRequest({ params: { id: 'c1' }, body: { backupId: 'b1' } }),
+        res,
+      );
+
+      expect(trigger.pullImage).toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({
+        message: 'Container rolled back successfully',
+        backup: edgeBackup,
+      });
+    });
+
+    test('looks the current container up by name', async () => {
+      const trigger = setup();
+      await getHandler('post', '/:id/rollback')(
+        createMockRequest({ params: { id: 'c1' } }),
+        createMockResponse(),
+      );
+
+      expect(trigger.getCurrentContainer).toHaveBeenCalledWith({}, { id: 'nginx-edge' });
+    });
+
+    test('records the manual-rollback reason on the rollback operation', async () => {
+      setup();
+      await getHandler('post', '/:id/rollback')(
+        createMockRequest({ params: { id: 'c1' } }),
+        createMockResponse(),
+      );
+
+      expect(mockInsertOperation).toHaveBeenCalledWith(
+        expect.objectContaining({ rollbackReason: 'manual-rollback' }),
+      );
+    });
+
+    test('takes the default container lock when the trigger names no lock keys', async () => {
+      const trigger = setup();
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const update = withContainerUpdateLocks([buildContainerLockKey(container)], () => held);
+
+      const res = createMockResponse();
+      const rollback = getHandler('post', '/:id/rollback')(
+        createMockRequest({ params: { id: 'c1' } }),
+        res,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+
+      release();
+      await update;
+      await rollback;
+      expect(trigger.stopAndRemoveContainer).toHaveBeenCalledTimes(1);
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    test('bypasses the global update cap while rolling back', async () => {
+      setup();
+      vi.mocked(withContainerUpdateLocks).mockClear();
+      await getHandler('post', '/:id/rollback')(
+        createMockRequest({ params: { id: 'c1' } }),
+        createMockResponse(),
+      );
+
+      expect(withContainerUpdateLocks).toHaveBeenCalledWith(
+        [buildContainerLockKey(container)],
+        expect.any(Function),
+        { bypassGlobalCap: true },
+      );
+    });
+
+    test('audits a failed rollback with the rollback action', async () => {
+      setup({ pullImage: vi.fn().mockRejectedValue(new Error('Pull failed')) });
+      await getHandler('post', '/:id/rollback')(
+        createMockRequest({ params: { id: 'c1' } }),
+        createMockResponse(),
+      );
+
+      expect(recordAuditEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'rollback',
+          status: 'error',
+          details: 'Pull failed',
+        }),
+      );
     });
   });
 });

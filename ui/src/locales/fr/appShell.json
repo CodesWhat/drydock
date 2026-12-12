@@ -12,6 +12,13 @@
     "toast": {
       "dismiss": "Ignorer"
     },
+    "starNudge": {
+      "title": "Vous aimez Drydock ?",
+      "body": "Une étoile sur GitHub aide d'autres personnes à le découvrir.",
+      "star": "Mettre une étoile sur GitHub",
+      "notNow": "Pas maintenant",
+      "dismiss": "Ignorer"
+    },
     "logViewer": {
       "toolbar": {
         "resume": "Reprendre",
@@ -111,6 +118,7 @@
         "documentation": "Documentation",
         "github": "GitHub",
         "changelog": "Journal de modifications",
+        "starPrompt": "Vous aimez Drydock ? Mettez-lui une étoile sur GitHub",
         "close": "Fermer"
       },
       "search": {

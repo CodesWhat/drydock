@@ -239,3 +239,34 @@ describe('Settings Router', () => {
     expect(res.setHeader).not.toHaveBeenCalledWith('Sunset', deprecatedPutSunset);
   });
 });
+
+describe('Settings Router edge handling', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function patchHandler() {
+    settingsRouter.init();
+    return mockRouter.patch.mock.calls.find((call) => call[0] === '/')[1];
+  }
+
+  test('strips unknown fields from a settings update', () => {
+    const res = createMockResponse();
+
+    patchHandler()({ body: { internetlessMode: true, unexpected: 'x' } }, res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockUpdateSettings).toHaveBeenCalledWith({ internetlessMode: true });
+  });
+
+  test('audits every updated field, comma separated', () => {
+    patchHandler()({ body: { internetlessMode: true, updateMode: 'auto' } }, createMockResponse());
+
+    expect(mockRecordAuditEvent).toHaveBeenCalledWith({
+      action: 'settings-updated',
+      status: 'success',
+      containerName: 'settings',
+      details: 'fields=internetlessMode,updateMode',
+    });
+  });
+});

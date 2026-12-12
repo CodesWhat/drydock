@@ -957,6 +957,25 @@ describe('Container Router', () => {
       });
     });
 
+    test('should trim whitespace around container identity keys', () => {
+      auditStore.getRecentEntries.mockReturnValue([
+        {
+          containerName: 'api',
+          containerIdentityKey: '  edge-a::docker-prod::api \n',
+          action: 'update-failed',
+        },
+      ]);
+
+      const handler = getHandler('get', '/recent-status');
+      const res = createResponse();
+      handler({ query: {} }, res);
+
+      expect(res.json).toHaveBeenCalledWith({
+        statuses: { api: 'failed' },
+        statusesByIdentity: { 'edge-a::docker-prod::api': 'failed' },
+      });
+    });
+
     test('should return empty statuses when recent entries is not an array', () => {
       auditStore.getRecentEntries.mockReturnValue(undefined);
 

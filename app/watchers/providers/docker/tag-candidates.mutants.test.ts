@@ -155,6 +155,39 @@ describe('release maturity lookup candidates', () => {
     expect(candidates.map((candidate) => candidate.tag)).toEqual(['1.9.9', '1.5.0']);
   });
 
+  test('a running tag with no numeric shape offers every release, newest first', () => {
+    const container = createContainerForTag('latest');
+
+    const candidates = getReleaseMaturityLookupCandidates(
+      container,
+      ['1.2.3', '1.3.0', '2.0.0'],
+      createLog(),
+    );
+
+    expect(candidates.map((candidate) => candidate.tag)).toEqual(['2.0.0', '1.3.0', '1.2.3']);
+  });
+
+  test('a zero-padded month is accepted for a CalVer running tag', () => {
+    const container = createContainerForTag('2025.2.1');
+
+    const candidates = getReleaseMaturityLookupCandidates(
+      container,
+      ['2025.03.1', '2025.2.2'],
+      createLog(),
+    );
+
+    expect(candidates.map((candidate) => candidate.tag)).toEqual(['2025.03.1', '2025.2.2']);
+  });
+
+  test('a variant suffix matches whatever its letter case', () => {
+    const container = createContainerForTag('1.2.3-Alpine');
+
+    const result = getTagCandidates(container, ['1.2.4-alpine', '1.2.5-ALPINE'], createLog());
+
+    expect(result.tags).toContain('1.2.4-alpine');
+    expect(result.tags).toContain('1.2.5-ALPINE');
+  });
+
   test('does not treat the bare release of a prerelease pin as the same family', () => {
     const container = createContainerForTag('1.5.2-rc.1');
 

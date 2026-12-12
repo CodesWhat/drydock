@@ -1,0 +1,155 @@
+name: "Podman: API smoke"
+
+# Roadmap 10.4. Runs drydock's real Docker client code (watcher client setup and
+# label mapping, trigger pull/create/start/stop/remove, stats collector, log
+# reader) against a live Podman Docker-compatible API socket.
+#
+# Its own workflow, not a ci-verify job: the Podman version is whatever the
+# runner image ships, so an image rotation can turn this red for reasons that
+# have nothing to do with the PR. Kept out of ci-verify's check suite, which
+# release-cut waits on.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, 'dev/**']
+    # Only the code the smoke spec drives, plus this workflow and the spec.
+    paths:
+      - 'app/watchers/providers/docker/**'
+      - 'app/triggers/providers/docker/**'
+      - 'app/stats/**'
+      - 'app/api/container/logs.ts'
+      - 'app/agent/portwing-request-timeout.ts'
+      - 'app/package.json'
+      - 'app/package-lock.json'
+      - '.github/workflows/podman-smoke.yml'
+  schedule:
+    # Weekly, so a runner-image Podman bump is caught without waiting for a PR.
+    - cron: '15 7 * * 3'  # Wednesday 07:15 UTC
+
+concurrency:
+  # Full ref, not the head branch name: fork branch names collide, and a
+  # collision would cancel an unrelated run.
+  group: podman-smoke-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  # Same npm fetch tuning as ci-verify.yml (stalled registry fetches).
+  NPM_CONFIG_FETCH_TIMEOUT: "60000"
+  NPM_CONFIG_FETCH_RETRIES: "5"
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
+
+jobs:
+  podman-smoke:
+    name: "Podman: API smoke"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    continue-on-error: false
+    permissions:
+      contents: read
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          # Audit, not block: an image pull reaches registry and blob-CDN hosts
+          # that are not worth freezing into an allow-list. The rootful Podman
+          # service below needs sudo, so disable-sudo stays off.
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: true
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: app
+
+      - name: Record Podman version
+        # Podman comes preinstalled on the ubuntu-24.04 image (4.9.3 as of image
+        # 20261129). Upstream publishes no Linux server binaries and Ubuntu 24.04
+        # packages stop at 4.9, so the job tests what the image ships and prints
+        # it here and in the run summary.
+        run: |
+          set -euo pipefail
+          podman --version
+          podman version
+          {
+            echo "### Podman under test"
+            echo
+            echo '```'
+            podman version
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Start Podman API service
+        # Rootful Podman API socket. Rootless needs a systemd user session for
+        # cgroup access, which a hosted runner doesn't have, and stats would not
+        # report without it. The socket lives in a directory the runner user
+        # owns: /run/podman is root-only, so the test process (runner user)
+        # could not traverse it (EACCES).
+        run: |
+          set -euo pipefail
+          socket_dir="${RUNNER_TEMP}/podman"
+          socket="${socket_dir}/podman.sock"
+          mkdir -p "${socket_dir}"
+          {
+            echo "PODMAN_SOCKET=${socket}"
+            echo "DD_TEST_PODMAN_SOCKET=${socket}"
+            echo "DOCKER_HOST=unix://${socket}"
+          } >> "${GITHUB_ENV}"
+          nohup sudo podman system service --time=0 "unix://${socket}" \
+            > "${RUNNER_TEMP}/podman-service.log" 2>&1 &
+          # The test process runs as the runner user, not root, so wait on the
+          # socket and check it as that user. No sudo here: a permission
+          # problem has to fail this step, not the tests.
+          ready=0
+          for _ in $(seq 1 30); do
+            if [ -S "${socket}" ]; then
+              # Created by the root service; open it up before probing.
+              sudo chmod 666 "${socket}"
+              if curl --silent --fail --unix-socket "${socket}" http://localhost/_ping > /dev/null; then
+                ready=1
+                break
+              fi
+            fi
+            sleep 1
+          done
+          if [ "${ready}" -ne 1 ]; then
+            echo "::error::Podman socket ${socket} not reachable as $(id -un)"
+            ls -ld "${socket_dir}" "${socket}" || true
+            tail -n 50 "${RUNNER_TEMP}/podman-service.log" || true
+            exit 1
+          fi
+          curl --silent --fail --unix-socket "${socket}" http://localhost/_ping
+          echo
+
+      - name: Run Podman smoke spec
+        # PODMAN_SOCKET, DD_TEST_PODMAN_SOCKET and DOCKER_HOST come from
+        # $GITHUB_ENV (set above), since runner.temp is not usable in env.
+        run: npx vitest run --reporter=verbose watchers/providers/docker/podman-smoke.integration.test.ts
+        working-directory: app
+
+      - name: Show Podman service log
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f "${RUNNER_TEMP}/podman-service.log" ]; then
+            tail -n 100 "${RUNNER_TEMP}/podman-service.log"
+          fi
+          sudo podman ps --all || true
+
+      - name: Remove test containers
+        if: always()
+        run: sudo podman rm --force --all || true

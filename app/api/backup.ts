@@ -245,7 +245,7 @@ async function rollbackContainer(req: Request, res: Response) {
         // Recorded like an update so container state alerts hold off while the
         // container is stopped and recreated on purpose.
         operationId = startRollbackOperation(container, {
-          fromVersion: container.image?.tag?.value,
+          fromVersion: container.image.tag?.value,
           toVersion: latestBackup.imageTag,
           triggerName: trigger.getId?.(),
           reason: 'manual-rollback',
@@ -291,14 +291,14 @@ async function rollbackContainer(req: Request, res: Response) {
     // as an in-update rollback does. The container being rolled back is the
     // one running that candidate.
     recordUpdateRollback(container, {
-      targetDigest: getRollbackCandidateTarget(container, container.image?.tag?.value),
+      targetDigest: getRollbackCandidateTarget(container, container.image.tag?.value),
       reason: 'manual-rollback',
     });
 
     recordAuditEvent({
       action: 'rollback',
       container,
-      fromVersion: container.image?.tag?.value,
+      fromVersion: container.image.tag?.value,
       toVersion: latestBackup.imageTag,
       status: 'success',
     });

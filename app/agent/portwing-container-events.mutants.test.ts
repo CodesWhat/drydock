@@ -127,6 +127,21 @@ describe('PortwingStateAlerts mutants', () => {
     expect(mockEmit).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ['an empty container id', { containerId: '', action: 'die', exitCode: 1 }],
+    ['a start action', { containerId: 'c1', action: 'start' }],
+    ['a restart action', { containerId: 'c1', action: 'restart' }],
+    ['a missing action', { containerId: 'c1' }],
+    ['a missing container id', { action: 'die', exitCode: 1 }],
+    ['an array payload', [{ containerId: 'c1', action: 'die' }]],
+  ])('%s is ignored before the store is consulted', async (_label, payload) => {
+    alerts.observe(payload);
+    await settle();
+    expect(mockGetContainer).not.toHaveBeenCalled();
+    expect(mockEmit).not.toHaveBeenCalled();
+    expect(debug).not.toHaveBeenCalled();
+  });
+
   test('a stop for a container never seen dying schedules nothing', async () => {
     alerts.observe(ev('stop'));
     await settle();

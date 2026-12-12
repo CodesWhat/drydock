@@ -129,6 +129,16 @@ describe('OneShotKeyTracker', () => {
     expect([...onceSeen]).toEqual(['api|rejected']);
   });
 
+  test('clear() forgets every key so each can be marked again', () => {
+    const onceSeen = new Set(['web|rejected', 'api|rejected']);
+    const tracker = new OneShotKeyTracker({ seenKeys: onceSeen });
+
+    tracker.clear();
+
+    expect(onceSeen.size).toBe(0);
+    expect(tracker.markOnce('web|rejected')).toBe(true);
+  });
+
   test('one-shot keys are retained until explicitly cleared by prefix', () => {
     const onceSeen = new Set(['web|rejected']);
     const tracker = new OneShotKeyTracker({

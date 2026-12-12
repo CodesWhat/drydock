@@ -321,4 +321,38 @@ describe('env → config → schema (regression: DD_AGENT_<NAME>_* must reach th
       schema.validate({ host: 'remote', secret: 'example', audience: 'agent-a' }).error,
     ).toBeDefined();
   });
+
+  test('audience must be a whole 1-64 character agent ID, not a fragment of one', () => {
+    const schema = new Agent().getConfigurationSchema();
+    const base = {
+      host: 'remote',
+      authmode: 'ed25519',
+      signingkeyid: '0123456789abcdef',
+      signingkey: generateEd25519PrivateKeyPem(),
+    };
+    expect(schema.validate({ ...base, audience: 'a'.repeat(64) }).error).toBeUndefined();
+    expect(schema.validate({ ...base, audience: 'a'.repeat(65) }).error).toBeDefined();
+    expect(schema.validate({ ...base, audience: '_agent' }).error).toBeDefined();
+    expect(schema.validate({ ...base, audience: 'agent_' }).error).toBeDefined();
+  });
+
+  test('ed25519 mode accepts an empty secret', () => {
+    const result = new Agent().getConfigurationSchema().validate({
+      host: 'remote',
+      authmode: 'ed25519',
+      secret: '',
+      signingkeyid: '0123456789abcdef',
+      signingkey: generateEd25519PrivateKeyPem(),
+    });
+    expect(result.error).toBeUndefined();
+  });
+
+  test('maskConfiguration does not add a signingkey entry when none is configured', () => {
+    const masked = new Agent().maskConfiguration({
+      host: 'localhost',
+      port: 3000,
+      secret: 'supersecret',
+    });
+    expect(Object.keys(masked)).not.toContain('signingkey');
+  });
 });

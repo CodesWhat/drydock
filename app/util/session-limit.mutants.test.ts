@@ -346,3 +346,76 @@ describe('destroyOtherOidcSessions', () => {
     expect(store.destroy).not.toHaveBeenCalled();
   });
 });
+
+describe('revocation against a store that cannot destroy sessions', () => {
+  const HUNG = Symbol('hung');
+  const settleOrHang = <T>(promise: Promise<T>) =>
+    Promise.race([
+      promise.then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error }),
+      ),
+      new Promise<typeof HUNG>((resolve) => setTimeout(() => resolve(HUNG), 200)),
+    ]);
+
+  const storeWithoutDestroy = () => ({
+    all: vi.fn((done: Done) =>
+      done(null, {
+        other: {
+          passport: {
+            user: JSON.stringify({ v: 2, kind: 'oidc', username: 'john', providerId: 'oidc.idp' }),
+          },
+        },
+        legacy: { passport: { user: JSON.stringify({ username: 'john' }) } },
+      }),
+    ),
+  });
+
+  test('destroyOtherSubjectSessions rejects instead of never settling', async () => {
+    const outcome = await settleOrHang(
+      destroyOtherSubjectSessions({
+        subjectId: deriveSubjectId('basic.default', 'john'),
+        username: 'john',
+        sessionStore: storeWithoutDestroy(),
+        currentSessionId: 'current',
+      }),
+    );
+
+    expect(outcome).not.toBe(HUNG);
+    expect((outcome as { error?: Error }).error?.message).toBe(
+      'session store does not support destroy',
+    );
+  });
+
+  test('destroyOtherOidcSessions rejects instead of never settling', async () => {
+    const outcome = await settleOrHang(
+      destroyOtherOidcSessions({
+        username: 'john',
+        providerId: 'oidc.idp',
+        sessionStore: storeWithoutDestroy(),
+        currentSessionId: 'current',
+      }),
+    );
+
+    expect(outcome).not.toBe(HUNG);
+    expect((outcome as { error?: Error }).error?.message).toBe(
+      'session store does not support destroy',
+    );
+  });
+
+  test('with nothing to revoke a store without destroy is not an error', async () => {
+    const store = { all: vi.fn((done: Done) => done(null, {})) };
+    await expect(
+      destroyOtherOidcSessions({
+        username: 'john',
+        providerId: 'oidc.idp',
+        sessionStore: store,
+        currentSessionId: 'current',
+      }),
+    ).resolves.toBe(0);
+  });
+
+  test('the login limiter still skips a store without destroy', async () => {
+    await expect(enforce(storeWithoutDestroy())).resolves.toBe(0);
+  });
+});

@@ -977,6 +977,7 @@ describe('Docker Watcher', () => {
       maintenance.hasNarrowMinuteField.mockReturnValue(false);
       await docker.register('watcher', 'docker', 'test', {
         maintenancewindow: '* 2-3 * * *',
+        proxywarning: false,
       });
       docker.log = mockLog;
 
@@ -987,7 +988,7 @@ describe('Docker Watcher', () => {
 
     test('should not warn at init when no maintenance window is configured', async () => {
       const mockLog = createMockLog(['info', 'warn', 'debug', 'error']);
-      await docker.register('watcher', 'docker', 'test', {});
+      await docker.register('watcher', 'docker', 'test', { proxywarning: false });
       docker.log = mockLog;
 
       await docker.init();

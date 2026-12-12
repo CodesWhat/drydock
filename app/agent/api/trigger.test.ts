@@ -5,16 +5,17 @@ import * as registry from '../../registry/index.js';
 import * as storeContainer from '../../store/container.js';
 import * as triggerApi from './trigger.js';
 
-const { mockLoggerChild, mockLogError } = vi.hoisted(() => ({
+const { mockLoggerChild, mockLogError, mockLogWarn } = vi.hoisted(() => ({
   mockLoggerChild: vi.fn(),
   mockLogError: vi.fn(),
+  mockLogWarn: vi.fn(),
 }));
 
 vi.mock('../../log/index.js', () => ({
   default: {
     child: mockLoggerChild.mockReturnValue({
       info: vi.fn(),
-      warn: vi.fn(),
+      warn: mockLogWarn,
       error: mockLogError,
       debug: vi.fn(),
     }),
@@ -105,6 +106,7 @@ describe('agent API trigger', () => {
         await triggerApi.runTrigger(req, res);
         expect(req.body.maturityAdmission).toBeUndefined();
         expect(res.locals.maturityAdmission).toBeUndefined();
+        expect(Object.keys(res.locals)).not.toContain('maturityAdmission');
       });
     });
   });
@@ -212,6 +214,9 @@ describe('agent API trigger', () => {
       const mockTrigger = mockTriggerWith();
       await triggerApi.runTriggerBatch(req, res);
       expect(res.status).toHaveBeenCalledWith(404);
+      expect(mockLogWarn).toHaveBeenCalledWith(
+        'Batch trigger docker.update names unknown containers (ghost,42)',
+      );
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({ error: 'Container not found' }),
       );

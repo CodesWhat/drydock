@@ -242,7 +242,7 @@ class Mqtt extends Trigger<MqttConfiguration> {
       // A store read that fails must not cost the state publish itself; the entity
       // falls back to "no update running", which the next publish corrects.
       this.log.warn(
-        `Failed to read active update operation for container [${container?.name}] (${getErrorMessage(error)})`,
+        `Failed to read active update operation for container [${container.name}] (${getErrorMessage(error)})`,
       );
       return undefined;
     }
@@ -471,7 +471,7 @@ class Mqtt extends Trigger<MqttConfiguration> {
   private isAgentTopicSegmentEnabled(): boolean {
     return (
       this.configuration.agenttopicsegment === true ||
-      (this.configuration.hass?.enabled === true && !!this.configuration.hass?.agenttopicsegment)
+      (this.configuration.hass?.enabled === true && !!this.configuration.hass.agenttopicsegment)
     );
   }
 

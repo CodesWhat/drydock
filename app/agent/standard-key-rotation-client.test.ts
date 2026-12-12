@@ -93,6 +93,25 @@ test('rotation refuses redirects and preserves remote error status for recovery'
   await expect(request(key, 'commit')).rejects.toMatchObject({ status: 401 });
 });
 
+test('rotation treats a 300 response as a failure and accepts 299 and below', async () => {
+  const key = identity();
+  const origin = await listen((req, res) => {
+    if (req.url?.endsWith('/commit')) {
+      res.writeHead(300);
+      res.end();
+    } else {
+      res.writeHead(204);
+      res.end();
+    }
+  });
+  const request = createRotationRequest(origin, {});
+  await expect(request(key, 'commit')).rejects.toMatchObject({
+    message: 'Agent key rotation request failed',
+    status: 300,
+  });
+  await expect(request(key, 'status')).resolves.toBe('');
+});
+
 test('rotation RPC signs version 3 for the agent audience when one is pinned', async () => {
   const key = identity();
   const audience = '0123456789abcdef0123456789abcdef';

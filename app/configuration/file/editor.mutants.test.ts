@@ -108,6 +108,16 @@ describe('configuration editor request and result contracts', () => {
       });
     });
 
+    test('refuses a revision that is not a string even when its string form looks valid', async () => {
+      fixture();
+      expect(
+        await writeWatcherEdits({
+          revision: [REVISION],
+          changes: [{ path: CRON_PATH, operation: 'set', value: '0 */8 * * *' }],
+        }),
+      ).toMatchObject({ status: 400, saved: false });
+    });
+
     test('accepts a base64url revision with dashes and underscores past the shape check', async () => {
       fixture();
       expect(await writeWatcherEdits(cronEdit(`-_${'a'.repeat(41)}`, '0 */8 * * *'))).toMatchObject(

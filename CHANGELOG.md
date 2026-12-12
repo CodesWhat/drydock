@@ -8,6 +8,23 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.11] - 2026-12-12
+
+### Added
+
+- Drydock logs a startup warning for each watcher that connects straight to a local Docker socket instead of a socket proxy. Watchers that use `DD_WATCHER_{name}_HOST` never warn. Set `DD_WATCHER_{name}_PROXYWARNING=false` to silence it. The new [Running Behind a Socket Proxy](https://getdrydock.com/docs/guides/socket-proxy) guide has a sockguard config for Drydock, the calls each feature needs, and a Tecnativa migration. A test now fails when Drydock makes a Docker API call that the guide doesn't list.
+- A "Like Drydock? Star it on GitHub" link in the About dialog, and a one-time card offering the same after the first successful update you see in the UI. Dismissing or starring it hides it for good, the state stays in your browser, and nothing is fetched from GitHub.
+- A `Podman: API smoke` CI workflow runs Drydock's Docker client code (watcher setup and label mapping, image pull, container create, start, stop and remove, stats and logs) against a live Podman API socket on pull requests that touch those paths and weekly. CI only, nothing in the shipped image changes.
+
+### Fixed
+
+- Self-update no longer kills the healthy new container when it resumes after the old container was already removed. A missing old container now counts as already stopped, and rollback won't remove the new container when there's nothing to restore.
+- A Compose image like `repo:$TAG$$X` now reports the variable `TAG` when Drydock refuses to flatten an interpolated image. Before, the `$$` escape was deleted instead of kept as a literal dollar, so the refusal named a made-up `TAGX`. An escaped `$${VAR}` is also no longer resolved as an interpolation.
+- Adding an `image:` to a Compose service whose first key is written in explicit-key form (`? key`) now indents the new line with spaces only, instead of copying the `?` marker into it. A service whose own name uses explicit-key form and has no `image:` is refused with a clear error rather than getting a misplaced line.
+- An MQTT payload filter that excludes a key named `constructor` or `__proto__` now removes it. Before, those segment names were skipped, so the key stayed in the published payload. The filter now walks and deletes own properties only, without touching prototypes.
+- A login with an empty username no longer leaves the request hanging when the session-limit check rejects, for example on session revocation or a failing audit write. It now goes through the normal login failure path.
+- Tag comparison no longer treats equal versions as greater. Sorting returns a stable order for semver-equal tags instead of an inconsistent one.
+
 ## [1.9.0-rc.10] - 2026-12-11
 
 ### Security
@@ -4391,7 +4408,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.10...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.11...HEAD
+[1.9.0-rc.11]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.10...v1.9.0-rc.11
 [1.9.0-rc.10]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.9...v1.9.0-rc.10
 [1.9.0-rc.9]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.8...v1.9.0-rc.9
 [1.9.0-rc.8]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.7...v1.9.0-rc.8

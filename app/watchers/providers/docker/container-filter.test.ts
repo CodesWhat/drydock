@@ -90,6 +90,21 @@ describe('container watch filter', () => {
     expect(() => validateContainerFilterPattern('(?=a)a')).toThrow(/Invalid regular expression/);
   });
 
+  test('only the leading slash of a container name is dropped before matching', () => {
+    const filter = build({ containers: { include: '^team/web$' } });
+
+    expect(shouldWatchContainer('', false, filter, ['/team/web'], {})).toBe(true);
+    expect(shouldWatchContainer('', false, filter, ['team/web'], {})).toBe(true);
+    expect(shouldWatchContainer('', false, filter, ['/teamweb'], {})).toBe(false);
+  });
+
+  test('a container with no names never matches a container name include filter', () => {
+    const filter = build({ containers: { include: '.*' } });
+
+    expect(shouldWatchContainer('', true, filter, undefined, {})).toBe(false);
+    expect(shouldWatchContainer('', true, filter, [], {})).toBe(false);
+  });
+
   test('validators reject invalid patterns with a clear message', () => {
     expect(() => validateContainerFilterPattern('(unclosed')).toThrow(
       /Invalid regular expression "\(unclosed"/,

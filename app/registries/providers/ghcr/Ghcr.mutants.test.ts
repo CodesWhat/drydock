@@ -375,4 +375,32 @@ describe('Ghcr mutation pins', () => {
       }
     });
   });
+
+  describe('isSameOrigin', () => {
+    test('only accepts a candidate on the expected origin and fails closed on a malformed one', () => {
+      const instance = new Ghcr() as any;
+
+      expect(instance.isSameOrigin('https://api.github.com/next', 'https://api.github.com')).toBe(
+        true,
+      );
+      expect(instance.isSameOrigin('https://evil.example/next', 'https://api.github.com')).toBe(
+        false,
+      );
+      expect(instance.isSameOrigin('not a url', 'https://api.github.com')).toBe(false);
+    });
+  });
+
+  describe('getImagePublishedAt input checks', () => {
+    test('returns undefined without a request when the image has no name', async () => {
+      const instance = new Ghcr() as any;
+
+      await expect(instance.getImagePublishedAt({ tag: { value: '1.2.3' } })).resolves.toBe(
+        undefined,
+      );
+      await expect(
+        instance.getImagePublishedAt({ name: 42, tag: { value: '1.2.3' } }),
+      ).resolves.toBe(undefined);
+      expect(axiosMock).not.toHaveBeenCalled();
+    });
+  });
 });

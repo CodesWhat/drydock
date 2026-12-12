@@ -165,6 +165,7 @@ describe('hass button topics', () => {
     'dd/container/local/nginx/cmd/reboot',
     'dd/container/local/nginx/cmd',
     'dd/container/cmd/check',
+    'dd/container//cmd/check',
     'dd/container/local/nginx/cmd/check/result',
   ])('rejects %s', (topic) => {
     expect(parseHassButtonCommandTopic(topic, 'dd/container')).toBeUndefined();

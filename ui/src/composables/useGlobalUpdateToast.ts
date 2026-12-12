@@ -5,6 +5,7 @@ import {
   OPERATOR_CANCELLED_ROLLBACK_REASON,
 } from '../types/update-operation';
 import { resolveUpdateFailureReason } from '../utils/update-error-summary';
+import { useStarNudge } from './useStarNudge';
 import { useToast } from './useToast';
 
 // Hold operationIds in the dedup window for 20% longer than the server's
@@ -80,6 +81,7 @@ export function useGlobalUpdateToast() {
 
   const toast = useToast();
   const { t } = useI18n();
+  const starNudge = useStarNudge();
 
   // Dedup operationIds across SSE replay and across multiple SSE listeners.
   // Keyed by `${kind}:${operationId}` so an `applied` event does not block
@@ -243,7 +245,10 @@ export function useGlobalUpdateToast() {
       containerId: getDetailString(detail.containerId),
       newContainerId: getDetailString(detail.newContainerId),
       containerName: getDetailString(detail.containerName),
-      fire: () => toast.success(t('containersView.toast.updated', { name })),
+      fire: () => {
+        toast.success(t('containersView.toast.updated', { name }));
+        starNudge.showAfterUpdateSuccess();
+      },
     });
   }
 
@@ -329,6 +334,7 @@ export function useGlobalUpdateToast() {
     const failed = typeof detail.failed === 'number' ? detail.failed : 0;
     if (failed === 0) {
       toast.success(t('containersView.toast.batchUpdatedNoGroup', { count: succeeded }));
+      if (succeeded > 0) starNudge.showAfterUpdateSuccess();
       return;
     }
     if (succeeded === 0) {

@@ -1701,5 +1701,219 @@ describe('api/container/bulk-security locally built images', () => {
         expect.stringContaining('Bulk scan failed for container a-2 (export failed)'),
       );
     });
+
+    test('replicas on different agents with the same watcher and image id do not share a scan', async () => {
+      const harness = createHarness({
+        containers: [
+          createReplica('agent-a', { watcher: 'local', agent: 'edge-a' }),
+          createReplica('agent-b', { watcher: 'local', agent: 'edge-b' }),
+        ],
+      });
+      const handlers = createHandlersFor(harness);
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(2);
+    });
+  });
+});
+
+describe('api/container/bulk-security mutation guards', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    _resetContainerScanStateForTesting();
+  });
+
+  describe('request body', () => {
+    test.each([undefined, null])(
+      'accepts an absent body (%s) and scans everything',
+      async (body) => {
+        const harness = createHarness();
+        const { res } = await callScanAll(harness.handlers, body);
+        await waitForCycleComplete(harness.deps);
+
+        expect(res.status).toHaveBeenCalledWith(202);
+        expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    test.each([
+      ['a string', 'scan everything'],
+      ['a number', 5],
+      ['a boolean', true],
+      ['an array of ids', ['c1']],
+      ['an empty array', []],
+    ])('rejects %s as the body without scanning', async (_label, body) => {
+      const harness = createHarness();
+      const { res } = await callScanAll(harness.handlers, body);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Request body must be a JSON object' });
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
+    });
+
+    test('lists every unknown property, comma separated', async () => {
+      const harness = createHarness();
+      const { res } = await callScanAll(harness.handlers, { first: 1, second: 2, severity: 'all' });
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Unknown request properties: first, second' });
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['whitespace only', ['   ']],
+      ['a tab and newline', ['c1', '\t\n']],
+      ['a number', [1]],
+      ['null', [null]],
+    ])('rejects containerIds containing %s', async (_label, containerIds) => {
+      const harness = createHarness();
+      const { res } = await callScanAll(harness.handlers, { containerIds });
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'containerIds must be an array of non-empty strings',
+      });
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
+    });
+
+    test('trims container ids and scans each distinct one once', async () => {
+      const harness = createHarness({ containers: [{ id: 'c1' }, { id: 'c2' }] });
+      const { res } = await callScanAll(harness.handlers, {
+        containerIds: ['  c1 ', 'c1', ' c2', 'c2\n'],
+      });
+      await waitForCycleComplete(harness.deps);
+
+      expect(res.status).toHaveBeenCalledWith(202);
+      expect(res.json.mock.calls[0][0]).toMatchObject({ scheduledCount: 2 });
+      expect(harness.storeContainer.getContainer.mock.calls).toEqual([['c1'], ['c2']]);
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('alert threshold', () => {
+    const summary = (overrides: Record<string, number>) => ({
+      unknown: 0,
+      low: 0,
+      medium: 0,
+      high: 0,
+      critical: 0,
+      ...overrides,
+    });
+
+    async function scanWith(
+      scanSummary: Record<string, number> | undefined,
+      body: Record<string, unknown> = {},
+    ) {
+      const harness = createHarness();
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+        createScanResult({ summary: scanSummary }) as never,
+      );
+      await callScanAll(harness.handlers, body);
+      await waitForCycleComplete(harness.deps);
+      return harness;
+    }
+
+    test('a scan result with no summary raises no alert and does not fail the scan', async () => {
+      const harness = await scanWith(undefined, { severity: 'high' });
+
+      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+      expect(harness.deps.log.info).not.toHaveBeenCalledWith(
+        expect.stringContaining('Bulk scan failed'),
+      );
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledWith(
+        'c1',
+        'passed',
+        expect.any(String),
+      );
+    });
+
+    test('severity critical ignores high findings', async () => {
+      const harness = await scanWith(summary({ high: 4 }), { severity: 'critical' });
+
+      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+    });
+
+    test('severity critical alerts on a critical finding', async () => {
+      const harness = await scanWith(summary({ critical: 1 }), { severity: 'critical' });
+
+      expect(harness.deps.emitSecurityAlert).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(['high', 'all'])('severity %s alerts on high findings alone', async (severity) => {
+      const harness = await scanWith(summary({ high: 2 }), { severity });
+
+      expect(harness.deps.emitSecurityAlert).toHaveBeenCalledTimes(1);
+    });
+
+    test('severity all does not alert on medium findings', async () => {
+      const harness = await scanWith(summary({ medium: 9, low: 9, unknown: 9 }));
+
+      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+    });
+
+    test('the alert carries the full severity breakdown', async () => {
+      const harness = await scanWith(
+        summary({ critical: 1, high: 2, medium: 3, low: 4, unknown: 5 }),
+      );
+
+      expect(harness.deps.emitSecurityAlert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          containerName: 'local_nginx',
+          details: 'critical=1, high=2, medium=3, low=4, unknown=5',
+          status: 'passed',
+        }),
+      );
+    });
+  });
+
+  describe('discarded scan results', () => {
+    test('a scan that is not bound to a running digest is discarded and reported', async () => {
+      const harness = createHarness({ containers: [{ id: 'c1', image: tagOnlyImage() }] });
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+        createScanResult({
+          summary: { unknown: 0, low: 0, medium: 0, high: 3, critical: 0 },
+        }) as never,
+      );
+
+      await callScanAll(harness.handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.log.info).toHaveBeenCalledWith(
+        'Bulk scan result for container c1 discarded (scan not bound to the running image)',
+      );
+      expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
+      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+    });
+
+    test('a scan whose image was replaced while it ran is discarded and reported', async () => {
+      const scannedId = ['sha256', '2'.repeat(64)].join(':');
+      const replacedId = ['sha256', '1'.repeat(64)].join(':');
+      const harness = createHarness({
+        containers: [{ id: 'c1', image: { ...createContainer().image, id: scannedId } }],
+      });
+      harness.storeContainer.getContainerRaw.mockImplementation(
+        () =>
+          ({
+            ...createContainer(),
+            image: { ...createContainer().image, id: replacedId },
+          }) as never,
+      );
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+        createScanResult({
+          summary: { unknown: 0, low: 0, medium: 0, high: 3, critical: 0 },
+        }) as never,
+      );
+
+      await callScanAll(harness.handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.log.info).toHaveBeenCalledWith(
+        'Bulk scan result for container c1 discarded (image changed during the scan)',
+      );
+      expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
+      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+    });
   });
 });

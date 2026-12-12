@@ -1095,7 +1095,6 @@ class Docker<
 
   createPullProgressLogger(logContainer, imageName) {
     let lastLogAt = 0;
-    let lastProgressSnapshot = '';
     const logProgress = (progressEvent, force = false) => {
       if (!progressEvent || typeof logContainer.debug !== 'function') {
         return;
@@ -1107,19 +1106,11 @@ class Docker<
       const progressSnapshot = progress ? `${status}${layer} ${progress}` : `${status}${layer}`;
       const now = Date.now();
 
-      if (
-        !force &&
-        now - lastLogAt < PULL_PROGRESS_LOG_INTERVAL_MS &&
-        progressSnapshot === lastProgressSnapshot
-      ) {
-        return;
-      }
       if (!force && now - lastLogAt < PULL_PROGRESS_LOG_INTERVAL_MS) {
         return;
       }
 
       lastLogAt = now;
-      lastProgressSnapshot = progressSnapshot;
       logContainer.debug(`Pull progress for ${imageName}: ${progressSnapshot}`);
     };
 
@@ -3045,15 +3036,6 @@ class Docker<
       options?: PostPullHookOptions,
     ) => Promise<void>,
   ) {
-    if (runtimeContext === undefined) {
-      return this.containerUpdateExecutor.execute(
-        context,
-        container,
-        logContainer,
-        undefined,
-        postPullHook,
-      );
-    }
     return this.containerUpdateExecutor.execute(
       context,
       container,
@@ -3079,22 +3061,13 @@ class Docker<
       options?: PostPullHookOptions,
     ) => Promise<void>,
   ) {
-    const updated =
-      runtimeContext === undefined
-        ? await this.executeContainerUpdate(
-            context,
-            container,
-            logContainer,
-            undefined,
-            postPullHook,
-          )
-        : await this.executeContainerUpdate(
-            context,
-            container,
-            logContainer,
-            runtimeContext,
-            postPullHook,
-          );
+    const updated = await this.executeContainerUpdate(
+      context,
+      container,
+      logContainer,
+      runtimeContext,
+      postPullHook,
+    );
     /* v8 ignore next -- V8 mis-maps an import destructuring branch to this line */
     if (updated && container.updateKind?.kind === 'tag' && this.isRemoteWorkload(container)) {
       // The compose file lives on the remote host, and its path and service

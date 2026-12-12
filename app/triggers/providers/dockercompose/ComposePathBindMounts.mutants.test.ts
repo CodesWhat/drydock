@@ -127,6 +127,14 @@ describe('mapComposePathToContainerBindMount mutant killers', () => {
     ).toBe('/mnt/stacks/a.yml');
   });
 
+  test('a filesystem root source maps every absolute path under it', () => {
+    expect(
+      mapComposePathToContainerBindMount('/data/compose.yml', [
+        { source: '/', destination: '/hostfs' },
+      ]),
+    ).toBe('/hostfs/data/compose.yml');
+  });
+
   test('falls through to a later mount when an earlier one does not contain the path', () => {
     expect(
       mapComposePathToContainerBindMount('/data/x/compose.yml', [

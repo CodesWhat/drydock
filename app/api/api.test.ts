@@ -338,6 +338,30 @@ describe('API Router', () => {
     }
   });
 
+  test('should keep serving the first serialized openapi document after it is cached', async () => {
+    vi.resetModules();
+    const mockedOpenApiDocument = { openapi: '3.1.0', info: { title: 'First' } };
+    vi.doMock('./openapi.js', () => ({ openApiDocument: mockedOpenApiDocument }));
+
+    try {
+      const isolatedApi = await import('./api.js');
+      const isolatedRouter = isolatedApi.init();
+      const openapiCall = isolatedRouter.get.mock.calls.find((c) => c[0] === '/openapi.json');
+      const makeRes = () => ({ type: vi.fn().mockReturnThis(), send: vi.fn() });
+      const res1 = makeRes();
+      const res2 = makeRes();
+
+      await openapiCall[1]({}, res1);
+      mockedOpenApiDocument.info.title = 'Second';
+      await openapiCall[1]({}, res2);
+
+      expect(res1.send.mock.calls[0][0]).toContain('First');
+      expect(res2.send.mock.calls[0][0]).toBe(res1.send.mock.calls[0][0]);
+    } finally {
+      vi.doUnmock('./openapi.js');
+    }
+  });
+
   test('should serve identical cached JSON string on repeated openapi.json requests', async () => {
     vi.resetModules();
     const openApiModuleLoadSpy = vi.fn();
@@ -640,6 +664,22 @@ describe('API Router', () => {
     );
   });
 
+  test('should not exempt authenticated writes to an icon path from the outer API rate limiter', async () => {
+    const limiterOptions = mockRateLimit.mock.calls[0]?.[0];
+    const authenticated = { principal: { kind: 'basic', username: 'alice' } };
+
+    expect(
+      await limiterOptions.skip({
+        ...authenticated,
+        method: 'POST',
+        path: '/icons/selfhst/docker',
+      }),
+    ).toBe(false);
+    expect(
+      await limiterOptions.skip({ ...authenticated, method: 'PUT', path: '/icons/selfhst/docker' }),
+    ).toBe(false);
+  });
+
   describe('the per-key rate limiter', () => {
     // The outer IP limiter is built first and this one second, so the index is
     // the identity of the limiter under test, not an arbitrary pick.
@@ -665,6 +705,10 @@ describe('API Router', () => {
 
     test('falls back to the server-wide maximum when the key carries none', () => {
       expect(perKeyOptions().limit(apiKeyRequest())).toBe(1000);
+    });
+
+    test('leaves a request without any principal on the server-wide maximum', () => {
+      expect(perKeyOptions().limit({})).toBe(1000);
     });
 
     test('leaves a non-key principal on the server-wide maximum', () => {

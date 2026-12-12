@@ -121,7 +121,8 @@ test('Crowdin does not manage the translated READMEs', () => {
   expect(workflow.on?.push?.paths).toContain('ui/src/locales/en/**');
 });
 
-describe('publish-crowdin.sh branch handling', () => {
+// Real git subprocesses, which are slow under pre-push gate load.
+describe('publish-crowdin.sh branch handling', { timeout: 30_000 }, () => {
   const publishScript = fileURLToPath(new URL('../../scripts/publish-crowdin.sh', import.meta.url));
   const gitEnv = {
     GIT_AUTHOR_NAME: 'test',

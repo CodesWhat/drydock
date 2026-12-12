@@ -12,6 +12,13 @@
     "toast": {
       "dismiss": "닫기"
     },
+    "starNudge": {
+      "title": "Drydock이 마음에 드시나요?",
+      "body": "GitHub 스타는 다른 사람들이 Drydock을 찾는 데 도움이 됩니다.",
+      "star": "GitHub에서 스타 누르기",
+      "notNow": "나중에",
+      "dismiss": "닫기"
+    },
     "logViewer": {
       "toolbar": {
         "resume": "재개",
@@ -111,6 +118,7 @@
         "documentation": "문서",
         "github": "GitHub",
         "changelog": "변경 이력",
+        "starPrompt": "Drydock이 마음에 드시나요? GitHub에서 스타를 눌러 주세요",
         "close": "닫기"
       },
       "search": {

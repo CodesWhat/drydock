@@ -177,6 +177,14 @@ describe('number rendering', () => {
   });
 });
 
+describe('method allow-list', () => {
+  test('a real string method outside the allow-list renders empty', () => {
+    expect(renderTemplate('${s.anchor("x")}', { s: 'abc' })).toBe('');
+    expect(renderTemplate('${s.big()}', { s: 'abc' })).toBe('');
+    expect(renderTemplate('${s.toUpperCase()}', { s: 'abc' })).toBe('ABC');
+  });
+});
+
 describe('renderSimple variables', () => {
   test('uses the notification event only when it is an object', () => {
     expect(
