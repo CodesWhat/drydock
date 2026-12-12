@@ -21,6 +21,24 @@ describe('api/container/watched-kind-filter', () => {
     expect(filtered.map((container) => container.id)).toEqual(['c1']);
   });
 
+  test('containers without a usable labels object are unwatched', () => {
+    const containers = [
+      { id: 'none' },
+      { id: 'null', labels: null },
+      { id: 'text', labels: 'dd.watch=true' },
+      { id: 'on', labels: { 'dd.watch': 'TRUE' } },
+      { id: 'not-a-string', labels: { 'dd.watch': true } },
+    ] as unknown as Container[];
+
+    expect(applyContainerWatchedKindFilter(containers, 'watched').map((c) => c.id)).toEqual(['on']);
+    expect(applyContainerWatchedKindFilter(containers, 'unwatched').map((c) => c.id)).toEqual([
+      'none',
+      'null',
+      'text',
+      'not-a-string',
+    ]);
+  });
+
   test('removed wud.watch labels do not make a container watched', () => {
     const containers = [
       { id: 'legacy', labels: { 'wud.watch': 'true' } },

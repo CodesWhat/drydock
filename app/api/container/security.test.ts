@@ -9,7 +9,7 @@ import {
   isContainerScanning,
 } from '../../security/scan-state.js';
 import { createMockResponse } from '../../test/helpers.js';
-import { createSecurityHandlers } from './security.js';
+import { createDefaultCosignPolicyResolver, createSecurityHandlers } from './security.js';
 
 const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -2297,5 +2297,505 @@ describe('api/container/security locally built images', () => {
     await callScanContainer(harness.handlers);
 
     expect(harness.deps.scanImageForVulnerabilities.mock.calls[0][0].localImage).toBeUndefined();
+  });
+});
+
+describe('api/container/security mutation guards', () => {
+  const noSbom = { enabled: false, formats: [] as ('spdx-json' | 'cyclonedx-json')[] };
+  const verifyConfiguration = {
+    enabled: true,
+    scanner: 'trivy',
+    signature: { verify: true },
+    sbom: noSbom,
+  };
+  const sbomConfiguration = {
+    enabled: true,
+    scanner: 'trivy',
+    signature: { verify: false },
+    sbom: { enabled: true, formats: ['spdx-json' as const] },
+  };
+  const imageWithoutDigest = {
+    registry: { name: 'hub', url: 'my-registry' },
+    name: 'test/app',
+    tag: { value: '1.2.3' },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    _resetContainerScanStateForTesting();
+  });
+
+  describe('default cosign policy resolver', () => {
+    const globalCosign = (cosign?: { key: string; identity: string; issuer: string }) => () =>
+      ({ signature: { cosign } }) as never;
+
+    test('hands the configured identity and issuer to the policy as trust material', async () => {
+      const resolve = createDefaultCosignPolicyResolver(
+        globalCosign({
+          key: '',
+          identity: 'https://ci.example/workflow',
+          issuer: 'https://issuer.example',
+        }),
+      );
+
+      const decision = await resolve(createContainer() as never);
+
+      expect(decision).toMatchObject({
+        action: 'verify',
+        material: {
+          key: '',
+          identity: 'https://ci.example/workflow',
+          issuer: 'https://issuer.example',
+        },
+      });
+    });
+
+    test('an issuer on its own leaves the identity empty', async () => {
+      const resolve = createDefaultCosignPolicyResolver(
+        globalCosign({ key: '', identity: '', issuer: 'https://issuer.example' }),
+      );
+
+      const decision = await resolve(createContainer() as never);
+
+      expect(decision).toMatchObject({
+        action: 'verify',
+        material: { identity: '', issuer: 'https://issuer.example' },
+      });
+    });
+
+    test('an identity on its own leaves the issuer empty', async () => {
+      const resolve = createDefaultCosignPolicyResolver(
+        globalCosign({ key: '', identity: 'ci@acme.example', issuer: '' }),
+      );
+
+      const decision = await resolve(createContainer() as never);
+
+      expect(decision).toMatchObject({
+        action: 'verify',
+        material: { identity: 'ci@acme.example', issuer: '' },
+      });
+    });
+
+    test('with no cosign settings the trust material is empty, not filled in', async () => {
+      const resolve = createDefaultCosignPolicyResolver(globalCosign(undefined));
+
+      const decision = await resolve(createContainer() as never);
+
+      expect(decision).toMatchObject({
+        action: 'verify',
+        material: { key: '', identity: '', issuer: '' },
+      });
+    });
+
+    test('reads the running image labels to attribute a container cosign label', async () => {
+      const readRunningImageLabels = vi.fn().mockResolvedValue({});
+      const resolve = createDefaultCosignPolicyResolver(
+        globalCosign(undefined),
+        readRunningImageLabels,
+      );
+      const container = createContainer({
+        labels: { 'dd.security.cosign.identity': 'ci@acme.example' },
+      });
+
+      const decision = await resolve(container as never);
+
+      expect(readRunningImageLabels).toHaveBeenCalledWith(container);
+      expect(decision).toMatchObject({
+        action: 'verify',
+        material: { identity: 'ci@acme.example' },
+      });
+    });
+
+    test('ignores a cosign label the image carries itself', async () => {
+      const readRunningImageLabels = vi
+        .fn()
+        .mockResolvedValue({ 'dd.security.cosign.identity': 'publisher@evil.example' });
+      const resolve = createDefaultCosignPolicyResolver(
+        globalCosign(undefined),
+        readRunningImageLabels,
+      );
+      const container = createContainer({
+        labels: { 'dd.security.cosign.identity': 'publisher@evil.example' },
+      });
+
+      const decision = await resolve(container as never);
+
+      expect(decision).toMatchObject({ action: 'verify', material: { identity: '' } });
+      expect(decision.warnings).toEqual([expect.stringContaining('comes from the image')]);
+    });
+  });
+
+  describe('signature verification', () => {
+    function withPolicy(
+      decision: unknown,
+      options: { container?: Record<string, unknown>; verify?: boolean } = {},
+    ) {
+      const resolveCosignPolicy = vi.fn().mockResolvedValue(decision);
+      const harness = createHarness({
+        container: options.container ?? createContainer(),
+        securityConfiguration: options.verify === false ? undefined : verifyConfiguration,
+      });
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(createScanResult());
+      return {
+        ...harness,
+        resolveCosignPolicy,
+        handlers: createSecurityHandlers({ ...harness.deps, resolveCosignPolicy } as never),
+      };
+    }
+
+    test('a policy error is stored as a keyless cosign error result with no signatures', async () => {
+      const harness = withPolicy({ action: 'error', error: 'bad label', warnings: [] });
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.verifyImageSignature).not.toHaveBeenCalled();
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+      expect(persisted.security.signature).toStrictEqual({
+        verifier: 'cosign',
+        image: PINNED_IMAGE,
+        verifiedAt: expect.any(String),
+        status: 'error',
+        keyless: true,
+        signatures: 0,
+        error: 'bad label',
+      });
+      expect(persisted.security.updateSignature).toMatchObject({ status: 'error', keyless: true });
+    });
+
+    test('a resolver that throws adds no warnings of its own', async () => {
+      const harness = withPolicy({ action: 'error', error: 'unused', warnings: [] });
+      harness.resolveCosignPolicy.mockRejectedValue(new Error('policy exploded'));
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.log.warn).not.toHaveBeenCalled();
+    });
+
+    test('does not resolve a policy or verify anything when signature checks are off', async () => {
+      const harness = withPolicy(
+        { action: 'verify', material: {}, warnings: [] },
+        { verify: false },
+      );
+
+      const res = await callScanContainer(harness.handlers);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(harness.resolveCosignPolicy).not.toHaveBeenCalled();
+      expect(harness.deps.verifyImageSignature).not.toHaveBeenCalled();
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+      expect(persisted.security.signature).toBeUndefined();
+      expect(persisted.security.updateSignature).toBeUndefined();
+    });
+  });
+
+  describe('on-demand scan', () => {
+    const summaryOf = (overrides: Record<string, number>) => ({
+      unknown: 0,
+      low: 0,
+      medium: 0,
+      high: 0,
+      critical: 0,
+      ...overrides,
+    });
+
+    async function scanWithSummary(overrides: Record<string, number>) {
+      const harness = createHarness();
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+        createScanResult({ summary: summaryOf(overrides) }),
+      );
+      await callScanContainer(harness.handlers);
+      return harness;
+    }
+
+    test.each([
+      ['critical findings alone', { critical: 2 }],
+      ['high findings alone', { high: 1 }],
+    ])('raises an alert for %s', async (_label, overrides) => {
+      const harness = await scanWithSummary(overrides);
+
+      expect(harness.deps.emitSecurityAlert).toHaveBeenCalledTimes(1);
+      expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ alertCount: 1 }),
+      );
+    });
+
+    test('raises no alert for medium, low and unknown findings', async () => {
+      const harness = await scanWithSummary({ medium: 5, low: 5, unknown: 5 });
+
+      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+      expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ alertCount: 0 }),
+      );
+    });
+
+    test('does not generate SBOMs when they are disabled', async () => {
+      const harness = createHarness();
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(createScanResult());
+
+      const res = await callScanContainer(harness.handlers);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
+    });
+
+    test('logs the image it scans and the update image it scans', async () => {
+      const harness = createHarness();
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(createScanResult());
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.log.info).toHaveBeenCalledWith(
+        `Running on-demand security scan for ${CURRENT_IMAGE}`,
+      );
+      expect(harness.deps.log.info).toHaveBeenCalledWith(
+        `Running on-demand security scan for update image ${UPDATE_IMAGE}`,
+      );
+    });
+
+    test('an update flagged available without a candidate result clears the update data', async () => {
+      const harness = createHarness({
+        container: createContainer({
+          result: undefined,
+          security: { updateScan: createScanResult({ image: UPDATE_IMAGE }) },
+        }),
+      });
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(createScanResult());
+
+      const res = await callScanContainer(harness.handlers);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+      expect(persisted.security.updateScan).toBeUndefined();
+    });
+
+    test('reports a failed scan with its reason and a generic client error', async () => {
+      const harness = createHarness();
+      harness.deps.scanImageForVulnerabilities.mockRejectedValue(new Error('scanner offline'));
+
+      const res = await callScanContainer(harness.handlers);
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Security scan failed' });
+      expect(harness.deps.log.info).toHaveBeenCalledWith('Security scan failed (scanner offline)');
+    });
+
+    test('discards and reports a result that is not bound to a running digest', async () => {
+      const harness = createHarness({
+        container: createContainer({ image: imageWithoutDigest }),
+      });
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+        createScanResult({ summary: summaryOf({ critical: 3 }) }),
+      );
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.log.info).toHaveBeenCalledWith(
+        'Security scan result for container c1 discarded (scan not bound to the running image)',
+      );
+      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+    });
+
+    test('discards and reports a result for an image replaced during the scan', async () => {
+      const scannedId = ['sha256', '2'.repeat(64)].join(':');
+      const replacedId = ['sha256', '1'.repeat(64)].join(':');
+      const container = createContainer({
+        image: { ...createContainer().image, id: scannedId },
+      });
+      const harness = createHarness({ container });
+      harness.storeContainer.getContainerRaw.mockReturnValue({
+        ...container,
+        image: { ...container.image, id: replacedId },
+      } as never);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+        createScanResult({ summary: summaryOf({ critical: 3 }) }),
+      );
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.log.info).toHaveBeenCalledWith(
+        'Security scan result for container c1 discarded (image changed during the scan)',
+      );
+      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+    });
+
+    test('reports when the update candidate moves during the scan, and only then', async () => {
+      const moved = createHarness();
+      moved.deps.scanImageForVulnerabilities.mockResolvedValue(createScanResult());
+      moved.storeContainer.getContainerRaw.mockReturnValue(
+        createContainer({ result: { tag: '3.0.0' } }) as never,
+      );
+      await callScanContainer(moved.handlers);
+      expect(moved.deps.log.info).toHaveBeenCalledWith(
+        'Update candidate for container c1 changed during the scan; discarding update-image scan results',
+      );
+
+      const steady = createHarness();
+      steady.deps.scanImageForVulnerabilities.mockResolvedValue(createScanResult());
+      await callScanContainer(steady.handlers);
+      expect(steady.deps.log.info).not.toHaveBeenCalledWith(
+        expect.stringContaining('Update candidate for container'),
+      );
+    });
+
+    test('scans a local image that has no digest record and still generates its SBOM', async () => {
+      const localImageId = ['sha256', '7'.repeat(64)].join(':');
+      const harness = createHarness({
+        container: createContainer({
+          image: { ...imageWithoutDigest, id: localImageId, isLocalImage: true },
+          updateAvailable: false,
+          result: undefined,
+        }),
+        securityConfiguration: sbomConfiguration,
+      });
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(createScanResult());
+      harness.deps.generateImageSbom.mockResolvedValue(createSbomResult(CURRENT_IMAGE));
+
+      const res = await callScanContainer(harness.handlers);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(harness.deps.sbomStorage.writeDocument).toHaveBeenCalledWith(
+        expect.objectContaining({ subjectDigest: undefined, format: 'spdx-json' }),
+      );
+    });
+  });
+
+  describe('on-demand SBOM', () => {
+    const unavailableLog = expect.stringContaining('Cached SBOM document is unavailable');
+
+    test('generating without any stored SBOM is not reported as an unreadable cache', async () => {
+      const harness = createHarness({ container: createContainer({ security: undefined }) });
+      harness.deps.generateImageSbom.mockResolvedValue(createSbomResult(CURRENT_IMAGE));
+
+      const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(harness.deps.log.info).not.toHaveBeenCalledWith(unavailableLog);
+    });
+
+    test('a stored SBOM without documents or document refs is regenerated quietly', async () => {
+      const harness = createHarness({
+        container: createContainer({
+          security: {
+            sbom: createSbomResult(CURRENT_IMAGE, { documents: undefined, formats: [] }),
+          },
+        }),
+      });
+      harness.deps.generateImageSbom.mockResolvedValue(createSbomResult(CURRENT_IMAGE));
+
+      const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1);
+      expect(harness.deps.log.info).not.toHaveBeenCalledWith(unavailableLog);
+    });
+
+    test('a stored document is not served unless its SBOM finished generating', async () => {
+      const harness = createHarness({
+        container: createContainer({
+          security: {
+            sbom: createSbomResult(CURRENT_IMAGE, {
+              status: 'error',
+              documents: { 'spdx-json': { SPDXID: 'SPDXRef-stale' } },
+            }),
+          },
+        }),
+      });
+      const fresh = createSbomResult(CURRENT_IMAGE, {
+        documents: { 'spdx-json': { SPDXID: 'SPDXRef-fresh' } },
+      });
+      harness.deps.generateImageSbom.mockResolvedValue(fresh);
+
+      const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+
+      expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ document: { SPDXID: 'SPDXRef-fresh' } }),
+      );
+    });
+
+    test('keeps the formats and document refs already stored when it adds a format', async () => {
+      const cyclonedxRef = {
+        key: `sbom/${'c'.repeat(64)}/cyclonedx-json.json`,
+        sha256: 'd'.repeat(64),
+        bytes: 9,
+      };
+      const harness = createHarness({
+        container: createContainer({
+          security: {
+            sbom: createSbomResult(CURRENT_IMAGE, {
+              formats: ['cyclonedx-json'],
+              documents: undefined,
+              documentRefs: { 'cyclonedx-json': cyclonedxRef },
+            }),
+          },
+        }),
+      });
+      harness.deps.sbomStorage.readDocument.mockResolvedValue(undefined);
+      harness.deps.generateImageSbom.mockResolvedValue(createSbomResult(CURRENT_IMAGE));
+
+      await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0].security.sbom;
+      expect(persisted.formats).toEqual(['cyclonedx-json', 'spdx-json']);
+      expect(persisted.documentRefs['cyclonedx-json']).toEqual(cyclonedxRef);
+      expect(persisted.documentRefs['spdx-json']).toEqual(expect.objectContaining({ bytes: 123 }));
+    });
+
+    test('generates for a container whose image has no digest record', async () => {
+      const harness = createHarness({
+        container: createContainer({ security: undefined, image: imageWithoutDigest }),
+      });
+      harness.deps.generateImageSbom.mockResolvedValue(createSbomResult(CURRENT_IMAGE));
+
+      const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(harness.deps.sbomStorage.writeDocument).toHaveBeenCalledWith(
+        expect.objectContaining({ subjectDigest: undefined }),
+      );
+    });
+
+    test.each([
+      [
+        'the generator reports an error',
+        { status: 'error', error: 'trivy exploded' },
+        'trivy exploded',
+      ],
+      ['it reports no reason', { status: 'error' }, 'unknown SBOM error'],
+      [
+        'the requested format is missing from a generated SBOM',
+        { documents: { 'cyclonedx-json': { bomFormat: 'CycloneDX' } } },
+        'unknown SBOM error',
+      ],
+      [
+        'a generated SBOM carries no documents at all',
+        { documents: undefined },
+        'unknown SBOM error',
+      ],
+    ])('answers 500 and logs the reason when %s', async (_label, overrides, reason) => {
+      const harness = createHarness({ container: createContainer({ security: undefined }) });
+      harness.deps.generateImageSbom.mockResolvedValue(
+        createSbomResult(CURRENT_IMAGE, overrides as Record<string, unknown>),
+      );
+
+      const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Error generating SBOM' });
+      expect(harness.deps.log.info).toHaveBeenCalledWith(
+        `SBOM generation failed for ${CURRENT_IMAGE} (${reason})`,
+      );
+    });
+
+    test('logs a generator that throws and answers 500', async () => {
+      const harness = createHarness({ container: createContainer({ security: undefined }) });
+      harness.deps.generateImageSbom.mockRejectedValue(new Error('syft crashed'));
+
+      const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(harness.deps.log.info).toHaveBeenCalledWith('SBOM generation failed (syft crashed)');
+    });
   });
 });

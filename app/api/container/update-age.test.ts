@@ -42,6 +42,26 @@ describe('api/container/update-age', () => {
     expect(getContainerUpdateAge(container)).toBeGreaterThanOrEqual(4 * DAY_MS - 5_000);
   });
 
+  test.each([
+    ['NaN', Number.NaN],
+    ['Infinity', Number.POSITIVE_INFINITY],
+    ['a numeric string', '5000'],
+  ])(
+    'ignores a non-finite or non-number cached updateAge (%s) and uses the clock',
+    (_label, age) => {
+      const updateDetectedAt = new Date(Date.now() - 3 * DAY_MS).toISOString();
+      const container = {
+        id: 'c1',
+        updateAvailable: true,
+        updateAge: age,
+        updateDetectedAt,
+      } as unknown as Container;
+      const resolved = getContainerUpdateAge(container);
+      expect(resolved).toBeGreaterThanOrEqual(3 * DAY_MS - 5_000);
+      expect(resolved).toBeLessThan(4 * DAY_MS);
+    },
+  );
+
   test('fallback ignores an untrusted publishedAt in favor of updateDetectedAt (#556 regression)', () => {
     const now = Date.now();
     const updateDetectedAt = new Date(now - 2 * DAY_MS).toISOString();

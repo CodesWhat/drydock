@@ -137,6 +137,28 @@ describe('acquireToken', () => {
     expect(resolved).toBe(true);
   });
 
+  test('refill: a short idle gap leaves a partial token, so the next acquire still waits', async () => {
+    // Elapsed time is converted from ms to seconds (/ 1000). Multiplying instead would refill the
+    // whole burst after any gap and let the acquire below resolve without waiting.
+    const config = { key: `test-gap-${Math.random()}`, ratePerSec: 1, burst: 5 };
+    for (let i = 0; i < 5; i++) {
+      await acquireToken(config);
+    }
+
+    await vi.advanceTimersByTimeAsync(500); // 0.5 token
+    let resolved = false;
+    const pending = acquireToken(config).then(() => {
+      resolved = true;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(510);
+    await pending;
+    expect(resolved).toBe(true);
+  });
+
   test('token count decreases by exactly 1 per acquire', async () => {
     // Kills: [AssignmentOperator] bucket.tokens += 1 mutant at line 65
     // and [ArithmeticOperator] 1 + bucket.tokens at line 70
