@@ -135,6 +135,10 @@ Before lifecycle execution, Drydock checks the running container image against t
 - `RECONCILIATIONMODE=block`: fail the update before write/runtime steps.
 - `RECONCILIATIONMODE=off`: skip reconciliation checks.
 
+## Compose inline configs
+
+<Callout type="warn">A Compose `configs:` entry defined with inline `content:` (or `environment:`) isn't kept when Drydock recreates the container. Compose copies that file into the container's writable layer after creating it, and Drydock rebuilds the container from its inspected settings, so the file is missing in the updated container until the next `docker compose up`. Configs that use `file:` are bind mounts and are kept. Until this is fixed in 1.10, use a `file:` config or a bind mount for anything the service needs at startup.</Callout>
+
 ## Failure safety
 
 Before removing the running container, Drydock verifies that the target image can run on the daemon architecture. During recreate, it captures enough of the original container specification to restore the previous container if the replacement fails before the update is finalized. This does not replace a service-level health check, but it prevents common compose update failures from leaving the service absent.
