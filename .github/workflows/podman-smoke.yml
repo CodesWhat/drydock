@@ -50,11 +50,6 @@ jobs:
     continue-on-error: false
     permissions:
       contents: read
-    env:
-      # Rootful Podman API socket. Rootless needs a systemd user session for
-      # cgroup access, which a hosted runner doesn't have, and stats would not
-      # report without it.
-      PODMAN_SOCKET: /run/podman/podman.sock
 
     steps:
       - name: Harden Runner
@@ -99,27 +94,50 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Start Podman API service
+        # Rootful Podman API socket. Rootless needs a systemd user session for
+        # cgroup access, which a hosted runner doesn't have, and stats would not
+        # report without it. The socket lives in a directory the runner user
+        # owns: /run/podman is root-only, so the test process (runner user)
+        # could not traverse it (EACCES).
         run: |
           set -euo pipefail
-          sudo mkdir -p "$(dirname "${PODMAN_SOCKET}")"
-          nohup sudo podman system service --time=0 "unix://${PODMAN_SOCKET}" \
+          socket_dir="${RUNNER_TEMP}/podman"
+          socket="${socket_dir}/podman.sock"
+          mkdir -p "${socket_dir}"
+          {
+            echo "PODMAN_SOCKET=${socket}"
+            echo "DD_TEST_PODMAN_SOCKET=${socket}"
+            echo "DOCKER_HOST=unix://${socket}"
+          } >> "${GITHUB_ENV}"
+          nohup sudo podman system service --time=0 "unix://${socket}" \
             > "${RUNNER_TEMP}/podman-service.log" 2>&1 &
+          # The test process runs as the runner user, not root, so wait on the
+          # socket and check it as that user. No sudo here: a permission
+          # problem has to fail this step, not the tests.
+          ready=0
           for _ in $(seq 1 30); do
-            if [ -S "${PODMAN_SOCKET}" ] \
-              && sudo curl --silent --fail --unix-socket "${PODMAN_SOCKET}" http://localhost/_ping > /dev/null; then
-              break
+            if [ -S "${socket}" ]; then
+              # Created by the root service; open it up before probing.
+              sudo chmod 666 "${socket}"
+              if curl --silent --fail --unix-socket "${socket}" http://localhost/_ping > /dev/null; then
+                ready=1
+                break
+              fi
             fi
             sleep 1
           done
-          sudo curl --silent --fail --unix-socket "${PODMAN_SOCKET}" http://localhost/_ping
+          if [ "${ready}" -ne 1 ]; then
+            echo "::error::Podman socket ${socket} not reachable as $(id -un)"
+            ls -ld "${socket_dir}" "${socket}" || true
+            tail -n 50 "${RUNNER_TEMP}/podman-service.log" || true
+            exit 1
+          fi
+          curl --silent --fail --unix-socket "${socket}" http://localhost/_ping
           echo
-          # The test process runs as the runner user, not root.
-          sudo chmod 666 "${PODMAN_SOCKET}"
 
       - name: Run Podman smoke spec
-        env:
-          DD_TEST_PODMAN_SOCKET: ${{ env.PODMAN_SOCKET }}
-          DOCKER_HOST: unix://${{ env.PODMAN_SOCKET }}
+        # PODMAN_SOCKET, DD_TEST_PODMAN_SOCKET and DOCKER_HOST come from
+        # $GITHUB_ENV (set above), since runner.temp is not usable in env.
         run: npx vitest run --reporter=verbose watchers/providers/docker/podman-smoke.integration.test.ts
         working-directory: app
 
