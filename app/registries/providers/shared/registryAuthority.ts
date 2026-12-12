@@ -8,9 +8,8 @@ export function getRegistryAuthority(value: string): string {
   try {
     const parsedUrl = new URL(withProtocol);
     const hostname = parsedUrl.hostname.toLowerCase();
-    const isDefaultHttpPort = parsedUrl.protocol === 'http:' && parsedUrl.port === '80';
-    const isDefaultHttpsPort = parsedUrl.protocol === 'https:' && parsedUrl.port === '443';
-    if (!parsedUrl.port || isDefaultHttpPort || isDefaultHttpsPort) {
+    // URL already drops a scheme's default port, so an empty port covers http:80 and https:443.
+    if (!parsedUrl.port) {
       return hostname;
     }
     return `${hostname}:${parsedUrl.port}`;
