@@ -21,6 +21,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Self-update no longer kills the healthy new container when it resumes after the old container was already removed. A missing old container now counts as already stopped, and rollback won't remove the new container when there's nothing to restore.
 - A Compose image like `repo:$TAG$$X` now reports the variable `TAG` when Drydock refuses to flatten an interpolated image. Before, the `$$` escape was deleted instead of kept as a literal dollar, so the refusal named a made-up `TAGX`. An escaped `$${VAR}` is also no longer resolved as an interpolation.
 - Adding an `image:` to a Compose service whose first key is written in explicit-key form (`? key`) now indents the new line with spaces only, instead of copying the `?` marker into it. A service whose own name uses explicit-key form and has no `image:` is refused with a clear error rather than getting a misplaced line.
+- An MQTT payload filter that excludes a key named `constructor` or `__proto__` now removes it. Before, those segment names were skipped, so the key stayed in the published payload. The filter now walks and deletes own properties only, without touching prototypes.
+- A login with an empty username no longer leaves the request hanging when the session-limit check rejects, for example on session revocation or a failing audit write. It now goes through the normal login failure path.
+- Tag comparison no longer treats equal versions as greater. Sorting returns a stable order for semver-equal tags instead of an inconsistent one.
 
 ## [1.9.0-rc.10] - 2026-12-11
 
