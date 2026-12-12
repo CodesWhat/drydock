@@ -384,6 +384,16 @@ describe('update-policy mutants: flat remove-skip validation', () => {
     expect(harness.container.updatePolicy).toStrictEqual({ maturityMode: 'mature' });
   });
 
+  test.each([
+    ['null', null],
+    ['zero', 0],
+  ])('a stored %s snoozeUntil is dropped, not read as the epoch', (_label, snoozeUntil) => {
+    const harness = createHarness({ updatePolicy: { skipTags: ['1.0.0'], snoozeUntil } });
+    const result = run(harness, 'remove-skip', { kind: 'tag', value: '1.0.0' });
+    expect('container' in result).toBe(true);
+    expect(harness.container.updatePolicy).toBeUndefined();
+  });
+
   test('removing a tag that is not listed keeps the others', () => {
     const harness = createHarness({ updatePolicy: { skipTags: ['1.0.0'] } });
     run(harness, 'remove-skip', { kind: 'tag', value: '9.9.9' });
