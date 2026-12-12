@@ -21,7 +21,7 @@ import DockerTrigger from '../../../triggers/providers/docker/Docker.js';
 import { buildContainerWatchFilter, shouldWatchContainer } from './container-filter.js';
 import { getDockerWatcherRegistryId, getLabel } from './container-init.js';
 import DockerWatcher from './Docker.js';
-import { ddWatch } from './label.js';
+import { ddActionInclude, ddWatch } from './label.js';
 import { detectPodmanCompatibility } from './podman-detection.js';
 
 const podmanSocket = process.env.DD_TEST_PODMAN_SOCKET;
@@ -150,7 +150,13 @@ describe.skipIf(!podmanSocket)('Podman API smoke (DD_TEST_PODMAN_SOCKET)', () =>
             '-c',
             `echo ${SMOKE_LOG_MARKER}; trap 'exit 0' TERM; while true; do sleep 1; done`,
           ],
-          Labels: { [ddWatch]: 'true', 'dd.display.name': 'Podman smoke' },
+          // An access-grant label sends label resolution through the image
+          // inspection path (image-label-provenance), which Podman must answer.
+          Labels: {
+            [ddWatch]: 'true',
+            [ddActionInclude]: 'docker.smoke',
+            'dd.display.name': 'Podman smoke',
+          },
         },
         containerName,
         logContainer,
@@ -178,6 +184,8 @@ describe.skipIf(!podmanSocket)('Podman API smoke (DD_TEST_PODMAN_SOCKET)', () =>
 
       const labels = await watcher.getEffectiveContainerLabels(summary as never, new Map());
       expect(getLabel(labels, ddWatch)).toBe('true');
+      // Operator-set, not image-inherited, so it survives the provenance check.
+      expect(getLabel(labels, ddActionInclude)).toBe('docker.smoke');
       expect(
         shouldWatchContainer(
           getLabel(labels, ddWatch),
