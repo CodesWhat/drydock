@@ -80,6 +80,10 @@ If drydock can't read the image the old container was created from, it keeps eve
 
 Earlier versions of drydock carried the old image's defaults onto the new container when an update stayed on the same tag, and labelled an entrypoint or command the image hadn't changed as `explicit`. A container updated that way still holds those values, so an app can keep reporting an old version. Drydock can't tell a stale default from a value you set. Recreate the container once to clear them: `docker compose up -d --force-recreate <service>` for a Compose service, or `docker rm` and `docker run` again.
 
+## Compose inline configs
+
+<Callout type="warn">A Compose `configs:` entry defined with inline `content:` (or `environment:`) isn't kept when Drydock recreates the container. Compose copies that file into the container's writable layer after creating it, and Drydock rebuilds the container from its inspected settings, so the updated container loses that file. If the image ships its own file at the same path, the container sees the image's version instead, so the service can start on default settings. To restore it, make sure the service's `image:` names the updated image, then run `docker compose up -d --force-recreate <service>`; a plain `docker compose up` can skip the container because the replacement keeps Compose's labels. Configs that use `file:` are bind mounts and are kept. Until this is fixed in 1.10, use a `file:` config or a bind mount for anything the service needs at startup.</Callout>
+
 ## Image Backup & Rollback
 
 Every time a container is updated, Drydock automatically backs up the previous image metadata. Backups are retained per container up to the `BACKUPCOUNT` limit (default: 3), with older backups pruned automatically.
