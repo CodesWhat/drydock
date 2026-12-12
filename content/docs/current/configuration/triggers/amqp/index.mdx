@@ -37,7 +37,7 @@ Each message is a JSON object. A single update carries `title`, `message`, `mode
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.10
+    image: codeswhat/drydock:1.9.0-rc.11
     ...
     environment:
       - DD_NOTIFICATION_AMQP_RABBIT_URL=amqp://user:pass@rabbitmq:5672
@@ -53,7 +53,7 @@ docker run \
   -e DD_NOTIFICATION_AMQP_RABBIT_EXCHANGE="drydock" \
   -e DD_NOTIFICATION_AMQP_RABBIT_ROUTINGKEY="container.update" \
   ...
-  codeswhat/drydock:1.9.0-rc.10
+  codeswhat/drydock:1.9.0-rc.11
 ```
 </Tab>
 </Tabs>

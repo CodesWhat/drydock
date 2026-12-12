@@ -8,6 +8,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.11] - 2026-12-12
+
 ### Added
 
 - Drydock logs a startup warning for each watcher that connects straight to a local Docker socket instead of a socket proxy. Watchers that use `DD_WATCHER_{name}_HOST` never warn. Set `DD_WATCHER_{name}_PROXYWARNING=false` to silence it. The new [Running Behind a Socket Proxy](https://getdrydock.com/docs/guides/socket-proxy) guide has a sockguard config for Drydock, the calls each feature needs, and a Tecnativa migration. A test now fails when Drydock makes a Docker API call that the guide doesn't list.
@@ -4403,7 +4405,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.10...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.11...HEAD
+[1.9.0-rc.11]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.10...v1.9.0-rc.11
 [1.9.0-rc.10]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.9...v1.9.0-rc.10
 [1.9.0-rc.9]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.8...v1.9.0-rc.9
 [1.9.0-rc.8]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.7...v1.9.0-rc.8

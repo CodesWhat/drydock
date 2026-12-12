@@ -5,7 +5,16 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** v1.8.0 is the latest stable release ([v1.8 notes](/docs/v1.8/updates)). v1.9.0-rc.10 is available for opt-in testing. v1.8.1-rc.1 is a testing candidate with dependency security updates, and v1.8.1 GA is planned after its soak. Until you are on 1.8.1, set `DD_EXPERIMENTAL_PORTWING=false` on 1.8.0 (Portwing edge agents can't connect while it is set). [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+<Callout type="warn">**Current release status:** v1.8.0 is the latest stable release ([v1.8 notes](/docs/v1.8/updates)). v1.9.0-rc.11 is available for opt-in testing. v1.8.1-rc.1 is a testing candidate with dependency security updates, and v1.8.1 GA is planned after its soak. Until you are on 1.8.1, set `DD_EXPERIMENTAL_PORTWING=false` on 1.8.0 (Portwing edge agents can't connect while it is set). [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+
+## v1.9.0-rc.11 Highlights - December 12, 2026
+
+<Callout type="warn">**Back up the complete store directory before upgrading.** This candidate uses store schema 21, introduced in rc.5. An older build refuses a database with a newer schema. Restore the pre-upgrade backup to downgrade. See [storage migration](/docs/configuration/storage#upgrade-from-json).</Callout>
+
+- **Socket proxy warning.** Drydock logs a startup warning for each watcher that connects straight to a local Docker socket instead of a socket proxy. Set `DD_WATCHER_{name}_PROXYWARNING=false` to silence it. The new [Running Behind a Socket Proxy](/docs/guides/socket-proxy) guide covers a sockguard config.
+- **Self-update.** A self-update no longer kills the healthy new container when it resumes after the old container was already removed.
+- **Compose.** `$$` escapes in image references and explicit-key (`? key`) services are handled correctly.
+- **Star link.** The About dialog has a "Like Drydock? Star it on GitHub" link, and a one-time card offers the same after your first successful update. See the [changelog](/docs/changelog) for the full list of changes.
 
 ## v1.9.0-rc.10 Highlights - December 11, 2026
 
