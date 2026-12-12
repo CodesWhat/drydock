@@ -137,7 +137,7 @@ Before lifecycle execution, Drydock checks the running container image against t
 
 ## Compose inline configs
 
-<Callout type="warn">A Compose `configs:` entry defined with inline `content:` (or `environment:`) isn't kept when Drydock recreates the container. Compose copies that file into the container's writable layer after creating it, and Drydock rebuilds the container from its inspected settings, so the file is missing in the updated container until the next `docker compose up`. Configs that use `file:` are bind mounts and are kept. Until this is fixed in 1.10, use a `file:` config or a bind mount for anything the service needs at startup.</Callout>
+<Callout type="warn">A Compose `configs:` entry defined with inline `content:` (or `environment:`) isn't kept when Drydock recreates the container. Compose copies that file into the container's writable layer after creating it, and Drydock rebuilds the container from its inspected settings, so the file is missing in the updated container. To restore it, make sure the service's `image:` names the updated image, then run `docker compose up -d --force-recreate <service>`; a plain `docker compose up` can skip the container because the replacement keeps Compose's labels. Configs that use `file:` are bind mounts and are kept. Until this is fixed in 1.10, use a `file:` config or a bind mount for anything the service needs at startup.</Callout>
 
 ## Failure safety
 
