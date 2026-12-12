@@ -243,6 +243,28 @@ export interface ContainerHealthTransitionEventPayload {
   health: 'unhealthy';
 }
 
+export type ContainerHealthStatus = 'healthy' | 'unhealthy' | 'starting' | 'none';
+
+/**
+ * Every real health-status change of a container, from any watcher or agent.
+ * Unlike ContainerHealthTransition (the narrower "entered unhealthy"
+ * notification edge), `none` means no healthcheck or none observed yet, and a
+ * repeat of the same status never emits.
+ */
+export interface ContainerHealthStatusChangeEventPayload {
+  containerId: string;
+  containerName: string;
+  container?: Container;
+  watcher: string;
+  /** Set when the container is owned by a remote agent. */
+  agent?: string;
+  previousHealth: ContainerHealthStatus;
+  health: ContainerHealthStatus;
+  /** Docker's consecutive failed check count, when the observation carried it. */
+  failingStreak?: number;
+  timestamp: string;
+}
+
 export type ContainerStateAlertKind =
   | 'container-stopped'
   | 'container-exited'
@@ -387,6 +409,10 @@ const securityAlertHandlers = new Map<number, OrderedEventHandler<SecurityAlertE
 const containerHealthTransitionHandlers = new Map<
   number,
   OrderedEventHandler<ContainerHealthTransitionEventPayload>
+>();
+const containerHealthStatusChangeHandlers = new Map<
+  number,
+  OrderedEventHandler<ContainerHealthStatusChangeEventPayload>
 >();
 const containerStateAlertHandlers = new Map<
   number,
@@ -732,6 +758,27 @@ export function registerContainerHealthTransition(
 }
 
 /**
+ * Emit ContainerHealthStatusChange event.
+ * @param payload
+ */
+export async function emitContainerHealthStatusChange(
+  payload: ContainerHealthStatusChangeEventPayload,
+): Promise<void> {
+  await emitOrderedHandlers(containerHealthStatusChangeHandlers, payload);
+}
+
+/**
+ * Register to ContainerHealthStatusChange event.
+ * @param handler
+ */
+export function registerContainerHealthStatusChange(
+  handler: OrderedEventHandlerFn<ContainerHealthStatusChangeEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(containerHealthStatusChangeHandlers, handler, options);
+}
+
+/**
  * Emit MaturityGateCleared event.
  * @param payload
  */
@@ -1064,6 +1111,7 @@ export function clearAllListenersForTests(): void {
   updateOperationChangedHandlers.clear();
   securityAlertHandlers.clear();
   containerHealthTransitionHandlers.clear();
+  containerHealthStatusChangeHandlers.clear();
   containerStateAlertHandlers.clear();
   authAbuseHandlers.clear();
   agentVersionMismatchHandlers.clear();

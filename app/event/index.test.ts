@@ -451,6 +451,33 @@ test('container health transition handler unsubscribe prevents later dispatch', 
   expect(handler).not.toHaveBeenCalled();
 });
 
+test('container health status change handlers run by order and unsubscribe cleanly', async () => {
+  const calls: string[] = [];
+  const payload = {
+    containerId: 'c1',
+    containerName: 'web',
+    watcher: 'local',
+    previousHealth: 'healthy' as const,
+    health: 'unhealthy' as const,
+    timestamp: '2026-01-01T00:00:00.000Z',
+  };
+  event.registerContainerHealthStatusChange(async () => void calls.push('late'), {
+    id: 'z',
+    order: 20,
+  });
+  event.registerContainerHealthStatusChange(async () => void calls.push('early'), {
+    id: 'a',
+    order: 10,
+  });
+  const removed = vi.fn();
+  event.registerContainerHealthStatusChange(removed)();
+
+  await event.emitContainerHealthStatusChange(payload);
+
+  expect(calls).toEqual(['early', 'late']);
+  expect(removed).not.toHaveBeenCalled();
+});
+
 test('container state alert handlers run by order and unsubscribe cleanly', async () => {
   const calls: string[] = [];
   event.registerContainerStateAlert(async () => void calls.push('late'), { id: 'z', order: 20 });

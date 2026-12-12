@@ -669,6 +669,31 @@ describe('container event update helpers', () => {
     expect(logInfo).toHaveBeenCalledWith(`Health changed from ${previous} to ${next}`);
   });
 
+  test.each([
+    { streak: 3, expected: { health: 'unhealthy', healthFailingStreak: 3 } },
+    { streak: undefined, expected: { health: 'unhealthy' } },
+    { streak: -1, expected: { health: 'unhealthy' } },
+  ])('carries Docker failing streak $streak with a health change', ({ streak, expected }) => {
+    const found = createMockContainer({
+      name: 'same-name',
+      displayName: 'same-name',
+      status: 'running',
+      health: 'starting',
+    });
+    const updateContainer = vi.fn();
+
+    updateContainerFromInspect(
+      found as any,
+      {
+        Name: '/same-name',
+        State: { Status: 'running', Health: { Status: 'unhealthy', FailingStreak: streak } },
+      },
+      { getCustomDisplayNameFromLabels: () => undefined, updateContainer },
+    );
+
+    expect(updateContainer).toHaveBeenCalledWith(found.id, expected);
+  });
+
   test('does not persist when unhealthy health is unchanged and nothing else changes', () => {
     const found = createMockContainer({
       name: 'same-name',

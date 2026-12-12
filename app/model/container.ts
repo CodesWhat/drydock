@@ -303,6 +303,11 @@ export interface Container {
   displayIcon: string;
   status: string;
   health?: 'starting' | 'healthy' | 'unhealthy';
+  /**
+   * Docker's consecutive failed healthcheck count from the observation that set `health`.
+   * Transient: the store reads it for the health-status event and never persists it.
+   */
+  healthFailingStreak?: number;
   watcher: string;
   agent?: string;
   identityKey?: string;
@@ -585,6 +590,7 @@ const schema = joi.object({
   displayIcon: joi.string().default('mdi:docker'),
   status: joi.string().default('unknown'),
   health: joi.string().valid('starting', 'healthy', 'unhealthy').optional(),
+  healthFailingStreak: joi.number().integer().min(0).optional(),
   watcher: joi.string().min(1).required(),
   agent: joi.string().optional(),
   identityKey: joi.string().optional(),
@@ -1305,6 +1311,15 @@ function addResultChangedFunction(container: Container) {
  */
 export function normalizeContainerHealth(value: unknown): Container['health'] {
   return value === 'starting' || value === 'healthy' || value === 'unhealthy' ? value : undefined;
+}
+
+/**
+ * Normalize Docker's `Health.FailingStreak` to a non-negative integer, or
+ * `undefined` when Docker did not report a usable count.
+ * @param value
+ */
+export function normalizeHealthFailingStreak(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
 }
 
 /**

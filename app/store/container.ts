@@ -23,6 +23,7 @@ const { validate: validateContainer } = container;
 
 import {
   emitContainerAdded,
+  emitContainerHealthStatusChange,
   emitContainerHealthTransition,
   emitContainerRemoved,
   emitContainerUpdated,
@@ -894,6 +895,46 @@ function getHealthTransition(
     return 'entered-unhealthy';
   }
   return existing.health !== 'unhealthy' ? 'entered-unhealthy' : undefined;
+}
+
+/**
+ * Detach the transient failing streak from a validated container so it rides
+ * the health-status event but never reaches the row, the cache or other events.
+ */
+function takeHealthFailingStreak(containerToTake: container.Container): number | undefined {
+  const failingStreak = containerToTake.healthFailingStreak;
+  delete containerToTake.healthFailingStreak;
+  return failingStreak;
+}
+
+/**
+ * Emit a typed health-status change when the stored status really moved.
+ * Edge-triggered against the stored record (`none` stands for no healthcheck or
+ * none observed yet), so a repeated status never re-emits and a container first
+ * seen unhealthy still counts. Every watcher and agent write passes through the
+ * store, which makes this the one place a controller sees all of them.
+ */
+function emitHealthStatusChangeIfChanged(
+  existing: container.Container | undefined,
+  incoming: container.Container,
+  failingStreak: number | undefined,
+): void {
+  const previousHealth = existing?.health ?? 'none';
+  const health = incoming.health ?? 'none';
+  if (previousHealth === health || isRollbackContainerName(incoming.name)) {
+    return;
+  }
+  void emitContainerHealthStatusChange({
+    containerId: incoming.id,
+    containerName: incoming.name,
+    container: redactContainerRuntimeEnv({ ...incoming }),
+    watcher: incoming.watcher,
+    ...(incoming.agent ? { agent: incoming.agent } : {}),
+    previousHealth,
+    health,
+    ...(failingStreak !== undefined ? { failingStreak } : {}),
+    timestamp: new Date().toISOString(),
+  });
 }
 
 /**
@@ -2002,6 +2043,7 @@ export function insertContainer(container, context?: ContainerLifecycleEventCont
   for (const consume of consumeCaches) {
     consume();
   }
+  const healthFailingStreak = takeHealthFailingStreak(containerToSave);
   normalizeContainerTriggerLabelFields(containerToSave);
   applyLabelOwnedLayer(containerToSave, undefined);
   containerToSave.updateDetectedAt = getUpdateDetectedAt(undefined, containerToSave);
@@ -2013,6 +2055,7 @@ export function insertContainer(container, context?: ContainerLifecycleEventCont
   const securityHash = storeContainerSecurityStateHash(containerToSave);
   insertContainerRow(containerToSave, securityHash);
   invalidateContainersCacheForMutation(undefined, containerToSave);
+  emitHealthStatusChangeIfChanged(undefined, containerToSave, healthFailingStreak);
   if (!isRollbackContainerName(containerToSave.name)) {
     const containerAddedEventPayload: ContainerLifecycleEventPayload = redactContainerRuntimeEnv({
       ...containerToSave,
@@ -2087,6 +2130,7 @@ export function updateContainer(
   const containerToReturn = validateContainer(
     finalizeGroupPolicyLayer(containerMerged, containerCurrent),
   );
+  const healthFailingStreak = takeHealthFailingStreak(containerToReturn);
   normalizeContainerTriggerLabelFields(containerToReturn);
   applyLabelOwnedLayer(containerToReturn, containerCurrent, {
     declared: options.labelOwned === 'declared',
@@ -2123,6 +2167,7 @@ export function updateContainer(
       health: 'unhealthy',
     });
   }
+  emitHealthStatusChangeIfChanged(containerCurrent, containerToReturn, healthFailingStreak);
   if (isRollback && containerCurrent && !wasRollback) {
     // Container just transitioned into a rollback — it disappears from the
     // user-visible list, so let subscribers prune the row instead of leaving
@@ -2201,6 +2246,7 @@ export function updateContainerFields(
     const containerToReturn = validateContainer(
       finalizeGroupPolicyLayer(containerMerged, containerCurrent),
     );
+    const healthFailingStreak = takeHealthFailingStreak(containerToReturn);
     normalizeContainerTriggerLabelFields(containerToReturn);
     applyLabelOwnedLayer(containerToReturn, containerCurrent, {
       declared: options.labelOwned === 'declared',
@@ -2234,6 +2280,7 @@ export function updateContainerFields(
         health: 'unhealthy',
       });
     }
+    emitHealthStatusChangeIfChanged(containerCurrent, containerToReturn, healthFailingStreak);
     if (isRollback && !wasRollback) {
       emitContainerRemoved(
         redactContainerRuntimeEnv({ ...containerCurrent }),
