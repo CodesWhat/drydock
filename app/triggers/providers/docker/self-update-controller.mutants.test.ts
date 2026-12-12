@@ -318,8 +318,8 @@ describe('wait deadline', () => {
     await vi.advanceTimersByTimeAsync(500);
     await outcome;
 
-    // One wait check plus one name-restore inspect during rollback.
-    expect(oldContainer.inspect).toHaveBeenCalledTimes(2);
+    // One wait check, one existence check and one name-restore inspect during rollback.
+    expect(oldContainer.inspect).toHaveBeenCalledTimes(3);
     expect(newContainer.start).not.toHaveBeenCalled();
   });
 });

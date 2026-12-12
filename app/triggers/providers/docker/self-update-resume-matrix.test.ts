@@ -189,7 +189,7 @@ describe('self-update controller resumed after an interruption at each state', (
       }),
     },
     {
-      name: 'COMMIT (the old container was already removed)',
+      name: 'COMMIT (removing the old container returns 404, so the remove is tolerated)',
       old: () => ({
         remove: vi
           .fn()
@@ -245,6 +245,46 @@ describe('self-update controller resumed after an interruption at each state', (
       expect(firstOrder(newContainer.exec)).toBeGreaterThan(firstOrder(oldContainer.remove));
     },
   );
+
+  // A helper re-run after COMMIT already removed the old container: inspect, stop and remove
+  // all return 404 for it, and the new container is running and healthy.
+  function createRemovedOldContainer() {
+    const notFound = () =>
+      Object.assign(new Error('No such container: old-container-id'), { statusCode: 404 });
+    return createOldContainer({
+      stop: vi.fn().mockRejectedValue(notFound()),
+      inspect: vi.fn().mockRejectedValue(notFound()),
+      remove: vi.fn().mockRejectedValue(notFound()),
+    });
+  }
+
+  // A missing old container counts as already stopped, so the run goes on to the health gate
+  // and commit and finalizes success on the new container.
+  test('resumes to success when the old container is already removed (inspect, stop and remove all 404)', async () => {
+    const oldContainer = createRemovedOldContainer();
+    const newContainer = createNewContainer({
+      start: vi.fn().mockRejectedValue(new Error('container already started')),
+      inspect: inspectSequence([RUNNING, HEALTHY]),
+    });
+    mockDocker(oldContainer, newContainer);
+
+    await runSelfUpdateController();
+
+    // The healthy new container is never torn down and no restart of the missing old one is tried.
+    expect(newContainer.remove).not.toHaveBeenCalled();
+    expect(oldContainer.start).not.toHaveBeenCalled();
+    expect(oldContainer.rename).not.toHaveBeenCalled();
+    expect(oldContainer.exec).not.toHaveBeenCalled();
+    // The operation is marked done through the new container.
+    expect(newContainer.exec).toHaveBeenCalledTimes(1);
+    expect(execEnv(newContainer)).toEqual(
+      expect.arrayContaining([
+        'DD_SELF_UPDATE_OPERATION_ID=op-matrix',
+        'DD_SELF_UPDATE_STATUS=succeeded',
+        'DD_SELF_UPDATE_PHASE=succeeded',
+      ]),
+    );
+  });
 });
 
 describe('self-update controller fails safe when the gate cannot pass', () => {
@@ -364,6 +404,31 @@ describe('self-update controller fails safe when the gate cannot pass', () => {
     expect(mockFinalizeSelfUpdateOperation).toHaveBeenCalledTimes(1);
     expect(mockFinalizeSelfUpdateOperation).toHaveBeenCalledWith(
       expect.objectContaining({ operationId: 'op-matrix', status: 'rolled-back' }),
+    );
+  });
+
+  test('keeps the new container when the gate fails and the old container no longer exists', async () => {
+    const notFound = () =>
+      Object.assign(new Error('No such container: old-container-id'), { statusCode: 404 });
+    const oldContainer = createOldContainer({
+      stop: vi.fn().mockRejectedValue(notFound()),
+      inspect: vi.fn().mockRejectedValue(notFound()),
+    });
+    const newContainer = createNewContainer({ inspect: inspectSequence([RUNNING, UNHEALTHY]) });
+    mockDocker(oldContainer, newContainer);
+
+    await expect(runSelfUpdateController()).rejects.toThrow(
+      'New container became unhealthy (new-container-id)',
+    );
+
+    expect(newContainer.remove).not.toHaveBeenCalled();
+    expect(oldContainer.remove).not.toHaveBeenCalled();
+    expect(oldContainer.start).not.toHaveBeenCalled();
+    expect(oldContainer.rename).not.toHaveBeenCalled();
+    expect(oldContainer.exec).not.toHaveBeenCalled();
+    expect(newContainer.exec).not.toHaveBeenCalled();
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining('ROLLBACK_SKIPPED_OLD_MISSING'),
     );
   });
 
