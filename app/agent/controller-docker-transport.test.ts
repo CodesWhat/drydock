@@ -19,6 +19,7 @@ describe('usesControllerDockerTransport', () => {
       { transport: 'docker-api', execution: 'controller', events: 'portwing' },
     ],
     ['missing configuration', 'docker', undefined],
+    ['null configuration', 'docker', null],
     ['primitive configuration', 'docker', 'docker-api'],
     ['array configuration', 'docker', []],
     [

@@ -120,6 +120,18 @@ describe('AgentWatcher', () => {
     });
   });
 
+  describe('init', () => {
+    test('a controller-transport watcher without an agent names itself in the error', async () => {
+      watcher.agent = undefined;
+      watcher.configuration = {
+        transport: 'docker-api',
+        execution: 'controller',
+        events: 'portwing',
+      };
+      await expect(watcher.init()).rejects.toThrow('AgentWatcher must have an agent assigned');
+    });
+  });
+
   describe('inventory refresh', () => {
     test('delegates Portwing inventory to its existing controller Docker watcher', async () => {
       const client = { isConnected: true, requestDockerApi: vi.fn(), refreshInventory: vi.fn() };
@@ -175,7 +187,10 @@ describe('AgentWatcher', () => {
         };
         manager.getAgent.mockReturnValue(client);
         expect(watcher.getMetadata().inventoryRefreshSupported).toBe(false);
-        await expect(watcher.refreshInventory()).rejects.toMatchObject({ status: 501 });
+        await expect(watcher.refreshInventory()).rejects.toMatchObject({
+          status: 501,
+          message: 'Inventory refresh is not supported by this watcher',
+        });
         expect(client.refreshInventory).not.toHaveBeenCalled();
         expect(client.watch).not.toHaveBeenCalled();
       },
@@ -188,7 +203,10 @@ describe('AgentWatcher', () => {
         isInventoryRefreshSupported: () => true,
       });
       expect(watcher.getMetadata().inventoryRefreshSupported).toBe(false);
-      await expect(watcher.refreshInventory()).rejects.toMatchObject({ status: 503 });
+      await expect(watcher.refreshInventory()).rejects.toMatchObject({
+        status: 503,
+        message: 'Agent is disconnected',
+      });
       manager.getAgent.mockReturnValue(undefined);
       expect(watcher.getMetadata().inventoryRefreshSupported).toBe(false);
       await expect(watcher.refreshInventory()).rejects.toMatchObject({ status: 503 });
@@ -327,6 +345,16 @@ describe('AgentWatcher', () => {
 
     test('fails open when the watcher has no agent assigned', () => {
       watcher.agent = undefined;
+
+      expect(watcher.isMaintenanceWindowOpen()).toBe(true);
+    });
+
+    test('fails open when neither a snapshot nor a configuration exists', () => {
+      watcher.agent = 'remote-agent';
+      watcher.configuration = undefined;
+      manager.getAgent.mockReturnValue({
+        getWatcherSnapshot: vi.fn().mockReturnValue(undefined),
+      });
 
       expect(watcher.isMaintenanceWindowOpen()).toBe(true);
     });
