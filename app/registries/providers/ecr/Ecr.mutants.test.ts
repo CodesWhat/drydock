@@ -142,6 +142,9 @@ describe('private ECR SDK transport', () => {
   test('matches NO_PROXY against the standard endpoint host for the configured region', async () => {
     vi.stubEnv('DD_HTTPS_PROXY', 'http://proxy.internal:3128');
     vi.stubEnv('DD_NO_PROXY', 'api.ecr.eu-west-1.amazonaws.com');
+    // An inherited endpoint override would change the host NO_PROXY is matched against.
+    vi.stubEnv('AWS_ENDPOINT_URL_ECR', undefined);
+    vi.stubEnv('AWS_ENDPOINT_URL', undefined);
     try {
       const ecr = build({ accesskeyid: 'key', secretaccesskey: 'secret', region: 'eu-west-1' });
 
@@ -156,6 +159,9 @@ describe('private ECR SDK transport', () => {
   test('still proxies the SDK when NO_PROXY names a different region endpoint', async () => {
     vi.stubEnv('DD_HTTPS_PROXY', 'http://proxy.internal:3128');
     vi.stubEnv('DD_NO_PROXY', 'api.ecr.us-east-1.amazonaws.com');
+    // An inherited endpoint override would change the host NO_PROXY is matched against.
+    vi.stubEnv('AWS_ENDPOINT_URL_ECR', undefined);
+    vi.stubEnv('AWS_ENDPOINT_URL', undefined);
     try {
       const ecr = build({ accesskeyid: 'key', secretaccesskey: 'secret', region: 'eu-west-1' });
 
