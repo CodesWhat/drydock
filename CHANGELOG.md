@@ -12,6 +12,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - Drydock logs a startup warning for each watcher that connects straight to a local Docker socket instead of a socket proxy. Watchers that use `DD_WATCHER_{name}_HOST` never warn. Set `DD_WATCHER_{name}_PROXYWARNING=false` to silence it. The new [Running Behind a Socket Proxy](https://getdrydock.com/docs/guides/socket-proxy) guide has a sockguard config for Drydock, the calls each feature needs, and a Tecnativa migration. A test now fails when Drydock makes a Docker API call that the guide doesn't list.
 - A "Like Drydock? Star it on GitHub" link in the About dialog, and a one-time card offering the same after the first successful update you see in the UI. Dismissing or starring it hides it for good, the state stays in your browser, and nothing is fetched from GitHub.
+- Every vulnerability scan now records the scanner version and vulnerability DB build that produced it, and the security fast lane only reuses a scan whose scanner, version and DB build match the current ones. Scans stored before this carry no record, so they don't qualify until they're rescanned. Grype reports it in its own output, and Trivy's is read once and refreshed when its database updates, so scans don't spawn an extra process.
 
 ### Fixed
 

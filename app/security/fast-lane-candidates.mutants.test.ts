@@ -38,6 +38,9 @@ vi.mock('./scan.js', () => ({
 }));
 
 import { resetFastLaneCandidateAttempts, scanFastLaneCandidates } from './fast-lane-candidates.js';
+import { recordScannerProvenance, resetScannerProvenance } from './provenance.js';
+
+const PROVENANCE = { scanner: 'trivy', version: '0.58.0', dbBuild: 'v2@2026-12-01' } as const;
 
 // Captured at import time, before any beforeEach clears the mock call history.
 const importTimeChildArgs = [...mocks.childArgs];
@@ -52,6 +55,7 @@ function digestFor(index: number): string {
 function runningScanAt(scannedAt: string) {
   return {
     scanner: 'trivy',
+    provenance: [PROVENANCE],
     status: 'blocked',
     image: `repo/app@${RUN}`,
     scannedRef: `repo/app@${RUN}`,
@@ -75,6 +79,7 @@ function candidate(id: string, digest = NEW, runningScannedAt = '2026-01-01T00:0
 function passedScanFor(image: string) {
   return {
     scanner: 'trivy',
+    provenance: [PROVENANCE],
     status: 'passed',
     image,
     scannedRef: image,
@@ -97,6 +102,8 @@ function serveContainers(containers: Array<{ id: string }>) {
 
 describe('fast lane candidates mutant killers', () => {
   beforeEach(() => {
+    resetScannerProvenance();
+    recordScannerProvenance(PROVENANCE);
     vi.clearAllMocks();
     resetFastLaneCandidateAttempts();
     mocks.getState.mockImplementation(() => ({ registry: {} }));

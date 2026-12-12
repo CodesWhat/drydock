@@ -35,6 +35,9 @@ import {
   scanFastLaneCandidates,
   selectFastLaneCandidates,
 } from './fast-lane-candidates.js';
+import { recordScannerProvenance, resetScannerProvenance } from './provenance.js';
+
+const PROVENANCE = { scanner: 'trivy', version: '0.58.0', dbBuild: 'v2@2026-12-01' } as const;
 
 const RUN = `sha256:${'a'.repeat(64)}`;
 const NEW = `sha256:${'b'.repeat(64)}`;
@@ -43,6 +46,7 @@ const OTHER = `sha256:${'d'.repeat(64)}`;
 
 const passedScan = {
   scanner: 'trivy',
+  provenance: [{ scanner: 'trivy', version: '0.58.0', dbBuild: 'v2@2026-12-01' }],
   status: 'passed',
   image: `repo/app@${NEW}`,
   scannedRef: `repo/app@${NEW}`,
@@ -53,6 +57,7 @@ const passedScan = {
 
 const runningScan = {
   scanner: 'trivy',
+  provenance: [{ scanner: 'trivy', version: '0.58.0', dbBuild: 'v2@2026-12-01' }],
   status: 'blocked',
   image: `repo/app@${RUN}`,
   scannedRef: `repo/app@${RUN}`,
@@ -78,6 +83,8 @@ const options = () => ({ signal: new AbortController().signal, scanConcurrency: 
 describe('fast lane candidate scanning', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetScannerProvenance();
+    recordScannerProvenance(PROVENANCE);
     resetFastLaneCandidateAttempts();
     mocks.scanImageForVulnerabilities.mockImplementation(async ({ image }: { image: string }) => ({
       ...passedScan,

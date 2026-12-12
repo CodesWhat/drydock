@@ -1360,6 +1360,21 @@ export const openApiSchemas = {
         type: 'array',
         items: { ...genericObjectSchema },
       },
+      provenance: {
+        type: 'array',
+        description:
+          'Scanner version and vulnerability DB build behind the scan, one entry per provider. Absent on scans stored before it was recorded.',
+        items: {
+          type: 'object',
+          properties: {
+            scanner: { type: 'string', enum: ['trivy', 'grype'] },
+            version: { type: 'string' },
+            dbBuild: { type: 'string' },
+          },
+          required: ['scanner', 'version', 'dbBuild'],
+          additionalProperties: false,
+        },
+      },
       relativeGate: {
         type: 'object',
         properties: {

@@ -4,6 +4,14 @@ import {
   needsFastLaneCandidateScan,
   SECURITY_FAST_LANE_LABEL,
 } from './fast-lane.js';
+import { recordScannerProvenance, resetScannerProvenance } from './provenance.js';
+
+const PROVENANCE = { scanner: 'trivy', version: '0.58.0', dbBuild: 'v2@2026-12-01' } as const;
+
+beforeEach(() => {
+  resetScannerProvenance();
+  recordScannerProvenance(PROVENANCE);
+});
 
 const RUN = `sha256:${'a'.repeat(64)}`;
 const NEW = `sha256:${'b'.repeat(64)}`;
@@ -13,6 +21,7 @@ type Scan = NonNullable<Container['security']>['scan'];
 function scan(critical: string[], high: string[], overrides: Record<string, unknown> = {}): Scan {
   return {
     scanner: 'trivy',
+    provenance: [PROVENANCE],
     image: `repo/app@${RUN}`,
     scannedRef: `repo/app@${RUN}`,
     imageDigest: RUN,

@@ -451,6 +451,13 @@ const containerSecurityScanSchema = joi.object({
     critical: joi.array().items(joi.string()).required(),
     high: joi.array().items(joi.string()).required(),
   }),
+  provenance: joi.array().items(
+    joi.object({
+      scanner: joi.string().valid('trivy', 'grype').required(),
+      version: joi.string().required(),
+      dbBuild: joi.string().required(),
+    }),
+  ),
   relativeGate: joi.object({
     decision: joi.string().valid('passed', 'blocked').required(),
     reason: joi
