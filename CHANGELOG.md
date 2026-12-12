@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- If the self-update helper is killed after stopping the old Drydock container, the old container is now restored and restarted instead of leaving Drydock down.
+
 ## [1.9.0-rc.11] - 2026-12-12
 
 ### Added

@@ -1812,7 +1812,7 @@ describe('executeSelfUpdateTransition TCP mode', () => {
           'DD_SELF_UPDATE_DOCKER_PROTOCOL=http',
         ]),
         HostConfig: {
-          AutoRemove: true,
+          RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 3 },
           NetworkMode: 'host',
         },
       }),
@@ -1830,7 +1830,9 @@ describe('executeSelfUpdateTransition TCP mode', () => {
     await executeSelfUpdateTransition(deps, context as never, { name: 'drydock', image: {} }, log);
 
     const call = context.dockerApi.createContainer.mock.calls[0][0];
-    expect(call.HostConfig).toEqual({ AutoRemove: true });
+    expect(call.HostConfig).toEqual({
+      RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 3 },
+    });
     expect(call.HostConfig.NetworkMode).toBeUndefined();
     expect(call.HostConfig.Binds).toBeUndefined();
   });
@@ -1844,7 +1846,9 @@ describe('executeSelfUpdateTransition TCP mode', () => {
     await executeSelfUpdateTransition(deps, context as never, { name: 'drydock', image: {} }, log);
 
     const call = context.dockerApi.createContainer.mock.calls[0][0];
-    expect(call.HostConfig).toEqual({ AutoRemove: true });
+    expect(call.HostConfig).toEqual({
+      RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 3 },
+    });
     expect(call.HostConfig.NetworkMode).toBeUndefined();
   });
 });

@@ -5328,7 +5328,11 @@ describe('executeSelfUpdate', () => {
     expect(helperCall[0].Labels).toMatchObject({
       'dd.self-update.helper': 'true',
     });
-    expect(helperCall[0].HostConfig.AutoRemove).toBe(true);
+    expect(helperCall[0].HostConfig.AutoRemove).toBeUndefined();
+    expect(helperCall[0].HostConfig.RestartPolicy).toEqual({
+      Name: 'on-failure',
+      MaximumRetryCount: 3,
+    });
     expect(context._mockHelperContainer.start).toHaveBeenCalled();
   });
 

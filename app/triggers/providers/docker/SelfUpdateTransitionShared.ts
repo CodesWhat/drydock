@@ -31,6 +31,13 @@ type SelfUpdateContainerCreateSpec = Record<string, unknown>;
 
 export const SELF_UPDATE_HELPER_ROLLED_BACK_EXIT_CODE = 20;
 export const DEFAULT_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS = 600_000;
+// How many times Docker restarts a helper that exits non-zero (OOM kill, daemon restart,
+// crash, hard deadline). Bounded so a helper that cannot finish does not loop forever.
+export const SELF_UPDATE_HELPER_MAX_RESTARTS = 3;
+const SELF_UPDATE_HELPER_RESTART_POLICY = {
+  Name: 'on-failure',
+  MaximumRetryCount: SELF_UPDATE_HELPER_MAX_RESTARTS,
+} as const;
 const SELF_UPDATE_HELPER_EXIT_GRACE_MS = 5_000;
 const SELF_UPDATE_HELPER_API_TIMEOUT_MS = 30_000;
 
@@ -476,14 +483,16 @@ async function executeSelfUpdateTransition(
       NetworkMode: observedHelperRuntime.networkMode,
     };
   } else if (connection.mode === 'socket') {
+    // Docker refuses AutoRemove together with a restart policy, so the helper removes
+    // itself once it has settled the update.
     hostConfig = {
-      AutoRemove: true,
+      RestartPolicy: SELF_UPDATE_HELPER_RESTART_POLICY,
       Binds: [`${connection.socketPath}:/var/run/docker.sock`],
     };
   } else {
     const networkMode = currentContainerSpec.HostConfig?.NetworkMode;
     hostConfig = {
-      AutoRemove: true,
+      RestartPolicy: SELF_UPDATE_HELPER_RESTART_POLICY,
       ...(typeof networkMode === 'string' && networkMode.length > 0
         ? { NetworkMode: networkMode }
         : {}),
@@ -591,7 +600,12 @@ async function executeSelfUpdateTransition(
   const helperIdentity: ExpectedHelperIdentity = {
     Image: helperImage,
     Cmd: ['node', 'dist/triggers/providers/docker/self-update-controller-entrypoint.js'],
-    Env: [...baseEnv, ...tcpEnv, ...resolveRootBreakGlassHelperEnv(currentContainerSpec)],
+    Env: [
+      ...baseEnv,
+      ...tcpEnv,
+      ...resolveRootBreakGlassHelperEnv(currentContainerSpec),
+      ...(observeHelperCompletion ? [] : [`DD_SELF_UPDATE_HELPER_NAME=${helperName}`]),
+    ],
     Labels: {
       'dd.self-update.helper': 'true',
       'dd.self-update.operation-id': selfUpdateOperationId,
@@ -767,6 +781,13 @@ async function executeSelfUpdateTransition(
         await newContainer.remove({ force: true });
       } catch {
         // best effort
+      }
+      // No AutoRemove under a restart policy: drop the dead helper so Docker stops
+      // restarting it against a transition that is already rolled back.
+      try {
+        await helperContainer.remove({ force: true });
+      } catch {
+        // best effort, a helper that is already gone needs no removal
       }
       await currentContainer.rename({ name: oldName });
       throw new Error(`Self-update ${earlyExitReason}`);
