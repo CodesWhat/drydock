@@ -1,4 +1,11 @@
-import { resolveComposeDependsOn } from './compose-dependency-resolver.js';
+import {
+  resetComposeReadWarnings,
+  resolveComposeDependsOn,
+} from './compose-dependency-resolver.js';
+
+beforeEach(() => {
+  resetComposeReadWarnings();
+});
 
 function makeParser(responses: Record<string, unknown>) {
   return {
@@ -530,5 +537,120 @@ describe('resolveComposeDependsOn', () => {
       'Unable to read compose file "/nonexistent/compose.yml" for dependency detection of service "web"',
       'Compose dependency detection for service "web" is disabled: none of the configured compose files could be read (tried: /nonexistent/compose.yml). If drydock is running in a container, verify the compose file\'s host path is bind-mounted into it.',
     ]);
+  });
+});
+
+describe('resolveComposeDependsOn unreadable-file warning dedupe (#1947)', () => {
+  const labelsFor = (configFiles: string, service = 'web') => ({
+    labels: {
+      'com.docker.compose.service': service,
+      'com.docker.compose.project.config_files': configFiles,
+    },
+  });
+
+  test('two scans warn once per path and log the repeat at debug', async () => {
+    const composeFileParser = makeParser({ '/opt/a.yml': new Error('boom') });
+    const debug = vi.fn();
+
+    const first = await resolveComposeDependsOn(labelsFor('/opt/a.yml'), {
+      composeFileParser,
+      debug,
+    });
+    const second = await resolveComposeDependsOn(labelsFor('/opt/a.yml'), {
+      composeFileParser,
+      debug,
+    });
+
+    expect(first.warnings).toHaveLength(2);
+    expect(second.warnings).toEqual([]);
+    expect(debug).toHaveBeenCalledTimes(2);
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining('Unable to read compose file'));
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining('is disabled'));
+  });
+
+  test('repeats are silent without a debug callback', async () => {
+    const composeFileParser = makeParser({ '/opt/a.yml': new Error('boom') });
+    await resolveComposeDependsOn(labelsFor('/opt/a.yml'), { composeFileParser });
+    const second = await resolveComposeDependsOn(labelsFor('/opt/a.yml'), { composeFileParser });
+    expect(second.warnings).toEqual([]);
+  });
+
+  test('a different path still warns', async () => {
+    const composeFileParser = makeParser({
+      '/opt/a.yml': new Error('boom'),
+      '/opt/b.yml': new Error('boom'),
+    });
+    await resolveComposeDependsOn(labelsFor('/opt/a.yml'), { composeFileParser });
+    const other = await resolveComposeDependsOn(labelsFor('/opt/b.yml'), { composeFileParser });
+    expect(other.warnings).toHaveLength(2);
+    expect(other.warnings[0]).toContain('/opt/b.yml');
+  });
+
+  test('a new path set that includes an already-warned path warns for the set', async () => {
+    const composeFileParser = makeParser({
+      '/opt/a.yml': new Error('boom'),
+      '/opt/b.yml': new Error('boom'),
+    });
+    await resolveComposeDependsOn(labelsFor('/opt/a.yml'), { composeFileParser });
+    const set = await resolveComposeDependsOn(labelsFor('/opt/a.yml,/opt/b.yml'), {
+      composeFileParser,
+    });
+    expect(set.warnings).toHaveLength(2);
+    expect(set.warnings[0]).toContain('/opt/b.yml');
+    expect(set.warnings[1]).toContain('is disabled');
+  });
+
+  test('a file that recovers and then fails again warns again', async () => {
+    const responses: Record<string, unknown> = { '/opt/a.yml': new Error('boom') };
+    const composeFileParser = makeParser(responses);
+
+    const failed = await resolveComposeDependsOn(labelsFor('/opt/a.yml'), { composeFileParser });
+    expect(failed.warnings).toHaveLength(2);
+
+    responses['/opt/a.yml'] = { services: { web: {} } };
+    const recovered = await resolveComposeDependsOn(labelsFor('/opt/a.yml'), {
+      composeFileParser,
+    });
+    expect(recovered.warnings).toEqual([]);
+
+    responses['/opt/a.yml'] = new Error('boom again');
+    const failedAgain = await resolveComposeDependsOn(labelsFor('/opt/a.yml'), {
+      composeFileParser,
+    });
+    expect(failedAgain.warnings).toHaveLength(2);
+  });
+
+  test('recovery of one file leaves other warned paths and sets alone', async () => {
+    const responses: Record<string, unknown> = {
+      '/opt/a.yml': new Error('boom'),
+      '/opt/b.yml': new Error('boom'),
+    };
+    const composeFileParser = makeParser(responses);
+    await resolveComposeDependsOn(labelsFor('/opt/b.yml'), { composeFileParser });
+    await resolveComposeDependsOn(labelsFor('/opt/a.yml'), { composeFileParser });
+
+    responses['/opt/a.yml'] = { services: { web: {} } };
+    await resolveComposeDependsOn(labelsFor('/opt/a.yml'), { composeFileParser });
+
+    const stillQuiet = await resolveComposeDependsOn(labelsFor('/opt/b.yml'), {
+      composeFileParser,
+    });
+    expect(stillQuiet.warnings).toEqual([]);
+  });
+
+  test('the warned set is bounded and starts over once it fills', async () => {
+    const composeFileParser = {
+      getComposeFileAsObject: vi.fn(async () => {
+        throw new Error('boom');
+      }),
+    };
+    for (let i = 0; i < 600; i += 1) {
+      await resolveComposeDependsOn(labelsFor(`/opt/many-${i}.yml`), { composeFileParser });
+    }
+    // Entry 0 was evicted by the reset, so it warns again.
+    const again = await resolveComposeDependsOn(labelsFor('/opt/many-0.yml'), {
+      composeFileParser,
+    });
+    expect(again.warnings).toHaveLength(2);
   });
 });

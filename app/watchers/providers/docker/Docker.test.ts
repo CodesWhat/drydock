@@ -340,6 +340,17 @@ describe('Docker Watcher', () => {
       expect(() => docker.validateConfiguration(config)).not.toThrow();
     });
 
+    test('composedependencies defaults to true and accepts booleans only', () => {
+      expect(docker.validateConfiguration({}).composedependencies).toBe(true);
+      expect(docker.validateConfiguration({ composedependencies: false }).composedependencies).toBe(
+        false,
+      );
+      expect(
+        docker.validateConfiguration({ composedependencies: 'false' }).composedependencies,
+      ).toBe(false);
+      expect(() => docker.validateConfiguration({ composedependencies: 'maybe' })).toThrow();
+    });
+
     test('should accept container and label filters', () => {
       expect(() =>
         docker.validateConfiguration({

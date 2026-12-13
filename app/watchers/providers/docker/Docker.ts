@@ -205,6 +205,7 @@ export interface DockerWatcherConfiguration
   watchbydefault: boolean;
   watchall: boolean;
   watchevents: boolean;
+  composedependencies: boolean;
   maintenancewindow?: string;
   maintenancewindowtz: string;
   maintenancewindowscope: MaintenanceWindowScope;
@@ -478,6 +479,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       watchall: this.joi.boolean().default(false),
       ...getContainerFilterConfigurationSchema(this.joi),
       watchevents: this.joi.boolean().default(true),
+      composedependencies: this.joi.boolean().default(true),
       maintenancewindow: joi.string().cron().optional(),
       maintenancewindowtz: this.joi.string().default('UTC'),
       maintenancewindowscope: this.joi

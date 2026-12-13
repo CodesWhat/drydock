@@ -1,4 +1,5 @@
 import * as configuration from '../../../configuration/index.js';
+import { resetComposeReadWarnings } from '../../../dependencies/compose-dependency-resolver.js';
 import { deriveContainerIdentityKey, getComposeProjectService } from '../../../model/container.js';
 import * as registry from '../../../registry/index.js';
 import * as storeContainer from '../../../store/container.js';
@@ -161,6 +162,10 @@ function createErroredStoredContainer(
 afterEach(() => {
   vi.restoreAllMocks();
   delete configuration.ddEnvVars.DD_DEFAULTS_WATCH_DIGEST;
+});
+
+beforeEach(() => {
+  resetComposeReadWarnings();
 });
 
 describe('docker image details orchestration module', () => {
@@ -3442,6 +3447,84 @@ describe('docker image details orchestration module', () => {
       expect(result?.dependsOnSource).toBeUndefined();
       expect(watcher.log.warn).toHaveBeenCalledWith(
         expect.stringContaining('Unable to read compose file'),
+      );
+    });
+
+    test('composedependencies=false skips compose detection without logging', async () => {
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+      const { watcher } = createWatcher();
+      watcher.configuration.composedependencies = false;
+
+      const result = await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({
+          Labels: {
+            'com.docker.compose.service': 'service',
+            'com.docker.compose.project.config_files': '/nonexistent/compose.yml',
+          },
+        }),
+        {},
+        createHelpers() as any,
+      );
+
+      expect(result?.dependsOn).toBeUndefined();
+      expect(watcher.log.warn).not.toHaveBeenCalledWith(expect.stringContaining('compose file'));
+      expect(watcher.log.debug).not.toHaveBeenCalledWith(expect.stringContaining('compose file'));
+    });
+
+    test('composedependencies=false keeps the dd.depends_on label working', async () => {
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+      const { watcher } = createWatcher();
+      watcher.configuration.composedependencies = false;
+
+      const result = await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({
+          Labels: {
+            'dd.depends_on': 'db',
+            'com.docker.compose.service': 'service',
+            'com.docker.compose.project.config_files': '/nonexistent/compose.yml',
+          },
+        }),
+        {},
+        createHelpers() as any,
+      );
+
+      expect(result?.dependsOn).toEqual(['db']);
+      expect(result?.dependsOnSource).toBe('label');
+    });
+
+    test('a repeated unreadable compose file warns once and then logs at debug', async () => {
+      resetComposeReadWarnings();
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+      const { watcher } = createWatcher();
+      const summary = () =>
+        createDockerSummaryContainer({
+          Labels: {
+            'com.docker.compose.service': 'service',
+            'com.docker.compose.project.config_files': '/nonexistent/repeat.yml',
+          },
+        });
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        summary(),
+        {},
+        createHelpers() as any,
+      );
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        summary(),
+        {},
+        createHelpers() as any,
+      );
+
+      const composeWarns = (watcher.log.warn as any).mock.calls.filter(([m]: [string]) =>
+        m.includes('compose file'),
+      );
+      expect(composeWarns).toHaveLength(2);
+      expect(watcher.log.debug).toHaveBeenCalledWith(
+        expect.stringContaining('Unable to read compose file "/nonexistent/repeat.yml"'),
       );
     });
 

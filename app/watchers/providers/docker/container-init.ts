@@ -1314,8 +1314,18 @@ export async function resolveContainerDependsOn(
   options: ResolveDependsOnOptions & {
     resolveComposeDependsOn?: (
       container: { labels?: Record<string, string> },
-      composeOptions?: { dockerApi?: DockerApiBindMountInspector },
+      composeOptions?: {
+        dockerApi?: DockerApiBindMountInspector;
+        debug?: (message: string) => void;
+      },
     ) => Promise<{ dependsOn: string[]; warnings: string[] }>;
+    /**
+     * Watcher setting `composedependencies`. `false` skips compose-file
+     * detection entirely (no reads, no logs); the `dd.depends_on` label still
+     * applies. Anything else keeps detection on.
+     */
+    detectComposeDependencies?: boolean;
+    debug?: (message: string) => void;
     /**
      * The watched watcher's own Docker API, forwarded to compose-based
      * detection so it can translate the compose project labels' HOST-side
@@ -1337,8 +1347,18 @@ export async function resolveContainerDependsOn(
     };
   }
 
+  if (options.detectComposeDependencies === false) {
+    return { dependsOnAction: labelResult.dependsOnAction };
+  }
+
   const resolveCompose = options.resolveComposeDependsOn || resolveComposeDependsOnDefault;
-  const composeResult = await resolveCompose({ labels }, { dockerApi: options.dockerApi });
+  const composeResult = await resolveCompose(
+    { labels },
+    {
+      dockerApi: options.dockerApi,
+      debug: options.debug || ((message: string) => log.debug(message)),
+    },
+  );
   if (composeResult.warnings.length > 0) {
     const warn = options.warn || ((message: string) => log.warn(message));
     for (const warning of composeResult.warnings) {

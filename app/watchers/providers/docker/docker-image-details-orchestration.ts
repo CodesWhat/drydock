@@ -198,6 +198,7 @@ interface DockerImageDetailsWatcher {
   agent?: string;
   configuration: {
     watchevents: boolean;
+    composedependencies?: boolean;
     host?: string;
     socket?: string;
     protocol?: string;
@@ -568,6 +569,8 @@ async function applyContainerDependsOn(
 ): Promise<void> {
   const resolution = await resolveContainerDependsOn(labels, dockerContainerName, {
     warn: (message) => watcher.log.warn(message),
+    debug: (message) => watcher.log.debug(message),
+    detectComposeDependencies: watcher.configuration.composedependencies,
     dockerApi: watcher.dockerApi,
   });
   container.dependsOn = resolution.dependsOn;
