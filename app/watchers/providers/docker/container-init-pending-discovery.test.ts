@@ -5,6 +5,7 @@ import {
   filterPendingDiscoveries,
   getPendingDiscoverySettleDelayMs,
   getSettledContainersToWatch,
+  getSettledPendingDiscoveryIds,
 } from './container-init.js';
 
 function createSummary(overrides: Record<string, unknown> = {}) {
@@ -457,5 +458,50 @@ describe('getPendingDiscoverySettleDelayMs (#156)', () => {
     });
 
     expect(getPendingDiscoverySettleDelayMs(watcher, DEFAULT_DISCOVERY_SETTLE_MS * 10)).toBe(0);
+  });
+});
+
+describe('getSettledPendingDiscoveryIds (#1946)', () => {
+  function createWatcher(overrides: Record<string, unknown> = {}) {
+    return {
+      configuration: { cron: '0 */6 * * *', discoverysettlems: 10_000 },
+      pendingDiscoveries: new Map(),
+      log: { debug: vi.fn() },
+      ...overrides,
+    };
+  }
+
+  test('returns nothing when nothing is pending', () => {
+    expect(getSettledPendingDiscoveryIds(createWatcher(), 1_000)).toEqual([]);
+  });
+
+  test('returns only the ids whose settling window has elapsed, boundary included', () => {
+    const watcher = createWatcher({
+      pendingDiscoveries: new Map([
+        ['elapsed', { firstSeenAtMs: 0, name: 'a' }],
+        ['boundary', { firstSeenAtMs: 5_000, name: 'b' }],
+        ['inside-window', { firstSeenAtMs: 5_001, name: 'c' }],
+      ]),
+    });
+
+    expect(getSettledPendingDiscoveryIds(watcher, 15_000)).toEqual(['elapsed', 'boundary']);
+  });
+
+  test('falls back to the default window when discoverysettlems is not configured', () => {
+    const watcher = createWatcher({
+      configuration: { cron: '0 */6 * * *' },
+      pendingDiscoveries: new Map([['id-1', { firstSeenAtMs: 0, name: 'app' }]]),
+    });
+
+    expect(getSettledPendingDiscoveryIds(watcher, DEFAULT_DISCOVERY_SETTLE_MS - 1)).toEqual([]);
+    expect(getSettledPendingDiscoveryIds(watcher, DEFAULT_DISCOVERY_SETTLE_MS)).toEqual(['id-1']);
+  });
+
+  test('reads the clock when no time is given', () => {
+    const watcher = createWatcher({
+      pendingDiscoveries: new Map([['id-1', { firstSeenAtMs: 0, name: 'app' }]]),
+    });
+
+    expect(getSettledPendingDiscoveryIds(watcher)).toEqual(['id-1']);
   });
 });
