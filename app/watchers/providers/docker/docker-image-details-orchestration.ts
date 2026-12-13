@@ -488,6 +488,11 @@ async function refreshStoredContainerImageFields(
     // stale auto-derived default gets replaced (#1070).
     if (resolvedImageState) {
       containerInStore.image.digest.watch = resolvedImageState.watchDigest;
+      refreshStoredLookupImage(
+        containerInStore,
+        resolvedImageState.resolvedConfig.lookupImage,
+        helpers,
+      );
     }
 
     // Keep local digest value populated for digest-watch containers, even when
@@ -533,7 +538,49 @@ async function refreshStoredContainerImageFields(
     }
   } catch (error) {
     if (context.requireImageDetails) throw error;
-    // Degrade gracefully to cached values.
+    // Degrade gracefully to cached values, except the registry lookup image:
+    // the cached one may be an image-baked redirect, so re-derive it from
+    // operator-only sources instead of keeping it.
+    reconcileStoredLookupImageWithoutImage(context);
+  }
+}
+
+/**
+ * Fail-closed lookup reconciliation for a cycle where the image inspect
+ * failed. The container labels were already filtered of image-baked lookup
+ * labels, so labels plus imgset (matched on the stored reference) are the only
+ * sources left. Never throws: the caller is degrading to cached values.
+ */
+function reconcileStoredLookupImageWithoutImage(context: RefreshStoredContainerImageFieldsContext) {
+  const { watcher, container, labelOverrides, helpers, containerInStore } = context;
+  try {
+    if (!containerInStore.image) {
+      return;
+    }
+    const containerLabels: Record<string, string> = container.Labels || {};
+    const resolvedLabelOverrides = helpers.resolveLabelsFromContainer(
+      containerLabels,
+      labelOverrides,
+    );
+    const storedReference: ParsedDockerImageReference = {
+      domain: extractRegistryDomainForMatching(containerInStore.image.registry?.url),
+      path: containerInStore.image.name,
+      tag: containerInStore.image.tag?.value,
+    };
+    const matchingImgset = helpers.getMatchingImgsetConfiguration(storedReference);
+    const expected = helpers.mergeConfigWithImgset(
+      resolvedLabelOverrides,
+      matchingImgset,
+      containerLabels,
+      watcher.configuration.tag,
+    ).lookupImage;
+    refreshStoredLookupImage(containerInStore, expected, helpers);
+  } catch (error: unknown) {
+    watcher.log?.debug?.(
+      `Unable to reconcile registry lookup image for container ${container.Id}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
   }
 }
 
@@ -869,6 +916,33 @@ function extractRegistryDomainForMatching(url: string | undefined): string | und
     }
   }
   return url;
+}
+
+/**
+ * Re-derive `image.registry.lookupImage` from the labels this pass read, which
+ * already have image-baked lookup labels removed. A row stored before that
+ * filter existed otherwise keeps the redirect (and the provider picked for it)
+ * until the container is recreated. The registry and image name are normalized
+ * again only when the lookup image changed, because the provider is chosen from it.
+ */
+function refreshStoredLookupImage(
+  containerInStore: Container,
+  lookupImage: string | undefined,
+  helpers: DockerImageDetailsHelpers,
+) {
+  const resolvedLookupImage = lookupImage || undefined;
+  if ((containerInStore.image.registry?.lookupImage || undefined) === resolvedLookupImage) {
+    return;
+  }
+  const refreshedContainer = helpers.normalizeContainer({
+    ...containerInStore,
+    image: {
+      ...containerInStore.image,
+      registry: { ...containerInStore.image.registry, lookupImage: resolvedLookupImage },
+    },
+  } as Container);
+  containerInStore.image.registry = refreshedContainer.image.registry;
+  containerInStore.image.name = refreshedContainer.image.name;
 }
 
 function shouldRepairStoredImageReference(containerInStore: Container) {

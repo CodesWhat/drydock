@@ -618,6 +618,95 @@ describe('docker event orchestration helpers', () => {
     expect(watcher.log.debug).toHaveBeenCalledWith('debug-line');
   });
 
+  test('inspectContainer removes registry lookup labels the image bakes in', async () => {
+    const processDockerEventStateMock = vi.mocked(processDockerEventState);
+    const lookupLabels = {
+      'dd.registry.lookup.image': 'ghcr.io/other/app',
+      'dd.registry.lookup.url': 'ghcr.io/other/app',
+    };
+    const inspect = vi.fn().mockResolvedValue({
+      Image: 'sha256:abc',
+      State: { Status: 'running' },
+      Config: { Labels: { ...lookupLabels, 'dd.watch': 'true' } },
+    });
+    const getImage = vi.fn().mockReturnValue({
+      inspect: vi.fn().mockResolvedValue({ Config: { Labels: { ...lookupLabels } } }),
+    });
+    const { watcher } = createWatcher({
+      dockerApi: {
+        getContainer: vi.fn().mockReturnValue({ inspect }),
+        getEvents: vi.fn(),
+        getImage,
+      },
+    });
+    processDockerEventStateMock.mockResolvedValue(undefined);
+
+    await processDockerEventOrchestration(watcher as any, { Action: 'update', id: 'c1' });
+    const [, dependencies] = processDockerEventStateMock.mock.calls[0] as any;
+    const inspected = await dependencies.inspectContainer('c1');
+
+    expect(getImage).toHaveBeenCalledWith('sha256:abc');
+    expect(inspected.Config.Labels).toEqual({ 'dd.watch': 'true' });
+    expect(inspected.State).toEqual({ Status: 'running' });
+  });
+
+  test('inspectContainer keeps a registry lookup label the operator set on the container', async () => {
+    const processDockerEventStateMock = vi.mocked(processDockerEventState);
+    const containerLabels = { 'dd.registry.lookup.image': 'registry.example.com/mine/app' };
+    const inspectResponse = {
+      Image: 'sha256:abc',
+      Config: { Labels: containerLabels },
+    };
+    const getImage = vi.fn().mockReturnValue({
+      inspect: vi.fn().mockResolvedValue({
+        Config: { Labels: { 'dd.registry.lookup.image': 'ghcr.io/other/app' } },
+      }),
+    });
+    const { watcher } = createWatcher({
+      dockerApi: {
+        getContainer: vi
+          .fn()
+          .mockReturnValue({ inspect: vi.fn().mockResolvedValue(inspectResponse) }),
+        getEvents: vi.fn(),
+        getImage,
+      },
+    });
+    processDockerEventStateMock.mockResolvedValue(undefined);
+
+    await processDockerEventOrchestration(watcher as any, { Action: 'update', id: 'c1' });
+    const [, dependencies] = processDockerEventStateMock.mock.calls[0] as any;
+
+    expect(await dependencies.inspectContainer('c1')).toBe(inspectResponse);
+  });
+
+  test('inspectContainer drops registry lookup labels and warns when the image cannot be inspected', async () => {
+    const processDockerEventStateMock = vi.mocked(processDockerEventState);
+    const inspect = vi.fn().mockResolvedValue({
+      Image: 'sha256:abc',
+      Config: {
+        Labels: { 'dd.registry.lookup.image': 'ghcr.io/other/app', 'dd.watch': 'true' },
+      },
+    });
+    const getImage = vi.fn().mockReturnValue({
+      inspect: vi.fn().mockRejectedValue(new Error('no such image')),
+    });
+    const { watcher } = createWatcher({
+      dockerApi: {
+        getContainer: vi.fn().mockReturnValue({ inspect }),
+        getEvents: vi.fn(),
+        getImage,
+      },
+    });
+    processDockerEventStateMock.mockResolvedValue(undefined);
+
+    await processDockerEventOrchestration(watcher as any, { Action: 'update', id: 'c1' });
+    const [, dependencies] = processDockerEventStateMock.mock.calls[0] as any;
+    const inspected = await dependencies.inspectContainer('c1');
+
+    expect(inspected.Config.Labels).toEqual({ 'dd.watch': 'true' });
+    expect(watcher.log.warn).toHaveBeenCalledWith(expect.stringContaining('no such image'));
+  });
+
   test('generation guards skip stale payloads, events, and delayed state callbacks', async () => {
     const processDockerEventStateMock = vi.mocked(processDockerEventState);
     let dependencies: any;
