@@ -50,6 +50,7 @@ import {
   getMatchingImgsetConfiguration as getMatchingImgsetConfigurationState,
   getPendingDiscoverySettleDelayMs,
   getSettledContainersToWatch,
+  getSettledPendingDiscoveryIds,
   isDockerWatcher,
   pruneOldContainers,
   resolveEffectiveContainerTagPolicy,
@@ -205,6 +206,7 @@ export interface DockerWatcherConfiguration
   watchbydefault: boolean;
   watchall: boolean;
   watchevents: boolean;
+  composedependencies: boolean;
   maintenancewindow?: string;
   maintenancewindowtz: string;
   maintenancewindowscope: MaintenanceWindowScope;
@@ -391,6 +393,8 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
   public cronWatchRescanRequested: boolean = false;
   public cronWatchRescanReason?: string;
   public cronWatchRescanIgnoreMaintenanceWindow: boolean = false;
+  // A discovery-settle check parked behind a running scan (watchFromCronOrchestration()).
+  public cronWatchPendingDiscoveryRequested: boolean = false;
   public cronWatchDeadlineHandle?: CronWatchDeadlineHandle;
   private containerStateAlertTracker?: ContainerStateAlertTracker;
   public recentDockerEvents: DockerRecentEvent[] = [];
@@ -478,6 +482,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       watchall: this.joi.boolean().default(false),
       ...getContainerFilterConfigurationSchema(this.joi),
       watchevents: this.joi.boolean().default(true),
+      composedependencies: this.joi.boolean().default(true),
       maintenancewindow: joi.string().cron().optional(),
       maintenancewindowtz: this.joi.string().default('UTC'),
       maintenancewindowscope: this.joi
@@ -1017,14 +1022,21 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     }
     this.pendingDiscoverySettleTimeout = setTimeout(() => {
       delete this.pendingDiscoverySettleTimeout;
-      // watchCronDebounced only exists when watchevents is on — else watch directly.
-      const watch =
-        this.watchCronDebounced ??
-        ((reason?: string) => {
-          void this.watchFromCron({ reason }).catch(() => undefined);
-        });
-      watch('discovery-settle');
+      // Checks only the held-back containers, not the whole fleet again (#1946). Skips the
+      // docker-events debounce: the single-flight guard already queues it behind a running scan.
+      void this.watchFromCron({ reason: 'discovery-settle', scope: 'pending-discoveries' }).catch(
+        () => undefined,
+      );
     }, delayMs);
+  }
+
+  /** Whether a pending discovery has settled; if none has, re-arms the timer so none is stranded. */
+  hasSettledPendingDiscoveries(): boolean {
+    if (getSettledPendingDiscoveryIds(this).length > 0) {
+      return true;
+    }
+    this.schedulePendingDiscoverySettleWatch();
+    return false;
   }
 
   getRecentDockerEvents(options: { sinceMs?: number; limit?: number } = {}): DockerRecentEvent[] {
@@ -1281,10 +1293,18 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
 
   /**
    * Watch main method.
+   * @param options.pendingDiscoveriesOnly - Check only the settled, not-yet-registered
+   *   containers (#1946). A slice of the fleet: no prune, no snapshot, `lastScanIncomplete` kept.
    * @returns {Promise<*[]>}
    */
-  async watch() {
+  async watch(options: { pendingDiscoveriesOnly?: boolean } = {}) {
     this.ensureLogger();
+    const onlyContainerIds = options.pendingDiscoveriesOnly
+      ? new Set(getSettledPendingDiscoveryIds(this))
+      : undefined;
+    if (onlyContainerIds?.size === 0) {
+      return [];
+    }
     // Captured before any await; see scanGeneration's declaration. A plain
     // read, not a mint: watch() no longer bumps this itself (DR-72 review
     // finding #3), so a concurrent watch() call elsewhere on this instance
@@ -1300,15 +1320,20 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
 
     // List images to watch
     try {
-      containers = await this.getContainers(enumerationDiagnostics, { scanGeneration });
+      containers = await this.getContainers(enumerationDiagnostics, {
+        scanGeneration,
+        onlyContainerIds,
+      });
     } catch (e: unknown) {
       this.log.warn(
         `Error when trying to get the list of the containers to watch (${getErrorMessage(e)})`,
       );
       containerEnumerationFailed = true;
     }
-    this.lastScanIncomplete =
-      containerEnumerationFailed || enumerationDiagnostics.enrichmentErrors > 0;
+    if (!onlyContainerIds) {
+      this.lastScanIncomplete =
+        containerEnumerationFailed || enumerationDiagnostics.enrichmentErrors > 0;
+    }
     if (enumerationDiagnostics.enrichmentErrors > 0) {
       this.log.warn(
         `Container enumeration degraded: ${enumerationDiagnostics.enrichmentErrors} container(s) could not be inspected this cycle; suppressing the watcher snapshot so the controller keeps its last-known state`,
@@ -1378,7 +1403,11 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       // controller's view of this agent (issues #362, #386). Per-container
       // reports are still emitted above; only the authoritative prune is
       // deferred until a fully clean cycle. Preserve last-known state.
-      if (!containerEnumerationFailed && enumerationDiagnostics.enrichmentErrors === 0) {
+      if (
+        !onlyContainerIds &&
+        !containerEnumerationFailed &&
+        enumerationDiagnostics.enrichmentErrors === 0
+      ) {
         await event.emitWatcherSnapshot({
           watcher: {
             type: this.type,
@@ -1434,11 +1463,13 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
    * @param options.scanGeneration - See scanGeneration's declaration. When
    *   present, a mismatch found after listContainers() settles skips the
    *   prune below (DR-72 review finding #2).
+   * @param options.onlyContainerIds - Return only these (#1946). A slice of the fleet, so
+   *   the prune and gauge below are skipped: pruning against it would delete the rest.
    * @returns {Promise<unknown[]>}
    */
   async getContainers(
     diagnostics?: { enrichmentErrors: number },
-    options: { scanGeneration?: number } = {},
+    options: { scanGeneration?: number; onlyContainerIds?: ReadonlySet<string> } = {},
   ): Promise<Container[]> {
     this.ensureLogger();
     // Captured before the first await so two concurrent getContainers()
@@ -1528,7 +1559,13 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       containersFromTheStore,
     );
     this.recordAliasFilterDecisions(decisions);
-    const settled = getSettledContainersToWatch(containersToWatch, containersFromTheStore, this);
+    const { onlyContainerIds } = options;
+    const settled = getSettledContainersToWatch(
+      containersToWatch,
+      containersFromTheStore,
+      this,
+      onlyContainerIds,
+    );
     this.schedulePendingDiscoverySettleWatch();
     const enrichmentResults = await mapWithDockerWatchConcurrency(settled, (container) =>
       this.addImageDetailsToContainer(container, {
@@ -1577,6 +1614,10 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     // happens (DR-72 review finding #2).
     if (options.scanGeneration !== undefined && options.scanGeneration !== this.scanGeneration) {
       this.log.debug('Skipping prune - the watcher was deregistered while listing containers');
+      return containersToReturn;
+    }
+
+    if (onlyContainerIds) {
       return containersToReturn;
     }
 

@@ -5,6 +5,12 @@ import { getMaintenanceSkipCounter } from '../../../prometheus/watcher.js';
 export interface CronWatchOptions {
   ignoreMaintenanceWindow?: boolean;
   reason?: string;
+  /**
+   * `'pending-discoveries'` checks only the containers whose discovery settling window has
+   * elapsed and that no scan has registered yet, instead of the whole fleet (#1946). Left
+   * unset, the request is a full scan.
+   */
+  scope?: 'pending-discoveries';
 }
 
 /**
@@ -75,13 +81,21 @@ export interface CronWatchOrchestrationWatcher {
   cronWatchRescanRequested: boolean;
   cronWatchRescanReason?: string;
   cronWatchRescanIgnoreMaintenanceWindow: boolean;
+  /**
+   * A `pending-discoveries` request that arrived while a scan was running. It is not folded
+   * into the full-scan rescan above: once the running scan settles it becomes a targeted
+   * check of whatever is still unregistered, or nothing when that scan covered it all.
+   */
+  cronWatchPendingDiscoveryRequested: boolean;
   cronWatchDeadlineHandle?: CronWatchDeadlineHandle;
+  /** True when a pending discovery has finished settling and no scan has registered it yet. */
+  hasSettledPendingDiscoveries: () => boolean;
   ensureLogger: () => void;
   isMaintenanceWindowOpen: () => boolean;
   queueMaintenanceWindowWatch: () => void;
   clearMaintenanceWindowQueue: () => void;
   announceMaintenanceWindowOpened: () => Promise<void>;
-  watch: () => Promise<ContainerReport[]>;
+  watch: (options?: { pendingDiscoveriesOnly?: boolean }) => Promise<ContainerReport[]>;
   getNextScheduledRunDate: (fromDate?: Date) => Date | undefined;
 }
 
@@ -133,6 +147,7 @@ export function resetCronWatchState(watcher: CronWatchOrchestrationWatcher): voi
   watcher.cronWatchRescanRequested = false;
   watcher.cronWatchRescanReason = undefined;
   watcher.cronWatchRescanIgnoreMaintenanceWindow = false;
+  watcher.cronWatchPendingDiscoveryRequested = false;
   if (deadlineHandle) {
     clearTimeout(deadlineHandle.timer);
     deadlineHandle.cancel();
@@ -200,6 +215,14 @@ const CRON_WATCH_DEREGISTERED = Symbol('cron-watch-deregistered');
  * flag too, so a maintenance-window catch-up requested mid-scan is not
  * silently downgraded to a normal (window-respecting) scan.
  *
+ * A `scope: 'pending-discoveries'` request (the discovery-settle timer, #1946)
+ * is not a full scan and is never coalesced into one. With nothing running it
+ * checks only the containers that finished settling and no scan has registered
+ * yet, and does nothing when there are none. With a scan running it is parked
+ * until that scan settles, then re-evaluated against what is still
+ * unregistered: containers the running scan already covered are skipped, and a
+ * full follow-up that was also requested covers the rest.
+ *
  * The in-flight scan is raced against a deadline (see
  * getCronWatchDeadlineMs()) so a `watch()` that never settles cannot wedge
  * every later cron tick into the coalescing branch forever.
@@ -231,7 +254,19 @@ export async function watchFromCronOrchestration(
     return [];
   }
 
+  const pendingDiscoveriesOnly = options.scope === 'pending-discoveries';
+
   if (watcher.cronWatchInFlight) {
+    if (pendingDiscoveriesOnly) {
+      watcher.cronWatchPendingDiscoveryRequested = true;
+      watcher.ensureLogger();
+      if (watcher.log && typeof watcher.log.info === 'function') {
+        watcher.log.info(
+          `Cron scan requested (${options.reason ?? 'manual'}) while one is already running - checking only the containers it did not cover once it finishes`,
+        );
+      }
+      return watcher.cronWatchInFlight;
+    }
     watcher.cronWatchRescanRequested = true;
     watcher.cronWatchRescanReason = options.reason;
     if (options.ignoreMaintenanceWindow) {
@@ -244,6 +279,10 @@ export async function watchFromCronOrchestration(
       );
     }
     return watcher.cronWatchInFlight;
+  }
+
+  if (pendingDiscoveriesOnly && !watcher.hasSettledPendingDiscoveries()) {
+    return [];
   }
 
   const inFlight = runCronWatch(watcher, options);
@@ -263,9 +302,21 @@ export async function watchFromCronOrchestration(
       return;
     }
     watcher.cronWatchInFlight = undefined;
+    const pendingDiscoveryRequested = watcher.cronWatchPendingDiscoveryRequested;
+    watcher.cronWatchPendingDiscoveryRequested = false;
     if (!watcher.cronWatchRescanRequested) {
+      if (pendingDiscoveryRequested) {
+        // Refuses a deregistered watcher itself, and runs nothing when the scan that
+        // just settled already registered every pending container.
+        void watchFromCronOrchestration(watcher, {
+          reason: 'discovery-settle',
+          scope: 'pending-discoveries',
+        }).catch(() => undefined);
+      }
       return;
     }
+    // A full follow-up is coming and registers every settled container, so the
+    // parked discovery-settle check has nothing left to do.
     const rescanReason = watcher.cronWatchRescanReason;
     const rescanIgnoreMaintenanceWindow = watcher.cronWatchRescanIgnoreMaintenanceWindow;
     watcher.cronWatchRescanRequested = false;
@@ -342,6 +393,7 @@ export async function watchFromCronOrchestration(
       watcher.cronWatchRescanRequested = false;
       watcher.cronWatchRescanReason = undefined;
       watcher.cronWatchRescanIgnoreMaintenanceWindow = false;
+      watcher.cronWatchPendingDiscoveryRequested = false;
       return [];
     } finally {
       clearTimeout(deadlineTimer);
@@ -366,7 +418,8 @@ async function runCronWatch(
   watcher: CronWatchOrchestrationWatcher,
   options: CronWatchOptions = {},
 ): Promise<ContainerReport[]> {
-  const { ignoreMaintenanceWindow = false, reason = 'manual' } = options;
+  const { ignoreMaintenanceWindow = false, reason = 'manual', scope } = options;
+  const pendingDiscoveriesOnly = scope === 'pending-discoveries';
   watcher.ensureLogger();
   if (!watcher.log || typeof watcher.log.info !== 'function') {
     return [];
@@ -399,10 +452,12 @@ async function runCronWatch(
   // single-container scan - and clearing it on every ordinary tick threw away the only
   // thing that was going to apply the deferred install once the window opened.
   const catchUpWasArmed = watcher.maintenanceWindowWatchQueued;
+  // A pending-discoveries check sees a slice of the fleet, so it never consumes the catch-up.
   const consumesQueuedCatchUp =
-    ignoreMaintenanceWindow ||
-    !watcher.configuration.maintenancewindow ||
-    watcher.isMaintenanceWindowOpen();
+    !pendingDiscoveriesOnly &&
+    (ignoreMaintenanceWindow ||
+      !watcher.configuration.maintenancewindow ||
+      watcher.isMaintenanceWindowOpen());
   if (consumesQueuedCatchUp) {
     watcher.clearMaintenanceWindowQueue();
   }
@@ -423,7 +478,9 @@ async function runCronWatch(
   const cronRunGeneration = ++watcher.cronRunGeneration;
   let containerReports: ContainerReport[] = [];
   try {
-    containerReports = await watcher.watch();
+    containerReports = await (pendingDiscoveriesOnly
+      ? watcher.watch({ pendingDiscoveriesOnly: true })
+      : watcher.watch());
   } finally {
     // Reset only when this is still the outstanding cron run (a newer one
     // hasn't superseded it - not expected under the single-flight guard

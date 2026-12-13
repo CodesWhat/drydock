@@ -1,3 +1,4 @@
+import { resolveLookupImageFromContainerLabels } from './container-init.js';
 import { setupDockerWatcherContainerSuite } from './Docker.containers.test.helpers.js';
 
 const IMAGE_ID = 'sha256:publisher-image';
@@ -56,6 +57,50 @@ describe('Docker Watcher image-inherited update access labels', () => {
 
     expect(overrides.actionTriggerInclude).toBe('docker.prod');
     expect(overrides.actionTriggerAuto).toBe('docker.prod');
+  });
+
+  test('resolves a container whose image bakes a registry lookup label against its own repo', async () => {
+    mockImage.inspect.mockResolvedValue({
+      Config: {
+        Labels: {
+          'dd.registry.lookup.image': 'ghcr.io/other/app',
+          'dd.registry.lookup.url': 'ghcr.io/other/app',
+        },
+      },
+    });
+
+    const overrides = await discover({
+      'dd.registry.lookup.image': 'ghcr.io/other/app',
+      'dd.registry.lookup.url': 'ghcr.io/other/app',
+    });
+    const [summary] = docker.addImageDetailsToContainer.mock.calls[0];
+
+    expect(mockDockerApi.getImage).toHaveBeenCalledWith(IMAGE_ID);
+    expect(overrides.registryLookupImage).toBeUndefined();
+    expect(overrides.registryLookupUrl).toBeUndefined();
+    expect(summary.Labels['dd.registry.lookup.image']).toBeUndefined();
+    expect(summary.Labels['dd.registry.lookup.url']).toBeUndefined();
+    expect(resolveLookupImageFromContainerLabels(summary.Labels, overrides)).toBeUndefined();
+  });
+
+  test('still honors a registry lookup label the operator set to a value the image does not carry', async () => {
+    mockImage.inspect.mockResolvedValue({
+      Config: { Labels: { 'dd.registry.lookup.image': 'ghcr.io/other/app' } },
+    });
+
+    const overrides = await discover({
+      'dd.registry.lookup.image': 'registry.example.com/mine/app',
+    });
+
+    expect(overrides.registryLookupImage).toBe('registry.example.com/mine/app');
+  });
+
+  test('ignores a registry lookup label when the image cannot be inspected', async () => {
+    mockImage.inspect.mockRejectedValue(new Error('no such image'));
+
+    const overrides = await discover({ 'dd.registry.lookup.image': 'ghcr.io/other/app' });
+
+    expect(overrides.registryLookupImage).toBeUndefined();
   });
 
   test('keeps image-baked exclusions in force', async () => {

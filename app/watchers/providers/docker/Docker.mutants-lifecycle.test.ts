@@ -548,7 +548,7 @@ describe('Docker watcher mutation follow-ups: lifecycle', () => {
 
       expect(
         docker.watchFromCron.mock.calls.filter(([o]) => o.reason === 'discovery-settle'),
-      ).toEqual([[{ reason: 'discovery-settle' }]]);
+      ).toEqual([[{ reason: 'discovery-settle', scope: 'pending-discoveries' }]]);
     });
   });
 });

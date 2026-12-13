@@ -184,15 +184,40 @@ describe('Docker Watcher discovery settling (#156)', () => {
       watchevents: false,
     });
     clearTimeout(docker.watchCronTimeout);
-    docker.watchCronDebounced = vi.fn();
+    const watchFromCronSpy = vi.spyOn(docker, 'watchFromCron').mockResolvedValue([]);
 
     await docker.getContainers();
     expect(docker.pendingDiscoverySettleTimeout).toBeDefined();
-    expect(docker.watchCronDebounced).not.toHaveBeenCalled();
+    expect(watchFromCronSpy).not.toHaveBeenCalled();
 
     vi.advanceTimersByTime(30_000);
-    expect(docker.watchCronDebounced).toHaveBeenCalledOnce();
+    // Only the held-back containers get checked, not a full scan (#1946).
+    expect(watchFromCronSpy).toHaveBeenCalledExactlyOnceWith({
+      reason: 'discovery-settle',
+      scope: 'pending-discoveries',
+    });
     expect(docker.pendingDiscoverySettleTimeout).toBeUndefined();
+  });
+
+  test('the settle check skips the docker-events debounce when one exists (#1946)', async () => {
+    mockDockerApi.listContainers.mockResolvedValue([
+      { Id: 'with-events', Labels: { 'dd.watch': 'true' }, Names: ['/with-events'] },
+    ]);
+
+    await docker.register('watcher', 'docker', 'test', {
+      discoverysettlems: 30_000,
+      watchevents: false,
+    });
+    clearTimeout(docker.watchCronTimeout);
+    const debounced = vi.fn();
+    docker.watchCronDebounced = debounced;
+    const watchFromCronSpy = vi.spyOn(docker, 'watchFromCron').mockResolvedValue([]);
+
+    await docker.getContainers();
+    vi.advanceTimersByTime(30_000);
+
+    expect(debounced).not.toHaveBeenCalled();
+    expect(watchFromCronSpy).toHaveBeenCalledOnce();
   });
 
   test('starts the watch directly at the settle deadline when watchevents is disabled (#691 review)', async () => {
@@ -259,7 +284,7 @@ describe('Docker Watcher discovery settling (#156)', () => {
       watchevents: false,
     });
     clearTimeout(docker.watchCronTimeout);
-    docker.watchCronDebounced = vi.fn();
+    const watchFromCronSpy = vi.spyOn(docker, 'watchFromCron').mockResolvedValue([]);
 
     await docker.getContainers();
 
@@ -269,11 +294,11 @@ describe('Docker Watcher discovery settling (#156)', () => {
       { Id: 'second-pending', Labels: { 'dd.watch': 'true' }, Names: ['/second-pending'] },
     ]);
     await docker.getContainers();
-    expect(docker.watchCronDebounced).not.toHaveBeenCalled();
+    expect(watchFromCronSpy).not.toHaveBeenCalled();
 
     // fires at first-pending's deadline (20s away), not second-pending's (30s away)
     vi.advanceTimersByTime(20_000);
-    expect(docker.watchCronDebounced).toHaveBeenCalledOnce();
+    expect(watchFromCronSpy).toHaveBeenCalledOnce();
   });
 
   test('does not schedule a settle timer when nothing is pending', async () => {
@@ -299,8 +324,7 @@ describe('Docker Watcher discovery settling (#156)', () => {
       watchevents: false,
     });
     clearTimeout(docker.watchCronTimeout);
-    const watchSpy = vi.fn();
-    docker.watchCronDebounced = watchSpy;
+    const watchSpy = vi.spyOn(docker, 'watchFromCron').mockResolvedValue([]);
 
     await docker.getContainers();
     expect(docker.pendingDiscoverySettleTimeout).toBeDefined();

@@ -1004,6 +1004,7 @@ export function getSettledContainersToWatch<T extends DockerContainerSummaryLike
   containers: T[],
   containersFromTheStore: Container[],
   watcher: DiscoverySettlingWatcher,
+  onlyContainerIds?: ReadonlySet<string>,
 ): T[] {
   // A one-shot observation (`drydock scan`) starts from an empty in-memory
   // store, so every container is "new" and would be held back until the
@@ -1012,11 +1013,16 @@ export function getSettledContainersToWatch<T extends DockerContainerSummaryLike
   const settleMs = isObservationMode()
     ? 0
     : (watcher.configuration.discoverysettlems ?? DEFAULT_DISCOVERY_SETTLE_MS);
-  return filterPendingDiscoveries(containers, containersFromTheStore, {
+  const { containersToWatch } = filterPendingDiscoveries(containers, containersFromTheStore, {
     settleMs,
     pendingDiscoveries: watcher.pendingDiscoveries,
     debug: (message) => watcher.log.debug(message),
-  }).containersToWatch;
+  });
+  // A targeted pass (#1946) keeps only the ids it was asked for. The filter above still ran
+  // for the whole list, so containers first seen now start their own settling window.
+  return onlyContainerIds
+    ? containersToWatch.filter((container) => onlyContainerIds.has(getDockerContainerId(container)))
+    : containersToWatch;
 }
 
 /**
@@ -1042,6 +1048,26 @@ export function getPendingDiscoverySettleDelayMs(
     return undefined;
   }
   return Math.max(earliestFirstSeenAtMs + settleMs - nowMs, 0);
+}
+
+/**
+ * Ids of the pending discoveries whose settling window has elapsed, i.e. the
+ * containers the next `getContainers()` pass will register. A container a
+ * running scan already registered is no longer in the map, so it never shows
+ * up here and is not checked twice.
+ */
+export function getSettledPendingDiscoveryIds(
+  watcher: DiscoverySettlingWatcher,
+  nowMs: number = Date.now(),
+): string[] {
+  const settleMs = watcher.configuration.discoverysettlems ?? DEFAULT_DISCOVERY_SETTLE_MS;
+  const settledIds: string[] = [];
+  for (const [containerId, entry] of watcher.pendingDiscoveries) {
+    if (nowMs - entry.firstSeenAtMs >= settleMs) {
+      settledIds.push(containerId);
+    }
+  }
+  return settledIds;
 }
 
 export function resolveLabelsFromContainer(
@@ -1314,8 +1340,18 @@ export async function resolveContainerDependsOn(
   options: ResolveDependsOnOptions & {
     resolveComposeDependsOn?: (
       container: { labels?: Record<string, string> },
-      composeOptions?: { dockerApi?: DockerApiBindMountInspector },
+      composeOptions?: {
+        dockerApi?: DockerApiBindMountInspector;
+        debug?: (message: string) => void;
+      },
     ) => Promise<{ dependsOn: string[]; warnings: string[] }>;
+    /**
+     * Watcher setting `composedependencies`. `false` skips compose-file
+     * detection entirely (no reads, no logs); the `dd.depends_on` label still
+     * applies. Anything else keeps detection on.
+     */
+    detectComposeDependencies?: boolean;
+    debug?: (message: string) => void;
     /**
      * The watched watcher's own Docker API, forwarded to compose-based
      * detection so it can translate the compose project labels' HOST-side
@@ -1337,8 +1373,18 @@ export async function resolveContainerDependsOn(
     };
   }
 
+  if (options.detectComposeDependencies === false) {
+    return { dependsOnAction: labelResult.dependsOnAction };
+  }
+
   const resolveCompose = options.resolveComposeDependsOn || resolveComposeDependsOnDefault;
-  const composeResult = await resolveCompose({ labels }, { dockerApi: options.dockerApi });
+  const composeResult = await resolveCompose(
+    { labels },
+    {
+      dockerApi: options.dockerApi,
+      debug: options.debug || ((message: string) => log.debug(message)),
+    },
+  );
   if (composeResult.warnings.length > 0) {
     const warn = options.warn || ((message: string) => log.warn(message));
     for (const warning of composeResult.warnings) {

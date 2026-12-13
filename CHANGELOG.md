@@ -8,6 +8,21 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- Home Assistant `update` entities no longer stay `unknown` after an upgrade. Drydock now publishes each container's current state when it resyncs discovery at startup. (#1945)
+- Compose dependency detection now warns once per unreadable compose file instead of on every scan. (#1947)
+- After the startup scan, the discovery-settle follow-up now checks only containers that weren't in that scan, instead of rescanning everything and doubling registry requests on every start. (#1946)
+
+### Added
+
+- A watcher setting to turn compose dependency detection off, for setups that don't mount compose files. (#1947)
+
+### Security
+
+- A `dd.registry.lookup.image` (or `dd.registry.lookup.url`) label baked into an image is now ignored. Only a label set on the container itself can redirect registry lookups.
+- Compose dependency detection now warns once per unreadable compose file instead of on every scan. (#1947)
+
 ## [1.9.0-rc.11] - 2026-12-12
 
 ### Added
