@@ -404,10 +404,10 @@ interface InspectWithLabels {
 }
 
 /**
- * The inspect payload with image-baked update grants (dd.action.include /
- * dd.action.auto) removed from Config.Labels, which Docker merges from the
- * image. The event path writes those labels onto the stored container, so they
- * need the same filtering as a full watch cycle.
+ * The inspect payload with image-baked operator-only labels (update grants and
+ * registry lookup labels) removed from Config.Labels, which Docker merges from
+ * the image. The event path writes those labels onto the stored container, so
+ * they need the same filtering as a full watch cycle.
  */
 async function withOperatorAccessLabels(
   watcher: DockerEventOrchestrationWatcher,

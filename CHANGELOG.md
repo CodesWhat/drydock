@@ -17,6 +17,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - A watcher setting to turn compose dependency detection off, for setups that don't mount compose files. (#1947)
 
+### Security
+
+- A `dd.registry.lookup.image` (or `dd.registry.lookup.url`) label baked into an image is now ignored. Only a label set on the container itself can redirect registry lookups.
+
 ## [1.9.0-rc.11] - 2026-12-12
 
 ### Added

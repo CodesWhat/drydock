@@ -2508,6 +2508,140 @@ describe('docker image details orchestration module', () => {
     });
   });
 
+  describe('registry lookup image re-derivation on every scan', () => {
+    function createStoredContainerWithLookup(lookupImage: string | undefined) {
+      return {
+        id: 'container-1',
+        name: 'service',
+        error: undefined,
+        details: { ports: [], volumes: [], env: [] },
+        image: {
+          id: 'image-new',
+          name: 'acme/service',
+          registry: { name: 'ghcr', url: 'ghcr.io', lookupImage },
+          tag: { value: 'latest', semver: false },
+          digest: { repo: 'sha256:new', value: 'sha256:new', watch: true },
+          created: '2025-01-01T00:00:00.000Z',
+        },
+      };
+    }
+
+    function createLookupHelpers(lookupImage: string | undefined) {
+      return createHelpers({
+        resolveImageName: vi.fn().mockReturnValue({ domain: 'docker.io', path: 'acme/service' }),
+        resolveTagName: vi.fn().mockReturnValue('latest'),
+        mergeConfigWithImgset: vi.fn(() => ({
+          includeTags: undefined,
+          excludeTags: undefined,
+          transformTags: undefined,
+          tagFamily: undefined,
+          linkTemplate: undefined,
+          displayName: undefined,
+          displayIcon: undefined,
+          triggerInclude: undefined,
+          triggerExclude: undefined,
+          watchDigest: 'true',
+          inspectTagPath: undefined,
+          lookupImage,
+        })),
+        normalizeContainer: vi.fn((container: any) => ({
+          ...container,
+          image: {
+            ...container.image,
+            name: 'library/service',
+            registry: { ...container.image.registry, name: 'hub' },
+          },
+        })),
+      });
+    }
+
+    test('drops a stored lookup image the labels no longer carry and re-normalizes the registry', async () => {
+      const containerInStore = createStoredContainerWithLookup('ghcr.io/other/app');
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const { watcher } = createWatcher();
+      const helpers = createLookupHelpers(undefined);
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+        {},
+        helpers as any,
+      );
+
+      expect(helpers.normalizeContainer).toHaveBeenCalledTimes(1);
+      expect(containerInStore.image.registry.lookupImage).toBeUndefined();
+      expect(containerInStore.image.registry.name).toBe('hub');
+      expect(containerInStore.image.name).toBe('library/service');
+    });
+
+    test('keeps a stored lookup image the labels still set', async () => {
+      const containerInStore = createStoredContainerWithLookup('ghcr.io/mine/app');
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const { watcher } = createWatcher();
+      const helpers = createLookupHelpers('ghcr.io/mine/app');
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+        {},
+        helpers as any,
+      );
+
+      expect(helpers.normalizeContainer).not.toHaveBeenCalled();
+      expect(containerInStore.image.registry.lookupImage).toBe('ghcr.io/mine/app');
+    });
+
+    test('leaves a row with no stored and no resolved lookup image alone', async () => {
+      const containerInStore = createStoredContainerWithLookup(undefined);
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const { watcher } = createWatcher();
+      const helpers = createLookupHelpers(undefined);
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+        {},
+        helpers as any,
+      );
+
+      expect(helpers.normalizeContainer).not.toHaveBeenCalled();
+    });
+
+    test('tolerates a stored row that has no registry block', async () => {
+      const containerInStore: any = createStoredContainerWithLookup(undefined);
+      delete containerInStore.image.registry;
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore);
+      const { watcher } = createWatcher();
+      const helpers = createLookupHelpers('ghcr.io/mine/app');
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+        {},
+        helpers as any,
+      );
+
+      expect(containerInStore.image.registry.lookupImage).toBe('ghcr.io/mine/app');
+    });
+
+    test('adds a lookup image the operator newly set on the container', async () => {
+      const containerInStore = createStoredContainerWithLookup(undefined);
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const { watcher } = createWatcher();
+      const helpers = createLookupHelpers('ghcr.io/mine/app');
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+        {},
+        helpers as any,
+      );
+
+      expect(helpers.normalizeContainer).toHaveBeenCalledTimes(1);
+      expect(containerInStore.image.registry.lookupImage).toBe('ghcr.io/mine/app');
+    });
+  });
+
   describe('digest.watch re-derivation on every scan (#1070)', () => {
     function createStoredContainerForRederivation(overrides: Record<string, any> = {}) {
       return {
