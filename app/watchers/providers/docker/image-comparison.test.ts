@@ -3029,6 +3029,33 @@ describe('image-comparison', () => {
       expect(result.lookupError).toBeUndefined();
       expect(container.image.digest.repo).toBe(INDEX);
       expect(result.digest).toBe(PLATFORM);
+      expect(result.indexDigest).toBeUndefined();
+    });
+
+    test('digest watch keeps the platform digest but never pairs it with an unbound index digest', async () => {
+      mockRegistry({
+        digest: PLATFORM,
+        indexDigest: INDEX,
+        platformBindingMismatch: true,
+        version: 2,
+      });
+      const container = createContainer({}, true);
+      const result = await findNewVersion(container as never, log());
+      expect(result.digest).toBe(PLATFORM);
+      expect(result).not.toHaveProperty('indexDigest');
+      expect(result.updateCandidates?.minor).toEqual({
+        tag: '1.3.0',
+        digest: PLATFORM,
+        semverDiff: 'minor',
+      });
+    });
+
+    test('digest watch pairs the platform digest with the index digest when the binding matches', async () => {
+      mockRegistry({ digest: PLATFORM, indexDigest: INDEX, version: 2 });
+      const container = createContainer({}, true);
+      const result = await findNewVersion(container as never, log());
+      expect(result.digest).toBe(PLATFORM);
+      expect(result.indexDigest).toBe(INDEX);
     });
 
     test('does not let the recorded digest switch on the release-maturity alias probe', async () => {

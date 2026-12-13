@@ -15,6 +15,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - A Compose image like `repo:$TAG$$X` now reports the variable `TAG` when Drydock refuses to flatten an interpolated image. Before, the `$$` escape was deleted instead of kept as a literal dollar, so the refusal named a made-up `TAGX`. An escaped `$${VAR}` is also no longer resolved as an interpolation.
+- A digest update no longer pairs a platform digest with a manifest-list digest the registry didn't bind to it.
 - Adding an `image:` to a Compose service whose first key is written in explicit-key form (`? key`) now indents the new line with spaces only, instead of copying the `?` marker into it. A service whose own name uses explicit-key form and has no `image:` is refused with a clear error rather than getting a misplaced line.
 
 ## [1.9.0-rc.10] - 2026-12-11

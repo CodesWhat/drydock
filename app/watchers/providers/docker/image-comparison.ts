@@ -319,8 +319,14 @@ async function handleDigestWatch(
 
   result.digest = remoteDigest.digest;
   // Always set together with the digest it belongs to, so a stale index never pairs with a new
-  // platform digest.
-  result.indexDigest = remoteDigest.indexDigest;
+  // platform digest. When the registry reports the platform digest isn't the entry the verified
+  // list selects for it, the pair isn't bound: keep the platform digest and drop the index, so the
+  // fast-lane and maturity install guards only accept a pull that matches the platform digest.
+  if (remoteDigest.indexDigest !== undefined && !remoteDigest.platformBindingMismatch) {
+    result.indexDigest = remoteDigest.indexDigest;
+  } else {
+    delete result.indexDigest;
+  }
   result.created = remoteDigest.created;
   if (remoteDigest.softwareVersion) {
     result.softwareVersion = remoteDigest.softwareVersion;
