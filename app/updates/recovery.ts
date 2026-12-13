@@ -216,11 +216,20 @@ export async function recoverInProgressOperationsOnStartup(): Promise<InProgress
  * container, and the queued operation row keeps that copy. The store's container never has it,
  * so a restart that rebuilt the request from the store alone would install whatever the tag
  * resolves to now. Put the approved digest back so the post-pull check still holds the install
- * to it.
+ * to it. An update an agent received from the controller keeps the digest the controller
+ * dispatched the same way.
  */
 function withApprovedDigest(container: Container, persisted: Container | undefined): Container {
   const approvedDigest = persisted?.approvedDigest;
-  return approvedDigest ? { ...container, approvedDigest } : container;
+  const dispatchedDigest = persisted?.dispatchedDigest;
+  if (!approvedDigest && !dispatchedDigest) {
+    return container;
+  }
+  return {
+    ...container,
+    ...(approvedDigest ? { approvedDigest } : {}),
+    ...(dispatchedDigest ? { dispatchedDigest } : {}),
+  };
 }
 
 /**

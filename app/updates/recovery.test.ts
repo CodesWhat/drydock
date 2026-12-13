@@ -294,6 +294,45 @@ describe('recoverQueuedOperationsOnStartup', () => {
     expect(container).not.toHaveProperty('approvedDigest');
   });
 
+  test('restores the digest the controller dispatched onto the recovered dispatch', () => {
+    const container = { id: 'c-1', name: 'web', watcher: 'local' };
+    const dispatchedDigest = {
+      digest: `sha256:${'a'.repeat(64)}`,
+      indexDigest: `sha256:${'b'.repeat(64)}`,
+    };
+    const trigger = { type: 'docker', trigger: vi.fn() };
+    mockListActiveOperations.mockReturnValue([
+      {
+        id: 'op-dispatched',
+        status: 'queued',
+        containerId: 'c-1',
+        containerName: 'web',
+        container: { ...container, dispatchedDigest },
+      },
+    ]);
+    mockGetContainer.mockReturnValue(container);
+    mockFindDockerTriggerForContainer.mockReturnValue(trigger);
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 0 });
+
+    expect(mockDispatchAcceptedGroups).toHaveBeenCalledWith(
+      [
+        {
+          accepted: [
+            {
+              container: { ...container, dispatchedDigest },
+              operationId: 'op-dispatched',
+              trigger,
+            },
+          ],
+          dependencyContext: [],
+        },
+      ],
+      { concurrency: 4 },
+    );
+    expect(container).not.toHaveProperty('dispatchedDigest');
+  });
+
   test('queued recovery does not fall back when the persisted provider is missing', () => {
     const container = { id: 'c-1', name: 'web', watcher: 'local' };
     const dockerTrigger = { type: 'docker', getId: () => 'docker.update', trigger: vi.fn() };

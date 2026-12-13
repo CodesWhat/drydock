@@ -371,6 +371,7 @@ describe('Trigger Router', () => {
 
     describe('maturity admission from the controller (agent side)', () => {
       const ADMITTED = `sha256:${'a'.repeat(64)}`;
+      const INDEX = `sha256:${'c'.repeat(64)}`;
 
       function arrange() {
         const mockTrigger = {
@@ -427,6 +428,67 @@ describe('Trigger Router', () => {
           {
             params: { type: 'docker', name: 'update' },
             body: { id: 'c1', maturityAdmission: { digest: ADMITTED } },
+          },
+          res,
+        );
+
+        expect(spy.mock.calls[0][0]).toBe(stored);
+        spy.mockRestore();
+      });
+
+      test('hands the update request a copy carrying the dispatched digest', async () => {
+        const { stored, spy } = arrange();
+        const res = createMockResponse();
+        res.locals.dispatchedDigest = { digest: ADMITTED, indexDigest: INDEX };
+
+        await runTrigger({ params: { type: 'docker', name: 'update' }, body: { id: 'c1' } }, res);
+
+        const requested = spy.mock.calls[0][0];
+        spy.mockRestore();
+        expect(requested).toStrictEqual({
+          ...stored,
+          dispatchedDigest: { digest: ADMITTED, indexDigest: INDEX },
+        });
+        expect(requested).not.toBe(stored);
+        expect(stored).not.toHaveProperty('dispatchedDigest');
+      });
+
+      test('carries the dispatched digest next to a maturity admission', async () => {
+        const { stored, spy } = arrange();
+        const res = createMockResponse();
+        res.locals.maturityAdmission = { digest: ADMITTED };
+        res.locals.dispatchedDigest = { digest: ADMITTED };
+
+        await runTrigger({ params: { type: 'docker', name: 'update' }, body: { id: 'c1' } }, res);
+
+        const requested = spy.mock.calls[0][0];
+        spy.mockRestore();
+        expect(requested).toStrictEqual({
+          ...stored,
+          maturityAdmission: { digest: ADMITTED },
+          dispatchedDigest: { digest: ADMITTED },
+        });
+      });
+
+      test('drops a dispatched digest that is not a real digest', async () => {
+        const { stored, spy } = arrange();
+        const res = createMockResponse();
+        res.locals.dispatchedDigest = { digest: 'latest' };
+
+        await runTrigger({ params: { type: 'docker', name: 'update' }, body: { id: 'c1' } }, res);
+
+        expect(spy.mock.calls[0][0]).toBe(stored);
+        spy.mockRestore();
+      });
+
+      test('ignores a dispatched digest a caller put in the request body', async () => {
+        const { stored, spy } = arrange();
+        const res = createMockResponse();
+
+        await runTrigger(
+          {
+            params: { type: 'docker', name: 'update' },
+            body: { id: 'c1', dispatchedDigest: { digest: ADMITTED } },
           },
           res,
         );

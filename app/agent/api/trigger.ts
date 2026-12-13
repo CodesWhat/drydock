@@ -8,6 +8,7 @@ import { sanitizeLogParam } from '../../log/sanitize.js';
 import type { Container } from '../../model/container.js';
 import * as registry from '../../registry/index.js';
 import * as storeContainer from '../../store/container.js';
+import { parseDispatchedDigest } from '../../triggers/providers/docker/dispatched-digest.js';
 import { parseMaturityAdmission } from '../../triggers/providers/docker/maturity-admission.js';
 import { isStoreBoundTriggerType } from '../../triggers/trigger-category.js';
 import { getErrorMessageProperty } from '../../util/error.js';
@@ -46,6 +47,14 @@ export async function runTrigger(req: TriggerRequest, res: Response) {
     delete req.body.maturityAdmission;
     if (maturityAdmission) {
       res.locals = { ...res.locals, maturityAdmission };
+    }
+  }
+  // The digest the controller dispatched travels the same way, and for the same reason.
+  if (req.body && 'dispatchedDigest' in req.body) {
+    const dispatchedDigest = parseDispatchedDigest(req.body.dispatchedDigest);
+    delete req.body.dispatchedDigest;
+    if (dispatchedDigest) {
+      res.locals = { ...res.locals, dispatchedDigest };
     }
   }
   return triggerApi.runTriggerFromController(req, res);
@@ -97,7 +106,16 @@ export async function runTriggerBatch(req: TriggerRequest, res: Response) {
         // The controller's maturity admission applies to this run only, so it goes on a copy
         // of the stored row, never the row itself.
         const maturityAdmission = parseMaturityAdmission(requested.maturityAdmission);
-        storedContainers.push(maturityAdmission ? { ...stored, maturityAdmission } : stored);
+        const dispatchedDigest = parseDispatchedDigest(requested.dispatchedDigest);
+        storedContainers.push(
+          maturityAdmission || dispatchedDigest
+            ? {
+                ...stored,
+                ...(maturityAdmission ? { maturityAdmission } : {}),
+                ...(dispatchedDigest ? { dispatchedDigest } : {}),
+              }
+            : stored,
+        );
         if (typeof requested.operationId === 'string' && requested.operationId.length > 0) {
           operationIds.set(stored.id, requested.operationId);
         }

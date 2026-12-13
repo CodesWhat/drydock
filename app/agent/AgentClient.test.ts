@@ -5659,6 +5659,7 @@ describe('AgentClient', () => {
           id: 'c1',
           name: 'web',
           maturityAdmission: { digest: ADMITTED },
+          dispatchedDigest: { digest: ADMITTED },
         });
       });
 
@@ -5676,6 +5677,7 @@ describe('AgentClient', () => {
           name: 'web',
           operationId: 'op-1',
           maturityAdmission: { digest: ADMITTED, indexDigest: ADMITTED_INDEX },
+          dispatchedDigest: { digest: ADMITTED, indexDigest: ADMITTED_INDEX },
         });
       });
 
@@ -5688,23 +5690,80 @@ describe('AgentClient', () => {
           name: 'web',
           operationId: 'op-1',
           maturityAdmission: { digest: ADMITTED },
+          dispatchedDigest: { digest: ADMITTED },
         });
       });
 
-      test('sends nothing extra when maturity is not enforced', async () => {
+      test('sends no admission when maturity is not enforced, only the dispatched digest', async () => {
         axios.post.mockResolvedValue({ data: {} });
         await client.runRemoteTrigger(
           { ...mature(), updatePolicy: { maturityMode: 'all' } },
           'docker',
           'update',
         );
-        expect(axios.post.mock.calls[0][1]).toStrictEqual({ id: 'c1', name: 'web' });
+        expect(axios.post.mock.calls[0][1]).toStrictEqual({
+          id: 'c1',
+          name: 'web',
+          dispatchedDigest: { digest: ADMITTED },
+        });
       });
 
       test('sends nothing for a candidate with no real digest', async () => {
         axios.post.mockResolvedValue({ data: {} });
         await client.runRemoteTrigger(
           mature({ tag: '2.0.0', digest: 'latest' }),
+          'docker',
+          'update',
+        );
+        expect(axios.post.mock.calls[0][1]).toStrictEqual({ id: 'c1', name: 'web' });
+      });
+    });
+
+    describe('dispatched digest', () => {
+      const DISPATCHED = `sha256:${'a'.repeat(64)}`;
+      const DISPATCHED_INDEX = `sha256:${'c'.repeat(64)}`;
+      const candidate = (
+        result: Record<string, unknown> = { tag: '2.0.0', digest: DISPATCHED },
+      ) => ({
+        id: 'c1',
+        name: 'web',
+        result,
+      });
+
+      test('sends the candidate digest with an update, no maturity policy needed', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTrigger(candidate(), 'docker', 'update');
+        expect(axios.post.mock.calls[0][1]).toStrictEqual({
+          id: 'c1',
+          name: 'web',
+          dispatchedDigest: { digest: DISPATCHED },
+        });
+      });
+
+      test('sends the index digest too when the candidate is multi-arch', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTrigger(
+          candidate({ tag: '2.0.0', digest: DISPATCHED, indexDigest: DISPATCHED_INDEX }),
+          'dockercompose',
+          'update',
+        );
+        expect(axios.post.mock.calls[0][1]).toStrictEqual({
+          id: 'c1',
+          name: 'web',
+          dispatchedDigest: { digest: DISPATCHED, indexDigest: DISPATCHED_INDEX },
+        });
+      });
+
+      test('sends no digest for a tag-only candidate', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTrigger(candidate({ tag: '2.0.0' }), 'docker', 'update');
+        expect(axios.post.mock.calls[0][1]).toStrictEqual({ id: 'c1', name: 'web' });
+      });
+
+      test('sends no digest when the candidate digest is not a real one', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTrigger(
+          candidate({ tag: '2.0.0', digest: 'latest' }),
           'docker',
           'update',
         );
@@ -6037,6 +6096,48 @@ describe('AgentClient', () => {
         await client.runRemoteTriggerBatch([matureContainer('c1')], 'slack', 'notify');
         const [, postedBody] = axios.post.mock.calls[0];
         expect(postedBody[0]).not.toHaveProperty('maturityAdmission');
+        expect(postedBody[0]).not.toHaveProperty('dispatchedDigest');
+      });
+    });
+
+    describe('dispatched digest', () => {
+      const DISPATCHED = `sha256:${'a'.repeat(64)}`;
+      const DISPATCHED_INDEX = `sha256:${'c'.repeat(64)}`;
+
+      test('embeds each candidate digest with its index digest, no maturity policy needed', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTriggerBatch(
+          [
+            {
+              id: 'c1',
+              name: 'a',
+              result: { tag: '2.0.0', digest: DISPATCHED, indexDigest: DISPATCHED_INDEX },
+            },
+            { id: 'c2', name: 'b', result: { tag: '2.0.0' } },
+          ],
+          'dockercompose',
+          'update',
+          { operationIds: { c1: 'op-1', c2: 'op-2' } },
+        );
+        const [, postedBody] = axios.post.mock.calls[0];
+        expect(postedBody[0]).toHaveProperty('operationId', 'op-1');
+        expect(postedBody[0]).toHaveProperty('dispatchedDigest', {
+          digest: DISPATCHED,
+          indexDigest: DISPATCHED_INDEX,
+        });
+        expect(postedBody[0]).not.toHaveProperty('maturityAdmission');
+        expect(postedBody[1]).not.toHaveProperty('dispatchedDigest');
+      });
+
+      test('embeds the candidate digest even when there is no runtimeContext', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTriggerBatch(
+          [{ id: 'c1', name: 'a', result: { tag: '2.0.0', digest: DISPATCHED } }],
+          'docker',
+          'update',
+        );
+        const [, postedBody] = axios.post.mock.calls[0];
+        expect(postedBody[0]).toHaveProperty('dispatchedDigest', { digest: DISPATCHED });
       });
     });
 
