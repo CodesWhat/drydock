@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- Home Assistant `update` entities no longer stay `unknown` after an upgrade. Drydock now publishes each container's current state when it resyncs discovery at startup. (#1945)
+
 ## [1.9.0-rc.11] - 2026-12-12
 
 ### Added
