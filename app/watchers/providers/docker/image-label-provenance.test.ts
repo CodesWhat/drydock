@@ -1,25 +1,91 @@
 import {
   getOperatorAccessLabels,
-  hasAccessGrantLabels,
+  hasOperatorOnlyLabels,
   resolveOperatorAccessLabels,
-  withoutImageInheritedAccessLabels,
+  withoutImageInheritedOperatorLabels,
 } from './image-label-provenance.js';
-import { ddActionAuto, ddActionExclude, ddActionInclude, ddNotificationInclude } from './label.js';
+import {
+  ddActionAuto,
+  ddActionExclude,
+  ddActionInclude,
+  ddNotificationInclude,
+  ddRegistryLookupImage,
+  ddRegistryLookupUrl,
+  ddTagInclude,
+} from './label.js';
 
-describe('image label provenance for update access labels', () => {
-  describe('hasAccessGrantLabels', () => {
-    test('is true only when dd.action.include or dd.action.auto is present', () => {
-      expect(hasAccessGrantLabels({ [ddActionInclude]: 'docker.local' })).toBe(true);
-      expect(hasAccessGrantLabels({ [ddActionAuto]: 'docker.local' })).toBe(true);
-      expect(hasAccessGrantLabels({ [ddActionExclude]: 'docker.local' })).toBe(false);
-      expect(hasAccessGrantLabels({ [ddNotificationInclude]: 'slack.ops' })).toBe(false);
-      expect(hasAccessGrantLabels({})).toBe(false);
+describe('image label provenance for operator-only labels', () => {
+  describe('hasOperatorOnlyLabels', () => {
+    test('is true only when an access grant or a registry lookup label is present', () => {
+      expect(hasOperatorOnlyLabels({ [ddActionInclude]: 'docker.local' })).toBe(true);
+      expect(hasOperatorOnlyLabels({ [ddActionAuto]: 'docker.local' })).toBe(true);
+      expect(hasOperatorOnlyLabels({ [ddRegistryLookupImage]: 'ghcr.io/org/app' })).toBe(true);
+      expect(hasOperatorOnlyLabels({ [ddRegistryLookupUrl]: 'ghcr.io/org/app' })).toBe(true);
+      expect(hasOperatorOnlyLabels({ [ddActionExclude]: 'docker.local' })).toBe(false);
+      expect(hasOperatorOnlyLabels({ [ddNotificationInclude]: 'slack.ops' })).toBe(false);
+      expect(hasOperatorOnlyLabels({})).toBe(false);
     });
   });
 
-  describe('withoutImageInheritedAccessLabels', () => {
+  describe('withoutImageInheritedOperatorLabels', () => {
+    test('drops an image-baked dd.registry.lookup.image', () => {
+      const result = withoutImageInheritedOperatorLabels(
+        { [ddRegistryLookupImage]: 'ghcr.io/other/app', other: 'x' },
+        { [ddRegistryLookupImage]: 'ghcr.io/other/app' },
+      );
+      expect(result).toEqual({ other: 'x' });
+    });
+
+    test('drops an image-baked dd.registry.lookup.url alias the same way', () => {
+      const result = withoutImageInheritedOperatorLabels(
+        { [ddRegistryLookupUrl]: 'ghcr.io/other/app', other: 'x' },
+        { [ddRegistryLookupUrl]: 'ghcr.io/other/app' },
+      );
+      expect(result).toEqual({ other: 'x' });
+    });
+
+    test('keeps a lookup label the operator set to a different value than the image', () => {
+      const result = withoutImageInheritedOperatorLabels(
+        { [ddRegistryLookupImage]: 'ghcr.io/mine/app', [ddRegistryLookupUrl]: 'ghcr.io/mine/app' },
+        {
+          [ddRegistryLookupImage]: 'ghcr.io/other/app',
+          [ddRegistryLookupUrl]: 'ghcr.io/other/app',
+        },
+      );
+      expect(result).toEqual({
+        [ddRegistryLookupImage]: 'ghcr.io/mine/app',
+        [ddRegistryLookupUrl]: 'ghcr.io/mine/app',
+      });
+    });
+
+    test('keeps a lookup label the image does not carry', () => {
+      const labels = { [ddRegistryLookupImage]: 'ghcr.io/mine/app' };
+      expect(withoutImageInheritedOperatorLabels(labels, {})).toBe(labels);
+    });
+
+    test('drops a lookup label identical to the image value', () => {
+      const result = withoutImageInheritedOperatorLabels(
+        { [ddRegistryLookupImage]: 'ghcr.io/same/app' },
+        { [ddRegistryLookupImage]: 'ghcr.io/same/app' },
+      );
+      expect(result).toEqual({});
+    });
+
+    test('drops every lookup label when the image labels are unknown', () => {
+      const result = withoutImageInheritedOperatorLabels(
+        { [ddRegistryLookupImage]: 'ghcr.io/x/app', [ddRegistryLookupUrl]: 'ghcr.io/x/app' },
+        undefined,
+      );
+      expect(result).toEqual({});
+    });
+
+    test('never strips labels that only narrow behaviour', () => {
+      const labels = { [ddTagInclude]: '^1\\.', [ddActionExclude]: 'docker.local' };
+      expect(withoutImageInheritedOperatorLabels(labels, { ...labels })).toBe(labels);
+    });
+
     test('drops grant labels whose value is the one the image bakes in', () => {
-      const result = withoutImageInheritedAccessLabels(
+      const result = withoutImageInheritedOperatorLabels(
         { [ddActionInclude]: 'docker.local', [ddActionAuto]: 'docker.local', other: 'x' },
         { [ddActionInclude]: 'docker.local', [ddActionAuto]: 'docker.local' },
       );
@@ -27,7 +93,7 @@ describe('image label provenance for update access labels', () => {
     });
 
     test('keeps a grant label the operator set to a different value than the image', () => {
-      const result = withoutImageInheritedAccessLabels(
+      const result = withoutImageInheritedOperatorLabels(
         { [ddActionInclude]: 'docker.prod' },
         { [ddActionInclude]: 'docker.local' },
       );
@@ -36,11 +102,11 @@ describe('image label provenance for update access labels', () => {
 
     test('keeps a grant label the image does not carry', () => {
       const labels = { [ddActionAuto]: 'docker.local' };
-      expect(withoutImageInheritedAccessLabels(labels, {})).toEqual(labels);
+      expect(withoutImageInheritedOperatorLabels(labels, {})).toEqual(labels);
     });
 
     test('drops every grant label when the image labels are unknown', () => {
-      const result = withoutImageInheritedAccessLabels(
+      const result = withoutImageInheritedOperatorLabels(
         { [ddActionInclude]: 'docker.local', [ddActionAuto]: 'docker.local', keep: 'y' },
         undefined,
       );
@@ -53,12 +119,12 @@ describe('image label provenance for update access labels', () => {
         [ddNotificationInclude]: 'slack.ops',
         'dd.watch': 'true',
       };
-      expect(withoutImageInheritedAccessLabels(labels, { ...labels })).toEqual(labels);
+      expect(withoutImageInheritedOperatorLabels(labels, { ...labels })).toEqual(labels);
     });
 
     test('returns the same object when nothing is dropped', () => {
       const labels = { 'dd.watch': 'true' };
-      expect(withoutImageInheritedAccessLabels(labels, {})).toBe(labels);
+      expect(withoutImageInheritedOperatorLabels(labels, {})).toBe(labels);
     });
   });
 
@@ -108,6 +174,34 @@ describe('image label provenance for update access labels', () => {
       });
       expect(result).toEqual({});
       expect(getImage).not.toHaveBeenCalled();
+    });
+
+    test('inspects the image and drops an image-baked registry lookup label', async () => {
+      const lookupLabels = {
+        [ddRegistryLookupImage]: 'ghcr.io/other/app',
+        [ddRegistryLookupUrl]: 'ghcr.io/other/app',
+      };
+      const getImage = vi.fn().mockReturnValue({
+        inspect: vi.fn().mockResolvedValue({ Config: { Labels: { ...lookupLabels } } }),
+      });
+      const result = await resolveOperatorAccessLabels({ ...lookupLabels, a: 'b' }, 'sha256:abc', {
+        getImage,
+        warn: vi.fn(),
+      });
+      expect(getImage).toHaveBeenCalledWith('sha256:abc');
+      expect(result).toEqual({ a: 'b' });
+    });
+
+    test('drops a registry lookup label when the image cannot be inspected', async () => {
+      const getImage = vi.fn().mockReturnValue({
+        inspect: vi.fn().mockRejectedValue(new Error('no such image')),
+      });
+      const result = await resolveOperatorAccessLabels(
+        { [ddRegistryLookupImage]: 'ghcr.io/other/app', a: 'b' },
+        'sha256:abc',
+        { getImage, warn: vi.fn() },
+      );
+      expect(result).toEqual({ a: 'b' });
     });
 
     test('treats an image with no labels as baking in nothing', async () => {

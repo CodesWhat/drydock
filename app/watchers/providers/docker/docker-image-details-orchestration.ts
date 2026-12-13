@@ -41,7 +41,7 @@ import {
 } from './docker-helpers.js';
 import { isLocallyBuiltImage } from './docker-image-origin.js';
 import { normalizeContainer } from './image-comparison.js';
-import { ACCESS_GRANT_LABELS, getInspectableImageRef } from './image-label-provenance.js';
+import { getInspectableImageRef, OPERATOR_ONLY_LABELS } from './image-label-provenance.js';
 import { ddActionAuto, ddRuntimeRollbackImage } from './label.js';
 import {
   areRuntimeDetailsEqual,
@@ -198,6 +198,7 @@ interface DockerImageDetailsWatcher {
   agent?: string;
   configuration: {
     watchevents: boolean;
+    composedependencies?: boolean;
     host?: string;
     socket?: string;
     protocol?: string;
@@ -502,6 +503,11 @@ async function refreshStoredContainerImageFields(
     // stale auto-derived default gets replaced (#1070).
     if (resolvedImageState) {
       containerInStore.image.digest.watch = resolvedImageState.watchDigest;
+      refreshStoredLookupImage(
+        containerInStore,
+        resolvedImageState.resolvedConfig.lookupImage,
+        helpers,
+      );
     }
 
     // Keep local digest value populated for digest-watch containers, even when
@@ -568,6 +574,8 @@ async function applyContainerDependsOn(
 ): Promise<void> {
   const resolution = await resolveContainerDependsOn(labels, dockerContainerName, {
     warn: (message) => watcher.log.warn(message),
+    debug: (message) => watcher.log.debug(message),
+    detectComposeDependencies: watcher.configuration.composedependencies,
     dockerApi: watcher.dockerApi,
   });
   container.dependsOn = resolution.dependsOn;
@@ -613,7 +621,9 @@ function refreshStoredAccessGrants(
     resolvedGrants.actionTriggerInclude !== containerInStore.actionTriggerInclude ||
     resolvedGrants.actionTriggerAuto !== containerInStore.actionTriggerAuto ||
     resolvedGrants.triggerInclude !== containerInStore.triggerInclude;
-  const storedLabelsDiffer = ACCESS_GRANT_LABELS.some((key) => storedLabels?.[key] !== labels[key]);
+  const storedLabelsDiffer = OPERATOR_ONLY_LABELS.some(
+    (key) => storedLabels?.[key] !== labels[key],
+  );
   if (!grantsChanged && !storedLabelsDiffer) {
     return {};
   }
@@ -937,6 +947,33 @@ function extractRegistryDomainForMatching(url: string | undefined): string | und
     }
   }
   return url;
+}
+
+/**
+ * Re-derive `image.registry.lookupImage` from the labels this pass read, which
+ * already have image-baked lookup labels removed. A row stored before that
+ * filter existed otherwise keeps the redirect (and the provider picked for it)
+ * until the container is recreated. The registry and image name are normalized
+ * again only when the lookup image changed, because the provider is chosen from it.
+ */
+function refreshStoredLookupImage(
+  containerInStore: Container,
+  lookupImage: string | undefined,
+  helpers: DockerImageDetailsHelpers,
+) {
+  const resolvedLookupImage = lookupImage || undefined;
+  if ((containerInStore.image.registry?.lookupImage || undefined) === resolvedLookupImage) {
+    return;
+  }
+  const refreshedContainer = helpers.normalizeContainer({
+    ...containerInStore,
+    image: {
+      ...containerInStore.image,
+      registry: { ...containerInStore.image.registry, lookupImage: resolvedLookupImage },
+    },
+  } as Container);
+  containerInStore.image.registry = refreshedContainer.image.registry;
+  containerInStore.image.name = refreshedContainer.image.name;
 }
 
 function shouldRepairStoredImageReference(containerInStore: Container) {

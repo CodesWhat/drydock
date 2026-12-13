@@ -2068,3 +2068,283 @@ describe('hass availability (LWT and birth)', () => {
     ).toBe(true);
   });
 });
+
+describe('hass state resync at startup (#1945)', () => {
+  const baseImage = {
+    id: 'sha256:abc',
+    registry: { url: 'docker.io' },
+    name: 'nginx',
+    tag: { value: '1.25', semver: true },
+    digest: { watch: false },
+    architecture: 'amd64',
+    os: 'linux',
+  };
+  const storedContainers = [
+    {
+      id: 'c1',
+      name: 'web',
+      watcher: 'local',
+      labels: { 'com.docker.compose.project': 'app', 'com.docker.compose.service': 'web' },
+      image: baseImage,
+      updateAvailable: false,
+    },
+    {
+      id: 'c2',
+      name: 'db',
+      watcher: 'local',
+      labels: { 'com.docker.compose.project': 'app', 'com.docker.compose.service': 'db' },
+      image: { ...baseImage, name: 'postgres', tag: { value: '16', semver: true } },
+      updateAvailable: true,
+      result: { tag: '17' },
+    },
+  ];
+
+  const hassEnabledConfiguration = {
+    ...configurationValid,
+    clientid: 'dd',
+    hass: {
+      enabled: true,
+      discovery: true,
+      agenttopicsegment: true,
+      commands: false,
+      buttons: false,
+      devicepercontainer: true,
+      prefix: 'homeassistant',
+      attributes: 'short',
+      filter: { include: '', exclude: '' },
+    },
+  };
+
+  function fakeBroker() {
+    return {
+      publish: vi.fn().mockResolvedValue(undefined),
+      endAsync: vi.fn().mockResolvedValue(undefined),
+      on: vi.fn(),
+      removeListener: vi.fn(),
+    };
+  }
+
+  function stateCalls(broker: ReturnType<typeof fakeBroker>) {
+    // The real Hass instance also publishes discovery and aggregate sensors on events;
+    // only count the per-container state topics.
+    return broker.publish.mock.calls.filter(([topic]) =>
+      /^dd\/container\/(?:agent\/other-agent\/)?local\/app\.[^/]+$/.test(topic),
+    );
+  }
+
+  async function flush() {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  beforeEach(() => {
+    vi.spyOn(Hass.prototype, 'initCommandSubscription').mockResolvedValue(undefined);
+    vi.spyOn(Hass.prototype, 'resyncDiscovery').mockResolvedValue(undefined);
+    vi.spyOn(updateOperationStore, 'getActiveOperationByContainerId').mockReturnValue(undefined);
+  });
+
+  afterEach(async () => {
+    await mqtt.deregister();
+    vi.restoreAllMocks();
+  });
+
+  test('publishes every stored container state retained on its identity topic after the discovery resync', async () => {
+    mqtt.configuration = hassEnabledConfiguration;
+    const broker = fakeBroker();
+    vi.spyOn(mqttClient, 'connectAsync').mockResolvedValue(broker as never);
+    vi.spyOn(containerStore, 'getContainers').mockReturnValue(storedContainers as never);
+
+    await mqtt.initTrigger();
+
+    const calls = stateCalls(broker);
+    expect(calls.map(([topic]) => topic)).toEqual([
+      'dd/container/local/app.web',
+      'dd/container/local/app.db',
+    ]);
+    for (const call of calls) {
+      expect(call[2]).toStrictEqual({ retain: true });
+    }
+  });
+
+  test('queries every stored container once per resync and not on later events', async () => {
+    mqtt.configuration = hassEnabledConfiguration;
+    const broker = fakeBroker();
+    vi.spyOn(mqttClient, 'connectAsync').mockResolvedValue(broker as never);
+    const getContainersSpy = vi
+      .spyOn(containerStore, 'getContainers')
+      .mockReturnValue(storedContainers as never);
+
+    await mqtt.initTrigger();
+    expect(getContainersSpy).toHaveBeenCalledTimes(1);
+    expect(getContainersSpy).toHaveBeenCalledWith({});
+
+    broker.publish.mockClear();
+    emitContainerUpdated(storedContainers[0] as never);
+    await flush();
+
+    expect(getContainersSpy).toHaveBeenCalledTimes(1);
+    expect(stateCalls(broker)).toHaveLength(1);
+  });
+
+  test('state is published after discovery has been resynced', async () => {
+    mqtt.configuration = hassEnabledConfiguration;
+    const broker = fakeBroker();
+    vi.spyOn(mqttClient, 'connectAsync').mockResolvedValue(broker as never);
+    vi.spyOn(containerStore, 'getContainers').mockReturnValue(storedContainers as never);
+    const order: string[] = [];
+    vi.spyOn(Hass.prototype, 'resyncDiscovery').mockImplementation(async () => {
+      order.push('discovery');
+    });
+    broker.publish.mockImplementation(async (topic: string) => {
+      if (topic !== 'dd/container/status') {
+        order.push('state');
+      }
+    });
+
+    await mqtt.initTrigger();
+
+    expect(order).toEqual(['discovery', 'state', 'state']);
+  });
+
+  test('resynced payload is identical to the one the event path publishes', async () => {
+    mqtt.configuration = hassEnabledConfiguration;
+    const broker = fakeBroker();
+    vi.spyOn(mqttClient, 'connectAsync').mockResolvedValue(broker as never);
+    vi.spyOn(containerStore, 'getContainers').mockReturnValue([storedContainers[1]] as never);
+
+    await mqtt.initTrigger();
+    const [resyncCall] = stateCalls(broker);
+    broker.publish.mockClear();
+
+    emitContainerUpdated(storedContainers[1] as never);
+    await flush();
+    const [eventCall] = stateCalls(broker);
+
+    expect(resyncCall).toStrictEqual(eventCall);
+    expect(JSON.parse(resyncCall[1])).toHaveProperty('update_state');
+  });
+
+  test('applies the configured attribute filter to the resynced payload', async () => {
+    mqtt.configuration = {
+      ...hassEnabledConfiguration,
+      hass: {
+        ...hassEnabledConfiguration.hass,
+        filter: { include: 'name,update_state', exclude: '' },
+      },
+    };
+    const broker = fakeBroker();
+    vi.spyOn(mqttClient, 'connectAsync').mockResolvedValue(broker as never);
+    vi.spyOn(containerStore, 'getContainers').mockReturnValue([storedContainers[0]] as never);
+
+    await mqtt.initTrigger();
+
+    const [call] = stateCalls(broker);
+    expect(Object.keys(JSON.parse(call[1])).sort()).toEqual(['name', 'update_state']);
+  });
+
+  test('does not publish state for containers the trigger would not cover', async () => {
+    mqtt.configuration = hassEnabledConfiguration;
+    const broker = fakeBroker();
+    vi.spyOn(mqttClient, 'connectAsync').mockResolvedValue(broker as never);
+    vi.spyOn(containerStore, 'getContainers').mockReturnValue(storedContainers as never);
+    vi.spyOn(mqtt, 'mustTrigger').mockImplementation(
+      (container: { name: string }) => container.name === 'db',
+    );
+
+    await mqtt.initTrigger();
+
+    expect(stateCalls(broker).map(([topic]) => topic)).toEqual(['dd/container/local/app.db']);
+  });
+
+  test('does not publish state for containers excluded by the real trigger rules', async () => {
+    mqtt.configuration = hassEnabledConfiguration;
+    const broker = fakeBroker();
+    vi.spyOn(mqttClient, 'connectAsync').mockResolvedValue(broker as never);
+    vi.spyOn(containerStore, 'getContainers').mockReturnValue([
+      ...storedContainers,
+      { ...storedContainers[0], id: 'c3', name: 'remote-web', agent: 'other-agent' },
+    ] as never);
+    mqtt.agent = 'other-agent';
+
+    try {
+      await mqtt.initTrigger();
+    } finally {
+      mqtt.agent = undefined;
+    }
+
+    // An agent-scoped trigger only covers that agent's containers.
+    expect(stateCalls(broker)).toHaveLength(1);
+  });
+
+  test('does nothing when the container store cannot be read, and init still completes', async () => {
+    mqtt.configuration = hassEnabledConfiguration;
+    const broker = fakeBroker();
+    vi.spyOn(mqttClient, 'connectAsync').mockResolvedValue(broker as never);
+    vi.spyOn(containerStore, 'getContainers').mockImplementation(() => {
+      throw new Error('store offline');
+    });
+    const warnSpy = vi.spyOn(mqtt.log, 'warn').mockImplementation(() => {});
+
+    await expect(mqtt.initTrigger()).resolves.toBeUndefined();
+
+    expect(stateCalls(broker)).toHaveLength(0);
+    expect(warnSpy).toHaveBeenCalledWith(
+      'Failed to load containers for MQTT state resync (store offline)',
+    );
+  });
+
+  test('a failed state publish for one container does not stop the others or fail init', async () => {
+    mqtt.configuration = hassEnabledConfiguration;
+    const broker = fakeBroker();
+    broker.publish.mockImplementation(async (topic: string) => {
+      if (topic === 'dd/container/local/app.web') {
+        throw new Error('publish refused');
+      }
+    });
+    vi.spyOn(mqttClient, 'connectAsync').mockResolvedValue(broker as never);
+    vi.spyOn(containerStore, 'getContainers').mockReturnValue(storedContainers as never);
+    const warnSpy = vi.spyOn(mqtt.log, 'warn').mockImplementation(() => {});
+
+    await expect(mqtt.initTrigger()).resolves.toBeUndefined();
+
+    expect(stateCalls(broker).map(([topic]) => topic)).toEqual([
+      'dd/container/local/app.web',
+      'dd/container/local/app.db',
+    ]);
+    expect(warnSpy).toHaveBeenCalledWith('Error (publish refused)');
+  });
+
+  test('an exception while deciding coverage for one container is logged and isolated', async () => {
+    mqtt.configuration = hassEnabledConfiguration;
+    const broker = fakeBroker();
+    vi.spyOn(mqttClient, 'connectAsync').mockResolvedValue(broker as never);
+    vi.spyOn(containerStore, 'getContainers').mockReturnValue(storedContainers as never);
+    vi.spyOn(mqtt, 'mustTrigger').mockImplementation((container: { name: string }) => {
+      if (container.name === 'web') {
+        throw new Error('rule exploded');
+      }
+      return true;
+    });
+    const warnSpy = vi.spyOn(mqtt.log, 'warn').mockImplementation(() => {});
+
+    await expect(mqtt.initTrigger()).resolves.toBeUndefined();
+
+    expect(stateCalls(broker).map(([topic]) => topic)).toEqual(['dd/container/local/app.db']);
+    expect(warnSpy).toHaveBeenCalledWith(
+      'Failed to publish state for container [web] during MQTT state resync (rule exploded)',
+    );
+  });
+
+  test('does not publish any state at startup when hass is disabled', async () => {
+    mqtt.configuration = { ...configurationValid, clientid: 'dd' };
+    const broker = fakeBroker();
+    vi.spyOn(mqttClient, 'connectAsync').mockResolvedValue(broker as never);
+    const getContainersSpy = vi
+      .spyOn(containerStore, 'getContainers')
+      .mockReturnValue(storedContainers as never);
+
+    await mqtt.initTrigger();
+
+    expect(getContainersSpy).not.toHaveBeenCalled();
+    expect(broker.publish).not.toHaveBeenCalled();
+  });
+});

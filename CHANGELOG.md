@@ -8,6 +8,22 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.12] - 2026-12-13
+
+### Fixed
+
+- Home Assistant `update` entities no longer stay `unknown` after an upgrade. Drydock now publishes each container's current state when it resyncs discovery at startup. (#1945)
+- Compose dependency detection now warns once per unreadable compose file instead of on every scan. (#1947)
+- After the startup scan, the discovery-settle follow-up now checks only containers that weren't in that scan, instead of rescanning everything and doubling registry requests on every start. (#1946)
+
+### Added
+
+- A watcher setting to turn compose dependency detection off, for setups that don't mount compose files. (#1947)
+
+### Security
+
+- A `dd.registry.lookup.image` (or `dd.registry.lookup.url`) label baked into an image is now ignored. Only a label set on the container itself can redirect registry lookups.
+
 ## [1.9.0-rc.11] - 2026-12-12
 
 ### Added
@@ -4408,7 +4424,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.11...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.12...HEAD
+[1.9.0-rc.12]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.11...v1.9.0-rc.12
 [1.9.0-rc.11]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.10...v1.9.0-rc.11
 [1.9.0-rc.10]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.9...v1.9.0-rc.10
 [1.9.0-rc.9]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.8...v1.9.0-rc.9

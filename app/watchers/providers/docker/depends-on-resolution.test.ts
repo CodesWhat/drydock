@@ -5,6 +5,7 @@ import { resolveContainerDependsOn, resolveDependsOnFromLabels } from './contain
 vi.mock('../../../log/index.js', () => ({
   default: {
     warn: vi.fn(),
+    debug: vi.fn(),
     error: vi.fn(),
     child: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
   },
@@ -155,8 +156,49 @@ describe('resolveContainerDependsOn', () => {
     });
     expect(resolveCompose).toHaveBeenCalledWith(
       { labels: { 'com.docker.compose.service': 'web' } },
-      { dockerApi: undefined },
+      { dockerApi: undefined, debug: expect.any(Function) },
     );
+  });
+
+  test('skips compose detection entirely when detectComposeDependencies is false', async () => {
+    const resolveCompose = vi.fn();
+    const warn = vi.fn();
+    const result = await resolveContainerDependsOn({ 'com.docker.compose.service': 'web' }, 'web', {
+      resolveComposeDependsOn: resolveCompose,
+      detectComposeDependencies: false,
+      warn,
+    });
+    expect(result).toEqual({ dependsOnAction: undefined });
+    expect(resolveCompose).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  test('dd.depends_on label still applies when detectComposeDependencies is false', async () => {
+    const resolveCompose = vi.fn();
+    const result = await resolveContainerDependsOn({ 'dd.depends_on': 'db' }, 'web', {
+      resolveComposeDependsOn: resolveCompose,
+      detectComposeDependencies: false,
+    });
+    expect(result).toEqual({
+      dependsOn: ['db'],
+      dependsOnSource: 'label',
+      dependsOnAction: 'update',
+    });
+    expect(resolveCompose).not.toHaveBeenCalled();
+  });
+
+  test('forwards a caller debug logger to the compose resolver', async () => {
+    const debug = vi.fn();
+    const resolveCompose = vi.fn().mockResolvedValue({ dependsOn: [], warnings: [] });
+    await resolveContainerDependsOn({}, 'web', { resolveComposeDependsOn: resolveCompose, debug });
+    expect(resolveCompose).toHaveBeenCalledWith({ labels: {} }, { dockerApi: undefined, debug });
+  });
+
+  test('default debug logger is wired when none is given', async () => {
+    const resolveCompose = vi.fn().mockResolvedValue({ dependsOn: [], warnings: [] });
+    await resolveContainerDependsOn({}, 'web', { resolveComposeDependsOn: resolveCompose });
+    const composeOptions = resolveCompose.mock.calls[0][1];
+    expect(() => composeOptions.debug('x')).not.toThrow();
   });
 
   test('forwards the watcher dockerApi to the compose resolver for host-path bind-mount translation', async () => {
@@ -169,7 +211,7 @@ describe('resolveContainerDependsOn', () => {
     expect(result.dependsOn).toEqual(['db']);
     expect(resolveCompose).toHaveBeenCalledWith(
       { labels: { 'com.docker.compose.service': 'web' } },
-      { dockerApi },
+      { dockerApi, debug: expect.any(Function) },
     );
   });
 

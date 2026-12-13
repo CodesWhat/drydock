@@ -7,7 +7,7 @@ import {
   registerUpdateOperationChanged,
   type UpdateOperationChangedEventPayload,
 } from '../../../event/index.js';
-import { flatten } from '../../../model/container.js';
+import { type Container, flatten } from '../../../model/container.js';
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
 import * as containerStore from '../../../store/container.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
@@ -154,13 +154,52 @@ class Mqtt extends Trigger<MqttConfiguration> {
   }
 
   handleContainerEvent(container) {
+    void this.publishContainerState(container);
+  }
+
+  /**
+   * The one path that decides whether this trigger covers a container and, if so,
+   * publishes its retained state. The container events and the startup resync both go
+   * through it, so the filters, topic and payload cannot drift apart.
+   */
+  private publishContainerState(container): Promise<void> {
     if (!this.mustTrigger(container)) {
+      return Promise.resolve();
+    }
+    return this.trigger(container).then(
+      () => undefined,
+      (error) => {
+        this.log.warn(`Error (${error.message})`);
+        this.log.debug(error);
+      },
+    );
+  }
+
+  /**
+   * Publish the current retained state of every stored container the trigger covers.
+   * Discovery is republished at startup, but state only went out on container events,
+   * so a container that never changes kept an empty retained topic (and an `unknown`
+   * Home Assistant entity) after an upgrade moved the state topic (#1945).
+   */
+  private async resyncContainerStates(): Promise<void> {
+    let containers: Container[];
+    try {
+      containers = containerStore.getContainers({}) as Container[];
+    } catch (error: unknown) {
+      this.log.warn(`Failed to load containers for MQTT state resync (${getErrorMessage(error)})`);
       return;
     }
-    void this.trigger(container).catch((error) => {
-      this.log.warn(`Error (${error.message})`);
-      this.log.debug(error);
-    });
+    await Promise.all(
+      containers.map(async (container) => {
+        try {
+          await this.publishContainerState(container);
+        } catch (error: unknown) {
+          this.log.warn(
+            `Failed to publish state for container [${container.name}] during MQTT state resync (${getErrorMessage(error)})`,
+          );
+        }
+      }),
+    );
   }
 
   /**
@@ -419,6 +458,7 @@ class Mqtt extends Trigger<MqttConfiguration> {
       });
       await this.hass.initCommandSubscription(); // #210
       await this.hass.resyncDiscovery();
+      await this.resyncContainerStates();
     }
     this.unregisterContainerAdded = registerContainerAdded((container) =>
       this.handleContainerEvent(container),

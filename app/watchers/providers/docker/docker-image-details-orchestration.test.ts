@@ -1,4 +1,5 @@
 import * as configuration from '../../../configuration/index.js';
+import { resetComposeReadWarnings } from '../../../dependencies/compose-dependency-resolver.js';
 import { deriveContainerIdentityKey, getComposeProjectService } from '../../../model/container.js';
 import * as registry from '../../../registry/index.js';
 import * as storeContainer from '../../../store/container.js';
@@ -161,6 +162,10 @@ function createErroredStoredContainer(
 afterEach(() => {
   vi.restoreAllMocks();
   delete configuration.ddEnvVars.DD_DEFAULTS_WATCH_DIGEST;
+});
+
+beforeEach(() => {
+  resetComposeReadWarnings();
 });
 
 describe('docker image details orchestration module', () => {
@@ -2503,6 +2508,140 @@ describe('docker image details orchestration module', () => {
     });
   });
 
+  describe('registry lookup image re-derivation on every scan', () => {
+    function createStoredContainerWithLookup(lookupImage: string | undefined) {
+      return {
+        id: 'container-1',
+        name: 'service',
+        error: undefined,
+        details: { ports: [], volumes: [], env: [] },
+        image: {
+          id: 'image-new',
+          name: 'acme/service',
+          registry: { name: 'ghcr', url: 'ghcr.io', lookupImage },
+          tag: { value: 'latest', semver: false },
+          digest: { repo: 'sha256:new', value: 'sha256:new', watch: true },
+          created: '2025-01-01T00:00:00.000Z',
+        },
+      };
+    }
+
+    function createLookupHelpers(lookupImage: string | undefined) {
+      return createHelpers({
+        resolveImageName: vi.fn().mockReturnValue({ domain: 'docker.io', path: 'acme/service' }),
+        resolveTagName: vi.fn().mockReturnValue('latest'),
+        mergeConfigWithImgset: vi.fn(() => ({
+          includeTags: undefined,
+          excludeTags: undefined,
+          transformTags: undefined,
+          tagFamily: undefined,
+          linkTemplate: undefined,
+          displayName: undefined,
+          displayIcon: undefined,
+          triggerInclude: undefined,
+          triggerExclude: undefined,
+          watchDigest: 'true',
+          inspectTagPath: undefined,
+          lookupImage,
+        })),
+        normalizeContainer: vi.fn((container: any) => ({
+          ...container,
+          image: {
+            ...container.image,
+            name: 'library/service',
+            registry: { ...container.image.registry, name: 'hub' },
+          },
+        })),
+      });
+    }
+
+    test('drops a stored lookup image the labels no longer carry and re-normalizes the registry', async () => {
+      const containerInStore = createStoredContainerWithLookup('ghcr.io/other/app');
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const { watcher } = createWatcher();
+      const helpers = createLookupHelpers(undefined);
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+        {},
+        helpers as any,
+      );
+
+      expect(helpers.normalizeContainer).toHaveBeenCalledTimes(1);
+      expect(containerInStore.image.registry.lookupImage).toBeUndefined();
+      expect(containerInStore.image.registry.name).toBe('hub');
+      expect(containerInStore.image.name).toBe('library/service');
+    });
+
+    test('keeps a stored lookup image the labels still set', async () => {
+      const containerInStore = createStoredContainerWithLookup('ghcr.io/mine/app');
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const { watcher } = createWatcher();
+      const helpers = createLookupHelpers('ghcr.io/mine/app');
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+        {},
+        helpers as any,
+      );
+
+      expect(helpers.normalizeContainer).not.toHaveBeenCalled();
+      expect(containerInStore.image.registry.lookupImage).toBe('ghcr.io/mine/app');
+    });
+
+    test('leaves a row with no stored and no resolved lookup image alone', async () => {
+      const containerInStore = createStoredContainerWithLookup(undefined);
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const { watcher } = createWatcher();
+      const helpers = createLookupHelpers(undefined);
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+        {},
+        helpers as any,
+      );
+
+      expect(helpers.normalizeContainer).not.toHaveBeenCalled();
+    });
+
+    test('tolerates a stored row that has no registry block', async () => {
+      const containerInStore: any = createStoredContainerWithLookup(undefined);
+      delete containerInStore.image.registry;
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore);
+      const { watcher } = createWatcher();
+      const helpers = createLookupHelpers('ghcr.io/mine/app');
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+        {},
+        helpers as any,
+      );
+
+      expect(containerInStore.image.registry.lookupImage).toBe('ghcr.io/mine/app');
+    });
+
+    test('adds a lookup image the operator newly set on the container', async () => {
+      const containerInStore = createStoredContainerWithLookup(undefined);
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const { watcher } = createWatcher();
+      const helpers = createLookupHelpers('ghcr.io/mine/app');
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+        {},
+        helpers as any,
+      );
+
+      expect(helpers.normalizeContainer).toHaveBeenCalledTimes(1);
+      expect(containerInStore.image.registry.lookupImage).toBe('ghcr.io/mine/app');
+    });
+  });
+
   describe('digest.watch re-derivation on every scan (#1070)', () => {
     function createStoredContainerForRederivation(overrides: Record<string, any> = {}) {
       return {
@@ -3442,6 +3581,84 @@ describe('docker image details orchestration module', () => {
       expect(result?.dependsOnSource).toBeUndefined();
       expect(watcher.log.warn).toHaveBeenCalledWith(
         expect.stringContaining('Unable to read compose file'),
+      );
+    });
+
+    test('composedependencies=false skips compose detection without logging', async () => {
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+      const { watcher } = createWatcher();
+      watcher.configuration.composedependencies = false;
+
+      const result = await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({
+          Labels: {
+            'com.docker.compose.service': 'service',
+            'com.docker.compose.project.config_files': '/nonexistent/compose.yml',
+          },
+        }),
+        {},
+        createHelpers() as any,
+      );
+
+      expect(result?.dependsOn).toBeUndefined();
+      expect(watcher.log.warn).not.toHaveBeenCalledWith(expect.stringContaining('compose file'));
+      expect(watcher.log.debug).not.toHaveBeenCalledWith(expect.stringContaining('compose file'));
+    });
+
+    test('composedependencies=false keeps the dd.depends_on label working', async () => {
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+      const { watcher } = createWatcher();
+      watcher.configuration.composedependencies = false;
+
+      const result = await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({
+          Labels: {
+            'dd.depends_on': 'db',
+            'com.docker.compose.service': 'service',
+            'com.docker.compose.project.config_files': '/nonexistent/compose.yml',
+          },
+        }),
+        {},
+        createHelpers() as any,
+      );
+
+      expect(result?.dependsOn).toEqual(['db']);
+      expect(result?.dependsOnSource).toBe('label');
+    });
+
+    test('a repeated unreadable compose file warns once and then logs at debug', async () => {
+      resetComposeReadWarnings();
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+      const { watcher } = createWatcher();
+      const summary = () =>
+        createDockerSummaryContainer({
+          Labels: {
+            'com.docker.compose.service': 'service',
+            'com.docker.compose.project.config_files': '/nonexistent/repeat.yml',
+          },
+        });
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        summary(),
+        {},
+        createHelpers() as any,
+      );
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        summary(),
+        {},
+        createHelpers() as any,
+      );
+
+      const composeWarns = (watcher.log.warn as any).mock.calls.filter(([m]: [string]) =>
+        m.includes('compose file'),
+      );
+      expect(composeWarns).toHaveLength(2);
+      expect(watcher.log.debug).toHaveBeenCalledWith(
+        expect.stringContaining('Unable to read compose file "/nonexistent/repeat.yml"'),
       );
     });
 
