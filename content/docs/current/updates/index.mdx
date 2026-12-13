@@ -5,7 +5,16 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** v1.8.0 is the latest stable release ([v1.8 notes](/docs/v1.8/updates)). v1.9.0-rc.11 is available for opt-in testing. v1.8.1-rc.1 is a testing candidate with dependency security updates, and v1.8.1 GA is planned after its soak. Until you are on 1.8.1, set `DD_EXPERIMENTAL_PORTWING=false` on 1.8.0 (Portwing edge agents can't connect while it is set). [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+<Callout type="warn">**Current release status:** v1.8.0 is the latest stable release ([v1.8 notes](/docs/v1.8/updates)). v1.9.0-rc.12 is available for opt-in testing. v1.8.1-rc.1 is a testing candidate with dependency security updates, and v1.8.1 GA is planned after its soak. Until you are on 1.8.1, set `DD_EXPERIMENTAL_PORTWING=false` on 1.8.0 (Portwing edge agents can't connect while it is set). [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+
+## v1.9.0-rc.12 Highlights - December 13, 2026
+
+<Callout type="warn">**Back up the complete store directory before upgrading.** This candidate uses store schema 21, introduced in rc.5. An older build refuses a database with a newer schema. Restore the pre-upgrade backup to downgrade. See [storage migration](/docs/configuration/storage#upgrade-from-json).</Callout>
+
+- **Home Assistant.** Update entities no longer stay `unknown` after an upgrade. Drydock now publishes each container's current state when it resyncs discovery at startup ([#1945](https://github.com/CodesWhat/drydock/issues/1945)).
+- **Startup scan.** The discovery-settle follow-up now checks only containers that weren't in the startup scan, so registries no longer get doubled requests on every start ([#1946](https://github.com/CodesWhat/drydock/issues/1946)).
+- **Compose dependencies.** Drydock warns once per unreadable compose file instead of on every scan. If you don't mount compose files, set `DD_WATCHER_{name}_COMPOSEDEPENDENCIES=false` to turn dependency detection off ([#1947](https://github.com/CodesWhat/drydock/issues/1947)).
+- **Registry lookup labels.** A `dd.registry.lookup.image` or `dd.registry.lookup.url` label baked into an image is now ignored. Only labels set on the container itself can redirect registry lookups. See the [changelog](/docs/changelog) for the full list of changes.
 
 ## v1.9.0-rc.11 Highlights - December 12, 2026
 

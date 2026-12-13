@@ -65,10 +65,15 @@ import { expect, test } from 'vitest';
 // fields and their Joi rules. The option building lives in
 // docker-ssh-options.ts. Plus 3 lines for dd.tag.stops (1496), and 1 for the
 // imgset tag.stops schema key the watcher used to reject.
-test('Docker watcher implementation should stay under 1871 lines', () => {
+// Plus 2 for the composedependencies setting (#1947).
+// Bumped from 1871 for the targeted discovery-settle check (#1946): the pendingDiscoveriesOnly
+// option on watch() and onlyContainerIds on getContainers() (no prune, no snapshot for a slice
+// of the fleet), the settled-check that re-arms the timer, and the parked-request flag. The
+// single-flight and id selection logic lives in docker-cron-watch.ts and container-init.ts.
+test('Docker watcher implementation should stay under 1913 lines', () => {
   const currentFile = fileURLToPath(import.meta.url);
   const dockerPath = path.resolve(path.dirname(currentFile), 'Docker.ts');
   const lineCount = fs.readFileSync(dockerPath, 'utf8').split('\n').length;
 
-  expect(lineCount).toBeLessThanOrEqual(1871);
+  expect(lineCount).toBeLessThanOrEqual(1913);
 });

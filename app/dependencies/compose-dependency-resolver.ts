@@ -84,6 +84,36 @@ function loadSelfContainerBindMounts(
   return bindMountsPromise;
 }
 
+// Unreadable compose files stay unreadable between scans (typically drydock
+// runs without the host's compose files mounted), so warning on every scan
+// repeats the same lines forever (#1947). Warn once per path (and once per
+// all-unreadable path set), debug after that. A path that reads again is
+// forgotten, so a later failure warns again. Bounded so a churning fleet
+// can't grow it without limit.
+const MAX_UNREADABLE_COMPOSE_ENTRIES = 1000;
+const warnedUnreadablePaths = new Set<string>();
+const warnedDisabledPathSets = new Map<string, string[]>();
+
+export function resetComposeReadWarnings(): void {
+  warnedUnreadablePaths.clear();
+  warnedDisabledPathSets.clear();
+}
+
+function boundWarnedEntries(): void {
+  if (warnedUnreadablePaths.size + warnedDisabledPathSets.size >= MAX_UNREADABLE_COMPOSE_ENTRIES) {
+    resetComposeReadWarnings();
+  }
+}
+
+function markComposeFileReadable(composeFilePath: string): void {
+  warnedUnreadablePaths.delete(composeFilePath);
+  for (const [key, paths] of warnedDisabledPathSets) {
+    if (paths.includes(composeFilePath)) {
+      warnedDisabledPathSets.delete(key);
+    }
+  }
+}
+
 function getComposeFilePathsForContainer(labels: Record<string, string> | undefined): string[] {
   const configFilesLabel = labels?.[COMPOSE_PROJECT_CONFIG_FILES_LABEL];
   if (!configFilesLabel) {
@@ -135,6 +165,8 @@ export async function resolveComposeDependsOn(
   options: {
     composeFileParser?: Pick<ComposeFileParser, 'getComposeFileAsObject'>;
     dockerApi?: DockerApiBindMountInspector;
+    /** Receives repeats of an unreadable-file warning already logged once. */
+    debug?: (message: string) => void;
   } = {},
 ): Promise<ComposeDependsOnResult> {
   const labels = container.labels;
@@ -155,6 +187,7 @@ export async function resolveComposeDependsOn(
 
   const composeFileParser = options.composeFileParser || defaultComposeFileParser;
   const warnings: string[] = [];
+  const debug = options.debug ?? (() => {});
 
   // `docker compose -f a.yml -f b.yml` merges every file in config_files
   // into one project. Per compose merge semantics, `depends_on` is a mapping
@@ -177,12 +210,18 @@ export async function resolveComposeDependsOn(
       )) as ParsedComposeFile;
     } catch {
       // ComposeFileParser already logs the read/parse error internally.
-      warnings.push(
-        `Unable to read compose file "${composeFilePath}" for dependency detection of service "${serviceName}"`,
-      );
+      const message = `Unable to read compose file "${composeFilePath}" for dependency detection of service "${serviceName}"`;
+      if (warnedUnreadablePaths.has(composeFilePath)) {
+        debug(message);
+      } else {
+        boundWarnedEntries();
+        warnedUnreadablePaths.add(composeFilePath);
+        warnings.push(message);
+      }
       continue;
     }
 
+    markComposeFileReadable(composeFilePath);
     readFilePaths.push(composeFilePath);
     for (const name of Object.keys(compose?.services ?? {})) {
       knownServiceNames.add(name);
@@ -208,9 +247,15 @@ export async function resolveComposeDependsOn(
     // easy to lose in the noise, so add one explicit summary naming every
     // path tried; this is the most common signal of an untranslated
     // host-path bind mount when drydock runs containerized.
-    warnings.push(
-      `Compose dependency detection for service "${serviceName}" is disabled: none of the configured compose files could be read (tried: ${composeFilePaths.join(', ')}). If drydock is running in a container, verify the compose file's host path is bind-mounted into it.`,
-    );
+    const message = `Compose dependency detection for service "${serviceName}" is disabled: none of the configured compose files could be read (tried: ${composeFilePaths.join(', ')}). If drydock is running in a container, verify the compose file's host path is bind-mounted into it.`;
+    const pathSetKey = [...composeFilePaths].sort().join('\n');
+    if (warnedDisabledPathSets.has(pathSetKey)) {
+      debug(message);
+    } else {
+      boundWarnedEntries();
+      warnedDisabledPathSets.set(pathSetKey, composeFilePaths);
+      warnings.push(message);
+    }
     return { dependsOn: [], warnings };
   }
 

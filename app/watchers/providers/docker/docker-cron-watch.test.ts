@@ -37,6 +37,8 @@ function createWatcher(
     cronWatchRescanRequested: false,
     cronWatchRescanReason: undefined,
     cronWatchRescanIgnoreMaintenanceWindow: false,
+    cronWatchPendingDiscoveryRequested: false,
+    hasSettledPendingDiscoveries: vi.fn().mockReturnValue(true),
     ensureLogger: vi.fn(),
     isMaintenanceWindowOpen: vi.fn().mockReturnValue(true),
     queueMaintenanceWindowWatch: vi.fn(),
@@ -841,6 +843,248 @@ describe('watchFromCronOrchestration', () => {
   });
 });
 
+// #1946: the discovery-settle timer used to ask for a full scan, which coalesced into a full
+// follow-up and sent every registry request a second time right after the startup scan.
+describe('watchFromCronOrchestration pending-discoveries scope (#1946)', () => {
+  const settleRequest = { reason: 'discovery-settle', scope: 'pending-discoveries' } as const;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('checks only the settled pending discoveries when no scan is running', async () => {
+    const watcher = createWatcher();
+
+    await watchFromCronOrchestration(watcher, settleRequest);
+
+    expect(watcher.watch).toHaveBeenCalledTimes(1);
+    expect(watcher.watch).toHaveBeenCalledWith({ pendingDiscoveriesOnly: true });
+    expect(watcher.log?.info).toHaveBeenCalledWith(
+      expect.stringContaining('Cron started (0 * * * *, reason: discovery-settle)'),
+    );
+  });
+
+  test('runs nothing when no pending discovery has settled', async () => {
+    const watcher = createWatcher({ hasSettledPendingDiscoveries: vi.fn().mockReturnValue(false) });
+
+    const result = await watchFromCronOrchestration(watcher, settleRequest);
+
+    expect(result).toEqual([]);
+    expect(watcher.watch).not.toHaveBeenCalled();
+    expect(watcher.log?.info).not.toHaveBeenCalled();
+    expect(watcher.cronWatchInFlight).toBeUndefined();
+  });
+
+  test('does not consume an armed maintenance-window catch-up, which needs a full scan', async () => {
+    const watcher = createWatcher({
+      maintenanceWindowWatchQueued: true,
+      configuration: { cron: '0 * * * *', maintenancewindow: '0 2 * * *' },
+    });
+
+    await watchFromCronOrchestration(watcher, settleRequest);
+
+    expect(watcher.watch).toHaveBeenCalledTimes(1);
+    expect(watcher.clearMaintenanceWindowQueue).not.toHaveBeenCalled();
+    expect(watcher.announceMaintenanceWindowOpened).not.toHaveBeenCalled();
+  });
+
+  test('is parked behind a running scan instead of being coalesced into a full follow-up', async () => {
+    const deferred = createDeferred<ContainerReport[]>();
+    const hasSettledPendingDiscoveries = vi.fn().mockReturnValue(true);
+    const watchMock = vi.fn().mockReturnValueOnce(deferred.promise).mockResolvedValue([]);
+    const watcher = createWatcher({ watch: watchMock, hasSettledPendingDiscoveries });
+
+    const startup = watchFromCronOrchestration(watcher, { reason: 'startup' });
+    await Promise.resolve();
+    const settle = watchFromCronOrchestration(watcher, settleRequest);
+
+    expect(watcher.cronWatchRescanRequested).toBe(false);
+    expect(watcher.cronWatchPendingDiscoveryRequested).toBe(true);
+    expect(watcher.log?.info).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Cron scan requested (discovery-settle) while one is already running - checking only the containers it did not cover once it finishes',
+      ),
+    );
+    expect(watcher.log?.info).not.toHaveBeenCalledWith(
+      expect.stringContaining('coalescing into a single follow-up scan'),
+    );
+    // Nothing is checked until the running scan has settled.
+    expect(hasSettledPendingDiscoveries).not.toHaveBeenCalled();
+
+    deferred.resolve([]);
+    await Promise.all([startup, settle]);
+
+    // A new container the startup scan did not cover: a follow-up for it alone.
+    await vi.waitFor(() => expect(watchMock).toHaveBeenCalledTimes(2));
+    expect(watchMock).toHaveBeenNthCalledWith(1);
+    expect(watchMock).toHaveBeenNthCalledWith(2, { pendingDiscoveriesOnly: true });
+    expect(watcher.cronWatchPendingDiscoveryRequested).toBe(false);
+  });
+
+  test('runs no follow-up when the running scan already covered every pending container', async () => {
+    const deferred = createDeferred<ContainerReport[]>();
+    const hasSettledPendingDiscoveries = vi.fn().mockReturnValue(false);
+    const watchMock = vi.fn().mockReturnValueOnce(deferred.promise).mockResolvedValue([]);
+    const watcher = createWatcher({ watch: watchMock, hasSettledPendingDiscoveries });
+
+    const startup = watchFromCronOrchestration(watcher, { reason: 'startup' });
+    await Promise.resolve();
+    const settle = watchFromCronOrchestration(watcher, settleRequest);
+    deferred.resolve([]);
+    await Promise.all([startup, settle]);
+
+    await vi.waitFor(() => expect(hasSettledPendingDiscoveries).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(watchMock).toHaveBeenCalledTimes(1);
+    expect(watcher.cronWatchInFlight).toBeUndefined();
+  });
+
+  test('a full follow-up asked for by a cron request covers the parked discovery check', async () => {
+    const deferred = createDeferred<ContainerReport[]>();
+    const hasSettledPendingDiscoveries = vi.fn().mockReturnValue(true);
+    const watchMock = vi.fn().mockReturnValueOnce(deferred.promise).mockResolvedValue([]);
+    const watcher = createWatcher({ watch: watchMock, hasSettledPendingDiscoveries });
+
+    const startup = watchFromCronOrchestration(watcher, { reason: 'startup' });
+    await Promise.resolve();
+    const settle = watchFromCronOrchestration(watcher, settleRequest);
+    const cronTick = watchFromCronOrchestration(watcher, { reason: 'schedule' });
+    deferred.resolve([]);
+    await Promise.all([startup, settle, cronTick]);
+
+    await vi.waitFor(() => expect(watchMock).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(watchMock).toHaveBeenCalledTimes(2);
+    expect(watchMock).toHaveBeenNthCalledWith(2);
+    expect(hasSettledPendingDiscoveries).not.toHaveBeenCalled();
+    expect(watcher.cronWatchPendingDiscoveryRequested).toBe(false);
+  });
+
+  test('a cron or manual request while a scan runs still coalesces into one full follow-up', async () => {
+    const deferred = createDeferred<ContainerReport[]>();
+    const watchMock = vi.fn().mockReturnValueOnce(deferred.promise).mockResolvedValue([]);
+    const watcher = createWatcher({ watch: watchMock });
+
+    const startup = watchFromCronOrchestration(watcher, { reason: 'startup' });
+    await Promise.resolve();
+    const cronTick = watchFromCronOrchestration(watcher, { reason: 'schedule' });
+    const manual = watchFromCronOrchestration(watcher);
+
+    expect(watcher.cronWatchRescanRequested).toBe(true);
+    expect(watcher.cronWatchPendingDiscoveryRequested).toBe(false);
+    expect(watcher.log?.info).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Cron scan requested (schedule) while one is already running - coalescing into a single follow-up scan',
+      ),
+    );
+    expect(watcher.log?.info).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Cron scan requested (manual) while one is already running - coalescing into a single follow-up scan',
+      ),
+    );
+
+    deferred.resolve([]);
+    await Promise.all([startup, cronTick, manual]);
+
+    await vi.waitFor(() => expect(watchMock).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(watchMock).toHaveBeenCalledTimes(2);
+    expect(watchMock).toHaveBeenNthCalledWith(2);
+    expect(watcher.hasSettledPendingDiscoveries).not.toHaveBeenCalled();
+  });
+
+  test('parks silently and defaults the reason to manual when no logger method is available', async () => {
+    const deferred = createDeferred<ContainerReport[]>();
+    const watcher = createWatcher({
+      watch: vi.fn().mockReturnValueOnce(deferred.promise).mockResolvedValue([]),
+    });
+
+    const startup = watchFromCronOrchestration(watcher);
+    await Promise.resolve();
+    watcher.log = {};
+    const settle = watchFromCronOrchestration(watcher, { scope: 'pending-discoveries' });
+
+    expect(watcher.cronWatchPendingDiscoveryRequested).toBe(true);
+    deferred.resolve([]);
+    await expect(Promise.all([startup, settle])).resolves.toBeDefined();
+  });
+
+  test('parks with the reason defaulted to manual in the log line', async () => {
+    const deferred = createDeferred<ContainerReport[]>();
+    const watcher = createWatcher({
+      watch: vi.fn().mockReturnValueOnce(deferred.promise).mockResolvedValue([]),
+    });
+
+    const startup = watchFromCronOrchestration(watcher);
+    await Promise.resolve();
+    const settle = watchFromCronOrchestration(watcher, { scope: 'pending-discoveries' });
+
+    expect(watcher.log?.info).toHaveBeenCalledWith(
+      expect.stringContaining('Cron scan requested (manual) while one is already running'),
+    );
+    deferred.resolve([]);
+    await Promise.all([startup, settle]);
+  });
+
+  test('drops the parked check when the watcher was deregistered while the scan ran', async () => {
+    const deferred = createDeferred<ContainerReport[]>();
+    const watchMock = vi.fn().mockReturnValueOnce(deferred.promise).mockResolvedValue([]);
+    const watcher = createWatcher({ watch: watchMock });
+
+    const startup = watchFromCronOrchestration(watcher, { reason: 'startup' });
+    await Promise.resolve();
+    const settle = watchFromCronOrchestration(watcher, settleRequest);
+    watcher.isWatcherDeregistered = true;
+    deferred.resolve([]);
+    await Promise.all([startup, settle]);
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(watchMock).toHaveBeenCalledTimes(1);
+    expect(watcher.hasSettledPendingDiscoveries).not.toHaveBeenCalled();
+  });
+
+  test('swallows a failure of the targeted follow-up', async () => {
+    const deferred = createDeferred<ContainerReport[]>();
+    const watchMock = vi
+      .fn()
+      .mockReturnValueOnce(deferred.promise)
+      .mockRejectedValue(new Error('registry down'));
+    const watcher = createWatcher({ watch: watchMock });
+
+    const startup = watchFromCronOrchestration(watcher, { reason: 'startup' });
+    await Promise.resolve();
+    const settle = watchFromCronOrchestration(watcher, settleRequest);
+    deferred.resolve([]);
+    await Promise.all([startup, settle]);
+
+    // An unhandled rejection from the fire-and-forget follow-up would fail this test.
+    await vi.waitFor(() => expect(watchMock).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  test('forgets the parked check when the scan crosses its deadline', async () => {
+    vi.useFakeTimers();
+    const watcher = createWatcher({
+      watch: vi.fn().mockReturnValue(new Promise<ContainerReport[]>(() => {})),
+    });
+
+    void watchFromCronOrchestration(watcher, { reason: 'startup' });
+    await Promise.resolve();
+    void watchFromCronOrchestration(watcher, settleRequest);
+    expect(watcher.cronWatchPendingDiscoveryRequested).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+
+    expect(watcher.cronWatchPendingDiscoveryRequested).toBe(false);
+    expect(watcher.cronWatchInFlight).toBeUndefined();
+  });
+});
+
 describe('getCronIntervalMs', () => {
   test('returns undefined when no scheduled run can be computed', () => {
     const watcher = { getNextScheduledRunDate: vi.fn().mockReturnValue(undefined) };
@@ -879,6 +1123,7 @@ describe('resetCronWatchState', () => {
       cronWatchRescanRequested: true,
       cronWatchRescanReason: 'docker-event',
       cronWatchRescanIgnoreMaintenanceWindow: true,
+      cronWatchPendingDiscoveryRequested: true,
     });
 
     resetCronWatchState(watcher);
@@ -887,6 +1132,7 @@ describe('resetCronWatchState', () => {
     expect(watcher.cronWatchRescanRequested).toBe(false);
     expect(watcher.cronWatchRescanReason).toBeUndefined();
     expect(watcher.cronWatchRescanIgnoreMaintenanceWindow).toBe(false);
+    expect(watcher.cronWatchPendingDiscoveryRequested).toBe(false);
   });
 
   test('clears and cancels the per-scan deadline handle when one is held', () => {
