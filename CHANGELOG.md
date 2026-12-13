@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- Scheduled CI runs on main no longer cancel the push run a release depends on.
+
 ## [1.9.0-rc.12] - 2026-12-13
 
 ### Fixed
