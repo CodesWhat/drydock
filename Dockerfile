@@ -1,4 +1,5 @@
 # checkov:skip=CKV_DOCKER_3: entrypoint uses su-exec for runtime privilege drop
+# checkov:skip=CKV_DOCKER_7: the hardened target's base comes from HARDENED_BASE_IMAGE, pinned by digest below
 # Base of the opt-in `hardened` target (Docker Hardened Images Node 24 runtime). Pinned to
 # the multi-arch index published in docker-hardened-images/log (dhi/node/24-alpine3.24);
 # override with --build-arg HARDENED_BASE_IMAGE=... Must stay above the first FROM so it
@@ -104,6 +105,7 @@ ARG TARGETARCH
 ARG TINI_VERSION=0.19.0
 ARG TINI_SHA256_AMD64=c5b0666b4cb676901f90dfcb37106783c5fe2077b04590973b885950611b30ee
 ARG TINI_SHA256_ARM64=eae1d3aa50c48fb23b8cbdf4e369d0910dfc538566bfd09df89a774aa84a48b9
+SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 RUN set -eu; \
     case "${TARGETARCH}" in \
       amd64) tini_sha256="${TINI_SHA256_AMD64}" ;; \
