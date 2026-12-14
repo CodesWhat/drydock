@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- Creating or editing a group policy now rejects a skip tag that isn't a valid Docker tag or a `major:N` / `minor:N.M` line entry, with a 400 that names the offending tag, instead of storing something that can never match.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security

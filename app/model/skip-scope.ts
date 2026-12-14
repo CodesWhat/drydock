@@ -24,6 +24,11 @@ export function isRejectScope(value: unknown): value is RejectScope {
   return typeof value === 'string' && (REJECT_SCOPES as readonly string[]).includes(value);
 }
 
+/** True when `entry` is a well-formed `major:N` or `minor:N.M` line skip. */
+export function isLineSkipEntry(entry: string): boolean {
+  return parseLineSkipEntry(entry) !== undefined;
+}
+
 interface LineSkip {
   scope: 'major' | 'minor';
   major: number;
