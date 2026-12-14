@@ -7,6 +7,7 @@ import DataTable from '@/components/DataTable.vue';
 import { resetContainerSelectionState } from '@/composables/useContainerSelection';
 import { resetDependencyGraphState } from '@/composables/useDependencyGraph';
 import { useUpdateBatches } from '@/composables/useUpdateBatches';
+import { useEventStreamStore } from '@/stores/eventStream';
 import type { Container } from '@/types/container';
 import { mountWithPlugins } from '../../helpers/mount';
 import { seedOperation } from '../../helpers/operations';
@@ -776,14 +777,14 @@ describe('ContainersGroupedViews coverage', () => {
       return built;
     }
 
-    it.each(['dd:sse-update-applied', 'dd:sse-update-failed'])(
+    it.each(['update-applied', 'update-failed'] as const)(
       'ignores a %s event that carries no payload',
       async (type) => {
         stackContext();
         useUpdateBatches().captureBatch('stack-a', 1);
         mountTable();
 
-        globalThis.dispatchEvent(new CustomEvent(type));
+        useEventStreamStore().publish(type);
         await nextTick();
 
         const batch = useUpdateBatches().getBatch('stack-a');
@@ -799,9 +800,7 @@ describe('ContainersGroupedViews coverage', () => {
         useUpdateBatches().captureBatch('stack-a', 1);
         mountTable();
 
-        globalThis.dispatchEvent(
-          new CustomEvent('dd:sse-update-applied', { detail: { containerId: 'c-1' } }),
-        );
+        useEventStreamStore().publish('update-applied', { containerId: 'c-1' });
         await nextTick();
         const timersWithHold = vi.getTimerCount();
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useEventStreamStore } from '@/stores/eventStream';
 import { useOperationStore } from '@/stores/operations';
 import AppBadge from '../AppBadge.vue';
 import AppIconButton from '../AppIconButton.vue';
@@ -129,6 +130,7 @@ function getEnrichedPorts(c: Container) {
   );
 }
 const { batches, clearBatch, getBatch, incrementSucceeded, incrementFailed } = useUpdateBatches();
+const eventStream = useEventStreamStore();
 
 const openActionsContainer = computed(() =>
   openActionsMenu.value
@@ -601,37 +603,42 @@ function resolveGroupKeyForContainer(containerId: string): string | undefined {
 }
 
 // Subscribe to per-container terminal events to tick the live counter.
-function onUpdateApplied(event: Event) {
-  const payload = (event as CustomEvent).detail as Record<string, unknown> | undefined;
-  if (!payload) return;
-  const containerId = typeof payload.containerId === 'string' ? payload.containerId : undefined;
-  if (!containerId) return;
+// Only per-container terminal events tick the counter. batch-update-completed
+// is deliberately not subscribed: the operations store records it as a batch
+// summary and never touches these display batches, so ticking on it as well
+// would count every container twice.
+function onUpdateApplied(payload: unknown) {
+  if (!payload || typeof payload !== 'object') return;
+  const containerId = (payload as Record<string, unknown>).containerId;
+  if (typeof containerId !== 'string' || !containerId) return;
   const groupKey = resolveGroupKeyForContainer(containerId);
   if (!groupKey || !getBatch(groupKey)) return;
   incrementSucceeded(groupKey);
 }
 
-function onUpdateFailed(event: Event) {
-  const payload = (event as CustomEvent).detail as Record<string, unknown> | undefined;
-  if (!payload) return;
-  const containerId = typeof payload.containerId === 'string' ? payload.containerId : undefined;
-  if (!containerId) return;
+function onUpdateFailed(payload: unknown) {
+  if (!payload || typeof payload !== 'object') return;
+  const containerId = (payload as Record<string, unknown>).containerId;
+  if (typeof containerId !== 'string' || !containerId) return;
   const groupKey = resolveGroupKeyForContainer(containerId);
   if (!groupKey || !getBatch(groupKey)) return;
   incrementFailed(groupKey);
 }
 
-globalThis.addEventListener('dd:sse-update-applied', onUpdateApplied);
-globalThis.addEventListener('dd:sse-update-failed', onUpdateFailed);
+const unsubscribeEventStream = [
+  eventStream.subscribe('update-applied', onUpdateApplied),
+  eventStream.subscribe('update-failed', onUpdateFailed),
+];
 
-// Clean up timers and event listeners when the component is torn down.
+// Clean up timers and event subscriptions when the component is torn down.
 onScopeDispose(() => {
   for (const timer of batchClearTimers.values()) {
     clearTimeout(timer);
   }
   batchClearTimers.clear();
-  globalThis.removeEventListener('dd:sse-update-applied', onUpdateApplied);
-  globalThis.removeEventListener('dd:sse-update-failed', onUpdateFailed);
+  for (const unsubscribe of unsubscribeEventStream) {
+    unsubscribe();
+  }
 });
 </script>
 
