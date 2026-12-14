@@ -1,6 +1,7 @@
 import { onScopeDispose, type Ref, ref, watch } from 'vue';
 import { i18n } from '../../boot/i18n';
 import { getAuditLog } from '../../services/audit';
+import { useEventStreamStore } from '../../stores/eventStream';
 import type { AuditEntry } from '../../utils/audit-helpers';
 import { errorMessage } from '../../utils/error';
 import { createRealtimeRefreshScheduler } from './useDashboardData.helpers';
@@ -12,13 +13,16 @@ const DASHBOARD_ACTIVITY_DEBOUNCE_MS = 1_000;
 const DASHBOARD_ACTIVITY_POLL_INTERVAL_MS = 60_000;
 
 const ACTIVITY_REFRESH_EVENTS = [
-  'dd:sse-update-applied',
-  'dd:sse-update-failed',
-  'dd:sse-batch-update-completed',
   'dd:sse-container-added',
   'dd:sse-container-removed',
   'dd:sse-connected',
   'dd:sse-resync-required',
+] as const;
+
+const ACTIVITY_STREAM_EVENTS = [
+  'update-applied',
+  'update-failed',
+  'batch-update-completed',
 ] as const;
 
 function isPageVisible(): boolean {
@@ -30,6 +34,7 @@ function isPageVisible(): boolean {
  * while `enabled` is true, so a hidden widget costs no requests.
  */
 export function useDashboardRecentActivity(options: { enabled: Ref<boolean> }) {
+  const eventStream = useEventStreamStore();
   const entries = ref<AuditEntry[]>([]);
   const loading = ref(false);
   const error = ref<string | null>(null);
@@ -63,9 +68,10 @@ export function useDashboardRecentActivity(options: { enabled: Ref<boolean> }) {
     },
   });
 
-  const listener = (() => {
+  const listener = () => {
     if (isPageVisible()) scheduler.schedule('full');
-  }) as EventListener;
+  };
+  let unsubscribeEventStream: Array<() => void> = [];
 
   // The watch below only fires on a change, so start() and stop() alternate.
   function start() {
@@ -73,6 +79,9 @@ export function useDashboardRecentActivity(options: { enabled: Ref<boolean> }) {
     for (const name of ACTIVITY_REFRESH_EVENTS) {
       globalThis.addEventListener(name, listener);
     }
+    unsubscribeEventStream = ACTIVITY_STREAM_EVENTS.map((name) =>
+      eventStream.subscribe(name, listener),
+    );
     pollTimer = setInterval(() => {
       if (isPageVisible()) void refresh();
     }, DASHBOARD_ACTIVITY_POLL_INTERVAL_MS);
@@ -85,6 +94,10 @@ export function useDashboardRecentActivity(options: { enabled: Ref<boolean> }) {
     for (const name of ACTIVITY_REFRESH_EVENTS) {
       globalThis.removeEventListener(name, listener);
     }
+    for (const unsubscribe of unsubscribeEventStream) {
+      unsubscribe();
+    }
+    unsubscribeEventStream = [];
     clearInterval(pollTimer);
     pollTimer = undefined;
     scheduler.dispose();

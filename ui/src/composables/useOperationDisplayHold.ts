@@ -526,7 +526,7 @@ export interface ParsedUpdateOperationSse {
 }
 
 /**
- * Validate + normalise a raw `dd:sse-update-operation-changed` payload into the
+ * Validate + normalise a raw `update-operation-changed` event stream payload into the
  * subset of fields the hold map cares about. Returns undefined when the payload
  * is not a recognised update-operation event so callers can short-circuit.
  */
@@ -673,7 +673,7 @@ export interface ApplyUpdateOperationSseResult {
 
 /**
  * Shared dispatcher that both ContainersView and DashboardView route their
- * `dd:sse-update-operation-changed` events through. Keeps the hold map, sort
+ * `update-operation-changed` events through. Keeps the hold map, sort
  * snapshot, and terminal release behavior in one place so both views stay in
  * lockstep (previously DashboardView had only a terminal handler with no hold
  * creation or REST reconciliation, which was the root of #291).

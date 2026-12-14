@@ -1072,10 +1072,6 @@ describe('AppLayout branch coverage', () => {
       ['scan-started', 'dd:sse-scan-started', { id: 1 }],
       ['scan-completed', 'dd:sse-scan-completed', { id: 2 }],
       ['container-changed', 'dd:sse-container-changed', { id: 3 }],
-      ['update-operation-changed', 'dd:sse-update-operation-changed', { id: 4 }],
-      ['update-applied', 'dd:sse-update-applied', { id: 5 }],
-      ['update-failed', 'dd:sse-update-failed', { id: 6 }],
-      ['batch-update-completed', 'dd:sse-batch-update-completed', { id: 7 }],
       ['container-added', 'dd:sse-container-added', { id: 'x' }],
       ['container-updated', 'dd:sse-container-updated', { id: 'x' }],
       ['container-removed', 'dd:sse-container-removed', { id: 'x' }],
@@ -1087,6 +1083,22 @@ describe('AppLayout branch coverage', () => {
       expect(listener).toHaveBeenCalledOnce();
       expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual(payload);
     });
+
+    it.each([
+      ['update-operation-changed', 'dd:sse-update-operation-changed'],
+      ['update-applied', 'dd:sse-update-applied'],
+      ['update-failed', 'dd:sse-update-failed'],
+      ['batch-update-completed', 'dd:sse-batch-update-completed'],
+    ])(
+      'does not relay %s as %s (consumers use the event stream store)',
+      async (event, windowEvent) => {
+        await mountReady();
+        const { listener, stop } = listen(windowEvent);
+        emitter()(event, { id: 1 });
+        stop();
+        expect(listener).not.toHaveBeenCalled();
+      },
+    );
 
     it('forwards agent status changes without a payload', async () => {
       await mountReady();
