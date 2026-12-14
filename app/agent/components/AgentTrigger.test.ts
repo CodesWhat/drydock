@@ -46,6 +46,7 @@ vi.mock('../../event/index.js', () => ({
   registerContainerStateAlert: vi.fn(() => vi.fn()),
   registerContainerRolledBack: vi.fn(() => vi.fn()),
   registerContainerRollbackFailed: vi.fn(() => vi.fn()),
+  registerAutohealGaveUp: vi.fn(() => vi.fn()),
   registerAuthAbuse: vi.fn(() => vi.fn()),
   registerAgentVersionMismatch: vi.fn(() => vi.fn()),
   registerSecurityScanCycleComplete: vi.fn(() => vi.fn()),
