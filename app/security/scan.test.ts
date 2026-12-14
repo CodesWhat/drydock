@@ -18,6 +18,8 @@ const mockNoteBundledTrivyRemoval = vi.hoisted(() => vi.fn());
 const mockWarmTrivyDatabase = vi.hoisted(() => vi.fn(async () => 'ready'));
 const mockDockerRuntime = vi.hoisted(() => ({
   run: vi.fn(),
+  stageInput: vi.fn(),
+  removeInput: vi.fn(),
   assets: {
     get: vi.fn(() => ({ state: 'ready' })),
     warm: vi.fn(),
@@ -200,6 +202,8 @@ beforeEach(() => {
   mockHasValidCommandPath.mockReturnValue(true);
   mockWarmTrivyDatabase.mockResolvedValue('ready');
   mockDockerRuntime.run.mockResolvedValue(JSON.stringify({ Results: [] }));
+  mockDockerRuntime.stageInput.mockResolvedValue(undefined);
+  mockDockerRuntime.removeInput.mockResolvedValue(undefined);
   mockDockerRuntime.assets.get.mockReturnValue({ state: 'ready' });
   mockDockerRuntime.assets.warm.mockResolvedValue({ state: 'ready' });
   mockDockerRuntime.sbomGenerator = 'trivy';
@@ -5914,15 +5918,42 @@ describe('locally built images', () => {
   });
 
   describe('in a Docker worker', () => {
-    test('Grype gets the archive copied into the scratch volume and reads it from there', async () => {
-      useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
-      let hostArchive: { hostPath: string; fileName: string } | undefined;
-      let hostContent: string | undefined;
-      mockDockerRuntime.run.mockImplementationOnce(async (invocation: { inputArchive?: never }) => {
-        hostArchive = invocation.inputArchive;
-        hostContent = fs.readFileSync((hostArchive as { hostPath: string }).hostPath, 'utf8');
-        return JSON.stringify({ matches: [] });
+    type StagedArchive = { hostPath: string; fileName: string };
+
+    /** Records the spool at the moment the stager would upload it, and whether it is still there when a worker runs. */
+    function recordStaging() {
+      const staged: {
+        archive?: StagedArchive;
+        content?: string;
+        scanId?: string;
+        spoolAtRun: boolean[];
+      } = { spoolAtRun: [] };
+      mockDockerRuntime.stageInput.mockImplementation(
+        async (stage: { scanId: string; archive: StagedArchive }) => {
+          staged.archive = stage.archive;
+          staged.scanId = stage.scanId;
+          staged.content = fs.readFileSync(stage.archive.hostPath, 'utf8');
+        },
+      );
+      return staged;
+    }
+
+    function useWorkerRun(
+      staged: ReturnType<typeof recordStaging>,
+      output: (invocation: { provider: string }) => string,
+    ) {
+      mockDockerRuntime.run.mockImplementation(async (invocation: { provider: string }) => {
+        staged.spoolAtRun.push(
+          fs.existsSync(path.dirname((staged.archive as StagedArchive).hostPath)),
+        );
+        return output(invocation);
       });
+    }
+
+    test('Grype reads the staged volume at the scratch path and the spool is gone before it runs', async () => {
+      useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
+      const staged = recordStaging();
+      useWorkerRun(staged, () => JSON.stringify({ matches: [] }));
 
       const result = await scanImageForVulnerabilities({
         image,
@@ -5931,46 +5962,60 @@ describe('locally built images', () => {
       });
 
       expect(result.status).toBe('passed');
+      expect(mockDockerRuntime.stageInput).toHaveBeenCalledTimes(1);
+      expect(mockDockerRuntime.stageInput).toHaveBeenCalledWith({
+        provider: 'grype',
+        scanId: expect.any(String),
+        archive: {
+          hostPath: expect.stringContaining('local-image.tar'),
+          fileName: 'local-image.tar',
+        },
+        signal: undefined,
+      });
       expect(mockDockerRuntime.run).toHaveBeenCalledWith(
         expect.objectContaining({
           provider: 'grype',
           args: ['--output', 'json', 'docker-archive:/scratch/local-image.tar'],
-          inputArchive: {
-            hostPath: expect.stringContaining('local-image.tar'),
-            fileName: 'local-image.tar',
-          },
+          inputScanId: staged.scanId,
           env: expect.not.objectContaining({ SYFT_REGISTRY_AUTH_PASSWORD: expect.anything() }),
         }),
       );
-      expect(hostContent).toBe('docker-save-bytes');
-      expect(fs.existsSync(path.dirname((hostArchive as { hostPath: string }).hostPath))).toBe(
-        false,
-      );
+      expect(mockDockerRuntime.run.mock.calls[0][0]).not.toHaveProperty('inputArchive');
+      expect(staged.content).toBe('docker-save-bytes');
+      expect(staged.spoolAtRun).toEqual([false]);
+      expect(fs.existsSync(path.dirname((staged.archive as StagedArchive).hostPath))).toBe(false);
+      expect(mockDockerRuntime.removeInput).toHaveBeenCalledOnce();
+      expect(mockDockerRuntime.removeInput).toHaveBeenCalledWith('grype', staged.scanId);
     });
 
-    test('Trivy reads --input from the scratch volume', async () => {
+    test('Trivy reads --input from the staged volume', async () => {
       useLocalConfiguration({
         backend: 'docker',
         trivy: { ...createEnabledConfiguration().trivy, commandExplicit: false },
       });
-      mockDockerRuntime.run.mockResolvedValueOnce(JSON.stringify({ Results: [] }));
+      const staged = recordStaging();
+      useWorkerRun(staged, () => JSON.stringify({ Results: [] }));
 
       await scanImageForVulnerabilities({ image, localImage: createLocalImage() });
 
       const invocation = mockDockerRuntime.run.mock.calls[0][0] as {
         args: string[];
-        inputArchive: unknown;
+        inputScanId: string;
       };
       expect(invocation.args.slice(-2)).toEqual(['--input', '/scratch/local-image.tar']);
-      expect(invocation.inputArchive).toBeDefined();
+      expect(invocation.inputScanId).toBe(staged.scanId);
+      expect(mockDockerRuntime.stageInput).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'trivy' }),
+      );
     });
 
-    test('Syft reads the SBOM source from the scratch volume', async () => {
+    test('Syft reads the SBOM source from the staged volume', async () => {
       useLocalConfiguration({
         backend: 'docker',
         sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' },
       });
-      mockDockerRuntime.run.mockResolvedValueOnce(JSON.stringify({ spdxVersion: 'SPDX-2.3' }));
+      const staged = recordStaging();
+      useWorkerRun(staged, () => JSON.stringify({ spdxVersion: 'SPDX-2.3' }));
 
       await generateImageSbom({ image, localImage: createLocalImage() });
 
@@ -5978,29 +6023,432 @@ describe('locally built images', () => {
         expect.objectContaining({
           provider: 'syft',
           args: ['docker-archive:/scratch/local-image.tar', '--output', 'spdx-json'],
-          inputArchive: expect.objectContaining({ fileName: 'local-image.tar' }),
+          inputScanId: staged.scanId,
         }),
+      );
+      expect(mockDockerRuntime.stageInput).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'syft' }),
       );
     });
 
-    test('surfaces the worker scratch error and still removes the host archive', async () => {
-      useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
-      let hostPath = '';
-      mockDockerRuntime.run.mockImplementationOnce(
-        async (invocation: { inputArchive: { hostPath: string } }) => {
-          hostPath = invocation.inputArchive.hostPath;
-          throw new Error(
-            'Scanning a locally built image in a scanner worker needs a scratch volume to hold the exported image, and this worker has none.',
-          );
-        },
+    test('scanner both stages once and both providers mount the same scan', async () => {
+      useLocalConfiguration({ scanner: 'both', backend: 'docker' });
+      const staged = recordStaging();
+      useWorkerRun(staged, ({ provider }) =>
+        JSON.stringify(provider === 'trivy' ? { Results: [] } : { matches: [] }),
       );
 
       const result = await scanImageForVulnerabilities({ image, localImage: createLocalImage() });
 
-      expect(result.status).toBe('error');
-      expect(result.error).toContain('needs a scratch volume');
-      expect(result.error).not.toContain('UNAUTHORIZED');
-      expect(fs.existsSync(path.dirname(hostPath))).toBe(false);
+      expect(result.status).toBe('passed');
+      expect(mockDockerRuntime.stageInput).toHaveBeenCalledTimes(1);
+      const runs = mockDockerRuntime.run.mock.calls.map(
+        ([invocation]) => invocation as { provider: string; inputScanId: string },
+      );
+      expect(runs.map((run) => run.provider).sort()).toEqual(['grype', 'trivy']);
+      expect(runs.every((run) => run.inputScanId === staged.scanId)).toBe(true);
+      expect(mockDockerRuntime.removeInput).toHaveBeenCalledTimes(1);
+    });
+
+    test('a click with both scanners and several SBOM formats uploads the image once', async () => {
+      useLocalConfiguration({
+        scanner: 'both',
+        backend: 'docker',
+        sbom: { enabled: true, formats: ['spdx-json', 'cyclonedx-json'], generator: 'syft' },
+      });
+      const staged = recordStaging();
+      useWorkerRun(staged, ({ provider }) =>
+        JSON.stringify(
+          provider === 'trivy' ? { Results: [] } : provider === 'grype' ? { matches: [] } : {},
+        ),
+      );
+      const localImage = createLocalImage();
+      const shared = new SharedLocalImage(localImage);
+
+      await scanImageForVulnerabilities({ image, localImage: shared });
+      await generateImageSbom({
+        image,
+        localImage: shared,
+        formats: ['spdx-json', 'cyclonedx-json'],
+      });
+
+      expect(localImage.exportImage).toHaveBeenCalledTimes(1);
+      expect(mockDockerRuntime.stageInput).toHaveBeenCalledTimes(1);
+      const runs = mockDockerRuntime.run.mock.calls.map(
+        ([invocation]) => invocation as { provider: string; inputScanId: string },
+      );
+      expect(runs.map((run) => run.provider).sort()).toEqual(['grype', 'syft', 'syft', 'trivy']);
+      expect(new Set(runs.map((run) => run.inputScanId))).toEqual(new Set([staged.scanId]));
+      expect(runs.every((run) => !('inputArchive' in run))).toBe(true);
+      // The staged scan outlives the individual calls and goes when the click is done.
+      expect(mockDockerRuntime.removeInput).not.toHaveBeenCalled();
+
+      await shared.release();
+
+      expect(mockDockerRuntime.removeInput).toHaveBeenCalledTimes(1);
+      expect(mockDockerRuntime.removeInput).toHaveBeenCalledWith('trivy', staged.scanId);
+      expect(staged.spoolAtRun.every((present) => present === false)).toBe(true);
+    });
+
+    describe('removes the staged volume', () => {
+      test('when the scanner fails', async () => {
+        useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
+        const staged = recordStaging();
+        mockDockerRuntime.run.mockRejectedValue(
+          new Error(
+            'Scanning a locally built image in a scanner worker needs a scratch volume next to the exported image, and this worker has none.',
+          ),
+        );
+
+        const result = await scanImageForVulnerabilities({
+          image,
+          localImage: createLocalImage(),
+        });
+
+        expect(result.status).toBe('error');
+        expect(result.error).toContain('needs a scratch volume');
+        expect(mockDockerRuntime.removeInput).toHaveBeenCalledWith('grype', staged.scanId);
+        expect(fs.existsSync(path.dirname((staged.archive as StagedArchive).hostPath))).toBe(false);
+      });
+
+      test('when a worker times out', async () => {
+        useLocalConfiguration({ scanner: 'both', backend: 'docker' });
+        const staged = recordStaging();
+        mockDockerRuntime.run.mockImplementation(async ({ provider }: { provider: string }) => {
+          if (provider === 'grype') {
+            throw new Error('Scanner worker timed out after 120000ms');
+          }
+          return JSON.stringify({ Results: [] });
+        });
+
+        const result = await scanImageForVulnerabilities({
+          image,
+          localImage: createLocalImage(),
+        });
+
+        expect(result.error).toContain('Grype: Scanner worker timed out after 120000ms');
+        expect(mockDockerRuntime.removeInput).toHaveBeenCalledTimes(1);
+        expect(mockDockerRuntime.removeInput).toHaveBeenCalledWith('trivy', staged.scanId);
+      });
+
+      test('when the scan is cancelled while a worker runs', async () => {
+        useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
+        const staged = recordStaging();
+        const controller = new AbortController();
+        const abortError = Object.assign(new Error('scan cancelled'), { name: 'AbortError' });
+        mockDockerRuntime.run.mockImplementation(async () => {
+          controller.abort(abortError);
+          throw abortError;
+        });
+
+        await expect(
+          scanImageForVulnerabilities({
+            image,
+            localImage: createLocalImage(),
+            signal: controller.signal,
+          }),
+        ).rejects.toBe(abortError);
+
+        expect(mockDockerRuntime.removeInput).toHaveBeenCalledWith('grype', staged.scanId);
+      });
+
+      test('only after the workers have finished', async () => {
+        useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
+        recordStaging();
+        let finishWorker!: () => void;
+        mockDockerRuntime.run.mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              finishWorker = () => resolve(JSON.stringify({ matches: [] }));
+            }),
+        );
+
+        const scan = scanImageForVulnerabilities({ image, localImage: createLocalImage() });
+        await vi.waitFor(() => expect(mockDockerRuntime.run).toHaveBeenCalled());
+        expect(mockDockerRuntime.removeInput).not.toHaveBeenCalled();
+        finishWorker();
+        await scan;
+
+        expect(mockDockerRuntime.removeInput).toHaveBeenCalledTimes(1);
+      });
+
+      test('and a removal failure is logged without failing the scan', async () => {
+        useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
+        recordStaging();
+        mockDockerRuntime.run.mockResolvedValue(JSON.stringify({ matches: [] }));
+        mockDockerRuntime.removeInput.mockRejectedValue(new Error('proxy denied'));
+
+        const result = await scanImageForVulnerabilities({
+          image,
+          localImage: createLocalImage(),
+        });
+
+        expect(result.status).toBe('passed');
+        expect(mockLogWarn).toHaveBeenCalledWith(
+          expect.stringContaining('Could not remove scan-input volume'),
+        );
+        expect(mockLogWarn).toHaveBeenCalledWith(expect.stringContaining('proxy denied'));
+      });
+    });
+
+    describe('when staging fails', () => {
+      test('reports it as an error result, deletes the spool and never runs a worker', async () => {
+        useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
+        let spool = '';
+        mockDockerRuntime.stageInput.mockImplementation(
+          async (stage: { archive: StagedArchive }) => {
+            spool = stage.archive.hostPath;
+            throw new Error('Could not copy the exported image into the scanner worker (no space)');
+          },
+        );
+
+        const result = await scanImageForVulnerabilities({
+          image,
+          localImage: createLocalImage(),
+        });
+
+        expect(result.status).toBe('error');
+        expect(result.error).toContain(`Could not stage locally built image ${image}`);
+        expect(result.error).toContain('no space');
+        expect(mockDockerRuntime.run).not.toHaveBeenCalled();
+        expect(mockDockerRuntime.removeInput).not.toHaveBeenCalled();
+        expect(fs.existsSync(path.dirname(spool))).toBe(false);
+      });
+
+      test('a cancelled scan rejects with the abort reason and deletes the spool', async () => {
+        useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
+        const controller = new AbortController();
+        const abortError = Object.assign(new Error('scan cancelled'), { name: 'AbortError' });
+        let spool = '';
+        mockDockerRuntime.stageInput.mockImplementation(
+          async (stage: { archive: StagedArchive }) => {
+            spool = stage.archive.hostPath;
+            controller.abort(abortError);
+            throw abortError;
+          },
+        );
+
+        await expect(
+          scanImageForVulnerabilities({
+            image,
+            localImage: createLocalImage(),
+            signal: controller.signal,
+          }),
+        ).rejects.toBe(abortError);
+
+        expect(fs.existsSync(path.dirname(spool))).toBe(false);
+      });
+
+      test('an SBOM click reports a staging failure as an error result', async () => {
+        useLocalConfiguration({
+          backend: 'docker',
+          sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' },
+        });
+        mockDockerRuntime.stageInput.mockRejectedValue(new Error('Scanner worker timed out'));
+
+        const result = await generateImageSbom({ image, localImage: createLocalImage() });
+
+        expect(result.status).toBe('error');
+        expect(result.error).toContain('Could not stage locally built image');
+        expect(mockDockerRuntime.run).not.toHaveBeenCalled();
+      });
+    });
+
+    test('a spool that cannot be deleted is logged and the volume is still removed', async () => {
+      useLocalConfiguration({
+        scanner: 'both',
+        backend: 'auto',
+        grype: {
+          ...createEnabledConfiguration().grype,
+          command: 'no-such-grype',
+          commandExplicit: false,
+        },
+      });
+      const staged = recordStaging();
+      stubScanner(JSON.stringify({ Results: [] }));
+      mockDockerRuntime.run.mockResolvedValue(JSON.stringify({ matches: [] }));
+      const rmSpy = vi.spyOn(fs.promises, 'rm').mockRejectedValue(new Error('EBUSY'));
+
+      const result = await scanImageForVulnerabilities({ image, localImage: createLocalImage() });
+      rmSpy.mockRestore();
+
+      expect(result.status).toBe('passed');
+      expect(mockLogWarn).toHaveBeenCalledWith(
+        expect.stringContaining('Could not delete the exported image archive (EBUSY)'),
+      );
+      expect(mockDockerRuntime.removeInput).toHaveBeenCalledWith('grype', staged.scanId);
+      fs.rmSync(path.dirname((staged.archive as StagedArchive).hostPath), {
+        recursive: true,
+        force: true,
+      });
+    });
+
+    test('a mix of a local command and a worker reads the host file and the volume, then deletes both', async () => {
+      useLocalConfiguration({
+        scanner: 'both',
+        backend: 'auto',
+        grype: {
+          ...createEnabledConfiguration().grype,
+          command: 'no-such-grype',
+          commandExplicit: false,
+        },
+      });
+      const staged = recordStaging();
+      const seen = stubScanner(JSON.stringify({ Results: [] }));
+      mockDockerRuntime.run.mockResolvedValue(JSON.stringify({ matches: [] }));
+
+      const result = await scanImageForVulnerabilities({ image, localImage: createLocalImage() });
+
+      expect(result.status).toBe('passed');
+      expect(seen).toHaveLength(1);
+      expect(seen[0].command).toBe('trivy');
+      expect(seen[0].archiveContent).toBe('docker-save-bytes');
+      expect(seen[0].archivePath).toBe((staged.archive as StagedArchive).hostPath);
+      expect(mockDockerRuntime.stageInput).toHaveBeenCalledTimes(1);
+      expect(mockDockerRuntime.stageInput).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'grype' }),
+      );
+      expect(mockDockerRuntime.run).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'grype', inputScanId: staged.scanId }),
+      );
+      expect(fs.existsSync(path.dirname(seen[0].archivePath))).toBe(false);
+      expect(mockDockerRuntime.removeInput).toHaveBeenCalledWith('grype', staged.scanId);
+    });
+
+    test('local commands never touch the worker staging', async () => {
+      useLocalConfiguration({ scanner: 'both' });
+      const seen = stubScanner(JSON.stringify({ Results: [], matches: [] }));
+
+      await scanImageForVulnerabilities({ image, localImage: createLocalImage() });
+
+      expect(seen.map((entry) => entry.command).sort()).toEqual(['grype', 'trivy']);
+      expect(mockDockerRuntime.stageInput).not.toHaveBeenCalled();
+      expect(mockDockerRuntime.removeInput).not.toHaveBeenCalled();
+      expect(mockDockerRuntime.run).not.toHaveBeenCalled();
+    });
+
+    test('a registry image in a worker stages nothing', async () => {
+      useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
+      mockDockerRuntime.run.mockResolvedValue(JSON.stringify({ matches: [] }));
+
+      await scanImageForVulnerabilities({ image: 'registry.example/app:1' });
+
+      expect(mockDockerRuntime.stageInput).not.toHaveBeenCalled();
+      expect(mockDockerRuntime.run.mock.calls[0][0]).toMatchObject({ inputScanId: undefined });
+    });
+
+    describe('a shared run', () => {
+      function useDeferredWorker() {
+        const control: { finish?: () => void } = {};
+        mockDockerRuntime.run.mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              control.finish = () => resolve(JSON.stringify({ matches: [] }));
+            }),
+        );
+        return control;
+      }
+
+      test('two scans of one digest share one run, one export and one volume', async () => {
+        useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
+        const staged = recordStaging();
+        const worker = useDeferredWorker();
+        const firstSource = createLocalImage();
+        const secondSource = createLocalImage();
+        const first = new SharedLocalImage(firstSource);
+        const second = new SharedLocalImage(secondSource);
+
+        const owner = scanImageWithDedup(
+          { image, localImage: first, digest: imageId, reuseCachedResult: false },
+          0,
+        );
+        await vi.waitFor(() => expect(mockDockerRuntime.run).toHaveBeenCalled());
+        const joiner = scanImageWithDedup(
+          { image, localImage: second, digest: imageId, reuseCachedResult: false },
+          0,
+        );
+        await first.release();
+        await second.release();
+        // The owner's own release is not the end of it: the shared run still reads the volume.
+        expect(mockDockerRuntime.removeInput).not.toHaveBeenCalled();
+        worker.finish?.();
+        await Promise.all([owner, joiner]);
+
+        expect(mockDockerRuntime.stageInput).toHaveBeenCalledTimes(1);
+        expect(mockDockerRuntime.run).toHaveBeenCalledTimes(1);
+        expect(firstSource.exportImage).toHaveBeenCalledTimes(1);
+        expect(secondSource.exportImage).not.toHaveBeenCalled();
+        expect(mockDockerRuntime.removeInput).toHaveBeenCalledTimes(1);
+        expect(mockDockerRuntime.removeInput).toHaveBeenCalledWith('grype', staged.scanId);
+      });
+
+      test('the first caller giving up does not remove the volume under the run', async () => {
+        useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
+        recordStaging();
+        const worker = useDeferredWorker();
+        const first = new SharedLocalImage(createLocalImage());
+        const second = new SharedLocalImage(createLocalImage());
+        const controller = new AbortController();
+        const abortError = Object.assign(new Error('caller gone'), { name: 'AbortError' });
+
+        const owner = scanImageWithDedup(
+          {
+            image,
+            localImage: first,
+            digest: imageId,
+            reuseCachedResult: false,
+            signal: controller.signal,
+          },
+          0,
+        );
+        await vi.waitFor(() => expect(mockDockerRuntime.run).toHaveBeenCalled());
+        const joiner = scanImageWithDedup(
+          { image, localImage: second, digest: imageId, reuseCachedResult: false },
+          0,
+        );
+        controller.abort(abortError);
+        await expect(owner).rejects.toBe(abortError);
+        await first.release();
+
+        expect(mockDockerRuntime.removeInput).not.toHaveBeenCalled();
+        worker.finish?.();
+        await expect(joiner).resolves.toMatchObject({ fromCache: false });
+        await second.release();
+
+        expect(mockDockerRuntime.stageInput).toHaveBeenCalledTimes(1);
+        expect(mockDockerRuntime.removeInput).toHaveBeenCalledTimes(1);
+      });
+
+      test('a plain local image source is not held by the run', async () => {
+        useLocalConfiguration({ scanner: 'grype', backend: 'docker' });
+        recordStaging();
+        mockDockerRuntime.run.mockResolvedValue(JSON.stringify({ matches: [] }));
+
+        await scanImageWithDedup(
+          { image, localImage: createLocalImage(), digest: imageId },
+          3_600_000,
+        );
+
+        expect(mockDockerRuntime.stageInput).toHaveBeenCalledTimes(1);
+        expect(mockDockerRuntime.removeInput).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+
+  describe('a shared image released more than once', () => {
+    test('is only deleted when the last holder lets go, and extra releases do nothing', async () => {
+      useLocalConfiguration({ scanner: 'grype' });
+      const seen = stubScanner(JSON.stringify({ matches: [] }));
+      const shared = new SharedLocalImage(createLocalImage());
+
+      await scanImageForVulnerabilities({ image, localImage: shared });
+      shared.retain();
+      await shared.release();
+      expect(fs.existsSync(path.dirname(seen[0].archivePath))).toBe(true);
+
+      await shared.release();
+      expect(fs.existsSync(path.dirname(seen[0].archivePath))).toBe(false);
+      await shared.release();
     });
   });
 

@@ -1,4 +1,4 @@
-import { beforeEach, vi } from 'vitest';
+import { beforeEach, describe, vi } from 'vitest';
 
 const mockGetSecurityConfiguration = vi.hoisted(() => vi.fn());
 const mockDockerConstructor = vi.hoisted(() => vi.fn());
@@ -38,6 +38,9 @@ import {
 function createBackend() {
   return {
     run: vi.fn(async () => ({ exitCode: 0, stdout: '{"ok":true}', stderr: '' })),
+    stageInput: vi.fn(async () => undefined),
+    removeInput: vi.fn(async () => undefined),
+    reapStaleInputs: vi.fn(async () => ({ containers: 0, volumes: 0 })),
     pullImage: vi.fn(async () => undefined),
     inspectImage: vi.fn(async (image: string) => ({
       image,
@@ -116,26 +119,145 @@ test('executes provider invocations in hardened Docker workers with bounded prov
   });
 });
 
-test('hands an input archive to the Docker backend untouched', async () => {
+test('mounts a staged scan read-only at the scratch path and moves TMPDIR to the work path', async () => {
   const grype = createBackend();
   const runtime = createScannerRuntime({
     configuration: createConfiguration({ scanner: 'grype', sbom: { enabled: false } }),
     backends: { grype },
   });
-  const inputArchive = {
-    hostPath: '/tmp/drydock-local-image-x/local-image.tar',
-    fileName: 'local-image.tar',
-  };
 
   await runtime.run({
     provider: 'grype',
     args: ['docker-archive:/scratch/local-image.tar'],
     timeoutMs: 1000,
     maxOutputBytes: 1024,
-    inputArchive,
+    inputScanId: 'scan-1',
   });
 
-  expect(grype.run).toHaveBeenCalledWith(expect.objectContaining({ inputArchive }));
+  expect(grype.run).toHaveBeenCalledWith(
+    expect.objectContaining({
+      args: ['docker-archive:/scratch/local-image.tar'],
+      inputVolume: { scanId: 'scan-1', target: '/scratch', scratchTarget: '/work' },
+      env: { GRYPE_DB_CACHE_DIR: '/cache', TMPDIR: '/work' },
+    }),
+  );
+});
+
+test('a run with no staged scan keeps the scratch TMPDIR and passes no input volume', async () => {
+  const grype = createBackend();
+  const runtime = createScannerRuntime({
+    configuration: createConfiguration({ scanner: 'grype', sbom: { enabled: false } }),
+    backends: { grype },
+  });
+
+  await runtime.run({
+    provider: 'grype',
+    args: ['db', 'update'],
+    timeoutMs: 1000,
+    maxOutputBytes: 1,
+  });
+
+  const call = grype.run.mock.calls[0][0] as unknown as Record<string, unknown>;
+  expect(call).not.toHaveProperty('inputVolume');
+  expect(call.env).toEqual({ GRYPE_DB_CACHE_DIR: '/cache', TMPDIR: '/scratch' });
+});
+
+describe('staged scan input', () => {
+  const archive = {
+    hostPath: '/tmp/drydock-local-image-x/local-image.tar',
+    fileName: 'local-image.tar',
+  };
+
+  test('stages through the chosen provider with its pinned image and timeout', async () => {
+    const grype = createBackend();
+    const runtime = createScannerRuntime({
+      configuration: createConfiguration({ scanner: 'grype', sbom: { enabled: false } }),
+      backends: { grype },
+    });
+    const controller = new AbortController();
+
+    await runtime.stageInput({
+      provider: 'grype',
+      scanId: 'scan-1',
+      archive,
+      signal: controller.signal,
+    });
+
+    expect(grype.stageInput).toHaveBeenCalledWith({
+      image: expect.stringMatching(/^anchore\/grype@sha256:/),
+      scanId: 'scan-1',
+      archive,
+      target: '/scratch',
+      timeoutMs: 2000,
+      signal: controller.signal,
+    });
+  });
+
+  test('refuses to stage through a provider without a backend', async () => {
+    const runtime = createScannerRuntime({
+      configuration: createConfiguration({ scanner: 'grype', sbom: { enabled: false } }),
+      backends: { grype: createBackend() },
+    });
+
+    await expect(
+      runtime.stageInput({ provider: 'syft', scanId: 'scan-1', archive }),
+    ).rejects.toThrow('Docker scanner backend for syft is not configured');
+  });
+
+  test('removes a scan through the chosen provider', async () => {
+    const grype = createBackend();
+    const runtime = createScannerRuntime({
+      configuration: createConfiguration({ scanner: 'grype', sbom: { enabled: false } }),
+      backends: { grype },
+    });
+
+    await runtime.removeInput('grype', 'scan-1');
+
+    expect(grype.removeInput).toHaveBeenCalledWith('scan-1');
+  });
+
+  test('reaps leftovers older than two hours through one backend', async () => {
+    const grype = createBackend();
+    grype.reapStaleInputs.mockResolvedValueOnce({ containers: 1, volumes: 2 });
+    const runtime = createScannerRuntime({
+      configuration: createConfiguration({ scanner: 'grype', sbom: { enabled: false } }),
+      backends: { grype },
+    });
+
+    await expect(runtime.reapStaleInputs()).resolves.toEqual({ containers: 1, volumes: 2 });
+
+    expect(grype.reapStaleInputs).toHaveBeenCalledWith(2 * 60 * 60 * 1000);
+  });
+
+  test('reaps leftovers older than twice the longest scanner timeout when that is longer', async () => {
+    const trivy = createBackend();
+    const runtime = createScannerRuntime({
+      configuration: createConfiguration({
+        scanner: 'trivy',
+        sbom: { enabled: false },
+        syft: { workerImage: `anchore/syft@sha256:${'c'.repeat(64)}`, timeout: 4 * 60 * 60 * 1000 },
+      }),
+      backends: { trivy },
+    });
+
+    await runtime.reapStaleInputs();
+
+    expect(trivy.reapStaleInputs).toHaveBeenCalledWith(8 * 60 * 60 * 1000);
+  });
+
+  test('reaps nothing when no worker backend is configured', async () => {
+    // Every provider runs as a local command, so no worker backend is needed or built.
+    const runtime = createScannerRuntime({
+      configuration: createConfiguration({
+        scanner: 'grype',
+        backend: 'command',
+        sbom: { enabled: false },
+      }),
+      backends: {},
+    });
+
+    await expect(runtime.reapStaleInputs()).resolves.toEqual({ containers: 0, volumes: 0 });
+  });
 });
 
 test('forwards scanner cancellation to the Docker backend', async () => {

@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Changed
+
+- A locally built image scanned in a scanner worker is now uploaded once per scan into a short-lived `dd.scan-input` Docker volume that every Trivy, Grype and Syft worker of that scan mounts read-only, instead of being copied into each worker. Peak disk is one image in the volume plus the scanner cache, however many scanners and SBOM formats run. The volume is removed when the scan ends, and a startup and scheduled pass removes any a crash left behind. A socket proxy in front of the scanner Docker API now also needs `POST /volumes/create`, `GET /volumes`, `GET /containers/json` and `DELETE /volumes/{id}`.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security

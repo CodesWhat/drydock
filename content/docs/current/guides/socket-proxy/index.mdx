@@ -240,6 +240,15 @@ Don't allow exec with a blanket rule. Use sockguard's [`drydock-with-selfupdate.
 
 **Security scanner workers.** Scanning with the Docker backend creates short-lived worker containers and moves files in and out of them, which needs `GET /containers/{id}/logs`, `POST /containers/{id}/attach` and `PUT /containers/{id}/archive` on top of the update calls. Point `DD_SECURITY_DOCKER_HOST` at a separate sockguard instance with its own config rather than widening the one that serves your watcher.
 
+Scanning a locally built image in a worker also stages the image once per scan in a short-lived `dd.scan-input` volume, which the workers mount read-only. Drydock removes the volume when the scan ends, and a startup and scheduled pass removes any a crash left behind. That needs these calls on the scanner instance as well:
+
+| Call | Used for |
+| --- | --- |
+| `POST /volumes/create` | Create the scan's input volume |
+| `GET /volumes` | Find leftover `dd.scan-input` volumes |
+| `GET /containers/json` | Find the workers that still mount a volume |
+| `DELETE /volumes/{id}` | Remove the volume when the scan ends |
+
 ## Migrate from Tecnativa
 
 Tecnativa grants whole API sections with environment flags. sockguard lists method and path pairs, so the rules are more specific than the flags they replace. This is how the flags from the [Tecnativa config](/docs/configuration/watchers#option-1-socket-proxy-recommended) map over:

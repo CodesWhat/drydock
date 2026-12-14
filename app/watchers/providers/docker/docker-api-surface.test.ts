@@ -41,6 +41,8 @@ const DOCKER_API_OPERATIONS: Record<string, Operation> = {
   'api.pruneImages': { tier: 'cleanup', endpoints: [ep('POST', '/images/prune')] },
   'api.pull': { tier: 'update', endpoints: [ep('POST', '/images/create')] },
   'api.createContainer': { tier: 'update', endpoints: [ep('POST', '/containers/create')] },
+  'api.createVolume': { tier: 'scanner', endpoints: [ep('POST', '/volumes/create')] },
+  'api.listVolumes': { tier: 'scanner', endpoints: [ep('GET', '/volumes')] },
   'container.inspect': { tier: 'read', endpoints: [ep('GET', '/containers/{id}/json')] },
   'container.stats': { tier: 'read', endpoints: [ep('GET', '/containers/{id}/stats')] },
   'container.logs': { tier: 'scanner', endpoints: [ep('GET', '/containers/{id}/logs')] },
@@ -91,7 +93,7 @@ function stripComments(source: string): string {
 }
 
 const CLIENT_METHODS =
-  'listContainers|listImages|listNetworks|info|version|df|getEvents|getService|pull|createContainer|pruneImages|pruneNetworks|pruneBuilder';
+  'listContainers|listImages|listNetworks|listVolumes|info|version|df|getEvents|getService|pull|createContainer|createVolume|pruneImages|pruneNetworks|pruneBuilder';
 const CLIENT_CALL = new RegExp(
   `\\b(?:dockerApi|helperDockerApi|client|docker|api)[?!]*\\s*\\.(${CLIENT_METHODS})\\(`,
   'g',

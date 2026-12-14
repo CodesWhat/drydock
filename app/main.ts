@@ -15,6 +15,7 @@ import { startOutboxWorker } from './notifications/outbox-worker.js';
 import * as prometheus from './prometheus/index.js';
 import * as registry from './registry/index.js';
 import { warmTrivyDatabase } from './security/scan.js';
+import { reapStaleScanInputs } from './security/scan-input-reaper.js';
 import * as securityScheduler from './security/scheduler.js';
 import { StoreSchemaTooNewError } from './store/db/migrations.js';
 import { StoreSnapshotError } from './store/db/pre-migration.js';
@@ -118,6 +119,9 @@ if (commandExitCode !== null) {
 
     // Init scheduled security scanning
     securityScheduler.init();
+
+    // Remove scan-input volumes an earlier crash left behind (never throws).
+    void reapStaleScanInputs();
 
     // Init scheduled maturity gate sweep
     maturityScheduler.init();

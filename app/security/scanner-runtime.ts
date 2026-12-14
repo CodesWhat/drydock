@@ -12,18 +12,34 @@ import {
   resolveProviderExecution,
 } from './backend-resolution.js';
 import { createDockerScannerBackend } from './backends/docker.js';
-import { SCANNER_WORKER_SCRATCH_TARGET } from './scanner-worker-paths.js';
+import {
+  SCANNER_WORKER_SCRATCH_TARGET,
+  SCANNER_WORKER_WORK_TARGET,
+} from './scanner-worker-paths.js';
+
+/** Staged input older than this is a leftover, whatever the scan timeouts; see `reapStaleInputs`. */
+const MIN_STALE_INPUT_AGE_MS = 2 * 60 * 60 * 1000;
 
 type ScannerBackend = {
   run(options: {
     image: string;
     args: string[];
-    inputArchive?: { hostPath: string; fileName: string };
+    inputVolume?: { scanId: string; target: string; scratchTarget: string };
     env?: Record<string, string>;
     timeoutMs: number;
     maxOutputBytes: number;
     signal?: AbortSignal;
   }): Promise<{ stdout: string }>;
+  stageInput(options: {
+    image: string;
+    scanId: string;
+    archive: { hostPath: string; fileName: string };
+    target: string;
+    timeoutMs: number;
+    signal?: AbortSignal;
+  }): Promise<void>;
+  removeInput(scanId: string): Promise<void>;
+  reapStaleInputs(olderThanMs: number): Promise<{ containers: number; volumes: number }>;
   pullImage(
     image: string,
     auth?: { username?: string; password?: string },
@@ -59,8 +75,12 @@ type ScannerRuntimeConfiguration = BackendResolutionConfiguration & {
 export interface ScannerWorkerInvocation {
   provider: ScannerAssetProviderId;
   args: string[];
-  /** A host file to copy into the worker's scratch volume (at SCANNER_WORKER_SCRATCH_TARGET) before it starts. */
-  inputArchive?: { hostPath: string; fileName: string };
+  /**
+   * A scan staged with `stageInput`. The worker mounts its volume read-only at
+   * SCANNER_WORKER_SCRATCH_TARGET, and its own scratch volume and `TMPDIR` move to
+   * SCANNER_WORKER_WORK_TARGET.
+   */
+  inputScanId?: string;
   env?: NodeJS.ProcessEnv | Record<string, string>;
   timeoutMs: number;
   maxOutputBytes: number;
@@ -161,8 +181,9 @@ function requireBackend(
 function filterWorkerEnvironment(
   provider: ScannerAssetProviderId,
   environment: ScannerWorkerInvocation['env'],
+  tmpdir: string | undefined,
 ): Record<string, string> {
-  const filtered = { ...PROVIDER_CACHE_ENV[provider] };
+  const filtered = { ...PROVIDER_CACHE_ENV[provider], ...(tmpdir ? { TMPDIR: tmpdir } : {}) };
   for (const key of PROVIDER_ENV_ALLOWLIST[provider]) {
     const value = environment?.[key];
     if (typeof value === 'string') {
@@ -184,8 +205,20 @@ function getWarmupArgs(provider: ScannerAssetProviderId, timeout: number): strin
   return provider === 'grype' ? ['db', 'update'] : undefined;
 }
 
+export interface ScannerInputStage {
+  /** Worker provider whose pinned image the stager container is created from. */
+  provider: ScannerAssetProviderId;
+  scanId: string;
+  /** The exported image on the Drydock host. */
+  archive: { hostPath: string; fileName: string };
+  signal?: AbortSignal;
+}
+
 export function createScannerRuntime(options: CreateScannerRuntimeOptions): {
   run: (invocation: ScannerWorkerInvocation) => Promise<string>;
+  stageInput: (stage: ScannerInputStage) => Promise<void>;
+  removeInput: (provider: ScannerAssetProviderId, scanId: string) => Promise<void>;
+  reapStaleInputs: () => Promise<{ containers: number; volumes: number }>;
   assets: ScannerAssetManager;
   sbomGenerator: 'trivy' | 'syft';
 } {
@@ -204,13 +237,56 @@ export function createScannerRuntime(options: CreateScannerRuntimeOptions): {
     const result = await backend.run({
       image: getWorkerImage(options.configuration, invocation.provider),
       args: invocation.args,
-      inputArchive: invocation.inputArchive,
-      env: filterWorkerEnvironment(invocation.provider, invocation.env),
+      ...(invocation.inputScanId
+        ? {
+            inputVolume: {
+              scanId: invocation.inputScanId,
+              target: SCANNER_WORKER_SCRATCH_TARGET,
+              scratchTarget: SCANNER_WORKER_WORK_TARGET,
+            },
+          }
+        : {}),
+      env: filterWorkerEnvironment(
+        invocation.provider,
+        invocation.env,
+        invocation.inputScanId ? SCANNER_WORKER_WORK_TARGET : undefined,
+      ),
       timeoutMs: invocation.timeoutMs,
       maxOutputBytes: invocation.maxOutputBytes,
       signal: invocation.signal,
     });
     return result.stdout;
+  }
+
+  async function stageInput(stage: ScannerInputStage): Promise<void> {
+    await requireBackend(options.backends, stage.provider).stageInput({
+      image: getWorkerImage(options.configuration, stage.provider),
+      scanId: stage.scanId,
+      archive: stage.archive,
+      target: SCANNER_WORKER_SCRATCH_TARGET,
+      timeoutMs: getProviderTimeout(options.configuration, stage.provider),
+      signal: stage.signal,
+    });
+  }
+
+  async function removeInput(provider: ScannerAssetProviderId, scanId: string): Promise<void> {
+    await requireBackend(options.backends, provider).removeInput(scanId);
+  }
+
+  // Every provider backend talks to the same Docker engine, so any one of them can list and
+  // remove the leftovers. Older than twice the longest scan timeout, so a scan still running is
+  // never reaped.
+  async function reapStaleInputs(): Promise<{ containers: number; volumes: number }> {
+    const backend = Object.values(options.backends)[0];
+    if (!backend) {
+      return { containers: 0, volumes: 0 };
+    }
+    const longestTimeoutMs = Math.max(
+      ...(['trivy', 'grype', 'syft'] as const).map((provider) =>
+        getProviderTimeout(options.configuration, provider),
+      ),
+    );
+    return backend.reapStaleInputs(Math.max(MIN_STALE_INPUT_AGE_MS, 2 * longestTimeoutMs));
   }
 
   const providers: ScannerAssetProvider[] = providerIds.map((provider) => {
@@ -271,6 +347,9 @@ export function createScannerRuntime(options: CreateScannerRuntimeOptions): {
 
   return {
     run,
+    stageInput,
+    removeInput,
+    reapStaleInputs,
     assets: createScannerAssetManager({ providers, audit: options.audit }),
     sbomGenerator,
   };
