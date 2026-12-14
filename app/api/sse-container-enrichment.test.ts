@@ -75,7 +75,20 @@ describe('enrichContainerLifecyclePayloadWithEligibility', () => {
         name: 'mysql',
         labels,
       } as any) as any;
-      expect(result.effectiveRollbackAuto).toBe(expected);
+      expect(result.effectiveRollback.auto).toBe(expected);
+    });
+
+    test('resolves window and interval from labels, then the global defaults', () => {
+      ddEnvVars.DD_ROLLBACK_WINDOW = '120000';
+      ddEnvVars.DD_ROLLBACK_INTERVAL = '5000';
+      const result = enrichContainerLifecyclePayloadWithEligibility({
+        id: 'c1',
+        name: 'mysql',
+        labels: { 'dd.rollback.interval': '2000' },
+      } as any) as any;
+      delete ddEnvVars.DD_ROLLBACK_WINDOW;
+      delete ddEnvVars.DD_ROLLBACK_INTERVAL;
+      expect(result.effectiveRollback).toEqual({ auto: false, window: 120000, interval: 2000 });
     });
   });
 

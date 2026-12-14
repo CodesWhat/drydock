@@ -1216,10 +1216,16 @@ export const openApiSchemas = {
         additionalProperties: true,
       },
       imagePreload: { $ref: '#/components/schemas/ImagePreload' },
-      effectiveRollbackAuto: {
-        type: 'boolean',
+      effectiveRollback: {
+        type: 'object',
         description:
-          'Whether post-update auto-rollback is on for this container: the dd.rollback.auto label when set, otherwise the DD_ROLLBACK_AUTO default.',
+          'Post-update auto-rollback settings this container runs with. Each dd.rollback.* label wins over its DD_ROLLBACK_* default, one setting at a time.',
+        properties: {
+          auto: { type: 'boolean' },
+          window: { type: 'integer', minimum: 1, description: 'Watch window in milliseconds.' },
+          interval: { type: 'integer', minimum: 1, description: 'Check interval in milliseconds.' },
+        },
+        required: ['auto', 'window', 'interval'],
       },
       notificationSkips: {
         type: 'array',

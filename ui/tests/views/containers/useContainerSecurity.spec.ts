@@ -269,13 +269,40 @@ describe('useContainerSecurity', () => {
       const { composable } = await mountSecurityHarness({
         selectedContainerMeta: {
           labels: label === undefined ? {} : { 'dd.rollback.auto': label },
-          effectiveRollbackAuto: effective,
+          effectiveRollback: { auto: effective },
         },
       });
 
       expect(composable.selectedAutoRollbackConfig.value.enabledLabel).toBe(expected);
     },
   );
+
+  it('shows the effective window and interval from the server, including global defaults', async () => {
+    const { composable } = await mountSecurityHarness({
+      selectedContainerMeta: {
+        labels: {},
+        effectiveRollback: { auto: true, window: 120000, interval: 5000 },
+      },
+    });
+
+    expect(composable.selectedAutoRollbackConfig.value).toEqual({
+      enabledLabel: 'Enabled',
+      windowLabel: '120000ms',
+      intervalLabel: '5000ms',
+    });
+  });
+
+  it('ignores a non-positive effective window and interval and uses the labels', async () => {
+    const { composable } = await mountSecurityHarness({
+      selectedContainerMeta: {
+        labels: { 'dd.rollback.window': '2500' },
+        effectiveRollback: { auto: false, window: 0, interval: 'x' },
+      },
+    });
+
+    expect(composable.selectedAutoRollbackConfig.value.windowLabel).toBe('2500ms');
+    expect(composable.selectedAutoRollbackConfig.value.intervalLabel).toBe('10000ms');
+  });
 
   it('falls back to the label alone when the payload has no effective rollback value', async () => {
     const { composable } = await mountSecurityHarness({

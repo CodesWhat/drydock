@@ -1580,7 +1580,19 @@ describe('attachUpdateEligibility / buildEligibilityContext', () => {
         createMockContext(),
         createContainerWithUpdate({ labels }),
       ) as any;
-      expect(result.effectiveRollbackAuto).toBe(expected);
+      expect(result.effectiveRollback.auto).toBe(expected);
+    });
+
+    test('resolves window and interval from labels, then the global defaults', () => {
+      ddEnvVars.DD_ROLLBACK_WINDOW = '120000';
+      ddEnvVars.DD_ROLLBACK_INTERVAL = '5000';
+      const result = attachUpdateEligibility(
+        createMockContext(),
+        createContainerWithUpdate({ labels: { 'dd.rollback.window': '90000' } }),
+      ) as any;
+      delete ddEnvVars.DD_ROLLBACK_WINDOW;
+      delete ddEnvVars.DD_ROLLBACK_INTERVAL;
+      expect(result.effectiveRollback).toEqual({ auto: false, window: 90000, interval: 5000 });
     });
   });
 
