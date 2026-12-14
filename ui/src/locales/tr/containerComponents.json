@@ -454,6 +454,10 @@
       "tooltip": "Mevcut en iyi kararlı semver etiketi — sabitlemeyi düşünün",
       "tooltipWithTag": "Önerilen: {tag}\n{hint}"
     },
+    "baseImageUpdate": {
+      "label": "Temel imaj güncellemesi, yeniden derleme gerekli",
+      "tooltip": "Bu konteyner yerel olarak derlenmiş bir imaj çalıştırıyor. Temel imaj güncellemesi yalnızca bildirilir; uygulamak için imajı yeniden derleyin."
+    },
     "updateInsight": {
       "tooltip": "Daha yeni sürüm mevcut: {tag}. Bu Tag sabitlendi, drydock onu otomatik olarak güncellemez."
     },

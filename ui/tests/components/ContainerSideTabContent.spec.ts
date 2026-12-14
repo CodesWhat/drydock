@@ -1367,6 +1367,35 @@ describe('ContainerSideTabContent - Environment Variables', () => {
     expect(wrapper.text()).toContain('Pinned image digest has no newer tag');
   });
 
+  it('shows the rebuild-needed indicator only when baseImageUpdate is set', () => {
+    activeDetailTab.value = 'overview';
+    selectedContainer.value = {
+      ...createSelectedContainer(),
+      newTag: '1.2.3',
+      updateKind: 'minor',
+      baseImageUpdate: true,
+    };
+    const flagged = mountComponent();
+    expect(flagged.get('[data-test="base-image-update-badge"]').text()).toContain(
+      'Base image update, rebuild needed',
+    );
+
+    selectedContainer.value = {
+      ...createSelectedContainer(),
+      newTag: '1.2.3',
+      updateKind: 'minor',
+      baseImageUpdate: false,
+    };
+    expect(mountComponent().find('[data-test="base-image-update-badge"]').exists()).toBe(false);
+
+    selectedContainer.value = {
+      ...createSelectedContainer(),
+      newTag: '1.2.3',
+      updateKind: 'minor',
+    };
+    expect(mountComponent().find('[data-test="base-image-update-badge"]').exists()).toBe(false);
+  });
+
   it('lists the per-type update candidates under the version row', () => {
     activeDetailTab.value = 'overview';
     selectedContainer.value = {

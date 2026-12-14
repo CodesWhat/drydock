@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- The container list and detail now show "Base image update, rebuild needed" for a locally built image whose base image has an update, since pulling can't apply it.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security

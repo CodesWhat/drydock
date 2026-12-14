@@ -454,6 +454,10 @@
       "tooltip": "Best stable semver tag available — consider pinning",
       "tooltipWithTag": "Suggested: {tag}\n{hint}"
     },
+    "baseImageUpdate": {
+      "label": "Base image update, rebuild needed",
+      "tooltip": "This container runs a locally built image. A base image update is notification-only; rebuild the image to apply it."
+    },
     "updateInsight": {
       "tooltip": "Newer version available: {tag}. This tag is pinned — drydock won't update it automatically."
     },

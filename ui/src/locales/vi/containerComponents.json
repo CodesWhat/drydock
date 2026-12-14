@@ -454,6 +454,10 @@
       "tooltip": "Tag semver ổn định tốt nhất hiện có — cân nhắc ghim lại",
       "tooltipWithTag": "Gợi ý: {tag}\n{hint}"
     },
+    "baseImageUpdate": {
+      "label": "Có bản cập nhật image nền, cần build lại",
+      "tooltip": "Container này chạy image được build cục bộ. Bản cập nhật image nền chỉ được thông báo; hãy build lại image để áp dụng."
+    },
     "updateInsight": {
       "tooltip": "Đã có phiên bản mới hơn: {tag}. Tag này đã được ghim, drydock sẽ không tự động cập nhật."
     },

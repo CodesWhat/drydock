@@ -37,6 +37,7 @@ import ContainerDependencyRow from './ContainerDependencyRow.vue';
 import ContainerLinkActions from './ContainerLinkActions.vue';
 import ContainerPortEntry from './ContainerPortEntry.vue';
 import ContainersGroupHeader from './ContainersGroupHeader.vue';
+import BaseImageUpdateBadge from './BaseImageUpdateBadge.vue';
 import NoUpdateReasonBadge from './NoUpdateReasonBadge.vue';
 import { registryLookup } from './registry-link';
 import { enrichContainerPorts } from '../../utils/ports';
@@ -907,6 +908,7 @@ onScopeDispose(() => {
               </span>
               <AppIcon name="arrow-right" :size="8" class="container-version-arrow dd-text-muted shrink-0" />
               <CopyableTag :tag="c.newTag" class="container-version-tag container-version-tag-target text-2xs-plus font-semibold" style="color: var(--dd-primary);" @click.stop>{{ c.newTag }}</CopyableTag>
+              <BaseImageUpdateBadge v-if="c.baseImageUpdate" />
             </div>
           </div>
           <div v-else-if="c.updateInsight" class="container-version-query">
@@ -1393,6 +1395,7 @@ onScopeDispose(() => {
                       :style="{ color: updateKindColor(c.updateKind).text }" @click.stop>
                   {{ c.newTag }}
                 </CopyableTag>
+                <BaseImageUpdateBadge v-if="c.baseImageUpdate" class="ml-1" />
               </template>
               <template v-else-if="c.updateInsight">
                 <CopyableTag :tag="c.currentTag" class="text-xs font-bold dd-text truncate max-w-[120px]" @click.stop>

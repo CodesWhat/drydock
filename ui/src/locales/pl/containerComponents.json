@@ -454,6 +454,10 @@
       "tooltip": "Najlepszy dostępny stabilny tag semver — rozważ przypięcie",
       "tooltipWithTag": "Sugerowane: {tag}\n{hint}"
     },
+    "baseImageUpdate": {
+      "label": "Aktualizacja obrazu bazowego, wymagana przebudowa",
+      "tooltip": "Ten kontener uruchamia lokalnie zbudowany obraz. Aktualizacja obrazu bazowego jest tylko powiadomieniem; przebuduj obraz, aby ją zastosować."
+    },
     "updateInsight": {
       "tooltip": "Dostępna nowsza wersja: {tag}. Ten Tag jest przypięty, drydock nie zaktualizuje go automatycznie."
     },
