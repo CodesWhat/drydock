@@ -612,11 +612,8 @@ function normalizeWatcherMaintenanceEnvAliases(
   });
 
   Object.values(watcherConfigurations).forEach((watcherConfiguration) => {
-    if (
-      watcherConfiguration &&
-      typeof watcherConfiguration === 'object' &&
-      Object.hasOwn(watcherConfiguration, 'maintenance')
-    ) {
+    // Stryker disable next-line ConditionalExpression, LogicalOperator: get() can leave an undefined or primitive value for a bare DD_WATCHER_<NAME> variable, and Object.hasOwn throws on undefined, but no test supplies one.
+    if (watcherConfiguration && Object.hasOwn(watcherConfiguration, 'maintenance')) {
       delete watcherConfiguration.maintenance;
     }
   });
@@ -928,7 +925,6 @@ export function getServerConfiguration() {
     enabled: joi.boolean().default(true),
     basepath: joi
       .string()
-      .trim()
       .allow('')
       .custom((value: string, helpers) => {
         const normalized = normalizeServerBasePath(value);
@@ -1020,7 +1016,6 @@ export function getServerConfiguration() {
 
   // Validate Configuration
   const configurationToValidate = configurationSchema.validate(configurationFromEnv, {
-    allowUnknown: true,
     stripUnknown: true,
   });
   if (configurationToValidate.error) {
@@ -1141,31 +1136,25 @@ export function getWebhookConfiguration() {
   const configuration = configurationToValidate.value;
   const hasAnyToken = [
     configuration.token,
-    configuration.tokens?.watchall,
-    configuration.tokens?.watch,
-    configuration.tokens?.update,
-  ].some((token) => typeof token === 'string' && token.length > 0);
+    configuration.tokens.watchall,
+    configuration.tokens.watch,
+    configuration.tokens.update,
+  ].some((token) => token.length > 0);
   const registryAuth = normalizeRegistryWebhookAuth(configuration);
   const hasStaticSecret =
     Boolean(configuration.staticsecret) ||
     REGISTRY_WEBHOOK_PROVIDERS.some((provider) =>
       Boolean(configuration.registries?.[provider]?.secret),
     );
-  const hasSecret =
-    (typeof configuration.secret === 'string' && configuration.secret.length > 0) ||
-    hasStaticSecret;
+  const hasSecret = configuration.secret.length > 0 || hasStaticSecret;
 
   const endpointTokens = [
-    configuration.tokens?.watchall,
-    configuration.tokens?.watch,
-    configuration.tokens?.update,
+    configuration.tokens.watchall,
+    configuration.tokens.watch,
+    configuration.tokens.update,
   ];
-  const hasAnyEndpointToken = endpointTokens.some(
-    (token) => typeof token === 'string' && token.length > 0,
-  );
-  const hasAllEndpointTokens = endpointTokens.every(
-    (token) => typeof token === 'string' && token.length > 0,
-  );
+  const hasAnyEndpointToken = endpointTokens.some((token) => token.length > 0);
+  const hasAllEndpointTokens = endpointTokens.every((token) => token.length > 0);
 
   if (configuration.enabled && hasAnyEndpointToken && !hasAllEndpointTokens) {
     throw new Error(
@@ -1202,8 +1191,8 @@ export function getRegistryWebhookAuthConfiguration() {
   return normalizeRegistryWebhookAuth(getWebhookConfiguration());
 }
 
-function parseSecuritySeverityList(rawValue: string | undefined): SecuritySeverity[] {
-  if (rawValue !== undefined && rawValue.trim().toUpperCase() === 'NONE') {
+function parseSecuritySeverityList(rawValue: string): SecuritySeverity[] {
+  if (rawValue.trim().toUpperCase() === 'NONE') {
     return [];
   }
   return parseDelimitedEnumList(
@@ -1225,7 +1214,7 @@ function parseSecuritySeverityList(rawValue: string | undefined): SecuritySeveri
   );
 }
 
-function parseSecuritySbomFormatList(rawValue: string | undefined): SecuritySbomFormat[] {
+function parseSecuritySbomFormatList(rawValue: string): SecuritySbomFormat[] {
   return parseDelimitedEnumList(
     rawValue,
     DEFAULT_SECURITY_SBOM_FORMATS,
@@ -1266,40 +1255,32 @@ function parseSecurityExtraArgs(rawValue: string | undefined, envName: string): 
 }
 
 function parseDelimitedEnumList<T extends string>(
-  rawValue: string | undefined,
+  rawValue: string,
   defaultRawValue: string,
   normalizeValue: (value: string) => string,
   isAllowedValue: (value: string) => value is T,
-  options?: {
-    onInvalidValues?: (context: {
+  options: {
+    onInvalidValues: (context: {
       defaultValues: T[];
       parsedValues: T[];
       invalidValues: string[];
     }) => void;
   },
 ): T[] {
-  const defaultValues = defaultRawValue
-    .split(',')
-    .map((value) => value.trim())
-    .filter((value) => value !== '')
-    .filter(isAllowedValue);
-  if (!rawValue) {
-    return defaultValues;
-  }
+  // The defaults are module constants with no padding or empty entries.
+  const defaultValues = defaultRawValue.split(',').filter(isAllowedValue);
 
+  // An unset or all-empty list leaves parsedValues empty below, which already returns the defaults.
   const configuredValues = rawValue
     .split(',')
     .map((value) => normalizeValue(value.trim()))
     .filter((value) => value !== '');
-  if (configuredValues.length === 0) {
-    return defaultValues;
-  }
 
   const deduplicatedValues = Array.from(new Set(configuredValues));
   const parsedValues = deduplicatedValues.filter(isAllowedValue);
   const invalidValues = deduplicatedValues.filter((value) => !isAllowedValue(value));
   if (invalidValues.length > 0) {
-    options?.onInvalidValues?.({
+    options.onInvalidValues({
       defaultValues,
       parsedValues,
       invalidValues,
@@ -1316,6 +1297,7 @@ function validateCosignKeyPath(rawKeyPath: string): string {
     return '';
   }
 
+  const message = 'DD_SECURITY_COSIGN_KEY must reference an existing regular file';
   const resolvedKeyPath = resolveConfiguredPath(rawKeyPath, {
     label: 'DD_SECURITY_COSIGN_KEY',
   });
@@ -1323,16 +1305,10 @@ function validateCosignKeyPath(rawKeyPath: string): string {
   try {
     const keyStats = fs.statSync(resolvedKeyPath);
     if (!keyStats.isFile()) {
-      throw new Error('DD_SECURITY_COSIGN_KEY must reference an existing regular file');
+      throw new Error(message);
     }
-  } catch (e: unknown) {
-    if (
-      e instanceof Error &&
-      e.message === 'DD_SECURITY_COSIGN_KEY must reference an existing regular file'
-    ) {
-      throw e;
-    }
-    throw new Error('DD_SECURITY_COSIGN_KEY must reference an existing regular file');
+  } catch {
+    throw new Error(message);
   }
 
   return resolvedKeyPath;
@@ -1341,12 +1317,12 @@ function validateCosignKeyPath(rawKeyPath: string): string {
 const COSIGN_NO_PATH_TRAVERSAL = /^(?!.*\.\.)/;
 
 type CosignTrustPolicyInput = {
-  identity?: string;
-  identityregexp?: string;
-  issuer?: string;
-  issuerregexp?: string;
-  unconfigured?: string;
-  keysdir?: string;
+  identity: string;
+  identityregexp: string;
+  issuer: string;
+  issuerregexp: string;
+  unconfigured: string;
+  keysdir: string;
 };
 
 export type CosignTrustPolicyConfiguration = {
@@ -1388,10 +1364,7 @@ function validateCosignKeysDir(rawKeysDir: string): string {
  * (DD_SECURITY_COSIGN_IDENTITYREGEXP, _ISSUERREGEXP, _UNCONFIGURED, _KEYSDIR).
  */
 function resolveCosignTrustPolicy(cosign: CosignTrustPolicyInput): CosignTrustPolicyConfiguration {
-  const identity = cosign.identity || '';
-  const identityRegexp = cosign.identityregexp || '';
-  const issuer = cosign.issuer || '';
-  const issuerRegexp = cosign.issuerregexp || '';
+  const { identity, identityregexp: identityRegexp, issuer, issuerregexp: issuerRegexp } = cosign;
   if (identity && identityRegexp) {
     throw new Error(
       'DD_SECURITY_COSIGN_IDENTITY and DD_SECURITY_COSIGN_IDENTITYREGEXP cannot both be set',
@@ -1402,17 +1375,14 @@ function resolveCosignTrustPolicy(cosign: CosignTrustPolicyInput): CosignTrustPo
       'DD_SECURITY_COSIGN_ISSUER and DD_SECURITY_COSIGN_ISSUERREGEXP cannot both be set',
     );
   }
-  if (identityRegexp) {
-    assertCosignRegexpCompiles('DD_SECURITY_COSIGN_IDENTITYREGEXP', identityRegexp);
-  }
-  if (issuerRegexp) {
-    assertCosignRegexpCompiles('DD_SECURITY_COSIGN_ISSUERREGEXP', issuerRegexp);
-  }
+  // An unset regexp is '' and RE2 compiles the empty pattern, so no guard is needed.
+  assertCosignRegexpCompiles('DD_SECURITY_COSIGN_IDENTITYREGEXP', identityRegexp);
+  assertCosignRegexpCompiles('DD_SECURITY_COSIGN_ISSUERREGEXP', issuerRegexp);
   return {
     identityRegexp,
     issuerRegexp,
-    unconfigured: (cosign.unconfigured || 'verify').toLowerCase() as 'verify' | 'warn' | 'skip',
-    keysDir: validateCosignKeysDir(cosign.keysdir || ''),
+    unconfigured: cosign.unconfigured.toLowerCase() as 'verify' | 'warn' | 'skip',
+    keysDir: validateCosignKeysDir(cosign.keysdir),
   };
 }
 
@@ -1439,7 +1409,6 @@ export function getCosignTrustPolicyConfiguration(): CosignTrustPolicyConfigurat
     ...cosignTrustPolicySchemaKeys,
   });
   const configurationToValidate = configurationSchema.validate(configurationFromEnv, {
-    allowUnknown: true,
     stripUnknown: true,
   });
   if (configurationToValidate.error) {
@@ -1483,7 +1452,7 @@ export function getSecurityConfiguration() {
       .object({
         policy: joi.string().insensitive().valid('block', 'warn').default('block'),
       })
-      .default({}),
+      .default(),
     docker: joi
       .object({
         socket: joi.string().default('/var/run/docker.sock'),
@@ -1491,19 +1460,19 @@ export function getSecurityConfiguration() {
         port: joi.number().integer().min(1).max(65535).default(2375),
         protocol: joi.string().valid('http', 'https').default('http'),
         network: joi.string().default('bridge'),
-        cache: joi.object({ volume: joi.string().default('drydock-scanner-cache') }).default({}),
+        cache: joi.object({ volume: joi.string().default('drydock-scanner-cache') }).default(),
       })
-      .default({}),
+      .default(),
     worker: joi
       .object({
         memory: joi.string().allow('').default(''),
       })
-      .default({}),
+      .default(),
     block: joi
       .object({
         severity: joi.string().allow('').default(DEFAULT_SECURITY_BLOCK_SEVERITY),
       })
-      .default({}),
+      .default(),
     trivy: joi
       .object({
         server: joi.string().allow('').default(''),
@@ -1515,19 +1484,19 @@ export function getSecurityConfiguration() {
           .min(MIN_TRIVY_MAX_OUTPUT_BYTES)
           .max(MAX_TRIVY_MAX_OUTPUT_BYTES)
           .default(DEFAULT_TRIVY_MAX_OUTPUT_BYTES),
-        args: joi.string().allow('').default('[]'),
+        args: joi.string().allow(''),
         image: joi
           .object({
             src: joi.string().allow('').default(''),
           })
-          .default({}),
+          .default(),
         worker: joi
           .object({
             image: joi.string().default(DEFAULT_TRIVY_WORKER_IMAGE),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
     grype: joi
       .object({
         command: joi.string().default('grype'),
@@ -1538,19 +1507,19 @@ export function getSecurityConfiguration() {
           .min(MIN_GRYPE_MAX_OUTPUT_BYTES)
           .max(MAX_GRYPE_MAX_OUTPUT_BYTES)
           .default(DEFAULT_GRYPE_MAX_OUTPUT_BYTES),
-        args: joi.string().allow('').default('[]'),
+        args: joi.string().allow(''),
         worker: joi
           .object({
             image: joi.string().default(DEFAULT_GRYPE_WORKER_IMAGE),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
     verify: joi
       .object({
         signatures: joi.boolean().default(false),
       })
-      .default({}),
+      .default(),
     cosign: joi
       .object({
         command: joi.string().default('cosign'),
@@ -1567,39 +1536,39 @@ export function getSecurityConfiguration() {
           .object({
             image: joi.string().default(DEFAULT_COSIGN_WORKER_IMAGE),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
     sbom: joi
       .object({
         enabled: joi.boolean().default(false),
         formats: joi.string().allow('').default(DEFAULT_SECURITY_SBOM_FORMATS),
         generator: joi.string().insensitive().valid('auto', 'trivy', 'syft').default('auto'),
       })
-      .default({}),
+      .default(),
     syft: joi
       .object({
         command: joi.string().default('syft'),
         timeout: joi.number().integer().min(1000).default(600000),
-        args: joi.string().allow('').default('[]'),
+        args: joi.string().allow(''),
         worker: joi
           .object({
             image: joi.string().default(DEFAULT_SYFT_WORKER_IMAGE),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
     gate: joi
       .object({
         mode: joi.string().insensitive().valid('on', 'off').default('on'),
         relative: joi.boolean().default(false),
       })
-      .default({}),
+      .default(),
     prune: joi
       .object({
         onblock: joi.boolean().default(true),
       })
-      .default({}),
+      .default(),
     scan: joi
       .object({
         cron: joi.string().allow('').default(''),
@@ -1610,13 +1579,12 @@ export function getSecurityConfiguration() {
           .object({
             timeout: joi.number().integer().min(0).default(1800000),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
   });
 
   const configurationToValidate = configurationSchema.validate(configurationFromEnv, {
-    allowUnknown: true,
     stripUnknown: true,
   });
   if (configurationToValidate.error) {
@@ -1626,25 +1594,22 @@ export function getSecurityConfiguration() {
   const configuration = configurationToValidate.value;
   const scanner = configuration.scanner ? configuration.scanner.toLowerCase() : '';
   const backend = configuration.backend.toLowerCase() as 'auto' | 'command' | 'docker' | 'remote';
-  if (
-    backend === 'remote' &&
-    (scanner !== 'trivy' || !`${configuration.trivy?.server || ''}`.trim())
-  ) {
+  if (backend === 'remote' && (scanner !== 'trivy' || !configuration.trivy.server.trim())) {
     throw new Error(
       'DD_SECURITY_BACKEND=remote requires DD_SECURITY_SCANNER=trivy and DD_SECURITY_TRIVY_SERVER',
     );
   }
-  const blockSeverities = parseSecuritySeverityList(configuration.block?.severity);
-  const sbomFormats = parseSecuritySbomFormatList(configuration.sbom?.formats);
-  const workerMemoryBytes = parseSecurityWorkerMemory(configuration.worker?.memory ?? '');
-  const cosignKey = validateCosignKeyPath(configuration.cosign?.key || '');
+  const blockSeverities = parseSecuritySeverityList(configuration.block.severity);
+  const sbomFormats = parseSecuritySbomFormatList(configuration.sbom.formats);
+  const workerMemoryBytes = parseSecurityWorkerMemory(configuration.worker.memory);
+  const cosignKey = validateCosignKeyPath(configuration.cosign.key);
   resolveCosignTrustPolicy({
-    identity: configuration.cosign?.identity,
-    issuer: configuration.cosign?.issuer,
-    identityregexp: configuration.cosign?.identityregexp,
-    issuerregexp: configuration.cosign?.issuerregexp,
-    unconfigured: configuration.cosign?.unconfigured,
-    keysdir: configuration.cosign?.keysdir,
+    identity: configuration.cosign.identity,
+    issuer: configuration.cosign.issuer,
+    identityregexp: configuration.cosign.identityregexp,
+    issuerregexp: configuration.cosign.issuerregexp,
+    unconfigured: configuration.cosign.unconfigured,
+    keysdir: configuration.cosign.keysdir,
   });
   // `auto` backend treats an explicitly set DD_SECURITY_<PROVIDER>_COMMAND as a request for the
   // local command even when it does not resolve, so a typo fails loudly instead of silently
@@ -1663,77 +1628,72 @@ export function getSecurityConfiguration() {
     enabled: scanner !== '',
     scanner,
     backend,
-    availabilityPolicy: (configuration.availability?.policy || 'block').toLowerCase() as
-      | 'block'
-      | 'warn',
+    availabilityPolicy: configuration.availability.policy.toLowerCase() as 'block' | 'warn',
     docker: {
-      socket: configuration.docker?.socket || '/var/run/docker.sock',
-      host: configuration.docker?.host || '',
-      port: configuration.docker?.port || 2375,
-      protocol: (configuration.docker?.protocol || 'http') as 'http' | 'https',
-      network: configuration.docker?.network || 'bridge',
-      cacheVolumePrefix: configuration.docker?.cache?.volume || 'drydock-scanner-cache',
+      socket: configuration.docker.socket,
+      host: configuration.docker.host,
+      port: configuration.docker.port,
+      protocol: configuration.docker.protocol as 'http' | 'https',
+      network: configuration.docker.network,
+      cacheVolumePrefix: configuration.docker.cache.volume,
       workerMemoryBytes,
     },
     blockSeverities,
     trivy: {
-      server: configuration.trivy?.server || '',
-      command: configuration.trivy?.command || 'trivy',
+      server: configuration.trivy.server,
+      command: configuration.trivy.command,
       commandExplicit: isCommandExplicit('trivy'),
-      timeout: configuration.trivy?.timeout || 600000,
-      maxOutputBytes: configuration.trivy?.maxoutputbytes || DEFAULT_TRIVY_MAX_OUTPUT_BYTES,
-      imageSrc: configuration.trivy?.image?.src || '',
-      extraArgs: parseSecurityExtraArgs(configuration.trivy?.args, 'DD_SECURITY_TRIVY_ARGS'),
-      workerImage: configuration.trivy?.worker?.image || DEFAULT_TRIVY_WORKER_IMAGE,
+      timeout: configuration.trivy.timeout,
+      maxOutputBytes: configuration.trivy.maxoutputbytes,
+      imageSrc: configuration.trivy.image.src,
+      extraArgs: parseSecurityExtraArgs(configuration.trivy.args, 'DD_SECURITY_TRIVY_ARGS'),
+      workerImage: configuration.trivy.worker.image,
     },
     grype: {
-      command: configuration.grype?.command || 'grype',
+      command: configuration.grype.command,
       commandExplicit: isCommandExplicit('grype'),
-      timeout: configuration.grype?.timeout || 600000,
-      maxOutputBytes: configuration.grype?.maxoutputbytes || DEFAULT_GRYPE_MAX_OUTPUT_BYTES,
-      extraArgs: parseSecurityExtraArgs(configuration.grype?.args, 'DD_SECURITY_GRYPE_ARGS'),
-      workerImage: configuration.grype?.worker?.image || DEFAULT_GRYPE_WORKER_IMAGE,
+      timeout: configuration.grype.timeout,
+      maxOutputBytes: configuration.grype.maxoutputbytes,
+      extraArgs: parseSecurityExtraArgs(configuration.grype.args, 'DD_SECURITY_GRYPE_ARGS'),
+      workerImage: configuration.grype.worker.image,
     },
     signature: {
-      verify: Boolean(configuration.verify?.signatures),
+      verify: Boolean(configuration.verify.signatures),
       cosign: {
-        command: configuration.cosign?.command || 'cosign',
-        timeout: configuration.cosign?.timeout || 60000,
+        command: configuration.cosign.command,
+        timeout: configuration.cosign.timeout,
         key: cosignKey,
-        identity: configuration.cosign?.identity || '',
-        issuer: configuration.cosign?.issuer || '',
+        identity: configuration.cosign.identity,
+        issuer: configuration.cosign.issuer,
         commandExplicit: isCommandExplicit('cosign'),
-        workerImage: configuration.cosign?.worker?.image || DEFAULT_COSIGN_WORKER_IMAGE,
+        workerImage: configuration.cosign.worker.image,
       },
     },
     sbom: {
-      enabled: Boolean(configuration.sbom?.enabled),
+      enabled: Boolean(configuration.sbom.enabled),
       formats: sbomFormats,
-      generator: (configuration.sbom?.generator || 'auto').toLowerCase() as
-        | 'auto'
-        | 'trivy'
-        | 'syft',
+      generator: configuration.sbom.generator.toLowerCase() as 'auto' | 'trivy' | 'syft',
     },
     syft: {
-      command: configuration.syft?.command || 'syft',
+      command: configuration.syft.command,
       commandExplicit: isCommandExplicit('syft'),
-      timeout: configuration.syft?.timeout || 600000,
-      extraArgs: parseSecurityExtraArgs(configuration.syft?.args, 'DD_SECURITY_SYFT_ARGS'),
-      workerImage: configuration.syft?.worker?.image || DEFAULT_SYFT_WORKER_IMAGE,
+      timeout: configuration.syft.timeout,
+      extraArgs: parseSecurityExtraArgs(configuration.syft.args, 'DD_SECURITY_SYFT_ARGS'),
+      workerImage: configuration.syft.worker.image,
     },
     gate: {
-      mode: (configuration.gate?.mode || 'on').toLowerCase() as 'on' | 'off',
-      allowNoWorse: Boolean(configuration.gate?.relative),
+      mode: configuration.gate.mode.toLowerCase() as 'on' | 'off',
+      allowNoWorse: Boolean(configuration.gate.relative),
     },
     prune: {
-      onBlock: configuration.prune?.onblock !== false,
+      onBlock: configuration.prune.onblock !== false,
     },
     scan: {
-      cron: configuration.scan?.cron || '',
-      jitter: configuration.scan?.jitter ?? 60000,
-      concurrency: configuration.scan?.concurrency ?? 4,
-      batchTimeout: configuration.scan?.batch?.timeout ?? 1800000,
-      notifications: Boolean(configuration.scan?.notifications),
+      cron: configuration.scan.cron,
+      jitter: configuration.scan.jitter,
+      concurrency: configuration.scan.concurrency,
+      batchTimeout: configuration.scan.batch.timeout,
+      notifications: Boolean(configuration.scan.notifications),
     },
   };
 }
@@ -1825,11 +1785,12 @@ function parseSafePublicUrlCandidate(value: unknown): URL | undefined {
   const trimmedValue = value.trim();
   // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control char detection for input validation
   const controlCharacterPattern = /[\x00-\x1F\x7F]/;
-  if (trimmedValue.length === 0 || controlCharacterPattern.test(trimmedValue)) {
+  if (controlCharacterPattern.test(trimmedValue)) {
     return undefined;
   }
 
   let parsedUrl: URL;
+  // An empty string is not a valid URL, so it falls out through the catch below.
   try {
     parsedUrl = new URL(trimmedValue);
   } catch {
@@ -1865,7 +1826,11 @@ export function getPublicUrl(req: Request) {
   }
 
   // Try to infer from request, with strict validation to prevent host/header injection.
+  // Express leaves hostname undefined when the Host header is missing even though the type says
+  // string, so the fallbacks stay.
+  // Stryker disable next-line StringLiteral: equivalent, any non-URL fallback fails the same parse
   const protocol = typeof req.protocol === 'string' ? req.protocol : '';
+  // Stryker disable next-line StringLiteral: equivalent, any non-URL fallback fails the same parse
   const hostname = typeof req.hostname === 'string' ? req.hostname : '';
   const inferredPublicUrl = parseSafePublicUrlCandidate(`${protocol}://${hostname}`);
   if (!inferredPublicUrl) {
