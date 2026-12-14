@@ -35,6 +35,11 @@ import Docker, {
 import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
 import type { PostPullHookOptions } from '../docker/UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from '../docker/update-runtime-context.js';
+import {
+  type ComposeEnvTagResult,
+  extractImageTag,
+  resolveComposeEnvTagUpdate,
+} from './ComposeEnvTag.js';
 import ComposeFileLockManager from './ComposeFileLockManager.js';
 import { copyComposeFileMetadata } from './ComposeFileMetadata.js';
 import ComposeFileParser, {
@@ -44,6 +49,10 @@ import ComposeFileParser, {
   YAML_MAX_ALIAS_COUNT,
 } from './ComposeFileParser.js';
 import { expandComposeFilesWithIncludes } from './ComposeIncludes.js';
+import {
+  COMPOSE_ESCAPED_DOLLAR,
+  getComposeInterpolationVariables as getComposeImageInterpolationVariables,
+} from './ComposeInterpolation.js';
 import { resolveExplicitComposeMacAddresses } from './ComposeMacIntent.js';
 import {
   getSelfContainerIdentifier as getRuntimeSelfContainerIdentifier,
@@ -96,6 +105,8 @@ interface DockercomposeTriggerConfiguration extends DockerTriggerConfiguration {
   digestPinning: boolean;
   composeFileOnce: boolean;
   mountPrefixFallback: boolean;
+  /** Opt-in env file an interpolated image tag is read from (and, later, written to). */
+  envfile?: string;
 }
 
 interface DockerApiLike {
@@ -609,27 +620,6 @@ function resolveComposeInterpolation(
   );
 }
 
-const COMPOSE_ESCAPED_DOLLAR = '\u0000';
-
-/**
- * Names of the variables a compose `image:` value interpolates. An escaped
- * `$$` is a literal dollar sign, not an interpolation, so it is masked first.
- * Covers `$VAR`, `${VAR}`, `${VAR:-default}` and `${VAR?err}`.
- */
-function getComposeImageInterpolationVariables(image: unknown): string[] {
-  if (typeof image !== 'string') {
-    return [];
-  }
-  const names = new Set<string>();
-  const withoutEscapes = image.replaceAll('$$', COMPOSE_ESCAPED_DOLLAR);
-  for (const match of withoutEscapes.matchAll(
-    /\$(?:\{([_a-zA-Z][_a-zA-Z0-9]*)[^}]*\}|([_a-zA-Z][_a-zA-Z0-9]*))/g,
-  )) {
-    names.add((match[1] ?? match[2]) as string);
-  }
-  return [...names];
-}
-
 function buildComposeInterpolatedImageError(
   service: string,
   composeFileSummary: string,
@@ -1063,6 +1053,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         digestPinning: this.joi.boolean().default(false),
         composeFileOnce: this.joi.boolean().default(false),
         mountPrefixFallback: this.joi.boolean().default(false),
+        // Opt-in env file holding an interpolated image tag (`image: repo:${TAG}`).
+        // Relative paths resolve against the compose file's directory.
+        envfile: this.joi.string().optional(),
       })
       .rename('composefilelabel', 'composeFileLabel', {
         ignoreUndefined: true,
@@ -3803,7 +3796,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     );
   }
 
-  async resolveComposeServiceContext(container, currentImage) {
+  async resolveComposeServiceContext(
+    container,
+    currentImage,
+    options: { allowInterpolatedImage?: boolean } = {},
+  ) {
     const composeFiles = await this.resolveComposeFilesForContainer(container);
     if (composeFiles.length === 0) {
       throw new Error(`No compose file configured for ${container.name}`);
@@ -3823,9 +3820,13 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       );
     }
 
-    this.assertComposeImageNotInterpolated(composeFiles.join(', '), [
-      { service, current: (compose as ComposeFileWithServices).services?.[service]?.image },
-    ]);
+    // Only the read-only env-tag preview may look at an interpolated image;
+    // every update path keeps refusing it.
+    if (options.allowInterpolatedImage !== true) {
+      this.assertComposeImageNotInterpolated(composeFiles.join(', '), [
+        { service, current: (compose as ComposeFileWithServices).services?.[service]?.image },
+      ]);
+    }
     this.assertComposeRepositoryContinuity(composeFiles.join(', '), [
       {
         container,
@@ -3846,6 +3847,41 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     return { composeFile, composeFiles, compose, service };
   }
 
+  getComposeEnvFileSetting(): string | undefined {
+    const envFile = this.configuration.envfile?.trim();
+    return envFile === '' ? undefined : envFile;
+  }
+
+  /**
+   * Preview moving an interpolated image tag by editing the opt-in env file.
+   * Resolves and describes the change only; the env file is never written.
+   */
+  async previewComposeEnvTag(
+    composeFiles: string[],
+    service: string,
+    newImage: unknown,
+  ): Promise<ComposeEnvTagResult & { summary?: string }> {
+    const composeDocuments = await Promise.all(
+      composeFiles.map((composeFile) => this.getComposeFileAsObject(composeFile)),
+    );
+    const result = await resolveComposeEnvTagUpdate({
+      composeDocuments,
+      service,
+      newTag: extractImageTag(newImage),
+      envFile: path.resolve(
+        path.dirname(composeFiles[0]),
+        this.getComposeEnvFileSetting() as string,
+      ),
+    });
+    if (!result.ok) {
+      return result;
+    }
+    return {
+      ...result,
+      summary: `${result.variable}: ${result.currentValue} -> ${result.nextValue} in ${result.envFile}`,
+    };
+  }
+
   async preview(container) {
     const preview = await super.preview(container);
     if (!preview || typeof preview !== 'object' || 'error' in preview) {
@@ -3854,10 +3890,32 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
 
     const registry = getState().registry[container.image.registry.name];
     const currentImage = registry.getImageFullName(container.image, container.image.tag.value);
+    const envFileConfigured = this.getComposeEnvFileSetting() !== undefined;
     const { composeFile, composeFiles, compose, service } = await this.resolveComposeServiceContext(
       container,
       currentImage,
+      { allowInterpolatedImage: envFileConfigured },
     );
+
+    const serviceImage = (compose as ComposeFileWithServices)?.services?.[service]?.image;
+    if (envFileConfigured && getComposeImageInterpolationVariables(serviceImage).length > 0) {
+      // Read-only: the update path still refuses an interpolated image, so
+      // nothing here is written.
+      return {
+        ...preview,
+        compose: {
+          files: composeFiles,
+          paths: composeFiles,
+          service,
+          mutation: {
+            intent: 'update-compose-env-tag',
+            dryRun: Boolean(this.configuration.dryrun),
+            willWrite: false,
+          },
+          envTag: await this.previewComposeEnvTag(composeFiles, service, preview.newImage),
+        },
+      };
+    }
 
     const mapping = this.mapCurrentVersionToUpdateVersion(compose, container);
     const currentServiceImage =

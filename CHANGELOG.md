@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- The Docker Compose action previews an env-file image tag update for services whose image tag comes from a variable (`image: repo:${TAG}`). Set `DD_ACTION_DOCKERCOMPOSE_{name}_ENVFILE` and the update preview shows the `TAG: old -> new` change in that file, every service in the compose project that shares the variable, or the reason it can't be done. The preview writes nothing, and the update itself still refuses interpolated images.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security
