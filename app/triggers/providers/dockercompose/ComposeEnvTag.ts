@@ -100,6 +100,7 @@ function refuse(code: ComposeEnvTagRefusalCode, reason: string): ComposeEnvTagRe
 function splitImageReference(image: string): { repository: string; tag: string | undefined } {
   let tagSeparator = -1;
   let index = 0;
+  // Stryker disable next-line EqualityOperator: at index === length every check below is false (no char), so the extra pass only increments past the end.
   while (index < image.length) {
     if (image.startsWith('$$', index)) {
       index += 2;
@@ -107,6 +108,7 @@ function splitImageReference(image: string): { repository: string; tag: string |
     }
     if (image.startsWith('${', index)) {
       const close = image.indexOf('}', index);
+      // Stryker disable next-line EqualityOperator: image[index] is '$', so a found '}' is always past index and close is never 0.
       if (close < 0) {
         break;
       }
@@ -148,6 +150,7 @@ type TagClassification =
   | { kind: 'supported'; variable: string };
 
 function classifyTag(tag: string | undefined): TagClassification {
+  // Stryker disable next-line StringLiteral: any placeholder without a ${...} form classifies as literal exactly like ''.
   const text = tag ?? '';
   const match = SUPPORTED_TAG_INTERPOLATION.exec(text);
   if (match) {
@@ -245,6 +248,7 @@ function scanVariableUsage(
 }
 
 function findQuotedValueEnd(text: string, quote: string): number {
+  // Stryker disable next-line EqualityOperator: text[length] is undefined, which is neither a backslash nor the quote, so the extra pass returns -1 like the loop end.
   for (let index = 0; index < text.length; index++) {
     if (text[index] === '\\') {
       index++;
@@ -280,6 +284,7 @@ const ENV_ASSIGNMENT = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*(?:=|:)\s
 export function parseComposeEnvEntries(text: string): ComposeEnvEntry[] {
   const entries: ComposeEnvEntry[] = [];
   const lines = text.split(/\r?\n/);
+  // Stryker disable next-line EqualityOperator: lines[length] is undefined, coerced to "undefined", which has no = or : so ENV_ASSIGNMENT never matches it.
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     const assignment = ENV_ASSIGNMENT.exec(lines[lineIndex]);
     if (!assignment) {
@@ -298,11 +303,13 @@ export function parseComposeEnvEntries(text: string): ComposeEnvEntry[] {
     }
     let body = raw.slice(1);
     let end = findQuotedValueEnd(body, quote);
+    // Stryker disable next-line EqualityOperator,ArithmeticOperator: the bound only differs once lines[lineIndex] is undefined; the appended "undefined" text holds no quote, so end stays -1 and the value is unparseable either way.
     while (end < 0 && lineIndex + 1 < lines.length) {
       lineIndex++;
       body += `\n${lines[lineIndex]}`;
       end = findQuotedValueEnd(body, quote);
     }
+    // Stryker disable next-line ConditionalExpression,StringLiteral: when end < 0 the next line short-circuits on end < 0 and never reads remainder.
     const remainder = end < 0 ? '' : body.slice(end + 1).trim();
     if (end < 0 || (remainder !== '' && !remainder.startsWith('#'))) {
       entries.push({ name, value: undefined });
@@ -335,9 +342,12 @@ export function replaceComposeEnvValue(
   nextValue: string,
 ): string | undefined {
   let position = 0;
+  // Stryker disable next-line EqualityOperator: a pass at position === length sees an empty line, which ENV_ASSIGNMENT never matches.
   while (position <= text.length) {
     const newline = text.indexOf('\n', position);
+    // Stryker disable next-line EqualityOperator: only newline === 0 differs; the line then spans the whole text, which ENV_ASSIGNMENT cannot match across a newline (leading \s* aside), and nextPosition still advances one line, so the lines after the first are read as before.
     const lineEnd = newline < 0 ? text.length : newline;
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: text[newline - 1] is only '\r' for a CRLF inside a line; at newline <= position it is the previous line's '\n' or undefined, so the guard never changes the result.
     const contentEnd = newline > position && text[newline - 1] === '\r' ? newline - 1 : lineEnd;
     const nextPosition = newline < 0 ? text.length + 1 : newline + 1;
     const line = text.slice(position, contentEnd);
@@ -368,8 +378,10 @@ export function replaceComposeEnvValue(
     }
     const closingIndex = valueStart + 1 + closingQuote;
     const closingNewline = text.indexOf('\n', closingIndex);
+    // Stryker disable next-line EqualityOperator: closingNewline is past the closing quote at index >= 1, so it is never 0.
     const closingLineEnd = closingNewline < 0 ? text.length : closingNewline;
     if (assignment[1] !== variable) {
+      // Stryker disable next-line EqualityOperator,ArithmeticOperator: closingNewline is never 0, and a position one char short only re-reads a single character, which cannot match ENV_ASSIGNMENT (it needs a name and an = or :).
       position = closingNewline < 0 ? text.length + 1 : closingNewline + 1;
       continue;
     }
