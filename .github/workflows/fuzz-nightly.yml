@@ -1,0 +1,139 @@
+name: Fuzz (Nightly Deep)
+
+# A nightly 100k-run pass over the registry webhook and Compose parser fuzz
+# targets. CI Verify's weekly sweep runs every fuzz file at 10k runs; these are
+# the input-facing parsers, so they get a deeper run every night. The seed
+# stays unset so each night draws a fresh one, and the summary prints the
+# FUZZ_SEED/FUZZ_NUM_RUNS line to reproduce a failure locally.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-nightly
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: "Fuzz Testing (Nightly Deep)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            registry.npmjs.org:443
+            nodejs.org:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+          disable-sudo: true
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: true
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: app
+
+      - name: Run webhook and compose fuzz tests
+        id: fuzz-run
+        continue-on-error: true
+        env:
+          # 1000x fast-check's default of 100 runs per property. The per-test
+          # timeout scales with this in app/test/fuzz-setup.ts (capped at 10 minutes).
+          FUZZ_NUM_RUNS: '100000'
+        run: |
+          set -euo pipefail
+          mkdir -p ../artifacts/fuzz
+          # The shell expands the globs to file paths, which vitest takes as filters.
+          shopt -s globstar failglob
+          npx vitest run --reporter=verbose \
+            api/webhooks/**/*.fuzz.test.ts \
+            triggers/providers/dockercompose/*.fuzz.test.ts \
+            2>&1 | tee ../artifacts/fuzz/fuzz-test.log
+        working-directory: app
+
+      - name: Summarize fuzz result
+        id: fuzz-status
+        if: always()
+        env:
+          FUZZ_OUTCOME: ${{ steps.fuzz-run.outcome }}
+        run: |
+          set -euo pipefail
+
+          # The profile line is logged once at the start of the run. A missing
+          # log (the run died before vitest started) leaves the line empty.
+          profile_line=""
+          if [ -f artifacts/fuzz/fuzz-test.log ]; then
+            profile_line="$({ grep -m1 '^fuzz profile: numRuns=' artifacts/fuzz/fuzz-test.log || true; })"
+          fi
+          repro_env=""
+          if [[ "${profile_line}" =~ numRuns=([0-9]+|default)\ seed=(-?[0-9]+) ]]; then
+            if [ "${BASH_REMATCH[1]}" != "default" ]; then
+              repro_env="FUZZ_SEED=${BASH_REMATCH[2]} FUZZ_NUM_RUNS=${BASH_REMATCH[1]} "
+            else
+              repro_env="FUZZ_SEED=${BASH_REMATCH[2]} "
+            fi
+          fi
+
+          if [ "${FUZZ_OUTCOME}" = "success" ]; then
+            echo "failed=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Fuzz Testing (Nightly Deep)"
+              echo "- Result: PASS"
+              if [ -n "${profile_line}" ]; then
+                echo "- Profile: \`${profile_line}\`"
+              fi
+              echo "- Log artifact: \`fuzz-nightly-log-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "failed=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Fuzz Testing (Nightly Deep)"
+            echo "- Result: FAIL"
+            echo "- AI_ACTION_REQUIRED: inspect fuzz log artifact and failing seed/case."
+            if [ -n "${profile_line}" ]; then
+              echo "- Profile: \`${profile_line}\`"
+              echo "- Reproduce from \`app/\`: \`${repro_env}npx vitest run api/webhooks/*.fuzz.test.ts api/webhooks/parsers/*.fuzz.test.ts triggers/providers/dockercompose/*.fuzz.test.ts\`"
+            else
+              echo "- Profile: not logged (the run ended before vitest started)."
+            fi
+            echo "- Log artifact: \`fuzz-nightly-log-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload fuzz log artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: fuzz-nightly-log-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/fuzz/fuzz-test.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Fail the job when fuzzing failed
+        if: steps.fuzz-status.outputs.failed == 'true'
+        run: |
+          echo "Fuzz run failed. The summary has the seed and the log artifact."
+          exit 1
