@@ -149,6 +149,22 @@ function resolveRootBreakGlassHelperEnv(currentContainerSpec: SelfUpdateContaine
   return ROOT_BREAK_GLASS_ENV_KEYS.map((key) => `${key}=true`);
 }
 
+/**
+ * The supplementary groups (`group_add`) the running container was created with.
+ * The helper runs the same image, and on the hardened image it starts as a
+ * non-root user, so it only reaches the Docker socket through these groups.
+ */
+function resolveHelperGroupAdd(spec: SelfUpdateContainerSpec | undefined): string[] | undefined {
+  const groupAdd = spec?.HostConfig?.GroupAdd;
+  if (!Array.isArray(groupAdd)) {
+    return undefined;
+  }
+  const groups = groupAdd.filter(
+    (group): group is string => typeof group === 'string' && group.length > 0,
+  );
+  return groups.length > 0 ? groups : undefined;
+}
+
 function isHelperAlreadyGoneError(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) {
     return false;
@@ -497,6 +513,12 @@ async function executeSelfUpdateTransition(
         ? { NetworkMode: networkMode }
         : {}),
     };
+  }
+
+  const helperGroupAdd =
+    connection.mode === 'socket' ? resolveHelperGroupAdd(currentContainerSpec) : undefined;
+  if (helperGroupAdd) {
+    hostConfig = { ...hostConfig, GroupAdd: helperGroupAdd };
   }
 
   dependencies.insertContainerImageBackup(context, container);

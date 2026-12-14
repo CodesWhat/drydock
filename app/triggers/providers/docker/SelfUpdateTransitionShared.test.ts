@@ -2104,3 +2104,86 @@ describe('SelfUpdateTransitionShared root break-glass env and helper watchdog', 
     expect(context.currentContainer.rename).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('SelfUpdateTransitionShared helper group_add inheritance', () => {
+  async function runWithSpec(spec: ReturnType<typeof createCurrentContainerSpec>) {
+    const context = createContext({ currentContainerSpec: spec });
+    const dependencies = createDependencies({
+      createContainer: vi.fn().mockResolvedValue(context.newContainer),
+    });
+    await executeSelfUpdateTransition(dependencies, context, createContainer(), {
+      info: vi.fn(),
+      warn: vi.fn(),
+    });
+    return context.dockerApi.createContainer.mock.calls[0][0].HostConfig;
+  }
+
+  test('the helper gets the same supplementary groups as the running container', async () => {
+    const hostConfig = await runWithSpec(
+      createCurrentContainerSpec({
+        HostConfig: {
+          Binds: ['/var/run/docker.sock:/var/run/docker.sock'],
+          GroupAdd: ['998', 'docker'],
+        },
+      }),
+    );
+
+    expect(hostConfig.GroupAdd).toEqual(['998', 'docker']);
+    expect(hostConfig.Binds).toEqual(['/var/run/docker.sock:/var/run/docker.sock']);
+  });
+
+  test('unusable group_add entries are dropped and an empty list adds nothing', async () => {
+    const mixed = await runWithSpec(
+      createCurrentContainerSpec({
+        HostConfig: {
+          Binds: ['/var/run/docker.sock:/var/run/docker.sock'],
+          GroupAdd: ['998', '', 42, null],
+        },
+      }),
+    );
+    const empty = await runWithSpec(
+      createCurrentContainerSpec({
+        HostConfig: { Binds: ['/var/run/docker.sock:/var/run/docker.sock'], GroupAdd: [] },
+      }),
+    );
+    const notAList = await runWithSpec(
+      createCurrentContainerSpec({
+        HostConfig: { Binds: ['/var/run/docker.sock:/var/run/docker.sock'], GroupAdd: '998' },
+      }),
+    );
+
+    expect(mixed.GroupAdd).toEqual(['998']);
+    expect(empty).not.toHaveProperty('GroupAdd');
+    expect(notAList).not.toHaveProperty('GroupAdd');
+  });
+
+  test('a container without group_add leaves the helper host config as it was', async () => {
+    const hostConfig = await runWithSpec(createCurrentContainerSpec());
+
+    expect(hostConfig).not.toHaveProperty('GroupAdd');
+  });
+
+  test('a TCP connection has no socket to reach, so no groups are passed', async () => {
+    const context = createContext({
+      dockerApi: {
+        createContainer: vi.fn().mockResolvedValue({ start: vi.fn().mockResolvedValue(undefined) }),
+        modem: { host: 'docker-proxy', port: 2375, protocol: 'http' },
+      },
+      currentContainerSpec: createCurrentContainerSpec({
+        HostConfig: { Binds: [], GroupAdd: ['998'] },
+      }),
+    });
+    const dependencies = createDependencies({
+      createContainer: vi.fn().mockResolvedValue(context.newContainer),
+    });
+
+    await executeSelfUpdateTransition(dependencies, context, createContainer(), {
+      info: vi.fn(),
+      warn: vi.fn(),
+    });
+
+    expect(context.dockerApi.createContainer.mock.calls[0][0].HostConfig).not.toHaveProperty(
+      'GroupAdd',
+    );
+  });
+});

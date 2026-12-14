@@ -1,4 +1,11 @@
 # checkov:skip=CKV_DOCKER_3: entrypoint uses su-exec for runtime privilege drop
+# checkov:skip=CKV_DOCKER_7: the hardened target's base comes from HARDENED_BASE_IMAGE, pinned by digest below
+# Base of the opt-in `hardened` target (Docker Hardened Images Node 24 runtime). Pinned to
+# the multi-arch index published in docker-hardened-images/log (dhi/node/24-alpine3.24);
+# override with --build-arg HARDENED_BASE_IMAGE=... Must stay above the first FROM so it
+# is visible to FROM lines.
+ARG HARDENED_BASE_IMAGE=dhi.io/node:24-alpine3.24@sha256:5d0a6ab82ca504d9b812c69cb46e6f8fae43743787f1992db592344b7fa11696
+
 # Common Stage
 # Pin the image index digest, never a per-platform manifest digest: buildx
 # resolves a digest the same for every --platform, so arm64 built amd64 (#1021).
@@ -76,6 +83,77 @@ RUN npm ci --no-audit --no-fund --no-update-notifier
 # Copy ui sources and build static assets
 COPY ui/ ./
 RUN npm run build
+
+# ---------------------------------------------------------------------------
+# Hardened target (opt-in): `docker build --target hardened .`
+#
+# Shell-less Docker Hardened Images Node 24 runtime, UID 1000, no package
+# manager. The final stage is COPY-only, so nothing in it can need a shell and
+# no RUN is ever emulated under QEMU for the target architecture. These stages
+# sit above `release` on purpose: a plain `docker build` builds the LAST stage,
+# and that has to stay the default image.
+#
+# dhi.io needs `docker login dhi.io`. The base is the HARDENED_BASE_IMAGE arg
+# declared at the top of this file; the default build never touches dhi.io.
+# ---------------------------------------------------------------------------
+
+# Static tini for the target architecture, fetched on the build host and
+# checked against the sha256 published with the v0.19.0 release. Also builds
+# the empty /store the process owns (the base has no mkdir to run later).
+FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS hardened-rootfs
+ARG TARGETARCH
+ARG TINI_VERSION=0.19.0
+ARG TINI_SHA256_AMD64=c5b0666b4cb676901f90dfcb37106783c5fe2077b04590973b885950611b30ee
+ARG TINI_SHA256_ARM64=eae1d3aa50c48fb23b8cbdf4e369d0910dfc538566bfd09df89a774aa84a48b9
+SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+      amd64) tini_sha256="${TINI_SHA256_AMD64}" ;; \
+      arm64) tini_sha256="${TINI_SHA256_ARM64}" ;; \
+      *) echo "hardened image: unsupported TARGETARCH '${TARGETARCH}'" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /rootfs/usr/bin /rootfs/store; \
+    wget -q -O /rootfs/usr/bin/tini "https://github.com/krallin/tini/releases/download/v${TINI_VERSION}/tini-static-${TARGETARCH}"; \
+    echo "${tini_sha256}  /rootfs/usr/bin/tini" | sha256sum -c -; \
+    chmod 0755 /rootfs/usr/bin/tini; \
+    chmod 0700 /rootfs/store
+
+# healthcheck.c with the Node path of the DHI base (apk nodejs-24 lives in
+# /usr/bin, not /usr/local/bin). Same source and flags as healthcheck-build.
+FROM healthcheck-build AS hardened-healthcheck-build
+RUN gcc -Os -static -s -DHEALTHCHECK_NODE_PATH='"/usr/bin/node"' -o /bin/healthcheck-hardened /src/healthcheck.c
+
+FROM ${HARDENED_BASE_IMAGE} AS hardened
+WORKDIR /home/node/app
+
+LABEL maintainer="CodesWhat"
+EXPOSE 3000
+
+ENV WORKDIR=/home/node/app
+ENV DD_LOG_FORMAT=text
+
+# Exec form, no shell: same probe binary as the default image.
+HEALTHCHECK --interval=30s --timeout=5s CMD ["/bin/healthcheck"]
+
+COPY --from=hardened-healthcheck-build /bin/healthcheck-hardened /bin/healthcheck
+COPY --from=hardened-rootfs /rootfs/usr/bin/tini /usr/bin/tini
+COPY --from=hardened-rootfs --chown=1000:1000 --chmod=0700 /rootfs/store/ /store/
+
+# License and attribution notices (MIT requires the upstream WUD copyright to travel with the image)
+COPY LICENSE NOTICE /
+
+COPY --from=app-build /home/node/app/node_modules ./node_modules
+COPY --from=app-build /home/node/app/dist ./dist
+COPY --from=app-build /home/node/app/package.json ./package.json
+COPY --from=ui-build /home/node/ui/dist/ ./ui
+
+# No privilege drop in this image: it starts as the node user, so Docker applies
+# group_add directly. dist/entrypoint.js runs the startup checks, then the app.
+USER 1000:1000
+ENTRYPOINT ["tini", "-g", "--", "node", "dist/entrypoint.js"]
+
+ARG DD_VERSION=unknown
+ENV DD_VERSION=$DD_VERSION
 
 # Release stage
 FROM base AS release

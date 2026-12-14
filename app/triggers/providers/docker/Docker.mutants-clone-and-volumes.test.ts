@@ -184,3 +184,25 @@ describe('anonymous volume carry-over', () => {
     expect(clone.HostConfig.Binds).toBeUndefined();
   });
 });
+
+describe('cloneContainer supplementary groups', () => {
+  test('the replacement keeps HostConfig.GroupAdd, which the hardened image needs for the socket', () => {
+    const source = spec({
+      HostConfig: { NetworkMode: 'bridge', GroupAdd: ['998', 'docker'] },
+    });
+    const clone = docker.cloneContainer(source, 'img:2');
+    expect(clone.HostConfig.GroupAdd).toEqual(['998', 'docker']);
+  });
+
+  test('GroupAdd survives the default-runtime and anonymous-volume host config rewrites', () => {
+    const source = spec({
+      Config: { Image: 'img:1', Volumes: { '/data/': {} } },
+      HostConfig: { NetworkMode: 'bridge', GroupAdd: ['998'], Runtime: 'runc' },
+      Mounts: [volume('anon1', '/data')],
+    });
+    const clone = docker.cloneContainer(source, 'img:2', { defaultRuntime: 'runc' });
+    expect(clone.HostConfig.GroupAdd).toEqual(['998']);
+    expect(clone.HostConfig.Binds).toEqual(['anon1:/data']);
+    expect(clone.HostConfig).not.toHaveProperty('Runtime');
+  });
+});

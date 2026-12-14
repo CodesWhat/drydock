@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /**
  * Node entrypoint for the shell-less `:hardened` image, the counterpart of
@@ -47,6 +47,18 @@ export interface EntrypointDeps {
   stderr(message: string): void;
   setExitCode(code: number): void;
   importApp(): Promise<unknown>;
+  /** Arguments after `node dist/entrypoint.js`: the image's CMD, if any. */
+  argv: string[];
+  cwd(): string;
+  /** The directory this file runs from; the only place a delegated script may live. */
+  distDir: string;
+  setScriptArgv(script: string, args: string[]): void;
+  importScript(script: string): Promise<unknown>;
+}
+
+export interface DelegatedScript {
+  script: string;
+  args: string[];
 }
 
 export interface RootGuardResult {
@@ -213,6 +225,48 @@ export function runPreflight(deps: EntrypointDeps): string | undefined {
   );
 }
 
+function isInside(directory: string, target: string): boolean {
+  const relative = path.relative(directory, target);
+  return relative !== '' && relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative);
+}
+
+/**
+ * The hardened ENTRYPOINT is `tini -g -- node dist/entrypoint.js`, so a container
+ * command lands here as arguments. The self-update helper is created with the
+ * command `node dist/triggers/.../self-update-controller-entrypoint.js`, which
+ * arrives as `['node', '<script>']`: run the guards, then run that script in
+ * place of Drydock. Nothing is spawned, so the supplementary groups survive.
+ *
+ * Only scripts under dist/ are allowed, so the entrypoint can't be turned into
+ * a way to run arbitrary files. Returns undefined when there is nothing to
+ * delegate (the normal start), or the refusal message.
+ */
+export function resolveDelegatedScript(
+  argv: string[],
+  deps: Pick<EntrypointDeps, 'cwd' | 'distDir' | 'fs'>,
+): DelegatedScript | { failure: string } | undefined {
+  if (argv.length === 0) {
+    return undefined;
+  }
+  const command = path.basename(argv[0]) === 'node' ? argv.slice(1) : argv;
+  if (command.length === 0) {
+    return {
+      failure: `Refusing to start: "${argv[0]}" was given but no script was given.\n\nThe hardened image only runs scripts under ${deps.distDir}.`,
+    };
+  }
+  const [script, ...args] = command;
+  const resolved = path.resolve(deps.cwd(), script);
+  if (!isInside(deps.distDir, resolved)) {
+    return {
+      failure: `Refusing to run ${script}: the hardened image only runs scripts under ${deps.distDir}.\n\nUse the default (non-hardened) Drydock image to run other commands.`,
+    };
+  }
+  if (!deps.fs.existsSync(resolved)) {
+    return { failure: `Refusing to run ${script}: ${resolved} does not exist.` };
+  }
+  return { script: resolved, args };
+}
+
 function createDefaultDeps(): EntrypointDeps {
   return {
     env: process.env,
@@ -229,6 +283,13 @@ function createDefaultDeps(): EntrypointDeps {
       process.exitCode = code;
     },
     importApp: () => import('./index.js'),
+    argv: process.argv.slice(2),
+    cwd: () => process.cwd(),
+    distDir: path.dirname(fileURLToPath(import.meta.url)),
+    setScriptArgv: (script, args) => {
+      process.argv = [process.argv[0], script, ...args];
+    },
+    importScript: (script) => import(pathToFileURL(script).href),
   };
 }
 
@@ -241,7 +302,18 @@ export async function main(overrides: Partial<EntrypointDeps> = {}): Promise<voi
     deps.setExitCode(1);
     return;
   }
-  await deps.importApp();
+  const delegated = resolveDelegatedScript(deps.argv, deps);
+  if (delegated === undefined) {
+    await deps.importApp();
+    return;
+  }
+  if ('failure' in delegated) {
+    deps.stderr(delegated.failure);
+    deps.setExitCode(1);
+    return;
+  }
+  deps.setScriptArgv(delegated.script, delegated.args);
+  await deps.importScript(delegated.script);
 }
 
 /** True when this module is the process entry (`node dist/entrypoint.js`). */
