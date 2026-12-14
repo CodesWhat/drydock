@@ -5512,3 +5512,109 @@ describe('identity linking (OIDC-SUBJECT-KEY)', () => {
     expect(session.passport).toBeUndefined();
   });
 });
+
+describe('configurable scope', () => {
+  function validateWithPublicUrl(scope: unknown) {
+    const previousPublicUrl = configuration.ddEnvVars.DD_PUBLIC_URL;
+    configuration.ddEnvVars.DD_PUBLIC_URL = 'https://dd.example.com';
+    try {
+      return oidc.validateConfiguration({ ...configurationValid, scope } as never);
+    } finally {
+      if (previousPublicUrl === undefined) {
+        delete configuration.ddEnvVars.DD_PUBLIC_URL;
+      } else {
+        configuration.ddEnvVars.DD_PUBLIC_URL = previousPublicUrl;
+      }
+    }
+  }
+
+  async function requestedScope(config: Record<string, unknown>) {
+    oidc.configuration = { ...configurationValid, ...config } as never;
+    await oidc.redirect(createReq({ session: { save: vi.fn((cb) => cb()) } }), createRes());
+    return openidClientMock.buildAuthorizationUrl.mock.calls[0][1].scope;
+  }
+
+  test('sends the default scope when SCOPE is unset', async () => {
+    expect(await requestedScope({})).toBe('openid email profile');
+  });
+
+  test('passes a custom scope through to the authorization URL', async () => {
+    const validated = validateWithPublicUrl('openid email profile groups');
+    expect(await requestedScope({ scope: validated.scope })).toBe('openid email profile groups');
+  });
+
+  test('prepends openid when it is missing and logs it at debug', () => {
+    expect(validateWithPublicUrl('email groups').scope).toBe('openid email groups');
+    expect(oidc.log.debug).toHaveBeenCalledWith(expect.stringContaining('openid'));
+  });
+
+  test('keeps openid where it is and stays quiet when it is present', () => {
+    expect(validateWithPublicUrl('groups openid').scope).toBe('groups openid');
+    expect(oidc.log.debug).not.toHaveBeenCalled();
+  });
+
+  test('removes duplicate scopes', () => {
+    expect(validateWithPublicUrl('openid  groups groups openid').scope).toBe('openid groups');
+  });
+
+  test.each([
+    ['an empty value', ''],
+    ['a blank value', '   '],
+    ['a token with a double quote', 'openid "groups"'],
+    ['a token with a backslash', 'openid gro\\ups'],
+    ['a non-ASCII token', 'openid gröups'],
+    ['more than 20 tokens', Array.from({ length: 21 }, (_, i) => `s${i}`).join(' ')],
+  ])('rejects %s', (_label, scope) => {
+    expect(() => validateWithPublicUrl(scope)).toThrow(/scope/);
+  });
+
+  test('counts openid toward the 20 token limit when it is prepended', () => {
+    expect(() =>
+      validateWithPublicUrl(Array.from({ length: 20 }, (_, i) => `s${i}`).join(' ')),
+    ).toThrow(/at most 20/);
+  });
+
+  describe('missing groups claim warning', () => {
+    async function login(config: Record<string, unknown>, claims: Record<string, unknown>) {
+      oidc.configuration = { ...configurationValid, ...config } as never;
+      openidClientMock.fetchUserInfo = vi
+        .fn()
+        .mockResolvedValue({ sub: 'sub-1', email: 'user@example.com', ...claims });
+      await oidc.getUserFromAccessToken('access-token', 'sub-1');
+    }
+
+    test.each([
+      ['requiredgroup', { requiredgroup: 'dd' }],
+      ['admingroup', { admingroup: 'dd' }],
+      ['operatorgroup', { operatorgroup: 'dd' }],
+      ['viewergroup', { viewergroup: 'dd' }],
+    ])('warns once when %s is set and the claim is absent', async (_label, config) => {
+      const anyGroup = { ...config, defaultrole: 'viewer' };
+      await login(anyGroup, {}).catch(() => undefined);
+      await login(anyGroup, {}).catch(() => undefined);
+      expect(oidc.log.warn).toHaveBeenCalledTimes(1);
+      expect(oidc.log.warn).toHaveBeenCalledWith(expect.stringContaining('_SCOPE'));
+    });
+
+    test('does not warn when the claim is present', async () => {
+      await login({ admingroup: 'dd' }, { groups: [] });
+      expect(oidc.log.warn).not.toHaveBeenCalled();
+    });
+
+    test('checks the configured claim name', async () => {
+      await login({ admingroup: 'dd', groupclaim: 'roles' }, { groups: ['dd'] });
+      expect(oidc.log.warn).toHaveBeenCalledTimes(1);
+    });
+
+    test('does not warn when no group option is set', async () => {
+      await login({ defaultrole: 'viewer' }, {});
+      expect(oidc.log.warn).not.toHaveBeenCalled();
+    });
+
+    test('only checks the first login', async () => {
+      await login({ admingroup: 'dd' }, { groups: ['dd'] });
+      await login({ admingroup: 'dd' }, {});
+      expect(oidc.log.warn).not.toHaveBeenCalled();
+    });
+  });
+});

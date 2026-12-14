@@ -25,10 +25,13 @@ import { enforceOidcAccessPolicy, OidcAccessDeniedError } from './access-policy.
 import { type BearerBindingContext, verifyBearerBinding } from './bearer-binding.js';
 import {
   highestConfiguredOidcRole,
+  isOidcGroupClaimMissing,
   isOidcRoleMappingConfigured,
   OIDC_DEFAULT_ROLE_VALUES,
   resolveOidcRole,
+  usesOidcGroupClaim,
 } from './role-mapping.js';
+import { DEFAULT_OIDC_SCOPE, parseOidcScope, splitOidcScope } from './scope.js';
 
 const OIDC_CHECKS_TTL_MS = 5 * 60 * 1000;
 const OIDC_MAX_PENDING_CHECKS = 5;
@@ -153,6 +156,7 @@ interface OidcConfiguration {
   viewergroup?: string;
   defaultrole?: Role | 'none';
   idtokensignedalg?: string;
+  scope?: string;
 }
 
 const ID_TOKEN_SIGNED_ALGORITHMS = [
@@ -431,6 +435,7 @@ class Oidc extends Authentication<OidcConfiguration> {
   oidcFetch?: openidClientLibrary.CustomFetch;
   bearerJwks?: { uri: string; getKey: JWTVerifyGetKey };
   private lastBearerDisabledWarningAt = Number.NEGATIVE_INFINITY;
+  private groupClaimChecked = false;
 
   getSessionKey() {
     return this.name || 'default';
@@ -478,11 +483,28 @@ class Oidc extends Authentication<OidcConfiguration> {
           'any.only': `"defaultrole" must be one of ${OIDC_DEFAULT_ROLE_VALUES.join(', ')}`,
         }),
       idtokensignedalg: this.joi.string().valid(...ID_TOKEN_SIGNED_ALGORITHMS),
+      // Left without a joi default so an unset SCOPE stays distinguishable
+      // from an explicit one; the default applies where the request is built.
+      scope: this.joi
+        .string()
+        .custom((value: string, helpers) => {
+          const parsed = parseOidcScope(value);
+          return 'error' in parsed ? helpers.message({ custom: parsed.error }) : parsed.scope;
+        })
+        .messages({
+          'string.empty': `"scope" must list at least one scope, for example "${DEFAULT_OIDC_SCOPE}"`,
+        }),
     });
   }
 
   validateConfiguration(configuration: OidcConfiguration): OidcConfiguration {
     const validatedConfiguration = super.validateConfiguration(configuration);
+    if (
+      typeof configuration.scope === 'string' &&
+      !splitOidcScope(configuration.scope).includes('openid')
+    ) {
+      this.log.debug('"scope" has no "openid"; adding it to the authorization request');
+    }
     const publicUrl = ddEnvVars.DD_PUBLIC_URL;
     if (typeof publicUrl !== 'string' || publicUrl.trim().length === 0) {
       throw new Error('DD_PUBLIC_URL must be set when OIDC authentication is configured');
@@ -818,7 +840,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       }
       const authUrl = openidClient.buildAuthorizationUrl(this.getInitializedClient(), {
         redirect_uri: `${getPublicUrl(req)}/auth/oidc/${this.name}/cb`,
-        scope: 'openid email profile',
+        scope: this.configuration.scope ?? DEFAULT_OIDC_SCOPE,
         code_challenge_method: 'S256',
         code_challenge: codeChallenge,
         state,
@@ -1173,6 +1195,28 @@ class Oidc extends Authentication<OidcConfiguration> {
     observeAuthLoginDuration(outcome, 'oidc', getElapsedSeconds(startedAt));
   }
 
+  /**
+   * Group options need a groups claim, and some IdPs (Authelia, Dex) only send
+   * it when the `groups` scope is requested. Drydock doesn't add that scope
+   * itself, so say so once, on the first user, when the claim is absent.
+   */
+  private warnIfGroupClaimMissing(claims: Record<string, unknown>): void {
+    if (this.groupClaimChecked) {
+      return;
+    }
+    this.groupClaimChecked = true;
+    if (
+      usesOidcGroupClaim(this.configuration) &&
+      isOidcGroupClaimMissing(this.configuration, claims)
+    ) {
+      this.log.warn(
+        'OIDC group options are set but the groups claim is missing from the first login; ' +
+          'your IdP may need the groups scope, e.g. DD_AUTH_OIDC_<name>_SCOPE="openid email profile groups", ' +
+          'or GROUPCLAIM may name a different claim',
+      );
+    }
+  }
+
   async getUserFromAccessToken(
     accessToken: string,
     expectedSubject?: string,
@@ -1200,6 +1244,7 @@ class Oidc extends Authentication<OidcConfiguration> {
     ) {
       delete claims.email_verified;
     }
+    this.warnIfGroupClaimMissing(claims);
     enforceOidcAccessPolicy(this.configuration, claims);
     const role = resolveOidcRole(this.configuration, claims);
     const username = userInfo.email || userInfo.sub || 'unknown';

@@ -1,8 +1,10 @@
 import { OidcAccessDeniedError } from './access-policy.js';
 import {
   highestConfiguredOidcRole,
+  isOidcGroupClaimMissing,
   isOidcRoleMappingConfigured,
   resolveOidcRole,
+  usesOidcGroupClaim,
 } from './role-mapping.js';
 
 describe('isOidcRoleMappingConfigured', () => {
@@ -63,5 +65,29 @@ describe('resolveOidcRole', () => {
     expect(() => resolveOidcRole({ admingroup: 'a', defaultrole: 'none' }, {})).toThrow(
       'OIDC access denied: no group maps to a role',
     );
+  });
+});
+
+describe('usesOidcGroupClaim', () => {
+  test.each([
+    [{}, false],
+    [{ defaultrole: 'viewer' as const }, false],
+    [{ requiredgroup: '  ' }, false],
+    [{ requiredgroup: 'a' }, true],
+    [{ viewergroup: 'v' }, true],
+  ])('%j -> %s', (configuration, expected) => {
+    expect(usesOidcGroupClaim(configuration)).toBe(expected);
+  });
+});
+
+describe('isOidcGroupClaimMissing', () => {
+  test('is missing when the claim is absent, present even if empty', () => {
+    expect(isOidcGroupClaimMissing({}, {})).toBe(true);
+    expect(isOidcGroupClaimMissing({}, { groups: [] })).toBe(false);
+  });
+
+  test('reads the configured claim name', () => {
+    expect(isOidcGroupClaimMissing({ groupclaim: ' roles ' }, { groups: ['a'] })).toBe(true);
+    expect(isOidcGroupClaimMissing({ groupclaim: 'roles' }, { roles: 'a' })).toBe(false);
   });
 });
