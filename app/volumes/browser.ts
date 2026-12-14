@@ -1,4 +1,3 @@
-import path from 'node:path';
 import type { Readable, Transform } from 'node:stream';
 import { toPositiveInteger } from '../util/parse.js';
 import { VolumeBrowserError } from './errors.js';
@@ -12,7 +11,7 @@ import {
   openHelper,
 } from './helper.js';
 import { VOLUME_ROOT, type VolumePath } from './path.js';
-import { createByteLimit, createUploadTar, extractSingleFile } from './tar.js';
+import { assertUploadFilename, createByteLimit, extractSingleFile } from './tar.js';
 
 /** The most entries one listing returns; past it the response says `truncated`. */
 export const LIST_ENTRY_LIMIT = 1000;
@@ -42,26 +41,49 @@ export function getMaxUploadBytes(): number {
 
 /**
  * Runs inside the helper under its own node: `node -e <this> -- <mode> <root>
- * <path> <limit>`. It is a fixed string. The only caller-controlled value is
- * `path`, passed as an argument after `--` (already normalised and free of
- * `..`), so nothing is ever interpolated into code.
+ * <path> <limit> <overwrite> <size>`. It is a fixed string. The only
+ * caller-controlled value is `path`, passed as an argument after `--` (already
+ * normalised and free of `..`), so nothing is ever interpolated into code.
  *
  * Every component is checked with lstat, never stat, so a symlink anywhere in
  * the path is refused (`list`) or reported as the entry itself (`stat`, last
  * component only). Symlinks are described by their target string and never
  * followed; following one would resolve inside the helper's own filesystem.
- * `upload` checks a file path before a write: every directory above it is a
- * real directory, the target is absent or a regular file (and `overwrite` is
- * `true` if it exists), and it reports the parent's owner and mode, plus the
- * owner and permission bits of the file it would replace. It always
- * exits 0 and prints one JSON line, `{ok:true,...}` or `{ok:false,code}`.
+ *
+ * `write` stores stdin as the file at `path`, doing the whole job itself so no
+ * path is resolved twice. It opens the volume root and then each parent
+ * directory relative to the one before, with O_NOFOLLOW, and from then on
+ * names everything through the descriptor of the last directory it opened
+ * (`/proc/self/fd/<fd>/<name>`). A workload sharing the volume can swap a
+ * directory for a symlink at any time and the write still lands in the
+ * directory that was checked. The bytes go to a temp file in that directory,
+ * which is given its owner and mode and then put in place: `link` when the
+ * file must not exist (an existing one fails atomically), `rename` for an
+ * overwrite. `size` is the exact body length. The temp file is removed on every
+ * failure, early end of stdin and signal.
+ *
+ * It always exits 0 (a signal aside) and prints one JSON line, `{ok:true,...}`
+ * or `{ok:false,code}`.
  */
 export const HELPER_SCRIPT = String.raw`
 const fs = require('node:fs');
 const path = require('node:path');
-const [mode, root, rel, limitText, overwriteText] = process.argv.slice(1);
+const crypto = require('node:crypto');
+const [mode, root, rel, limitText, overwriteText, sizeText] = process.argv.slice(1);
 const limit = Number(limitText);
-const errorCodes = { ENOENT: 'not-found', ENOTDIR: 'not-a-directory', EACCES: 'permission-denied', EPERM: 'permission-denied' };
+const overwrite = overwriteText === 'true';
+const errorCodes = {
+  ENOENT: 'not-found',
+  ENOTDIR: 'not-a-directory',
+  EACCES: 'permission-denied',
+  EPERM: 'permission-denied',
+  ELOOP: 'symlink',
+  EISDIR: 'is-directory',
+  EEXIST: 'exists',
+};
+const newFileMode = ${UPLOAD_FILE_MODE};
+const flags = fs.constants;
+const dirFlags = flags.O_RDONLY | flags.O_DIRECTORY | flags.O_NOFOLLOW;
 
 function kind(stats) {
   if (stats.isSymbolicLink()) return 'symlink';
@@ -90,7 +112,7 @@ function describe(name, full, stats) {
 }
 
 function hasDotSegment(parts) {
-  return parts.some(function (part) { return part === '.' || part === '..'; });
+  return parts.some(function (part) { return part === '.' || part === '..' || part.indexOf('\0') !== -1; });
 }
 
 function walk(parts, allowLinkAtEnd) {
@@ -106,35 +128,191 @@ function walk(parts, allowLinkAtEnd) {
   return { current: current, stats: stats };
 }
 
-function upload() {
-  const parts = rel.split('/').filter(Boolean);
-  if (parts.length === 0 || hasDotSegment(parts)) return { ok: false, code: 'bad-path' };
-  const name = parts.pop();
-  const walked = walk(parts, false);
-  if (walked.code) return { ok: false, code: walked.code };
-  if (!walked.stats.isDirectory()) return { ok: false, code: 'not-a-directory' };
-  const parent = { uid: walked.stats.uid, gid: walked.stats.gid, mode: walked.stats.mode & 0o7777 };
-  let target;
+// One JSON line, then exit once it is flushed: a write can still have stdin
+// open, which would keep the process alive.
+function report(result) {
+  process.stdout.write(JSON.stringify(result) + '\n', function () { process.exit(0); });
+}
+
+function refusal(code) {
+  return { refusal: code };
+}
+
+// A directory held open by descriptor. Linux resolves a name below
+// /proc/self/fd/<fd> inside the directory the descriptor holds, wherever that
+// directory has since been moved or whatever now stands at its old path. Other
+// systems have no such path; there the plain path stands in so the script's
+// tests run on a dev machine. The helper container is always Linux.
+function pin(fd, dirPath) {
+  return { fd: fd, path: dirPath };
+}
+
+function under(dir, name) {
+  if (process.platform === 'linux') return '/proc/self/fd/' + dir.fd + '/' + name;
+  return path.join(dir.path, name);
+}
+
+function openPinned(parts) {
+  let dir = pin(fs.openSync(root, dirFlags), root);
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index];
+    let next;
+    try {
+      next = pin(fs.openSync(under(dir, part), dirFlags), path.join(dir.path, part));
+    } catch (error) {
+      // O_NOFOLLOW with O_DIRECTORY refuses a symlink with ENOTDIR on some
+      // systems and ELOOP on others; a link is a link either way.
+      if (error && (error.code === 'ENOTDIR' || error.code === 'ELOOP')) {
+        try {
+          if (fs.lstatSync(under(dir, part)).isSymbolicLink()) error.code = 'ELOOP';
+        } catch (inner) {
+          // The entry is gone; report the first error.
+        }
+      }
+      fs.closeSync(dir.fd);
+      throw error;
+    }
+    fs.closeSync(dir.fd);
+    dir = next;
+  }
+  return dir;
+}
+
+// What is at the final name right now, seen through the pinned directory:
+// null when nothing, the stats of a regular file, or a refusal for anything
+// the upload must not replace.
+function inspectTarget(dir, name) {
+  let stats;
   try {
-    target = fs.lstatSync(path.join(walked.current, name));
+    stats = fs.lstatSync(under(dir, name));
   } catch (error) {
-    if (error && error.code === 'ENOENT') return { ok: true, parent: parent, exists: false };
+    if (error && error.code === 'ENOENT') return null;
     throw error;
   }
-  if (target.isSymbolicLink()) return { ok: false, code: 'symlink' };
-  if (target.isDirectory()) return { ok: false, code: 'is-directory' };
-  if (!target.isFile()) return { ok: false, code: 'special-file' };
-  if (overwriteText !== 'true') return { ok: false, code: 'exists' };
-  return {
-    ok: true,
-    parent: parent,
-    exists: true,
-    existing: { uid: target.uid, gid: target.gid, mode: target.mode & 0o777 },
-  };
+  if (stats.isSymbolicLink()) throw refusal('symlink');
+  if (stats.isDirectory()) throw refusal('is-directory');
+  if (!stats.isFile()) throw refusal('special-file');
+  if (!overwrite) throw refusal('exists');
+  return stats;
+}
+
+function writeFile() {
+  const parts = rel.split('/').filter(Boolean);
+  if (parts.length === 0 || hasDotSegment(parts)) return report({ ok: false, code: 'bad-path' });
+  const name = parts.pop();
+  const size = Number(sizeText);
+  let parent = null;
+  let tempName = null;
+  let tempFd = null;
+  let finished = false;
+
+  function cleanup() {
+    if (tempFd !== null) {
+      try { fs.closeSync(tempFd); } catch (error) { /* already closed */ }
+      tempFd = null;
+    }
+    if (tempName !== null && parent !== null) {
+      try { fs.unlinkSync(under(parent, tempName)); } catch (error) { /* already gone */ }
+    }
+    tempName = null;
+    if (parent !== null) {
+      try { fs.closeSync(parent.fd); } catch (error) { /* already closed */ }
+      parent = null;
+    }
+  }
+
+  function finish(outcome) {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    report(outcome);
+  }
+
+  function fail(error) {
+    finish({ ok: false, code: (error && error.refusal) || (error && errorCodes[error.code]) || 'io' });
+  }
+
+  function place() {
+    fs.fsyncSync(tempFd);
+    const existing = inspectTarget(parent, name);
+    // A replaced file keeps its owner and permission bits; a new one is owned
+    // like the directory it goes in.
+    const home = fs.fstatSync(parent.fd);
+    const owner = existing
+      ? { uid: existing.uid, gid: existing.gid, mode: existing.mode & 0o777 }
+      : { uid: home.uid, gid: home.gid, mode: newFileMode };
+    // Mode first: once the file belongs to someone else, changing its mode
+    // takes CAP_FOWNER, which the helper does not have.
+    fs.fchmodSync(tempFd, owner.mode);
+    fs.fchownSync(tempFd, owner.uid, owner.gid);
+    const from = under(parent, tempName);
+    const to = under(parent, name);
+    if (overwrite) {
+      fs.renameSync(from, to);
+      tempName = null;
+    } else {
+      // Fails with EEXIST if anything is there, so an existing file is never replaced.
+      fs.linkSync(from, to);
+      try {
+        fs.unlinkSync(from);
+        tempName = null;
+      } catch (error) {
+        // Left set so the cleanup in finish() tries once more.
+      }
+    }
+    return { ok: true, replaced: existing !== null };
+  }
+
+  ['SIGTERM', 'SIGINT', 'SIGHUP'].forEach(function (signal) {
+    process.on(signal, function () {
+      finished = true;
+      cleanup();
+      process.exit(1);
+    });
+  });
+
+  try {
+    parent = openPinned(parts);
+    inspectTarget(parent, name);
+    const candidate = '.dd-upload-' + crypto.randomBytes(8).toString('hex');
+    tempFd = fs.openSync(
+      under(parent, candidate),
+      flags.O_WRONLY | flags.O_CREAT | flags.O_EXCL | flags.O_NOFOLLOW,
+      0o600,
+    );
+    tempName = candidate;
+  } catch (error) {
+    return fail(error);
+  }
+
+  let received = 0;
+  process.stdin.on('data', function (chunk) {
+    if (finished) return;
+    received += chunk.length;
+    if (received > size) return fail(refusal('length-mismatch'));
+    try {
+      let offset = 0;
+      while (offset < chunk.length) offset += fs.writeSync(tempFd, chunk, offset, chunk.length - offset);
+    } catch (error) {
+      fail(error);
+    }
+  });
+  process.stdin.on('end', function () {
+    if (finished) return;
+    if (received !== size) return fail(refusal('length-mismatch'));
+    try {
+      finish(place());
+    } catch (error) {
+      fail(error);
+    }
+  });
+  process.stdin.on('error', fail);
+  process.stdin.on('close', function () {
+    if (!finished) fail(refusal('length-mismatch'));
+  });
 }
 
 function run() {
-  if (mode === 'upload') return upload();
   const parts = rel.split('/').filter(Boolean);
   if (hasDotSegment(parts)) return { ok: false, code: 'bad-path' };
   const walked = walk(parts, mode === 'stat');
@@ -167,13 +345,17 @@ function run() {
   return { ok: true, entries: entries, truncated: truncated };
 }
 
-let result;
-try {
-  result = run();
-} catch (error) {
-  result = { ok: false, code: (error && errorCodes[error.code]) || 'io' };
+if (mode === 'write') {
+  writeFile();
+} else {
+  let result;
+  try {
+    result = run();
+  } catch (error) {
+    result = { ok: false, code: (error && errorCodes[error.code]) || 'io' };
+  }
+  report(result);
 }
-process.stdout.write(JSON.stringify(result) + '\n');
 `;
 
 export interface VolumeEntry {
@@ -224,6 +406,10 @@ const SCRIPT_ERRORS = new Map<string, readonly [number, string, string]>([
     'exists',
     [409, 'A file already exists at that path; pass overwrite=true to replace it', 'exists'],
   ],
+  [
+    'length-mismatch',
+    [400, 'The request body does not match its Content-Length', 'length-mismatch'],
+  ],
   ['io', [502, 'The helper could not read the path', 'helper-failed']],
 ]);
 const UNKNOWN_SCRIPT_ERROR = [502, 'The helper failed', 'helper-failed'] as const;
@@ -235,21 +421,26 @@ function scriptError(code: unknown): VolumeBrowserError {
 
 async function runScript(
   lease: HelperLease,
-  mode: 'list' | 'stat' | 'upload',
+  mode: 'list' | 'stat' | 'write',
   relative: string,
   extraArguments: string[] = [],
+  stdin?: Readable,
 ): Promise<Record<string, unknown>> {
-  const { stdout, stderr } = await execInHelper(lease, [
-    'node',
-    '-e',
-    HELPER_SCRIPT,
-    '--',
-    mode,
-    VOLUME_ROOT,
-    relative,
-    String(LIST_ENTRY_LIMIT),
-    ...extraArguments,
-  ]);
+  const { stdout, stderr } = await execInHelper(
+    lease,
+    [
+      'node',
+      '-e',
+      HELPER_SCRIPT,
+      '--',
+      mode,
+      VOLUME_ROOT,
+      relative,
+      String(LIST_ENTRY_LIMIT),
+      ...extraArguments,
+    ],
+    { stdin },
+  );
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout);
@@ -442,103 +633,36 @@ export interface VolumeUploadResult {
   inUse: boolean | null;
 }
 
-interface FileOwner {
-  uid: number;
-  gid: number;
-  mode: number;
-}
-
-function readOwner(value: unknown): FileOwner | undefined {
-  const owner = value as Partial<FileOwner> | undefined;
-  if (
-    !Number.isSafeInteger(owner?.uid) ||
-    !Number.isSafeInteger(owner?.gid) ||
-    !Number.isSafeInteger(owner?.mode)
-  ) {
-    return undefined;
-  }
-  return owner as FileOwner;
-}
-
-/**
- * Run the upload checks in the helper and work out who should own the file: the
- * file it replaces keeps its owner and permission bits, a new file takes the
- * owner of the directory it goes in with mode 0644.
- */
-async function checkUpload(
-  lease: HelperLease,
-  volumePath: VolumePath,
-  overwrite: boolean,
-): Promise<{ owner: FileOwner; exists: boolean }> {
-  const result = await runScript(lease, 'upload', volumePath.relative, [String(overwrite)]);
-  const exists = result.exists === true;
-  const source = exists ? readOwner(result.existing) : readOwner(result.parent);
-  if (!source) {
-    throw new VolumeBrowserError(
-      502,
-      'The helper did not report who owns the file',
-      'helper-failed',
-    );
-  }
-  return {
-    owner: exists ? source : { uid: source.uid, gid: source.gid, mode: UPLOAD_FILE_MODE },
-    exists,
-  };
-}
-
 async function writeUpload(
   lease: HelperLease,
   volumePath: VolumePath,
   body: Readable,
   options: VolumeUploadOptions,
 ): Promise<boolean> {
-  // Checked before anything is written.
-  await checkUpload(lease, volumePath, options.overwrite);
-
-  // Checked again as the write starts, so a path that turned into a symlink or
-  // a directory, or a file that appeared, while the first check ran is refused.
-  // Another container can still change the volume after this check: what that
-  // can reach is bounded, because the daemon extracts into the volume mount
-  // only (the helper's root filesystem is read-only, so a swapped link out of
-  // the volume is refused) and noOverwriteDirNonDir below stops a file from
-  // replacing a directory.
-  const { owner, exists } = await checkUpload(lease, volumePath, options.overwrite);
-
-  // The entry is a plain file name. A new file is owned like the directory it
-  // goes in, so a file uploaded into an app's data directory is readable and
-  // writable by that app; a replaced file keeps the owner and mode it had.
-  const archive = createUploadTar({ name: volumePath.name, size: options.size, ...owner }, body);
-  let sourceError: unknown;
-  const failed = new AbortController();
-  archive.once('error', (error) => {
-    sourceError = error;
-    failed.abort(error);
-  });
-  try {
-    await abortable(
-      lease.container.putArchive(archive, {
-        path: path.posix.dirname(volumePath.absolute),
-        noOverwriteDirNonDir: 'true',
-        abortSignal: AbortSignal.any([lease.signal, failed.signal]),
-      }),
-      lease.signal,
-    );
-  } catch (error) {
-    // A body that broke (the client left, the length was wrong) is the cause
-    // of the aborted request, not the abort itself.
-    throw sourceError ?? error;
-  } finally {
-    archive.destroy();
-  }
-  return exists;
+  assertUploadFilename(volumePath.name);
+  // The helper does the whole job in one exec: it pins the parent directory,
+  // checks the target and writes the file there, so the path is never resolved
+  // a second time after it was checked. It decides the owner as well: a new
+  // file is owned like the directory it goes in, so a file uploaded into an
+  // app's data directory is readable and writable by that app, and a replaced
+  // file keeps the owner and mode it had.
+  const result = await runScript(
+    lease,
+    'write',
+    volumePath.relative,
+    [String(options.overwrite), String(options.size)],
+    body,
+  );
+  return result.replaced === true;
 }
 
 /**
  * Write one file into a volume through a read-write helper container. The
- * helper checks the path first (see the helper script), then the bytes are
- * streamed to Docker as a one-entry tar, so the upload is never held in memory.
- * The new file is owned by the directory's owner with mode 0644. The caller
- * checks the size against its cap before calling.
+ * bytes stream into the helper's stdin and the helper script writes them (see
+ * it), so the upload is never held in memory and never goes through a path a
+ * workload sharing the volume could swap after the check. The new file is
+ * owned by the directory's owner with mode 0644. The caller checks the size
+ * against its cap before calling.
  * @param dockerApi - the watcher's Docker client
  * @param volume - the volume name
  * @param volumePath - the normalised path of the file to write
