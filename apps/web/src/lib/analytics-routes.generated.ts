@@ -559,6 +559,7 @@ const routes = [
   "/docs/v1.9/configuration/authentications",
   "/docs/v1.9/configuration/authentications/api-keys",
   "/docs/v1.9/configuration/authentications/basic",
+  "/docs/v1.9/configuration/authentications/ldap",
   "/docs/v1.9/configuration/authentications/oidc",
   "/docs/v1.9/configuration/authentications/roles",
   "/docs/v1.9/configuration/authentications/two-factor",
