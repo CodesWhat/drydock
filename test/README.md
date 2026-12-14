@@ -52,6 +52,7 @@ npm run load:stress
 - In CI, the workflow enables Buildx + GHA cache to speed repeated image builds.
 - CI uploads Artillery JSON reports as workflow artifacts and posts a short p95/p99/request-rate summary in the job summary.
 - The push CI load-test job performs an enforced regression check against the committed baseline at `test/load-test-baselines/ci.json`.
+- The CI and behavior profiles are defined once in `.github/workflows/load-test.yml`. CI Verify calls it on dispatch and on pushes to `main` or `release/**`; `.github/workflows/load-test-dev.yml` calls it every Wednesday at 05:00 UTC (and on dispatch) against the newest `dev/vX.Y` branch, resolved by `scripts/resolve-dev-line.sh`.
 - The behavior profile has an advisory regression check against `test/load-test-baselines/behavior.json`.
 - The stress profile runs in push CI as an advisory signal with summary, correctness, and artifact upload steps.
 - Regression gate is enforced with both drift and absolute thresholds: `p95 <= +20%` and `<= 1200ms`, `p99 <= +25%` and `<= 2500ms`, `request_rate >= -15%` and `>= 10 req/s`.

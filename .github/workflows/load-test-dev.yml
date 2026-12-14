@@ -1,0 +1,92 @@
+name: "Load Test (Dev Line)"
+run-name: >-
+  ${{
+    github.event_name == 'schedule' && 'Load Test — Weekly (dev line)' ||
+    format('Load Test — Manual by {0}', github.actor)
+  }}
+
+# Runs the CI Verify load-test profiles against the active dev/vX.Y line
+# without the 27-job CI Verify matrix. ci-verify.yml only runs them on push to
+# main/release, so a load regression on the dev line would otherwise surface
+# after the pre-cut sync to main.
+#
+# Scheduled workflows only fire from the default branch, so the dev line is
+# resolved at run time (scripts/resolve-dev-line.sh, same rule as
+# i18n-crowdin.yml) and handed to load-test.yml as the checkout ref. The
+# reusable workflow file itself comes from the commit that triggered this run
+# (main on a schedule), so the thresholds are main's. The scripts and committed
+# baselines under test/load-test-baselines/ come from the dev line.
+
+on:
+  schedule:
+    - cron: '0 5 * * 3'  # Wednesday 05:00 UTC, clear of ci-verify's Sunday 06:00 and Monday 06:30
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: >-
+          Branch to test. Must be main or dev/vX.Y. Leave blank to use the
+          highest dev/vX.Y on origin.
+        required: false
+        type: string
+        default: ''
+
+concurrency:
+  # One dev-line load test at a time. A manual dispatch queues behind the
+  # weekly run instead of cancelling it, because both write the same GHA
+  # build cache scope.
+  group: load-test-dev
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: "Resolve dev line"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      ref: ${{ steps.resolve.outputs.name }}
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/resolve-dev-line.sh
+
+      - name: Resolve the branch to load test
+        id: resolve
+        env:
+          # Untrusted dispatch input: reaches the shell only through the
+          # environment, and the script validates it before using it.
+          REQUESTED_REF: ${{ inputs.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash scripts/resolve-dev-line.sh
+
+  load-test-ci:
+    name: "Load Test: CI"
+    needs: [resolve]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/load-test.yml
+    with:
+      ref: ${{ needs.resolve.outputs.ref }}
+      profile: ci
+
+  load-test-behavior:
+    name: "Load Test: Behavior + Stress (Advisory)"
+    needs: [resolve]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/load-test.yml
+    with:
+      ref: ${{ needs.resolve.outputs.ref }}
+      profile: behavior

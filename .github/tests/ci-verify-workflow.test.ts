@@ -29,6 +29,7 @@ interface LefthookDefinition {
 }
 
 const workflowPath = fileURLToPath(new URL('../workflows/ci-verify.yml', import.meta.url));
+const loadTestWorkflowPath = fileURLToPath(new URL('../workflows/load-test.yml', import.meta.url));
 const lefthookPath = fileURLToPath(new URL('../../lefthook.yml', import.meta.url));
 const processorPath = fileURLToPath(new URL('../../test/load-test.processor.cjs', import.meta.url));
 const secretScanScriptPath = fileURLToPath(
@@ -39,6 +40,7 @@ const gitleaksIgnorePath = fileURLToPath(new URL('../../.gitleaksignore', import
 const workflowTestsCommand = 'npm run test:workflows';
 const loadWorkflow = loadWorkflowFrom.bind(undefined, workflowPath);
 const getWorkflowStep = getWorkflowStepFrom.bind(undefined, workflowPath);
+const getLoadTestStep = getWorkflowStepFrom.bind(undefined, loadTestWorkflowPath);
 
 function loadLefthook(): LefthookDefinition {
   return yaml.parse(readFileSync(lefthookPath, 'utf8')) as LefthookDefinition;
@@ -458,9 +460,12 @@ test('ci-verify keeps Cucumber browser-free and retries only dependency installa
   // separately release-gated Playwright workflow.
   expect(workflow.env?.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD).toBeUndefined();
 
-  for (const jobId of ['load-test-ci', 'load-test-behavior']) {
-    expect(workflow.jobs?.[jobId]?.env?.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD).toBe('1');
-    expect(getWorkflowStep(jobId, 'Install e2e dependencies')).toBeDefined();
+  // The load-test steps live in the reusable load-test.yml (jobs `ci` and
+  // `behavior`), which ci-verify's load-test-* jobs call.
+  const loadTestWorkflow = loadWorkflowFrom(loadTestWorkflowPath);
+  for (const jobId of ['ci', 'behavior']) {
+    expect(loadTestWorkflow.jobs?.[jobId]?.env?.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD).toBe('1');
+    expect(getLoadTestStep(jobId, 'Install e2e dependencies')).toBeDefined();
   }
 
   expect(workflow.jobs?.e2e?.env).toStrictEqual({
@@ -552,32 +557,85 @@ test('DAST auth steps mask derived basic auth credentials', () => {
   }
 });
 
-test('load-test workflow runs load profiles in parallel jobs', () => {
+test('load-test jobs keep their release-matrix triggers and call the reusable workflow', () => {
   const workflow = loadWorkflow();
   const releaseMatrixCondition =
     "github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')))";
 
+  // The same triggers as before the steps moved into load-test.yml: dispatch,
+  // or a push to main or release/**, and never a PR or the weekly schedule.
   expect(workflow.jobs?.['load-test-ci']).toMatchObject({
     name: 'Load Test: CI',
     if: releaseMatrixCondition,
     needs: ['build'],
-    'timeout-minutes': expect.any(Number),
+    permissions: { contents: 'read' },
+    uses: './.github/workflows/load-test.yml',
+    with: { profile: 'ci' },
   });
   expect(workflow.jobs?.['load-test-behavior']).toMatchObject({
     name: 'Load Test: Behavior + Stress (Advisory)',
     if: releaseMatrixCondition,
     needs: ['build'],
+    permissions: { contents: 'read' },
+    uses: './.github/workflows/load-test.yml',
+    with: { profile: 'behavior' },
+  });
+
+  // No ref: the reusable workflow checks out the commit that triggered CI Verify.
+  for (const jobId of ['load-test-ci', 'load-test-behavior']) {
+    expect(workflow.jobs?.[jobId]?.with).not.toHaveProperty('ref');
+    expect(workflow.jobs?.[jobId]?.if).not.toContain('schedule');
+    expect(workflow.jobs?.[jobId]?.if).not.toContain('pull_request');
+  }
+  expect(workflow.on).toHaveProperty('workflow_dispatch');
+  expect(workflow.on?.push).toMatchObject({ branches: ['main'] });
+
+  // The steps themselves moved to load-test.yml; none may linger here, or a
+  // second copy of the thresholds would drift from the reusable one.
+  for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
+    if (jobId.startsWith('load-test-')) {
+      expect(job.steps, jobId).toBeUndefined();
+    }
+  }
+});
+
+test('load-test.yml runs load profiles in parallel jobs', () => {
+  const loadTestWorkflow = loadWorkflowFrom(loadTestWorkflowPath);
+
+  expect(loadTestWorkflow.jobs?.ci).toMatchObject({
+    if: "${{ inputs.profile == 'ci' }}",
+    'timeout-minutes': expect.any(Number),
+  });
+  expect(loadTestWorkflow.jobs?.behavior).toMatchObject({
+    name: 'Behavior + Stress (Advisory)',
+    if: "${{ inputs.profile == 'behavior' }}",
     'timeout-minutes': expect.any(Number),
   });
 
-  for (const jobId of ['load-test-ci', 'load-test-behavior']) {
-    expect(workflow.jobs?.[jobId]?.['timeout-minutes']).toBeLessThanOrEqual(30);
+  for (const jobId of ['ci', 'behavior']) {
+    expect(loadTestWorkflow.jobs?.[jobId]?.['timeout-minutes']).toBeLessThanOrEqual(30);
   }
 
-  expect(getWorkflowStep('load-test-ci', 'Run Artillery behavior test')).toBeUndefined();
-  expect(getWorkflowStep('load-test-ci', 'Run Artillery stress test (advisory)')).toBeUndefined();
+  expect(getLoadTestStep('ci', 'Run Artillery behavior test')).toBeUndefined();
+  expect(getLoadTestStep('ci', 'Run Artillery stress test (advisory)')).toBeUndefined();
 
-  expect(getWorkflowStep('load-test-behavior', 'Run Artillery behavior test')).toMatchObject({
+  expect(getLoadTestStep('ci', 'Run Artillery load test')).toMatchObject({
+    id: 'run-load-test-ci',
+    env: {
+      ARTILLERY_ENV: 'ci',
+      DD_LOAD_TEST_ARTIFACT_DIR: 'artifacts/load-test/ci',
+    },
+  });
+  expect(
+    getLoadTestStep('ci', 'Regression check against committed baseline (ci, enforced)'),
+  ).toMatchObject({
+    env: {
+      DD_LOAD_TEST_REGRESSION_ENFORCE: 'true',
+      DD_LOAD_TEST_MAX_P95_INCREASE_PCT: '20',
+    },
+  });
+
+  expect(getLoadTestStep('behavior', 'Run Artillery behavior test')).toMatchObject({
     id: 'run-load-test-behavior',
     env: {
       ARTILLERY_FILE: './test/test-behavior.yml',
@@ -586,9 +644,7 @@ test('load-test workflow runs load profiles in parallel jobs', () => {
     },
   });
 
-  expect(
-    getWorkflowStep('load-test-behavior', 'Run Artillery stress test (advisory)'),
-  ).toMatchObject({
+  expect(getLoadTestStep('behavior', 'Run Artillery stress test (advisory)')).toMatchObject({
     id: 'run-load-test-stress',
     'continue-on-error': true,
     env: {
@@ -597,12 +653,12 @@ test('load-test workflow runs load profiles in parallel jobs', () => {
     },
   });
 
-  expect(
-    getWorkflowStep('load-test-behavior', 'Summarize load test metrics (stress)')?.run,
-  ).toContain('artifacts/load-test/stress');
+  expect(getLoadTestStep('behavior', 'Summarize load test metrics (stress)')?.run).toContain(
+    'artifacts/load-test/stress',
+  );
 
-  const behaviorBaselineStep = getWorkflowStep(
-    'load-test-behavior',
+  const behaviorBaselineStep = getLoadTestStep(
+    'behavior',
     'Resolve committed load test baseline (behavior)',
   );
   expect(behaviorBaselineStep).toMatchObject({
@@ -612,10 +668,7 @@ test('load-test workflow runs load profiles in parallel jobs', () => {
   expect(behaviorBaselineStep?.run).toContain('test/load-test-baselines/behavior.json');
 
   expect(
-    getWorkflowStep(
-      'load-test-behavior',
-      'Regression check against committed baseline (behavior, advisory)',
-    ),
+    getLoadTestStep('behavior', 'Regression check against committed baseline (behavior, advisory)'),
   ).toMatchObject({
     if: "${{ always() && steps.run-load-test-behavior.conclusion == 'success' }}",
     env: {
@@ -624,9 +677,7 @@ test('load-test workflow runs load profiles in parallel jobs', () => {
     },
   });
 
-  expect(
-    getWorkflowStep('load-test-behavior', 'Correctness check (stress, advisory)'),
-  ).toMatchObject({
+  expect(getLoadTestStep('behavior', 'Correctness check (stress, advisory)')).toMatchObject({
     if: 'always()',
     env: {
       DD_LOAD_TEST_CORRECTNESS_ENFORCE: 'false',
@@ -634,15 +685,13 @@ test('load-test workflow runs load profiles in parallel jobs', () => {
     },
   });
 
-  expect(getWorkflowStep('load-test-behavior', 'Upload load test artifact (stress)')).toMatchObject(
-    {
-      uses: expectedActionUse('actions/upload-artifact'),
-      with: {
-        path: 'artifacts/load-test/stress/*.json',
-        'if-no-files-found': 'warn',
-      },
+  expect(getLoadTestStep('behavior', 'Upload load test artifact (stress)')).toMatchObject({
+    uses: expectedActionUse('actions/upload-artifact'),
+    with: {
+      path: 'artifacts/load-test/stress/*.json',
+      'if-no-files-found': 'warn',
     },
-  );
+  });
 });
 
 test('load-test behavior profile has an advisory regression baseline', () => {

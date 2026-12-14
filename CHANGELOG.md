@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- A `Load Test (Dev Line)` CI workflow runs the CI and behavior load tests every Wednesday against the newest `dev/vX.Y` branch (or one you pick when dispatching it), so a load regression shows up before the sync to main instead of after. The load-test steps now live in a reusable `load-test.yml` that CI Verify calls too, with the same triggers as before. CI only, nothing in the shipped image changes.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security
