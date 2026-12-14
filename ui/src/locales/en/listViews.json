@@ -140,6 +140,7 @@
       "agent-key-changed": "Agent Key Changed",
       "volume-browse": "Volume Browsed",
       "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "Agent Enrollment Code Created",
       "agent-enroll-code-revoked": "Agent Enrollment Code Revoked",

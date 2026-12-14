@@ -88,6 +88,7 @@ export interface AuditEntry {
     | 'agent-key-changed'
     | 'volume-browse'
     | 'volume-download'
+    | 'volume-upload'
     | 'auth-denied'
     | 'request-failed';
   containerName: string;

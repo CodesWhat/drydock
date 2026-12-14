@@ -36,7 +36,7 @@ export const openApiDocument = {
     {
       name: 'Volumes',
       description:
-        'Read-only Docker volume browser: list and download through a helper container. Admin only, local watchers only.',
+        'Docker volume browser: list, download and upload one file through a helper container. Admin only, local watchers only.',
     },
     {
       name: 'Triggers',

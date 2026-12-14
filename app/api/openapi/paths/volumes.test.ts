@@ -36,4 +36,34 @@ describe('volumePaths', () => {
     ]);
     expect(Object.keys(download.responses)).toContain('413');
   });
+
+  test('documents the upload operation', () => {
+    const upload = volumePaths['/api/v1/volumes/{name}/files'].put;
+    expect(upload.operationId).toBe('uploadVolumeFile');
+    expect(upload.parameters.map((parameter) => parameter.name)).toStrictEqual([
+      'name',
+      'path',
+      'watcher',
+      'overwrite',
+    ]);
+    expect(upload.parameters[1]?.required).toBe(true);
+    expect(Object.keys(upload.requestBody.content)).toStrictEqual(['application/octet-stream']);
+    expect(Object.keys(upload.responses)).toStrictEqual([
+      '200',
+      '201',
+      '400',
+      '401',
+      '403',
+      '404',
+      '409',
+      '411',
+      '413',
+      '415',
+      '429',
+      '501',
+      '502',
+      '504',
+    ]);
+    expect(upload.responses[201].content['application/json'].schema.required).toContain('inUse');
+  });
 });

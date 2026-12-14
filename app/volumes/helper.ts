@@ -51,6 +51,10 @@ export interface HelperContainer {
   start(): Promise<unknown>;
   exec(options: Record<string, unknown>): Promise<HelperExec>;
   getArchive(options: { path: string }): Promise<Readable>;
+  putArchive(
+    file: Readable,
+    options: { path: string; noOverwriteDirNonDir?: string; abortSignal?: AbortSignal },
+  ): Promise<unknown>;
   remove(options: { force: boolean }): Promise<unknown>;
 }
 
@@ -136,11 +140,17 @@ export async function resolveHelperImage(dockerApi: HelperDockerApi): Promise<st
   return image;
 }
 
+/** What list and download get: read and traverse any owner's files, write nothing. */
+const READ_CAPABILITIES = ['DAC_READ_SEARCH'];
+/** What an upload adds so the write and the ownership of the new file are not refused. */
+const WRITE_CAPABILITIES = [...READ_CAPABILITIES, 'DAC_OVERRIDE', 'CHOWN'];
+
 function buildCreateOptions(
   image: string,
   volume: string,
   runId: string,
   lifetimeSeconds: number,
+  writable: boolean,
 ): Record<string, unknown> {
   return {
     Image: image,
@@ -163,16 +173,17 @@ function buildCreateOptions(
           Type: 'volume',
           Source: volume,
           Target: VOLUME_ROOT,
-          ReadOnly: true,
+          // Read-write for an upload only. Every other flag below is the same.
+          ReadOnly: !writable,
           VolumeOptions: { NoCopy: true },
         },
       ],
       ReadonlyRootfs: true,
       NetworkMode: 'none',
       CapDrop: ['ALL'],
-      // Read and traverse any owner's files. No write capability is added,
-      // and the volume is mounted read-only besides.
-      CapAdd: ['DAC_READ_SEARCH'],
+      // List and download read and traverse any owner's files and add no write
+      // capability, and the volume is mounted read-only besides.
+      CapAdd: writable ? WRITE_CAPABILITIES : READ_CAPABILITIES,
       SecurityOpt: ['no-new-privileges'],
       Memory: HELPER_MEMORY_BYTES,
       MemorySwap: HELPER_MEMORY_BYTES,
@@ -192,7 +203,8 @@ async function removeQuietly(container: HelperContainer): Promise<void> {
 }
 
 /**
- * Start a helper container with the volume mounted read-only at `/v`.
+ * Start a helper container with the volume mounted at `/v`, read-only unless
+ * `options.writable` asks for the read-write mount an upload needs.
  *
  * Everything is bounded by `timeoutMs`: creating the helper, every exec and
  * the archive stream all race the lease signal. The helper's own command
@@ -202,11 +214,13 @@ async function removeQuietly(container: HelperContainer): Promise<void> {
  * @param dockerApi - the watcher's Docker client
  * @param volume - the volume name, already confirmed to exist
  * @param timeoutMs - the hard limit for the whole request
+ * @param options - `writable` mounts the volume read-write and adds the write capabilities
  */
 export async function openHelper(
   dockerApi: HelperDockerApi,
   volume: string,
   timeoutMs: number,
+  options: { writable?: boolean } = {},
 ): Promise<HelperLease> {
   const runId = randomUUID();
   activeRuns.add(runId);
@@ -242,7 +256,9 @@ export async function openHelper(
     const image = await abortable(resolveHelperImage(dockerApi), controller.signal);
     const lifetimeSeconds = Math.ceil(timeoutMs / 1000) + HELPER_LIFETIME_MARGIN_SECONDS;
     creation = dockerApi
-      .createContainer(buildCreateOptions(image, volume, runId, lifetimeSeconds))
+      .createContainer(
+        buildCreateOptions(image, volume, runId, lifetimeSeconds, options.writable === true),
+      )
       .then((container) => {
         created = container;
         return container;

@@ -203,6 +203,7 @@ const EXPECTED_ROUTE_SCOPES = [
   'PUT /api/v1/config/:section → admin',
   'PUT /api/v1/group-policies/:id → admin',
   'PUT /api/v1/settings → admin',
+  'PUT /api/v1/volumes/:name/files → admin',
 ];
 
 // The router is built exactly once: several sub-routers register their routes

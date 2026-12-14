@@ -1,6 +1,11 @@
 import { Readable } from 'node:stream';
 import { VolumeBrowserError } from './errors.js';
-import { createByteLimit, extractSingleFile } from './tar.js';
+import {
+  assertUploadFilename,
+  createByteLimit,
+  createUploadTar,
+  extractSingleFile,
+} from './tar.js';
 
 const BLOCK = 512;
 
@@ -256,6 +261,200 @@ describe('extractSingleFile', () => {
     });
 
     await expect(extractSingleFile(source)).rejects.toThrow('socket reset');
+  });
+});
+
+function field(block: Buffer, start: number, end: number): string {
+  return (block.toString('latin1', start, end).split('\0')[0] as string).trim();
+}
+
+function checksumOk(block: Buffer): boolean {
+  const copy = Buffer.from(block);
+  copy.fill(0x20, 148, 156);
+  const sum = copy.reduce((total, byte) => total + byte, 0);
+  return Number.parseInt(field(block, 148, 154), 8) === sum;
+}
+
+function bodyOf(parts: Buffer[]): Readable {
+  return Readable.from(parts, { objectMode: false });
+}
+
+const uploadEntry = { name: 'notes.txt', size: 5, uid: 1000, gid: 1001, mode: 0o644, mtime: 1700 };
+
+describe('assertUploadFilename', () => {
+  test('accepts plain names, including a 255 byte one', () => {
+    expect(() => assertUploadFilename('notes.txt')).not.toThrow();
+    expect(() => assertUploadFilename('.env')).not.toThrow();
+    expect(() => assertUploadFilename('é'.repeat(127))).not.toThrow();
+    expect(() => assertUploadFilename('a'.repeat(255))).not.toThrow();
+  });
+
+  test.each([
+    ['empty', ''],
+    ['a dot', '.'],
+    ['dot dot', '..'],
+    ['a slash', 'a/b'],
+    ['a NUL', 'a\0b'],
+    ['more than 255 bytes', 'a'.repeat(256)],
+    ['more than 255 bytes of multibyte text', 'é'.repeat(128)],
+  ])('refuses %s', (_label, name) => {
+    try {
+      assertUploadFilename(name);
+    } catch (error) {
+      expect(error).toBeInstanceOf(VolumeBrowserError);
+      expect(error).toMatchObject({ status: 400, reason: 'invalid-filename' });
+      return;
+    }
+    throw new Error('expected a rejection');
+  });
+});
+
+describe('createUploadTar', () => {
+  test('writes one ustar entry with the name, size, owner and mode, a valid checksum and the end blocks', async () => {
+    const archive = await readAll(
+      createUploadTar(uploadEntry, bodyOf([Buffer.from('hel'), Buffer.from('lo')])),
+    );
+
+    expect(archive.length).toBe(BLOCK * 4);
+    const head = archive.subarray(0, BLOCK);
+    expect(field(head, 0, 100)).toBe('notes.txt');
+    expect(field(head, 100, 108)).toBe('0000644');
+    expect(Number.parseInt(field(head, 108, 116), 8)).toBe(1000);
+    expect(Number.parseInt(field(head, 116, 124), 8)).toBe(1001);
+    expect(Number.parseInt(field(head, 124, 136), 8)).toBe(5);
+    expect(Number.parseInt(field(head, 136, 148), 8)).toBe(1700);
+    expect(String.fromCharCode(head[156] as number)).toBe('0');
+    expect(field(head, 257, 263)).toBe('ustar');
+    expect(field(head, 263, 265)).toBe('00');
+    expect(checksumOk(head)).toBe(true);
+    expect(archive.subarray(BLOCK, BLOCK + 5).toString()).toBe('hello');
+    expect(archive.subarray(BLOCK + 5).every((byte) => byte === 0)).toBe(true);
+  });
+
+  test('round-trips through the single-file reader', async () => {
+    const content = Buffer.from('x'.repeat(1300));
+    const archive = createUploadTar({ ...uploadEntry, size: content.length }, bodyOf([content]));
+
+    const result = await extractSingleFile(archive);
+
+    expect(result.size).toBe(1300);
+    expect(await readAll(result.body)).toStrictEqual(content);
+  });
+
+  test('stamps the current time when no mtime is given', async () => {
+    const before = Math.floor(Date.now() / 1000);
+    const { mtime: _mtime, ...entryWithoutTime } = uploadEntry;
+
+    const archive = await readAll(
+      createUploadTar(entryWithoutTime, bodyOf([Buffer.from('hello')])),
+    );
+
+    expect(Number.parseInt(field(archive, 136, 148), 8)).toBeGreaterThanOrEqual(before);
+  });
+
+  test('writes an empty file as a header and the end blocks', async () => {
+    const archive = await readAll(createUploadTar({ ...uploadEntry, size: 0 }, bodyOf([])));
+
+    expect(archive.length).toBe(BLOCK * 3);
+    expect(Number.parseInt(field(archive, 124, 136), 8)).toBe(0);
+  });
+
+  test('puts a name longer than 100 bytes in a PAX header and keeps the checksums valid', async () => {
+    const name = `${'long-name-'.repeat(15)}é.txt`;
+    expect(Buffer.byteLength(name)).toBeGreaterThan(100);
+
+    const archive = await readAll(
+      createUploadTar({ ...uploadEntry, name }, bodyOf([Buffer.from('hello')])),
+    );
+
+    const pax = archive.subarray(0, BLOCK);
+    expect(String.fromCharCode(pax[156] as number)).toBe('x');
+    expect(field(pax, 0, 100)).toBe('PaxHeaders.0');
+    expect(checksumOk(pax)).toBe(true);
+    const paxSize = Number.parseInt(field(pax, 124, 136), 8);
+    const records = archive.subarray(BLOCK, BLOCK + paxSize).toString('utf8');
+    expect(records.endsWith(` path=${name}\n`)).toBe(true);
+    // The length prefix counts its own digits.
+    expect(Buffer.byteLength(records)).toBe(Number.parseInt(records, 10));
+
+    const file = archive.subarray(BLOCK * 2, BLOCK * 3);
+    expect(String.fromCharCode(file[156] as number)).toBe('0');
+    expect(field(file, 0, 100)).toBe(Buffer.from(name).subarray(0, 100).toString('latin1'));
+    expect(checksumOk(file)).toBe(true);
+    expect(archive.subarray(BLOCK * 3, BLOCK * 3 + 5).toString()).toBe('hello');
+  });
+
+  test('keeps a PAX name that is exactly 101 bytes readable by the single-file reader', async () => {
+    const name = 'n'.repeat(101);
+
+    const result = await extractSingleFile(
+      createUploadTar({ ...uploadEntry, name }, bodyOf([Buffer.from('hello')])),
+    );
+
+    expect(await readAll(result.body)).toStrictEqual(Buffer.from('hello'));
+  });
+
+  test('carries numbers that do not fit an octal field in PAX records', async () => {
+    const size = 8 ** 11;
+    const uid = 8 ** 7 + 5;
+    // Only the headers are read; the body never produces the 8 GiB it declares.
+    async function* body() {
+      yield Buffer.alloc(1);
+      await new Promise(() => undefined);
+    }
+    const stream = createUploadTar({ ...uploadEntry, size, uid }, body());
+    const first = (await stream[Symbol.asyncIterator]().next()).value as Buffer;
+    stream.destroy();
+
+    const pax = first.subarray(0, BLOCK);
+    expect(String.fromCharCode(pax[156] as number)).toBe('x');
+    const paxSize = Number.parseInt(field(pax, 124, 136), 8);
+    const records = first.subarray(BLOCK, BLOCK + paxSize).toString('utf8');
+    expect(records).toContain(` uid=${uid}\n`);
+    expect(records).toContain(` size=${size}\n`);
+    expect(records).not.toContain('gid=');
+    const file = first.subarray(BLOCK * 2, BLOCK * 3);
+    expect(field(file, 124, 136)).toBe('00000000000');
+    expect(field(file, 108, 116)).toBe('0000000');
+    expect(checksumOk(file)).toBe(true);
+  });
+
+  test('refuses a bad name or size before reading the body', () => {
+    const body = bodyOf([]);
+
+    expect(() => createUploadTar({ ...uploadEntry, name: '../x' }, body)).toThrow(
+      VolumeBrowserError,
+    );
+    expect(() => createUploadTar({ ...uploadEntry, size: -1 }, body)).toThrow(VolumeBrowserError);
+    expect(() => createUploadTar({ ...uploadEntry, size: 1.5 }, body)).toThrow(VolumeBrowserError);
+  });
+
+  test('fails the stream when the body is longer than its size', async () => {
+    const archive = createUploadTar(uploadEntry, bodyOf([Buffer.from('hello world')]));
+
+    await expect(readAll(archive)).rejects.toMatchObject({
+      status: 400,
+      reason: 'length-mismatch',
+    });
+  });
+
+  test('fails the stream when the body is shorter than its size', async () => {
+    const archive = createUploadTar(uploadEntry, bodyOf([Buffer.from('hi')]));
+
+    await expect(readAll(archive)).rejects.toMatchObject({
+      status: 400,
+      reason: 'length-mismatch',
+    });
+  });
+
+  test('fails the stream when the body fails', async () => {
+    const broken = new Readable({
+      read() {
+        this.destroy(new Error('client went away'));
+      },
+    });
+
+    await expect(readAll(createUploadTar(uploadEntry, broken))).rejects.toThrow('client went away');
   });
 });
 

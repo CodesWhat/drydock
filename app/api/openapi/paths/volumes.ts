@@ -29,6 +29,25 @@ const volumeWatcherQueryParam = {
 const AGENT_UNSUPPORTED_MESSAGE =
   'The watcher is hosted by an agent (volume browsing supports local watchers only), or Drydock is not running in a container on the watcher host so there is no image for the helper to reuse';
 
+const volumeUploadResultSchema = {
+  type: 'object',
+  properties: {
+    volume: { type: 'string' },
+    watcher: { type: 'string' },
+    path: { type: 'string' },
+    size: { type: 'integer', description: 'Bytes written' },
+    overwrite: { type: 'boolean' },
+    replaced: { type: 'boolean', description: 'An existing file was replaced' },
+    inUse: {
+      type: ['boolean', 'null'],
+      description:
+        'Whether a running container mounts the volume; null when the daemon could not say. Display only: the upload is not blocked.',
+    },
+  },
+  required: ['volume', 'watcher', 'path', 'size', 'overwrite', 'replaced', 'inUse'],
+  additionalProperties: false,
+} as const;
+
 const attachmentHeaders = {
   'Content-Disposition': {
     description: 'attachment, with an ASCII fallback filename and an RFC 5987 filename*',
@@ -93,6 +112,57 @@ export const volumePaths = {
         501: errorResponse(AGENT_UNSUPPORTED_MESSAGE),
         502: errorResponse('The helper container failed or returned an unusable result'),
         504: errorResponse('The request timed out'),
+      },
+    },
+    put: {
+      tags: ['Volumes'],
+      summary: 'Upload one file into a Docker volume',
+      description:
+        'The body is the raw bytes of one file (application/octet-stream) and path is the full path of the file to write, e.g. /sub/dir/notes.txt. Content-Length is required: the upload is streamed to a short-lived helper container with the volume mounted read-write, never buffered. The parent directory must exist, no component of the path may be a symlink, and the target must not be a directory or a special file. An existing file is a 409 unless overwrite=true. The new file gets the owner of its parent directory and mode 0644. Directory and archive uploads are not supported. The upload size cap is DD_VOLUME_BROWSER_MAX_UPLOAD_BYTES (default 512 MiB). Admin only (the admin scope for API keys). Audited as volume-upload. inUse reports whether a running container mounts the volume so a client can warn; the upload is not blocked.',
+      operationId: 'uploadVolumeFile',
+      parameters: [
+        volumeNamePathParam,
+        {
+          name: 'path',
+          in: 'query',
+          required: true,
+          description:
+            'Full path of the file to write inside the volume, e.g. /sub/dir/notes.txt. The last segment is the file name: at most 255 bytes, no NUL. .. segments and NUL bytes are rejected.',
+          schema: { type: 'string', maxLength: 4096 },
+        },
+        volumeWatcherQueryParam,
+        {
+          name: 'overwrite',
+          in: 'query',
+          required: false,
+          description:
+            'true replaces an existing regular file; false (default) answers 409 instead',
+          schema: { type: 'string', enum: ['true', 'false'], default: 'false' },
+        },
+      ],
+      requestBody: {
+        required: true,
+        content: {
+          'application/octet-stream': { schema: { type: 'string', format: 'binary' } },
+        },
+      },
+      responses: {
+        200: jsonResponse('An existing file was replaced', volumeUploadResultSchema),
+        201: jsonResponse('A new file was written', volumeUploadResultSchema),
+        400: errorResponse(
+          'Invalid volume name, path, file name, overwrite, watcher or Content-Length, a path through a symlink, a directory or special file as the target, or a body that does not match its Content-Length',
+        ),
+        401: errorResponse('Authentication required'),
+        403: errorResponse('Admin role or scope required, or the helper may not write the path'),
+        404: errorResponse('Volume, watcher or parent directory not found'),
+        409: errorResponse('A file already exists at the path and overwrite is not true'),
+        411: errorResponse('Content-Length is missing'),
+        413: errorResponse('The file is larger than the upload size cap'),
+        415: errorResponse('Content-Type is not application/octet-stream'),
+        429: errorResponse('Rate limit exceeded'),
+        501: errorResponse(AGENT_UNSUPPORTED_MESSAGE),
+        502: errorResponse('The helper container failed or returned an unusable result'),
+        504: errorResponse('The upload timed out'),
       },
     },
   },

@@ -184,6 +184,197 @@ export async function extractSingleFile(
   }
 }
 
+const USTAR_NAME_BYTES = 100;
+const MAX_FILENAME_BYTES = 255;
+const PAX_HEADER_NAME = 'PaxHeaders.0';
+
+export interface UploadTarEntry {
+  /** A plain file name: no slash, no NUL, not `.` or `..`, at most 255 bytes. */
+  name: string;
+  /** The exact byte length of the body. */
+  size: number;
+  uid: number;
+  gid: number;
+  mode: number;
+  /** Seconds since the epoch; defaults to now. */
+  mtime?: number;
+}
+
+/**
+ * Refuse a file name that could place the entry anywhere but directly in the
+ * directory it is extracted into.
+ * @param name - the last segment of the upload path
+ */
+export function assertUploadFilename(name: string): void {
+  if (
+    name === '' ||
+    name === '.' ||
+    name === '..' ||
+    name.includes('/') ||
+    name.includes('\0') ||
+    Buffer.byteLength(name, 'utf8') > MAX_FILENAME_BYTES
+  ) {
+    throw archiveError(
+      400,
+      'The file name must be a plain name of at most 255 bytes, with no slash or NUL',
+      'invalid-filename',
+    );
+  }
+}
+
+/**
+ * One PAX record: `<length> <key>=<value>\n`, where the length counts its own
+ * digits.
+ */
+function paxRecord(key: string, value: string): Buffer {
+  const rest = Buffer.from(` ${key}=${value}\n`, 'utf8');
+  let length = rest.length + 1;
+  for (;;) {
+    const next = rest.length + String(length).length;
+    if (next === length) {
+      break;
+    }
+    length = next;
+  }
+  return Buffer.concat([Buffer.from(String(length), 'ascii'), rest]);
+}
+
+/**
+ * Write `value` as a NUL-terminated octal field. A value the field cannot hold
+ * is zeroed and returned as a PAX record to carry the real number instead.
+ */
+function writeNumeric(
+  header: Buffer,
+  offset: number,
+  width: number,
+  value: number,
+  key: string,
+  records: Buffer[],
+): void {
+  const digits = value.toString(8);
+  if (digits.length > width - 1) {
+    records.push(paxRecord(key, String(value)));
+    header.write(`${'0'.repeat(width - 1)}\0`, offset, 'ascii');
+    return;
+  }
+  header.write(`${digits.padStart(width - 1, '0')}\0`, offset, 'ascii');
+}
+
+interface BlockFields {
+  typeflag: string;
+  name: Buffer;
+  size: number;
+  mode: number;
+  uid: number;
+  gid: number;
+  mtime: number;
+}
+
+/** One ustar header block. Numbers too large for their field are pushed to `records`. */
+function buildBlock(fields: BlockFields, records: Buffer[]): Buffer {
+  const header = Buffer.alloc(BLOCK_SIZE);
+  fields.name.copy(header, 0, 0, Math.min(fields.name.length, USTAR_NAME_BYTES));
+  writeNumeric(header, 100, 8, fields.mode, 'mode', records);
+  writeNumeric(header, 108, 8, fields.uid, 'uid', records);
+  writeNumeric(header, 116, 8, fields.gid, 'gid', records);
+  writeNumeric(header, 124, 12, fields.size, 'size', records);
+  writeNumeric(header, 136, 12, fields.mtime, 'mtime', records);
+  header.fill(0x20, 148, 156);
+  header.write(fields.typeflag, TYPEFLAG_OFFSET, 'ascii');
+  header.write('ustar\0', 257, 'ascii');
+  header.write('00', 263, 'ascii');
+  const checksum = header.reduce((sum, byte) => sum + byte, 0);
+  header.write(`${checksum.toString(8).padStart(6, '0')}\0 `, 148, 'ascii');
+  return header;
+}
+
+/**
+ * The header blocks of a one-entry ustar archive, preceded by a PAX extended
+ * header when the name is longer than the ustar field holds (100 bytes) or a
+ * number does not fit its octal field.
+ */
+function buildUploadHeaders(entry: UploadTarEntry): Buffer {
+  const name = Buffer.from(entry.name, 'utf8');
+  const records: Buffer[] = [];
+  if (name.length > USTAR_NAME_BYTES) {
+    records.push(paxRecord('path', entry.name));
+  }
+  const fileHeader = buildBlock(
+    {
+      typeflag: '0',
+      name,
+      size: entry.size,
+      mode: entry.mode,
+      uid: entry.uid,
+      gid: entry.gid,
+      mtime: entry.mtime ?? Math.floor(Date.now() / 1000),
+    },
+    records,
+  );
+  if (records.length === 0) {
+    return fileHeader;
+  }
+  const data = Buffer.concat(records);
+  const paxHeader = buildBlock(
+    {
+      typeflag: 'x',
+      name: Buffer.from(PAX_HEADER_NAME, 'ascii'),
+      size: data.length,
+      mode: 0o644,
+      uid: 0,
+      gid: 0,
+      mtime: 0,
+    },
+    [],
+  );
+  return Buffer.concat([
+    paxHeader,
+    data,
+    Buffer.alloc(paddedLength(data.length) - data.length),
+    fileHeader,
+  ]);
+}
+
+function lengthMismatch(): VolumeBrowserError {
+  return archiveError(400, 'The request body does not match its Content-Length', 'length-mismatch');
+}
+
+/**
+ * Wrap a body in a one-entry ustar archive as a stream, so Docker's archive
+ * upload can take it without the file ever being held in memory. A tar entry
+ * needs its size up front, so `entry.size` must be the body's exact length: a
+ * body that is longer or shorter fails the stream instead of producing a
+ * malformed archive.
+ * @param entry - the one file in the archive
+ * @param body - the file's bytes; destroyed with the archive stream
+ */
+export function createUploadTar(entry: UploadTarEntry, body: AsyncIterable<unknown>): Readable {
+  assertUploadFilename(entry.name);
+  if (!Number.isSafeInteger(entry.size) || entry.size < 0) {
+    throw archiveError(400, 'The file size is not valid', 'invalid-size');
+  }
+  const headers = buildUploadHeaders(entry);
+  return Readable.from(
+    (async function* () {
+      yield headers;
+      let seen = 0;
+      for await (const chunk of body) {
+        seen += (chunk as Buffer).length;
+        if (seen > entry.size) {
+          throw lengthMismatch();
+        }
+        yield chunk as Buffer;
+      }
+      if (seen !== entry.size) {
+        throw lengthMismatch();
+      }
+      // Pad the last block, then two zero blocks end the archive.
+      yield Buffer.alloc(paddedLength(entry.size) - entry.size + BLOCK_SIZE * 2);
+    })(),
+    { objectMode: false },
+  );
+}
+
 /** Fails the stream with a 413 once more than `maxBytes` have passed through. */
 export function createByteLimit(maxBytes: number): Transform {
   let seen = 0;

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { Readable, Transform } from 'node:stream';
 import { toPositiveInteger } from '../util/parse.js';
 import { VolumeBrowserError } from './errors.js';
@@ -11,19 +12,31 @@ import {
   openHelper,
 } from './helper.js';
 import { VOLUME_ROOT, type VolumePath } from './path.js';
-import { createByteLimit, extractSingleFile } from './tar.js';
+import { createByteLimit, createUploadTar, extractSingleFile } from './tar.js';
 
 /** The most entries one listing returns; past it the response says `truncated`. */
 export const LIST_ENTRY_LIMIT = 1000;
 const LIST_TIMEOUT_MS = 30_000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+const UPLOAD_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+const DEFAULT_MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
+/** What a new file gets, so an upload never leaves a root-owned executable in an app volume. */
+const UPLOAD_FILE_MODE = 0o644;
 
 /** The download size cap in bytes, `DD_VOLUME_BROWSER_MAX_DOWNLOAD_BYTES` or 512 MiB. */
 export function getMaxDownloadBytes(): number {
   return toPositiveInteger(
     process.env.DD_VOLUME_BROWSER_MAX_DOWNLOAD_BYTES,
     DEFAULT_MAX_DOWNLOAD_BYTES,
+  );
+}
+
+/** The upload size cap in bytes, `DD_VOLUME_BROWSER_MAX_UPLOAD_BYTES` or 512 MiB. */
+export function getMaxUploadBytes(): number {
+  return toPositiveInteger(
+    process.env.DD_VOLUME_BROWSER_MAX_UPLOAD_BYTES,
+    DEFAULT_MAX_UPLOAD_BYTES,
   );
 }
 
@@ -37,13 +50,15 @@ export function getMaxDownloadBytes(): number {
  * the path is refused (`list`) or reported as the entry itself (`stat`, last
  * component only). Symlinks are described by their target string and never
  * followed; following one would resolve inside the helper's own filesystem.
- * It always exits 0 and prints one JSON line, `{ok:true,...}` or
- * `{ok:false,code}`.
+ * `upload` checks a file path before a write: every directory above it is a
+ * real directory, the target is absent or a regular file (and `overwrite` is
+ * `true` if it exists), and it reports the parent's owner and mode. It always
+ * exits 0 and prints one JSON line, `{ok:true,...}` or `{ok:false,code}`.
  */
 export const HELPER_SCRIPT = String.raw`
 const fs = require('node:fs');
 const path = require('node:path');
-const [mode, root, rel, limitText] = process.argv.slice(1);
+const [mode, root, rel, limitText, overwriteText] = process.argv.slice(1);
 const limit = Number(limitText);
 const errorCodes = { ENOENT: 'not-found', ENOTDIR: 'not-a-directory', EACCES: 'permission-denied', EPERM: 'permission-denied' };
 
@@ -73,20 +88,53 @@ function describe(name, full, stats) {
   return entry;
 }
 
-function run() {
-  const parts = rel.split('/').filter(Boolean);
-  if (parts.some(function (part) { return part === '.' || part === '..'; })) {
-    return { ok: false, code: 'bad-path' };
-  }
+function hasDotSegment(parts) {
+  return parts.some(function (part) { return part === '.' || part === '..'; });
+}
+
+function walk(parts, allowLinkAtEnd) {
   let current = root;
   let stats = fs.lstatSync(root);
   for (let index = 0; index < parts.length; index += 1) {
-    if (!stats.isDirectory()) return { ok: false, code: 'not-a-directory' };
+    if (!stats.isDirectory()) return { code: 'not-a-directory' };
     current = path.join(current, parts[index]);
     stats = fs.lstatSync(current);
     const last = index === parts.length - 1;
-    if (stats.isSymbolicLink() && !(mode === 'stat' && last)) return { ok: false, code: 'symlink' };
+    if (stats.isSymbolicLink() && !(allowLinkAtEnd && last)) return { code: 'symlink' };
   }
+  return { current: current, stats: stats };
+}
+
+function upload() {
+  const parts = rel.split('/').filter(Boolean);
+  if (parts.length === 0 || hasDotSegment(parts)) return { ok: false, code: 'bad-path' };
+  const name = parts.pop();
+  const walked = walk(parts, false);
+  if (walked.code) return { ok: false, code: walked.code };
+  if (!walked.stats.isDirectory()) return { ok: false, code: 'not-a-directory' };
+  const parent = { uid: walked.stats.uid, gid: walked.stats.gid, mode: walked.stats.mode & 0o7777 };
+  let target;
+  try {
+    target = fs.lstatSync(path.join(walked.current, name));
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return { ok: true, parent: parent, exists: false };
+    throw error;
+  }
+  if (target.isSymbolicLink()) return { ok: false, code: 'symlink' };
+  if (target.isDirectory()) return { ok: false, code: 'is-directory' };
+  if (!target.isFile()) return { ok: false, code: 'special-file' };
+  if (overwriteText !== 'true') return { ok: false, code: 'exists' };
+  return { ok: true, parent: parent, exists: true };
+}
+
+function run() {
+  if (mode === 'upload') return upload();
+  const parts = rel.split('/').filter(Boolean);
+  if (hasDotSegment(parts)) return { ok: false, code: 'bad-path' };
+  const walked = walk(parts, mode === 'stat');
+  if (walked.code) return { ok: false, code: walked.code };
+  const current = walked.current;
+  const stats = walked.stats;
   if (mode === 'stat') {
     return { ok: true, entry: describe(parts.length ? parts[parts.length - 1] : '/', current, stats) };
   }
@@ -161,6 +209,15 @@ const SCRIPT_ERRORS = new Map<string, readonly [number, string, string]>([
   ],
   ['bad-path', [400, 'The path is not valid', 'invalid-path']],
   ['permission-denied', [403, 'The helper is not allowed to read this path', 'permission-denied']],
+  [
+    'is-directory',
+    [400, 'The target is a directory; an upload only writes a regular file', 'not-a-file'],
+  ],
+  ['special-file', [400, 'The target is a device, socket or fifo', 'unsupported-type']],
+  [
+    'exists',
+    [409, 'A file already exists at that path; pass overwrite=true to replace it', 'exists'],
+  ],
   ['io', [502, 'The helper could not read the path', 'helper-failed']],
 ]);
 const UNKNOWN_SCRIPT_ERROR = [502, 'The helper failed', 'helper-failed'] as const;
@@ -172,8 +229,9 @@ function scriptError(code: unknown): VolumeBrowserError {
 
 async function runScript(
   lease: HelperLease,
-  mode: 'list' | 'stat',
+  mode: 'list' | 'stat' | 'upload',
   relative: string,
+  extraArguments: string[] = [],
 ): Promise<Record<string, unknown>> {
   const { stdout, stderr } = await execInHelper(lease, [
     'node',
@@ -184,6 +242,7 @@ async function runScript(
     VOLUME_ROOT,
     relative,
     String(LIST_ENTRY_LIMIT),
+    ...extraArguments,
   ]);
   let parsed: unknown;
   try {
@@ -361,4 +420,126 @@ export async function openVolumeDownload(
     await lease.release();
     throw error;
   }
+}
+
+export interface VolumeUploadOptions {
+  /** Replace a file that is already there; without it an existing file is a 409. */
+  overwrite: boolean;
+  /** The exact byte length of the body, from its Content-Length. */
+  size: number;
+}
+
+export interface VolumeUploadResult {
+  /** An existing file was replaced. */
+  replaced: boolean;
+  /** Whether a running container mounts the volume; null when the daemon could not say. */
+  inUse: boolean | null;
+}
+
+interface ParentOwner {
+  uid: number;
+  gid: number;
+}
+
+/** Run the upload checks in the helper and return who owns the directory the file goes in. */
+async function checkUpload(
+  lease: HelperLease,
+  volumePath: VolumePath,
+  overwrite: boolean,
+): Promise<{ parent: ParentOwner; exists: boolean }> {
+  const result = await runScript(lease, 'upload', volumePath.relative, [String(overwrite)]);
+  const parent = result.parent as Partial<ParentOwner> | undefined;
+  if (!Number.isSafeInteger(parent?.uid) || !Number.isSafeInteger(parent?.gid)) {
+    throw new VolumeBrowserError(
+      502,
+      'The helper did not report who owns the directory',
+      'helper-failed',
+    );
+  }
+  return { parent: parent as ParentOwner, exists: result.exists === true };
+}
+
+async function writeUpload(
+  lease: HelperLease,
+  volumePath: VolumePath,
+  body: Readable,
+  options: VolumeUploadOptions,
+): Promise<boolean> {
+  // Checked before anything is written.
+  await checkUpload(lease, volumePath, options.overwrite);
+
+  // Checked again as the write starts, so a path that turned into a symlink or
+  // a directory, or a file that appeared, while the first check ran is refused.
+  // Another container can still change the volume after this check: what that
+  // can reach is bounded, because the daemon extracts into the volume mount
+  // only (the helper's root filesystem is read-only, so a swapped link out of
+  // the volume is refused) and noOverwriteDirNonDir below stops a file from
+  // replacing a directory.
+  const { parent, exists } = await checkUpload(lease, volumePath, options.overwrite);
+
+  // The entry is a plain file name, owned like the directory it goes in, so a
+  // file uploaded into an app's data directory is readable and writable by that app.
+  const archive = createUploadTar(
+    {
+      name: volumePath.name,
+      size: options.size,
+      uid: parent.uid,
+      gid: parent.gid,
+      mode: UPLOAD_FILE_MODE,
+    },
+    body,
+  );
+  let sourceError: unknown;
+  const failed = new AbortController();
+  archive.once('error', (error) => {
+    sourceError = error;
+    failed.abort(error);
+  });
+  try {
+    await abortable(
+      lease.container.putArchive(archive, {
+        path: path.posix.dirname(volumePath.absolute),
+        noOverwriteDirNonDir: 'true',
+        abortSignal: AbortSignal.any([lease.signal, failed.signal]),
+      }),
+      lease.signal,
+    );
+  } catch (error) {
+    // A body that broke (the client left, the length was wrong) is the cause
+    // of the aborted request, not the abort itself.
+    throw sourceError ?? error;
+  } finally {
+    archive.destroy();
+  }
+  return exists;
+}
+
+/**
+ * Write one file into a volume through a read-write helper container. The
+ * helper checks the path first (see the helper script), then the bytes are
+ * streamed to Docker as a one-entry tar, so the upload is never held in memory.
+ * The new file is owned by the directory's owner with mode 0644. The caller
+ * checks the size against its cap before calling.
+ * @param dockerApi - the watcher's Docker client
+ * @param volume - the volume name
+ * @param volumePath - the normalised path of the file to write
+ * @param body - the file's bytes
+ * @param options - `size` is the body's exact length; `overwrite` allows replacing a file
+ */
+export async function uploadVolumeFile(
+  dockerApi: HelperDockerApi,
+  volume: string,
+  volumePath: VolumePath,
+  body: Readable,
+  options: VolumeUploadOptions,
+): Promise<VolumeUploadResult> {
+  await assertVolumeExists(dockerApi, volume);
+  const lease = await openHelper(dockerApi, volume, UPLOAD_TIMEOUT_MS, { writable: true });
+  let replaced: boolean;
+  try {
+    replaced = await writeUpload(lease, volumePath, body, options);
+  } finally {
+    await lease.release();
+  }
+  return { replaced, inUse: await isVolumeInUse(dockerApi, volume) };
 }

@@ -9,13 +9,16 @@ import * as registry from '../registry/index.js';
 import { getErrorMessage } from '../util/error.js';
 import {
   getMaxDownloadBytes,
+  getMaxUploadBytes,
   listVolumeFiles,
   openVolumeDownload,
+  uploadVolumeFile,
   type VolumeDownload,
 } from '../volumes/browser.js';
 import { VolumeBrowserError } from '../volumes/errors.js';
 import type { HelperDockerApi } from '../volumes/helper.js';
 import { normalizeVolumePath } from '../volumes/path.js';
+import { assertUploadFilename } from '../volumes/tar.js';
 import { recordAuditEvent } from './audit-events.js';
 import { sendErrorResponse } from './error-response.js';
 import {
@@ -227,8 +230,94 @@ async function downloadFiles(req: Request, res: Response): Promise<void> {
   }
 }
 
+function readOverwrite(value: unknown): boolean {
+  const text = singleQueryValue(value, 'overwrite');
+  if (text !== undefined && text !== 'true' && text !== 'false') {
+    throw badRequest('overwrite must be "true" or "false"', 'invalid-query');
+  }
+  return text === 'true';
+}
+
+function readContentType(req: Request): void {
+  const mediaType = String(req.headers['content-type'] ?? '')
+    .split(';')[0]
+    ?.trim()
+    .toLowerCase();
+  if (mediaType !== 'application/octet-stream') {
+    throw new VolumeBrowserError(
+      415,
+      'Content-Type must be application/octet-stream',
+      'unsupported-media-type',
+    );
+  }
+}
+
+/** The body size from Content-Length; the tar entry needs it before the first byte is sent. */
+function readContentLength(req: Request): number {
+  const header = req.headers['content-length'];
+  if (header === undefined) {
+    throw new VolumeBrowserError(
+      411,
+      'Content-Length is required: the upload is streamed and its size must be known up front',
+      'length-required',
+    );
+  }
+  if (!/^\d{1,15}$/.test(header)) {
+    throw badRequest('Content-Length is not valid', 'invalid-content-length');
+  }
+  return Number(header);
+}
+
+async function uploadFile(req: Request, res: Response): Promise<void> {
+  try {
+    const volume = readVolumeName(req.params.name);
+    const volumePath = normalizeVolumePath(req.query.path);
+    assertUploadFilename(volumePath.name);
+    const overwrite = readOverwrite(req.query.overwrite);
+    readContentType(req);
+    const size = readContentLength(req);
+    const maxBytes = getMaxUploadBytes();
+    if (size > maxBytes) {
+      throw new VolumeBrowserError(
+        413,
+        `The file is larger than the ${maxBytes} byte upload limit`,
+        'too-large',
+      );
+    }
+    const host = resolveLocalHost(singleQueryValue(req.query.watcher, 'watcher') || undefined);
+
+    const { replaced, inUse } = await uploadVolumeFile(host.dockerApi, volume, volumePath, req, {
+      overwrite,
+      size,
+    });
+
+    // Audited before the response goes out so a failed write becomes the 500
+    // below. Path and size only, never contents.
+    recordAuditEvent({
+      action: 'volume-upload',
+      containerName: volume,
+      status: 'success',
+      details: `Uploaded ${JSON.stringify(volumePath.relative)} (${size} bytes) to watcher ${host.name}, overwrite ${overwrite}, ${replaced ? 'replaced an existing file' : 'new file'}`,
+    });
+    res.status(replaced ? 200 : 201).json({
+      volume,
+      watcher: host.name,
+      path: volumePath.relative,
+      size,
+      overwrite,
+      replaced,
+      inUse,
+    });
+  } catch (error) {
+    // Most failures answer before the body is read, so close the connection
+    // rather than have the server read and drop what may be gigabytes.
+    res.setHeader('Connection', 'close');
+    respondWithError(res, error);
+  }
+}
+
 /**
- * Init Router. Both routes are admin-only: a volume holds whatever the
+ * Init Router. Every route is admin-only: a volume holds whatever the
  * containers wrote, which is often credentials and database files.
  */
 export function init() {
@@ -254,5 +343,6 @@ export function init() {
   router.use(nocache());
   router.get('/:name/files', limiter(60), scoped('admin', listFiles));
   router.get('/:name/download', limiter(10), scoped('admin', downloadFiles));
+  router.put('/:name/files', limiter(10), scoped('admin', uploadFile));
   return router;
 }

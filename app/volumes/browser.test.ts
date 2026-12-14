@@ -18,9 +18,11 @@ vi.mock('../triggers/providers/docker/SelfContainerIdentity.js', () => ({
 
 import {
   getMaxDownloadBytes,
+  getMaxUploadBytes,
   HELPER_SCRIPT,
   listVolumeFiles,
   openVolumeDownload,
+  uploadVolumeFile,
 } from './browser.js';
 import type { HelperDockerApi } from './helper.js';
 import { normalizeVolumePath } from './path.js';
@@ -55,6 +57,7 @@ function createDocker() {
     start: vi.fn().mockResolvedValue(undefined),
     exec: vi.fn().mockResolvedValue(exec),
     getArchive: vi.fn(),
+    putArchive: vi.fn(),
     remove: vi.fn().mockResolvedValue(undefined),
   };
   const volume = { inspect: vi.fn().mockResolvedValue({ Name: 'data' }) };
@@ -132,6 +135,26 @@ describe('getMaxDownloadBytes', () => {
   test('ignores an unusable value', () => {
     vi.stubEnv('DD_VOLUME_BROWSER_MAX_DOWNLOAD_BYTES', 'lots');
     expect(getMaxDownloadBytes()).toBe(512 * 1024 * 1024);
+  });
+});
+
+describe('getMaxUploadBytes', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test('defaults to 512 MiB', () => {
+    expect(getMaxUploadBytes()).toBe(512 * 1024 * 1024);
+  });
+
+  test('is configurable', () => {
+    vi.stubEnv('DD_VOLUME_BROWSER_MAX_UPLOAD_BYTES', '4096');
+    expect(getMaxUploadBytes()).toBe(4096);
+  });
+
+  test('ignores an unusable value', () => {
+    vi.stubEnv('DD_VOLUME_BROWSER_MAX_UPLOAD_BYTES', 'lots');
+    expect(getMaxUploadBytes()).toBe(512 * 1024 * 1024);
   });
 });
 
@@ -550,10 +573,331 @@ describe('openVolumeDownload', () => {
   });
 });
 
+describe('uploadVolumeFile', () => {
+  const parent = { uid: 1000, gid: 1001, mode: 0o755 };
+  const ok = (exists = false) => ({ ok: true, parent, exists });
+
+  function setup() {
+    const created = createDocker();
+    const received: { archive: Buffer }[] = [];
+    created.container.putArchive.mockImplementation(async (stream: Readable) => {
+      received.push({ archive: await readAll(stream) });
+    });
+    return { ...created, received };
+  }
+
+  const upload = (
+    docker: HelperDockerApi,
+    path = '/sub/notes.txt',
+    options: { overwrite?: boolean; size?: number; body?: Readable } = {},
+  ) =>
+    uploadVolumeFile(
+      docker,
+      'data',
+      normalizeVolumePath(path),
+      options.body ?? Readable.from([Buffer.from('hello')], { objectMode: false }),
+      { overwrite: options.overwrite ?? false, size: options.size ?? 5 },
+    );
+
+  test('checks the path, then writes a one-entry tar into the parent directory', async () => {
+    const { docker, container, mocks, printed, received } = setup();
+    printed(ok());
+    mocks.listContainers.mockResolvedValue([{ Id: 'app', Labels: {} }]);
+
+    const result = await upload(docker);
+
+    expect(result).toStrictEqual({ replaced: false, inUse: true });
+    expect(container.exec).toHaveBeenCalledTimes(2);
+    for (const [call] of container.exec.mock.calls) {
+      expect((call.Cmd as string[]).slice(2)).toStrictEqual([
+        HELPER_SCRIPT,
+        '--',
+        'upload',
+        '/v',
+        '/sub/notes.txt',
+        '1000',
+        'false',
+      ]);
+    }
+    expect(container.putArchive).toHaveBeenCalledTimes(1);
+    expect(container.putArchive.mock.calls[0]?.[1]).toStrictEqual({
+      path: '/v/sub',
+      noOverwriteDirNonDir: 'true',
+      abortSignal: expect.any(AbortSignal),
+    });
+    const archive = received[0]?.archive as Buffer;
+    expect(archive.toString('latin1', 0, 9)).toBe('notes.txt');
+    expect(archive.toString('latin1', 100, 107)).toBe('0000644');
+    expect(Number.parseInt(archive.toString('latin1', 108, 115), 8)).toBe(1000);
+    expect(Number.parseInt(archive.toString('latin1', 116, 123), 8)).toBe(1001);
+    expect(archive.subarray(512, 517).toString()).toBe('hello');
+    expect(container.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('is the only operation that mounts the volume read-write and adds the write capabilities', async () => {
+    const writing = setup();
+    writing.printed(ok());
+    await upload(writing.docker);
+
+    const reading = setup();
+    reading.printed({ ok: true, entries: [], truncated: false });
+    await listVolumeFiles(reading.docker, 'data', normalizeVolumePath('/'));
+
+    const downloading = setup();
+    downloading.printed({ ok: true, entry: dir('sub') });
+    downloading.container.getArchive.mockResolvedValue(Readable.from([]));
+    const download = await openVolumeDownload(
+      downloading.docker,
+      'data',
+      normalizeVolumePath('/sub'),
+      { raw: false, maxBytes: 1024 },
+    );
+    await download.lease.release();
+
+    const optionsOf = (created: { mocks: { createContainer: { mock: { calls: any[][] } } } }) =>
+      created.mocks.createContainer.mock.calls[0]?.[0].HostConfig;
+    expect(optionsOf(writing).Mounts[0].ReadOnly).toBe(false);
+    expect(optionsOf(writing).CapAdd).toStrictEqual(['DAC_READ_SEARCH', 'DAC_OVERRIDE', 'CHOWN']);
+    for (const created of [reading, downloading]) {
+      expect(optionsOf(created).Mounts[0].ReadOnly).toBe(true);
+      expect(optionsOf(created).CapAdd).toStrictEqual(['DAC_READ_SEARCH']);
+    }
+  });
+
+  test('uploads to the volume root and gives the helper a ten minute lifetime', async () => {
+    const { docker, container, printed, mocks } = setup();
+    printed(ok());
+
+    await upload(docker, '/top.txt');
+
+    expect(container.putArchive.mock.calls[0]?.[1].path).toBe('/v');
+    expect(mocks.createContainer.mock.calls[0]?.[0].Cmd).toStrictEqual(['630']);
+  });
+
+  test('replaces an existing file only with overwrite, and says so', async () => {
+    const { docker, container, printed } = setup();
+    printed(ok(true));
+
+    const result = await upload(docker, '/sub/notes.txt', { overwrite: true });
+
+    expect(result.replaced).toBe(true);
+    const command = container.exec.mock.calls[0]?.[0].Cmd as string[];
+    expect(command.at(-1)).toBe('true');
+  });
+
+  test('answers 409 for an existing file without overwrite, and writes nothing', async () => {
+    const { docker, container, printed } = setup();
+    printed({ ok: false, code: 'exists' });
+
+    const error = await rejection(upload(docker));
+
+    expect(error.status).toBe(409);
+    expect(error.reason).toBe('exists');
+    expect(container.putArchive).not.toHaveBeenCalled();
+    expect(container.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test.each([
+    ['symlink', 400, 'symlink'],
+    ['is-directory', 400, 'not-a-file'],
+    ['special-file', 400, 'unsupported-type'],
+    ['not-found', 404, 'path-not-found'],
+    ['not-a-directory', 400, 'not-a-directory'],
+    ['bad-path', 400, 'invalid-path'],
+    ['permission-denied', 403, 'permission-denied'],
+  ])(
+    'refuses a path the helper reports as %s with %i and writes nothing',
+    async (code, status, reason) => {
+      const { docker, container, printed } = setup();
+      printed({ ok: false, code });
+
+      const error = await rejection(upload(docker, '/link/x/notes.txt'));
+
+      expect(error.status).toBe(status);
+      expect(error.reason).toBe(reason);
+      expect(container.putArchive).not.toHaveBeenCalled();
+      expect(container.remove).toHaveBeenCalledWith({ force: true });
+    },
+  );
+
+  test('checks again right before the write and refuses a path that changed in between', async () => {
+    const { docker, container, exec } = setup();
+    exec.start
+      .mockResolvedValueOnce([frame(1, `${JSON.stringify(ok())}\n`)])
+      .mockResolvedValueOnce([frame(1, `${JSON.stringify({ ok: false, code: 'symlink' })}\n`)]);
+
+    const error = await rejection(upload(docker));
+
+    expect(error.reason).toBe('symlink');
+    expect(container.exec).toHaveBeenCalledTimes(2);
+    expect(container.putArchive).not.toHaveBeenCalled();
+    expect(container.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('takes the owner from the second check', async () => {
+    const { docker, exec, received } = setup();
+    exec.start
+      .mockResolvedValueOnce([frame(1, `${JSON.stringify(ok())}\n`)])
+      .mockResolvedValueOnce([
+        frame(
+          1,
+          `${JSON.stringify({ ok: true, parent: { uid: 7, gid: 8, mode: 0 }, exists: false })}\n`,
+        ),
+      ]);
+
+    await upload(docker);
+
+    const archive = received[0]?.archive as Buffer;
+    expect(Number.parseInt(archive.toString('latin1', 108, 115), 8)).toBe(7);
+    expect(Number.parseInt(archive.toString('latin1', 116, 123), 8)).toBe(8);
+  });
+
+  test('fails when the helper does not report who owns the directory', async () => {
+    const { docker, container, printed } = setup();
+    printed({ ok: true, exists: false });
+
+    const error = await rejection(upload(docker));
+
+    expect(error.status).toBe(502);
+    expect(error.reason).toBe('helper-failed');
+    expect(container.putArchive).not.toHaveBeenCalled();
+  });
+
+  test('refuses a file name that is not plain before anything is written', async () => {
+    const { docker, container, printed } = setup();
+    printed(ok());
+
+    const error = await rejection(upload(docker, '/'));
+
+    expect(error.reason).toBe('invalid-filename');
+    expect(container.putArchive).not.toHaveBeenCalled();
+    expect(container.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('answers 404 for a missing volume without starting a helper', async () => {
+    const { docker, volume, mocks } = setup();
+    volume.inspect.mockRejectedValue(Object.assign(new Error('gone'), { statusCode: 404 }));
+
+    const error = await rejection(upload(docker));
+
+    expect(error.status).toBe(404);
+    expect(error.reason).toBe('volume-not-found');
+    expect(mocks.createContainer).not.toHaveBeenCalled();
+  });
+
+  test('reports usage as unknown when the container list fails', async () => {
+    const { docker, printed, mocks } = setup();
+    printed(ok());
+    mocks.listContainers.mockRejectedValue(new Error('daemon busy'));
+
+    expect((await upload(docker)).inUse).toBeNull();
+  });
+
+  test('removes the helper and passes the error on when Docker refuses the archive', async () => {
+    const { docker, container, printed } = setup();
+    printed(ok());
+    container.putArchive.mockRejectedValue(new Error('mounted volume is marked read-only'));
+
+    await expect(upload(docker)).rejects.toThrow('mounted volume is marked read-only');
+
+    expect(container.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('fails with the length mismatch when the body is not the size it declared', async () => {
+    const { docker, container, printed } = setup();
+    printed(ok());
+
+    const error = await rejection(upload(docker, '/sub/notes.txt', { size: 9 }));
+
+    expect(error.reason).toBe('length-mismatch');
+    expect(container.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('aborts the Docker request and reports the cause when the body breaks mid-upload', async () => {
+    const { docker, container, printed } = setup();
+    printed(ok());
+    const body = new Readable({
+      read() {
+        this.destroy(new Error('client went away'));
+      },
+    });
+    let aborted = false;
+    container.putArchive.mockImplementation(
+      (stream: Readable, options: { abortSignal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          options.abortSignal.addEventListener('abort', () => {
+            aborted = true;
+            reject(new Error('This operation was aborted'));
+          });
+          stream.resume();
+        }),
+    );
+
+    await expect(upload(docker, '/sub/notes.txt', { body })).rejects.toThrow('client went away');
+
+    expect(aborted).toBe(true);
+    expect(container.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('removes the helper and answers 504 when the checks hang past the timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const { docker, container, exec } = setup();
+      exec.start.mockReturnValue(new Promise(() => undefined));
+
+      const pending = rejection(upload(docker));
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      const error = await pending;
+
+      expect(error.status).toBe(504);
+      expect(container.putArchive).not.toHaveBeenCalled();
+      expect(container.remove).toHaveBeenCalledWith({ force: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('removes the helper and answers 504 when the write itself hangs past the timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const { docker, container, printed } = setup();
+      printed(ok());
+      container.putArchive.mockReturnValue(new Promise(() => undefined));
+
+      const pending = rejection(upload(docker));
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      const error = await pending;
+
+      expect(error.status).toBe(504);
+      expect(container.remove).toHaveBeenCalledWith({ force: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('answers 501 without creating anything when Drydock is not containerized', async () => {
+    const { docker, mocks } = setup();
+    mocks.getContainer.mockImplementation(() => ({
+      inspect: vi.fn().mockRejectedValue(new Error('no such container')),
+      remove: vi.fn(),
+    }));
+
+    const error = await rejection(upload(docker));
+
+    expect(error.status).toBe(501);
+    expect(mocks.createContainer).not.toHaveBeenCalled();
+  });
+});
+
 describe('the helper script, run for real against a directory', () => {
   let root: string;
 
-  async function run(mode: 'list' | 'stat', rel: string, limit = 1000) {
+  async function run(
+    mode: 'list' | 'stat' | 'upload',
+    rel: string,
+    limit = 1000,
+    extra: string[] = [],
+  ) {
     const { stdout } = await execFileAsync(process.execPath, [
       '-e',
       HELPER_SCRIPT,
@@ -562,9 +906,12 @@ describe('the helper script, run for real against a directory', () => {
       root,
       rel,
       String(limit),
+      ...extra,
     ]);
     return JSON.parse(stdout) as Record<string, any>;
   }
+
+  const upload = (rel: string, overwrite = false) => run('upload', rel, 1000, [String(overwrite)]);
 
   beforeAll(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-volume-script-'));
@@ -666,6 +1013,87 @@ describe('the helper script, run for real against a directory', () => {
 
   test('reports a missing path on stat', async () => {
     expect(await run('stat', '/nope')).toStrictEqual({ ok: false, code: 'not-found' });
+  });
+
+  describe('upload checks', () => {
+    test('accepts a new file and reports the owner and mode of its parent directory', async () => {
+      const sub = fs.lstatSync(path.join(root, 'sub'));
+
+      expect(await upload('/sub/new.txt')).toStrictEqual({
+        ok: true,
+        parent: { uid: sub.uid, gid: sub.gid, mode: sub.mode & 0o7777 },
+        exists: false,
+      });
+    });
+
+    test('accepts a new file in the volume root', async () => {
+      const top = fs.lstatSync(root);
+
+      expect(await upload('/new.txt')).toMatchObject({
+        ok: true,
+        parent: { uid: top.uid, gid: top.gid },
+        exists: false,
+      });
+    });
+
+    test('refuses an existing file unless overwrite is true, and writes nothing either way', async () => {
+      expect(await upload('/a.txt')).toStrictEqual({ ok: false, code: 'exists' });
+      expect(await upload('/a.txt', false)).toStrictEqual({ ok: false, code: 'exists' });
+      expect(await upload('/a.txt', true)).toMatchObject({ ok: true, exists: true });
+      expect(fs.readFileSync(path.join(root, 'a.txt'), 'utf8')).toBe('hello');
+      expect(fs.existsSync(path.join(root, 'new.txt'))).toBe(false);
+    });
+
+    test('needs the parent directory to exist and to be a directory', async () => {
+      expect(await upload('/nope/new.txt')).toStrictEqual({ ok: false, code: 'not-found' });
+      expect(await upload('/a.txt/new.txt')).toStrictEqual({ ok: false, code: 'not-a-directory' });
+      expect(await upload('/a.txt/deeper/new.txt')).toStrictEqual({
+        ok: false,
+        code: 'not-a-directory',
+      });
+    });
+
+    test('refuses a symlink anywhere on the path, including the target and a dangling one', async () => {
+      expect(await upload('/link-dir/new.txt')).toStrictEqual({ ok: false, code: 'symlink' });
+      expect(await upload('/link-dir/deeper/new.txt')).toStrictEqual({
+        ok: false,
+        code: 'symlink',
+      });
+      expect(await upload('/link-file', true)).toStrictEqual({ ok: false, code: 'symlink' });
+      expect(await upload('/dangling', true)).toStrictEqual({ ok: false, code: 'symlink' });
+    });
+
+    test('refuses a directory or a fifo as the target', async () => {
+      expect(await upload('/sub', true)).toStrictEqual({ ok: false, code: 'is-directory' });
+
+      const pipe = path.join(root, 'sub', 'pipe');
+      await execFileAsync('mkfifo', [pipe]);
+      try {
+        expect(await upload('/sub/pipe', true)).toStrictEqual({ ok: false, code: 'special-file' });
+      } finally {
+        fs.unlinkSync(pipe);
+      }
+    });
+
+    test('refuses an empty path and dot segments', async () => {
+      expect(await upload('/')).toStrictEqual({ ok: false, code: 'bad-path' });
+      expect(await upload('/sub/../a.txt')).toStrictEqual({ ok: false, code: 'bad-path' });
+      expect(await upload('/sub/./a.txt')).toStrictEqual({ ok: false, code: 'bad-path' });
+    });
+
+    test.skipIf(process.getuid?.() === 0)('reports a directory it may not search', async () => {
+      const locked = path.join(root, 'locked-up');
+      fs.mkdirSync(locked);
+      fs.chmodSync(locked, 0o000);
+      try {
+        expect(await upload('/locked-up/new.txt')).toStrictEqual({
+          ok: false,
+          code: 'permission-denied',
+        });
+      } finally {
+        fs.chmodSync(locked, 0o755);
+      }
+    });
   });
 
   test.skipIf(process.getuid?.() === 0)('reports a directory it may not read', async () => {

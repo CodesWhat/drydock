@@ -87,6 +87,7 @@ const backendAuditActions = {
   'agent-key-changed': true,
   'volume-browse': true,
   'volume-download': true,
+  'volume-upload': true,
   'auth-denied': true,
   'request-failed': true,
 } satisfies Record<AuditEntry['action'], true>;

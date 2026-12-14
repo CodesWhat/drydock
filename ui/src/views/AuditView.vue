@@ -110,6 +110,7 @@ const actionTypes = [
   'agent-key-changed',
   'volume-browse',
   'volume-download',
+  'volume-upload',
   'auth-denied',
   'request-failed',
 ];

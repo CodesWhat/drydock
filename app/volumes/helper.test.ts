@@ -207,6 +207,65 @@ describe('openHelper', () => {
     await lease.release();
   });
 
+  test('mounts the volume read-only with only DAC_READ_SEARCH unless a write is asked for', async () => {
+    const { docker, mocks } = createDocker();
+
+    for (const options of [undefined, {}, { writable: false }]) {
+      const lease = await openHelper(docker, 'data-vol', 30_000, options);
+      await lease.release();
+    }
+
+    expect(mocks.createContainer).toHaveBeenCalledTimes(3);
+    for (const [created] of mocks.createContainer.mock.calls) {
+      expect(created.HostConfig.Mounts[0].ReadOnly).toBe(true);
+      expect(created.HostConfig.CapAdd).toStrictEqual(['DAC_READ_SEARCH']);
+    }
+  });
+
+  test('a writable helper mounts read-write and adds DAC_OVERRIDE and CHOWN, and nothing else changes', async () => {
+    const { docker, mocks } = createDocker();
+    const read = await openHelper(docker, 'data-vol', 30_000);
+    const write = await openHelper(docker, 'data-vol', 30_000, { writable: true });
+
+    const [readOptions, writeOptions] = mocks.createContainer.mock.calls.map(
+      ([created]) => created,
+    );
+    expect(writeOptions.HostConfig.Mounts).toStrictEqual([
+      {
+        Type: 'volume',
+        Source: 'data-vol',
+        Target: '/v',
+        ReadOnly: false,
+        VolumeOptions: { NoCopy: true },
+      },
+    ]);
+    expect(writeOptions.HostConfig.CapAdd).toStrictEqual([
+      'DAC_READ_SEARCH',
+      'DAC_OVERRIDE',
+      'CHOWN',
+    ]);
+    // Everything else, including the dd.helper.run label, is the same.
+    const strip = (options: Record<string, any>) => ({
+      ...options,
+      Labels: { ...options.Labels, 'dd.helper.run': undefined },
+      HostConfig: {
+        ...options.HostConfig,
+        Mounts: undefined,
+        CapAdd: undefined,
+      },
+    });
+    expect(strip(writeOptions)).toStrictEqual(strip(readOptions));
+    expect(writeOptions.HostConfig).toMatchObject({
+      ReadonlyRootfs: true,
+      NetworkMode: 'none',
+      CapDrop: ['ALL'],
+      SecurityOpt: ['no-new-privileges'],
+      Privileged: false,
+    });
+    await read.release();
+    await write.release();
+  });
+
   test('keeps the helper alive for the request timeout plus a margin', async () => {
     const { docker, mocks } = createDocker();
 

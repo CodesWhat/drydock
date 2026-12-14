@@ -190,6 +190,7 @@ const EXPECTED_ROLE_MATRIX = [
   'PUT /api/v1/config/:section → admin',
   'PUT /api/v1/group-policies/:id → admin',
   'PUT /api/v1/settings → admin',
+  'PUT /api/v1/volumes/:name/files → admin',
 ];
 
 const mockGetExperimentalPortwingEnabled = vi.hoisted(() => vi.fn(() => true));

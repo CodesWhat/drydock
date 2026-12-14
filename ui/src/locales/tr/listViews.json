@@ -140,6 +140,7 @@
       "agent-key-changed": "Agent Key Changed",
       "volume-browse": "Volume Browsed",
       "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "Aracı kayıt kodu oluşturuldu",
       "agent-enroll-code-revoked": "Aracı kayıt kodu iptal edildi",

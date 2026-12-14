@@ -211,6 +211,46 @@ describe('json content-type middleware', () => {
     expect(res.status).not.toHaveBeenCalled();
   });
 
+  describe('the raw volume upload', () => {
+    const upload = (overrides: Partial<Request> = {}) =>
+      createRequest({
+        method: 'PUT',
+        path: '/volumes/data/files',
+        headers: { 'content-length': '5' },
+        is: vi.fn((type: string) => type === 'application/octet-stream'),
+        ...overrides,
+      });
+
+    test.each(['/volumes/data/files', '/volumes/data/files/', '/volumes/my.vol-1_x/files'])(
+      'lets an octet-stream PUT to %s through',
+      (path) => {
+        const res = createMockResponse();
+        const next = vi.fn() as NextFunction;
+
+        requireJsonContentTypeForMutations(upload({ path }), res, next);
+
+        expect(next).toHaveBeenCalledTimes(1);
+        expect(res.status).not.toHaveBeenCalled();
+      },
+    );
+
+    test.each([
+      ['another method', { method: 'POST' }],
+      ['another route', { path: '/volumes/data/download' }],
+      ['a deeper path', { path: '/volumes/data/files/x' }],
+      ['another resource', { path: '/settings' }],
+      ['a different content type', { is: vi.fn(() => false) }],
+    ])('still demands JSON for %s', (_label, overrides) => {
+      const res = createMockResponse();
+      const next = vi.fn() as NextFunction;
+
+      requireJsonContentTypeForMutations(upload(overrides as Partial<Request>), res, next);
+
+      expect(res.status).toHaveBeenCalledWith(415);
+      expect(next).not.toHaveBeenCalled();
+    });
+  });
+
   test('shouldParseJsonBody returns false for DELETE', () => {
     expect(shouldParseJsonBody('DELETE')).toBe(false);
   });
