@@ -502,6 +502,10 @@
       "tooltip": "可用的最佳稳定 semver 标签 — 建议固定使用",
       "tooltipWithTag": "建议：{tag}\n{hint}"
     },
+    "baseImageUpdate": {
+      "label": "基础镜像有更新，需要重新构建",
+      "tooltip": "此容器运行的是本地构建的镜像。基础镜像更新仅作通知；请重新构建镜像以应用更新。"
+    },
     "updateInsight": {
       "tooltip": "有更新版本可用：{tag}。此 Tag 已固定，drydock 不会自动更新。"
     },

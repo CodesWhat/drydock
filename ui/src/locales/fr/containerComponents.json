@@ -502,6 +502,10 @@
       "tooltip": "Meilleur tag semver stable disponible - envisagez de l'épingler",
       "tooltipWithTag": "Suggéré : {tag}\n{hint}"
     },
+    "baseImageUpdate": {
+      "label": "Mise à jour de l'image de base, reconstruction nécessaire",
+      "tooltip": "Ce conteneur exécute une image construite localement. Une mise à jour de l'image de base est signalée uniquement; reconstruisez l'image pour l'appliquer."
+    },
     "updateInsight": {
       "tooltip": "Nouvelle version disponible : {tag}. Ce Tag est épinglé, drydock ne le met pas à jour automatiquement."
     },

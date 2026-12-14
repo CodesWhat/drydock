@@ -516,6 +516,32 @@ describe('container-mapper', () => {
       expect((c as any).registryError).toBe('Registry request failed');
     });
 
+    it('carries updateKind.baseImage through as baseImageUpdate', () => {
+      const flagged = mapApiContainer(
+        makeApiContainer({
+          updateAvailable: true,
+          updateKind: { kind: 'tag', semverDiff: 'minor', baseImage: true },
+        }),
+      );
+      expect(flagged.baseImageUpdate).toBe(true);
+
+      const off = mapApiContainer(
+        makeApiContainer({
+          updateAvailable: true,
+          updateKind: { kind: 'tag', semverDiff: 'minor', baseImage: false },
+        }),
+      );
+      expect(off.baseImageUpdate).toBeUndefined();
+
+      const absent = mapApiContainer(
+        makeApiContainer({
+          updateAvailable: true,
+          updateKind: { kind: 'tag', semverDiff: 'minor' },
+        }),
+      );
+      expect(absent.baseImageUpdate).toBeUndefined();
+    });
+
     it('maps no-update reason from result.noUpdateReason', () => {
       const c = mapApiContainer(
         makeApiContainer({

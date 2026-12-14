@@ -502,6 +502,10 @@
       "tooltip": "Bester verfügbarer stabiler Semver-Tag - Pinning erwägen",
       "tooltipWithTag": "Vorgeschlagen: {tag}\n{hint}"
     },
+    "baseImageUpdate": {
+      "label": "Basis-Image-Update, Neuaufbau nötig",
+      "tooltip": "Dieser Container nutzt ein lokal gebautes Image. Ein Basis-Image-Update wird nur gemeldet; baue das Image neu, um es zu übernehmen."
+    },
     "updateInsight": {
       "tooltip": "Neuere Version verfügbar: {tag}. Dieser Tag ist gepinnt, drydock aktualisiert ihn nicht automatisch."
     },

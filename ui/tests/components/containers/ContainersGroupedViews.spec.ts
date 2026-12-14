@@ -757,6 +757,44 @@ describe('ContainersGroupedViews', () => {
     expect(pinnedCard.text()).toContain(shortDigest(newDigest));
   });
 
+  it('flags a base image update on the card only when baseImageUpdate is set', async () => {
+    const flagged = makeContainer({
+      id: 'c-base',
+      name: 'base-flagged',
+      currentTag: '1.0.0',
+      newTag: '1.1.0',
+      updateKind: 'minor',
+      baseImageUpdate: true,
+    });
+    const plain = makeContainer({
+      id: 'c-plain',
+      name: 'plain',
+      currentTag: '1.0.0',
+      newTag: '1.1.0',
+      updateKind: 'minor',
+    });
+    const off = makeContainer({
+      id: 'c-off',
+      name: 'base-off',
+      currentTag: '1.0.0',
+      newTag: '1.1.0',
+      updateKind: 'minor',
+      baseImageUpdate: false,
+    });
+
+    const { wrapper } = await mountCardsWithContainers([flagged, plain, off], 800);
+
+    expect(
+      cardByName(wrapper, 'base-flagged').find('[data-test="base-image-update-badge"]').exists(),
+    ).toBe(true);
+    expect(
+      cardByName(wrapper, 'plain').find('[data-test="base-image-update-badge"]').exists(),
+    ).toBe(false);
+    expect(
+      cardByName(wrapper, 'base-off').find('[data-test="base-image-update-badge"]').exists(),
+    ).toBe(false);
+  });
+
   it('renders card update states for new tags, no-update reasons, and up-to-date containers', async () => {
     const available = makeContainer({
       id: 'c-available',
@@ -1566,6 +1604,47 @@ describe('ContainersGroupedViews', () => {
     // still real, so the reason copy must not claim no detection at all runs.
     expect(reasonText).toContain('no actionable update detection is running');
     expect(reasonText).not.toContain('so no update detection is running');
+  });
+
+  it('flags a base image update in the table version cell only when baseImageUpdate is set', () => {
+    const flagged = makeContainer({
+      id: 'c-row-base',
+      name: 'alpha',
+      newTag: '1.1.0',
+      updateKind: 'minor',
+      baseImageUpdate: true,
+    });
+    const plain = makeContainer({
+      id: 'c-row-plain',
+      name: 'beta',
+      newTag: '1.1.0',
+      updateKind: 'minor',
+    });
+
+    const { context, refs } = makeContext();
+    const containers = [flagged, plain];
+    refs.filteredContainers.value = containers;
+    refs.displayContainers.value = containers;
+    refs.renderGroups.value = [
+      {
+        key: '__flat__',
+        name: null,
+        containers,
+        containerCount: containers.length,
+        updatesAvailable: 0,
+        updatableCount: 0,
+      },
+    ];
+    mocked.context = context;
+
+    const wrapper = mountSubject();
+
+    expect(rowByName(wrapper, 'alpha').find('[data-test="base-image-update-badge"]').exists()).toBe(
+      true,
+    );
+    expect(rowByName(wrapper, 'beta').find('[data-test="base-image-update-badge"]').exists()).toBe(
+      false,
+    );
   });
 
   it('labels version-skip policy as Skipped and shows the informational kind for a pinned tag (#498)', () => {

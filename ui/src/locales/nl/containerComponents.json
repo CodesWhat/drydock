@@ -502,6 +502,10 @@
       "tooltip": "Beste stabiele semver-tag die beschikbaar is – overweeg vastzetten",
       "tooltipWithTag": "Voorgesteld: {tag}\n{hint}"
     },
+    "baseImageUpdate": {
+      "label": "Update van basisimage, herbouwen nodig",
+      "tooltip": "Deze container draait een lokaal gebouwd image. Een update van het basisimage wordt alleen gemeld; bouw het image opnieuw om die toe te passen."
+    },
     "updateInsight": {
       "tooltip": "Nieuwere versie beschikbaar: {tag}. Deze Tag is vastgezet, drydock werkt hem niet automatisch bij."
     },

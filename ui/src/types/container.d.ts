@@ -238,6 +238,8 @@ export interface Container {
   registryError?: string;
   registryErrorKind?: 'rate-limited' | 'auth' | 'not-found' | 'transient' | 'unknown';
   noUpdateReason?: string;
+  /** Locally built image whose base image has an update: rebuild it, pulling won't help. */
+  baseImageUpdate?: boolean;
   /**
    * Pure information (#498): the best newer same-family tag for a container
    * caught by the pin gate. Additive only — never implies an actionable

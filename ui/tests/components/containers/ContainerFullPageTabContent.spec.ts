@@ -1405,6 +1405,29 @@ describe('ContainerFullPageTabContent', () => {
     expect(errorWrapper.text()).toContain('SBOM refresh failed');
   });
 
+  it('shows the rebuild-needed indicator only when baseImageUpdate is set', () => {
+    activeDetailTab.value = 'overview';
+    selectedContainer.value = makeContainer({
+      newTag: '1.2.3',
+      updateKind: 'minor',
+      baseImageUpdate: true,
+    });
+    const flagged = mountComponent();
+    expect(flagged.get('[data-test="base-image-update-badge"]').text()).toContain(
+      'Base image update, rebuild needed',
+    );
+
+    selectedContainer.value = makeContainer({
+      newTag: '1.2.3',
+      updateKind: 'minor',
+      baseImageUpdate: false,
+    });
+    expect(mountComponent().find('[data-test="base-image-update-badge"]').exists()).toBe(false);
+
+    selectedContainer.value = makeContainer({ newTag: '1.2.3', updateKind: 'minor' });
+    expect(mountComponent().find('[data-test="base-image-update-badge"]').exists()).toBe(false);
+  });
+
   it('shows pinned-tag insight as an informational latest row without replacing #325 status (#498)', () => {
     activeDetailTab.value = 'overview';
     selectedContainer.value = makeContainer({

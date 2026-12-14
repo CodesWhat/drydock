@@ -502,6 +502,10 @@
       "tooltip": "Miglior tag semver stabile disponibile - valuta il pin",
       "tooltipWithTag": "Suggerito: {tag}\n{hint}"
     },
+    "baseImageUpdate": {
+      "label": "Aggiornamento dell'immagine base, serve una ricostruzione",
+      "tooltip": "Questo container esegue un'immagine costruita in locale. Un aggiornamento dell'immagine base viene solo notificato; ricostruisci l'immagine per applicarlo."
+    },
     "updateInsight": {
       "tooltip": "Nuova versione disponibile: {tag}. Questo Tag è bloccato, drydock non lo aggiornerà automaticamente."
     },

@@ -16,6 +16,7 @@ import FloatingTagBadge from './FloatingTagBadge.vue';
 import ContainerLinkActions from './ContainerLinkActions.vue';
 import ContainerPortEntry from './ContainerPortEntry.vue';
 import ContainerVolumeRow from './ContainerVolumeRow.vue';
+import BaseImageUpdateBadge from './BaseImageUpdateBadge.vue';
 import NoUpdateReasonBadge from './NoUpdateReasonBadge.vue';
 import { hasTrackedContainerAction } from '../../utils/container-action-key';
 import { revealContainerEnv } from '../../services/container';
@@ -306,6 +307,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                 <span class="dd-text-secondary shrink-0">{{ t('containerComponents.fullPageOverview.softwareVersion') }}</span>
                 <span class="dd-text-muted truncate" v-tooltip.top="selectedContainer.softwareVersion">{{ selectedContainer.softwareVersion }}</span>
               </div>
+              <BaseImageUpdateBadge v-if="selectedContainer.baseImageUpdate" variant="inline" class="mt-2" />
               <NoUpdateReasonBadge
                 v-if="!selectedContainer.newTag && !selectedContainer.newDigest && selectedContainer.noUpdateReason"
                 :reason="selectedContainer.noUpdateReason"

@@ -97,6 +97,8 @@ interface ApiContainerUpdateKind {
   semverDiff?: unknown;
   remoteValue?: unknown;
   localValue?: unknown;
+  /** Set for locally built images whose base image has an update: rebuild, don't pull. */
+  baseImage?: unknown;
 }
 
 interface ApiContainerUpdatePolicy {
@@ -692,6 +694,11 @@ function deriveNoUpdateReason(apiContainer: ApiContainerInput): string | undefin
   return asNonEmptyString(apiContainer.result?.noUpdateReason);
 }
 
+/** True when a locally built image's base image has an update, so it needs a rebuild. */
+function deriveBaseImageUpdate(apiContainer: ApiContainerInput): true | undefined {
+  return apiContainer.updateKind?.baseImage === true ? true : undefined;
+}
+
 const VALID_UPDATE_INSIGHT_KINDS = new Set(['major', 'minor', 'patch']);
 
 /**
@@ -991,6 +998,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     registryError: deriveRegistryError(apiContainer),
     registryErrorKind: deriveRegistryErrorKind(apiContainer),
     noUpdateReason: deriveNoUpdateReason(apiContainer),
+    baseImageUpdate: deriveBaseImageUpdate(apiContainer),
     updateInsight: deriveUpdateInsight(apiContainer),
     updateCandidates: deriveUpdateCandidates(apiContainer),
     bouncer: deriveBouncer(apiContainer),
