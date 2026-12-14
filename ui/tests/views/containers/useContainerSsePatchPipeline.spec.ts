@@ -902,6 +902,133 @@ describe('useContainerSsePatchPipeline lookup map reactivity', () => {
     wrapper.unmount();
   });
 
+  describe('display-name aliases', () => {
+    function mountWithAliasRows() {
+      // The real mapper returns a row object distinct from the raw payload the
+      // meta map keeps; the default passthrough mock would alias them.
+      mockMapApiContainer.mockImplementation((raw: unknown) => ({ ...(raw as object) }));
+      const containers = ref([makeContainer()]);
+      return mountPipeline({ containers });
+    }
+
+    it('drops the display-name alias of a removed container from both maps', () => {
+      const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountWithAliasRows();
+      const raw = { id: 'c2', name: 'two', displayName: 'Two Display' };
+      pipeline.applyContainerPatch(patchEvent(raw), 'added');
+      expect(containerIdMap.value['Two Display']).toBe('c2');
+
+      pipeline.applyContainerPatch(patchEvent(raw), 'removed');
+
+      expect(containerIdMap.value['Two Display']).toBeUndefined();
+      expect(containerMetaMap.value['Two Display']).toBeUndefined();
+      expect(containerIdMap.value.c2).toBeUndefined();
+      expect(containerMetaMap.value.c2).toBeUndefined();
+      wrapper.unmount();
+    });
+
+    it('drops the stored display-name alias when the removal payload omits it', () => {
+      const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountWithAliasRows();
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'Two Display' }),
+        'added',
+      );
+
+      pipeline.applyContainerPatch(patchEvent({ id: 'c2' }), 'removed');
+
+      expect(containerIdMap.value['Two Display']).toBeUndefined();
+      expect(containerMetaMap.value['Two Display']).toBeUndefined();
+      expect(containerIdMap.value.c2).toBeUndefined();
+      wrapper.unmount();
+    });
+
+    it('resolves the owner by name when the removal payload has no id', () => {
+      const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountWithAliasRows();
+      pipeline.applyContainerPatch(patchEvent({ id: 'c2', name: 'two' }), 'added');
+
+      pipeline.applyContainerPatch(patchEvent({ name: 'two' }), 'removed');
+
+      expect(containerIdMap.value.two).toBeUndefined();
+      expect(containerMetaMap.value.two).toBeUndefined();
+      expect(containerIdMap.value.c2).toBe('c2');
+      wrapper.unmount();
+    });
+
+    it('keeps an alias another container has taken since', () => {
+      const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountWithAliasRows();
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'Shared' }),
+        'added',
+      );
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c3', name: 'three', displayName: 'Shared' }),
+        'added',
+      );
+
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'Shared' }),
+        'removed',
+      );
+
+      expect(containerIdMap.value.Shared).toBe('c3');
+      expect(containerMetaMap.value.Shared).toMatchObject({ id: 'c3' });
+      expect(containerIdMap.value.c2).toBeUndefined();
+      expect(containerIdMap.value.c3).toBe('c3');
+      wrapper.unmount();
+    });
+
+    it('drops the old alias when a display name changes', () => {
+      const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountWithAliasRows();
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'Old' }),
+        'added',
+      );
+
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'New' }),
+        'updated',
+      );
+
+      expect(containerIdMap.value.Old).toBeUndefined();
+      expect(containerMetaMap.value.Old).toBeUndefined();
+      expect(containerIdMap.value.New).toBe('c2');
+      expect(containerMetaMap.value.New).toMatchObject({ displayName: 'New' });
+      wrapper.unmount();
+    });
+
+    it('keeps a changed-from alias that another container has taken since', () => {
+      const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountWithAliasRows();
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'Shared' }),
+        'added',
+      );
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c3', name: 'three', displayName: 'Shared' }),
+        'added',
+      );
+
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'Renamed' }),
+        'updated',
+      );
+
+      expect(containerIdMap.value.Shared).toBe('c3');
+      expect(containerMetaMap.value.Shared).toMatchObject({ id: 'c3' });
+      expect(containerIdMap.value.Renamed).toBe('c2');
+      wrapper.unmount();
+    });
+
+    it('keeps the alias when an update does not change the display name', () => {
+      const { wrapper, pipeline, containerIdMap } = mountWithAliasRows();
+      const raw = { id: 'c2', name: 'two', displayName: 'Same' };
+      pipeline.applyContainerPatch(patchEvent(raw), 'added');
+
+      pipeline.applyContainerPatch(patchEvent({ ...raw, image: 'v2' }), 'updated');
+
+      expect(containerIdMap.value.Same).toBe('c2');
+      wrapper.unmount();
+    });
+  });
+
   it('keeps the map objects and applies every event in a burst in order', () => {
     const containers = ref([makeContainer()]);
     const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountPipeline({ containers });

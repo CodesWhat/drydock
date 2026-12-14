@@ -14,6 +14,25 @@ import { resolveUpdateFailureReason } from '../../utils/update-error-summary';
 
 type ContainerPatchKind = 'added' | 'updated' | 'removed';
 
+function resolveLookupUiName(raw: Record<string, unknown>): string {
+  return typeof raw.displayName === 'string' && raw.displayName.trim().length > 0
+    ? raw.displayName
+    : typeof raw.name === 'string'
+      ? raw.name
+      : '';
+}
+
+function addNameAliases(aliases: Set<string>, raw: Record<string, unknown> | undefined) {
+  if (!raw) {
+    return;
+  }
+  for (const value of [raw.name, raw.displayName]) {
+    if (typeof value === 'string') {
+      aliases.add(value);
+    }
+  }
+}
+
 interface UseContainerSsePatchPipelineInput {
   containers: Ref<Container[]>;
   containerIdMap: Ref<Record<string, string>>;
@@ -119,12 +138,7 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     if (!containerId) {
       return;
     }
-    const uiName =
-      typeof raw.displayName === 'string' && raw.displayName.trim().length > 0
-        ? raw.displayName
-        : typeof raw.name === 'string'
-          ? raw.name
-          : '';
+    const uiName = resolveLookupUiName(raw);
 
     // Mutate the reactive maps in place. Copying them with object spread on
     // every event made a burst O(events x containers) through the reactive
@@ -133,6 +147,16 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     // iterators when the key is new.
     const idMap = input.containerIdMap.value;
     const metaMap = input.containerMetaMap.value;
+    // A rename leaves the previous alias pointing at this container. Drop it
+    // before the new one is written, unless another container owns it now.
+    const previousMeta = metaMap[containerId] as Record<string, unknown> | undefined;
+    if (previousMeta) {
+      const previousUiName = resolveLookupUiName(previousMeta);
+      if (previousUiName !== uiName && idMap[previousUiName] === containerId) {
+        delete idMap[previousUiName];
+        delete metaMap[previousUiName];
+      }
+    }
     idMap[containerId] = containerId;
     metaMap[containerId] = raw;
     if (uiName) {
@@ -141,21 +165,34 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     }
   }
 
-  function removeLookupMapsForContainer(id: string, name: string | undefined) {
-    const current = input.containerIdMap.value;
-    const hasId = !!id && current[id] !== undefined;
-    const hasName = !!name && current[name] !== undefined;
-    if (!hasId && !hasName) {
+  function removeLookupMapsForContainer(
+    id: string,
+    name: string | undefined,
+    raw: Record<string, unknown>,
+  ) {
+    const idMap = input.containerIdMap.value;
+    const metaMap = input.containerMetaMap.value;
+    // applyContainerPatch only gets here with an id or a name.
+    const ownerId = id || idMap[name as string];
+    if (!ownerId) {
       return;
     }
-    const metaMap = input.containerMetaMap.value;
-    if (hasId) {
-      delete current[id];
-      delete metaMap[id];
+    // The alias keys this container registered: the payload's names and the
+    // names from the last upsert it was stored with (the display name may have
+    // changed since). Another container may have taken an alias in the
+    // meantime, so only drop the ones that still point at this container.
+    const aliases = new Set<string>();
+    addNameAliases(aliases, raw);
+    addNameAliases(aliases, metaMap[ownerId] as Record<string, unknown> | undefined);
+    if (id && idMap[id] !== undefined) {
+      delete idMap[id];
+      delete metaMap[ownerId];
     }
-    if (hasName) {
-      delete current[name!];
-      delete metaMap[name!];
+    for (const alias of aliases) {
+      if (idMap[alias] === ownerId) {
+        delete idMap[alias];
+        delete metaMap[alias];
+      }
     }
   }
 
@@ -186,7 +223,7 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
         input.containers.value.splice(idx, 1);
         removeContainerIndexAt(idx);
       }
-      removeLookupMapsForContainer(id ?? '', name);
+      removeLookupMapsForContainer(id ?? '', name, raw);
       input.refreshServerNames?.();
       input.reconcileHoldsAgainstContainers(input.containers.value);
       return;
