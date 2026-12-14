@@ -581,8 +581,14 @@ test('load-test jobs keep their release-matrix triggers and call the reusable wo
     with: { profile: 'behavior' },
   });
 
-  // No ref: the reusable workflow checks out the commit that triggered CI Verify.
+  // No ref: the workflow always checks out the commit that triggered CI Verify,
+  // and load-test.yml no longer has a ref input to pass.
+  const workflowCall = loadWorkflowFrom(loadTestWorkflowPath).on?.workflow_call as
+    | { inputs?: object }
+    | undefined;
+  expect(Object.keys(workflowCall?.inputs ?? {})).toStrictEqual(['profile']);
   for (const jobId of ['load-test-ci', 'load-test-behavior']) {
+    expect(Object.keys(workflow.jobs?.[jobId]?.with ?? {})).toStrictEqual(['profile']);
     expect(workflow.jobs?.[jobId]?.with).not.toHaveProperty('ref');
     expect(workflow.jobs?.[jobId]?.if).not.toContain('schedule');
     expect(workflow.jobs?.[jobId]?.if).not.toContain('pull_request');

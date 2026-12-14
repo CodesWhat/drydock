@@ -12,10 +12,9 @@ run-name: >-
 #
 # Scheduled workflows only fire from the default branch, so the dev line is
 # resolved at run time (scripts/resolve-dev-line.sh, same rule as
-# i18n-crowdin.yml) and handed to load-test.yml as the checkout ref. The
-# reusable workflow file itself comes from the commit that triggered this run
-# (main on a schedule), so the thresholds are main's. The scripts and committed
-# baselines under test/load-test-baselines/ come from the dev line.
+# i18n-crowdin.yml) and load-test.yml is dispatched on it. The dispatched run
+# uses the workflow file, thresholds, scripts and committed baselines of that
+# dev line, in that branch's own context.
 
 on:
   schedule:
@@ -31,9 +30,9 @@ on:
         default: ''
 
 concurrency:
-  # One dev-line load test at a time. A manual dispatch queues behind the
-  # weekly run instead of cancelling it, because both write the same GHA
-  # build cache scope.
+  # One dispatcher at a time. A manual dispatch queues behind the weekly run
+  # instead of cancelling it. This only covers resolving and dispatching; the
+  # load-test.yml runs it starts are independent.
   group: load-test-dev
   cancel-in-progress: false
 
@@ -71,22 +70,39 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: bash scripts/resolve-dev-line.sh
 
-  load-test-ci:
-    name: "Load Test: CI"
+  # Dispatches load-test.yml on the dev line instead of checking the dev line
+  # out here. This run executes in main's context (scheduled workflows only
+  # fire from the default branch), and a checkout of dev code in that context
+  # is what CodeQL flags as actions/cache-poisoning/poisonable-step: the dev
+  # code could write caches that main later reads. A dispatched run executes in
+  # the dev branch's own context, with that branch's caches, so nothing here
+  # can reach main's. Needs `actions: write` for the dispatch and nothing else.
+  #
+  # The dispatched workflow file is read from the target ref, so load-test.yml
+  # (with its workflow_dispatch trigger) must exist on that dev branch. It does
+  # once #1967 merges into dev/v1.9.
+  dispatch:
+    name: "Dispatch load tests"
     needs: [resolve]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
-      contents: read
-    uses: ./.github/workflows/load-test.yml  # zizmor: ignore[self-repository] -- actionlint rejects the $/ form
-    with:
-      ref: ${{ needs.resolve.outputs.ref }}
-      profile: ci
+      actions: write
 
-  load-test-behavior:
-    name: "Load Test: Behavior + Stress (Advisory)"
-    needs: [resolve]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/load-test.yml  # zizmor: ignore[self-repository] -- actionlint rejects the $/ form
-    with:
-      ref: ${{ needs.resolve.outputs.ref }}
-      profile: behavior
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Dispatch the CI and behavior profiles on the resolved ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Validated by scripts/resolve-dev-line.sh in the resolve job. Reaches
+          # the shell only through the environment.
+          REF: ${{ needs.resolve.outputs.ref }}
+        run: |
+          set -euo pipefail
+
+          gh workflow run load-test.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f profile=ci
+          gh workflow run load-test.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f profile=behavior

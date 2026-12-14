@@ -1,11 +1,16 @@
 name: "Load Test (reusable)"
 
-# Reusable Artillery load-test profiles, called from two places:
-#   - ci-verify.yml (load-test-ci, load-test-behavior): release-matrix runs on
-#     push to main/release and on dispatch. It passes no `ref`, so the checkout
-#     is the commit that triggered CI Verify, exactly as before the extraction.
-#   - load-test-dev.yml: the weekly run against the active dev/vX.Y line, which
-#     passes the branch it resolved.
+# Artillery load-test profiles, started two ways:
+#   - workflow_call from ci-verify.yml (load-test-ci, load-test-behavior):
+#     release-matrix runs on push to main/release and on dispatch.
+#   - workflow_dispatch on a branch, which is how load-test-dev.yml runs the
+#     weekly dev-line test: it dispatches this workflow with `--ref dev/vX.Y`.
+#
+# Every checkout here takes the commit that triggered the run, and never a
+# ref passed in by a caller. A run on dev/vX.Y therefore executes in that
+# branch's own context, with that branch's caches, and cannot write a cache
+# that main reads. Checking dev code out from a main-context run is what
+# CodeQL flags as actions/cache-poisoning/poisonable-step.
 #
 # Nothing here reads the `build` job's QA image artifact. scripts/run-load-test.sh
 # builds its own drydock:ci image (with the GHA layer cache), so `needs: [build]`
@@ -18,17 +23,20 @@ name: "Load Test (reusable)"
 on:
   workflow_call:
     inputs:
-      ref:
-        description: >-
-          Branch to check out. Empty means the commit that triggered the calling
-          workflow. load-test-dev.yml validates the value before passing it.
-        required: false
-        type: string
-        default: ''
       profile:
         description: "Which profile to run: 'ci' (enforced) or 'behavior' (advisory, plus stress)."
         required: true
         type: string
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Which profile to run: 'ci' (enforced) or 'behavior' (advisory, plus stress)."
+        required: true
+        type: choice
+        default: ci
+        options:
+          - ci
+          - behavior
 
 permissions:
   contents: read
@@ -56,7 +64,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - name: Setup Node.js
@@ -179,7 +186,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - name: Setup Node.js

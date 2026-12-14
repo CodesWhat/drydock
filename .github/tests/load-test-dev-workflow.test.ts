@@ -252,13 +252,13 @@ describe('load-test-dev.yml', () => {
     expect(dispatch.inputs?.ref).toMatchObject({ required: false, type: 'string', default: '' });
   });
 
-  test('is read-only at workflow level and on every job', () => {
+  test('is read-only at workflow level, and only the dispatch job can write actions', () => {
     const parsed = workflow as { permissions?: Record<string, string> };
 
     expect(parsed.permissions).toStrictEqual({ contents: 'read' });
-    for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
-      expect(job.permissions, jobId).toStrictEqual({ contents: 'read' });
-    }
+    expect(Object.keys(workflow.jobs ?? {})).toStrictEqual(['resolve', 'dispatch']);
+    expect(workflow.jobs?.resolve?.permissions).toStrictEqual({ contents: 'read' });
+    expect(workflow.jobs?.dispatch?.permissions).toStrictEqual({ actions: 'write' });
   });
 
   test('serializes runs in its own concurrency group without cancelling the weekly run', () => {
@@ -301,42 +301,89 @@ describe('load-test-dev.yml', () => {
     expect(source).not.toMatch(/run:[^\n]*\$\{\{\s*inputs\./);
   });
 
-  test('calls both load-test profiles with the resolved ref, after the resolve job', () => {
-    for (const [jobId, profile] of [
-      ['load-test-ci', 'ci'],
-      ['load-test-behavior', 'behavior'],
-    ] as const) {
-      expect(workflow.jobs?.[jobId], jobId).toMatchObject({
-        needs: ['resolve'],
-        uses: './.github/workflows/load-test.yml',
-        with: { ref: '${{ needs.resolve.outputs.ref }}', profile },
-      });
-      expect(workflow.jobs?.[jobId]?.if).toBeUndefined();
+  test('does not call load-test.yml as a reusable workflow or check out the dev line', () => {
+    for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
+      expect(job.uses, jobId).toBeUndefined();
+      for (const step of job.steps ?? []) {
+        expect(step.with?.ref, `${jobId}/${step.name}`).toBeUndefined();
+      }
     }
+    expect(source).not.toMatch(/^\s*uses:\s*\.\/\.github\/workflows\//m);
+    expect(source).not.toContain('zizmor: ignore');
   });
 
-  test('the resolver script is executable and the reusable workflow it calls exists', () => {
+  test('the dispatch job hardens the runner, needs no checkout and has the resolved ref in env only', () => {
+    const job = workflow.jobs?.dispatch;
+    const steps = job?.steps ?? [];
+
+    expect(job?.needs).toStrictEqual(['resolve']);
+    expect(job?.if).toBeUndefined();
+    expect(steps[0]).toMatchObject({ uses: hardenRunner, with: { 'egress-policy': 'audit' } });
+    expect(steps.some((step) => step.uses?.startsWith('actions/checkout@'))).toBe(false);
+
+    const dispatch = steps.find((step) => step.run?.includes('gh workflow run'));
+    expect(dispatch?.env).toStrictEqual({
+      GH_TOKEN: '${{ github.token }}',
+      REF: '${{ needs.resolve.outputs.ref }}',
+    });
+    expect(dispatch?.run).not.toContain('${{');
+  });
+
+  test('dispatches load-test.yml once per profile on the resolved ref', () => {
+    const run = workflow.jobs?.dispatch?.steps?.find((step) =>
+      step.run?.includes('gh workflow run'),
+    )?.run;
+
+    const commands = (run ?? '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('gh '));
+
+    expect(commands).toStrictEqual([
+      'gh workflow run load-test.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f profile=ci',
+      'gh workflow run load-test.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f profile=behavior',
+    ]);
+  });
+
+  test('the resolver script is executable and the workflow it dispatches exists', () => {
     expect(existsSync(reusablePath)).toBe(true);
     expect(existsSync(resolverPath)).toBe(true);
     expect(statSync(resolverPath).mode & 0o111).not.toBe(0);
   });
 });
 
-describe('load-test.yml (reusable)', () => {
+describe('load-test.yml', () => {
   const workflow = loadWorkflow(reusablePath);
   const source = readFileSync(reusablePath, 'utf8');
   const jobs = Object.entries(workflow.jobs ?? {});
 
-  test('is callable only, with a ref input defaulting to the triggering commit and a profile', () => {
-    expect(Object.keys(workflow.on ?? {})).toStrictEqual(['workflow_call']);
+  test('is callable and dispatchable, each with a required profile and no ref input', () => {
+    expect(Object.keys(workflow.on ?? {}).sort()).toStrictEqual([
+      'workflow_call',
+      'workflow_dispatch',
+    ]);
 
     const call = workflow.on?.workflow_call as {
       inputs?: Record<string, { required?: boolean; type?: string; default?: string }>;
       secrets?: unknown;
     };
-    expect(call.inputs?.ref).toMatchObject({ required: false, type: 'string', default: '' });
+    expect(Object.keys(call.inputs ?? {})).toStrictEqual(['profile']);
     expect(call.inputs?.profile).toMatchObject({ required: true, type: 'string' });
     expect(call.secrets).toBeUndefined();
+
+    const dispatch = workflow.on?.workflow_dispatch as {
+      inputs?: Record<
+        string,
+        { required?: boolean; type?: string; default?: string; options?: string[] }
+      >;
+    };
+    expect(Object.keys(dispatch.inputs ?? {})).toStrictEqual(['profile']);
+    expect(dispatch.inputs?.profile).toMatchObject({
+      required: true,
+      type: 'choice',
+      default: 'ci',
+      options: ['ci', 'behavior'],
+    });
   });
 
   test('defines one job per profile, gated on the profile input', () => {
@@ -356,21 +403,34 @@ describe('load-test.yml (reusable)', () => {
     }
   });
 
-  test('every job hardens the runner and checks out the input ref without persisting credentials', () => {
+  test('every job hardens the runner and checks out the triggering commit without persisting credentials', () => {
     for (const [jobId, job] of jobs) {
       const steps = job.steps ?? [];
       expect(steps[0], jobId).toMatchObject({ uses: hardenRunner });
 
-      const checkout = steps.find((step) => step.uses?.startsWith('actions/checkout@'));
-      expect(checkout?.uses, jobId).toBe(expectedActionUse('actions/checkout'));
-      expect(checkout?.with, jobId).toMatchObject({
-        ref: '${{ inputs.ref }}',
-        'persist-credentials': false,
-      });
+      const checkouts = steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
+      expect(checkouts, jobId).toHaveLength(1);
+      expect(checkouts[0]?.uses, jobId).toBe(expectedActionUse('actions/checkout'));
+      expect(checkouts[0]?.with, jobId).toMatchObject({ 'persist-credentials': false });
     }
   });
 
-  test('the ref input never reaches a run block', () => {
+  test('no checkout takes a ref, so a run never executes another branch', () => {
+    const checkouts = jobs.flatMap(([jobId, job]) =>
+      (job.steps ?? [])
+        .filter((step) => step.uses?.startsWith('actions/checkout@'))
+        .map((step) => ({ jobId, step })),
+    );
+
+    expect(checkouts.length).toBeGreaterThan(0);
+    for (const { jobId, step } of checkouts) {
+      expect(step.with, jobId).not.toHaveProperty('ref');
+      expect(step.with, jobId).not.toHaveProperty('repository');
+    }
+    expect(source).not.toMatch(/inputs\.ref/);
+  });
+
+  test('inputs.profile is the only input the jobs read, and it never reaches a run block', () => {
     const interpolated = jobs.flatMap(([jobId, job]) =>
       (job.steps ?? [])
         .filter((step) => /\$\{\{\s*inputs\./.test(step.run ?? ''))

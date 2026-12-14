@@ -2304,10 +2304,10 @@ jobs:
 
   # Both load-test jobs call .github/workflows/load-test.yml, which owns the
   # steps, thresholds and baselines. This workflow keeps the release-matrix
-  # triggers and the `needs: [build]` ordering; load-test-dev.yml calls the same
-  # profiles weekly against the active dev line. `ref` is left unset, so the
-  # checkout is the commit that triggered this run, as it was before the steps
-  # moved. A called job can't set timeout-minutes; the reusable workflow does.
+  # triggers and the `needs: [build]` ordering; load-test-dev.yml dispatches the
+  # same profiles weekly on the active dev line. The checkout is always the
+  # commit that triggered this run. A called job can't set timeout-minutes; the
+  # reusable workflow does.
   load-test-ci:
     name: "Load Test: CI"
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')))
