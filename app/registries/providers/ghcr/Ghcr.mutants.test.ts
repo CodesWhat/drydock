@@ -1,6 +1,8 @@
 import axios from 'axios';
-import { ddEnvVars } from '../../../configuration/index.js';
+import { ddEnvVars, getVersion } from '../../../configuration/index.js';
 import Ghcr from './Ghcr.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 vi.mock('axios');
 vi.mock('../../token-bucket.js', () => ({
@@ -89,7 +91,10 @@ describe('Ghcr mutation pins', () => {
         { headers: {}, url: 'https://ghcr.io/v2/user/repo/manifests/latest' },
       );
       const [request] = axiosMock.mock.calls[0];
-      expect(request.headers).toStrictEqual({ Accept: 'application/json' });
+      expect(request.headers).toStrictEqual({
+        Accept: 'application/json',
+        'User-Agent': USER_AGENT,
+      });
     });
 
     test('Bearer challenge options expose the same credentials as authenticate', () => {
@@ -132,6 +137,7 @@ describe('Ghcr mutation pins', () => {
       expect(new URL(request.url).hostname).toBe('api.github.com');
       expect(request.headers).toStrictEqual({
         Accept: 'application/vnd.github+json',
+        'User-Agent': USER_AGENT,
         Authorization: `Bearer ${secret}`,
       });
     });
@@ -145,6 +151,7 @@ describe('Ghcr mutation pins', () => {
       await ghcr.getImagePublishedAt({ name: 'acme/widgets' }, '1.0.0');
       expect(axiosMock.mock.calls[0][0].headers).toStrictEqual({
         Accept: 'application/vnd.github+json',
+        'User-Agent': USER_AGENT,
       });
     });
 
@@ -154,6 +161,7 @@ describe('Ghcr mutation pins', () => {
       await ghcr.getImagePublishedAt({ name: 'acme/widgets' }, '1.0.0');
       expect(axiosMock.mock.calls[0][0].headers).toStrictEqual({
         Accept: 'application/vnd.github+json',
+        'User-Agent': USER_AGENT,
       });
     });
 

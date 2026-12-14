@@ -1,4 +1,7 @@
+import { getVersion } from '../../../configuration/index.js';
 import Ecr from './Ecr.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 const mockFetchEcrAuthorizationToken = vi.hoisted(() =>
   vi.fn().mockResolvedValue({
@@ -297,6 +300,7 @@ test('fetchPrivateEcrAuthToken should construct the ECR client with configured c
       secretAccessKey: 'secretaccesskey',
     },
     region: 'eu-west-1',
+    customUserAgent: USER_AGENT,
   });
   expect(mockGetAuthorizationTokenCommand).toHaveBeenCalledWith({});
   expect(mockNodeHttpHandler).not.toHaveBeenCalled();
@@ -622,6 +626,7 @@ test('authenticate should fetch public ECR gallery token for public images', asy
     timeout: 30000,
     headers: {
       Accept: 'application/json',
+      'User-Agent': USER_AGENT,
     },
   });
   expect(result).toEqual({

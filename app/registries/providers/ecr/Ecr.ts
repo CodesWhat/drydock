@@ -2,6 +2,7 @@ import { ECRClient, GetAuthorizationTokenCommand } from '@aws-sdk/client-ecr';
 import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { requireAuthString } from '../../../security/auth.js';
 import BaseRegistry, { type BaseRegistryConfiguration } from '../../BaseRegistry.js';
+import { getRegistryUserAgent } from '../../Registry.js';
 
 const ECR_PUBLIC_GALLERY_HOSTNAME = 'public.ecr.aws';
 const PRIVATE_ECR_HOSTNAME_PATTERN =
@@ -173,6 +174,7 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
         secretAccessKey: secretaccesskey,
       },
       region,
+      customUserAgent: getRegistryUserAgent(),
       ...(requestHandler ? { requestHandler } : {}),
     });
     const command = new GetAuthorizationTokenCommand({});

@@ -1,4 +1,7 @@
+import { getVersion } from '../../../configuration/index.js';
 import Gar from './Gar.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 // Test fixture credentials - not real secrets
 const TEST_CLIENT_EMAIL = 'service-account@example.iam.gserviceaccount.com';
@@ -227,6 +230,7 @@ test('resolveBearerChallengeOptions should use configured service account creden
     timeout: 30000,
     headers: {
       Accept: 'application/json',
+      'User-Agent': USER_AGENT,
       Authorization: `Basic ${expectedBasic}`,
     },
   });

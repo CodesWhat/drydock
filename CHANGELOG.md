@@ -72,6 +72,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - An API explorer in the UI (Settings, API Explorer) built from the OpenAPI document Drydock serves. It lists operations by tag with a search on path, summary or operation ID, shows parameters, request bodies, responses and error codes as collapsible schemas, gives a copyable `curl` example for each, and can send GET requests with your session. It needs no new dependencies and loads nothing from outside Drydock.
 - Every API error response now carries a machine-readable `code` next to `error` and `details`, defaulted from the HTTP status, with specific codes for stale group-policy revisions and changed dependency chains. The codes are listed in the API docs and the OpenAPI `ErrorResponse` schema.
 - The error replies that skipped the shared error helper now carry a `code` too: label overrides, preferences, the configuration editors, the metrics and OIDC login errors, the SSE self-update acknowledgement, the legacy container stats 410, the icon 404 and the 503 health replies. Existing fields are unchanged.
+- Registry requests now send `User-Agent: Drydock/<version>` (API calls, token exchanges, blob and redirect fetches, and the ECR SDK), so registries can attribute rate limits and logs to Drydock. A User-Agent a request already carries is kept.
 
 ## [1.9.0-rc.13] - 2026-12-14
 

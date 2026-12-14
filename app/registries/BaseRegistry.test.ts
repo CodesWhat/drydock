@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import { RE2JS } from 're2js';
+import { getVersion } from '../configuration/index.js';
 import * as registryPrometheus from '../prometheus/registry.js';
 import BaseRegistry from './BaseRegistry.js';
 import { REGISTRY_BEARER_TOKEN_CACHE_TTL_MS } from './configuration.js';
 import Registry from './Registry.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 vi.mock('axios', () => ({
   default: vi.fn(),
@@ -364,6 +367,7 @@ test('authenticateBearerFromAuthUrl should set bearer token using default extrac
     timeout: 30000,
     headers: {
       Accept: 'application/json',
+      'User-Agent': USER_AGENT,
       Authorization: 'Basic dXNlcjpwYXNz',
     },
   });
@@ -623,6 +627,7 @@ test('authenticateBearerFromAuthUrl should add basic auth header when credential
     expect.objectContaining({
       headers: {
         Accept: 'application/json',
+        'User-Agent': USER_AGENT,
         Authorization: 'Basic dXNlcjpwYXNz',
       },
     }),
@@ -656,6 +661,7 @@ test('authenticateBearerFromAuthUrl should create headers object when token requ
       method: 'GET',
       url: 'https://auth.example.com/no-headers',
       headers: {
+        'User-Agent': USER_AGENT,
         Authorization: 'Basic dXNlcjpwYXNz',
       },
     });

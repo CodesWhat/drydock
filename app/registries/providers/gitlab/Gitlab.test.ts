@@ -1,5 +1,8 @@
 import axios from 'axios';
+import { getVersion } from '../../../configuration/index.js';
 import Gitlab from './Gitlab.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 // Test fixture credentials - not real secrets
 const TEST_TOKEN = 'abcdef';
@@ -211,6 +214,7 @@ test('authenticate should encode scope query parameter', async () => {
     timeout: 30000,
     headers: {
       Accept: 'application/json',
+      'User-Agent': USER_AGENT,
       Authorization: `Basic ${Buffer.from(`:${TEST_TOKEN}`).toString('base64')}`,
     },
   });
@@ -261,6 +265,7 @@ test('resolveBearerChallengeOptions should use configured token credentials', as
     timeout: 30000,
     headers: {
       Accept: 'application/json',
+      'User-Agent': USER_AGENT,
       Authorization: `Basic ${Buffer.from(`:${TEST_TOKEN}`).toString('base64')}`,
     },
   });
