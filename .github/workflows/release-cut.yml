@@ -1218,6 +1218,352 @@ jobs:
             --predicate-type https://spdx.dev/Document/v2.3 \
             --bundle-from-oci >/dev/null
 
+      # ────────────────────────────────────────────────────────────────────
+      # HARD-1 / 14.6 — opt-in `hardened` image (Docker Hardened Images Node
+      # base, no shell). Everything below is additive: it never touches the
+      # default image's build, tags, digest or signatures above, and it runs
+      # only when the source tree being released has a `hardened` Dockerfile
+      # target. Maintenance cuts of older lines and GA promotions of older
+      # candidates carry no such target, so they skip every step here.
+      #
+      # Tags sit next to the default ones with a `-hardened` suffix:
+      #   prerelease: <version>-hardened (1.10.0-rc.1-hardened), <x.y>-rc-hardened
+      #   GA:         <version>-hardened, <x.y>-hardened, <x>-hardened, and a
+      #               moving `hardened` that follows GA exactly like `latest`.
+      # A prerelease builds under a run-scoped staging tag, is signed, attested
+      # and verified, and only then gets its public tags. GA never rebuilds: it
+      # promotes the digest its candidate's `<version>-hardened` tag holds, after
+      # checking all three registries agree and the signature verifies.
+      #
+      # dhi.io credentials are logged in for the build step alone and logged
+      # out again right after it.
+      # ────────────────────────────────────────────────────────────────────
+
+      - name: Detect hardened image target
+        id: hardened
+        run: |
+          set -euo pipefail
+          if grep -Eq '^FROM .* AS hardened$' Dockerfile; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Dockerfile has a hardened target; building and publishing the -hardened tags."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Dockerfile has no hardened target; skipping the hardened image."
+          fi
+
+      - name: Docker hardened metadata
+        id: hardened_meta
+        if: steps.hardened.outputs.enabled == 'true'
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
+        with:
+          images: |
+            ghcr.io/${{ steps.target.outputs.repo_lower }}
+            ${{ env.DOCKERHUB_REPO }}
+            ${{ env.QUAY_REPO }}
+          flavor: |
+            latest=false
+          tags: |
+            type=semver,pattern={{version}},suffix=-hardened,value=${{ steps.next.outputs.release_tag }}
+            type=match,pattern=^v(\d+\.\d+)\.\d+-rc\.\d+$,group=1,suffix=-rc-hardened,value=${{ steps.next.outputs.release_tag }}
+            type=semver,pattern={{major}}.{{minor}},suffix=-hardened,value=${{ steps.next.outputs.release_tag }},enable=${{ steps.tag.outputs.is_prerelease == 'false' }}
+            type=semver,pattern={{major}},suffix=-hardened,value=${{ steps.next.outputs.release_tag }},enable=${{ steps.tag.outputs.is_prerelease == 'false' }}
+            type=raw,value=hardened,enable=${{ steps.tag.outputs.is_prerelease == 'false' }}
+          # Same revision override as the default image's metadata step.
+          labels: |
+            org.opencontainers.image.revision=${{ steps.source.outputs.source_sha }}
+          annotations: |
+            org.opencontainers.image.revision=${{ steps.source.outputs.source_sha }}
+
+      - name: Docker hardened staging metadata
+        id: hardened_staging_meta
+        if: steps.hardened.outputs.enabled == 'true' && steps.tag.outputs.is_prerelease == 'true'
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
+        with:
+          images: |
+            ghcr.io/${{ steps.target.outputs.repo_lower }}
+            ${{ env.DOCKERHUB_REPO }}
+            ${{ env.QUAY_REPO }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=release-staging-${{ github.run_id }}-${{ github.run_attempt }}-hardened
+          labels: |
+            org.opencontainers.image.revision=${{ steps.source.outputs.source_sha }}
+          annotations: |
+            org.opencontainers.image.revision=${{ steps.source.outputs.source_sha }}
+
+      - name: Log in to dhi.io for the hardened build
+        id: dhi_login
+        if: inputs.rehearsal != true && steps.hardened.outputs.enabled == 'true' && steps.tag.outputs.is_prerelease == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DHI_USERNAME }}
+          password: ${{ secrets.DHI_PASSWORD }}
+
+      - name: Build and push hardened staging image
+        id: hardened_build
+        if: inputs.rehearsal != true && steps.hardened.outputs.enabled == 'true' && steps.tag.outputs.is_prerelease == 'true'
+        continue-on-error: true  # one full retry below, same buildkit#7089 race as the default build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          target: hardened
+          push: true
+          platforms: ${{ env.DOCKER_PLATFORMS }}
+          tags: ${{ steps.hardened_staging_meta.outputs.tags }}
+          labels: ${{ steps.hardened_meta.outputs.labels }}
+          build-args: DD_VERSION=${{ steps.next.outputs.next_version }}
+          sbom: true
+          provenance: mode=min
+          # Read the default image's cache (the app and ui stages are shared),
+          # write to a scope of its own so the default cache is never touched.
+          cache-from: type=gha,scope=drydock
+          cache-to: type=gha,mode=max,scope=drydock-hardened,ignore-error=true
+
+      - name: Retry hardened build once on failure
+        id: hardened_build_retry
+        if: inputs.rehearsal != true && steps.hardened.outputs.enabled == 'true' && steps.tag.outputs.is_prerelease == 'true' && steps.hardened_build.outcome == 'failure'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          target: hardened
+          push: true
+          platforms: ${{ env.DOCKER_PLATFORMS }}
+          tags: ${{ steps.hardened_staging_meta.outputs.tags }}
+          labels: ${{ steps.hardened_meta.outputs.labels }}
+          build-args: DD_VERSION=${{ steps.next.outputs.next_version }}
+          sbom: true
+          provenance: mode=min
+          cache-from: type=gha,scope=drydock
+          cache-to: type=gha,mode=max,scope=drydock-hardened,ignore-error=true
+
+      - name: Log out of dhi.io
+        if: always() && steps.dhi_login.outcome == 'success'
+        run: docker logout dhi.io
+
+      - name: Resolve hardened GA candidate digest
+        id: hardened_candidate
+        if: steps.hardened.outputs.enabled == 'true' && steps.tag.outputs.is_prerelease == 'false'
+        env:
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          GHCR_REPO: ${{ steps.target.outputs.repo_lower }}
+        run: |
+          set -euo pipefail
+          # GA promotes the exact digest the candidate published as
+          # <version>-hardened. All three registries must hold the same one.
+          digest=""
+          for repository in "ghcr.io/${GHCR_REPO}" "${DOCKERHUB_REPO}" "${QUAY_REPO}"; do
+            candidate_ref="${repository}:${CANDIDATE_TAG#v}-hardened"
+            raw_manifest="$(mktemp)"
+            if ! docker buildx imagetools inspect --raw "${candidate_ref}" > "${raw_manifest}"; then
+              echo "::error::${candidate_ref} does not exist. The candidate was built from a tree with a hardened target, so it must have published its -hardened tag."
+              exit 1
+            fi
+            computed_digest="sha256:$(sha256sum "${raw_manifest}" | cut -d ' ' -f 1)"
+            rm -f "${raw_manifest}"
+            if [ -z "${digest}" ]; then
+              digest="${computed_digest}"
+            elif [ "${computed_digest}" != "${digest}" ]; then
+              echo "::error::${candidate_ref} resolves to ${computed_digest}, but another registry holds ${digest} for the hardened candidate."
+              exit 1
+            fi
+          done
+          echo "value=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve hardened image digest
+        id: hardened_digest
+        if: (inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false') && steps.hardened.outputs.enabled == 'true'
+        env:
+          CANDIDATE_DIGEST: ${{ steps.hardened_candidate.outputs.value }}
+          BUILD_RETRY_DIGEST: ${{ steps.hardened_build_retry.outputs.digest }}
+          BUILD_DIGEST: ${{ steps.hardened_build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          digest="${CANDIDATE_DIGEST:-${BUILD_RETRY_DIGEST:-${BUILD_DIGEST:-}}}"
+          if ! [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::The hardened image build did not produce a valid image digest."
+            exit 1
+          fi
+          echo "value=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve hardened image source references
+        id: hardened_image_refs
+        if: (inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false') && steps.hardened.outputs.enabled == 'true'
+        env:
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          GHCR_REPO: ${{ steps.target.outputs.repo_lower }}
+          IS_PRERELEASE: ${{ steps.tag.outputs.is_prerelease }}
+          STAGING_TAGS: ${{ steps.hardened_staging_meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          {
+            echo 'tags<<DRYDOCK_HARDENED_IMAGE_REFS'
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              printf '%s\n' "${STAGING_TAGS}"
+            else
+              echo "ghcr.io/${GHCR_REPO}:${CANDIDATE_TAG#v}-hardened"
+              echo "${DOCKERHUB_REPO}:${CANDIDATE_TAG#v}-hardened"
+              echo "${QUAY_REPO}:${CANDIDATE_TAG#v}-hardened"
+            fi
+            echo 'DRYDOCK_HARDENED_IMAGE_REFS'
+          } >> "$GITHUB_OUTPUT"
+
+      # Same ELF e_machine check as the default image, run through the image's
+      # own node because the hardened image has no shell.
+      - name: Verify hardened image binaries match their platform
+        if: (inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false') && steps.hardened.outputs.enabled == 'true'
+        env:
+          DIGEST: ${{ steps.hardened_digest.outputs.value }}
+          TAGS: ${{ steps.hardened_image_refs.outputs.tags }}
+        run: |
+          set -euo pipefail
+          image_ref=""
+          while IFS= read -r tag; do
+            if [ -n "${tag}" ]; then
+              image_ref="${tag}@${DIGEST}"
+              break
+            fi
+          done <<< "${TAGS}"
+
+          if [ -z "${image_ref}" ]; then
+            echo "::error::No hardened image reference available to verify platform binaries."
+            exit 1
+          fi
+
+          while IFS= read -r platform; do
+            [ -n "${platform}" ] || continue
+            scripts/check-image-arch.sh "${image_ref}" "${platform}" hardened
+          done <<< "${DOCKER_PLATFORMS//,/$'\n'}"
+
+      - name: Sign hardened container images
+        if: inputs.rehearsal != true && steps.hardened.outputs.enabled == 'true' && steps.tag.outputs.is_prerelease == 'true'
+        env:
+          DIGEST: ${{ steps.hardened_digest.outputs.value }}
+          TAGS: ${{ steps.hardened_image_refs.outputs.tags }}
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 5
+          command: |
+            set -euo pipefail
+            images=()
+            while IFS= read -r tag; do
+              [ -n "${tag}" ] && images+=("${tag}@${DIGEST}")
+            done <<< "${TAGS}"
+            "${HOME}/.cosign-image-signer/cosign" sign --yes "${images[@]}"
+
+      - name: Verify hardened container image signatures
+        if: (inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false') && steps.hardened.outputs.enabled == 'true'
+        env:
+          DIGEST: ${{ steps.hardened_digest.outputs.value }}
+          TAGS: ${{ steps.hardened_image_refs.outputs.tags }}
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
+        with:
+          timeout_minutes: 5
+          max_attempts: 15
+          retry_wait_seconds: 60
+          command: |
+            set -euo pipefail
+            identity_regex="^https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release-cut.yml@refs/heads/main$"
+            issuer="https://token.actions.githubusercontent.com"
+
+            images=()
+            while IFS= read -r tag; do
+              [ -n "${tag}" ] && images+=("${tag}@${DIGEST}")
+            done <<< "${TAGS}"
+
+            if [ "${#images[@]}" -eq 0 ]; then
+              echo "::error::No hardened images found to verify"
+              exit 1
+            fi
+
+            for image in "${images[@]}"; do
+              echo "Verifying cosign signature for ${image}"
+              cosign verify \
+                --certificate-identity-regexp "${identity_regex}" \
+                --certificate-oidc-issuer "${issuer}" \
+                "${image}" >/dev/null
+            done
+
+      # Provenance and SBOM attestations follow the same rules as the default
+      # image, including the Defect 3 skip for maintenance cuts above.
+      - name: Attest hardened container build provenance
+        id: attest_hardened_image
+        if: inputs.rehearsal != true && steps.hardened.outputs.enabled == 'true' && steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ steps.target.outputs.repo_lower }}
+          subject-digest: ${{ steps.hardened_digest.outputs.value }}
+          push-to-registry: true
+
+      - name: Verify hardened container build provenance attestation
+        if: (inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false') && steps.hardened.outputs.enabled == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
+        env:
+          DIGEST: ${{ steps.hardened_digest.outputs.value }}
+          GHCR_REPO: ${{ steps.target.outputs.repo_lower }}
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://ghcr.io/${GHCR_REPO}@${DIGEST}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release-cut.yml" \
+            --source-ref refs/heads/main \
+            --source-digest "${SOURCE_SHA}" \
+            --bundle-from-oci >/dev/null
+
+      - name: Generate hardened container SBOM
+        if: (inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false') && steps.hardened.outputs.enabled == 'true'
+        env:
+          DIGEST: ${{ steps.hardened_digest.outputs.value }}
+          GHCR_REPO: ${{ steps.target.outputs.repo_lower }}
+          RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
+          SYFT_IMAGE: ghcr.io/anchore/syft@sha256:4cc92b64ca74ffca4c94d4c8fcc01f217731375300be14d0b6eeb2e82eaa110a  # v1.55.0
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          image_ref="ghcr.io/${GHCR_REPO}@${DIGEST}"
+          sbom_path="dist/drydock-${RELEASE_TAG}.hardened.image.spdx.json"
+
+          docker run --rm \
+            --volume "${PWD}/dist:/out" \
+            --volume "${HOME}/.docker:/root/.docker:ro" \
+            "${SYFT_IMAGE}" \
+            "registry:${image_ref}" \
+            --output "spdx-json=/out/$(basename "${sbom_path}")"
+
+          jq -e '.spdxVersion == "SPDX-2.3" and (.packages | type == "array")' "${sbom_path}" >/dev/null
+
+      - name: Attest hardened container SBOM
+        id: attest_hardened_sbom
+        if: inputs.rehearsal != true && steps.hardened.outputs.enabled == 'true' && steps.tag.outputs.is_prerelease == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ steps.target.outputs.repo_lower }}
+          subject-digest: ${{ steps.hardened_digest.outputs.value }}
+          subject-version: ${{ steps.next.outputs.next_version }}-hardened
+          sbom-path: dist/drydock-${{ steps.next.outputs.release_tag }}.hardened.image.spdx.json
+          push-to-registry: true
+
+      - name: Verify hardened container SBOM attestation
+        if: (inputs.rehearsal != true || steps.tag.outputs.is_prerelease == 'false') && steps.hardened.outputs.enabled == 'true' && steps.source_ref.outputs.is_maintenance_cut != 'true'
+        env:
+          DIGEST: ${{ steps.hardened_digest.outputs.value }}
+          GHCR_REPO: ${{ steps.target.outputs.repo_lower }}
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://ghcr.io/${GHCR_REPO}@${DIGEST}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release-cut.yml" \
+            --source-ref refs/heads/main \
+            --source-digest "${SOURCE_SHA}" \
+            --predicate-type https://spdx.dev/Document/v2.3 \
+            --bundle-from-oci >/dev/null
+
       - name: Build release artifact
         env:
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
@@ -1746,6 +2092,10 @@ jobs:
               "dist/drydock-${RELEASE_TAG}.tar.gz.pem"
               "dist/drydock-${RELEASE_TAG}.image.spdx.json"
             )
+            # Only present when the hardened image was built or promoted.
+            if [ -f "dist/drydock-${RELEASE_TAG}.hardened.image.spdx.json" ]; then
+              assets+=("dist/drydock-${RELEASE_TAG}.hardened.image.spdx.json")
+            fi
             gh release upload "${RELEASE_TAG}" "${assets[@]}" --clobber
 
       # ────────────────────────────────────────────────────────────────────
@@ -1783,6 +2133,49 @@ jobs:
               done <<< "${SOURCE_REFS}"
               if [ -z "${source_ref}" ]; then
                 echo "::error::${target_repository} does not expose exact source digest ${DIGEST}."
+                exit 1
+              fi
+
+              docker buildx imagetools create --tag "${tag}" "${source_ref}" >/dev/null
+              raw_manifest="$(mktemp)"
+              docker buildx imagetools inspect --raw "${tag}" > "${raw_manifest}"
+              published_digest="sha256:$(sha256sum "${raw_manifest}" | cut -d ' ' -f 1)"
+              rm -f "${raw_manifest}"
+              if [ "${published_digest}" != "${DIGEST}" ]; then
+                echo "::error::Published ${tag} resolved to ${published_digest}, expected ${DIGEST}."
+                exit 1
+              fi
+            done <<< "${TAGS}"
+
+      # Runs after the default tags are public, so a hardened failure here can
+      # never leave the default image half-published; a re-dispatch resumes it.
+      - name: Publish hardened release image tags
+        if: inputs.rehearsal != true && steps.hardened.outputs.enabled == 'true'
+        env:
+          DIGEST: ${{ steps.hardened_digest.outputs.value }}
+          SOURCE_REFS: ${{ steps.hardened_image_refs.outputs.tags }}
+          TAGS: ${{ steps.hardened_meta.outputs.tags }}
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 5
+          command: |
+            set -euo pipefail
+            while IFS= read -r tag; do
+              [ -z "${tag}" ] && continue
+              target_repository="${tag%:*}"
+              source_ref=""
+              while IFS= read -r candidate; do
+                [ -z "${candidate}" ] && continue
+                if [ "${candidate%:*}" = "${target_repository}" ] && \
+                  docker buildx imagetools inspect "${candidate}@${DIGEST}" >/dev/null 2>&1; then
+                  source_ref="${candidate%@*}@${DIGEST}"
+                  break
+                fi
+              done <<< "${SOURCE_REFS}"
+              if [ -z "${source_ref}" ]; then
+                echo "::error::${target_repository} does not expose exact hardened source digest ${DIGEST}."
                 exit 1
               fi
 
@@ -1844,6 +2237,7 @@ jobs:
           NEXT_VERSION: ${{ steps.next.outputs.next_version }}
           RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
           DIGEST: ${{ steps.digest.outputs.value }}
+          HARDENED_DIGEST: ${{ steps.hardened_digest.outputs.value }}
           IS_MAINTENANCE_CUT: ${{ steps.source_ref.outputs.is_maintenance_cut }}
           IS_RETAINED_GA: ${{ steps.source_ref.outputs.is_retained_ga }}
           SOURCE_BRANCH: ${{ steps.source_ref.outputs.source_branch }}
@@ -1855,6 +2249,9 @@ jobs:
             echo "- Version: \`${NEXT_VERSION}\`"
             echo "- Tag: \`${RELEASE_TAG}\`"
             echo "- Image digest: \`${DIGEST}\`"
+            if [ -n "${HARDENED_DIGEST}" ]; then
+              echo "- Hardened image digest: \`${HARDENED_DIGEST}\` (\`${NEXT_VERSION}-hardened\`)"
+            fi
             if [ "${IS_RETAINED_GA}" = "true" ]; then
               echo "- Retained-line GA: metadata from \`${SOURCE_BRANCH}\`; original signed candidate artifacts and provenance reused without rebuilding."
             fi
