@@ -795,6 +795,31 @@ describe('ContainersGroupedViews', () => {
     ).toBe(false);
   });
 
+  it('shows the short digest change inline on a digest-only card without a sha256: or arrow glyph in the version line (#1811)', async () => {
+    const currentDigest = 'sha256:111111111111aaaaaaaaaaaa';
+    const newDigest = 'sha256:222222222222bbbbbbbbbbbb';
+    const floatingDigest = makeContainer({
+      id: 'c-floating-delta',
+      name: 'floating',
+      currentTag: 'latest',
+      newTag: null,
+      updateKind: 'digest',
+      currentDigest,
+      newDigest,
+      isDigestPinned: false,
+    } as Partial<Container>);
+    const { wrapper } = await mountCardsWithContainers([floatingDigest], 800);
+    const card = cardByName(wrapper, 'floating');
+    const delta = card.find('[data-test="container-update-digest-delta"]');
+    expect(delta.exists()).toBe(true);
+    expect(delta.text()).toContain('1111111');
+    expect(delta.text()).toContain('2222222');
+    expect(delta.attributes('title')).toContain(currentDigest);
+    expect(delta.attributes('title')).toContain(newDigest);
+    expect(card.text()).not.toContain('sha256:');
+    expect(card.text()).not.toContain('→');
+  });
+
   it('renders card update states for new tags, no-update reasons, and up-to-date containers', async () => {
     const available = makeContainer({
       id: 'c-available',
@@ -3572,6 +3597,31 @@ describe('ContainersGroupedViews', () => {
       const text = rowByName(wrapper, 'alpha').text();
       expect(text).toContain('1.2.3');
       expect(text).not.toContain('sha256:');
+    });
+
+    it('table view — digest-only update shows the short digest change inline in the update-state cell, still no sha256: in the row (#1811)', async () => {
+      const { wrapper } = mountGuardContainer({ currentTag: 'latest', newTag: 'latest' });
+      const row = rowByName(wrapper, 'alpha');
+      const delta = row.find('[data-test="container-update-digest-delta"]');
+      expect(delta.exists()).toBe(true);
+      expect(delta.text()).toContain('bcf6335');
+      expect(delta.text()).toContain('deadbee');
+      expect(delta.text()).not.toContain('sha256:');
+      expect(delta.attributes('title')).toContain(digestLocal);
+      expect(delta.attributes('title')).toContain(digestRemote);
+      expect(row.find('[data-test="container-update-state"]').text()).toContain('Image update');
+      expect(row.text()).not.toContain('sha256:');
+    });
+
+    it('table view — no inline digest change for a tag update', async () => {
+      const { wrapper } = mountGuardContainer({
+        updateKind: 'patch',
+        currentTag: '1.2.3',
+        newTag: '1.2.4',
+      });
+      expect(
+        rowByName(wrapper, 'alpha').find('[data-test="container-update-digest-delta"]').exists(),
+      ).toBe(false);
     });
 
     it('counter-case — digest-PINNED container DOES show sha256 in table view (guard is correctly scoped)', async () => {

@@ -21,6 +21,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Changed
 
 - The loopback Docker bridge that Drydock uses for Portwing agents now only forwards the Docker API calls Drydock itself makes, and answers anything else with a 403. It was already limited to loopback and a per-run bearer credential, and Drydock's own traffic is unchanged.
+### Changed
+
+- Digest-only image updates now read as updates in the container list. The update badge is caution-colored instead of grey, and the short digest change (`1111111 → 2222222`) shows inline in the table and card views. The full digests stay in the tooltip ([#1811](https://github.com/CodesWhat/drydock/issues/1811)).
 
 ### Fixed
 

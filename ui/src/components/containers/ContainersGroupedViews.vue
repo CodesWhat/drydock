@@ -17,7 +17,7 @@ import {
   getUpdateInProgressPhaseLabelKey,
   UPDATE_IN_PROGRESS_PHASE_I18N,
 } from '../../utils/container-update';
-import { formatShortDigest } from '../../utils/digest-format';
+import { formatShortDigest, getDigestDelta } from '../../utils/digest-format';
 import { formatUptimeFromIso } from '../../utils/uptime';
 import { updateInsightColor } from '../../utils/display';
 import { useNow } from '../../composables/useNow';
@@ -1011,6 +1011,16 @@ onScopeDispose(() => {
               <span class="truncate">{{ getContainerUpdateStateLabel(c) }}</span>
             </span>
             <span
+              v-if="getDigestDelta(c)"
+              data-test="container-update-digest-delta"
+              class="inline-flex min-w-0 items-center gap-1 font-mono text-2xs dd-text-secondary"
+              v-tooltip.top="tt(`${getDigestDelta(c)!.fromFull} → ${getDigestDelta(c)!.toFull}`)"
+            >
+              <span class="truncate">{{ getDigestDelta(c)!.from }}</span>
+              <AppIcon name="arrow-right" :size="8" class="dd-text-muted shrink-0" />
+              <span class="truncate">{{ getDigestDelta(c)!.to }}</span>
+            </span>
+            <span
               v-if="c.newTag && c.bouncer === 'blocked'"
               class="inline-flex items-center gap-1 text-2xs dd-text-danger"
               v-tooltip.top="tt(blockedUpdateTooltip(c))"
@@ -1420,6 +1430,16 @@ onScopeDispose(() => {
                 <!-- Registry errors surface via the card's warning glyph, not a tag-line pill. -->
                 <NoUpdateReasonBadge v-if="c.noUpdateReason" :reason="c.noUpdateReason" class="ml-1" />
               </template>
+            </div>
+            <div
+              v-if="getDigestDelta(c)"
+              data-test="container-update-digest-delta"
+              class="mt-1.5 flex min-w-0 items-center gap-1 font-mono text-2xs-plus dd-text-secondary"
+              v-tooltip.top="tt(`${getDigestDelta(c)!.fromFull} → ${getDigestDelta(c)!.toFull}`)"
+            >
+              <span class="truncate">{{ getDigestDelta(c)!.from }}</span>
+              <AppIcon name="arrow-right" :size="8" class="dd-text-muted shrink-0" />
+              <span class="truncate">{{ getDigestDelta(c)!.to }}</span>
             </div>
             <!-- Resource links live in the footer's shared icon group. Keeping release notes in
                  popover mode prevents the intermediate-release tree from inflating card height. -->
