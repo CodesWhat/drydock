@@ -28,11 +28,19 @@ import type { CosignTrustMaterial } from './cosign-policy.js';
 import { isImmutableDigest, isScannedRefPinnedTo } from './digest.js';
 import { type LocalImageSource, LocalImageUnsupportedError } from './local-image-source.js';
 import {
+  buildScanProvenance,
+  invalidateTrivyProvenance,
+  recordScannerProvenance,
+  resolveTrivyProvenance,
+  type ScannerProvenance,
+  type ScanProvenance,
+} from './provenance.js';
+import {
   buildGrypeInvocation,
   buildGrypeOutputLimitMessage,
   parseGrypeReport,
 } from './providers/grype.js';
-import { hasValidCommandPath } from './runtime.js';
+import { hasValidCommandPath, loadTrivyVersionPayload } from './runtime.js';
 import { platformsMatch, readTrivyPlatform, ScanPlatformMismatchError } from './scan-platform.js';
 import { parseScannerJson } from './scanner-json.js';
 import { getDefaultScannerRuntime } from './scanner-runtime.js';
@@ -87,6 +95,12 @@ export interface ContainerSecurityScan {
    * is cut off at the storage limit, so comparisons never rest on a truncated list.
    */
   severityIds?: { critical: string[]; high: string[] };
+  /**
+   * The scanner version and vulnerability DB build that produced the scan, per provider. Absent
+   * on scans stored before this was recorded, or when a scanner did not report it; the fast
+   * lane never reuses a scan without it.
+   */
+  provenance?: ScanProvenance;
   relativeGate?: {
     decision: 'passed' | 'blocked';
     reason: 'no-worse-than-current' | 'candidate-worse' | 'current-scan-unavailable';
@@ -150,6 +164,8 @@ interface ScanImageOptions {
   /** `os/arch[/variant]` the scanner must scan; unset keeps the scanner's own selection. */
   platform?: string;
   retryTransient?: boolean;
+  /** Trivy DB status the scheduler tracks; a change makes the next scan reload Trivy's provenance. */
+  trivyDbUpdatedAt?: string;
   signal?: AbortSignal;
   auth?: {
     username?: string;
@@ -538,6 +554,8 @@ export const warmTrivyDatabase = createTrivyDatabaseWarmup({
       env: process.env,
       commandName: 'Trivy database warm-up',
     });
+    // The database may have moved, so Trivy's provenance is resolved again by the next scan.
+    invalidateTrivyProvenance();
   },
   onFailure: (error) => {
     logTrivyWarmup.warn(
@@ -1074,6 +1092,7 @@ function mapToErrorResult(
 type ProviderScanResult = {
   provider: 'trivy' | 'grype';
   vulnerabilities: ContainerVulnerability[];
+  provenance?: ScannerProvenance;
   error?: string;
 };
 
@@ -1085,6 +1104,7 @@ async function warmTrivyWorker(configuration: SecurityConfiguration): Promise<vo
     const runtime = getDefaultScannerRuntime();
     if (runtime.assets.get('trivy').state !== 'ready') {
       await runtime.assets.warm('trivy');
+      invalidateTrivyProvenance();
     }
   } catch (error: unknown) {
     throw wrapTrivyWorkerFailure(error, configuration);
@@ -1114,7 +1134,12 @@ async function scanWithProvider(
       const output = await runTrivyVulnerabilityCommandWithRetry(options, configuration);
       const report = parseTrivyReport(output, configuration.trivy.maxOutputBytes);
       assertPlatformScanned(options.platform, report.reportedPlatform);
-      return { provider, vulnerabilities: report.vulnerabilities };
+      // After the scan, so the database it used (Trivy may refresh it) is the one reported.
+      const provenance = await resolveTrivyProvenance(
+        () => loadTrivyVersionPayload(),
+        options.trivyDbUpdatedAt,
+      );
+      return { provider, vulnerabilities: report.vulnerabilities, provenance };
     }
     if (!usesLocalCommand('grype', configuration)) {
       const runtime = getDefaultScannerRuntime();
@@ -1126,7 +1151,10 @@ async function scanWithProvider(
     const output = await runGrypeVulnerabilityCommandWithRetry(options, configuration);
     const report = parseGrypeReport(output, configuration.grype.maxOutputBytes);
     assertPlatformScanned(options.platform, report.reportedPlatform);
-    return { provider, vulnerabilities: report.vulnerabilities };
+    if (report.provenance) {
+      recordScannerProvenance(report.provenance);
+    }
+    return { provider, vulnerabilities: report.vulnerabilities, provenance: report.provenance };
   } catch (error: unknown) {
     if (options.signal?.aborted) {
       throw getAbortReason(options.signal, 'Security scan aborted');
@@ -1652,6 +1680,10 @@ export async function scanImageForVulnerabilities(
   const status: SecurityScanStatus =
     blockingCount > 0 ? 'blocked' : errors.length > 0 ? 'error' : 'passed';
   const error = errors.length > 0 ? errors.join('; ') : undefined;
+  const provenance =
+    errors.length > 0
+      ? undefined
+      : buildScanProvenance(providerResults.map((result) => result.provenance));
 
   if (status === 'error') {
     logSecurity.error(`Security scan failed (${sanitizeLogParam(error as string)})`);
@@ -1672,6 +1704,7 @@ export async function scanImageForVulnerabilities(
     summary: buildSummary(vulnerabilities),
     vulnerabilities: vulnerabilities.slice(0, MAX_STORED_VULNERABILITIES),
     severityIds: collectSeverityIds(vulnerabilities),
+    ...(provenance ? { provenance } : {}),
     ...(error ? { error } : {}),
   };
 }

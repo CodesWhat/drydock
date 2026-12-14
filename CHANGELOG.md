@@ -25,6 +25,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Changed
 
 - Digest-only image updates now read as updates in the container list. The update badge is caution-colored instead of grey, and the short digest change (`1111111 → 2222222`) shows inline in the table and card views. The full digests stay in the tooltip ([#1811](https://github.com/CodesWhat/drydock/issues/1811)).
+- Every vulnerability scan now records the scanner version and vulnerability DB build that produced it, and the security fast lane only reuses a scan whose scanner, version and DB build match the current ones. Scans stored before this carry no record, so they don't qualify until they're rescanned. Grype reports it in its own output, and Trivy's is read once and refreshed when its database updates, so scans don't spawn an extra process.
 
 ### Fixed
 

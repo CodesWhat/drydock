@@ -1,5 +1,13 @@
+import { recordScannerProvenance, resetScannerProvenance } from '../security/provenance.js';
 import * as container from './container.js';
 import { daysToMs } from './maturity-policy.js';
+
+const PROVENANCE = { scanner: 'trivy', version: '0.58.0', dbBuild: 'v2@2026-12-01' } as const;
+
+beforeEach(() => {
+  resetScannerProvenance();
+  recordScannerProvenance(PROVENANCE);
+});
 
 const RUN = `sha256:${'a'.repeat(64)}`;
 const NEW = `sha256:${'b'.repeat(64)}`;
@@ -10,6 +18,7 @@ const summary = { unknown: 0, low: 0, medium: 0, high: 0, critical: 0 };
 function scan(ids: Array<[string, string]>, extra: Record<string, unknown> = {}) {
   return {
     scanner: 'trivy',
+    provenance: [PROVENANCE],
     image: `organization/image@${RUN}`,
     scannedRef: `organization/image@${RUN}`,
     imageDigest: RUN,
@@ -137,6 +146,28 @@ describe('validate: security fast lane', () => {
       securityFastLane: { fixedIds: ['CVE-9'], fixedCount: 1, fixedCritical: 1, fixedHigh: 0 },
     };
     expect(container.validate(stale).securityFastLane).toBeUndefined();
+  });
+
+  test('a stored scan keeps its provenance through validate', () => {
+    const validated = container.validate(build(held));
+    expect(validated.security?.scan?.provenance).toEqual([PROVENANCE]);
+    expect(validated.security?.updateScan?.provenance).toEqual([PROVENANCE]);
+  });
+
+  test('a scan stored before provenance existed still loads, and is never fast-laned', () => {
+    const input = build(held);
+    delete (input.security.scan as { provenance?: unknown }).provenance;
+    delete (input.security.updateScan as { provenance?: unknown }).provenance;
+    const validated = container.validate(input);
+    expect(validated.security?.scan?.provenance).toBeUndefined();
+    expect(validated.securityFastLane).toBeUndefined();
+    expect(validated.updateAvailable).toBe(false);
+  });
+
+  test('a malformed provenance entry is rejected', () => {
+    const input = build(held);
+    (input.security.scan as { provenance?: unknown }).provenance = [{ scanner: 'trivy' }];
+    expect(() => container.validate(input)).toThrow();
   });
 
   test('a stored flag round-trips through validate and is recomputed from the scans', () => {

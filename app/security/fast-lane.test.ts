@@ -8,11 +8,19 @@ import {
   SECURITY_FAST_LANE_LABEL,
   updateScanMatchesCandidate,
 } from './fast-lane.js';
+import { recordScannerProvenance, resetScannerProvenance } from './provenance.js';
 
 const RUN = `sha256:${'a'.repeat(64)}`;
 const NEW = `sha256:${'b'.repeat(64)}`;
 const OLD = `sha256:${'c'.repeat(64)}`;
 const OTHER = `sha256:${'d'.repeat(64)}`;
+
+const PROVENANCE = { scanner: 'trivy', version: '0.58.0', dbBuild: 'v2@2026-12-01' } as const;
+
+beforeEach(() => {
+  resetScannerProvenance();
+  recordScannerProvenance(PROVENANCE);
+});
 
 type Severity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'UNKNOWN';
 type Scan = NonNullable<Container['security']>['scan'];
@@ -24,6 +32,7 @@ function ids(vulns: Array<[string, Severity]>, severity: Severity) {
 function scan(vulns: Array<[string, Severity]>, overrides: Record<string, unknown> = {}): Scan {
   return {
     scanner: 'trivy',
+    provenance: [PROVENANCE],
     image: `repo/app@${RUN}`,
     scannedRef: `repo/app@${RUN}`,
     imageDigest: RUN,

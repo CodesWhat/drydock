@@ -1,5 +1,6 @@
 import type { Container } from '../model/container.js';
 import { isImmutableDigest, isScannedRefPinnedTo } from './digest.js';
+import { isScanProvenanceCurrent } from './provenance.js';
 
 /** Per-container opt-in (or opt-out of the global default). */
 export const SECURITY_FAST_LANE_LABEL = 'dd.security.fastlane';
@@ -92,6 +93,9 @@ function getRunningEvidence(container: Container): ContainerScan | undefined {
  * Whether the stored candidate scan can be compared with the running scan: it was taken of
  * the pending candidate digest by the same scanner, and not before the running scan (a
  * scan of an older vulnerability database would credit fixes the candidate doesn't have).
+ * Both scans must also carry the provenance (scanner, scanner version, DB build) that is
+ * current now; a scan without it, or with a different one, is never comparable. Every
+ * fast-lane path goes through this guard.
  */
 export function isComparableCandidateScan(
   candidate: ContainerScan,
@@ -104,6 +108,8 @@ export function isComparableCandidateScan(
     isScannedRefPinnedTo(candidate.scannedRef, candidateDigest) &&
     isCompleteScan(candidate) &&
     candidate.scanner === running.scanner &&
+    isScanProvenanceCurrent(candidate) &&
+    isScanProvenanceCurrent(running) &&
     Date.parse(candidate.scannedAt) >= Date.parse(running.scannedAt)
   );
 }
@@ -116,7 +122,9 @@ export function isComparableCandidateScan(
 export function needsFastLaneCandidateScan(container: Container): boolean {
   const running = getRunningEvidence(container);
   const candidateDigest = container.result?.digest;
-  if (!running || !isImmutableDigest(candidateDigest)) {
+  // A running scan from another scanner build or DB can never be compared with, so scanning
+  // the candidate would be wasted work.
+  if (!running || !isScanProvenanceCurrent(running) || !isImmutableDigest(candidateDigest)) {
     return false;
   }
   const candidate = container.security?.updateScan;

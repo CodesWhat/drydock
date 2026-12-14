@@ -1,3 +1,4 @@
+import type { ScannerProvenance } from '../provenance.js';
 import { hasValidCommandPath } from '../runtime.js';
 import type { ContainerVulnerability } from '../scan.js';
 import { readGrypePlatform } from '../scan-platform.js';
@@ -106,6 +107,21 @@ export interface GrypeReport {
   vulnerabilities: ContainerVulnerability[];
   /** `os/arch[/variant]` of the image Grype scanned, when it reports one. */
   reportedPlatform?: string;
+  /** Grype's own version and DB build, which its JSON carries for free. */
+  provenance?: ScannerProvenance;
+}
+
+function readGrypeProvenance(parsed: unknown): ScannerProvenance | undefined {
+  const descriptor = isRecord(parsed) && isRecord(parsed.descriptor) ? parsed.descriptor : {};
+  const db = isRecord(descriptor.db) ? descriptor.db : {};
+  const status = isRecord(db.status) ? db.status : db;
+  const version = toTrimmedString(descriptor.version);
+  const built = toTrimmedString(status.built);
+  if (!version || !built) {
+    return undefined;
+  }
+  const checksum = toTrimmedString(status.checksum);
+  return { scanner: 'grype', version, dbBuild: checksum ? `${built}#${checksum}` : built };
 }
 
 export function parseGrypeOutput(output: string, maxOutputBytes: number): ContainerVulnerability[] {
@@ -122,7 +138,11 @@ export function parseGrypeReport(output: string, maxOutputBytes: number): GrypeR
 
   const parsed = parseScannerJson(output, 'Grype', GRYPE_MAX_OUTPUT_ENV_VAR);
   if (!isRecord(parsed) || !Array.isArray(parsed.matches)) {
-    return { vulnerabilities: [], reportedPlatform: readGrypePlatform(parsed) };
+    return {
+      vulnerabilities: [],
+      reportedPlatform: readGrypePlatform(parsed),
+      provenance: readGrypeProvenance(parsed),
+    };
   }
 
   const vulnerabilities = parsed.matches.flatMap((match): ContainerVulnerability[] => {
@@ -145,7 +165,11 @@ export function parseGrypeReport(output: string, maxOutputBytes: number): GrypeR
       },
     ];
   });
-  return { vulnerabilities, reportedPlatform: readGrypePlatform(parsed) };
+  return {
+    vulnerabilities,
+    reportedPlatform: readGrypePlatform(parsed),
+    provenance: readGrypeProvenance(parsed),
+  };
 }
 
 function validateExtraArgs(value: unknown): string[] {
