@@ -1,4 +1,5 @@
 import { flushPromises } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import { computed, defineComponent, ref } from 'vue';
 import { useEventStreamStore } from '@/stores/eventStream';
 import type { Container, ContainerUpdateOperation } from '@/types/container';
@@ -358,6 +359,8 @@ async function mountContainersView(containers: Container[] = [], apiContainersIn
 
 describe('ContainersView — applyContainerPatch', () => {
   beforeEach(async () => {
+    // The operation display hold is a store; the operations store stand-in above has none.
+    setActivePinia(createPinia());
     vi.clearAllMocks();
     mockRouterReplace.mockResolvedValue(undefined);
     mockStoreOperationsById.value = {};

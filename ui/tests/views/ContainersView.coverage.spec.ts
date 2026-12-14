@@ -1,4 +1,5 @@
 import { flushPromises } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import { computed, defineComponent, ref } from 'vue';
 import ContainerGroupDialog from '@/components/containers/ContainerGroupDialog.vue';
 import { preferences } from '@/preferences/store';
@@ -305,6 +306,8 @@ async function setMappedContainers(containers: Container[]) {
 
 describe('ContainersView coverage', () => {
   beforeEach(async () => {
+    // The operation display hold is a store; the operations store stand-in above has none.
+    setActivePinia(createPinia());
     vi.clearAllMocks();
     mockStoreOperations.clear();
     mockRouterReplace.mockResolvedValue(undefined);

@@ -1,4 +1,5 @@
 import { flushPromises } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import { computed, ref } from 'vue';
 import type { Container } from '@/types/container';
 import ContainersView from '@/views/ContainersView.vue';
@@ -319,6 +320,8 @@ async function mountContainersView(containers: Container[] = [], apiContainersIn
 
 describe('ContainersView — full-page detail survives SSE removal of the open container', () => {
   beforeEach(async () => {
+    // The operation display hold is a store; the operations store stand-in above has none.
+    setActivePinia(createPinia());
     vi.clearAllMocks();
     sessionStorage.clear();
     mockRouterReplace.mockResolvedValue(undefined);

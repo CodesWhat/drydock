@@ -64,11 +64,8 @@ const error = ref<string | null>(null);
 const containers = ref<Container[]>([]);
 const containerIdMap = ref<Record<string, string>>({});
 const containerMetaMap = ref<Record<string, unknown>>({});
-const {
-  clearAllOperationDisplayHolds,
-  projectContainerDisplayState,
-  reconcileHoldsAgainstContainers: reconcileHolds,
-} = useOperationDisplayHold();
+const { projectContainerDisplayState, reconcileHoldsAgainstContainers: reconcileHolds } =
+  useOperationDisplayHold();
 const operationStore = useOperationStore();
 
 // The store lookup ignores the display hold, otherwise every held container
@@ -1611,7 +1608,6 @@ onMounted(() => {
   document.addEventListener('scroll', handleGlobalScroll, true);
 });
 onUnmounted(() => {
-  clearAllOperationDisplayHolds();
   document.removeEventListener('click', handleGlobalClick);
   document.removeEventListener('scroll', handleGlobalScroll, true);
 });

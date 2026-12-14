@@ -1,3 +1,4 @@
+import { createPinia, setActivePinia } from 'pinia';
 import { useOperationDisplayHold } from '@/composables/useOperationDisplayHold';
 import type { Container, ContainerUpdateOperation } from '@/types/container';
 
@@ -39,6 +40,8 @@ function makeContainer(overrides: Partial<FixtureContainer> = {}): FixtureContai
 
 async function loadComposable() {
   vi.resetModules();
+  // The hold lives in a pinia store, so each fresh module graph gets a fresh pinia.
+  setActivePinia(createPinia());
   const mod = await import('@/composables/useOperationDisplayHold');
   return mod.useOperationDisplayHold();
 }
@@ -1599,6 +1602,7 @@ describe('useOperationDisplayHold', () => {
 
   async function loadModule() {
     vi.resetModules();
+    setActivePinia(createPinia());
     return await import('@/composables/useOperationDisplayHold');
   }
 
@@ -2204,10 +2208,11 @@ describe('useOperationDisplayHold', () => {
   describe('holdMatchesTarget branch coverage (static import, coverage-safe)', () => {
     // Use the static import so v8 coverage accumulates properly (vi.resetModules()
     // creates isolated instances whose branch hits are not merged into the main run).
+    setActivePinia(createPinia());
     const hold = useOperationDisplayHold();
 
     beforeEach(() => {
-      // Clear all module-level state between sub-tests.
+      // Clear all store state between sub-tests.
       // Do NOT call vi.useFakeTimers() again — the outer beforeEach already does it.
       hold.clearAllOperationDisplayHolds();
     });
