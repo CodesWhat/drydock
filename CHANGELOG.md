@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Registry lookups no longer fall back to a redirect cached from an earlier watch cycle when the container's image can't be inspected. Only a lookup label set on the container itself, or an imgset, can redirect them.
+
 ### Changed
 
 - The mutation score no longer counts module-load mutants on shards that ignore them, and the summary ranks shards by their real survivors.
