@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- Digest updates on a floating tag now carry a semver diff (`patch`, `minor`, `major`) when the running and new image both set `org.opencontainers.image.version`. The diff shows in templates, the API and approvals. Notification thresholds treat these updates as before.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security

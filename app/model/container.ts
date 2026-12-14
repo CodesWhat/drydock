@@ -804,6 +804,53 @@ const schema = joi.object({
   }),
 });
 
+/** Map a `semver.diff()` result onto the update-kind vocabulary (pre* variants fold in). */
+function mapSemverDiff(semverDiff: string | null): ContainerUpdateKind['semverDiff'] {
+  switch (semverDiff) {
+    case 'major':
+    case 'premajor':
+      return 'major';
+    case 'minor':
+    case 'preminor':
+      return 'minor';
+    case 'patch':
+    case 'prepatch':
+      return 'patch';
+    case 'prerelease':
+      return 'prerelease';
+    default:
+      return 'unknown';
+  }
+}
+
+// A version label has to open with a number: semver coercion would otherwise read
+// "build-124" as 124.0.0 and report a bogus major bump.
+const VERSION_LABEL_PATTERN = /^v?\d/;
+
+/**
+ * Semver diff between the local and remote `org.opencontainers.image.version` values of a
+ * digest update. Unknown unless both sides parse as versions and the remote one is newer, so
+ * a floating tag that moved backwards is not reported as a bump.
+ */
+function getDigestSemverDiff(container: Container): ContainerUpdateKind['semverDiff'] {
+  const localVersion = container.image.softwareVersion;
+  const remoteVersion = container.result.softwareVersion;
+  if (
+    localVersion === undefined ||
+    remoteVersion === undefined ||
+    !VERSION_LABEL_PATTERN.test(localVersion) ||
+    !VERSION_LABEL_PATTERN.test(remoteVersion)
+  ) {
+    return 'unknown';
+  }
+  const localTransformed = transformTag(container.transformTags, localVersion);
+  const remoteTransformed = transformTag(container.transformTags, remoteVersion);
+  if (!tag.isGreater(remoteTransformed, localTransformed)) {
+    return 'unknown';
+  }
+  return mapSemverDiff(diffSemver(localTransformed, remoteTransformed));
+}
+
 function getRawTagUpdate(container: Container): ContainerUpdateKind {
   const updateKind = createUnknownUpdateKind();
   if (!container.image || !container.result) {
@@ -839,29 +886,12 @@ function getRawTagUpdate(container: Container): ContainerUpdateKind {
   let semverDiffResult: ContainerUpdateKind['semverDiff'] = 'unknown';
   const isSemver = container.image.tag.semver;
   if (isSemver) {
-    const semverDiff = diffSemver(
-      transformTag(container.transformTags, container.image.tag.value),
-      transformTag(container.transformTags, container.result.tag),
+    semverDiffResult = mapSemverDiff(
+      diffSemver(
+        transformTag(container.transformTags, container.image.tag.value),
+        transformTag(container.transformTags, container.result.tag),
+      ),
     );
-    switch (semverDiff) {
-      case 'major':
-      case 'premajor':
-        semverDiffResult = 'major';
-        break;
-      case 'minor':
-      case 'preminor':
-        semverDiffResult = 'minor';
-        break;
-      case 'patch':
-      case 'prepatch':
-        semverDiffResult = 'patch';
-        break;
-      case 'prerelease':
-        semverDiffResult = 'prerelease';
-        break;
-      default:
-        break;
-    }
   }
 
   return {
@@ -888,7 +918,7 @@ function getRawDigestUpdate(container: Container): ContainerUpdateKind {
       kind: UPDATE_KIND_DIGEST_VALUE as ContainerUpdateKind['kind'],
       localValue: container.image.digest.value,
       remoteValue: container.result.digest,
-      semverDiff: UPDATE_KIND_UNKNOWN_VALUE as ContainerUpdateKind['semverDiff'],
+      semverDiff: getDigestSemverDiff(container),
     };
   }
   return updateKind;

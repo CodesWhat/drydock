@@ -234,6 +234,8 @@ The same setting works with `AUTO=oninclude`: unlabeled containers stay manual, 
 
 The semver thresholds can be suffixed with `-no-digest` to exclude digest-only updates. Supported no-digest variants are `major-no-digest`, `major-only-no-digest`, `minor-no-digest`, `minor-only-no-digest`, and `patch-no-digest`. Updates with an `unknown` update kind (e.g. created-date-only changes) are passed through when `threshold=all`, but filtered out for all other threshold values.
 
+A digest update on a floating tag (`:16`, `:latest`) also carries a `semverDiff` when the image declares `org.opencontainers.image.version` on both the running and the new image, and both values are versions (`1.2.3`, `v1.2.3`, `16.1`) with the new one higher. The diff shows up in `container.updateKind.semverDiff`, the API and the approvals queue. The update stays a `digest` update, so thresholds treat it as before: `major`, `minor`, `patch`, `major-only` and `minor-only` pass it whatever the diff, and the `-no-digest` variants still drop it. If either label is missing, isn't a version, or the version didn't go up, the diff stays `unknown`.
+
 ### Notes
 
 - `RESOLVENOTIFICATIONS` is currently implemented for Gotify (auto-deletes the notification message after a successful update). Other providers can be extended to support it.
@@ -531,7 +533,7 @@ Template strings use `${expression}` placeholders. Drydock provides two sets of 
 | `container.updateKind.kind` | Update type: `tag`, `digest`, or `unknown` | `tag` |
 | `container.updateKind.localValue` | Current version (tag or digest) | `1.24.0` |
 | `container.updateKind.remoteValue` | New version (tag or digest) | `1.25.0` |
-| `container.updateKind.semverDiff` | Semver diff level: `major`, `minor`, `patch`, `prerelease`, or `unknown` | `minor` |
+| `container.updateKind.semverDiff` | Semver diff level: `major`, `minor`, `patch`, `prerelease`, or `unknown`. Digest updates carry one when both images set `org.opencontainers.image.version` | `minor` |
 | `container.result.tag` | New tag value from the registry | `1.25.0` |
 | `container.result.digest` | New digest value from the registry | `sha256:def456...` |
 | `container.result.created` | Creation date of the new image | `2024-02-01T08:00:00Z` |
