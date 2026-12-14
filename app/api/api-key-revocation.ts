@@ -72,15 +72,6 @@ export function keyOwnerOf(principal: AuthenticatedPrincipal | undefined): KeyOw
 }
 
 /**
- * `createdBy` as the store writes it for a key a person minted from a session.
- * @param username - the session's username
- * @param identityId - the linked OIDC identity, when there is one
- */
-export function creatorOfSessionKey(username: string, identityId?: string): string {
-  return userOwner(username, identityId);
-}
-
-/**
  * The key at the top of a key's minting chain, or null when the chain is
  * broken (a parent that no longer exists) or loops. The walk is bounded by a
  * visited set because the chain is read back off disk, and an unbounded walk
@@ -125,9 +116,7 @@ export function isOwnedByUser(
   byId: ReadonlyMap<string, ApiKeyRecord>,
   owner: KeyOwner,
 ): boolean {
-  return (
-    findRootKey(record, byId)?.createdBy === creatorOfSessionKey(owner.username, owner.identityId)
-  );
+  return findRootKey(record, byId)?.createdBy === userOwner(owner.username, owner.identityId);
 }
 
 /**
@@ -273,7 +262,7 @@ export function revokeKeysBeyondRole(
   role: Role | null,
   revokedBy: string,
 ): string[] {
-  const creator = creatorOfSessionKey(username).toLowerCase();
+  const creator = userOwner(username).toLowerCase();
   const revoked: string[] = [];
   const auditErrors = replayPendingRevocationAudits();
   for (const record of listApiKeys()) {

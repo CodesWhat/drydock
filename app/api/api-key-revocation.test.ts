@@ -21,9 +21,9 @@ vi.mock('../log/index.js', () => ({
 import * as apiKeyStore from '../store/api-key.js';
 import type { Database } from '../store/db/driver.js';
 import * as oidcIdentityStore from '../store/oidc-identity.js';
+import { userOwner } from '../store/oidc-subject-key.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import {
-  creatorOfSessionKey,
   indexKeys,
   isOwnedByUser,
   keyOwnerOf,
@@ -67,16 +67,14 @@ afterEach(() => {
   db.close();
 });
 
-describe('creatorOfSessionKey', () => {
-  test('is the spelling the store writes, trimmed', () => {
-    expect(creatorOfSessionKey('  olive ')).toBe('user:olive');
-    expect(mintFor('olive', ['read']).record.createdBy).toBe(creatorOfSessionKey('olive'));
+describe('the owner spelling the ownership checks compare against', () => {
+  test('is what the store writes for a local user', () => {
+    expect(mintFor('olive', ['read']).record.createdBy).toBe(userOwner('olive'));
   });
 
-  test('is the identity once one is linked, whatever the name', () => {
-    expect(creatorOfSessionKey('olive', 'id-olive')).toBe('user:oidc:id-olive');
+  test('is what the store writes once an identity is linked, whatever the name', () => {
     expect(mintForIdentity('olive', 'id-olive').record.createdBy).toBe(
-      creatorOfSessionKey('anything', 'id-olive'),
+      userOwner('anything', 'id-olive'),
     );
   });
 });
