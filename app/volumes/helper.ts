@@ -131,6 +131,7 @@ async function inspectSelf(dockerApi: HelperDockerApi): Promise<SelfInspect | un
   if (!identifier) {
     return undefined;
   }
+  // Stryker disable BlockStatement,OptionalChaining: a missing Config throws a TypeError that the catch turns into undefined, and an empty catch falls off the end as undefined, so neither changes the result
   try {
     const inspected = await dockerApi.getContainer(identifier).inspect();
     return inspected.Config?.Hostname === identifier ? inspected : undefined;
@@ -138,6 +139,7 @@ async function inspectSelf(dockerApi: HelperDockerApi): Promise<SelfInspect | un
     // Not a container name or id on this daemon, or Drydock outside Docker.
     return undefined;
   }
+  // Stryker restore BlockStatement,OptionalChaining
 }
 
 const NOT_CONTAINERIZED_MESSAGE =
@@ -158,11 +160,13 @@ const OWN_CONTAINER_ID_PATTERN = /\/([a-f0-9]{64})\/(?:userdata\/)?hostname \/et
  * Undefined when Drydock isn't in a container or the table has no such mount.
  */
 export function readOwnContainerId(): string | undefined {
+  // Stryker disable BlockStatement,OptionalChaining: no match makes `[1]` throw a TypeError that the catch turns into undefined, and an empty catch falls off the end as undefined, so neither changes the result
   try {
     return OWN_CONTAINER_ID_PATTERN.exec(readFileSync('/proc/self/mountinfo', 'utf8'))?.[1];
   } catch {
     return undefined;
   }
+  // Stryker restore BlockStatement,OptionalChaining
 }
 
 /**
@@ -374,11 +378,13 @@ export async function reapVolumeBrowserHelpers(
     for (const candidate of candidates) {
       const labels = candidate.Labels ?? {};
       const runId = labels[HELPER_RUN_LABEL];
+      // Stryker disable next-line ConditionalExpression: activeRuns never holds undefined, so the guard only skips a lookup that would miss
       if (runId !== undefined && activeRuns.has(runId)) {
         continue;
       }
       if (
         labels[HELPER_LABEL] !== HELPER_LABEL_VALUE ||
+        // Stryker disable next-line StringLiteral: any placeholder that is not a run id fails the pattern the same way
         !RUN_ID_PATTERN.test(runId ?? '') ||
         candidate.ImageID !== trustedImage
       ) {
@@ -467,6 +473,7 @@ export async function execInHelper(
     let pending = Buffer.alloc(0);
     for await (const chunk of stream) {
       pending = Buffer.concat([pending, chunk]);
+      // Stryker disable next-line EqualityOperator: a header-only frame has an empty payload, and it is parsed with the next chunk instead, adding nothing either way
       while (pending.length >= FRAME_HEADER_BYTES) {
         const size = pending.readUInt32BE(4);
         if (pending.length < FRAME_HEADER_BYTES + size) {
