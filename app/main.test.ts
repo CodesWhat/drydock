@@ -81,6 +81,7 @@ async function loadEntryPoint({
   const cleanupSchedulerInit = vi.fn();
   const approvalReconcilerInit = vi.fn();
   const warmTrivyDatabase = vi.fn(async () => 'ready');
+  const reapStaleScanInputs = vi.fn(async () => undefined);
   const startOutboxWorker = vi.fn();
   const recoverInProgressOperationsOnStartup = vi.fn(async () => ({
     reconciled: 0,
@@ -121,6 +122,7 @@ async function loadEntryPoint({
   vi.doMock('./cleanup/scheduler.js', () => ({ init: cleanupSchedulerInit }));
   vi.doMock('./approvals/reconcile.js', () => ({ init: approvalReconcilerInit }));
   vi.doMock('./security/scan.js', () => ({ warmTrivyDatabase }));
+  vi.doMock('./security/scan-input-reaper.js', () => ({ reapStaleScanInputs }));
   vi.doMock('./notifications/outbox-worker.js', () => ({
     startOutboxWorker: vi.fn((options: { deliver: typeof deliverOutboxEntry }) => {
       deliverOutboxEntry = options.deliver;
@@ -157,6 +159,7 @@ async function loadEntryPoint({
     cleanupSchedulerInit,
     approvalReconcilerInit,
     warmTrivyDatabase,
+    reapStaleScanInputs,
     startOutboxWorker,
     recoverInProgressOperationsOnStartup,
     recoverQueuedOperationsOnStartup,
@@ -248,6 +251,7 @@ describe('entrypoint', () => {
     expect(harness.cleanupSchedulerInit).toHaveBeenCalledOnce();
     expect(harness.approvalReconcilerInit).toHaveBeenCalledOnce();
     expect(harness.warmTrivyDatabase).toHaveBeenCalledOnce();
+    expect(harness.reapStaleScanInputs).toHaveBeenCalledOnce();
     expect(harness.startOutboxWorker).toHaveBeenCalledOnce();
     expect(harness.recoverInProgressOperationsOnStartup).toHaveBeenCalledOnce();
     expect(harness.recoverQueuedOperationsOnStartup).toHaveBeenCalledOnce();
@@ -290,6 +294,7 @@ describe('entrypoint', () => {
     expect(harness.apiInit).not.toHaveBeenCalled();
     expect(harness.approvalReconcilerInit).not.toHaveBeenCalled();
     expect(harness.warmTrivyDatabase).toHaveBeenCalledOnce();
+    expect(harness.reapStaleScanInputs).not.toHaveBeenCalled();
     expect(harness.startOutboxWorker).not.toHaveBeenCalled();
     expect(harness.recoverInProgressOperationsOnStartup).not.toHaveBeenCalled();
     expect(harness.recoverQueuedOperationsOnStartup).not.toHaveBeenCalled();

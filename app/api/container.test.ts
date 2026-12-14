@@ -140,8 +140,13 @@ vi.mock('../security/scan', () => ({
   clearDigestScanCache: vi.fn(),
   getDigestScanCacheSize: vi.fn().mockReturnValue(0),
   updateDigestScanCache: vi.fn(),
-  scanImageWithDedup: vi.fn(),
+  scanImageWithDedup: async (options: { image: string; auth?: unknown }) => ({
+    scanResult: await mockScanImageForVulnerabilities({ image: options.image, auth: options.auth }),
+    fromCache: false,
+  }),
 }));
+
+vi.mock('../security/scheduler', () => ({ getSchedulerScanIntervalMs: () => 86_400_000 }));
 
 vi.mock('../security/runtime', () => ({
   getTrivyDatabaseStatus: vi.fn(async () => ({ updatedAt: '2026-04-01T00:00:00.000Z' })),

@@ -430,21 +430,35 @@ describe('input archive copy', () => {
       putArchive: ReturnType<typeof vi.fn>;
     };
     container.putArchive = vi.fn(async () => undefined);
+    const client = {
+      ...harness.client,
+      createVolume: vi.fn(async () => undefined),
+      getVolume: vi.fn(() => ({ remove: vi.fn(async () => undefined) })),
+      listContainers: vi.fn(async () => []),
+      getContainer: vi.fn(() => ({ remove: vi.fn(async () => undefined) })),
+    };
     const backend = createDockerScannerBackend({
-      client: harness.client as never,
+      client: client as never,
       cacheDir: '/var/lib/drydock/scanner-cache/trivy',
       hardening: { scratchTarget: '/scratch' },
     });
     return { ...harness, backend, container };
   }
 
+  const stageOptions = {
+    image: PINNED_IMAGE,
+    scanId: 'scan-1',
+    target: '/scratch',
+    timeoutMs: 1_000,
+  };
+
   test('a missing host file is reported as a failed copy and uploads nothing', async () => {
     const { backend, container } = createArchiveBackend();
 
     await expect(
-      backend.run({
-        ...runOptions,
-        inputArchive: {
+      backend.stageInput({
+        ...stageOptions,
+        archive: {
           hostPath: '/nonexistent-drydock-test-dir/local-image.tar',
           fileName: 'local-image.tar',
         },
@@ -469,10 +483,10 @@ describe('input archive copy', () => {
     const controller = new AbortController();
     const abortError = Object.assign(new Error('scan cancelled'), { name: 'AbortError' });
 
-    const run = backend.run({
-      ...runOptions,
+    const run = backend.stageInput({
+      ...stageOptions,
       signal: controller.signal,
-      inputArchive: { hostPath: '/tmp/drydock-test-local-image.tar', fileName: 'local-image.tar' },
+      archive: { hostPath: '/tmp/drydock-test-local-image.tar', fileName: 'local-image.tar' },
     });
     await vi.waitFor(() => expect(statSpy).toHaveBeenCalled());
     controller.abort(abortError);

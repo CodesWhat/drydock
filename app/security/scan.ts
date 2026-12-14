@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,6 +23,7 @@ import {
   noteBundledTrivyRemoval,
   resolveProviderExecution,
 } from './backend-resolution.js';
+import type { ScannerInputArchive } from './backends/docker.js';
 import type { CosignTrustMaterial } from './cosign-policy.js';
 import { isImmutableDigest, isScannedRefPinnedTo } from './digest.js';
 import { type LocalImageSource, LocalImageUnsupportedError } from './local-image-source.js';
@@ -123,10 +125,16 @@ export interface ContainerSecuritySbom {
   error?: string;
 }
 
-/** An image exported from the Docker engine to a file, for the scanners to read. */
+/**
+ * An image exported from the Docker engine, for the scanners to read: as a file on the Drydock
+ * host for a scanner that runs as a local command, and as a staged volume for scanner workers.
+ */
 interface LocalImageArchive {
-  hostPath: string;
   fileName: string;
+  /** The file on the host; set when a provider in this scan runs as a local command. */
+  hostPath?: string;
+  /** The scan whose volume holds the file; set when a provider in this scan runs in a worker. */
+  stagedScanId?: string;
 }
 
 interface ScanImageOptions {
@@ -666,7 +674,7 @@ function resolveArchiveReference(
   execution: 'command' | 'worker',
 ): string {
   return execution === 'command'
-    ? archive.hostPath
+    ? (archive.hostPath as string)
     : `${SCANNER_WORKER_SCRATCH_TARGET}/${archive.fileName}`;
 }
 
@@ -731,7 +739,7 @@ function runTrivyVulnerabilityCommand(
     return runTrivyWorker(
       {
         args,
-        inputArchive: options.archive,
+        inputScanId: options.archive?.stagedScanId,
         env: invocation.env,
         timeoutMs: invocation.timeout,
         maxOutputBytes: invocation.maxBuffer,
@@ -777,7 +785,7 @@ function runTrivySbomCommand(
     return runTrivyWorker(
       {
         args,
-        inputArchive: options.archive,
+        inputScanId: options.archive?.stagedScanId,
         env: invocation.env,
         timeoutMs: invocation.timeout,
         maxOutputBytes: invocation.maxBuffer,
@@ -823,7 +831,7 @@ function runGrypeVulnerabilityCommand(
     .run({
       provider: 'grype',
       args: invocation.args,
-      inputArchive: options.archive,
+      inputScanId: options.archive?.stagedScanId,
       env: invocation.env,
       timeoutMs: invocation.timeout,
       maxOutputBytes: invocation.maxBuffer,
@@ -907,7 +915,7 @@ function runSyftSbomCommand(
   return getDefaultScannerRuntime().run({
     provider: 'syft',
     args,
-    inputArchive: options.archive,
+    inputScanId: options.archive?.stagedScanId,
     env,
     timeoutMs: configuration.syft.timeout,
     maxOutputBytes: MAX_SYFT_OUTPUT_BYTES,
@@ -1313,7 +1321,7 @@ async function exportLocalImageArchive(
   source: LocalImageSource,
   directory: string,
   signal: AbortSignal | undefined,
-): Promise<LocalImageArchive> {
+): Promise<ScannerInputArchive> {
   const archive = {
     hostPath: path.join(directory, LOCAL_IMAGE_ARCHIVE_NAME),
     fileName: LOCAL_IMAGE_ARCHIVE_NAME,
@@ -1348,7 +1356,7 @@ async function exportLocalImageArchive(
 }
 
 interface ExportedLocalImage {
-  archive: LocalImageArchive;
+  archive: ScannerInputArchive;
   directory: string;
 }
 
@@ -1378,15 +1386,124 @@ async function exportLocalImage(
   }
 }
 
+type ImageScanProvider = 'trivy' | 'grype' | 'syft';
+
+/** What a scan's providers need the exported image to be: a host file, a staged volume, or both. */
+interface LocalImageStaging {
+  /** A provider runs as a local command and reads the file on the host. */
+  hostFile: boolean;
+  /** The first provider that runs in a worker; its image creates the stager container. */
+  workerProvider?: ImageScanProvider;
+}
+
+function resolveLocalImageStaging(
+  configuration: SecurityConfiguration,
+  providers: ImageScanProvider[],
+): LocalImageStaging {
+  const executions = providers.map((provider) => resolveProviderExecution(provider, configuration));
+  return {
+    hostFile: executions.includes('command'),
+    workerProvider: providers[executions.indexOf('worker')],
+  };
+}
+
+function removeStagedInput(provider: ImageScanProvider, scanId: string): Promise<void> {
+  return getDefaultScannerRuntime()
+    .removeInput(provider, scanId)
+    .catch((error: unknown) => {
+      log
+        .child({ component: 'security.scan' })
+        .warn(
+          `Could not remove scan-input volume for scan ${sanitizeLogParam(scanId)} (${sanitizeLogParam(getScanErrorMessage(error, 'Unknown error'))}); the startup and scheduled cleanup will retry`,
+        );
+    });
+}
+
+interface PreparedLocalImage {
+  archive: LocalImageArchive;
+  /** Delete the host file and remove the staged volume. Never throws. */
+  release: () => Promise<void>;
+}
+
 /**
- * A locally built image whose engine export is shared by every scan that is handed it: the
- * first one to need the archive exports it, the rest reuse the file, and `release` deletes it.
- * The vulnerability scan and the SBOM of one scan click use the same export this way. The
- * export is lazy, so a source nothing scans is never exported. Release it in a `finally`.
+ * Export a locally built image from its engine and make it readable to the scan's providers.
+ *
+ * The export is spooled to a private temporary directory first, because Docker's archive upload
+ * takes a tar and a tar entry needs the file's exact size up front, which the engine's
+ * `docker save` stream doesn't give. A provider that runs as a local command reads that file.
+ * Providers that run in workers read a volume instead: it is labelled `dd.scan-input=<scan id>`,
+ * filled with one upload through a short-lived stager container, and mounted read-only by every
+ * worker of the scan, however many providers and SBOM formats it runs. When no provider needs
+ * the host file, the spool is deleted as soon as the upload finishes.
+ */
+async function prepareLocalImage(
+  image: string,
+  source: LocalImageSource,
+  signal: AbortSignal | undefined,
+  staging: LocalImageStaging,
+): Promise<PreparedLocalImage> {
+  const { archive: spool, directory } = await exportLocalImage(image, source, signal);
+  const removeSpool = () => fs.promises.rm(directory, { recursive: true, force: true });
+  const { workerProvider } = staging;
+  const stagedScanId = workerProvider ? randomUUID() : undefined;
+  if (workerProvider) {
+    try {
+      await getDefaultScannerRuntime().stageInput({
+        provider: workerProvider,
+        scanId: stagedScanId as string,
+        archive: spool,
+        signal,
+      });
+    } catch (error: unknown) {
+      await removeSpool();
+      if (signal?.aborted) {
+        throw getAbortReason(signal, 'Security scan aborted');
+      }
+      throw new LocalImageExportError(
+        `Could not stage locally built image ${image} for the scanner worker (${getScanErrorMessage(error, 'Unknown error')}).`,
+      );
+    }
+  }
+  if (!staging.hostFile) {
+    await removeSpool();
+  }
+  return {
+    archive: {
+      fileName: spool.fileName,
+      hostPath: staging.hostFile ? spool.hostPath : undefined,
+      stagedScanId,
+    },
+    release: async () => {
+      if (staging.hostFile) {
+        try {
+          await removeSpool();
+        } catch (error: unknown) {
+          log
+            .child({ component: 'security.scan' })
+            .warn(
+              `Could not delete the exported image archive (${sanitizeLogParam(getScanErrorMessage(error, 'Unknown error'))})`,
+            );
+        }
+      }
+      if (workerProvider) {
+        await removeStagedInput(workerProvider, stagedScanId as string);
+      }
+    },
+  };
+}
+
+/**
+ * A locally built image whose export is shared by every scan that is handed it: the first one
+ * to need it exports it (and stages it in a worker volume when a scanner runs in a worker), the
+ * rest reuse it, and the last `release` deletes it. The vulnerability scan and the SBOM of one
+ * scan click use the same export this way. The export is lazy, so a source nothing scans is
+ * never exported. Release it in a `finally`. A shared scan run that outlives its first caller
+ * `retain`s it, so a caller that gives up never deletes the image under a run still reading it.
  */
 export class SharedLocalImage implements LocalImageSource {
   readonly imageId: string;
-  private exported: Promise<ExportedLocalImage> | undefined;
+  private prepared: Promise<PreparedLocalImage> | undefined;
+  private holders = 1;
 
   constructor(private readonly source: LocalImageSource) {
     this.imageId = source.imageId;
@@ -1394,33 +1511,58 @@ export class SharedLocalImage implements LocalImageSource {
 
   exportImage = (): Promise<NodeJS.ReadableStream> => this.source.exportImage();
 
-  /** @internal The archive on disk; exported on the first call, the same one afterwards. */
-  prepare(image: string, signal: AbortSignal | undefined): Promise<LocalImageArchive> {
-    this.exported ??= exportLocalImage(image, this.source, signal);
-    return this.exported.then(({ archive }) => archive);
+  /** @internal The exported image; prepared on the first call, the same one afterwards. */
+  prepare(
+    image: string,
+    signal: AbortSignal | undefined,
+    staging: LocalImageStaging,
+  ): Promise<LocalImageArchive> {
+    this.prepared ??= prepareLocalImage(image, this.source, signal, staging);
+    return this.prepared.then(({ archive }) => archive);
   }
 
-  /** Delete the exported archive, if any scan exported one. */
-  async release(): Promise<void> {
-    const exported = this.exported;
-    this.exported = undefined;
-    const result = await exported?.catch(() => undefined);
-    if (result) {
-      await fs.promises.rm(result.directory, { recursive: true, force: true });
-    }
+  /** @internal Another holder keeps the export alive until it releases too. */
+  retain(): void {
+    this.holders += 1;
   }
+
+  /** Drop one hold; the last one deletes the exported image, if any scan exported one. */
+  async release(): Promise<void> {
+    if (this.holders === 0) {
+      return;
+    }
+    this.holders -= 1;
+    if (this.holders > 0) {
+      return;
+    }
+    const prepared = this.prepared;
+    this.prepared = undefined;
+    await (await prepared?.catch(() => undefined))?.release();
+  }
+}
+
+/** The providers a scanner setting runs: both of them for `both`, the named one otherwise. */
+function getScanProviders(scanner: string): Array<'trivy' | 'grype'> {
+  return (['trivy', 'grype'] as const).filter(
+    (provider) => scanner === 'both' || scanner === provider,
+  );
 }
 
 /**
  * Run `scan` against `options`, first exporting a locally built image from its Docker engine
- * to a private temporary directory and handing the scan the archive instead of a registry
- * reference. The directory goes away when the scan ends, whatever the outcome, unless the
- * source is a SharedLocalImage, whose owner releases it. Registry credentials are dropped:
- * nothing in this mode talks to a registry. Registry images run as is.
- * An export failure throws LocalImageExportError; a cancelled scan throws its abort reason.
+ * and handing the scan the archive instead of a registry reference: a file for providers that
+ * run as local commands, a staged volume for providers that run in workers (see
+ * prepareLocalImage). Both go away when the scan ends, whatever the outcome, unless the source
+ * is a SharedLocalImage, whose owner releases it. A SharedLocalImage is staged for every
+ * provider its owner may run (the scanners and the SBOM generator), `providers` otherwise.
+ * Registry credentials are dropped: nothing in this mode talks to a registry. Registry images
+ * run as is. An export failure throws LocalImageExportError; a cancelled scan throws its abort
+ * reason.
  */
 async function withScanTarget<T>(
   options: ScanImageOptions,
+  configuration: SecurityConfiguration,
+  providers: ImageScanProvider[],
   scan: (target: ScanImageOptions) => Promise<T>,
 ): Promise<T> {
   const { localImage } = options;
@@ -1428,14 +1570,31 @@ async function withScanTarget<T>(
     return scan(options);
   }
   if (localImage instanceof SharedLocalImage) {
-    const archive = await localImage.prepare(options.image, options.signal);
+    const archive = await localImage.prepare(
+      options.image,
+      options.signal,
+      resolveLocalImageStaging(configuration, [
+        ...getScanProviders(configuration.scanner),
+        resolveSbomGenerator(configuration),
+      ]),
+    );
     return scan({ ...options, auth: undefined, localImage: undefined, archive });
   }
-  const { archive, directory } = await exportLocalImage(options.image, localImage, options.signal);
+  const prepared = await prepareLocalImage(
+    options.image,
+    localImage,
+    options.signal,
+    resolveLocalImageStaging(configuration, providers),
+  );
   try {
-    return await scan({ ...options, auth: undefined, localImage: undefined, archive });
+    return await scan({
+      ...options,
+      auth: undefined,
+      localImage: undefined,
+      archive: prepared.archive,
+    });
   } finally {
-    await fs.promises.rm(directory, { recursive: true, force: true });
+    await prepared.release();
   }
 }
 
@@ -1465,10 +1624,10 @@ export async function scanImageForVulnerabilities(
   });
 
   const scanner = configuration.scanner as SecurityScanner;
-  const providers: Array<'trivy' | 'grype'> = scanner === 'both' ? ['trivy', 'grype'] : [scanner];
+  const providers = getScanProviders(scanner);
   let providerResults: ProviderScanResult[];
   try {
-    providerResults = await withScanTarget(options, (target) =>
+    providerResults = await withScanTarget(options, configuration, providers, (target) =>
       Promise.all(providers.map((provider) => scanWithProvider(provider, target, configuration))),
     );
   } catch (error: unknown) {
@@ -1600,7 +1759,7 @@ export async function generateImageSbom(
   const errors: string[] = [];
 
   try {
-    await withScanTarget(options, async (target) => {
+    await withScanTarget(options, configuration, [generator], async (target) => {
       for (const format of formats) {
         try {
           const sbomOutput =
@@ -1775,15 +1934,33 @@ function getScannerFingerprint(assetUpdatedAt: string): string {
   return `${configuration.scanner}:${configuration.backend}:${assetUpdatedAt}`;
 }
 
+/**
+ * One scanner run per image digest, shared by every caller.
+ *
+ * By default a fresh cached result (same scanner fingerprint, inside `scanIntervalMs`) is served
+ * and an in-flight scan of the same key is joined. That suits the scheduled scan, bulk "scan
+ * all" and the update gate, where an unchanged digest needs no new verdict.
+ *
+ * `reuseCachedResult: false` is for a deliberate rescan (a user clicking "scan" on one
+ * container, the fast lane's candidate scan). It never serves the cache or the error retry
+ * floor, so the result is always from a scan that started after the request, or from one
+ * already in flight for the exact same key. The finished result still refreshes the cache for
+ * later callers.
+ */
 export async function scanImageWithDedup(
-  options: ScanImageOptions & { digest: string; trivyDbUpdatedAt?: string },
+  options: ScanImageOptions & {
+    digest: string;
+    trivyDbUpdatedAt?: string;
+    reuseCachedResult?: boolean;
+  },
   scanIntervalMs: number,
 ): Promise<{ scanResult: ContainerSecurityScan; fromCache: boolean }> {
   throwIfAborted(options.signal);
   // A platform-aware scan is keyed by digest and platform so two children of one index never
   // share a verdict. Callers that pass no platform keep the digest-only key.
   const key = options.platform ? `${options.digest}|${options.platform}` : options.digest;
-  const cached = digestScanCache.get(key);
+  const reuseCachedResult = options.reuseCachedResult !== false;
+  const cached = reuseCachedResult ? digestScanCache.get(key) : undefined;
   const dbUpdatedAt = options.trivyDbUpdatedAt;
   const scannerFingerprint = getScannerFingerprint(dbUpdatedAt || '');
 
@@ -1810,7 +1987,7 @@ export async function scanImageWithDedup(
   // floor window, return the recorded error without spawning Trivy again.
   // This bounds retry frequency under aggressive cron schedules or registry
   // outages without letting the error propagate forever. Issue #357.
-  const floorEntry = errorRetryFloor.get(key);
+  const floorEntry = reuseCachedResult ? errorRetryFloor.get(key) : undefined;
   if (
     floorEntry !== undefined &&
     floorEntry.scannerFingerprint === scannerFingerprint &&
@@ -1851,6 +2028,12 @@ export async function scanImageWithDedup(
       return entry.retryTransient;
     },
   };
+  // The run, not the caller that started it, owns the exported image: a caller that gives up
+  // while others still wait must not delete it under the run. Callers that join this run hand
+  // in their own SharedLocalImage, which is never prepared, so one run stages one volume.
+  const exportedImage =
+    options.localImage instanceof SharedLocalImage ? options.localImage : undefined;
+  exportedImage?.retain();
   entry.promise = (async () => {
     const rawScanResult = await scanImageForVulnerabilities(providerOptions);
     const scanResult = { ...rawScanResult, imageDigest: options.digest };
@@ -1871,10 +2054,11 @@ export async function scanImageWithDedup(
     }
 
     return { scanResult, fromCache: false };
-  })().finally(() => {
+  })().finally(async () => {
     if (digestScansInFlight.get(key) === entry) {
       digestScansInFlight.delete(key);
     }
+    await exportedImage?.release();
   });
   digestScansInFlight.set(key, entry);
   void entry.promise.catch(() => undefined);

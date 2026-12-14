@@ -18,6 +18,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - An API key revocation whose audit row failed to write is now recorded with the revocation and replayed by the next revocation, so a retry no longer skips the already-revoked keys and leaves the `api-key-revoked` event missing.
 - The rate-limit wait on a cross-origin config blob redirect now ends at the redirect deadline instead of sleeping through it and then spending a token.
+### Changed
+
+- A locally built image scanned in a scanner worker is now uploaded once per scan into a short-lived `dd.scan-input` Docker volume that every Trivy, Grype and Syft worker of that scan mounts read-only, instead of being copied into each worker. Peak disk is one image in the volume plus the scanner cache, however many scanners and SBOM formats run. The volume is removed when the scan ends, and a startup and scheduled pass removes any a crash left behind. A socket proxy in front of the scanner Docker API now also needs `POST /volumes/create`, `GET /volumes`, `GET /containers/json` and `DELETE /volumes/{id}`.
 
 ## [1.9.0-rc.13] - 2026-12-14
 
@@ -94,6 +97,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Changed
 
+- Scan all and manual scans now share one scanner run per image digest, so containers on the same image (like authentik-server and authentik-worker) aren't scanned twice ([#1811](https://github.com/CodesWhat/drydock/issues/1811)).
 - The fuzz suite now runs on pull requests that change `app/**`, not only on main and the schedule. The scheduled and manually dispatched runs use a deeper profile of 10,000 runs per property, with a random seed. Every run logs `fuzz profile: numRuns=<n> seed=<seed>`, and a failed run's summary carries the exact `FUZZ_SEED=<seed> npx vitest run '.fuzz.test.ts'` command to reproduce it.
 
 ### Fixed

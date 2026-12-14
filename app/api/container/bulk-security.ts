@@ -70,6 +70,19 @@ interface BulkSecurityHandlerDependencies {
     trivyDbUpdatedAt: string,
   ) => void;
   getTrivyDatabaseStatus?: () => Promise<TrivyDatabaseStatus | undefined>;
+  /** Shared per-digest scan, the same one the scheduled scan uses. Without it each container scans alone. */
+  scanImageWithDedup?: (
+    options: {
+      image: string;
+      auth?: { username?: string; password?: string };
+      localImage?: LocalImageSource;
+      digest: string;
+      trivyDbUpdatedAt?: string;
+    },
+    scanIntervalMs: number,
+  ) => Promise<{ scanResult: ContainerSecurityScan; fromCache: boolean }>;
+  /** Scheduled-scan interval; a cached digest result is reusable while it is younger than this. */
+  getScanIntervalMs?: () => number;
   log: {
     info: (message: string) => void;
     error: (message: string) => void;
@@ -191,6 +204,16 @@ async function runConcurrently<T>(
   await Promise.all(workers);
 }
 
+async function readTrivyDatabaseUpdatedAt(
+  deps: BulkSecurityHandlerDependencies,
+): Promise<string | undefined> {
+  try {
+    return (await deps.getTrivyDatabaseStatus?.())?.updatedAt;
+  } catch {
+    return undefined;
+  }
+}
+
 interface BulkScanOptions {
   containers: Container[];
   cycleId: string;
@@ -230,20 +253,39 @@ async function runBulkScan(
           const auth = await deps.getContainerRegistryAuth(container);
           const localImage = deps.resolveLocalImageSource?.(container);
           const scanOptions = { image: scanImage, auth, localImage };
-          let scanRequest: Promise<ContainerSecurityScan>;
-          if (localImage) {
-            const scanKey = JSON.stringify([
-              container.agent ?? '',
-              container.watcher,
-              localImage.imageId,
-            ]);
-            scanRequest =
-              localImageScans.get(scanKey) ?? deps.scanImageForVulnerabilities(scanOptions);
-            localImageScans.set(scanKey, scanRequest);
-          } else {
-            scanRequest = deps.scanImageForVulnerabilities(scanOptions);
+          // Bulk scans share one scanner run per image digest with the scheduled scan, so
+          // containers on the same image (and a fresh cached result, under the scheduled
+          // interval and scanner-fingerprint rules) are not scanned twice. Unlike a single
+          // manual scan, bulk may be served that cache. A container with no digest has no key
+          // to share on and scans alone; the result is discarded below anyway.
+          const sharedScan =
+            deps.scanImageWithDedup && pinnedDigest
+              ? await deps.scanImageWithDedup(
+                  {
+                    ...scanOptions,
+                    digest: pinnedDigest,
+                    trivyDbUpdatedAt: await readTrivyDatabaseUpdatedAt(deps),
+                  },
+                  deps.getScanIntervalMs?.() ?? 0,
+                )
+              : undefined;
+          let rawScanResult = sharedScan?.scanResult;
+          if (!rawScanResult) {
+            let scanRequest: Promise<ContainerSecurityScan>;
+            if (localImage) {
+              const scanKey = JSON.stringify([
+                container.agent ?? '',
+                container.watcher,
+                localImage.imageId,
+              ]);
+              scanRequest =
+                localImageScans.get(scanKey) ?? deps.scanImageForVulnerabilities(scanOptions);
+              localImageScans.set(scanKey, scanRequest);
+            } else {
+              scanRequest = deps.scanImageForVulnerabilities(scanOptions);
+            }
+            rawScanResult = await scanRequest;
           }
-          const rawScanResult = await scanRequest;
           const scanResult = pinnedDigest
             ? { ...rawScanResult, image: displayImage, imageDigest: pinnedDigest }
             : { ...rawScanResult, image: displayImage };
@@ -290,6 +332,7 @@ async function runBulkScan(
           }
 
           if (
+            !sharedScan &&
             deps.updateDigestScanCache &&
             deps.getTrivyDatabaseStatus &&
             pinnedDigest &&

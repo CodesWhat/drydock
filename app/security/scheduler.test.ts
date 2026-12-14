@@ -25,6 +25,7 @@ const mockEmitSecurityAlert = vi.hoisted(() => vi.fn(async () => {}));
 const mockEmitSecurityScanCycleComplete = vi.hoisted(() => vi.fn(async () => {}));
 const mockScanFastLaneCandidates = vi.hoisted(() => vi.fn(async () => 0));
 const mockResetFastLaneCandidateAttempts = vi.hoisted(() => vi.fn());
+const mockReapStaleScanInputs = vi.hoisted(() => vi.fn());
 
 vi.mock('../configuration/index.js', () => ({
   getSecurityConfiguration: mockGetSecurityConfiguration,
@@ -90,6 +91,10 @@ vi.mock('./fast-lane-candidates.js', () => ({
 
 vi.mock('./runtime.js', () => ({
   getTrivyDatabaseStatus: (...args: unknown[]) => mockGetTrivyDatabaseStatus(...args),
+}));
+
+vi.mock('./scan-input-reaper.js', () => ({
+  reapStaleScanInputs: (...args: unknown[]) => mockReapStaleScanInputs(...args),
 }));
 
 vi.mock('../event/index.js', () => ({
@@ -388,6 +393,27 @@ describe('runScheduledScans', () => {
     await runScheduledScans();
 
     expect(mockGetSecurityConfiguration).toHaveBeenCalledTimes(1);
+  });
+
+  test('removes leftover scan-input volumes at the start of each scan cycle', async () => {
+    mockGetContainers.mockReturnValue([createContainer()]);
+    mockScanImageWithDedup.mockResolvedValue({ scanResult: createScanResult(), fromCache: false });
+
+    await runScheduledScans();
+    await runScheduledScans();
+
+    expect(mockReapStaleScanInputs).toHaveBeenCalledTimes(2);
+  });
+
+  test('does not look for leftover scan-input volumes when the scanner is disabled', async () => {
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...createEnabledConfiguration(),
+      enabled: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockReapStaleScanInputs).not.toHaveBeenCalled();
   });
 
   test('should read containers from raw store API for scheduled scans', async () => {

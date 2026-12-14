@@ -11,13 +11,16 @@ import { fullName } from '../model/container.js';
 import * as registry from '../registry/index.js';
 import { createConfiguredSbomStorage } from '../security/configured-sbom-storage.js';
 import { createLocalImageSourceResolver } from '../security/local-image.js';
+import { getTrivyDatabaseStatus } from '../security/runtime.js';
 import {
   generateImageSbom,
   SECURITY_SBOM_FORMATS,
   scanImageForVulnerabilities,
+  scanImageWithDedup,
   updateDigestScanCache,
   verifyImageSignature,
 } from '../security/scan.js';
+import { getSchedulerScanIntervalMs } from '../security/scheduler.js';
 import { createContainerStatsCollector } from '../stats/collector.js';
 import * as auditStore from '../store/audit.js';
 import * as storeContainer from '../store/container.js';
@@ -245,6 +248,7 @@ const securityHandlers = createSecurityHandlers({
   getContainerImageFullName,
   getContainerRegistryAuth,
   updateDigestScanCache,
+  scanImageWithDedup,
   sbomStorage,
   log,
 });
@@ -268,6 +272,9 @@ const bulkSecurityHandlers = createBulkSecurityHandlers({
   getContainerRegistryAuth,
   getErrorMessage,
   updateDigestScanCache,
+  getTrivyDatabaseStatus,
+  scanImageWithDedup,
+  getScanIntervalMs: getSchedulerScanIntervalMs,
   log,
 });
 

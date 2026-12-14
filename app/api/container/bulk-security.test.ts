@@ -1487,6 +1487,141 @@ describe('api/container/bulk-security', () => {
     });
   });
 
+  describe('digest dedupe', () => {
+    const SHARED_DIGEST = `sha256:${'d'.repeat(64)}`;
+
+    function sharedDigestContainers() {
+      return [
+        { id: 'c1', name: 'server', image: tagOnlyImage({ value: SHARED_DIGEST }) },
+        { id: 'c2', name: 'worker', image: tagOnlyImage({ value: SHARED_DIGEST }) },
+      ];
+    }
+
+    // Stands in for scan.ts scanImageWithDedup: one scanner run per digest key, shared by
+    // every caller, which is the contract the bulk handler relies on.
+    function addSharingDedupe(harness: ReturnType<typeof createHarness>) {
+      const runs = new Map<string, Promise<unknown>>();
+      const dedupe = vi.fn(async (options: any) => {
+        let run = runs.get(options.digest);
+        if (!run) {
+          run = harness.deps.scanImageForVulnerabilities({
+            image: options.image,
+            auth: options.auth,
+          });
+          runs.set(options.digest, run);
+        }
+        return { scanResult: await run, fromCache: false };
+      });
+      const getScanIntervalMs = vi.fn(() => 86_400_000);
+      const sharing = {
+        ...harness.deps,
+        scanImageWithDedup: dedupe,
+        getScanIntervalMs,
+      };
+      return { dedupe, getScanIntervalMs, handlers: createBulkSecurityHandlers(sharing as any) };
+    }
+
+    test('two containers on one digest run the scanner once and both get the result', async () => {
+      const harness = createHarness({ containers: sharedDigestContainers() });
+      const { handlers } = addSharingDedupe(harness);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+        createScanResult({
+          status: 'blocked',
+          summary: { unknown: 0, low: 0, medium: 0, high: 2, critical: 0 },
+        }),
+      );
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+      const written = harness.storeContainer.updateContainer.mock.calls.map((call) => call[0]);
+      expect(written.map((c: any) => c.id).sort()).toEqual(['c1', 'c2']);
+      for (const container of written) {
+        expect(container.security.scan).toMatchObject({
+          status: 'blocked',
+          imageDigest: SHARED_DIGEST,
+          image: 'my-registry/test/app:1.2.3',
+        });
+      }
+    });
+
+    test('still fires progress, alerts and completion per container', async () => {
+      const harness = createHarness({ containers: sharedDigestContainers() });
+      const { handlers } = addSharingDedupe(harness);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+        createScanResult({
+          status: 'blocked',
+          summary: { unknown: 0, low: 0, medium: 0, high: 1, critical: 0 },
+        }),
+      );
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.broadcastScanStarted).toHaveBeenCalledTimes(2);
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledTimes(2);
+      expect(harness.deps.emitSecurityAlert).toHaveBeenCalledTimes(2);
+      expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ scannedCount: 2, alertCount: 2 }),
+      );
+    });
+
+    test('reuses the cache under the scheduled interval and fingerprint rules', async () => {
+      const harness = createHarness({ containers: sharedDigestContainers().slice(0, 1) });
+      const { dedupe, getScanIntervalMs, handlers } = addSharingDedupe(harness);
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(getScanIntervalMs).toHaveBeenCalled();
+      expect(dedupe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          digest: SHARED_DIGEST,
+          image: `my-registry/test/app@${SHARED_DIGEST}`,
+          trivyDbUpdatedAt: '2026-04-01T00:00:00.000Z',
+        }),
+        86_400_000,
+      );
+      const options = dedupe.mock.calls[0][0];
+      expect(options.reuseCachedResult).not.toBe(false);
+      // the dedupe writes the digest cache itself
+      expect(harness.deps.updateDigestScanCache).not.toHaveBeenCalled();
+    });
+
+    test('still scans when the scanner database status cannot be read, and never reuses the cache without an interval', async () => {
+      const harness = createHarness({ containers: sharedDigestContainers().slice(0, 1) });
+      harness.deps.getTrivyDatabaseStatus.mockRejectedValue(new Error('status unavailable'));
+      const { dedupe } = addSharingDedupe(harness);
+      const withoutInterval = createBulkSecurityHandlers({
+        ...harness.deps,
+        scanImageWithDedup: dedupe,
+      } as any);
+
+      await callScanAll(withoutInterval);
+      await waitForCycleComplete(harness.deps);
+
+      expect(dedupe).toHaveBeenCalledWith(
+        expect.objectContaining({ digest: SHARED_DIGEST, trivyDbUpdatedAt: undefined }),
+        0,
+      );
+      expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(1);
+    });
+
+    test('scans a container without a digest directly, since there is nothing to key on', async () => {
+      const harness = createHarness({
+        containers: [{ id: 'c1', name: 'nginx', image: tagOnlyImage({ value: '1.2.3' }) }],
+      });
+      const { dedupe, handlers } = addSharingDedupe(harness);
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(dedupe).not.toHaveBeenCalled();
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('rate limiter wiring', () => {
     test('createBulkSecurityHandlers returns a scanAll handler function', () => {
       const harness = createHarness();

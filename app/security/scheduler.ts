@@ -23,6 +23,7 @@ import { resetFastLaneCandidateAttempts, scanFastLaneCandidates } from './fast-l
 import { createLocalImageSourceResolver } from './local-image.js';
 import { getTrivyDatabaseStatus } from './runtime.js';
 import { clearDigestScanCache, scanImageWithDedup } from './scan.js';
+import { reapStaleScanInputs } from './scan-input-reaper.js';
 import { beginContainerScan } from './scan-state.js';
 
 const logScheduler = log.child({ component: 'security.scheduler' });
@@ -580,6 +581,8 @@ export async function runScheduledScans(): Promise<void> {
     return;
   }
 
+  // Leftover scan-input volumes from a crashed scan; never throws, and only touches old ones.
+  void reapStaleScanInputs();
   scanInProgress = true;
   const cycleId = uuidv7();
   const startedAt = new Date().toISOString();

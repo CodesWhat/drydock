@@ -817,6 +817,66 @@ describe('api/container/security', () => {
     });
   });
 
+  describe('scanContainer digest sharing', () => {
+    function createSharedScanHarness() {
+      const harness = createHarness({
+        container: createContainer({
+          image: {
+            registry: { name: 'hub', url: 'my-registry' },
+            name: 'test/app',
+            tag: { value: '1.2.3' },
+            digest: { value: RUNNING_DIGEST },
+          },
+          updateAvailable: false,
+        }),
+      });
+      const scanImageWithDedup = vi.fn(async () => ({
+        scanResult: createScanResult({ image: `my-registry/test/app@${RUNNING_DIGEST}` }),
+        fromCache: false,
+      }));
+      const handlers = createSecurityHandlers({ ...harness.deps, scanImageWithDedup } as any);
+      return { harness, scanImageWithDedup, handlers };
+    }
+
+    test('joins an in-flight scan of the digest but never accepts a cached result', async () => {
+      const { harness, scanImageWithDedup, handlers } = createSharedScanHarness();
+
+      await callScanContainer(handlers);
+
+      expect(scanImageWithDedup).toHaveBeenCalledTimes(1);
+      expect(scanImageWithDedup).toHaveBeenCalledWith(
+        {
+          image: `my-registry/test/app@${RUNNING_DIGEST}`,
+          auth: AUTH,
+          digest: RUNNING_DIGEST,
+          trivyDbUpdatedAt: '2026-03-04T11:55:00.000Z',
+          reuseCachedResult: false,
+        },
+        0,
+      );
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
+      // the shared scan writes the digest cache itself
+      expect(harness.deps.updateDigestScanCache).not.toHaveBeenCalled();
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+      expect(persisted.security.scan).toMatchObject({
+        image: CURRENT_IMAGE,
+        imageDigest: RUNNING_DIGEST,
+      });
+    });
+
+    test('still broadcasts progress and completes the cycle for the container', async () => {
+      const { harness, handlers } = createSharedScanHarness();
+
+      await callScanContainer(handlers);
+
+      expect(harness.deps.broadcastScanStarted).toHaveBeenCalledWith('c1');
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledWith('c1', 'passed');
+      expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: 'on-demand-single', scannedCount: 1 }),
+      );
+    });
+  });
+
   describe('scanContainer transient scanning state', () => {
     beforeEach(() => {
       _resetContainerScanStateForTesting();
@@ -2234,9 +2294,13 @@ describe('api/container/security locally built images', () => {
     };
     const archivePaths: string[] = [];
     const useSharedExport = async (options: { image: string; localImage: SharedLocalImage }) => {
-      const archive = await options.localImage.prepare(options.image, undefined);
-      archivePaths.push(archive.hostPath);
-      expect(fs.readFileSync(archive.hostPath, 'utf8')).toBe('docker-save-bytes');
+      // The scan wrapper passes the staging its providers need: a host file for local commands.
+      const archive = await options.localImage.prepare(options.image, undefined, {
+        hostFile: true,
+      });
+      const hostPath = archive.hostPath as string;
+      archivePaths.push(hostPath);
+      expect(fs.readFileSync(hostPath, 'utf8')).toBe('docker-save-bytes');
     };
     harness.deps.scanImageForVulnerabilities.mockImplementation(async (options: never) => {
       await useSharedExport(options);
@@ -2271,7 +2335,8 @@ describe('api/container/security locally built images', () => {
     let archivePath = '';
     harness.deps.scanImageForVulnerabilities.mockImplementation(async (options: never) => {
       const { localImage, image } = options as { localImage: SharedLocalImage; image: string };
-      archivePath = (await localImage.prepare(image, undefined)).hostPath;
+      archivePath = (await localImage.prepare(image, undefined, { hostFile: true }))
+        .hostPath as string;
       harness.storeContainer.getContainerRaw.mockReturnValue(
         createLocalContainer({
           image: {

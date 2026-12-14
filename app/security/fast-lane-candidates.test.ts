@@ -4,6 +4,8 @@ const mocks = vi.hoisted(() => ({
   updateContainer: vi.fn(),
   cloneContainer: vi.fn((c: unknown) => c),
   scanImageForVulnerabilities: vi.fn(),
+  scanImageWithDedup: vi.fn(),
+  getTrivyDatabaseStatus: vi.fn(),
   resolveImage: vi.fn(
     (_container: unknown, _registries: unknown, ref: string) => `repo/app@${ref}`,
   ),
@@ -28,7 +30,9 @@ vi.mock('../api/container/shared.js', () => ({
 }));
 vi.mock('./scan.js', () => ({
   scanImageForVulnerabilities: mocks.scanImageForVulnerabilities,
+  scanImageWithDedup: mocks.scanImageWithDedup,
 }));
+vi.mock('./runtime.js', () => ({ getTrivyDatabaseStatus: mocks.getTrivyDatabaseStatus }));
 
 import {
   resetFastLaneCandidateAttempts,
@@ -79,6 +83,16 @@ describe('fast lane candidate scanning', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetFastLaneCandidateAttempts();
+    mocks.getTrivyDatabaseStatus.mockResolvedValue({ updatedAt: '2026-04-01T00:00:00.000Z' });
+    mocks.scanImageWithDedup.mockImplementation(
+      async (options: { image: string; signal?: AbortSignal }) => ({
+        scanResult: await mocks.scanImageForVulnerabilities({
+          image: options.image,
+          signal: options.signal,
+        }),
+        fromCache: false,
+      }),
+    );
     mocks.scanImageForVulnerabilities.mockImplementation(async ({ image }: { image: string }) => ({
       ...passedScan,
       scannedRef: image,
@@ -140,6 +154,31 @@ describe('fast lane candidate scanning', () => {
       mocks.getContainersRaw.mockReturnValue([candidate({ labels: {} })]);
       expect(await scanFastLaneCandidates(options())).toBe(0);
       expect(mocks.scanImageForVulnerabilities).not.toHaveBeenCalled();
+    });
+
+    test('shares the scan by digest but never accepts a cached result', async () => {
+      mocks.getContainersRaw.mockReturnValue([candidate()]);
+      await scanFastLaneCandidates(options());
+      expect(mocks.scanImageWithDedup).toHaveBeenCalledTimes(1);
+      expect(mocks.scanImageWithDedup).toHaveBeenCalledWith(
+        expect.objectContaining({
+          image: `repo/app@${NEW}`,
+          digest: NEW,
+          trivyDbUpdatedAt: '2026-04-01T00:00:00.000Z',
+          reuseCachedResult: false,
+        }),
+        0,
+      );
+    });
+
+    test('still scans when the scanner database status cannot be read', async () => {
+      mocks.getTrivyDatabaseStatus.mockRejectedValue(new Error('status unavailable'));
+      mocks.getContainersRaw.mockReturnValue([candidate()]);
+      expect(await scanFastLaneCandidates(options())).toBe(1);
+      expect(mocks.scanImageWithDedup).toHaveBeenCalledWith(
+        expect.objectContaining({ digest: NEW, trivyDbUpdatedAt: undefined }),
+        0,
+      );
     });
 
     test('scans the candidate pinned by digest, never by tag, and stamps that digest', async () => {

@@ -105,6 +105,18 @@ interface SecurityHandlerDependencies {
     trivyDbUpdatedAt: string,
   ) => void;
   getTrivyDatabaseStatus?: () => Promise<TrivyDatabaseStatus | undefined>;
+  /** Shared per-digest scan, the same one the scheduled scan uses. Without it the scan runs alone. */
+  scanImageWithDedup?: (
+    options: {
+      image: string;
+      auth?: RegistryAuth;
+      localImage?: LocalImageSource;
+      digest: string;
+      trivyDbUpdatedAt?: string;
+      reuseCachedResult?: boolean;
+    },
+    scanIntervalMs: number,
+  ) => Promise<{ scanResult: ContainerSecurityScan; fromCache: boolean }>;
   log: {
     info: (message: string) => void;
     warn: (message: string) => void;
@@ -445,11 +457,28 @@ async function scanCurrentImageWithSource(
   } = resolveCurrentImageScanTarget(container, context.getContainerImageFullName);
   context.log.info(`Running on-demand security scan for ${image}`);
   const auth = await context.getContainerRegistryAuth(container);
-  const rawScanResult = await context.scanImageForVulnerabilities({
-    image: scanImage,
-    auth,
-    localImage,
-  });
+  // A manual scan is a deliberate rescan: the user expects fresh findings, so it is never
+  // served a cached result (`reuseCachedResult: false`). It only joins a scan of the same
+  // digest that is already running (a scheduled, bulk or other manual scan), so two requests
+  // for one image share one scanner run. The finished result refreshes the digest cache for
+  // scheduled and bulk scans. Without a digest there is nothing to key on.
+  const sharedScan =
+    context.scanImageWithDedup && pinnedDigest
+      ? await context.scanImageWithDedup(
+          {
+            image: scanImage,
+            auth,
+            localImage,
+            digest: pinnedDigest,
+            trivyDbUpdatedAt: (await context.getTrivyDatabaseStatus())?.updatedAt,
+            reuseCachedResult: false,
+          },
+          0,
+        )
+      : undefined;
+  const rawScanResult =
+    sharedScan?.scanResult ??
+    (await context.scanImageForVulnerabilities({ image: scanImage, auth, localImage }));
   const scanResult = pinnedDigest
     ? { ...rawScanResult, image, imageDigest: pinnedDigest }
     : { ...rawScanResult, image };
@@ -473,7 +502,7 @@ async function scanCurrentImageWithSource(
   const securityPatch: Partial<ContainerSecurityState> = { scan: scanResult };
 
   // Populate the digest scan cache so scheduled scans can benefit
-  if (context.updateDigestScanCache && scanResult.status !== 'error') {
+  if (!sharedScan && context.updateDigestScanCache && scanResult.status !== 'error') {
     if (securityConfiguration.scanner === 'trivy') {
       const trivyDbStatus = await context.getTrivyDatabaseStatus();
       context.updateDigestScanCache(pinnedDigest, scanResult, trivyDbStatus?.updatedAt || '');

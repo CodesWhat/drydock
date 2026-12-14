@@ -21,6 +21,17 @@ type HarnessOptions = {
   containerInspect?: () => Promise<unknown>;
   hardening?: { scratchTarget?: string };
   putArchive?: (stream: Readable, options: { path: string }) => Promise<unknown>;
+  containers?: Array<{
+    Id: string;
+    Created?: number;
+    Labels?: Record<string, string> | null;
+  }>;
+  volumeUsers?: Array<{ Id: string }>;
+  volumes?: Array<{
+    Name: string;
+    Labels?: Record<string, string> | null;
+    CreatedAt?: string;
+  }>;
 };
 
 function createHarness(options: HarnessOptions = {}) {
@@ -39,7 +50,7 @@ function createHarness(options: HarnessOptions = {}) {
     inspect: vi.fn(options.containerInspect || (async () => ({ State: { OOMKilled: false } }))),
     putArchive: vi.fn(options.putArchive || (async () => undefined)),
   };
-  const createContainer = vi.fn(async () => container);
+  const createContainer = vi.fn(async (_config: Record<string, unknown>) => container);
   const inspect = vi.fn(async () =>
     Promise.resolve(
       options.inspect || {
@@ -65,8 +76,28 @@ function createHarness(options: HarnessOptions = {}) {
     if (logsErr) stderr.write(Buffer.from(logsErr));
     queueMicrotask(() => source.emit?.('end'));
   });
+  const volumeRemove = vi.fn(async (_options: { force: boolean }) => undefined as unknown);
+  const containerRemove = vi.fn(
+    async (_options: { force: boolean; v: boolean }) => undefined as unknown,
+  );
   const client = {
     createContainer,
+    createVolume: vi.fn(async (_options: unknown) => undefined as unknown),
+    getVolume: vi.fn((_name: string) => ({ remove: volumeRemove })),
+    listVolumes: vi.fn(async (_options: unknown) => ({
+      Volumes: (options.volumes ?? []) as Array<{
+        Name: string;
+        Labels?: Record<string, string> | null;
+        CreatedAt?: string;
+      }> | null,
+    })),
+    // The label filter finds leftovers for the reaper; the volume filter finds a volume's users.
+    listContainers: vi.fn(async (listOptions: { filters: Record<string, string[]> }) =>
+      listOptions.filters.volume ? (options.volumeUsers ?? []) : (options.containers ?? []),
+    ),
+    getContainer: vi.fn((_id: string) => ({ remove: containerRemove })),
+    volumeRemove,
+    containerRemove,
     getImage: vi.fn(() => ({ inspect })),
     modem: { demuxStream, followProgress },
     pull,
@@ -1240,15 +1271,104 @@ describe('createDockerScannerBackend', () => {
   });
 });
 
-describe('createDockerScannerBackend input archive', () => {
+describe('createDockerScannerBackend input volume', () => {
+  const SCAN_ID = 'scan-1';
+  const VOLUME = 'drydock-scan-input-scan-1';
   const runOptions = {
     image: PINNED_IMAGE,
     args: ['docker-archive:/scratch/local-image.tar'],
     timeoutMs: 1_000,
     maxOutputBytes: 1024,
   };
+  const inputVolume = { scanId: SCAN_ID, target: '/scratch', scratchTarget: '/work' };
+
+  test('a worker mounts the staged volume read-only and moves its scratch volume', async () => {
+    const { backend, createContainer, container } = createHarness({
+      stdout: '{}',
+      hardening: { scratchTarget: '/scratch' },
+    });
+
+    await backend.run({ ...runOptions, inputVolume });
+
+    const config = createContainer.mock.calls[0][0] as {
+      Labels: Record<string, string>;
+      HostConfig: { Mounts: Array<Record<string, unknown>>; ReadonlyRootfs: boolean };
+    };
+    expect(config.HostConfig.Mounts).toEqual([
+      expect.objectContaining({ Target: '/cache' }),
+      { Type: 'volume', Target: '/work', ReadOnly: false },
+      { Type: 'volume', Source: VOLUME, Target: '/scratch', ReadOnly: true },
+    ]);
+    expect(config.HostConfig.ReadonlyRootfs).toBe(true);
+    expect(config.Labels).toEqual({
+      'dd.watch': 'false',
+      'dd.scan-input': SCAN_ID,
+      'dd.helper': 'scan-input-worker',
+    });
+    expect(container.putArchive).not.toHaveBeenCalled();
+    expect(container.remove).toHaveBeenCalledWith({ force: true, v: true });
+  });
+
+  test('a worker without an input volume keeps the plain scratch mount and labels', async () => {
+    const { backend, createContainer } = createHarness({
+      stdout: '{}',
+      hardening: { scratchTarget: '/scratch' },
+    });
+
+    await backend.run(runOptions);
+
+    const config = createContainer.mock.calls[0][0] as {
+      Labels: Record<string, string>;
+      HostConfig: { Mounts: Array<Record<string, unknown>> };
+    };
+    expect(config.HostConfig.Mounts).toEqual([
+      expect.objectContaining({ Target: '/cache' }),
+      { Type: 'volume', Target: '/scratch', ReadOnly: false },
+    ]);
+    expect(config.Labels).toEqual({ 'dd.watch': 'false' });
+  });
+
+  test('fails with what to configure when the worker has no scratch volume', async () => {
+    const { backend, createContainer } = createHarness({ stdout: '{}' });
+
+    await expect(backend.run({ ...runOptions, inputVolume })).rejects.toThrow(
+      /locally built image.*scratch volume.*DD_SECURITY_.*_COMMAND/s,
+    );
+    expect(createContainer).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a scan id with a slash', { ...inputVolume, scanId: '../x' }, /scanId/],
+    ['a relative target', { ...inputVolume, target: 'scratch' }, /inputVolume\.target/],
+    ['a relative scratch target', { ...inputVolume, scratchTarget: 'work' }, /scratchTarget/],
+    [
+      'the same path for both mounts',
+      { ...inputVolume, scratchTarget: '/scratch' },
+      /must differ from inputVolume\.target/,
+    ],
+  ])('rejects %s', async (_label, badVolume, message) => {
+    const { backend } = createHarness({ stdout: '{}', hardening: { scratchTarget: '/scratch' } });
+
+    await expect(backend.run({ ...runOptions, inputVolume: badVolume })).rejects.toThrow(message);
+  });
+});
+
+describe('createDockerScannerBackend stageInput', () => {
+  const SCAN_ID = 'scan-1';
+  const VOLUME = 'drydock-scan-input-scan-1';
   let directory: string;
   let archivePath: string;
+
+  function stageOptions(overrides: Record<string, unknown> = {}) {
+    return {
+      image: PINNED_IMAGE,
+      scanId: SCAN_ID,
+      archive: { hostPath: archivePath, fileName: 'local-image.tar' },
+      target: '/scratch',
+      timeoutMs: 1_000,
+      ...overrides,
+    };
+  }
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'drydock-backend-test-'));
@@ -1260,11 +1380,9 @@ describe('createDockerScannerBackend input archive', () => {
     fs.rmSync(directory, { recursive: true, force: true });
   });
 
-  test('copies the archive into the scratch volume before the worker starts', async () => {
+  test('creates a labelled volume and uploads the archive once through a stager that never starts', async () => {
     let uploaded = Buffer.alloc(0);
-    const { backend, container, createContainer } = createHarness({
-      stdout: '{}',
-      hardening: { scratchTarget: '/scratch' },
+    const { backend, client, container, createContainer } = createHarness({
       putArchive: async (stream) => {
         const chunks: Buffer[] = [];
         for await (const chunk of stream) {
@@ -1274,69 +1392,125 @@ describe('createDockerScannerBackend input archive', () => {
       },
     });
 
-    await backend.run({
-      ...runOptions,
-      inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
-    });
+    await backend.stageInput(stageOptions());
 
+    expect(client.createVolume).toHaveBeenCalledWith({
+      Name: VOLUME,
+      Labels: { 'dd.scan-input': SCAN_ID, 'dd.helper': 'scan-input' },
+    });
+    const config = createContainer.mock.calls[0][0] as {
+      Image: string;
+      Labels: Record<string, string>;
+      HostConfig: {
+        ReadonlyRootfs: boolean;
+        CapDrop: string[];
+        NetworkMode: string;
+        Mounts: Array<Record<string, unknown>>;
+      };
+    };
+    expect(config.Image).toBe(PINNED_IMAGE);
+    expect(config.Labels).toEqual({
+      'dd.watch': 'false',
+      'dd.scan-input': SCAN_ID,
+      'dd.helper': 'scan-input-stager',
+    });
+    expect(config.HostConfig).toMatchObject({
+      ReadonlyRootfs: true,
+      CapDrop: ['ALL'],
+      NetworkMode: 'none',
+    });
+    expect(config.HostConfig.Mounts).toEqual([
+      expect.objectContaining({ Target: '/cache' }),
+      { Type: 'volume', Source: VOLUME, Target: '/scratch', ReadOnly: false },
+    ]);
+    expect(container.putArchive).toHaveBeenCalledTimes(1);
     expect(container.putArchive).toHaveBeenCalledWith(expect.anything(), {
       path: '/scratch',
       abortSignal: expect.any(AbortSignal),
     });
-    expect(container.putArchive.mock.invocationCallOrder[0]).toBeLessThan(
-      container.start.mock.invocationCallOrder[0],
-    );
-    expect(createContainer.mock.invocationCallOrder[0]).toBeLessThan(
-      container.putArchive.mock.invocationCallOrder[0],
-    );
     expect(uploaded.subarray(0, 15).toString('utf8')).toBe('local-image.tar');
     expect(uploaded.subarray(512, 512 + 11).toString('utf8')).toBe('image-bytes');
+    expect(container.start).not.toHaveBeenCalled();
     expect(container.remove).toHaveBeenCalledWith({ force: true, v: true });
+    expect(client.getVolume).not.toHaveBeenCalled();
   });
 
-  test('does not touch the archive API when no input archive is given', async () => {
-    const { backend, container } = createHarness({
-      stdout: '{}',
-      hardening: { scratchTarget: '/scratch' },
-    });
+  test('pulls the worker image first when it is missing', async () => {
+    const { backend, client, pull } = createHarness();
+    client.getImage.mockImplementationOnce(() => ({
+      inspect: async () => {
+        throw Object.assign(new Error('no such image'), { statusCode: 404 });
+      },
+    }));
 
-    await backend.run(runOptions);
+    await backend.stageInput(stageOptions());
 
-    expect(container.putArchive).not.toHaveBeenCalled();
+    expect(pull).toHaveBeenCalledOnce();
+    expect(client.createVolume).toHaveBeenCalledOnce();
   });
 
-  test('fails with what to configure when the worker has no scratch volume', async () => {
-    const { backend, createContainer } = createHarness({ stdout: '{}' });
-
-    await expect(
-      backend.run({
-        ...runOptions,
-        inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
-      }),
-    ).rejects.toThrow(/locally built image.*scratch volume.*DD_SECURITY_.*_COMMAND/s);
-    expect(createContainer).not.toHaveBeenCalled();
-  });
-
-  test('names the copy as the failure and still removes the worker', async () => {
-    const { backend, container } = createHarness({
-      stdout: '{}',
-      hardening: { scratchTarget: '/scratch' },
+  test('names the copy as the failure and removes the stager and the volume', async () => {
+    const { backend, client, container } = createHarness({
       putArchive: async () => {
         throw new Error('no space left on device');
       },
     });
 
-    await expect(
-      backend.run({
-        ...runOptions,
-        inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
-      }),
-    ).rejects.toThrow(/Could not copy the exported image into the scanner worker.*no space left/s);
+    await expect(backend.stageInput(stageOptions())).rejects.toThrow(
+      /Could not copy the exported image into the scanner worker.*no space left/s,
+    );
+
     expect(container.start).not.toHaveBeenCalled();
     expect(container.remove).toHaveBeenCalledWith({ force: true, v: true });
+    expect(client.getVolume).toHaveBeenCalledWith(VOLUME);
+    expect(client.volumeRemove).toHaveBeenCalledWith({ force: true });
   });
 
-  describe('when the copy loses the race', () => {
+  test('reports a copy failure that is not an Error object', async () => {
+    const { backend } = createHarness({
+      putArchive: async () => {
+        throw 'connection reset';
+      },
+    });
+
+    await expect(backend.stageInput(stageOptions())).rejects.toThrow(
+      /Could not copy the exported image.*connection reset/s,
+    );
+  });
+
+  test('a missing host file is reported as a failed copy', async () => {
+    const { backend, container } = createHarness();
+
+    await expect(
+      backend.stageInput(
+        stageOptions({ archive: { hostPath: `${directory}/missing.tar`, fileName: 'x.tar' } }),
+      ),
+    ).rejects.toThrow(/Could not copy the exported image into the scanner worker \(ENOENT/);
+    expect(container.putArchive).not.toHaveBeenCalled();
+  });
+
+  test('a failure creating the volume leaves nothing to remove but the volume', async () => {
+    const { backend, client, createContainer } = createHarness();
+    client.createVolume.mockRejectedValueOnce(new Error('volume driver unavailable'));
+
+    await expect(backend.stageInput(stageOptions())).rejects.toThrow('volume driver unavailable');
+
+    expect(createContainer).not.toHaveBeenCalled();
+    expect(client.volumeRemove).toHaveBeenCalledOnce();
+  });
+
+  test('cleanup failures do not hide the staging failure', async () => {
+    const { backend, client } = createHarness({
+      putArchive: async () => {
+        throw new Error('no space left on device');
+      },
+    });
+    client.listContainers.mockRejectedValueOnce(new Error('proxy denied'));
+
+    await expect(backend.stageInput(stageOptions())).rejects.toThrow(/no space left/);
+  });
+
+  describe('when the upload loses the race', () => {
     function createStalledCopy() {
       const copy: { stream?: Readable; options?: { abortSignal?: AbortSignal } } = {};
       const putArchive = (stream: Readable, putOptions: { path: string }) => {
@@ -1347,97 +1521,277 @@ describe('createDockerScannerBackend input archive', () => {
       return { copy, putArchive };
     }
 
-    test('a timeout destroys the archive read stream and aborts the upload', async () => {
+    test('a timeout destroys the read stream, aborts the upload and removes the volume', async () => {
       const { copy, putArchive } = createStalledCopy();
-      const { backend, container } = createHarness({
-        stdout: '{}',
-        hardening: { scratchTarget: '/scratch' },
-        putArchive,
-      });
+      const { backend, client, container } = createHarness({ putArchive });
 
-      await expect(
-        backend.run({
-          ...runOptions,
-          timeoutMs: 50,
-          inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
-        }),
-      ).rejects.toThrow(/timed out after 50ms/);
+      await expect(backend.stageInput(stageOptions({ timeoutMs: 50 }))).rejects.toThrow(
+        /timed out after 50ms/,
+      );
 
-      expect(container.start).not.toHaveBeenCalled();
       expect(container.remove).toHaveBeenCalledWith({ force: true, v: true });
       expect(copy.stream?.destroyed).toBe(true);
       expect(copy.options?.abortSignal?.aborted).toBe(true);
+      expect(client.volumeRemove).toHaveBeenCalledWith({ force: true });
     });
 
-    test('a cancelled scan destroys the archive read stream and aborts the upload', async () => {
+    test('a cancelled scan destroys the read stream, aborts the upload and removes the volume', async () => {
       const { copy, putArchive } = createStalledCopy();
-      const { backend, container } = createHarness({
-        stdout: '{}',
-        hardening: { scratchTarget: '/scratch' },
-        putArchive,
-      });
+      const { backend, client, container } = createHarness({ putArchive });
       const controller = new AbortController();
       const abortError = Object.assign(new Error('scan cancelled'), { name: 'AbortError' });
 
-      const run = backend.run({
-        ...runOptions,
-        timeoutMs: 10_000,
-        signal: controller.signal,
-        inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
-      });
+      const staged = backend.stageInput(
+        stageOptions({ timeoutMs: 10_000, signal: controller.signal }),
+      );
       await vi.waitFor(() => expect(container.putArchive).toHaveBeenCalled());
       controller.abort(abortError);
 
-      await expect(run).rejects.toBe(abortError);
-      expect(container.start).not.toHaveBeenCalled();
+      await expect(staged).rejects.toBe(abortError);
       expect(container.remove).toHaveBeenCalledWith({ force: true, v: true });
       expect(copy.stream?.destroyed).toBe(true);
       expect(copy.options?.abortSignal?.aborted).toBe(true);
+      expect(client.volumeRemove).toHaveBeenCalledWith({ force: true });
     });
 
-    test('a copy that finishes in time leaves the upload signal untouched', async () => {
-      let uploadSignal: AbortSignal | undefined;
-      const { backend } = createHarness({
-        stdout: '{}',
-        hardening: { scratchTarget: '/scratch' },
-        putArchive: async (_stream, putOptions) => {
-          uploadSignal = (putOptions as { abortSignal?: AbortSignal }).abortSignal;
-        },
-      });
+    test('an already cancelled scan stages nothing', async () => {
+      const { backend, client } = createHarness();
+      const controller = new AbortController();
+      const abortError = Object.assign(new Error('scan cancelled'), { name: 'AbortError' });
+      controller.abort(abortError);
 
-      await backend.run({
-        ...runOptions,
-        inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
-      });
+      await expect(backend.stageInput(stageOptions({ signal: controller.signal }))).rejects.toBe(
+        abortError,
+      );
 
-      expect(uploadSignal?.aborted).toBe(false);
-    });
-  });
-
-  test('reports a copy failure that is not an Error object', async () => {
-    const { backend } = createHarness({
-      stdout: '{}',
-      hardening: { scratchTarget: '/scratch' },
-      putArchive: async () => {
-        throw 'connection reset';
-      },
+      expect(client.createVolume).not.toHaveBeenCalled();
     });
 
-    await expect(
-      backend.run({
-        ...runOptions,
-        inputArchive: { hostPath: archivePath, fileName: 'local-image.tar' },
-      }),
-    ).rejects.toThrow(/Could not copy the exported image.*connection reset/s);
+    test('a stager still being created when the scan times out is removed with the volume once it exists', async () => {
+      const lateContainer = {
+        remove: vi.fn(async () => undefined),
+      };
+      let releaseCreate!: () => void;
+      const { backend, client } = createHarness();
+      client.createContainer.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseCreate = () => resolve(lateContainer);
+          }),
+      );
+
+      await expect(backend.stageInput(stageOptions({ timeoutMs: 50 }))).rejects.toThrow(
+        /timed out after 50ms/,
+      );
+      releaseCreate();
+
+      await vi.waitFor(() =>
+        expect(lateContainer.remove).toHaveBeenCalledWith({ force: true, v: true }),
+      );
+      await vi.waitFor(() => expect(client.volumeRemove.mock.calls.length).toBeGreaterThan(1));
+    });
+
+    test('a late stager that fails to create is ignored', async () => {
+      const { backend, client } = createHarness();
+      let failCreate!: () => void;
+      client.createContainer.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            failCreate = () => reject(new Error('create failed'));
+          }),
+      );
+
+      await expect(backend.stageInput(stageOptions({ timeoutMs: 50 }))).rejects.toThrow(
+        /timed out after 50ms/,
+      );
+      failCreate();
+      await new Promise((resolve) => setImmediate(resolve));
+    });
   });
 
   test.each([
-    ['a relative host path', { hostPath: 'local-image.tar', fileName: 'local-image.tar' }],
-    ['a file name with a slash', { hostPath: '/tmp/x.tar', fileName: '../x.tar' }],
-    ['an empty file name', { hostPath: '/tmp/x.tar', fileName: '' }],
-  ])('rejects %s', async (_label, inputArchive) => {
-    const { backend } = createHarness({ stdout: '{}', hardening: { scratchTarget: '/scratch' } });
+    ['an unpinned image', { image: 'trivy:latest' }, /pinned by sha256/],
+    ['a scan id with a slash', { scanId: '../x' }, /scanId/],
+    ['a relative target', { target: 'scratch' }, /target/],
+    ['a zero timeout', { timeoutMs: 0 }, /timeoutMs/],
+    [
+      'a relative host path',
+      { archive: { hostPath: 'local-image.tar', fileName: 'local-image.tar' } },
+      /archive\.hostPath/,
+    ],
+    [
+      'a file name with a slash',
+      { archive: { hostPath: '/tmp/x.tar', fileName: '../x.tar' } },
+      /archive\.fileName/,
+    ],
+    [
+      'an empty file name',
+      { archive: { hostPath: '/tmp/x.tar', fileName: '' } },
+      /archive\.fileName/,
+    ],
+  ])('rejects %s', async (_label, overrides, message) => {
+    const { backend, client } = createHarness();
 
-    await expect(backend.run({ ...runOptions, inputArchive })).rejects.toThrow(/inputArchive/);
+    await expect(backend.stageInput(stageOptions(overrides))).rejects.toThrow(message);
+    expect(client.createVolume).not.toHaveBeenCalled();
+  });
+});
+
+describe('createDockerScannerBackend removeInput', () => {
+  test('force-removes the containers that mount the volume before the volume', async () => {
+    const { backend, client } = createHarness({
+      volumeUsers: [{ Id: 'worker-1' }, { Id: 'worker-2' }],
+    });
+
+    await backend.removeInput('scan-1');
+
+    expect(client.listContainers).toHaveBeenCalledWith({
+      all: true,
+      filters: { volume: ['drydock-scan-input-scan-1'] },
+    });
+    expect(client.getContainer).toHaveBeenCalledWith('worker-1');
+    expect(client.getContainer).toHaveBeenCalledWith('worker-2');
+    expect(client.containerRemove).toHaveBeenCalledTimes(2);
+    expect(client.containerRemove).toHaveBeenCalledWith({ force: true, v: true });
+    expect(client.volumeRemove).toHaveBeenCalledWith({ force: true });
+    expect(client.containerRemove.mock.invocationCallOrder[1]).toBeLessThan(
+      client.volumeRemove.mock.invocationCallOrder[0],
+    );
+  });
+
+  test('treats an already gone worker or volume as removed', async () => {
+    const { backend, client } = createHarness({ volumeUsers: [{ Id: 'worker-1' }] });
+    const gone = Object.assign(new Error('no such'), { statusCode: 404 });
+    client.containerRemove.mockRejectedValueOnce(gone);
+    client.volumeRemove.mockRejectedValueOnce(gone);
+
+    await expect(backend.removeInput('scan-1')).resolves.toBeUndefined();
+  });
+
+  test('reports a worker that cannot be removed instead of pretending the volume is gone', async () => {
+    const { backend, client } = createHarness({ volumeUsers: [{ Id: 'worker-1' }] });
+    client.containerRemove.mockRejectedValueOnce(new Error('proxy denied'));
+
+    await expect(backend.removeInput('scan-1')).rejects.toThrow('proxy denied');
+    expect(client.volumeRemove).not.toHaveBeenCalled();
+  });
+
+  test('reports a volume that cannot be removed', async () => {
+    const { backend, client } = createHarness();
+    client.volumeRemove.mockRejectedValueOnce(
+      Object.assign(new Error('volume in use'), { statusCode: 409 }),
+    );
+
+    await expect(backend.removeInput('scan-1')).rejects.toThrow('volume in use');
+  });
+
+  test('rejects a scan id that is not a plain identifier', async () => {
+    const { backend, client } = createHarness();
+
+    await expect(backend.removeInput('../etc')).rejects.toThrow(/scanId/);
+    expect(client.listContainers).not.toHaveBeenCalled();
+  });
+});
+
+describe('createDockerScannerBackend reapStaleInputs', () => {
+  const NOW = Date.parse('2026-12-14T12:00:00Z');
+  const HOUR = 60 * 60 * 1000;
+  const old = new Date(NOW - 5 * HOUR).toISOString();
+  const young = new Date(NOW - 10 * 60 * 1000).toISOString();
+
+  function volume(scanId: string, createdAt: string | undefined, name?: string) {
+    return {
+      Name: name ?? `drydock-scan-input-${scanId}`,
+      Labels: { 'dd.scan-input': scanId },
+      CreatedAt: createdAt,
+    };
+  }
+
+  test('removes only labelled volumes older than the threshold', async () => {
+    const { backend, client } = createHarness({
+      volumes: [
+        volume('old-1', old),
+        volume('young-1', young),
+        { Name: 'drydock-scan-input-old-2', Labels: null, CreatedAt: old },
+        { Name: 'drydock-scanner-cache-trivy', Labels: {}, CreatedAt: old },
+        volume('undated', undefined),
+        volume('renamed', old, 'someone-elses-volume'),
+      ],
+    });
+
+    const result = await backend.reapStaleInputs(2 * HOUR, NOW);
+
+    expect(result).toEqual({ containers: 0, volumes: 1 });
+    expect(client.listVolumes).toHaveBeenCalledWith({ filters: { label: ['dd.scan-input'] } });
+    expect(client.getVolume).toHaveBeenCalledTimes(1);
+    expect(client.getVolume).toHaveBeenCalledWith('drydock-scan-input-old-1');
+  });
+
+  test('removes only labelled containers older than the threshold, before the volumes', async () => {
+    const { backend, client } = createHarness({
+      containers: [
+        { Id: 'stale-stager', Created: (NOW - 5 * HOUR) / 1000, Labels: { 'dd.scan-input': 'a' } },
+        { Id: 'fresh-worker', Created: (NOW - 60_000) / 1000, Labels: { 'dd.scan-input': 'b' } },
+        { Id: 'unlabelled', Created: (NOW - 9 * HOUR) / 1000, Labels: {} },
+        { Id: 'no-labels', Created: (NOW - 9 * HOUR) / 1000, Labels: null },
+        { Id: 'undated', Labels: { 'dd.scan-input': 'c' } },
+      ],
+      volumes: [volume('old-1', old)],
+    });
+
+    const result = await backend.reapStaleInputs(2 * HOUR, NOW);
+
+    expect(result).toEqual({ containers: 1, volumes: 1 });
+    expect(client.listContainers).toHaveBeenCalledWith({
+      all: true,
+      filters: { label: ['dd.scan-input'] },
+    });
+    expect(client.getContainer).toHaveBeenCalledWith('stale-stager');
+    expect(client.getContainer).not.toHaveBeenCalledWith('fresh-worker');
+    expect(client.getContainer).not.toHaveBeenCalledWith('unlabelled');
+    expect(client.getContainer).not.toHaveBeenCalledWith('no-labels');
+    expect(client.getContainer).not.toHaveBeenCalledWith('undated');
+  });
+
+  test('a failed removal does not stop the pass and is not counted', async () => {
+    const { backend, client } = createHarness({
+      containers: [
+        { Id: 'stuck', Created: (NOW - 5 * HOUR) / 1000, Labels: { 'dd.scan-input': 'a' } },
+        { Id: 'fine', Created: (NOW - 5 * HOUR) / 1000, Labels: { 'dd.scan-input': 'b' } },
+      ],
+      volumes: [volume('old-1', old), volume('old-2', old)],
+    });
+    client.containerRemove.mockRejectedValueOnce(new Error('proxy denied'));
+    client.volumeRemove.mockRejectedValueOnce(new Error('volume in use'));
+
+    const result = await backend.reapStaleInputs(2 * HOUR, NOW);
+
+    expect(result).toEqual({ containers: 1, volumes: 1 });
+  });
+
+  test('a daemon with no volumes reports nothing to remove', async () => {
+    const { backend, client } = createHarness();
+    client.listVolumes.mockResolvedValueOnce({ Volumes: null });
+
+    await expect(backend.reapStaleInputs(HOUR, NOW)).resolves.toEqual({
+      containers: 0,
+      volumes: 0,
+    });
+  });
+
+  test('uses the current time when none is given', async () => {
+    const { backend, client } = createHarness({
+      volumes: [volume('old-1', '2020-01-01T00:00:00Z')],
+    });
+
+    await expect(backend.reapStaleInputs(HOUR)).resolves.toEqual({ containers: 0, volumes: 1 });
+    expect(client.getVolume).toHaveBeenCalledWith('drydock-scan-input-old-1');
+  });
+
+  test('rejects a threshold that is not a positive integer', async () => {
+    const { backend, client } = createHarness();
+
+    await expect(backend.reapStaleInputs(0, NOW)).rejects.toThrow(/olderThanMs/);
+    expect(client.listContainers).not.toHaveBeenCalled();
   });
 });
