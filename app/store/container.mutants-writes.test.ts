@@ -610,3 +610,22 @@ describe('superseded predecessors', () => {
     expect(container.isRenamedPredecessorOfReplacement(identity(`old-${max}`))).toBe(true);
   });
 });
+
+describe('a retained update policy lookup that finds nothing in memory', () => {
+  test('leaves a durable record under the looked-up identity key alone', () => {
+    updatePolicyRetentionCacheStore.upsertRecord({
+      cacheKey: '::local::svc',
+      updatePolicyOverrides: { maturityMode: 'all' },
+      expiresAt: NOW.getTime() + 60_000,
+    });
+    expect(container._getUpdatePolicyRetentionCacheForTests().size).toBe(0);
+
+    container.insertContainer(
+      createContainerFixture({ id: 'svc-1', name: 'svc', watcher: 'local' }),
+    );
+
+    expect(updatePolicyRetentionCacheStore.listRecords().map((record) => record.cacheKey)).toEqual([
+      '::local::svc',
+    ]);
+  });
+});
