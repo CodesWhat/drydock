@@ -141,6 +141,29 @@ describe('rowToContainer defensive fallbacks', () => {
     expect(containerRead?.actionTriggerInclude).toBeUndefined();
   });
 
+  test('round-trips the link label templates and serves the rendered links', () => {
+    seedContainer(
+      createContainerFixture({
+        id: 'link-labels-container',
+        linkDocTemplate: 'https://docs.test/${major}',
+        linkChangelogTemplate: 'https://changes.test/${original}',
+        linkUpstreamTemplate: 'https://github.test/org/repo',
+      }),
+    );
+
+    const containerRead = container.getContainer('link-labels-container');
+
+    expect(containerRead?.linkDocTemplate).toBe('https://docs.test/${major}');
+    expect(containerRead?.linkChangelogTemplate).toBe('https://changes.test/${original}');
+    expect(containerRead?.linkUpstreamTemplate).toBe('https://github.test/org/repo');
+    expect(containerRead?.links).toEqual({
+      doc: 'https://docs.test/',
+      changelog: 'https://changes.test/version',
+      upstream: 'https://github.test/org/repo',
+    });
+    expect(JSON.parse(JSON.stringify(containerRead)).links).toEqual(containerRead?.links);
+  });
+
   test('round-trips the persisted tag ceiling', () => {
     seedContainer(createContainerFixture({ id: 'ceiling-container', tagCeiling: 'minor' }));
     expect(container.getContainer('ceiling-container')?.tagCeiling).toBe('minor');

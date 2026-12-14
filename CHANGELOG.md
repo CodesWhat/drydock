@@ -10,6 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Added
 
+- Three container labels, `dd.link.doc`, `dd.link.changelog` and `dd.link.upstream`, add documentation, changelog and upstream project actions to the container list, cards and detail views. Each is an `http(s)` link template with the same placeholders as `dd.link.template`, and `${key:N}` left-pads a numeric value with zeros to N digits (`${minor:2}`). `${major}`, `${minor}` and `${patch}` now keep the zeros a tag was written with, so `2024.03.07` renders `03` and `07` where it used to render `3` and `7`. A name that isn't a placeholder, such as `${constructor}`, now renders empty. Substitution is a fixed pattern and evaluates nothing.
 - A `Load Test (Dev Line)` CI workflow runs the CI and behavior load tests every Wednesday against the newest `dev/vX.Y` branch (or one you pick when dispatching it), so a load regression shows up before the sync to main instead of after. The load-test steps now live in `load-test.yml`, which CI Verify calls with the same triggers as before and which the weekly workflow dispatches on the dev branch, so the dev code runs in its own branch context instead of being checked out from main. CI only, nothing in the shipped image changes.
 
 ## [1.9.0-rc.13] - 2026-12-14

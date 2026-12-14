@@ -147,6 +147,7 @@ const openActionsContainerHasResources = computed(() => {
       container.releaseNotes ||
       container.currentReleaseNotes ||
       container.releaseLink?.trim() ||
+      container.links ||
       registryLookup(container.registry, container.registryName, container.registryUrl),
   );
 });
@@ -1087,6 +1088,7 @@ onScopeDispose(() => {
               :release-notes="c.releaseNotes"
               :current-release-notes="c.currentReleaseNotes"
               :release-link="c.releaseLink"
+              :links="c.links"
               :container-id="c.id"
               :from-tag="c.currentTag"
               :to-tag="c.newTag"
@@ -1449,6 +1451,7 @@ onScopeDispose(() => {
               :release-notes="c.releaseNotes"
               :current-release-notes="c.currentReleaseNotes"
               :release-link="c.releaseLink"
+              :links="c.links"
               :container-id="c.id"
               :from-tag="c.currentTag"
               :to-tag="c.newTag"
@@ -1595,6 +1598,7 @@ onScopeDispose(() => {
               :release-notes="openActionsContainer.releaseNotes"
               :current-release-notes="openActionsContainer.currentReleaseNotes"
               :release-link="openActionsContainer.releaseLink"
+              :links="openActionsContainer.links"
               :container-id="openActionsContainer.id"
               :from-tag="openActionsContainer.currentTag"
               :to-tag="openActionsContainer.newTag"

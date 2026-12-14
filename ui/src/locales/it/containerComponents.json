@@ -434,6 +434,11 @@
       "badgeText": "tag mobile",
       "tooltip": "Questo tag puo essere aggiornato sul posto dal registry. Abilita dd.watch.digest=true oppure usa un tag semver completo per un rilevamento aggiornamenti completo."
     },
+    "labelLinks": {
+      "doc": "Documentazione",
+      "changelog": "Changelog",
+      "upstream": "Progetto upstream"
+    },
     "projectLink": {
       "viewProject": "Vedi progetto"
     },

@@ -434,6 +434,11 @@
       "badgeText": "tag flottant",
       "tooltip": "Ce tag peut être mis à jour en place par la registry. Activez dd.watch.digest=true ou utilisez un tag semver complet pour une détection complète des mises à jour."
     },
+    "labelLinks": {
+      "doc": "Documentation",
+      "changelog": "Journal des modifications",
+      "upstream": "Projet amont"
+    },
     "projectLink": {
       "viewProject": "Voir le projet"
     },

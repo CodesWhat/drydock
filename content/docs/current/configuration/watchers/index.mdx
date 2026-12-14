@@ -941,6 +941,9 @@ To fine-tune the behaviour of drydock _per container_, you can add labels on the
 | `dd.inspect.tag.version-only` | ⚪ | When `dd.inspect.tag.path` is set, route the extracted value to `image.softwareVersion` only instead of overwriting the image tag. Default behavior (tag overwrite) is unchanged when this label is absent or `false`. | `true`, `false` | `false` |
 | `dd.registry.lookup.image` | ⚪ | Alternative image reference used for update lookups | Full image path (for example `library/traefik` or `ghcr.io/traefik/traefik`) | |
 | `dd.link.template` | ⚪ | Browsable link associated to the container version. A matching imgset's `LINK_TEMPLATE` is used when this label is absent — see [Associate a link to the container version](#associate-a-link-to-the-container-version) | String template with placeholders `${raw}`, `${original}`, `${transformed}`, `${major}`, `${minor}`, `${patch}`, `${prerelease}` | Matching imgset `LINK_TEMPLATE` → none |
+| `dd.link.doc` | ⚪ | Documentation link shown as a list action. Same placeholders as `dd.link.template`, plus the `${key:N}` zero padding — see [Documentation, changelog and upstream links](#documentation-changelog-and-upstream-links) | `http://` or `https://` URL template | |
+| `dd.link.changelog` | ⚪ | Changelog link shown as a list action. Same template rules as `dd.link.doc` | `http://` or `https://` URL template | |
+| `dd.link.upstream` | ⚪ | Upstream project link shown as a list action. Same template rules as `dd.link.doc` | `http://` or `https://` URL template | |
 | `dd.tag.exclude` | ⚪ | Regex to exclude specific tags. May use `${major}`, `${minor}`, `${patch}` and `${flavor}` from the running tag, see [Running-version variables](#running-version-variables-in-include-and-exclude) | [RE2 syntax](https://github.com/google/re2/wiki/Syntax), not JavaScript regex; no lookaround or backreferences | |
 | `dd.tag.include` | ⚪ | Regex to include specific tags only. May use `${major}`, `${minor}`, `${patch}` and `${flavor}` from the running tag, see [Running-version variables](#running-version-variables-in-include-and-exclude) | [RE2 syntax](https://github.com/google/re2/wiki/Syntax), not JavaScript regex; no lookaround or backreferences | |
 | `dd.tag.transform` | ⚪ | Transform function to apply to the tag | `$valid_regex => $valid_string_with_placeholders` — see the [tag transform grammar](#transform-the-tags-before-performing-the-analysis) | |
@@ -1476,12 +1479,20 @@ Set it with the `dd.link.template` label, or with `DD_WATCHER_{watcher_name}_IMG
 | `${raw}` | The tag as reported by the registry, before `dd.tag.transform` | Deprecated alias for `${original}`, kept for backward compatibility — prefer `${original}` in new templates |
 | `${original}` | The tag as reported by the registry, before `dd.tag.transform` | |
 | `${transformed}` | `${original}` after the optional `dd.tag.transform` is applied; equal to `${original}` when no transform is configured or its regex doesn't match | Same post-transform value used for semver parsing, family matching, and update comparison — see [Interaction with include/exclude and semver comparison](#interaction-with-includeexclude-and-semver-comparison) |
-| `${major}` | Major segment of `${transformed}` | Empty string unless drydock recognizes the tag as semver-shaped **and** `${transformed}` parses as valid semver |
-| `${minor}` | Minor segment of `${transformed}` | Same conditions as `${major}` |
-| `${patch}` | Patch segment of `${transformed}` | Same conditions as `${major}` |
+| `${major}` | Major segment of `${transformed}`, as written in the tag (`2024.03.07` → `2024`) | Empty string unless drydock recognizes the tag as semver-shaped **and** `${transformed}` parses as valid semver |
+| `${minor}` | Minor segment of `${transformed}`, as written in the tag (`2024.03.07` → `03`) | Same conditions as `${major}` |
+| `${patch}` | Patch segment of `${transformed}`, as written in the tag (`2024.03.07` → `07`) | Same conditions as `${major}` |
 | `${prerelease}` | First identifier of the prerelease sequence (e.g. `2.0.0-rc.1` → `rc`) | Empty string when there's no prerelease, or the same conditions as `${major}` aren't met |
 
 A placeholder outside this set (e.g. `${bogus}`) is silently replaced with an empty string — the template is never rejected and nothing is logged.
+
+#### Zero padding
+
+Add `:N` after a placeholder name to left-pad it with zeros to a width of N, where N is one or two digits: `${minor:2}` renders `3` as `03`, and `${patch:4}` renders `7` as `0007`. Padding only applies to a value made of digits only, and never shortens one: `${major:2}` on `2024` stays `2024`, and `${prerelease:4}` on `rc` stays `rc`.
+
+`${major}`, `${minor}` and `${patch}` keep the zeros the tag was written with, so `2024.03.07` gives `2024`, `03` and `07` and a template like `https://example.com/${major}/${minor}/${patch}` renders `https://example.com/2024/03/07`. Earlier releases rendered these as the parsed numbers (`3` and `7`).
+
+The grammar is exactly `${name}` or `${name:N}`, matched by one fixed pattern. Nothing is evaluated: there are no expressions, no function calls and no property access. Text that isn't that shape, such as `${process.env}` or `${major:x}`, is left in the output as it is. A name that isn't one of the placeholders above, including inherited object names like `${constructor}`, renders as an empty string.
 
 #### Worked examples
 
@@ -1541,6 +1552,30 @@ docker run -d --name mariadb --label 'dd.link.template=https://mariadb.com/kb/en
 
 - **Unknown placeholder:** substituted with an empty string. The template still renders and drydock never rejects or logs it — a typo like `${majro}` quietly produces a broken-looking URL instead of an error.
 - **Invalid or non-`http(s)` URL:** drydock doesn't validate the rendered value at all — any string is accepted and stored on `container.link`/`result.link`. The UI's release-link action only renders it as a clickable link when the rendered string starts with `http://` or `https://` (case-insensitive); anything else (a bare path, a `javascript:` URL, malformed output from an unmatched transform) is silently dropped from the UI instead of shown broken.
+
+### Documentation, changelog and upstream links
+
+Three more labels add link actions to the container list, the cards, and the detail views, next to the release-notes action:
+
+| Label | Action | Icon |
+| --- | --- | --- |
+| `dd.link.doc` | Documentation | book |
+| `dd.link.changelog` | Changelog | file |
+| `dd.link.upstream` | Upstream project | external link |
+
+Each value is a template with the same placeholders and [zero padding](#zero-padding) as `dd.link.template`, rendered against the container's current tag. They open in a new tab. The rendered links are in the container API payload as `links.doc`, `links.changelog` and `links.upstream`.
+
+```yaml
+services:
+  app:
+    image: ghcr.io/acme/app:2024.03.07
+    labels:
+      - dd.link.doc=https://docs.acme.example/$${major}/$${minor}
+      - dd.link.changelog=https://github.com/acme/app/releases/tag/$${original}
+      - dd.link.upstream=https://github.com/acme/app
+```
+
+Only `http://` and `https://` links are kept. A value that doesn't start with one of those, such as `javascript:` or `data:`, is ignored with a debug log line naming the label. A template that renders to something that isn't a valid `http(s)` URL is left out of `links`. These labels have no imgset equivalent.
 
 ### Customize the name and the icon to display
 

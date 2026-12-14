@@ -434,6 +434,11 @@
       "badgeText": "tag flotante",
       "tooltip": "Este tag puede ser actualizado in-place por el registro. Habilita dd.watch.digest=true o usa un tag semver completo para detectar actualizaciones por completo."
     },
+    "labelLinks": {
+      "doc": "Documentación",
+      "changelog": "Registro de cambios",
+      "upstream": "Proyecto original"
+    },
     "projectLink": {
       "viewProject": "Ver proyecto"
     },

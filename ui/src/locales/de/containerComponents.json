@@ -434,6 +434,11 @@
       "badgeText": "Floating Tag",
       "tooltip": "Dieser Tag kann von der Registry direkt aktualisiert werden. Aktiviere dd.watch.digest=true oder verwende einen vollständigen Semver-Tag für vollständige Update-Erkennung."
     },
+    "labelLinks": {
+      "doc": "Dokumentation",
+      "changelog": "Änderungsprotokoll",
+      "upstream": "Upstream-Projekt"
+    },
     "projectLink": {
       "viewProject": "Projekt anzeigen"
     },

@@ -142,6 +142,9 @@ interface ResolvedContainerLabelOverrides {
   tagCeiling?: string;
   tagStops?: string;
   linkTemplate?: string;
+  linkDocTemplate?: string;
+  linkChangelogTemplate?: string;
+  linkUpstreamTemplate?: string;
   portLabel?: string;
   displayName?: string;
   displayIcon?: string;
@@ -166,6 +169,9 @@ interface ResolvedContainerConfig {
   tagCeiling?: string;
   tagStops?: string;
   linkTemplate?: string;
+  linkDocTemplate?: string;
+  linkChangelogTemplate?: string;
+  linkUpstreamTemplate?: string;
   portLabel?: string;
   displayName?: string;
   displayIcon?: string;
@@ -1254,6 +1260,9 @@ export async function buildDiscoveredContainer(
     tagCeiling: resolvedConfig.tagCeiling,
     tagStops: resolvedConfig.tagStops,
     linkTemplate: resolvedConfig.linkTemplate,
+    linkDocTemplate: resolvedConfig.linkDocTemplate,
+    linkChangelogTemplate: resolvedConfig.linkChangelogTemplate,
+    linkUpstreamTemplate: resolvedConfig.linkUpstreamTemplate,
     portLabel: resolvedConfig.portLabel,
     displayName: getContainerDisplayName(
       dockerContainerName,

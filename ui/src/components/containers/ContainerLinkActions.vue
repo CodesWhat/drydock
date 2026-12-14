@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { Container, ContainerReleaseNotes } from '../../types/container';
+import type { Container, ContainerLinks, ContainerReleaseNotes } from '../../types/container';
+import { isHttpUrl } from '../../utils/http-url';
 import type { IconButtonSize } from '../appIconButtonSizes';
+import ContainerLabelLinks from './ContainerLabelLinks.vue';
 import ProjectLink from './ProjectLink.vue';
 import RegistryLink from './RegistryLink.vue';
 import ReleaseNotesLink from './ReleaseNotesLink.vue';
@@ -13,6 +15,7 @@ const props = withDefaults(
     releaseNotes?: ContainerReleaseNotes | null;
     currentReleaseNotes?: ContainerReleaseNotes | null;
     releaseLink?: string;
+    links?: ContainerLinks;
     containerId?: string;
     fromTag?: string | null;
     toTag?: string | null;
@@ -28,10 +31,15 @@ const hasSource = computed(() => Boolean(props.sourceRepo?.trim()));
 const hasReleaseNotes = computed(() =>
   Boolean(props.releaseNotes || props.currentReleaseNotes || props.releaseLink?.trim()),
 );
+const hasLabelLinks = computed(() =>
+  [props.links?.doc, props.links?.changelog, props.links?.upstream].some(isHttpUrl),
+);
 const hasRegistry = computed(() =>
   Boolean(registryLookup(props.registry, props.registryName, props.registryUrl)),
 );
-const hasActions = computed(() => hasSource.value || hasReleaseNotes.value || hasRegistry.value);
+const hasActions = computed(
+  () => hasSource.value || hasReleaseNotes.value || hasLabelLinks.value || hasRegistry.value,
+);
 
 function stopRowActivationKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' || event.key === ' ') {
@@ -63,6 +71,11 @@ function stopRowActivationKeydown(event: KeyboardEvent) {
       :from-tag="fromTag"
       :to-tag="toTag"
       icon-only
+      :icon-size="iconSize"
+    />
+    <ContainerLabelLinks
+      v-if="hasLabelLinks"
+      :links="links"
       :icon-size="iconSize"
     />
     <RegistryLink
