@@ -484,6 +484,7 @@
       "tooltip": "이 태그는 레지스트리에 의해 자체 업데이트될 수 있습니다. 완전한 업데이트 감지를 위해 dd.watch.digest=true를 활성화하거나 전체 semver 태그를 사용하세요."
     },
     "labelLinks": {
+      "containerProvided": "{label} ({host}), 컨테이너에서 제공한 링크",
       "doc": "문서",
       "changelog": "변경 로그",
       "upstream": "업스트림 프로젝트"

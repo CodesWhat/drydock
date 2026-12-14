@@ -484,6 +484,7 @@
       "tooltip": "Ten tag może być aktualizowany lokalnie przez rejestr. Włącz dd.watch.digest=true lub użyj pełnego tagu semver, aby uzyskać pełne wykrycie aktualizacji."
     },
     "labelLinks": {
+      "containerProvided": "{label} ({host}), link dostarczony przez kontener",
       "doc": "Dokumentacja",
       "changelog": "Lista zmian",
       "upstream": "Projekt źródłowy"

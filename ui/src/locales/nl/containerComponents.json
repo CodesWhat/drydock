@@ -484,6 +484,7 @@
       "tooltip": "Deze tag kan ter plaatse door het register worden bijgewerkt. Schakel dd.watch.digest=true in of gebruik een volledige semver-tag voor volledige updatedetectie."
     },
     "labelLinks": {
+      "containerProvided": "{label} ({host}), door de container aangeleverde link",
       "doc": "Documentatie",
       "changelog": "Wijzigingslogboek",
       "upstream": "Upstream-project"

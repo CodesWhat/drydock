@@ -484,6 +484,7 @@
       "tooltip": "此標籤可能會被倉庫就地更新。啟用 dd.watch.digest=true 或使用完整 semver 標籤以完整偵測更新。"
     },
     "labelLinks": {
+      "containerProvided": "{label}（{host}），容器提供的連結",
       "doc": "文件",
       "changelog": "變更日誌",
       "upstream": "上游專案"

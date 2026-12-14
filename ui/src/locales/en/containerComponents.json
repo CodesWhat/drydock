@@ -484,6 +484,7 @@
       "tooltip": "This tag may be updated in-place by the registry. Enable dd.watch.digest=true or use a full semver tag for complete update detection."
     },
     "labelLinks": {
+      "containerProvided": "{label} ({host}), container-provided link",
       "doc": "Documentation",
       "changelog": "Changelog",
       "upstream": "Upstream project"

@@ -484,6 +484,7 @@
       "tooltip": "Bu etiket kayıt defteri tarafından yerinde güncellenebilir. Tam güncelleme tespiti için dd.watch.digest=true'u etkinleştirin veya tam bir semver etiketi kullanın."
     },
     "labelLinks": {
+      "containerProvided": "{label} ({host}), konteyner tarafından sağlanan bağlantı",
       "doc": "Belgeler",
       "changelog": "Değişiklik günlüğü",
       "upstream": "Upstream projesi"

@@ -484,6 +484,7 @@
       "tooltip": "Dieser Tag kann von der Registry direkt aktualisiert werden. Aktiviere dd.watch.digest=true oder verwende einen vollständigen Semver-Tag für vollständige Update-Erkennung."
     },
     "labelLinks": {
+      "containerProvided": "{label} ({host}), vom Container bereitgestellter Link",
       "doc": "Dokumentation",
       "changelog": "Änderungsprotokoll",
       "upstream": "Upstream-Projekt"

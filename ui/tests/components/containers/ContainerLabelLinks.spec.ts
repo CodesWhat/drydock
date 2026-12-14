@@ -1,4 +1,5 @@
 import { defineComponent } from 'vue';
+import AppIconButton from '@/components/AppIconButton.vue';
 import ContainerLabelLinks from '@/components/containers/ContainerLabelLinks.vue';
 import { mountWithPlugins } from '../../helpers/mount';
 
@@ -42,10 +43,39 @@ describe('ContainerLabelLinks', () => {
       },
     });
 
-    expect(wrapper.get('[data-test="doc-link"]').attributes('aria-label')).toBe('Documentation');
-    expect(wrapper.get('[data-test="changelog-link"]').attributes('aria-label')).toBe('Changelog');
+    expect(wrapper.get('[data-test="doc-link"]').attributes('aria-label')).toBe(
+      'Documentation (docs.example.com), container-provided link',
+    );
+    expect(wrapper.get('[data-test="changelog-link"]').attributes('aria-label')).toBe(
+      'Changelog (example.com), container-provided link',
+    );
     expect(wrapper.get('[data-test="upstream-link"]').attributes('aria-label')).toBe(
-      'Upstream project',
+      'Upstream project (github.com), container-provided link',
+    );
+  });
+
+  it('shows where each link goes in the tooltip as well as the accessible name', () => {
+    const wrapper = mountLinks({
+      links: {
+        doc: 'https://example.com/docs',
+        changelog: 'https://evil.example.net:8443/changes?x=1',
+      },
+    });
+
+    const buttons = wrapper.findAllComponents(AppIconButton);
+    expect(buttons.map((button) => button.props('tooltip'))).toEqual([
+      'Documentation (example.com), container-provided link',
+      'Changelog (evil.example.net), container-provided link',
+    ]);
+  });
+
+  it('names the real host when the link carries userinfo that imitates another one', () => {
+    const wrapper = mountLinks({
+      links: { doc: 'https://docs.vendor.com@attacker.example/guide' },
+    });
+
+    expect(wrapper.get('[data-test="doc-link"]').attributes('aria-label')).toBe(
+      'Documentation (attacker.example), container-provided link',
     );
   });
 
