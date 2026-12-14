@@ -19,8 +19,8 @@ Drydock never sees the directory or the user's password. It only gets the OIDC c
 
 - An OIDC client with the redirect URI `https://<your_drydock_public_domain>/auth/oidc/<auth_name>/cb`, where `<auth_name>` is the lowercase name you use in the env vars.
 - HTTPS discovery. `http://` discovery URLs are rejected.
-- The `openid`, `email` and `profile` scopes. Drydock requests exactly those three.
-- Optional, for [roles from groups](#mapping-directory-groups-to-roles): a `groups` claim in the ID token or the userinfo response.
+- The `openid`, `email` and `profile` scopes. Drydock requests exactly those three unless you set `DD_AUTH_OIDC_{auth_name}_SCOPE`.
+- Optional, for [roles from groups](#mapping-directory-groups-to-roles): a `groups` claim in the ID token or the userinfo response. Some IdPs only release it when the `groups` scope is requested. Since v1.10, set `DD_AUTH_OIDC_{auth_name}_SCOPE` for those.
 
 On the drydock side the minimum is the same for every IdP below:
 
@@ -61,7 +61,7 @@ For Active Directory, use `implementation: activedirectory` and keep the filters
 
 Add a client under `identity_providers.oidc`, as shown in the Authelia section of the [OpenID Connect page](/docs/configuration/authentications/oidc).
 
-<Callout type="warn">Authelia ties the `groups` claim to the `groups` scope, and a claims policy only copies a claim into the ID token when its scope was granted. Drydock requests `openid email profile` only, so Authelia doesn't release groups to it. You can sign in against LDAP through Authelia, but you can't map groups to roles. Use `DEFAULTROLE` to give everyone one role, or use Keycloak or Authentik if you need roles from groups.</Callout>
+Authelia releases the `groups` claim under the `groups` scope. Since v1.10, set `DD_AUTH_OIDC_{auth_name}_SCOPE` so drydock requests it, and add `groups` to the client's `scopes` list in Authelia as well.
 
 ### Configure drydock
 
@@ -75,7 +75,10 @@ services:
       - DD_AUTH_OIDC_AUTHELIA_CLIENTID=my-drydock-client-id
       - DD_AUTH_OIDC_AUTHELIA_CLIENTSECRET=<client-secret>
       - DD_AUTH_OIDC_AUTHELIA_REDIRECT=true
-      - DD_AUTH_OIDC_AUTHELIA_DEFAULTROLE=viewer
+      - DD_AUTH_OIDC_AUTHELIA_SCOPE=openid email profile groups
+      - DD_AUTH_OIDC_AUTHELIA_ADMINGROUP=drydock-admins
+      - DD_AUTH_OIDC_AUTHELIA_VIEWERGROUP=drydock-viewers
+      - DD_AUTH_OIDC_AUTHELIA_DEFAULTROLE=none
 ```
 
 ## Keycloak with User Federation
@@ -196,7 +199,7 @@ connectors:
 
 For Active Directory, set `username: sAMAccountName`, `idAttr: DN` and a user filter of `(objectClass=person)`. Then register drydock as a Dex static client and use the Dex settings on the [OpenID Connect page](/docs/configuration/authentications/oidc#how-to-integrate-with-dex).
 
-<Callout type="warn">Dex only releases `groups` when the client asks for the `groups` scope, and drydock requests `openid email profile` only. With Dex you can sign in against LDAP, but you can't map groups to roles. Use `DEFAULTROLE` to give everyone one role, and manage per-user access in drydock.</Callout>
+Dex only releases `groups` when the client asks for the `groups` scope. Since v1.10, set `DD_AUTH_OIDC_DEX_SCOPE=openid email profile groups` so drydock requests it, then map groups with `DD_AUTH_OIDC_DEX_ADMINGROUP` and the other group variables below.
 
 ## Mapping directory groups to roles
 
@@ -226,7 +229,7 @@ Group changes apply the next time the person signs in.
 
 **`OIDC session is missing or expired` on the callback.** The session cookie didn't come back with the browser. Check `DD_SERVER_COOKIE_SAMESITE`; the default `lax` works for most setups and `strict` can break the callback.
 
-**Everyone gets `Access denied`.** Usually the `groups` claim is missing. Check that the IdP releases it to the drydock client (the Group Membership mapper in Keycloak; Authelia doesn't release groups to drydock, see above), and that the claim name matches `GROUPCLAIM`. Drydock logs the reason as a warning, for example `required group is missing`. If you use an email or domain allowlist and the directory doesn't mark addresses as verified, see `ALLOWUNVERIFIEDEMAIL` on the [OpenID Connect page](/docs/configuration/authentications/oidc#restricting-who-can-sign-in).
+**Everyone gets `Access denied`.** Usually the `groups` claim is missing. Check that the IdP releases it to the drydock client (the Group Membership mapper in Keycloak; the `groups` scope in `SCOPE` for Authelia and Dex), and that the claim name matches `GROUPCLAIM`. Drydock logs the reason as a warning, for example `required group is missing`. If you use an email or domain allowlist and the directory doesn't mark addresses as verified, see `ALLOWUNVERIFIEDEMAIL` on the [OpenID Connect page](/docs/configuration/authentications/oidc#restricting-who-can-sign-in).
 
 **Clock skew.** Tokens carry issue and expiry times, so a drydock host whose clock is well off from the IdP's can reject a good login. Run NTP on both. Bearer token checks allow 30 seconds of skew.
 
