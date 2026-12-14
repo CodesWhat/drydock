@@ -40,6 +40,7 @@ function parsePositiveInteger(raw: string): number | undefined {
     return undefined;
   }
   const parsed = Number.parseInt(raw, 10);
+  // Stryker disable next-line ConditionalExpression,LogicalOperator,EqualityOperator,BlockStatement: zero and unsafe integers are still rejected by the isInRange bounds check in parseArgon2Parameters (every minimum is at least 1, every maximum is far below 2^53)
   if (!Number.isSafeInteger(parsed) || parsed <= 0) {
     return undefined;
   }
@@ -51,6 +52,7 @@ function isInRange(value: number, min: number, max: number): boolean {
 }
 
 function decodeBase64(raw: string): Buffer | undefined {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: the character-class regex below needs at least one character, so it rejects the empty string too
   if (raw.length === 0) {
     return undefined;
   }
@@ -61,6 +63,7 @@ function decodeBase64(raw: string): Buffer | undefined {
   const normalized = raw.replaceAll('-', '+').replaceAll('_', '/');
   const firstPaddingIndex = normalized.indexOf('=');
   if (firstPaddingIndex !== -1) {
+    // Stryker disable next-line Regex: the character-class regex above already limits everything after the first '=' to at most two more '=', so the tail check can never fail
     if (!/^=+$/.test(normalized.substring(firstPaddingIndex)) || normalized.length % 4 !== 0) {
       return undefined;
     }
@@ -68,11 +71,14 @@ function decodeBase64(raw: string): Buffer | undefined {
     return undefined;
   }
 
+  // Stryker disable ConditionalExpression,EqualityOperator,UnaryOperator,ArithmeticOperator,StringLiteral: Buffer.from(..., 'base64') decodes unpadded and padded input identically, so how the padding is built never changes the decoded bytes
   const padded =
     firstPaddingIndex === -1
       ? normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), '=')
       : normalized;
+  // Stryker restore ConditionalExpression,EqualityOperator,UnaryOperator,ArithmeticOperator,StringLiteral
   const decoded = Buffer.from(padded, 'base64');
+  // Stryker disable next-line ConditionalExpression,BlockStatement: input that passed the checks above always has at least two base64 characters, which decode to at least one byte
   if (decoded.length === 0) {
     return undefined;
   }
@@ -89,6 +95,7 @@ function parseArgon2Parameters(
   const passes = parsePositiveInteger(rawPasses);
   const parallelism = parsePositiveInteger(rawParallelism);
 
+  // Stryker disable next-line ConditionalExpression,LogicalOperator,BlockStatement: an undefined value fails every comparison in isInRange below, which returns undefined just the same
   if (memory === undefined || passes === undefined || parallelism === undefined) {
     return undefined;
   }
@@ -123,6 +130,7 @@ function parsePhcArgon2ParameterEntry(
   }
 
   const [key, value] = parts;
+  // Stryker disable next-line ConditionalExpression: split('=') with exactly two parts always yields a defined value, so only the key test can reject
   if (value === undefined || !isPhcArgon2ParameterKey(key)) {
     return undefined;
   }
@@ -132,6 +140,7 @@ function parsePhcArgon2ParameterEntry(
 
 function parsePhcArgon2Parameters(rawParameters: string): Argon2Parameters | undefined {
   const entries = rawParameters.split(',');
+  // Stryker disable next-line ConditionalExpression,BlockStatement: with only keys m, t and p allowed and duplicates rejected, any entry count other than three leaves a key unset and fails the check below
   if (entries.length !== PHC_ARGON2_PARAMETER_KEYS.length) {
     return undefined;
   }
@@ -144,6 +153,7 @@ function parsePhcArgon2Parameters(rawParameters: string): Argon2Parameters | und
       return undefined;
     }
 
+    // Stryker disable next-line ConditionalExpression,BlockStatement: three entries with a repeated key leave another key unset, which the check after the loop rejects
     if (parameters[parsed.key] !== undefined) {
       return undefined;
     }
@@ -154,6 +164,7 @@ function parsePhcArgon2Parameters(rawParameters: string): Argon2Parameters | und
   const rawMemory = parameters.m;
   const rawPasses = parameters.t;
   const rawParallelism = parameters.p;
+  // Stryker disable next-line ConditionalExpression,LogicalOperator,BlockStatement: a missing or empty value fails the digits-only test in parsePositiveInteger, so parseArgon2Parameters rejects it anyway
   if (!rawMemory || !rawPasses || !rawParallelism) {
     return undefined;
   }
@@ -240,10 +251,12 @@ function deriveArgon2Password(password: string, parsedHash: ParsedArgon2Hash): P
 
 async function verifyArgon2Password(password: string, encodedHash: string): Promise<boolean> {
   const parsed = parseArgon2Hash(encodedHash);
+  // Stryker disable ConditionalExpression,BlockStatement,BooleanLiteral: unreachable, verifyPassword is the only caller and parses the hash before dispatching here
   /* v8 ignore next 3 -- verifyPassword validates the normalized hash before dispatch. */
   if (!parsed) {
     return false;
   }
+  // Stryker restore ConditionalExpression,BlockStatement,BooleanLiteral
 
   try {
     const derived = await deriveArgon2Password(password, parsed);
