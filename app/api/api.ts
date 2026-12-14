@@ -60,6 +60,7 @@ import * as triggerRouter from './trigger.js';
 import * as triggerRoutes from './trigger-routes.js';
 import * as updateOperationsRouter from './update-operations.js';
 import * as usersRouter from './users.js';
+import * as volumesRouter from './volumes.js';
 import * as watcherRouter from './watcher.js';
 import * as webhookRouter from './webhook.js';
 import * as webhooksRouter from './webhooks.js';
@@ -245,6 +246,10 @@ export function init(): express.Router {
 
   // Mount cleanup policy router (scheduled and threshold cleanup, manual run)
   mountRouter(router, '/cleanup', cleanupRouter.init());
+
+  // Mount the read-only volume browser (list and download through a helper
+  // container, admin only, local watchers only)
+  mountRouter(router, '/volumes', volumesRouter.init());
 
   // Mount fleet-aggregate stats router (dashboard summary, sibling of /containers)
   mountRouter(router, '/stats', statsRouter.init());

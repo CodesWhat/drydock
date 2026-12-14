@@ -255,6 +255,7 @@ function mockActualApiRouterStatsLifecycle() {
     './trigger.js',
     './update-operations.js',
     './users.js',
+    './volumes.js',
     './watcher.js',
     './webhook.js',
     './webhooks.js',

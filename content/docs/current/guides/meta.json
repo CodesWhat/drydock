@@ -3,6 +3,7 @@
   "pages": [
     "security",
     "socket-proxy",
+    "volume-browser",
     "verifying-releases",
     "one-shot-scan",
     "migrating-from-watchtower",

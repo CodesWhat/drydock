@@ -260,6 +260,8 @@ export interface Container {
   softwareVersion?: string;
   imageCreated?: string;
   server: string;
+  /** The Docker watcher's own name, as the API sends it; `server` is its display form. */
+  watcher?: string;
   agent?: string;
   labels?: Record<string, unknown>;
   portLabel?: string;

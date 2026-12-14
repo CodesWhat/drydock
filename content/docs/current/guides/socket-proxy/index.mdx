@@ -249,6 +249,18 @@ Scanning a locally built image in a worker also stages the image once per scan i
 | `GET /containers/json` | Find the workers that still mount a volume |
 | `DELETE /volumes/{id}` | Remove the volume when the scan ends |
 
+**Volume browser.** Listing or downloading a Docker volume starts a short-lived helper container from Drydock's own image with the volume mounted read-only, runs one command in it and removes it. Uploading a file does the same with the volume mounted read-write for that one request. Besides the create, start and remove calls from the update group, it needs:
+
+| Call | Used for |
+| --- | --- |
+| `GET /volumes/{id}` | Check the volume exists on this host |
+| `POST /containers/{id}/exec` | List a directory, or check an upload path, inside the helper |
+| `POST /exec/{id}/start` | Run the listing or the check |
+| `GET /containers/{id}/archive` | Download a file or directory as a tar |
+| `PUT /containers/{id}/archive` | Write an uploaded file into the volume |
+
+Like the scanner workers, serve these from a separate sockguard instance with its own config instead of widening the one that serves your watcher. A volume holds whatever your containers wrote to it, so keep the feature off any proxy you don't want that reachable through.
+
 ## Migrate from Tecnativa
 
 Tecnativa grants whole API sections with environment flags. sockguard lists method and path pairs, so the rules are more specific than the flags they replace. This is how the flags from the [Tecnativa config](/docs/configuration/watchers#option-1-socket-proxy-recommended) map over:

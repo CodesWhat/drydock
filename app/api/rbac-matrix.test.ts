@@ -118,6 +118,8 @@ const EXPECTED_ROLE_MATRIX = [
   'GET /api/v1/triggers/:type/:name/skips → viewer',
   'GET /api/v1/update-operations/:id → viewer',
   'GET /api/v1/users → admin',
+  'GET /api/v1/volumes/:name/download → admin',
+  'GET /api/v1/volumes/:name/files → admin',
   'GET /api/v1/watchers → viewer',
   'GET /api/v1/watchers/:type/:name → viewer',
   'GET /api/v1/watchers/:type/:name/:agent → viewer',
@@ -188,6 +190,7 @@ const EXPECTED_ROLE_MATRIX = [
   'PUT /api/v1/config/:section → admin',
   'PUT /api/v1/group-policies/:id → admin',
   'PUT /api/v1/settings → admin',
+  'PUT /api/v1/volumes/:name/files → admin',
 ];
 
 const mockGetExperimentalPortwingEnabled = vi.hoisted(() => vi.fn(() => true));

@@ -5,6 +5,11 @@ vi.mock('@/services/image-icon', () => ({
 import { computeSecurityDelta, mapApiContainer, mapApiContainers } from '@/utils/container-mapper';
 import { daysToMs } from '@/utils/maturity-policy';
 
+it('carries the watcher through so the volume browser can address its host', () => {
+  expect(mapApiContainer(makeApiContainer({ watcher: 'local' })).watcher).toBe('local');
+  expect(mapApiContainer(makeApiContainer({ watcher: '' })).watcher).toBeUndefined();
+});
+
 it('retains release maturity blockers when mapping API containers', () => {
   const c = mapApiContainer(
     makeApiContainer({

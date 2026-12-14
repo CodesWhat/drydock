@@ -70,10 +70,12 @@ import { expect, test } from 'vitest';
 // option on watch() and onlyContainerIds on getContainers() (no prune, no snapshot for a slice
 // of the fleet), the settled-check that re-arms the timer, and the parked-request flag. The
 // single-flight and id selection logic lives in docker-cron-watch.ts and container-init.ts.
-test('Docker watcher implementation should stay under 1913 lines', () => {
+// Bumped from 1913 for the volume browser helper reaper (roadmap 7.6): one import and one
+// call site in init(). The reaper itself lives in volumes/helper.ts.
+test('Docker watcher implementation should stay under 1915 lines', () => {
   const currentFile = fileURLToPath(import.meta.url);
   const dockerPath = path.resolve(path.dirname(currentFile), 'Docker.ts');
   const lineCount = fs.readFileSync(dockerPath, 'utf8').split('\n').length;
 
-  expect(lineCount).toBeLessThanOrEqual(1913);
+  expect(lineCount).toBeLessThanOrEqual(1915);
 });

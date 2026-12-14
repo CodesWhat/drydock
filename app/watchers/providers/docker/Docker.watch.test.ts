@@ -1470,8 +1470,16 @@ describe('Docker Watcher', () => {
       await docker.register('watcher', 'docker', 'local', { watchbydefault: false });
 
       expect(findControllerLocalWatcherClaimingContainerId('startup-id')).toBe('docker.local');
-      // listContainers() ran exactly once: the seed, not a cron tick.
-      expect(mockDockerApi.listContainers).toHaveBeenCalledTimes(1);
+      // listContainers() ran exactly once for the watcher: the seed, not a cron
+      // tick. The other call is the startup reaper's label-filtered lookup.
+      const watcherListings = mockDockerApi.listContainers.mock.calls.filter(
+        ([options]: [{ filters?: { label?: string[] } } | undefined]) => !options?.filters?.label,
+      );
+      expect(watcherListings).toHaveLength(1);
+      expect(mockDockerApi.listContainers).toHaveBeenCalledWith({
+        all: true,
+        filters: { label: ['dd.helper=volume-browser'] },
+      });
     });
   });
 

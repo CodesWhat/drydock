@@ -34,6 +34,11 @@ export const openApiDocument = {
     { name: 'Containers', description: 'Container inventory and container-scoped operations' },
     { name: 'Images', description: 'Image inventory and prune operations across image hosts' },
     {
+      name: 'Volumes',
+      description:
+        'Docker volume browser: list, download and upload one file through a helper container. Admin only, local watchers only.',
+    },
+    {
       name: 'Triggers',
       description:
         'Deprecated combined trigger routes. Use Actions and Notification Triggers instead',
