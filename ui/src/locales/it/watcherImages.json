@@ -1,0 +1,50 @@
+{
+  "watcherImages": {
+    "title": "Immagini",
+    "boundary": "L'elenco di immagini che questo watcher di file legge. Ogni salvataggio scrive il file dell'elenco e il watcher lo rilegge subito. I commenti e le voci non modificate restano invariati.",
+    "open": "Gestisci immagini",
+    "path": "File dell'elenco: {path}",
+    "empty": "L'elenco non contiene immagini.",
+    "listLabel": "Immagini nell'elenco",
+    "edit": "Modifica",
+    "remove": "Rimuovi",
+    "confirmRemove": "Rimuovere {name} dall'elenco?",
+    "add": "Aggiungi immagine",
+    "reload": "Scarta le modifiche e ricarica",
+    "conflict": "L'elenco di immagini è cambiato dopo il caricamento, quindi non è stato salvato nulla. Ricarica per vedere l'elenco attuale prima di modificare di nuovo.",
+    "saved": "Salvato. Il watcher ha ricaricato l'elenco.",
+    "notApplied": "Salvato, ma il watcher non ha ricaricato correttamente l'elenco. Controlla il file e i log del watcher.",
+    "entryProblem": "Voce {entry}: {message}",
+    "fields": {
+      "image": "Riferimento immagine",
+      "name": "Nome (facoltativo)",
+      "nameHelp": "Assegna un nome al container di questa immagine. Lascia vuoto per ricavarlo dall'immagine.",
+      "labels": "Etichette (facoltativo)",
+      "labelsHelp": "Una key=value per riga, ad esempio dd.watch=true."
+    },
+    "formErrors": {
+      "imageRequired": "Inserisci un riferimento immagine.",
+      "imageSpaces": "Un riferimento immagine non può contenere spazi.",
+      "labelFormat": "Scrivi ogni etichetta come key=value, una per riga."
+    },
+    "readOnly": {
+      "readOnlyFilesystem": "Il file dell'elenco si trova su un filesystem di sola lettura, quindi non può essere modificato qui.",
+      "fileNotWritable": "Drydock non può scrivere nel file dell'elenco, quindi non può essere modificato qui.",
+      "directoryNotWritable": "Drydock non può creare file nella cartella del file dell'elenco, quindi non può essere modificato qui.",
+      "fileNotReplaceable": "Il file dell'elenco è in uso e non può essere sostituito, quindi non può essere modificato qui.",
+      "fileMissing": "Il file dell'elenco non esiste ancora. Crealo fuori da Drydock prima di modificare.",
+      "fileTooLarge": "Il file dell'elenco è troppo grande per essere modificato qui.",
+      "fileInvalid": "Il file dell'elenco non è valido, quindi non può essere modificato qui. Correggi nel file i problemi elencati sotto.",
+      "other": "Il file dell'elenco non può essere modificato qui."
+    },
+    "errors": {
+      "notFound": "Nessun watcher di file ha questo nome.",
+      "accessDenied": "La tua sessione non è autorizzata a modificare questo elenco.",
+      "recoveryAssurance": "Hai effettuato l'accesso con un codice di recupero, quindi non puoi modificare la configurazione. Accedi con un codice della tua app di autenticazione.",
+      "apiUnavailable": "Questo server non fornisce l'editor dell'elenco di immagini.",
+      "rateLimited": "Troppe richieste all'editor. Attendi un minuto prima di ricaricare.",
+      "loadFailed": "Impossibile caricare l'elenco di immagini. Nessuna modifica è stata inviata.",
+      "saveUncertain": "Non è stato possibile confermare l'esito del salvataggio. Ricarica prima di fare un'altra modifica."
+    }
+  }
+}

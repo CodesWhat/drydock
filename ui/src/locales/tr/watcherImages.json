@@ -1,0 +1,50 @@
+{
+  "watcherImages": {
+    "title": "İmajlar",
+    "boundary": "Bu dosya izleyicisinin okuduğu imaj listesi. Her kayıt liste dosyasını yazar ve izleyici dosyayı hemen yeniden okur. Yorumlar ve değişmeyen girdiler olduğu gibi kalır.",
+    "open": "İmajları yönet",
+    "path": "Liste dosyası: {path}",
+    "empty": "Listede imaj yok.",
+    "listLabel": "Listedeki imajlar",
+    "edit": "Düzenle",
+    "remove": "Kaldır",
+    "confirmRemove": "{name} listeden kaldırılsın mı?",
+    "add": "İmaj ekle",
+    "reload": "Değişiklikleri at ve yeniden yükle",
+    "conflict": "İmaj listesi yüklediğinizden beri değişti, bu yüzden hiçbir şey kaydedilmedi. Yeniden düzenlemeden önce güncel listeyi görmek için yeniden yükleyin.",
+    "saved": "Kaydedildi. İzleyici listeyi yeniden yükledi.",
+    "notApplied": "Kaydedildi, ancak izleyici listeyi düzgün yeniden yükleyemedi. Dosyayı ve izleyici günlüklerini kontrol edin.",
+    "entryProblem": "Girdi {entry}: {message}",
+    "fields": {
+      "image": "İmaj başvurusu",
+      "name": "Ad (isteğe bağlı)",
+      "nameHelp": "Bu imajın konteynerine ad verir. İmajdan türetmek için boş bırakın.",
+      "labels": "Etiketler (isteğe bağlı)",
+      "labelsHelp": "Satır başına bir key=value, örneğin dd.watch=true."
+    },
+    "formErrors": {
+      "imageRequired": "Bir imaj başvurusu girin.",
+      "imageSpaces": "İmaj başvurusu boşluk içeremez.",
+      "labelFormat": "Her etiketi key=value olarak, satır başına bir tane yazın."
+    },
+    "readOnly": {
+      "readOnlyFilesystem": "Liste dosyası salt okunur bir dosya sisteminde olduğundan burada düzenlenemez.",
+      "fileNotWritable": "Drydock liste dosyasına yazamadığından burada düzenlenemez.",
+      "directoryNotWritable": "Drydock liste dosyasının dizininde dosya oluşturamadığından burada düzenlenemez.",
+      "fileNotReplaceable": "Liste dosyası kullanımda olduğundan değiştirilemez, bu yüzden burada düzenlenemez.",
+      "fileMissing": "Liste dosyası henüz yok. Düzenlemeden önce Drydock dışında oluşturun.",
+      "fileTooLarge": "Liste dosyası burada düzenlenemeyecek kadar büyük.",
+      "fileInvalid": "Liste dosyası geçerli olmadığından burada düzenlenemez. Aşağıdaki sorunları dosyada düzeltin.",
+      "other": "Liste dosyası burada düzenlenemez."
+    },
+    "errors": {
+      "notFound": "Bu ada sahip bir dosya izleyicisi yok.",
+      "accessDenied": "Oturumunuzun bu listeyi düzenleme yetkisi yok.",
+      "recoveryAssurance": "Kurtarma koduyla oturum açtığınız için yapılandırmayı değiştiremezsiniz. Kimlik doğrulayıcı uygulamanızdaki bir kodla oturum açın.",
+      "apiUnavailable": "Bu sunucu imaj listesi düzenleyicisini sağlamıyor.",
+      "rateLimited": "Çok fazla düzenleyici isteği. Yeniden yüklemeden önce bir dakika bekleyin.",
+      "loadFailed": "İmaj listesi yüklenemedi. Hiçbir değişiklik gönderilmedi.",
+      "saveUncertain": "Kaydetme sonucu doğrulanamadı. Başka bir değişiklik yapmadan önce yeniden yükleyin."
+    }
+  }
+}

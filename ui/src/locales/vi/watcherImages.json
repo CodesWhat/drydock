@@ -1,0 +1,50 @@
+{
+  "watcherImages": {
+    "title": "Image",
+    "boundary": "Danh sách image mà watcher tệp này đọc. Mỗi lần lưu sẽ ghi tệp danh sách và watcher đọc lại ngay. Chú thích và các mục không đổi được giữ nguyên.",
+    "open": "Quản lý image",
+    "path": "Tệp danh sách: {path}",
+    "empty": "Danh sách không có image nào.",
+    "listLabel": "Image trong danh sách",
+    "edit": "Sửa",
+    "remove": "Xóa",
+    "confirmRemove": "Xóa {name} khỏi danh sách?",
+    "add": "Thêm image",
+    "reload": "Bỏ thay đổi và tải lại",
+    "conflict": "Danh sách image đã thay đổi kể từ khi bạn tải, nên chưa có gì được lưu. Hãy tải lại để xem danh sách hiện tại trước khi sửa tiếp.",
+    "saved": "Đã lưu. Watcher đã tải lại danh sách.",
+    "notApplied": "Đã lưu, nhưng watcher không tải lại danh sách trơn tru. Hãy kiểm tra tệp và nhật ký của watcher.",
+    "entryProblem": "Mục {entry}: {message}",
+    "fields": {
+      "image": "Tham chiếu image",
+      "name": "Tên (tùy chọn)",
+      "nameHelp": "Đặt tên cho container của image này. Để trống để lấy tên từ image.",
+      "labels": "Nhãn (tùy chọn)",
+      "labelsHelp": "Mỗi dòng một key=value, ví dụ dd.watch=true."
+    },
+    "formErrors": {
+      "imageRequired": "Nhập một tham chiếu image.",
+      "imageSpaces": "Tham chiếu image không được chứa dấu cách.",
+      "labelFormat": "Viết mỗi nhãn dưới dạng key=value, mỗi dòng một nhãn."
+    },
+    "readOnly": {
+      "readOnlyFilesystem": "Tệp danh sách nằm trên hệ thống tệp chỉ đọc nên không thể sửa ở đây.",
+      "fileNotWritable": "Drydock không ghi được vào tệp danh sách nên không thể sửa ở đây.",
+      "directoryNotWritable": "Drydock không tạo được tệp trong thư mục của tệp danh sách nên không thể sửa ở đây.",
+      "fileNotReplaceable": "Tệp danh sách đang được sử dụng và không thể thay thế nên không thể sửa ở đây.",
+      "fileMissing": "Tệp danh sách chưa tồn tại. Hãy tạo nó bên ngoài Drydock trước khi sửa.",
+      "fileTooLarge": "Tệp danh sách quá lớn để sửa ở đây.",
+      "fileInvalid": "Tệp danh sách không hợp lệ nên không thể sửa ở đây. Hãy sửa các vấn đề bên dưới trong tệp.",
+      "other": "Không thể sửa tệp danh sách ở đây."
+    },
+    "errors": {
+      "notFound": "Không có watcher tệp nào mang tên này.",
+      "accessDenied": "Phiên của bạn không được phép sửa danh sách này.",
+      "recoveryAssurance": "Bạn đã đăng nhập bằng mã khôi phục nên không thể đổi cấu hình. Hãy đăng nhập bằng mã từ ứng dụng xác thực.",
+      "apiUnavailable": "Máy chủ này không cung cấp trình sửa danh sách image.",
+      "rateLimited": "Quá nhiều yêu cầu tới trình sửa. Hãy chờ một phút trước khi tải lại.",
+      "loadFailed": "Không thể tải danh sách image. Chưa có thay đổi nào được gửi.",
+      "saveUncertain": "Không thể xác nhận kết quả lưu. Hãy tải lại trước khi thực hiện thay đổi khác."
+    }
+  }
+}
