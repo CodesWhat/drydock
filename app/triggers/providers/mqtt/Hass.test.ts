@@ -4183,3 +4183,230 @@ describe('devicepercontainer flag', () => {
     }
   });
 });
+
+describe('hass aggregate update count follows container lifecycle events', () => {
+  type FakeContainer = {
+    id: string;
+    name: string;
+    watcher: string;
+    updateAvailable: boolean;
+    replacementExpected?: boolean;
+  };
+
+  let aggregateClient: { publish: ReturnType<typeof vi.fn> };
+  let fakeStore: Map<string, FakeContainer>;
+
+  function callbackOf(register: unknown) {
+    return (register as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0] as (
+      container: FakeContainer,
+    ) => Promise<void>;
+  }
+
+  function lastPublished(topic: string): string | undefined {
+    const calls = aggregateClient.publish.mock.calls.filter(([t]) => t === topic);
+    return calls.at(-1)?.[1];
+  }
+
+  function seed(...containers: FakeContainer[]) {
+    for (const container of containers) {
+      fakeStore.set(container.id, container);
+    }
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    fakeStore = new Map();
+    aggregateClient = { publish: vi.fn(() => {}) };
+    vi.spyOn(containerStore, 'getContainerCount').mockImplementation(
+      ((query: { watcher?: string; updateAvailable?: boolean } = {}) =>
+        [...fakeStore.values()].filter(
+          (c) =>
+            (query.watcher === undefined || c.watcher === query.watcher) &&
+            (query.updateAvailable === undefined || c.updateAvailable === query.updateAvailable),
+        ).length) as any,
+    );
+    // The constructor registers the container event callbacks the tests fire.
+    new Hass({
+      client: aggregateClient,
+      configuration: { topic: 'topic', hass: { discovery: false, prefix: 'homeassistant' } },
+      log,
+      isContainerAllowed: () => true,
+    });
+  });
+
+  test('two containers with updates publish update_count 2 and status true, globally and per watcher', async () => {
+    const added = callbackOf(registerContainerAdded);
+    seed(
+      { id: 'a', name: 'web', watcher: 'local', updateAvailable: true },
+      { id: 'b', name: 'db', watcher: 'local', updateAvailable: true },
+    );
+
+    await added(fakeStore.get('a')!);
+    await added(fakeStore.get('b')!);
+
+    expect(lastPublished('topic/update_count')).toBe('2');
+    expect(lastPublished('topic/update_status')).toBe('true');
+    expect(lastPublished('topic/local/update_count')).toBe('2');
+    expect(lastPublished('topic/local/update_status')).toBe('true');
+  });
+
+  test('a watch result that clears one container update republishes the count as 1', async () => {
+    const added = callbackOf(registerContainerAdded);
+    const updated = callbackOf(registerContainerUpdated);
+    seed(
+      { id: 'a', name: 'web', watcher: 'local', updateAvailable: true },
+      { id: 'b', name: 'db', watcher: 'local', updateAvailable: true },
+    );
+    await added(fakeStore.get('a')!);
+    await added(fakeStore.get('b')!);
+
+    // The store row changes first, then the store emits containerUpdated.
+    const cleared = { ...fakeStore.get('a')!, updateAvailable: false };
+    fakeStore.set('a', cleared);
+    await updated(cleared);
+
+    expect(lastPublished('topic/update_count')).toBe('1');
+    expect(lastPublished('topic/update_status')).toBe('true');
+    expect(lastPublished('topic/local/update_count')).toBe('1');
+    expect(lastPublished('topic/local/update_status')).toBe('true');
+  });
+
+  test('a new update appearing on a watched container republishes a higher count', async () => {
+    const added = callbackOf(registerContainerAdded);
+    const updated = callbackOf(registerContainerUpdated);
+    seed({ id: 'a', name: 'web', watcher: 'local', updateAvailable: false });
+    await added(fakeStore.get('a')!);
+    expect(lastPublished('topic/update_count')).toBe('0');
+    expect(lastPublished('topic/update_status')).toBe('false');
+
+    const flagged = { ...fakeStore.get('a')!, updateAvailable: true };
+    fakeStore.set('a', flagged);
+    await updated(flagged);
+
+    expect(lastPublished('topic/update_count')).toBe('1');
+    expect(lastPublished('topic/update_status')).toBe('true');
+  });
+
+  test('a recreate after an update (old id removed, new id added clean) ends at 0 and false', async () => {
+    const added = callbackOf(registerContainerAdded);
+    const removed = callbackOf(registerContainerRemoved);
+    seed({ id: 'old', name: 'web', watcher: 'local', updateAvailable: true });
+    await added(fakeStore.get('old')!);
+    expect(lastPublished('topic/update_count')).toBe('1');
+    expect(lastPublished('topic/update_status')).toBe('true');
+
+    // deleteContainer: row gone, then containerRemoved with replacementExpected.
+    const oldContainer = { ...fakeStore.get('old')!, replacementExpected: true };
+    fakeStore.delete('old');
+    await removed(oldContainer);
+    expect(lastPublished('topic/update_count')).toBe('0');
+    expect(lastPublished('topic/update_status')).toBe('false');
+
+    // The recreated container comes in with no update pending.
+    const fresh = { id: 'new', name: 'web', watcher: 'local', updateAvailable: false };
+    fakeStore.set('new', fresh);
+    await added(fresh);
+
+    expect(lastPublished('topic/update_count')).toBe('0');
+    expect(lastPublished('topic/update_status')).toBe('false');
+    expect(lastPublished('topic/total_count')).toBe('1');
+    expect(lastPublished('topic/local/update_count')).toBe('0');
+    expect(lastPublished('topic/local/update_status')).toBe('false');
+    expect(lastPublished('topic/local/total_count')).toBe('1');
+  });
+
+  test('removing a container with a pending update (agent prune) drops the count', async () => {
+    const added = callbackOf(registerContainerAdded);
+    const removed = callbackOf(registerContainerRemoved);
+    seed(
+      { id: 'a', name: 'web', watcher: 'local', updateAvailable: true },
+      { id: 'b', name: 'db', watcher: 'local', updateAvailable: true },
+    );
+    await added(fakeStore.get('a')!);
+    await added(fakeStore.get('b')!);
+
+    const gone = fakeStore.get('a')!;
+    fakeStore.delete('a');
+    await removed(gone);
+
+    expect(lastPublished('topic/update_count')).toBe('1');
+    expect(lastPublished('topic/update_status')).toBe('true');
+  });
+
+  test('per-watcher sensors count only their own watcher while the global sensors count all', async () => {
+    const added = callbackOf(registerContainerAdded);
+    const updated = callbackOf(registerContainerUpdated);
+    seed(
+      { id: 'a', name: 'web', watcher: 'local', updateAvailable: true },
+      { id: 'b', name: 'db', watcher: 'remote', updateAvailable: true },
+      { id: 'c', name: 'cache', watcher: 'remote', updateAvailable: true },
+    );
+    await added(fakeStore.get('a')!);
+    await added(fakeStore.get('b')!);
+    await added(fakeStore.get('c')!);
+    expect(lastPublished('topic/update_count')).toBe('3');
+    expect(lastPublished('topic/local/update_count')).toBe('1');
+    expect(lastPublished('topic/remote/update_count')).toBe('2');
+
+    const cleared = { ...fakeStore.get('a')!, updateAvailable: false };
+    fakeStore.set('a', cleared);
+    await updated(cleared);
+
+    expect(lastPublished('topic/update_count')).toBe('2');
+    expect(lastPublished('topic/local/update_count')).toBe('0');
+    expect(lastPublished('topic/local/update_status')).toBe('false');
+    expect(lastPublished('topic/remote/update_count')).toBe('2');
+    expect(lastPublished('topic/remote/update_status')).toBe('true');
+  });
+
+  test('concurrent events serialise through aggregateSensorSync and the final value is not stale', async () => {
+    const added = callbackOf(registerContainerAdded);
+    const updated = callbackOf(registerContainerUpdated);
+    const removed = callbackOf(registerContainerRemoved);
+    seed(
+      { id: 'a', name: 'web', watcher: 'local', updateAvailable: true },
+      { id: 'b', name: 'db', watcher: 'local', updateAvailable: true },
+    );
+
+    // Hold the first publish open so the later events queue behind it.
+    let releaseFirstPublish!: () => void;
+    const firstPublishGate = new Promise<void>((resolve) => {
+      releaseFirstPublish = resolve;
+    });
+    aggregateClient.publish.mockImplementationOnce(() => firstPublishGate);
+
+    const first = added(fakeStore.get('a')!);
+    await flushMicrotasks();
+
+    // While the first sync is stuck, the store moves on to its final state.
+    const cleared = { ...fakeStore.get('a')!, updateAvailable: false };
+    fakeStore.set('a', cleared);
+    const gone = fakeStore.get('b')!;
+    fakeStore.delete('b');
+    const second = updated(cleared);
+    const third = removed(gone);
+    await flushMicrotasks();
+
+    // Nothing from the queued events has published past the held first publish.
+    expect(aggregateClient.publish).toHaveBeenCalledTimes(1);
+
+    releaseFirstPublish();
+    await Promise.all([first, second, third]);
+
+    // Three syncs, six sensors each, never interleaved.
+    const aggregateOrder = aggregateClient.publish.mock.calls.map(([topic]) => topic);
+    const sensorSequence = [
+      'topic/total_count',
+      'topic/update_count',
+      'topic/update_status',
+      'topic/local/total_count',
+      'topic/local/update_count',
+      'topic/local/update_status',
+    ];
+    expect(aggregateOrder).toStrictEqual([...sensorSequence, ...sensorSequence, ...sensorSequence]);
+    expect(lastPublished('topic/update_count')).toBe('0');
+    expect(lastPublished('topic/update_status')).toBe('false');
+    expect(lastPublished('topic/local/update_count')).toBe('0');
+    expect(lastPublished('topic/total_count')).toBe('1');
+  });
+});
