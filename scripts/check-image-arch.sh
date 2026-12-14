@@ -8,20 +8,27 @@
 # build, scan, or manifest check notices. Users find out with
 # "exec /sbin/tini: exec format error" on first start. That is drydock#1021.
 #
-# Usage: scripts/check-image-arch.sh <image-ref> <platform>
+# Usage: scripts/check-image-arch.sh <image-ref> <platform> [default|hardened]
 #   scripts/check-image-arch.sh 'ghcr.io/codeswhat/drydock@sha256:<digest>' linux/arm64
 #   scripts/check-image-arch.sh drydock:dev linux/arm64   # local-only image
+#   scripts/check-image-arch.sh drydock-hardened:smoke linux/amd64 hardened
 # A reference with a registry digest (@sha256:...) must be registry-accessible:
 # registry inspection runs first and docker run uses --pull always for the probe.
 # A tag-only reference that already exists in the local image store skips the
 # registry and probes the local image (docker run --pull never).
+#
+# The probe runs the image's own node binary (--entrypoint node), so it needs no
+# shell and works on the shell-less hardened image as well as the default one.
+# The optional third argument names the image flavor, because tini and node live
+# at different paths in the two images; it defaults to the default image.
 set -euo pipefail
 
 image_ref="${1:-}"
 platform="${2:-}"
+flavor="${3:-default}"
 
 if [ -z "${image_ref}" ] || [ -z "${platform}" ]; then
-	echo "Usage: $0 <image-ref> <platform>" >&2
+	echo "Usage: $0 <image-ref> <platform> [default|hardened]" >&2
 	exit 2
 fi
 
@@ -42,20 +49,38 @@ linux/arm64 | linux/arm64/*)
 	;;
 esac
 
-binaries=(/sbin/tini /usr/local/bin/node /bin/healthcheck)
+case "${flavor}" in
+default)
+	binaries=(/sbin/tini /usr/local/bin/node /bin/healthcheck)
+	;;
+hardened)
+	# DHI Node keeps node in /usr/bin, and the hardened target copies a static
+	# tini to /usr/bin/tini.
+	binaries=(/usr/bin/tini /usr/bin/node /bin/healthcheck)
+	;;
+*)
+	echo "::error::Unknown image flavor ${flavor}. Use default or hardened." >&2
+	exit 2
+	;;
+esac
 
-# busybox od is present in every alpine-based stage; -j18 -N2 -tx1 prints the
-# two e_machine bytes and nothing else. Only the paths interpolate here: the
-# rest of the probe must reach the container's sh unexpanded.
+# Reads the two e_machine bytes at offset 18 of each path given as an argument
+# and prints "<path> <byte> <byte>", or "<path> MISSING MISSING". The paths are
+# passed as arguments to node, never interpolated into the script, so the probe
+# needs no shell, od or any other tool from the image.
 # shellcheck disable=SC2016
-probe="set -- ${binaries[*]}"'
-for f in "$@"; do
-  if [ -r "$f" ]; then
-    printf "%s%s\n" "$f" "$(od -An -tx1 -j18 -N2 "$f")"
-  else
-    printf "%s MISSING MISSING\n" "$f"
-  fi
-done'
+probe='const fs = require("fs");
+for (const file of process.argv.slice(1)) {
+  let bytes = "MISSING MISSING";
+  try {
+    const fd = fs.openSync(file, "r");
+    const header = Buffer.alloc(2);
+    const read = fs.readSync(fd, header, 0, 2, 18);
+    fs.closeSync(fd);
+    if (read === 2) bytes = Array.from(header, (b) => b.toString(16).padStart(2, "0")).join(" ");
+  } catch {}
+  console.log(file + " " + bytes);
+}'
 
 is_expected_binary() {
 	local candidate="$1"
@@ -169,7 +194,7 @@ if [ "${local_image}" = "true" ]; then
 	pull_policy="never"
 fi
 output=""
-if ! output="$(docker run --rm --pull "${pull_policy}" --platform "${platform}" --entrypoint sh "${run_ref}" -c "${probe}" 2>"${docker_stderr}")"; then
+if ! output="$(docker run --rm --pull "${pull_policy}" --platform "${platform}" --entrypoint node "${run_ref}" -e "${probe}" "${binaries[@]}" 2>"${docker_stderr}")"; then
 	echo "::error::Could not read ${run_ref} as ${platform}: $(cat "${docker_stderr}")"
 	exit 1
 fi

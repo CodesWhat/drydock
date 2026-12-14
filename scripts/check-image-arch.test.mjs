@@ -39,7 +39,9 @@ test('documents registry access, digest and local-only examples, and tag-index r
 function probeLines(bytesByBinary) {
   // busybox `od -An` prefixes its output with a space, so the real probe emits
   // "<path> <b0> <b1>" with runs of whitespace the caller has to collapse.
-  return BINARIES.map((path) => `${path}  ${bytesByBinary[path]}`).join('\n');
+  return Object.entries(bytesByBinary)
+    .map(([path, bytes]) => `${path}  ${bytes}`)
+    .join('\n');
 }
 
 function allBinaries(bytes) {
@@ -289,17 +291,109 @@ test('surfaces the docker error when the image cannot be run for the platform', 
   assert.match(result.output, /no matching manifest for linux\/arm64/u);
 });
 
-test('probes the image with the platform, an sh entrypoint, and od at offset 18', async () => {
+test('probes the image with the platform and its own node, reading offset 18, with no shell', async () => {
   const result = await runGuard();
 
   assert.equal(result.code, 0);
   assert.match(
     result.dockerArgs,
-    /^run --rm --pull always --platform linux\/arm64 --entrypoint sh drydock:test -c/u,
+    /^run --rm --pull always --platform linux\/arm64 --entrypoint node drydock:test -e /u,
   );
-  assert.match(result.dockerArgs, /od -An -tx1 -j18 -N2/u);
-  for (const path of BINARIES) {
-    assert.ok(result.dockerArgs.includes(path));
+  assert.match(result.dockerArgs, /fs\.readSync\(fd, header, 0, 2, 18\)/u);
+  assert.doesNotMatch(result.dockerArgs, /--entrypoint sh/u);
+  assert.doesNotMatch(result.dockerArgs, /\bod -An\b/u);
+  // The probe script is one argument and the paths follow it as node arguments.
+  const trailing = result.dockerArgs.trim().split('\n').at(-1);
+  assert.equal(trailing, `} ${BINARIES.join(' ')}`);
+});
+
+test('probes the hardened image paths when asked for the hardened flavor', async () => {
+  const hardened = ['/usr/bin/tini', '/usr/bin/node', '/bin/healthcheck'];
+  const result = await runGuard({
+    probeOutput: probeLines({
+      '/usr/bin/tini': ARM64,
+      '/usr/bin/node': ARM64,
+      '/bin/healthcheck': ARM64,
+    }),
+    args: ['drydock-hardened:smoke', 'linux/arm64', 'hardened'],
+    localImage: true,
+  });
+
+  assert.equal(result.code, 0);
+  assert.match(
+    result.dockerArgs,
+    /^run --rm --pull never --platform linux\/arm64 --entrypoint node drydock-hardened:smoke -e /u,
+  );
+  assert.equal(result.dockerArgs.trim().split('\n').at(-1), `} ${hardened.join(' ')}`);
+  for (const path of hardened) {
+    assert.match(result.output, new RegExp(`ok: linux/arm64 ${path} e_machine=b7 00`, 'u'));
+  }
+  assert.match(result.output, /All 3 binaries in drydock-hardened:smoke are aarch64/u);
+});
+
+test('fails the hardened flavor when its image holds x86-64 binaries under an arm64 label', async () => {
+  const result = await runGuard({
+    probeOutput: probeLines({
+      '/usr/bin/tini': AMD64,
+      '/usr/bin/node': AMD64,
+      '/bin/healthcheck': AMD64,
+    }),
+    args: ['drydock-hardened:smoke', 'linux/arm64', 'hardened'],
+    localImage: true,
+  });
+
+  assert.equal(result.code, 1);
+  assert.match(result.output, /3 of 3 binaries have the wrong architecture/u);
+});
+
+test('rejects an unknown image flavor before running anything', async () => {
+  const result = await runGuard({ args: ['drydock:test', 'linux/arm64', 'distroless'] });
+
+  assert.equal(result.code, 2);
+  assert.match(result.output, /Unknown image flavor distroless/u);
+  assert.equal(result.dockerArgs, '');
+});
+
+test('the probe script reads real ELF bytes with only node, so a shell-less image works', async () => {
+  // Pull the probe out of the script and run it with this machine's node against
+  // a hand-made ELF header, so the part that only ever ran inside a container is
+  // exercised for real: found, wrong-arch, and missing paths.
+  const script = await readFile(scriptPath, 'utf8');
+  const probe = /^probe='([^']*)'$/mu.exec(script)?.[1];
+  assert.ok(probe, 'probe script not found in check-image-arch.sh');
+
+  const dir = await mkdtemp(join(tmpdir(), 'drydock-image-arch-probe-'));
+  try {
+    const header = Buffer.alloc(64);
+    header.write('\u007fELF', 0, 'latin1');
+    header[18] = 0xb7;
+    header[19] = 0x00;
+    const arm = join(dir, 'arm64-binary');
+    const amd = join(dir, 'amd64-binary');
+    const tiny = join(dir, 'tiny-file');
+    await writeFile(arm, header);
+    header[18] = 0x3e;
+    await writeFile(amd, header);
+    await writeFile(tiny, 'x');
+    const missing = join(dir, 'missing');
+
+    const { stdout } = await execFileAsync(process.execPath, [
+      '-e',
+      probe,
+      arm,
+      amd,
+      tiny,
+      missing,
+    ]);
+
+    assert.deepEqual(stdout.trim().split('\n'), [
+      `${arm} b7 00`,
+      `${amd} 3e 00`,
+      `${tiny} MISSING MISSING`,
+      `${missing} MISSING MISSING`,
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -455,7 +549,7 @@ test('probes a local-only tag without a registry inspect and without pulling', a
   );
   assert.match(
     result.dockerArgs,
-    /^run --rm --pull never --platform linux\/arm64 --entrypoint sh drydock:dev -c/u,
+    /^run --rm --pull never --platform linux\/arm64 --entrypoint node drydock:dev -e /u,
   );
 });
 
