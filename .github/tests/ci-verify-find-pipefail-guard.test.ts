@@ -28,8 +28,12 @@ import { loadWorkflow as loadWorkflowFrom } from './workflow-test-utils';
 // current 8 line numbers or step names. That's the point: it also catches a
 // brand new unguarded `find` added later, not just a revert of today's fix.
 
-const workflowPath = fileURLToPath(new URL('../workflows/ci-verify.yml', import.meta.url));
-const loadWorkflow = loadWorkflowFrom.bind(undefined, workflowPath);
+// The load-test steps moved out of ci-verify.yml into the reusable
+// load-test.yml, so that is where the sites live now. ci-verify.yml stays in
+// the sweep so a find-into-variable added there later is still caught.
+const workflowPaths = ['ci-verify.yml', 'load-test.yml'].map((file) =>
+  fileURLToPath(new URL(`../workflows/${file}`, import.meta.url)),
+);
 
 // Matches a whole-line shell assignment that captures a command
 // substitution's output, e.g.:
@@ -74,26 +78,29 @@ function joinContinuations(run: string): string[] {
 }
 
 function findFindAssignmentSites(): FindAssignmentSite[] {
-  const workflow = loadWorkflow();
   const sites: FindAssignmentSite[] = [];
 
-  for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
-    for (const step of job.steps ?? []) {
-      if (!step.run) continue;
+  for (const workflowPath of workflowPaths) {
+    const workflow = loadWorkflowFrom(workflowPath);
 
-      for (const line of joinContinuations(step.run)) {
-        const match = line.match(FIND_ASSIGNMENT_LINE);
-        if (!match) continue;
+    for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
+      for (const step of job.steps ?? []) {
+        if (!step.run) continue;
 
-        const inner = match[1].trim();
-        if (!/\bfind\b/.test(inner)) continue;
+        for (const line of joinContinuations(step.run)) {
+          const match = line.match(FIND_ASSIGNMENT_LINE);
+          if (!match) continue;
 
-        sites.push({
-          jobId,
-          stepName: step.name ?? '(unnamed step)',
-          inner,
-          line: line.trim(),
-        });
+          const inner = match[1].trim();
+          if (!/\bfind\b/.test(inner)) continue;
+
+          sites.push({
+            jobId,
+            stepName: step.name ?? '(unnamed step)',
+            inner,
+            line: line.trim(),
+          });
+        }
       }
     }
   }
@@ -102,13 +109,13 @@ function findFindAssignmentSites(): FindAssignmentSite[] {
 }
 
 // Pinned to the current count of guarded find-into-assignment sites in
-// ci-verify.yml. This must be bumped deliberately, in either direction, when
+// ci-verify.yml and load-test.yml. This must be bumped deliberately, in either direction, when
 // a site is added or removed -- a plain `> 0` sanity check would let the
 // sweep silently drop sites (e.g. a regex that stops matching a reformatted
 // site) without failing.
 const EXPECTED_FIND_ASSIGNMENT_SITE_COUNT = 8;
 
-test('ci-verify.yml has find-into-variable assignments to guard against pipefail', () => {
+test('ci-verify.yml and load-test.yml have find-into-variable assignments to guard against pipefail', () => {
   // Sanity check on the sweep itself: pinned to the exact expected count
   // rather than `> 0` so a drop in EITHER direction fails loudly -- including
   // a site silently falling out of the sweep (e.g. reformatted across a
@@ -116,7 +123,7 @@ test('ci-verify.yml has find-into-variable assignments to guard against pipefail
   expect(findFindAssignmentSites().length).toBe(EXPECTED_FIND_ASSIGNMENT_SITE_COUNT);
 });
 
-test('every find-into-variable pipeline in ci-verify.yml is guarded against a missing-directory exit', () => {
+test('every find-into-variable pipeline in ci-verify.yml and load-test.yml is guarded against a missing-directory exit', () => {
   const unguarded = findFindAssignmentSites().filter(
     (site) =>
       !GUARDED_FIND_PREFIX.test(site.inner) ||

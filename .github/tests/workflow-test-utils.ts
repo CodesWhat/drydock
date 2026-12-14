@@ -32,6 +32,10 @@ export interface WorkflowJob {
   'timeout-minutes'?: number;
   if?: string;
   needs?: string | string[];
+  outputs?: Record<string, string>;
+  permissions?: Record<string, string>;
+  uses?: string;
+  with?: Record<string, unknown>;
 }
 
 export interface WorkflowDefinition {

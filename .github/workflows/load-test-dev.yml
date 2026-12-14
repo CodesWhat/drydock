@@ -1,0 +1,108 @@
+name: "Load Test (Dev Line)"
+run-name: >-
+  ${{
+    github.event_name == 'schedule' && 'Load Test — Weekly (dev line)' ||
+    format('Load Test — Manual by {0}', github.actor)
+  }}
+
+# Runs the CI Verify load-test profiles against the active dev/vX.Y line
+# without the 27-job CI Verify matrix. ci-verify.yml only runs them on push to
+# main (and on dispatch), so a load regression on the dev line would otherwise surface
+# after the pre-cut sync to main.
+#
+# Scheduled workflows only fire from the default branch, so the dev line is
+# resolved at run time (scripts/resolve-dev-line.sh, same rule as
+# i18n-crowdin.yml) and load-test.yml is dispatched on it. The dispatched run
+# uses the workflow file, thresholds, scripts and committed baselines of that
+# dev line, in that branch's own context.
+
+on:
+  schedule:
+    - cron: '0 5 * * 3'  # Wednesday 05:00 UTC, clear of ci-verify's Sunday 06:00 and Monday 06:30
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: >-
+          Branch to test. Must be main or dev/vX.Y. Leave blank to use the
+          highest dev/vX.Y on origin.
+        required: false
+        type: string
+        default: ''
+
+concurrency:
+  # One dispatcher at a time. A manual dispatch queues behind the weekly run
+  # instead of cancelling it. This only covers resolving and dispatching; the
+  # load-test.yml runs it starts are independent.
+  group: load-test-dev
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: "Resolve dev line"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      ref: ${{ steps.resolve.outputs.name }}
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/resolve-dev-line.sh
+
+      - name: Resolve the branch to load test
+        id: resolve
+        env:
+          # Untrusted dispatch input: reaches the shell only through the
+          # environment, and the script validates it before using it.
+          REQUESTED_REF: ${{ inputs.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash scripts/resolve-dev-line.sh
+
+  # Dispatches load-test.yml on the dev line instead of checking the dev line
+  # out here. This run executes in main's context (scheduled workflows only
+  # fire from the default branch), and a checkout of dev code in that context
+  # is what CodeQL flags as actions/cache-poisoning/poisonable-step: the dev
+  # code could write caches that main later reads. A dispatched run executes in
+  # the dev branch's own context, with that branch's caches, so nothing here
+  # can reach main's. Needs `actions: write` for the dispatch and nothing else.
+  #
+  # The dispatched workflow file is read from the target ref, so load-test.yml
+  # (with its workflow_dispatch trigger) must exist on that dev branch. It does
+  # once #1967 merges into dev/v1.9.
+  dispatch:
+    name: "Dispatch load tests"
+    needs: [resolve]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Dispatch the CI and behavior profiles on the resolved ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Validated by scripts/resolve-dev-line.sh in the resolve job. Reaches
+          # the shell only through the environment.
+          REF: ${{ needs.resolve.outputs.ref }}
+        run: |
+          set -euo pipefail
+
+          gh workflow run load-test.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f profile=ci
+          gh workflow run load-test.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f profile=behavior
