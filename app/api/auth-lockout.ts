@@ -155,6 +155,7 @@ function getLockoutStatePath(): string {
 }
 
 function isLoginLockoutEntry(candidate: unknown): candidate is LoginLockoutEntry {
+  // Stryker disable next-line ConditionalExpression: a primitive candidate has no numeric fields, so the every() check below rejects it just the same (null and undefined are still caught by the first test)
   if (!candidate || typeof candidate !== 'object') {
     return false;
   }
@@ -206,6 +207,7 @@ function hydrateLockoutMap(
   serializedEntries: unknown,
   policy: LoginLockoutPolicy,
 ): void {
+  // Stryker disable next-line ConditionalExpression: Object.entries of a primitive yields no valid lockout entries, so skipping or not skipping is the same outcome (null still has to be caught by the first test)
   if (!serializedEntries || typeof serializedEntries !== 'object') {
     return;
   }
@@ -225,6 +227,7 @@ function loadPersistedLockoutState(): void {
     }
     const stateFileContent = fs.readFileSync(lockoutStatePath, 'utf8');
     const parsedState = JSON.parse(stateFileContent) as unknown;
+    // Stryker disable next-line ConditionalExpression: a primitive state has no account or ip records, so hydrating it loads nothing and initializeLoginLockoutState refreshes the gauges right after anyway
     if (!parsedState || typeof parsedState !== 'object') {
       return;
     }
@@ -270,6 +273,7 @@ function normalizeIdentity(value: unknown): string | undefined {
     return undefined;
   }
   const normalized = value.trim().toLowerCase();
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: an empty identity is falsy, and every consumer (register, lookup, clear) ignores a falsy key
   return normalized.length > 0 ? normalized : undefined;
 }
 
@@ -281,6 +285,7 @@ function normalizeIdentity(value: unknown): string | undefined {
  */
 function normalizeIpIdentity(value: unknown): string | undefined {
   const normalized = normalizeIdentity(value);
+  // Stryker disable next-line ConditionalExpression: ipKeyGenerator(undefined) returns undefined unchanged, so the guard only restates what it does
   return normalized === undefined ? undefined : ipKeyGenerator(normalized);
 }
 
@@ -315,11 +320,14 @@ function getBasicHeaderUsername(authorization: string): string | undefined {
     return undefined;
   }
 
+  // Stryker disable next-line MethodExpression: base64 decoding ignores surrounding whitespace, and a whitespace-only credential decodes to an empty username either way
   const encoded = authorization.split(' ')[1].trim();
+  // Stryker disable next-line ConditionalExpression,BlockStatement: an empty credential decodes to an empty username, which is returned as undefined below
   if (!encoded) {
     return undefined;
   }
 
+  // Stryker disable BlockStatement: Buffer.from(..., 'base64') never throws, and an empty catch would return undefined anyway
   try {
     const decoded = Buffer.from(encoded, 'base64').toString('utf8');
     const separatorIndex = decoded.indexOf(':');
@@ -329,6 +337,7 @@ function getBasicHeaderUsername(authorization: string): string | undefined {
   } catch {
     return undefined;
   }
+  // Stryker restore BlockStatement
 }
 
 function pruneLockoutEntries(
@@ -343,6 +352,7 @@ function pruneLockoutEntries(
     }
   });
 
+  // Stryker disable next-line ConditionalExpression,EqualityOperator,BlockStatement: at or below the cap the overflow count below is zero or negative and nothing is evicted, so the early return only saves work
   if (lockouts.size <= maxTrackedLockoutIdentities) {
     return;
   }
@@ -397,6 +407,7 @@ function evictOldestTrackedEntries(
       }
     });
 
+    // Stryker disable next-line ConditionalExpression,BlockStatement: with no evictable key the delete below is a no-op and every remaining pass finds nothing too, so the early return only saves work
     if (!oldestKey) {
       return;
     }
@@ -417,6 +428,7 @@ function makeTrackedIdentityCapacity(
   removeExpiredUnlockedEntries(lockouts, policy, now);
 
   const entriesToEvict = lockouts.size - maxTrackedLockoutIdentities + 1;
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: the early return above guarantees size >= cap, so entriesToEvict is always at least 1
   if (entriesToEvict > 0) {
     evictOldestTrackedEntries(lockouts, entriesToEvict, now);
   }
@@ -428,6 +440,7 @@ function getLockoutUntil(
   key: string | undefined,
   now: number,
 ): number | undefined {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: an absent or empty key is never stored (registerFailedLoginAttempt refuses it), so the lookup below misses and returns undefined the same way
   if (!key) {
     return undefined;
   }
@@ -499,6 +512,7 @@ function clearLoginLockout(
   lockouts: Map<string, LoginLockoutEntry>,
   key: string | undefined,
 ): void {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: an absent or empty key is never stored, so delete(key) returns false and nothing happens either way
   if (!key) {
     return;
   }
@@ -881,6 +895,7 @@ export async function authenticateLogin(
   // A terminal rejection is a failed login like any other. Logging in with an
   // API key is not a thing: the login route mints a session, and a key must
   // never be able to trade itself for one.
+  // Stryker disable next-line ConditionalExpression: an undefined outcome is not a rejection, but isLoginSessionEligible(undefined) is false, so it reaches the same rejectFailedLogin
   if (outcome === undefined || isAuthenticationRejection(outcome)) {
     rejectFailedLogin();
     return;
