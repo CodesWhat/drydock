@@ -301,3 +301,78 @@ describe('hardened image Grype gate', () => {
     );
   });
 });
+
+describe('hardened image sqlite store smoke', () => {
+  const storeStepName =
+    'Store smoke (sqlite and WAL files on a volume, healthy, reopens after restart)';
+  const run = () => String(getWorkflowStep(workflowPath, jobId, storeStepName)?.run ?? '');
+
+  test('runs the image with a /store volume, the read-only socket and its own port and container', () => {
+    const script = run();
+    const env = loadWorkflow(workflowPath).env ?? {};
+
+    expect(script).toContain('-v "${STORE_SMOKE_VOLUME}:/store"');
+    expect(script).toContain('"${socket}:/var/run/docker.sock:ro"');
+    expect(script).toContain('--group-add "${socket_gid}"');
+    expect(script).toContain('"${SMOKE_IMAGE}"');
+    // A volume and container of their own, so it can't collide with the first smoke.
+    expect(env.STORE_SMOKE_CONTAINER).not.toBe(env.SMOKE_CONTAINER);
+    expect(env.STORE_SMOKE_PORT).not.toBe(env.SMOKE_PORT);
+    expect(env.STORE_SMOKE_VOLUME).toBeTruthy();
+  });
+
+  test('needs no shell in the image: files are read with docker cp as a tar stream', () => {
+    const script = run();
+
+    expect(script).toContain('docker cp "${STORE_SMOKE_CONTAINER}:/store/$1" -');
+    expect(script).not.toMatch(/docker exec/);
+    expect(script).not.toMatch(/--entrypoint (ba)?sh/);
+  });
+
+  test('requires dd.sqlite with content and its -wal file after the first start', () => {
+    const script = run();
+
+    expect(script).toContain('size_before="$(store_file_size dd.sqlite)"');
+    expect(script).toContain('dd.sqlite is missing or empty in the /store volume');
+    expect(script).toContain('store_file_exists dd.sqlite-wal');
+    expect(script).toContain('dd.sqlite-wal is missing, so the store is not running in WAL mode');
+  });
+
+  test('waits for healthy on the image HEALTHCHECK before and after the restart', () => {
+    const script = run();
+
+    expect(script).toContain('.State.Health.Status');
+    expect(script.match(/wait_healthy \|\|/g)).toHaveLength(2);
+    expect(script).toContain('/health');
+    expect(script).toContain('docker restart --time 30 "${STORE_SMOKE_CONTAINER}"');
+    expect(script.indexOf('docker restart')).toBeGreaterThan(script.indexOf('size_before='));
+  });
+
+  test('proves the restart happened and the store was reopened, not recreated', () => {
+    const script = run();
+
+    expect(script).toContain('{{.State.StartedAt}}');
+    expect(script).toContain('the container did not restart');
+    expect(script).toContain('if [ "${size_after:-0}" -lt "${size_before}" ]');
+    expect(script).toContain('the store was recreated, not reopened');
+    // The WAL file has to be back after the restart as well.
+    expect(script.lastIndexOf('store_file_exists dd.sqlite-wal')).toBeGreaterThan(
+      script.indexOf('docker restart'),
+    );
+  });
+
+  test('runs after the first smoke and always cleans up its container and volume', () => {
+    const names = (loadWorkflow(workflowPath).jobs?.[jobId]?.steps ?? []).map((step) => step.name);
+    const cleanup = getWorkflowStep(workflowPath, jobId, 'Remove store smoke container and volume');
+    const log = getWorkflowStep(workflowPath, jobId, 'Show store smoke container log');
+
+    expect(names.indexOf(storeStepName)).toBeGreaterThan(
+      names.indexOf('Smoke test (read-only socket mount, group_add, custom port)'),
+    );
+    expect(cleanup?.if).toBe('${{ always() }}');
+    expect(cleanup?.run).toContain('docker rm --force "${STORE_SMOKE_CONTAINER}"');
+    expect(cleanup?.run).toContain('docker volume rm --force "${STORE_SMOKE_VOLUME}"');
+    expect(log?.if).toBe('${{ always() }}');
+    expect(log?.run).toContain('docker logs "${STORE_SMOKE_CONTAINER}"');
+  });
+});

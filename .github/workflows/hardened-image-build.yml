@@ -24,6 +24,9 @@ env:
   SMOKE_IMAGE_ARM64: drydock-hardened:smoke-arm64
   SMOKE_CONTAINER: drydock-hardened-smoke
   SMOKE_PORT: "3100"
+  STORE_SMOKE_CONTAINER: drydock-hardened-store-smoke
+  STORE_SMOKE_VOLUME: drydock-hardened-store-smoke-data
+  STORE_SMOKE_PORT: "3101"
 
 jobs:
   hardened-build:
@@ -231,10 +234,117 @@ jobs:
           # The process runs as 1000 and kept the socket's group.
           docker exec "${SMOKE_CONTAINER}" /usr/bin/node -e 'process.exit(process.getuid() === 1000 && process.getgroups().includes(Number(process.argv[1])) ? 0 : 1)' "${socket_gid}"
 
+      # The store is SQLite in WAL mode on a /store volume. The image has no
+      # shell, so the files are read with `docker cp` (a tar stream) rather than
+      # exec'd into. A restart is a graceful stop and start on the same volume,
+      # which proves the database reopens instead of being recreated.
+      - name: Store smoke (sqlite and WAL files on a volume, healthy, reopens after restart)
+        run: |
+          set -euo pipefail
+          socket=/var/run/docker.sock
+          socket_gid="$(stat -c '%g' "${socket}")"
+
+          wait_healthy() {
+            local status=starting running
+            for _ in $(seq 1 36); do
+              status="$(docker inspect --format '{{.State.Health.Status}}' "${STORE_SMOKE_CONTAINER}")"
+              running="$(docker inspect --format '{{.State.Running}}' "${STORE_SMOKE_CONTAINER}")"
+              if [ "${running}" != "true" ]; then
+                echo "::error::store smoke container exited before it became healthy"
+                return 1
+              fi
+              if [ "${status}" = "healthy" ]; then
+                return 0
+              fi
+              sleep 5
+            done
+            echo "::error::store smoke container health status is '${status}', expected healthy"
+            return 1
+          }
+
+          # For the log only: the format of a tar listing differs between tars.
+          store_listing() {
+            docker cp "${STORE_SMOKE_CONTAINER}:/store" - | tar -tvf - || true
+          }
+
+          # `docker cp` exits non-zero for a path that is not there. A WAL file
+          # can be zero bytes after a checkpoint, so existence is its own check.
+          store_file_exists() {
+            docker cp "${STORE_SMOKE_CONTAINER}:/store/$1" - >/dev/null 2>&1
+          }
+
+          # Byte count of a file in /store, read as a tar stream: 0 when absent.
+          store_file_size() {
+            { docker cp "${STORE_SMOKE_CONTAINER}:/store/$1" - | tar -xOf - | wc -c | tr -d ' '; } 2>/dev/null || true
+          }
+
+          docker run -d \
+            --name "${STORE_SMOKE_CONTAINER}" \
+            --group-add "${socket_gid}" \
+            --health-interval 5s \
+            -v "${STORE_SMOKE_VOLUME}:/store" \
+            -v "${socket}:/var/run/docker.sock:ro" \
+            -e DD_ANONYMOUS_AUTH_CONFIRM=true \
+            -e DD_WATCHER_LOCAL_PROXYWARNING=false \
+            -e "DD_SERVER_PORT=${STORE_SMOKE_PORT}" \
+            -p "127.0.0.1:${STORE_SMOKE_PORT}:${STORE_SMOKE_PORT}" \
+            "${SMOKE_IMAGE}"
+
+          wait_healthy || { docker logs "${STORE_SMOKE_CONTAINER}" || true; exit 1; }
+          curl --fail --silent --show-error --max-time 10 \
+            "http://127.0.0.1:${STORE_SMOKE_PORT}/health"
+          echo
+
+          echo "Store after the first start:"
+          store_listing
+          size_before="$(store_file_size dd.sqlite)"
+          if [ "${size_before:-0}" -le 0 ]; then
+            echo "::error::dd.sqlite is missing or empty in the /store volume"
+            exit 1
+          fi
+          if ! store_file_exists dd.sqlite-wal; then
+            echo "::error::dd.sqlite-wal is missing, so the store is not running in WAL mode"
+            exit 1
+          fi
+
+          started_before="$(docker inspect --format '{{.State.StartedAt}}' "${STORE_SMOKE_CONTAINER}")"
+          docker restart --time 30 "${STORE_SMOKE_CONTAINER}"
+          wait_healthy || { docker logs "${STORE_SMOKE_CONTAINER}" || true; exit 1; }
+          started_after="$(docker inspect --format '{{.State.StartedAt}}' "${STORE_SMOKE_CONTAINER}")"
+          if [ "${started_before}" = "${started_after}" ]; then
+            echo "::error::the container did not restart"
+            exit 1
+          fi
+          curl --fail --silent --show-error --max-time 10 \
+            "http://127.0.0.1:${STORE_SMOKE_PORT}/health"
+          echo
+
+          echo "Store after the restart:"
+          store_listing
+          size_after="$(store_file_size dd.sqlite)"
+          if [ "${size_after:-0}" -lt "${size_before}" ]; then
+            echo "::error::dd.sqlite is ${size_after:-missing} bytes after the restart, it was ${size_before}: the store was recreated, not reopened"
+            exit 1
+          fi
+          if ! store_file_exists dd.sqlite-wal; then
+            echo "::error::dd.sqlite-wal is missing after the restart, so the reopened store is not in WAL mode"
+            exit 1
+          fi
+
       - name: Show container log
         if: ${{ always() }}
         run: docker logs "${SMOKE_CONTAINER}" || true
 
+      - name: Show store smoke container log
+        if: ${{ always() }}
+        run: docker logs "${STORE_SMOKE_CONTAINER}" || true
+
       - name: Remove smoke container
         if: ${{ always() }}
         run: docker rm --force "${SMOKE_CONTAINER}" || true
+
+      - name: Remove store smoke container and volume
+        if: ${{ always() }}
+        run: |
+          docker rm --force "${STORE_SMOKE_CONTAINER}" || true
+          docker volume rm --force "${STORE_SMOKE_VOLUME}" || true
