@@ -6,6 +6,7 @@ import {
   checkDockerSockets,
   checkRootGuard,
   checkShellDependencies,
+  checkStoreDirectory,
   collectDockerSockets,
   DEFAULT_DOCKER_SOCKET_PATH,
   ENTRYPOINT_UMASK,
@@ -25,17 +26,29 @@ const ENTRYPOINT_SOURCE = fileURLToPath(new URL('./entrypoint.ts', import.meta.u
 interface FakeFsOptions {
   /** Map of path to the gid of an existing entry. */
   entries?: Record<string, number>;
+  /** Existing directories (they stat as directories, not sockets). */
+  directories?: string[];
   /** Paths the current process can't read or write. */
   denied?: string[];
   /** Paths that exist for `existsSync` (defaults to `/bin/sh`). */
   present?: string[];
 }
 
-function createFakeFs({ entries = {}, denied = [], present = ['/bin/sh'] }: FakeFsOptions = {}) {
+function createFakeFs({
+  entries = {},
+  directories = [],
+  denied = [],
+  present = ['/bin/sh'],
+}: FakeFsOptions = {}) {
   return {
-    statSync: vi.fn((target: string) =>
-      Object.hasOwn(entries, target) ? { gid: entries[target], uid: 0 } : undefined,
-    ),
+    statSync: vi.fn((target: string) => {
+      if (directories.includes(target)) {
+        return { gid: 0, uid: 0, isDirectory: () => true };
+      }
+      return Object.hasOwn(entries, target)
+        ? { gid: entries[target], uid: 0, isDirectory: () => false }
+        : undefined;
+    }),
     accessSync: vi.fn((target: string) => {
       if (denied.includes(target)) {
         throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
@@ -223,6 +236,52 @@ describe('checkDockerSockets', () => {
   });
 });
 
+describe('checkStoreDirectory', () => {
+  const ids = { getuid: () => 1000, getgid: () => 1001 };
+
+  test('passes when the default store folder is writable', () => {
+    const fakeFs = createFakeFs({ directories: ['/store'] });
+    expect(checkStoreDirectory({}, { fs: fakeFs, ...ids })).toBeUndefined();
+    expect(fakeFs.accessSync).toHaveBeenCalledWith('/store', 2);
+  });
+
+  test('passes when the store folder is missing, the app creates it', () => {
+    const fakeFs = createFakeFs();
+    expect(checkStoreDirectory({}, { fs: fakeFs, ...ids })).toBeUndefined();
+    expect(fakeFs.accessSync).not.toHaveBeenCalled();
+  });
+
+  test('passes when the store path exists but is not a directory', () => {
+    const fakeFs = createFakeFs({ entries: { '/store': 0 }, denied: ['/store'] });
+    expect(checkStoreDirectory({}, { fs: fakeFs, ...ids })).toBeUndefined();
+    expect(fakeFs.accessSync).not.toHaveBeenCalled();
+  });
+
+  test('fails with the shell message when the folder is not writable', () => {
+    const fakeFs = createFakeFs({ directories: ['/store'], denied: ['/store'] });
+    expect(checkStoreDirectory({}, { fs: fakeFs, ...ids })).toBe(
+      `Drydock can't write to the store folder /store as uid 1000 (gid 1001).
+
+Fix: make the host folder mounted at /store writable by that user, e.g.
+  chown -R 1000:1001 <host path>`,
+    );
+  });
+
+  test('honours DD_STORE_PATH', () => {
+    const fakeFs = createFakeFs({ directories: ['/data/dd'], denied: ['/data/dd'] });
+    expect(checkStoreDirectory({ DD_STORE_PATH: '/data/dd' }, { fs: fakeFs, ...ids })).toContain(
+      'store folder /data/dd as uid 1000',
+    );
+  });
+
+  test('treats an empty DD_STORE_PATH as unset, like ${DD_STORE_PATH:-/store}', () => {
+    const fakeFs = createFakeFs({ directories: ['/store'], denied: ['/store'] });
+    expect(checkStoreDirectory({ DD_STORE_PATH: '' }, { fs: fakeFs, ...ids })).toContain(
+      'store folder /store as uid',
+    );
+  });
+});
+
 describe('findShellFeatures', () => {
   test('is empty for a plain configuration', () => {
     expect(findShellFeatures({ DD_WATCHER_LOCAL_SOCKET: '/x' })).toEqual([]);
@@ -327,7 +386,18 @@ describe('runPreflight', () => {
       fs: fakeFs,
     });
     expect(runPreflight(deps)).toContain('no /bin/sh');
-    expect(fakeFs.statSync).not.toHaveBeenCalled();
+    expect(fakeFs.statSync).not.toHaveBeenCalledWith('/var/run/docker.sock', expect.anything());
+  });
+
+  test('returns the store failure before the socket check', () => {
+    const deps = createDeps({
+      fs: createFakeFs({
+        directories: ['/store'],
+        entries: { '/var/run/docker.sock': 998 },
+        denied: ['/store', '/var/run/docker.sock'],
+      }),
+    });
+    expect(runPreflight(deps)).toContain("can't write to the store folder /store");
   });
 });
 
@@ -404,7 +474,11 @@ describe('main with the real fs and ids', () => {
     vi.spyOn(process, 'umask').mockImplementation(() => 0);
     vi.spyOn(process, 'getuid').mockReturnValue(1000);
     vi.spyOn(process, 'getgid').mockReturnValue(1001);
-    vi.spyOn(fs, 'statSync').mockReturnValue({ gid: 998, uid: 0 } as unknown as fs.Stats);
+    vi.spyOn(fs, 'statSync').mockReturnValue({
+      gid: 998,
+      uid: 0,
+      isDirectory: () => false,
+    } as unknown as fs.Stats);
     vi.spyOn(fs, 'accessSync').mockImplementation(() => {
       throw new Error('EACCES');
     });

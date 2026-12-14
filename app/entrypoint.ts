@@ -21,6 +21,9 @@ type Env = Record<string, string | undefined>;
 /** Same default as `Docker.entrypoint.sh` and the watcher schema. */
 export const DEFAULT_DOCKER_SOCKET_PATH = '/var/run/docker.sock';
 
+/** Same default as `Docker.entrypoint.sh` (`DD_STORE_PATH`, else `/store`). */
+export const DEFAULT_STORE_PATH = '/store';
+
 export const SHELL_PATH = '/bin/sh';
 
 /** `Docker.entrypoint.sh` runs `umask 077` before anything else. */
@@ -30,7 +33,7 @@ export interface EntrypointFs {
   statSync(
     path: string,
     options: { throwIfNoEntry: false },
-  ): { gid: number; uid: number } | undefined;
+  ): { gid: number; uid: number; isDirectory(): boolean } | undefined;
   accessSync(path: string, mode: number): void;
   existsSync(path: string): boolean;
 }
@@ -167,6 +170,33 @@ export function checkShellDependencies(
 Use the default (non-hardened) Drydock image for hooks and the command action, or remove that configuration.`;
 }
 
+/**
+ * Same condition as the shell entrypoint's `[ -d "$STORE_DIR" ] && [ ! -w
+ * "$STORE_DIR" ]`: a store folder that exists but isn't writable fails early
+ * with a readable message instead of SQLite's bare "unable to open database
+ * file". A missing folder is fine, the app creates it.
+ */
+export function checkStoreDirectory(
+  env: Env,
+  deps: Pick<EntrypointDeps, 'fs' | 'getuid' | 'getgid'>,
+): string | undefined {
+  const storeDir = env.DD_STORE_PATH || DEFAULT_STORE_PATH;
+  if (!deps.fs.statSync(storeDir, { throwIfNoEntry: false })?.isDirectory()) {
+    return undefined;
+  }
+  try {
+    deps.fs.accessSync(storeDir, fs.constants.W_OK);
+  } catch {
+    const uid = deps.getuid();
+    const gid = deps.getgid();
+    return `Drydock can't write to the store folder ${storeDir} as uid ${uid} (gid ${gid}).
+
+Fix: make the host folder mounted at ${storeDir} writable by that user, e.g.
+  chown -R ${uid}:${gid} <host path>`;
+  }
+  return undefined;
+}
+
 /** Runs every startup check, in order. Returns the refusal message, if any. */
 export function runPreflight(deps: EntrypointDeps): string | undefined {
   const root = checkRootGuard(deps.getuid(), deps.env);
@@ -177,6 +207,7 @@ export function runPreflight(deps: EntrypointDeps): string | undefined {
     deps.stderr(root.warning);
   }
   return (
+    checkStoreDirectory(deps.env, deps) ??
     checkDockerSockets(collectDockerSockets(deps.env), deps) ??
     checkShellDependencies(deps.env, deps)
   );
