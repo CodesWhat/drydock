@@ -300,6 +300,12 @@ async function prepareDownload(
     );
   }
 
+  // The stat above checks every component with lstat, but another container
+  // can still write to the volume between that check and this call, so a path
+  // checked as a plain file could be swapped for a symlink first. What that can
+  // expose is bounded: the volume is mounted read-only and the helper's root
+  // filesystem is read-only, so a swapped link can only resolve to files of
+  // the Drydock image (code and assets, no secrets), never to host paths.
   const archive = await abortable(
     lease.container.getArchive({ path: volumePath.absolute }),
     lease.signal,

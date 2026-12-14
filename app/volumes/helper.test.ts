@@ -173,7 +173,7 @@ describe('openHelper', () => {
       Image: SELF_IMAGE,
       Entrypoint: ['sleep'],
       Cmd: ['60'],
-      User: '65534:65534',
+      User: '0:0',
       NetworkDisabled: true,
       Healthcheck: { Test: ['NONE'] },
       HostConfig: {
@@ -189,6 +189,7 @@ describe('openHelper', () => {
         ReadonlyRootfs: true,
         NetworkMode: 'none',
         CapDrop: ['ALL'],
+        CapAdd: ['DAC_READ_SEARCH'],
         SecurityOpt: ['no-new-privileges'],
         Memory: 134_217_728,
         MemorySwap: 134_217_728,
@@ -342,7 +343,7 @@ describe('execInHelper', () => {
       Cmd: ['node', '-e', 'x', '--', 'list'],
       AttachStdout: true,
       AttachStderr: true,
-      User: '65534:65534',
+      User: '0:0',
       WorkingDir: '/',
     });
     expect(exec.start).toHaveBeenCalledWith({ hijack: true, stdin: false });

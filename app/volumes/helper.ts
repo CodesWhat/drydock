@@ -11,8 +11,13 @@ export const HELPER_LABEL = 'dd.helper';
 export const HELPER_LABEL_VALUE = 'volume-browser';
 export const HELPER_RUN_LABEL = 'dd.helper.run';
 
-/** `nobody`: the helper only reads, and CapDrop ALL leaves root no more reach than this. */
-export const HELPER_USER = '65534:65534';
+/**
+ * Root, so the one capability the helper keeps (DAC_READ_SEARCH, see
+ * buildCreateOptions) applies: Docker only grants capabilities to a root
+ * process. Without it, owner-only data (a 0700 database directory) is
+ * unreadable, and browsing app data is the point.
+ */
+export const HELPER_USER = '0:0';
 
 const HELPER_MEMORY_BYTES = 128 * 1024 * 1024;
 const HELPER_PIDS_LIMIT = 64;
@@ -165,6 +170,9 @@ function buildCreateOptions(
       ReadonlyRootfs: true,
       NetworkMode: 'none',
       CapDrop: ['ALL'],
+      // Read and traverse any owner's files. No write capability is added,
+      // and the volume is mounted read-only besides.
+      CapAdd: ['DAC_READ_SEARCH'],
       SecurityOpt: ['no-new-privileges'],
       Memory: HELPER_MEMORY_BYTES,
       MemorySwap: HELPER_MEMORY_BYTES,
