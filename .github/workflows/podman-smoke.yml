@@ -44,12 +44,22 @@ env:
 
 jobs:
   podman-smoke:
-    name: "Podman: API smoke"
+    name: "Podman: API smoke (${{ matrix.podman }})"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     continue-on-error: false
     permissions:
       contents: read
+    strategy:
+      # One leg going red must not hide the other: they test different Podman
+      # lines, so a 6.x regression and a 4.9 regression are separate findings.
+      fail-fast: false
+      matrix:
+        # runner: the Podman the ubuntu-24.04 image ships (4.9.3 as of image
+        # 20261129). static-6: Podman 6.x from mgoltzsche/podman-static, since
+        # upstream publishes no Linux server binaries and Ubuntu 24.04 packages
+        # stop at 4.9.
+        podman: [runner, static-6]
 
     steps:
       - name: Harden Runner
@@ -76,20 +86,51 @@ jobs:
         run: npm ci
         working-directory: app
 
-      - name: Record Podman version
-        # Podman comes preinstalled on the ubuntu-24.04 image (4.9.3 as of image
-        # 20261129). Upstream publishes no Linux server binaries and Ubuntu 24.04
-        # packages stop at 4.9, so the job tests what the image ships and prints
-        # it here and in the run summary.
+      - name: Install Podman 6 (podman-static)
+        if: matrix.podman == 'static-6'
+        # Pinned release and sha256. The release publishes a detached .asc, but
+        # checking it needs a keyserver round trip, so the archive hash is pinned
+        # here instead (it matches the digest GitHub shows for the asset). Bump
+        # both values together when moving to a newer 6.2.x.
+        env:
+          PODMAN_STATIC_VERSION: v6.2.1
+          PODMAN_STATIC_SHA256: e95435d3ad37be41ec00a6b10ea5063563c9f8b485da47fbb1cbc21eb102464f
         run: |
           set -euo pipefail
-          podman --version
-          podman version
+          work="${RUNNER_TEMP}/podman-static"
+          archive="${work}/podman-linux-amd64.tar.gz"
+          mkdir -p "${work}"
+          curl --fail --silent --show-error --location --retry 5 \
+            --output "${archive}" \
+            "https://github.com/mgoltzsche/podman-static/releases/download/${PODMAN_STATIC_VERSION}/podman-linux-amd64.tar.gz"
+          echo "${PODMAN_STATIC_SHA256}  ${archive}" | sha256sum --check --strict -
+          tar -xzf "${archive}" -C "${work}"
+          # The runner's apt Podman ships a socket-activated service. Stop and
+          # mask it so it can't answer on, or race the new daemon for, a socket.
+          sudo systemctl stop podman.socket podman.service || true
+          sudo systemctl mask podman.socket podman.service || true
+          # Per the podman-static README: copy usr/ and etc/ over the host.
+          # /usr/local/bin sorts ahead of /usr/bin, so this shadows apt's Podman.
+          sudo cp -r "${work}/podman-linux-amd64/usr" "${work}/podman-linux-amd64/etc" /
+          sudo podman --version
+          sudo podman --version | grep -F "podman version ${PODMAN_STATIC_VERSION#v}"
+
+      - name: Record Podman version
+        # Runs as root so it reports the same rootful engine the service below
+        # serves, and so it works for both legs. Written to the run summary with
+        # the leg name.
+        env:
+          PODMAN_LEG: ${{ matrix.podman }}
+        run: |
+          set -euo pipefail
+          command -v podman
+          sudo podman --version
+          sudo podman version
           {
-            echo "### Podman under test"
+            echo "### Podman under test (${PODMAN_LEG})"
             echo
             echo '```'
-            podman version
+            sudo podman version
             echo '```'
           } >> "${GITHUB_STEP_SUMMARY}"
 
