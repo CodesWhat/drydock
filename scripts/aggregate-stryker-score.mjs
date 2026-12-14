@@ -3,6 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { isExcludedFromMutation } from './stryker-excluded-paths.mjs';
+
 function usage(message) {
   if (message) {
     console.error(message);
@@ -31,6 +33,7 @@ function summarizeToMarkdown(summaryPath) {
     `- Invalid: ${totals.invalid}.`,
     `- Ignored: ${totals.ignored}.`,
     `- Static survivors excluded: ${totals.staticSurvivors ?? 0}.`,
+    `- Stale excluded (files outside the mutate globs): ${totals.staleExcluded ?? 0}.`,
   ];
   if (summary.isComplete === false && summary.missingReportCount > 0) {
     const detail =
@@ -63,10 +66,11 @@ function formatShardTable(reports) {
     String(report.survived),
     String(report.staticSurvivors),
     String(report.noCoverage),
+    String(report.staleExcluded ?? 0),
   ]);
-  const header = ['shard', 'score', 'survived', 'static excluded', 'no coverage'];
+  const header = ['shard', 'score', 'survived', 'static excluded', 'no coverage', 'stale excluded'];
   return [header, ...rows].map(
-    (row, index) => `| ${row.join(' | ')} |${index === 0 ? '\n|---|---|---|---|---|' : ''}`,
+    (row, index) => `| ${row.join(' | ')} |${index === 0 ? '\n|---|---|---|---|---|---|' : ''}`,
   );
 }
 
@@ -168,6 +172,7 @@ function createCounts() {
     noCoverage: 0,
     pending: 0,
     runtimeErrors: 0,
+    staleExcluded: 0,
     staticSurvivors: 0,
     survived: 0,
     timeout: 0,
@@ -291,7 +296,13 @@ function summarizeReport(reportPath, ignoreStaticShards) {
   const ignoreStatic =
     readShardMeta(reportPath).ignoreStatic === true || ignoreStaticShards.includes(shard);
 
-  for (const file of Object.values(raw.files ?? {})) {
+  for (const [filePath, file] of Object.entries(raw.files ?? {})) {
+    // An old incremental baseline carries files forward that the mutate globs now
+    // exclude (test helpers); they are not part of the score.
+    if (isExcludedFromMutation(filePath)) {
+      counts.staleExcluded += (file.mutants ?? []).length;
+      continue;
+    }
     summarizeCountsFromMutants(counts, file, reportPath, ignoreStatic);
   }
 
@@ -331,6 +342,7 @@ function main() {
       survived: summary.survived,
       noCoverage: summary.noCoverage,
       staticSurvivors: summary.staticSurvivors,
+      staleExcluded: summary.staleExcluded,
       mutationScore: summary.mutationScore,
       mutationScoreBasedOnCoveredCode: summary.mutationScoreBasedOnCoveredCode,
       projectRoot: summary.projectRoot,
@@ -388,6 +400,7 @@ function main() {
     `Aggregated ${shardsLabel}. Mutation score ${totals.mutationScore.toFixed(2)} (${totals.detected}/${totals.valid}).`,
   );
   console.log(`Static survivors excluded: ${totals.staticSurvivors}.`);
+  console.log(`Stale excluded (files outside the mutate globs): ${totals.staleExcluded}.`);
   if (reports.length > 0) {
     console.log(formatShardTable(reports).join('\n'));
   }
