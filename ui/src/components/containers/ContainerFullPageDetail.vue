@@ -108,8 +108,8 @@ function getStatusTone(container: Container) {
       :style="{
         backgroundColor: 'var(--dd-bg-card)',
       }">
-      <div class="px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div class="flex items-center gap-4 min-w-0">
+      <div class="px-5 py-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
+        <div class="flex items-center gap-4 min-w-0 sm:flex-[1_1_20rem]">
           <AppButton
             size="md"
             variant="muted"
@@ -176,7 +176,7 @@ function getStatusTone(container: Container) {
             </div>
           </div>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-2 sm:ml-auto">
           <AppButton v-can="'containers:control'"
             v-if="selectedContainer.status === 'running'"
             size="md"
