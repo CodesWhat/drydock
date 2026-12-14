@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- Every API error response now carries a machine-readable `code` next to `error` and `details`, defaulted from the HTTP status, with specific codes for stale group-policy revisions and changed dependency chains. The codes are listed in the API docs and the OpenAPI `ErrorResponse` schema.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security

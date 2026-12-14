@@ -20,6 +20,7 @@ import {
 import { getErrorMessage } from '../util/error.js';
 import { resolveDependencyChain } from './container-dependencies.js';
 import { requireDestructiveActionConfirmation } from './destructive-confirmation.js';
+import { API_ERROR_CODES } from './error-codes.js';
 import { sendErrorResponse } from './error-response.js';
 import { scoped } from './route-scopes.js';
 
@@ -157,6 +158,7 @@ async function updateDependencyGroup(req: Request, res: Response) {
       const currentContainerIds = chainContainers.map((container) => container.id);
       if (!sameContainerIdSet(currentContainerIds, expectedContainerIds.ids)) {
         sendErrorResponse(res, 409, {
+          code: API_ERROR_CODES.DEPENDENCY_CHAIN_CHANGED,
           message: 'Dependency chain has changed since it was last previewed',
           details: { currentContainerIds: [...currentContainerIds].sort() },
         });
