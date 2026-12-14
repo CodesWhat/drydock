@@ -1,22 +1,10 @@
 import type { Container } from '../../model/container.js';
-import { getDockerWatcherRegistryId } from '../../watchers/providers/docker/container-init.js';
+import { findWatcherDockerApi } from '../../watchers/providers/docker/watcher-docker-api.js';
 
 type ImageLabelsDockerApi = {
   getContainer: (name: string) => { inspect: () => Promise<{ Image?: string }> };
   getImage: (name: string) => { inspect: () => Promise<{ Config?: { Labels?: unknown } }> };
 };
-
-function hasImageLabelsDockerApi(watcher: unknown): watcher is { dockerApi: ImageLabelsDockerApi } {
-  if (!watcher || typeof watcher !== 'object') {
-    return false;
-  }
-  const dockerApi = (watcher as { dockerApi?: Partial<ImageLabelsDockerApi> }).dockerApi;
-  return (
-    !!dockerApi &&
-    typeof dockerApi.getContainer === 'function' &&
-    typeof dockerApi.getImage === 'function'
-  );
-}
 
 /**
  * Reader for the labels of the image a running container was created from, found
@@ -31,12 +19,15 @@ export function createRunningImageLabelsReader(dependencies: {
     container: Container,
   ): Promise<Record<string, string> | undefined> {
     try {
-      const watcherId = getDockerWatcherRegistryId(container.watcher, container.agent ?? undefined);
-      const watcher = dependencies.getWatchers()[watcherId];
-      if (!hasImageLabelsDockerApi(watcher)) {
+      const dockerApi = findWatcherDockerApi<ImageLabelsDockerApi>(
+        dependencies.getWatchers(),
+        container.watcher,
+        container.agent ?? undefined,
+        ['getContainer', 'getImage'],
+      );
+      if (!dockerApi) {
         return undefined;
       }
-      const { dockerApi } = watcher;
       const spec = await dockerApi.getContainer(container.id).inspect();
       const imageId = spec?.Image;
       if (!imageId) {
