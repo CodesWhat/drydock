@@ -1,4 +1,4 @@
-import { formatFuzzProfile, resolveFuzzProfile } from './fuzz-profile.js';
+import { formatFuzzProfile, fuzzTestTimeoutMs, resolveFuzzProfile } from './fuzz-profile.js';
 
 describe('resolveFuzzProfile', () => {
   test('leaves numRuns to fast-check and draws a seed when nothing is set', () => {
@@ -56,6 +56,29 @@ describe('resolveFuzzProfile', () => {
     const profile = resolveFuzzProfile({ FUZZ_NUM_RUNS: 'x', FUZZ_SEED: 'y' }, () => 5);
 
     expect(profile.warnings).toHaveLength(2);
+  });
+});
+
+describe('fuzzTestTimeoutMs', () => {
+  test('keeps the 5s default when numRuns is left to fast-check', () => {
+    expect(fuzzTestTimeoutMs(undefined)).toBe(5_000);
+  });
+
+  test('keeps the 5s default at or below fast-check default of 100 runs', () => {
+    expect(fuzzTestTimeoutMs(1)).toBe(5_000);
+    expect(fuzzTestTimeoutMs(100)).toBe(5_000);
+  });
+
+  test('scales linearly above 100 runs', () => {
+    expect(fuzzTestTimeoutMs(200)).toBe(10_000);
+    expect(fuzzTestTimeoutMs(2_000)).toBe(100_000);
+    expect(fuzzTestTimeoutMs(101)).toBe(5_050);
+  });
+
+  test('caps at 10 minutes', () => {
+    expect(fuzzTestTimeoutMs(10_000)).toBe(500_000);
+    expect(fuzzTestTimeoutMs(12_000)).toBe(600_000);
+    expect(fuzzTestTimeoutMs(1_000_000)).toBe(600_000);
   });
 });
 

@@ -55,4 +55,17 @@ describe('fuzz setup file', () => {
 
     expect(configureGlobal).toHaveBeenCalledWith({ seed: 42, numRuns: 2000 });
   });
+
+  test('scales the vitest test timeout with the fuzz run count', async () => {
+    const setConfig = vi.spyOn(vi, 'setConfig').mockImplementation(() => undefined);
+    vi.spyOn(expect, 'getState').mockReturnValue({
+      testPath: '/app/tag/index.fuzz.test.ts',
+    } as never);
+    process.env.FUZZ_SEED = '42';
+    process.env.FUZZ_NUM_RUNS = '10000';
+
+    await import('./fuzz-setup.js');
+
+    expect(setConfig).toHaveBeenCalledWith({ testTimeout: 500_000 });
+  });
 });

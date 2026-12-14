@@ -3,10 +3,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse as parseYaml } from 'yaml';
 
-const RC_VERSION = '1.9.0-rc.12';
-const PREV_RC_VERSION = '1.9.0-rc.11';
-const RC_DATE = '2026-12-13';
-const RC_DISPLAY_DATE = 'December 13, 2026';
+const RC_VERSION = '1.9.0-rc.13';
+const PREV_RC_VERSION = '1.9.0-rc.12';
+const RC_DATE = '2026-12-14';
+const RC_DISPLAY_DATE = 'December 14, 2026';
 const DOC_ROOTS = [
   'content/docs/current',
   'content/docs/v1.7',
@@ -275,7 +275,7 @@ test('historical rc.10 notes preserve its post-promotion fixes', () => {
   }
 });
 
-test('v1.8.0 GA is the stable identity on the 1.9 line', () => {
+test('v1.8.1 GA is the stable identity on the 1.9 line', () => {
   const siteConfig = read('apps/web/src/lib/site-config.ts');
   const siteContent = read('apps/web/src/lib/site-content.ts');
   const updates = read('content/docs/current/updates/index.mdx');
@@ -283,18 +283,23 @@ test('v1.8.0 GA is the stable identity on the 1.9 line', () => {
   const readme = read('README.md');
   const changelog = read('CHANGELOG.md');
 
-  assert.match(siteConfig, /stableVersion: "1\.8\.0"/u);
+  assert.match(siteConfig, /stableVersion: "1\.8\.1"/u);
   assert.match(siteConfig, new RegExp(`version: "${escapeRegExp(RC_VERSION)}"`, 'u'));
   assert.match(
     siteContent,
-    /version: "v1\.8\.0",[\s\S]{0,500}?status: "released",[\s\S]{0,100}?border-emerald-500/u,
+    /version: "v1\.8\.1",[\s\S]{0,500}?status: "released",[\s\S]{0,100}?border-emerald-500/u,
   );
+  assert.ok(updates.includes('## v1.8.1 Highlights - December 14, 2026'));
   assert.ok(updates.includes('## v1.8.0 Highlights - December 7, 2026'));
   assert.ok(updates.includes('GHSA-37g9-w4hg-h9qr'));
   assert.ok(updates.includes('`DD_EXPERIMENTAL_PORTWING=false`'));
-  assert.ok(quickstart.includes('| `1.8.0` | Immutable exact GA release'));
-  assert.ok(readme.includes('**Stable release: [v1.8.0]'));
+  assert.ok(quickstart.includes('| `1.8.1` | Immutable exact GA release'));
+  assert.ok(readme.includes('**Stable release: [v1.8.1]'));
+  assert.ok(changelog.includes('## [1.8.1] - 2026-12-14'));
   assert.ok(changelog.includes('## [1.8.0] - 2026-12-07'));
+  assert.ok(
+    changelog.includes('[1.8.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0...v1.8.1'),
+  );
   assert.ok(
     changelog.includes('[1.8.0]: https://github.com/CodesWhat/drydock/compare/v1.7.0...v1.8.0'),
   );
@@ -467,7 +472,7 @@ test('current and archived registry and trigger examples remain operational', ()
     assert.doesNotMatch(logApi, /"component": "(?:registry:hub|api:websocket)"/u);
     assert.match(
       triggers,
-      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.9\.0-rc\.12|:v1\.5\.2)?$/mu,
+      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.9\.0-rc\.13|:v1\.5\.2)?$/mu,
     );
     assert.doesNotMatch(triggers, /^ {2}\.\.\.$/mu);
   }
@@ -711,13 +716,17 @@ test('security policy distinguishes stable and prerelease support', () => {
   const security = read('SECURITY.md');
 
   assert.ok(
-    security.includes('| Latest stable release (v1.8.0, GA 2026-12-07) | :white_check_mark: |'),
+    security.includes('| Latest stable release (v1.8.1, GA 2026-12-14) | :white_check_mark: |'),
   );
+  assert.ok(!security.includes('v1.7.1, GA 2026-11-11'));
   assert.ok(
-    security.includes('| Previous stable release (v1.7.1, GA 2026-11-11) | :white_check_mark: |'),
+    security.includes(
+      'Support for the v1.7 line ended with v1.8.2. Upgrade to v1.8.2 or later for its fixes.',
+    ),
   );
   assert.match(security, /Latest stable release/u);
-  assert.match(security, /Latest v1\.8 release candidate/u);
+  assert.match(security, /Latest v1\.9 release candidate/u);
+  assert.doesNotMatch(security, /v1\.8\.1-rc\.1/u);
   assert.match(security, /Older release candidates are not patched/u);
   assert.doesNotMatch(security, /\|\s*latest\s*\|/iu);
 });
@@ -838,12 +847,12 @@ function listDocFiles(directory) {
 
 test('findStrayRcPins flags only rc image tags that differ from the expected version', () => {
   const text = [
-    'image: codeswhat/drydock:1.9.0-rc.12',
+    'image: codeswhat/drydock:1.9.0-rc.13',
     'image: ghcr.io/codeswhat/drydock:1.9.0-rc.1',
     'host: drydock:3000',
     'image: codeswhat/drydock:1.5.2',
   ].join('\n');
-  assert.deepEqual(findStrayRcPins(text, '1.9.0-rc.12'), [{ line: 2, pin: 'drydock:1.9.0-rc.1' }]);
+  assert.deepEqual(findStrayRcPins(text, '1.9.0-rc.13'), [{ line: 2, pin: 'drydock:1.9.0-rc.1' }]);
   assert.equal(findStrayRcPins(text, '1.9.0').length, 2);
 });
 

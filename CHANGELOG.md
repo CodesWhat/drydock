@@ -8,6 +8,22 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.13] - 2026-12-14
+
+### Security
+
+- Registry lookups no longer fall back to a redirect cached from an earlier watch cycle when the container's image can't be inspected. Only a lookup label set on the container itself, or an imgset, can redirect them.
+
+### Changed
+
+- The mutation score no longer counts module-load mutants on shards that ignore them, and the summary ranks shards by their real survivors.
+- The mutation score no longer counts files outside the mutate globs that an old incremental baseline carried forward.
+
+### Fixed
+
+- Scheduled CI runs on main no longer cancel the push run a release depends on.
+- The weekly deep fuzz run no longer times out on the heavier property tests; the per-test timeout now scales with the run count. (#1951)
+
 ## [1.9.0-rc.12] - 2026-12-13
 
 ### Fixed
@@ -501,6 +517,27 @@ This candidate includes every rc.1 change. It adds image preloading for held upd
 ### Documentation
 
 - The getting started guide now says a fresh install starts in `manual` update mode and that action triggers default to `AUTO=oninclude`, so containers need a `dd.action.include` label before they auto-update. The combined example notes the socket proxy needs `POST=1` and `NETWORKS=1`, and the quickstart tells you to change the default `admin` / `password` after your first login.
+
+## [1.8.1] - 2026-12-14
+
+> [!WARNING]
+> **SQLite changes the on-disk store.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup imports existing JSON data into SQLite. Downgrading requires restoring the intended pre-upgrade JSON snapshot and any separate session file; changes made only in SQLite are not carried back. A fresh v1.8 installation has no pre-upgrade JSON snapshot. Start with a copy of your store and test containers.
+
+Promotes `1.8.1-rc.1` to GA unchanged: the same image, with no rebuild. This is a maintenance patch on the 1.8 line. It is 1.8.0 plus dependency security updates (the `ws` pre-auth DoS fix, `fast-xml-parser`, and the openssl and busybox base packages), with no code changes. Users already on `1.8.1-rc.1` receive no additional runtime changes.
+
+If you set `DD_EXPERIMENTAL_PORTWING=false` on 1.8.0 to avoid GHSA-37g9-w4hg-h9qr, you can remove it after upgrading, and Portwing edge agents can connect again.
+
+If you're running a `1.8.1-rc.1` pin, switch the tag to `1.8.1` (or `1.8`/`latest`) by hand. Drydock doesn't offer the GA tag as an update from an RC pin.
+
+### Security
+
+- Update `ws` to 8.23.1 in the app. 8.21.3 let an unauthenticated client crash the process through `/api/portwing/ws` (GHSA-37g9-w4hg-h9qr, high). No nested `ws` copy is left below 8.23.0, including the one under `mqtt`. The e2e lockfile moves from `ws` 8.22.1 to 8.23.1.
+- Update `fast-xml-parser` to 5.12.1 in the app and e2e (GHSA-7cfw-w2rf-f3jc), and patch-bump `minimatch`, `glob`, `cross-spawn`, `terser`, `vue-i18n` and `@intlify/*` in the app, UI and e2e lockfiles and `dompurify` in the website lockfile to clear the open OSV findings.
+
+### Fixed
+
+- Pin Alpine `openssl` to 3.5.10-r0. Alpine stopped serving 3.5.9-r1, so the image build failed on the `apk add` step.
+- Upgrade the image's `busybox`, `busybox-binsh` and `ssl_client` to the current Alpine build (CVE-2026-140044), which the image scan now requires.
 
 ## [1.8.1-rc.1] - 2026-12-06
 
@@ -4424,7 +4461,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.12...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.13...HEAD
+[1.9.0-rc.13]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.12...v1.9.0-rc.13
 [1.9.0-rc.12]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.11...v1.9.0-rc.12
 [1.9.0-rc.11]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.10...v1.9.0-rc.11
 [1.9.0-rc.10]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.9...v1.9.0-rc.10
@@ -4437,6 +4475,7 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 [1.9.0-rc.3]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.2...v1.9.0-rc.3
 [1.9.0-rc.2]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.1...v1.9.0-rc.2
 [1.9.0-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.15...v1.9.0-rc.1
+[1.8.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0...v1.8.1
 [1.8.1-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.18...v1.8.1-rc.1
 [1.8.0]: https://github.com/CodesWhat/drydock/compare/v1.7.0...v1.8.0
 [1.8.0-rc.18]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.17...v1.8.0-rc.18

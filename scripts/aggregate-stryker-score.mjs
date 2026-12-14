@@ -3,13 +3,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { isExcludedFromMutation } from './stryker-excluded-paths.mjs';
+
 function usage(message) {
   if (message) {
     console.error(message);
     console.error('');
   }
   console.error(
-    'Usage: node scripts/aggregate-stryker-score.mjs --input <dir> [--expected-count <n>] [--max-missing <n>] --summary-out <file> --score-out <file>',
+    'Usage: node scripts/aggregate-stryker-score.mjs --input <dir> [--expected-count <n>] [--max-missing <n>] [--ignore-static-shards <a,b>] --summary-out <file> --score-out <file>',
   );
   console.error('       node scripts/aggregate-stryker-score.mjs --summarize <summary.json>');
   process.exit(1);
@@ -30,6 +32,8 @@ function summarizeToMarkdown(summaryPath) {
     `- Undetected: ${totals.undetected}.`,
     `- Invalid: ${totals.invalid}.`,
     `- Ignored: ${totals.ignored}.`,
+    `- Static survivors excluded: ${totals.staticSurvivors ?? 0}.`,
+    `- Stale excluded (files outside the mutate globs): ${totals.staleExcluded ?? 0}.`,
   ];
   if (summary.isComplete === false && summary.missingReportCount > 0) {
     const detail =
@@ -40,7 +44,34 @@ function summarizeToMarkdown(summaryPath) {
   } else if (summary.mutationReportCount === 0) {
     lines.push('- Status: FAILED (no mutation reports found).');
   }
+  if ((summary.reports ?? []).length > 0) {
+    lines.push('', '#### Shards by non-static survivors', '', ...formatShardTable(summary.reports));
+  }
   console.log(lines.join('\n'));
+}
+
+function rankShards(reports) {
+  return [...reports].sort(
+    (left, right) =>
+      right.survived - left.survived ||
+      right.noCoverage - left.noCoverage ||
+      left.shard.localeCompare(right.shard),
+  );
+}
+
+function formatShardTable(reports) {
+  const rows = rankShards(reports).map((report) => [
+    report.shard,
+    `${report.mutationScore.toFixed(2)}%`,
+    String(report.survived),
+    String(report.staticSurvivors),
+    String(report.noCoverage),
+    String(report.staleExcluded ?? 0),
+  ]);
+  const header = ['shard', 'score', 'survived', 'static excluded', 'no coverage', 'stale excluded'];
+  return [header, ...rows].map(
+    (row, index) => `| ${row.join(' | ')} |${index === 0 ? '\n|---|---|---|---|---|---|' : ''}`,
+  );
 }
 
 function requireArgValue(argv, index, argName, usage) {
@@ -55,6 +86,12 @@ function setParsedArg(args, arg, value) {
   switch (arg) {
     case '--expected-count':
       args.expectedCount = Number.parseInt(value, 10);
+      return;
+    case '--ignore-static-shards':
+      args.ignoreStaticShards = value
+        .split(',')
+        .map((name) => name.trim())
+        .filter(Boolean);
       return;
     case '--input':
       args.input = value;
@@ -79,6 +116,7 @@ function setParsedArg(args, arg, value) {
 function parseArgs(argv) {
   const args = {
     expectedCount: null,
+    ignoreStaticShards: [],
     input: null,
     maxMissing: 0,
     scoreOut: null,
@@ -134,6 +172,8 @@ function createCounts() {
     noCoverage: 0,
     pending: 0,
     runtimeErrors: 0,
+    staleExcluded: 0,
+    staticSurvivors: 0,
     survived: 0,
     timeout: 0,
     total: 0,
@@ -206,11 +246,34 @@ function collectMutationReports(root) {
   return reports.sort((left, right) => left.localeCompare(right));
 }
 
-function summarizeCountsFromMutants(counts, file, reportPath) {
+// Stryker 9.6.1 still runs module-load mutants under --ignoreStatic and reports them
+// Survived even though tests cover them, so on those shards they are counted apart
+// from the score.
+function summarizeCountsFromMutants(counts, file, reportPath, ignoreStatic) {
   for (const mutant of file.mutants ?? []) {
     counts.total += 1;
+    if (ignoreStatic && mutant.static === true && mutant.status === 'Survived') {
+      counts.staticSurvivors += 1;
+      continue;
+    }
     addMutantStatus(counts, mutant.status, reportPath);
   }
+}
+
+// Artifacts are named mutation-report-<shard>-<runId>-<attempt>; fall back to the
+// report's parent directory for any other layout.
+function shardNameFor(reportPath) {
+  const dirName = path.basename(path.dirname(reportPath));
+  const match = /^mutation-report-(.+)-\d+-\d+$/.exec(dirName);
+  return match ? match[1] : dirName;
+}
+
+function readShardMeta(reportPath) {
+  const metaPath = path.join(path.dirname(reportPath), 'shard-meta.json');
+  if (!fs.existsSync(metaPath)) {
+    return {};
+  }
+  return JSON.parse(fs.readFileSync(metaPath, 'utf8'));
 }
 
 function buildReportSummary(raw, counts, reportPath) {
@@ -226,17 +289,26 @@ function buildReportSummary(raw, counts, reportPath) {
   };
 }
 
-function summarizeReport(reportPath) {
+function summarizeReport(reportPath, ignoreStaticShards) {
   const raw = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
   const counts = createCounts();
+  const shard = shardNameFor(reportPath);
+  const ignoreStatic =
+    readShardMeta(reportPath).ignoreStatic === true || ignoreStaticShards.includes(shard);
 
-  for (const file of Object.values(raw.files ?? {})) {
-    summarizeCountsFromMutants(counts, file, reportPath);
+  for (const [filePath, file] of Object.entries(raw.files ?? {})) {
+    // An old incremental baseline carries files forward that the mutate globs now
+    // exclude (test helpers); they are not part of the score.
+    if (isExcludedFromMutation(filePath)) {
+      counts.staleExcluded += (file.mutants ?? []).length;
+      continue;
+    }
+    summarizeCountsFromMutants(counts, file, reportPath, ignoreStatic);
   }
 
   finalizeCounts(counts);
 
-  return buildReportSummary(raw, counts, reportPath);
+  return { ...buildReportSummary(raw, counts, reportPath), shard, ignoreStatic };
 }
 
 function ensureDirectory(filePath) {
@@ -261,10 +333,16 @@ function main() {
 
   const totals = createCounts();
   const reports = mutationReports.map((reportPath) => {
-    const summary = summarizeReport(reportPath);
+    const summary = summarizeReport(reportPath, args.ignoreStaticShards);
     addCounts(totals, summary);
     return {
       file: summary.file,
+      shard: summary.shard,
+      ignoreStatic: summary.ignoreStatic,
+      survived: summary.survived,
+      noCoverage: summary.noCoverage,
+      staticSurvivors: summary.staticSurvivors,
+      staleExcluded: summary.staleExcluded,
       mutationScore: summary.mutationScore,
       mutationScoreBasedOnCoveredCode: summary.mutationScoreBasedOnCoveredCode,
       projectRoot: summary.projectRoot,
@@ -321,6 +399,11 @@ function main() {
   console.log(
     `Aggregated ${shardsLabel}. Mutation score ${totals.mutationScore.toFixed(2)} (${totals.detected}/${totals.valid}).`,
   );
+  console.log(`Static survivors excluded: ${totals.staticSurvivors}.`);
+  console.log(`Stale excluded (files outside the mutate globs): ${totals.staleExcluded}.`);
+  if (reports.length > 0) {
+    console.log(formatShardTable(reports).join('\n'));
+  }
 
   if (mutationReports.length === 0) {
     throw new Error(`No mutation.json files found under ${inputPath}`);

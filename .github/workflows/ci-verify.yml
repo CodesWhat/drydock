@@ -46,7 +46,9 @@ concurrency:
   # still cancel its obsolete run. The bare head branch name is not unique
   # across forks, and two unrelated PRs (or a PR and a trusted branch run)
   # sharing it would cancel each other's required checks.
-  group: ci-verify-${{ github.workflow }}-${{ github.ref }}
+  # Scheduled runs get their own group. They run on main's ref, so without the
+  # suffix a weekly run cancelled the push run that release-cut.yml waits on.
+  group: ci-verify-${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'schedule' && '-schedule' || '' }}
   cancel-in-progress: true
 
 permissions: {}

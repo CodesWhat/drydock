@@ -56,6 +56,26 @@ export function resolveFuzzProfile(
   return { numRuns, seed: seed ?? makeSeed(), warnings };
 }
 
+const DEFAULT_TEST_TIMEOUT_MS = 5_000;
+const FAST_CHECK_DEFAULT_NUM_RUNS = 100;
+const MAX_TEST_TIMEOUT_MS = 10 * 60 * 1_000;
+
+/**
+ * Vitest's per-test timeout for a fuzz file. A property runs numRuns cases
+ * inside one test, so the 5s default that fits fast-check's 100 runs times out
+ * under the deep profile. Scales linearly with the run count, capped at 10
+ * minutes.
+ */
+export function fuzzTestTimeoutMs(numRuns: number | undefined): number {
+  if (numRuns === undefined || numRuns <= FAST_CHECK_DEFAULT_NUM_RUNS) {
+    return DEFAULT_TEST_TIMEOUT_MS;
+  }
+  return Math.min(
+    MAX_TEST_TIMEOUT_MS,
+    Math.ceil((DEFAULT_TEST_TIMEOUT_MS * numRuns) / FAST_CHECK_DEFAULT_NUM_RUNS),
+  );
+}
+
 export function formatFuzzProfile(profile: FuzzProfile): string {
   return `fuzz profile: numRuns=${profile.numRuns ?? 'default'} seed=${profile.seed}`;
 }
