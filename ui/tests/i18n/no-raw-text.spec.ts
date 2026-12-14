@@ -31,7 +31,7 @@
  */
 
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { baseParse, NodeTypes } from '@vue/compiler-core';
 import { parse } from '@vue/compiler-sfc';
@@ -45,8 +45,17 @@ const PROSE = /\p{L}{2,}/u;
 // Tags whose text content is legitimately non-translated (code samples, keycaps)
 const CODEISH_TAGS = new Set(['code', 'pre', 'kbd']);
 
-// Static attributes that are user-facing and must be translated
-const USER_FACING_ATTRS = new Set(['title', 'placeholder', 'alt', 'aria-label', 'label']);
+// Attribute / prop names whose value is shown to the user. Used for static attributes (scan 1)
+// and for the expression result of bound ones (scan 2), so `description="..."` and
+// `:description="..."` are held to the same rule.
+const USER_FACING_ATTR =
+  /^(title|placeholder|alt|aria-(label|description|placeholder|roledescription|valuetext)|label|tooltip|message|description|caption|text|header|heading|subtitle|hint|summary|detail|body|empty-(?!class$|style$).+|.+-(label|title|text|message|description|placeholder|caption|hint))$/;
+
+// Directories under src/ that no scan walks, with the reason. Everything else is scanned, so a
+// new view or component is covered the moment it exists.
+const SKIPPED_DIRS = new Map<string, string>([
+  ['locales', 'translation catalogs: the source of the strings, not code that renders them'],
+]);
 
 // Legitimate non-prose static text — each entry justified in a comment
 const ALLOWED_TEXT = new Set([
@@ -66,19 +75,6 @@ interface Violation {
   file: string;
   line: number;
   text: string;
-}
-
-function collectVueFiles(dir: string): string[] {
-  const results: string[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const fullPath = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...collectVueFiles(fullPath));
-    } else if (entry.isFile() && entry.name.endsWith('.vue')) {
-      results.push(fullPath);
-    }
-  }
-  return results;
 }
 
 function countNewlines(str: string, end: number): number {
@@ -109,7 +105,7 @@ function walkAst(
     for (const prop of (node.props as any[]) ?? []) {
       if (
         prop.type === NodeTypes.ATTRIBUTE &&
-        USER_FACING_ATTRS.has(prop.name as string) &&
+        USER_FACING_ATTR.test(prop.name as string) &&
         prop.value
       ) {
         const v = (prop.value.content as string).trim();
@@ -141,7 +137,7 @@ function walkAst(
 
 describe('no-raw-text', () => {
   test('no untranslated raw text in .vue templates', () => {
-    const vueFiles = collectVueFiles(srcDir);
+    const vueFiles = collectFiles(srcDir, /\.vue$/);
     const violations: Violation[] = [];
 
     for (const filePath of vueFiles) {
@@ -206,8 +202,7 @@ const SINK_PROPS = new Set([
 ]);
 
 // Bound attribute / prop names whose expression result is shown to the user.
-const SINK_BIND =
-  /^(title|placeholder|alt|aria-(label|description|placeholder|roledescription|valuetext)|label|tooltip|message|description|caption|text|header|heading|subtitle|hint|summary|detail|body|empty-.+|.+-(label|title|text|message|description|placeholder|caption|hint))$/;
+const SINK_BIND = USER_FACING_ATTR;
 
 // Literal -> reason. Matches anywhere in scans 2 and 3.
 const ALLOWED_LITERALS = new Map<string, string>([
@@ -303,6 +298,16 @@ const ALLOWED_IN_FILE = new Map<string, string>([
     'services/totp-factor.ts',
     ['Two-factor request failed ('],
     'TotpRequestError message is never rendered; the composable maps the status to a translated error kind',
+  ),
+  ...inFile(
+    'components/KeyboardShortcutsOverlay.vue',
+    ['Esc'],
+    'keycap legend rendered inside <kbd>; key names are not translated',
+  ),
+  ...inFile(
+    'views/security/securityViewUtils.ts',
+    ['Severity', 'Package', 'Version', 'Fixed In', 'Title', 'Target'],
+    'CSV export column headers: a file format that must read the same in every locale',
   ),
   ...inFile(
     'views/images/imagesViewHelpers.ts',
@@ -432,6 +437,7 @@ function flowsToSink(node: ts.Node, rootIsSink: boolean, rootNode?: ts.Node): St
       return SINK_FALLBACK_ARGS.get(name) === idx ? 'strong' : false;
     } else if (
       ts.isReturnStatement(parent) ||
+      ts.isArrayLiteralExpression(parent) ||
       (ts.isVariableDeclaration(parent) && parent.initializer === cur) ||
       (ts.isArrowFunction(parent) && parent.body === cur)
     ) {
@@ -503,7 +509,7 @@ function collectFiles(dir: string, exts: RegExp): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const fullPath = join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (fullPath === join(srcDir, 'locales')) continue;
+      if (dirname(fullPath) === srcDir && SKIPPED_DIRS.has(entry.name)) continue;
       results.push(...collectFiles(fullPath, exts));
     } else if (entry.isFile() && exts.test(entry.name) && !/\.d\.ts$/.test(entry.name)) {
       results.push(fullPath);
@@ -624,6 +630,71 @@ describe('no-raw-text: scanner self-check', () => {
     expect(
       scanTpl(`<i v-tooltip="ok ? 'Tip text' : undefined" @click="addToast('Done now')" />`),
     ).toEqual(['[template] Tip text', '[template] Done now']);
+  });
+
+  test('flags prose in array elements, not class lists or identifiers', () => {
+    expect(scan("const rows = ['Daily', 'Weekly'];")).toEqual([
+      '[script] Daily',
+      '[script] Weekly',
+    ]);
+    expect(scan("const keys = ['Esc'];")).toEqual(['[script] Esc']);
+    expect(scan("const c = ['flex-col gap-2', 'id', 'a1'];")).toEqual([]);
+    expect(scan("const l = [t('k'), x ? t('a') : t('b')];")).toEqual([]);
+  });
+
+  test('flags prose in any user-facing static attribute, not just the original five', () => {
+    const scanStatic = (tpl: string): string[] => {
+      const out: Violation[] = [];
+      for (const child of baseParse(tpl).children)
+        walkAst(child, tpl, 0, 'fixture.vue', out, false);
+      return out.map((v) => v.text);
+    };
+    expect(
+      scanStatic(
+        '<X description="Some words" empty-text="Nothing yet" aria-description="Read me" tooltip="Hover words" />',
+      ),
+    ).toEqual([
+      '[description] Some words',
+      '[empty-text] Nothing yet',
+      '[aria-description] Read me',
+      '[tooltip] Hover words',
+    ]);
+    expect(
+      scanStatic(
+        '<X empty-class="px-3 py-4" panel-class="flex flex-col" data-id="foo bar" aria-haspopup="listbox" />',
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('no-raw-text: scan coverage', () => {
+  // Independent of collectFiles(): walks src/ in one pass and lists every source file.
+  const everySource = (readdirSync(srcDir, { recursive: true }) as string[]).filter(
+    (p) => /\.(vue|ts)$/.test(p) && !/\.d\.ts$/.test(p),
+  );
+  const scanned = new Set(
+    collectFiles(srcDir, /\.(vue|ts)$/).map((f) => relative(srcDir, f).split(sep).join('/')),
+  );
+
+  test('every .vue and .ts file under src is scanned, apart from the documented skips', () => {
+    const missed = everySource
+      .map((p) => p.split(sep).join('/'))
+      .filter((p) => !SKIPPED_DIRS.has(p.split('/')[0]))
+      .filter((p) => !scanned.has(p));
+    expect(missed, `Source files no scan visits:\n${missed.join('\n')}`).toEqual([]);
+  });
+
+  test('every view, layout and component is in the scan', () => {
+    const viewLike = everySource
+      .map((p) => p.split(sep).join('/'))
+      .filter((p) => /^(views|layouts|components)\/.+\.vue$/.test(p));
+    expect(viewLike.length).toBeGreaterThan(80);
+    expect(viewLike.filter((p) => !scanned.has(p))).toEqual([]);
+    expect(scanned.has('App.vue')).toBe(true);
+  });
+
+  test('only locales/ is skipped', () => {
+    expect([...SKIPPED_DIRS.keys()]).toEqual(['locales']);
   });
 });
 

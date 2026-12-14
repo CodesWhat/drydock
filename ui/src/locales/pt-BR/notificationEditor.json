@@ -16,6 +16,26 @@
       "securitydigesttitle": "Título do resumo de segurança",
       "securitydigestbody": "Corpo do resumo de segurança"
     },
+    "thresholds": {
+      "all": "Todas as atualizações",
+      "major": "Major ou inferior",
+      "minor": "Minor ou inferior",
+      "patch": "Patch ou inferior",
+      "majorOnly": "Somente major",
+      "minorOnly": "Somente minor",
+      "digest": "Somente mudanças de digest",
+      "majorNoDigest": "Major ou inferior, sem digest",
+      "minorNoDigest": "Minor ou inferior, sem digest",
+      "patchNoDigest": "Patch ou inferior, sem digest",
+      "majorOnlyNoDigest": "Somente major, sem digest",
+      "minorOnlyNoDigest": "Somente minor, sem digest"
+    },
+    "modes": {
+      "simple": "Simples (uma por atualização)",
+      "batch": "Lote (uma lista)",
+      "digest": "Resumo (agendado)",
+      "batchDigest": "Lote e resumo"
+    },
     "templateHelp": "Remover um modelo restaura os padrões integrados durante a renderização. Os modelos não podem ficar vazios. Editar um modelo não altera o modo de entrega de segurança.",
     "templateUnavailable": "Este servidor não fornece este campo de modelo.",
     "templateEmpty": "Os modelos não podem ficar vazios. Insira texto ou remova explicitamente o valor do arquivo.",

@@ -16,6 +16,26 @@
       "securitydigesttitle": "Güvenlik özeti başlığı",
       "securitydigestbody": "Güvenlik özeti gövdesi"
     },
+    "thresholds": {
+      "all": "Tüm güncellemeler",
+      "major": "Major ve altı",
+      "minor": "Minor ve altı",
+      "patch": "Patch ve altı",
+      "majorOnly": "Yalnızca major",
+      "minorOnly": "Yalnızca minor",
+      "digest": "Yalnızca digest değişiklikleri",
+      "majorNoDigest": "Major ve altı, digest hariç",
+      "minorNoDigest": "Minor ve altı, digest hariç",
+      "patchNoDigest": "Patch ve altı, digest hariç",
+      "majorOnlyNoDigest": "Yalnızca major, digest hariç",
+      "minorOnlyNoDigest": "Yalnızca minor, digest hariç"
+    },
+    "modes": {
+      "simple": "Basit (güncelleme başına bir)",
+      "batch": "Toplu (tek liste)",
+      "digest": "Özet (zamanlanmış)",
+      "batchDigest": "Toplu ve özet"
+    },
     "templateHelp": "Şablonu kaldırmak, oluşturma sırasında yerleşik varsayılanları geri yükler. Şablonlar boş olamaz. Şablonu düzenlemek güvenlik teslimat modunu değiştirmez.",
     "templateUnavailable": "Bu sunucu bu şablon alanını sağlamıyor.",
     "templateEmpty": "Şablonlar boş olamaz. Metin girin veya dosya değerini açıkça kaldırın.",

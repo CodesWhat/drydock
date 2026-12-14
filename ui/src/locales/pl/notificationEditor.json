@@ -16,6 +16,26 @@
       "securitydigesttitle": "Tytuł podsumowania bezpieczeństwa",
       "securitydigestbody": "Treść podsumowania bezpieczeństwa"
     },
+    "thresholds": {
+      "all": "Wszystkie aktualizacje",
+      "major": "Major lub niższa",
+      "minor": "Minor lub niższa",
+      "patch": "Patch lub niższa",
+      "majorOnly": "Tylko major",
+      "minorOnly": "Tylko minor",
+      "digest": "Tylko zmiany digestu",
+      "majorNoDigest": "Major lub niższa, bez digestu",
+      "minorNoDigest": "Minor lub niższa, bez digestu",
+      "patchNoDigest": "Patch lub niższa, bez digestu",
+      "majorOnlyNoDigest": "Tylko major, bez digestu",
+      "minorOnlyNoDigest": "Tylko minor, bez digestu"
+    },
+    "modes": {
+      "simple": "Prosty (jedno na aktualizację)",
+      "batch": "Zbiorczy (jedna lista)",
+      "digest": "Podsumowanie (według harmonogramu)",
+      "batchDigest": "Zbiorczy i podsumowanie"
+    },
     "templateHelp": "Usunięcie szablonu przywraca wbudowane wartości domyślne podczas renderowania. Szablony nie mogą być puste. Edycja szablonu nie zmienia trybu dostarczania powiadomień bezpieczeństwa.",
     "templateUnavailable": "Ten serwer nie udostępnia tego pola szablonu.",
     "templateEmpty": "Szablony nie mogą być puste. Wpisz tekst lub jawnie usuń wartość z pliku.",

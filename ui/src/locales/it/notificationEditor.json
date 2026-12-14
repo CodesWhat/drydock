@@ -16,6 +16,26 @@
       "securitydigesttitle": "Titolo del riepilogo di sicurezza",
       "securitydigestbody": "Corpo del riepilogo di sicurezza"
     },
+    "thresholds": {
+      "all": "Tutti gli aggiornamenti",
+      "major": "Major o inferiore",
+      "minor": "Minor o inferiore",
+      "patch": "Patch o inferiore",
+      "majorOnly": "Solo major",
+      "minorOnly": "Solo minor",
+      "digest": "Solo modifiche del digest",
+      "majorNoDigest": "Major o inferiore, senza digest",
+      "minorNoDigest": "Minor o inferiore, senza digest",
+      "patchNoDigest": "Patch o inferiore, senza digest",
+      "majorOnlyNoDigest": "Solo major, senza digest",
+      "minorOnlyNoDigest": "Solo minor, senza digest"
+    },
+    "modes": {
+      "simple": "Semplice (una per aggiornamento)",
+      "batch": "Batch (un unico elenco)",
+      "digest": "Riepilogo (pianificato)",
+      "batchDigest": "Batch e riepilogo"
+    },
     "templateHelp": "La rimozione di un modello ripristina i valori predefiniti durante il rendering. I modelli non possono essere vuoti. Modificare un modello non cambia la modalità di consegna di sicurezza.",
     "templateUnavailable": "Questo server non fornisce questo campo del modello.",
     "templateEmpty": "I modelli non possono essere vuoti. Inserisci del testo o rimuovi esplicitamente il valore dal file.",
