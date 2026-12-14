@@ -734,7 +734,7 @@ jobs:
           GOTOOLCHAIN: local
         run: ./scripts/qlty-check-gate.sh all
 
-      - name: Qlty smells report (advisory)
+      - name: Qlty smells (baseline ratchet, enforced)
         run: |
           mkdir -p artifacts/qlty
           node scripts/qlty-smells-gate.mjs \
