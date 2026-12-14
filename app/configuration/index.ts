@@ -916,7 +916,6 @@ export function getServerConfiguration() {
 
   // Validate Configuration
   const configurationToValidate = configurationSchema.validate(configurationFromEnv, {
-    allowUnknown: true,
     stripUnknown: true,
   });
   if (configurationToValidate.error) {
@@ -1334,7 +1333,6 @@ export function getCosignTrustPolicyConfiguration(): CosignTrustPolicyConfigurat
     ...cosignTrustPolicySchemaKeys,
   });
   const configurationToValidate = configurationSchema.validate(configurationFromEnv, {
-    allowUnknown: true,
     stripUnknown: true,
   });
   if (configurationToValidate.error) {
@@ -1511,7 +1509,6 @@ export function getSecurityConfiguration() {
   });
 
   const configurationToValidate = configurationSchema.validate(configurationFromEnv, {
-    allowUnknown: true,
     stripUnknown: true,
   });
   if (configurationToValidate.error) {
