@@ -96,6 +96,49 @@ The same message is reported once per distinct file content, not on every check.
 
 If the file is bad when Drydock starts, the watcher starts with an empty list and picks the file up as soon as it validates.
 
+## Editing the list from the UI {#editing-the-list-from-the-ui}
+
+An administrator can add, change and remove entries without opening the file. Go to **Watchers**, select the `file` watcher, and choose **Manage images** in the **Images** section of its detail panel. The panel only appears for a `file` watcher that runs on the controller, not for one on an agent. Other roles can't load or save the list.
+
+The panel loads the list when you open it, shows the file's path, and lets you add an image, edit an entry (image, name and labels) or remove one. Removing asks for confirmation first. There is no autosave: each add, edit or remove is its own save.
+
+- **Comments and untouched entries are kept.** A save changes only the entries you touched, so comments and formatting on the rest of the file stay as written. When you edit an entry, the comments on its unchanged keys stay too. Removing an entry removes it from the file.
+- **Edits apply right away.** A save writes the file and the watcher re-reads it straight away, without waiting for the file change to be noticed. If the file was written but the watcher didn't reload it cleanly, the panel says so. Check the file and the logs, because Drydock keeps the last good list.
+- **Changes are validated first.** The edit goes through the same checks as the file does at load time (digest references, duplicate names, unknown labels). If the result would be invalid, nothing is saved and the panel names the entry.
+- **A stale list isn't overwritten.** If the file changed after you loaded it, whether from an editor, a deploy or another admin, the save is refused with "The image list changed since you loaded it, so nothing was saved." Choose **Discard changes and reload** to see the current list, then make the change again.
+
+### When the list is read-only
+
+Drydock needs to replace the file, so the file and its directory both have to be writable from inside the container. When they aren't, the panel still shows the list but turns off Add, Edit and Remove, and says why. The example at the top of this page mounts the config directory as `./config:/config:ro`, which makes the list read-only in the UI. Drop `:ro` to edit:
+
+```yaml
+    volumes:
+      - ./config:/config
+```
+
+The panel also reports a list file that doesn't exist yet (create it outside Drydock first), one that is invalid (fix the entries it names in the file) and one that is larger than 1 MiB.
+
+### Mount the directory, not the file
+
+A save writes a temporary file next to the list and renames it over the list. That can't work when the list is bind-mounted as a single file, because the mount point can't be replaced. The panel reports that the file "is in use and cannot be replaced" (`file-not-replaceable`). Mount the directory that holds the list instead:
+
+```yaml
+    volumes:
+      # Not ./config/images.yml:/config/images.yml
+      - ./config:/config
+```
+
+### API
+
+The panel uses two routes, both under `/api/v1/config`. The full list of config routes is in [the configuration file page](/docs/configuration/config-file#api).
+
+| Route | Scope | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/config/editor/watchers/{name}/images` | `SESSION_ONLY` (admin) | The list as entries, its path, a revision, and whether it is writable and why not |
+| `PATCH /api/v1/config/editor/watchers/{name}/images` | `admin` | Revision-checked `add`, `set` and `remove` changes (up to 32 per request) |
+
+A stale revision returns `409`, a request that fails validation returns `400`, and an unknown watcher name returns `404`. A successful save reports `saved` and `applied`, and lists the images that were added, changed and removed.
+
 ## What is not covered
 
 A locally built image that was never pushed has no registry to ask, so there is nothing to compare. Watching other local tags of the same image name is not part of this provider.

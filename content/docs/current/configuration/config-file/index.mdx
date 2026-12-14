@@ -198,6 +198,8 @@ Every route below is under `/api/v1/config`, mounted after authentication.
 | `GET /api/v1/config/:section` | `SESSION_ONLY` | One section of the same response |
 | `GET /api/v1/config/editor/watchers` | `SESSION_ONLY` | Source-aware snapshot for the [watcher schedule editor](/docs/configuration/watchers#edit-a-watcher-schedule-in-the-ui) |
 | `PATCH /api/v1/config/editor/watchers` | `admin` | Revision-checked changes to the four editable watcher fields |
+| `GET /api/v1/config/editor/watchers/:name/images` | `SESSION_ONLY` | Snapshot of the YAML list behind a [`file` watcher](/docs/configuration/watchers/file#editing-the-list-from-the-ui) |
+| `PATCH /api/v1/config/editor/watchers/:name/images` | `admin` | Revision-checked `add`, `set` and `remove` changes to that list |
 | `GET /api/v1/config/editor/triggers` | `SESSION_ONLY` | Snapshot for [notification policy and security digest templates](/docs/configuration/triggers#edit-notification-delivery-policy-in-the-ui) |
 | `PATCH /api/v1/config/editor/triggers` | `admin` | Revision-checked notification policy and supported template changes |
 | `GET /api/v1/config/editor/actions` | `SESSION_ONLY` | Snapshot for the [three-field action policy editor](/docs/configuration/triggers#edit-action-policy-in-the-ui) |
