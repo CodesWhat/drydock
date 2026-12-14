@@ -39,6 +39,11 @@ export type SessionIdentity =
       readonly role?: Role;
       /** The authenticator that minted the session; absent on one minted before it was recorded. */
       readonly providerId?: string;
+      /**
+       * The linked (issuer, subject) identity the login resolved to. Absent on a
+       * session minted before identities existed, which falls back to its username.
+       */
+      readonly identityId?: string;
     }
   | ({ readonly type: 'local' } & LocalIdentityFields);
 
@@ -62,6 +67,8 @@ interface OidcPrincipal extends HumanPrincipalBase {
   readonly kind: 'oidc';
   /** The authenticator that signed the user in, recorded when it becomes a session. */
   readonly providerId?: string;
+  /** The linked (issuer, subject) identity this login or token resolved to. */
+  readonly identityId?: string;
 }
 
 /**

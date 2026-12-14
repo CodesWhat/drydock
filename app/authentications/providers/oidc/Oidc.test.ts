@@ -5362,6 +5362,110 @@ describe('identity linking (OIDC-SUBJECT-KEY)', () => {
     expect(mockLinkOidcIdentity).not.toHaveBeenCalled();
   });
 
+  test('the session records the identity the login linked', async () => {
+    mockLinkOidcIdentity.mockReturnValue({ id: 'identity-1' });
+
+    const { req, res, session } = await runLogin({}, { email: 'user@example.com' });
+
+    expect(res.redirect).toHaveBeenCalled();
+    expect(req.principal).toMatchObject({
+      kind: 'oidc',
+      username: 'user@example.com',
+      identityId: 'identity-1',
+    });
+    expect(JSON.parse(session.passport.user)).toMatchObject({
+      kind: 'oidc',
+      username: 'user@example.com',
+      identityId: 'identity-1',
+    });
+  });
+
+  test('the concurrent session limit counts the linked identity, not the username', async () => {
+    mockLinkOidcIdentity.mockReturnValue({ id: 'identity-1' });
+    const serverConfigurationSpy = vi.spyOn(configuration, 'getServerConfiguration');
+    serverConfigurationSpy.mockReturnValue({
+      session: { maxconcurrentsessions: 2 },
+    } as ReturnType<typeof configuration.getServerConfiguration>);
+    const stored = (username: string, identityId: string | undefined, expires: string) => ({
+      passport: {
+        user: JSON.stringify({
+          v: 2,
+          kind: 'oidc',
+          username,
+          providerId: 'oidc.default',
+          ...(identityId === undefined ? {} : { identityId }),
+        }),
+      },
+      cookie: { expires },
+    });
+    try {
+      oidc.configuration = { ...configurationValid };
+      openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({
+        access_token: 'access-token',
+        claims: () => ({ sub: 'sub-1' }),
+      });
+      openidClientMock.fetchUserInfo = vi
+        .fn()
+        .mockResolvedValue({ sub: 'sub-1', email: 'user@example.com' });
+      const session: any = createSessionWithPending({ 'valid-state': createPendingCheck() });
+      session.regenerate = vi.fn((done) => done());
+      const req: any = createCallbackReq(
+        '/auth/oidc/default/cb?code=abc&state=valid-state',
+        session,
+      );
+      req.sessionID = 'sid-new';
+      req.sessionStore = {
+        all: vi.fn((done) =>
+          done(null, {
+            // The same identity under its former name, and a second one.
+            'same-oldest': stored('old-name@example.com', 'identity-1', '2026-01-01T00:00:00.000Z'),
+            'same-newer': stored('user@example.com', 'identity-1', '2026-01-02T00:00:00.000Z'),
+            // A different subject that holds the same name now.
+            'namesake-session': stored(
+              'user@example.com',
+              'identity-2',
+              '2026-01-03T00:00:00.000Z',
+            ),
+          }),
+        ),
+        get: vi.fn((_sid, done) => done(null, { passport: { user: '{"username":"x"}' } })),
+        destroy: vi.fn((_sid, done) => done()),
+      };
+
+      await oidc.callback(req, createRes());
+
+      expect(req.principal.identityId).toBe('identity-1');
+      expect(req.sessionStore.destroy).toHaveBeenCalledTimes(1);
+      expect(req.sessionStore.destroy).toHaveBeenCalledWith('same-oldest', expect.any(Function));
+    } finally {
+      serverConfigurationSpy.mockRestore();
+    }
+  });
+
+  test('a bearer principal carries the identity its token linked', async () => {
+    mockLinkOidcIdentity.mockReturnValue({ id: 'identity-9' });
+    oidc.configuration = { ...configurationValid, bearer: true };
+    vi.spyOn(oidc, 'verifyBearerAccessToken').mockResolvedValue({ subject: 'sub-9' } as never);
+    openidClientMock.fetchUserInfo = vi
+      .fn()
+      .mockResolvedValue({ sub: 'sub-9', email: 'bearer@example.com' });
+
+    await expect(
+      oidc.authenticateBearer({ headers: { authorization: 'Bearer abcdef' } }),
+    ).resolves.toEqual({ kind: 'oidc', username: 'bearer@example.com', identityId: 'identity-9' });
+  });
+
+  test('a user the store could not link carries no identity id', async () => {
+    mockLinkOidcIdentity.mockReturnValue(undefined);
+    openidClientMock.fetchUserInfo = vi
+      .fn()
+      .mockResolvedValue({ sub: 'sub-1', email: 'user@example.com' });
+
+    const user = await oidc.getUserFromAccessToken('token', 'sub-1');
+
+    expect(Object.hasOwn(user, 'identityId')).toBe(false);
+  });
+
   test('a store failure while linking fails the login instead of falling back to the username', async () => {
     mockLinkOidcIdentity.mockImplementation(() => {
       throw new Error('database is locked');

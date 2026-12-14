@@ -257,6 +257,37 @@ describe('session-principal', () => {
       });
     });
 
+    test('persists the linked identity of an OIDC principal and restores it', () => {
+      const session: Record<string, unknown> = {};
+      const req = createRequest(session);
+
+      writeSessionPrincipal(req, {
+        kind: 'oidc',
+        username: 'admin',
+        providerId: 'oidc.partner',
+        identityId: 'id-1',
+      });
+
+      expect(session[SESSION_USER_KEY]).toEqual({
+        user: '{"v":2,"kind":"oidc","username":"admin","providerId":"oidc.partner","identityId":"id-1"}',
+      });
+      expect(readSessionPrincipal(req)).toEqual({
+        kind: 'session',
+        username: 'admin',
+        identity: { type: 'oidc', providerId: 'oidc.partner', identityId: 'id-1' },
+      });
+    });
+
+    test('keeps the identity id when a restored OIDC session is written back', () => {
+      const user = '{"v":2,"kind":"oidc","username":"admin","identityId":"id-1"}';
+      const container = { user };
+      const req = createRequest({ [SESSION_USER_KEY]: container });
+
+      writeSessionPrincipal(req, readSessionPrincipal(req) as never);
+
+      expect(container.user).toBe(user);
+    });
+
     test('persists the mapped role of an OIDC principal', () => {
       const session: Record<string, unknown> = {};
 
@@ -373,6 +404,32 @@ describe('session-principal', () => {
 
       expect(req.principal).toEqual({ kind: 'session', username: 'admin' });
       expect(next).toHaveBeenCalledWith();
+    });
+
+    test('publishes the session identity on a request that has headers but no credential', () => {
+      const req = {
+        ...createRequest({ [SESSION_USER_KEY]: { user: V2_OIDC } }),
+        headers: {},
+      } as AuthRequest;
+
+      restoreSessionPrincipal(req as never, {} as never, vi.fn());
+
+      expect(req.principal).toEqual({
+        kind: 'session',
+        username: 'admin',
+        identity: { type: 'oidc' },
+      });
+    });
+
+    test('leaves a request that presents its own credential to the authenticator chain', () => {
+      const req = {
+        ...createRequest({ [SESSION_USER_KEY]: { user: V2_OIDC } }),
+        headers: { authorization: 'Bearer abc' },
+      } as AuthRequest;
+
+      restoreSessionPrincipal(req as never, {} as never, vi.fn());
+
+      expect(req.principal).toBeUndefined();
     });
 
     test('leaves the request unauthenticated when there is no stored identity', () => {

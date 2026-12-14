@@ -189,6 +189,88 @@ describe('preferences through the OIDC identity', () => {
   });
 });
 
+describe('preferences by the identity id on the session or token', () => {
+  const sessionOf = (username: string, identityId?: string) => ({
+    kind: 'session',
+    username,
+    identity: {
+      type: 'oidc',
+      providerId: 'oidc.default',
+      ...(identityId === undefined ? {} : { identityId }),
+    },
+  });
+
+  it('resolves a session by its identity id', () => {
+    seedLegacy('alice@example.com', 'dark');
+    const identity = link('sub-a', 'alice@example.com');
+
+    const res = get(sessionOf('alice@example.com', identity.id));
+
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ preferences: { theme: 'dark' }, revision: 4 }),
+    );
+  });
+
+  it('resolves a bearer principal by its identity id', () => {
+    seedLegacy('alice@example.com', 'dark');
+    const identity = link('sub-a', 'alice@example.com');
+
+    const res = get({ kind: 'oidc', username: 'alice@example.com', identityId: identity.id });
+
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ preferences: { theme: 'dark' } }),
+    );
+  });
+
+  it('keeps a session on its own identity after the name was reassigned to another subject', () => {
+    seedLegacy('alice@example.com', 'dark');
+    const original = link('sub-a', 'alice@example.com');
+    const namesake = link('sub-b', 'alice@example.com');
+    uiPreferences.replacePreferences(oidcIdentity.preferencesKeyFor(namesake), 11, {
+      theme: 'namesake',
+    });
+    // The old subject's session still names alice@example.com, but the name now
+    // belongs to sub-b. Resolving by name would hand it sub-b's document.
+    expect(oidcIdentity.findOidcIdentityByUsername('alice@example.com')?.id).toBe(namesake.id);
+
+    const read = get(sessionOf('alice@example.com', original.id));
+    expect(read.json).toHaveBeenCalledWith(
+      expect.objectContaining({ username: 'alice@example.com', preferences: { theme: 'dark' } }),
+    );
+
+    patch(sessionOf('alice@example.com', original.id), { theme: 'still-mine' });
+    expect(
+      uiPreferences.getPreferences(oidcIdentity.preferencesKeyFor(original))?.preferences,
+    ).toEqual({ theme: 'still-mine' });
+    expect(
+      uiPreferences.getPreferences(oidcIdentity.preferencesKeyFor(namesake))?.preferences,
+    ).toEqual({ theme: 'namesake' });
+  });
+
+  it('keeps a session on its identity through a rename its token has not seen yet', () => {
+    seedLegacy('alice@example.com', 'dark');
+    const identity = link('sub-a', 'alice@example.com');
+    link('sub-a', 'alice@new.example.com');
+
+    const res = get(sessionOf('alice@example.com', identity.id));
+
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ preferences: { theme: 'dark' } }),
+    );
+  });
+
+  it('looks a legacy session up by name when it carries no identity id', () => {
+    seedLegacy('alice@example.com', 'dark');
+    link('sub-a', 'alice@example.com');
+
+    const res = get(sessionOf('alice@example.com'));
+
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ preferences: { theme: 'dark' } }),
+    );
+  });
+});
+
 describe('preferences for everyone else', () => {
   it.each([
     ['a basic login', { kind: 'basic', username: 'alice@example.com' }],

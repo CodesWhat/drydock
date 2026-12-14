@@ -243,6 +243,44 @@ describe('createAuthenticatedRouteRateLimitKeyGenerator', () => {
     expect(key).toBe('user:alice');
   });
 
+  test('should charge a bearer OIDC request to its linked identity, not its username', async () => {
+    const keyGenerator = createAuthenticatedRouteRateLimitKeyGenerator(true);
+
+    const renamed = await keyGenerator!(
+      createRequest({
+        principal: { kind: 'oidc', username: 'new@example.com', identityId: 'id-1' },
+      }),
+      response,
+    );
+    const before = await keyGenerator!(
+      createRequest({
+        principal: { kind: 'oidc', username: 'old@example.com', identityId: 'id-1' },
+      }),
+      response,
+    );
+    const namesake = await keyGenerator!(
+      createRequest({
+        principal: { kind: 'oidc', username: 'new@example.com', identityId: 'id-2' },
+      }),
+      response,
+    );
+
+    expect(renamed).toBe('user:oidc:id-1');
+    expect(before).toBe(renamed);
+    expect(namesake).toBe('user:oidc:id-2');
+  });
+
+  test('should key a bearer OIDC request with no identity by its username', async () => {
+    const keyGenerator = createAuthenticatedRouteRateLimitKeyGenerator(true);
+
+    const key = await keyGenerator!(
+      createRequest({ principal: { kind: 'oidc', username: 'alice' } }),
+      response,
+    );
+
+    expect(key).toBe('user:alice');
+  });
+
   test('should fall back to ip key when authenticated identity values are invalid', async () => {
     const keyGenerator = createAuthenticatedRouteRateLimitKeyGenerator(true);
     expect(keyGenerator).toBeDefined();

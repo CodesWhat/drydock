@@ -16,15 +16,9 @@
 import crypto from 'node:crypto';
 import logger from '../log/index.js';
 import type { Database, Row } from './db/driver.js';
+import { oidcSubjectKey } from './oidc-subject-key.js';
 
 const log = logger.child({ component: 'store.oidc-identity' });
-
-/**
- * Prefix of the `ui_preferences` key of a linked identity. The colon keeps it
- * out of the username alphabet the local-user store accepts, so a local
- * account can never be named into another person's key.
- */
-const PREFERENCES_KEY_PREFIX = 'oidc:';
 
 export interface OidcIdentity {
   id: string;
@@ -74,7 +68,7 @@ function rowToIdentity(row: Row): OidcIdentity {
 
 /** The `ui_preferences` key a linked identity's settings are filed under. */
 export function preferencesKeyFor(identity: Pick<OidcIdentity, 'id'>): string {
-  return `${PREFERENCES_KEY_PREFIX}${identity.id}`;
+  return oidcSubjectKey(identity.id);
 }
 
 /**

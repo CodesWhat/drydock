@@ -1173,3 +1173,213 @@ describe('destroyOtherOidcSessions', () => {
     expect(sessionStore.destroy).not.toHaveBeenCalled();
   });
 });
+
+describe('OIDC sessions keyed by the linked identity', () => {
+  const oidc = (username: string, identityId?: string, providerId = 'oidc.idp') =>
+    JSON.stringify({
+      v: 2,
+      kind: 'oidc',
+      username,
+      providerId,
+      ...(identityId === undefined ? {} : { identityId }),
+    });
+  const row = (user: string, expires: string) => ({
+    passport: { user },
+    cookie: { expires },
+  });
+
+  function createStore(initial: Record<string, unknown> = {}) {
+    const rows: Record<string, unknown> = { ...initial };
+    const sessionStore = {
+      all: vi.fn((done: (error: unknown, sessions?: unknown) => void) => done(null, { ...rows })),
+      get: vi.fn((sid: string, done: (error: unknown, session?: unknown) => void) =>
+        done(null, rows[sid] ?? null),
+      ),
+      destroy: vi.fn((sid: string, done: (error?: unknown) => void) => {
+        delete rows[sid];
+        done();
+      }),
+    };
+    return { sessionStore, rows };
+  }
+
+  describe('enforceConcurrentSessionLimit', () => {
+    test('keeps counting an identity across a rename of its username', async () => {
+      const { sessionStore } = createStore({
+        'before-rename': row(oidc('old@example.com', 'id-1'), '2026-01-01T00:00:00.000Z'),
+        'after-rename': row(oidc('new@example.com', 'id-1'), '2026-01-02T00:00:00.000Z'),
+      });
+
+      const destroyed = await enforceConcurrentSessionLimit({
+        username: 'new@example.com',
+        identityId: 'id-1',
+        maxConcurrentSessions: 2,
+        sessionStore,
+        currentSessionId: 'now',
+      });
+
+      expect(destroyed).toBe(1);
+      expect(sessionStore.destroy.mock.calls.map(([sid]) => sid)).toEqual(['before-rename']);
+    });
+
+    test('does not merge two subjects that share a username', async () => {
+      const { sessionStore } = createStore({
+        'first-a': row(oidc('shared@example.com', 'id-1'), '2026-01-01T00:00:00.000Z'),
+        'first-b': row(oidc('shared@example.com', 'id-1'), '2026-01-02T00:00:00.000Z'),
+        'second-a': row(oidc('shared@example.com', 'id-2'), '2026-01-03T00:00:00.000Z'),
+      });
+
+      const destroyed = await enforceConcurrentSessionLimit({
+        username: 'shared@example.com',
+        identityId: 'id-2',
+        maxConcurrentSessions: 2,
+        sessionStore,
+        currentSessionId: 'now',
+      });
+
+      expect(destroyed).toBe(0);
+      expect(sessionStore.destroy).not.toHaveBeenCalled();
+
+      const first = await enforceConcurrentSessionLimit({
+        username: 'shared@example.com',
+        identityId: 'id-1',
+        maxConcurrentSessions: 2,
+        sessionStore,
+        currentSessionId: 'now-first',
+      });
+
+      expect(first).toBe(1);
+      expect(sessionStore.destroy.mock.calls.map(([sid]) => sid)).toEqual(['first-a']);
+    });
+
+    test('keeps the sessions of a legacy login, which names no identity, under its username', async () => {
+      const { sessionStore } = createStore({
+        legacy: row(oidc('john@example.com'), '2026-01-01T00:00:00.000Z'),
+        'legacy-too': row(oidc('john@example.com'), '2026-01-02T00:00:00.000Z'),
+        linked: row(oidc('john@example.com', 'id-1'), '2026-01-03T00:00:00.000Z'),
+      });
+
+      const legacyLogin = await enforceConcurrentSessionLimit({
+        username: 'john@example.com',
+        maxConcurrentSessions: 2,
+        sessionStore,
+        currentSessionId: 'now',
+      });
+
+      expect(legacyLogin).toBe(1);
+      expect(sessionStore.destroy.mock.calls.map(([sid]) => sid)).toEqual(['legacy']);
+    });
+
+    test('an identity id cannot be spelled by a username', async () => {
+      const { sessionStore } = createStore({
+        spoof: row(JSON.stringify({ username: 'identity:id-1' }), '2026-01-01T00:00:00.000Z'),
+        real: row(oidc('someone@example.com', 'id-1'), '2026-01-02T00:00:00.000Z'),
+      });
+
+      const destroyed = await enforceConcurrentSessionLimit({
+        username: 'someone@example.com',
+        identityId: 'id-1',
+        maxConcurrentSessions: 2,
+        sessionStore,
+        currentSessionId: 'now',
+      });
+
+      expect(destroyed).toBe(0);
+    });
+
+    test('records the current session under the identity for the next login', async () => {
+      const { sessionStore, rows } = createStore();
+      const login = async (sid: string, username: string) => {
+        const destroyed = await enforceConcurrentSessionLimit({
+          username,
+          identityId: 'id-1',
+          maxConcurrentSessions: 1,
+          sessionStore,
+          currentSessionId: sid,
+        });
+        rows[sid] = row(oidc(username, 'id-1'), '2026-01-01T00:00:00.000Z');
+        return destroyed;
+      };
+
+      await expect(login('one', 'old@example.com')).resolves.toBe(0);
+      await expect(login('two', 'new@example.com')).resolves.toBe(1);
+      expect(sessionStore.destroy.mock.calls.map(([sid]) => sid)).toEqual(['one']);
+    });
+  });
+
+  describe('destroyOtherOidcSessions', () => {
+    test('ends the other sessions of the identity, whatever name they were minted under', async () => {
+      const { sessionStore } = createStore({
+        current: row(oidc('new@example.com', 'id-1'), '2026-01-01T00:00:00.000Z'),
+        renamed: row(oidc('old@example.com', 'id-1'), '2026-01-01T00:00:00.000Z'),
+        namesake: row(oidc('new@example.com', 'id-2'), '2026-01-01T00:00:00.000Z'),
+        legacy: row(oidc('new@example.com'), '2026-01-01T00:00:00.000Z'),
+        'other-provider': row(
+          oidc('new@example.com', 'id-1', 'oidc.other'),
+          '2026-01-01T00:00:00.000Z',
+        ),
+      });
+
+      const destroyed = await destroyOtherOidcSessions({
+        username: 'new@example.com',
+        identityId: 'id-1',
+        providerId: 'oidc.idp',
+        sessionStore,
+        currentSessionId: 'current',
+      });
+
+      expect(destroyed).toBe(1);
+      expect(sessionStore.destroy.mock.calls.map(([sid]) => sid)).toEqual(['renamed']);
+    });
+
+    test('a legacy caller ends the legacy sessions of its name and never a linked one', async () => {
+      const { sessionStore } = createStore({
+        current: row(oidc('john@example.com'), '2026-01-01T00:00:00.000Z'),
+        legacy: row(oidc('john@example.com'), '2026-01-01T00:00:00.000Z'),
+        linked: row(oidc('john@example.com', 'id-1'), '2026-01-01T00:00:00.000Z'),
+      });
+
+      const destroyed = await destroyOtherOidcSessions({
+        username: 'john@example.com',
+        providerId: 'oidc.idp',
+        sessionStore,
+        currentSessionId: 'current',
+      });
+
+      expect(destroyed).toBe(1);
+      expect(sessionStore.destroy.mock.calls.map(([sid]) => sid)).toEqual(['legacy']);
+    });
+
+    test('drops the destroyed sessions from an index built earlier', async () => {
+      const { sessionStore } = createStore({
+        keep: row(oidc('john@example.com', 'id-1'), '2026-01-01T00:00:00.000Z'),
+        other: row(oidc('john@example.com', 'id-1'), '2026-01-02T00:00:00.000Z'),
+      });
+      await enforceConcurrentSessionLimit({
+        username: 'john@example.com',
+        identityId: 'id-1',
+        maxConcurrentSessions: 5,
+        sessionStore,
+        currentSessionId: 'keep',
+      });
+
+      await destroyOtherOidcSessions({
+        username: 'john@example.com',
+        identityId: 'id-1',
+        providerId: 'oidc.idp',
+        sessionStore,
+        currentSessionId: 'keep',
+      });
+      const result = await enforceConcurrentSessionLimit({
+        username: 'john@example.com',
+        identityId: 'id-1',
+        maxConcurrentSessions: 1,
+        sessionStore,
+        currentSessionId: 'keep',
+      });
+
+      expect(result).toBe(0);
+      expect(sessionStore.destroy.mock.calls.map(([sid]) => sid)).toEqual(['other']);
+    });
+  });
+});

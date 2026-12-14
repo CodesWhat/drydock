@@ -1,6 +1,11 @@
 import { validateSessionUser } from '../api/session-principal.js';
 import { closeStreamsForRevokedSessions } from '../api/session-streams.js';
-import { deserializeSessionUser, readSessionUsername } from '../api/session-user.js';
+import {
+  deserializeSessionUser,
+  readSessionSubjectKey,
+  readSessionUsername,
+  sessionSubjectKey,
+} from '../api/session-user.js';
 
 export interface SessionStoreLike {
   all?: (callback: (error: unknown, sessions?: unknown) => void) => void;
@@ -10,6 +15,13 @@ export interface SessionStoreLike {
 
 interface EnforceConcurrentSessionLimitOptions {
   username: string;
+  /**
+   * The linked OIDC identity of the login. Sessions are counted per identity
+   * when it is set, so a rename keeps the count and a reused name doesn't
+   * share it. Without one the username is the subject (local users, legacy
+   * OIDC sessions).
+   */
+  identityId?: string;
   maxConcurrentSessions: number;
   sessionStore?: SessionStoreLike;
   currentSessionId?: string;
@@ -18,6 +30,8 @@ interface EnforceConcurrentSessionLimitOptions {
 interface StoredSession {
   sid: string;
   username?: string;
+  /** What the session is grouped under: its OIDC identity, else its username. */
+  subjectKey?: string;
   /** The stored user, kept so validity can be re-checked against the store later. */
   rawUser?: unknown;
   sortTimestamp: number;
@@ -113,6 +127,7 @@ function toStoredSession(sid: string, rawSession: unknown): StoredSession | unde
   return {
     sid,
     username: readSessionUsername(rawUser),
+    subjectKey: readSessionSubjectKey(rawUser),
     rawUser,
     sortTimestamp: extractSortTimestamp(sessionPayload),
   };
@@ -206,13 +221,13 @@ function hasStoredSession(
 function buildUsernameSessionIndex(sessions: StoredSession[]): UsernameSessionIndex {
   const sessionIndex: UsernameSessionIndex = new Map();
   for (const session of sessions) {
-    if (!session.username || session.username.length === 0) {
+    if (!session.username || session.username.length === 0 || !session.subjectKey) {
       continue;
     }
-    let userSessions = sessionIndex.get(session.username);
+    let userSessions = sessionIndex.get(session.subjectKey);
     if (!userSessions) {
       userSessions = new Map<string, IndexedSession>();
-      sessionIndex.set(session.username, userSessions);
+      sessionIndex.set(session.subjectKey, userSessions);
     }
     userSessions.set(session.sid, {
       sortTimestamp: session.sortTimestamp,
@@ -257,10 +272,10 @@ async function getOrCreateUsernameSessionIndex(
 
 function listIndexedSessionsForUser(
   sessionIndex: UsernameSessionIndex,
-  username: string,
+  subjectKey: string,
   currentSessionId?: string,
 ): StoredSession[] {
-  const userSessions = sessionIndex.get(username);
+  const userSessions = sessionIndex.get(subjectKey);
   if (!userSessions) {
     return [];
   }
@@ -269,7 +284,7 @@ function listIndexedSessionsForUser(
     .filter(([sid]) => !currentSessionId || sid !== currentSessionId)
     .map(([sid, indexed]) => ({
       sid,
-      username,
+      subjectKey,
       rawUser: indexed.rawUser,
       sortTimestamp: indexed.sortTimestamp,
     }))
@@ -298,10 +313,10 @@ function standingOf(session: StoredSession): SessionStanding {
 
 function removeDestroyedSessionsFromIndex(
   sessionIndex: UsernameSessionIndex,
-  username: string,
+  subjectKey: string,
   sessionsToDestroy: StoredSession[],
 ): void {
-  const userSessions = sessionIndex.get(username);
+  const userSessions = sessionIndex.get(subjectKey);
   if (!userSessions) {
     return;
   }
@@ -311,7 +326,7 @@ function removeDestroyedSessionsFromIndex(
   });
 
   if (userSessions.size === 0) {
-    sessionIndex.delete(username);
+    sessionIndex.delete(subjectKey);
   }
 }
 
@@ -327,7 +342,7 @@ function removeDestroyedSessionsFromIndex(
 async function forgetEndedSessions(
   sessionStore: SessionStoreLike,
   sessionIndex: UsernameSessionIndex,
-  username: string,
+  subjectKey: string,
   sessions: StoredSession[],
 ): Promise<void> {
   if (typeof sessionStore.get !== 'function') {
@@ -339,24 +354,24 @@ async function forgetEndedSessions(
   );
   removeDestroyedSessionsFromIndex(
     sessionIndex,
-    username,
+    subjectKey,
     sessions.filter((_session, position) => !stored[position]),
   );
 }
 
 function recordCurrentSessionInIndex(
   sessionIndex: UsernameSessionIndex,
-  username: string,
+  subjectKey: string,
   currentSessionId?: string,
 ): void {
   if (!currentSessionId || currentSessionId.length === 0) {
     return;
   }
 
-  let userSessions = sessionIndex.get(username);
+  let userSessions = sessionIndex.get(subjectKey);
   if (!userSessions) {
     userSessions = new Map<string, IndexedSession>();
-    sessionIndex.set(username, userSessions);
+    sessionIndex.set(subjectKey, userSessions);
   }
 
   userSessions.set(currentSessionId, { sortTimestamp: Date.now() });
@@ -364,6 +379,7 @@ function recordCurrentSessionInIndex(
 
 export async function enforceConcurrentSessionLimit({
   username,
+  identityId,
   maxConcurrentSessions,
   sessionStore,
   currentSessionId,
@@ -387,19 +403,19 @@ export async function enforceConcurrentSessionLimit({
     return 0;
   }
 
-  const normalizedUsername = username.trim();
+  const subjectKey = sessionSubjectKey(username.trim(), identityId);
   const sessionIndex = await getOrCreateUsernameSessionIndex(sessionStore);
   await forgetEndedSessions(
     sessionStore,
     sessionIndex,
-    normalizedUsername,
-    listIndexedSessionsForUser(sessionIndex, normalizedUsername, currentSessionId),
+    subjectKey,
+    listIndexedSessionsForUser(sessionIndex, subjectKey, currentSessionId),
   );
   // Listed again after the store was read, so a login that recorded its session
   // in the meantime is still counted.
   const existingUserSessions = listIndexedSessionsForUser(
     sessionIndex,
-    normalizedUsername,
+    subjectKey,
     currentSessionId,
   );
 
@@ -413,7 +429,7 @@ export async function enforceConcurrentSessionLimit({
     standing: standingOf(session),
   }));
   if (standings.some(({ standing }) => standing === 'unavailable')) {
-    recordCurrentSessionInIndex(sessionIndex, normalizedUsername, currentSessionId);
+    recordCurrentSessionInIndex(sessionIndex, subjectKey, currentSessionId);
     return 0;
   }
 
@@ -427,7 +443,7 @@ export async function enforceConcurrentSessionLimit({
   const overflowCount = Math.max(0, validSessions.length + 1 - maxConcurrentSessions);
   const sessionsToDestroy = [...staleSessions, ...validSessions.slice(0, overflowCount)];
   if (sessionsToDestroy.length === 0) {
-    recordCurrentSessionInIndex(sessionIndex, normalizedUsername, currentSessionId);
+    recordCurrentSessionInIndex(sessionIndex, subjectKey, currentSessionId);
     return 0;
   }
 
@@ -435,8 +451,8 @@ export async function enforceConcurrentSessionLimit({
     sessionsToDestroy.map((session) => destroyStoredSession(sessionStore, session.sid)),
   );
 
-  removeDestroyedSessionsFromIndex(sessionIndex, normalizedUsername, sessionsToDestroy);
-  recordCurrentSessionInIndex(sessionIndex, normalizedUsername, currentSessionId);
+  removeDestroyedSessionsFromIndex(sessionIndex, subjectKey, sessionsToDestroy);
+  recordCurrentSessionInIndex(sessionIndex, subjectKey, currentSessionId);
   return sessionsToDestroy.length;
 }
 
@@ -483,14 +499,18 @@ export async function destroyOtherSubjectSessions({
   await Promise.all(doomed.map((session) => destroyStoredSession(sessionStore, session.sid)));
   const index = getCachedUsernameSessionIndex(sessionStore);
   if (index !== undefined) {
-    removeDestroyedSessionsFromIndex(index, username, doomed);
+    removeDestroyedSessionsFromIndex(index, sessionSubjectKey(username), doomed);
   }
   return doomed.length;
 }
 
 /**
- * Destroy every other stored session of one OIDC identity: the same username
- * signed in through the same provider. An OIDC session carries no revocation
+ * Destroy every other stored session of one OIDC identity: the same linked
+ * identity signed in through the same provider. A caller whose session carries
+ * no identity id (minted before ids were recorded) matches the sessions that
+ * carry none either, by username; sessions that name an identity are never
+ * taken for it, because the name may have moved to another subject since.
+ * An OIDC session carries no revocation
  * marker, so the rows going is the whole revocation, and a failed delete
  * rejects so the caller can say so rather than claim the sessions are gone.
  * The rejection carries `destroyed`, the rows that were deleted before it.
@@ -498,18 +518,21 @@ export async function destroyOtherSubjectSessions({
  */
 export async function destroyOtherOidcSessions({
   username,
+  identityId,
   providerId,
   sessionStore,
   currentSessionId,
 }: {
   username: string;
+  identityId?: string;
   providerId?: string;
   sessionStore: SessionStoreLike;
   currentSessionId?: string;
 }): Promise<number> {
   const sessions = await listStoredSessions(sessionStore);
+  const subjectKey = sessionSubjectKey(username, identityId);
   const doomed = sessions.filter((session) => {
-    if (session.sid === currentSessionId || session.username !== username) {
+    if (session.sid === currentSessionId || session.subjectKey !== subjectKey) {
       return false;
     }
     try {
@@ -526,7 +549,7 @@ export async function destroyOtherOidcSessions({
   const destroyed = doomed.filter((_session, position) => results[position].status === 'fulfilled');
   const index = getCachedUsernameSessionIndex(sessionStore);
   if (index !== undefined) {
-    removeDestroyedSessionsFromIndex(index, username, destroyed);
+    removeDestroyedSessionsFromIndex(index, subjectKey, destroyed);
   }
   const failure = results.find(
     (result): result is PromiseRejectedResult => result.status === 'rejected',
