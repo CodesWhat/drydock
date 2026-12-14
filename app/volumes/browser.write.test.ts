@@ -418,3 +418,165 @@ describe('the helper script write mode', () => {
     },
   );
 });
+
+describe('the helper script stale temp sweep', () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const oldName = `${TEMP_PREFIX}0123456789abcdef`;
+  const freshName = `${TEMP_PREFIX}fedcba9876543210`;
+
+  const age = (file: string, ms: number) => {
+    const when = new Date(Date.now() - ms);
+    fs.utimesSync(file, when, when);
+  };
+
+  function runScript(args: string[], preload?: string): Promise<Record<string, unknown>> {
+    const nodeArgs = preload ? ['-r', preload] : [];
+    const child = spawn(process.execPath, [...nodeArgs, '-e', HELPER_SCRIPT, '--', ...args], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(args[0] === 'write' ? 'hello' : '');
+    let stdout = '';
+    child.stdout.on('data', (data: Buffer) => {
+      stdout += data.toString();
+    });
+    return new Promise((resolve, reject) => {
+      child.on('error', reject);
+      child.on('close', () => {
+        try {
+          resolve(JSON.parse(stdout));
+        } catch {
+          reject(new Error(`no result on stdout: ${JSON.stringify(stdout)}`));
+        }
+      });
+    });
+  }
+
+  const upload = (preload?: string) =>
+    runScript(['write', root, '/sub/notes.txt', '1000', 'false', '5'], preload);
+
+  test('removes a temp file older than an hour', async () => {
+    const stale = path.join(root, 'sub', oldName);
+    fs.writeFileSync(stale, 'left behind');
+    age(stale, 2 * HOUR_MS);
+
+    expect(await upload()).toStrictEqual({ ok: true, replaced: false });
+
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(fs.readFileSync(path.join(root, 'sub', 'notes.txt'), 'utf8')).toBe('hello');
+  });
+
+  test('keeps a temp file younger than an hour', async () => {
+    const fresh = path.join(root, 'sub', freshName);
+    fs.writeFileSync(fresh, 'in flight');
+    age(fresh, HOUR_MS / 2);
+
+    expect(await upload()).toStrictEqual({ ok: true, replaced: false });
+
+    expect(fs.readFileSync(fresh, 'utf8')).toBe('in flight');
+  });
+
+  test('neither follows nor removes a symlink named like a temp file', async () => {
+    const victim = path.join(outside, 'victim.txt');
+    fs.writeFileSync(victim, 'keep me');
+    age(victim, 2 * HOUR_MS);
+    const link = path.join(root, 'sub', oldName);
+    fs.symlinkSync(victim, link);
+    const when = new Date(Date.now() - 2 * HOUR_MS);
+    fs.lutimesSync(link, when, when);
+
+    expect(await upload()).toStrictEqual({ ok: true, replaced: false });
+
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(victim, 'utf8')).toBe('keep me');
+  });
+
+  test('keeps a directory named like a temp file', async () => {
+    const directory = path.join(root, 'sub', oldName);
+    fs.mkdirSync(directory);
+    fs.writeFileSync(path.join(directory, 'inner'), 'x');
+    age(directory, 2 * HOUR_MS);
+
+    expect(await upload()).toStrictEqual({ ok: true, replaced: false });
+
+    expect(fs.readFileSync(path.join(directory, 'inner'), 'utf8')).toBe('x');
+  });
+
+  test('keeps names that do not match the temp pattern exactly', async () => {
+    const names = [
+      '.dd-upload-0123456789abcde',
+      '.dd-upload-0123456789abcdef0',
+      '.dd-upload-0123456789ABCDEF',
+      '.dd-upload-0123456789abcdeg',
+      'x.dd-upload-0123456789abcdef',
+      '.dd-upload-0123456789abcdef.bak',
+    ];
+    for (const name of names) {
+      const file = path.join(root, 'sub', name);
+      fs.writeFileSync(file, 'x');
+      age(file, 2 * HOUR_MS);
+    }
+
+    expect(await upload()).toStrictEqual({ ok: true, replaced: false });
+
+    for (const name of names) {
+      expect(fs.existsSync(path.join(root, 'sub', name))).toBe(true);
+    }
+  });
+
+  test('sweeps at most 100 temp files per write', async () => {
+    const sub = path.join(root, 'sub');
+    for (let index = 0; index < 105; index += 1) {
+      const file = path.join(sub, `${TEMP_PREFIX}${index.toString(16).padStart(16, '0')}`);
+      fs.writeFileSync(file, 'x');
+      age(file, 2 * HOUR_MS);
+    }
+
+    expect(await upload()).toStrictEqual({ ok: true, replaced: false });
+
+    expect(tempFiles(sub)).toHaveLength(5);
+  });
+
+  describe.each([
+    ['listing the directory fails', 'readdirSync'],
+    ['removing a stale file fails', 'unlinkSync'],
+  ])('when %s', (_label, method) => {
+    test('the upload still succeeds', async () => {
+      const stale = path.join(root, 'sub', oldName);
+      fs.writeFileSync(stale, 'left behind');
+      age(stale, 2 * HOUR_MS);
+      const preload = path.join(base, 'preload.cjs');
+      fs.writeFileSync(
+        preload,
+        [
+          "const fs = require('node:fs');",
+          `const real = fs.${method};`,
+          `fs.${method} = function (target, ...rest) {`,
+          `  if ('${method}' === 'readdirSync' || String(target).endsWith('${oldName}')) {`,
+          "    throw Object.assign(new Error('injected'), { code: 'EIO' });",
+          '  }',
+          '  return real.call(this, target, ...rest);',
+          '};',
+        ].join('\n'),
+      );
+
+      expect(await upload(preload)).toStrictEqual({ ok: true, replaced: false });
+
+      expect(fs.readFileSync(path.join(root, 'sub', 'notes.txt'), 'utf8')).toBe('hello');
+      expect(fs.existsSync(stale)).toBe(true);
+    });
+  });
+
+  test('list mode hides temp entries', async () => {
+    const sub = path.join(root, 'sub');
+    fs.writeFileSync(path.join(sub, oldName), 'x');
+    fs.writeFileSync(path.join(sub, 'visible.txt'), 'x');
+    fs.writeFileSync(path.join(sub, '.dd-upload-short'), 'x');
+
+    const result = await runScript(['list', root, '/sub', '1000']);
+
+    const names = (result.entries as { name: string }[]).map((entry) => entry.name).sort();
+    expect(names).toStrictEqual(['.dd-upload-short', 'visible.txt']);
+    expect(result.truncated).toBe(false);
+  });
+});
