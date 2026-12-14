@@ -102,7 +102,7 @@ function createLoginRedirect(to: RouteLocationNormalized) {
   return {
     name: 'login',
     query: {
-      next: to.path,
+      next: to.fullPath,
     },
   };
 }

@@ -56,6 +56,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - The UI i18n gates now cover every view and component. Static attributes such as `description` and `empty-text`, array elements, and any `t()` or `keypath` key under an unknown namespace fail the check, and every view must translate something.
+### Fixed
+
+- Signing in from a deep link such as `/config?tab=groupPolicies` now returns you to that page with its query string, instead of dropping the tab.
+- Creating or editing a group policy now rejects a skip tag that isn't a valid Docker tag or a `major:N` / `minor:N.M` line entry, with a 400 that names the offending tag, instead of storing something that can never match.
 
 ## [1.9.0-rc.13] - 2026-12-14
 

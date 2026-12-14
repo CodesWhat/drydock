@@ -127,6 +127,7 @@ describe('router auth guard', () => {
       name: 'containers',
       query: {},
       path: '/containers',
+      fullPath: '/containers',
     });
 
     expect(mocks.getUser).toHaveBeenCalledTimes(1);
@@ -135,6 +136,24 @@ describe('router auth guard', () => {
       query: { next: '/containers' },
     });
     expect(mocks.hydrateFromServer).not.toHaveBeenCalled();
+  });
+
+  it('keeps the query string and hash in the login next path', async () => {
+    const guard = mocks.getGuard();
+    if (!guard) throw new Error('Missing route guard');
+    mocks.getUser.mockResolvedValue(undefined);
+
+    const result = await guard({
+      name: 'config',
+      query: { tab: 'groupPolicies', group: 'web' },
+      path: '/config',
+      fullPath: '/config?tab=groupPolicies&group=web#editor',
+    });
+
+    expect(result).toEqual({
+      name: 'login',
+      query: { next: '/config?tab=groupPolicies&group=web#editor' },
+    });
   });
 
   it('skips preference sync for a user record without a username', async () => {
