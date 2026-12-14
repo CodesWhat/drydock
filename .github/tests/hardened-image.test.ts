@@ -1,0 +1,155 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { getWorkflowStep, loadWorkflow } from './workflow-test-utils';
+
+const workflowPath = fileURLToPath(
+  new URL('../workflows/hardened-image-build.yml', import.meta.url),
+);
+const dockerfilePath = fileURLToPath(new URL('../../Dockerfile', import.meta.url));
+const jobId = 'hardened-build';
+
+const dockerfile = readFileSync(dockerfilePath, 'utf8');
+
+/** Logical instructions of one stage, from its FROM line up to the next FROM. */
+function stageInstructions(stageName: string): string[] {
+  const lines = dockerfile.split('\n');
+  const start = lines.findIndex((line) => new RegExp(`^FROM .* AS ${stageName}$`).test(line));
+  expect(start).toBeGreaterThanOrEqual(0);
+  const instructions: string[] = [];
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^FROM /.test(line)) {
+      break;
+    }
+    if (line.trim() === '' || line.trim().startsWith('#')) {
+      continue;
+    }
+    instructions.push(line.trim().split(/\s+/)[0].toUpperCase());
+  }
+  return instructions;
+}
+
+describe('Dockerfile hardened target', () => {
+  test('the last stage stays the default release image', () => {
+    const stages = [...dockerfile.matchAll(/^FROM .* AS (\S+)$/gm)].map((match) => match[1]);
+
+    expect(stages.at(-1)).toBe('release');
+    expect(stages.indexOf('hardened')).toBeGreaterThanOrEqual(0);
+    expect(stages.indexOf('hardened')).toBeLessThan(stages.indexOf('release'));
+  });
+
+  test('the base is a DHI Node 24 alpine runtime pinned by digest, declared before the first FROM', () => {
+    const arg = /^ARG HARDENED_BASE_IMAGE=(dhi\.io\/node:24-alpine3\.24@sha256:[0-9a-f]{64})$/m;
+    const argMatch = arg.exec(dockerfile);
+
+    expect(argMatch).not.toBeNull();
+    expect(argMatch?.index).toBeLessThan(dockerfile.search(/^FROM /m));
+    expect(dockerfile).toMatch(/^FROM \$\{HARDENED_BASE_IMAGE\} AS hardened$/m);
+    expect(dockerfile).not.toMatch(/dhi\.io\/node:\S+-dev/);
+  });
+
+  test('the final stage has no RUN, because the base has no shell', () => {
+    const instructions = stageInstructions('hardened');
+
+    expect(instructions).toContain('COPY');
+    expect(instructions).not.toContain('RUN');
+    expect(instructions).not.toContain('SHELL');
+  });
+
+  test('runs as 1000 behind static tini and the Node entrypoint, with an exec-form healthcheck', () => {
+    const hardened = dockerfile.slice(dockerfile.indexOf(' AS hardened\n'));
+    const hardenedStage = hardened.slice(0, hardened.indexOf('# Release stage'));
+
+    expect(hardenedStage).toMatch(/^USER 1000:1000$/m);
+    expect(hardenedStage).toMatch(
+      /^ENTRYPOINT \["tini", "-g", "--", "node", "dist\/entrypoint\.js"\]$/m,
+    );
+    expect(hardenedStage).toMatch(
+      /^HEALTHCHECK --interval=30s --timeout=5s CMD \["\/bin\/healthcheck"\]$/m,
+    );
+    expect(hardenedStage).toMatch(/^COPY LICENSE NOTICE \/$/m);
+  });
+
+  test('tini is a checksummed static binary fetched on the build platform for the target arch', () => {
+    const rootfs = dockerfile.slice(dockerfile.indexOf(' AS hardened-rootfs\n'));
+    const rootfsStage = rootfs.slice(0, rootfs.indexOf('FROM healthcheck-build'));
+
+    expect(dockerfile).toMatch(
+      /^FROM --platform=\$BUILDPLATFORM alpine:3\.24@sha256:\S+ AS hardened-rootfs$/m,
+    );
+    expect(rootfsStage).toMatch(/ARG TINI_SHA256_AMD64=[0-9a-f]{64}/);
+    expect(rootfsStage).toMatch(/ARG TINI_SHA256_ARM64=[0-9a-f]{64}/);
+    expect(rootfsStage).toContain('tini-static-${TARGETARCH}');
+    expect(rootfsStage).toContain('sha256sum -c -');
+    expect(rootfsStage).toContain('chmod 0700 /rootfs/store');
+  });
+
+  test('healthcheck is rebuilt against the DHI Node path, not the default image path', () => {
+    expect(dockerfile).toContain(`-DHEALTHCHECK_NODE_PATH='"/usr/bin/node"'`);
+    expect(dockerfile).toMatch(
+      /^COPY --from=hardened-healthcheck-build \/bin\/healthcheck-hardened \/bin\/healthcheck$/m,
+    );
+  });
+});
+
+describe('hardened-image-build workflow', () => {
+  const workflow = loadWorkflow(workflowPath);
+
+  test('is dispatch-only with empty workflow permissions and read-only job permissions', () => {
+    expect(workflow.on).toEqual({ workflow_dispatch: null });
+    expect(workflow).toMatchObject({ permissions: {} });
+    expect(workflow.jobs?.[jobId]?.permissions).toEqual({ contents: 'read' });
+  });
+
+  test('checks out without persisting credentials', () => {
+    expect(getWorkflowStep(workflowPath, jobId, 'Checkout')?.with?.['persist-credentials']).toBe(
+      false,
+    );
+  });
+
+  test('logs in to dhi.io with the DHI secrets', () => {
+    const step = getWorkflowStep(workflowPath, jobId, 'Log in to dhi.io');
+
+    expect(step?.with).toMatchObject({
+      registry: 'dhi.io',
+      username: '${{ secrets.DHI_USERNAME }}',
+      password: '${{ secrets.DHI_PASSWORD }}',
+    });
+  });
+
+  test('builds the hardened target for both architectures without pushing', () => {
+    const step = getWorkflowStep(
+      workflowPath,
+      jobId,
+      'Build hardened target (linux/amd64, linux/arm64, no push)',
+    );
+    const command = String(step?.with?.command ?? '');
+
+    expect(command).toContain('--target hardened');
+    expect(command).toContain('--platform linux/amd64,linux/arm64');
+    expect(command).not.toContain('--push');
+  });
+
+  test('smoke test mounts the socket read-only, adds its group and waits for healthy', () => {
+    const run = getWorkflowStep(
+      workflowPath,
+      jobId,
+      'Smoke test (read-only socket mount, group_add, custom port)',
+    )?.run;
+
+    expect(run).toContain(`stat -c '%g'`);
+    expect(run).toContain('--group-add "${socket_gid}"');
+    expect(run).toContain('"${socket}:/var/run/docker.sock:ro"');
+    expect(run).toContain('DD_SERVER_PORT=${SMOKE_PORT}');
+    expect(run).toContain('.State.Health.Status');
+    expect(run).toContain('/health');
+  });
+
+  test('always removes the smoke container', () => {
+    const step = getWorkflowStep(workflowPath, jobId, 'Remove smoke container');
+
+    expect(step?.if).toBe('${{ always() }}');
+    expect(step?.run).toContain('docker rm --force');
+  });
+});
