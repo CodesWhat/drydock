@@ -27,6 +27,7 @@ const expectedPolicy: Record<string, EgressPolicy> = {
   'ci-verify.yml/api-client': 'block',
   'ci-verify.yml/web': 'block',
   'ci-verify.yml/grype-image': 'block',
+  'fuzz-nightly.yml/fuzz': 'block',
   // Required-context rename mirrors. They run one `test` against a `needs`
   // result and touch no network at all, so they start at 'block' rather than
   // joining the audit->block migration. Deleted with the rest of that block
