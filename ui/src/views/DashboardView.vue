@@ -66,12 +66,8 @@ const operationStore = useOperationStore();
 const eventStream = useEventStreamStore();
 const { updateMode } = useUpdateMode();
 const managedUpdatesAllowed = computed(() => updateMode.value !== 'notify');
-const {
-  clearAllOperationDisplayHolds,
-  heldOperations,
-  projectContainerDisplayState,
-  reconcileHoldsAgainstContainers: reconcileHolds,
-} = useOperationDisplayHold();
+const { projectContainerDisplayState, reconcileHoldsAgainstContainers: reconcileHolds } =
+  useOperationDisplayHold();
 const { isMobile, windowNarrow } = useBreakpoints();
 const dashboardScrollEl = ref<HTMLElement | null>(null);
 // Responsive grid margins: slightly wider vertical gaps on touch screens for scroll room
@@ -588,7 +584,6 @@ onUnmounted(() => {
     unsubscribe();
   }
   unsubscribeDashboardEventStream = [];
-  clearAllOperationDisplayHolds();
   stopDashboardPendingUpdatePolling();
 });
 
