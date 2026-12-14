@@ -47,6 +47,13 @@ vi.mock('./maintenance.js', async (importOriginal) => ({
   isInMaintenanceWindow: vi.fn(() => true),
   getNextMaintenanceWindow: vi.fn(() => undefined),
 }));
+// init() fires the volume browser helper reaper, which lists and inspects the daemon's
+// containers to find Drydock's own. Left real it adds calls to the mocked Docker API that these
+// suites count. The reaper has its own tests in volumes/helper.test.ts.
+vi.mock('../../../volumes/helper.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../volumes/helper.js')>()),
+  reapVolumeBrowserHelpers: vi.fn(async () => 0),
+}));
 
 import axios from 'axios';
 import mockDockerode from 'dockerode';

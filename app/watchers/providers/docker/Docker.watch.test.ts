@@ -53,6 +53,14 @@ vi.mock('./maintenance.js', async (importOriginal) => ({
   getNextMaintenanceWindow: vi.fn(() => undefined),
   hasNarrowMinuteField: vi.fn(() => false),
 }));
+// init() fires the volume browser helper reaper, which lists and inspects the daemon's
+// containers to find Drydock's own. Left real it adds calls to the mocked Docker API that these
+// tests count. The reaper has its own tests in volumes/helper.test.ts.
+const mockReapVolumeBrowserHelpers = vi.hoisted(() => vi.fn(async () => 0));
+vi.mock('../../../volumes/helper.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../volumes/helper.js')>()),
+  reapVolumeBrowserHelpers: mockReapVolumeBrowserHelpers,
+}));
 
 import axios from 'axios';
 import mockDockerode from 'dockerode';
@@ -1470,16 +1478,11 @@ describe('Docker Watcher', () => {
       await docker.register('watcher', 'docker', 'local', { watchbydefault: false });
 
       expect(findControllerLocalWatcherClaimingContainerId('startup-id')).toBe('docker.local');
-      // listContainers() ran exactly once for the watcher: the seed, not a cron
-      // tick. The other call is the startup reaper's label-filtered lookup.
-      const watcherListings = mockDockerApi.listContainers.mock.calls.filter(
-        ([options]: [{ filters?: { label?: string[] } } | undefined]) => !options?.filters?.label,
-      );
-      expect(watcherListings).toHaveLength(1);
-      expect(mockDockerApi.listContainers).toHaveBeenCalledWith({
-        all: true,
-        filters: { label: ['dd.helper=volume-browser'] },
-      });
+      // listContainers() ran exactly once for the watcher: the seed, not a cron tick.
+      expect(mockDockerApi.listContainers).toHaveBeenCalledTimes(1);
+      // The startup reaper runs once, against this watcher's Docker client.
+      expect(mockReapVolumeBrowserHelpers).toHaveBeenCalledTimes(1);
+      expect(mockReapVolumeBrowserHelpers).toHaveBeenCalledWith(mockDockerApi, expect.anything());
     });
   });
 
