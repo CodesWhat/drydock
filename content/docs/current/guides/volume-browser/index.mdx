@@ -73,7 +73,8 @@ The listing tells the UI whether a running container mounts the volume. When one
 ## What it doesn't cover
 
 - **Agent-hosted containers.** The helper runs on the host that holds the volume, and only local watchers are supported. A container watched through an agent gets an explanation instead of a listing.
-- **Drydock outside a container.** The helper reuses Drydock's own image, so Drydock has to be running in a container on that Docker host. If it's running straight on the host, volume browsing answers `501`.
+- **Drydock outside a container.** The helper reuses Drydock's own image, by its image ID, so Drydock has to be running in a container on that Docker host. If it's running straight on the host, volume browsing answers `501`.
+- **Watchers on a different Docker host.** A watcher that connects over TCP or SSH (including through a socket proxy) works only when the daemon behind it holds Drydock's own container, which Drydock checks by its container ID. A watcher pointed at a different host answers `501`, since a container there could pose as Drydock.
 - **Bind mounts and anonymous volumes.** Named volumes only.
 
 ## Behind a socket proxy

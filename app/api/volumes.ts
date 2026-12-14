@@ -16,7 +16,7 @@ import {
   type VolumeDownload,
 } from '../volumes/browser.js';
 import { VolumeBrowserError } from '../volumes/errors.js';
-import type { HelperDockerApi } from '../volumes/helper.js';
+import { assertControllerOnDaemon, type HelperDockerApi } from '../volumes/helper.js';
 import { normalizeVolumePath } from '../volumes/path.js';
 import { assertUploadFilename } from '../volumes/tar.js';
 import { recordAuditEvent } from './audit-events.js';
@@ -41,6 +41,8 @@ interface DockerWatcherEntry {
   id: string;
   name: string;
   agent?: string;
+  /** Connected over TCP or SSH (`host`), so the daemon may not be the one Drydock runs on. */
+  remote: boolean;
   dockerApi?: unknown;
 }
 
@@ -75,6 +77,7 @@ function listDockerWatchers(): DockerWatcherEntry[] {
     .map(([id, watcher]) => ({
       id,
       name: String(watcher.name),
+      remote: Boolean((watcher.configuration as { host?: unknown } | undefined)?.host),
       ...(typeof watcher.agent === 'string' && watcher.agent !== ''
         ? { agent: watcher.agent }
         : {}),
@@ -86,9 +89,13 @@ function listDockerWatchers(): DockerWatcherEntry[] {
  * The Docker client of the watcher to browse through. Only watchers that run
  * in this process qualify: an agent hosts its watchers remotely and this
  * slice has no way to reach into them, so an agent-hosted watcher answers 501.
+ * A watcher connected over TCP or SSH (a remote host, or a socket proxy) is
+ * only accepted once its daemon proves it holds Drydock's own container: the
+ * helper runs Drydock's image as root with a volume mounted, so it must never
+ * be started on a daemon whose workloads could pose as Drydock.
  * @param requested - `?watcher=`: a watcher name or its registry id
  */
-function resolveLocalHost(requested: string | undefined): LocalHost {
+async function resolveLocalHost(requested: string | undefined): Promise<LocalHost> {
   const docker = listDockerWatchers();
   const locals = docker.filter((watcher) => !watcher.agent);
   const agentHosted = docker.filter((watcher) => watcher.agent);
@@ -121,7 +128,11 @@ function resolveLocalHost(requested: string | undefined): LocalHost {
       'watcher-not-ready',
     );
   }
-  return { name: chosen.name, dockerApi: chosen.dockerApi as HelperDockerApi };
+  const dockerApi = chosen.dockerApi as HelperDockerApi;
+  if (chosen.remote) {
+    await assertControllerOnDaemon(dockerApi);
+  }
+  return { name: chosen.name, dockerApi };
 }
 
 function respondWithError(res: Response, error: unknown): void {
@@ -162,7 +173,9 @@ async function listFiles(req: Request, res: Response): Promise<void> {
   try {
     const volume = readVolumeName(req.params.name);
     const volumePath = normalizeVolumePath(req.query.path);
-    const host = resolveLocalHost(singleQueryValue(req.query.watcher, 'watcher') || undefined);
+    const host = await resolveLocalHost(
+      singleQueryValue(req.query.watcher, 'watcher') || undefined,
+    );
 
     const listing = await listVolumeFiles(host.dockerApi, volume, volumePath);
 
@@ -190,7 +203,9 @@ async function downloadFiles(req: Request, res: Response): Promise<void> {
     if (!DOWNLOAD_FORMATS.includes(format)) {
       throw badRequest('format must be "tar" or "raw"', 'invalid-query');
     }
-    const host = resolveLocalHost(singleQueryValue(req.query.watcher, 'watcher') || undefined);
+    const host = await resolveLocalHost(
+      singleQueryValue(req.query.watcher, 'watcher') || undefined,
+    );
 
     download = await openVolumeDownload(host.dockerApi, volume, volumePath, {
       raw: format === 'raw',
@@ -284,7 +299,9 @@ async function uploadFile(req: Request, res: Response): Promise<void> {
         'too-large',
       );
     }
-    const host = resolveLocalHost(singleQueryValue(req.query.watcher, 'watcher') || undefined);
+    const host = await resolveLocalHost(
+      singleQueryValue(req.query.watcher, 'watcher') || undefined,
+    );
 
     const { replaced, inUse } = await uploadVolumeFile(host.dockerApi, volume, volumePath, req, {
       overwrite,

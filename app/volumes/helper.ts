@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { Readable } from 'node:stream';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import { resolveSelfContainerIdentity } from '../triggers/providers/docker/SelfContainerIdentity.js';
@@ -65,6 +66,7 @@ export interface HelperDockerApi {
     inspect(): Promise<SelfInspect>;
     remove(options: { force: boolean }): Promise<unknown>;
   };
+  getImage(id: string): { inspect(): Promise<unknown> };
   createContainer(options: Record<string, unknown>): Promise<HelperContainer>;
   listContainers(options?: Record<string, unknown>): Promise<HelperContainerSummary[]>;
 }
@@ -121,21 +123,68 @@ async function inspectSelf(dockerApi: HelperDockerApi): Promise<SelfInspect | un
   return identity ? dockerApi.getContainer(identity.id).inspect() : undefined;
 }
 
+const NOT_CONTAINERIZED_MESSAGE =
+  "Volume browsing reuses Drydock's own image for its helper, and Drydock's container could not be found on this watcher's Docker host";
+
+/** An immutable image id. A name or tag can be repointed; an id cannot. */
+const IMAGE_ID_PATTERN = /^sha256:[a-f0-9]{64}$/;
+
+/**
+ * The container id in the bind mount Docker (and Podman) put at /etc/hostname,
+ * whose source path runs through the container's own directory.
+ */
+const OWN_CONTAINER_ID_PATTERN = /\/([a-f0-9]{64})\/(?:userdata\/)?hostname \/etc\/hostname /;
+
+/**
+ * Drydock's own full container id, read from the kernel's mount table rather
+ * than from the hostname, which any container on a daemon can be given.
+ * Undefined when Drydock isn't in a container or the table has no such mount.
+ */
+export function readOwnContainerId(): string | undefined {
+  try {
+    return OWN_CONTAINER_ID_PATTERN.exec(readFileSync('/proc/self/mountinfo', 'utf8'))?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Prove a daemon reached over TCP or SSH is the one Drydock runs on. A
+ * container id is random and assigned by the daemon, so a workload on a
+ * different daemon cannot have Drydock's, unlike its hostname.
+ * @param dockerApi - the watcher's Docker client
+ */
+export async function assertControllerOnDaemon(dockerApi: HelperDockerApi): Promise<void> {
+  const ownId = readOwnContainerId();
+  let present = false;
+  if (ownId) {
+    try {
+      present = (await dockerApi.getContainer(ownId).inspect()).Id === ownId;
+    } catch {
+      // Not a container on this daemon.
+    }
+  }
+  if (!present) {
+    throw new VolumeBrowserError(501, NOT_CONTAINERIZED_MESSAGE, 'not-containerized');
+  }
+}
+
 /**
  * The image the helper runs: the one Drydock itself runs from, read off its
- * own container on this watcher's Docker host. That image is already on the
- * host, so nothing is pulled.
+ * own container on this watcher's Docker host as an immutable image id. There
+ * is no fallback to the container's configured image name, which can be a tag
+ * that has since moved. The id has to exist on the daemon, so nothing is pulled.
  * @param dockerApi - the watcher's Docker client
  */
 export async function resolveHelperImage(dockerApi: HelperDockerApi): Promise<string> {
-  const inspected = await inspectSelf(dockerApi);
-  const image = inspected?.Image || inspected?.Config?.Image;
-  if (!image) {
-    throw new VolumeBrowserError(
-      501,
-      "Volume browsing reuses Drydock's own image for its helper, and Drydock's container could not be found on this watcher's Docker host",
-      'not-containerized',
-    );
+  const image = (await inspectSelf(dockerApi))?.Image;
+  if (typeof image !== 'string' || !IMAGE_ID_PATTERN.test(image)) {
+    throw new VolumeBrowserError(501, NOT_CONTAINERIZED_MESSAGE, 'not-containerized');
+  }
+  try {
+    await dockerApi.getImage(image).inspect();
+  } catch {
+    throw new VolumeBrowserError(501, NOT_CONTAINERIZED_MESSAGE, 'not-containerized');
   }
   return image;
 }

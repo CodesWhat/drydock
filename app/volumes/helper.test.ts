@@ -2,7 +2,12 @@ import { VolumeBrowserError } from './errors.js';
 
 const mockGetSelfContainerIdentifier = vi.hoisted(() => vi.fn());
 const mockResolveSelfContainerIdentity = vi.hoisted(() => vi.fn());
+const mockReadFileSync = vi.hoisted(() => vi.fn());
 
+vi.mock('node:fs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:fs')>()),
+  readFileSync: (...args: unknown[]) => mockReadFileSync(...args),
+}));
 vi.mock('../triggers/providers/dockercompose/ComposePathBindMounts.js', () => ({
   getSelfContainerIdentifier: (...args: unknown[]) => mockGetSelfContainerIdentifier(...args),
 }));
@@ -12,14 +17,16 @@ vi.mock('../triggers/providers/docker/SelfContainerIdentity.js', () => ({
 
 import {
   abortable,
+  assertControllerOnDaemon,
   execInHelper,
   type HelperDockerApi,
   openHelper,
+  readOwnContainerId,
   reapVolumeBrowserHelpers,
   resolveHelperImage,
 } from './helper.js';
 
-const SELF_IMAGE = 'sha256:abc123';
+const SELF_IMAGE = `sha256:${'a'.repeat(64)}`;
 
 function frame(kind: number, text: string): Buffer {
   const payload = Buffer.from(text);
@@ -29,7 +36,9 @@ function frame(kind: number, text: string): Buffer {
   return Buffer.concat([head, payload]);
 }
 
-function createDocker(options: { selfInspect?: Record<string, unknown> } = {}) {
+function createDocker(
+  options: { selfInspect?: Record<string, unknown>; imageInspect?: () => Promise<unknown> } = {},
+) {
   const container = {
     start: vi.fn().mockResolvedValue(undefined),
     exec: vi.fn(),
@@ -45,6 +54,9 @@ function createDocker(options: { selfInspect?: Record<string, unknown> } = {}) {
           options.selfInspect ?? { Id: 'self', Image: SELF_IMAGE, Config: { Hostname: 'abc' } },
         ),
       remove: container.remove,
+    })),
+    getImage: vi.fn((_id: string) => ({
+      inspect: vi.fn(options.imageInspect ?? (() => Promise.resolve({ Id: SELF_IMAGE }))),
     })),
     createContainer: vi.fn().mockResolvedValue(container),
     listContainers: vi.fn().mockResolvedValue([]),
@@ -107,12 +119,36 @@ describe('resolveHelperImage', () => {
     expect(mockResolveSelfContainerIdentity).not.toHaveBeenCalled();
   });
 
-  test('falls back to the configured image name when the id is missing', async () => {
-    const { docker } = createDocker({
+  test('never falls back to the configured image name, which a tag can repoint', async () => {
+    const { docker, mocks } = createDocker({
       selfInspect: { Config: { Hostname: 'abc', Image: 'codeswhat/drydock:1.9' } },
     });
 
-    await expect(resolveHelperImage(docker)).resolves.toBe('codeswhat/drydock:1.9');
+    const error = await reasonOf(resolveHelperImage(docker));
+
+    expect(error.status).toBe(501);
+    expect(error.reason).toBe('not-containerized');
+    expect(mocks.getImage).not.toHaveBeenCalled();
+  });
+
+  test('refuses an image that is a name rather than an immutable sha256 id', async () => {
+    for (const Image of ['codeswhat/drydock:1.9', 'sha256:abc123', `sha256:${'A'.repeat(64)}`]) {
+      const { docker } = createDocker({ selfInspect: { Image, Config: { Hostname: 'abc' } } });
+
+      expect((await reasonOf(resolveHelperImage(docker))).reason).toBe('not-containerized');
+    }
+  });
+
+  test('requires the image id to exist on the target daemon', async () => {
+    const { docker, mocks } = createDocker({
+      imageInspect: () => Promise.reject(new Error('no such image')),
+    });
+
+    const error = await reasonOf(resolveHelperImage(docker));
+
+    expect(error.status).toBe(501);
+    expect(error.reason).toBe('not-containerized');
+    expect(mocks.getImage).toHaveBeenCalledWith(SELF_IMAGE);
   });
 
   test('scans for the container when the hostname inspect belongs to something else', async () => {
@@ -158,6 +194,87 @@ describe('resolveHelperImage', () => {
     const { docker } = createDocker({ selfInspect: { Config: { Hostname: 'abc' } } });
 
     expect((await reasonOf(resolveHelperImage(docker))).status).toBe(501);
+  });
+});
+
+const OWN_ID = 'b'.repeat(64);
+
+describe('readOwnContainerId', () => {
+  const mountinfo = (source: string) =>
+    `36 35 8:1 ${source} /etc/hostname rw,relatime - ext4 /dev/sda1 rw\n`;
+
+  test('reads the container id off the hostname bind mount', () => {
+    mockReadFileSync.mockReturnValue(
+      `1 0 0:1 / / rw - overlay overlay rw\n${mountinfo(`/var/lib/docker/containers/${OWN_ID}/hostname`)}`,
+    );
+
+    expect(readOwnContainerId()).toBe(OWN_ID);
+    expect(mockReadFileSync).toHaveBeenCalledWith('/proc/self/mountinfo', 'utf8');
+  });
+
+  test('reads it under the podman layout too', () => {
+    mockReadFileSync.mockReturnValue(
+      mountinfo(`/var/lib/containers/storage/overlay-containers/${OWN_ID}/userdata/hostname`),
+    );
+
+    expect(readOwnContainerId()).toBe(OWN_ID);
+  });
+
+  test('answers undefined when no mount carries an id', () => {
+    mockReadFileSync.mockReturnValue(mountinfo('/etc/hostname'));
+
+    expect(readOwnContainerId()).toBeUndefined();
+  });
+
+  test('answers undefined when the file cannot be read', () => {
+    mockReadFileSync.mockImplementation(() => {
+      throw new Error('ENOENT');
+    });
+
+    expect(readOwnContainerId()).toBeUndefined();
+  });
+});
+
+describe('assertControllerOnDaemon', () => {
+  beforeEach(() => {
+    mockReadFileSync.mockReturnValue(
+      `36 35 8:1 /var/lib/docker/containers/${OWN_ID}/hostname /etc/hostname rw - ext4 /dev/sda1 rw\n`,
+    );
+  });
+
+  test('passes when the daemon holds a container with Drydock own id', async () => {
+    const { docker, mocks } = createDocker({ selfInspect: { Id: OWN_ID } });
+
+    await expect(assertControllerOnDaemon(docker)).resolves.toBeUndefined();
+
+    expect(mocks.getContainer).toHaveBeenCalledWith(OWN_ID);
+  });
+
+  test('refuses a daemon with no container of that id', async () => {
+    const { docker, mocks } = createDocker();
+    mocks.getContainer.mockImplementation(() => ({
+      inspect: vi.fn().mockRejectedValue(new Error('no such container')),
+      remove: vi.fn(),
+    }));
+
+    const error = await reasonOf(assertControllerOnDaemon(docker));
+
+    expect(error.status).toBe(501);
+    expect(error.reason).toBe('not-containerized');
+  });
+
+  test('refuses a container that answers to the id but reports another one', async () => {
+    const { docker } = createDocker({ selfInspect: { Id: 'c'.repeat(64) } });
+
+    expect((await reasonOf(assertControllerOnDaemon(docker))).reason).toBe('not-containerized');
+  });
+
+  test('refuses when Drydock cannot read its own id, without asking the daemon', async () => {
+    mockReadFileSync.mockReturnValue('');
+    const { docker, mocks } = createDocker();
+
+    expect((await reasonOf(assertControllerOnDaemon(docker))).reason).toBe('not-containerized');
+    expect(mocks.getContainer).not.toHaveBeenCalled();
   });
 });
 
