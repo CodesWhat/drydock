@@ -164,11 +164,25 @@ describe('API Router', () => {
     expect(failureIndex).toBeLessThan(appMountIndex);
   });
 
+  test('should deny restricted keys by default, after the failure audit and before every router', async () => {
+    const { restrictedKeyGuard } = await import('./restricted-key-guard.js');
+    const requestFailureAudit = await import('./request-failure-audit.js');
+    const useCalls = router.use.mock.calls;
+    const guardIndex = useCalls.findIndex((c) => c[0] === restrictedKeyGuard);
+    const failureIndex = useCalls.findIndex(
+      (c) => c[0] === requestFailureAudit.auditFailedMutations,
+    );
+    const appMountIndex = useCalls.findIndex((c) => c[0] === '/app');
+    expect(guardIndex).toBe(failureIndex + 1);
+    expect(guardIndex).toBeLessThan(appMountIndex);
+  });
+
   test('should register a mutation-only json parser before API route mounts', async () => {
     const auth = await import('./auth.js');
     const csrf = await import('./csrf.js');
     const auditActor = await import('./audit-actor.js');
     const requestFailureAudit = await import('./request-failure-audit.js');
+    const restrictedKeyGuard = await import('./restricted-key-guard.js');
     expect(mockExpressJson).toHaveBeenCalledTimes(1);
 
     const useCalls = router.use.mock.calls;
@@ -184,6 +198,7 @@ describe('API Router', () => {
         c[0] !== csrf.requireSameOriginForMutations &&
         c[0] !== auditActor.bindAuditActor &&
         c[0] !== requestFailureAudit.auditFailedMutations &&
+        c[0] !== restrictedKeyGuard.restrictedKeyGuard &&
         // Phase 11.1 mounts a second rate limiter, the per-API-key budget,
         // between requireAuthentication and the routers. Both limiters are the
         // same mock function, so they are excluded by identity here rather
@@ -225,6 +240,7 @@ describe('API Router', () => {
     const csrf = await import('./csrf.js');
     const auditActor = await import('./audit-actor.js');
     const requestFailureAudit = await import('./request-failure-audit.js');
+    const restrictedKeyGuard = await import('./restricted-key-guard.js');
     const useCalls = router.use.mock.calls;
     const appMountIndex = useCalls.findIndex((c) => c[0] === '/app');
 
@@ -237,6 +253,7 @@ describe('API Router', () => {
         c[0] !== csrf.requireSameOriginForMutations &&
         c[0] !== auditActor.bindAuditActor &&
         c[0] !== requestFailureAudit.auditFailedMutations &&
+        c[0] !== restrictedKeyGuard.restrictedKeyGuard &&
         // Phase 11.1 mounts a second rate limiter, the per-API-key budget,
         // between requireAuthentication and the routers. Both limiters are the
         // same mock function, so they are excluded by identity here rather

@@ -26,6 +26,7 @@ interface ApiKey {
   status: ApiKeyStatus;
   createdAt: string;
   createdBy: string;
+  createdByName?: string;
   parentKeyId: string | null;
   expiresAt: string | null;
   lastUsedAt: string | null;

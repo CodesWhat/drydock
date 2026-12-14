@@ -406,6 +406,27 @@ describe('revokeOtherSessions', () => {
     expect(res.body).toEqual({ revoked: 1 });
   });
 
+  test('an OIDC session with a linked identity revokes by that identity, not its username', async () => {
+    mocks.destroyOidc.mockResolvedValue(2);
+    const res = makeRes();
+    await revokeOtherSessions(
+      makeReq({
+        kind: 'session',
+        username: 'carol',
+        identity: { type: 'oidc', providerId: 'oidc.idp', identityId: 'id-1' },
+      }),
+      res as never,
+    );
+    expect(mocks.destroyOidc).toHaveBeenCalledWith({
+      username: 'carol',
+      identityId: 'id-1',
+      providerId: 'oidc.idp',
+      sessionStore: {},
+      currentSessionId: 'sid-1',
+    });
+    expect(res.body).toEqual({ revoked: 2 });
+  });
+
   test('an OIDC delete failure answers 500', async () => {
     mocks.destroyOidc.mockRejectedValue(new Error('locked'));
     const res = makeRes();

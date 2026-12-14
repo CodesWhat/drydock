@@ -655,3 +655,105 @@ CREATE TABLE users (
   updated_at    TEXT NOT NULL
 ) STRICT;
 `;
+
+/**
+ * Migration 22: audit rows a key revocation still owes.
+ *
+ * The row is written in the same transaction that revokes, and deleted only once
+ * the `api-key-revoked` audit event is stored, so a failed audit insert leaves
+ * the work behind for the next revocation to replay instead of losing it behind
+ * a key that is already revoked. `revoked_key_ids` is a JSON array of the key
+ * ids that call revoked. There is no foreign key to `api_keys`: pruning a
+ * revoked key must not erase an audit it never got to write.
+ */
+export const API_KEY_REVOCATION_AUDIT_SQL = `
+CREATE TABLE api_key_revocation_audit (
+  id              INTEGER PRIMARY KEY,
+  key_id          TEXT NOT NULL,
+  revoked_by      TEXT NOT NULL,
+  revoked_key_ids TEXT NOT NULL,
+  revoked_at      TEXT NOT NULL
+) STRICT;
+`;
+
+/**
+ * Migration 23: optional resource restrictions on an API key (RBAC-SCOPE-KEYS).
+ *
+ * One row per allowlist entry, like `api_key_scope`, ordered by `rowid` so a
+ * record reads back in the order it was minted with. `kind` is the dimension:
+ * a request reaches a container only when, for every kind the key has rows
+ * for, the container matches at least one of that kind's values. A key with no
+ * rows is unrestricted, which is every key minted before this migration.
+ */
+export const API_KEY_RESTRICTIONS_SQL = `
+CREATE TABLE api_key_restriction (
+  key_id TEXT NOT NULL REFERENCES api_keys(key_id) ON DELETE CASCADE,
+  kind   TEXT NOT NULL CHECK (kind IN ('agent', 'watcher', 'group')),
+  value  TEXT NOT NULL,
+  PRIMARY KEY (key_id, kind, value)
+) STRICT;
+`;
+
+/**
+ * Migration 24: OIDC identity keyed by issuer and subject (OIDC-SUBJECT-KEY).
+ *
+ * `username` is only the last name the IdP's claim gave this identity, so it is
+ * mutable and may be NULL. A name is held by one identity per issuer: when the
+ * IdP hands a name to a different subject, the new identity takes it and the
+ * previous holder's copy is released (set NULL), so a lookup by name never
+ * finds two rows at one issuer. What stays put is `id`: `ui_preferences` rows
+ * for a linked identity are filed under `oidc:<id>`, never under the username.
+ * Legacy `ui_preferences` rows keep their username key until a first login
+ * links them, so this migration touches no existing row.
+ */
+export const OIDC_IDENTITIES_SQL = `
+CREATE TABLE oidc_identities (
+  id         TEXT PRIMARY KEY,
+  issuer     TEXT NOT NULL CHECK (issuer <> ''),
+  subject    TEXT NOT NULL CHECK (subject <> ''),
+  username   TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (issuer, subject)
+) STRICT;
+
+CREATE UNIQUE INDEX oidc_identities_issuer_username
+  ON oidc_identities(issuer, username) WHERE username IS NOT NULL;
+CREATE INDEX oidc_identities_username ON oidc_identities(username);
+`;
+
+/**
+ * Migration 25: API keys and audit rows follow an OIDC identity (OIDC-SUBJECT-KEY).
+ *
+ * `api_keys.created_by_name` keeps the username a key was minted under, for
+ * display, once `created_by` names the identity (`user:oidc:<id>`) instead.
+ * `audit.actor_identity_id` is the `oidc_identities.id` behind an OIDC actor,
+ * next to the unchanged `actor` text. Both are NULL on every existing row.
+ *
+ * The data step moves a root key's owner from `user:<name>` to the identity
+ * that name is linked to, only where the name is linked to exactly one identity
+ * and no local user holds it. A name no identity holds yet stays as it is and
+ * moves on that user's first OIDC login, and a local user's keys are never
+ * touched. `substr(created_by, 6)` is the name after the 5-character `user:`.
+ */
+export const OIDC_KEY_OWNERS_SQL = `
+ALTER TABLE api_keys ADD COLUMN created_by_name TEXT;
+ALTER TABLE audit ADD COLUMN actor_identity_id TEXT;
+
+UPDATE api_keys
+   SET created_by_name = substr(created_by, 6),
+       created_by = 'user:oidc:' || (
+         SELECT identity.id FROM oidc_identities AS identity
+          WHERE identity.username = substr(api_keys.created_by, 6)
+       )
+ WHERE parent_key_id IS NULL
+   AND created_by LIKE 'user:%'
+   AND created_by NOT LIKE 'user:oidc:%'
+   AND (
+     SELECT COUNT(*) FROM oidc_identities AS identity
+      WHERE identity.username = substr(api_keys.created_by, 6)
+   ) = 1
+   AND NOT EXISTS (
+     SELECT 1 FROM users WHERE users.username_key = lower(substr(api_keys.created_by, 6))
+   );
+`;

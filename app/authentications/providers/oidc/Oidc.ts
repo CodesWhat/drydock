@@ -15,6 +15,7 @@ import { ddEnvVars, getPublicUrl, getServerConfiguration } from '../../../config
 import { sanitizeLogParam } from '../../../log/sanitize.js';
 import { observeAuthLoginDuration, recordAuthLogin } from '../../../prometheus/auth.js';
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
+import { linkOidcIdentity } from '../../../store/oidc-identity.js';
 import { getErrorChainMessage } from '../../../util/error.js';
 import { enforceConcurrentSessionLimit } from '../../../util/session-limit.js';
 import { sleep } from '../../../util/sleep.js';
@@ -97,6 +98,8 @@ interface OidcSessionLike {
 
 interface OidcAuthenticatedUser {
   username: string;
+  /** The linked (issuer, subject) identity; absent when the subject could not be linked. */
+  identityId?: string;
   /** Set only when group-to-role mapping is configured. */
   role?: Role;
 }
@@ -732,6 +735,7 @@ class Oidc extends Authentication<OidcConfiguration> {
         resolve({
           kind: 'oidc',
           username: user.username,
+          ...(user.identityId === undefined ? {} : { identityId: user.identityId }),
           ...(user.role === undefined ? {} : { role: user.role }),
         });
       });
@@ -911,6 +915,7 @@ class Oidc extends Authentication<OidcConfiguration> {
 
       await enforceConcurrentSessionLimit({
         username: user.username,
+        identityId: user.identityId,
         maxConcurrentSessions: getMaxConcurrentSessionsPerUser(),
         sessionStore: req.sessionStore,
         currentSessionId: req.sessionID,
@@ -1092,6 +1097,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       kind: 'oidc',
       username: user.username,
       providerId: this.getId(),
+      ...(user.identityId === undefined ? {} : { identityId: user.identityId }),
       ...(user.role === undefined ? {} : { role: user.role }),
     };
     writeSessionPrincipal(req as unknown as AuthRequest, principal);
@@ -1195,8 +1201,20 @@ class Oidc extends Authentication<OidcConfiguration> {
     }
     enforceOidcAccessPolicy(this.configuration, claims);
     const role = resolveOidcRole(this.configuration, claims);
+    const username = userInfo.email || userInfo.sub || 'unknown';
+    // Only a user that passed the access policy gets an identity. The subject
+    // was checked against the ID token (login) or the verified bearer token.
+    const identity =
+      typeof userInfo.sub === 'string' && userInfo.sub !== ''
+        ? linkOidcIdentity({
+            issuer: this.getInitializedClient().serverMetadata().issuer,
+            subject: userInfo.sub,
+            username,
+          })
+        : undefined;
     return {
-      username: userInfo.email || userInfo.sub || 'unknown',
+      username,
+      ...(identity === undefined ? {} : { identityId: identity.id }),
       ...(role === undefined ? {} : { role }),
     };
   }

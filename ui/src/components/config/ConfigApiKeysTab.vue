@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import DataTable, { type DataTableColumn } from '../../components/DataTable.vue';
 import { useApiKeyReview } from '../../composables/useApiKeyReview';
+import { useCan } from '../../composables/useCan';
 import { useConfirmDialog } from '../../composables/useConfirmDialog';
 import {
   API_KEY_PAGE_SIZE,
@@ -16,6 +17,7 @@ import { errorMessage } from '../../utils/error';
 
 const { t } = useI18n();
 const { require: requireConfirm } = useConfirmDialog();
+const { scopes: heldScopes } = useCan();
 const { pending: reviewPending, acknowledge: acknowledgeReview } = useApiKeyReview();
 const acknowledging = ref(false);
 
@@ -54,8 +56,16 @@ const scopeLabelKeys: Record<string, string> = {
   'api-keys:manage': 'apiKeysManage',
 };
 
+// The server refuses a scope the signed-in role does not hold, so the picker
+// offers only the ones it would accept. Unknown authority offers all of them.
+const mintableScopes = computed(() =>
+  heldScopes.value === undefined
+    ? API_SCOPES
+    : API_SCOPES.filter((scope) => heldScopes.value?.includes(scope)),
+);
+
 const scopeOptions = computed(() =>
-  API_SCOPES.map((scope) => ({
+  mintableScopes.value.map((scope) => ({
     id: scope,
     label: t(`configView.apiKeys.scopes.${scopeLabelKeys[scope]}`),
   })),
@@ -520,8 +530,8 @@ defineExpose({ load });
           <template #cell-scopes="{ row }">
             <span class="dd-text-body dd-text-muted">{{ row.scopes.join(', ') }}</span>
           </template>
-          <template #cell-createdBy="{ value }">
-            <span class="dd-text-body dd-text-muted">{{ value }}</span>
+          <template #cell-createdBy="{ row, value }">
+            <span class="dd-text-body dd-text-muted">{{ row.createdByName || value }}</span>
           </template>
           <template #cell-createdAt="{ row }">
             <span class="dd-text-body dd-text-muted">{{ formatTimestamp(row.createdAt) }}</span>

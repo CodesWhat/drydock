@@ -636,6 +636,45 @@ describe('AppLayout', () => {
       expect((wrapper.vm as unknown as { roleLabel: string }).roleLabel).toBe('Viewer');
     });
 
+    describe('API keys entry in the user menu', () => {
+      async function openUserMenu() {
+        const wrapper = mountLayout({ AppButton: false });
+        mountedWrappers.push(wrapper);
+        await flushPromises();
+        await wrapper.get('button[aria-label="User menu"]').trigger('click');
+        return wrapper;
+      }
+
+      it('gives an operator a way to their own keys, since they have no settings entry', async () => {
+        setCurrentAuthority({
+          role: 'operator',
+          scopes: ['read', 'containers:watch', 'containers:update'],
+        });
+        const wrapper = await openUserMenu();
+        expect(navRoutes(wrapper)).not.toContain('/config');
+
+        const item = wrapper.get('[data-testid="user-menu-api-keys"]');
+        expect(item.text()).toBe('API Keys');
+        await item.trigger('click');
+        expect(mockRouterPush).toHaveBeenCalledWith({
+          path: '/config',
+          query: { tab: 'apiKeys' },
+        });
+      });
+
+      it.each([
+        ['a viewer', { role: 'viewer', scopes: ['read'] }],
+        [
+          'an admin, who has the settings entry',
+          { role: 'admin', scopes: ['read', 'admin', 'api-keys:manage'] },
+        ],
+      ])('is not offered to %s', async (_label, authority) => {
+        setCurrentAuthority(authority);
+        const wrapper = await openUserMenu();
+        expect(wrapper.find('[data-testid="user-menu-api-keys"]').exists()).toBe(false);
+      });
+    });
+
     it('keeps the settings entry for an admin and when the role is unknown', async () => {
       setCurrentAuthority({ role: 'admin', scopes: ['admin'] });
       const admin = mountLayout();

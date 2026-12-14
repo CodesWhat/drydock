@@ -9,14 +9,19 @@
 import { createMockRequest, createMockResponse } from '../test/helpers.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 
-const { mockRouter, mockRecordCreated, mockRecordRevoked, mockCloseSseClients } = vi.hoisted(
-  () => ({
-    mockRouter: { use: vi.fn(), get: vi.fn(), post: vi.fn(), delete: vi.fn() },
-    mockRecordCreated: vi.fn(),
-    mockRecordRevoked: vi.fn(),
-    mockCloseSseClients: vi.fn(),
-  }),
-);
+const {
+  mockRouter,
+  mockRecordCreated,
+  mockRecordRevoked,
+  mockCloseSseClients,
+  mockRecordAuthzDenial,
+} = vi.hoisted(() => ({
+  mockRouter: { use: vi.fn(), get: vi.fn(), post: vi.fn(), delete: vi.fn() },
+  mockRecordCreated: vi.fn(),
+  mockRecordRevoked: vi.fn(),
+  mockCloseSseClients: vi.fn(),
+  mockRecordAuthzDenial: vi.fn(),
+}));
 
 vi.mock('express', () => ({
   default: { Router: vi.fn(() => mockRouter) },
@@ -29,6 +34,7 @@ vi.mock('./api-key-audit.js', () => ({
 vi.mock('./sse.js', () => ({
   closeSseClientsForRevokedApiKeys: mockCloseSseClients,
 }));
+vi.mock('./authz-denial.js', () => ({ recordAuthzDenial: mockRecordAuthzDenial }));
 vi.mock('../log/index.js', () => ({
   default: {
     child: vi.fn(() => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() })),
@@ -42,11 +48,18 @@ import {
   ANCESTOR_REVOKE_MESSAGE,
   EXPIRY_CEILING_MESSAGE,
   INVALID_CURSOR_MESSAGE,
+  RESTRICTION_CEILING_MESSAGE,
+  ROLE_CEILING_MESSAGE,
   SCOPE_CEILING_MESSAGE,
   SELF_REVOKE_MESSAGE,
   UNKNOWN_KEY_MESSAGE,
 } from './api-keys.js';
-import { getRouteScope } from './route-scopes.js';
+import {
+  getRouteRoleFloor,
+  getRouteScope,
+  MISSING_SCOPE_MESSAGE,
+  ROLE_DENIED_MESSAGE,
+} from './route-scopes.js';
 import { trackApiKeyStream } from './session-streams.js';
 
 type Handler = (req: unknown, res: unknown) => void;
@@ -1191,5 +1204,713 @@ describe('principal fallbacks', () => {
     expect(mockRecordRevoked).toHaveBeenCalledWith(created.record.keyId, 'user:unknown', [
       created.record.keyId,
     ]);
+  });
+});
+
+function roleRequest(
+  role: 'viewer' | 'operator' | 'admin',
+  username: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return createMockRequest({
+    principal: { kind: 'session', username, role },
+    ...overrides,
+  });
+}
+
+function mintFor(username: string, scopes: string[], name = `${username}-key`) {
+  return apiKeyStore.createApiKey({ name, scopes, createdBy: { kind: 'user', username } });
+}
+
+function listedKeyIds(res: ReturnType<typeof createMockResponse>): string[] {
+  return (bodyOf(res).data as { keyId: string }[]).map((entry) => entry.keyId).sort();
+}
+
+describe('operator access', () => {
+  test('every route reaches an operator, and declares api-keys:manage as its scope', () => {
+    for (const [method, routePath] of [
+      ['get', '/'],
+      ['post', '/'],
+      ['delete', '/:keyId'],
+    ] as const) {
+      expect(getRouteRoleFloor(handlerFor(method, routePath))).toBe('operator');
+      expect(getRouteScope(handlerFor(method, routePath))).toBe('api-keys:manage');
+    }
+  });
+
+  test('an operator mints a key inside their role: 201, owned by them, audited', () => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      roleRequest('operator', 'olive', {
+        body: { name: 'deploy', scopes: ['read', 'containers:update', 'triggers:test'] },
+      }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(bodyOf(res)).toMatchObject({
+      createdBy: 'user:olive',
+      parentKeyId: null,
+      scopes: ['read', 'containers:update', 'triggers:test'],
+    });
+    expect(mockRecordCreated).toHaveBeenCalledWith(bodyOf(res).keyId, 'user:olive', [
+      'read',
+      'containers:update',
+      'triggers:test',
+    ]);
+  });
+
+  test.each([
+    ['admin', ['admin']],
+    ['api-keys:manage', ['api-keys:manage']],
+    ['both', ['admin', 'api-keys:manage']],
+    ['one among allowed scopes', ['read', 'admin', 'containers:update']],
+  ])('an operator asking for %s is refused with 403 and nothing is stored', (_label, scopes) => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      roleRequest('operator', 'olive', { body: { name: 'wider', scopes } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(bodyOf(res)).toStrictEqual({
+      error: ROLE_CEILING_MESSAGE,
+      details: {
+        scopes: scopes.filter((scope) => scope === 'admin' || scope === 'api-keys:manage'),
+      },
+    });
+    expect(apiKeyStore.listApiKeys()).toStrictEqual([]);
+    expect(mockRecordCreated).not.toHaveBeenCalled();
+  });
+
+  test('a refused ceiling is recorded as an authorization denial', () => {
+    handlerFor('post', '/')(
+      roleRequest('operator', 'olive', { body: { name: 'wider', scopes: ['admin'] } }),
+      createMockResponse(),
+    );
+
+    expect(mockRecordAuthzDenial).toHaveBeenCalledTimes(1);
+    expect(mockRecordAuthzDenial.mock.calls[0][1]).toStrictEqual({ scope: 'api-keys:manage' });
+  });
+
+  test('an unknown scope is still a 400, not a ceiling answer', () => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      roleRequest('operator', 'olive', { body: { name: 'typo', scopes: ['containers:updates'] } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockRecordAuthzDenial).not.toHaveBeenCalled();
+  });
+
+  test('an admin session is held to nothing: every scope mints, and no denial is recorded', () => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      roleRequest('admin', 'ada', {
+        body: { name: 'everything', scopes: ['admin', 'api-keys:manage', 'read'] },
+      }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(mockRecordAuthzDenial).not.toHaveBeenCalled();
+  });
+
+  test('an operator lists their own keys and the keys those keys minted, and nobody elses', () => {
+    const mine = mintFor('olive', ['read', 'api-keys:manage'], 'mine');
+    const minted = apiKeyStore.createApiKey({
+      name: 'minted-by-mine',
+      scopes: ['read'],
+      createdBy: { kind: 'api-key', keyId: mine.record.keyId },
+    });
+    mintFor('olive', ['read'], 'mine-two');
+    mintFor('pat', ['containers:update'], 'pats');
+    mintFor('scott', ['admin'], 'admins');
+    const res = createMockResponse();
+
+    handlerFor('get', '/')(roleRequest('operator', 'olive'), res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    const ids = listedKeyIds(res);
+    expect(ids).toHaveLength(3);
+    expect(ids).toContain(mine.record.keyId);
+    expect(ids).toContain(minted.record.keyId);
+    expect(bodyOf(res).total).toBe(3);
+    expect(bodyOf(res).hasMore).toBe(false);
+  });
+
+  test('an operator with no keys sees an empty list, not the keys of others', () => {
+    mintFor('scott', ['admin']);
+    const res = createMockResponse();
+
+    handlerFor('get', '/')(roleRequest('operator', 'olive'), res);
+
+    expect(bodyOf(res).data).toStrictEqual([]);
+    expect(bodyOf(res).total).toBe(0);
+  });
+
+  test('paging is over the keys the operator can see', () => {
+    for (let index = 0; index < 3; index += 1) {
+      mintFor('olive', ['read'], `mine-${index}`);
+      mintFor('scott', ['read'], `theirs-${index}`);
+    }
+    const first = createMockResponse();
+
+    handlerFor('get', '/')(roleRequest('operator', 'olive', { query: { limit: '2' } }), first);
+
+    expect(bodyOf(first).total).toBe(3);
+    expect(bodyOf(first).hasMore).toBe(true);
+    const second = createMockResponse();
+    handlerFor('get', '/')(
+      roleRequest('operator', 'olive', {
+        query: { limit: '2', cursor: bodyOf(first).nextCursor },
+      }),
+      second,
+    );
+    expect(bodyOf(second).hasMore).toBe(false);
+    expect(
+      [...listedKeyIds(first), ...listedKeyIds(second)].every(
+        (keyId) => apiKeyStore.findApiKeyById(keyId)?.createdBy === 'user:olive',
+      ),
+    ).toBe(true);
+    expect(listedKeyIds(first).length + listedKeyIds(second).length).toBe(3);
+  });
+
+  test('an admin session still lists everything', () => {
+    mintFor('olive', ['read']);
+    mintFor('pat', ['read']);
+    mintFor('scott', ['admin']);
+    const res = createMockResponse();
+
+    handlerFor('get', '/')(roleRequest('admin', 'ada'), res);
+
+    expect(bodyOf(res).total).toBe(3);
+  });
+
+  test('a key caller still lists everything, as before', () => {
+    const caller = mintFor('scott', ['api-keys:manage']);
+    mintFor('olive', ['read']);
+    const res = createMockResponse();
+
+    handlerFor('get', '/')(
+      keyRequest({ keyId: caller.record.keyId, scopes: ['api-keys:manage'] }),
+      res,
+    );
+
+    expect(bodyOf(res).total).toBe(2);
+  });
+
+  test('an operator revokes their own key and the keys it minted', () => {
+    const mine = mintFor('olive', ['read', 'api-keys:manage']);
+    const minted = apiKeyStore.createApiKey({
+      name: 'child',
+      scopes: ['read'],
+      createdBy: { kind: 'api-key', keyId: mine.record.keyId },
+    });
+    const res = createMockResponse();
+
+    handlerFor('delete', '/:keyId')(
+      roleRequest('operator', 'olive', { params: { keyId: mine.record.keyId } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(bodyOf(res).cascadeCount).toBe(2);
+    expect(apiKeyStore.findApiKeyById(minted.record.keyId)?.revokedAt).not.toBeNull();
+    expect(mockRecordRevoked).toHaveBeenCalledWith(mine.record.keyId, 'user:olive', [
+      mine.record.keyId,
+      minted.record.keyId,
+    ]);
+  });
+
+  test('an operator can revoke a descendant of their key directly', () => {
+    const mine = mintFor('olive', ['read', 'api-keys:manage']);
+    const minted = apiKeyStore.createApiKey({
+      name: 'child',
+      scopes: ['read'],
+      createdBy: { kind: 'api-key', keyId: mine.record.keyId },
+    });
+    const res = createMockResponse();
+
+    handlerFor('delete', '/:keyId')(
+      roleRequest('operator', 'olive', { params: { keyId: minted.record.keyId } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(apiKeyStore.findApiKeyById(mine.record.keyId)?.revokedAt).toBeNull();
+  });
+
+  test("an operator cannot revoke an admin's key: it answers 404 and the key stays live", () => {
+    const admins = mintFor('scott', ['admin']);
+    const res = createMockResponse();
+
+    handlerFor('delete', '/:keyId')(
+      roleRequest('operator', 'olive', { params: { keyId: admins.record.keyId } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(bodyOf(res)).toStrictEqual({ error: UNKNOWN_KEY_MESSAGE });
+    expect(apiKeyStore.findApiKeyById(admins.record.keyId)?.revokedAt).toBeNull();
+    expect(mockRecordRevoked).not.toHaveBeenCalled();
+  });
+
+  test("an operator cannot revoke another operator's key, and a missing key looks the same", () => {
+    const pats = mintFor('pat', ['containers:update']);
+    const refused = createMockResponse();
+    const missing = createMockResponse();
+
+    handlerFor('delete', '/:keyId')(
+      roleRequest('operator', 'olive', { params: { keyId: pats.record.keyId } }),
+      refused,
+    );
+    handlerFor('delete', '/:keyId')(
+      roleRequest('operator', 'olive', { params: { keyId: 'f'.repeat(12) } }),
+      missing,
+    );
+
+    expect(refused.status).toHaveBeenCalledWith(404);
+    expect(bodyOf(refused)).toStrictEqual(bodyOf(missing));
+    expect(apiKeyStore.findApiKeyById(pats.record.keyId)?.revokedAt).toBeNull();
+  });
+
+  test('an admin session revokes any key, as before', () => {
+    const theirs = mintFor('olive', ['read']);
+    const res = createMockResponse();
+
+    handlerFor('delete', '/:keyId')(
+      roleRequest('admin', 'ada', { params: { keyId: theirs.record.keyId } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  test('an operator who signed in with a recovery code still cannot mint, but can list and revoke their own', () => {
+    const identity = {
+      type: 'local',
+      subjectId: 's'.repeat(64),
+      providerId: 'basic.default',
+      assurance: 'recovery',
+      factorVersion: 1,
+      issuedAt: 1,
+    };
+    const recoveryOperator = (overrides: Record<string, unknown> = {}) =>
+      createMockRequest({
+        principal: { kind: 'session', username: 'olive', role: 'operator', identity },
+        ...overrides,
+      });
+    const mine = mintFor('olive', ['read']);
+
+    const mintRes = createMockResponse();
+    handlerFor('post', '/')(recoveryOperator({ body: { name: 'ci', scopes: ['read'] } }), mintRes);
+    expect(mintRes.status).toHaveBeenCalledWith(403);
+    expect(bodyOf(mintRes).details).toStrictEqual({ reason: 'recovery-assurance' });
+    expect(apiKeyStore.listApiKeys()).toHaveLength(1);
+
+    const listRes = createMockResponse();
+    handlerFor('get', '/')(recoveryOperator(), listRes);
+    expect(listedKeyIds(listRes)).toStrictEqual([mine.record.keyId]);
+
+    const revokeRes = createMockResponse();
+    handlerFor('delete', '/:keyId')(
+      recoveryOperator({ params: { keyId: mine.record.keyId } }),
+      revokeRes,
+    );
+    expect(revokeRes.status).toHaveBeenCalledWith(200);
+  });
+
+  test('a key an operator minted can never manage keys, so it cannot mint a wider child', () => {
+    const created = createMockResponse();
+    handlerFor('post', '/')(
+      roleRequest('operator', 'olive', {
+        body: { name: 'deploy', scopes: ['read', 'containers:update'] },
+      }),
+      created,
+    );
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      keyRequest(
+        { keyId: bodyOf(created).keyId as string, scopes: ['read', 'containers:update'] },
+        { body: { name: 'child', scopes: ['read'] } },
+      ),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(bodyOf(res)).toMatchObject({ error: MISSING_SCOPE_MESSAGE });
+  });
+});
+
+describe('viewer access', () => {
+  test.each([
+    ['get', '/', {}],
+    ['post', '/', { body: { name: 'ci', scopes: ['read'] } }],
+    ['delete', '/:keyId', { params: { keyId: 'a'.repeat(12) } }],
+  ] as const)(
+    'a viewer is denied on %s %s, before the handler runs',
+    (method, routePath, overrides) => {
+      mintFor('viewer-person', ['read']);
+      const res = createMockResponse();
+
+      handlerFor(method, routePath)(roleRequest('viewer', 'viewer-person', overrides), res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(bodyOf(res)).toMatchObject({
+        error: ROLE_DENIED_MESSAGE,
+        details: { requiredScope: 'api-keys:manage', requiredRole: 'operator' },
+      });
+      expect(apiKeyStore.listApiKeys()).toHaveLength(1);
+      expect(mockRecordAuthzDenial).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
+describe('restrictions', () => {
+  const MANAGE_SCOPES = ['api-keys:manage', 'read'];
+
+  function restrictedCaller(restrictions: apiKeyStore.ApiKeyRestrictions) {
+    const parent = mint('restricted-parent', MANAGE_SCOPES, { restrictions });
+    return {
+      parent,
+      request: (body: Record<string, unknown>) =>
+        keyRequest(
+          {
+            keyId: parent.record.keyId,
+            scopes: MANAGE_SCOPES,
+            restrictions,
+          } as Parameters<typeof keyRequest>[0],
+          { body },
+        ),
+    };
+  }
+
+  test('a session mints a restricted key, and create, list and audit all carry it', () => {
+    const res = createMockResponse();
+    const restrictions = { agents: ['edge-a', 'local'], groups: ['media'] };
+
+    handlerFor('post', '/')(
+      sessionRequest({ body: { name: 'media-bot', scopes: ['read'], restrictions } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(bodyOf(res)).toMatchObject({ restrictions });
+    expect(mockRecordCreated).toHaveBeenCalledWith(
+      bodyOf(res).keyId,
+      'user:scott',
+      ['read'],
+      restrictions,
+    );
+
+    const listRes = createMockResponse();
+    handlerFor('get', '/')(sessionRequest(), listRes);
+    expect((bodyOf(listRes).data as { restrictions: unknown }[])[0].restrictions).toEqual(
+      restrictions,
+    );
+  });
+
+  test('an unrestricted key has no restrictions in any response', () => {
+    const res = createMockResponse();
+    handlerFor('post', '/')(sessionRequest({ body: { name: 'plain', scopes: ['read'] } }), res);
+    expect(bodyOf(res)).not.toHaveProperty('restrictions');
+
+    const listRes = createMockResponse();
+    handlerFor('get', '/')(sessionRequest(), listRes);
+    expect((bodyOf(listRes).data as object[])[0]).not.toHaveProperty('restrictions');
+  });
+
+  test('the list response hands back copies of the stored restrictions', () => {
+    mint('media-bot', ['read'], { restrictions: { agents: ['edge-a'] } });
+    const first = createMockResponse();
+    handlerFor('get', '/')(sessionRequest(), first);
+    (
+      (bodyOf(first).data as { restrictions: { agents: string[] } }[])[0].restrictions
+        .agents as string[]
+    ).push('tampered');
+
+    const second = createMockResponse();
+    handlerFor('get', '/')(sessionRequest(), second);
+    expect(
+      (bodyOf(second).data as { restrictions: { agents: string[] } }[])[0].restrictions.agents,
+    ).toEqual(['edge-a']);
+  });
+
+  test.each([
+    ['an empty dimension', { agents: [] }, /agents must not be empty/],
+    ['an unknown dimension', { agent: ['edge-a'] }, /Unknown API key restriction/],
+    ['a non-object', 'edge-a', /must be an object/],
+    ['a blank entry', { groups: [' '] }, /non-empty strings/],
+  ])('rejects %s with 400 and stores nothing', (_label, restrictions, message) => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      sessionRequest({ body: { name: 'bad', scopes: ['read'], restrictions } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(bodyOf(res).error).toMatch(message);
+    expect(apiKeyStore.listApiKeys()).toEqual([]);
+    expect(mockRecordCreated).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['an empty object', {}],
+    ['null', null],
+  ])('%s as restrictions mints an unrestricted key', (_label, restrictions) => {
+    const res = createMockResponse();
+    handlerFor('post', '/')(
+      sessionRequest({ body: { name: 'empty', scopes: ['read'], restrictions } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(bodyOf(res)).not.toHaveProperty('restrictions');
+    expect(mockRecordCreated).toHaveBeenCalledWith(bodyOf(res).keyId, 'user:scott', ['read']);
+  });
+
+  test('an unrestricted key may mint a restricted one', () => {
+    const parent = mint('open', MANAGE_SCOPES);
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      keyRequest(
+        { keyId: parent.record.keyId, scopes: MANAGE_SCOPES },
+        { body: { name: 'child', scopes: ['read'], restrictions: { agents: ['edge-a'] } } },
+      ),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(bodyOf(res)).toMatchObject({ restrictions: { agents: ['edge-a'] } });
+  });
+
+  describe('a restricted key minting', () => {
+    test('may narrow to a subset of its own list, and add a dimension', () => {
+      const caller = restrictedCaller({ agents: ['edge-a', 'edge-b'], groups: ['media'] });
+      const res = createMockResponse();
+
+      handlerFor('post', '/')(
+        caller.request({
+          name: 'narrower',
+          scopes: ['read'],
+          restrictions: { agents: ['edge-b'], groups: ['media'], watchers: ['prod'] },
+        }),
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(bodyOf(res)).toMatchObject({
+        parentKeyId: caller.parent.record.keyId,
+        restrictions: { agents: ['edge-b'], groups: ['media'], watchers: ['prod'] },
+      });
+    });
+
+    test('may mint a child with exactly its own restrictions', () => {
+      const caller = restrictedCaller({ agents: ['edge-a'] });
+      const res = createMockResponse();
+
+      handlerFor('post', '/')(
+        caller.request({ name: 'same', scopes: ['read'], restrictions: { agents: ['edge-a'] } }),
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(201);
+    });
+
+    test.each([
+      ['widening a list', { agents: ['edge-a', 'edge-z'] }, ['agents']],
+      ['swapping a value', { agents: ['edge-z'] }, ['agents']],
+      ['dropping a dimension', { watchers: ['prod'] }, ['agents']],
+      ['omitting restrictions', undefined, ['agents']],
+      ['an empty restrictions object', {}, ['agents']],
+    ])('is refused with 403 for %s, and nothing is stored', (_label, restrictions, exceeded) => {
+      const caller = restrictedCaller({ agents: ['edge-a'] });
+      const res = createMockResponse();
+
+      handlerFor('post', '/')(
+        caller.request({ name: 'wider', scopes: ['read'], restrictions }),
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(bodyOf(res)).toStrictEqual({
+        error: RESTRICTION_CEILING_MESSAGE,
+        details: { restrictions: exceeded },
+      });
+      expect(apiKeyStore.listApiKeys()).toHaveLength(1);
+      expect(mockRecordCreated).not.toHaveBeenCalled();
+    });
+
+    test('names every dimension it dropped', () => {
+      const caller = restrictedCaller({ agents: ['edge-a'], groups: ['media'] });
+      const res = createMockResponse();
+
+      handlerFor('post', '/')(caller.request({ name: 'wider', scopes: ['read'] }), res);
+
+      expect(bodyOf(res)).toMatchObject({ details: { restrictions: ['agents', 'groups'] } });
+    });
+
+    test('still gets a 400 for malformed restrictions before any ceiling answer', () => {
+      const caller = restrictedCaller({ agents: ['edge-a'] });
+      const res = createMockResponse();
+
+      handlerFor('post', '/')(
+        caller.request({ name: 'bad', scopes: ['read'], restrictions: { agents: [] } }),
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(400);
+    });
+  });
+});
+
+describe('keys owned by an OIDC identity', () => {
+  function oidcRequest(username: string, identityId: string, overrides = {}) {
+    return createMockRequest({
+      principal: { kind: 'oidc', username, identityId, role: 'operator' },
+      ...overrides,
+    });
+  }
+
+  function mintAsOidc(username: string, identityId: string, name = 'deploy') {
+    const res = createMockResponse();
+    handlerFor('post', '/')(
+      oidcRequest(username, identityId, { body: { name, scopes: ['read'] } }),
+      res,
+    );
+    expect(res.status).toHaveBeenCalledWith(201);
+    return bodyOf(res);
+  }
+
+  test('a key an OIDC user mints is owned by the identity, with the name kept for display', () => {
+    const minted = mintAsOidc('olive', 'id-olive');
+
+    expect(minted).toMatchObject({ createdBy: 'user:oidc:id-olive', createdByName: 'olive' });
+    expect(mockRecordCreated).toHaveBeenCalledWith(minted.keyId, 'user:oidc:id-olive', ['read']);
+    expect(apiKeyStore.findApiKeyById(minted.keyId as string)).toMatchObject({
+      createdBy: 'user:oidc:id-olive',
+      createdByName: 'olive',
+    });
+  });
+
+  test('a session an OIDC login minted is owned the same way', () => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      createMockRequest({
+        principal: {
+          kind: 'session',
+          username: 'olive',
+          role: 'operator',
+          identity: { type: 'oidc', identityId: 'id-olive' },
+        },
+        body: { name: 'deploy', scopes: ['read'] },
+      }),
+      res,
+    );
+
+    expect(bodyOf(res)).toMatchObject({ createdBy: 'user:oidc:id-olive', createdByName: 'olive' });
+  });
+
+  test('a local user mints exactly as before: by name, with no display name', () => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      roleRequest('operator', 'olive', { body: { name: 'deploy', scopes: ['read'] } }),
+      res,
+    );
+
+    expect(bodyOf(res).createdBy).toBe('user:olive');
+    expect(bodyOf(res)).not.toHaveProperty('createdByName');
+  });
+
+  test('lists the identity own keys, and a rename at the IdP keeps them', () => {
+    const minted = mintAsOidc('olive', 'id-olive');
+    const before = createMockResponse();
+    const after = createMockResponse();
+
+    handlerFor('get', '/')(oidcRequest('olive', 'id-olive'), before);
+    handlerFor('get', '/')(oidcRequest('olive-renamed', 'id-olive'), after);
+
+    expect(listedKeyIds(before)).toEqual([minted.keyId]);
+    expect(listedKeyIds(after)).toEqual([minted.keyId]);
+  });
+
+  test('a different subject that later gets the same username sees none of them', () => {
+    mintAsOidc('olive', 'id-olive');
+    const res = createMockResponse();
+
+    handlerFor('get', '/')(oidcRequest('olive', 'id-reused'), res);
+
+    expect(bodyOf(res).data).toStrictEqual([]);
+    expect(bodyOf(res).total).toBe(0);
+  });
+
+  test('a local user with the same name sees none of them, and the identity sees no local key', () => {
+    mintAsOidc('olive', 'id-olive');
+    mintFor('olive', ['read'], 'local-olive');
+    const local = createMockResponse();
+    const oidc = createMockResponse();
+
+    handlerFor('get', '/')(roleRequest('operator', 'olive'), local);
+    handlerFor('get', '/')(oidcRequest('olive', 'id-olive'), oidc);
+
+    expect(bodyOf(local).total).toBe(1);
+    expect(apiKeyStore.findApiKeyById(listedKeyIds(local)[0])?.createdBy).toBe('user:olive');
+    expect(bodyOf(oidc).total).toBe(1);
+    expect(apiKeyStore.findApiKeyById(listedKeyIds(oidc)[0])?.createdBy).toBe('user:oidc:id-olive');
+  });
+
+  test('revokes the identity own chain after a rename, children included', () => {
+    const minted = mintAsOidc('olive', 'id-olive');
+    const child = apiKeyStore.createApiKey({
+      name: 'child',
+      scopes: ['read'],
+      createdBy: { kind: 'api-key', keyId: minted.keyId as string },
+    });
+    const res = createMockResponse();
+
+    handlerFor('delete', '/:keyId')(
+      oidcRequest('olive-renamed', 'id-olive', { params: { keyId: child.record.keyId } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(apiKeyStore.findApiKeyById(child.record.keyId)?.revokedAt).not.toBeNull();
+  });
+
+  test('a reused username cannot revoke them: 404, and the key stays live', () => {
+    const minted = mintAsOidc('olive', 'id-olive');
+    const res = createMockResponse();
+
+    handlerFor('delete', '/:keyId')(
+      oidcRequest('olive', 'id-reused', { params: { keyId: minted.keyId } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(apiKeyStore.findApiKeyById(minted.keyId as string)?.revokedAt).toBeNull();
+  });
+
+  test('a local user who shares the name cannot revoke them either', () => {
+    const minted = mintAsOidc('olive', 'id-olive');
+    const res = createMockResponse();
+
+    handlerFor('delete', '/:keyId')(
+      roleRequest('operator', 'olive', { params: { keyId: minted.keyId } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(apiKeyStore.findApiKeyById(minted.keyId as string)?.revokedAt).toBeNull();
   });
 });

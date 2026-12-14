@@ -10,7 +10,7 @@
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import { recordAuthzDenied } from '../prometheus/auth.js';
-import { getAuditActorForRequest } from './audit-actor.js';
+import { getAuditActorForRequest, getAuditActorIdentityIdForRequest } from './audit-actor.js';
 import { recordAuditEvent } from './audit-events.js';
 import {
   _resetAuditThrottleForTests,
@@ -70,6 +70,7 @@ export function recordAuthzDenial(
   recordAuthzDenied(denial.scope, role ?? API_KEY_ROLE_LABEL);
 
   const actor = getAuditActorForRequest(req);
+  const actorIdentityId = getAuditActorIdentityIdForRequest(req);
   const route = routeOf(req as RequestLike);
   if (
     !shouldAuditWithinWindow(
@@ -89,6 +90,7 @@ export function recordAuthzDenial(
       details: `${sanitizeLogParam(route)}; scope=${denial.scope}; role=${roleDetail}${required}`,
       ...(actor !== undefined ? { actor } : {}),
       ...(role !== undefined ? { actorRole: role } : {}),
+      ...(actorIdentityId !== undefined ? { actorIdentityId } : {}),
     });
   } catch (error) {
     // Bookkeeping must never turn a 403 into a 500.

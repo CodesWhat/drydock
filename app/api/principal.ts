@@ -9,6 +9,7 @@
  * so, and the two questions are asked with two different helpers.
  */
 
+import type { ApiKeyRestrictions } from '../store/api-key.js';
 import type { Role } from './roles.js';
 import type { LocalIdentityFields } from './totp-identity.js';
 
@@ -38,6 +39,11 @@ export type SessionIdentity =
       readonly role?: Role;
       /** The authenticator that minted the session; absent on one minted before it was recorded. */
       readonly providerId?: string;
+      /**
+       * The linked (issuer, subject) identity the login resolved to. Absent on a
+       * session minted before identities existed, which falls back to its username.
+       */
+      readonly identityId?: string;
     }
   | ({ readonly type: 'local' } & LocalIdentityFields);
 
@@ -61,6 +67,8 @@ interface OidcPrincipal extends HumanPrincipalBase {
   readonly kind: 'oidc';
   /** The authenticator that signed the user in, recorded when it becomes a session. */
   readonly providerId?: string;
+  /** The linked (issuer, subject) identity this login or token resolved to. */
+  readonly identityId?: string;
 }
 
 /**
@@ -84,6 +92,8 @@ interface ApiKeyPrincipal extends PrincipalBase {
   readonly scopes: readonly string[];
   /** Null for a key minted from a human session; those never cascade. */
   readonly parentKeyId: string | null;
+  /** Agent, watcher and group allowlists from the verified record; absent when unrestricted. */
+  readonly restrictions?: ApiKeyRestrictions;
   /** Per-key request ceiling; falls back to the global limit when absent. */
   readonly rateLimitMax?: number;
 }
@@ -176,6 +186,33 @@ export function isRecoveryAssuranceSession(principal: AuthenticatedPrincipal | u
     principal.identity?.type === 'local' &&
     principal.identity.assurance === 'recovery'
   );
+}
+
+/**
+ * Did this principal sign in through OIDC, as a bearer token or a session an
+ * OIDC login minted? A legacy session that never recorded its origin is not.
+ */
+export function isOidcPrincipal(principal: AuthenticatedPrincipal | undefined): boolean {
+  return (
+    principal?.kind === 'oidc' ||
+    (principal?.kind === 'session' && principal.identity?.type === 'oidc')
+  );
+}
+
+/**
+ * The linked OIDC identity id the principal carries, or undefined for a local
+ * user, an API key, anonymous access, and an OIDC login that predates identities.
+ */
+export function getPrincipalIdentityId(
+  principal: AuthenticatedPrincipal | undefined,
+): string | undefined {
+  if (principal?.kind === 'oidc') {
+    return principal.identityId;
+  }
+  if (principal?.kind === 'session' && principal.identity?.type === 'oidc') {
+    return principal.identity.identityId;
+  }
+  return undefined;
 }
 
 /**

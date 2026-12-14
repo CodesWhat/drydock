@@ -15,6 +15,7 @@ import { getContainerMaintenanceWindowOpen } from '../../../model/watcher-mainte
 import { getUpdateMode } from '../../../store/settings.js';
 import { isSelfUpdateAvailable } from '../../../triggers/providers/docker/self-update-availability.js';
 import { getImagePreloadView } from '../../../updates/image-preload-state.js';
+import { type ContainerScopeFilter, getContainerScopeFilter } from '../../api-key-restrictions.js';
 import { sendErrorResponse } from '../../error-response.js';
 import { buildPaginationLinks } from '../../pagination-links.js';
 import {
@@ -189,8 +190,13 @@ interface DependencyCounts {
 // getContainersFromStore so this extra lookup can never shift the paginated
 // getContainersFromStore call sequence the rest of this handler (and its
 // tests) rely on.
-function buildDependencyCounts(context: CrudHandlerContext): DependencyCounts {
-  const allContainers = context.getContainersRawFromStore({ excludeRollbackContainers: true });
+function buildDependencyCounts(
+  context: CrudHandlerContext,
+  scopeFilter?: ContainerScopeFilter,
+): DependencyCounts {
+  const fleet = context.getContainersRawFromStore({ excludeRollbackContainers: true });
+  // A key restricted to some containers must not learn about dependencies on the others.
+  const allContainers = scopeFilter ? fleet.filter(scopeFilter) : fleet;
   const { edges } = buildDependencyGraph(allContainers);
   const dependencyCountById = new Map<string, number>();
   const dependentCountById = new Map<string, number>();
@@ -361,10 +367,16 @@ function attachPreloadedActiveUpdateOperation(
   return createProjectionView(container, [['updateOperation', operation]]);
 }
 
+/**
+ * @param scopeFilter - set for a key restricted to some containers. The list is
+ *   narrowed to it before sorting, paging and counting, so `total` and the page
+ *   boundaries describe the scoped list and say nothing about the rest of the fleet.
+ */
 export function buildContainerListResponse(
   context: CrudHandlerContext,
   query: Request['query'],
   basePath: ContainerListBasePath,
+  scopeFilter?: ContainerScopeFilter,
 ): ContainerListResponse {
   const validatedQuery = validateContainerListQuery(query);
   const sortMode = validatedQuery.sortMode;
@@ -397,17 +409,21 @@ export function buildContainerListResponse(
   // status and update-kind are already pushed down to filteredQuery as
   // store-level filters (updateAvailable, updateKind.*), so the store handles
   // those efficiently without loading everything into memory first.
+  // A scope filter is in-memory too, and the store's own count would include
+  // every container the key may not see.
   const needsFullCollection =
+    scopeFilter !== undefined ||
     maturityFilter !== undefined ||
     (watchedKindFilter !== undefined && watchedKindFilter !== 'all');
   let pagedContainers: Container[];
   let total: number;
 
   if (needsFullCollection) {
-    const containersToSort = context.getContainersFromStore(filteredQuery, {
+    const storedContainers = context.getContainersFromStore(filteredQuery, {
       limit: 0,
       offset: 0,
     });
+    const containersToSort = scopeFilter ? storedContainers.filter(scopeFilter) : storedContainers;
     const watchedKindFilteredContainers = applyContainerWatchedKindFilter(
       containersToSort,
       watchedKindFilter,
@@ -442,7 +458,7 @@ export function buildContainerListResponse(
     : undefined;
   const eligibilityContext = buildEligibilityContext(context, activeOperations?.length === 0);
   const watchers = context.getWatchers();
-  const dependencyCounts = buildDependencyCounts(context);
+  const dependencyCounts = buildDependencyCounts(context, scopeFilter);
   const data = strippedContainers.map((container) => {
     const withOperation = preloadedActiveOperationLookup
       ? attachPreloadedActiveUpdateOperation(preloadedActiveOperationLookup, container)
@@ -477,7 +493,16 @@ export function buildContainerListResponse(
 export function createGetContainersHandler(context: CrudHandlerContext) {
   return function getContainers(req: Request, res: Response) {
     try {
-      res.status(200).json(buildContainerListResponse(context, req.query, '/api/v1/containers'));
+      res
+        .status(200)
+        .json(
+          buildContainerListResponse(
+            context,
+            req.query,
+            '/api/v1/containers',
+            getContainerScopeFilter(req),
+          ),
+        );
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Invalid request';
       sendErrorResponse(res, 400, message);

@@ -1,7 +1,9 @@
 import {
   deserializeSessionUser,
+  readSessionSubjectKey,
   readSessionUsername,
   serializeSessionUser,
+  sessionSubjectKey,
 } from './session-user.js';
 
 const SUBJECT_ID = 'a'.repeat(64);
@@ -182,6 +184,34 @@ describe('serializeSessionUser', () => {
     ).toThrow();
   });
 
+  test('round-trips the linked identity an OIDC session carries', () => {
+    const user = {
+      username: 'alice',
+      identity: {
+        type: 'oidc' as const,
+        providerId: 'oidc.partner',
+        identityId: 'id-1',
+        role: 'viewer' as const,
+      },
+    };
+    expect(serializeSessionUser(user)).toBe(
+      '{"v":2,"kind":"oidc","username":"alice","role":"viewer","providerId":"oidc.partner","identityId":"id-1"}',
+    );
+    expect(deserializeSessionUser(serializeSessionUser(user))).toEqual(user);
+  });
+
+  test('leaves the identity id off a session minted before ids were carried', () => {
+    const user = deserializeSessionUser('{"v":2,"kind":"oidc","username":"alice"}');
+    expect(user.identity).toEqual({ type: 'oidc' });
+    expect(Object.hasOwn(user.identity as object, 'identityId')).toBe(false);
+  });
+
+  test('rejects an OIDC identity with an empty identity id', () => {
+    expect(() =>
+      deserializeSessionUser('{"v":2,"kind":"oidc","username":"alice","identityId":""}'),
+    ).toThrow();
+  });
+
   test('writes a v2 OIDC payload', () => {
     expect(serializeSessionUser({ username: 'alice', identity: { type: 'oidc' } })).toBe(
       '{"v":2,"kind":"oidc","username":"alice"}',
@@ -211,5 +241,42 @@ describe('readSessionUsername', () => {
     ['a schema-invalid v2 payload', v2Local({ assurance: 'sms' })],
   ])('returns undefined for %s', (_name, raw) => {
     expect(readSessionUsername(raw)).toBeUndefined();
+  });
+});
+
+describe('session subject keys', () => {
+  test('groups an OIDC session by its identity, not its username', () => {
+    expect(sessionSubjectKey('alice', 'id-1')).toBe('identity:id-1');
+    expect(sessionSubjectKey('alice')).toBe('user:alice');
+  });
+
+  test('an identity id can never be spelled by a username', () => {
+    expect(sessionSubjectKey('identity:id-1')).not.toBe(sessionSubjectKey('x', 'id-1'));
+  });
+
+  test.each([
+    [
+      'an OIDC session with an identity',
+      '{"v":2,"kind":"oidc","username":"alice","identityId":"id-1"}',
+      'identity:id-1',
+    ],
+    ['an OIDC session without one', '{"v":2,"kind":"oidc","username":"alice"}', 'user:alice'],
+    ['a legacy session', '{"username":"alice"}', 'user:alice'],
+    ['a v2 local session', v2Local(), 'user:alice'],
+    [
+      'a stored object',
+      { v: 2, kind: 'oidc', username: 'alice', identityId: 'id-2' },
+      'identity:id-2',
+    ],
+  ])('reads the key from %s', (_name, raw, expected) => {
+    expect(readSessionSubjectKey(raw)).toBe(expected);
+  });
+
+  test.each([
+    ['undefined', undefined],
+    ['malformed JSON', 'not-json'],
+    ['an empty username', '{"username":""}'],
+  ])('returns undefined for %s', (_name, raw) => {
+    expect(readSessionSubjectKey(raw)).toBeUndefined();
   });
 });

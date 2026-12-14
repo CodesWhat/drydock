@@ -1,6 +1,16 @@
 import type { Request, Response } from 'express';
-import { getAuditActor, getAuditActorRole, runWithAuditActor } from '../store/audit-actor.js';
-import { bindAuditActor, getAuditActorForRequest, getAuditRoleForRequest } from './audit-actor.js';
+import {
+  getAuditActor,
+  getAuditActorIdentityId,
+  getAuditActorRole,
+  runWithAuditActor,
+} from '../store/audit-actor.js';
+import {
+  bindAuditActor,
+  getAuditActorForRequest,
+  getAuditActorIdentityIdForRequest,
+  getAuditRoleForRequest,
+} from './audit-actor.js';
 import type { AuthenticatedPrincipal } from './principal.js';
 
 const identity = { subjectId: 's', providerId: 'basic.one', assurance: 'password', issuedAt: 1 };
@@ -24,6 +34,7 @@ describe('getAuditActorForRequest', () => {
       'api-key:k2',
     ],
     ['a blank username', { kind: 'session', username: '   ' }, undefined],
+    ['a missing username', { kind: 'session' } as never, undefined],
   ])('names the actor for %s', (_label, principal, expected) => {
     expect(getAuditActorForRequest(req(principal))).toBe(expected);
   });
@@ -54,7 +65,52 @@ describe('getAuditRoleForRequest', () => {
   });
 });
 
+describe('getAuditActorIdentityIdForRequest', () => {
+  test.each<[string, unknown, string | undefined]>([
+    ['no principal', undefined, undefined],
+    ['an OIDC bearer principal', { kind: 'oidc', username: 'carol', identityId: 'id-c' }, 'id-c'],
+    [
+      'an OIDC session',
+      { kind: 'session', username: 'carol', identity: { type: 'oidc', identityId: 'id-c' } },
+      'id-c',
+    ],
+    ['an OIDC login that predates identities', { kind: 'oidc', username: 'carol' }, undefined],
+    [
+      'a local session',
+      { kind: 'session', username: 'bob', identity: { type: 'local' } },
+      undefined,
+    ],
+    ['a legacy session', { kind: 'session', username: 'bob' }, undefined],
+    ['basic auth', { kind: 'basic', username: 'bob', identity }, undefined],
+  ])('is %s', (_label, principal, expected) => {
+    expect(getAuditActorIdentityIdForRequest(req(principal))).toBe(expected);
+  });
+});
+
 describe('bindAuditActor', () => {
+  test('binds the OIDC identity id beside the unchanged actor text', () => {
+    let seenActor: string | undefined;
+    let seenIdentity: string | undefined;
+    bindAuditActor(
+      req({ kind: 'oidc', username: 'carol@example.com', identityId: 'id-c' }),
+      {} as Response,
+      () => {
+        seenActor = getAuditActor();
+        seenIdentity = getAuditActorIdentityId();
+      },
+    );
+    expect(seenActor).toBe('carol@example.com');
+    expect(seenIdentity).toBe('id-c');
+  });
+
+  test('binds no identity id for a local user', () => {
+    let seen: string | undefined = 'unset';
+    bindAuditActor(req({ kind: 'session', username: 'alice' }), {} as Response, () => {
+      seen = getAuditActorIdentityId();
+    });
+    expect(seen).toBeUndefined();
+  });
+
   test('binds the actor for the rest of the request, including async continuations', async () => {
     let seen: string | undefined;
     const next = vi.fn(async () => {

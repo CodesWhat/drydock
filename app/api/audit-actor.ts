@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { runWithAuditActor } from '../store/audit-actor.js';
-import { getPrincipal, type PrincipalCarrier } from './principal.js';
+import { getPrincipal, getPrincipalIdentityId, type PrincipalCarrier } from './principal.js';
 import { resolvePrincipalRole } from './principal-role.js';
 
 const MAX_ACTOR_LENGTH = 200;
@@ -30,9 +30,20 @@ export function getAuditRoleForRequest(req: PrincipalCarrier): string | undefine
 }
 
 /**
+ * The OIDC identity id behind the request's actor name, or undefined for a
+ * local user, an API key, anonymous access and an OIDC login that predates
+ * identities. It rides next to the actor text and never changes it.
+ */
+export function getAuditActorIdentityIdForRequest(req: PrincipalCarrier): string | undefined {
+  return getPrincipalIdentityId(getPrincipal(req));
+}
+
+/**
  * Mount after authentication. Binds the request's principal as the audit actor
  * for everything the rest of the request (and work it kicks off) records, with the
- * role that person holds so a later demotion doesn't rewrite who acted as what.
+ * role that person holds so a later demotion doesn't rewrite who acted as what,
+ * and the OIDC identity behind the name so a renamed or reused username can be
+ * told apart.
  */
 export function bindAuditActor(req: Request, _res: Response, next: NextFunction): void {
   const actor = getAuditActorForRequest(req);
@@ -40,5 +51,10 @@ export function bindAuditActor(req: Request, _res: Response, next: NextFunction)
     next();
     return;
   }
-  runWithAuditActor(actor, next, getAuditRoleForRequest(req));
+  runWithAuditActor(
+    actor,
+    next,
+    getAuditRoleForRequest(req),
+    getAuditActorIdentityIdForRequest(req),
+  );
 }

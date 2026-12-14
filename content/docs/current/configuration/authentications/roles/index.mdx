@@ -10,8 +10,8 @@ Every person who signs in holds one of three roles. The server enforces it on ev
 | Role | Can |
 | --- | --- |
 | `viewer` | Read everything: containers, logs, stats, approvals, the audit log, registries, triggers, settings. Save their own UI preferences and manage their own two-factor setup. |
-| `operator` | Everything a viewer can, plus watch and scan, update and roll back, start, stop and restart, approve, reject and defer queued updates, cancel operations, fire triggers and retry queued notifications. |
-| `admin` | Everything, including settings, configuration, label overrides, group policies, notification rules and silences, image prune and cleanup, container deletion, the environment reveal, the debug dump, agent keys and API keys. |
+| `operator` | Everything a viewer can, plus watch and scan, update and roll back, start, stop and restart, approve, reject and defer queued updates, cancel operations, fire triggers and retry queued notifications. Also create, list and revoke their own API keys, within the scopes the operator role holds. |
+| `admin` | Everything, including settings, configuration, label overrides, group policies, notification rules and silences, image prune and cleanup, container deletion, the environment reveal, the debug dump, agent keys and every API key. |
 
 <Callout type="info">Nothing changes until you set a role. A user with no role configured is `admin`, which is what every signed-in user was before roles existed.</Callout>
 
@@ -65,7 +65,9 @@ Users created in **Settings > Users** hold a role you pick when you create them,
 
 ### API keys
 
-API keys don't have a role. A key's [scopes](/docs/configuration/authentications/api-keys#scopes) are its authority, and only an `admin` can create one.
+API keys don't have a role. A key's [scopes](/docs/configuration/authentications/api-keys#scopes) are its authority. An `admin` can create a key with any scope. An `operator` can create one too, but only with scopes the operator role holds, so never `admin` or `api-keys:manage`, and the server refuses the request otherwise. An operator sees and revokes only the keys they minted and the keys those keys minted. A `viewer` can't manage keys.
+
+Lowering someone's role ends the keys they minted that the new role no longer covers, along with every key those keys minted. Demoting an operator to viewer keeps a key that only has `read` and revokes the rest. Disabling or deleting a user revokes all of their keys. This happens when you make the change in **Settings > Users**. A role that comes from `DD_AUTH_BASIC_*` or OIDC group claims changes outside Drydock, so Drydock can't see it happen: revoke that person's keys yourself when you lower their role there.
 
 ## Managing users
 
@@ -113,7 +115,7 @@ This is a convenience, not the check. The server still refuses a request your ro
 
 ## Route matrix
 
-A route's role comes from the scope it declares: `read` needs `viewer`, `containers:watch`, `containers:update`, `containers:control` and `triggers:test` need `operator`, and `admin` and `api-keys:manage` need `admin`. A few routes set their own, and those are noted below. The test suite pins every registered route to a minimum role (`app/api/rbac-matrix.test.ts`), and this table is maintained from that list.
+A route's role comes from the scope it declares: `read` needs `viewer`, `containers:watch`, `containers:update`, `containers:control` and `triggers:test` need `operator`, and `admin` and `api-keys:manage` need `admin`. A few routes set their own, and those are noted below. API key management is one: it sets `operator` as its floor, and the handlers narrow what an operator can do. The test suite pins every registered route to a minimum role (`app/api/rbac-matrix.test.ts`), and this table is maintained from that list.
 
 | Routes | Scope | Least role |
 | --- | --- | --- |
@@ -127,7 +129,7 @@ A route's role comes from the scope it declares: `read` needs `viewer`, `contain
 | Running a trigger (`/containers/:id/triggers/...`, `/actions/...`, `/notification-triggers/...`, `/triggers/...`) | `containers:update` for an action and for the CI rebuild providers `githubdispatch` and `gitlabpipeline`, `triggers:test` for any other notification | operator |
 | `PATCH`/`PUT /settings`, config edits, validate and reload, label overrides and group policy writes, notification rule edits, silences, `DELETE /notifications/outbox/:id` (discard a failed delivery), `DELETE /containers/:id`, image prune and prune preview, cleanup run, icon cache clear, scanner asset management, self-update acknowledgement | `admin` | admin |
 | `GET /config` and its sections and editors, `POST /containers/:id/env/reveal`, `GET /debug/dump`, agent key rotation, agent audience pins, Portwing keys and enrollment codes, the users API (`GET` and `POST /users`, `PATCH` and `DELETE /users/:id`) | session-only | admin |
-| API key list, create and revoke | `api-keys:manage` | admin |
+| API key list, create and revoke (an operator mints only scopes the operator role holds, and sees and revokes only their own keys) | `api-keys:manage` | operator |
 | Webhooks (`/webhook/...`, `/webhooks/registry/...`), the self-update status poll and finalize callback | session-only | none: these check their own credential |
 
 ## What a role doesn't cover

@@ -4,6 +4,8 @@ import { StoreConstraintError } from './driver.js';
 import {
   AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
   AGENT_KEY_ROTATION_MIGRATION_VERSION,
+  API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+  API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
   AUDIT_ACTOR_MIGRATION_VERSION,
   AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
   assertSchemaSupported,
@@ -13,6 +15,8 @@ import {
   LABEL_OVERRIDES_MIGRATION_VERSION,
   MIGRATIONS,
   migrate,
+  OIDC_IDENTITIES_MIGRATION_VERSION,
+  OIDC_KEY_OWNERS_MIGRATION_VERSION,
   StoreSchemaTooNewError,
   TOTP_ENROLLMENT_FAILURES_MIGRATION_VERSION,
   TOTP_MIGRATION_VERSION,
@@ -74,6 +78,10 @@ describe('store/db/migrations', () => {
       CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       USERS_MIGRATION_VERSION,
+      API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
     ]);
     expect(db.prepare('SELECT * FROM agent_keys ORDER BY key_id').all()).toEqual([
       {
@@ -137,6 +145,10 @@ describe('store/db/migrations', () => {
       CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       USERS_MIGRATION_VERSION,
+      API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
     ]);
   });
 
@@ -175,6 +187,10 @@ describe('store/db/migrations', () => {
       CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       USERS_MIGRATION_VERSION,
+      API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
     ]);
 
     const rows = db
@@ -212,6 +228,10 @@ describe('store/db/migrations', () => {
       CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       USERS_MIGRATION_VERSION,
+      API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
     ]);
 
     expect(
@@ -257,12 +277,16 @@ describe('store/db/migrations', () => {
       CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       USERS_MIGRATION_VERSION,
+      API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT enrollment_id, failed_attempts FROM totp_enrollments').all()).toEqual(
       [{ enrollment_id: 'pending', failed_attempts: 0 }],
     );
-    expect(MIGRATIONS.at(-1)?.version).toBe(USERS_MIGRATION_VERSION);
+    expect(MIGRATIONS.at(-1)?.version).toBe(OIDC_KEY_OWNERS_MIGRATION_VERSION);
   });
 
   test('migration 20 adds the enrollment code table without touching existing agent keys', () => {
@@ -280,6 +304,10 @@ describe('store/db/migrations', () => {
     expect(migrate(db)).toEqual([
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       USERS_MIGRATION_VERSION,
+      API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT key_id FROM agent_keys').all()).toEqual([{ key_id: 'active' }]);
@@ -301,7 +329,13 @@ describe('store/db/migrations', () => {
       'INSERT INTO agent_keys (key_id, pubkey, label, created_at, revoked_at) VALUES (?, ?, ?, ?, ?)',
     ).run('active', 'public-a', 'agent', 'created', null);
 
-    expect(migrate(db)).toEqual([USERS_MIGRATION_VERSION]);
+    expect(migrate(db)).toEqual([
+      USERS_MIGRATION_VERSION,
+      API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
+    ]);
 
     expect(db.prepare('SELECT key_id FROM agent_keys').all()).toEqual([{ key_id: 'active' }]);
     expect(db.prepare('SELECT * FROM users').all()).toEqual([]);
@@ -311,6 +345,177 @@ describe('store/db/migrations', () => {
     insert.run('1', 'Alice', 'alice', 'h', 'viewer', 't', 't');
     expect(() => insert.run('2', 'ALICE', 'alice', 'h', 'viewer', 't', 't')).toThrow();
     expect(() => insert.run('3', 'bob', 'bob', 'h', 'root', 't', 't')).toThrow();
+  });
+
+  test('migration 22 adds the revocation audit table without touching existing api keys', () => {
+    expect(API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION).toBe(22);
+    migrate(
+      db,
+      MIGRATIONS.filter(
+        (migration) => migration.version < API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      ),
+    );
+    db.prepare(
+      'INSERT INTO api_keys (key_id, schema_version, name, secret_hash, created_at, created_by, revoked_at, revoked_by) VALUES (?, 1, ?, ?, ?, ?, ?, ?)',
+    ).run('abcdef012345', 'ci', 'hash', 't', 'user:scott', 't', 'user:scott');
+
+    expect(migrate(db)).toEqual([
+      API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
+    ]);
+
+    expect(db.prepare('SELECT key_id FROM api_keys').all()).toEqual([{ key_id: 'abcdef012345' }]);
+    expect(db.prepare('SELECT * FROM api_key_revocation_audit').all()).toEqual([]);
+    const insert = db.prepare(
+      'INSERT INTO api_key_revocation_audit (key_id, revoked_by, revoked_key_ids, revoked_at) VALUES (?, ?, ?, ?)',
+    );
+    expect(insert.run('abcdef012345', 'user:scott', '["abcdef012345"]', 't').lastInsertRowid).toBe(
+      1,
+    );
+    expect(() => insert.run(null as never, 'user:scott', '[]', 't')).toThrow();
+  });
+
+  test('migration 23 adds api_key_restriction and leaves existing keys unrestricted', () => {
+    expect(API_KEY_RESTRICTIONS_MIGRATION_VERSION).toBe(23);
+    migrate(
+      db,
+      MIGRATIONS.filter((migration) => migration.version < API_KEY_RESTRICTIONS_MIGRATION_VERSION),
+    );
+    db.prepare(
+      `INSERT INTO api_keys (key_id, schema_version, name, secret_hash, created_at, created_by)
+       VALUES ('legacy', 1, 'old', 'hash', 't', 'user:scott')`,
+    ).run();
+    db.prepare("INSERT INTO api_key_scope (key_id, scope) VALUES ('legacy', 'read')").run();
+
+    expect(migrate(db)).toEqual([
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
+    ]);
+
+    expect(db.prepare('SELECT scope FROM api_key_scope WHERE key_id = ?').all('legacy')).toEqual([
+      { scope: 'read' },
+    ]);
+    expect(db.prepare('SELECT * FROM api_key_restriction').all()).toEqual([]);
+
+    const insert = db.prepare(
+      'INSERT INTO api_key_restriction (key_id, kind, value) VALUES (?, ?, ?)',
+    );
+    insert.run('legacy', 'agent', 'edge-a');
+    expect(() => insert.run('legacy', 'agent', 'edge-a')).toThrow();
+    expect(() => insert.run('legacy', 'container', 'x')).toThrow();
+    db.prepare("DELETE FROM api_keys WHERE key_id = 'legacy'").run();
+    expect(db.prepare('SELECT * FROM api_key_restriction').all()).toEqual([]);
+  });
+
+  test('migration 24 adds oidc_identities and keeps legacy preference rows keyed by username', () => {
+    expect(OIDC_IDENTITIES_MIGRATION_VERSION).toBe(24);
+    expect(OIDC_IDENTITIES_MIGRATION_VERSION).toBe(API_KEY_RESTRICTIONS_MIGRATION_VERSION + 1);
+    migrate(
+      db,
+      MIGRATIONS.filter((migration) => migration.version < OIDC_IDENTITIES_MIGRATION_VERSION),
+    );
+    db.prepare(
+      `INSERT INTO ui_preferences (username, schema_version, preferences, updated_at, revision)
+       VALUES ('alice@example.com', 11, '{"theme":"dark"}', '2026-07-11T12:00:00.000Z', 3)`,
+    ).run();
+
+    expect(migrate(db)).toEqual([
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
+    ]);
+
+    expect(db.prepare('SELECT * FROM ui_preferences').all()).toEqual([
+      {
+        username: 'alice@example.com',
+        schema_version: 11,
+        preferences: '{"theme":"dark"}',
+        updated_at: '2026-07-11T12:00:00.000Z',
+        revision: 3,
+      },
+    ]);
+    expect(db.prepare('SELECT * FROM oidc_identities').all()).toEqual([]);
+
+    const insert = db.prepare(
+      `INSERT INTO oidc_identities (id, issuer, subject, username, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 't', 't')`,
+    );
+    insert.run('1', 'https://idp', 'sub-a', 'alice@example.com');
+    // One identity per (issuer, subject).
+    expect(() => insert.run('2', 'https://idp', 'sub-a', 'other@example.com')).toThrow(
+      StoreConstraintError,
+    );
+    // The same subject at another issuer is a different identity.
+    insert.run('3', 'https://other-idp', 'sub-a', 'alice@example.com');
+    // A username is held by one identity per issuer, but a released (NULL) name is not held.
+    expect(() => insert.run('4', 'https://idp', 'sub-b', 'alice@example.com')).toThrow(
+      StoreConstraintError,
+    );
+    insert.run('5', 'https://idp', 'sub-c', null);
+    insert.run('6', 'https://idp', 'sub-d', null);
+    // Empty issuer and subject are not identities.
+    expect(() => insert.run('7', '', 'sub-e', 'x')).toThrow();
+    expect(() => insert.run('8', 'https://idp', '', 'x')).toThrow();
+  });
+
+  test('migration 25 moves root keys of a uniquely linked name to the identity and leaves the rest', () => {
+    expect(OIDC_KEY_OWNERS_MIGRATION_VERSION).toBe(25);
+    expect(OIDC_KEY_OWNERS_MIGRATION_VERSION).toBe(OIDC_IDENTITIES_MIGRATION_VERSION + 1);
+    migrate(
+      db,
+      MIGRATIONS.filter((migration) => migration.version < OIDC_KEY_OWNERS_MIGRATION_VERSION),
+    );
+    const insertIdentity = db.prepare(
+      `INSERT INTO oidc_identities (id, issuer, subject, username, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 't', 't')`,
+    );
+    insertIdentity.run('id-alice', 'https://idp', 'sub-alice', 'alice');
+    insertIdentity.run('id-bob-a', 'https://idp-a', 'sub-bob-a', 'bob');
+    insertIdentity.run('id-bob-b', 'https://idp-b', 'sub-bob-b', 'bob');
+    insertIdentity.run('id-lara', 'https://idp', 'sub-lara', 'Lara');
+    insertIdentity.run('id-released', 'https://idp', 'sub-released', null);
+    db.prepare(
+      `INSERT INTO users (id, username, username_key, password_hash, role, disabled, created_at, updated_at)
+       VALUES ('u1', 'Lara', 'lara', 'hash', 'viewer', 0, 't', 't')`,
+    ).run();
+    const insertKey = db.prepare(
+      `INSERT INTO api_keys (key_id, schema_version, name, secret_hash, created_at, created_by, parent_key_id)
+       VALUES (?, 1, 'k', 'h', 't', ?, ?)`,
+    );
+    insertKey.run('aaaaaaaaaaaa', 'user:alice', null);
+    insertKey.run('bbbbbbbbbbbb', 'user:bob', null);
+    insertKey.run('cccccccccccc', 'user:carol', null);
+    insertKey.run('dddddddddddd', 'user:Lara', null);
+    insertKey.run('eeeeeeeeeeee', 'api-key:aaaaaaaaaaaa', 'aaaaaaaaaaaa');
+    insertKey.run('ffffffffffff', 'user:oidc:id-alice', null);
+    insertKey.run('111111111111', 'user:alice2', null);
+
+    expect(migrate(db)).toEqual([OIDC_KEY_OWNERS_MIGRATION_VERSION]);
+
+    expect(
+      db.prepare('SELECT key_id, created_by, created_by_name FROM api_keys ORDER BY key_id').all(),
+    ).toEqual([
+      { key_id: '111111111111', created_by: 'user:alice2', created_by_name: null },
+      // Linked to exactly one identity: owned by it, the name kept for display.
+      { key_id: 'aaaaaaaaaaaa', created_by: 'user:oidc:id-alice', created_by_name: 'alice' },
+      // Two issuers hold the name, so it is not provably one subject: unchanged.
+      { key_id: 'bbbbbbbbbbbb', created_by: 'user:bob', created_by_name: null },
+      // No identity holds it yet: it moves on that user's first login.
+      { key_id: 'cccccccccccc', created_by: 'user:carol', created_by_name: null },
+      // A local user holds the name: a local user's keys are never touched.
+      { key_id: 'dddddddddddd', created_by: 'user:Lara', created_by_name: null },
+      // Child keys name their parent, not a person.
+      { key_id: 'eeeeeeeeeeee', created_by: 'api-key:aaaaaaaaaaaa', created_by_name: null },
+      // Already an identity owner: left as it is.
+      { key_id: 'ffffffffffff', created_by: 'user:oidc:id-alice', created_by_name: null },
+    ]);
+    expect(
+      db
+        .prepare("SELECT name FROM pragma_table_info('audit') WHERE name = 'actor_identity_id'")
+        .all(),
+    ).toHaveLength(1);
   });
 
   test('migration 16 indexes update_operations.new_container_id', () => {
@@ -330,6 +535,10 @@ describe('store/db/migrations', () => {
       CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       USERS_MIGRATION_VERSION,
+      API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
     ]);
 
     expect(
@@ -362,6 +571,10 @@ describe('store/db/migrations', () => {
       CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       USERS_MIGRATION_VERSION,
+      API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT id, actor FROM audit').all()).toEqual([{ id: 'old', actor: null }]);
@@ -389,6 +602,10 @@ describe('store/db/migrations', () => {
       CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       USERS_MIGRATION_VERSION,
+      API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT username, revision FROM ui_preferences').all()).toEqual([
@@ -412,6 +629,10 @@ describe('store/db/migrations', () => {
       CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       USERS_MIGRATION_VERSION,
+      API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT id, actor, actor_role FROM audit').all()).toEqual([
@@ -432,6 +653,10 @@ describe('store/db/migrations', () => {
       CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
       AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
       USERS_MIGRATION_VERSION,
+      API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+      API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+      OIDC_IDENTITIES_MIGRATION_VERSION,
+      OIDC_KEY_OWNERS_MIGRATION_VERSION,
     ]);
 
     const tables = db
@@ -514,6 +739,10 @@ describe('store/db/migrations', () => {
         CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
         AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
         USERS_MIGRATION_VERSION,
+        API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+        API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+        OIDC_IDENTITIES_MIGRATION_VERSION,
+        OIDC_KEY_OWNERS_MIGRATION_VERSION,
       ]);
       expect(migrate(db)).toContain(GROUP_POLICIES_MIGRATION_VERSION);
       expect(migrate(db)).toEqual([]);
@@ -584,6 +813,10 @@ describe('store/db/migrations', () => {
         CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
         AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
         USERS_MIGRATION_VERSION,
+        API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+        API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+        OIDC_IDENTITIES_MIGRATION_VERSION,
+        OIDC_KEY_OWNERS_MIGRATION_VERSION,
       ]);
       expect(db.prepare("SELECT group_policy FROM containers WHERE id = 'existing'").get()).toEqual(
         { group_policy: null },
@@ -666,6 +899,10 @@ describe('store/db/migrations', () => {
         CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
         AGENT_ENROLLMENT_CODES_MIGRATION_VERSION,
         USERS_MIGRATION_VERSION,
+        API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+        API_KEY_RESTRICTIONS_MIGRATION_VERSION,
+        OIDC_IDENTITIES_MIGRATION_VERSION,
+        OIDC_KEY_OWNERS_MIGRATION_VERSION,
       ]);
       expect(db.prepare("SELECT label_owned FROM containers WHERE id = 'existing'").get()).toEqual({
         label_owned: null,

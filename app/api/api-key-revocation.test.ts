@@ -20,13 +20,30 @@ vi.mock('../log/index.js', () => ({
 
 import * as apiKeyStore from '../store/api-key.js';
 import type { Database } from '../store/db/driver.js';
+import * as oidcIdentityStore from '../store/oidc-identity.js';
+import { userOwner } from '../store/oidc-subject-key.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
-import { revokeApiKeyCascade, revokeKeysBeyondRole } from './api-key-revocation.js';
+import {
+  indexKeys,
+  isOwnedByUser,
+  keyOwnerOf,
+  revokeApiKeyCascade,
+  revokeKeysBeyondRole,
+  userRevoker,
+} from './api-key-revocation.js';
 
 let db: Database;
 
 function mintFor(username: string, scopes: string[], name = `${username}-key`) {
   return apiKeyStore.createApiKey({ name, scopes, createdBy: { kind: 'user', username } });
+}
+
+function mintForIdentity(username: string, identityId: string, scopes = ['read']) {
+  return apiKeyStore.createApiKey({
+    name: `${username}-key`,
+    scopes,
+    createdBy: { kind: 'user', username, identityId },
+  });
 }
 
 function mintChild(parentKeyId: string, scopes: string[], name = 'child') {
@@ -49,6 +66,159 @@ beforeEach(() => {
 
 afterEach(() => {
   db.close();
+});
+
+describe('the owner spelling the ownership checks compare against', () => {
+  test('is what the store writes for a local user', () => {
+    expect(mintFor('olive', ['read']).record.createdBy).toBe(userOwner('olive'));
+  });
+
+  test('is what the store writes once an identity is linked, whatever the name', () => {
+    expect(mintForIdentity('olive', 'id-olive').record.createdBy).toBe(
+      userOwner('anything', 'id-olive'),
+    );
+  });
+});
+
+describe('userRevoker', () => {
+  test('is user:<name> for a principal', () => {
+    expect(userRevoker({ kind: 'session', username: 'olive' })).toBe('user:olive');
+  });
+
+  test('is the unknown user without a principal', () => {
+    expect(userRevoker(undefined)).toBe('user:unknown');
+  });
+});
+
+describe('keyOwnerOf', () => {
+  test('a local principal is its username', () => {
+    expect(keyOwnerOf({ kind: 'basic', username: 'olive', identity: {} as never })).toEqual({
+      username: 'olive',
+    });
+    expect(keyOwnerOf({ kind: 'session', username: 'olive' })).toEqual({ username: 'olive' });
+    expect(
+      keyOwnerOf({
+        kind: 'session',
+        username: 'olive',
+        identity: { type: 'local' } as never,
+      }),
+    ).toEqual({ username: 'olive' });
+  });
+
+  test('no principal is the unknown user', () => {
+    expect(keyOwnerOf(undefined)).toEqual({ username: 'unknown' });
+  });
+
+  test('an OIDC bearer or session principal carries its linked identity', () => {
+    expect(keyOwnerOf({ kind: 'oidc', username: 'olive', identityId: 'id-olive' })).toEqual({
+      username: 'olive',
+      identityId: 'id-olive',
+    });
+    expect(
+      keyOwnerOf({
+        kind: 'session',
+        username: 'olive',
+        identity: { type: 'oidc', identityId: 'id-olive' },
+      }),
+    ).toEqual({ username: 'olive', identityId: 'id-olive' });
+  });
+
+  test('a carried identity wins over whoever holds the name now', () => {
+    oidcIdentityStore.createCollections(db);
+    const holder = oidcIdentityStore.linkOidcIdentity({
+      issuer: 'https://idp',
+      subject: 'sub-new',
+      username: 'olive',
+    });
+    expect(keyOwnerOf({ kind: 'oidc', username: 'olive', identityId: 'id-old' })).toEqual({
+      username: 'olive',
+      identityId: 'id-old',
+    });
+    expect(holder?.id).not.toBe('id-old');
+  });
+
+  test('an OIDC login that predates identities resolves the identity holding its name', () => {
+    oidcIdentityStore.createCollections(db);
+    const holder = oidcIdentityStore.linkOidcIdentity({
+      issuer: 'https://idp',
+      subject: 'sub-olive',
+      username: 'olive',
+    });
+
+    expect(keyOwnerOf({ kind: 'oidc', username: 'olive' })).toEqual({
+      username: 'olive',
+      identityId: holder?.id,
+    });
+    expect(keyOwnerOf({ kind: 'session', username: 'olive', identity: { type: 'oidc' } })).toEqual({
+      username: 'olive',
+      identityId: holder?.id,
+    });
+    // A name nobody holds stays a username.
+    expect(keyOwnerOf({ kind: 'oidc', username: 'pat' })).toEqual({ username: 'pat' });
+  });
+});
+
+describe('isOwnedByUser', () => {
+  test('a key the person minted is theirs, and another person is not the owner', () => {
+    const key = mintFor('olive', ['read']).record;
+    const byId = indexKeys(apiKeyStore.listApiKeys());
+
+    expect(isOwnedByUser(key, byId, { username: 'olive' })).toBe(true);
+    expect(isOwnedByUser(key, byId, { username: 'pat' })).toBe(false);
+  });
+
+  test('an identity-owned key is matched by identity, not by the name', () => {
+    const key = mintForIdentity('olive', 'id-olive').record;
+    const byId = indexKeys(apiKeyStore.listApiKeys());
+
+    expect(isOwnedByUser(key, byId, { username: 'olive', identityId: 'id-olive' })).toBe(true);
+    // A rename at the IdP: another name, the same identity.
+    expect(isOwnedByUser(key, byId, { username: 'olive-renamed', identityId: 'id-olive' })).toBe(
+      true,
+    );
+    // The name handed to another subject: same name, another identity.
+    expect(isOwnedByUser(key, byId, { username: 'olive', identityId: 'id-other' })).toBe(false);
+    // A local user who is called the same does not own it either.
+    expect(isOwnedByUser(key, byId, { username: 'olive' })).toBe(false);
+  });
+
+  test('a local user key is not owned by an identity that shares its name', () => {
+    const key = mintFor('olive', ['read']).record;
+    const byId = indexKeys(apiKeyStore.listApiKeys());
+
+    expect(isOwnedByUser(key, byId, { username: 'olive', identityId: 'id-olive' })).toBe(false);
+    expect(isOwnedByUser(key, byId, { username: 'olive' })).toBe(true);
+  });
+
+  test('a descendant, however deep, belongs to the owner of the root', () => {
+    const root = mintFor('olive', ['read', 'api-keys:manage']).record;
+    const child = mintChild(root.keyId, ['read', 'api-keys:manage']).record;
+    const grandchild = mintChild(child.keyId, ['read']).record;
+    const byId = indexKeys(apiKeyStore.listApiKeys());
+
+    expect(isOwnedByUser(grandchild, byId, { username: 'olive' })).toBe(true);
+    expect(isOwnedByUser(grandchild, byId, { username: 'pat' })).toBe(false);
+  });
+
+  test('a chain whose parent is gone is not owned', () => {
+    const root = mintFor('olive', ['read', 'api-keys:manage']).record;
+    const child = mintChild(root.keyId, ['read']).record;
+    const byId = indexKeys(apiKeyStore.listApiKeys().filter((key) => key.keyId !== root.keyId));
+
+    expect(isOwnedByUser(child, byId, { username: 'olive' })).toBe(false);
+  });
+
+  test('a chain that loops terminates and is not owned', () => {
+    const first = mintFor('olive', ['read', 'api-keys:manage']).record;
+    const second = mintChild(first.keyId, ['read']).record;
+    db.prepare('UPDATE api_keys SET parent_key_id = ? WHERE key_id = ?').run(
+      second.keyId,
+      first.keyId,
+    );
+    const byId = indexKeys(apiKeyStore.listApiKeys());
+
+    expect(isOwnedByUser(second, byId, { username: 'olive' })).toBe(false);
+  });
 });
 
 describe('revokeApiKeyCascade', () => {
@@ -114,6 +284,113 @@ describe('a failing audit insert', () => {
   });
 });
 
+describe('replaying a revocation audit that failed to write', () => {
+  function failNextAudit() {
+    mockRecordRevoked.mockImplementationOnce(() => {
+      throw new Error('audit insert failed');
+    });
+  }
+
+  test('a retry after a failed audit writes the one missing row, once, and clears it', () => {
+    const key = mintFor('olive', ['containers:update']).record;
+    failNextAudit();
+    expect(() => revokeKeysBeyondRole('olive', null, 'user:scott')).toThrow(AggregateError);
+    expect(apiKeyStore.listPendingRevocationAudits()).toHaveLength(1);
+    const revokedAt = statusOf(key.keyId);
+    mockRecordRevoked.mockClear();
+
+    // The key is already revoked, so the walk has nothing to revoke; only the replay writes.
+    expect(revokeKeysBeyondRole('olive', null, 'user:scott')).toEqual([]);
+
+    expect(mockRecordRevoked).toHaveBeenCalledTimes(1);
+    expect(mockRecordRevoked).toHaveBeenCalledWith(key.keyId, 'user:scott', [key.keyId], revokedAt);
+    expect(apiKeyStore.listPendingRevocationAudits()).toEqual([]);
+    expect(statusOf(key.keyId)).toBe(revokedAt);
+
+    mockRecordRevoked.mockClear();
+    expect(revokeKeysBeyondRole('olive', null, 'user:scott')).toEqual([]);
+    expect(mockRecordRevoked).not.toHaveBeenCalled();
+  });
+
+  test('a success writes its row once and leaves nothing to replay', () => {
+    const key = mintFor('olive', ['read']).record;
+
+    revokeApiKeyCascade(key.keyId, 'user:scott');
+    revokeKeysBeyondRole('olive', null, 'user:scott');
+
+    expect(mockRecordRevoked).toHaveBeenCalledTimes(1);
+    expect(mockRecordRevoked).toHaveBeenCalledWith(key.keyId, 'user:scott', [key.keyId]);
+    expect(apiKeyStore.listPendingRevocationAudits()).toEqual([]);
+  });
+
+  test('revokeApiKeyCascade replays the earlier miss before it audits its own revocation', () => {
+    const first = mintFor('olive', ['read'], 'one').record;
+    const second = mintFor('olive', ['read'], 'two').record;
+    failNextAudit();
+    expect(() => revokeApiKeyCascade(first.keyId, 'user:scott')).toThrow('audit insert failed');
+    mockRecordRevoked.mockClear();
+
+    revokeApiKeyCascade(second.keyId, 'user:scott');
+
+    expect(mockRecordRevoked.mock.calls.map((call) => call[0])).toEqual([
+      first.keyId,
+      second.keyId,
+    ]);
+    expect(apiKeyStore.listPendingRevocationAudits()).toEqual([]);
+    expect(statusOf(first.keyId)).not.toBeNull();
+  });
+
+  test('a replay that fails again keeps the marker and is reported with the new audit failure', () => {
+    const first = mintFor('olive', ['read'], 'one').record;
+    const second = mintFor('olive', ['read'], 'two').record;
+    failNextAudit();
+    expect(() => revokeApiKeyCascade(first.keyId, 'user:scott')).toThrow();
+    mockRecordRevoked.mockImplementation(() => {
+      throw new Error('audit still down');
+    });
+
+    let thrown: unknown;
+    try {
+      revokeApiKeyCascade(second.keyId, 'user:scott');
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).errors).toHaveLength(2);
+    expect(apiKeyStore.listPendingRevocationAudits()).toHaveLength(2);
+    expect(statusOf(first.keyId)).not.toBeNull();
+    expect(statusOf(second.keyId)).not.toBeNull();
+
+    mockRecordRevoked.mockReset();
+    revokeKeysBeyondRole('nobody', null, 'user:scott');
+    expect(mockRecordRevoked).toHaveBeenCalledTimes(2);
+    expect(apiKeyStore.listPendingRevocationAudits()).toEqual([]);
+  });
+
+  test('a replay failure is thrown even when the retry revokes nothing', () => {
+    const key = mintFor('olive', ['read']).record;
+    failNextAudit();
+    expect(() => revokeApiKeyCascade(key.keyId, 'user:scott')).toThrow('audit insert failed');
+    failNextAudit();
+
+    expect(() => revokeKeysBeyondRole('olive', null, 'user:scott')).toThrow(AggregateError);
+
+    expect(apiKeyStore.listPendingRevocationAudits()).toHaveLength(1);
+    expect(statusOf(key.keyId)).not.toBeNull();
+  });
+
+  test('an unknown key still replays what is pending', () => {
+    const key = mintFor('olive', ['read']).record;
+    failNextAudit();
+    expect(() => revokeApiKeyCascade(key.keyId, 'user:scott')).toThrow();
+
+    expect(revokeApiKeyCascade('0'.repeat(12), 'user:scott')).toBeNull();
+
+    expect(apiKeyStore.listPendingRevocationAudits()).toEqual([]);
+  });
+});
+
 describe('revokeKeysBeyondRole', () => {
   test('skips a key that is gone from the store by the time it is revoked', () => {
     const live = mintFor('olive', ['read', 'admin']).record;
@@ -142,6 +419,18 @@ describe('revokeKeysBeyondRole', () => {
     expect(statusOf(wideChild.keyId)).not.toBeNull();
     expect(statusOf(readOnly.keyId)).toBeNull();
     expect(apiKeyStore.findApiKeyById(wide.keyId)?.revokedBy).toBe('user:scott');
+  });
+
+  test('skips a key that was removed between the listing and the revoke', () => {
+    const key = mintFor('olive', ['read', 'admin']).record;
+    const listing = apiKeyStore.listApiKeys();
+    db.prepare('DELETE FROM api_keys WHERE key_id = ?').run(key.keyId);
+    const spy = vi.spyOn(apiKeyStore, 'listApiKeys').mockReturnValue(listing);
+
+    expect(revokeKeysBeyondRole('olive', 'viewer', 'user:scott')).toEqual([]);
+
+    spy.mockRestore();
+    expect(mockRecordRevoked).not.toHaveBeenCalled();
   });
 
   test('a key holding a scope the new role lacks goes, even when its other scopes fit', () => {
@@ -189,7 +478,9 @@ describe('revokeKeysBeyondRole', () => {
 
   test('an already revoked key is not revoked again or audited again', () => {
     const key = mintFor('olive', ['containers:update']).record;
-    apiKeyStore.revokeApiKey(key.keyId, { revokedBy: 'user:scott' });
+    const earlier = apiKeyStore.revokeApiKey(key.keyId, { revokedBy: 'user:scott' });
+    // Its audit was already stored, so nothing is owed.
+    apiKeyStore.clearPendingRevocationAudit(earlier?.pendingAuditId as number);
 
     expect(revokeKeysBeyondRole('olive', null, 'user:other')).toEqual([]);
     expect(mockRecordRevoked).not.toHaveBeenCalled();

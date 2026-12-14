@@ -1314,7 +1314,9 @@ class Registry<
     url: string,
     deadline: AbortSignal,
   ): Promise<RegistryManifestConfigResponse> {
-    await acquireToken(getBucketForUrl(url));
+    // A rejection here (the deadline passing mid-wait) lands in the caller's skip(), so the
+    // lookup still returns the digest without the optional metadata.
+    await acquireToken(getBucketForUrl(url), deadline);
     const timeoutMs = getRedirectDeadlineMs();
     const proxied = this.applyOutboundProxy({
       url,

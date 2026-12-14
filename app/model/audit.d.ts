@@ -102,4 +102,6 @@ export interface AuditEntry {
   actor?: string;
   /** The role the actor held at the time. Absent for the system, API keys and rows written before roles. */
   actorRole?: string;
+  /** The OIDC identity id behind `actor`, so a renamed or reused username can still be told apart. Absent for everyone else. */
+  actorIdentityId?: string;
 }

@@ -307,9 +307,24 @@ describe('router auth guard', () => {
       for (const role of [viewer, { username: 'o', role: 'operator', scopes: ['read'] }]) {
         mocks.getUser.mockResolvedValue({ ...role, apiKeyReviewPending: true });
         await expect(guard?.({ name: 'dashboard', query: {}, path: '/' })).resolves.toBe(true);
-        await expect(guard?.(config({ tab: 'apiKeys' }))).resolves.toEqual({ path: '/' });
         expect(useApiKeyReview().pending.value).toBe(false);
       }
+    });
+
+    it('lets an operator open their API keys but nothing else in settings, and still refuses a viewer', async () => {
+      const guard = mocks.getGuard();
+      mocks.getUser.mockResolvedValue({
+        username: 'o',
+        role: 'operator',
+        scopes: ['read', 'containers:update'],
+      });
+      expect(await guard?.(config({ tab: 'apiKeys' }))).not.toEqual({ path: '/' });
+      expect(await guard?.(config({ tab: ['apiKeys'] }))).not.toEqual({ path: '/' });
+      expect(await guard?.(config({ tab: 'groupPolicies' }))).toEqual({ path: '/' });
+      expect(await guard?.(config())).toEqual({ path: '/' });
+
+      mocks.getUser.mockResolvedValue(viewer);
+      expect(await guard?.(config({ tab: 'apiKeys' }))).toEqual({ path: '/' });
     });
 
     it('still holds an admin who can manage keys on the review', async () => {

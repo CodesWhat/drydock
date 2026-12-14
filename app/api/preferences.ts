@@ -1,6 +1,7 @@
 import express, { type Response } from 'express';
 import joi from 'joi';
 import nocache from 'nocache';
+import { preferencesKeyFor, resolveOidcPreferencesKey } from '../store/oidc-identity.js';
 import * as uiPreferencesStore from '../store/ui-preferences.js';
 import type { AuthRequest } from './auth-types.js';
 import { sendErrorResponse } from './error-response.js';
@@ -78,6 +79,40 @@ function resolveSyncUsername(req: AuthRequest, res: Response): string | undefine
   return username;
 }
 
+/**
+ * The `ui_preferences` key the request's document is filed under.
+ *
+ * An OIDC user's username can change at the IdP and an old name can be handed
+ * to someone else, so their document keys on the linked (issuer, subject)
+ * identity instead, which the login recorded on the session or token. A
+ * session with no recorded origin, local users and anything not yet linked
+ * keep the plain username.
+ * The envelope still reports the username, never this key.
+ * @param req
+ * @param username
+ */
+function resolvePreferencesKey(req: AuthRequest, username: string): string {
+  const principal = getPrincipal(req);
+  if (principal?.kind === 'oidc') {
+    return resolveOidcKey(username, principal.identityId);
+  }
+  if (principal?.kind === 'session' && principal.identity?.type === 'oidc') {
+    return resolveOidcKey(username, principal.identity.identityId);
+  }
+  return username;
+}
+
+/**
+ * The identity id the session or token recorded wins: it still names its own
+ * identity after the username was reassigned to another subject. Only a legacy
+ * session, minted before the id was carried, looks the identity up by name.
+ */
+function resolveOidcKey(username: string, identityId: string | undefined): string {
+  return identityId === undefined
+    ? resolveOidcPreferencesKey(username)
+    : preferencesKeyFor({ id: identityId });
+}
+
 function buildEnvelope(
   username: string,
   record: uiPreferencesStore.UiPreferencesRecord | null,
@@ -103,7 +138,7 @@ function getPreferences(req: AuthRequest, res: Response): void {
     return;
   }
 
-  const record = uiPreferencesStore.getPreferences(username);
+  const record = uiPreferencesStore.getPreferences(resolvePreferencesKey(req, username));
   res.status(200).json(buildEnvelope(username, record));
 }
 
@@ -133,8 +168,9 @@ function updatePreferences(req: AuthRequest, res: Response): void {
     return;
   }
 
+  const key = resolvePreferencesKey(req, username);
   const record = uiPreferencesStore.replacePreferences(
-    username,
+    key,
     validated.value.schemaVersion,
     validated.value.preferences,
     validated.value.revision,
@@ -144,7 +180,7 @@ function updatePreferences(req: AuthRequest, res: Response): void {
     // document stands now so it can re-fetch, merge and try again.
     res.status(409).json({
       error: PREFERENCES_REVISION_STALE_ERROR,
-      currentRevision: uiPreferencesStore.getRevision(username),
+      currentRevision: uiPreferencesStore.getRevision(key),
     });
     return;
   }

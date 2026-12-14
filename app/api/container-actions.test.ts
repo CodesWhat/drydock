@@ -1628,6 +1628,76 @@ describe('Container Actions Router', () => {
       );
     });
 
+    test('a key restricted to one watcher updates its own containers and rejects the rest as not found', async () => {
+      const inScope = {
+        id: 'c1',
+        name: 'nginx',
+        watcher: 'prod',
+        image: { name: 'nginx' },
+        updateAvailable: true,
+      };
+      const outOfScope = {
+        id: 'c2',
+        name: 'redis',
+        watcher: 'dev',
+        image: { name: 'redis' },
+        updateAvailable: true,
+      };
+      mockGetContainer.mockImplementation((id: string) =>
+        [inScope, outOfScope].find((container) => container.id === id),
+      );
+      const mockTriggerFn = vi.fn().mockResolvedValue(undefined);
+      mockGetState.mockReturnValue({
+        watcher: {},
+        trigger: {
+          'docker.default': {
+            type: 'docker',
+            trigger: mockTriggerFn,
+            getId: () => 'docker.default',
+          },
+        },
+      });
+
+      const handler = getHandler('post', '/update');
+      const res = createMockResponse();
+      await handler(
+        createMockRequest({
+          body: { containerIds: ['c1', 'c2', 'missing'] },
+          principal: {
+            kind: 'api-key',
+            username: 'bot',
+            keyId: 'abcdef012345',
+            scopes: ['containers:update'],
+            parentKeyId: null,
+            restrictions: { watchers: ['prod'] },
+          },
+        }),
+        res,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const body = (res.json as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][0] as {
+        accepted: { containerId: string }[];
+        rejected: unknown[];
+      };
+      expect(body.accepted.map((entry) => entry.containerId)).toEqual(['c1']);
+      // An out-of-scope id is the same entry a nonexistent id gets.
+      expect(body.rejected).toEqual([
+        { containerId: 'c2', containerName: 'c2', statusCode: 404, message: 'Container not found' },
+        {
+          containerId: 'missing',
+          containerName: 'missing',
+          statusCode: 404,
+          message: 'Container not found',
+        },
+      ]);
+      expect(mockTriggerFn).toHaveBeenCalledTimes(1);
+      expect(mockTriggerFn).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'c1' }),
+        expect.anything(),
+      );
+    });
+
     test('should let lifecycle event sinks record bulk accepted updates that fail asynchronously', async () => {
       const nginx = {
         id: 'c1',

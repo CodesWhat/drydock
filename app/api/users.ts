@@ -50,7 +50,7 @@ import {
 } from '../store/users.js';
 import { destroyOtherSubjectSessions } from '../util/session-limit.js';
 import { refuseAnonymousEnrollment } from './anonymous-enrollment.js';
-import { revokeKeysBeyondRole } from './api-key-revocation.js';
+import { revokeKeysBeyondRole, userRevoker } from './api-key-revocation.js';
 import { recordAuditEvent } from './audit-events.js';
 import type { AuthRequest } from './auth-types.js';
 import { getAuthenticators } from './authenticator-registry.js';
@@ -173,7 +173,7 @@ function isEnabledAdmin(user: StoredUser): boolean {
  * request without a principal before the handler runs.
  */
 function getRevoker(req: Request): string {
-  return `user:${(req as Required<Pick<AuthRequest, 'principal'>>).principal.username}`;
+  return userRevoker((req as AuthRequest).principal);
 }
 
 /** Cut every session of a stored user, now. */

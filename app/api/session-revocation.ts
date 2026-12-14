@@ -177,6 +177,7 @@ export async function revokeOtherSessions(req: AuthRequest, res: Response): Prom
     if (identity.type === 'oidc') {
       revoked = await destroyOtherOidcSessions({
         username,
+        identityId: identity.identityId,
         providerId: identity.providerId,
         sessionStore,
         currentSessionId: req.sessionID,

@@ -97,6 +97,34 @@ The check runs before the container and agent lookups, so an unauthorized caller
 
 `/metrics` sits outside `/api/v1`, but a key still needs `read` to scrape it. It exposes the same container and image inventory `GET /api/v1/containers` does, so a key that can't read the API can't read it out of Prometheus either. Setting `DD_SERVER_METRICS_TOKEN` keeps its own bearer as the only way in and API keys don't apply; leave it unset and the endpoint accepts a session or a `read` key.
 
+## Restricting a key to agents, watchers or groups
+
+A scope says what a key can do. A restriction says which containers it can do it to. Add `restrictions` when you create a key and it's limited to the containers that match, enforced on the server:
+
+```bash
+curl -X POST http://drydock:3000/api/v1/api-keys \
+  -H "Content-Type: application/json" \
+  -d '{"name":"edge-a deploys","scopes":["read","containers:update"],"restrictions":{"agents":["edge-a"],"groups":["media","infra"]}}'
+```
+
+| Restriction | Matches |
+| --- | --- |
+| `agents` | The agent that owns the container. The controller's own containers, the ones no agent owns, are the reserved name `@controller`. An agent named `local` is just an agent, and isn't the controller. Drydock skips a configured agent named `@controller` at startup |
+| `watchers` | The container's watcher name |
+| `groups` | The container's group: `dd.group`, then the compose project, then the swarm stack namespace, the same value the groups view uses |
+
+A container is in scope when it matches every restriction the key has (AND), and within one list any value will do (OR). Matching is exact, with no case folding. A key with no `restrictions` is unrestricted, and so is every key created before this existed. A restriction that's present has to list at least one value, up to 64 values of up to 128 characters each, so a typo can't leave a key that quietly matches nothing.
+
+A restricted key sees and acts on in-scope containers only:
+
+- `GET /api/v1/containers` returns just those, and `total` and the paging describe the filtered list, so they don't reveal how many containers exist.
+- Every route that takes a container id, such as detail, logs, stats, vulnerabilities, SBOM, triggers, update policy, scan, start, stop, restart and update, answers `404 Container not found` for a container outside the restrictions. That's the same answer an id that doesn't exist gets, so a key can't probe for containers it can't see.
+- `POST /api/v1/containers/update` takes a list of ids. Each id outside the restrictions comes back in `rejected` as `Container not found`, exactly like an unknown id, and the rest are updated.
+
+Every other route is denied. A restricted key gets `403` (counted and audited as an authorization denial) on the event stream, fleet summaries and stats, the container security overview, bulk watch and scan, backups, label overrides, previews, groups, agents, watchers, registries, triggers, notifications, approvals, settings, audit, the config file, and listing or revoking API keys. The scopes still apply inside the restrictions, so a restricted key without `containers:control` can't restart even its own containers.
+
+A restricted key can create keys, but only ones at least as restricted as itself. Each restriction it has must be on the new key, listing only values it lists. A new key that drops one, adds a value or has no restrictions at all is refused with `403`. It can add restrictions it doesn't have, which only narrows the child.
+
 ## Expiry
 
 A key can carry an expiry. After it passes, the key stops authenticating; it isn't deleted, and it shows in the list as **Expired** so you can see what broke.
@@ -125,7 +153,11 @@ too, along with every sibling branch under it.
 
 ## Minting from another key
 
-A key that holds `api-keys:manage` can create more keys, but only within its own limits: it can't grant a scope it doesn't hold, and it can't grant `api-keys:manage` off the back of `admin`. A logged-in human isn't subject to either ceiling.
+A key that holds `api-keys:manage` can create more keys, but only within its own limits: it can't grant a scope it doesn't hold, and it can't grant `api-keys:manage` off the back of `admin`. A logged-in human has no expiry ceiling, and their scope ceiling is their role. An admin can grant any scope. An operator can grant only the scopes the operator role holds, so never `admin` or `api-keys:manage`, and sees and revokes only their own keys. A viewer can't manage keys. See [API keys](/docs/configuration/authentications/roles#api-keys) under roles for what happens to a person's keys when their role is lowered.
+
+### Keys minted by an OIDC user
+
+A key an OIDC user mints is owned by their identity at the identity provider, which is the issuer plus the `sub` claim, not by their username. The list shows it as `user:oidc:<identityId>`, with the username they had when they minted it in `createdByName`. If the username changes at the IdP, the person keeps listing and revoking their keys. If the IdP later hands the old username to a different subject, that person gets none of them. Keys a local user minted are still owned by the username. Keys minted under an OIDC username before this existed move to the identity the first time that user signs in with OIDC, unless a local user has the same name.
 
 ## After a recovery-code sign-in
 

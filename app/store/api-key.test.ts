@@ -211,6 +211,40 @@ describe('record shape', () => {
   });
 });
 
+describe('createApiKey owner', () => {
+  test('a local user owns by name and records no display name', () => {
+    const created = createUserKey({ createdBy: { kind: 'user', username: ' scott ' } });
+
+    expect(created.record.createdBy).toBe('user:scott');
+    expect(created.record).not.toHaveProperty('createdByName');
+    expect(apiKey.findApiKeyById(created.record.keyId)).not.toHaveProperty('createdByName');
+  });
+
+  test('an OIDC identity owns by id, keeps the trimmed name for display and reads it back', () => {
+    const created = createUserKey({
+      createdBy: { kind: 'user', username: ' olive ', identityId: 'id-olive' },
+    });
+
+    expect(created.record).toMatchObject({
+      createdBy: 'user:oidc:id-olive',
+      createdByName: 'olive',
+    });
+    expect(apiKey.findApiKeyById(created.record.keyId)).toMatchObject({
+      createdBy: 'user:oidc:id-olive',
+      createdByName: 'olive',
+    });
+  });
+
+  test('a child key records its parent and no display name', () => {
+    const parent = createUserKey({
+      createdBy: { kind: 'user', username: 'olive', identityId: 'id-olive' },
+    });
+    const child = createUserKey({ createdBy: { kind: 'api-key', keyId: parent.record.keyId } });
+
+    expect(child.record).not.toHaveProperty('createdByName');
+  });
+});
+
 describe('createApiKey validation', () => {
   test('rejects an empty or whitespace-only name', () => {
     expect(() => createUserKey({ name: '   ' })).toThrow(apiKey.ApiKeyValidationError);
@@ -716,6 +750,85 @@ describe('cascade revocation', () => {
   });
 });
 
+describe('pending revocation audits', () => {
+  test('a revocation records what its audit row needs in the same write', () => {
+    const root = createUserKey({ name: 'root' });
+    const child = apiKey.createApiKey({
+      name: 'child',
+      scopes: ['read'],
+      createdBy: { kind: 'api-key', keyId: root.record.keyId },
+    });
+    const now = new Date('2026-12-14T10:00:00.000Z');
+
+    const result = apiKey.revokeApiKey(root.record.keyId, { revokedBy: 'user:scott', now });
+
+    expect(apiKey.listPendingRevocationAudits()).toEqual([
+      {
+        id: result?.pendingAuditId,
+        keyId: root.record.keyId,
+        revokedBy: 'user:scott',
+        revokedKeyIds: [root.record.keyId, child.record.keyId],
+        revokedAt: now.toISOString(),
+      },
+    ]);
+  });
+
+  test('an unknown key records nothing', () => {
+    apiKey.revokeApiKey('ffffffffffff', { revokedBy: 'user:scott' });
+
+    expect(apiKey.listPendingRevocationAudits()).toEqual([]);
+  });
+
+  test('clearing one leaves the others, oldest first', () => {
+    const first = createUserKey({ name: 'first' });
+    const second = createUserKey({ name: 'second' });
+    const third = createUserKey({ name: 'third' });
+    const firstResult = apiKey.revokeApiKey(first.record.keyId, { revokedBy: 'user:a' });
+    apiKey.revokeApiKey(second.record.keyId, { revokedBy: 'user:b' });
+    apiKey.revokeApiKey(third.record.keyId, { revokedBy: 'user:c' });
+
+    apiKey.clearPendingRevocationAudit(firstResult?.pendingAuditId as number);
+
+    expect(apiKey.listPendingRevocationAudits().map((audit) => audit.keyId)).toEqual([
+      second.record.keyId,
+      third.record.keyId,
+    ]);
+    // Clearing an id that is already gone is not an error.
+    expect(() =>
+      apiKey.clearPendingRevocationAudit(firstResult?.pendingAuditId as number),
+    ).not.toThrow();
+  });
+
+  test('a stored key id list that is not a list of strings reads as empty', () => {
+    const created = createUserKey();
+    apiKey.revokeApiKey(created.record.keyId, { revokedBy: 'user:scott' });
+
+    for (const corrupt of ['not json', '{"a":1}', '[1,2]']) {
+      db.prepare('UPDATE api_key_revocation_audit SET revoked_key_ids = ?').run(corrupt);
+      expect(apiKey.listPendingRevocationAudits()[0].revokedKeyIds).toEqual([]);
+    }
+  });
+
+  test('survive pruning of the revoked key row', () => {
+    const created = createUserKey();
+    apiKey.revokeApiKey(created.record.keyId, {
+      revokedBy: 'user:scott',
+      now: new Date('2020-01-01T00:00:00.000Z'),
+    });
+
+    expect(apiKey.pruneRevokedApiKeys()).toBe(1);
+
+    expect(apiKey.listPendingRevocationAudits()).toHaveLength(1);
+  });
+
+  test('are empty and clearing is a no-op before the store is initialized', async () => {
+    const uninitialized = await loadUninitializedModule();
+
+    expect(uninitialized.listPendingRevocationAudits()).toEqual([]);
+    expect(() => uninitialized.clearPendingRevocationAudit(1)).not.toThrow();
+  });
+});
+
 describe('lastUsedAt throttle', () => {
   test('100 requests in 10 seconds produce exactly one store mutation', () => {
     const created = createUserKey();
@@ -959,5 +1072,209 @@ describe('collection wiring', () => {
       'Created API key',
     );
     expect(JSON.stringify(mockLogInfo.mock.calls)).not.toContain(secret);
+  });
+});
+
+describe('restrictions', () => {
+  function rawRestrictions(keyId: string): { kind: string; value: string }[] {
+    return db
+      .prepare('SELECT kind, value FROM api_key_restriction WHERE key_id = ? ORDER BY rowid')
+      .all(keyId)
+      .map((row) => ({ kind: String(row.kind), value: String(row.value) }));
+  }
+
+  test('round trips every dimension, in order, through create, find, list and verify', () => {
+    const created = createUserKey({
+      restrictions: {
+        agents: ['edge-b', 'edge-a'],
+        watchers: ['local', 'prod'],
+        groups: ['media'],
+      },
+    });
+    const expected = {
+      agents: ['edge-b', 'edge-a'],
+      watchers: ['local', 'prod'],
+      groups: ['media'],
+    };
+
+    expect(created.record.restrictions).toEqual(expected);
+    expect(apiKey.findApiKeyById(created.record.keyId)?.restrictions).toEqual(expected);
+    expect(apiKey.listApiKeys()[0].restrictions).toEqual(expected);
+    expect(apiKey.verifyApiKey(created.apiKey)?.restrictions).toEqual(expected);
+    expect(rawRestrictions(created.record.keyId)).toEqual([
+      { kind: 'agent', value: 'edge-b' },
+      { kind: 'agent', value: 'edge-a' },
+      { kind: 'watcher', value: 'local' },
+      { kind: 'watcher', value: 'prod' },
+      { kind: 'group', value: 'media' },
+    ]);
+  });
+
+  test('only carries the dimensions that were given', () => {
+    const created = createUserKey({ restrictions: { groups: ['media'] } });
+
+    expect(created.record.restrictions).toEqual({ groups: ['media'] });
+    expect(apiKey.findApiKeyById(created.record.keyId)?.restrictions).toEqual({
+      groups: ['media'],
+    });
+  });
+
+  test('an unrestricted key has no restrictions property and no rows', () => {
+    const created = createUserKey();
+
+    expect('restrictions' in created.record).toBe(false);
+    expect('restrictions' in (apiKey.findApiKeyById(created.record.keyId) ?? {})).toBe(false);
+    expect(rawRestrictions(created.record.keyId)).toEqual([]);
+  });
+
+  test('an absent or entirely empty restrictions object means unrestricted', () => {
+    const absent = createUserKey({ name: 'absent', restrictions: undefined });
+    const empty = createUserKey({ name: 'empty', restrictions: {} });
+
+    expect(absent.record.restrictions).toBeUndefined();
+    expect(empty.record.restrictions).toBeUndefined();
+    expect(rawRestrictions(empty.record.keyId)).toEqual([]);
+  });
+
+  test('trims and deduplicates entries, keeping first-seen order', () => {
+    const created = createUserKey({
+      restrictions: { agents: ['  edge-a ', 'edge-b', 'edge-a', 'edge-b '] },
+    });
+
+    expect(created.record.restrictions).toEqual({ agents: ['edge-a', 'edge-b'] });
+    expect(rawRestrictions(created.record.keyId).map((row) => row.value)).toEqual([
+      'edge-a',
+      'edge-b',
+    ]);
+  });
+
+  test('hands back copies rather than the stored arrays', () => {
+    const created = createUserKey({ restrictions: { agents: ['edge-a'] } });
+    created.record.restrictions?.agents?.push('tampered');
+    const found = apiKey.findApiKeyById(created.record.keyId);
+    found?.restrictions?.agents?.push('tampered');
+
+    expect(apiKey.findApiKeyById(created.record.keyId)?.restrictions).toEqual({
+      agents: ['edge-a'],
+    });
+  });
+
+  test('lists restrictions per key without mixing them up', () => {
+    const first = createUserKey({ name: 'first', restrictions: { agents: ['edge-a'] } });
+    const second = createUserKey({ name: 'second', restrictions: { groups: ['media'] } });
+    const third = createUserKey({ name: 'third' });
+
+    const listed = apiKey.listApiKeys();
+    expect(listed.find((r) => r.keyId === first.record.keyId)?.restrictions).toEqual({
+      agents: ['edge-a'],
+    });
+    expect(listed.find((r) => r.keyId === second.record.keyId)?.restrictions).toEqual({
+      groups: ['media'],
+    });
+    expect(listed.find((r) => r.keyId === third.record.keyId)?.restrictions).toBeUndefined();
+  });
+
+  test('accepts the largest entry and the largest list', () => {
+    const longest = 'a'.repeat(apiKey.API_KEY_RESTRICTION_MAX_LENGTH);
+    const many = Array.from(
+      { length: apiKey.API_KEY_RESTRICTION_MAX_ENTRIES },
+      (_, index) => `agent-${index}`,
+    );
+
+    expect(createUserKey({ restrictions: { agents: [longest] } }).record.restrictions).toEqual({
+      agents: [longest],
+    });
+    expect(
+      createUserKey({ name: 'many', restrictions: { agents: many } }).record.restrictions?.agents,
+    ).toHaveLength(apiKey.API_KEY_RESTRICTION_MAX_ENTRIES);
+  });
+
+  describe('validation', () => {
+    const create = (restrictions: unknown) => () =>
+      createUserKey({ restrictions: restrictions as apiKey.ApiKeyRestrictions });
+
+    test('rejects a dimension that is present but empty', () => {
+      expect(create({ agents: [] })).toThrow(apiKey.ApiKeyValidationError);
+      expect(create({ agents: [] })).toThrow(/agents must not be empty/);
+      expect(create({ agents: ['edge-a'], groups: [] })).toThrow(/groups must not be empty/);
+    });
+
+    test('rejects a dimension that is not an array', () => {
+      expect(create({ watchers: 'local' })).toThrow(/watchers must be an array/);
+    });
+
+    test('rejects restrictions that are not an object', () => {
+      expect(create('agents')).toThrow(/restrictions must be an object/);
+      expect(create(['edge-a'])).toThrow(/restrictions must be an object/);
+      expect(create(null)).toThrow(/restrictions must be an object/);
+    });
+
+    test('rejects a dimension it does not know, so a typo cannot silently widen a key', () => {
+      expect(create({ agent: ['edge-a'] })).toThrow(/Unknown API key restriction\(s\): agent/);
+    });
+
+    test('rejects an entry that is not a string or is blank', () => {
+      expect(create({ agents: [7] })).toThrow(/entries must be non-empty strings/);
+      expect(create({ agents: ['edge-a', '   '] })).toThrow(/entries must be non-empty strings/);
+      expect(create({ agents: [''] })).toThrow(/entries must be non-empty strings/);
+    });
+
+    test('rejects an entry over the length limit', () => {
+      const tooLong = 'a'.repeat(apiKey.API_KEY_RESTRICTION_MAX_LENGTH + 1);
+      expect(create({ groups: [tooLong] })).toThrow(/at most 128 characters/);
+    });
+
+    test('rejects more entries than the limit, counted after deduplication', () => {
+      const tooMany = Array.from(
+        { length: apiKey.API_KEY_RESTRICTION_MAX_ENTRIES + 1 },
+        (_, index) => `agent-${index}`,
+      );
+      expect(create({ agents: tooMany })).toThrow(/at most 64 entries/);
+      const atLimit = tooMany.slice(0, apiKey.API_KEY_RESTRICTION_MAX_ENTRIES);
+      expect(() =>
+        createUserKey({ restrictions: { agents: [...atLimit, ...atLimit] } }),
+      ).not.toThrow();
+    });
+
+    test('stores nothing for a key that failed validation', () => {
+      expect(create({ agents: [] })).toThrow();
+      expect(apiKey.listApiKeys()).toEqual([]);
+    });
+  });
+
+  test('the exported normalizer applies the same rules and is idempotent', () => {
+    expect(apiKey.normalizeApiKeyRestrictions(undefined)).toBeUndefined();
+    expect(apiKey.normalizeApiKeyRestrictions({})).toBeUndefined();
+    const once = apiKey.normalizeApiKeyRestrictions({ agents: [' a ', 'a'] });
+    expect(once).toEqual({ agents: ['a'] });
+    expect(apiKey.normalizeApiKeyRestrictions(once)).toEqual(once);
+    expect(() => apiKey.normalizeApiKeyRestrictions({ agents: [] })).toThrow(
+      apiKey.ApiKeyValidationError,
+    );
+  });
+
+  test('deletes restrictions along with a pruned key', () => {
+    const now = new Date('2026-08-29T00:00:00.000Z');
+    const created = createUserKey({
+      name: 'stale',
+      restrictions: { agents: ['edge-a'], groups: ['media'] },
+    });
+    db.prepare('UPDATE api_keys SET revoked_at = ?, revoked_by = ? WHERE key_id = ?').run(
+      '2026-01-01T00:00:00.000Z',
+      'user:scott',
+      created.record.keyId,
+    );
+
+    expect(apiKey.pruneRevokedApiKeys({ now })).toBe(1);
+    expect(rawRestrictions(created.record.keyId)).toEqual([]);
+  });
+
+  test('keeps restrictions on a revoked key until it is pruned', () => {
+    const created = createUserKey({ restrictions: { agents: ['edge-a'] } });
+    apiKey.revokeApiKey(created.record.keyId, { revokedBy: 'user:scott' });
+
+    expect(apiKey.findApiKeyById(created.record.keyId)?.restrictions).toEqual({
+      agents: ['edge-a'],
+    });
   });
 });
