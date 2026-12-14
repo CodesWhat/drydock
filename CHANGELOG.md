@@ -78,6 +78,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 - The error replies that skipped the shared error helper now carry a `code` too: label overrides, preferences, the configuration editors, the metrics and OIDC login errors, the SSE self-update acknowledgement, the legacy container stats 410, the icon 404 and the 503 health replies. Existing fields are unchanged.
 - Registry requests now send `User-Agent: Drydock/<version>` (API calls, token exchanges, blob and redirect fetches, and the ECR SDK), so registries can attribute rate limits and logs to Drydock. A User-Agent a request already carries is kept.
 
+### Fixed
+
+- Compose files and working directories labeled with Windows paths such as `C:\stacks\app\docker-compose.yml` now map onto Drydock's own bind mounts, so Docker Desktop on Windows stacks are found for updates. Drive binds are read as `C:\stacks:/stacks`, matched case-insensitively, and a drive path no mount covers is skipped with a warning.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security

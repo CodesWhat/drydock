@@ -17,9 +17,64 @@ export interface DockerApiBindMountInspector {
   };
 }
 
+// Docker Desktop on Windows reports host paths as "C:\stacks" in both the bind
+// list and the compose labels, which node's posix path helpers read as relative.
+const WINDOWS_DRIVE_PATH_PATTERN = /^[A-Za-z]:(?:[\\/]|$)/;
+const WINDOWS_DRIVE_BIND_PATTERN = /^([A-Za-z]:[^:]*):([^:]*)(?::.*)?$/;
+
+export function isWindowsDrivePath(candidate: string): boolean {
+  return WINDOWS_DRIVE_PATH_PATTERN.test(candidate);
+}
+
+/**
+ * Normalize a Windows drive path to "C:/dir/sub": forward slashes, upper-case
+ * drive letter, dot segments resolved (never above the drive root), no trailing
+ * separator except on the root itself.
+ */
+export function normalizeWindowsDrivePath(candidate: string): string {
+  const unified = candidate.replaceAll('\\', '/');
+  const drive = unified.charAt(0).toUpperCase();
+  const normalizedRest = path.posix.normalize(`/${unified.slice(2)}`);
+  const rest = normalizedRest.length > 1 ? normalizedRest.replace(/\/$/, '') : normalizedRest;
+  return `${drive}:${rest}`;
+}
+
+function mapWindowsDrivePath(
+  composeFilePath: string,
+  bindMounts: readonly HostToContainerBindMount[],
+): string {
+  const normalized = normalizeWindowsDrivePath(composeFilePath);
+  const comparable = normalized.toLowerCase();
+  for (const bindMount of bindMounts) {
+    if (!isWindowsDrivePath(bindMount.source)) {
+      continue;
+    }
+    const comparableSource = bindMount.source.toLowerCase();
+    if (comparable === comparableSource) {
+      return bindMount.destination;
+    }
+    const sourcePrefix = comparableSource.endsWith('/') ? comparableSource : `${comparableSource}/`;
+    if (comparable.startsWith(sourcePrefix)) {
+      return path.join(bindMount.destination, normalized.slice(sourcePrefix.length));
+    }
+  }
+  return composeFilePath;
+}
+
 export function parseHostToContainerBindMount(
   bindDefinition: string,
 ): HostToContainerBindMount | null {
+  const windowsBind = WINDOWS_DRIVE_BIND_PATTERN.exec(bindDefinition.trim());
+  if (windowsBind && isWindowsDrivePath(windowsBind[1])) {
+    const destination = windowsBind[2].trim();
+    if (!path.isAbsolute(destination)) {
+      return null;
+    }
+    return {
+      source: normalizeWindowsDrivePath(windowsBind[1].trim()),
+      destination: path.resolve(destination),
+    };
+  }
   // Docker bind mounts follow "<source>:<destination>[:options]".
   // We only need source + destination; mount options (for example :rw/:ro) are ignored.
   const [sourceRaw, destinationRaw] = bindDefinition.split(':', 2);
@@ -69,6 +124,9 @@ export function mapComposePathToContainerBindMount(
   composeFilePath: string,
   bindMounts: readonly HostToContainerBindMount[],
 ): string {
+  if (bindMounts.length > 0 && isWindowsDrivePath(composeFilePath)) {
+    return mapWindowsDrivePath(composeFilePath, bindMounts);
+  }
   if (!path.isAbsolute(composeFilePath) || bindMounts.length === 0) {
     return composeFilePath;
   }

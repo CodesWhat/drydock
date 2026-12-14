@@ -831,6 +831,47 @@ describe('additional docker trigger coverage', () => {
     );
   });
 
+  test('cleanupOldImages should treat a 409 from an image shared with another container as a skip (WUD 25cf990d)', async () => {
+    const backupStore = await import('../../../store/backup.js');
+    docker.configuration.prune = true;
+    vi.mocked(backupStore.getBackupsForContainer).mockReturnValue([] as any);
+    const conflict = Object.assign(
+      new Error('conflict: unable to delete abc (must be forced) - image is being used'),
+      { statusCode: 409 },
+    );
+    const dockerApi = {
+      getImage: vi.fn().mockResolvedValue({ remove: vi.fn().mockRejectedValue(conflict) }),
+    };
+    const registryProvider = {
+      getImageFullName: vi.fn(() => 'my-registry/test/test:1.0.0'),
+    };
+    const logContainer = createMockLog('info', 'warn');
+
+    await expect(
+      docker.cleanupOldImages(
+        dockerApi,
+        registryProvider,
+        {
+          name: 'container-name',
+          watcher: 'test',
+          image: {
+            registry: { name: 'hub', url: 'my-registry' },
+            name: 'test/test',
+            tag: { value: '1.0.0' },
+            digest: {},
+          },
+          updateKind: { kind: 'tag' },
+        },
+        logContainer,
+      ),
+    ).resolves.toBeUndefined();
+
+    expect(dockerApi.getImage).toHaveBeenCalledWith('my-registry/test/test:1.0.0');
+    expect(logContainer.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Unable to remove previous tag image'),
+    );
+  });
+
   test('cleanupOldImages should skip digest pruning when digest repo is missing', async () => {
     docker.configuration.prune = true;
     const removeImageSpy = vi.spyOn(docker, 'removeImage').mockResolvedValue(undefined);
