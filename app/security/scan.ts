@@ -23,6 +23,7 @@ import {
   noteBundledTrivyRemoval,
   resolveProviderExecution,
 } from './backend-resolution.js';
+import type { ScannerInputArchive } from './backends/docker.js';
 import type { CosignTrustMaterial } from './cosign-policy.js';
 import { isImmutableDigest, isScannedRefPinnedTo } from './digest.js';
 import { type LocalImageSource, LocalImageUnsupportedError } from './local-image-source.js';
@@ -1320,7 +1321,7 @@ async function exportLocalImageArchive(
   source: LocalImageSource,
   directory: string,
   signal: AbortSignal | undefined,
-): Promise<LocalImageArchive> {
+): Promise<ScannerInputArchive> {
   const archive = {
     hostPath: path.join(directory, LOCAL_IMAGE_ARCHIVE_NAME),
     fileName: LOCAL_IMAGE_ARCHIVE_NAME,
@@ -1355,7 +1356,7 @@ async function exportLocalImageArchive(
 }
 
 interface ExportedLocalImage {
-  archive: LocalImageArchive;
+  archive: ScannerInputArchive;
   directory: string;
 }
 
@@ -1450,7 +1451,7 @@ async function prepareLocalImage(
       await getDefaultScannerRuntime().stageInput({
         provider: workerProvider,
         scanId: stagedScanId as string,
-        archive: spool as { hostPath: string; fileName: string },
+        archive: spool,
         signal,
       });
     } catch (error: unknown) {

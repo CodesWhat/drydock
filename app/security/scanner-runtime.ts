@@ -11,7 +11,7 @@ import {
   type BackendResolutionConfiguration,
   resolveProviderExecution,
 } from './backend-resolution.js';
-import { createDockerScannerBackend } from './backends/docker.js';
+import { createDockerScannerBackend, type ScannerInputArchive } from './backends/docker.js';
 import {
   SCANNER_WORKER_SCRATCH_TARGET,
   SCANNER_WORKER_WORK_TARGET,
@@ -33,7 +33,7 @@ type ScannerBackend = {
   stageInput(options: {
     image: string;
     scanId: string;
-    archive: { hostPath: string; fileName: string };
+    archive: ScannerInputArchive;
     target: string;
     timeoutMs: number;
     signal?: AbortSignal;
@@ -210,7 +210,7 @@ export interface ScannerInputStage {
   provider: ScannerAssetProviderId;
   scanId: string;
   /** The exported image on the Drydock host. */
-  archive: { hostPath: string; fileName: string };
+  archive: ScannerInputArchive;
   signal?: AbortSignal;
 }
 

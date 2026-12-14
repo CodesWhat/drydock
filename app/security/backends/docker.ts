@@ -51,7 +51,7 @@ export interface DockerScannerBackendOptions {
 }
 
 /** A file on the Drydock host that is copied into a staging volume. */
-interface DockerScannerInputArchive {
+export interface ScannerInputArchive {
   /** Absolute path of the file on the host. */
   hostPath: string;
   /** Name the file gets inside the volume. */
@@ -91,7 +91,7 @@ export interface DockerScannerStageOptions {
   /** Pinned worker image the stager container is created from; it is never started. */
   image: string;
   scanId: string;
-  archive: DockerScannerInputArchive;
+  archive: ScannerInputArchive;
   /** Where the volume is mounted in the stager, and so where the file lands. */
   target: string;
   timeoutMs: number;
@@ -367,7 +367,7 @@ function assertScanId(scanId: string): void {
   }
 }
 
-function validateInputArchive(inputArchive: DockerScannerInputArchive): void {
+function validateInputArchive(inputArchive: ScannerInputArchive): void {
   const { hostPath, fileName } = inputArchive;
   if (!isAbsolute(hostPath) || hostPath.includes('\0')) {
     throw new Error('archive.hostPath must be an absolute path without null bytes');
@@ -398,7 +398,7 @@ async function ignoreNotFound(operation: Promise<unknown>): Promise<void> {
  */
 async function copyInputArchive(
   container: DockerScannerContainer,
-  inputArchive: DockerScannerInputArchive,
+  inputArchive: ScannerInputArchive,
   target: string,
   signal: AbortSignal,
 ): Promise<void> {
