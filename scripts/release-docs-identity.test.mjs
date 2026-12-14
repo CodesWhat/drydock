@@ -718,12 +718,12 @@ test('security policy distinguishes stable and prerelease support', () => {
   assert.ok(
     security.includes('| Latest stable release (v1.8.1, GA 2026-12-14) | :white_check_mark: |'),
   );
-  assert.ok(!security.includes('v1.7.1, GA 2026-11-11'));
   assert.ok(
     security.includes(
-      'Support for the v1.7 line ended with v1.8.2. Upgrade to v1.8.2 or later for its fixes.',
+      '| Previous stable release (v1.7.1, GA 2026-11-11, supported until v1.8.2 GA) | :white_check_mark: |',
     ),
   );
+  assert.match(security, /Support for the v1\.7 line ends when v1\.8\.2 ships/u);
   assert.match(security, /Latest stable release/u);
   assert.match(security, /Latest v1\.9 release candidate/u);
   assert.doesNotMatch(security, /v1\.8\.1-rc\.1/u);
