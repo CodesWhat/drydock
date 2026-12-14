@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- The ntfy trigger takes four optional fields: `MARKDOWN`, `TAGS` (comma-separated), and templated `ICON` and `CLICK` URLs. A rendered URL that isn't http(s) is left out with a warning and the notification still sends.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security
