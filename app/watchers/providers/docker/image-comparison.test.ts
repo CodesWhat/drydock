@@ -186,6 +186,34 @@ describe('image-comparison', () => {
     expect(current.image).toHaveProperty('softwareVersion', '2026.7.5');
   });
 
+  test('leaves result.softwareVersion unset when the remote lookup carries no version label', async () => {
+    mockGetState.mockReturnValue({
+      registry: {
+        hub: {
+          getTags: vi.fn().mockResolvedValue(['latest']),
+          getImageManifestDigest: vi
+            .fn()
+            .mockResolvedValue({ digest: 'sha256:remote', version: 2 }),
+          match: () => true,
+          normalizeImage: identityNormalizeImage,
+        },
+      },
+    });
+    const current = createFloatingAliasContainer();
+    current.image.tag.value = 'latest';
+    current.image.tag.semver = false;
+    Object.assign(current.image, { softwareVersion: '2026.7.5' });
+
+    const result = await findNewVersion(current as never, {
+      error: vi.fn(),
+      warn: vi.fn(),
+      debug: vi.fn(),
+    });
+
+    expect(result.digest).toBe('sha256:remote');
+    expect(result).not.toHaveProperty('softwareVersion');
+  });
+
   test('sets result.softwareVersion when the remote config blob arrives through a redirect', async () => {
     const instance = new Registry();
     instance.log = { debug: vi.fn(), warn: vi.fn(), error: vi.fn(), info: vi.fn() } as never;

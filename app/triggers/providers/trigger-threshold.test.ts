@@ -76,6 +76,29 @@ describe('trigger-threshold', () => {
     ).toBe(true);
   });
 
+  // A digest update can carry a semverDiff from the image version label, but thresholds keep
+  // their digest semantics: it passes every semver threshold, so existing configs notify the
+  // same updates they did before the diff existed.
+  test.each(['major', 'minor', 'patch', 'major-only', 'minor-only'])(
+    'isThresholdReached: digest update with a known semverDiff still passes the %s threshold',
+    (threshold) => {
+      for (const semverDiff of ['major', 'minor', 'patch', 'prerelease', 'unknown']) {
+        expect(
+          isThresholdReached({ updateKind: { kind: 'digest', semverDiff } } as never, threshold),
+        ).toBe(true);
+      }
+    },
+  );
+
+  test('isThresholdReached: digest update with a known semverDiff is still dropped by -no-digest thresholds', () => {
+    expect(
+      isThresholdReached(
+        { updateKind: { kind: 'digest', semverDiff: 'patch' } } as never,
+        'patch-no-digest',
+      ),
+    ).toBe(false);
+  });
+
   test('isThresholdReached: tag with undefined semverDiff and minor threshold returns true (kills Boolean(semverDiff) mutation)', () => {
     // Normal: hasKnownTagSemver('tag', undefined) → Boolean(undefined) is false → false → return true
     // Mutant (Boolean→true): true && true && undefined!=='unknown' → true (undefined!=='unknown' is true)

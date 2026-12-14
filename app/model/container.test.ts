@@ -273,6 +273,116 @@ test('testable_getRawDigestUpdate should require watch mode, both digests, and a
   });
 });
 
+describe('digest update semver diff from the image version label', () => {
+  function digestUpdate(
+    localVersion: string | undefined,
+    remoteVersion: string | undefined,
+    extra: Record<string, unknown> = {},
+  ) {
+    return container.testable_getRawDigestUpdate({
+      image: {
+        digest: { watch: true, value: 'sha256:current' },
+        softwareVersion: localVersion,
+      },
+      result: { digest: 'sha256:next', softwareVersion: remoteVersion },
+      ...extra,
+    } as never);
+  }
+
+  test.each([
+    ['1.2.3', '1.2.4', 'patch'],
+    ['1.2.3', '1.3.0', 'minor'],
+    ['1.2.3', '2.0.0', 'major'],
+    ['v1.2.3', 'v1.2.4', 'patch'],
+    ['1.2.3', '1.2.4-rc.1', 'patch'],
+    ['1.2.3-rc.1', '1.2.3-rc.2', 'prerelease'],
+    ['16.1', '16.2', 'minor'],
+  ])('reports %s -> %s as %s while keeping the digests as values', (local, remote, expected) => {
+    expect(digestUpdate(local, remote)).toEqual({
+      kind: 'digest',
+      localValue: 'sha256:current',
+      remoteValue: 'sha256:next',
+      semverDiff: expected,
+    });
+  });
+
+  test('applies the container tag transform to both versions', () => {
+    expect(
+      digestUpdate('2.1.0-ls10', '2.2.0-ls11', {
+        transformTags: '^(\\d+\\.\\d+\\.\\d+)-ls\\d+$ => $1',
+      }).semverDiff,
+    ).toBe('minor');
+  });
+
+  test.each([
+    ['local version missing', undefined, '1.2.4'],
+    ['remote version missing (label absent or config fetch failed)', '1.2.3', undefined],
+    ['both versions missing', undefined, undefined],
+    ['local version not numeric', 'nightly', '1.2.4'],
+    ['remote version not numeric', '1.2.3', 'build-124'],
+    ['remote version has a v prefix but no digits', '1.2.3', 'vNext'],
+    ['versions equal (rebuild of the same release)', '1.2.3', '1.2.3'],
+    ['remote version older (tag moved backwards)', '1.3.0', '1.2.0'],
+  ])('stays unknown when %s', (_name, local, remote) => {
+    expect(digestUpdate(local, remote).semverDiff).toBe('unknown');
+    expect(digestUpdate(local, remote).kind).toBe('digest');
+  });
+
+  test('stays unknown when the tag transform leaves a version that is not semver', () => {
+    expect(digestUpdate('1.2.3', '1.2.4', { transformTags: '^.*$ => nope' }).semverDiff).toBe(
+      'unknown',
+    );
+  });
+
+  test('getRawUpdateKind carries the diff for a digest-only update and leaves tag updates alone', () => {
+    expect(
+      container.testable_getRawUpdateKind({
+        image: {
+          tag: { value: 'latest', semver: false },
+          digest: { watch: true, value: 'sha256:current' },
+          softwareVersion: '1.2.3',
+        },
+        result: { tag: 'latest', digest: 'sha256:next', softwareVersion: '1.3.0' },
+      } as never),
+    ).toEqual({
+      kind: 'digest',
+      localValue: 'sha256:current',
+      remoteValue: 'sha256:next',
+      semverDiff: 'minor',
+    });
+
+    expect(
+      container.testable_getRawUpdateKind({
+        image: {
+          tag: { value: '1.2.3', semver: true },
+          digest: { watch: true, value: 'sha256:current' },
+          softwareVersion: '1.2.3',
+        },
+        result: { tag: '2.0.0', digest: 'sha256:next', softwareVersion: '1.2.4' },
+      } as never),
+    ).toEqual({
+      kind: 'tag',
+      localValue: '1.2.3',
+      remoteValue: '2.0.0',
+      semverDiff: 'major',
+    });
+  });
+
+  test('tag updates still map pre* diffs and non-semver tags as before', () => {
+    const tagUpdate = (local: string, remote: string, semver: boolean) =>
+      container.testable_getRawTagUpdate({
+        image: { tag: { value: local, semver } },
+        result: { tag: remote },
+      } as never).semverDiff;
+
+    expect(tagUpdate('1.0.0', '2.0.0-rc.1', true)).toBe('major');
+    expect(tagUpdate('1.0.0', '1.1.0-rc.1', true)).toBe('minor');
+    expect(tagUpdate('1.0.0', '1.0.1-rc.1', true)).toBe('patch');
+    expect(tagUpdate('1.0.0-rc.1', '1.0.0-rc.2', true)).toBe('prerelease');
+    expect(tagUpdate('1.0.0', '1.0.1', false)).toBe('unknown');
+  });
+});
+
 test('testable_getRawUpdateKind should prefer tag updates and otherwise fall back to digest updates', () => {
   expect(
     container.testable_getRawUpdateKind({
