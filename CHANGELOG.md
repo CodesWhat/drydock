@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Changed
+
+- Registry lookups remember each image's config blob metadata by digest, so a poll that sees an unchanged image no longer re-requests the blob or the CDN redirect behind it.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security

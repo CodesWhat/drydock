@@ -10,6 +10,7 @@ import Component, { type ComponentConfiguration } from '../registry/Component.js
 import { isImmutableDigest } from '../security/digest.js';
 import { maskProxyUrl } from '../triggers/providers/ci-rebuild-shared.js';
 import { getErrorMessage } from '../util/error.js';
+import { LruCache } from '../util/lru-cache.js';
 import { getRegistryRequestTimeoutMs, REGISTRY_MAX_RESPONSE_BYTES } from './configuration.js';
 import { withRetry } from './http-retry.js';
 import { buildImageReference } from './image-reference.js';
@@ -298,6 +299,11 @@ function getRedirectDeadlineMs(): number {
 const CONFIG_BLOB_ACCEPT =
   'application/vnd.oci.image.config.v1+json, application/vnd.docker.container.image.v1+json, application/json';
 
+/** How many config blob digests each registry instance remembers across polls. */
+export const CONFIG_BLOB_CACHE_MAX_ENTRIES = 500;
+
+type ConfigBlobMetadata = Pick<RegistryManifest, 'created' | 'softwareVersion'>;
+
 function getRedirectLocation(error: unknown): string | undefined {
   const headers = (error as { response?: { headers?: Record<string, unknown> } })?.response
     ?.headers;
@@ -533,6 +539,15 @@ class Registry<
   TConfiguration extends ComponentConfiguration = ComponentConfiguration,
 > extends Component<TConfiguration> {
   private readonly truncatedListings = new Map<string, { truncatedAt: number }>();
+
+  /**
+   * Parsed config blob metadata by blob URL. A config blob is addressed by its digest, so what
+   * it holds never changes and a poll that sees the same digest can skip the blob request and
+   * the CDN hop behind it. Only a blob that was read is stored; a failed fetch is retried.
+   */
+  private readonly configBlobMetadata = new LruCache<string, ConfigBlobMetadata>(
+    CONFIG_BLOB_CACHE_MAX_ENTRIES,
+  );
 
   /**
    * Accept the optional per-registry `proxy` URL on every provider without
@@ -1209,6 +1224,10 @@ class Registry<
     digest: string,
   ): Promise<Pick<RegistryManifest, 'created' | 'softwareVersion'> | undefined> {
     const blobUrl = `${image.registry.url}/${image.name}/blobs/${digest}`;
+    const cached = this.configBlobMetadata.get(blobUrl);
+    if (cached !== undefined) {
+      return cached;
+    }
     try {
       const configResponse = await this.callRegistry<RegistryManifestConfigResponse>({
         image,
@@ -1216,10 +1235,13 @@ class Registry<
         url: blobUrl,
         headers: { Accept: CONFIG_BLOB_ACCEPT },
       });
-      return extractConfigBlobMetadata(configResponse);
+      return this.rememberConfigBlobMetadata(blobUrl, extractConfigBlobMetadata(configResponse));
     } catch (error: unknown) {
       if (isRedirectError(error)) {
-        return this.followConfigBlobRedirect(image, digest, blobUrl, error);
+        return this.rememberConfigBlobMetadata(
+          blobUrl,
+          await this.followConfigBlobRedirect(image, digest, blobUrl, error),
+        );
       }
       this.log.debug(
         `Unable to fetch image config blob created date for ${this.getImageFullName(
@@ -1229,6 +1251,17 @@ class Registry<
       );
       throw error;
     }
+  }
+
+  /** Remember the metadata of a blob that was read; an undefined result is a skipped fetch. */
+  private rememberConfigBlobMetadata(
+    blobUrl: string,
+    metadata: ConfigBlobMetadata | undefined,
+  ): ConfigBlobMetadata | undefined {
+    if (metadata !== undefined) {
+      this.configBlobMetadata.set(blobUrl, metadata);
+    }
+    return metadata;
   }
 
   /**
