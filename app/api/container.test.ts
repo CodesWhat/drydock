@@ -375,6 +375,7 @@ describe('Container Router', () => {
           aggregate: '/api/v1/stats/summary',
           container: '/api/v1/containers/:id/stats',
         },
+        code: 'gone',
       });
     });
 

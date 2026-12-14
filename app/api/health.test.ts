@@ -82,6 +82,7 @@ describe('Health Router', () => {
     expect(res.json).toHaveBeenCalledWith({
       status: 'starting',
       reason: 'auth strategies not yet registered',
+      code: 'service-unavailable',
     });
 
     const contractValidation = validateOpenApiJsonResponse({

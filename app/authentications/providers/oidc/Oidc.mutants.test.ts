@@ -615,6 +615,7 @@ describe('callback validation', () => {
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.json).toHaveBeenCalledWith({
       error: 'OIDC callback is missing state. Please retry authentication.',
+      code: 'unauthorized',
     });
   });
 
@@ -623,6 +624,7 @@ describe('callback validation', () => {
     expect(result).toBeUndefined();
     expect(res.json).toHaveBeenCalledWith({
       error: 'OIDC callback is missing state. Please retry authentication.',
+      code: 'unauthorized',
     });
   });
 
@@ -642,6 +644,7 @@ describe('callback validation', () => {
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.json).toHaveBeenCalledWith({
       error: 'OIDC session state mismatch or expired. Please retry authentication.',
+      code: 'unauthorized',
     });
   });
 
@@ -661,6 +664,7 @@ describe('callback validation', () => {
     expect(result).toBeUndefined();
     expect(res.json).toHaveBeenCalledWith({
       error: 'OIDC session is missing or expired. Please retry authentication.',
+      code: 'unauthorized',
     });
   });
 
@@ -772,7 +776,7 @@ describe('callback flow', () => {
     const res = createRes();
     await oidc.callback(callbackReq(STATE_A, session), res);
     expect(res.status).toHaveBeenCalledWith(401);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Authentication failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'Authentication failed', code: 'unauthorized' });
     expect(session.regenerate).not.toHaveBeenCalled();
     expect(session.passport).toBeUndefined();
   });

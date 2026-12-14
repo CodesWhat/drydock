@@ -4,6 +4,7 @@ import nocache from 'nocache';
 import { preferencesKeyFor, resolveOidcPreferencesKey } from '../store/oidc-identity.js';
 import * as uiPreferencesStore from '../store/ui-preferences.js';
 import type { AuthRequest } from './auth-types.js';
+import { API_ERROR_CODES } from './error-codes.js';
 import { sendErrorResponse } from './error-response.js';
 import { sanitizeApiError } from './helpers.js';
 import { ANONYMOUS_USERNAME, getIdentityUsername, getPrincipal } from './principal.js';
@@ -157,6 +158,7 @@ function updatePreferences(req: AuthRequest, res: Response): void {
   if (body.apiVersion !== PREFERENCES_API_VERSION) {
     res.status(409).json({
       error: 'PREFERENCES_API_VERSION_MISMATCH',
+      code: API_ERROR_CODES.CONFLICT,
       supportedApiVersion: PREFERENCES_API_VERSION,
     });
     return;
@@ -180,6 +182,7 @@ function updatePreferences(req: AuthRequest, res: Response): void {
     // document stands now so it can re-fetch, merge and try again.
     res.status(409).json({
       error: PREFERENCES_REVISION_STALE_ERROR,
+      code: API_ERROR_CODES.STALE_REVISION,
       currentRevision: uiPreferencesStore.getRevision(key),
     });
     return;

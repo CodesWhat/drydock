@@ -111,7 +111,11 @@ describe('icons/response mutants', () => {
       });
       expect(mockFindBundledIconPath).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'gone', fallbackIcon: 'fab fa-docker' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'gone',
+        fallbackIcon: 'fab fa-docker',
+        code: 'not-found',
+      });
       expect(res.sendFile).not.toHaveBeenCalled();
     });
 

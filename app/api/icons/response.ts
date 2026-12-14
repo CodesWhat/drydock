@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { Request, Response } from 'express';
+import { API_ERROR_CODES } from '../error-codes.js';
 import { providers } from './providers.js';
 import {
   CACHE_CONTROL_HEADER,
@@ -67,6 +68,7 @@ async function sendMissingIconResponse({
 
   res.status(404).json({
     error: errorMessage,
+    code: API_ERROR_CODES.NOT_FOUND,
     fallbackIcon: FALLBACK_ICON,
   });
 }

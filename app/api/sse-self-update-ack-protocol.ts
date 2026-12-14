@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { SelfUpdateStartingEventPayload } from '../event/index.js';
 import { hashToken } from '../util/crypto.js';
+import { API_ERROR_CODES } from './error-codes.js';
 import { sendErrorResponse } from './error-response.js';
 import type {
   ActiveSseClient,
@@ -241,6 +242,7 @@ function acknowledgeSelfUpdate(
   if (!activeClient) {
     res.status(403).json({
       status: 'rejected',
+      code: API_ERROR_CODES.FORBIDDEN,
       operationId: fields.operationId,
       reason: 'invalid-or-expired-client-token',
     });
@@ -249,6 +251,7 @@ function acknowledgeSelfUpdate(
   if (activeClient.clientId !== fields.clientId) {
     res.status(403).json({
       status: 'rejected',
+      code: API_ERROR_CODES.FORBIDDEN,
       operationId: fields.operationId,
       reason: 'client-token-mismatch',
     });
@@ -257,6 +260,7 @@ function acknowledgeSelfUpdate(
   if (!hasEligibleClientTokenConstantTime(pending.eligibleClientTokens, fields.clientToken)) {
     res.status(403).json({
       status: 'rejected',
+      code: API_ERROR_CODES.FORBIDDEN,
       operationId: fields.operationId,
       reason: 'client-not-bound-to-operation',
     });

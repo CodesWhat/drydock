@@ -343,7 +343,7 @@ describe('Config Router', () => {
       res,
     );
     expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith(outcome);
+    expect(res.json).toHaveBeenCalledWith({ ...outcome, code: 'internal-error' });
     expect(
       validateOpenApiJsonResponse({
         path: '/api/v1/config/editor/actions',
@@ -1343,6 +1343,7 @@ describe('Config Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         errors: [{ path: 'security.scanner', envKey: 'DD_SECURITY_SCANNER', message: 'bad' }],
+        code: 'bad-request',
       });
       expect(mockRecordAuditEvent).toHaveBeenCalledWith(
         expect.objectContaining({

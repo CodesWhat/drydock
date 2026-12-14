@@ -165,9 +165,14 @@ export const openApiPaths = {
         }),
         503: jsonResponse('Service is starting', {
           type: 'object',
-          required: ['status', 'reason'],
+          required: ['status', 'code', 'reason'],
           properties: {
             status: { type: 'string', enum: ['starting'] },
+            code: {
+              type: 'string',
+              enum: ['service-unavailable'],
+              description: 'Machine-readable error code.',
+            },
             reason: { type: 'string' },
           },
           additionalProperties: false,

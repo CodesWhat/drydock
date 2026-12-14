@@ -440,6 +440,7 @@ describe('sse-self-update-ack-protocol mutation pins', () => {
         status: 'rejected',
         operationId: 'op-1',
         reason: 'invalid-or-expired-client-token',
+        code: 'forbidden',
       });
       expect(protocol.pendingSelfUpdateAcks.has('op-1')).toBe(true);
     });
@@ -462,6 +463,7 @@ describe('sse-self-update-ack-protocol mutation pins', () => {
         status: 'rejected',
         operationId: 'op-1',
         reason: 'invalid-or-expired-client-token',
+        code: 'forbidden',
       });
     });
 
@@ -483,6 +485,7 @@ describe('sse-self-update-ack-protocol mutation pins', () => {
         status: 'rejected',
         operationId: 'op-1',
         reason: 'invalid-or-expired-client-token',
+        code: 'forbidden',
       });
       expect(protocol.pendingSelfUpdateAcks.get('op-1')?.ackedClientIds.size).toBe(0);
     });

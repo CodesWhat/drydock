@@ -284,6 +284,7 @@ describe('Icons Router', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'Icon simple/docker is not cached',
       fallbackIcon: 'fab fa-docker',
+      code: 'not-found',
     });
   });
 
@@ -1046,6 +1047,7 @@ describe('Icons Router', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'Icon selfhst/missing was not found',
       fallbackIcon: 'fab fa-docker',
+      code: 'not-found',
     });
   });
 
@@ -1073,6 +1075,7 @@ describe('Icons Router', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'Icon selfhst/missing was not found',
       fallbackIcon: 'fab fa-docker',
+      code: 'not-found',
     });
   });
 
@@ -1272,6 +1275,7 @@ describe('Icons Router', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'Icon selfhst/missing was not found',
       fallbackIcon: 'fab fa-docker',
+      code: 'not-found',
     });
   });
 
@@ -1747,6 +1751,7 @@ describe('Icons Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error: 'Unable to fetch icon simple/docker',
         fallbackIcon: 'fab fa-docker',
+        code: 'not-found',
       });
     });
 

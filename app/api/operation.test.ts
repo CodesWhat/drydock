@@ -78,6 +78,7 @@ describe('Operation Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error: 'Operation is not active',
         status: 'succeeded',
+        code: 'conflict',
       });
     });
 
@@ -93,6 +94,7 @@ describe('Operation Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error: 'Operation is not active',
         status,
+        code: 'conflict',
       });
     });
 

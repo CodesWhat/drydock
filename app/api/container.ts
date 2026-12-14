@@ -48,6 +48,7 @@ import { createStatsHandlers } from './container/stats.js';
 import { createTriggerHandlers } from './container/triggers.js';
 import { updatePolicyHandlers } from './container/update-policy-writer.js';
 import { requireDestructiveActionConfirmation } from './destructive-confirmation.js';
+import { API_ERROR_CODES } from './error-codes.js';
 import {
   createAuthenticatedRouteRateLimitKeyGenerator,
   isIdentityAwareRateLimitKeyingEnabled,
@@ -294,6 +295,7 @@ function getLegacyAggregateStats(_req: Request, res: Response) {
   res.status(410).json({
     error:
       'GET /api/v1/containers/stats has been removed. Use GET /api/v1/stats/summary for aggregate stats or GET /api/v1/containers/:id/stats for per-container stats.',
+    code: API_ERROR_CODES.GONE,
     migration: {
       aggregate: '/api/v1/stats/summary',
       container: '/api/v1/containers/:id/stats',

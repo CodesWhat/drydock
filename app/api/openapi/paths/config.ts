@@ -211,9 +211,10 @@ const writeConfigurationSectionResponseSchema = {
 const writeConfigurationInvalidResponseSchema = {
   type: 'object',
   properties: {
+    code: { type: 'string', enum: ['bad-request'], description: 'Machine-readable error code.' },
     errors: { type: 'array', items: { ...configurationValidationErrorSchema } },
   },
-  required: ['errors'],
+  required: ['code', 'errors'],
   additionalProperties: false,
 } as const;
 
@@ -278,6 +279,10 @@ const watcherEditOutcomeSchema = {
     saved: { type: 'boolean' },
     applied: { type: 'boolean' },
     revision: { type: 'string' },
+    code: {
+      type: 'string',
+      description: 'Machine-readable error code, present on a refused edit (status 400 and up).',
+    },
     changedKeys: { type: 'array', items: { type: 'string' } },
     restartRequired: { type: 'array', items: { type: 'string' } },
     errors: { type: 'array', items: configurationValidationErrorSchema },

@@ -4,6 +4,7 @@ import https from 'node:https';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
+import { API_ERROR_CODES } from '../../api/error-codes.js';
 import { sendErrorResponse } from '../../api/error-response.js';
 import { getServerConfiguration } from '../../configuration/index.js';
 import { getEntries } from '../../log/buffer.js';
@@ -168,7 +169,11 @@ export async function init() {
   // to an agent that watches nothing.  Mirrors the main API's health gate pattern.
   app.get('/health', (_req, res) => {
     if (Object.keys(getState().watcher).length === 0) {
-      res.status(503).json({ status: 'unhealthy', reason: 'no watchers registered' });
+      res.status(503).json({
+        status: 'unhealthy',
+        code: API_ERROR_CODES.SERVICE_UNAVAILABLE,
+        reason: 'no watchers registered',
+      });
       return;
     }
     res.status(200).json({ uptime: process.uptime() });

@@ -26,6 +26,7 @@ import { refuseAnonymousEnrollment } from './anonymous-enrollment.js';
 import { recordAuditEvent } from './audit-events.js';
 import { patchWatcherImages, readWatcherImages } from './config-images.js';
 import { validateCandidateConfiguration } from './config-validate.js';
+import { API_ERROR_CODES, defaultErrorCodeForStatus } from './error-codes.js';
 import { sendErrorResponse } from './error-response.js';
 import type { PrincipalCarrier } from './principal.js';
 import {
@@ -489,7 +490,7 @@ async function writeConfigurationSection(
         );
         return;
       case 'invalid':
-        res.status(400).json({ errors: outcome.errors });
+        res.status(400).json({ code: API_ERROR_CODES.BAD_REQUEST, errors: outcome.errors });
         return;
       case 'env-sourced':
         sendErrorResponse(
@@ -722,7 +723,9 @@ async function patchConfigurationEditor(
         message: 'Configuration outcome could not be audited',
       });
     }
-    res.status(status).json(outcome);
+    res
+      .status(status)
+      .json(status >= 400 ? { ...outcome, code: defaultErrorCodeForStatus(status) } : outcome);
   } catch {
     sendErrorResponse(
       res,

@@ -7,6 +7,7 @@ import {
   toApiUpdateOperation,
 } from '../store/update-operation.js';
 import { recordAuditEvent } from './audit-events.js';
+import { API_ERROR_CODES } from './error-codes.js';
 import { sendErrorResponse } from './error-response.js';
 import { sanitizeApiError } from './helpers.js';
 import { scoped } from './route-scopes.js';
@@ -22,7 +23,11 @@ function cancelOperation(req: Request<{ id: string }>, res: Response) {
       return;
     }
     if (existing.status !== 'queued' && existing.status !== 'in-progress') {
-      res.status(409).json({ error: 'Operation is not active', status: existing.status });
+      res.status(409).json({
+        error: 'Operation is not active',
+        code: API_ERROR_CODES.CONFLICT,
+        status: existing.status,
+      });
       return;
     }
     const result = requestOperationCancellation(id);
