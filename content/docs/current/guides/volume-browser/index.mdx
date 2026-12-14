@@ -65,6 +65,7 @@ Uploads take one file at a time. Folder and archive uploads aren't supported, an
 - If you overwrite an existing file, it keeps its owner, group and permission bits.
 - An existing file is a `409` unless the request sets `overwrite=true`. The UI asks you first.
 - A folder or special file at the target path is refused.
+- The helper writes the file itself, into a folder it opened and keeps open for the whole upload. If a container sharing the volume swaps that folder, or one above it, for a symlink while the upload runs, the file still lands in the folder that was checked, never at the link's target. The bytes go to a temporary `.dd-upload-` file first and are put in place only when all of them have arrived, so an upload that fails or is cut off leaves nothing behind.
 
 ## Running containers
 
@@ -79,7 +80,7 @@ The listing tells the UI whether a running container mounts the volume. When one
 
 ## Behind a socket proxy
 
-The helper needs more Docker API calls than watching does: creating and removing a container, running an exec, and moving files with the archive endpoint. A socket proxy has to allow those calls or the dialog fails with a proxy denial. The full list is under **Volume browser** on the [socket proxy page](/docs/guides/socket-proxy). Serve them from a separate proxy instance rather than widening the one your watcher uses, since a volume holds whatever your containers wrote to it.
+The helper needs more Docker API calls than watching does: creating and removing a container, running an exec (which also carries an upload's bytes), and reading files with the archive endpoint for downloads. A socket proxy has to allow those calls or the dialog fails with a proxy denial. The full list is under **Volume browser** on the [socket proxy page](/docs/guides/socket-proxy). Serve them from a separate proxy instance rather than widening the one your watcher uses, since a volume holds whatever your containers wrote to it.
 
 ## API
 

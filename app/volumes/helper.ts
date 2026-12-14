@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import type { Readable } from 'node:stream';
+import type { Duplex, Readable } from 'node:stream';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import { resolveSelfContainerIdentity } from '../triggers/providers/docker/SelfContainerIdentity.js';
 import { getSelfContainerIdentifier } from '../triggers/providers/dockercompose/ComposePathBindMounts.js';
@@ -47,17 +47,14 @@ export interface HelperContainerSummary {
 }
 
 export interface HelperExec {
-  start(options: { hijack: boolean; stdin: boolean }): Promise<AsyncIterable<Buffer>>;
+  /** The hijacked exec connection: Docker's multiplexed output out, stdin in. */
+  start(options: { hijack: boolean; stdin: boolean }): Promise<Duplex>;
 }
 
 export interface HelperContainer {
   start(): Promise<unknown>;
   exec(options: Record<string, unknown>): Promise<HelperExec>;
   getArchive(options: { path: string }): Promise<Readable>;
-  putArchive(
-    file: Readable,
-    options: { path: string; noOverwriteDirNonDir?: string; abortSignal?: AbortSignal },
-  ): Promise<unknown>;
   remove(options: { force: boolean }): Promise<unknown>;
 }
 
@@ -399,16 +396,27 @@ export async function reapVolumeBrowserHelpers(
  * Run a command in the helper and collect what it prints. The command is an
  * argv array, never a shell string. Output is read out of Docker's
  * multiplexed stream and capped.
+ *
+ * With `options.stdin` the body is piped into the command's stdin as it
+ * arrives, never buffered, and stdin is closed when the body ends. If the body
+ * breaks, or the lease aborts, the exec connection is destroyed so the command
+ * sees its stdin end and can clean up; a broken body is what gets thrown, not
+ * the connection error it causes. The body is left readable when the command
+ * answers before it was read in full, so the caller can still reply.
  * @param lease - an open helper
  * @param command - argv to run
+ * @param options - `stdin` is the body to feed the command
  */
 export async function execInHelper(
   lease: HelperLease,
   command: string[],
+  options: { stdin?: Readable } = {},
 ): Promise<{ stdout: string; stderr: string }> {
+  const { stdin } = options;
   const exec = await abortable(
     lease.container.exec({
       Cmd: command,
+      ...(stdin ? { AttachStdin: true } : {}),
       AttachStdout: true,
       AttachStderr: true,
       User: HELPER_USER,
@@ -416,7 +424,27 @@ export async function execInHelper(
     }),
     lease.signal,
   );
-  const stream = await abortable(exec.start({ hijack: true, stdin: false }), lease.signal);
+  const stream = await abortable(
+    exec.start({ hijack: true, stdin: stdin !== undefined }),
+    lease.signal,
+  );
+
+  let bodyFailure: { error: unknown } | undefined;
+  if (stdin) {
+    const bodyFailed = (error: unknown) => {
+      bodyFailure ??= { error };
+      stream.destroy();
+    };
+    // A write error after the command exits is not news: the output says why.
+    stream.on('error', () => undefined);
+    stdin.on('error', bodyFailed);
+    stdin.once('close', () => {
+      if (!stdin.readableEnded) {
+        bodyFailed(new Error('The request body ended before it was complete'));
+      }
+    });
+    stdin.pipe(stream);
+  }
 
   const collect = async () => {
     const stdout: Buffer[] = [];
@@ -450,5 +478,16 @@ export async function execInHelper(
     }
     return { stdout: Buffer.concat(stdout).toString('utf8'), stderr };
   };
-  return abortable(collect(), lease.signal);
+  if (!stdin) {
+    return abortable(collect(), lease.signal);
+  }
+  try {
+    return await abortable(collect(), lease.signal);
+  } catch (error) {
+    throw bodyFailure ? bodyFailure.error : error;
+  } finally {
+    // The error listener stays: the request can still error after the reply.
+    stdin.unpipe(stream);
+    stream.destroy();
+  }
 }
