@@ -8,6 +8,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.13] - 2026-12-14
+
 ### Security
 
 - Registry lookups no longer fall back to a redirect cached from an earlier watch cycle when the container's image can't be inspected. Only a lookup label set on the container itself, or an imgset, can redirect them.
@@ -4459,7 +4461,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.12...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.13...HEAD
+[1.9.0-rc.13]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.12...v1.9.0-rc.13
 [1.9.0-rc.12]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.11...v1.9.0-rc.12
 [1.9.0-rc.11]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.10...v1.9.0-rc.11
 [1.9.0-rc.10]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.9...v1.9.0-rc.10

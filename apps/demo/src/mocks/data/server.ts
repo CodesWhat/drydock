@@ -1,5 +1,5 @@
 export const serverInfo = {
-  version: '1.9.0-rc.12',
+  version: '1.9.0-rc.13',
   uptime: 864000,
   hostname: 'drydock-demo',
   platform: 'linux',

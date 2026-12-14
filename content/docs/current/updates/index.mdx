@@ -5,7 +5,13 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** v1.8.1 is the latest stable release ([v1.8 notes](/docs/v1.8/updates)). It promotes v1.8.1-rc.1 unchanged and carries dependency security updates. v1.9.0-rc.12 is available for opt-in testing. [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+<Callout type="warn">**Current release status:** v1.8.1 is the latest stable release ([v1.8 notes](/docs/v1.8/updates)). It promotes v1.8.1-rc.1 unchanged and carries dependency security updates. v1.9.0-rc.13 is available for opt-in testing. [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+
+## v1.9.0-rc.13 Highlights - December 14, 2026
+
+<Callout type="warn">**Back up the complete store directory before upgrading.** This candidate uses store schema 21, introduced in rc.5. An older build refuses a database with a newer schema. Restore the pre-upgrade backup to downgrade. See [storage migration](/docs/configuration/storage#upgrade-from-json).</Callout>
+
+- **Registry lookups.** Registry lookups no longer fall back to a redirect cached from an earlier watch cycle when the container's image can't be inspected. See the [changelog](/docs/changelog) for the full list of changes.
 
 ## v1.9.0-rc.12 Highlights - December 13, 2026
 
