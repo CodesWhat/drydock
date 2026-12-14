@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
+import { recordScannerProvenance, resetScannerProvenance } from '../security/provenance.js';
 import { validate } from './container.js';
 import {
   applySeparateUpdateTypes,
@@ -154,8 +155,15 @@ describe('security fast lane on a selected candidate', () => {
   const PRIMARY = `sha256:${'b'.repeat(64)}`;
   const MINOR = `sha256:${'c'.repeat(64)}`;
   const MINOR_INDEX = `sha256:${'e'.repeat(64)}`;
+  const PROVENANCE = { scanner: 'trivy', version: '0.58.0', dbBuild: 'v2@2026-12-01' } as const;
+
+  beforeEach(() => {
+    resetScannerProvenance();
+    recordScannerProvenance(PROVENANCE);
+  });
 
   const runningScan = {
+    provenance: [PROVENANCE],
     scanner: 'trivy',
     image: `repo/app@${RUN}`,
     scannedRef: `repo/app@${RUN}`,
