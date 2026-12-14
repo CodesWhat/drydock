@@ -68,6 +68,17 @@ describe('Windows host paths (WUD 8323616e)', () => {
     );
   });
 
+  test('does not let a case fold that changes string length shift the match into a dot segment', () => {
+    const turkishMounts = [{ source: 'C:/\u0130stacks', destination: '/srv/stacks' }];
+
+    expect(mapComposePathToContainerBindMount('C:\\\u0130STACKS\\...', turkishMounts)).toBe(
+      '/srv/stacks/...',
+    );
+    expect(mapComposePathToContainerBindMount('C:\\\u0130STACKS\\...\\x', turkishMounts)).toBe(
+      '/srv/stacks/.../x',
+    );
+  });
+
   test('leaves a drive path alone when no mount covers its drive', () => {
     expect(mapComposePathToContainerBindMount('D:\\stacks\\compose.yml', mounts)).toBe(
       'D:\\stacks\\compose.yml',
