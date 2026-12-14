@@ -21,10 +21,10 @@ describe('vitest coverage configuration', () => {
     expect(configSource).toContain('statements: 100');
     expect(configSource).toContain("'src/**/*.ts': {");
     expect(configSource).toContain("'src/**/*.vue': {");
-    expect(configSource).toContain('statements: 96.47');
-    expect(configSource).toContain('branches: 93.29');
-    expect(configSource).toContain('functions: 94.36');
-    expect(configSource).toContain('lines: 96.7,');
+    expect(configSource).toContain('statements: 98.04');
+    expect(configSource).toContain('branches: 95.93');
+    expect(configSource).toContain('functions: 97.4,');
+    expect(configSource).toContain('lines: 98.16,');
   });
 
   test('anchors the coverage includes to the ui directory so a parent named src cannot match', async () => {
