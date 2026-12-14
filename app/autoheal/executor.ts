@@ -125,6 +125,7 @@ function closeEpisode(key: string): void {
   if (!episode) {
     return;
   }
+  // Stryker disable next-line ConditionalExpression: clearTimeout(undefined) is a no-op, so always calling it is equivalent
   if (episode.timer !== undefined) {
     clearTimeout(episode.timer);
   }
@@ -404,6 +405,7 @@ function handleHealthStatusChange(payload: ContainerHealthStatusChangeEventPaylo
         key,
         containerId: payload.containerId,
         watcher: payload.watcher,
+        // Stryker disable next-line ObjectLiteral: Episode.agent is write-only, nothing reads it; the agent is already part of the episode key
         ...(payload.agent ? { agent: payload.agent } : {}),
         attempts: 0,
         inFlight: false,
@@ -450,6 +452,7 @@ export function shutdown(): void {
   }
   subscriptions = [];
   for (const episode of episodes.values()) {
+    // Stryker disable next-line ConditionalExpression: clearTimeout(undefined) is a no-op, so always calling it is equivalent
     if (episode.timer !== undefined) {
       clearTimeout(episode.timer);
     }
