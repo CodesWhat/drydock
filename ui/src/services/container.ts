@@ -78,7 +78,11 @@ interface AggregatedSecurityVulnerability {
 }
 
 interface AggregatedSecurityImage {
+  /** Container label. Servers that predate the identity fields also use it as the image. */
   image: string;
+  containerName?: string;
+  imageName?: string;
+  imageKey?: string;
   containerIds: string[];
   updateSummary?: AggregatedSecuritySummary;
   vulnerabilities: AggregatedSecurityVulnerability[];

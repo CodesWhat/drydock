@@ -89,7 +89,13 @@ export interface PreferencesSchema {
   };
   views: {
     logs: { newestFirst: boolean };
-    security: { mode: ViewMode; sortField: string; sortAsc: boolean; hiddenColumns: string[] };
+    security: {
+      mode: ViewMode;
+      sortField: string;
+      sortAsc: boolean;
+      groupByImage: boolean;
+      hiddenColumns: string[];
+    };
     audit: { mode: ViewMode; hiddenColumns: string[] };
     agents: {
       mode: ViewMode;
@@ -219,7 +225,13 @@ export const DEFAULTS: PreferencesSchema = {
   },
   views: {
     logs: { newestFirst: false },
-    security: { mode: 'table', sortField: 'critical', sortAsc: false, hiddenColumns: [] },
+    security: {
+      mode: 'table',
+      sortField: 'critical',
+      sortAsc: false,
+      groupByImage: false,
+      hiddenColumns: [],
+    },
     audit: { mode: 'table', hiddenColumns: [] },
     agents: { mode: 'table', density: 'normal', sortKey: 'name', sortAsc: true, hiddenColumns: [] },
     triggers: { mode: 'table' },

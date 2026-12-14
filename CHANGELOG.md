@@ -126,6 +126,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Vulnerability scans and SBOMs work for locally built images that were never pushed to a registry. Drydock exports them from the Docker engine instead of asking the registry, which failed with 401 ([#1914](https://github.com/CodesWhat/drydock/issues/1914)). Scanner workers get the export through their scratch volume, so a Docker socket proxy in front of the scanner Docker API has to allow `PUT /containers/{id}/archive`. A locally built image on a remote agent reports that scanning it isn't supported.
 - Signature verification is skipped for locally built images, so Drydock no longer tries to verify `repo@<image id>` against a registry, which can't have it, and no longer sends registry credentials for it. Any signature state stored from before is cleared on the next scan.
 - Scanning a locally built image exports it from the Docker engine once per scan, so the vulnerability scan and the SBOM share one export, and a bulk scan exports it once per image instead of once per container. Containers on different agents never share that export, even when the watcher name and image id match.
+### Changed
+
+- The Security view now shows each container's image on its row, and a Group by image toggle collapses containers that share an image into one row, counting the shared scan once ([#1811](https://github.com/CodesWhat/drydock/issues/1811)). The vulnerability overview API keeps `image` as the container name and adds `containerName`, `imageName` and `imageKey`.
 
 ## [1.9.0-rc.9] - 2026-12-10
 

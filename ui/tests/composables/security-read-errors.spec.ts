@@ -9,6 +9,7 @@ const originalLocale = i18n.global.locale.value;
 let wrapper: VueWrapper | undefined;
 const summary: ImageSummaryWithVulns = {
   image: 'nginx',
+  label: 'nginx',
   critical: 0,
   high: 0,
   medium: 0,

@@ -83,6 +83,9 @@ describe('api/container/security-overview', () => {
       images: [
         {
           image: 'nginx',
+          containerName: 'nginx',
+          imageName: 'library/nginx:1.0.0',
+          imageKey: 'library/nginx:1.0.0',
           containerIds: ['c1'],
           vulnerabilities: [
             {
@@ -133,6 +136,9 @@ describe('api/container/security-overview', () => {
     expect(response.images).toEqual([
       {
         image: 'fallback-name',
+        containerName: 'fallback-name',
+        imageName: 'library/nginx:1.0.0',
+        imageKey: 'library/nginx:1.0.0',
         containerIds: ['name-fallback'],
         updateSummary: {
           critical: 0,
@@ -378,5 +384,118 @@ describe('api/container/security-overview', () => {
         failedAt: '2026-02-01T12:00:00.000Z',
       },
     ]);
+  });
+
+  describe('image identity fields', () => {
+    function scanned(overrides: Record<string, unknown>) {
+      return createContainer({
+        security: { scan: { scannedAt: '2026-02-01T10:00:00.000Z', vulnerabilities: [] } },
+        ...overrides,
+      });
+    }
+
+    function firstGroup(container: Record<string, unknown>) {
+      return buildSecurityVulnerabilityOverviewResponse([container] as any[], {} as any).images[0];
+    }
+
+    test('keeps the container label in image and adds the repo:tag image reference', () => {
+      const group = firstGroup(
+        scanned({
+          id: 'authentik-server-id',
+          name: 'authentik-server',
+          displayName: 'Authentik Server',
+          image: {
+            id: 'sha256:img1',
+            registry: { name: 'ghcr', url: 'ghcr.io' },
+            name: 'goauthentik/server',
+            tag: { value: '2024.8.1' },
+            digest: { value: 'sha256:digest1' },
+          },
+        }),
+      );
+      expect(group).toMatchObject({
+        image: 'Authentik Server',
+        containerName: 'Authentik Server',
+        imageName: 'goauthentik/server:2024.8.1',
+        imageKey: 'sha256:digest1',
+      });
+    });
+
+    test('keys the image by its id when there is no digest', () => {
+      const group = firstGroup(
+        scanned({
+          image: {
+            id: 'sha256:img1',
+            registry: { name: 'hub', url: 'docker.io' },
+            name: 'library/nginx',
+            tag: { value: '1.0.0' },
+            digest: { watch: false },
+          },
+        }),
+      );
+      expect(group.imageKey).toBe('sha256:img1');
+    });
+
+    test('gives containers on one image the same imageKey and different containers', () => {
+      const image = {
+        id: 'sha256:img1',
+        registry: { name: 'ghcr', url: 'ghcr.io' },
+        name: 'goauthentik/server',
+        tag: { value: '2024.8.1' },
+        digest: { value: 'sha256:digest1' },
+      };
+      const response = buildSecurityVulnerabilityOverviewResponse(
+        [
+          scanned({ id: 'a', name: 'authentik-server', displayName: 'authentik-server', image }),
+          scanned({ id: 'b', name: 'authentik-worker', displayName: 'authentik-worker', image }),
+        ] as any[],
+        {} as any,
+      );
+      expect(response.images.map((group) => group.image)).toEqual([
+        'authentik-server',
+        'authentik-worker',
+      ]);
+      expect(new Set(response.images.map((group) => group.imageKey)).size).toBe(1);
+    });
+
+    test('carries the identity fields through pagination', () => {
+      const response = buildSecurityVulnerabilityOverviewResponse(
+        [
+          scanned({
+            security: {
+              scan: {
+                scannedAt: '2026-02-01T10:00:00.000Z',
+                vulnerabilities: [{ id: 'CVE-1', severity: 'HIGH' }],
+              },
+            },
+          }),
+        ] as any[],
+        { limit: '1' } as any,
+      );
+      expect(response.images[0]).toMatchObject({
+        containerName: 'nginx',
+        imageName: 'library/nginx:1.0.0',
+        imageKey: 'library/nginx:1.0.0',
+      });
+    });
+
+    test('falls back sensibly for untagged, pinned and nameless images', () => {
+      const registry = { name: 'local', url: '' };
+      expect(
+        firstGroup(scanned({ image: { registry, name: 'myapp', tag: { value: '' } } })).imageName,
+      ).toBe('myapp');
+      expect(firstGroup(scanned({ image: { registry, name: 'myapp' } })).imageName).toBe('myapp');
+      expect(
+        firstGroup(scanned({ image: { registry, name: 'myapp', tag: { value: 'sha256:abc' } } }))
+          .imageName,
+      ).toBe('myapp@sha256:abc');
+      expect(
+        firstGroup(scanned({ image: { registry, name: '', tag: { value: 'latest' } } })).imageName,
+      ).toBe('latest');
+      expect(
+        firstGroup(scanned({ image: { id: 'sha256:local', registry, name: '' } })).imageName,
+      ).toBe('sha256:local');
+      expect(firstGroup(scanned({ image: undefined })).imageName).toBe('unknown');
+    });
   });
 });

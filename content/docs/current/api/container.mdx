@@ -655,7 +655,7 @@ curl -X DELETE 'http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a
 
 ## Get security vulnerability overview
 
-This operation returns pre-aggregated vulnerability data grouped by image across all scanned containers.
+This operation returns pre-aggregated vulnerability data grouped by container across all scanned containers. Containers on the same image share an `imageKey`, so a client can group them by image without counting the shared scan twice.
 Used by the Security view to display vulnerability summaries without loading every container individually.
 
 ```bash
@@ -669,7 +669,7 @@ curl http://drydock:3000/api/v1/containers/security/vulnerabilities
 | `limit` | integer | `0` | Maximum number of vulnerability rows to return before regrouping them by image (`0` means unbounded; max `200`) |
 | `offset` | integer | `0` | Number of vulnerability rows to skip before regrouping them by image |
 
-The response includes total and scanned container counts, the latest scan timestamp, pagination metadata, an `images` array where each entry groups vulnerabilities by image name with container IDs and an optional update severity summary, and a `scanFailures` array listing failed scans.
+The response includes total and scanned container counts, the latest scan timestamp, pagination metadata, an `images` array where each entry groups vulnerabilities by container with its image reference, image key, container IDs and an optional update severity summary, and a `scanFailures` array listing failed scans.
 
 ### Response fields
 
@@ -683,7 +683,7 @@ The response includes total and scanned container counts, the latest scan timest
 | `offset` | integer | Vulnerability-row offset applied before regrouping |
 | `hasMore` | boolean | Whether another page is available |
 | `_links` | object | Pagination links, present when `limit` is greater than `0` |
-| `images` | array | Vulnerabilities grouped back under image names after pagination |
+| `images` | array | Vulnerabilities grouped back under their container after pagination. Each entry has `image` (the container name, kept under this name for compatibility), `containerName` (the same value), `imageName` (the image reference as `repo:tag`, or `repo@digest` for a digest-pinned tag; an untagged local image is the bare name), `imageKey` (the image digest or id, else `imageName`, shared by every container on that image), `containerIds`, an optional `updateSummary` and `vulnerabilities` |
 | `scanFailures` | array | Containers whose latest scan failed, grouped by image and failure reason. Each entry has `image`, `containerIds`, `error` and `failedAt`. Empty when nothing failed |
 
 A scheduled scan that fails on a container with a recent good result keeps that result and records the failure on it as `security.scan.lastFailure` (`failedAt` and `error`). `scanFailures` reports that failure, or the stored error when the scan itself failed. The next successful scan replaces the record and clears it.

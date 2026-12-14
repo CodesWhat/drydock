@@ -69,7 +69,7 @@ const showSbomDocumentModel = computed({
     <template #header>
       <div class="flex items-center gap-2.5 min-w-0">
         <AppIcon name="security" :size="14" class="shrink-0 dd-text-secondary" />
-        <span class="text-sm font-bold truncate dd-text">{{ selectedImage?.image }}</span>
+        <span class="text-sm font-bold truncate dd-text">{{ selectedImage?.label }}</span>
       </div>
     </template>
 

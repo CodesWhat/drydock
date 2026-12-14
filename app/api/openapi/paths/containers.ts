@@ -316,7 +316,21 @@ export const containerPaths = {
               items: {
                 type: 'object',
                 properties: {
-                  image: { type: 'string' },
+                  image: {
+                    type: 'string',
+                    description: 'Container label (display name or name), not the image reference.',
+                  },
+                  containerName: { type: 'string', description: 'Same value as image.' },
+                  imageName: {
+                    type: 'string',
+                    description:
+                      'Image reference as repo:tag (repo@digest for a digest-pinned tag).',
+                  },
+                  imageKey: {
+                    type: 'string',
+                    description:
+                      'Image digest or id, else imageName. Containers on one image share it.',
+                  },
                   containerIds: {
                     type: 'array',
                     items: { type: 'string' },
