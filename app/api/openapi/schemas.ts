@@ -59,6 +59,26 @@ function effectivePolicyField(value: Record<string, unknown>, description: strin
 
 const effectivePolicyStrings = { type: 'array', items: { type: 'string' } } as const;
 
+/** A paginated envelope whose `data` items use the given schema. */
+function paginatedResultSchema(items: Record<string, unknown>) {
+  return {
+    type: 'object',
+    properties: {
+      data: {
+        type: 'array',
+        items,
+      },
+      total: { type: 'integer', minimum: 0 },
+      limit: { type: 'integer', minimum: 0 },
+      offset: { type: 'integer', minimum: 0 },
+      hasMore: { type: 'boolean' },
+      _links: { $ref: '#/components/schemas/PaginationLinks' },
+    },
+    required: ['data', 'total', 'limit', 'offset', 'hasMore'],
+    additionalProperties: true,
+  } as const;
+}
+
 export const openApiSchemas = {
   ...labelOverrideSchemas,
   ErrorResponse: {
@@ -157,22 +177,8 @@ export const openApiSchemas = {
     required: ['self'],
     additionalProperties: false,
   },
-  PaginatedResult: {
-    type: 'object',
-    properties: {
-      data: {
-        type: 'array',
-        items: { ...genericObjectSchema },
-      },
-      total: { type: 'integer', minimum: 0 },
-      limit: { type: 'integer', minimum: 0 },
-      offset: { type: 'integer', minimum: 0 },
-      hasMore: { type: 'boolean' },
-      _links: { $ref: '#/components/schemas/PaginationLinks' },
-    },
-    required: ['data', 'total', 'limit', 'offset', 'hasMore'],
-    additionalProperties: true,
-  },
+  PaginatedResult: paginatedResultSchema({ ...genericObjectSchema }),
+  ContainerPage: paginatedResultSchema({ $ref: '#/components/schemas/ContainerResource' }),
   CollectionResult: {
     type: 'object',
     properties: {

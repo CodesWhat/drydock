@@ -134,7 +134,7 @@ export const containerPaths = {
       operationId: 'listContainers',
       parameters: containerListQueryParams,
       responses: {
-        200: jsonResponse('Containers', { $ref: '#/components/schemas/PaginatedResult' }),
+        200: jsonResponse('Containers', { $ref: '#/components/schemas/ContainerPage' }),
         401: errorResponse('Authentication required'),
       },
     },
@@ -153,7 +153,7 @@ export const containerPaths = {
         },
       },
       responses: {
-        200: jsonResponse('Updated containers', { $ref: '#/components/schemas/PaginatedResult' }),
+        200: jsonResponse('Updated containers', { $ref: '#/components/schemas/ContainerPage' }),
         400: errorResponse('Invalid watch request payload'),
         401: errorResponse('Authentication required'),
         404: errorResponse('Container not found'),

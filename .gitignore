@@ -198,3 +198,6 @@ artifacts/
 test/migration/tls.crt
 test/migration/tls.key
 test/qa-proxy-certs/
+
+# OpenAPI document and generated client types from `npm run api:client:check`
+.api-client/

@@ -849,3 +849,23 @@ Drydock also has an explorer built into the UI, at **API Explorer** in the Setti
 - GET operations have a **Try it** form that fills the path and query parameters and sends the request with your current session. Operations that change anything have no Try it button. Use `curl` or your own client for those.
 
 The explorer doesn't load anything from outside your Drydock, so it works behind a strict content security policy.
+
+### Generating a typed client
+
+The OpenAPI document is complete enough to generate TypeScript types from. [openapi-typescript](https://openapi-ts.dev/) turns it into a single `.d.ts` file, and it adds nothing to your runtime.
+
+```bash
+npx openapi-typescript https://<host>/api/v1/openapi.json -o drydock.d.ts
+```
+
+The generated `paths` type describes every operation, and `components` holds the schemas. The `code` of an `ErrorResponse` comes out as a union of the literal values listed under [Error codes](#error-codes), so a `switch` over it narrows.
+
+```ts
+import type { components, paths } from './drydock';
+
+type ContainerList =
+  paths['/api/v1/containers']['get']['responses'][200]['content']['application/json'];
+type ErrorResponse = components['schemas']['ErrorResponse'];
+```
+
+Drydock's CI generates this client and compiles a small sample against it on changes to the API, so a schema change that breaks a generated client fails before it ships.

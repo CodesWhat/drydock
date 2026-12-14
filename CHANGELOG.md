@@ -95,6 +95,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Performance
 
 - The containers view no longer copies its container lookup maps on every live container event. A burst of 1,000 events against 1,000 containers dropped from about 1.8 s to a few milliseconds in the UI.
+- A typed client can be generated from the OpenAPI document: `npx openapi-typescript https://<host>/api/v1/openapi.json -o drydock.d.ts`. CI now does this on every API change and type-checks a small sample against the result, which also checks that every `$ref` in the document resolves. `GET /api/v1/containers` and `POST /api/v1/containers/watch` now describe their `data` items as containers, so the generated types need no cast. Run it locally with `npm run api:client:check`.
 
 ## [1.9.0-rc.13] - 2026-12-14
 
