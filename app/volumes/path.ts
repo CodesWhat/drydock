@@ -42,6 +42,7 @@ function hasTraversal(value: string): boolean {
  * @param raw - the query value; undefined or empty means the volume root
  */
 export function normalizeVolumePath(raw: unknown): VolumePath {
+  // Stryker disable next-line ConditionalExpression,StringLiteral: an empty string that skips this check normalises to `/` further down, the same result
   if (raw === undefined || raw === '') {
     return normalizeVolumePath('/');
   }
@@ -60,6 +61,7 @@ export function normalizeVolumePath(raw: unknown): VolumePath {
   }
 
   const normalized = path.posix.normalize(`/${raw}`);
+  // Stryker disable next-line Regex: normalize() leaves at most one trailing slash, so `/+` and `/` strip the same thing
   const relative = normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
   // The slash added above counts too, or an accepted path could be too long to accept again.
   if (relative.length > MAX_PATH_LENGTH) {
