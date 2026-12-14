@@ -69,6 +69,7 @@ test('v1.7 RC and prior releases have a complete chronological comparison-link c
     ['1.9.0-rc.3', `${repositoryUrl}/compare/v1.9.0-rc.2...v1.9.0-rc.3`],
     ['1.9.0-rc.2', `${repositoryUrl}/compare/v1.9.0-rc.1...v1.9.0-rc.2`],
     ['1.9.0-rc.1', `${repositoryUrl}/compare/v1.8.0-rc.15...v1.9.0-rc.1`],
+    ['1.8.1', `${repositoryUrl}/compare/v1.8.0...v1.8.1`],
     ['1.8.1-rc.1', `${repositoryUrl}/compare/v1.8.0-rc.18...v1.8.1-rc.1`],
     ['1.8.0', `${repositoryUrl}/compare/v1.7.0...v1.8.0`],
     ['1.8.0-rc.18', `${repositoryUrl}/compare/v1.8.0-rc.17...v1.8.0-rc.18`],
