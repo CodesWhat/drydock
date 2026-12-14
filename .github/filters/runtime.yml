@@ -42,3 +42,13 @@ web:
 app:
   - 'app/**'
   - '.github/workflows/ci-verify.yml'
+
+# The OpenAPI client check builds the app, so app/** is in. It also reads the
+# generator pin and the committed sample, so a change to either re-runs it.
+api_client:
+  - 'app/**'
+  - 'scripts/api-client-check.mjs'
+  - 'scripts/api-client-sample/**'
+  - 'package.json'
+  - 'package-lock.json'
+  - '.github/workflows/ci-verify.yml'

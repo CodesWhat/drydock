@@ -250,6 +250,7 @@ jobs:
       runtime: ${{ steps.filter.outputs.runtime == 'true' || steps.filter-self.outputs.filter == 'true' }}
       web: ${{ steps.filter.outputs.web == 'true' || steps.filter-self.outputs.filter == 'true' }}
       app: ${{ steps.filter.outputs.app == 'true' || steps.filter-self.outputs.filter == 'true' }}
+      api_client: ${{ steps.filter.outputs.api_client == 'true' || steps.filter-self.outputs.filter == 'true' }}
 
     steps:
       - name: Harden Runner
@@ -906,6 +907,64 @@ jobs:
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 7
+
+  api-client:
+    name: "Quality: API client"
+    # Generates a typed client from the served OpenAPI document and compiles a
+    # sample against it, so a broken $ref or an unusable schema fails here and
+    # not in a consumer's build. PRs run it when the api_client path filter
+    # matched. A failed path filter runs it anyway rather than skipping it.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.api_client == 'true') }}
+    needs: [changes]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            registry.npmjs.org:443
+            nodejs.org:443
+            *.actions.githubusercontent.com:443
+          disable-sudo: true
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: true
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
+
+      - name: Install repository dependencies
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
+        with:
+          timeout_minutes: 3
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: npm ci --ignore-scripts
+
+      - name: Install app dependencies
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
+        with:
+          timeout_minutes: 3
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: cd app && npm ci
+
+      - name: Generate and compile the API client
+        run: npm run api:client:check
 
   test-ui:
     name: "Quality: Test (ui)"
