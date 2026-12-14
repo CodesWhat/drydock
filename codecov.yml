@@ -1,6 +1,6 @@
 # Vitest is the required coverage gate: app and UI TypeScript require 100%
-# lines, branches, functions and statements. UI Vue floors remain 95.67%,
-# 91.82%, 93.29% and 95.34%, respectively, in ui/vitest.config.ts.
+# lines, branches, functions and statements. UI Vue floors remain 96.70%,
+# 93.29%, 94.36% and 96.47%, respectively, in ui/vitest.config.ts.
 # Codecov statuses are comparisons, not additional required branch contexts.
 # A missing base report passes because dev branches have no push uploads.
 # auto uses base coverage; threshold 0 permits no drop, not a fixed minimum.

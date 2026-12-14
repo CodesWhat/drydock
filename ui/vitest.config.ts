@@ -38,10 +38,10 @@ const coverageConfig: CustomCoverageConfig = {
       statements: 100,
     },
     'src/**/*.vue': {
-      lines: 95.67,
-      branches: 91.82,
-      functions: 93.29,
-      statements: 95.34,
+      lines: 96.7,
+      branches: 93.29,
+      functions: 94.36,
+      statements: 96.47,
     },
   },
 };
