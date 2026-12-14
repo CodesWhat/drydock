@@ -65,6 +65,34 @@ export function updateScanMatchesCandidate(container: Container, updateScan: Con
   );
 }
 
+export interface FastLaneCandidateDigests {
+  /** Digest of the platform manifest the candidate scan and the install are bound to. */
+  digest: string;
+  /** Digest of the manifest list it was picked from, when the registry served one. */
+  indexDigest?: string;
+}
+
+/**
+ * The digests that identify the pending candidate, whether it is a newer digest of the running
+ * tag or a newer tag. One definition for both kinds, so they can't drift apart: the platform
+ * digest has to be a real content digest, and an index digest that is recorded has to be one
+ * too. A candidate with no platform digest (a tag that was never resolved, or an older stored
+ * record) or with a malformed one is not evaluated at all.
+ */
+export function getFastLaneCandidateDigests(
+  result: { digest?: string; indexDigest?: string } | undefined,
+): FastLaneCandidateDigests | undefined {
+  const digest = result?.digest;
+  const indexDigest = result?.indexDigest;
+  if (
+    !isImmutableDigest(digest) ||
+    (indexDigest !== undefined && !isImmutableDigest(indexDigest))
+  ) {
+    return undefined;
+  }
+  return indexDigest === undefined ? { digest } : { digest, indexDigest };
+}
+
 /** A scan usable as fast lane evidence: no error or partial failure, and the full ID sets. */
 function isCompleteScan(scan: ContainerScan): boolean {
   return !scan.error && scan.status !== 'error' && scan.severityIds !== undefined;
@@ -121,10 +149,10 @@ export function isComparableCandidateScan(
  */
 export function needsFastLaneCandidateScan(container: Container): boolean {
   const running = getRunningEvidence(container);
-  const candidateDigest = container.result?.digest;
+  const candidateDigest = getFastLaneCandidateDigests(container.result)?.digest;
   // A running scan from another scanner build or DB can never be compared with, so scanning
   // the candidate would be wasted work.
-  if (!running || !isScanProvenanceCurrent(running) || !isImmutableDigest(candidateDigest)) {
+  if (!running || !isScanProvenanceCurrent(running) || candidateDigest === undefined) {
     return false;
   }
   const candidate = container.security?.updateScan;
@@ -147,11 +175,11 @@ export function evaluateSecurityFastLane(container: Container): SecurityFastLane
     return undefined;
   }
   const running = getRunningEvidence(container);
-  const candidateDigest = container.result?.digest;
+  const candidateDigest = getFastLaneCandidateDigests(container.result)?.digest;
   const candidate = container.security?.updateScan;
   if (
     !running?.severityIds ||
-    !isImmutableDigest(candidateDigest) ||
+    candidateDigest === undefined ||
     !candidate?.severityIds ||
     !isComparableCandidateScan(candidate, running, candidateDigest)
   ) {

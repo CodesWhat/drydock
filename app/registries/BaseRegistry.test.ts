@@ -1352,6 +1352,53 @@ test('getImageManifestDigest keeps the manifest list digest through the poll-cyc
   expect(cached.indexDigest).toBe(indexDigest);
 });
 
+test('getImageManifestDigest keeps the unverified-index mark through the poll-cycle cache', async () => {
+  vi.spyOn(Registry.prototype, 'getImageManifestDigest').mockResolvedValue({
+    digest: 'sha256:manifest-123',
+    indexUnverified: true,
+    version: 2,
+  });
+  baseRegistry.startDigestCachePollCycle();
+  const image = {
+    name: 'library/postgres',
+    tag: { value: '16' },
+    architecture: 'amd64',
+    os: 'linux',
+    registry: { url: 'https://registry-1.docker.io/v2' },
+  };
+
+  const first = await baseRegistry.getImageManifestDigest(image);
+  const cached = await baseRegistry.getImageManifestDigest(image);
+
+  expect(first.indexUnverified).toBe(true);
+  expect(cached.indexUnverified).toBe(true);
+});
+
+test('getImageManifestDigest keeps the platform binding mark through the poll-cycle cache', async () => {
+  const indexDigest = `sha256:${'1'.repeat(64)}`;
+  vi.spyOn(Registry.prototype, 'getImageManifestDigest').mockResolvedValue({
+    digest: 'sha256:manifest-123',
+    indexDigest,
+    platformBindingMismatch: true,
+    version: 2,
+  });
+  baseRegistry.startDigestCachePollCycle();
+  const image = {
+    name: 'library/postgres',
+    tag: { value: '16' },
+    architecture: 'amd64',
+    os: 'linux',
+    registry: { url: 'https://registry-1.docker.io/v2' },
+  };
+
+  const first = await baseRegistry.getImageManifestDigest(image);
+  const cached = await baseRegistry.getImageManifestDigest(image);
+
+  expect(first.platformBindingMismatch).toBe(true);
+  expect(cached.platformBindingMismatch).toBe(true);
+  expect(cached.indexDigest).toBe(indexDigest);
+});
+
 test('getImageManifestDigest should deduplicate sequential lookups within a poll cycle', async () => {
   const superGetImageManifestDigestSpy = vi
     .spyOn(Registry.prototype, 'getImageManifestDigest')

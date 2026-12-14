@@ -27,6 +27,17 @@ interface RegistryManifest {
    * resolved through a list and the registry returned a valid content digest for it.
    */
   indexDigest?: string;
+  /**
+   * Set when the platform manifest was reached through a manifest list but no verified list
+   * digest could be recorded for it. Never set together with `indexDigest`.
+   */
+  indexUnverified?: true;
+  /**
+   * Set with `indexDigest` when the digest reported for the platform is not the entry the
+   * verified list selects for it. The list digest is still what a pull records; the pair just
+   * must not be used to bind a scan or an install.
+   */
+  platformBindingMismatch?: true;
   version?: number;
   created?: string;
   softwareVersion?: string;
@@ -1017,16 +1028,26 @@ class Registry<
         manifestDigest,
         manifestMediaType,
       );
-      const indexDigest = await this.resolveOuterListDigest(image, outerListRef, outerListedChain);
-      return indexDigest ? { ...manifest, indexDigest } : manifest;
+      const binding = await this.resolveListBinding(
+        image,
+        outerListRef,
+        outerListedChain,
+        manifest.digest,
+      );
+      return { ...manifest, ...binding };
     }
     if (manifestDigest && isLegacyImageConfig(manifestMediaType)) {
       const metadata = await this.fetchImageMetadataFromBlob(image, manifestDigest);
-      const indexDigest = await this.resolveOuterListDigest(image, outerListRef, outerListedChain);
+      const binding = await this.resolveListBinding(
+        image,
+        outerListRef,
+        outerListedChain,
+        manifestDigest,
+      );
       const result = {
         digest: manifestDigest,
         version: 1,
-        ...(indexDigest ? { indexDigest } : {}),
+        ...binding,
         ...metadata,
       };
       this.log.debug(
@@ -1038,18 +1059,45 @@ class Registry<
   }
 
   /**
+   * What ties the platform digest of this lookup to the manifest list it was picked from.
+   * Nothing when the lookup never went through a list. Otherwise the verified list digest, which
+   * is the one a pull by tag records and what digest watch matches the local image against.
+   * When the digest the lookup ends up reporting is not the entry that list selects for this
+   * platform (a registry answering the platform request with another digest), the list digest is
+   * still returned but the result is marked `platformBindingMismatch`, so the pairing is not
+   * trusted by a caller that binds a scan or an install to it. When the list digest can't be
+   * verified at all the result is marked `indexUnverified`, so a caller that must not mistake a
+   * multi-arch image for a single-arch one can tell the difference.
+   */
+  private async resolveListBinding(
+    image: ContainerImage,
+    listRef: string | undefined,
+    listedChain: readonly string[],
+    platformDigest: string | undefined,
+  ): Promise<
+    Pick<RegistryManifest, 'indexDigest' | 'indexUnverified' | 'platformBindingMismatch'>
+  > {
+    if (listRef === undefined) {
+      return {};
+    }
+    const indexDigest = await this.resolveOuterListDigest(image, listRef, listedChain);
+    if (!indexDigest) {
+      return { indexUnverified: true };
+    }
+    const agrees = platformDigest !== undefined && listedChain.at(-1) === platformDigest;
+    return agrees ? { indexDigest } : { indexDigest, platformBindingMismatch: true };
+  }
+
+  /**
    * The content digest of the manifest list a tag resolves to. A digest reference is its own
    * answer; a tag needs the Docker-Content-Digest header of the list itself. Best effort: a
    * registry that does not return a valid one just leaves the index digest unknown.
    */
   private async resolveOuterListDigest(
     image: ContainerImage,
-    listRef: string | undefined,
+    listRef: string,
     listedChain: readonly string[],
   ): Promise<string | undefined> {
-    if (listRef === undefined) {
-      return undefined;
-    }
     const indexDigest = await this.resolveManifestListDigest(image, listRef);
     if (indexDigest === undefined || listedChain.length === 0) {
       return undefined;

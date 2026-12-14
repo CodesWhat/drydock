@@ -1123,6 +1123,143 @@ test('updateContainer should preserve firstSeenAt when update has not changed', 
   expect(updated.firstSeenAt).toBe(existingFirstSeenAt);
 });
 
+describe('per-candidate first sighting', () => {
+  const FROZEN_NOW = new Date('2026-06-01T12:00:00.000Z');
+  const EARLIER = '2026-05-01T09:15:00.000Z';
+
+  function withCandidates(candidates: unknown, extra: Record<string, unknown> = {}) {
+    const fixture = createContainerFixture();
+    return {
+      ...fixture,
+      image: {
+        ...fixture.image,
+        tag: { ...fixture.image.tag, value: '1.0.0' },
+      },
+      result: { tag: '3.0.0', updateCandidates: candidates },
+      ...extra,
+    };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(FROZEN_NOW);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('insertContainer starts each candidate at zero age', () => {
+    const inserted = container.insertContainer(
+      withCandidates({
+        minor: { tag: '1.5.0', semverDiff: 'minor' },
+        major: { tag: '3.0.0', semverDiff: 'major' },
+      }),
+    );
+    expect(inserted.result?.updateCandidates?.minor?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+    expect(inserted.result?.updateCandidates?.major?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+    // Persisted with the record, not just on the returned copy.
+    expect(container.getContainer(inserted.id)?.result?.updateCandidates?.minor?.firstSeenAt).toBe(
+      FROZEN_NOW.toISOString(),
+    );
+  });
+
+  test('updateContainer keeps a stored candidate first sighting and starts a new tag at now', () => {
+    seedContainer(
+      withCandidates(
+        {
+          minor: { tag: '1.5.0', semverDiff: 'minor', firstSeenAt: EARLIER },
+          major: { tag: '3.0.0', semverDiff: 'major', firstSeenAt: EARLIER },
+        },
+        { updateDetectedAt: EARLIER, firstSeenAt: EARLIER },
+      ),
+    );
+    // The local watch path hands back freshly computed candidates with no first sighting.
+    const updated = container.updateContainer(
+      withCandidates({
+        minor: { tag: '1.6.0', semverDiff: 'minor' },
+        major: { tag: '3.0.0', semverDiff: 'major' },
+      }),
+    );
+    expect(updated.result?.updateCandidates?.major?.firstSeenAt).toBe(EARLIER);
+    expect(updated.result?.updateCandidates?.minor?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+    expect(container.getContainer(updated.id)?.result?.updateCandidates?.major?.firstSeenAt).toBe(
+      EARLIER,
+    );
+  });
+
+  test('updateContainer treats stored candidates with no first sighting as just seen', () => {
+    seedContainer(
+      withCandidates(
+        {
+          minor: { tag: '1.5.0', semverDiff: 'minor' },
+          major: { tag: '3.0.0', semverDiff: 'major' },
+        },
+        { updateDetectedAt: EARLIER, firstSeenAt: EARLIER },
+      ),
+    );
+    const updated = container.updateContainer(
+      withCandidates({
+        minor: { tag: '1.5.0', semverDiff: 'minor' },
+        major: { tag: '3.0.0', semverDiff: 'major' },
+      }),
+    );
+    expect(updated.result?.updateCandidates?.minor?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+    expect(updated.result?.updateCandidates?.major?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+  });
+
+  test('updateContainer does not inherit candidate ages from a record with no update', () => {
+    const fixture = createContainerFixture();
+    seedContainer({
+      ...fixture,
+      result: { tag: fixture.image.tag.value },
+    });
+    const updated = container.updateContainer(
+      withCandidates({
+        minor: { tag: '1.5.0', semverDiff: 'minor' },
+        major: { tag: '3.0.0', semverDiff: 'major' },
+      }),
+    );
+    expect(updated.result?.updateCandidates?.minor?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+  });
+
+  test('updateContainer leaves a container with no candidates alone', () => {
+    seedContainer(withCandidates(undefined));
+    const updated = container.updateContainer(withCandidates(undefined));
+    expect(updated.result?.updateCandidates).toBeUndefined();
+  });
+
+  test('updateContainerFields keeps the stored candidate first sighting through an unrelated patch', () => {
+    seedContainer(
+      withCandidates(
+        {
+          minor: { tag: '1.5.0', semverDiff: 'minor', firstSeenAt: EARLIER },
+          major: { tag: '3.0.0', semverDiff: 'major', firstSeenAt: EARLIER },
+        },
+        { updateDetectedAt: EARLIER, firstSeenAt: EARLIER },
+      ),
+    );
+    const id = withCandidates(undefined).id;
+    const patched = container.updateContainerFields(id, { displayName: 'renamed' });
+    expect(patched?.result?.updateCandidates?.minor?.firstSeenAt).toBe(EARLIER);
+  });
+
+  test('updateContainerFields starts a candidate that a patch brings in at now', () => {
+    seedContainer(withCandidates(undefined, { updateDetectedAt: EARLIER, firstSeenAt: EARLIER }));
+    const id = withCandidates(undefined).id;
+    const patched = container.updateContainerFields(id, {
+      result: {
+        tag: '3.0.0',
+        updateCandidates: {
+          minor: { tag: '1.5.0', semverDiff: 'minor' },
+          major: { tag: '3.0.0', semverDiff: 'major' },
+        },
+      },
+    });
+    expect(patched?.result?.updateCandidates?.minor?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+  });
+});
+
 test('updateContainer should preserve explicit incoming updateDetectedAt when provided', async () => {
   const existingFixture = createContainerFixture();
   seedContainer({

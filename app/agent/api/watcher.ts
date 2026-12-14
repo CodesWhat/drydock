@@ -4,6 +4,7 @@ import { mapComponentsToList, mapComponentToItem } from '../../api/component.js'
 import { sendErrorResponse } from '../../api/error-response.js';
 import logger from '../../log/index.js';
 import { sanitizeLogParam } from '../../log/sanitize.js';
+import type { Container } from '../../model/container.js';
 import * as registry from '../../registry/index.js';
 import * as storeContainer from '../../store/container.js';
 import { triggerManualWatch } from '../../watchers/manual-watch.js';
@@ -31,6 +32,21 @@ function normalizeErrorMessage(error: unknown): string {
     return error.message;
   }
   return String(error);
+}
+
+/**
+ * Whether the primary and every update candidate already carries release evidence. The
+ * controller counts releases for a candidate picked in the primary's place, so a report whose
+ * primary has evidence but whose candidates don't still needs the collecting re-watch, which
+ * enriches the primary and every candidate from the same tag list.
+ */
+function hasReleaseMaturityEvidence(container: Container): boolean {
+  return (
+    container.result?.releaseMaturity !== undefined &&
+    Object.values(container.result.updateCandidates ?? {}).every(
+      (candidate) => candidate.releaseMaturity !== undefined,
+    )
+  );
 }
 
 /**
@@ -94,7 +110,7 @@ export async function watchWatcher(req: Request, res: Response) {
         if (
           report.superseded ||
           !requested.has(container.id) ||
-          container.result?.releaseMaturity
+          hasReleaseMaturityEvidence(container)
         ) {
           return report;
         }

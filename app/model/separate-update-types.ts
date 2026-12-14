@@ -7,9 +7,10 @@
  * notification, the approval item and the update itself all name its tag.
  */
 
+import { evaluateSecurityFastLane } from '../security/fast-lane.js';
 import type { UpdateCandidate, UpdateCandidateType } from '../tag/update-candidates.js';
 import { isThresholdReached } from '../triggers/providers/trigger-threshold.js';
-import type { Container } from './container.js';
+import { type Container, isUpdateSuppressed } from './container.js';
 import { isTagSkipped } from './skip-scope.js';
 
 /** Highest change first: the best candidate inside the threshold is the largest one. */
@@ -26,13 +27,37 @@ export function isSeparateUpdateTypesEnabled(
   return trigger?.configuration?.separateupdatetypes === true;
 }
 
-/** The container with `candidate` as its result and update kind; the original is untouched. */
+/**
+ * The container with `candidate` as its result and update kind; the original is untouched.
+ * A fast lane verdict belongs to the candidate it was evaluated for, so the primary's is not
+ * inherited: the selected candidate is evaluated on its own digests and scan. The same goes for
+ * the holds the verdict lifts (snooze, maturity): whether the candidate is available is decided
+ * for the candidate, not carried over from a primary that a fast lane had let through.
+ * The age is the candidate's own too: it is measured from when the candidate was first seen, and
+ * a candidate with no recorded first sighting has none, which the maturity gate reads as just
+ * seen. The primary's clock is never inherited.
+ */
 function withCandidate(container: Container, candidate: UpdateCandidate): Container {
-  return {
-    ...container,
+  const {
+    securityFastLane: _primaryFastLane,
+    updateDetectedAt: _primaryDetectedAt,
+    firstSeenAt: _primaryFirstSeenAt,
+    ...rest
+  } = container;
+  const unevaluated: Container = {
+    ...rest,
+    ...(candidate.firstSeenAt === undefined
+      ? {}
+      : { updateDetectedAt: candidate.firstSeenAt, firstSeenAt: candidate.firstSeenAt }),
     result: {
       tag: candidate.tag,
       ...(candidate.digest === undefined ? {} : { digest: candidate.digest }),
+      ...(candidate.digest === undefined || candidate.indexDigest === undefined
+        ? {}
+        : { indexDigest: candidate.indexDigest }),
+      ...(candidate.releaseMaturity === undefined
+        ? {}
+        : { releaseMaturity: candidate.releaseMaturity }),
       updateCandidates: container.result?.updateCandidates,
     },
     updateKind: {
@@ -43,6 +68,13 @@ function withCandidate(container: Container, candidate: UpdateCandidate): Contai
     },
     updateAvailable: true,
   };
+  const securityFastLane = evaluateSecurityFastLane(unevaluated);
+  const selected = securityFastLane ? { ...unevaluated, securityFastLane } : unevaluated;
+  // Whether the candidate is held by its own snooze, maturity age or release count. The release
+  // count reads the candidate's own evidence, and a candidate with none doesn't meet a
+  // configured count: it stays held (the eligibility blocker says the release evidence is
+  // unavailable for it) until the age fallback lifts it, like the primary.
+  return { ...selected, updateAvailable: !isUpdateSuppressed(selected, selected.updateKind) };
 }
 
 /**
@@ -69,7 +101,7 @@ export function selectCandidateWithinThreshold(container: Container, threshold: 
       continue;
     }
     const selected = withCandidate(container, candidate);
-    if (isThresholdReached(selected, threshold)) {
+    if (selected.updateAvailable && isThresholdReached(selected, threshold)) {
       return selected;
     }
   }

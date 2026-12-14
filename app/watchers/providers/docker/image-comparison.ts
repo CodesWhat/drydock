@@ -11,6 +11,10 @@ import type Registry from '../../../registries/Registry.js';
 import type { RegistryLookupOptions } from '../../../registries/Registry.js';
 import * as registry from '../../../registry/index.js';
 import { isCredentialedInstance } from '../../../registry/index.js';
+import {
+  getFastLaneCandidateDigests,
+  isSecurityFastLaneEnabled,
+} from '../../../security/fast-lane.js';
 import { isLocalBaseLookup } from '../../../tag/family.js';
 import { compileFilterRegex } from '../../../tag/filter-regex.js';
 import { suggest as suggestTag } from '../../../tag/suggest.js';
@@ -38,6 +42,8 @@ interface ContainerTagLookupProvider {
   ) => Promise<{
     digest?: string;
     indexDigest?: string;
+    indexUnverified?: true;
+    platformBindingMismatch?: true;
     created?: string;
     softwareVersion?: string;
     version?: number;
@@ -231,6 +237,49 @@ function resolveRegistryProvider(container: Container): Registry | undefined {
 }
 
 /**
+ * The platform and index digests of a new tag, for the security fast lane. Only these two are
+ * taken from the lookup: `created` stays out, because without digest watch it would read as a
+ * registry-side update of the running tag. The platform digest is the one picked for this
+ * container's architecture and OS, as digest watch picks it.
+ *
+ * Fails closed to `undefined`, which leaves the update exactly as it was found and the fast lane
+ * not applying to it: on a failed lookup, on anything that is not a real content digest, and
+ * when the platform was reached through a manifest list whose digest couldn't be verified, which
+ * must not pass for a single-arch image.
+ */
+async function resolveTagCandidateDigests(
+  container: Container,
+  registryProvider: ContainerTagLookupProvider,
+  candidateTag: string,
+  lookupOptions: RegistryLookupOptions,
+  logContainer: ContainerWatchLogger,
+): Promise<{ digest: string; indexDigest?: string } | undefined> {
+  const queryImage = getImageForRegistryQuery(
+    { ...container.image, tag: { ...container.image.tag, value: candidateTag } },
+    registryProvider,
+  );
+  try {
+    const remote = await registryProvider.getImageManifestDigest(
+      queryImage,
+      undefined,
+      lookupOptions,
+    );
+    if (remote.indexUnverified || remote.platformBindingMismatch) {
+      logContainer.debug(
+        `Security fast lane skipped ${candidateTag}: its platform digest could not be bound to a verified manifest list`,
+      );
+      return undefined;
+    }
+    return getFastLaneCandidateDigests(remote);
+  } catch (error: unknown) {
+    logContainer.warn(
+      `Security fast lane digest lookup failed for ${candidateTag} (${getErrorMessage(error)})`,
+    );
+    return undefined;
+  }
+}
+
+/**
  * Resolve remote digest information when digest watching is enabled.
  * Updates `container.image.digest.value` and populates digest/created on `result`.
  *
@@ -270,8 +319,14 @@ async function handleDigestWatch(
 
   result.digest = remoteDigest.digest;
   // Always set together with the digest it belongs to, so a stale index never pairs with a new
-  // platform digest.
-  result.indexDigest = remoteDigest.indexDigest;
+  // platform digest. When the registry reports the platform digest isn't the entry the verified
+  // list selects for it, the pair isn't bound: keep the platform digest and drop the index, so the
+  // fast-lane and maturity install guards only accept a pull that matches the platform digest.
+  if (remoteDigest.indexDigest !== undefined && !remoteDigest.platformBindingMismatch) {
+    result.indexDigest = remoteDigest.indexDigest;
+  } else {
+    delete result.indexDigest;
+  }
   result.created = remoteDigest.created;
   if (remoteDigest.softwareVersion) {
     result.softwareVersion = remoteDigest.softwareVersion;
@@ -592,17 +647,53 @@ export async function findNewVersion(
     }
   }
 
+  // The security fast lane binds its scan and the install check to the candidate's digests, and
+  // digest watch is the only thing that resolves them. A tag update without digest watch gets
+  // them here, for opted-in containers only, so no other container pays for the lookup. They are
+  // kept apart from `result` until the release-maturity probe below has run: a recorded digest
+  // is what switches that probe on, and it must not be switched on for the fast lane's sake.
+  const fastLaneDigests =
+    tagsCandidates.length > 0 &&
+    !(container.image.digest.watch && container.image.digest.repo) &&
+    isSecurityFastLaneEnabled(container)
+      ? await resolveTagCandidateDigests(
+          container,
+          registryProvider,
+          tagsCandidates[0],
+          lookupOptions,
+          logContainer,
+        )
+      : undefined;
+
   // Per-type candidates are additive: the primary result.tag above is untouched.
   // Only tag updates have types; digest-only and non-semver updates keep just
   // the primary. Recorded only when two or more types are on offer, since a
-  // lone candidate is the primary. The primary's digest is the only one the
+  // lone candidate is the primary. The primary's digests are the only ones the
   // lookup resolves.
   if (container.image.tag.semver && tagsCandidates && tagsCandidates.length > 0) {
+    // The controller's hint asks for evidence on a container whose own policy doesn't show it
+    // (an agent's), the same as it does for the primary's alias probe below.
+    const collectReleaseMaturity =
+      options.collectReleaseMaturity === true || shouldCollectReleaseMaturity(container);
     const updateCandidates = computeUpdateCandidates(
       tagsCandidates,
       container.image.tag.value,
       container.transformTags,
-      { tag: result.tag, digest: result.digest },
+      fastLaneDigests
+        ? { tag: result.tag, ...fastLaneDigests }
+        : { tag: result.tag, digest: result.digest, indexDigest: result.indexDigest },
+      // A candidate picked in the primary's place has to be judged on its own release count,
+      // from the tag list already in hand. Only needed when a policy counts releases, or the
+      // controller asks for it.
+      collectReleaseMaturity
+        ? (candidateTag) =>
+            getReleaseMaturityEvidenceForContainer(
+              container,
+              tags,
+              { tag: candidateTag },
+              logContainer,
+            )
+        : undefined,
     );
     if (updateCandidates) {
       result.updateCandidates = updateCandidates;
@@ -631,6 +722,13 @@ export async function findNewVersion(
       lookupOptions,
       logContainer,
     );
+  }
+
+  if (fastLaneDigests) {
+    result.digest = fastLaneDigests.digest;
+    if (fastLaneDigests.indexDigest !== undefined) {
+      result.indexDigest = fastLaneDigests.indexDigest;
+    }
   }
 
   const publishedTag = result.tag || container.image.tag.value;

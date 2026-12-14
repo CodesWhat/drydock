@@ -394,4 +394,83 @@ describe('fast lane candidate scanning', () => {
       expect(mocks.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
   });
+
+  describe('tag candidates', () => {
+    const INDEX = `sha256:${'e'.repeat(64)}`;
+    const tagCandidate = (overrides: Record<string, unknown> = {}) =>
+      candidate({
+        result: { tag: '1.0.1', digest: NEW, indexDigest: INDEX },
+        updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '1.0.1', semverDiff: 'patch' },
+        ...overrides,
+      });
+
+    test('selects and scans a tag candidate by its platform digest, never by tag or index digest', async () => {
+      mocks.getContainersRaw.mockReturnValue([tagCandidate()]);
+      mocks.getContainerRaw.mockImplementation(() => tagCandidate());
+      expect(selectFastLaneCandidates([tagCandidate()])).toHaveLength(1);
+      expect(await scanFastLaneCandidates(options())).toBe(1);
+      expect(mocks.resolveImage).toHaveBeenCalledWith(expect.anything(), {}, NEW);
+      expect(mocks.scanImageForVulnerabilities).toHaveBeenCalledWith(
+        expect.objectContaining({ image: `repo/app@${NEW}` }),
+      );
+      expect(mocks.updateContainer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          security: expect.objectContaining({ updateScan: { ...passedScan, imageDigest: NEW } }),
+        }),
+      );
+    });
+
+    test('a tag candidate and a digest candidate pending the same platform digest share one scan', async () => {
+      const digestCandidate = candidate({
+        id: 'digest-one',
+        image: { tag: { value: '1.0.0' }, digest: { watch: true, value: RUN } },
+        result: { tag: '1.0.0', digest: NEW, indexDigest: INDEX },
+      });
+      mocks.getContainersRaw.mockReturnValue([tagCandidate({ id: 'tag-one' }), digestCandidate]);
+      mocks.getContainerRaw.mockImplementation((id: string) =>
+        id === 'tag-one' ? tagCandidate({ id }) : digestCandidate,
+      );
+      expect(await scanFastLaneCandidates(options())).toBe(2);
+      expect(mocks.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+    });
+
+    test('skips a tag candidate without a platform digest or with a malformed index digest', () => {
+      expect(selectFastLaneCandidates([tagCandidate({ result: { tag: '1.0.1' } })])).toHaveLength(
+        0,
+      );
+      expect(
+        selectFastLaneCandidates([tagCandidate({ result: { tag: '1.0.1', indexDigest: INDEX } })]),
+      ).toHaveLength(0);
+      expect(
+        selectFastLaneCandidates([
+          tagCandidate({ result: { tag: '1.0.1', digest: NEW, indexDigest: 'latest' } }),
+        ]),
+      ).toHaveLength(0);
+    });
+
+    test('does not store a scan that is not usable for the candidate', async () => {
+      mocks.getContainersRaw.mockReturnValue([tagCandidate()]);
+      mocks.getContainerRaw.mockImplementation(() => tagCandidate());
+      for (const unusable of [
+        { ...passedScan, scanner: 'grype' },
+        { ...passedScan, scannedAt: '2025-12-31T00:00:00.000Z' },
+        { ...passedScan, severityIds: undefined },
+        { ...passedScan, error: 'Trivy: db missing' },
+      ]) {
+        resetFastLaneCandidateAttempts();
+        mocks.scanImageForVulnerabilities.mockResolvedValueOnce(unusable);
+        expect(await scanFastLaneCandidates(options())).toBe(0);
+      }
+      expect(mocks.updateContainer).not.toHaveBeenCalled();
+    });
+
+    test('drops the scan when the tag moved to another digest mid-scan', async () => {
+      mocks.getContainersRaw.mockReturnValue([tagCandidate()]);
+      mocks.getContainerRaw.mockReturnValueOnce(
+        tagCandidate({ result: { tag: '1.0.1', digest: OTHER, indexDigest: INDEX } }),
+      );
+      expect(await scanFastLaneCandidates(options())).toBe(0);
+      expect(mocks.updateContainer).not.toHaveBeenCalled();
+    });
+  });
 });
