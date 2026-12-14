@@ -1,0 +1,98 @@
+---
+title: "Volume Browser"
+description: "Browse, download and upload files in a container's named Docker volumes from the Drydock UI or API, how the locked-down helper container works, the size and time limits, and the socket proxy calls it needs."
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+The volume browser lets an admin look inside a named Docker volume without shelling into a container. You can list folders, download a file or a whole folder, and upload a file. It's meant for the quick jobs: checking what an app wrote to its data volume, grabbing a config file, or dropping one back in.
+
+## Who can use it
+
+Admins only. The Browse button doesn't show for other roles, and the API answers `403` to anyone without the admin role (or the `admin` scope on an API key). Every browse, download and upload is written to the audit log as `volume-browse`, `volume-download` or `volume-upload`.
+
+## Where to find it
+
+Open a container and look at its volumes. Each named volume has a **Browse** button, on both the full page and the side panel. Bind mounts and anonymous volumes don't get one, because there's no named volume to point at.
+
+The dialog shows a breadcrumb for the current path and a table with each entry's name, type, size and modified time. Click a folder to open it. Each file has a download link, and each folder downloads as a tar archive. **Upload file** puts a file into the folder you have open, and it asks before it replaces a file that's already there.
+
+## How it works
+
+Drydock doesn't read the volume from its own process. For each request it starts a short-lived helper container, runs one command in it and removes it:
+
+- The helper runs Drydock's own image, which is already on the host, so nothing gets pulled.
+- It has no network.
+- Its root filesystem is read-only, and the volume is mounted read-only. An upload is the one exception: that request mounts the volume read-write.
+- It runs as root with every capability dropped except the one it needs. Listing and downloading keep only file-read (`DAC_READ_SEARCH`), so it can read owner-only data such as a `0700` database folder. An upload adds file-write (`DAC_OVERRIDE`) and `CHOWN` so the new file can be written and given the right owner.
+- It's labelled `dd.helper=volume-browser` and `dd.watch=false`, so Drydock doesn't treat it as a second Drydock to update.
+- Drydock always removes it when the request ends, whether the request worked, failed or timed out. The helper's own command exits shortly after the request timeout and the container is set to remove itself, as a backstop.
+- At startup Drydock removes any `dd.helper=volume-browser` container a crash left behind.
+
+You can check that nothing is left over with `docker ps -a --filter label=dd.helper=volume-browser`.
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Entries per listing | 1000. A longer folder shows the first 1000 and says it was cut off. |
+| Download size | `DD_VOLUME_BROWSER_MAX_DOWNLOAD_BYTES`, default 512 MiB |
+| Upload size | `DD_VOLUME_BROWSER_MAX_UPLOAD_BYTES`, default 512 MiB |
+| Request time | 30 seconds for a listing, 10 minutes for a download or upload |
+| Upload arrival time | 5 minutes |
+
+Both size variables take a number of bytes. A value that isn't a positive whole number is ignored and the default applies.
+
+```yaml
+environment:
+  - DD_VOLUME_BROWSER_MAX_DOWNLOAD_BYTES=1073741824
+  - DD_VOLUME_BROWSER_MAX_UPLOAD_BYTES=104857600
+```
+
+A download over the limit is refused up front when the size is known and cut off mid-stream when it isn't. An upload over the limit is refused with `413`.
+
+Node closes any request that takes longer than 5 minutes to arrive, and Drydock doesn't change that. A big upload over a slow link can hit it and fail with a `408`. If that keeps happening, copy the file in another way. The helper's own timeout is a hard stop for the whole request and answers `504`.
+
+## Symlinks
+
+Symlinks show up in the listing with the path they point to, and that's all. Drydock never follows one. A path that goes through a symlink is refused, a symlink can't be downloaded, and an upload won't write through one. Following a link would resolve it inside the helper's filesystem, not the app's, and could land somewhere that has nothing to do with the volume.
+
+## Uploads and ownership
+
+Uploads take one file at a time. Folder and archive uploads aren't supported, and the parent folder has to exist already.
+
+- A new file gets the owner and group of the folder it lands in, with mode `0644`. That keeps an upload from leaving a root-owned file in an app's data volume.
+- If you overwrite an existing file, it keeps its owner, group and permission bits.
+- An existing file is a `409` unless the request sets `overwrite=true`. The UI asks you first.
+- A folder or special file at the target path is refused.
+
+## Running containers
+
+The listing tells the UI whether a running container mounts the volume. When one does, the dialog shows a warning: changing its files can break that container. It's a warning only. Nothing blocks the upload, so stop the container first if the app can't take its files changing underneath it.
+
+## What it doesn't cover
+
+- **Agent-hosted containers.** The helper runs on the host that holds the volume, and only local watchers are supported. A container watched through an agent gets an explanation instead of a listing.
+- **Drydock outside a container.** The helper reuses Drydock's own image, so Drydock has to be running in a container on that Docker host. If it's running straight on the host, volume browsing answers `501`.
+- **Bind mounts and anonymous volumes.** Named volumes only.
+
+## Behind a socket proxy
+
+The helper needs more Docker API calls than watching does: creating and removing a container, running an exec, and moving files with the archive endpoint. A socket proxy has to allow those calls or the dialog fails with a proxy denial. The full list is under **Volume browser** on the [socket proxy page](/docs/guides/socket-proxy). Serve them from a separate proxy instance rather than widening the one your watcher uses, since a volume holds whatever your containers wrote to it.
+
+## API
+
+The same operations are in the REST API, admin only:
+
+| Call | Does |
+| --- | --- |
+| `GET /api/v1/volumes/{name}/files?path=/sub/dir` | List a folder |
+| `GET /api/v1/volumes/{name}/download?path=/sub/dir` | Download a folder as a tar |
+| `GET /api/v1/volumes/{name}/download?path=/sub/file&format=raw` | Download one file as-is |
+| `PUT /api/v1/volumes/{name}/files?path=/sub/dir/file&overwrite=false` | Upload the request body as one file |
+
+Add `watcher=<name>` when you have more than one local Docker watcher. A `..` segment or NUL byte in a path is rejected with `400`. An upload sends the raw bytes as `application/octet-stream` and needs a `Content-Length`. The OpenAPI document under **Volumes** has every response code.
+
+<Callout type="warn">
+A volume often holds a database or secrets. Treat the admin role as access to everything in every named volume a local container mounts, and keep the feature off any socket proxy you don't want that reachable through.
+</Callout>

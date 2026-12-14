@@ -653,6 +653,7 @@ const routes = [
   "/docs/v1.9/guides/socket-proxy",
   "/docs/v1.9/guides/translations",
   "/docs/v1.9/guides/verifying-releases",
+  "/docs/v1.9/guides/volume-browser",
   "/docs/v1.9/monitoring",
   "/docs/v1.9/quickstart",
   "/docs/v1.9/updates",
