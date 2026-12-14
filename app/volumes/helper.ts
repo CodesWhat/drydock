@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Duplex, Readable } from 'node:stream';
 import { sanitizeLogParam } from '../log/sanitize.js';
-import { resolveSelfContainerIdentity } from '../triggers/providers/docker/SelfContainerIdentity.js';
 import { getSelfContainerIdentifier } from '../triggers/providers/dockercompose/ComposePathBindMounts.js';
 import { getErrorMessage } from '../util/error.js';
 import { VolumeBrowserError } from './errors.js';
@@ -109,21 +108,36 @@ export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<
   });
 }
 
+/**
+ * Drydock's own container on this daemon, found with a single inspect and never
+ * by listing the daemon's containers. Drydock's own id from the mount table
+ * wins: it is right whatever the hostname is set to, and a daemon that doesn't
+ * hold it isn't Drydock's. Only without that id (not in a container, or a
+ * runtime with no such mount) is the hostname inspected, and the container has
+ * to report that hostname back.
+ */
 async function inspectSelf(dockerApi: HelperDockerApi): Promise<SelfInspect | undefined> {
-  const identifier = getSelfContainerIdentifier();
-  if (identifier) {
+  const ownId = readOwnContainerId();
+  if (ownId) {
     try {
-      const inspected = await dockerApi.getContainer(identifier).inspect();
-      if (inspected.Config?.Hostname === identifier) {
-        return inspected;
-      }
+      const inspected = await dockerApi.getContainer(ownId).inspect();
+      return inspected.Id === ownId ? inspected : undefined;
     } catch {
-      // Not a container name or id on this daemon (a custom hostname, or
-      // Drydock outside Docker); fall through to the scan below.
+      // Not a container on this daemon: a watcher for a different host.
+      return undefined;
     }
   }
-  const identity = await resolveSelfContainerIdentity(dockerApi);
-  return identity ? dockerApi.getContainer(identity.id).inspect() : undefined;
+  const identifier = getSelfContainerIdentifier();
+  if (!identifier) {
+    return undefined;
+  }
+  try {
+    const inspected = await dockerApi.getContainer(identifier).inspect();
+    return inspected.Config?.Hostname === identifier ? inspected : undefined;
+  } catch {
+    // Not a container name or id on this daemon, or Drydock outside Docker.
+    return undefined;
+  }
 }
 
 const NOT_CONTAINERIZED_MESSAGE =

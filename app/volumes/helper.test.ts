@@ -1,7 +1,6 @@
 import { VolumeBrowserError } from './errors.js';
 
 const mockGetSelfContainerIdentifier = vi.hoisted(() => vi.fn());
-const mockResolveSelfContainerIdentity = vi.hoisted(() => vi.fn());
 const mockReadFileSync = vi.hoisted(() => vi.fn());
 
 vi.mock('node:fs', async (importOriginal) => ({
@@ -10,9 +9,6 @@ vi.mock('node:fs', async (importOriginal) => ({
 }));
 vi.mock('../triggers/providers/dockercompose/ComposePathBindMounts.js', () => ({
   getSelfContainerIdentifier: (...args: unknown[]) => mockGetSelfContainerIdentifier(...args),
-}));
-vi.mock('../triggers/providers/docker/SelfContainerIdentity.js', () => ({
-  resolveSelfContainerIdentity: (...args: unknown[]) => mockResolveSelfContainerIdentity(...args),
 }));
 
 import {
@@ -77,7 +73,8 @@ async function reasonOf(promise: Promise<unknown>): Promise<VolumeBrowserError> 
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetSelfContainerIdentifier.mockReturnValue('abc');
-  mockResolveSelfContainerIdentity.mockResolvedValue(null);
+  // No hostname bind mount in the mount table: not in a container, unless a test says so.
+  mockReadFileSync.mockReturnValue('');
 });
 
 describe('abortable', () => {
@@ -115,8 +112,8 @@ describe('resolveHelperImage', () => {
 
     await expect(resolveHelperImage(docker)).resolves.toBe(SELF_IMAGE);
 
-    expect(mocks.getContainer).toHaveBeenCalledWith('abc');
-    expect(mockResolveSelfContainerIdentity).not.toHaveBeenCalled();
+    expect(mocks.getContainer.mock.calls).toEqual([['abc']]);
+    expect(mocks.listContainers).not.toHaveBeenCalled();
   });
 
   test('never falls back to the configured image name, which a tag can repoint', async () => {
@@ -151,34 +148,77 @@ describe('resolveHelperImage', () => {
     expect(mocks.getImage).toHaveBeenCalledWith(SELF_IMAGE);
   });
 
-  test('scans for the container when the hostname inspect belongs to something else', async () => {
+  test('inspects the container id from the mount table, not the hostname, when it has one', async () => {
+    mockReadFileSync.mockReturnValue(
+      `36 35 8:1 /var/lib/docker/containers/${OWN_ID}/hostname /etc/hostname rw - ext4 /dev/sda1 rw\n`,
+    );
+    mockGetSelfContainerIdentifier.mockReturnValue('custom-host');
     const { docker, mocks } = createDocker({
-      selfInspect: { Image: SELF_IMAGE, Config: { Hostname: 'someone-else' } },
+      selfInspect: { Id: OWN_ID, Image: SELF_IMAGE, Config: { Hostname: 'custom-host' } },
     });
-    mockResolveSelfContainerIdentity.mockResolvedValue({ id: 'real-id', name: 'drydock' });
 
     await expect(resolveHelperImage(docker)).resolves.toBe(SELF_IMAGE);
 
-    expect(mocks.getContainer).toHaveBeenLastCalledWith('real-id');
+    expect(mocks.getContainer.mock.calls).toEqual([[OWN_ID]]);
+    expect(mocks.listContainers).not.toHaveBeenCalled();
   });
 
-  test('scans for the container when the hostname is not a container', async () => {
+  test('refuses a container that answers to the mount table id but reports another', async () => {
+    mockReadFileSync.mockReturnValue(
+      `36 35 8:1 /var/lib/docker/containers/${OWN_ID}/hostname /etc/hostname rw - ext4 /dev/sda1 rw\n`,
+    );
+    const { docker, mocks } = createDocker({
+      selfInspect: { Id: 'c'.repeat(64), Image: SELF_IMAGE, Config: { Hostname: 'abc' } },
+    });
+
+    expect((await reasonOf(resolveHelperImage(docker))).reason).toBe('not-containerized');
+    expect(mocks.getContainer.mock.calls).toEqual([[OWN_ID]]);
+    expect(mocks.getImage).not.toHaveBeenCalled();
+  });
+
+  test('does not fall back to the hostname when the mount table id is not on the daemon', async () => {
+    mockReadFileSync.mockReturnValue(
+      `36 35 8:1 /var/lib/docker/containers/${OWN_ID}/hostname /etc/hostname rw - ext4 /dev/sda1 rw\n`,
+    );
+    const { docker, mocks } = createDocker();
+    mocks.getContainer.mockImplementation(() => ({
+      inspect: vi.fn().mockRejectedValue(new Error('no such container')),
+      remove: vi.fn(),
+    }));
+
+    expect((await reasonOf(resolveHelperImage(docker))).reason).toBe('not-containerized');
+    expect(mocks.getContainer.mock.calls).toEqual([[OWN_ID]]);
+    expect(mocks.listContainers).not.toHaveBeenCalled();
+  });
+
+  test('answers 501 without listing when the hostname inspect belongs to something else', async () => {
+    const { docker, mocks } = createDocker({
+      selfInspect: { Image: SELF_IMAGE, Config: { Hostname: 'someone-else' } },
+    });
+
+    expect((await reasonOf(resolveHelperImage(docker))).reason).toBe('not-containerized');
+    expect(mocks.getContainer.mock.calls).toEqual([['abc']]);
+    expect(mocks.listContainers).not.toHaveBeenCalled();
+  });
+
+  test('answers 501 without listing when the hostname is not a container', async () => {
     const { docker, mocks } = createDocker();
     mocks.getContainer.mockImplementationOnce(() => ({
       inspect: vi.fn().mockRejectedValue(new Error('no such container')),
       remove: vi.fn(),
     }));
-    mockResolveSelfContainerIdentity.mockResolvedValue({ id: 'real-id', name: 'drydock' });
 
-    await expect(resolveHelperImage(docker)).resolves.toBe(SELF_IMAGE);
+    expect((await reasonOf(resolveHelperImage(docker))).reason).toBe('not-containerized');
+    expect(mocks.listContainers).not.toHaveBeenCalled();
   });
 
-  test('scans when there is no usable hostname', async () => {
+  test('answers 501 without asking the daemon when there is no id and no usable hostname', async () => {
     mockGetSelfContainerIdentifier.mockReturnValue(null);
-    const { docker } = createDocker();
-    mockResolveSelfContainerIdentity.mockResolvedValue({ id: 'real-id', name: 'drydock' });
+    const { docker, mocks } = createDocker();
 
-    await expect(resolveHelperImage(docker)).resolves.toBe(SELF_IMAGE);
+    expect((await reasonOf(resolveHelperImage(docker))).reason).toBe('not-containerized');
+    expect(mocks.getContainer).not.toHaveBeenCalled();
+    expect(mocks.listContainers).not.toHaveBeenCalled();
   });
 
   test('answers 501 when Drydock is not running in a container on the host', async () => {
@@ -712,6 +752,62 @@ describe('reapVolumeBrowserHelpers', () => {
     expect(log.warn).toHaveBeenCalledWith(
       expect.stringContaining('Unable to reap volume browser helpers'),
     );
+  });
+
+  describe("finding Drydock's own container costs one inspect and never a scan", () => {
+    const HELPER_LIST = { all: true, filters: { label: ['dd.helper=volume-browser'] } };
+
+    beforeEach(() => {
+      mockReadFileSync.mockReturnValue(
+        `36 35 8:1 /var/lib/docker/containers/${OWN_ID}/hostname /etc/hostname rw - ext4 /dev/sda1 rw\n`,
+      );
+    });
+
+    test('a local watcher inspects its own id once and reaps', async () => {
+      const { docker, mocks, container } = createDocker({
+        selfInspect: { Id: OWN_ID, Image: SELF_IMAGE, Config: { Hostname: 'abc' } },
+      });
+      mocks.listContainers.mockResolvedValue([helper('h1')]);
+
+      await expect(reapVolumeBrowserHelpers(docker)).resolves.toBe(1);
+
+      expect(mocks.getContainer.mock.calls).toEqual([[OWN_ID], ['h1']]);
+      expect(mocks.listContainers.mock.calls).toEqual([[HELPER_LIST]]);
+      expect(container.remove).toHaveBeenCalledTimes(1);
+    });
+
+    test('a custom hostname still resolves by the mount table id, with no list', async () => {
+      mockGetSelfContainerIdentifier.mockReturnValue('my-custom-host');
+      const { docker, mocks } = createDocker();
+      mocks.getContainer.mockImplementation((id: string) => ({
+        inspect:
+          id === OWN_ID
+            ? vi.fn().mockResolvedValue({ Id: OWN_ID, Image: SELF_IMAGE })
+            : vi.fn().mockRejectedValue(new Error('404 no such container')),
+        remove: vi.fn().mockResolvedValue(undefined),
+      }));
+      mocks.listContainers.mockResolvedValue([helper('h1')]);
+
+      await expect(reapVolumeBrowserHelpers(docker)).resolves.toBe(1);
+
+      expect(mocks.getContainer.mock.calls).toEqual([[OWN_ID], ['h1']]);
+      expect(mocks.listContainers.mock.calls).toEqual([[HELPER_LIST]]);
+    });
+
+    test('a remote watcher without that id skips the reap after exactly one inspect', async () => {
+      const { docker, mocks } = createDocker();
+      const inspect = vi.fn().mockRejectedValue(new Error('404 no such container'));
+      mocks.getContainer.mockImplementation(() => ({ inspect, remove: vi.fn() }));
+      const log = createLogger();
+
+      await expect(reapVolumeBrowserHelpers(docker, log)).resolves.toBe(0);
+
+      expect(mocks.getContainer.mock.calls).toEqual([[OWN_ID]]);
+      expect(inspect).toHaveBeenCalledTimes(1);
+      expect(mocks.listContainers).not.toHaveBeenCalled();
+      expect(log.debug).toHaveBeenCalledWith(expect.stringContaining('Skipping'));
+      expect(log.warn).not.toHaveBeenCalled();
+    });
   });
 
   test('copes with a docker api that cannot list containers and no logger', async () => {

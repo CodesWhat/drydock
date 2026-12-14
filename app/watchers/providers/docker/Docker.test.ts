@@ -67,6 +67,13 @@ vi.mock('./maintenance.js', async (importOriginal) => ({
   getNextMaintenanceWindow: vi.fn(() => undefined),
   hasNarrowMinuteField: vi.fn(() => false),
 }));
+// init() fires the volume browser helper reaper, which reads the mount table through the
+// mocked node:fs and counts against the cert-read assertions. It has its own tests in
+// volumes/helper.test.ts.
+vi.mock('../../../volumes/helper.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../volumes/helper.js')>()),
+  reapVolumeBrowserHelpers: vi.fn(async () => 0),
+}));
 vi.mock('./socket-version-probe.js', () => ({
   probeSocketApiVersion: vi.fn().mockResolvedValue(undefined),
 }));
