@@ -278,6 +278,7 @@ describe('LoginView coverage', () => {
   describe('post-login navigation', () => {
     it.each([
       ['/containers?filter=1', '/containers?filter=1'],
+      ['/config?tab=groupPolicies', '/config?tab=groupPolicies'],
       ['//evil.example', '/'],
       ['https://evil.example', '/'],
       [['/a', '/b'], '/'],
