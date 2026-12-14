@@ -1219,12 +1219,12 @@ function validateCosignKeyPath(rawKeyPath: string): string {
 const COSIGN_NO_PATH_TRAVERSAL = /^(?!.*\.\.)/;
 
 type CosignTrustPolicyInput = {
-  identity?: string;
-  identityregexp?: string;
-  issuer?: string;
-  issuerregexp?: string;
-  unconfigured?: string;
-  keysdir?: string;
+  identity: string;
+  identityregexp: string;
+  issuer: string;
+  issuerregexp: string;
+  unconfigured: string;
+  keysdir: string;
 };
 
 export type CosignTrustPolicyConfiguration = {
@@ -1266,10 +1266,7 @@ function validateCosignKeysDir(rawKeysDir: string): string {
  * (DD_SECURITY_COSIGN_IDENTITYREGEXP, _ISSUERREGEXP, _UNCONFIGURED, _KEYSDIR).
  */
 function resolveCosignTrustPolicy(cosign: CosignTrustPolicyInput): CosignTrustPolicyConfiguration {
-  const identity = cosign.identity || '';
-  const identityRegexp = cosign.identityregexp || '';
-  const issuer = cosign.issuer || '';
-  const issuerRegexp = cosign.issuerregexp || '';
+  const { identity, identityregexp: identityRegexp, issuer, issuerregexp: issuerRegexp } = cosign;
   if (identity && identityRegexp) {
     throw new Error(
       'DD_SECURITY_COSIGN_IDENTITY and DD_SECURITY_COSIGN_IDENTITYREGEXP cannot both be set',
@@ -1286,8 +1283,8 @@ function resolveCosignTrustPolicy(cosign: CosignTrustPolicyInput): CosignTrustPo
   return {
     identityRegexp,
     issuerRegexp,
-    unconfigured: (cosign.unconfigured || 'verify').toLowerCase() as 'verify' | 'warn' | 'skip',
-    keysDir: validateCosignKeysDir(cosign.keysdir || ''),
+    unconfigured: cosign.unconfigured.toLowerCase() as 'verify' | 'warn' | 'skip',
+    keysDir: validateCosignKeysDir(cosign.keysdir),
   };
 }
 
