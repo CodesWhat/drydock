@@ -821,7 +821,7 @@ describe('Auth Router', () => {
         }),
       );
       expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized', code: 'unauthorized' });
       expect(next).not.toHaveBeenCalled();
     });
 
@@ -879,7 +879,7 @@ describe('Auth Router', () => {
         await authenticateLoginFn(req, res, next);
 
         expect(res.status).toHaveBeenCalledWith(401);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized' });
+        expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized', code: 'unauthorized' });
         expect(next).not.toHaveBeenCalled();
       },
     );
@@ -927,7 +927,7 @@ describe('Auth Router', () => {
       await authenticateLoginFn(req, res, next);
 
       expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized', code: 'unauthorized' });
       expect(next).not.toHaveBeenCalled();
     });
 
@@ -954,6 +954,7 @@ describe('Auth Router', () => {
       expect(lockoutResponse.status).toHaveBeenCalledWith(423);
       expect(lockoutResponse.json).toHaveBeenCalledWith({
         error: 'Account temporarily locked due to repeated failed login attempts',
+        code: 'locked',
       });
     });
 
@@ -1015,6 +1016,7 @@ describe('Auth Router', () => {
       expect(lockedResponse.status).toHaveBeenCalledWith(423);
       expect(lockedResponse.json).toHaveBeenCalledWith({
         error: 'Account temporarily locked due to repeated failed login attempts',
+        code: 'locked',
       });
     });
 
@@ -1356,6 +1358,7 @@ describe('Auth Router', () => {
         expect(res.status).toHaveBeenCalledWith(423);
         expect(res.json).toHaveBeenCalledWith({
           error: 'Account temporarily locked due to repeated failed login attempts',
+          code: 'locked',
         });
       } finally {
         vi.useRealTimers();
@@ -1842,7 +1845,10 @@ describe('Auth Router', () => {
         next,
       );
       expect(res.status).toHaveBeenCalledWith(415);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Content-Type must be application/json' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Content-Type must be application/json',
+        code: 'unsupported-media-type',
+      });
       expect(next).not.toHaveBeenCalled();
 
       res.status.mockClear();
@@ -2143,6 +2149,7 @@ describe('Auth Router', () => {
           migration: '/api/v1/auth/status',
           docs: 'https://getdrydock.com/docs/deprecations#legacy-auth-strategies-shape',
         },
+        code: 'gone',
       });
     });
 
@@ -2158,6 +2165,7 @@ describe('Auth Router', () => {
           migration: '/api/v1/auth/status',
           docs: 'https://getdrydock.com/docs/deprecations#legacy-auth-strategies-shape',
         },
+        code: 'gone',
       });
     });
 
@@ -2566,7 +2574,10 @@ describe('Auth Router', () => {
       handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to access session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to access session',
+        code: 'internal-error',
+      });
     });
 
     test('login should apply remember-me cookie max age', async () => {
@@ -2878,7 +2889,10 @@ describe('Auth Router', () => {
 
       expect(req.session.passport).toBeUndefined();
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to establish session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to establish session',
+        code: 'internal-error',
+      });
       expect(mockRecordAuditEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'auth-login',
@@ -2912,7 +2926,10 @@ describe('Auth Router', () => {
 
         expect(req.session.passport).toBeUndefined();
         expect(res.status).toHaveBeenCalledWith(500);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Unable to establish session' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Unable to establish session',
+          code: 'internal-error',
+        });
         expect(log.warn).toHaveBeenCalledWith(
           'Unable to enforce session limit (session limit threw synchronously)',
         );
@@ -2931,7 +2948,10 @@ describe('Auth Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to establish session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to establish session',
+        code: 'internal-error',
+      });
       expect(mockRecordAuditEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'auth-login',
@@ -2955,7 +2975,10 @@ describe('Auth Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to establish session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to establish session',
+        code: 'internal-error',
+      });
       expect(mockRecordAuditEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'auth-login',
@@ -2979,7 +3002,10 @@ describe('Auth Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to establish session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to establish session',
+        code: 'internal-error',
+      });
       expect(mockRecordAuditEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'auth-login',
@@ -3005,7 +3031,10 @@ describe('Auth Router', () => {
       await expect(handler(req, res)).resolves.toBeUndefined();
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to establish session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to establish session',
+        code: 'internal-error',
+      });
       expect(mockRecordAuditEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'auth-login',
@@ -3032,7 +3061,10 @@ describe('Auth Router', () => {
       await expect(handler(req, res)).resolves.toBeUndefined();
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to establish session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to establish session',
+        code: 'internal-error',
+      });
       expect(mockRecordAuditEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'auth-login',
@@ -3059,7 +3091,10 @@ describe('Auth Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to establish session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to establish session',
+        code: 'internal-error',
+      });
       expect(mockRecordAuditEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'auth-login',
@@ -3090,7 +3125,10 @@ describe('Auth Router', () => {
         await handler(req, res);
 
         expect(res.status).toHaveBeenCalledWith(500);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Unable to establish session' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Unable to establish session',
+          code: 'internal-error',
+        });
         expect(mockRecordAuditEvent).toHaveBeenCalledWith(
           expect.objectContaining({
             action: 'auth-login',
@@ -3123,7 +3161,10 @@ describe('Auth Router', () => {
 
         await expect(handler(req, res)).resolves.toBeUndefined();
         expect(res.status).toHaveBeenCalledWith(500);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Unable to establish session' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Unable to establish session',
+          code: 'internal-error',
+        });
         expect(mockRecordAuditEvent).toHaveBeenCalledWith(
           expect.objectContaining({
             action: 'auth-login',
@@ -3185,7 +3226,10 @@ describe('Auth Router', () => {
 
       expect(req.session.regenerate).toHaveBeenCalledTimes(1);
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to clear session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to clear session',
+        code: 'internal-error',
+      });
     });
 
     test('logout should return 500 when session support is missing', () => {
@@ -3196,7 +3240,10 @@ describe('Auth Router', () => {
       handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to clear session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to clear session',
+        code: 'internal-error',
+      });
       expect(log.warn).toHaveBeenCalledWith(
         expect.stringContaining('Unable to clear authentication state during logout'),
       );
@@ -3213,7 +3260,10 @@ describe('Auth Router', () => {
       handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to clear session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to clear session',
+        code: 'internal-error',
+      });
       expect(log.warn).toHaveBeenCalledWith(
         'Unable to regenerate session during logout (session unavailable)',
       );
@@ -3624,7 +3674,10 @@ describe('Auth Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to establish session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to establish session',
+        code: 'internal-error',
+      });
     });
 
     test('fails immediately when session.regenerate is not a function', async () => {
@@ -3639,7 +3692,10 @@ describe('Auth Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to establish session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to establish session',
+        code: 'internal-error',
+      });
     });
 
     test('settle prevents double-callback firing on regenerate error', async () => {
@@ -4056,7 +4112,10 @@ describe('Auth Router', () => {
       handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to clear session' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to clear session',
+        code: 'internal-error',
+      });
       expect(log.warn).toHaveBeenCalledWith(
         'Unable to regenerate session during logout (session unavailable)',
       );
@@ -4328,7 +4387,7 @@ describe('Auth Router', () => {
       csrfMiddleware(req, res, next);
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
       expect(next).not.toHaveBeenCalled();
     });
 
@@ -4354,7 +4413,7 @@ describe('Auth Router', () => {
       csrfMiddleware(req, res, next);
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
       expect(next).not.toHaveBeenCalled();
     });
 
@@ -4425,7 +4484,7 @@ describe('Auth Router', () => {
       csrfMiddleware(req, res, next);
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
       expect(next).not.toHaveBeenCalled();
     });
 

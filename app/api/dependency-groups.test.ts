@@ -170,6 +170,7 @@ describe('Dependency Groups Router', () => {
       expect(res.status).toHaveBeenCalledWith(428);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Confirmation required: X-DD-Confirm-Action=dependency-group-update',
+        code: 'precondition-required',
       });
     });
 
@@ -196,7 +197,10 @@ describe('Dependency Groups Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container actions are disabled',
+        code: 'forbidden',
+      });
     });
 
     test('returns 404 when the root container does not exist', async () => {
@@ -207,7 +211,7 @@ describe('Dependency Groups Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('accepts every container in the dependency chain, annotated with wave and actionKind', async () => {
@@ -419,6 +423,7 @@ describe('Dependency Groups Router', () => {
         expect(res.status).toHaveBeenCalledWith(400);
         expect(res.json).toHaveBeenCalledWith({
           error: 'expectedContainerIds must be an array of container ids',
+          code: 'bad-request',
         });
       });
 
@@ -454,6 +459,7 @@ describe('Dependency Groups Router', () => {
         expect(res.status).toHaveBeenCalledWith(409);
         expect(res.json).toHaveBeenCalledWith({
           error: 'Dependency chain has changed since it was last previewed',
+          code: 'dependency-chain-changed',
           details: { currentContainerIds: ['api', 'db'] },
         });
       });
@@ -474,6 +480,7 @@ describe('Dependency Groups Router', () => {
         expect(res.status).toHaveBeenCalledWith(409);
         expect(res.json).toHaveBeenCalledWith({
           error: 'Dependency chain has changed since it was last previewed',
+          code: 'dependency-chain-changed',
           details: { currentContainerIds: ['db'] },
         });
       });
@@ -510,6 +517,7 @@ describe('Dependency Groups Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Unable to accept dependency group update',
+        code: 'internal-error',
       });
     });
 
@@ -528,6 +536,7 @@ describe('Dependency Groups Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Unable to accept dependency group update',
+        code: 'internal-error',
       });
     });
   });

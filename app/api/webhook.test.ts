@@ -200,6 +200,7 @@ describe('Webhook Router', () => {
       expect(res.status).toHaveBeenCalledWith(401);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('Missing or invalid'),
+        code: 'unauthorized',
       });
       expect(next).not.toHaveBeenCalled();
     });
@@ -212,7 +213,10 @@ describe('Webhook Router', () => {
       middleware(req, res, next);
 
       expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith({ error: expect.stringContaining('Invalid token') });
+      expect(res.json).toHaveBeenCalledWith({
+        error: expect.stringContaining('Invalid token'),
+        code: 'unauthorized',
+      });
       expect(next).not.toHaveBeenCalled();
     });
 
@@ -256,7 +260,10 @@ describe('Webhook Router', () => {
       middleware(req, res, next);
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: expect.stringContaining('disabled') });
+      expect(res.json).toHaveBeenCalledWith({
+        error: expect.stringContaining('disabled'),
+        code: 'forbidden',
+      });
       expect(next).not.toHaveBeenCalled();
     });
 
@@ -277,7 +284,10 @@ describe('Webhook Router', () => {
       middleware(req, res, next);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: expect.stringContaining('misconfigured') });
+      expect(res.json).toHaveBeenCalledWith({
+        error: expect.stringContaining('misconfigured'),
+        code: 'internal-error',
+      });
       expect(next).not.toHaveBeenCalled();
     });
 
@@ -427,7 +437,10 @@ describe('Webhook Router', () => {
       middleware(req, res, next);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: expect.stringContaining('misconfigured') });
+      expect(res.json).toHaveBeenCalledWith({
+        error: expect.stringContaining('misconfigured'),
+        code: 'internal-error',
+      });
       expect(next).not.toHaveBeenCalled();
     });
 
@@ -476,7 +489,10 @@ describe('Webhook Router', () => {
       middleware(req, res, next);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: expect.stringContaining('misconfigured') });
+      expect(res.json).toHaveBeenCalledWith({
+        error: expect.stringContaining('misconfigured'),
+        code: 'internal-error',
+      });
       expect(next).not.toHaveBeenCalled();
     });
   });
@@ -585,7 +601,10 @@ describe('Webhook Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Error triggering watch cycle' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Error triggering watch cycle',
+        code: 'internal-error',
+      });
     });
 
     test('should stringify non-Error watch-all failures for audit details', async () => {
@@ -602,7 +621,10 @@ describe('Webhook Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Error triggering watch cycle' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Error triggering watch cycle',
+        code: 'internal-error',
+      });
       expect(mockInsertAudit).toHaveBeenCalledWith(
         expect.objectContaining({ details: 'watch failed as string' }),
       );
@@ -720,7 +742,7 @@ describe('Webhook Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('should return 403 when container has dd.webhook.enabled=false', async () => {
@@ -739,6 +761,7 @@ describe('Webhook Router', () => {
       expect(res.status).toHaveBeenCalledWith(403);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Webhooks are disabled for this container',
+        code: 'forbidden',
       });
     });
 
@@ -889,7 +912,10 @@ describe('Webhook Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Error watching container my-nginx' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Error watching container my-nginx',
+        code: 'internal-error',
+      });
     });
 
     test('should sanitize reflected containerName in watch error response', async () => {
@@ -914,6 +940,7 @@ describe('Webhook Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: `Error watching container ${sanitizedName}`,
+        code: 'internal-error',
       });
     });
 
@@ -935,7 +962,10 @@ describe('Webhook Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Error watching container my-nginx' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Error watching container my-nginx',
+        code: 'internal-error',
+      });
       expect(mockInsertAudit).toHaveBeenCalledWith(
         expect.objectContaining({ details: 'container watch failed as string' }),
       );
@@ -1048,6 +1078,7 @@ describe('Webhook Router', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('Ambiguous container name'),
+        code: 'conflict',
       });
       expect(res.json.mock.calls[0][0].error).toContain('agent=ml');
       expect(res.json.mock.calls[0][0].error).toContain('?agent=');
@@ -1160,7 +1191,7 @@ describe('Webhook Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('should dispatch to exactly the resolved watcher, not all watchers on /watch', async () => {
@@ -1203,6 +1234,7 @@ describe('Webhook Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No provider found'),
+        code: 'internal-error',
       });
     });
   });
@@ -1229,7 +1261,10 @@ describe('Webhook Router', () => {
         await handler(req, res);
 
         expect(res.status).toHaveBeenCalledWith(403);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Container actions are disabled',
+          code: 'forbidden',
+        });
         expect(requestUpdateSpy).not.toHaveBeenCalled();
         expect(mockWebhookInc).not.toHaveBeenCalled();
       } finally {
@@ -1246,7 +1281,7 @@ describe('Webhook Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('should return 403 when container has dd.webhook.enabled=false', async () => {
@@ -1265,6 +1300,7 @@ describe('Webhook Router', () => {
       expect(res.status).toHaveBeenCalledWith(403);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Webhooks are disabled for this container',
+        code: 'forbidden',
       });
     });
 
@@ -1320,6 +1356,7 @@ describe('Webhook Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No docker trigger found'),
+        code: 'not-found',
       });
     });
 
@@ -1356,6 +1393,7 @@ describe('Webhook Router', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('rollback container'),
+        code: 'conflict',
       });
       expect(mockTrigger).not.toHaveBeenCalled();
     });
@@ -1457,7 +1495,7 @@ describe('Webhook Router', () => {
       spy.mockRestore();
 
       expect(res.status).toHaveBeenCalledWith(409);
-      expect(res.json).toHaveBeenCalledWith({ error: 'teapot' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'teapot', code: 'conflict' });
     });
 
     test('should return 500 when update acceptance fails unexpectedly', async () => {
@@ -1487,6 +1525,7 @@ describe('Webhook Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error updating container my-nginx',
+        code: 'internal-error',
       });
     });
 
@@ -1754,6 +1793,7 @@ describe('Webhook Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No docker trigger found'),
+        code: 'not-found',
       });
     });
 
@@ -1789,6 +1829,7 @@ describe('Webhook Router', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('Ambiguous container name'),
+        code: 'conflict',
       });
     });
 
@@ -1950,7 +1991,7 @@ describe('Webhook Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
   });
 });

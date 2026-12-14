@@ -316,6 +316,7 @@ describe('Notification Router', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Unsupported notification triggers: docker.update',
+      code: 'bad-request',
     });
   });
 
@@ -338,6 +339,7 @@ describe('Notification Router', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Unsupported notification triggers: command.cleanup',
+      code: 'bad-request',
     });
   });
 
@@ -385,6 +387,7 @@ describe('Notification Router', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Unsupported notification triggers: docker.update',
+      code: 'bad-request',
     });
   });
 
@@ -405,6 +408,7 @@ describe('Notification Router', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Unsupported notification triggers: command.cleanup',
+      code: 'bad-request',
     });
   });
 
@@ -452,6 +456,7 @@ describe('Notification Router', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Unsupported notification trigger: command.cleanup',
+      code: 'bad-request',
     });
   });
 
@@ -496,7 +501,10 @@ describe('Notification Router', () => {
 
     expect(mockPreviewNotificationTemplates).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(404);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Notification rule not found' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Notification rule not found',
+      code: 'not-found',
+    });
   });
 
   test('should validate preview payloads and trigger resolution', () => {
@@ -518,6 +526,7 @@ describe('Notification Router', () => {
     );
     expect(unsupportedResponse.json).toHaveBeenCalledWith({
       error: 'Unsupported notification trigger: docker.update',
+      code: 'bad-request',
     });
 
     const incapableResponse = createMockResponse();
@@ -527,6 +536,7 @@ describe('Notification Router', () => {
     );
     expect(incapableResponse.json).toHaveBeenCalledWith({
       error: 'Notification trigger cannot render previews: smtp.ops',
+      code: 'bad-request',
     });
   });
 
@@ -541,7 +551,10 @@ describe('Notification Router', () => {
     handler({ params: { id: 'update-available' }, body: { triggerId: 'slack.ops' } }, res);
 
     expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Internal server error',
+      code: 'internal-error',
+    });
   });
 
   test('should reject invalid notification update payload', () => {
@@ -561,6 +574,7 @@ describe('Notification Router', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Invalid request parameters',
+      code: 'bad-request',
     });
   });
 
@@ -580,6 +594,7 @@ describe('Notification Router', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Invalid request parameters',
+      code: 'bad-request',
     });
   });
 
@@ -598,7 +613,10 @@ describe('Notification Router', () => {
     );
 
     expect(res.status).toHaveBeenCalledWith(404);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Notification rule not found' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Notification rule not found',
+      code: 'not-found',
+    });
   });
 
   test('should return 500 when store update throws', () => {
@@ -620,6 +638,7 @@ describe('Notification Router', () => {
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Internal server error',
+      code: 'internal-error',
     });
   });
 
@@ -642,6 +661,7 @@ describe('Notification Router', () => {
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Internal server error',
+      code: 'internal-error',
     });
   });
 
@@ -679,6 +699,7 @@ describe('Notification Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Unsupported notification triggers: docker.update, nope.one',
+        code: 'bad-request',
       });
     });
 
@@ -701,6 +722,7 @@ describe('Notification Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Unsupported notification triggers: docker.update, nope.one',
+        code: 'bad-request',
       });
     });
 
@@ -727,7 +749,10 @@ describe('Notification Router', () => {
       getHandlerFor('post', '/:id/preview')({ params: { id: 'update-available' }, body: {} }, res);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Invalid request parameters' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Invalid request parameters',
+        code: 'bad-request',
+      });
       expect(mockGetNotificationRule).not.toHaveBeenCalled();
     });
 
@@ -742,7 +767,10 @@ describe('Notification Router', () => {
 
       expect(mockGetNotificationRule).toHaveBeenCalledWith(undefined);
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Notification rule not found' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Notification rule not found',
+        code: 'not-found',
+      });
     });
   });
 });

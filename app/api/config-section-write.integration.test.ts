@@ -271,6 +271,7 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
       expect(response.status).toBe(409);
       expect(response.body).toStrictEqual({
         error: `Section "${name}" is managed through PATCH /api/v1/settings, not the configuration file.`,
+        code: 'conflict',
       });
       expectAudit('error', `Wrote configuration section "${name}": refused (DB-owned section)`);
       expectFileUntouched();
@@ -290,6 +291,7 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
           error:
             'Cannot write section "notification": the following keys are set by the environment ' +
             `and would not take effect: ${HOOK_KEY}`,
+          code: 'conflict',
         });
         expectAudit(
           'error',
@@ -319,6 +321,7 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
         error:
           'Cannot write section "notification": the following keys are set by the environment ' +
           `and would not take effect: ${HOOK_KEY}`,
+        code: 'conflict',
       });
       expectContract('409', response.body);
       expectAudit(
@@ -353,6 +356,7 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
         error:
           'Cannot write section "notification": the following keys are set by the environment ' +
           `and would not take effect: ${HOOK_KEY}`,
+        code: 'conflict',
       });
       expectContract('409', response.body);
       expectFileUntouched();
@@ -381,6 +385,7 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
     const REFUSAL = {
       error:
         'A session that signed in with a recovery code cannot change the configuration file. Sign in with a code from your authenticator app and try again.',
+      code: 'forbidden',
       details: { reason: 'recovery-assurance' },
     };
 
@@ -449,6 +454,7 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
           error:
             'An API key cannot change the authentication configuration. Sign in with a user session and try again.',
           details: { reason: 'api-key-auth-configuration' },
+          code: 'forbidden',
         });
         expectContract('403', response.body);
         expect(audit).not.toHaveBeenCalled();
@@ -474,6 +480,7 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
         error:
           'An API key cannot write a command action, a scanner command or scanner arguments. Sign in with a user session and try again.',
         details: { reason: 'api-key-command-configuration' },
+        code: 'forbidden',
       });
       expectContract('403', response.body);
       expect(audit).not.toHaveBeenCalled();

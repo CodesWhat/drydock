@@ -17,6 +17,7 @@ describe('refuseAnonymousEnrollment', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'Anonymous access cannot register agent keys. Sign in as a named user and try again.',
       details: { reason: 'anonymous-enrollment' },
+      code: 'forbidden',
     });
   });
 

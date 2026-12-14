@@ -233,6 +233,7 @@ describe('api/container/bulk-security', () => {
         expect(res.status).toHaveBeenCalledWith(400);
         expect(res.json).toHaveBeenCalledWith({
           error: 'requestId must be 32 lowercase hexadecimal characters',
+          code: 'bad-request',
         });
         expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
       },
@@ -250,7 +251,10 @@ describe('api/container/bulk-security', () => {
       const { res } = await callScanAll(harness.handlers);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scanner is not configured' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scanner is not configured',
+        code: 'bad-request',
+      });
     });
 
     test('accepts a Grype scanner', async () => {
@@ -272,7 +276,10 @@ describe('api/container/bulk-security', () => {
       const { res } = await callScanAll(harness.handlers, []);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Request body must be a JSON object' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Request body must be a JSON object',
+        code: 'bad-request',
+      });
     });
 
     test('returns 400 for unknown request body keys', async () => {
@@ -282,6 +289,7 @@ describe('api/container/bulk-security', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Unknown request properties: unknownKey',
+        code: 'bad-request',
       });
     });
 
@@ -290,7 +298,10 @@ describe('api/container/bulk-security', () => {
       const { res } = await callScanAll(harness.handlers, { containerIds: 'c1' });
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'containerIds must be an array of strings' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'containerIds must be an array of strings',
+        code: 'bad-request',
+      });
     });
 
     test('returns 400 when containerIds contains empty string', async () => {
@@ -300,6 +311,7 @@ describe('api/container/bulk-security', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'containerIds must be an array of non-empty strings',
+        code: 'bad-request',
       });
     });
 
@@ -310,6 +322,7 @@ describe('api/container/bulk-security', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'severity must be one of: critical, high, all',
+        code: 'bad-request',
       });
     });
 
@@ -320,7 +333,10 @@ describe('api/container/bulk-security', () => {
       const { res } = await callScanAll(harness.handlers, { containerIds: ['unknown-id'] });
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unknown container id: unknown-id' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unknown container id: unknown-id',
+        code: 'bad-request',
+      });
     });
 
     test('returns 400 when containerIds exceeds 200 entries', async () => {
@@ -332,6 +348,7 @@ describe('api/container/bulk-security', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'containerIds must contain at most 200 entries',
+        code: 'bad-request',
       });
     });
 
@@ -357,6 +374,7 @@ describe('api/container/bulk-security', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'containerIds must contain at most 200 entries',
+        code: 'bad-request',
       });
     });
   });
@@ -1884,7 +1902,10 @@ describe('api/container/bulk-security mutation guards', () => {
       const { res } = await callScanAll(harness.handlers, body);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Request body must be a JSON object' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Request body must be a JSON object',
+        code: 'bad-request',
+      });
       expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
 
@@ -1893,7 +1914,10 @@ describe('api/container/bulk-security mutation guards', () => {
       const { res } = await callScanAll(harness.handlers, { first: 1, second: 2, severity: 'all' });
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unknown request properties: first, second' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unknown request properties: first, second',
+        code: 'bad-request',
+      });
       expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
 
@@ -1909,6 +1933,7 @@ describe('api/container/bulk-security mutation guards', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'containerIds must be an array of non-empty strings',
+        code: 'bad-request',
       });
       expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });

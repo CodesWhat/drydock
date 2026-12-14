@@ -451,6 +451,7 @@ describe('API index mutation pins', () => {
         expect(res.json).toHaveBeenCalledWith({
           error:
             'The web UI is disabled (DD_SERVER_UI_ENABLED=false); the API remains available under /api/v1',
+          code: 'not-found',
         });
       },
     );
@@ -532,6 +533,7 @@ describe('API index mutation pins', () => {
                 'WUD-era clients (wud-card, Homepage whatsupdocker widget) can enable DD_COMPAT_WUDCARD',
               docs: 'https://getdrydock.com/docs/deprecations#unversioned-api-paths',
             },
+            code: 'gone',
           });
         },
       );

@@ -68,7 +68,7 @@ describe('api/container/update-policy', () => {
       const harness = createHarness();
       const res = callPatchContainerUpdatePolicy(harness.handlers, undefined);
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Action is required' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Action is required', code: 'bad-request' });
     });
 
     test('returns 400 when body is a primitive and action cannot be read', () => {
@@ -77,7 +77,7 @@ describe('api/container/update-policy', () => {
       const res = callPatchContainerUpdatePolicy(harness.handlers, 42);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Action is required' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Action is required', code: 'bad-request' });
       expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
     });
   });
@@ -188,7 +188,7 @@ describe('api/container/update-policy', () => {
       const res = callPatchContainerUpdatePolicy(harness.handlers, body);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: expectedError });
+      expect(res.json).toHaveBeenCalledWith({ error: expectedError, code: 'bad-request' });
       expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
     });
 
@@ -623,7 +623,7 @@ describe('api/container/update-policy', () => {
       const res = callPatchContainerUpdatePolicy(harness.handlers, body);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: expectedError });
+      expect(res.json).toHaveBeenCalledWith({ error: expectedError, code: 'bad-request' });
       expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
     });
   });
@@ -702,7 +702,7 @@ describe('api/container/update-policy', () => {
       const harness = createLayeredHarness(overrides);
       const res = callPatchContainerUpdatePolicy(harness.handlers, body);
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error });
+      expect(res.json).toHaveBeenCalledWith({ error, code: 'bad-request' });
     });
 
     test.each([
@@ -914,14 +914,17 @@ describe('api/container/update-policy', () => {
       const res = callPatchContainerUpdatePolicy(harness.handlers, { action: 'clear' });
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('returns 400 for an unknown legacy action', () => {
       const harness = createHarness();
       const res = callPatchContainerUpdatePolicy(harness.handlers, { action: 'not-real' });
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unknown action not-real' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unknown action not-real',
+        code: 'bad-request',
+      });
     });
 
     test('returns a generic error when unexpected failures occur', () => {
@@ -933,7 +936,10 @@ describe('api/container/update-policy', () => {
       const res = callPatchContainerUpdatePolicy(harness.handlers, { action: 'clear' });
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Failed to update container policy' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Failed to update container policy',
+        code: 'bad-request',
+      });
     });
   });
   describe('skip-current scope', () => {
@@ -1007,6 +1013,7 @@ describe('api/container/update-policy', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Tag latest has no semver major line to skip',
+        code: 'bad-request',
       });
       expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
     });
@@ -1025,6 +1032,7 @@ describe('api/container/update-policy', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Only a tag update can be skipped by minor line',
+        code: 'bad-request',
       });
     });
 
@@ -1050,6 +1058,7 @@ describe('api/container/update-policy', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Invalid skip scope; expected "tag", "minor" or "major"',
+        code: 'bad-request',
       });
     });
   });

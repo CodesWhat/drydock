@@ -129,7 +129,7 @@ describe('api/container/triggers', () => {
 
       expect(harness.storeContainer.getContainer).toHaveBeenCalledWith('c1');
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(harness.deps.mapComponentsToList).not.toHaveBeenCalled();
     });
 
@@ -742,7 +742,7 @@ describe('api/container/triggers', () => {
       });
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(harness.deps.getTriggers).not.toHaveBeenCalled();
     });
 
@@ -769,6 +769,7 @@ describe('api/container/triggers', () => {
         expect(res.json).toHaveBeenCalledWith({
           error: 'API key is missing the required scope',
           details: { requiredScope },
+          code: 'forbidden',
         });
         expect(harness.storeContainer.getContainer).not.toHaveBeenCalled();
       },
@@ -788,6 +789,7 @@ describe('api/container/triggers', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Cannot execute local docker trigger on remote container agent-1.c1',
+        code: 'bad-request',
       });
       expect(harness.deps.getTriggers).not.toHaveBeenCalled();
     });
@@ -880,7 +882,7 @@ describe('api/container/triggers', () => {
       spy.mockRestore();
 
       expect(res.status).toHaveBeenCalledWith(418);
-      expect(res.json).toHaveBeenCalledWith({ error: 'teapot' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'teapot', code: 'bad-request' });
     });
 
     test('returns 404 when the trigger cannot be found', async () => {
@@ -895,7 +897,7 @@ describe('api/container/triggers', () => {
       });
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Trigger not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Trigger not found', code: 'not-found' });
     });
 
     test('returns 409 when trigger targets a temporary rollback container', async () => {
@@ -919,6 +921,7 @@ describe('api/container/triggers', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Cannot update temporary rollback container',
+        code: 'conflict',
       });
       expect(trigger.trigger).not.toHaveBeenCalled();
     });
@@ -994,6 +997,7 @@ describe('api/container/triggers', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'trigger exploded',
+        code: 'internal-error',
       });
     });
 
@@ -1020,6 +1024,7 @@ describe('api/container/triggers', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error when running trigger (type=slack, name=notify)',
+        code: 'internal-error',
       });
     });
 
@@ -1171,7 +1176,10 @@ describe('api/container/triggers', () => {
         );
 
         expect(res.status).toHaveBeenCalledWith(403);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Container actions are disabled',
+          code: 'forbidden',
+        });
         expect(spy).not.toHaveBeenCalled();
         expect(trigger.trigger).not.toHaveBeenCalled();
         spy.mockRestore();

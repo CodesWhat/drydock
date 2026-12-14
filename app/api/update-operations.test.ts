@@ -48,7 +48,10 @@ describe('Update Operations Router', () => {
       const res = createMockResponse();
       handler(req, res);
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Operation id is required' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Operation id is required',
+        code: 'bad-request',
+      });
     });
 
     test('should return 400 when id param is whitespace only', () => {
@@ -57,7 +60,10 @@ describe('Update Operations Router', () => {
       const res = createMockResponse();
       handler(req, res);
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Operation id is required' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Operation id is required',
+        code: 'bad-request',
+      });
     });
 
     test('should return 404 when operation is not found', () => {
@@ -68,7 +74,10 @@ describe('Update Operations Router', () => {
       handler(req, res);
       expect(mockGetOperationById).toHaveBeenCalledWith('op-missing');
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Update operation not found' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Update operation not found',
+        code: 'not-found',
+      });
     });
 
     test('should return 200 with the operation when found', () => {

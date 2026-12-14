@@ -180,7 +180,7 @@ describe('Container Actions Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('should return 404 when no docker trigger found', async () => {
@@ -195,6 +195,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No docker trigger found'),
+        code: 'not-found',
       });
     });
 
@@ -246,6 +247,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No docker trigger found'),
+        code: 'not-found',
       });
     });
 
@@ -267,6 +269,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No docker trigger found'),
+        code: 'not-found',
       });
     });
 
@@ -288,6 +291,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(501);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining("container's agent connection"),
+        code: 'not-implemented',
       });
     });
 
@@ -319,6 +323,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(501);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining("container's agent connection"),
+        code: 'not-implemented',
       });
     });
 
@@ -331,7 +336,10 @@ describe('Container Actions Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container actions are disabled',
+        code: 'forbidden',
+      });
     });
 
     test('should return 500 when Docker API throws error', async () => {
@@ -347,7 +355,10 @@ describe('Container Actions Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to complete container action' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to complete container action',
+        code: 'internal-error',
+      });
     });
 
     test('should stringify non-Error Docker API failures', async () => {
@@ -363,7 +374,10 @@ describe('Container Actions Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to complete container action' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to complete container action',
+        code: 'internal-error',
+      });
     });
 
     test('should insert audit entry on success', async () => {
@@ -539,7 +553,10 @@ describe('Container Actions Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container actions are disabled',
+        code: 'forbidden',
+      });
     });
 
     test('should return 500 when Docker API throws error', async () => {
@@ -555,7 +572,10 @@ describe('Container Actions Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to complete container action' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to complete container action',
+        code: 'internal-error',
+      });
     });
   });
 
@@ -588,7 +608,10 @@ describe('Container Actions Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container actions are disabled',
+        code: 'forbidden',
+      });
     });
 
     test('should insert audit entry with correct action', async () => {
@@ -623,7 +646,10 @@ describe('Container Actions Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to complete container action' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to complete container action',
+        code: 'internal-error',
+      });
     });
   });
 
@@ -999,7 +1025,7 @@ describe('Container Actions Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('should return 400 when no update available', async () => {
@@ -1017,7 +1043,10 @@ describe('Container Actions Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'No update available for this container' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'No update available for this container',
+        code: 'bad-request',
+      });
     });
 
     test('should return 409 when target is a temporary rollback -old container', async () => {
@@ -1049,6 +1078,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('rollback container'),
+        code: 'conflict',
       });
       expect(mockTriggerFn).not.toHaveBeenCalled();
     });
@@ -1086,6 +1116,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('Security scan is blocking this update'),
+        code: 'conflict',
       });
     });
 
@@ -1120,6 +1151,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Container update already in progress',
+        code: 'conflict',
       });
       expect(updateOperationStore.insertOperation).not.toHaveBeenCalled();
     });
@@ -1159,6 +1191,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Container update already queued',
+        code: 'conflict',
       });
     });
 
@@ -1203,6 +1236,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Container update already queued',
+        code: 'conflict',
       });
       expect(updateOperationStore.insertOperation).not.toHaveBeenCalled();
     });
@@ -1225,6 +1259,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No docker trigger found'),
+        code: 'not-found',
       });
     });
 
@@ -1237,7 +1272,10 @@ describe('Container Actions Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container actions are disabled',
+        code: 'forbidden',
+      });
     });
 
     test('should return 500 when update acceptance throws unexpectedly', async () => {
@@ -1264,7 +1302,10 @@ describe('Container Actions Router', () => {
       spy.mockRestore();
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to accept container update' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to accept container update',
+        code: 'internal-error',
+      });
     });
 
     test('should return 500 when update acceptance throws a non-Error value', async () => {
@@ -1291,7 +1332,10 @@ describe('Container Actions Router', () => {
       spy.mockRestore();
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to accept container update' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to accept container update',
+        code: 'internal-error',
+      });
     });
 
     test('should accept update and let the lifecycle event sink record asynchronous trigger errors', async () => {
@@ -1525,7 +1569,10 @@ describe('Container Actions Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container actions are disabled',
+        code: 'forbidden',
+      });
     });
 
     test('should return 400 when bulk body is missing containerIds', async () => {
@@ -1537,6 +1584,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'containerIds must be a non-empty array of container ids',
+        code: 'bad-request',
       });
     });
 
@@ -1551,6 +1599,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'containerIds must be a non-empty array of container ids',
+        code: 'bad-request',
       });
     });
 
@@ -1565,6 +1614,7 @@ describe('Container Actions Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'containerIds must be a non-empty array of container ids',
+        code: 'bad-request',
       });
     });
 
@@ -1827,7 +1877,10 @@ describe('Container Actions Router', () => {
       spy.mockRestore();
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to accept container updates' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to accept container updates',
+        code: 'internal-error',
+      });
     });
 
     test('should return 500 when bulk acceptance throws a non-Error value', async () => {
@@ -1849,7 +1902,10 @@ describe('Container Actions Router', () => {
       spy.mockRestore();
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to accept container updates' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to accept container updates',
+        code: 'internal-error',
+      });
     });
   });
 });

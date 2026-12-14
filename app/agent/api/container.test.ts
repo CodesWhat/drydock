@@ -106,7 +106,7 @@ describe('agent API container', () => {
       req.query = {};
       await containerApi.getContainerLogs(req, res);
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('should return 500 when watcher not found', async () => {
@@ -227,7 +227,10 @@ describe('agent API container', () => {
         'Error fetching container logs for c1 (docker error)',
       );
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Error fetching container logs' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Error fetching container logs',
+        code: 'internal-error',
+      });
     });
 
     test('should handle string response from docker logs', async () => {
@@ -366,7 +369,10 @@ describe('agent API container', () => {
       expect(dockerStream.destroy).toHaveBeenCalledOnce();
       expect(logs).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(413);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container log download exceeds 16 MiB' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container log download exceeds 16 MiB',
+        code: 'payload-too-large',
+      });
     });
 
     test('returns a bounded streamed history', async () => {
@@ -410,7 +416,10 @@ describe('agent API container', () => {
       await containerApi.getContainerLogs(req, res);
 
       expect(res.status).toHaveBeenCalledWith(413);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container log download exceeds 16 MiB' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container log download exceeds 16 MiB',
+        code: 'payload-too-large',
+      });
     });
 
     test('accepts a buffered response of exactly the download limit', async () => {
@@ -446,7 +455,10 @@ describe('agent API container', () => {
       req.params.id = 'c1';
       containerApi.deleteContainer(req, res);
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container deletion is disabled' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container deletion is disabled',
+        code: 'forbidden',
+      });
     });
 
     test('should return 404 when container is not found', () => {
@@ -457,7 +469,7 @@ describe('agent API container', () => {
       storeContainer.getContainer.mockReturnValue(undefined);
       containerApi.deleteContainer(req, res);
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test.each([
@@ -496,7 +508,7 @@ describe('agent API container', () => {
       req.params.id = 'c1';
       await containerApi.getContainerEnv(req, res);
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('returns 500 when the watcher is missing', async () => {
@@ -512,7 +524,10 @@ describe('agent API container', () => {
       registry.getState.mockReturnValue({ watcher: {}, trigger: {} });
       req.params.id = 'c1';
       await containerApi.getContainerEnv(req, res);
-      expect(res.json).toHaveBeenCalledWith({ error: 'No watcher found for container c1' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'No watcher found for container c1',
+        code: 'internal-error',
+      });
     });
 
     test('returns an empty env when the inspect output has no Config object', async () => {
@@ -573,21 +588,24 @@ describe('agent API container', () => {
       expect(getContainer).toHaveBeenCalledTimes(1);
       expect(getContainer).toHaveBeenCalledWith('c1');
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('returns 404 when docker no longer has the container', async () => {
       useWatcher(vi.fn().mockRejectedValue({ statusCode: 404, message: 'no such container' }));
       await containerApi.getContainerEnv(req, res);
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('returns 500 when the inspect fails', async () => {
       useWatcher(vi.fn().mockRejectedValue(new Error('docker down')));
       await containerApi.getContainerEnv(req, res);
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Error fetching container env' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Error fetching container env',
+        code: 'internal-error',
+      });
       expect(mockLogger.error).toHaveBeenCalled();
     });
 

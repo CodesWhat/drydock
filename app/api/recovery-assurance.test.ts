@@ -27,6 +27,7 @@ describe('refuseRecoveryAssuranceSession', () => {
       error:
         'A session that signed in with a recovery code cannot register agent keys. Sign in with a code from your authenticator app and try again.',
       details: { reason: 'recovery-assurance' },
+      code: 'forbidden',
     });
   });
 

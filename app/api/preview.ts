@@ -8,6 +8,7 @@ import * as storeContainer from '../store/container.js';
 import type Docker from '../triggers/providers/docker/Docker.js';
 import { recordAuditEvent } from './audit-events.js';
 import { NO_DOCKER_TRIGGER_FOUND_ERROR } from './docker-trigger.js';
+import { API_ERROR_CODES } from './error-codes.js';
 import {
   classifyPreviewError,
   sanitizePreviewErrorReason,
@@ -29,7 +30,7 @@ async function previewContainer(req: Request, res: Response) {
   const container = storeContainer.getContainer(id);
   if (!container) {
     sendPreviewError(res, 404, {
-      code: 'container-not-found',
+      code: API_ERROR_CODES.CONTAINER_NOT_FOUND,
       message: 'Container not found',
     });
     return;
@@ -46,7 +47,7 @@ async function previewContainer(req: Request, res: Response) {
   if (!selection || selection.state === 'blocked') {
     log.warn(`${NO_DOCKER_TRIGGER_FOUND_ERROR} (${sanitizeLogParam(id)})`);
     sendPreviewError(res, 404, {
-      code: 'no-trigger-configured',
+      code: API_ERROR_CODES.NO_TRIGGER_CONFIGURED,
       message: 'No action trigger configured for this container',
       action: TRIGGER_ACTION,
     });
@@ -70,7 +71,7 @@ async function previewContainer(req: Request, res: Response) {
         details: `container-runtime-not-found: ${reason}`,
       });
       sendPreviewError(res, 404, {
-        code: 'container-runtime-not-found',
+        code: API_ERROR_CODES.CONTAINER_RUNTIME_NOT_FOUND,
         message: 'Container was not found by the configured update provider',
       });
       return;

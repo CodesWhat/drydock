@@ -64,6 +64,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - `config migrate` handles more WUD compose layouts. It no longer adds a second `AUTO` next to one already written as `DD_ACTION_*`, no longer crashes on a bare `"<<"` key, reads a Compose file with an `x-a=b` key as YAML, and ends a quoted `.env` value at the right quote after an escaped backslash. A service that merges an anchor and sets its own `AUTO`, or whose environment is a flow map, keeps its `AUTO` policy, and a very deep set of shared merge anchors no longer slows it down.
+- Every API error response now carries a machine-readable `code` next to `error` and `details`, defaulted from the HTTP status, with specific codes for stale group-policy revisions and changed dependency chains. The codes are listed in the API docs and the OpenAPI `ErrorResponse` schema.
 
 ## [1.9.0-rc.13] - 2026-12-14
 

@@ -597,6 +597,7 @@ describe('a session that signed in with a recovery code', () => {
       error:
         'A session that signed in with a recovery code cannot create API keys. Sign in with a code from your authenticator app and try again.',
       details: { reason: 'recovery-assurance' },
+      code: 'forbidden',
     });
     expect(apiKeyStore.listApiKeys()).toStrictEqual([]);
     expect(mockRecordCreated).not.toHaveBeenCalled();
@@ -1155,6 +1156,7 @@ describe('an anonymous principal', () => {
     expect(bodyOf(res)).toStrictEqual({
       error: 'Anonymous access cannot create API keys. Sign in as a named user and try again.',
       details: { reason: 'anonymous-enrollment' },
+      code: 'forbidden',
     });
     expect(apiKeyStore.listApiKeys()).toStrictEqual([]);
     expect(mockRecordCreated).not.toHaveBeenCalled();

@@ -269,7 +269,7 @@ describe('Watcher Router', () => {
     await watcherRouter.getWatcher({ params: { type: 'docker', name: 'missing' } }, res);
 
     expect(res.status).toHaveBeenCalledWith(404);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Component not found' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'Component not found', code: 'not-found' });
   });
 
   test('getWatchers should sort, paginate, and report hasMore', async () => {

@@ -76,6 +76,12 @@ import { UpdateRequestError } from '../updates/request-update.js';
 import * as approvalsRouter from './approvals.js';
 import * as containerActionsRouter from './container-actions.js';
 
+const CODE_FOR_STATUS: Record<number, string> = {
+  400: 'bad-request',
+  404: 'not-found',
+  409: 'conflict',
+};
+
 const CONTAINER: Container = {
   id: 'container-1',
   name: 'nginx',
@@ -186,7 +192,7 @@ describe('approve is the manual update button', () => {
     });
     expect(approve).toStrictEqual({
       status: 409,
-      body: { error: 'Approval candidate superseded' },
+      body: { error: 'Approval candidate superseded', code: 'conflict' },
     });
     expect(dispatchedCandidates()).toStrictEqual(['1.2.5']);
   });
@@ -214,7 +220,10 @@ describe('approve is the manual update button', () => {
     const approve = await queueApprove();
 
     expect(approve).toStrictEqual(button);
-    expect(approve).toStrictEqual({ status: statusCode, body: { error: message } });
+    expect(approve).toStrictEqual({
+      status: statusCode,
+      body: { error: message, code: CODE_FOR_STATUS[statusCode] },
+    });
   });
 
   test('an unexpected failure answers identically', async () => {
@@ -236,7 +245,7 @@ describe('approve is the manual update button', () => {
     expect(approve).toStrictEqual(button);
     expect(approve).toStrictEqual({
       status: 403,
-      body: { error: 'Container actions are disabled' },
+      body: { error: 'Container actions are disabled', code: 'forbidden' },
     });
   });
 
@@ -247,6 +256,9 @@ describe('approve is the manual update button', () => {
     const approve = await queueApprove();
 
     expect(approve).toStrictEqual(button);
-    expect(approve).toStrictEqual({ status: 404, body: { error: 'Container not found' } });
+    expect(approve).toStrictEqual({
+      status: 404,
+      body: { error: 'Container not found', code: 'not-found' },
+    });
   });
 });

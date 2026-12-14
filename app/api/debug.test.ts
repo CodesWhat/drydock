@@ -199,6 +199,7 @@ describe('Debug Router', () => {
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Unable to generate debug dump',
+      code: 'internal-error',
     });
   });
 });

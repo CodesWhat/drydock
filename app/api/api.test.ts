@@ -281,7 +281,10 @@ describe('API Router', () => {
       next,
     );
     expect(res.status).toHaveBeenCalledWith(415);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Content-Type must be application/json' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Content-Type must be application/json',
+      code: 'unsupported-media-type',
+    });
     expect(next).not.toHaveBeenCalled();
 
     res.status.mockClear();
@@ -586,6 +589,7 @@ describe('API Router', () => {
     expect(res.status).toHaveBeenCalledWith(404);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Route not found',
+      code: 'not-found',
     });
   });
 
