@@ -86,6 +86,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Security
 
 - A `dd.registry.lookup.image` (or `dd.registry.lookup.url`) label baked into an image is now ignored. Only a label set on the container itself can redirect registry lookups.
+### Fixed
+
+- Compose services keep their inline `configs: content:` files after a Drydock update, on both the docker and dockercompose actions.
 
 ## [1.9.0-rc.11] - 2026-12-12
 

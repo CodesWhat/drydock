@@ -61,6 +61,7 @@ import ContainerRuntimeConfigManager, {
 } from './ContainerRuntimeConfigManager.js';
 import ContainerUpdateExecutor from './ContainerUpdateExecutor.js';
 import { syncComposeFileTag } from './compose-file-sync.js';
+import { type InlineConfigSnapshot, restoreInlineConfigs } from './compose-inline-configs.js';
 import {
   attachCreatedContainerCandidate,
   cleanupCreatedContainerCandidate,
@@ -1943,6 +1944,7 @@ class Docker<
     logContainer,
     explicitEndpointMacAddresses?: Record<string, string>,
     rollbackRuntimeConfig?: RuntimeConfigOptions,
+    inlineConfigs?: InlineConfigSnapshot,
   ) {
     // DR-126: resolve clone options through the same helper the update path
     // uses (ContainerUpdateExecutor.prepareContainerUpdateExecution) instead
@@ -1983,6 +1985,10 @@ class Docker<
       container.name,
       logContainer,
     );
+
+    // Compose inline `configs:` files live in the writable layer, so the
+    // caller hands over what it read out of the old container.
+    await restoreInlineConfigs({ newContainer, snapshot: inlineConfigs, log: logContainer });
 
     if (currentContainerSpec.State.Running) {
       try {

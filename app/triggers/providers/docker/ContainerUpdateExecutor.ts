@@ -10,6 +10,12 @@ import {
   verifyContainerStillRunning,
 } from '../../../updates/post-start-liveness.js';
 import { getErrorMessage } from '../../../util/error.js';
+import type { DockerApiBindMountInspector } from '../dockercompose/ComposePathBindMounts.js';
+import {
+  captureInlineConfigsFromLabels,
+  type InlineConfigSnapshot,
+  restoreInlineConfigs,
+} from './compose-inline-configs.js';
 import { getCreatedContainerCandidate } from './created-container-candidate.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
 import { buildRollbackCascadeGuardError } from './rollback-cascade-guard.js';
@@ -20,6 +26,7 @@ import { getRequestedOperationId } from './update-runtime-context.js';
 type ContainerUpdateLogger = {
   info: (message: string) => void;
   warn: (message: string) => void;
+  debug: (message: string) => void;
 };
 
 type ContainerInspection = {
@@ -41,6 +48,8 @@ type DockerContainerHandle = {
   remove: (options?: { force?: boolean }) => Promise<void>;
   rename: (options: { name: string }) => Promise<void>;
   start: () => Promise<void>;
+  getArchive: (options: { path: string }) => Promise<NodeJS.ReadableStream>;
+  putArchive: (archive: Buffer, options: { path: string }) => Promise<unknown>;
 };
 
 type DockerApiLike = {
@@ -135,6 +144,8 @@ type ContainerUpdateContext = {
   newImage: string;
   currentContainer: DockerContainerHandle;
   currentContainerSpec: ContainerSpecLike;
+  /** Labels baked into the running image, to tell them from labels Compose set. */
+  currentImageLabels?: Record<string, string>;
 };
 
 type PreparedContainerUpdateExecution = {
@@ -149,6 +160,8 @@ type PreparedContainerUpdateExecution = {
   shouldHealthGate: boolean;
   healthGateTimeoutMs?: number;
   operationId: string;
+  /** Compose inline config files read out of the old container, for the replacement. */
+  inlineConfigs?: InlineConfigSnapshot;
 };
 
 type ContainerUpdateOperation = ReturnType<typeof updateOperationStore.insertOperation>;
@@ -1068,6 +1081,21 @@ class ContainerUpdateExecutor {
       throw tailError;
     }
 
+    // Compose writes inline `configs:` files into the container's writable
+    // layer, so a rebuilt container has none of them. The old container is
+    // only renamed at this point, so read them out of it now. Where the
+    // compose files live is up to the remote side for an agent's workload,
+    // which this host does not read.
+    const inlineConfigs = container.agent
+      ? undefined
+      : await captureInlineConfigsFromLabels({
+          oldContainer: currentContainer,
+          labels: currentContainerSpec.Config?.Labels as Record<string, string> | undefined,
+          imageLabels: context.currentImageLabels,
+          dockerApi: dockerApi as unknown as DockerApiBindMountInspector,
+          log: logContainer,
+        });
+
     return {
       dockerApi,
       newImage: pinnedImage,
@@ -1080,6 +1108,7 @@ class ContainerUpdateExecutor {
       shouldHealthGate,
       healthGateTimeoutMs,
       operationId: operation.id,
+      inlineConfigs,
     };
   }
 
@@ -1109,6 +1138,13 @@ class ContainerUpdateExecutor {
       logContainer,
     );
     attemptState.newContainer = newContainer;
+
+    // Between create and start, while the old container still exists.
+    await restoreInlineConfigs({
+      newContainer,
+      snapshot: preparedExecution.inlineConfigs,
+      log: logContainer,
+    });
 
     const newContainerId = await this.getContainerIdBestEffort(
       newContainer,

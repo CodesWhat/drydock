@@ -24,6 +24,12 @@ import { getErrorMessage } from '../../../util/error.js';
 import { sleep } from '../../../util/sleep.js';
 import { buildContainerUpdateVersionFields } from '../docker/ContainerUpdateExecutor.js';
 import {
+  captureInlineConfigs,
+  type InlineConfigSnapshot,
+  resolveInlineConfigTargets,
+  restoreInlineConfigs,
+} from '../docker/compose-inline-configs.js';
+import {
   attachCreatedContainerCandidate,
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
@@ -4523,6 +4529,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     logContainer: { info: (msg: string) => void; warn: (msg: string) => void },
     updateError: unknown,
     explicitEndpointMacAddresses?: Record<string, string>,
+    inlineConfigs?: InlineConfigSnapshot,
   ): Promise<ComposeRollbackOutcome> {
     const containerName = container.name;
     const lastError = getErrorMessage(updateError);
@@ -4537,6 +4544,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         container,
         logContainer,
         explicitEndpointMacAddresses,
+        undefined,
+        inlineConfigs,
       );
       logContainer.info(
         `Original container ${containerName} restored successfully after failed update`,
@@ -4612,6 +4621,42 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       );
       return {};
     }
+  }
+
+  /**
+   * Compose writes inline `configs:` (`content:` or `environment:`) files into
+   * the container's writable layer, so the recreate loses them. Read them out
+   * of the old container while it still exists, because this path removes it
+   * before it creates the replacement. Best effort: a compose read failure or a
+   * missing file must not block the update, the file is then simply not
+   * carried over, as it was before.
+   */
+  private async captureInlineConfigsBeforeRemoval(
+    oldContainer: DockerContainerHandle,
+    composeFile: string,
+    composeFiles: string[] | undefined,
+    service: string,
+    container,
+    logContainer: { warn: (msg: string) => void; debug: (msg: string) => void },
+  ): Promise<InlineConfigSnapshot | undefined> {
+    // The compose files of an agent's workload are on the agent's host.
+    if (this.isRemoteWorkload(container)) {
+      return undefined;
+    }
+    let targets: string[];
+    try {
+      const composeDocuments = [] as unknown[];
+      for (const file of this.normalizeComposeFileChain(composeFile, composeFiles)) {
+        composeDocuments.push(await this.getComposeFileAsObject(file));
+      }
+      targets = resolveInlineConfigTargets(composeDocuments, service);
+    } catch (error: unknown) {
+      logContainer.debug(
+        `Skip inline config copy for ${service} because the compose files are not readable (${getErrorMessage(error)})`,
+      );
+      return undefined;
+    }
+    return captureInlineConfigs({ oldContainer, targets, log: logContainer });
   }
 
   private async cleanupFailedReplacementCandidate(
@@ -4741,10 +4786,15 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     currentContainerSpec,
     newImage,
     container,
-    logContainer: { info: (msg: string) => void; warn: (msg: string) => void },
+    logContainer: {
+      info: (msg: string) => void;
+      warn: (msg: string) => void;
+      debug: (msg: string) => void;
+    },
     cloneRuntimeConfigOptions,
     expectedImageId: string | undefined,
     preflightedServiceIdentity: boolean,
+    inlineConfigs?: InlineConfigSnapshot,
   ): Promise<KeptMovedTagAudit | undefined> {
     const containerToCreateInspect = this.cloneContainer(
       currentContainerSpec,
@@ -4768,6 +4818,14 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         logContainer,
         preflightedServiceIdentity,
       );
+
+      // After create and before start. The old container is already gone on
+      // this path, so these come from what was read out of it beforehand.
+      await restoreInlineConfigs({
+        newContainer: newContainer as DockerContainerHandle,
+        snapshot: inlineConfigs,
+        log: logContainer,
+      });
 
       if (currentContainerSpec.State.Running) {
         await this.startContainer(newContainer, container.name, logContainer);
@@ -5005,6 +5063,17 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     // (b) ROLLBACK SAFETY NET — if recreateContainer throws after we have
     // already removed the old container, try to restore it from the captured
     // spec before re-throwing so the service is not left with zero containers.
+    // Read the inline `configs:` files out of the old container now, before the
+    // stop/remove below takes it away.
+    const inlineConfigs = await this.captureInlineConfigsBeforeRemoval(
+      currentContainer,
+      composeFile,
+      options.composeFiles,
+      service,
+      container,
+      logContainer,
+    );
+
     // Intentionally bypass Dockercompose.stopAndRemoveContainer() no-op: this
     // internal Engine API refresh path must perform the real stop/remove.
     await super.stopAndRemoveContainer(
@@ -5023,6 +5092,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         cloneRuntimeConfigOptions,
         expectedImageId,
         preflightedServiceIdentity,
+        inlineConfigs,
       );
       if (serviceShouldStart) {
         // Never throws: the replacement is already running, so a dependent that
@@ -5063,6 +5133,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         logContainer,
         recreateError,
         explicitEndpointMacAddresses,
+        inlineConfigs,
       );
       Dockercompose.attachComposeRollbackOutcome(recreateError, rollbackOutcome);
       throw recreateError;
