@@ -5,7 +5,13 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** v1.8.1 is the latest stable release. It promotes v1.8.1-rc.1 unchanged and carries dependency security updates. [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+<Callout type="warn">**Current release status:** v1.8.1 is the latest stable release. It promotes v1.8.1-rc.1 unchanged and carries dependency security updates. v1.8.2-rc.1 is an opt-in testing candidate with a registry lookup fix. [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+
+## v1.8.2-rc.1 Highlights - December 14, 2026
+
+<Callout type="warn">**Testing candidate, not the stable release.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup migrates JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot; changes made only in SQLite do not carry back. Read [storage migration](/docs/configuration/storage#upgrade-from-json) first.</Callout>
+
+- Registry lookup labels baked into an image are now ignored. Only a `dd.registry.lookup.image` or `dd.registry.lookup.url` label set on the container itself can redirect registry lookups.
 
 ## v1.8.1 Highlights - December 14, 2026
 

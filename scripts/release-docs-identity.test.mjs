@@ -3,11 +3,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse as parseYaml } from 'yaml';
 
-const RC_VERSION = '1.8.1-rc.1';
+const RC_VERSION = '1.8.2-rc.1';
 const GA_VERSION = '1.8.1';
-const PREV_RC_VERSION = '1.8.0-rc.18';
-const RC_DATE = '2026-12-06';
-const RC_DISPLAY_DATE = 'December 6, 2026';
+const PREV_RC_VERSION = '1.8.1';
+const RC_DATE = '2026-12-14';
+const RC_DISPLAY_DATE = 'December 14, 2026';
 const DOC_ROOTS = [
   'content/docs/current',
   'content/docs/v1.7',
@@ -117,7 +117,7 @@ test('public release surfaces identify the v1.8 release candidate', () => {
   // version (e.g. 1.6.0). Both shapes drive every assertion below directly from the
   // constant — no shape-specific literal is hand-maintained, and no shape throws.
   const rcSuffixMatch = /^(.*-rc\.)(\d+)$/u.exec(RC_VERSION);
-  // 1.8.1 is GA, promoted unchanged from RC_VERSION, so the site version is the base.
+  // 1.8.1 stays the latest stable release while RC_VERSION is the active candidate.
   const escapedGaVersion = escapeRegExp(GA_VERSION);
 
   // The README version badge reads live from shields' github/v/release endpoint,
@@ -132,7 +132,8 @@ test('public release surfaces identify the v1.8 release candidate', () => {
     'README must carry the live release badge',
   );
   assert.doesNotMatch(readme, /<summary><strong>[^<]*v\d+\.\d+[^<]*<\/strong><\/summary>/u);
-  assert.match(siteConfig, new RegExp(`version: "${escapedGaVersion}"`, 'u'));
+  assert.match(siteConfig, new RegExp(`version: "${escapedRcVersion}"`, 'u'));
+  assert.match(siteConfig, new RegExp(`stableVersion: "${escapedGaVersion}"`, 'u'));
   assert.ok(updates.includes(`## v${RC_VERSION} Highlights - ${RC_DISPLAY_DATE}`));
   // The app and agent APIs report the base version as `version` and the full build
   // identity as `build`. A GA image is the promoted candidate, so at the GA cut the
@@ -177,16 +178,13 @@ test('public release surfaces identify the v1.8 release candidate', () => {
   );
 
   if (rcSuffixMatch) {
-    // This candidate has been promoted to GA: its quickstart row records the promotion and
-    // the GA tag has its own row. No OTHER rc number may remain under the same prefix
-    // (a stale/un-bumped candidate row left behind by a partial release cut).
+    // This candidate is the active release candidate: its quickstart row is the immutable
+    // candidate row and the stable GA tag has its own row. No OTHER rc number may remain
+    // under the same prefix (a stale/un-bumped candidate row left behind by a partial cut).
     const [, rcPrefix, rcNumber] = rcSuffixMatch;
     assert.match(
       quickstart,
-      new RegExp(
-        `\\| \`${escapedRcVersion}\` \\| Final 1\\.8\\.1 candidate, promoted unchanged`,
-        'u',
-      ),
+      new RegExp(`\\| \`${escapedRcVersion}\` \\| Immutable release candidate`, 'u'),
     );
     assert.match(
       quickstart,
@@ -213,7 +211,7 @@ test('public release surfaces identify the v1.8 release candidate', () => {
   assert.ok(changelog.includes(`## [${RC_VERSION}] - ${RC_DATE}`));
   assert.ok(
     changelog.includes(
-      `[Unreleased]: https://github.com/CodesWhat/drydock/compare/v${GA_VERSION}...HEAD`,
+      `[Unreleased]: https://github.com/CodesWhat/drydock/compare/v${RC_VERSION}...HEAD`,
     ),
   );
   assert.ok(
@@ -281,7 +279,7 @@ test('v1.8.1 GA is the stable identity and v1.8.0 stays in the release history',
   const changelog = read('CHANGELOG.md');
 
   assert.match(siteConfig, /stableVersion: "1\.8\.1"/u);
-  assert.match(siteConfig, /\bversion: "1\.8\.1"/u);
+  assert.match(siteConfig, /\bversion: "1\.8\.2-rc\.1"/u);
   assert.match(
     siteContent,
     /version: "v1\.8\.1",[\s\S]{0,500}?status: "released",[\s\S]{0,100}?border-emerald-500/u,
@@ -730,8 +728,11 @@ test('security policy distinguishes stable and prerelease support', () => {
     security.includes('| Latest stable release (v1.8.1, GA 2026-12-14) | :white_check_mark: |'),
   );
   assert.ok(
-    security.includes('| Previous stable release (v1.7.1, GA 2026-11-11) | :white_check_mark: |'),
+    security.includes(
+      '| Previous stable release (v1.7.1, GA 2026-11-11, supported until v1.8.2 GA) | :white_check_mark: |',
+    ),
   );
+  assert.match(security, /Support for the v1\.7 line ends when v1\.8\.2 ships/u);
   assert.match(security, /Latest stable release/u);
   assert.doesNotMatch(security, /release candidate \(v1\.8\.1-rc\.1/u);
   assert.match(security, /Older release candidates are not patched/u);

@@ -17,7 +17,7 @@ export const SITE_CONFIG = {
   /** Brand name shown in the header, footer, and metadata. */
   name: "Drydock",
   /** Current release version shown in the hero badge. */
-  version: "1.8.1",
+  version: "1.8.2-rc.1",
   /** Latest stable release, shown next to the RC in the hero. */
   stableVersion: "1.8.1",
   /** Short product tagline used in page titles and OG metadata. */
