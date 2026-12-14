@@ -72,6 +72,14 @@ export function keyOwnerOf(principal: AuthenticatedPrincipal | undefined): KeyOw
 }
 
 /**
+ * `revokedBy` for a revocation a signed-in person makes: `user:<name>`.
+ * @param principal - the request's principal
+ */
+export function userRevoker(principal: AuthenticatedPrincipal | undefined): string {
+  return `user:${principal?.username ?? 'unknown'}`;
+}
+
+/**
  * The key at the top of a key's minting chain, or null when the chain is
  * broken (a parent that no longer exists) or loops. The walk is bounded by a
  * visited set because the chain is read back off disk, and an unbounded walk

@@ -29,6 +29,7 @@ import {
   keyOwnerOf,
   revokeApiKeyCascade,
   revokeKeysBeyondRole,
+  userRevoker,
 } from './api-key-revocation.js';
 
 let db: Database;
@@ -76,6 +77,16 @@ describe('the owner spelling the ownership checks compare against', () => {
     expect(mintForIdentity('olive', 'id-olive').record.createdBy).toBe(
       userOwner('anything', 'id-olive'),
     );
+  });
+});
+
+describe('userRevoker', () => {
+  test('is user:<name> for a principal', () => {
+    expect(userRevoker({ kind: 'session', username: 'olive' })).toBe('user:olive');
+  });
+
+  test('is the unknown user without a principal', () => {
+    expect(userRevoker(undefined)).toBe('user:unknown');
   });
 });
 

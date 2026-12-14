@@ -72,6 +72,7 @@ import {
   type KeyOwner,
   keyOwnerOf,
   revokeApiKeyCascade,
+  userRevoker,
 } from './api-key-revocation.js';
 import type { AuthRequest } from './auth-types.js';
 import { recordAuthzDenial } from './authz-denial.js';
@@ -209,9 +210,7 @@ function getCreator(req: Request): ApiKeyCreator {
 
 function getRevoker(req: Request): string {
   const callingKey = getCallingKey(req);
-  return callingKey
-    ? `api-key:${callingKey.keyId}`
-    : `user:${(req as AuthRequest).principal?.username ?? 'unknown'}`;
+  return callingKey ? `api-key:${callingKey.keyId}` : userRevoker((req as AuthRequest).principal);
 }
 
 function getRequestBody(req: Request): Record<string, unknown> {
