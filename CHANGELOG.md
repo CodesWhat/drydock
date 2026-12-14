@@ -11,6 +11,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Changed
 
 - The mutation score no longer counts module-load mutants on shards that ignore them, and the summary ranks shards by their real survivors.
+- The mutation score no longer counts files outside the mutate globs that an old incremental baseline carried forward.
 
 ### Fixed
 

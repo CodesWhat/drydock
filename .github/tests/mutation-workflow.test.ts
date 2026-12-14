@@ -279,4 +279,20 @@ test('only the static-heavy shards skip static mutants, through env not inline e
   for (const line of String(cacheStep?.with?.['restore-keys']).trim().split('\n')) {
     expect(line).toContain(`\${{ matrix.name }}${policy}-`);
   }
+
+  // A restored baseline from before test helpers were excluded carries their mutants
+  // forward, so it is pruned between the restore and the Stryker run.
+  const pruneStep = workflow.jobs?.stryker?.steps?.find(
+    (step) => step.name === 'Prune excluded files from the incremental baseline',
+  );
+  expect(pruneStep?.env?.INCREMENTAL_PATH).toBe(
+    '${{ matrix.package }}/${{ matrix.incremental_file }}',
+  );
+  expect(pruneStep?.run).toContain('scripts/prune-stryker-incremental.mjs');
+  expect(stepNames.indexOf('Prune excluded files from the incremental baseline')).toBeGreaterThan(
+    stepNames.indexOf('Restore Stryker incremental cache'),
+  );
+  expect(stepNames.indexOf('Prune excluded files from the incremental baseline')).toBeLessThan(
+    stepNames.indexOf('Run Stryker'),
+  );
 });
