@@ -274,6 +274,15 @@ jobs:
             stryker-incremental-${{ matrix.name }}${{ matrix.ignore_static && '-nostatic' || '' }}-${{ github.ref_name }}-
             stryker-incremental-${{ matrix.name }}${{ matrix.ignore_static && '-nostatic' || '' }}-
 
+      # Stryker keeps every file of the restored baseline in the next report, including
+      # ones the --mutate globs now exclude. A baseline recorded before test helpers
+      # were excluded would otherwise keep reporting their mutants.
+      - name: Prune excluded files from the incremental baseline
+        shell: bash
+        env:
+          INCREMENTAL_PATH: ${{ matrix.package }}/${{ matrix.incremental_file }}
+        run: node scripts/prune-stryker-incremental.mjs "${INCREMENTAL_PATH}"
+
       - name: Run Stryker
         shell: bash
         env:

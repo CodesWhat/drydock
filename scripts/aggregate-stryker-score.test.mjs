@@ -194,6 +194,85 @@ function runScript(args) {
   });
 }
 
+// Writes a report with several files, each given as [path, statuses]. Used for files the
+// mutate globs exclude that an old incremental baseline carried forward.
+function createMultiFileReport(rootDir, shard, filesByPath) {
+  const reportDir = path.join(rootDir, `mutation-report-${shard}-100-1`);
+  fs.mkdirSync(reportDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(reportDir, 'mutation.json'),
+    JSON.stringify({
+      files: Object.fromEntries(
+        filesByPath.map(([filePath, statuses]) => [
+          filePath,
+          {
+            mutants: statuses.map((status, index) => ({
+              id: `${filePath}-${index}`,
+              mutatorName: 'StringLiteral',
+              replacement: '""',
+              status,
+            })),
+          },
+        ]),
+      ),
+    }),
+  );
+}
+
+test('files outside the mutate globs are dropped from the score and counted as stale', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-stale-'));
+  const inputDir = path.join(tmpDir, 'mutation');
+  createMultiFileReport(inputDir, 'app-orch-trigger-docker', [
+    ['triggers/providers/docker/Docker.ts', ['Killed', 'Survived']],
+    ['triggers/providers/docker/Docker.test.helpers.ts', ['Survived', 'Survived', 'Survived']],
+    ['triggers/providers/docker/Docker.test.ts', ['Survived']],
+    ['triggers/providers/docker/Docker.fuzz.test.ts', ['NoCoverage']],
+    ['triggers/types.d.ts', ['Survived']],
+    ['triggers/Docker.typecheck.ts', ['Survived']],
+    ['test/helpers.ts', ['Survived', 'Survived']],
+  ]);
+  createMultiFileReport(inputDir, 'app-core-agent', [['agent/index.ts', ['Killed']]]);
+
+  const result = runScript(aggregateArgs(tmpDir, inputDir));
+  assert.equal(result.status, 0, result.stderr);
+
+  const summary = JSON.parse(fs.readFileSync(path.join(tmpDir, 'summary.json'), 'utf8'));
+  assert.equal(summary.totals.staleExcluded, 9);
+  assert.equal(summary.totals.survived, 1);
+  assert.equal(summary.totals.noCoverage, 0);
+  assert.equal(summary.totals.valid, 3);
+  assert.equal(summary.totals.mutationScore, 66.67);
+  const byShard = Object.fromEntries(summary.reports.map((report) => [report.shard, report]));
+  assert.equal(byShard['app-orch-trigger-docker'].staleExcluded, 9);
+  assert.equal(byShard['app-core-agent'].staleExcluded, 0);
+
+  assert.match(result.stdout, /Mutation score 66\.67 \(2\/3\)/);
+  assert.match(result.stdout, /Stale excluded \(files outside the mutate globs\): 9\./);
+  assert.ok(
+    result.stdout.indexOf('Static survivors excluded') <
+      result.stdout.indexOf('Stale excluded (files outside the mutate globs)'),
+    result.stdout,
+  );
+  assert.match(result.stdout, /\|\s*stale excluded\s*\|/);
+});
+
+test('real source files that merely contain test in the name still count', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-keep-'));
+  const inputDir = path.join(tmpDir, 'mutation');
+  createMultiFileReport(inputDir, 'keep', [
+    ['api/contest.ts', ['Survived']],
+    ['api/attest/index.ts', ['Survived']],
+    ['latest.test-utils.ts', ['Survived']],
+    ['watchers/test/mock.ts', ['Survived']],
+  ]);
+
+  const result = runScript(aggregateArgs(tmpDir, inputDir));
+  assert.equal(result.status, 0, result.stderr);
+  const summary = JSON.parse(fs.readFileSync(path.join(tmpDir, 'summary.json'), 'utf8'));
+  assert.equal(summary.totals.staleExcluded, 0);
+  assert.equal(summary.totals.survived, 4);
+});
+
 test('allows partial aggregation when missing reports stay within --max-missing', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-score-'));
   const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
