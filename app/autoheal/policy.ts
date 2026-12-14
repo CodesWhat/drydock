@@ -9,7 +9,7 @@ export const AUTOHEAL_DEFAULT_MAX_RETRIES = 3;
 export const AUTOHEAL_DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
 
 /** Upper bound for delay and cooldown: 24h. */
-export const AUTOHEAL_MAX_DURATION_MS = 24 * 60 * 60 * 1000;
+const AUTOHEAL_MAX_DURATION_MS = 24 * 60 * 60 * 1000;
 /** Upper bound for max-retries. */
 export const AUTOHEAL_MAX_RETRIES_LIMIT = 100;
 

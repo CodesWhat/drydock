@@ -69,7 +69,7 @@ export const AUTOHEAL_MAX_CONCURRENT_RESTARTS = 2;
 export const AUTOHEAL_MAX_RESTARTS_PER_MINUTE = 10;
 
 /** The rolling window `AUTOHEAL_MAX_RESTARTS_PER_MINUTE` counts over. */
-export const AUTOHEAL_RATE_WINDOW_MS = 60 * 1000;
+const AUTOHEAL_RATE_WINDOW_MS = 60 * 1000;
 
 /**
  * How long a restart waits before checking again when it was held back (a

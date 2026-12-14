@@ -14,7 +14,7 @@ import { VOLUME_ROOT, type VolumePath } from './path.js';
 import { assertUploadFilename, createByteLimit, extractSingleFile } from './tar.js';
 
 /** The most entries one listing returns; past it the response says `truncated`. */
-export const LIST_ENTRY_LIMIT = 1000;
+const LIST_ENTRY_LIMIT = 1000;
 const LIST_TIMEOUT_MS = 30_000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const UPLOAD_TIMEOUT_MS = 10 * 60_000;
@@ -391,7 +391,7 @@ if (mode === 'write') {
 }
 `;
 
-export interface VolumeEntry {
+interface VolumeEntry {
   name: string;
   type: 'file' | 'dir' | 'symlink' | 'other';
   size: number;

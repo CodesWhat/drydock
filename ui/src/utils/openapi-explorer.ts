@@ -569,14 +569,7 @@ function buildTryItUrl(operation: ApiOperation, values: Record<string, string>):
   return search ? `${path}?${search}` : path;
 }
 
-export type {
-  ApiOperation,
-  ApiParameter,
-  ApiRequestBody,
-  ApiResponseEntry,
-  OperationGroup,
-  SchemaTreeNode,
-};
+export type { ApiOperation, SchemaTreeNode };
 export {
   buildCurl,
   buildExample,
