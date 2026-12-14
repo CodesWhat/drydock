@@ -1031,3 +1031,21 @@ describe('label-owned overrides at the store', () => {
     });
   });
 });
+
+describe('refreshing an override scope compares the flat fields too', () => {
+  test('a row whose flat value drifted from its unchanged state is rewritten', () => {
+    container.insertContainer(watched('web-1', { displayName: 'Sonarr' }));
+    setOverrides(watched('web-1'), { displayName: 'TV' });
+    expect(raw('web-1').displayName).toBe('TV');
+    db.prepare("UPDATE containers SET display_name = 'stale' WHERE id = ?").run('web-1');
+    const stateBefore = storedLabelOwned('web-1');
+    emitted().mockClear();
+
+    const again = setOverrides(watched('web-1'), { displayName: 'TV' });
+
+    expect(storedLabelOwned('web-1')).toEqual(stateBefore);
+    expect(again.refreshed).toBe(1);
+    expect(raw('web-1').displayName).toBe('TV');
+    expect(emitted()).toHaveBeenCalledTimes(1);
+  });
+});

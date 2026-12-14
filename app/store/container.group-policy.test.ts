@@ -898,3 +898,13 @@ describe('zero group policies (golden)', () => {
     }
   });
 });
+
+describe('reconcileGroupPolicySnapshots reads only what it needs', () => {
+  test('skips a record no policy reaches without reading it in full', () => {
+    container.insertContainer(watched('member'));
+    // A name the container schema rejects: reading the record in full would throw.
+    db.prepare("UPDATE containers SET name = '' WHERE id = ?").run('member');
+
+    expect(container.reconcileGroupPolicySnapshots()).toBe(0);
+  });
+});
