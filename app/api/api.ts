@@ -63,6 +63,7 @@ import * as usersRouter from './users.js';
 import * as volumesRouter from './volumes.js';
 import * as watcherRouter from './watcher.js';
 import * as webhookRouter from './webhook.js';
+import { isJsonRequestBody } from './webhooks/distribution-content-type.js';
 import * as webhooksRouter from './webhooks.js';
 
 function shouldSkipOuterApiRateLimit(req: Request): boolean {
@@ -104,6 +105,7 @@ export function init(): express.Router {
 
   const mutationJsonBodyParser = express.json({
     limit: '256kb',
+    type: isJsonRequestBody,
     verify: (req, _res, buffer) => {
       (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
     },

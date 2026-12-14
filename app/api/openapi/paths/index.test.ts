@@ -236,6 +236,15 @@ describe('openApiPaths', () => {
       }
     });
 
+    test('registry webhook provider parameter lists the distribution provider', () => {
+      const bare = openApiPaths['/api/v1/webhooks/registry/{provider}'].post;
+      const providerParameter = bare.parameters.find((parameter) => parameter.name === 'provider');
+      expect(providerParameter?.schema.enum).toContain('distribution');
+      expect(providerParameter?.description).toContain(
+        'application/vnd.docker.distribution.events',
+      );
+    });
+
     test('/api/v1/events/ui/self-update/{operationId}/ack path is fully specified', () => {
       expect(openApiPaths['/api/v1/events/ui/self-update/{operationId}/ack']).toStrictEqual({
         post: {

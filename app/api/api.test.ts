@@ -228,6 +228,7 @@ describe('API Router', () => {
     expect(jsonOptions).toBeDefined();
     expect(jsonOptions.limit).toBe('256kb');
     expect(typeof jsonOptions.verify).toBe('function');
+    expect(typeof jsonOptions.type).toBe('function');
 
     const req = {} as { rawBody?: Buffer };
     const body = Buffer.from('{"hello":"world"}');

@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { sendErrorResponse } from './error-response.js';
 import { getFirstHeaderValue } from './header-value.js';
+import { isDistributionEventsRequest } from './webhooks/distribution-content-type.js';
 
 function hasRequestBody(req: Request): boolean {
   const contentLength = getFirstHeaderValue(req.headers['content-length']);
@@ -41,7 +42,7 @@ export function requireJsonContentTypeForMutations(
     return;
   }
 
-  if (req.is('application/json') || isRawUpload(req)) {
+  if (req.is('application/json') || isRawUpload(req) || isDistributionEventsRequest(req)) {
     next();
     return;
   }
