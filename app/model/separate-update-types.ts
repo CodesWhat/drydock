@@ -33,11 +33,22 @@ export function isSeparateUpdateTypesEnabled(
  * inherited: the selected candidate is evaluated on its own digests and scan. The same goes for
  * the holds the verdict lifts (snooze, maturity): whether the candidate is available is decided
  * for the candidate, not carried over from a primary that a fast lane had let through.
+ * The age is the candidate's own too: it is measured from when the candidate was first seen, and
+ * a candidate with no recorded first sighting has none, which the maturity gate reads as just
+ * seen. The primary's clock is never inherited.
  */
 function withCandidate(container: Container, candidate: UpdateCandidate): Container {
-  const { securityFastLane: _primaryFastLane, ...rest } = container;
+  const {
+    securityFastLane: _primaryFastLane,
+    updateDetectedAt: _primaryDetectedAt,
+    firstSeenAt: _primaryFirstSeenAt,
+    ...rest
+  } = container;
   const unevaluated: Container = {
     ...rest,
+    ...(candidate.firstSeenAt === undefined
+      ? {}
+      : { updateDetectedAt: candidate.firstSeenAt, firstSeenAt: candidate.firstSeenAt }),
     result: {
       tag: candidate.tag,
       ...(candidate.digest === undefined ? {} : { digest: candidate.digest }),
@@ -59,24 +70,11 @@ function withCandidate(container: Container, candidate: UpdateCandidate): Contai
   };
   const securityFastLane = evaluateSecurityFastLane(unevaluated);
   const selected = securityFastLane ? { ...unevaluated, securityFastLane } : unevaluated;
-  return { ...selected, updateAvailable: !isCandidateSuppressed(selected) };
-}
-
-/**
- * Whether the selected candidate is held by its own snooze, maturity age or release count.
- * The release count reads the candidate's own evidence. A candidate with none (the tag list
- * showed no concrete release for it inside the running pin) has nothing to count, so the count
- * is left out of this decision rather than holding it forever; its age and the snooze still
- * apply.
- */
-function isCandidateSuppressed(selected: Container): boolean {
-  const policy = selected.updatePolicy;
-  const countsReleases = (policy?.maturitySkipReleases ?? 0) > 0;
-  const withoutCount =
-    countsReleases && selected.result?.releaseMaturity === undefined
-      ? { ...selected, updatePolicy: { ...policy, maturitySkipReleases: 0 } }
-      : selected;
-  return isUpdateSuppressed(withoutCount, selected.updateKind);
+  // Whether the candidate is held by its own snooze, maturity age or release count. The release
+  // count reads the candidate's own evidence, and a candidate with none doesn't meet a
+  // configured count: it stays held (the eligibility blocker says the release evidence is
+  // unavailable for it) until the age fallback lifts it, like the primary.
+  return { ...selected, updateAvailable: !isUpdateSuppressed(selected, selected.updateKind) };
 }
 
 /**

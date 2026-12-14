@@ -57,6 +57,7 @@ import {
   applyUpdatePolicyOverrides,
   getUpdatePolicyOverrides,
 } from '../model/update-policy.js';
+import { stampCandidateFirstSeen } from '../tag/update-candidates.js';
 import { getErrorMessage } from '../util/error.js';
 import { ddActionAuto } from '../watchers/providers/docker/label.js';
 import { resolveTriggerLabelValuesPure } from '../watchers/providers/docker/trigger-label-resolution.js';
@@ -919,6 +920,27 @@ function getUpdateDetectedAt(containerCurrent, containerNext) {
 
 function getFirstSeenAt(containerCurrent, containerNext) {
   return getUpdateLifecycleTimestamp(containerCurrent, containerNext, 'firstSeenAt');
+}
+
+/**
+ * Age each update candidate from its own first sighting, so a fallback candidate chosen in the
+ * primary's place doesn't inherit the primary's age. Stored beside the candidate in the result
+ * (the way the primary's `firstSeenAt` sits on the container) and carried over while the same
+ * tag and digest stay on offer. A record with no per-candidate data, or a stored record that
+ * had no update, starts each candidate at now: no recorded age fails closed.
+ */
+function stampUpdateCandidatesFirstSeen(containerCurrent, containerNext) {
+  const candidates = containerNext.result?.updateCandidates;
+  if (!candidates) {
+    return;
+  }
+  containerNext.result.updateCandidates = stampCandidateFirstSeen(
+    containerCurrent && hasRawUpdate(containerCurrent)
+      ? containerCurrent.result?.updateCandidates
+      : undefined,
+    candidates,
+    new Date().toISOString(),
+  );
 }
 
 function getUpdateLifecycleTimestamp(containerCurrent, containerNext, timestampField) {
@@ -2006,6 +2028,7 @@ export function insertContainer(container, context?: ContainerLifecycleEventCont
   applyLabelOwnedLayer(containerToSave, undefined);
   containerToSave.updateDetectedAt = getUpdateDetectedAt(undefined, containerToSave);
   containerToSave.firstSeenAt = getFirstSeenAt(undefined, containerToSave);
+  stampUpdateCandidatesFirstSeen(undefined, containerToSave);
   containerToSave.maturityGatePendingSince = getMaturityGatePendingSince(
     undefined,
     containerToSave,
@@ -2093,6 +2116,7 @@ export function updateContainer(
   });
   containerToReturn.updateDetectedAt = getUpdateDetectedAt(containerCurrent, containerToReturn);
   containerToReturn.firstSeenAt = getFirstSeenAt(containerCurrent, containerToReturn);
+  stampUpdateCandidatesFirstSeen(containerCurrent, containerToReturn);
   containerToReturn.maturityGatePendingSince = getMaturityGatePendingSince(
     containerCurrent,
     containerToReturn,
@@ -2208,6 +2232,7 @@ export function updateContainerFields(
     });
     containerToReturn.updateDetectedAt = getUpdateDetectedAt(containerCurrent, containerToReturn);
     containerToReturn.firstSeenAt = getFirstSeenAt(containerCurrent, containerToReturn);
+    stampUpdateCandidatesFirstSeen(containerCurrent, containerToReturn);
     containerToReturn.maturityGatePendingSince = getMaturityGatePendingSince(
       containerCurrent,
       containerToReturn,

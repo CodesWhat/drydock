@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'vitest';
 
-import { computeUpdateCandidates } from './update-candidates.js';
+import {
+  computeUpdateCandidates,
+  stampCandidateFirstSeen,
+  type UpdateCandidates,
+} from './update-candidates.js';
 
 describe('computeUpdateCandidates', () => {
   test('picks the highest tag per update type', () => {
@@ -121,5 +125,98 @@ describe('computeUpdateCandidates', () => {
 
   test('returns undefined when the running tag has no version', () => {
     expect(computeUpdateCandidates(['1.0.0'], 'latest', undefined)).toBeUndefined();
+  });
+});
+
+describe('stampCandidateFirstSeen', () => {
+  const NOW = '2026-06-01T12:00:00.000Z';
+  const EARLIER = '2026-05-01T00:00:00.000Z';
+  const OTHER = '2026-05-15T00:00:00.000Z';
+  const DIGEST_A = `sha256:${'a'.repeat(64)}`;
+  const DIGEST_B = `sha256:${'b'.repeat(64)}`;
+
+  test('starts a candidate seen for the first time at the current time', () => {
+    const next: UpdateCandidates = {
+      patch: { tag: '1.2.5', semverDiff: 'patch' },
+      minor: { tag: '1.3.0', semverDiff: 'minor' },
+    };
+    expect(stampCandidateFirstSeen(undefined, next, NOW)).toEqual({
+      patch: { tag: '1.2.5', semverDiff: 'patch', firstSeenAt: NOW },
+      minor: { tag: '1.3.0', semverDiff: 'minor', firstSeenAt: NOW },
+    });
+    // The input is left as it was.
+    expect(next.patch).not.toHaveProperty('firstSeenAt');
+  });
+
+  test('keeps the first sighting of a tag the stored record already had', () => {
+    const previous: UpdateCandidates = {
+      patch: { tag: '1.2.5', semverDiff: 'patch', firstSeenAt: EARLIER },
+      minor: { tag: '1.3.0', semverDiff: 'minor', firstSeenAt: OTHER },
+    };
+    const next: UpdateCandidates = {
+      patch: { tag: '1.2.5', semverDiff: 'patch' },
+      minor: { tag: '1.3.1', semverDiff: 'minor' },
+    };
+    expect(stampCandidateFirstSeen(previous, next, NOW)).toEqual({
+      patch: { tag: '1.2.5', semverDiff: 'patch', firstSeenAt: EARLIER },
+      minor: { tag: '1.3.1', semverDiff: 'minor', firstSeenAt: NOW },
+    });
+  });
+
+  test('finds the stored tag under another update type', () => {
+    const previous: UpdateCandidates = {
+      minor: { tag: '1.3.0', semverDiff: 'minor', firstSeenAt: EARLIER },
+    };
+    const next: UpdateCandidates = { patch: { tag: '1.3.0', semverDiff: 'patch' } };
+    expect(stampCandidateFirstSeen(previous, next, NOW).patch?.firstSeenAt).toBe(EARLIER);
+  });
+
+  test('treats a stored record with no first sighting as just seen', () => {
+    const previous: UpdateCandidates = { minor: { tag: '1.3.0', semverDiff: 'minor' } };
+    const next: UpdateCandidates = { minor: { tag: '1.3.0', semverDiff: 'minor' } };
+    expect(stampCandidateFirstSeen(previous, next, NOW).minor?.firstSeenAt).toBe(NOW);
+    const empty: UpdateCandidates = {
+      minor: { tag: '1.3.0', semverDiff: 'minor', firstSeenAt: '' },
+    };
+    expect(stampCandidateFirstSeen(empty, next, NOW).minor?.firstSeenAt).toBe(NOW);
+  });
+
+  test('restarts the clock when the same tag now points at a different digest', () => {
+    const previous: UpdateCandidates = {
+      minor: { tag: '1.3.0', digest: DIGEST_A, semverDiff: 'minor', firstSeenAt: EARLIER },
+    };
+    const moved: UpdateCandidates = {
+      minor: { tag: '1.3.0', digest: DIGEST_B, semverDiff: 'minor' },
+    };
+    expect(stampCandidateFirstSeen(previous, moved, NOW).minor?.firstSeenAt).toBe(NOW);
+    const same: UpdateCandidates = {
+      minor: { tag: '1.3.0', digest: DIGEST_A, semverDiff: 'minor' },
+    };
+    expect(stampCandidateFirstSeen(previous, same, NOW).minor?.firstSeenAt).toBe(EARLIER);
+  });
+
+  test('keeps the clock when only one side has resolved the digest', () => {
+    const withDigest: UpdateCandidates = {
+      minor: { tag: '1.3.0', digest: DIGEST_A, semverDiff: 'minor', firstSeenAt: EARLIER },
+    };
+    const without: UpdateCandidates = { minor: { tag: '1.3.0', semverDiff: 'minor' } };
+    expect(stampCandidateFirstSeen(withDigest, without, NOW).minor?.firstSeenAt).toBe(EARLIER);
+    const bare: UpdateCandidates = {
+      minor: { tag: '1.3.0', semverDiff: 'minor', firstSeenAt: EARLIER },
+    };
+    const resolved: UpdateCandidates = {
+      minor: { tag: '1.3.0', digest: DIGEST_A, semverDiff: 'minor' },
+    };
+    expect(stampCandidateFirstSeen(bare, resolved, NOW).minor?.firstSeenAt).toBe(EARLIER);
+  });
+
+  test('keeps a first sighting the incoming candidate already carries', () => {
+    const next: UpdateCandidates = {
+      minor: { tag: '1.3.0', semverDiff: 'minor', firstSeenAt: OTHER },
+    };
+    const previous: UpdateCandidates = {
+      minor: { tag: '1.3.0', semverDiff: 'minor', firstSeenAt: EARLIER },
+    };
+    expect(stampCandidateFirstSeen(previous, next, NOW).minor?.firstSeenAt).toBe(OTHER);
   });
 });

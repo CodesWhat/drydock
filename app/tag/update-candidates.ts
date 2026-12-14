@@ -22,10 +22,55 @@ export interface UpdateCandidate {
    * version inside the running pin.
    */
   releaseMaturity?: ReleaseMaturityEvidence;
+  /**
+   * When this candidate (this tag, and digest once resolved) was first seen. Stamped by the
+   * store, the way the primary's `firstSeenAt` is, so each candidate is aged from its own first
+   * sighting instead of the primary's. A candidate without it has no recorded age.
+   */
+  firstSeenAt?: string;
   semverDiff: UpdateCandidateType;
 }
 
 export type UpdateCandidates = Partial<Record<UpdateCandidateType, UpdateCandidate>>;
+
+function hasFirstSeen(candidate: UpdateCandidate): candidate is UpdateCandidate & {
+  firstSeenAt: string;
+} {
+  return typeof candidate.firstSeenAt === 'string' && candidate.firstSeenAt.length > 0;
+}
+
+/** The same candidate: the same tag, and the same digest unless one side hasn't resolved it. */
+function isSameCandidate(left: UpdateCandidate, right: UpdateCandidate): boolean {
+  return (
+    left.tag === right.tag &&
+    (left.digest === undefined || right.digest === undefined || left.digest === right.digest)
+  );
+}
+
+/**
+ * Give each candidate its own first sighting. One the stored record already had, with the same
+ * tag and digest, keeps it. One that arrives carrying its own (an agent's report) keeps that.
+ * Any other starts at `nowIso`, which is also what a stored record from before candidates were
+ * aged gets: no recorded age reads as just seen, so the minimum age fails closed.
+ */
+export function stampCandidateFirstSeen(
+  previous: UpdateCandidates | undefined,
+  next: UpdateCandidates,
+  nowIso: string,
+): UpdateCandidates {
+  const stored = Object.values(previous ?? {});
+  const stamped: UpdateCandidates = {};
+  for (const [type, candidate] of Object.entries(next) as [
+    UpdateCandidateType,
+    UpdateCandidate,
+  ][]) {
+    const known = hasFirstSeen(candidate)
+      ? candidate
+      : stored.find((prior) => hasFirstSeen(prior) && isSameCandidate(prior, candidate));
+    stamped[type] = { ...candidate, firstSeenAt: known?.firstSeenAt ?? nowIso };
+  }
+  return stamped;
+}
 
 function stripLeadingZeros(segment: string): string {
   const stripped = segment.replace(/^0+/, '');

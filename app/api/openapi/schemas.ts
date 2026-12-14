@@ -1316,6 +1316,12 @@ export const openApiSchemas = {
         },
         required: ['version', 'family', 'earlierReleases'],
       },
+      firstSeenAt: {
+        type: 'string',
+        format: 'date-time',
+        description:
+          'When this candidate was first seen. The minimum-age gate ages a selected candidate from this, not from the primary update.',
+      },
       semverDiff: { type: 'string', enum: ['patch', 'minor', 'major'] },
     },
     required: ['tag', 'semverDiff'],

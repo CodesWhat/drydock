@@ -132,6 +132,55 @@ describe('agent API watcher', () => {
       expect(res.json).toHaveBeenCalledWith([resolved, { container: c2 }]);
     });
 
+    test('re-watches a requested container whose primary has evidence but a candidate lacks it', async () => {
+      req.params = { type: 'docker', name: 'local' };
+      req.body = { collectReleaseMaturityFor: ['partial', 'complete', 'none'] };
+      const evidence = { version: '2.0.2', family: '2', earlierReleases: 2 };
+      const partial = {
+        id: 'partial',
+        result: {
+          releaseMaturity: evidence,
+          updateCandidates: {
+            patch: { tag: '1.2.5', semverDiff: 'patch' },
+            minor: { tag: '1.4.2', semverDiff: 'minor', releaseMaturity: evidence },
+          },
+        },
+      };
+      const complete = {
+        id: 'complete',
+        result: {
+          releaseMaturity: evidence,
+          updateCandidates: {
+            patch: { tag: '1.2.5', semverDiff: 'patch', releaseMaturity: evidence },
+            minor: { tag: '1.4.2', semverDiff: 'minor', releaseMaturity: evidence },
+          },
+        },
+      };
+      const none = { id: 'none', result: { releaseMaturity: evidence } };
+      const resolved = { container: { ...partial }, changed: true };
+      const watcher = {
+        watch: vi
+          .fn()
+          .mockResolvedValue([
+            { container: partial },
+            { container: complete },
+            { container: none },
+          ]),
+        watchContainer: vi.fn().mockResolvedValue(resolved),
+      };
+      registry.getState.mockReturnValue({ watcher: { 'docker.local': watcher } });
+      await watcherApi.watchWatcher(req, res);
+      expect(watcher.watchContainer).toHaveBeenCalledExactlyOnceWith(partial, {
+        collectReleaseMaturity: true,
+        emitBatchEvent: false,
+      });
+      expect(res.json).toHaveBeenCalledWith([
+        resolved,
+        { container: complete },
+        { container: none },
+      ]);
+    });
+
     test('does not collect maturity for superseded reports', async () => {
       req.params = { type: 'docker', name: 'local' };
       req.body = { collectReleaseMaturityFor: ['c1'] };

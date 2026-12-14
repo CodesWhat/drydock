@@ -322,7 +322,7 @@ describe('security fast lane on a selected candidate', () => {
           releaseMaturity: { version: '3.0.0', family: '3', earlierReleases: 1 },
           updateCandidates: {
             ...allCandidates,
-            minor: { tag: '1.5.0', semverDiff: 'minor', ...minor },
+            minor: { tag: '1.5.0', semverDiff: 'minor', firstSeenAt: aged, ...minor },
           },
         },
       );
@@ -348,12 +348,26 @@ describe('security fast lane on a selected candidate', () => {
       expect(selectCandidateWithinThreshold(container, 'minor').result?.tag).not.toBe('1.5.0');
     });
 
-    test('a candidate with no evidence is not blocked forever by the release count', () => {
+    test('a candidate with no evidence does not satisfy the release count and is held', () => {
       const container = createCounting({});
+      expect(container.updateAvailable).toBe(true);
+      expect(selectCandidateWithinThreshold(container, 'minor')).toBe(container);
+    });
+
+    test('a candidate with no evidence is offered once the age fallback has passed on its own age', () => {
+      const container = createCounting({}, { maturityReleaseFallbackDays: 7 });
       const selected = selectCandidateWithinThreshold(container, 'minor');
       expect(selected.result?.tag).toBe('1.5.0');
       expect(selected.result).not.toHaveProperty('releaseMaturity');
       expect(selected.updateAvailable).toBe(true);
+    });
+
+    test('a candidate with no evidence stays held inside its own fallback window', () => {
+      const container = createCounting(
+        { firstSeenAt: new Date().toISOString() },
+        { maturityReleaseFallbackDays: 7 },
+      );
+      expect(selectCandidateWithinThreshold(container, 'minor')).toBe(container);
     });
 
     test('a candidate with no evidence still waits out the minimum age', () => {
@@ -369,6 +383,74 @@ describe('security fast lane on a selected candidate', () => {
         },
       );
       expect(selectCandidateWithinThreshold(young, 'minor')).toBe(young);
+    });
+  });
+
+  describe('minimum age of a selected candidate', () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const daysAgo = (days: number) => new Date(Date.now() - days * DAY_MS).toISOString();
+
+    // The primary major was first seen long ago, so it reads as available and the trigger goes
+    // looking for a candidate inside the threshold.
+    function createAging(minor: Record<string, unknown>, minAgeDays = 1) {
+      return createContainer(
+        {
+          updateDetectedAt: daysAgo(400),
+          firstSeenAt: daysAgo(400),
+          updatePolicy: { maturityMode: 'mature', maturityMinAgeDays: minAgeDays },
+        },
+        {
+          updateCandidates: {
+            ...allCandidates,
+            minor: { tag: '1.5.0', semverDiff: 'minor', ...minor },
+          },
+        },
+      );
+    }
+
+    test('holds a freshly seen fallback candidate even when the primary is old', () => {
+      const container = createAging({ firstSeenAt: new Date().toISOString() });
+      expect(container.updateAvailable).toBe(true);
+      expect(selectCandidateWithinThreshold(container, 'minor')).toBe(container);
+    });
+
+    test('offers the fallback candidate once its own age exceeds the minimum', () => {
+      const selected = selectCandidateWithinThreshold(
+        createAging({ firstSeenAt: daysAgo(2) }),
+        'minor',
+      );
+      expect(selected.result?.tag).toBe('1.5.0');
+      expect(selected.updateAvailable).toBe(true);
+    });
+
+    test('ages the selected candidate from its own first sighting, not the primary', () => {
+      const firstSeenAt = daysAgo(2);
+      const container = createAging({ firstSeenAt });
+      const selected = selectCandidateWithinThreshold(container, 'minor');
+      expect(selected.firstSeenAt).toBe(firstSeenAt);
+      expect(selected.updateDetectedAt).toBe(firstSeenAt);
+      // The original keeps the primary's own clock.
+      expect(container.firstSeenAt).not.toBe(firstSeenAt);
+      expect(container.firstSeenAt).toBeDefined();
+    });
+
+    test('treats a legacy candidate with no first sighting as just seen and holds it', () => {
+      const container = createAging({});
+      expect(container.updateAvailable).toBe(true);
+      expect(selectCandidateWithinThreshold(container, 'minor')).toBe(container);
+    });
+
+    test('does not let the primary clock leak into a candidate with no first sighting', () => {
+      // No maturity policy, so the candidate is offered, and it must not read as seen when the
+      // primary was.
+      const container = createContainer(
+        { updateDetectedAt: daysAgo(400), firstSeenAt: daysAgo(400) },
+        { updateCandidates: allCandidates },
+      );
+      const selected = selectCandidateWithinThreshold(container, 'minor');
+      expect(selected.result?.tag).toBe('1.5.0');
+      expect(selected).not.toHaveProperty('firstSeenAt');
+      expect(selected).not.toHaveProperty('updateDetectedAt');
     });
   });
 

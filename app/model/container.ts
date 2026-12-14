@@ -418,6 +418,7 @@ const updateCandidateSchema = joi.object({
   digest: joi.string(),
   indexDigest: joi.string(),
   releaseMaturity: releaseMaturityEvidenceSchema,
+  firstSeenAt: joi.string().isoDate(),
   semverDiff: joi.string().valid('major', 'minor', 'patch').required(),
 });
 

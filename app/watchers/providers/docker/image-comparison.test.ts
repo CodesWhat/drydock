@@ -2790,6 +2790,43 @@ describe('image-comparison', () => {
       });
     });
 
+    test('collects candidate evidence when the controller hints it, without a policy of its own', async () => {
+      mockTags(['1.2.4', '1.2.5', '1.3.0', '1.4.2', '2.0.0', '3.1.0']);
+      const result = await findNewVersion(createSemverContainer() as never, log(), {
+        collectReleaseMaturity: true,
+      });
+      expect(result.updateCandidates?.patch).toEqual({
+        tag: '1.2.5',
+        semverDiff: 'patch',
+        releaseMaturity: { version: '1.2.5', family: '1', earlierReleases: 1 },
+      });
+      expect(result.updateCandidates?.minor?.releaseMaturity).toEqual({
+        version: '1.4.2',
+        family: '1',
+        earlierReleases: 3,
+      });
+      expect(result.updateCandidates?.major?.releaseMaturity).toEqual({
+        version: '3.1.0',
+        family: '3',
+        earlierReleases: 0,
+      });
+    });
+
+    test('collects no candidate evidence without a hint or a policy that counts releases', async () => {
+      mockTags(['1.2.4', '1.2.5', '1.3.0', '1.4.2', '2.0.0', '3.1.0']);
+      const unhinted = await findNewVersion(createSemverContainer() as never, log());
+      const declined = await findNewVersion(createSemverContainer() as never, log(), {
+        collectReleaseMaturity: false,
+      });
+      for (const result of [unhinted, declined]) {
+        const candidates = Object.values(result.updateCandidates ?? {});
+        expect(candidates.length).toBe(3);
+        for (const candidate of candidates) {
+          expect(candidate).not.toHaveProperty('releaseMaturity');
+        }
+      }
+    });
+
     test('adds no evidence to a candidate whose release is not in the running pin, and no registry call for any', async () => {
       const lookup = vi.fn();
       mockGetState.mockReturnValue({

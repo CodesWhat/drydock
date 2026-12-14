@@ -671,6 +671,10 @@ export async function findNewVersion(
   // lone candidate is the primary. The primary's digests are the only ones the
   // lookup resolves.
   if (container.image.tag.semver && tagsCandidates && tagsCandidates.length > 0) {
+    // The controller's hint asks for evidence on a container whose own policy doesn't show it
+    // (an agent's), the same as it does for the primary's alias probe below.
+    const collectReleaseMaturity =
+      options.collectReleaseMaturity === true || shouldCollectReleaseMaturity(container);
     const updateCandidates = computeUpdateCandidates(
       tagsCandidates,
       container.image.tag.value,
@@ -679,8 +683,9 @@ export async function findNewVersion(
         ? { tag: result.tag, ...fastLaneDigests }
         : { tag: result.tag, digest: result.digest, indexDigest: result.indexDigest },
       // A candidate picked in the primary's place has to be judged on its own release count,
-      // from the tag list already in hand. Only needed when a policy counts releases.
-      shouldCollectReleaseMaturity(container)
+      // from the tag list already in hand. Only needed when a policy counts releases, or the
+      // controller asks for it.
+      collectReleaseMaturity
         ? (candidateTag) =>
             getReleaseMaturityEvidenceForContainer(
               container,
