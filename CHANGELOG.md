@@ -91,6 +91,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - Compose services keep their inline `configs: content:` files after a Drydock update, on both the docker and dockercompose actions.
+### Fixed
+
+- A remote agent now refuses an update when the image it pulls doesn't match the digest the controller approved, instead of installing whatever the tag points to by then.
 
 ## [1.9.0-rc.11] - 2026-12-12
 

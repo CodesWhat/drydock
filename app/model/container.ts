@@ -114,6 +114,13 @@ export interface MaturityAdmission {
   indexDigest?: string;
 }
 
+/** The candidate digest the controller dispatched to an agent (see `Container.dispatchedDigest`). */
+export interface DispatchedDigest {
+  digest: string;
+  /** Digest of the manifest list the platform digest was picked from. */
+  indexDigest?: string;
+}
+
 export interface ContainerResult {
   tag?: string;
   suggestedTag?: string;
@@ -363,6 +370,13 @@ export interface Container {
    * of the agent's own record.
    */
   maturityAdmission?: MaturityAdmission;
+  /**
+   * Transient, never stored: the candidate digest the controller dispatched to an agent,
+   * attached to the agent's in-flight copy. The agent re-reads its own record and pulls by tag,
+   * so the post-pull check binds the install to what the controller dispatched, not to
+   * whatever the tag points at by then. Absent from an older controller's dispatch.
+   */
+  dispatchedDigest?: DispatchedDigest;
   updateRollback?: ContainerUpdateRollbackState;
   image: ContainerImage;
   result?: ContainerResult;

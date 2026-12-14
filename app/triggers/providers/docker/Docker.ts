@@ -67,6 +67,7 @@ import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from './created-container-candidate.js';
+import { assertDispatchedDigest } from './dispatched-digest.js';
 import { assertAdmittedDigest } from './fast-lane-guard.js';
 import { startHealthMonitor } from './HealthMonitor.js';
 import HookExecutor from './HookExecutor.js';
@@ -2605,6 +2606,9 @@ class Docker<
     assertAdmittedDigest(container, outcome.imageIdentity, options !== undefined);
     // An approval that named a digest holds the install to that digest, whatever the tag is now.
     assertApprovedDigest(container, outcome.imageIdentity, options !== undefined);
+    // An agent pulls by tag from its own record, so the digest that arrived must be the one
+    // the controller dispatched.
+    assertDispatchedDigest(container, outcome.imageIdentity, options !== undefined);
     return outcome;
   }
 

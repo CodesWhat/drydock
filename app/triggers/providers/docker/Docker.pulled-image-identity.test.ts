@@ -344,6 +344,111 @@ describe('maturity digest guard on an agent', () => {
   });
 });
 
+describe('dispatched digest guard on an agent', () => {
+  // The controller dispatched PULLED_DIGEST. The agent's own record carries no admission and
+  // names whatever its watcher saw last, so only the dispatched digest says what was meant.
+  const dispatchedByController = (overrides = {}) =>
+    createTriggerContainer({
+      result: { tag: '4.5.6' },
+      dispatchedDigest: { digest: PULLED_DIGEST },
+      ...overrides,
+    });
+
+  test('aborts when the pull is not the digest the controller dispatched', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${RETAGGED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        dispatchedByController(),
+        createLogContainer(),
+      ),
+    ).rejects.toThrow(/the controller dispatched/);
+  });
+
+  test('binds when the pull is the dispatched digest', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${PULLED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        dispatchedByController(),
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${PULLED_DIGEST}` });
+  });
+
+  test('binds when the pull recorded the dispatched index digest', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${UNRELATED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        dispatchedByController({
+          dispatchedDigest: { digest: PULLED_DIGEST, indexDigest: UNRELATED_DIGEST },
+        }),
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${UNRELATED_DIGEST}` });
+  });
+
+  test('follows the tag when an older controller dispatched no digest', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    const dockerApi = createImageApi({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`nginx@${RETAGGED_DIGEST}`],
+    });
+
+    await expect(
+      docker.bindPulledImageIdentity(
+        dockerApi,
+        'nginx:4.5.6',
+        dispatchedByController({ dispatchedDigest: undefined }),
+        createLogContainer(),
+      ),
+    ).resolves.toEqual({ imageIdentity: `nginx:4.5.6@${RETAGGED_DIGEST}` });
+  });
+
+  test('a moved tag stops the update before the old container is touched', async () => {
+    docker.configuration = { ...configurationValid, prune: true };
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    stubWatcherImageInspect({
+      Id: LOCAL_IMAGE_ID,
+      RepoDigests: [`my-registry/test/test@${RETAGGED_DIGEST}`],
+    });
+    const { pruneImagesSpy } = stubTriggerFlow({ running: true });
+    const runPreUpdateHookSpy = vi.spyOn(docker, 'runPreUpdateHook');
+    const insertBackupSpy = vi.spyOn(docker, 'insertContainerImageBackup');
+
+    await expect(docker.trigger(dispatchedByController())).rejects.toThrow(
+      /the controller dispatched/,
+    );
+
+    expect(runPreUpdateHookSpy).not.toHaveBeenCalled();
+    expect(pruneImagesSpy).not.toHaveBeenCalled();
+    expect(insertBackupSpy).not.toHaveBeenCalled();
+    expect(docker.stopContainer).not.toHaveBeenCalled();
+    expect(docker.removeContainer).not.toHaveBeenCalled();
+    expect(docker.cloneContainer).not.toHaveBeenCalled();
+    expect(docker.createContainer).not.toHaveBeenCalled();
+  });
+});
+
 test('keeps the operator tag when rebinding a Docker Hub short reference', async () => {
   mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
   const dockerApi = createImageApi({

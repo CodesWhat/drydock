@@ -109,6 +109,47 @@ describe('agent API trigger', () => {
         expect(Object.keys(res.locals)).not.toContain('maturityAdmission');
       });
     });
+
+    describe('dispatched digest', () => {
+      const DISPATCHED = `sha256:${'a'.repeat(64)}`;
+      const DISPATCHED_INDEX = `sha256:${'c'.repeat(64)}`;
+
+      test('moves a valid digest out of the body and onto the response locals', async () => {
+        req.body = {
+          id: 'c1',
+          dispatchedDigest: { digest: DISPATCHED, indexDigest: DISPATCHED_INDEX, extra: 'x' },
+        };
+        res.locals = {};
+        await triggerApi.runTrigger(req, res);
+        expect(req.body.dispatchedDigest).toBeUndefined();
+        expect(res.locals.dispatchedDigest).toStrictEqual({
+          digest: DISPATCHED,
+          indexDigest: DISPATCHED_INDEX,
+        });
+        expect(apiTrigger.runTriggerFromController).toHaveBeenCalledWith(req, res);
+      });
+
+      test('creates the locals when the response has none', async () => {
+        req.body = { id: 'c1', dispatchedDigest: { digest: DISPATCHED } };
+        await triggerApi.runTrigger(req, res);
+        expect(res.locals.dispatchedDigest).toStrictEqual({ digest: DISPATCHED });
+      });
+
+      test('drops a malformed digest instead of forwarding it', async () => {
+        req.body = { id: 'c1', dispatchedDigest: { digest: 'latest' } };
+        res.locals = {};
+        await triggerApi.runTrigger(req, res);
+        expect(req.body.dispatchedDigest).toBeUndefined();
+        expect(Object.keys(res.locals)).not.toContain('dispatchedDigest');
+      });
+
+      test('an older controller sends none and nothing is attached', async () => {
+        req.body = { id: 'c1' };
+        res.locals = {};
+        await triggerApi.runTrigger(req, res);
+        expect(Object.keys(res.locals)).not.toContain('dispatchedDigest');
+      });
+    });
   });
 
   describe('runTriggerBatch', () => {
@@ -197,6 +238,56 @@ describe('agent API trigger', () => {
       test('ignores a malformed admission', async () => {
         req.params = { type: 'docker', name: 'update' };
         req.body = [{ id: 'c1', maturityAdmission: { digest: 'latest' } }];
+        const storedC1 = { id: 'c1', labels: {} };
+        storeContainer.getContainer.mockReturnValue(storedC1);
+        const mockTrigger = mockTriggerWith();
+        await triggerApi.runTriggerBatch(req, res);
+        expect(mockTrigger.triggerBatch.mock.calls[0][0][0]).toBe(storedC1);
+      });
+    });
+
+    describe('dispatched digest', () => {
+      const DISPATCHED = `sha256:${'a'.repeat(64)}`;
+      const ADMITTED = `sha256:${'b'.repeat(64)}`;
+
+      test('attaches the body digest to a copy of the stored container', async () => {
+        req.params = { type: 'docker', name: 'update' };
+        req.body = [{ id: 'c1', dispatchedDigest: { digest: DISPATCHED } }, { id: 'c2' }];
+        const storedC1 = { id: 'c1', labels: {} };
+        const storedC2 = { id: 'c2', labels: {} };
+        storeContainer.getContainer.mockImplementation((id) => (id === 'c1' ? storedC1 : storedC2));
+        const mockTrigger = mockTriggerWith();
+        await triggerApi.runTriggerBatch(req, res);
+        const passed = mockTrigger.triggerBatch.mock.calls[0][0];
+        expect(passed[0]).toStrictEqual({ ...storedC1, dispatchedDigest: { digest: DISPATCHED } });
+        expect(passed[0]).not.toBe(storedC1);
+        expect(storedC1).not.toHaveProperty('dispatchedDigest');
+        expect(passed[1]).toBe(storedC2);
+      });
+
+      test('attaches the digest next to a maturity admission', async () => {
+        req.params = { type: 'docker', name: 'update' };
+        req.body = [
+          {
+            id: 'c1',
+            maturityAdmission: { digest: ADMITTED },
+            dispatchedDigest: { digest: DISPATCHED },
+          },
+        ];
+        const storedC1 = { id: 'c1', labels: {} };
+        storeContainer.getContainer.mockReturnValue(storedC1);
+        const mockTrigger = mockTriggerWith();
+        await triggerApi.runTriggerBatch(req, res);
+        expect(mockTrigger.triggerBatch.mock.calls[0][0][0]).toStrictEqual({
+          ...storedC1,
+          maturityAdmission: { digest: ADMITTED },
+          dispatchedDigest: { digest: DISPATCHED },
+        });
+      });
+
+      test('ignores a malformed digest', async () => {
+        req.params = { type: 'docker', name: 'update' };
+        req.body = [{ id: 'c1', dispatchedDigest: { digest: 'latest' } }];
         const storedC1 = { id: 'c1', labels: {} };
         storeContainer.getContainer.mockReturnValue(storedC1);
         const mockTrigger = mockTriggerWith();

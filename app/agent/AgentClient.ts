@@ -63,6 +63,7 @@ import type { SbomStorage } from '../security/sbom-storage.js';
 import * as auditStore from '../store/audit.js';
 import * as storeContainer from '../store/container.js';
 import * as updateOperationStore from '../store/update-operation.js';
+import { resolveDispatchedDigest } from '../triggers/providers/docker/dispatched-digest.js';
 import { resolveMaturityAdmission } from '../triggers/providers/docker/maturity-admission.js';
 import { getRequestedOperationId } from '../triggers/providers/docker/update-runtime-context.js';
 import { getErrorMessage } from '../util/error.js';
@@ -3583,6 +3584,7 @@ export class AgentClient {
       if (REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType)) {
         const operationId = getRequestedOperationId(container, runtimeContext);
         const maturityAdmission = resolveMaturityAdmission(container);
+        const dispatchedDigest = resolveDispatchedDigest(container);
         // A digest-bound approval is only dispatched to an agent that holds the install to it.
         this.assertDigestBindable([container]);
         payload = {
@@ -3590,6 +3592,7 @@ export class AgentClient {
           name: container.name,
           ...(operationId !== undefined ? { operationId } : {}),
           ...(maturityAdmission ? { maturityAdmission } : {}),
+          ...(dispatchedDigest ? { dispatchedDigest } : {}),
           ...buildApprovedDigestPayload(container),
         };
       } else {
@@ -3641,14 +3644,16 @@ export class AgentClient {
       }
       const withMaturityAdmission = (declared: Container, source: Container): Container => {
         const maturityAdmission = resolveMaturityAdmission(source);
+        const dispatchedDigest = resolveDispatchedDigest(source);
         const { approvedDigest } = buildApprovedDigestPayload(source);
-        if (!maturityAdmission && !approvedDigest) {
+        if (!maturityAdmission && !approvedDigest && !dispatchedDigest) {
           return declared;
         }
         return {
           ...declared,
           ...(approvedDigest ? { approvedDigest } : {}),
           ...(maturityAdmission ? { maturityAdmission } : {}),
+          ...(dispatchedDigest ? { dispatchedDigest } : {}),
         };
       };
       let body: unknown;

@@ -8,6 +8,7 @@ import { type Container, isFileSourcedContainer } from '../model/container.js';
 import * as registry from '../registry/index.js';
 import * as storeContainer from '../store/container.js';
 import { clearNotificationSkip } from '../triggers/notification-skips.js';
+import { parseDispatchedDigest } from '../triggers/providers/docker/dispatched-digest.js';
 import { parseMaturityAdmission } from '../triggers/providers/docker/maturity-admission.js';
 import Trigger from '../triggers/providers/Trigger.js';
 import {
@@ -404,8 +405,15 @@ async function runLocalTrigger(
       const operationId = requestBody.operationId;
       // Only the agent route puts an admission on the response; a request body never does.
       const maturityAdmission = parseMaturityAdmission(res.locals?.maturityAdmission);
+      const dispatchedDigest = parseDispatchedDigest(res.locals?.dispatchedDigest);
       const accepted = await requestContainerUpdate(
-        maturityAdmission ? { ...containerToTrigger, maturityAdmission } : containerToTrigger,
+        maturityAdmission || dispatchedDigest
+          ? {
+              ...containerToTrigger,
+              ...(maturityAdmission ? { maturityAdmission } : {}),
+              ...(dispatchedDigest ? { dispatchedDigest } : {}),
+            }
+          : containerToTrigger,
         {
           trigger: triggerToRun as { type: string; trigger: typeof triggerToRun.trigger },
           ...(operationId !== undefined ? { operationId } : {}),
