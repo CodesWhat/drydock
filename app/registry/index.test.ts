@@ -48,6 +48,13 @@ vi.mock('../maturity/scheduler.js', () => ({
   shutdown: vi.fn(),
 }));
 
+// The real Docker watcher below fires the volume browser helper reaper at init(), which lists and
+// inspects the stubbed daemon's containers. The reaper has its own tests in volumes/helper.test.ts.
+vi.mock('../volumes/helper.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../volumes/helper.js')>()),
+  reapVolumeBrowserHelpers: vi.fn(async () => 0),
+}));
+
 vi.mock('../autoheal/executor.js', () => ({
   shutdown: vi.fn(),
 }));
