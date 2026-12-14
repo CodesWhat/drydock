@@ -3,6 +3,7 @@ import type { Container, ContainerImage } from '../../../model/container.js';
 import { isDockerHostSegment } from '../../../registries/registry-binding.js';
 import { parse as parseSemver, transform as transformTag } from '../../../tag/index.js';
 import type { TagPrecision } from '../../../tag/precision.js';
+import { LruCache } from '../../../util/lru-cache.js';
 import parse from '../../../util/parse-image-name.js';
 
 export interface ResolvedImgset {
@@ -620,14 +621,21 @@ export function shouldUpdateDisplayNameFromContainerName(
   );
 }
 
-const warnedLookupImageTags = new Set<string>();
+/**
+ * How many image and lookup value pairs the ignored-tag warning remembers. Label values come
+ * from containers and change as they are recreated, so the record is capped: past it, the
+ * least recently warned pair is forgotten and warns again if it comes back.
+ */
+export const WARNED_LOOKUP_IMAGE_TAGS_MAX_ENTRIES = 1000;
+
+const warnedLookupImageTags = new LruCache<string, true>(WARNED_LOOKUP_IMAGE_TAGS_MAX_ENTRIES);
 
 function warnLookupImageTagIgnored(imageName: string, lookupImage: string) {
   const warnKey = `${imageName}|${lookupImage}`;
-  if (warnedLookupImageTags.has(warnKey)) {
+  if (warnedLookupImageTags.get(warnKey)) {
     return;
   }
-  warnedLookupImageTags.add(warnKey);
+  warnedLookupImageTags.set(warnKey, true);
   log.warn(
     `The tag or digest in dd.registry.lookup.image "${lookupImage}" for image ${imageName} is ignored. Only the registry and image name are used.`,
   );

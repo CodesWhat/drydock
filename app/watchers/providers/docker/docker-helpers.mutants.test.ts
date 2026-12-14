@@ -19,6 +19,7 @@ import {
   getStillInWatchScopeContainerIds,
   normalizeConfigNumberValue,
   shouldUpdateDisplayNameFromContainerName,
+  WARNED_LOOKUP_IMAGE_TAGS_MAX_ENTRIES,
 } from './docker-helpers.js';
 
 function setNested(target: Record<string, unknown>, path: string, value: unknown) {
@@ -375,6 +376,22 @@ describe('docker-helpers mutation hardening', () => {
         getImageForRegistryLookup(image(`redis@${fakeDigest}`));
         expect(warnSpy).toHaveBeenCalledTimes(2);
         expect(warnSpy.mock.calls[0][0]).toContain('is ignored');
+        warnSpy.mockRestore();
+      });
+
+      test('the warned set is bounded and forgets the least recently warned value', () => {
+        const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+        const lookup = (n: number) => getImageForRegistryLookup(image(`redis:bound-${n}`));
+        for (let n = 0; n < WARNED_LOOKUP_IMAGE_TAGS_MAX_ENTRIES + 1; n += 1) {
+          lookup(n);
+        }
+        expect(warnSpy).toHaveBeenCalledTimes(WARNED_LOOKUP_IMAGE_TAGS_MAX_ENTRIES + 1);
+
+        // The newest value is still remembered, the oldest was dropped and warns again.
+        lookup(WARNED_LOOKUP_IMAGE_TAGS_MAX_ENTRIES);
+        expect(warnSpy).toHaveBeenCalledTimes(WARNED_LOOKUP_IMAGE_TAGS_MAX_ENTRIES + 1);
+        lookup(0);
+        expect(warnSpy).toHaveBeenCalledTimes(WARNED_LOOKUP_IMAGE_TAGS_MAX_ENTRIES + 2);
         warnSpy.mockRestore();
       });
 
