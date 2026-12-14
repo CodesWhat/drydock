@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { executeSelfUpdateTransition, findDockerSocketBind } from './SelfUpdateTransitionShared.js';
-import { runSelfUpdateController } from './self-update-controller.js';
+import {
+  executeSelfUpdateTransition,
+  findDockerSocketBind,
+  SELF_UPDATE_HELPER_MAX_RESTARTS,
+} from './SelfUpdateTransitionShared.js';
+import {
+  runSelfUpdateController,
+  runSelfUpdateControllerEntrypoint,
+} from './self-update-controller.js';
 
 /**
  * Self-update close-out matrix (roadmap 9.3).
@@ -107,7 +114,7 @@ function inspectSequence(states: unknown[]) {
   });
 }
 
-function mockDocker(oldContainer: unknown, newContainer: unknown) {
+function mockDocker(oldContainer: unknown, newContainer: unknown, helperContainer?: unknown) {
   const getContainer = vi.fn((id: string) => {
     if (id === 'old-container-id') {
       return oldContainer;
@@ -115,11 +122,23 @@ function mockDocker(oldContainer: unknown, newContainer: unknown) {
     if (id === 'new-container-id') {
       return newContainer;
     }
+    if (id === 'helper-container-name' && helperContainer) {
+      return helperContainer;
+    }
     throw new Error(`unexpected container id ${id}`);
   });
   mockDockerodeCtor.mockImplementation(function DockerodeMock() {
     return { getContainer };
   });
+  return getContainer;
+}
+
+function createHelperContainer(restartCount: number, overrides: Record<string, unknown> = {}) {
+  return {
+    inspect: vi.fn().mockResolvedValue({ RestartCount: restartCount }),
+    remove: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
+  };
 }
 
 function firstOrder(fn: ReturnType<typeof vi.fn>): number {
@@ -448,6 +467,441 @@ describe('self-update controller fails safe when the gate cannot pass', () => {
     expect(oldContainer.remove).not.toHaveBeenCalled();
     expect(oldContainer.exec).not.toHaveBeenCalled();
     expect(newContainer.exec).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Part D: the helper is killed after STOP_OLD (OOM, daemon restart, a crash or its hard
+ * deadline). Docker restarts it under its bounded on-failure policy, and the restarted run
+ * inspects what the dead one left behind. It restores the old container unless the new one
+ * is already running, in which case the health gate decides.
+ */
+describe('self-update helper restarted by Docker after dying past STOP_OLD', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    setControllerEnv({ DD_SELF_UPDATE_HELPER_NAME: 'helper-container-name' });
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockFinalizeSelfUpdateOperation.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    clearControllerEnv();
+    delete process.env.DD_SELF_UPDATE_HELPER_NAME;
+    vi.restoreAllMocks();
+  });
+
+  const notFound = (id: string) =>
+    Object.assign(new Error(`No such container: ${id}`), { statusCode: 404 });
+  const INTERRUPTED =
+    'Self-update helper was interrupted after the old container stopped and new container new-container-id is not running';
+
+  // The old container as the dead helper left it: stopped and still carrying the -old- name.
+  function createStoppedRenamedOld(overrides: Record<string, unknown> = {}) {
+    return createOldContainer({
+      inspect: vi.fn().mockResolvedValue({ State: { Running: false }, Name: '/drydock-old-1' }),
+      stop: vi.fn().mockRejectedValue({ statusCode: 304, message: 'container already stopped' }),
+      ...overrides,
+    });
+  }
+
+  function expectRestoredAndReported(
+    oldContainer: ReturnType<typeof createOldContainer>,
+    newContainer: ReturnType<typeof createNewContainer>,
+  ) {
+    expect(newContainer.remove).toHaveBeenCalledWith({ force: true });
+    expect(oldContainer.rename).toHaveBeenCalledWith({ name: 'drydock' });
+    expect(oldContainer.start).toHaveBeenCalledTimes(1);
+    expect(firstOrder(newContainer.remove)).toBeLessThan(firstOrder(oldContainer.start));
+    expect(oldContainer.remove).not.toHaveBeenCalled();
+    expect(newContainer.start).not.toHaveBeenCalled();
+    expect(newContainer.exec).not.toHaveBeenCalled();
+    expect(execEnv(oldContainer)).toEqual(
+      expect.arrayContaining([
+        'DD_SELF_UPDATE_OPERATION_ID=op-matrix',
+        'DD_SELF_UPDATE_STATUS=rolled-back',
+        'DD_SELF_UPDATE_PHASE=rolled-back',
+        `DD_SELF_UPDATE_LAST_ERROR=${INTERRUPTED}`,
+      ]),
+    );
+  }
+
+  test('restores and restarts the old container when the new container is missing', async () => {
+    const oldContainer = createStoppedRenamedOld();
+    const newContainer = createNewContainer({
+      inspect: vi.fn().mockRejectedValue(notFound('new-container-id')),
+      remove: vi.fn().mockRejectedValue(notFound('new-container-id')),
+    });
+    const helper = createHelperContainer(1);
+    mockDocker(oldContainer, newContainer, helper);
+
+    await expect(runSelfUpdateController()).rejects.toThrow(INTERRUPTED);
+
+    expectRestoredAndReported(oldContainer, newContainer);
+    // The update is settled, so the helper removes itself and Docker cannot restart it again.
+    expect(helper.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('removes a created but never started new container and restores the old one', async () => {
+    const oldContainer = createStoppedRenamedOld();
+    const newContainer = createNewContainer({
+      inspect: vi.fn().mockResolvedValue({ State: { Running: false } }),
+    });
+    const helper = createHelperContainer(2);
+    mockDocker(oldContainer, newContainer, helper);
+
+    await expect(runSelfUpdateController()).rejects.toThrow(INTERRUPTED);
+
+    expectRestoredAndReported(oldContainer, newContainer);
+    expect(helper.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('does not restore the old container when the new one is running and healthy', async () => {
+    const oldContainer = createStoppedRenamedOld();
+    const newContainer = createNewContainer({ inspect: inspectSequence([HEALTHY]) });
+    const helper = createHelperContainer(1);
+    mockDocker(oldContainer, newContainer, helper);
+
+    await runSelfUpdateController();
+
+    expect(oldContainer.start).not.toHaveBeenCalled();
+    expect(oldContainer.rename).not.toHaveBeenCalled();
+    expect(newContainer.remove).not.toHaveBeenCalled();
+    // The gate passed, so the old container is committed away and success is reported.
+    expect(oldContainer.remove).toHaveBeenCalledWith({ force: true });
+    expect(lastOrder(newContainer.inspect)).toBeLessThan(firstOrder(oldContainer.remove));
+    expect(execEnv(newContainer)).toEqual(
+      expect.arrayContaining(['DD_SELF_UPDATE_STATUS=succeeded', 'DD_SELF_UPDATE_PHASE=succeeded']),
+    );
+    expect(oldContainer.exec).not.toHaveBeenCalled();
+    expect(helper.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('still runs the health gate when the new container is running but not healthy yet', async () => {
+    const oldContainer = createStoppedRenamedOld();
+    const newContainer = createNewContainer({
+      inspect: inspectSequence([RUNNING, STARTING, UNHEALTHY]),
+    });
+    mockDocker(oldContainer, newContainer, createHelperContainer(1));
+
+    await expect(runSelfUpdateController()).rejects.toThrow(
+      'New container became unhealthy (new-container-id)',
+    );
+
+    // The gate, not the interruption, decides: an unhealthy new container is rolled back.
+    expect(oldContainer.remove).not.toHaveBeenCalled();
+    expect(oldContainer.start).toHaveBeenCalledTimes(1);
+  });
+
+  test('logs and finishes forward when the old container is already gone (404)', async () => {
+    const oldContainer = createOldContainer({
+      stop: vi.fn().mockRejectedValue(notFound('old-container-id')),
+      inspect: vi.fn().mockRejectedValue(notFound('old-container-id')),
+      remove: vi.fn().mockRejectedValue(notFound('old-container-id')),
+    });
+    const newContainer = createNewContainer({ inspect: inspectSequence([HEALTHY]) });
+    const helper = createHelperContainer(1);
+    mockDocker(oldContainer, newContainer, helper);
+
+    await runSelfUpdateController();
+
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('RESUME_OLD_MISSING'));
+    expect(oldContainer.start).not.toHaveBeenCalled();
+    expect(oldContainer.rename).not.toHaveBeenCalled();
+    expect(newContainer.remove).not.toHaveBeenCalled();
+    expect(execEnv(newContainer)).toEqual(
+      expect.arrayContaining(['DD_SELF_UPDATE_STATUS=succeeded']),
+    );
+    expect(helper.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('does not stop an old container an earlier run already restored', async () => {
+    const oldContainer = createOldContainer({
+      inspect: vi.fn().mockResolvedValue({ State: { Running: true }, Name: '/drydock' }),
+    });
+    const newContainer = createNewContainer({
+      inspect: vi.fn().mockRejectedValue(notFound('new-container-id')),
+    });
+    const helper = createHelperContainer(1);
+    mockDocker(oldContainer, newContainer, helper);
+
+    await runSelfUpdateController();
+
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining('RESUME_OLD_ALREADY_RESTORED'),
+    );
+    expect(oldContainer.stop).not.toHaveBeenCalled();
+    expect(oldContainer.start).not.toHaveBeenCalled();
+    expect(oldContainer.remove).not.toHaveBeenCalled();
+    expect(newContainer.start).not.toHaveBeenCalled();
+    expect(newContainer.remove).not.toHaveBeenCalled();
+    expect(mockFinalizeSelfUpdateOperation).not.toHaveBeenCalled();
+    expect(helper.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('carries on normally when the dead run never got to stop the old container', async () => {
+    // The recovery inspection sees it running under the -old- name, then the stop lands.
+    const oldContainer = createOldContainer({
+      inspect: inspectSequence([
+        { State: { Running: true }, Name: '/drydock-old-1' },
+        { State: { Running: false }, Name: '/drydock-old-1' },
+      ]),
+    });
+    const newContainer = createNewContainer({ inspect: inspectSequence([HEALTHY]) });
+    mockDocker(oldContainer, newContainer, createHelperContainer(1));
+
+    await runSelfUpdateController();
+
+    expect(oldContainer.stop).toHaveBeenCalledTimes(1);
+    expect(newContainer.start).toHaveBeenCalledTimes(1);
+    expect(oldContainer.remove).toHaveBeenCalledTimes(1);
+  });
+
+  test('a first run (no restarts) does not run the recovery inspection', async () => {
+    const oldContainer = createOldContainer();
+    const newContainer = createNewContainer({ inspect: inspectSequence([HEALTHY]) });
+    const helper = createHelperContainer(0);
+    mockDocker(oldContainer, newContainer, helper);
+
+    await runSelfUpdateController();
+
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('RESUME_AFTER_RESTART'));
+    expect(oldContainer.stop).toHaveBeenCalledTimes(1);
+    expect(helper.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('treats a helper inspect that reports no RestartCount as a first run', async () => {
+    const oldContainer = createOldContainer();
+    const newContainer = createNewContainer({ inspect: inspectSequence([HEALTHY]) });
+    mockDocker(
+      oldContainer,
+      newContainer,
+      createHelperContainer(0, { inspect: vi.fn().mockResolvedValue({}) }),
+    );
+
+    await runSelfUpdateController();
+
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('RESUME_AFTER_RESTART'));
+  });
+
+  test('falls back to a first run, logged, when the helper cannot inspect itself', async () => {
+    const oldContainer = createOldContainer();
+    const newContainer = createNewContainer({ inspect: inspectSequence([HEALTHY]) });
+    mockDocker(
+      oldContainer,
+      newContainer,
+      createHelperContainer(0, {
+        inspect: vi.fn().mockRejectedValue(new Error('daemon unavailable')),
+      }),
+    );
+
+    await runSelfUpdateController();
+
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining('RESUME_HELPER_INSPECT_FAILED - daemon unavailable'),
+    );
+    expect(oldContainer.stop).toHaveBeenCalledTimes(1);
+  });
+
+  test('never inspects itself when it carries no helper name (observer and legacy helpers)', async () => {
+    delete process.env.DD_SELF_UPDATE_HELPER_NAME;
+    const oldContainer = createOldContainer();
+    const newContainer = createNewContainer({ inspect: inspectSequence([HEALTHY]) });
+    const getContainer = mockDocker(oldContainer, newContainer);
+
+    await runSelfUpdateController();
+
+    expect(getContainer).not.toHaveBeenCalledWith('helper-container-name');
+  });
+
+  test('rolls back, and keeps the helper for another restart, when the old container cannot be inspected', async () => {
+    const oldContainer = createOldContainer({
+      inspect: vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error('daemon busy'), { statusCode: 500 })),
+      rename: vi.fn().mockRejectedValue(new Error('rename failed')),
+      start: vi.fn().mockRejectedValue(new Error('restart failed')),
+    });
+    const newContainer = createNewContainer();
+    const helper = createHelperContainer(1);
+    mockDocker(oldContainer, newContainer, helper);
+
+    await expect(runSelfUpdateController()).rejects.toThrow('daemon busy');
+
+    // The rollback could not restore the old container, so this is not a settled outcome:
+    // the helper stays and exits non-zero, and Docker restarts it until the retry bound.
+    expect(helper.remove).not.toHaveBeenCalled();
+  });
+
+  test('rolls back when the new container cannot be inspected for a reason other than 404', async () => {
+    const oldContainer = createStoppedRenamedOld();
+    const newContainer = createNewContainer({
+      inspect: vi.fn().mockRejectedValue(new Error('inspect exploded')),
+    });
+    const helper = createHelperContainer(1);
+    mockDocker(oldContainer, newContainer, helper);
+
+    await expect(runSelfUpdateController()).rejects.toThrow('inspect exploded');
+
+    expect(oldContainer.rename).toHaveBeenCalledWith({ name: 'drydock' });
+    expect(oldContainer.start).toHaveBeenCalledTimes(1);
+  });
+
+  test('keeps the helper (no self-removal) while the old container is not restored', async () => {
+    const oldContainer = createStoppedRenamedOld({
+      rename: vi.fn().mockRejectedValue(new Error('rename failed')),
+      start: vi.fn().mockRejectedValue(new Error('restart failed')),
+    });
+    const newContainer = createNewContainer({
+      inspect: vi.fn().mockResolvedValue({ State: { Running: false } }),
+    });
+    const helper = createHelperContainer(1);
+    mockDocker(oldContainer, newContainer, helper);
+
+    await expect(runSelfUpdateController()).rejects.toThrow(INTERRUPTED);
+
+    expect(oldContainer.exec).not.toHaveBeenCalled();
+    expect(helper.remove).not.toHaveBeenCalled();
+  });
+
+  test('a failed self-removal is logged and never fails the settled run', async () => {
+    const oldContainer = createOldContainer();
+    const newContainer = createNewContainer({ inspect: inspectSequence([HEALTHY]) });
+    const helper = createHelperContainer(0, {
+      remove: vi.fn().mockRejectedValue(new Error('removal in progress')),
+    });
+    mockDocker(oldContainer, newContainer, helper);
+
+    await runSelfUpdateController();
+
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining('REMOVE_HELPER_FAILED - removal in progress'),
+    );
+  });
+});
+
+describe('self-update helper hard deadline when Docker supervises the helper', () => {
+  afterEach(() => {
+    clearControllerEnv();
+    delete process.env.DD_SELF_UPDATE_HELPER_NAME;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  test('a target-callback helper stalled in Docker is terminated so Docker restarts it', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    setControllerEnv({
+      DD_SELF_UPDATE_HELPER_NAME: 'helper-container-name',
+      DD_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS: '25',
+    });
+    let finishRunner: () => void = () => {};
+    const runner = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRunner = resolve;
+        }),
+    );
+    const terminate = vi.fn(() => undefined as never);
+
+    const entrypoint = runSelfUpdateControllerEntrypoint(runner, terminate);
+    await vi.advanceTimersByTimeAsync(25);
+
+    expect(terminate).toHaveBeenCalledWith(1);
+    expect(console.error).toHaveBeenCalledWith(
+      '[self-update] helper hard deadline reached after 25ms',
+    );
+    finishRunner();
+    await entrypoint;
+  });
+});
+
+describe('self-update transition spawns a restart-supervised helper', () => {
+  const log = () => ({ info: vi.fn(), warn: vi.fn() });
+  const container = { name: 'drydock', image: { tag: { value: '1.0.0' } } } as any;
+
+  function createContext(helperContainer: Record<string, unknown>) {
+    const newContainer = {
+      inspect: vi.fn().mockResolvedValue({ Id: 'new-container-id' }),
+      remove: vi.fn().mockResolvedValue(undefined),
+    };
+    return {
+      dockerApi: { createContainer: vi.fn().mockResolvedValue(helperContainer) },
+      auth: undefined,
+      newImage: 'ghcr.io/acme/drydock:2.0.0',
+      currentContainer: { rename: vi.fn().mockResolvedValue(undefined) },
+      currentContainerSpec: {
+        Name: '/drydock',
+        Id: 'old-container-id',
+        HostConfig: { Binds: ['/var/run/docker.sock:/var/run/docker.sock'] },
+      },
+      newContainer,
+    } as any;
+  }
+
+  function createDependencies(context: any) {
+    return {
+      getConfiguration: () => ({ dryrun: false }),
+      findDockerSocketBind,
+      insertContainerImageBackup: vi.fn(),
+      pullImage: vi.fn().mockResolvedValue(undefined),
+      getCloneRuntimeConfigOptions: vi.fn().mockResolvedValue({}),
+      cloneContainer: vi.fn(() => ({ cloned: true })),
+      createContainer: vi.fn().mockResolvedValue(context.newContainer),
+      createOperationId: vi.fn(() => 'op-matrix'),
+      resolveFinalizeUrl: vi.fn(() => 'http://127.0.0.1:3000/api/v1/internal/self-update/finalize'),
+      resolveFinalizeSecret: vi.fn(() => 'finalize-secret-for-tests'),
+      helperExitCheckDelayMs: 0,
+    } as any;
+  }
+
+  test('creates the helper with a bounded on-failure restart policy and no AutoRemove', async () => {
+    const context = createContext({ start: vi.fn().mockResolvedValue(undefined) });
+
+    await executeSelfUpdateTransition(createDependencies(context), context, container, log());
+
+    const [created] = context.dockerApi.createContainer.mock.calls[0];
+    // Docker rejects AutoRemove together with a restart policy, so only the policy is set.
+    expect(created.HostConfig.AutoRemove).toBeUndefined();
+    expect(created.HostConfig.RestartPolicy).toEqual({
+      Name: 'on-failure',
+      MaximumRetryCount: SELF_UPDATE_HELPER_MAX_RESTARTS,
+    });
+    expect(SELF_UPDATE_HELPER_MAX_RESTARTS).toBeGreaterThan(0);
+    expect(SELF_UPDATE_HELPER_MAX_RESTARTS).toBeLessThanOrEqual(5);
+    // The helper gets its own name so it can inspect and remove itself.
+    expect(created.Env).toContain(`DD_SELF_UPDATE_HELPER_NAME=${created.name}`);
+  });
+
+  test('removes the dead helper when it exits early so Docker stops restarting it', async () => {
+    const helper = {
+      start: vi.fn().mockResolvedValue(undefined),
+      inspect: vi.fn().mockResolvedValue({ State: { Running: false, ExitCode: 1 } }),
+      remove: vi.fn().mockResolvedValue(undefined),
+    };
+    const context = createContext(helper);
+
+    await expect(
+      executeSelfUpdateTransition(createDependencies(context), context, container, log()),
+    ).rejects.toThrow('Self-update helper container exited with code 1');
+
+    expect(helper.remove).toHaveBeenCalledWith({ force: true });
+    expect(context.currentContainer.rename).toHaveBeenLastCalledWith({ name: 'drydock' });
+  });
+
+  test('still rolls back when removing the dead helper fails', async () => {
+    const helper = {
+      start: vi.fn().mockResolvedValue(undefined),
+      inspect: vi.fn().mockResolvedValue({ State: { Running: false, ExitCode: 1 } }),
+      remove: vi.fn().mockRejectedValue(new Error('removal in progress')),
+    };
+    const context = createContext(helper);
+
+    await expect(
+      executeSelfUpdateTransition(createDependencies(context), context, container, log()),
+    ).rejects.toThrow('Self-update helper container exited with code 1');
+
+    expect(context.currentContainer.rename).toHaveBeenLastCalledWith({ name: 'drydock' });
   });
 });
 
