@@ -76,7 +76,7 @@ jobs:
     needs: [resolve]
     permissions:
       contents: read
-    uses: ./.github/workflows/load-test.yml
+    uses: ./.github/workflows/load-test.yml  # zizmor: ignore[self-repository] -- actionlint rejects the $/ form
     with:
       ref: ${{ needs.resolve.outputs.ref }}
       profile: ci
@@ -86,7 +86,7 @@ jobs:
     needs: [resolve]
     permissions:
       contents: read
-    uses: ./.github/workflows/load-test.yml
+    uses: ./.github/workflows/load-test.yml  # zizmor: ignore[self-repository] -- actionlint rejects the $/ form
     with:
       ref: ${{ needs.resolve.outputs.ref }}
       profile: behavior

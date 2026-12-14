@@ -2314,7 +2314,7 @@ jobs:
     needs: [build]
     permissions:
       contents: read
-    uses: ./.github/workflows/load-test.yml
+    uses: ./.github/workflows/load-test.yml  # zizmor: ignore[self-repository] -- actionlint rejects the $/ form
     with:
       profile: ci
 
@@ -2324,7 +2324,7 @@ jobs:
     needs: [build]
     permissions:
       contents: read
-    uses: ./.github/workflows/load-test.yml
+    uses: ./.github/workflows/load-test.yml  # zizmor: ignore[self-repository] -- actionlint rejects the $/ form
     with:
       profile: behavior
 
