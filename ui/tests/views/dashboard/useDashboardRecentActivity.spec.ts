@@ -1,5 +1,7 @@
 import { flushPromises } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import { effectScope, nextTick, ref } from 'vue';
+import { useEventStreamStore } from '@/stores/eventStream';
 import {
   DASHBOARD_ACTIVITY_LIMIT,
   useDashboardRecentActivity,
@@ -30,6 +32,7 @@ describe('useDashboardRecentActivity', () => {
   let visibility: DocumentVisibilityState = 'visible';
 
   beforeEach(() => {
+    setActivePinia(createPinia());
     vi.useFakeTimers();
     vi.resetAllMocks();
     visibility = 'visible';
@@ -68,7 +71,7 @@ describe('useDashboardRecentActivity', () => {
     await nextTick();
     mocks.getAuditLog.mockClear();
     await vi.advanceTimersByTimeAsync(120_000);
-    globalThis.dispatchEvent(new Event('dd:sse-update-applied'));
+    useEventStreamStore().publish('update-applied');
     await vi.advanceTimersByTimeAsync(2_000);
     expect(mocks.getAuditLog).not.toHaveBeenCalled();
     scope.stop();
@@ -138,7 +141,7 @@ describe('useDashboardRecentActivity', () => {
     await flushPromises();
     mocks.getAuditLog.mockClear();
 
-    globalThis.dispatchEvent(new Event('dd:sse-update-applied'));
+    useEventStreamStore().publish('update-applied');
     globalThis.dispatchEvent(new Event('dd:sse-container-added'));
     await vi.advanceTimersByTimeAsync(1_000);
     expect(mocks.getAuditLog).toHaveBeenCalledTimes(1);
@@ -148,6 +151,20 @@ describe('useDashboardRecentActivity', () => {
     expect(mocks.getAuditLog).toHaveBeenCalledTimes(1);
     scope.stop();
   });
+
+  it.each(['update-applied', 'update-failed', 'batch-update-completed'] as const)(
+    'refreshes on the %s stream event',
+    async (event) => {
+      const { scope } = setup();
+      await flushPromises();
+      mocks.getAuditLog.mockClear();
+
+      useEventStreamStore().publish(event);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(mocks.getAuditLog).toHaveBeenCalledTimes(1);
+      scope.stop();
+    },
+  );
 
   it('skips event and interval refreshes while the tab is hidden', async () => {
     const { scope } = setup();
@@ -168,6 +185,9 @@ describe('useDashboardRecentActivity', () => {
     mocks.getAuditLog.mockClear();
 
     globalThis.dispatchEvent(new Event('dd:sse-resync-required'));
+    for (const event of ['update-applied', 'update-failed', 'batch-update-completed'] as const) {
+      useEventStreamStore().publish(event);
+    }
     await vi.advanceTimersByTimeAsync(120_000);
     expect(mocks.getAuditLog).not.toHaveBeenCalled();
   });
@@ -182,7 +202,7 @@ describe('useDashboardRecentActivity', () => {
     await nextTick();
     await flushPromises();
     mocks.getAuditLog.mockClear();
-    globalThis.dispatchEvent(new Event('dd:sse-update-failed'));
+    useEventStreamStore().publish('update-failed');
     await vi.advanceTimersByTimeAsync(1_000);
     expect(mocks.getAuditLog).toHaveBeenCalledTimes(1);
     scope.stop();

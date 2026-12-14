@@ -1,5 +1,6 @@
 import { flushPromises } from '@vue/test-utils';
 import { computed, defineComponent, ref } from 'vue';
+import { useEventStreamStore } from '@/stores/eventStream';
 import type { Container, ContainerUpdateOperation } from '@/types/container';
 import ContainersView from '@/views/ContainersView.vue';
 import { useContainerSsePatchPipeline } from '@/views/containers/useContainerSsePatchPipeline';
@@ -842,7 +843,7 @@ describe('ContainersView — applyContainerPatch', () => {
       const vm = wrapper.vm as any;
       mockGetAllContainers.mockClear();
 
-      globalThis.dispatchEvent(new CustomEvent('dd:sse-update-operation-changed'));
+      useEventStreamStore().publish('update-operation-changed');
       await flushPromises();
 
       expect(vm.containers).toHaveLength(1);
@@ -858,17 +859,13 @@ describe('ContainersView — applyContainerPatch', () => {
       );
       const vm = wrapper.vm as any;
 
-      globalThis.dispatchEvent(
-        new CustomEvent('dd:sse-update-operation-changed', {
-          detail: {
-            operationId: 'op-missing-row',
-            containerId: 'missing-container',
-            status: 'failed',
-            phase: 'failed',
-            lastError: 'container disappeared',
-          },
-        }),
-      );
+      useEventStreamStore().publish('update-operation-changed', {
+        operationId: 'op-missing-row',
+        containerId: 'missing-container',
+        status: 'failed',
+        phase: 'failed',
+        lastError: 'container disappeared',
+      });
       await flushPromises();
 
       expect(vm.containers).toHaveLength(1);
@@ -884,16 +881,12 @@ describe('ContainersView — applyContainerPatch', () => {
       const { useOperationDisplayHold } = await import('@/composables/useOperationDisplayHold');
       const { heldOperations, clearAllOperationDisplayHolds } = useOperationDisplayHold();
 
-      globalThis.dispatchEvent(
-        new CustomEvent('dd:sse-update-operation-changed', {
-          detail: {
-            operationId: 'op-new-id-target',
-            newContainerId: 'c1',
-            status: 'in-progress',
-            phase: 'pulling',
-          },
-        }),
-      );
+      useEventStreamStore().publish('update-operation-changed', {
+        operationId: 'op-new-id-target',
+        newContainerId: 'c1',
+        status: 'in-progress',
+        phase: 'pulling',
+      });
       await flushPromises();
 
       expect(heldOperations.value.get('op-new-id-target')?.operation).toMatchObject({

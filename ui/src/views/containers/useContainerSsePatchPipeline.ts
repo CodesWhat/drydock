@@ -6,6 +6,7 @@ import {
   parseUpdateLifecycleSsePayload,
   parseUpdateOperationSsePayload,
 } from '../../composables/useOperationDisplayHold';
+import { useEventStreamStore } from '../../stores/eventStream';
 import { useOperationStore } from '../../stores/operations';
 import type { Container } from '../../types/container';
 import { OPERATOR_CANCELLED_ROLLBACK_REASON } from '../../types/update-operation';
@@ -50,6 +51,7 @@ interface UseContainerSsePatchPipelineInput {
 export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipelineInput) {
   const { t } = useI18n();
   const operationStore = useOperationStore();
+  const eventStream = useEventStreamStore();
 
   const containerIndexById = new Map<string, number>();
   const containerIdByIndex = new Map<number, string>();
@@ -327,46 +329,35 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     });
   }
 
-  function applyOperationPatch(event: Event) {
-    const parsed = parseUpdateOperationSsePayload((event as CustomEvent)?.detail);
+  function applyOperationPatch(payload: unknown) {
+    const parsed = parseUpdateOperationSsePayload(payload);
     if (!parsed) {
       return;
     }
     applyParsedOperationPatch(parsed);
   }
 
-  function handleSseUpdateApplied(event: Event) {
-    const detail = (event as CustomEvent)?.detail as Record<string, unknown> | undefined;
-    if (!detail) {
-      return;
-    }
-    const parsed = parseUpdateLifecycleSsePayload(detail, 'succeeded');
+  function handleSseUpdateApplied(payload: unknown) {
+    const parsed = parseUpdateLifecycleSsePayload(payload, 'succeeded');
     if (!parsed) {
       return;
     }
     applyParsedOperationPatch(parsed);
   }
 
-  function handleSseUpdateFailed(event: Event) {
-    const detail = (event as CustomEvent)?.detail as Record<string, unknown> | undefined;
-    if (!detail) {
-      return;
-    }
-    const parsed = parseUpdateLifecycleSsePayload(detail, 'failed');
+  function handleSseUpdateFailed(payload: unknown) {
+    const parsed = parseUpdateLifecycleSsePayload(payload, 'failed');
     if (!parsed) {
       return;
     }
     applyParsedOperationPatch(parsed);
   }
+
+  let unsubscribeEventStream: Array<() => void> = [];
 
   const sseScanCompletedListener = handleSseScanCompleted as EventListener;
-  const sseUpdateAppliedListener = handleSseUpdateApplied as EventListener;
-  const sseUpdateFailedListener = handleSseUpdateFailed as EventListener;
   const sseConnectedListener = handleSseContainerChanged as EventListener;
   const sseResyncRequiredListener = handleSseContainerChanged as EventListener;
-  const sseUpdateOperationChangedListener = ((event: Event) => {
-    applyOperationPatch(event);
-  }) as EventListener;
   const sseContainerAddedListener = ((event: Event) => {
     applyContainerPatch(event, 'added');
   }) as EventListener;
@@ -382,14 +373,15 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     globalThis.addEventListener('dd:sse-container-added', sseContainerAddedListener);
     globalThis.addEventListener('dd:sse-container-updated', sseContainerUpdatedListener);
     globalThis.addEventListener('dd:sse-container-removed', sseContainerRemovedListener);
-    globalThis.addEventListener(
-      'dd:sse-update-operation-changed',
-      sseUpdateOperationChangedListener,
-    );
     globalThis.addEventListener('dd:sse-connected', sseConnectedListener);
     globalThis.addEventListener('dd:sse-resync-required', sseResyncRequiredListener);
-    globalThis.addEventListener('dd:sse-update-applied', sseUpdateAppliedListener);
-    globalThis.addEventListener('dd:sse-update-failed', sseUpdateFailedListener);
+    // The operations store applies these events after this subscriber, so
+    // resolvePreviousOperation still sees the operation as it was before the event.
+    unsubscribeEventStream = [
+      eventStream.subscribe('update-operation-changed', applyOperationPatch),
+      eventStream.subscribe('update-applied', handleSseUpdateApplied),
+      eventStream.subscribe('update-failed', handleSseUpdateFailed),
+    ];
   });
 
   onUnmounted(() => {
@@ -397,14 +389,12 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     globalThis.removeEventListener('dd:sse-container-added', sseContainerAddedListener);
     globalThis.removeEventListener('dd:sse-container-updated', sseContainerUpdatedListener);
     globalThis.removeEventListener('dd:sse-container-removed', sseContainerRemovedListener);
-    globalThis.removeEventListener(
-      'dd:sse-update-operation-changed',
-      sseUpdateOperationChangedListener,
-    );
     globalThis.removeEventListener('dd:sse-connected', sseConnectedListener);
     globalThis.removeEventListener('dd:sse-resync-required', sseResyncRequiredListener);
-    globalThis.removeEventListener('dd:sse-update-applied', sseUpdateAppliedListener);
-    globalThis.removeEventListener('dd:sse-update-failed', sseUpdateFailedListener);
+    for (const unsubscribe of unsubscribeEventStream) {
+      unsubscribe();
+    }
+    unsubscribeEventStream = [];
   });
 
   return {

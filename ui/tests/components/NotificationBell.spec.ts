@@ -531,7 +531,7 @@ describe('NotificationBell', () => {
   });
 
   describe('lifecycle event subscriptions', () => {
-    it('triggers debounced fetchEntries on dd:sse-update-operation-changed', async () => {
+    it('triggers debounced fetchEntries on update-operation-changed', async () => {
       vi.useFakeTimers();
       try {
         factory();
@@ -550,7 +550,7 @@ describe('NotificationBell', () => {
       }
     });
 
-    it('triggers debounced fetchEntries on dd:sse-update-applied', async () => {
+    it('triggers debounced fetchEntries on update-applied', async () => {
       vi.useFakeTimers();
       try {
         factory();
@@ -590,7 +590,7 @@ describe('NotificationBell', () => {
       }
     });
 
-    it('removes dd:sse-update-operation-changed listener on unmount', async () => {
+    it('removes update-operation-changed listener on unmount', async () => {
       vi.useFakeTimers();
       try {
         const wrapper = factory();
@@ -608,7 +608,7 @@ describe('NotificationBell', () => {
       }
     });
 
-    it('removes dd:sse-update-applied listener on unmount', async () => {
+    it('removes update-applied listener on unmount', async () => {
       vi.useFakeTimers();
       try {
         const wrapper = factory();

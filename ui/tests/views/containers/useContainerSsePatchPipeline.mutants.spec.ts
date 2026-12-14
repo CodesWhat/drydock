@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { defineComponent, ref } from 'vue';
 import { i18n } from '@/boot/i18n';
 import { useOperationDisplayHold } from '@/composables/useOperationDisplayHold';
+import { type SseBusEvent, useEventStreamStore } from '@/stores/eventStream';
 import { useOperationStore } from '@/stores/operations';
 import type { Container, ContainerUpdateOperation } from '@/types/container';
 import { useContainerSsePatchPipeline } from '@/views/containers/useContainerSsePatchPipeline';
@@ -95,6 +96,10 @@ function mountPipeline(
     schedulePostTerminalReload,
     refreshServerNames,
   };
+}
+
+function publishSse(event: SseBusEvent, payload?: unknown) {
+  useEventStreamStore().publish(event, payload);
 }
 
 function detailEvent(detail: unknown) {
@@ -340,12 +345,12 @@ describe('useContainerSsePatchPipeline mutation pins', () => {
 
   describe('operation events', () => {
     function failedOperation(target: Record<string, unknown>) {
-      return detailEvent({
+      return {
         operationId: 'op-1',
         status: 'failed',
         lastError: 'boom happened',
         ...target,
-      }) as Event;
+      };
     }
 
     const failedRows = (rows: Container[]) =>
@@ -418,9 +423,11 @@ describe('useContainerSsePatchPipeline mutation pins', () => {
       vi.spyOn(store, 'getOperationForContainer').mockReturnValue(stored);
       const { pipeline } = mountTracked();
 
-      pipeline.applyOperationPatch(
-        detailEvent({ operationId: 'op-1', status: 'in-progress', containerId: 'c1' }) as Event,
-      );
+      pipeline.applyOperationPatch({
+        operationId: 'op-1',
+        status: 'in-progress',
+        containerId: 'c1',
+      });
 
       expect(
         useOperationDisplayHold().getDisplayUpdateOperation({ id: 'c1', name: 'one' }),
@@ -432,11 +439,11 @@ describe('useContainerSsePatchPipeline mutation pins', () => {
       });
     });
 
-    it('ignores an operation event without a detail payload', () => {
+    it('ignores an operation event without a payload', () => {
       const { pipeline, schedulePostTerminalReload } = mountTracked();
 
-      expect(() => pipeline.applyOperationPatch(undefined as never)).not.toThrow();
-      expect(() => pipeline.applyOperationPatch(detailEvent(undefined) as Event)).not.toThrow();
+      expect(() => pipeline.applyOperationPatch(undefined)).not.toThrow();
+      expect(() => pipeline.applyOperationPatch(null)).not.toThrow();
       expect(schedulePostTerminalReload).not.toHaveBeenCalled();
     });
   });
@@ -449,9 +456,7 @@ describe('useContainerSsePatchPipeline mutation pins', () => {
       vi.setSystemTime(new Date('2026-05-02T12:00:00.000Z'));
       const { pipeline, containers } = mountTracked();
 
-      pipeline.applyOperationPatch(
-        detailEvent({ operationId: 'op-1', status: 'failed', containerId: 'c1' }) as Event,
-      );
+      pipeline.applyOperationPatch({ operationId: 'op-1', status: 'failed', containerId: 'c1' });
 
       expect(containers.value[0]?.lastUpdateFailureReason).toBe(generic());
       expect(containers.value[0]?.lastUpdateFailureAt).toBe(Date.now());
@@ -460,11 +465,7 @@ describe('useContainerSsePatchPipeline mutation pins', () => {
     it('stamps the generic failure text for a lifecycle failure with no error', () => {
       const { containers } = mountTracked();
 
-      globalThis.dispatchEvent(
-        new CustomEvent('dd:sse-update-failed', {
-          detail: { operationId: 'op-1', containerId: 'c1' },
-        }),
-      );
+      publishSse('update-failed', { operationId: 'op-1', containerId: 'c1' });
 
       expect(containers.value[0]?.lastUpdateFailureReason).toBe(generic());
     });
@@ -472,37 +473,31 @@ describe('useContainerSsePatchPipeline mutation pins', () => {
     it('records a rollback but not an operator cancellation', () => {
       const { pipeline, containers } = mountTracked();
 
-      pipeline.applyOperationPatch(
-        detailEvent({
-          operationId: 'op-1',
-          status: 'rolled-back',
-          containerId: 'c1',
-          rollbackReason: 'cancelled',
-        }) as Event,
-      );
+      pipeline.applyOperationPatch({
+        operationId: 'op-1',
+        status: 'rolled-back',
+        containerId: 'c1',
+        rollbackReason: 'cancelled',
+      });
       expect(containers.value[0]?.lastUpdateFailureReason).toBeUndefined();
 
       containers.value[2]!.lastUpdateFailureReason = 'earlier failure';
       containers.value[2]!.lastUpdateFailureAt = 123;
-      pipeline.applyOperationPatch(
-        detailEvent({
-          operationId: 'op-2',
-          status: 'rolled-back',
-          containerId: 'c3',
-          rollbackReason: 'cancelled',
-        }) as Event,
-      );
+      pipeline.applyOperationPatch({
+        operationId: 'op-2',
+        status: 'rolled-back',
+        containerId: 'c3',
+        rollbackReason: 'cancelled',
+      });
       expect(containers.value[2]?.lastUpdateFailureReason).toBe('earlier failure');
       expect(containers.value[2]?.lastUpdateFailureAt).toBe(123);
 
-      pipeline.applyOperationPatch(
-        detailEvent({
-          operationId: 'op-3',
-          status: 'rolled-back',
-          containerId: 'c2',
-          rollbackReason: 'health-gate-failed',
-        }) as Event,
-      );
+      pipeline.applyOperationPatch({
+        operationId: 'op-3',
+        status: 'rolled-back',
+        containerId: 'c2',
+        rollbackReason: 'health-gate-failed',
+      });
       expect(containers.value[1]?.lastUpdateFailureReason).toBeDefined();
     });
 
@@ -513,23 +508,17 @@ describe('useContainerSsePatchPipeline mutation pins', () => {
         row.lastUpdateFailureAt = 123;
       }
 
-      pipeline.applyOperationPatch(
-        detailEvent({ operationId: 'op-1', status: 'expired', containerId: 'c1' }) as Event,
-      );
-      pipeline.applyOperationPatch(
-        detailEvent({
-          operationId: 'op-2',
-          status: 'skipped-dependency',
-          containerId: 'c2',
-        }) as Event,
-      );
+      pipeline.applyOperationPatch({ operationId: 'op-1', status: 'expired', containerId: 'c1' });
+      pipeline.applyOperationPatch({
+        operationId: 'op-2',
+        status: 'skipped-dependency',
+        containerId: 'c2',
+      });
       expect(containers.value[0]?.lastUpdateFailureReason).toBe('earlier failure');
       expect(containers.value[1]?.lastUpdateFailureReason).toBe('earlier failure');
       expect(containers.value[1]?.lastUpdateFailureAt).toBe(123);
 
-      pipeline.applyOperationPatch(
-        detailEvent({ operationId: 'op-3', status: 'succeeded', containerId: 'c3' }) as Event,
-      );
+      pipeline.applyOperationPatch({ operationId: 'op-3', status: 'succeeded', containerId: 'c3' });
       expect(containers.value[2]?.lastUpdateFailureReason).toBeUndefined();
       expect(containers.value[2]?.lastUpdateFailureAt).toBeUndefined();
     });
@@ -583,9 +572,9 @@ describe('useContainerSsePatchPipeline mutation pins', () => {
       dispatch('dd:sse-container-added', { id: 'late', name: 'late' });
       dispatch('dd:sse-container-updated', { id: 'late-2', name: 'late-2' });
       dispatch('dd:sse-container-removed', { id: 'c1', name: 'one' });
-      dispatch('dd:sse-update-operation-changed', { operationId: 'op-1', status: 'failed' });
-      dispatch('dd:sse-update-applied', { operationId: 'op-2', containerId: 'c1' });
-      dispatch('dd:sse-update-failed', { operationId: 'op-3', containerId: 'c1' });
+      publishSse('update-operation-changed', { operationId: 'op-1', status: 'failed' });
+      publishSse('update-applied', { operationId: 'op-2', containerId: 'c1' });
+      publishSse('update-failed', { operationId: 'op-3', containerId: 'c1' });
       await flushPromises();
 
       expect(ids(view.containers.value)).toEqual(rowsBefore);

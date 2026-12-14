@@ -13,6 +13,8 @@ import {
 import { resetDependencyGraphState, useDependencyGraph } from '@/composables/useDependencyGraph';
 import { useToast } from '@/composables/useToast';
 import { useUpdateBatches } from '@/composables/useUpdateBatches';
+import { useEventStreamStore } from '@/stores/eventStream';
+import { useOperationStore } from '@/stores/operations';
 import type { Container, DependencyGraph } from '@/types/container';
 import {
   expectContainerQuickLinks,
@@ -2709,22 +2711,18 @@ describe('ContainersGroupedViews', () => {
     expect(wrapper.text()).toContain('Updating stack · 0 of 2 done');
 
     // First terminal event
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-applied', { detail: { containerId: 'c-1' } }),
-    );
+    useEventStreamStore().publish('update-applied', { containerId: 'c-1' });
     await nextTick();
     expect(wrapper.text()).toContain('Updating stack · 1 of 2 done');
 
     // Second terminal event
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-applied', { detail: { containerId: 'c-2' } }),
-    );
+    useEventStreamStore().publish('update-applied', { containerId: 'c-2' });
     await nextTick();
     expect(wrapper.text()).toContain('Updating stack · 2 of 2 done');
     wrapper.unmount();
   });
 
-  it('increments failed count on dd:sse-update-failed', async () => {
+  it('increments failed count on update-failed', async () => {
     const c1 = makeContainer({ id: 'c-1', name: 'alpha', newTag: '2.0.0', updateKind: 'major' });
     const c2 = makeContainer({ id: 'c-2', name: 'beta', newTag: '2.0.0', updateKind: 'major' });
 
@@ -2747,15 +2745,114 @@ describe('ContainersGroupedViews', () => {
 
     const wrapper = mountSubject();
 
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-failed', { detail: { containerId: 'c-1' } }),
-    );
+    useEventStreamStore().publish('update-failed', { containerId: 'c-1' });
     await nextTick();
     wrapper.unmount();
 
     const batch = useUpdateBatches().getBatch('stack-a');
     expect(batch?.failedCount).toBe(1);
     expect(batch?.succeededCount).toBe(0);
+  });
+
+  it('counts each container once when batch-update-completed arrives between the per-container events', async () => {
+    const c1 = makeContainer({ id: 'c-1', name: 'alpha', newTag: '2.0.0', updateKind: 'major' });
+    const c2 = makeContainer({ id: 'c-2', name: 'beta', newTag: '2.0.0', updateKind: 'major' });
+
+    const { context, refs } = makeContext();
+    refs.groupByStack.value = true;
+    refs.filteredContainers.value = [c1, c2];
+    refs.displayContainers.value = [c1, c2];
+    refs.renderGroups.value = [
+      {
+        key: 'stack-a',
+        name: 'stack-a',
+        containers: [c1, c2],
+        containerCount: 2,
+        updatesAvailable: 2,
+        updatableCount: 2,
+      },
+    ];
+    useUpdateBatches().captureBatch('stack-a', 2);
+    mocked.context = context;
+
+    // The real operations store applies batch-update-completed (batch summary
+    // plus per-item operations); the counters must not move because of it.
+    const operations = useOperationStore();
+    operations.start();
+    const wrapper = mountSubject();
+    try {
+      useEventStreamStore().publish('update-applied', { containerId: 'c-1', operationId: 'op-1' });
+      await nextTick();
+      expect(useUpdateBatches().getBatch('stack-a')).toMatchObject({
+        succeededCount: 1,
+        failedCount: 0,
+      });
+
+      useEventStreamStore().publish('batch-update-completed', {
+        batchId: 'batch-1',
+        total: 2,
+        succeeded: 1,
+        failed: 1,
+        durationMs: 1000,
+        items: [
+          {
+            operationId: 'op-1',
+            containerId: 'c-1',
+            containerName: 'alpha',
+            status: 'succeeded',
+          },
+          { operationId: 'op-2', containerId: 'c-2', containerName: 'beta', status: 'failed' },
+        ],
+        timestamp: '2026-12-14T12:00:00.000Z',
+      });
+      await nextTick();
+      expect(operations.batchSummaries['batch-1']).toMatchObject({ succeeded: 1, failed: 1 });
+      expect(useUpdateBatches().getBatch('stack-a')).toMatchObject({
+        succeededCount: 1,
+        failedCount: 0,
+      });
+
+      useEventStreamStore().publish('update-failed', { containerId: 'c-2', operationId: 'op-2' });
+      await nextTick();
+      expect(useUpdateBatches().getBatch('stack-a')).toMatchObject({
+        succeededCount: 1,
+        failedCount: 1,
+      });
+    } finally {
+      wrapper.unmount();
+      operations.stop();
+    }
+  });
+
+  it('stops ticking the counters once unmounted', async () => {
+    const c1 = makeContainer({ id: 'c-1', name: 'alpha', newTag: '2.0.0', updateKind: 'major' });
+
+    const { context, refs } = makeContext();
+    refs.groupByStack.value = true;
+    refs.filteredContainers.value = [c1];
+    refs.displayContainers.value = [c1];
+    refs.renderGroups.value = [
+      {
+        key: 'stack-a',
+        name: 'stack-a',
+        containers: [c1],
+        containerCount: 1,
+        updatesAvailable: 1,
+        updatableCount: 1,
+      },
+    ];
+    useUpdateBatches().captureBatch('stack-a', 2);
+    mocked.context = context;
+
+    const wrapper = mountSubject();
+    wrapper.unmount();
+    useEventStreamStore().publish('update-applied', { containerId: 'c-1' });
+    useEventStreamStore().publish('update-failed', { containerId: 'c-1' });
+
+    expect(useUpdateBatches().getBatch('stack-a')).toMatchObject({
+      succeededCount: 0,
+      failedCount: 0,
+    });
   });
 
   it('renders the standardized source, release, and registry quick-link group in table rows (#295)', async () => {
@@ -3098,9 +3195,7 @@ describe('ContainersGroupedViews', () => {
     const wrapper = mountWithGroup('stack-a', 'stack-a', [c1]);
     // No batch captured
 
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-applied', { detail: { containerId: 'c-1' } }),
-    );
+    useEventStreamStore().publish('update-applied', { containerId: 'c-1' });
     await nextTick();
     wrapper.unmount();
 
@@ -3113,33 +3208,31 @@ describe('ContainersGroupedViews', () => {
     const wrapper = mountWithGroup('stack-a', 'stack-a', [c1]);
     useUpdateBatches().captureBatch('stack-a', 1);
 
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-applied', { detail: { containerId: 'not-in-group' } }),
-    );
+    useEventStreamStore().publish('update-applied', { containerId: 'not-in-group' });
     await nextTick();
     wrapper.unmount();
 
     expect(useUpdateBatches().getBatch('stack-a')?.succeededCount).toBe(0);
   });
 
-  it('ignores dd:sse-update-applied with missing containerId', async () => {
+  it('ignores update-applied with missing containerId', async () => {
     const c1 = makeContainer({ id: 'c-1', name: 'alpha' });
     const wrapper = mountWithGroup('stack-a', 'stack-a', [c1]);
     useUpdateBatches().captureBatch('stack-a', 1);
 
-    globalThis.dispatchEvent(new CustomEvent('dd:sse-update-applied', { detail: {} }));
+    useEventStreamStore().publish('update-applied', {});
     await nextTick();
     wrapper.unmount();
 
     expect(useUpdateBatches().getBatch('stack-a')?.succeededCount).toBe(0);
   });
 
-  it('ignores dd:sse-update-failed with missing containerId', async () => {
+  it('ignores update-failed with missing containerId', async () => {
     const c1 = makeContainer({ id: 'c-1', name: 'alpha' });
     const wrapper = mountWithGroup('stack-a', 'stack-a', [c1]);
     useUpdateBatches().captureBatch('stack-a', 1);
 
-    globalThis.dispatchEvent(new CustomEvent('dd:sse-update-failed', { detail: {} }));
+    useEventStreamStore().publish('update-failed', {});
     await nextTick();
     wrapper.unmount();
 
@@ -3172,12 +3265,8 @@ describe('ContainersGroupedViews', () => {
     mountSubject();
 
     // Both containers complete
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-applied', { detail: { containerId: 'c-1' } }),
-    );
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-applied', { detail: { containerId: 'c-2' } }),
-    );
+    useEventStreamStore().publish('update-applied', { containerId: 'c-1' });
+    useEventStreamStore().publish('update-applied', { containerId: 'c-2' });
     await nextTick();
 
     // Batch still present — within the hold window

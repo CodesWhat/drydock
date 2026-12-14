@@ -18,6 +18,7 @@ import { useToast } from '../composables/useToast';
 import { ELIGIBILITY_DOCS } from '../composables/useUpdateStatus';
 import { useUpdateMode } from '../composables/useUpdateMode';
 import { preferences } from '../preferences/store';
+import { useEventStreamStore } from '../stores/eventStream';
 import { useOperationStore } from '../stores/operations';
 import { ROUTES } from '../router/routes';
 import { updateContainer, updateContainers } from '../services/container-actions';
@@ -62,6 +63,7 @@ const router = useRouter();
 const confirm = useConfirmDialog();
 const toast = useToast();
 const operationStore = useOperationStore();
+const eventStream = useEventStreamStore();
 const { updateMode } = useUpdateMode();
 const managedUpdatesAllowed = computed(() => updateMode.value !== 'notify');
 const {
@@ -530,8 +532,8 @@ function applyDashboardParsedOperationSse(parsed: ParsedUpdateOperationSse) {
   });
 }
 
-function applyDashboardOperationSse(event: Event) {
-  const parsed = parseUpdateOperationSsePayload((event as CustomEvent)?.detail);
+function applyDashboardOperationSse(payload: unknown) {
+  const parsed = parseUpdateOperationSsePayload(payload);
   if (!parsed) {
     return;
   }
@@ -551,12 +553,8 @@ watch(containers, () => {
   );
 });
 
-function handleDashboardSseUpdateApplied(event: Event) {
-  const detail = (event as CustomEvent)?.detail as Record<string, unknown> | undefined;
-  if (!detail) {
-    return;
-  }
-  const parsed = parseUpdateLifecycleSsePayload(detail, 'succeeded');
+function handleDashboardSseUpdateApplied(payload: unknown) {
+  const parsed = parseUpdateLifecycleSsePayload(payload, 'succeeded');
   if (!parsed) {
     return;
   }
@@ -565,28 +563,31 @@ function handleDashboardSseUpdateApplied(event: Event) {
   applyDashboardParsedOperationSse(parsed);
 }
 
-function handleDashboardSseUpdateFailed(event: Event) {
-  const detail = (event as CustomEvent)?.detail as Record<string, unknown> | undefined;
-  if (!detail) {
-    return;
-  }
-  const parsed = parseUpdateLifecycleSsePayload(detail, 'failed');
+function handleDashboardSseUpdateFailed(payload: unknown) {
+  const parsed = parseUpdateLifecycleSsePayload(payload, 'failed');
   if (!parsed) {
     return;
   }
   applyDashboardParsedOperationSse(parsed);
 }
 
+let unsubscribeDashboardEventStream: Array<() => void> = [];
+
 onMounted(() => {
-  globalThis.addEventListener('dd:sse-update-operation-changed', applyDashboardOperationSse);
-  globalThis.addEventListener('dd:sse-update-applied', handleDashboardSseUpdateApplied);
-  globalThis.addEventListener('dd:sse-update-failed', handleDashboardSseUpdateFailed);
+  // The operations store applies these events after this subscriber, so
+  // resolvePreviousOperation still sees the operation as it was before the event.
+  unsubscribeDashboardEventStream = [
+    eventStream.subscribe('update-operation-changed', applyDashboardOperationSse),
+    eventStream.subscribe('update-applied', handleDashboardSseUpdateApplied),
+    eventStream.subscribe('update-failed', handleDashboardSseUpdateFailed),
+  ];
 });
 
 onUnmounted(() => {
-  globalThis.removeEventListener('dd:sse-update-operation-changed', applyDashboardOperationSse);
-  globalThis.removeEventListener('dd:sse-update-applied', handleDashboardSseUpdateApplied);
-  globalThis.removeEventListener('dd:sse-update-failed', handleDashboardSseUpdateFailed);
+  for (const unsubscribe of unsubscribeDashboardEventStream) {
+    unsubscribe();
+  }
+  unsubscribeDashboardEventStream = [];
   clearAllOperationDisplayHolds();
   stopDashboardPendingUpdatePolling();
 });

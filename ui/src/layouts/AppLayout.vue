@@ -1432,10 +1432,6 @@ function handleSseEvent(event: string, payload?: unknown) {
     emitUiSseEvent('dd:sse-container-changed', payload);
     return;
   }
-  if (event === 'update-operation-changed') {
-    emitUiSseEvent('dd:sse-update-operation-changed', payload);
-    return;
-  }
   if (event === 'agent-status-changed') {
     emitUiSseEvent('dd:sse-agent-status-changed');
     return;
@@ -1446,18 +1442,6 @@ function handleSseEvent(event: string, payload?: unknown) {
         ? String((payload as Record<string, unknown>).reason || 'boot-mismatch')
         : 'boot-mismatch';
     emitUiSseEvent('dd:sse-resync-required', { reason });
-    return;
-  }
-  if (event === 'update-applied') {
-    emitUiSseEvent('dd:sse-update-applied', payload);
-    return;
-  }
-  if (event === 'update-failed') {
-    emitUiSseEvent('dd:sse-update-failed', payload);
-    return;
-  }
-  if (event === 'batch-update-completed') {
-    emitUiSseEvent('dd:sse-batch-update-completed', payload);
     return;
   }
   if (event === 'preferences-updated') {
