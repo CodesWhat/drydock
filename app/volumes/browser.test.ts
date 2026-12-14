@@ -575,7 +575,8 @@ describe('openVolumeDownload', () => {
 
 describe('uploadVolumeFile', () => {
   const parent = { uid: 1000, gid: 1001, mode: 0o755 };
-  const ok = (exists = false) => ({ ok: true, parent, exists });
+  const existing = { uid: 2000, gid: 2001, mode: 0o600 };
+  const ok = (exists = false) => ({ ok: true, parent, exists, ...(exists ? { existing } : {}) });
 
   function setup() {
     const created = createDocker();
@@ -675,7 +676,7 @@ describe('uploadVolumeFile', () => {
   });
 
   test('replaces an existing file only with overwrite, and says so', async () => {
-    const { docker, container, printed } = setup();
+    const { docker, container, printed, received } = setup();
     printed(ok(true));
 
     const result = await upload(docker, '/sub/notes.txt', { overwrite: true });
@@ -683,6 +684,41 @@ describe('uploadVolumeFile', () => {
     expect(result.replaced).toBe(true);
     const command = container.exec.mock.calls[0]?.[0].Cmd as string[];
     expect(command.at(-1)).toBe('true');
+    expect(received).toHaveLength(1);
+  });
+
+  test('keeps the owner and permission bits of the file an overwrite replaces', async () => {
+    const { docker, printed, received } = setup();
+    printed(ok(true));
+
+    await upload(docker, '/sub/notes.txt', { overwrite: true });
+
+    const archive = received[0]?.archive as Buffer;
+    expect(archive.toString('latin1', 100, 107)).toBe('0000600');
+    expect(Number.parseInt(archive.toString('latin1', 108, 115), 8)).toBe(2000);
+    expect(Number.parseInt(archive.toString('latin1', 116, 123), 8)).toBe(2001);
+  });
+
+  test('gives a new file the parent directory owner and mode 0644 even with overwrite on', async () => {
+    const { docker, printed, received } = setup();
+    printed(ok(false));
+
+    await upload(docker, '/sub/notes.txt', { overwrite: true });
+
+    const archive = received[0]?.archive as Buffer;
+    expect(archive.toString('latin1', 100, 107)).toBe('0000644');
+    expect(Number.parseInt(archive.toString('latin1', 108, 115), 8)).toBe(1000);
+    expect(Number.parseInt(archive.toString('latin1', 116, 123), 8)).toBe(1001);
+  });
+
+  test('fails when an existing file is reported without its owner', async () => {
+    const { docker, container, printed } = setup();
+    printed({ ok: true, parent, exists: true });
+
+    const error = await rejection(upload(docker, '/sub/notes.txt', { overwrite: true }));
+
+    expect(error.status).toBe(502);
+    expect(container.putArchive).not.toHaveBeenCalled();
   });
 
   test('answers 409 for an existing file without overwrite, and writes nothing', async () => {
@@ -1039,7 +1075,12 @@ describe('the helper script, run for real against a directory', () => {
     test('refuses an existing file unless overwrite is true, and writes nothing either way', async () => {
       expect(await upload('/a.txt')).toStrictEqual({ ok: false, code: 'exists' });
       expect(await upload('/a.txt', false)).toStrictEqual({ ok: false, code: 'exists' });
-      expect(await upload('/a.txt', true)).toMatchObject({ ok: true, exists: true });
+      const file = fs.lstatSync(path.join(root, 'a.txt'));
+      expect(await upload('/a.txt', true)).toMatchObject({
+        ok: true,
+        exists: true,
+        existing: { uid: file.uid, gid: file.gid, mode: file.mode & 0o777 },
+      });
       expect(fs.readFileSync(path.join(root, 'a.txt'), 'utf8')).toBe('hello');
       expect(fs.existsSync(path.join(root, 'new.txt'))).toBe(false);
     });

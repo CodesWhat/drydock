@@ -52,7 +52,8 @@ export function getMaxUploadBytes(): number {
  * followed; following one would resolve inside the helper's own filesystem.
  * `upload` checks a file path before a write: every directory above it is a
  * real directory, the target is absent or a regular file (and `overwrite` is
- * `true` if it exists), and it reports the parent's owner and mode. It always
+ * `true` if it exists), and it reports the parent's owner and mode, plus the
+ * owner and permission bits of the file it would replace. It always
  * exits 0 and prints one JSON line, `{ok:true,...}` or `{ok:false,code}`.
  */
 export const HELPER_SCRIPT = String.raw`
@@ -124,7 +125,12 @@ function upload() {
   if (target.isDirectory()) return { ok: false, code: 'is-directory' };
   if (!target.isFile()) return { ok: false, code: 'special-file' };
   if (overwriteText !== 'true') return { ok: false, code: 'exists' };
-  return { ok: true, parent: parent, exists: true };
+  return {
+    ok: true,
+    parent: parent,
+    exists: true,
+    existing: { uid: target.uid, gid: target.gid, mode: target.mode & 0o777 },
+  };
 }
 
 function run() {
@@ -436,27 +442,48 @@ export interface VolumeUploadResult {
   inUse: boolean | null;
 }
 
-interface ParentOwner {
+interface FileOwner {
   uid: number;
   gid: number;
+  mode: number;
 }
 
-/** Run the upload checks in the helper and return who owns the directory the file goes in. */
+function readOwner(value: unknown): FileOwner | undefined {
+  const owner = value as Partial<FileOwner> | undefined;
+  if (
+    !Number.isSafeInteger(owner?.uid) ||
+    !Number.isSafeInteger(owner?.gid) ||
+    !Number.isSafeInteger(owner?.mode)
+  ) {
+    return undefined;
+  }
+  return owner as FileOwner;
+}
+
+/**
+ * Run the upload checks in the helper and work out who should own the file: the
+ * file it replaces keeps its owner and permission bits, a new file takes the
+ * owner of the directory it goes in with mode 0644.
+ */
 async function checkUpload(
   lease: HelperLease,
   volumePath: VolumePath,
   overwrite: boolean,
-): Promise<{ parent: ParentOwner; exists: boolean }> {
+): Promise<{ owner: FileOwner; exists: boolean }> {
   const result = await runScript(lease, 'upload', volumePath.relative, [String(overwrite)]);
-  const parent = result.parent as Partial<ParentOwner> | undefined;
-  if (!Number.isSafeInteger(parent?.uid) || !Number.isSafeInteger(parent?.gid)) {
+  const exists = result.exists === true;
+  const source = exists ? readOwner(result.existing) : readOwner(result.parent);
+  if (!source) {
     throw new VolumeBrowserError(
       502,
-      'The helper did not report who owns the directory',
+      'The helper did not report who owns the file',
       'helper-failed',
     );
   }
-  return { parent: parent as ParentOwner, exists: result.exists === true };
+  return {
+    owner: exists ? source : { uid: source.uid, gid: source.gid, mode: UPLOAD_FILE_MODE },
+    exists,
+  };
 }
 
 async function writeUpload(
@@ -475,20 +502,12 @@ async function writeUpload(
   // only (the helper's root filesystem is read-only, so a swapped link out of
   // the volume is refused) and noOverwriteDirNonDir below stops a file from
   // replacing a directory.
-  const { parent, exists } = await checkUpload(lease, volumePath, options.overwrite);
+  const { owner, exists } = await checkUpload(lease, volumePath, options.overwrite);
 
-  // The entry is a plain file name, owned like the directory it goes in, so a
-  // file uploaded into an app's data directory is readable and writable by that app.
-  const archive = createUploadTar(
-    {
-      name: volumePath.name,
-      size: options.size,
-      uid: parent.uid,
-      gid: parent.gid,
-      mode: UPLOAD_FILE_MODE,
-    },
-    body,
-  );
+  // The entry is a plain file name. A new file is owned like the directory it
+  // goes in, so a file uploaded into an app's data directory is readable and
+  // writable by that app; a replaced file keeps the owner and mode it had.
+  const archive = createUploadTar({ name: volumePath.name, size: options.size, ...owner }, body);
   let sourceError: unknown;
   const failed = new AbortController();
   archive.once('error', (error) => {
