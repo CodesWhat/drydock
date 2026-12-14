@@ -89,6 +89,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - The Home Assistant update and total counts now leave out containers the MQTT trigger excludes.
 
+### Performance
+
+- The containers view no longer copies its container lookup maps on every live container event. A burst of 1,000 events against 1,000 containers dropped from about 1.8 s to a few milliseconds in the UI.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security

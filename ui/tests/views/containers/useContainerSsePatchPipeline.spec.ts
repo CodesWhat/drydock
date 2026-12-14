@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { defineComponent, type Ref, ref } from 'vue';
+import { computed, defineComponent, type Ref, ref } from 'vue';
 import { i18n } from '@/boot/i18n';
 import {
   OPERATION_DISPLAY_HOLD_MS,
@@ -46,7 +46,7 @@ function mountPipeline(args: { containers: Ref<Container[]> }) {
   const loadDetailSecurityData = vi.fn().mockResolvedValue(undefined);
   const reconcileHoldsAgainstContainers = vi.fn();
   const schedulePostTerminalReload = vi.fn();
-  const containerIdMap = ref({ c1: 'c1', nginx: 'c1' });
+  const containerIdMap = ref<Record<string, string>>({ c1: 'c1', nginx: 'c1' });
   const containerMetaMap = ref<Record<string, unknown>>({});
   let pipeline: ReturnType<typeof useContainerSsePatchPipeline>;
 
@@ -69,7 +69,13 @@ function mountPipeline(args: { containers: Ref<Container[]> }) {
     }),
   );
 
-  return { wrapper, schedulePostTerminalReload, pipeline: pipeline!, containerIdMap };
+  return {
+    wrapper,
+    schedulePostTerminalReload,
+    pipeline: pipeline!,
+    containerIdMap,
+    containerMetaMap,
+  };
 }
 
 describe('useContainerSsePatchPipeline terminal lifecycle handling', () => {
@@ -815,6 +821,247 @@ describe('useContainerSsePatchPipeline terminal lifecycle handling', () => {
     await vi.advanceTimersByTimeAsync(OPERATION_DISPLAY_HOLD_MS);
     await flushPromises();
     expect(hold.heldOperations.value.has(activeOperation.id)).toBe(false);
+
+    wrapper.unmount();
+  });
+});
+
+describe('useContainerSsePatchPipeline lookup map reactivity', () => {
+  function patchEvent(detail: Record<string, unknown>): Event {
+    return new CustomEvent('x', { detail });
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    mockMapApiContainer.mockReset();
+    mockMapApiContainer.mockImplementation((raw: unknown) => raw);
+  });
+
+  it('recomputes a computed that reads the maps after an upsert and a remove', () => {
+    const containers = ref([makeContainer()]);
+    const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountPipeline({ containers });
+    const resolved = computed(() => ({
+      id: containerIdMap.value.two,
+      meta: containerMetaMap.value.c2,
+    }));
+    expect(resolved.value).toEqual({ id: undefined, meta: undefined });
+
+    const raw = { id: 'c2', name: 'two' };
+    pipeline.applyContainerPatch(patchEvent(raw), 'added');
+    expect(resolved.value.id).toBe('c2');
+    expect(resolved.value.meta).toEqual(raw);
+
+    const updated = { ...raw, image: 'v2' };
+    pipeline.applyContainerPatch(patchEvent(updated), 'updated');
+    expect(resolved.value.meta).toEqual(updated);
+
+    pipeline.applyContainerPatch(patchEvent(updated), 'removed');
+    expect(resolved.value).toEqual({ id: undefined, meta: undefined });
+
+    wrapper.unmount();
+  });
+
+  it('recomputes key iteration when a key is added or removed', () => {
+    const containers = ref([makeContainer()]);
+    const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountPipeline({ containers });
+    const idKeys = computed(() => Object.keys(containerIdMap.value).sort());
+    const metaKeys = computed(() => Object.keys(containerMetaMap.value).sort());
+    expect(idKeys.value).toEqual(['c1', 'nginx']);
+
+    pipeline.applyContainerPatch(patchEvent({ id: 'c2', name: 'two' }), 'added');
+    expect(idKeys.value).toEqual(['c1', 'c2', 'nginx', 'two']);
+    expect(metaKeys.value).toEqual(['c2', 'two']);
+
+    pipeline.applyContainerPatch(patchEvent({ id: 'c2', name: 'two' }), 'removed');
+    expect(idKeys.value).toEqual(['c1', 'nginx']);
+    expect(metaKeys.value).toEqual([]);
+
+    wrapper.unmount();
+  });
+
+  it('does not recompute readers of an unrelated key', () => {
+    const containers = ref([makeContainer()]);
+    const { wrapper, pipeline, containerMetaMap } = mountPipeline({ containers });
+    pipeline.applyContainerPatch(patchEvent({ id: 'c1', name: 'nginx' }), 'updated');
+    let runs = 0;
+    const meta = computed(() => {
+      runs += 1;
+      return containerMetaMap.value.c1;
+    });
+    expect(meta.value).toBeDefined();
+    expect(runs).toBe(1);
+
+    pipeline.applyContainerPatch(patchEvent({ id: 'c2', name: 'two' }), 'added');
+    expect(meta.value).toBeDefined();
+    expect(runs).toBe(1);
+
+    pipeline.applyContainerPatch(patchEvent({ id: 'c1', name: 'nginx', image: 'v2' }), 'updated');
+    expect(meta.value).toMatchObject({ image: 'v2' });
+    expect(runs).toBe(2);
+
+    wrapper.unmount();
+  });
+
+  describe('display-name aliases', () => {
+    function mountWithAliasRows() {
+      // The real mapper returns a row object distinct from the raw payload the
+      // meta map keeps; the default passthrough mock would alias them.
+      mockMapApiContainer.mockImplementation((raw: unknown) => ({ ...(raw as object) }));
+      const containers = ref([makeContainer()]);
+      return mountPipeline({ containers });
+    }
+
+    it('drops the display-name alias of a removed container from both maps', () => {
+      const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountWithAliasRows();
+      const raw = { id: 'c2', name: 'two', displayName: 'Two Display' };
+      pipeline.applyContainerPatch(patchEvent(raw), 'added');
+      expect(containerIdMap.value['Two Display']).toBe('c2');
+
+      pipeline.applyContainerPatch(patchEvent(raw), 'removed');
+
+      expect(containerIdMap.value['Two Display']).toBeUndefined();
+      expect(containerMetaMap.value['Two Display']).toBeUndefined();
+      expect(containerIdMap.value.c2).toBeUndefined();
+      expect(containerMetaMap.value.c2).toBeUndefined();
+      wrapper.unmount();
+    });
+
+    it('drops the stored display-name alias when the removal payload omits it', () => {
+      const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountWithAliasRows();
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'Two Display' }),
+        'added',
+      );
+
+      pipeline.applyContainerPatch(patchEvent({ id: 'c2' }), 'removed');
+
+      expect(containerIdMap.value['Two Display']).toBeUndefined();
+      expect(containerMetaMap.value['Two Display']).toBeUndefined();
+      expect(containerIdMap.value.c2).toBeUndefined();
+      wrapper.unmount();
+    });
+
+    it('resolves the owner by name when the removal payload has no id', () => {
+      const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountWithAliasRows();
+      pipeline.applyContainerPatch(patchEvent({ id: 'c2', name: 'two' }), 'added');
+
+      pipeline.applyContainerPatch(patchEvent({ name: 'two' }), 'removed');
+
+      expect(containerIdMap.value.two).toBeUndefined();
+      expect(containerMetaMap.value.two).toBeUndefined();
+      expect(containerIdMap.value.c2).toBe('c2');
+      wrapper.unmount();
+    });
+
+    it('keeps an alias another container has taken since', () => {
+      const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountWithAliasRows();
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'Shared' }),
+        'added',
+      );
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c3', name: 'three', displayName: 'Shared' }),
+        'added',
+      );
+
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'Shared' }),
+        'removed',
+      );
+
+      expect(containerIdMap.value.Shared).toBe('c3');
+      expect(containerMetaMap.value.Shared).toMatchObject({ id: 'c3' });
+      expect(containerIdMap.value.c2).toBeUndefined();
+      expect(containerIdMap.value.c3).toBe('c3');
+      wrapper.unmount();
+    });
+
+    it('drops the old alias when a display name changes', () => {
+      const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountWithAliasRows();
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'Old' }),
+        'added',
+      );
+
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'New' }),
+        'updated',
+      );
+
+      expect(containerIdMap.value.Old).toBeUndefined();
+      expect(containerMetaMap.value.Old).toBeUndefined();
+      expect(containerIdMap.value.New).toBe('c2');
+      expect(containerMetaMap.value.New).toMatchObject({ displayName: 'New' });
+      wrapper.unmount();
+    });
+
+    it('keeps a changed-from alias that another container has taken since', () => {
+      const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountWithAliasRows();
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'Shared' }),
+        'added',
+      );
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c3', name: 'three', displayName: 'Shared' }),
+        'added',
+      );
+
+      pipeline.applyContainerPatch(
+        patchEvent({ id: 'c2', name: 'two', displayName: 'Renamed' }),
+        'updated',
+      );
+
+      expect(containerIdMap.value.Shared).toBe('c3');
+      expect(containerMetaMap.value.Shared).toMatchObject({ id: 'c3' });
+      expect(containerIdMap.value.Renamed).toBe('c2');
+      wrapper.unmount();
+    });
+
+    it('keeps the alias when an update does not change the display name', () => {
+      const { wrapper, pipeline, containerIdMap } = mountWithAliasRows();
+      const raw = { id: 'c2', name: 'two', displayName: 'Same' };
+      pipeline.applyContainerPatch(patchEvent(raw), 'added');
+
+      pipeline.applyContainerPatch(patchEvent({ ...raw, image: 'v2' }), 'updated');
+
+      expect(containerIdMap.value.Same).toBe('c2');
+      wrapper.unmount();
+    });
+  });
+
+  it('keeps the map objects and applies every event in a burst in order', () => {
+    const containers = ref([makeContainer()]);
+    const { wrapper, pipeline, containerIdMap, containerMetaMap } = mountPipeline({ containers });
+    const idMapRef = containerIdMap.value;
+    const metaMapRef = containerMetaMap.value;
+
+    for (let index = 0; index < 200; index += 1) {
+      pipeline.applyContainerPatch(
+        patchEvent({ id: `b${index}`, name: `burst-${index}`, rev: 1 }),
+        'added',
+      );
+    }
+    for (let index = 0; index < 200; index += 2) {
+      pipeline.applyContainerPatch(
+        patchEvent({ id: `b${index}`, name: `burst-${index}`, rev: 2 }),
+        'updated',
+      );
+    }
+    for (let index = 1; index < 200; index += 2) {
+      pipeline.applyContainerPatch(
+        patchEvent({ id: `b${index}`, name: `burst-${index}` }),
+        'removed',
+      );
+    }
+
+    expect(containerIdMap.value).toBe(idMapRef);
+    expect(containerMetaMap.value).toBe(metaMapRef);
+    expect(containerIdMap.value.b0).toBe('b0');
+    expect(containerIdMap.value['burst-198']).toBe('b198');
+    expect(containerIdMap.value.b1).toBeUndefined();
+    expect(containerMetaMap.value.b199).toBeUndefined();
+    expect(containerMetaMap.value.b100).toMatchObject({ rev: 2 });
+    expect(Object.keys(containerMetaMap.value)).toHaveLength(200);
 
     wrapper.unmount();
   });
