@@ -10,9 +10,14 @@ import { useToast } from '@/composables/useToast';
 import { preferences } from '@/preferences/store';
 import { getAgents } from '@/services/agent';
 import { getAllWatchers } from '@/services/watcher';
+import { type SseBusEvent, useEventStreamStore } from '@/stores/eventStream';
 import type { Container } from '@/types/container';
 import ContainersView from '@/views/ContainersView.vue';
 import { mountWithPlugins } from '../helpers/mount';
+
+function publishSse(event: SseBusEvent, payload?: unknown) {
+  useEventStreamStore().publish(event, payload);
+}
 
 const { mockRoute, mockRouterReplace, mockContainerActionsEnabled, mockLoadServerFeatures } =
   vi.hoisted(() => ({
@@ -4615,34 +4620,24 @@ describe('ContainersView', () => {
       }
     });
 
-    it('dd:sse-update-operation-changed does NOT call loadContainers', async () => {
+    it('update-operation-changed does NOT call loadContainers', async () => {
       vi.useFakeTimers();
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       try {
         const c = makeContainer({ id: 'c1', name: 'nginx' });
         const wrapper = await mountContainersView(
           [c],
           [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
         );
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
-
-        expect(operationListener).toBeTypeOf('function');
 
         mockGetAllContainers.mockClear();
 
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
         await flushPromises();
         vi.runAllTimers();
         await flushPromises();
@@ -4651,7 +4646,6 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
@@ -4686,7 +4680,6 @@ describe('ContainersView', () => {
     });
 
     it('derives a held display update operation after raw terminal success', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         const c = makeContainer({ id: 'c1', name: 'nginx' });
@@ -4695,23 +4688,14 @@ describe('ContainersView', () => {
           [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
         );
         const vm = wrapper.vm as any;
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
-        expect(operationListener).toBeTypeOf('function');
-
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         const patched = vm.containers.find((c: any) => c.id === 'c1');
         expect(vm.isContainerUpdateInProgress(patched)).toBe(true);
@@ -4720,17 +4704,13 @@ describe('ContainersView', () => {
         ).toBe(true);
 
         vi.advanceTimersByTime(200);
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'succeeded',
-              phase: 'succeeded',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
 
         const rawCleared = vm.containers.find((c: any) => c.id === 'c1');
         expect(vm.isContainerUpdateInProgress(rawCleared)).toBe(true);
@@ -4764,39 +4744,30 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
 
     async function mountWithOperationListener() {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       const c = makeContainer({ id: 'c1', name: 'nginx' });
       const wrapper = await mountContainersView(
         [c],
         [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
       );
-      const operationListener = addEventListenerSpy.mock.calls.findLast(
-        ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-      )?.[1] as EventListener | undefined;
       const startUpdate = () =>
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
-      return { wrapper, vm: wrapper.vm as any, startUpdate, addEventListenerSpy };
+        publishSse('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
+      return { wrapper, vm: wrapper.vm as any, startUpdate };
     }
 
     it('keeps a container Updating across a list refresh while the store still has its operation', async () => {
       vi.useFakeTimers();
-      const { wrapper, vm, startUpdate, addEventListenerSpy } = await mountWithOperationListener();
+      const { wrapper, vm, startUpdate } = await mountWithOperationListener();
       try {
         startUpdate();
         mockStoreOperations.set('c1', {
@@ -4815,14 +4786,13 @@ describe('ContainersView', () => {
         expect(vm.isContainerUpdateInProgress(vm.containers[0])).toBe(true);
       } finally {
         wrapper.unmount();
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
 
     it('clears an SSE terminal missed during a disconnect within the settle window after reconcile', async () => {
       vi.useFakeTimers();
-      const { wrapper, vm, startUpdate, addEventListenerSpy } = await mountWithOperationListener();
+      const { wrapper, vm, startUpdate } = await mountWithOperationListener();
       try {
         startUpdate();
         expect(vm.isContainerUpdateInProgress(vm.containers[0])).toBe(true);
@@ -4842,13 +4812,11 @@ describe('ContainersView', () => {
         expect(vm.isContainerUpdateInProgress(vm.containers[0])).toBe(false);
       } finally {
         wrapper.unmount();
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
 
     it('keeps the display hold for the settle window when the operation fails, then releases', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         const c = makeContainer({ id: 'c1', name: 'nginx' });
@@ -4857,38 +4825,25 @@ describe('ContainersView', () => {
           [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
         );
         const vm = wrapper.vm as any;
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
-        expect(operationListener).toBeTypeOf('function');
-
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         expect(vm.isContainerUpdateInProgress(vm.containers[0])).toBe(true);
 
         vi.advanceTimersByTime(200);
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'failed',
-              phase: 'failed',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'failed',
+          phase: 'failed',
+        });
 
         // Hold remains for the settle window so the row does not jump as the raw
         // operation is cleared; released on the terminal timer.
@@ -4905,7 +4860,6 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
@@ -5008,7 +4962,6 @@ describe('ContainersView', () => {
 
   describe('sort stability during held update (fix #289)', () => {
     it('does not change sort position when status and updateKind flip mid-recreate', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         // Two containers: nginx (minor, running) should sort BEFORE redis (patch, running) by kind
@@ -5032,9 +4985,6 @@ describe('ContainersView', () => {
           ],
         );
         const vm = wrapper.vm as any;
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
         // Set sort to 'kind' ascending (major=0, minor=1, patch=2)
         vm.containerSortKey = 'kind';
@@ -5045,17 +4995,13 @@ describe('ContainersView', () => {
         expect(sortedBefore[0]).toBe('c1'); // nginx (minor=1) before redis (patch=2)
 
         // nginx starts updating — captures sort snapshot
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-nginx',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-nginx',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         // Simulate docker recreate window: nginx raw data flips to stopped + no updateKind
         vm.containers = [{ ...nginx, status: 'stopped', updateKind: null, newTag: null }, redis];
@@ -5068,13 +5014,11 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
 
     it('restores natural sort order once the hold window expires', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         const nginx = makeContainer({
@@ -5097,38 +5041,27 @@ describe('ContainersView', () => {
           ],
         );
         const vm = wrapper.vm as any;
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
         vm.containerSortKey = 'kind';
         vm.containerSortAsc = true;
         await flushPromises();
 
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-nginx',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-nginx',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         // Terminal succeeded — schedules release
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-nginx',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'succeeded',
-              phase: 'succeeded',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-nginx',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
 
         // After reload: nginx has no updateKind (already up-to-date); redis still has patch
         const nginxUpdated = { ...nginx, updateKind: null as null, newTag: null };
@@ -5149,7 +5082,6 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
@@ -5157,7 +5089,6 @@ describe('ContainersView', () => {
 
   describe('reconciliation terminal hold release (fix #317 — missed terminal SSE)', () => {
     it('does not call getUpdateOperationById when reconciliation collapses a hold', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         const c = makeContainer({ id: 'c1', name: 'nginx' });
@@ -5165,22 +5096,15 @@ describe('ContainersView', () => {
           [c],
           [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
         );
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
         // Primary SSE: in-progress — registers the hold
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-fallback-317',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-fallback-317',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         const { getUpdateOperationById } = await import('@/services/container');
         const mockGetUpdateOp = getUpdateOperationById as ReturnType<typeof vi.fn>;
@@ -5213,13 +5137,11 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
 
     it('does not fire toast.success via reconciliation when terminal SSE was not received', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         const c = makeContainer({ id: 'c1', name: 'nginx' });
@@ -5227,22 +5149,15 @@ describe('ContainersView', () => {
           [c],
           [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
         );
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
         // Primary SSE: in-progress — registers the hold
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-fallback-toast',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-fallback-toast',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         const { getUpdateOperationById } = await import('@/services/container');
         (getUpdateOperationById as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -5278,13 +5193,11 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
 
     it('keeps reconciliation toast-free after terminal operation events', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         const c = makeContainer({ id: 'c1', name: 'nginx' });
@@ -5292,39 +5205,28 @@ describe('ContainersView', () => {
           [c],
           [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
         );
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
         // Primary SSE: in-progress
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-dedup-317',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-dedup-317',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         const { useToast } = await import('@/composables/useToast');
         const { toasts } = useToast();
         const maxIdBefore = Math.max(-1, ...toasts.value.map((t) => t.id));
 
         // Primary operation SSE: terminal succeeded — releases the hold only.
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-dedup-317',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'succeeded',
-              phase: 'succeeded',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-dedup-317',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
 
         vi.advanceTimersByTime(1500);
         await flushPromises();
@@ -5364,7 +5266,6 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });

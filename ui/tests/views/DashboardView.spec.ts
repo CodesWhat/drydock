@@ -6,6 +6,8 @@ import { nextTick, ref } from 'vue';
 import { i18n } from '@/boot/i18n';
 import DataTable from '@/components/DataTable.vue';
 import { useToast } from '@/composables/useToast';
+import { useEventStreamStore } from '@/stores/eventStream';
+import { useOperationStore } from '@/stores/operations';
 import type { Container } from '@/types/container';
 import DashboardView from '@/views/DashboardView.vue';
 import {
@@ -2989,16 +2991,12 @@ describe('DashboardView', () => {
         expect(wrapper.find('[data-widget-id="recent-updates"]').text()).toContain('Updating');
 
         // Fire a terminal SSE event for this container — succeeded phase
-        globalThis.dispatchEvent(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              containerId: pendingContainer.id,
-              containerName: pendingContainer.name,
-              status: 'succeeded',
-              phase: 'succeeded',
-            },
-          }),
-        );
+        useEventStreamStore().publish('update-operation-changed', {
+          containerId: pendingContainer.id,
+          containerName: pendingContainer.name,
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
         await nextTick();
 
         // Ghost should be pruned immediately without waiting for watcher rediscovery
@@ -3040,16 +3038,12 @@ describe('DashboardView', () => {
         expect(wrapper.find('[data-widget-id="recent-updates"]').text()).toContain('Updating');
 
         // Fire a non-terminal in-progress phase
-        globalThis.dispatchEvent(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              containerId: pendingContainer.id,
-              containerName: pendingContainer.name,
-              status: 'in-progress',
-              phase: 'old-stopped',
-            },
-          }),
-        );
+        useEventStreamStore().publish('update-operation-changed', {
+          containerId: pendingContainer.id,
+          containerName: pendingContainer.name,
+          status: 'in-progress',
+          phase: 'old-stopped',
+        });
         await nextTick();
 
         // Ghost should still be visible
@@ -3089,17 +3083,13 @@ describe('DashboardView', () => {
         expect(wrapper.find('[data-widget-id="recent-updates"]').text()).toContain('Updating');
 
         // Terminal SSE with newContainerId (the recreated container's id)
-        globalThis.dispatchEvent(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              containerId: 'old-id',
-              newContainerId: pendingContainer.identityKey,
-              containerName: pendingContainer.name,
-              status: 'succeeded',
-              phase: 'succeeded',
-            },
-          }),
-        );
+        useEventStreamStore().publish('update-operation-changed', {
+          containerId: 'old-id',
+          newContainerId: pendingContainer.identityKey,
+          containerName: pendingContainer.name,
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
         await nextTick();
 
         expect(wrapper.find('[data-widget-id="recent-updates"]').text()).not.toContain('Updating');
@@ -3138,16 +3128,12 @@ describe('DashboardView', () => {
 
         // Fire terminal SSE for a completely different container — toast should NOT fire,
         // but the ghost pruning for our container should still remain (unrelated id won't match)
-        globalThis.dispatchEvent(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              containerId: 'completely-unrelated-id',
-              containerName: 'completely-unrelated-name',
-              status: 'succeeded',
-              phase: 'succeeded',
-            },
-          }),
-        );
+        useEventStreamStore().publish('update-operation-changed', {
+          containerId: 'completely-unrelated-id',
+          containerName: 'completely-unrelated-name',
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
         await nextTick();
 
         // No toast for untracked operation
@@ -3250,17 +3236,13 @@ describe('DashboardView', () => {
       const { useOperationDisplayHold } = await import('@/composables/useOperationDisplayHold');
       const { heldOperations } = useOperationDisplayHold();
 
-      globalThis.dispatchEvent(
-        new CustomEvent('dd:sse-update-operation-changed', {
-          detail: {
-            operationId: 'op-retry',
-            containerId: 'c1',
-            containerName: 'nginx',
-            status: 'in-progress',
-            phase: 'pulling',
-          },
-        }),
-      );
+      useEventStreamStore().publish('update-operation-changed', {
+        operationId: 'op-retry',
+        containerId: 'c1',
+        containerName: 'nginx',
+        status: 'in-progress',
+        phase: 'pulling',
+      });
       await flushPromises();
 
       const hold = heldOperations.value.get('op-retry');
@@ -3276,7 +3258,7 @@ describe('DashboardView', () => {
 
       const { useOperationDisplayHold } = await import('@/composables/useOperationDisplayHold');
       const { heldOperations } = useOperationDisplayHold();
-      const detail = {
+      const payload = {
         operationId: 'op-same',
         containerId: 'c1',
         containerName: 'nginx',
@@ -3286,19 +3268,63 @@ describe('DashboardView', () => {
         queuePosition: 1,
         queueTotal: 2,
       };
-      globalThis.dispatchEvent(new CustomEvent('dd:sse-update-operation-changed', { detail }));
+      useEventStreamStore().publish('update-operation-changed', payload);
       await flushPromises();
-      globalThis.dispatchEvent(
-        new CustomEvent('dd:sse-update-operation-changed', {
-          detail: { operationId: 'op-same', containerId: 'c1', status: 'in-progress' },
-        }),
-      );
+      useEventStreamStore().publish('update-operation-changed', {
+        operationId: 'op-same',
+        containerId: 'c1',
+        status: 'in-progress',
+      });
       await flushPromises();
 
       const hold = heldOperations.value.get('op-same');
       expect(hold!.operation.status).toBe('in-progress');
       expect(hold!.operation.batchId).toBe('batch-1');
       expect(hold!.operation.queuePosition).toBe(1);
+    });
+
+    // The store merges an event over the stored operation, so an event without
+    // phase/batch fields wipes them. The hold has to read the stored operation
+    // before that happens, even though main.ts starts the store before any view
+    // mounts and subscribes.
+    it('hands the hold the pre-event operation although the operations store subscribed first', async () => {
+      const container = makeContainer({ id: 'c1', name: 'nginx', identityKey: '::local::nginx' });
+      const store = useOperationStore();
+      store.start();
+      try {
+        await mountDashboard([container]);
+        store.applyOperationChanged({
+          operationId: 'op-order',
+          containerId: 'c1',
+          containerName: 'nginx',
+          batchId: 'batch-9',
+          queuePosition: 2,
+          queueTotal: 4,
+          status: 'in-progress',
+          phase: 'health-gate',
+        });
+
+        useEventStreamStore().publish('update-operation-changed', {
+          operationId: 'op-order',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+        });
+        await flushPromises();
+
+        const { useOperationDisplayHold } = await import('@/composables/useOperationDisplayHold');
+        const hold = useOperationDisplayHold().heldOperations.value.get('op-order');
+        expect(hold!.operation).toMatchObject({
+          phase: 'health-gate',
+          batchId: 'batch-9',
+          queuePosition: 2,
+          queueTotal: 4,
+        });
+        // ...and the store still applied the event afterwards.
+        expect(store.byId['op-order']).toMatchObject({ status: 'in-progress', phase: undefined });
+      } finally {
+        store.stop();
+      }
     });
 
     it('folds a stale hold when the next fetch reports no active operation for the container', async () => {
@@ -3312,17 +3338,13 @@ describe('DashboardView', () => {
 
         // Active-status SSE creates a ~10-minute hold (OPERATION_ACTIVE_HOLD_MS)
         // via DashboardView's own applyDashboardOperationSse handler.
-        globalThis.dispatchEvent(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        useEventStreamStore().publish('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
         await flushPromises();
 
         const holdAfterCreate = heldOperations.value.get('op-1');

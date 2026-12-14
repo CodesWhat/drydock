@@ -801,31 +801,51 @@ export const useOperationStore = defineStore('operations', () => {
     }
 
     const eventStream = useEventStreamStore();
+    // `last` keeps the store applying after the view subscribers (display hold,
+    // toasts, batch counters) so they read the operation as it was before the
+    // event, whatever order main.ts and the mounted views subscribed in.
+    const last = { last: true };
     unsubscribeEventStream = [
-      eventStream.subscribe('update-operation-changed', (payload) => {
-        const normalized = normalizeOperationChangedPayload(payload);
-        if (normalized) {
-          applyOperationChanged(normalized);
-        }
-      }),
-      eventStream.subscribe('update-applied', (payload) => {
-        const normalized = normalizeUpdateAppliedPayload(payload);
-        if (normalized) {
-          applyUpdateApplied(normalized);
-        }
-      }),
-      eventStream.subscribe('update-failed', (payload) => {
-        const normalized = normalizeUpdateFailedPayload(payload);
-        if (normalized) {
-          applyUpdateFailed(normalized);
-        }
-      }),
-      eventStream.subscribe('batch-update-completed', (payload) => {
-        const normalized = normalizeBatchCompletedPayload(payload);
-        if (normalized) {
-          applyBatchCompleted(normalized);
-        }
-      }),
+      eventStream.subscribe(
+        'update-operation-changed',
+        (payload) => {
+          const normalized = normalizeOperationChangedPayload(payload);
+          if (normalized) {
+            applyOperationChanged(normalized);
+          }
+        },
+        last,
+      ),
+      eventStream.subscribe(
+        'update-applied',
+        (payload) => {
+          const normalized = normalizeUpdateAppliedPayload(payload);
+          if (normalized) {
+            applyUpdateApplied(normalized);
+          }
+        },
+        last,
+      ),
+      eventStream.subscribe(
+        'update-failed',
+        (payload) => {
+          const normalized = normalizeUpdateFailedPayload(payload);
+          if (normalized) {
+            applyUpdateFailed(normalized);
+          }
+        },
+        last,
+      ),
+      eventStream.subscribe(
+        'batch-update-completed',
+        (payload) => {
+          const normalized = normalizeBatchCompletedPayload(payload);
+          if (normalized) {
+            applyBatchCompleted(normalized);
+          }
+        },
+        last,
+      ),
     ];
   }
 

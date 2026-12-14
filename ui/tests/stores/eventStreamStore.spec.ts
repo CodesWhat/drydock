@@ -132,6 +132,44 @@ describe('useEventStreamStore', () => {
     expect(later).toHaveBeenCalledTimes(1);
   });
 
+  it('runs last-flagged subscribers after default ones whatever the registration order', () => {
+    const store = useEventStreamStore();
+    const order: string[] = [];
+
+    store.subscribe('update-applied', () => order.push('last-first-registered'), { last: true });
+    store.subscribe('update-applied', () => order.push('default-a'));
+    store.subscribe('update-applied', () => order.push('last-second-registered'), { last: true });
+    store.subscribe('update-applied', () => order.push('default-b'));
+    store.publish('update-applied', { operationId: 'op-1' });
+
+    expect(order).toEqual([
+      'default-a',
+      'default-b',
+      'last-first-registered',
+      'last-second-registered',
+    ]);
+  });
+
+  it('unsubscribes last-flagged subscribers independently of default ones', () => {
+    const store = useEventStreamStore();
+    const defaultListener = vi.fn();
+    const lastListener = vi.fn();
+
+    store.subscribe('update-applied', defaultListener);
+    const unsubscribeLast = store.subscribe('update-applied', lastListener, { last: true });
+    unsubscribeLast();
+    unsubscribeLast();
+    store.publish('update-applied', { operationId: 'op-1' });
+
+    expect(defaultListener).toHaveBeenCalledTimes(1);
+    expect(lastListener).not.toHaveBeenCalled();
+
+    const later = vi.fn();
+    store.subscribe('update-applied', later, { last: true });
+    store.publish('update-applied', { operationId: 'op-2' });
+    expect(later).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a bounded recent event history in chronological order', () => {
     const store = useEventStreamStore();
 

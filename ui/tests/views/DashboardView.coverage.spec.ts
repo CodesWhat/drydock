@@ -6,6 +6,7 @@ import { useConfirmDialog } from '@/composables/useConfirmDialog';
 import { useOperationDisplayHold } from '@/composables/useOperationDisplayHold';
 import { useToast } from '@/composables/useToast';
 import { resetPreferences } from '@/preferences/store';
+import { type SseBusEvent, useEventStreamStore } from '@/stores/eventStream';
 import type { Container } from '@/types/container';
 import DashboardView from '@/views/DashboardView.vue';
 import DashboardGrid from '@/views/dashboard/components/DashboardGrid.vue';
@@ -412,10 +413,8 @@ describe('DashboardView coverage', () => {
   describe('operation SSE handling', () => {
     it('ignores operation events without a valid status', async () => {
       await mountDashboard([makeContainer()]);
-      globalThis.dispatchEvent(
-        new CustomEvent('dd:sse-update-operation-changed', { detail: { status: 'bogus' } }),
-      );
-      globalThis.dispatchEvent(new CustomEvent('dd:sse-update-operation-changed'));
+      useEventStreamStore().publish('update-operation-changed', { status: 'bogus' });
+      useEventStreamStore().publish('update-operation-changed');
       await flushPromises();
       expect(useOperationDisplayHold().heldOperations.value.size).toBe(0);
     });
@@ -426,48 +425,48 @@ describe('DashboardView coverage', () => {
       { label: 'container name', detail: { containerName: 'nginx' } },
     ])('holds a running container resolved by its $label', async ({ detail }) => {
       await mountDashboard([makeContainer()]);
-      globalThis.dispatchEvent(
-        new CustomEvent('dd:sse-update-operation-changed', {
-          detail: { operationId: 'op-1', status: 'in-progress', phase: 'pulling', ...detail },
-        }),
-      );
+      useEventStreamStore().publish('update-operation-changed', {
+        operationId: 'op-1',
+        status: 'in-progress',
+        phase: 'pulling',
+        ...detail,
+      });
       await flushPromises();
       expect(useOperationDisplayHold().heldOperations.value.has('op-1')).toBe(true);
     });
 
     it('does not resolve a container for an unrelated operation target', async () => {
       await mountDashboard([makeContainer()]);
-      globalThis.dispatchEvent(
-        new CustomEvent('dd:sse-update-operation-changed', {
-          detail: {
-            operationId: 'op-x',
-            containerId: 'other',
-            newContainerId: 'other-new',
-            containerName: 'other',
-            status: 'in-progress',
-            phase: 'pulling',
-          },
-        }),
-      );
+      useEventStreamStore().publish('update-operation-changed', {
+        operationId: 'op-x',
+        containerId: 'other',
+        newContainerId: 'other-new',
+        containerName: 'other',
+        status: 'in-progress',
+        phase: 'pulling',
+      });
       await flushPromises();
       expect(useOperationDisplayHold().heldOperations.value.has('op-x')).toBe(false);
     });
 
-    it.each(['dd:sse-update-applied', 'dd:sse-update-failed'])(
+    it.each(['update-applied', 'update-failed'] as const)(
       'ignores a %s event with a missing or non-object payload',
       async (eventName) => {
         await mountDashboard([makeContainer()]);
-        globalThis.dispatchEvent(new Event(eventName));
-        globalThis.dispatchEvent(new CustomEvent(eventName, { detail: 'not-an-object' }));
+        useEventStreamStore().publish(eventName);
+        useEventStreamStore().publish(eventName, 'not-an-object');
         await flushPromises();
         expect(useOperationDisplayHold().heldOperations.value.size).toBe(0);
       },
     );
 
     it.each([
-      { eventName: 'dd:sse-update-applied', detail: { containerId: 'c1', containerName: 'nginx' } },
       {
-        eventName: 'dd:sse-update-failed',
+        eventName: 'update-applied' as SseBusEvent,
+        detail: { containerId: 'c1', containerName: 'nginx' },
+      },
+      {
+        eventName: 'update-failed' as SseBusEvent,
         detail: { containerName: 'nginx', error: 'boom', rollbackReason: 'health check' },
       },
     ])('prunes the ghost row when a $eventName lifecycle event arrives', async (c) => {
@@ -481,7 +480,7 @@ describe('DashboardView coverage', () => {
       await flushPromises();
       expect(wrapper.get('[data-widget-id="recent-updates"]').text()).toContain('Updating');
 
-      globalThis.dispatchEvent(new CustomEvent(c.eventName, { detail: c.detail }));
+      useEventStreamStore().publish(c.eventName, c.detail);
       await nextTick();
       expect(wrapper.get('[data-widget-id="recent-updates"]').text()).not.toContain('Updating');
     });
@@ -497,7 +496,7 @@ describe('DashboardView coverage', () => {
       await flushPromises();
       expect(wrapper.get('[data-widget-id="recent-updates"]').text()).toContain('Updating');
 
-      globalThis.dispatchEvent(new CustomEvent('dd:sse-update-applied', { detail: {} }));
+      useEventStreamStore().publish('update-applied', {});
       await nextTick();
       expect(wrapper.get('[data-widget-id="recent-updates"]').text()).toContain('Updating');
     });
