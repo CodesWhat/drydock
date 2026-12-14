@@ -9,7 +9,7 @@ The volume browser lets an admin look inside a named Docker volume without shell
 
 ## Who can use it
 
-Admins only. The Browse button doesn't show for other roles, and the API answers `403` to anyone without the admin role (or the `admin` scope on an API key). Every browse, download and upload is written to the audit log as `volume-browse`, `volume-download` or `volume-upload`.
+Admins only. The Browse button doesn't show for other roles, and the API answers `403` to anyone without the admin role (or the `admin` scope on an API key). Every browse, download and upload is written to the audit log as `volume-browse`, `volume-download` or `volume-upload`. The paths are in those entries, so the audit list and export show them to admins only; everyone else sees the volume name and "path hidden".
 
 ## Where to find it
 
