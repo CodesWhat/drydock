@@ -39,6 +39,155 @@ function createMutationReport(rootDir, artifactName, mutantStatuses) {
   );
 }
 
+// Writes a report whose mutants are { status, static } pairs, under Stryker's real
+// artifact naming (mutation-report-<shard>-<runId>-<attempt>) so shard names resolve.
+function createStaticReport(rootDir, shard, mutants, meta) {
+  const reportDir = path.join(rootDir, `mutation-report-${shard}-100-1`);
+  fs.mkdirSync(reportDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(reportDir, 'mutation.json'),
+    JSON.stringify({
+      files: {
+        'src/example.ts': {
+          mutants: mutants.map(([status, isStatic], index) => ({
+            id: String(index),
+            mutatorName: 'StringLiteral',
+            replacement: '""',
+            status,
+            ...(isStatic ? { static: true } : {}),
+          })),
+        },
+      },
+    }),
+  );
+  if (meta) {
+    fs.writeFileSync(path.join(reportDir, 'shard-meta.json'), JSON.stringify(meta));
+  }
+}
+
+function aggregateArgs(tmpDir, inputDir, extra = []) {
+  return [
+    '--input',
+    inputDir,
+    '--summary-out',
+    path.join(tmpDir, 'summary.json'),
+    '--score-out',
+    path.join(tmpDir, 'score.json'),
+    ...extra,
+  ];
+}
+
+test('ignore_static marker excludes static survivors from the score and counts them separately', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-static-'));
+  const inputDir = path.join(tmpDir, 'mutation');
+  createStaticReport(
+    inputDir,
+    'app-ops-store-rest',
+    [
+      ['Killed', false],
+      ['Survived', false],
+      ['Survived', true],
+      ['Survived', true],
+      ['NoCoverage', true],
+    ],
+    { ignoreStatic: true },
+  );
+
+  const result = runScript(aggregateArgs(tmpDir, inputDir));
+  assert.equal(result.status, 0, result.stderr);
+
+  const summary = JSON.parse(fs.readFileSync(path.join(tmpDir, 'summary.json'), 'utf8'));
+  assert.equal(summary.totals.staticSurvivors, 2);
+  assert.equal(summary.totals.survived, 1);
+  assert.equal(summary.totals.noCoverage, 1);
+  assert.equal(summary.totals.valid, 3);
+  assert.equal(summary.totals.mutationScore, 33.33);
+  assert.equal(summary.reports[0].shard, 'app-ops-store-rest');
+  assert.equal(summary.reports[0].ignoreStatic, true);
+  assert.equal(summary.reports[0].staticSurvivors, 2);
+
+  assert.match(result.stdout, /Mutation score 33\.33 \(1\/3\)/);
+  assert.match(result.stdout, /Static survivors excluded: 2\./);
+  assert.match(result.stdout, /app-ops-store-rest/);
+});
+
+test('static survivors still count on shards that did not ignore static mutants', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-nostatic-'));
+  const inputDir = path.join(tmpDir, 'mutation');
+  createStaticReport(inputDir, 'app-ops-store-container', [
+    ['Killed', false],
+    ['Survived', true],
+  ]);
+
+  const result = runScript(aggregateArgs(tmpDir, inputDir));
+  assert.equal(result.status, 0, result.stderr);
+
+  const summary = JSON.parse(fs.readFileSync(path.join(tmpDir, 'summary.json'), 'utf8'));
+  assert.equal(summary.totals.staticSurvivors, 0);
+  assert.equal(summary.totals.survived, 1);
+  assert.equal(summary.totals.mutationScore, 50);
+});
+
+test('--ignore-static-shards applies to reports that predate the marker', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-flag-'));
+  const inputDir = path.join(tmpDir, 'mutation');
+  createStaticReport(inputDir, 'ui-composables-go', [
+    ['Killed', false],
+    ['Survived', true],
+  ]);
+  createStaticReport(inputDir, 'ui-composables-pz', [
+    ['Killed', false],
+    ['Survived', true],
+  ]);
+
+  const result = runScript(
+    aggregateArgs(tmpDir, inputDir, ['--ignore-static-shards', 'ui-composables-go']),
+  );
+  assert.equal(result.status, 0, result.stderr);
+
+  const summary = JSON.parse(fs.readFileSync(path.join(tmpDir, 'summary.json'), 'utf8'));
+  assert.equal(summary.totals.staticSurvivors, 1);
+  assert.equal(summary.totals.survived, 1);
+  const byShard = Object.fromEntries(summary.reports.map((report) => [report.shard, report]));
+  assert.equal(byShard['ui-composables-go'].ignoreStatic, true);
+  assert.equal(byShard['ui-composables-pz'].ignoreStatic, false);
+});
+
+test('per-shard table ranks shards by non-static survivors', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-rank-'));
+  const inputDir = path.join(tmpDir, 'mutation');
+  createStaticReport(
+    inputDir,
+    'few',
+    [
+      ['Killed', false],
+      ['Survived', false],
+      ['Survived', true],
+      ['Survived', true],
+      ['Survived', true],
+    ],
+    { ignoreStatic: true },
+  );
+  createStaticReport(inputDir, 'many', [
+    ['Survived', false],
+    ['Survived', false],
+    ['Survived', false],
+  ]);
+
+  const result = runScript(aggregateArgs(tmpDir, inputDir));
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.indexOf('many') < result.stdout.indexOf('few'), result.stdout);
+  assert.match(
+    result.stdout,
+    /shard\s+\|\s+score\s+\|\s+survived\s+\|\s+static excluded\s+\|\s+no coverage/,
+  );
+
+  const summarize = runScript(['--summarize', path.join(tmpDir, 'summary.json')]);
+  assert.equal(summarize.status, 0, summarize.stderr);
+  assert.match(summarize.stdout, /Static survivors excluded: 3\./);
+  assert.ok(summarize.stdout.indexOf('many') < summarize.stdout.indexOf('few'));
+});
+
 function runScript(args) {
   return spawnSync(process.execPath, [scriptPath, ...args], {
     encoding: 'utf8',

@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Changed
+
+- The mutation score no longer counts module-load mutants on shards that ignore them, and the summary ranks shards by their real survivors.
+
 ### Fixed
 
 - Scheduled CI runs on main no longer cancel the push run a release depends on.

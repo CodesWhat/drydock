@@ -248,6 +248,29 @@ test('only the static-heavy shards skip static mutants, through env not inline e
   expect(runStep?.run).toContain('args+=(--ignoreStatic)');
   expect(runStep?.run).not.toContain('matrix.ignore_static');
 
+  // The aggregator can only drop false static survivors if it knows the shard ignored
+  // static mutants, so the policy rides in the uploaded artifact next to mutation.json.
+  const stepNames = (workflow.jobs?.stryker?.steps ?? []).map((step) => step.name);
+  const metaStep = workflow.jobs?.stryker?.steps?.find(
+    (step) => step.name === 'Record static mutant policy',
+  );
+  expect(metaStep?.if).toBe('always()');
+  expect(metaStep?.env?.IGNORE_STATIC).toBe('${{ matrix.ignore_static || false }}');
+  expect(metaStep?.run).toContain('reports/mutation/shard-meta.json');
+  expect(metaStep?.run).toContain('"ignoreStatic"');
+  expect(metaStep?.run).not.toContain('matrix.ignore_static');
+  expect(stepNames.indexOf('Record static mutant policy')).toBeGreaterThan(
+    stepNames.indexOf('Run Stryker'),
+  );
+  expect(stepNames.indexOf('Record static mutant policy')).toBeLessThan(
+    stepNames.indexOf('Upload mutation report'),
+  );
+
+  const aggregateRun = workflow.jobs?.aggregate?.steps?.find(
+    (step) => step.name === 'Aggregate shard scores',
+  )?.run;
+  expect(aggregateRun).toContain('scripts/aggregate-stryker-score.mjs');
+
   const cacheStep = workflow.jobs?.stryker?.steps?.find(
     (step) => step.name === 'Restore Stryker incremental cache',
   );

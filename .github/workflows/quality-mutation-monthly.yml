@@ -294,6 +294,20 @@ jobs:
           ./node_modules/.bin/stryker "${args[@]}"
         working-directory: ${{ matrix.package }}
 
+      # Stryker 9.6.1 still runs and reports module-load mutants as Survived under
+      # --ignoreStatic. The aggregator reads this file from the uploaded artifact to
+      # leave them out of the score instead of guessing which shards ignored them.
+      - name: Record static mutant policy
+        if: always()
+        shell: bash
+        env:
+          IGNORE_STATIC: ${{ matrix.ignore_static || false }}
+        run: |
+          set -euo pipefail
+          mkdir -p reports/mutation
+          printf '{"ignoreStatic":%s}\n' "${IGNORE_STATIC}" > reports/mutation/shard-meta.json
+        working-directory: ${{ matrix.package }}
+
       - name: Summarize advisory mode
         if: always()
         run: |
