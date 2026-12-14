@@ -220,6 +220,23 @@ vi.mock('../configuration/index.js', async (importOriginal) => {
   };
 });
 
+/**
+ * Every (method, full path) pair that appears more than once, as
+ * `METHOD /path (xN)`. A second registration is dead code at best and a
+ * shadowed handler at worst, so each route must be registered exactly once.
+ */
+function findDuplicateRoutes(routes: readonly RouteScopeDeclaration[]): string[] {
+  const counts = new Map<string, number>();
+  for (const { method, path } of routes) {
+    const key = `${method} ${path}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts]
+    .filter(([, count]) => count > 1)
+    .map(([key, count]) => `${key} (x${count})`)
+    .sort();
+}
+
 describe('route scope completeness', () => {
   let declarations: RouteScopeDeclaration[];
   let apiRouter: { stack: { handle?: unknown; route?: { path: string } }[] };
@@ -255,6 +272,30 @@ describe('route scope completeness', () => {
     expect(
       findUnflooredSessionOnlyRoutes(collectRouteScopes(router, '/api/v1')).map(formatRouteScope),
     ).toStrictEqual(['GET /api/v1/unfloored → session-only']);
+  });
+
+  test('no API route is registered twice', () => {
+    expect(findDuplicateRoutes(declarations)).toStrictEqual([]);
+  });
+
+  test('registering the same route twice is flagged as a duplicate', () => {
+    const router = express.Router();
+    router.get(
+      '/once',
+      scoped('read', (_req, _res) => {}),
+    );
+    router.delete(
+      '/twice',
+      scoped('admin', (_req, _res) => {}),
+    );
+    router.delete(
+      '/twice',
+      scoped('admin', (_req, _res) => {}),
+    );
+
+    expect(findDuplicateRoutes(collectRouteScopes(router, '/api/v1'))).toStrictEqual([
+      'DELETE /api/v1/twice (x2)',
+    ]);
   });
 
   test('every sub-router was mounted through mountRouter, so every path is real', () => {
