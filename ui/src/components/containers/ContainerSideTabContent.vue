@@ -15,6 +15,7 @@ import UpdateCandidatesList from './UpdateCandidatesList.vue';
 import FloatingTagBadge from './FloatingTagBadge.vue';
 import ContainerLinkActions from './ContainerLinkActions.vue';
 import ContainerPortEntry from './ContainerPortEntry.vue';
+import ContainerVolumeRow from './ContainerVolumeRow.vue';
 import NoUpdateReasonBadge from './NoUpdateReasonBadge.vue';
 import { hasTrackedContainerAction } from '../../utils/container-action-key';
 import { revealContainerEnv } from '../../services/container';
@@ -238,12 +239,8 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
             <div v-if="selectedContainer.details.volumes.length > 0">
               <div class="dd-text-label mb-2 dd-text-muted">{{ t('containerComponents.fullPageOverview.volumes') }}</div>
               <div class="space-y-1">
-                <div v-for="vol in selectedContainer.details.volumes" :key="vol"
-                     class="flex items-center gap-2 px-2.5 py-1.5 dd-rounded text-2xs-plus font-mono"
-                     :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
-                  <AppIcon name="hard-drive" :size="11" class="dd-text-muted" />
-                  <span class="truncate dd-text">{{ vol }}</span>
-                </div>
+                <ContainerVolumeRow v-for="vol in selectedContainer.details.volumes" :key="vol"
+                                    :volume="vol" :container="selectedContainer" compact />
               </div>
             </div>
 
@@ -704,12 +701,8 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
             <div>
               <div class="dd-text-label mb-2 dd-text-muted">{{ t('containerComponents.fullPageEnvironment.volumes') }}</div>
               <div v-if="selectedContainer.details.volumes.length > 0" class="space-y-1">
-                <div v-for="vol in selectedContainer.details.volumes" :key="vol"
-                     class="flex items-center gap-2 px-2.5 py-1.5 dd-rounded text-2xs-plus font-mono"
-                     :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
-                  <AppIcon name="hard-drive" :size="11" class="dd-text-muted" />
-                  <span class="truncate dd-text">{{ vol }}</span>
-                </div>
+                <ContainerVolumeRow v-for="vol in selectedContainer.details.volumes" :key="vol"
+                                    :volume="vol" :container="selectedContainer" compact />
               </div>
               <p v-else class="text-2xs-plus dd-text-muted italic">{{ t('containerComponents.fullPageEnvironment.noVolumes') }}</p>
             </div>

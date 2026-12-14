@@ -15,6 +15,7 @@ import SuggestedTagBadge from './SuggestedTagBadge.vue';
 import FloatingTagBadge from './FloatingTagBadge.vue';
 import ContainerLinkActions from './ContainerLinkActions.vue';
 import ContainerPortEntry from './ContainerPortEntry.vue';
+import ContainerVolumeRow from './ContainerVolumeRow.vue';
 import NoUpdateReasonBadge from './NoUpdateReasonBadge.vue';
 import { hasTrackedContainerAction } from '../../utils/container-action-key';
 import { revealContainerEnv } from '../../services/container';
@@ -267,12 +268,8 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
             </div>
             <div class="p-4">
               <div v-if="selectedContainer.details.volumes.length > 0" class="space-y-1.5">
-                <div v-for="vol in selectedContainer.details.volumes" :key="vol"
-                     class="flex items-center gap-2 px-3 py-2 dd-rounded text-xs font-mono"
-                     :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
-                  <AppIcon name="hard-drive" :size="10" class="dd-text-muted" />
-                  <span class="truncate dd-text">{{ vol }}</span>
-                </div>
+                <ContainerVolumeRow v-for="vol in selectedContainer.details.volumes" :key="vol"
+                                    :volume="vol" :container="selectedContainer" />
               </div>
               <p v-else class="text-2xs-plus dd-text-muted italic">{{ t('containerComponents.fullPageOverview.noVolumesMounted') }}</p>
             </div>
@@ -740,12 +737,8 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
             </div>
             <div class="p-4">
               <div v-if="selectedContainer.details.volumes.length > 0" class="space-y-1.5">
-                <div v-for="vol in selectedContainer.details.volumes" :key="vol"
-                     class="flex items-center gap-2 px-3 py-2 dd-rounded text-xs font-mono"
-                     :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
-                  <AppIcon name="hard-drive" :size="10" class="dd-text-muted" />
-                  <span class="truncate dd-text">{{ vol }}</span>
-                </div>
+                <ContainerVolumeRow v-for="vol in selectedContainer.details.volumes" :key="vol"
+                                    :volume="vol" :container="selectedContainer" />
               </div>
               <p v-else class="text-xs dd-text-muted italic">{{ t('containerComponents.fullPageEnvironment.noVolumes') }}</p>
             </div>

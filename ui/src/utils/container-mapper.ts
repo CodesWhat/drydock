@@ -1003,6 +1003,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     softwareVersion: asNonEmptyString(apiContainer.image?.softwareVersion),
     imageCreated: deriveImageCreated(apiContainer),
     server: deriveServer(apiContainer),
+    watcher: asNonEmptyString(apiContainer.watcher),
     agent: asNonEmptyString(apiContainer.agent),
     labels: { ...apiContainer.labels },
     portLabel: asNonEmptyString(apiContainer.portLabel),
