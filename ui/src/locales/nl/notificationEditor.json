@@ -16,6 +16,26 @@
       "securitydigesttitle": "Titel van beveiligingssamenvatting",
       "securitydigestbody": "Inhoud van beveiligingssamenvatting"
     },
+    "thresholds": {
+      "all": "Alle updates",
+      "major": "Major of lager",
+      "minor": "Minor of lager",
+      "patch": "Patch of lager",
+      "majorOnly": "Alleen major",
+      "minorOnly": "Alleen minor",
+      "digest": "Alleen digestwijzigingen",
+      "majorNoDigest": "Major of lager, zonder digest",
+      "minorNoDigest": "Minor of lager, zonder digest",
+      "patchNoDigest": "Patch of lager, zonder digest",
+      "majorOnlyNoDigest": "Alleen major, zonder digest",
+      "minorOnlyNoDigest": "Alleen minor, zonder digest"
+    },
+    "modes": {
+      "simple": "Eenvoudig (één per update)",
+      "batch": "Batch (één lijst)",
+      "digest": "Samenvatting (gepland)",
+      "batchDigest": "Batch en samenvatting"
+    },
     "templateHelp": "Een sjabloon verwijderen herstelt de ingebouwde standaardwaarden bij het weergeven. Sjablonen mogen niet leeg zijn. Een sjabloon bewerken wijzigt de beveiligingsbezorgmodus niet.",
     "templateUnavailable": "Deze server biedt dit sjabloonveld niet aan.",
     "templateEmpty": "Sjablonen mogen niet leeg zijn. Voer tekst in of verwijder de bestandswaarde expliciet.",

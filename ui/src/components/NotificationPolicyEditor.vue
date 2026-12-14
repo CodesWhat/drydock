@@ -46,6 +46,37 @@ const reasonKeys: Record<string, string> = {
   'provider-forced': 'notificationEditor.providerForced',
   'provider-unsupported': 'notificationEditor.providerUnsupported',
 };
+// Option values stay the raw enum the server accepts; only the visible label is translated.
+const thresholdOptions = notificationThresholds;
+const modeOptions = notificationModes;
+type Threshold = (typeof thresholdOptions)[number];
+type Mode = (typeof modeOptions)[number];
+const thresholdLabelKeys: Record<Threshold, string> = {
+  all: 'notificationEditor.thresholds.all',
+  major: 'notificationEditor.thresholds.major',
+  minor: 'notificationEditor.thresholds.minor',
+  patch: 'notificationEditor.thresholds.patch',
+  'major-only': 'notificationEditor.thresholds.majorOnly',
+  'minor-only': 'notificationEditor.thresholds.minorOnly',
+  digest: 'notificationEditor.thresholds.digest',
+  'major-no-digest': 'notificationEditor.thresholds.majorNoDigest',
+  'minor-no-digest': 'notificationEditor.thresholds.minorNoDigest',
+  'patch-no-digest': 'notificationEditor.thresholds.patchNoDigest',
+  'major-only-no-digest': 'notificationEditor.thresholds.majorOnlyNoDigest',
+  'minor-only-no-digest': 'notificationEditor.thresholds.minorOnlyNoDigest',
+};
+const modeLabelKeys: Record<Mode, string> = {
+  simple: 'notificationEditor.modes.simple',
+  batch: 'notificationEditor.modes.batch',
+  digest: 'notificationEditor.modes.digest',
+  'batch+digest': 'notificationEditor.modes.batchDigest',
+};
+// 'digest' is both a threshold and a mode, so the field decides which label applies.
+function optionLabel(field: NotificationEditField, value: Threshold | Mode) {
+  return t(
+    field === 'threshold' ? thresholdLabelKeys[value as Threshold] : modeLabelKeys[value as Mode],
+  );
+}
 function reason(field: NotificationEditField) {
   return t(
     reasonKeys[row.value?.fields[field]?.readOnlyReason ?? ''] ?? 'watcherEditor.readOnly.other',
@@ -88,7 +119,7 @@ function change(field: NotificationEditField, event: Event) {
           <select v-else :id="`${id}-${field}`" :data-field="field" class="w-full min-w-0 px-3 py-2 dd-rounded dd-text-value disabled:opacity-60" :style="inputStyle" :value="drafts[field]?.value ?? ''" :disabled="!editable(field)" @change="change(field, $event)">
             <option v-if="drafts[field]?.value === undefined" value="" disabled>{{ t('watcherEditor.none') }}</option>
             <template v-if="isBooleanPolicyField(field)"><option value="true">{{ t('common.yes') }}</option><option value="false">{{ t('common.no') }}</option></template>
-            <option v-for="value in isBooleanPolicyField(field) ? [] : field === 'threshold' ? notificationThresholds : notificationModes" :key="value" :value="value">{{ value }}</option>
+            <option v-for="value in isBooleanPolicyField(field) ? [] : field === 'threshold' ? thresholdOptions : modeOptions" :key="value" :value="value">{{ optionLabel(field, value) }}</option>
           </select>
           <p v-if="row.fields[field]" class="dd-text-muted text-xs">{{ t(`watcherEditor.sources.${row.fields[field].source}`) }}</p>
           <p v-else class="dd-text-muted text-xs">{{ t('notificationEditor.templateUnavailable') }}</p>

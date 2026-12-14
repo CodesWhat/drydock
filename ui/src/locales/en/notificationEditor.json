@@ -16,6 +16,26 @@
       "securitydigesttitle": "Security digest title",
       "securitydigestbody": "Security digest body"
     },
+    "thresholds": {
+      "all": "All updates",
+      "major": "Major or smaller",
+      "minor": "Minor or smaller",
+      "patch": "Patch or smaller",
+      "majorOnly": "Major only",
+      "minorOnly": "Minor only",
+      "digest": "Digest changes only",
+      "majorNoDigest": "Major or smaller, no digest",
+      "minorNoDigest": "Minor or smaller, no digest",
+      "patchNoDigest": "Patch or smaller, no digest",
+      "majorOnlyNoDigest": "Major only, no digest",
+      "minorOnlyNoDigest": "Minor only, no digest"
+    },
+    "modes": {
+      "simple": "Simple (one per update)",
+      "batch": "Batch (one list)",
+      "digest": "Digest (scheduled)",
+      "batchDigest": "Batch and digest"
+    },
     "templateHelp": "Removing a template restores the built-in defaults when rendering. Templates cannot be empty. Editing a template does not change the security delivery mode.",
     "templateUnavailable": "This server does not provide this template field.",
     "templateEmpty": "Templates cannot be empty. Enter text or explicitly remove the file value.",

@@ -16,6 +16,26 @@
       "securitydigesttitle": "Tiêu đề tổng hợp bảo mật",
       "securitydigestbody": "Nội dung tổng hợp bảo mật"
     },
+    "thresholds": {
+      "all": "Tất cả bản cập nhật",
+      "major": "Major trở xuống",
+      "minor": "Minor trở xuống",
+      "patch": "Patch trở xuống",
+      "majorOnly": "Chỉ major",
+      "minorOnly": "Chỉ minor",
+      "digest": "Chỉ thay đổi digest",
+      "majorNoDigest": "Major trở xuống, không có digest",
+      "minorNoDigest": "Minor trở xuống, không có digest",
+      "patchNoDigest": "Patch trở xuống, không có digest",
+      "majorOnlyNoDigest": "Chỉ major, không có digest",
+      "minorOnlyNoDigest": "Chỉ minor, không có digest"
+    },
+    "modes": {
+      "simple": "Đơn giản (một thông báo cho mỗi bản cập nhật)",
+      "batch": "Gộp (một danh sách)",
+      "digest": "Tổng hợp (theo lịch)",
+      "batchDigest": "Gộp và tổng hợp"
+    },
     "templateHelp": "Xóa mẫu sẽ khôi phục giá trị mặc định tích hợp khi kết xuất. Mẫu không được để trống. Chỉnh sửa mẫu không thay đổi chế độ gửi bảo mật.",
     "templateUnavailable": "Máy chủ này không cung cấp trường mẫu này.",
     "templateEmpty": "Mẫu không được để trống. Nhập văn bản hoặc xóa rõ ràng giá trị trong tệp.",
