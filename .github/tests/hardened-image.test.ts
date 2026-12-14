@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+import yaml from 'yaml';
+
 import { getWorkflowStep, loadWorkflow } from './workflow-test-utils';
 
 const workflowPath = fileURLToPath(
@@ -195,5 +197,107 @@ describe('hardened-image-build workflow', () => {
 
     expect(step?.if).toBe('${{ always() }}');
     expect(step?.run).toContain('docker rm --force');
+  });
+});
+
+describe('hardened image Grype gate', () => {
+  const grypeConfigPath = fileURLToPath(new URL('../../.grype-hardened.yaml', import.meta.url));
+  const securityGrypePath = fileURLToPath(
+    new URL('../workflows/security-grype.yml', import.meta.url),
+  );
+  const gateName = 'Grype gate (empty ignore list, DHI VEX applied)';
+  const stepNames = () =>
+    (loadWorkflow(workflowPath).jobs?.[jobId]?.steps ?? []).map((step) => step.name);
+
+  test('the config has an empty ignore list and no VEX documents of its own', () => {
+    const config = yaml.parse(readFileSync(grypeConfigPath, 'utf8')) as Record<string, unknown>;
+
+    expect(config.ignore).toEqual([]);
+    expect(Object.keys(config)).toEqual(['ignore']);
+  });
+
+  test('fetches the DHI VEX for the base image the Dockerfile pins, from the registry', () => {
+    const step = getWorkflowStep(
+      workflowPath,
+      jobId,
+      'Fetch the DHI VEX statements for the base image',
+    );
+
+    expect(step?.id).toBe('vex');
+    expect(step?.run).toContain("awk -F= '/^ARG HARDENED_BASE_IMAGE=/ { print $2 }' Dockerfile");
+    expect(step?.run).toContain(
+      'docker scout vex get "registry://${base_image}" --output "${vex_path}"',
+    );
+    expect(step?.run).toContain('openvex');
+    expect(step?.run).toContain('.statements | type == "array"');
+    expect(step?.run).toContain('echo "path=${vex_path}" >> "$GITHUB_OUTPUT"');
+  });
+
+  test('installs a pinned, checksummed Docker Scout CLI with bounded downloads', () => {
+    const step = getWorkflowStep(workflowPath, jobId, 'Install Docker Scout CLI');
+
+    expect(step?.env?.SCOUT_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(step?.env?.SCOUT_LINUX_AMD64_SHA256).toMatch(/^[0-9a-f]{64}$/);
+    expect(step?.run).toContain('sha256sum --check --strict');
+    expect(step?.run).toContain('--connect-timeout 20 --max-time 60');
+    expect(step?.run).toContain('--retry 3 --retry-max-time 180');
+    expect(step?.run).toContain('--output "${archive}"');
+    expect(step?.run).toContain(
+      'releases/download/v${SCOUT_VERSION}/docker-scout_${SCOUT_VERSION}_linux_amd64.tar.gz',
+    );
+    expect(step?.run).toContain('${HOME}/.docker/cli-plugins');
+  });
+
+  test('gates the loaded image with the empty-ignore config and the fetched VEX', () => {
+    const step = getWorkflowStep(workflowPath, jobId, gateName);
+
+    expect(step?.with).toMatchObject({
+      image: '${{ env.SMOKE_IMAGE }}',
+      config: '${{ github.workspace }}/.grype-hardened.yaml',
+      vex: '${{ steps.vex.outputs.path }}',
+      'severity-cutoff': 'high',
+      'fail-build': true,
+    });
+  });
+
+  test('uses the same pinned Grype action and cutoff as the default image scan', () => {
+    const gate = getWorkflowStep(workflowPath, jobId, gateName);
+    const defaultScan = getWorkflowStep(
+      securityGrypePath,
+      'grype-image',
+      'Run Grype vulnerability scanner',
+    );
+
+    expect(gate?.uses).toBe(defaultScan?.uses);
+    expect(gate?.with?.['severity-cutoff']).toBe(defaultScan?.with?.['severity-cutoff']);
+    expect(gate?.with?.['fail-build']).toBe(defaultScan?.with?.['fail-build']);
+  });
+
+  test('has no ignore, config or env escape hatch around the gate', () => {
+    const step = getWorkflowStep(workflowPath, jobId, gateName);
+
+    expect(step?.['continue-on-error']).toBeUndefined();
+    expect(step?.if).toBeUndefined();
+    expect(step?.env).toBeUndefined();
+    expect(JSON.stringify(step?.with)).not.toContain('.grype.yaml');
+  });
+
+  test('logs in to dhi.io, installs Scout and fetches the VEX before the gate runs on a built image', () => {
+    const names = stepNames();
+    const gate = names.indexOf(gateName);
+
+    expect(names.indexOf('Log in to dhi.io')).toBeLessThan(
+      names.indexOf('Fetch the DHI VEX statements for the base image'),
+    );
+    expect(names.indexOf('Install Docker Scout CLI')).toBeLessThan(
+      names.indexOf('Fetch the DHI VEX statements for the base image'),
+    );
+    expect(names.indexOf('Fetch the DHI VEX statements for the base image')).toBeLessThan(gate);
+    expect(
+      names.indexOf('Build hardened target for the smoke test (linux/amd64, loaded)'),
+    ).toBeLessThan(gate);
+    expect(gate).toBeLessThan(
+      names.indexOf('Smoke test (read-only socket mount, group_add, custom port)'),
+    );
   });
 });
