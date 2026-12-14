@@ -1,3 +1,4 @@
+import { ddEnvVars } from '../../../configuration/index.js';
 import type { Container } from '../../../model/container.js';
 import { getUpdateMode } from '../../../store/settings.js';
 import { resetImagePreloads, setImagePreload } from '../../../updates/image-preload-state.js';
@@ -1560,6 +1561,26 @@ describe('attachUpdateEligibility / buildEligibilityContext', () => {
       expect((attachUpdateEligibility(createMockContext(), container) as any).imagePreload).toBe(
         undefined,
       );
+    });
+  });
+
+  describe('effective auto-rollback', () => {
+    afterEach(() => {
+      delete ddEnvVars.DD_ROLLBACK_AUTO;
+    });
+
+    test.each([
+      ['no label, global on', {}, 'true', true],
+      ['no label, global off', {}, 'false', false],
+      ['label false beats global on', { 'dd.rollback.auto': 'false' }, 'true', false],
+      ['label true beats global off', { 'dd.rollback.auto': 'true' }, 'false', true],
+    ])('%s', (_name, labels, globalDefault, expected) => {
+      ddEnvVars.DD_ROLLBACK_AUTO = globalDefault;
+      const result = attachUpdateEligibility(
+        createMockContext(),
+        createContainerWithUpdate({ labels }),
+      ) as any;
+      expect(result.effectiveRollbackAuto).toBe(expected);
     });
   });
 

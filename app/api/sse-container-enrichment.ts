@@ -1,6 +1,7 @@
 import { getAgent } from '../agent/manager.js';
 import type { ContainerLifecycleEventPayload } from '../event/index.js';
 import type { Container } from '../model/container.js';
+import { resolveEffectiveRollbackAuto } from '../model/rollback-auto.js';
 import {
   computeUpdateEligibility,
   type UpdateEligibilityContext,
@@ -62,6 +63,7 @@ export function enrichContainerLifecyclePayloadWithEligibility(
     return {
       ...payload,
       updateEligibility: eligibility,
+      effectiveRollbackAuto: resolveEffectiveRollbackAuto(container),
       ...(imagePreload ? { imagePreload } : {}),
     };
   } catch {

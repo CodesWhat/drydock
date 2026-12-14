@@ -257,6 +257,34 @@ describe('useContainerSecurity', () => {
     });
   });
 
+  it.each([
+    ['no label, global default on', undefined, true, 'Enabled'],
+    ['no label, global default off', undefined, false, 'Disabled (default)'],
+    ['label true, global default off', 'true', true, 'Enabled'],
+    ['label false, global default on', 'false', false, 'Disabled'],
+    ['label the server reads as off', '1', false, 'Disabled'],
+  ])(
+    'reflects the effective auto-rollback value: %s',
+    async (_name, label, effective, expected) => {
+      const { composable } = await mountSecurityHarness({
+        selectedContainerMeta: {
+          labels: label === undefined ? {} : { 'dd.rollback.auto': label },
+          effectiveRollbackAuto: effective,
+        },
+      });
+
+      expect(composable.selectedAutoRollbackConfig.value.enabledLabel).toBe(expected);
+    },
+  );
+
+  it('falls back to the label alone when the payload has no effective rollback value', async () => {
+    const { composable } = await mountSecurityHarness({
+      selectedContainerMeta: { labels: { 'dd.rollback.auto': 'true' } },
+    });
+
+    expect(composable.selectedAutoRollbackConfig.value.enabledLabel).toBe('Enabled');
+  });
+
   it('falls back from blank DD hook labels to WUD labels and supports pre-abort=false', async () => {
     const { composable } = await mountSecurityHarness({
       selectedContainerMeta: {

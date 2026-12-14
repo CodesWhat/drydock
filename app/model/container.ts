@@ -380,6 +380,9 @@ export interface Container {
    */
   approvedDigest?: ApprovedDigest;
   updateEligibility?: import('./update-eligibility.js').UpdateEligibility;
+  // Attached by the container API only, never persisted: whether auto-rollback is on once the
+  // dd.rollback.auto label is resolved against the DD_ROLLBACK_AUTO default.
+  effectiveRollbackAuto?: boolean;
   // Attached by the container API only, never persisted: state of the optional background
   // download of this container's held update candidate (absent means none).
   imagePreload?: import('../updates/image-preload-state.js').ImagePreloadView;

@@ -240,7 +240,14 @@ function createSelectedAutoRollbackConfig(
   return computed(() => {
     const labels = selectedContainerMeta.value?.labels;
     const enabledRaw = getPreferredLabelString(labels, 'dd.rollback.auto', 'wud.rollback.auto');
-    const enabled = parseBooleanLabelValue(enabledRaw);
+    const labelEnabled = parseBooleanLabelValue(enabledRaw);
+    // The server resolves the label against the DD_ROLLBACK_AUTO default; fall
+    // back to the label alone when a payload predates that field.
+    const effective = selectedContainerMeta.value?.effectiveRollbackAuto;
+    let enabled = labelEnabled;
+    if (typeof effective === 'boolean') {
+      enabled = effective ? true : labelEnabled === undefined ? undefined : false;
+    }
     const windowRaw = getPreferredLabelString(labels, 'dd.rollback.window', 'wud.rollback.window');
     const intervalRaw = getPreferredLabelString(
       labels,

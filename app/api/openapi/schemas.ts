@@ -1216,6 +1216,11 @@ export const openApiSchemas = {
         additionalProperties: true,
       },
       imagePreload: { $ref: '#/components/schemas/ImagePreload' },
+      effectiveRollbackAuto: {
+        type: 'boolean',
+        description:
+          'Whether post-update auto-rollback is on for this container: the dd.rollback.auto label when set, otherwise the DD_ROLLBACK_AUTO default.',
+      },
       notificationSkips: {
         type: 'array',
         items: { $ref: '#/components/schemas/ContainerNotificationSkip' },
