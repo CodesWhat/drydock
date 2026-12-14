@@ -877,3 +877,133 @@ describe('Audit Router mutation hardening', () => {
     expect(String(res.body).split('\r\n')[1]).toBe('1,,,,update-applied,,,,,,,,,success,');
   });
 });
+
+describe('Audit Router volume path redaction', () => {
+  const volumeEntries = [
+    {
+      id: '1',
+      action: 'volume-browse',
+      containerName: 'pgdata',
+      status: 'success',
+      details: 'Listed "/secrets/db" on watcher local',
+    },
+    {
+      id: '2',
+      action: 'volume-download',
+      containerName: 'pgdata',
+      status: 'info',
+      details: 'Downloading "/secrets/db/dump.sql" as raw from watcher local',
+    },
+    {
+      id: '3',
+      action: 'volume-upload',
+      containerName: 'pgdata',
+      status: 'success',
+      details:
+        'Uploaded "/secrets/db/new.sql" (12 bytes) to watcher local, overwrite false, new file',
+    },
+  ];
+  const otherEntry = {
+    id: '4',
+    action: 'update-applied',
+    containerName: 'web',
+    status: 'success',
+    details: 'Updated web to 2.0',
+  };
+  const REDACTED = 'Volume pgdata, path hidden (admin only)';
+
+  const principals = {
+    admin: { kind: 'session', username: 'a', role: 'admin' },
+    operator: { kind: 'session', username: 'o', role: 'operator' },
+    viewer: { kind: 'session', username: 'v', role: 'viewer' },
+    adminKey: { kind: 'api-key', username: 'k', keyId: 'k1', scopes: ['admin'] },
+    readKey: { kind: 'api-key', username: 'k', keyId: 'k2', scopes: ['read'] },
+  } as const;
+
+  const handlerFor = (path: string) => {
+    auditRouter.init();
+    return mockRouter.get.mock.calls.find((c) => c[0] === path)[1];
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetAuditEntries.mockReturnValue({ entries: [...volumeEntries, otherEntry], total: 4 });
+  });
+
+  test.each(['viewer', 'operator', 'readKey'] as const)(
+    'hides the path from the list for %s but keeps the volume name',
+    (who) => {
+      const res = createMockResponse();
+      handlerFor('/')(createMockRequest({ query: {}, principal: principals[who] }), res);
+
+      const { data } = res.body as { data: Record<string, unknown>[] };
+      expect(data.slice(0, 3).map((entry) => entry.details)).toStrictEqual([
+        REDACTED,
+        REDACTED,
+        REDACTED,
+      ]);
+      expect(data.slice(0, 3).map((entry) => entry.containerName)).toStrictEqual([
+        'pgdata',
+        'pgdata',
+        'pgdata',
+      ]);
+      expect(JSON.stringify(data)).not.toContain('/secrets');
+      expect(data[3]).toStrictEqual(otherEntry);
+    },
+  );
+
+  test.each(['admin', 'adminKey'] as const)('shows the full paths in the list to %s', (who) => {
+    const res = createMockResponse();
+    handlerFor('/')(createMockRequest({ query: {}, principal: principals[who] }), res);
+
+    expect((res.body as { data: unknown[] }).data).toStrictEqual([...volumeEntries, otherEntry]);
+  });
+
+  test('hides the path when the request carries no principal', () => {
+    const res = createMockResponse();
+    handlerFor('/')(createMockRequest({ query: {} }), res);
+
+    expect(JSON.stringify((res.body as { data: unknown }).data)).not.toContain('/secrets');
+  });
+
+  test.each(['viewer', 'operator', 'readKey'] as const)(
+    'hides the path from the JSON and CSV exports for %s',
+    (who) => {
+      const json = createMockResponse();
+      handlerFor('/export')(
+        createMockRequest({ query: { format: 'json' }, principal: principals[who] }),
+        json,
+      );
+      const csv = createMockResponse();
+      handlerFor('/export')(createMockRequest({ query: {}, principal: principals[who] }), csv);
+
+      expect(String(json.body)).not.toContain('/secrets');
+      expect(JSON.parse(String(json.body))[0].details).toBe(REDACTED);
+      expect(String(csv.body)).not.toContain('/secrets');
+      expect(String(csv.body)).toContain(REDACTED);
+    },
+  );
+
+  test.each(['admin', 'adminKey'] as const)('exports the full paths to %s', (who) => {
+    const json = createMockResponse();
+    handlerFor('/export')(
+      createMockRequest({ query: { format: 'json' }, principal: principals[who] }),
+      json,
+    );
+
+    expect(JSON.parse(String(json.body))).toStrictEqual([...volumeEntries, otherEntry]);
+  });
+
+  test('leaves a volume entry without details alone', () => {
+    mockGetAuditEntries.mockReturnValue({
+      entries: [{ id: '5', action: 'volume-browse', containerName: 'pgdata', status: 'error' }],
+      total: 1,
+    });
+    const res = createMockResponse();
+    handlerFor('/')(createMockRequest({ query: {}, principal: principals.viewer }), res);
+
+    expect((res.body as { data: unknown[] }).data).toStrictEqual([
+      { id: '5', action: 'volume-browse', containerName: 'pgdata', status: 'error' },
+    ]);
+  });
+});

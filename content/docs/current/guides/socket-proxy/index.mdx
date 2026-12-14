@@ -254,6 +254,7 @@ Scanning a locally built image in a worker also stages the image once per scan i
 | Call | Used for |
 | --- | --- |
 | `GET /volumes/{id}` | Check the volume exists on this host |
+| `GET /images/{id}/json` | Check Drydock's own image is on this host before using it for the helper |
 | `POST /containers/{id}/exec` | List a directory, or check an upload path, inside the helper |
 | `POST /exec/{id}/start` | Run the listing or the check |
 | `GET /containers/{id}/archive` | Download a file or directory as a tar |

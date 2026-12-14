@@ -64,9 +64,12 @@ function createDocker() {
   const docker = {
     getVolume: vi.fn(() => volume),
     getContainer: vi.fn(() => ({
-      inspect: vi.fn().mockResolvedValue({ Image: 'sha256:self', Config: { Hostname: 'abc' } }),
+      inspect: vi
+        .fn()
+        .mockResolvedValue({ Image: `sha256:${'a'.repeat(64)}`, Config: { Hostname: 'abc' } }),
       remove: container.remove,
     })),
+    getImage: vi.fn(() => ({ inspect: vi.fn().mockResolvedValue({}) })),
     createContainer: vi.fn().mockResolvedValue(container),
     listContainers: vi.fn().mockResolvedValue([]),
   };

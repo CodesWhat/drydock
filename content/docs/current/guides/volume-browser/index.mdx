@@ -9,7 +9,7 @@ The volume browser lets an admin look inside a named Docker volume without shell
 
 ## Who can use it
 
-Admins only. The Browse button doesn't show for other roles, and the API answers `403` to anyone without the admin role (or the `admin` scope on an API key). Every browse, download and upload is written to the audit log as `volume-browse`, `volume-download` or `volume-upload`.
+Admins only. The Browse button doesn't show for other roles, and the API answers `403` to anyone without the admin role (or the `admin` scope on an API key). Every browse, download and upload is written to the audit log as `volume-browse`, `volume-download` or `volume-upload`. The paths are in those entries, so the audit list and export show them to admins only; everyone else sees the volume name and "path hidden".
 
 ## Where to find it
 
@@ -27,7 +27,7 @@ Drydock doesn't read the volume from its own process. For each request it starts
 - It runs as root with every capability dropped except the one it needs. Listing and downloading keep only file-read (`DAC_READ_SEARCH`), so it can read owner-only data such as a `0700` database folder. An upload adds file-write (`DAC_OVERRIDE`) and `CHOWN` so the new file can be written and given the right owner.
 - It's labelled `dd.helper=volume-browser` and `dd.watch=false`, so Drydock doesn't treat it as a second Drydock to update.
 - Drydock always removes it when the request ends, whether the request worked, failed or timed out. The helper's own command exits shortly after the request timeout and the container is set to remove itself, as a backstop.
-- At startup Drydock removes any `dd.helper=volume-browser` container a crash left behind.
+- At startup Drydock removes a helper a crash left behind, but only one that carries the `dd.helper=volume-browser` label, a run ID in the format Drydock generates and Drydock's own image ID. A container that merely has the label, say from an image that sets it, is never touched.
 
 You can check that nothing is left over with `docker ps -a --filter label=dd.helper=volume-browser`.
 
@@ -73,7 +73,8 @@ The listing tells the UI whether a running container mounts the volume. When one
 ## What it doesn't cover
 
 - **Agent-hosted containers.** The helper runs on the host that holds the volume, and only local watchers are supported. A container watched through an agent gets an explanation instead of a listing.
-- **Drydock outside a container.** The helper reuses Drydock's own image, so Drydock has to be running in a container on that Docker host. If it's running straight on the host, volume browsing answers `501`.
+- **Drydock outside a container.** The helper reuses Drydock's own image, by its image ID, so Drydock has to be running in a container on that Docker host. If it's running straight on the host, volume browsing answers `501`.
+- **Watchers on a different Docker host.** A watcher that connects over TCP or SSH (including through a socket proxy) works only when the daemon behind it holds Drydock's own container, which Drydock checks by its container ID. A watcher pointed at a different host answers `501`, since a container there could pose as Drydock.
 - **Bind mounts and anonymous volumes.** Named volumes only.
 
 ## Behind a socket proxy

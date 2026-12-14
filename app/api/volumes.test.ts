@@ -45,6 +45,11 @@ vi.mock('../volumes/browser.js', () => ({
   getMaxUploadBytes: () => mockGetMaxUploadBytes(),
 }));
 
+const mockAssertControllerOnDaemon = vi.hoisted(() => vi.fn());
+vi.mock('../volumes/helper.js', () => ({
+  assertControllerOnDaemon: (...args: unknown[]) => mockAssertControllerOnDaemon(...args),
+}));
+
 import * as volumesRouter from './volumes.js';
 
 const localDockerApi = { tag: 'local-docker-api' };
@@ -133,6 +138,7 @@ beforeEach(() => {
   mockGetWatchers.mockReturnValue({ 'docker.local': watcher('local') });
   mockGetMaxDownloadBytes.mockReturnValue(1024);
   mockGetMaxUploadBytes.mockReturnValue(1024);
+  mockAssertControllerOnDaemon.mockResolvedValue(undefined);
 });
 
 describe('init', () => {
@@ -448,6 +454,72 @@ describe('GET /:name/files', () => {
       await handlerFor('/:name/files')(adminRequest(), none);
       expect(none.statusCode).toBe(404);
       expect(none.body.details).toStrictEqual({ reason: 'watcher-not-found' });
+    });
+
+    describe('a watcher connected over TCP or SSH', () => {
+      const remoteApi = { tag: 'remote-docker-api' };
+      const remoteWatchers = () => ({
+        'docker.proxied': watcher('proxied', {
+          dockerApi: remoteApi,
+          configuration: { host: 'socket-proxy', port: 2375 },
+        }),
+      });
+
+      test('is browsed once the daemon proves it holds this controller', async () => {
+        mockGetWatchers.mockReturnValue(remoteWatchers());
+        mockListVolumeFiles.mockResolvedValue({
+          path: '/',
+          entries: [],
+          truncated: false,
+          inUse: false,
+        });
+        const res = createResponse();
+
+        await handlerFor('/:name/files')(adminRequest(), res);
+
+        expect(mockAssertControllerOnDaemon).toHaveBeenCalledWith(remoteApi);
+        expect(mockListVolumeFiles.mock.calls[0]?.[0]).toBe(remoteApi);
+        expect(res.statusCode).toBe(200);
+      });
+
+      test('is refused with the unavailable answer when the daemon is not this controller own', async () => {
+        mockGetWatchers.mockReturnValue(remoteWatchers());
+        mockAssertControllerOnDaemon.mockRejectedValue(
+          new VolumeBrowserError(501, 'not here', 'not-containerized'),
+        );
+
+        for (const handler of [handlerFor('/:name/files'), handlerFor('/:name/download')]) {
+          const res = createResponse();
+          await handler(adminRequest(), res);
+          expect(res.statusCode).toBe(501);
+          expect(res.body.details).toStrictEqual({ reason: 'not-containerized' });
+        }
+        const upload = createResponse();
+        await uploadHandler()(
+          adminRequest({
+            query: { path: '/a.txt' },
+            headers: { 'content-type': 'application/octet-stream', 'content-length': '3' },
+          }),
+          upload,
+        );
+        expect(upload.statusCode).toBe(501);
+        expect(mockListVolumeFiles).not.toHaveBeenCalled();
+        expect(mockOpenVolumeDownload).not.toHaveBeenCalled();
+        expect(mockUploadVolumeFile).not.toHaveBeenCalled();
+      });
+
+      test('is not asked to prove anything when it reads the local socket', async () => {
+        mockListVolumeFiles.mockResolvedValue({
+          path: '/',
+          entries: [],
+          truncated: false,
+          inUse: false,
+        });
+
+        await handlerFor('/:name/files')(adminRequest(), createResponse());
+
+        expect(mockAssertControllerOnDaemon).not.toHaveBeenCalled();
+      });
     });
 
     test('answers 501 for a watcher that has no Docker client yet', async () => {

@@ -27,7 +27,7 @@ const volumeWatcherQueryParam = {
 } as const;
 
 const AGENT_UNSUPPORTED_MESSAGE =
-  'The watcher is hosted by an agent (volume browsing supports local watchers only), or Drydock is not running in a container on the watcher host so there is no image for the helper to reuse';
+  "The watcher is hosted by an agent (volume browsing supports local watchers only), or Drydock's own container is not on the watcher's Docker host (not running in a container there, or the watcher reaches a different daemon over TCP or SSH) so there is no image for the helper to reuse";
 
 const volumeUploadResultSchema = {
   type: 'object',
