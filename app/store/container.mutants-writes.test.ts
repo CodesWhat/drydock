@@ -612,12 +612,14 @@ describe('superseded predecessors', () => {
 });
 
 describe('a retained update policy lookup that finds nothing in memory', () => {
-  test('leaves a durable record under the looked-up identity key alone', () => {
-    updatePolicyRetentionCacheStore.upsertRecord({
-      cacheKey: '::local::svc',
-      updatePolicyOverrides: { maturityMode: 'all' },
-      expiresAt: NOW.getTime() + 60_000,
-    });
+  test('leaves durable records under the looked-up identity and id keys alone', () => {
+    for (const cacheKey of ['::local::svc', 'id::svc-1']) {
+      updatePolicyRetentionCacheStore.upsertRecord({
+        cacheKey,
+        updatePolicyOverrides: { maturityMode: 'all' },
+        expiresAt: NOW.getTime() + 60_000,
+      });
+    }
     expect(container._getUpdatePolicyRetentionCacheForTests().size).toBe(0);
 
     container.insertContainer(
@@ -626,6 +628,7 @@ describe('a retained update policy lookup that finds nothing in memory', () => {
 
     expect(updatePolicyRetentionCacheStore.listRecords().map((record) => record.cacheKey)).toEqual([
       '::local::svc',
+      'id::svc-1',
     ]);
   });
 });
