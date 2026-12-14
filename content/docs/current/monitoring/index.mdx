@@ -43,14 +43,14 @@ services:
     image: codeswhat/drydock:1.9.0-rc.13
     ...
     healthcheck:
-      test: /bin/healthcheck $${DD_SERVER_PORT:-3000}
+      test: ["CMD", "/bin/healthcheck"]
       interval: 10s
       timeout: 10s
       retries: 3
       start_period: 10s
 ```
 
-The doubled `$` in `$${DD_SERVER_PORT:-3000}` is compose escaping: a single `$` gets expanded by compose from the host environment before the container ever starts, so a port set only in the service's `environment:` block would silently resolve to `3000`. The doubled form defers expansion to the container shell, which the string-form `test:` runs under `CMD-SHELL`.
+The binary reads `DD_SERVER_PORT`, `DD_SERVER_ENABLED` and `DD_SERVER_TLS_ENABLED` from the container's own environment, so the exec form needs no shell and no port argument. The image's own `HEALTHCHECK` is the same exec form. An older override that passes the port, such as `test: /bin/healthcheck $${DD_SERVER_PORT:-3000}` or `["CMD", "/bin/healthcheck", "3000"]`, keeps working: a port argument wins over `DD_SERVER_PORT`.
 
 ## Prometheus metrics
 
