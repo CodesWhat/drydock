@@ -461,6 +461,20 @@ describe('docker-helpers mutation hardening', () => {
         warnSpy.mockRestore();
       });
 
+      // isDockerHostSegment calls an uppercase segment a host, the old bare-host check did not.
+      // The reference parser rejects uppercase before either runs, so such a value is an invalid
+      // lookup and leaves the image as it was, never a Docker Hub name or a registry host.
+      test.each(['Localhost:5000', 'LOCALHOST', 'MyRegistry:5000', 'GHCR.IO'])(
+        'an uppercase %s is an invalid lookup and leaves the image unchanged',
+        (value) => {
+          const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+          const input = image(value);
+          expect(getImageForRegistryLookup(input)).toBe(input);
+          expect(warnSpy).not.toHaveBeenCalled();
+          warnSpy.mockRestore();
+        },
+      );
+
       test('a port on an undotted host with an image path stays a registry form', () => {
         const result = getImageForRegistryLookup(image('myregistry:5000/team/service'));
         expect(result.registry.url).toBe('myregistry:5000');

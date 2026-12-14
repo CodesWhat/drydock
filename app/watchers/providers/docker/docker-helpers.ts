@@ -1,5 +1,6 @@
 import log from '../../../log/index.js';
 import type { Container, ContainerImage } from '../../../model/container.js';
+import { isDockerHostSegment } from '../../../registries/registry-binding.js';
 import { parse as parseSemver, transform as transformTag } from '../../../tag/index.js';
 import type { TagPrecision } from '../../../tag/precision.js';
 import parse from '../../../util/parse-image-name.js';
@@ -635,15 +636,16 @@ function warnLookupImageTagIgnored(imageName: string, lookupImage: string) {
 /**
  * A slash-free lookup value (a trailing `@sha256:...` digest is ignored) is a registry hostname only when the part
  * before the first colon is `localhost` or has a dot (`ghcr.io`, `localhost:5000`,
- * `registry.example.com:5000`). Anything else, such as `telegraf`, `redis:7` or
- * `myregistry:5000`, is a Docker Hub image name.
+ * `registry.example.com:5000`), the Docker host rule that `isDockerHostSegment` owns. The
+ * parser has already rejected an uppercase value by the time this runs. Anything else, such as `telegraf`, `redis:7` or
+ * `myregistry:5000`, is a Docker Hub image name. The colon is cut off first because here it
+ * starts a tag, not a port.
  */
 function isBareRegistryHost(value: string) {
   if (value.includes('/')) {
     return false;
   }
-  const host = value.split('@', 1)[0].split(':', 1)[0];
-  return host === 'localhost' || host.includes('.');
+  return isDockerHostSegment(value.split('@', 1)[0].split(':', 1)[0]);
 }
 
 /**
