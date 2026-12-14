@@ -36,6 +36,20 @@ describe('recordAuditEvent', () => {
     );
   });
 
+  test('carries an explicit actor identity id through to the stored entry', () => {
+    recordAuditEvent({
+      action: 'auth-denied',
+      status: 'error',
+      containerName: 'authorization',
+      actor: 'vera',
+      actorIdentityId: 'id-vera',
+    });
+
+    expect(mockInsertAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ actor: 'vera', actorIdentityId: 'id-vera' }),
+    );
+  });
+
   test('should include optional version fields when provided', () => {
     recordAuditEvent({
       action: 'rollback',

@@ -20,11 +20,13 @@ vi.mock('../log/index.js', () => ({
 
 import * as apiKeyStore from '../store/api-key.js';
 import type { Database } from '../store/db/driver.js';
+import * as oidcIdentityStore from '../store/oidc-identity.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import {
   creatorOfSessionKey,
   indexKeys,
   isOwnedByUser,
+  keyOwnerOf,
   revokeApiKeyCascade,
   revokeKeysBeyondRole,
 } from './api-key-revocation.js';
@@ -33,6 +35,14 @@ let db: Database;
 
 function mintFor(username: string, scopes: string[], name = `${username}-key`) {
   return apiKeyStore.createApiKey({ name, scopes, createdBy: { kind: 'user', username } });
+}
+
+function mintForIdentity(username: string, identityId: string, scopes = ['read']) {
+  return apiKeyStore.createApiKey({
+    name: `${username}-key`,
+    scopes,
+    createdBy: { kind: 'user', username, identityId },
+  });
 }
 
 function mintChild(parentKeyId: string, scopes: string[], name = 'child') {
@@ -62,6 +72,81 @@ describe('creatorOfSessionKey', () => {
     expect(creatorOfSessionKey('  olive ')).toBe('user:olive');
     expect(mintFor('olive', ['read']).record.createdBy).toBe(creatorOfSessionKey('olive'));
   });
+
+  test('is the identity once one is linked, whatever the name', () => {
+    expect(creatorOfSessionKey('olive', 'id-olive')).toBe('user:oidc:id-olive');
+    expect(mintForIdentity('olive', 'id-olive').record.createdBy).toBe(
+      creatorOfSessionKey('anything', 'id-olive'),
+    );
+  });
+});
+
+describe('keyOwnerOf', () => {
+  test('a local principal is its username', () => {
+    expect(keyOwnerOf({ kind: 'basic', username: 'olive', identity: {} as never })).toEqual({
+      username: 'olive',
+    });
+    expect(keyOwnerOf({ kind: 'session', username: 'olive' })).toEqual({ username: 'olive' });
+    expect(
+      keyOwnerOf({
+        kind: 'session',
+        username: 'olive',
+        identity: { type: 'local' } as never,
+      }),
+    ).toEqual({ username: 'olive' });
+  });
+
+  test('no principal is the unknown user', () => {
+    expect(keyOwnerOf(undefined)).toEqual({ username: 'unknown' });
+  });
+
+  test('an OIDC bearer or session principal carries its linked identity', () => {
+    expect(keyOwnerOf({ kind: 'oidc', username: 'olive', identityId: 'id-olive' })).toEqual({
+      username: 'olive',
+      identityId: 'id-olive',
+    });
+    expect(
+      keyOwnerOf({
+        kind: 'session',
+        username: 'olive',
+        identity: { type: 'oidc', identityId: 'id-olive' },
+      }),
+    ).toEqual({ username: 'olive', identityId: 'id-olive' });
+  });
+
+  test('a carried identity wins over whoever holds the name now', () => {
+    oidcIdentityStore.createCollections(db);
+    const holder = oidcIdentityStore.linkOidcIdentity({
+      issuer: 'https://idp',
+      subject: 'sub-new',
+      username: 'olive',
+    });
+    expect(keyOwnerOf({ kind: 'oidc', username: 'olive', identityId: 'id-old' })).toEqual({
+      username: 'olive',
+      identityId: 'id-old',
+    });
+    expect(holder?.id).not.toBe('id-old');
+  });
+
+  test('an OIDC login that predates identities resolves the identity holding its name', () => {
+    oidcIdentityStore.createCollections(db);
+    const holder = oidcIdentityStore.linkOidcIdentity({
+      issuer: 'https://idp',
+      subject: 'sub-olive',
+      username: 'olive',
+    });
+
+    expect(keyOwnerOf({ kind: 'oidc', username: 'olive' })).toEqual({
+      username: 'olive',
+      identityId: holder?.id,
+    });
+    expect(keyOwnerOf({ kind: 'session', username: 'olive', identity: { type: 'oidc' } })).toEqual({
+      username: 'olive',
+      identityId: holder?.id,
+    });
+    // A name nobody holds stays a username.
+    expect(keyOwnerOf({ kind: 'oidc', username: 'pat' })).toEqual({ username: 'pat' });
+  });
 });
 
 describe('isOwnedByUser', () => {
@@ -69,8 +154,31 @@ describe('isOwnedByUser', () => {
     const key = mintFor('olive', ['read']).record;
     const byId = indexKeys(apiKeyStore.listApiKeys());
 
-    expect(isOwnedByUser(key, byId, 'olive')).toBe(true);
-    expect(isOwnedByUser(key, byId, 'pat')).toBe(false);
+    expect(isOwnedByUser(key, byId, { username: 'olive' })).toBe(true);
+    expect(isOwnedByUser(key, byId, { username: 'pat' })).toBe(false);
+  });
+
+  test('an identity-owned key is matched by identity, not by the name', () => {
+    const key = mintForIdentity('olive', 'id-olive').record;
+    const byId = indexKeys(apiKeyStore.listApiKeys());
+
+    expect(isOwnedByUser(key, byId, { username: 'olive', identityId: 'id-olive' })).toBe(true);
+    // A rename at the IdP: another name, the same identity.
+    expect(isOwnedByUser(key, byId, { username: 'olive-renamed', identityId: 'id-olive' })).toBe(
+      true,
+    );
+    // The name handed to another subject: same name, another identity.
+    expect(isOwnedByUser(key, byId, { username: 'olive', identityId: 'id-other' })).toBe(false);
+    // A local user who is called the same does not own it either.
+    expect(isOwnedByUser(key, byId, { username: 'olive' })).toBe(false);
+  });
+
+  test('a local user key is not owned by an identity that shares its name', () => {
+    const key = mintFor('olive', ['read']).record;
+    const byId = indexKeys(apiKeyStore.listApiKeys());
+
+    expect(isOwnedByUser(key, byId, { username: 'olive', identityId: 'id-olive' })).toBe(false);
+    expect(isOwnedByUser(key, byId, { username: 'olive' })).toBe(true);
   });
 
   test('a descendant, however deep, belongs to the owner of the root', () => {
@@ -79,8 +187,8 @@ describe('isOwnedByUser', () => {
     const grandchild = mintChild(child.keyId, ['read']).record;
     const byId = indexKeys(apiKeyStore.listApiKeys());
 
-    expect(isOwnedByUser(grandchild, byId, 'olive')).toBe(true);
-    expect(isOwnedByUser(grandchild, byId, 'pat')).toBe(false);
+    expect(isOwnedByUser(grandchild, byId, { username: 'olive' })).toBe(true);
+    expect(isOwnedByUser(grandchild, byId, { username: 'pat' })).toBe(false);
   });
 
   test('a chain whose parent is gone is not owned', () => {
@@ -88,7 +196,7 @@ describe('isOwnedByUser', () => {
     const child = mintChild(root.keyId, ['read']).record;
     const byId = indexKeys(apiKeyStore.listApiKeys().filter((key) => key.keyId !== root.keyId));
 
-    expect(isOwnedByUser(child, byId, 'olive')).toBe(false);
+    expect(isOwnedByUser(child, byId, { username: 'olive' })).toBe(false);
   });
 
   test('a chain that loops terminates and is not owned', () => {
@@ -100,7 +208,7 @@ describe('isOwnedByUser', () => {
     );
     const byId = indexKeys(apiKeyStore.listApiKeys());
 
-    expect(isOwnedByUser(second, byId, 'olive')).toBe(false);
+    expect(isOwnedByUser(second, byId, { username: 'olive' })).toBe(false);
   });
 });
 
@@ -302,6 +410,18 @@ describe('revokeKeysBeyondRole', () => {
     expect(statusOf(wideChild.keyId)).not.toBeNull();
     expect(statusOf(readOnly.keyId)).toBeNull();
     expect(apiKeyStore.findApiKeyById(wide.keyId)?.revokedBy).toBe('user:scott');
+  });
+
+  test('skips a key that was removed between the listing and the revoke', () => {
+    const key = mintFor('olive', ['read', 'admin']).record;
+    const listing = apiKeyStore.listApiKeys();
+    db.prepare('DELETE FROM api_keys WHERE key_id = ?').run(key.keyId);
+    const spy = vi.spyOn(apiKeyStore, 'listApiKeys').mockReturnValue(listing);
+
+    expect(revokeKeysBeyondRole('olive', 'viewer', 'user:scott')).toEqual([]);
+
+    spy.mockRestore();
+    expect(mockRecordRevoked).not.toHaveBeenCalled();
   });
 
   test('a key holding a scope the new role lacks goes, even when its other scopes fit', () => {

@@ -91,6 +91,10 @@ DD_AUTH_OIDC_KEYCLOAK_DEFAULTROLE=none
 - **Sessions from before you set a mapping are signed out.** A session with no stored role would otherwise keep admin, so those users sign in again.
 - **Startup fails if nobody can be admin.** If roles are configured and no Basic user, OIDC group or anonymous setting grants `admin`, Drydock refuses to start.
 
+## Identity and renames
+
+Drydock identifies an OIDC user by the issuer and the `sub` claim, not by the username your IdP sends. A rename at the IdP keeps the user's synced settings and their [API keys](/docs/configuration/authentications/api-keys#keys-minted-by-an-oidc-user). If the IdP gives the old username to a different subject, that person starts with empty settings and owns none of the old keys. Audit rows still record the username as the actor, and add the identity id for OIDC users so a reused name can be told apart. Sessions from before this change have no identity yet and match by username until the user signs in again.
+
 ## Bearer tokens
 
 Bearer authentication is off by default. Set `DD_AUTH_OIDC_{auth_name}_BEARER=true` and an OIDC access token sent as `Authorization: Bearer <token>` authenticates API requests, in addition to the browser login. While it is off, a Bearer token is rejected like any unauthenticated request and Drydock logs a rate-limited warning naming the variable. Once on, Drydock only accepts a token that the configured IdP issued for this drydock client. A token the same IdP minted for a different application is rejected with `401`, even though the IdP would still answer a userinfo call for it.

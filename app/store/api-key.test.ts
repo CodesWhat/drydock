@@ -211,6 +211,40 @@ describe('record shape', () => {
   });
 });
 
+describe('createApiKey owner', () => {
+  test('a local user owns by name and records no display name', () => {
+    const created = createUserKey({ createdBy: { kind: 'user', username: ' scott ' } });
+
+    expect(created.record.createdBy).toBe('user:scott');
+    expect(created.record).not.toHaveProperty('createdByName');
+    expect(apiKey.findApiKeyById(created.record.keyId)).not.toHaveProperty('createdByName');
+  });
+
+  test('an OIDC identity owns by id, keeps the trimmed name for display and reads it back', () => {
+    const created = createUserKey({
+      createdBy: { kind: 'user', username: ' olive ', identityId: 'id-olive' },
+    });
+
+    expect(created.record).toMatchObject({
+      createdBy: 'user:oidc:id-olive',
+      createdByName: 'olive',
+    });
+    expect(apiKey.findApiKeyById(created.record.keyId)).toMatchObject({
+      createdBy: 'user:oidc:id-olive',
+      createdByName: 'olive',
+    });
+  });
+
+  test('a child key records its parent and no display name', () => {
+    const parent = createUserKey({
+      createdBy: { kind: 'user', username: 'olive', identityId: 'id-olive' },
+    });
+    const child = createUserKey({ createdBy: { kind: 'api-key', keyId: parent.record.keyId } });
+
+    expect(child.record).not.toHaveProperty('createdByName');
+  });
+});
+
 describe('createApiKey validation', () => {
   test('rejects an empty or whitespace-only name', () => {
     expect(() => createUserKey({ name: '   ' })).toThrow(apiKey.ApiKeyValidationError);

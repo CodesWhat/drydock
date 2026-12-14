@@ -66,7 +66,13 @@ import {
 import { refuseAnonymousEnrollment } from './anonymous-enrollment.js';
 import { recordApiKeyCreatedAuditEvent } from './api-key-audit.js';
 import { exceedsRestrictionCeiling } from './api-key-restrictions.js';
-import { indexKeys, isOwnedByUser, revokeApiKeyCascade } from './api-key-revocation.js';
+import {
+  indexKeys,
+  isOwnedByUser,
+  type KeyOwner,
+  keyOwnerOf,
+  revokeApiKeyCascade,
+} from './api-key-revocation.js';
 import type { AuthRequest } from './auth-types.js';
 import { recordAuthzDenial } from './authz-denial.js';
 import { getPathParamValue } from './container/request-helpers.js';
@@ -121,6 +127,7 @@ interface ApiKeyView {
   status: ApiKeyStatus;
   createdAt: string;
   createdBy: string;
+  createdByName?: string;
   parentKeyId: string | null;
   expiresAt: string | null;
   lastUsedAt: string | null;
@@ -165,6 +172,9 @@ function toView(record: ApiKeyRecord, now: Date): ApiKeyView {
     lastUsedAt: record.lastUsedAt,
     revokedAt: record.revokedAt,
   };
+  if (record.createdByName !== undefined) {
+    view.createdByName = record.createdByName;
+  }
   if (record.restrictions !== undefined) {
     view.restrictions = Object.fromEntries(
       Object.entries(record.restrictions).map(([field, values]) => [field, [...values]]),
@@ -194,7 +204,7 @@ function getCreator(req: Request): ApiKeyCreator {
   }
   // A key minted from a human session has no parent and never cascades. That
   // is the documented escape hatch from parent-cascade revocation.
-  return { kind: 'user', username: (req as AuthRequest).principal?.username ?? 'unknown' };
+  return { kind: 'user', ...keyOwnerOf((req as AuthRequest).principal) };
 }
 
 function getRevoker(req: Request): string {
@@ -267,14 +277,14 @@ function getSessionRole(req: Request): Role | undefined {
  * The keys a caller may see and revoke: all of them, except for a person whose
  * role does not hold `api-keys:manage`, who gets the keys they minted and the
  * keys those minted. A key caller sees everything, as it always has.
- * @returns undefined for no restriction, otherwise the person's username
+ * @returns undefined for no restriction, otherwise who the person is
  */
-function getOwnerRestriction(req: Request): string | undefined {
+function getOwnerRestriction(req: Request): KeyOwner | undefined {
   const role = getSessionRole(req);
   if (role === undefined || hasRoleScope(role, API_KEYS_MANAGE_SCOPE)) {
     return undefined;
   }
-  return (req as AuthRequest).principal?.username ?? 'unknown';
+  return keyOwnerOf((req as AuthRequest).principal);
 }
 
 /**

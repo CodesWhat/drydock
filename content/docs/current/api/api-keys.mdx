@@ -98,7 +98,7 @@ curl "http://drydock:3000/api/v1/api-keys?limit=50&cursor=MjAyNi0wOS0wMlQxMjowMD
 
 The cursor is opaque: build one only from a `nextCursor` the server handed you. It's matched byte for byte, so trailing characters, added padding and any other re-spelling of the same value are refused with a `400` rather than silently restarting the walk, which would loop a paging client forever.
 
-No response from this endpoint contains key material. `status` is derived at read time from `revokedAt` and `expiresAt`; `createdBy` reads `user:<username>` for a session-minted key and `api-key:<keyId>` for a child key.
+No response from this endpoint contains key material. `status` is derived at read time from `revokedAt` and `expiresAt`; `createdBy` reads `user:<username>` for a key a local user minted, `user:oidc:<identityId>` for one an OIDC user minted (with their username in `createdByName`) and `api-key:<keyId>` for a child key.
 
 ## Revoke an API key
 

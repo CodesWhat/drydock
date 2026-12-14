@@ -1772,3 +1772,145 @@ describe('restrictions', () => {
     });
   });
 });
+
+describe('keys owned by an OIDC identity', () => {
+  function oidcRequest(username: string, identityId: string, overrides = {}) {
+    return createMockRequest({
+      principal: { kind: 'oidc', username, identityId, role: 'operator' },
+      ...overrides,
+    });
+  }
+
+  function mintAsOidc(username: string, identityId: string, name = 'deploy') {
+    const res = createMockResponse();
+    handlerFor('post', '/')(
+      oidcRequest(username, identityId, { body: { name, scopes: ['read'] } }),
+      res,
+    );
+    expect(res.status).toHaveBeenCalledWith(201);
+    return bodyOf(res);
+  }
+
+  test('a key an OIDC user mints is owned by the identity, with the name kept for display', () => {
+    const minted = mintAsOidc('olive', 'id-olive');
+
+    expect(minted).toMatchObject({ createdBy: 'user:oidc:id-olive', createdByName: 'olive' });
+    expect(mockRecordCreated).toHaveBeenCalledWith(minted.keyId, 'user:oidc:id-olive', ['read']);
+    expect(apiKeyStore.findApiKeyById(minted.keyId as string)).toMatchObject({
+      createdBy: 'user:oidc:id-olive',
+      createdByName: 'olive',
+    });
+  });
+
+  test('a session an OIDC login minted is owned the same way', () => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      createMockRequest({
+        principal: {
+          kind: 'session',
+          username: 'olive',
+          role: 'operator',
+          identity: { type: 'oidc', identityId: 'id-olive' },
+        },
+        body: { name: 'deploy', scopes: ['read'] },
+      }),
+      res,
+    );
+
+    expect(bodyOf(res)).toMatchObject({ createdBy: 'user:oidc:id-olive', createdByName: 'olive' });
+  });
+
+  test('a local user mints exactly as before: by name, with no display name', () => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      roleRequest('operator', 'olive', { body: { name: 'deploy', scopes: ['read'] } }),
+      res,
+    );
+
+    expect(bodyOf(res).createdBy).toBe('user:olive');
+    expect(bodyOf(res)).not.toHaveProperty('createdByName');
+  });
+
+  test('lists the identity own keys, and a rename at the IdP keeps them', () => {
+    const minted = mintAsOidc('olive', 'id-olive');
+    const before = createMockResponse();
+    const after = createMockResponse();
+
+    handlerFor('get', '/')(oidcRequest('olive', 'id-olive'), before);
+    handlerFor('get', '/')(oidcRequest('olive-renamed', 'id-olive'), after);
+
+    expect(listedKeyIds(before)).toEqual([minted.keyId]);
+    expect(listedKeyIds(after)).toEqual([minted.keyId]);
+  });
+
+  test('a different subject that later gets the same username sees none of them', () => {
+    mintAsOidc('olive', 'id-olive');
+    const res = createMockResponse();
+
+    handlerFor('get', '/')(oidcRequest('olive', 'id-reused'), res);
+
+    expect(bodyOf(res).data).toStrictEqual([]);
+    expect(bodyOf(res).total).toBe(0);
+  });
+
+  test('a local user with the same name sees none of them, and the identity sees no local key', () => {
+    mintAsOidc('olive', 'id-olive');
+    mintFor('olive', ['read'], 'local-olive');
+    const local = createMockResponse();
+    const oidc = createMockResponse();
+
+    handlerFor('get', '/')(roleRequest('operator', 'olive'), local);
+    handlerFor('get', '/')(oidcRequest('olive', 'id-olive'), oidc);
+
+    expect(bodyOf(local).total).toBe(1);
+    expect(apiKeyStore.findApiKeyById(listedKeyIds(local)[0])?.createdBy).toBe('user:olive');
+    expect(bodyOf(oidc).total).toBe(1);
+    expect(apiKeyStore.findApiKeyById(listedKeyIds(oidc)[0])?.createdBy).toBe('user:oidc:id-olive');
+  });
+
+  test('revokes the identity own chain after a rename, children included', () => {
+    const minted = mintAsOidc('olive', 'id-olive');
+    const child = apiKeyStore.createApiKey({
+      name: 'child',
+      scopes: ['read'],
+      createdBy: { kind: 'api-key', keyId: minted.keyId as string },
+    });
+    const res = createMockResponse();
+
+    handlerFor('delete', '/:keyId')(
+      oidcRequest('olive-renamed', 'id-olive', { params: { keyId: child.record.keyId } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(apiKeyStore.findApiKeyById(child.record.keyId)?.revokedAt).not.toBeNull();
+  });
+
+  test('a reused username cannot revoke them: 404, and the key stays live', () => {
+    const minted = mintAsOidc('olive', 'id-olive');
+    const res = createMockResponse();
+
+    handlerFor('delete', '/:keyId')(
+      oidcRequest('olive', 'id-reused', { params: { keyId: minted.keyId } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(apiKeyStore.findApiKeyById(minted.keyId as string)?.revokedAt).toBeNull();
+  });
+
+  test('a local user who shares the name cannot revoke them either', () => {
+    const minted = mintAsOidc('olive', 'id-olive');
+    const res = createMockResponse();
+
+    handlerFor('delete', '/:keyId')(
+      roleRequest('operator', 'olive', { params: { keyId: minted.keyId } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(apiKeyStore.findApiKeyById(minted.keyId as string)?.revokedAt).toBeNull();
+  });
+});

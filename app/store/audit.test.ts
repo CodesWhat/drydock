@@ -590,6 +590,40 @@ describe('actor attribution', () => {
     expect(runWithAuditActor('x', () => getAuditActorRole())).toBeUndefined();
   });
 
+  test('takes the OIDC identity id from the request context and reads it back, actor text untouched', () => {
+    runWithAuditActor('bob', () => insert('web'), 'operator', 'id-bob');
+    const [entry] = audit.getAuditEntries().entries;
+    expect(entry.actor).toBe('bob');
+    expect(entry.actorIdentityId).toBe('id-bob');
+    expect(db.prepare('SELECT actor, actor_identity_id FROM audit').get()).toEqual({
+      actor: 'bob',
+      actor_identity_id: 'id-bob',
+    });
+  });
+
+  test('an explicit identity id wins over the request context', () => {
+    runWithAuditActor(
+      'bob',
+      () => insert('web', { actorIdentityId: 'id-explicit' }),
+      'admin',
+      'id-bob',
+    );
+    expect(audit.getAuditEntries().entries[0].actorIdentityId).toBe('id-explicit');
+  });
+
+  test('an entry naming its own actor does not inherit the request identity id', () => {
+    runWithAuditActor('bob', () => insert('web', { actor: 'alice' }), 'admin', 'id-bob');
+    expect(audit.getAuditEntries().entries[0].actorIdentityId).toBeUndefined();
+  });
+
+  test('stores no identity id for a bound actor without one', () => {
+    runWithAuditActor('bob', () => insert('web'), 'operator');
+    expect(db.prepare('SELECT actor_identity_id FROM audit').get()).toEqual({
+      actor_identity_id: null,
+    });
+    expect(audit.getAuditEntries().entries[0].actorIdentityId).toBeUndefined();
+  });
+
   test('stores null and omits the actor outside a request', () => {
     const entry = insert('web');
     expect(entry).not.toHaveProperty('actor');

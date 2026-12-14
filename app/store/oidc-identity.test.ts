@@ -237,6 +237,87 @@ describe('a username reused by a different subject', () => {
   });
 });
 
+describe('API keys minted before the name was linked', () => {
+  function seedKey(keyId: string, createdBy: string, parentKeyId: string | null = null): void {
+    db.prepare(
+      `INSERT INTO api_keys (key_id, schema_version, name, secret_hash, created_at, created_by, parent_key_id)
+       VALUES (?, 1, 'k', 'h', 't', ?, ?)`,
+    ).run(keyId, createdBy, parentKeyId);
+  }
+
+  function owners(): Record<string, unknown>[] {
+    return db
+      .prepare('SELECT key_id, created_by, created_by_name FROM api_keys ORDER BY key_id')
+      .all();
+  }
+
+  test('move to the identity on the first login, the way preferences do', () => {
+    seedKey('aaaaaaaaaaaa', 'user:alice@example.com');
+    seedKey('bbbbbbbbbbbb', 'api-key:aaaaaaaaaaaa', 'aaaaaaaaaaaa');
+    seedKey('cccccccccccc', 'user:carol');
+
+    const identity = link('sub-a', 'alice@example.com');
+
+    expect(owners()).toEqual([
+      {
+        key_id: 'aaaaaaaaaaaa',
+        created_by: `user:oidc:${identity.id}`,
+        created_by_name: 'alice@example.com',
+      },
+      { key_id: 'bbbbbbbbbbbb', created_by: 'api-key:aaaaaaaaaaaa', created_by_name: null },
+      { key_id: 'cccccccccccc', created_by: 'user:carol', created_by_name: null },
+    ]);
+    expect(logMock.info).toHaveBeenCalledWith(
+      { id: identity.id, issuer: ISSUER, keys: 1 },
+      'OIDC identity linked legacy API keys',
+    );
+  });
+
+  test('stay with the identity through a rename, and a later subject on the name gets none', () => {
+    seedKey('aaaaaaaaaaaa', 'user:alice@example.com');
+    const original = link('sub-a', 'alice@example.com');
+    link('sub-a', 'alice@new.example.com');
+
+    const newcomer = link('sub-b', 'alice@example.com');
+
+    expect(newcomer.id).not.toBe(original.id);
+    expect(owners()).toEqual([
+      {
+        key_id: 'aaaaaaaaaaaa',
+        created_by: `user:oidc:${original.id}`,
+        created_by_name: 'alice@example.com',
+      },
+    ]);
+  });
+
+  test('are not inherited when another subject already holds the name', () => {
+    link('sub-a', 'alice@example.com');
+    seedKey('aaaaaaaaaaaa', 'user:alice@example.com');
+
+    link('sub-b', 'alice@example.com');
+
+    expect(owners()).toEqual([
+      { key_id: 'aaaaaaaaaaaa', created_by: 'user:alice@example.com', created_by_name: null },
+    ]);
+  });
+
+  test('are not taken from a local user who holds the same name', () => {
+    db.prepare(
+      `INSERT INTO users (id, username, username_key, password_hash, role, disabled, created_at, updated_at)
+       VALUES ('u1', 'Alice@Example.com', 'alice@example.com', 'hash', 'viewer', 0, 't', 't')`,
+    ).run();
+    seedKey('aaaaaaaaaaaa', 'user:Alice@Example.com');
+    seedKey('bbbbbbbbbbbb', 'user:alice@example.com');
+
+    link('sub-a', 'alice@example.com');
+
+    expect(owners()).toEqual([
+      { key_id: 'aaaaaaaaaaaa', created_by: 'user:Alice@Example.com', created_by_name: null },
+      { key_id: 'bbbbbbbbbbbb', created_by: 'user:alice@example.com', created_by_name: null },
+    ]);
+  });
+});
+
 describe('the identity table', () => {
   test('refuses a second row for the same issuer and subject', () => {
     link('sub-a', 'alice@example.com');

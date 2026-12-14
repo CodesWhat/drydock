@@ -721,3 +721,39 @@ CREATE UNIQUE INDEX oidc_identities_issuer_username
   ON oidc_identities(issuer, username) WHERE username IS NOT NULL;
 CREATE INDEX oidc_identities_username ON oidc_identities(username);
 `;
+
+/**
+ * Migration 25: API keys and audit rows follow an OIDC identity (OIDC-SUBJECT-KEY).
+ *
+ * `api_keys.created_by_name` keeps the username a key was minted under, for
+ * display, once `created_by` names the identity (`user:oidc:<id>`) instead.
+ * `audit.actor_identity_id` is the `oidc_identities.id` behind an OIDC actor,
+ * next to the unchanged `actor` text. Both are NULL on every existing row.
+ *
+ * The data step moves a root key's owner from `user:<name>` to the identity
+ * that name is linked to, only where the name is linked to exactly one identity
+ * and no local user holds it. A name no identity holds yet stays as it is and
+ * moves on that user's first OIDC login, and a local user's keys are never
+ * touched. `substr(created_by, 6)` is the name after the 5-character `user:`.
+ */
+export const OIDC_KEY_OWNERS_SQL = `
+ALTER TABLE api_keys ADD COLUMN created_by_name TEXT;
+ALTER TABLE audit ADD COLUMN actor_identity_id TEXT;
+
+UPDATE api_keys
+   SET created_by_name = substr(created_by, 6),
+       created_by = 'user:oidc:' || (
+         SELECT identity.id FROM oidc_identities AS identity
+          WHERE identity.username = substr(api_keys.created_by, 6)
+       )
+ WHERE parent_key_id IS NULL
+   AND created_by LIKE 'user:%'
+   AND created_by NOT LIKE 'user:oidc:%'
+   AND (
+     SELECT COUNT(*) FROM oidc_identities AS identity
+      WHERE identity.username = substr(api_keys.created_by, 6)
+   ) = 1
+   AND NOT EXISTS (
+     SELECT 1 FROM users WHERE users.username_key = lower(substr(api_keys.created_by, 6))
+   );
+`;

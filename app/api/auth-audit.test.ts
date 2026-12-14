@@ -46,6 +46,31 @@ describe('recordLoginAuditEvent', () => {
     });
   });
 
+  test('adds the OIDC identity id of a successful login without changing the actor text', () => {
+    const req = {
+      principal: { kind: 'oidc', username: 'dana@example.com', identityId: 'id-dana' },
+    } as any;
+
+    recordLoginAuditEvent(req, 'success', 'Login success');
+
+    expect(mockRecordAuditEvent).toHaveBeenCalledWith({
+      action: 'auth-login',
+      status: 'success',
+      containerName: 'authentication',
+      details: `Login success; user=${sanitizeLogParam('dana@example.com')}`,
+      actor: 'dana@example.com',
+      actorIdentityId: 'id-dana',
+    });
+  });
+
+  test('names no identity for a failed attempt, whatever the principal carries', () => {
+    const req = { principal: { kind: 'oidc', username: 'dana', identityId: 'id-dana' } } as any;
+
+    recordLoginAuditEvent(req, 'error', 'Login failed', 'someone-typed-this');
+
+    expect(mockRecordAuditEvent.mock.calls[0][0]).not.toHaveProperty('actorIdentityId');
+  });
+
   test('falls back to the principal username when loginIdentity is empty string', () => {
     const req = { principal: { kind: 'basic', username: 'bob' } } as any;
     const details = 'Login attempt';

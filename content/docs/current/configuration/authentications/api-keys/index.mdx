@@ -155,6 +155,10 @@ too, along with every sibling branch under it.
 
 A key that holds `api-keys:manage` can create more keys, but only within its own limits: it can't grant a scope it doesn't hold, and it can't grant `api-keys:manage` off the back of `admin`. A logged-in human has no expiry ceiling, and their scope ceiling is their role. An admin can grant any scope. An operator can grant only the scopes the operator role holds, so never `admin` or `api-keys:manage`, and sees and revokes only their own keys. A viewer can't manage keys. See [API keys](/docs/configuration/authentications/roles#api-keys) under roles for what happens to a person's keys when their role is lowered.
 
+### Keys minted by an OIDC user
+
+A key an OIDC user mints is owned by their identity at the identity provider, which is the issuer plus the `sub` claim, not by their username. The list shows it as `user:oidc:<identityId>`, with the username they had when they minted it in `createdByName`. If the username changes at the IdP, the person keeps listing and revoking their keys. If the IdP later hands the old username to a different subject, that person gets none of them. Keys a local user minted are still owned by the username. Keys minted under an OIDC username before this existed move to the identity the first time that user signs in with OIDC, unless a local user has the same name.
+
 ## After a recovery-code sign-in
 
 If your account has two-factor authentication and you signed in with a recovery code, that session can list and revoke keys but can't create one. A key keeps working after the second factor is reset, so a sign-in that only proved a recovery code isn't allowed to leave a new one behind. Sign in with a code from your authenticator app to create keys again.

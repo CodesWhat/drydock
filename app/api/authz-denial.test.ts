@@ -62,6 +62,27 @@ describe('recordAuthzDenial', () => {
     });
   });
 
+  test('adds the OIDC identity id to the row and leaves the actor text as it was', () => {
+    recordAuthzDenial(
+      {
+        principal: { kind: 'oidc', username: 'vera', role: 'viewer', identityId: 'id-vera' },
+        method: 'POST',
+        baseUrl: '/api/v1/containers',
+        route: { path: '/:id/update' },
+      } as never,
+      { scope: 'containers:update', requiredRole: 'operator' },
+    );
+
+    expect(mockRecordAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ actor: 'vera', actorRole: 'viewer', actorIdentityId: 'id-vera' }),
+    );
+  });
+
+  test('audits a local user with no identity id', () => {
+    recordAuthzDenial(person('viewer') as never, { scope: 'containers:update' });
+    expect(mockRecordAuditEvent.mock.calls[0][0]).not.toHaveProperty('actorIdentityId');
+  });
+
   test('audits an API key refusal under the api-key role label with no actor role', () => {
     recordAuthzDenial(
       {

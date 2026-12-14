@@ -16,7 +16,7 @@
 import crypto from 'node:crypto';
 import logger from '../log/index.js';
 import type { Database, Row } from './db/driver.js';
-import { oidcSubjectKey } from './oidc-subject-key.js';
+import { oidcSubjectKey, userOwner } from './oidc-subject-key.js';
 
 const log = logger.child({ component: 'store.oidc-identity' });
 
@@ -172,6 +172,19 @@ export function linkOidcIdentity(claims: OidcIdentityClaims): OidcIdentity | und
         .run(preferencesKeyFor({ id }), username);
       if (inherited.changes > 0) {
         log.info({ id, issuer }, 'OIDC identity linked a legacy preferences row');
+      }
+      // Keys the name minted before it was linked follow the identity too, the
+      // way preferences did, unless a local user holds the name: `user:<name>`
+      // is then not provably this subject's and stays where it is.
+      const keys = database
+        .prepare(
+          `UPDATE api_keys SET created_by = ?, created_by_name = ?
+            WHERE parent_key_id IS NULL AND created_by = ?
+              AND NOT EXISTS (SELECT 1 FROM users WHERE username_key = ?)`,
+        )
+        .run(userOwner(username, id), username.trim(), userOwner(username), username.toLowerCase());
+      if (keys.changes > 0) {
+        log.info({ id, issuer, keys: keys.changes }, 'OIDC identity linked legacy API keys');
       }
     }
     log.info({ id, issuer }, 'Created OIDC identity');

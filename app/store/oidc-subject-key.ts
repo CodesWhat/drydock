@@ -14,3 +14,17 @@ const SUBJECT_KEY_PREFIX = 'oidc:';
 export function oidcSubjectKey(identityId: string): string {
   return `${SUBJECT_KEY_PREFIX}${identityId}`;
 }
+
+/**
+ * The `createdBy` owner of a key a person minted from a session: `user:<name>`
+ * for a local user, `user:oidc:<id>` for an OIDC user whose login linked an
+ * identity. The one place that spells it, so minting, the own-chain checks and
+ * the lazy link cannot disagree.
+ * @param username the session's username; only the owner when no identity is linked
+ * @param identityId the `oidc_identities.id` the login linked, when there is one
+ */
+export function userOwner(username: string, identityId?: string): string {
+  return identityId === undefined
+    ? `user:${username.trim()}`
+    : `user:${oidcSubjectKey(identityId)}`;
+}

@@ -28,6 +28,7 @@ import crypto from 'node:crypto';
 import logger from '../log/index.js';
 import { daysToMs } from '../model/maturity-policy.js';
 import type { Database, Row } from './db/driver.js';
+import { userOwner } from './oidc-subject-key.js';
 
 const log = logger.child({ component: 'store.api-key' });
 
@@ -81,8 +82,13 @@ export interface ApiKeyRecord {
   /** Absent for an unrestricted key, which is every key minted before restrictions existed. */
   restrictions?: ApiKeyRestrictions;
   createdAt: string;
-  /** `user:<username>` or `api-key:<parentKeyId>`. */
+  /**
+   * `user:<username>` for a local user, `user:oidc:<identityId>` for an OIDC
+   * user whose login linked an identity, or `api-key:<parentKeyId>`.
+   */
   createdBy: string;
+  /** The username an identity-owned key was minted under, kept for display. */
+  createdByName?: string;
   /** Set only when another key minted this one. Drives cascade revocation. */
   parentKeyId: string | null;
   expiresAt: string | null;
@@ -98,7 +104,14 @@ export interface ApiKeyRecord {
  * leaked automation key recoverable in one revoke instead of an audit-log
  * scavenger hunt.
  */
-export type ApiKeyCreator = { kind: 'user'; username: string } | { kind: 'api-key'; keyId: string };
+export type ApiKeyCreator =
+  | {
+      kind: 'user';
+      username: string;
+      /** The linked OIDC identity; the key is then owned by it and not by the name. */
+      identityId?: string;
+    }
+  | { kind: 'api-key'; keyId: string };
 
 export interface CreateApiKeyInput {
   name: string;
@@ -259,6 +272,9 @@ function rowToRecord(row: Row, scopes: string[], restrictions?: ApiKeyRestrictio
   if (restrictions !== undefined) {
     record.restrictions = restrictions;
   }
+  if (row.created_by_name !== null && row.created_by_name !== undefined) {
+    record.createdByName = String(row.created_by_name);
+  }
   if (row.rate_limit_max !== null && row.rate_limit_max !== undefined) {
     record.rateLimitMax = Number(row.rate_limit_max);
   }
@@ -408,13 +424,17 @@ function normalizeRateLimitMax(rateLimitMax: number | undefined): number | undef
 function resolveCreator(
   creator: ApiKeyCreator,
   database: Database,
-): { createdBy: string; parentKeyId: string | null } {
+): { createdBy: string; createdByName: string | null; parentKeyId: string | null } {
   if (creator.kind === 'user') {
     const username = creator.username.trim();
     if (username.length === 0) {
       throw new ApiKeyValidationError('API key creator username must not be empty');
     }
-    return { createdBy: `user:${username}`, parentKeyId: null };
+    return {
+      createdBy: userOwner(username, creator.identityId),
+      createdByName: creator.identityId === undefined ? null : username,
+      parentKeyId: null,
+    };
   }
   const parentExists = database
     .prepare('SELECT 1 FROM api_keys WHERE key_id = ?')
@@ -422,7 +442,11 @@ function resolveCreator(
   if (!parentExists) {
     throw new ApiKeyValidationError(`Parent API key ${creator.keyId} does not exist`);
   }
-  return { createdBy: `api-key:${creator.keyId}`, parentKeyId: creator.keyId };
+  return {
+    createdBy: `api-key:${creator.keyId}`,
+    createdByName: null,
+    parentKeyId: creator.keyId,
+  };
 }
 
 /**
@@ -501,7 +525,7 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
   const restrictions = normalizeApiKeyRestrictions(input.restrictions);
   const expiresAt = normalizeExpiresAt(input.expiresAt, now);
   const rateLimitMax = normalizeRateLimitMax(input.rateLimitMax);
-  const { createdBy, parentKeyId } = resolveCreator(input.createdBy, database);
+  const { createdBy, createdByName, parentKeyId } = resolveCreator(input.createdBy, database);
   const keyId = generateKeyId(database);
   const secret = crypto.randomBytes(API_KEY_SECRET_BYTES).toString('base64url');
   const secretHash = hashApiKeySecret(secret);
@@ -511,8 +535,8 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
     database
       .prepare(
         `INSERT INTO api_keys
-           (key_id, schema_version, name, secret_hash, created_at, created_by, parent_key_id, expires_at, rate_limit_max, last_used_at, revoked_at, revoked_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)`,
+           (key_id, schema_version, name, secret_hash, created_at, created_by, created_by_name, parent_key_id, expires_at, rate_limit_max, last_used_at, revoked_at, revoked_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)`,
       )
       .run(
         keyId,
@@ -521,6 +545,7 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
         secretHash,
         createdAt,
         createdBy,
+        createdByName,
         parentKeyId,
         expiresAt,
         rateLimitMax ?? null,
@@ -563,6 +588,9 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
     lastUsedAt: null,
     revokedAt: null,
   };
+  if (createdByName !== null) {
+    record.createdByName = createdByName;
+  }
   if (restrictions !== undefined) {
     record.restrictions = restrictions;
   }

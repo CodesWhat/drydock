@@ -19,6 +19,7 @@ import {
   CHANNEL_DIGEST_HISTORY_SQL,
   INITIAL_SCHEMA_SQL,
   OIDC_IDENTITIES_SQL,
+  OIDC_KEY_OWNERS_SQL,
   SCHEMA_MIGRATIONS_TABLE_SQL,
   TOTP_ENROLLMENT_FAILURES_SQL,
   TOTP_SUBJECT_STATE_SQL,
@@ -91,6 +92,9 @@ export const API_KEY_RESTRICTIONS_MIGRATION_VERSION = 23;
 
 /** OIDC users identified by (issuer, subject) instead of username (OIDC-SUBJECT-KEY). */
 export const OIDC_IDENTITIES_MIGRATION_VERSION = 24;
+
+/** API keys owned by an OIDC identity, and the audit actor's identity id (OIDC-SUBJECT-KEY). */
+export const OIDC_KEY_OWNERS_MIGRATION_VERSION = 25;
 
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -330,6 +334,11 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
     // username until a first OIDC login links them.
     note: 'add oidc_identities keyed by issuer and subject (OIDC-SUBJECT-KEY)',
     sql: OIDC_IDENTITIES_SQL,
+  },
+  {
+    version: OIDC_KEY_OWNERS_MIGRATION_VERSION,
+    note: 'own API keys and attribute audit rows by OIDC identity (OIDC-SUBJECT-KEY)',
+    sql: OIDC_KEY_OWNERS_SQL,
   },
 ];
 

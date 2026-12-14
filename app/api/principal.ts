@@ -189,6 +189,33 @@ export function isRecoveryAssuranceSession(principal: AuthenticatedPrincipal | u
 }
 
 /**
+ * Did this principal sign in through OIDC, as a bearer token or a session an
+ * OIDC login minted? A legacy session that never recorded its origin is not.
+ */
+export function isOidcPrincipal(principal: AuthenticatedPrincipal | undefined): boolean {
+  return (
+    principal?.kind === 'oidc' ||
+    (principal?.kind === 'session' && principal.identity?.type === 'oidc')
+  );
+}
+
+/**
+ * The linked OIDC identity id the principal carries, or undefined for a local
+ * user, an API key, anonymous access, and an OIDC login that predates identities.
+ */
+export function getPrincipalIdentityId(
+  principal: AuthenticatedPrincipal | undefined,
+): string | undefined {
+  if (principal?.kind === 'oidc') {
+    return principal.identityId;
+  }
+  if (principal?.kind === 'session' && principal.identity?.type === 'oidc') {
+    return principal.identity.identityId;
+  }
+  return undefined;
+}
+
+/**
  * The identified username, or undefined when the request is unauthenticated or
  * anonymous. Returned verbatim — callers that need it trimmed trim it, because
  * the two existing consumers disagree about that and both are load-bearing.

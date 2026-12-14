@@ -83,6 +83,7 @@ describe('store/db/importers/audit', () => {
       details: 'plain details text',
       actor: null,
       actor_role: null,
+      actor_identity_id: null,
     });
   });
 

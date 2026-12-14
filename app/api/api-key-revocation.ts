@@ -22,19 +22,62 @@ import {
   listPendingRevocationAudits,
   revokeApiKey,
 } from '../store/api-key.js';
+import { findOidcIdentityByUsername } from '../store/oidc-identity.js';
+import { userOwner } from '../store/oidc-subject-key.js';
 import { getErrorMessage } from '../util/error.js';
 import { recordApiKeyRevokedAuditEvent } from './api-key-audit.js';
+import {
+  type AuthenticatedPrincipal,
+  getPrincipalIdentityId,
+  isOidcPrincipal,
+} from './principal.js';
 import { hasRoleScope, type Role } from './roles.js';
 import type { ApiScope } from './route-scopes.js';
 import { closeStreamsForRevokedApiKeys } from './session-streams.js';
 import { closeSseClientsForRevokedApiKeys } from './sse.js';
 
 /**
+ * Who a person's keys belong to. A local user is their username; an OIDC user
+ * whose login linked an identity is that identity, so a rename at the IdP keeps
+ * their keys and a username handed to another subject inherits none.
+ */
+export interface KeyOwner {
+  username: string;
+  identityId?: string;
+}
+
+/**
+ * The owner of the keys a principal mints and may manage. Every ownership
+ * question goes through this, so none of them compares a bare username.
+ *
+ * A principal that carries a linked identity is owned by it. An OIDC login that
+ * predates identities carries none, so it resolves the identity currently
+ * holding its name, the way its preferences do, and only a name nobody holds
+ * stays a username.
+ * @param principal - the request's principal
+ */
+export function keyOwnerOf(principal: AuthenticatedPrincipal | undefined): KeyOwner {
+  const username = principal?.username ?? 'unknown';
+  const carried = getPrincipalIdentityId(principal);
+  if (carried !== undefined) {
+    return { username, identityId: carried };
+  }
+  if (isOidcPrincipal(principal)) {
+    const holder = findOidcIdentityByUsername(username);
+    if (holder !== undefined) {
+      return { username, identityId: holder.id };
+    }
+  }
+  return { username };
+}
+
+/**
  * `createdBy` as the store writes it for a key a person minted from a session.
  * @param username - the session's username
+ * @param identityId - the linked OIDC identity, when there is one
  */
-export function creatorOfSessionKey(username: string): string {
-  return `user:${username.trim()}`;
+export function creatorOfSessionKey(username: string, identityId?: string): string {
+  return userOwner(username, identityId);
 }
 
 /**
@@ -71,18 +114,20 @@ export function indexKeys(records: readonly ApiKeyRecord[]): Map<string, ApiKeyR
 }
 
 /**
- * Was this key minted by `username`, or by a key that traces back to a key
- * `username` minted? A broken chain is not owned: fail closed.
+ * Was this key minted by `owner`, or by a key that traces back to a key
+ * `owner` minted? A broken chain is not owned: fail closed.
  * @param record - the key in question
  * @param byId - every key, indexed
- * @param username - the session's username
+ * @param owner - who the caller is, from {@link keyOwnerOf}
  */
 export function isOwnedByUser(
   record: ApiKeyRecord,
   byId: ReadonlyMap<string, ApiKeyRecord>,
-  username: string,
+  owner: KeyOwner,
 ): boolean {
-  return findRootKey(record, byId)?.createdBy === creatorOfSessionKey(username);
+  return (
+    findRootKey(record, byId)?.createdBy === creatorOfSessionKey(owner.username, owner.identityId)
+  );
 }
 
 /**

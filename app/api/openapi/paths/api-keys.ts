@@ -113,7 +113,13 @@ const apiKeyRecord = {
     createdAt: { type: 'string', format: 'date-time' },
     createdBy: {
       type: 'string',
-      description: '`user:<username>` for a session-minted key, `api-key:<keyId>` for a child key',
+      description:
+        '`user:<username>` for a key a local user minted, `user:oidc:<identityId>` for one an OIDC user minted, `api-key:<keyId>` for a child key',
+    },
+    createdByName: {
+      type: 'string',
+      description:
+        'The username an OIDC-owned key was minted under, for display. Absent for other keys.',
     },
     parentKeyId: {
       type: ['string', 'null'],
