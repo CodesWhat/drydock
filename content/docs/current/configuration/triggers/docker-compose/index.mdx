@@ -42,6 +42,7 @@ The trigger will:
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_RECONCILIATIONMODE` | ⚪ | Compose/runtime reconciliation mode before lifecycle (`warn`, `block`, or `off`) | `warn`, `block`, `off` | `warn` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_DIGESTPINNING` | ⚪ | Write digest-pinned compose image references when a digest is available | `true`, `false` | `false` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_COMPOSEFILEONCE` | ⚪ | Pull, gate, and rewrite the compose file once per service instead of once per container, then recreate every container of that service individually | `true`, `false` | `false` |
+| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_FILEONLY` | ⚪ | Write the updated compose file (or env file) and stop: nothing is pulled, recreated or restarted, and no hooks run. You apply it yourself. Ignored when `DRYRUN` is on. See [Writing the file only](#writing-the-file-only) | `true`, `false` | `false` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_MOUNTPREFIXFALLBACK` | ⚪ | Allow compose file matching by trailing project-directory/file path when the Docker label/inspect path and trigger `FILE` differ only by host/container mount prefix | `true`, `false` | `false` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_ENVFILE` | ⚪ | Env file that holds the variable of an interpolated image tag (`image: repo/app:${TAG}`). Opt-in: Drydock writes the new tag there and stops, without recreating anything. See [Images set through a variable](#images-set-through-a-variable) | Path relative to the compose file directory, or absolute inside it | |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_CONCURRENCY` | ⚪ | Max simultaneous compose-file groups updated through this trigger; overrides the global [`DD_UPDATE_CONCURRENCY`](/docs/configuration/actions#update-concurrency). Bounds how many independent compose files update at once — every container sharing one compose file still updates together as a single unit, in the same order it always has. | Positive integer | inherits the global value (`1`) |
@@ -50,7 +51,7 @@ This trigger also supports the [common configuration variables](/docs/configurat
 
 **Notes:**
 
-- The env var keys for `COMPOSEFILEONCE`, `COMPOSEFILELABEL`, `RECONCILIATIONMODE`, `DIGESTPINNING`, and `MOUNTPREFIXFALLBACK` are case-insensitive — both the lowercased form (e.g. `composefileonce`) and the camelCase form (e.g. `composeFileOnce`) are accepted.
+- The env var keys for `COMPOSEFILEONCE`, `COMPOSEFILELABEL`, `RECONCILIATIONMODE`, `DIGESTPINNING`, `FILEONLY`, and `MOUNTPREFIXFALLBACK` are case-insensitive — both the lowercased form (e.g. `composefileonce`) and the camelCase form (e.g. `composeFileOnce`) are accepted.
 - The removed `wud.compose.file` label is ignored as of v1.6. Use `dd.compose.file`, or run `node dist/index.js config migrate` to rewrite existing compose files.
 
 ## Auto-detection
@@ -157,6 +158,23 @@ Drydock refuses to stage the change, and says why, when:
 - the value in the file no longer matches the tag the container is running (`env-file-drifted`), which means someone edited it since the last check, or it changes between the read and the write.
 
 Without `ENVFILE`, interpolated images keep being refused as described above. Drydock does not read `--env-file` or a project-level `.env` on its own.
+
+## Writing the file only
+
+Set `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_FILEONLY=true` when you want Drydock to change the compose file and leave the running containers alone. Drydock writes the new image into the compose file and stops. It doesn't pull the image, stop or recreate the container, run lifecycle hooks, or start a rollback monitor. You apply the change yourself, for example by committing the file to a GitOps repository or running `docker compose up -d` when you're ready.
+
+The write goes through the same path as a normal update: the optional `.back` backup (`BACKUP=true`), validation of the full compose chain before anything is persisted, the check that the file still matches what Drydock last read, and the compose file containment rules. The candidate image also passes the signature check and vulnerability scan first, straight from its registry, so a blocked image is never written. A refusal stops the update before the file is touched and the operation ends as failed.
+
+The result is reported as staged, the same way an [env file stage](#staging-the-new-tag-in-an-env-file-opt-in) is: the operation shows as succeeded with the phase `staged`, the audit log gets an `update-staged` entry, and no update-applied notification is sent. The container keeps showing the update as available until you recreate it.
+
+Running it again is a no-op. When the compose file already names the target image, Drydock doesn't rewrite it, doesn't touch the backup, and doesn't add another `update-staged` entry. The operation still ends as staged.
+
+How it combines with other options:
+
+- `DRYRUN=true` wins. A dry run writes nothing, so `FILEONLY` is ignored and the usual dry run happens.
+- With `ENVFILE` set, a service whose image tag comes from a variable is staged in the env file, exactly as described above, and every other service is written to the compose file. Neither recreates anything.
+- `COMPOSEFILEONCE` has no effect, because there is nothing to pull or gate once per service.
+- A digest-only update (same tag, new digest) has nothing to write into a tag, so it is refused with an error instead of being reported as staged. Turn on `DIGESTPINNING` and the compose file records the digest, or pull and recreate the service yourself.
 
 ## Update Concurrency
 

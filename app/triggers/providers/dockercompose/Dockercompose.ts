@@ -108,6 +108,8 @@ interface DockercomposeTriggerConfiguration extends DockerTriggerConfiguration {
   reconciliationMode: 'warn' | 'block' | 'off';
   digestPinning: boolean;
   composeFileOnce: boolean;
+  /** Opt-in: write the updated compose file (or env file) and stop, recreating nothing. */
+  fileOnly: boolean;
   mountPrefixFallback: boolean;
   /** Opt-in env file an interpolated image tag is read from (and, later, written to). */
   envfile?: string;
@@ -989,6 +991,22 @@ function buildComposeEnvTagStageMessage(result: ComposeEnvTagStageResult, dryRun
     : `Already staged ${change}; run docker compose up to apply`;
 }
 
+type ComposeFileOnlyMapping = ComposeRuntimeUpdateMapping & {
+  current: string;
+  update: string;
+  composeUpdate: string;
+};
+
+function buildComposeFileOnlyStageMessage(
+  mapping: ComposeFileOnlyMapping,
+  composeFileChainSummary: string,
+  written: boolean,
+): string {
+  return written
+    ? `Staged ${mapping.service} image ${mapping.current} -> ${mapping.composeUpdate} in ${composeFileChainSummary}; run docker compose up to apply`
+    : `Already staged ${mapping.service} image ${mapping.composeUpdate} in ${composeFileChainSummary}; run docker compose up to apply`;
+}
+
 function buildComposePatchPreview(composeFile, service, currentImage, updateImage) {
   return {
     path: composeFile,
@@ -1026,9 +1044,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   _hostToContainerBindMountsLoadPromise: Promise<void> | null = null;
   _hostToContainerBindMounts: HostToContainerBindMount[] = [];
   /**
-   * Containers whose current trigger() call staged an env-file tag change.
-   * Staging recreates nothing, so trigger() needs this to tell it apart from
-   * an update that was silently skipped.
+   * Containers whose current trigger() call staged an env-file tag change or a
+   * file-only compose write. Staging recreates nothing, so trigger() needs this
+   * to tell it apart from an update that was silently skipped.
    */
   _stagedEnvTagContainerKeys = new Set<string>();
 
@@ -1076,6 +1094,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         reconciliationMode: this.joi.string().valid('warn', 'block', 'off').default('warn'),
         digestPinning: this.joi.boolean().default(false),
         composeFileOnce: this.joi.boolean().default(false),
+        // Opt-in: write the updated compose file and stop. Nothing is pulled,
+        // recreated or hooked; the operator applies the file themselves.
+        fileOnly: this.joi.boolean().default(false),
         mountPrefixFallback: this.joi.boolean().default(false),
         // Opt-in env file holding an interpolated image tag (`image: repo:${TAG}`).
         // Relative paths resolve against the compose file's directory.
@@ -1094,6 +1115,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         override: true,
       })
       .rename('composefileonce', 'composeFileOnce', {
+        ignoreUndefined: true,
+        override: true,
+      })
+      .rename('fileonly', 'fileOnly', {
         ignoreUndefined: true,
         override: true,
       })
@@ -3507,6 +3532,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     return this.configuration.composeFileOnce === true && this.configuration.dryrun !== true;
   }
 
+  /** Dry-run writes nothing, so it wins over file-only. */
+  private isComposeFileOnlyEnabled(): boolean {
+    return this.configuration.fileOnly === true && this.configuration.dryrun !== true;
+  }
+
   async runRuntimeUpdatesForComposeMappings(
     composeFile,
     composeFileChain,
@@ -3790,6 +3820,31 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       return false;
     }
 
+    // File-only writes the compose file and stops, so there is no lifecycle to
+    // classify, no self-update to retain and no container to recreate. It only
+    // takes the compose file and container locks the write itself needs.
+    if (this.isComposeFileOnlyEnabled()) {
+      const fileOnlyLockKeys: string[] = [
+        ...buildComposeFileLockKeys(containersFiltered[0], composeFileChain),
+        ...new Set(
+          mappingsNeedingRuntimeUpdate.flatMap(({ container }) =>
+            this.getUpdateLockKeys(container),
+          ),
+        ),
+      ] as string[];
+      return withContainerUpdateLocks(fileOnlyLockKeys, async () => {
+        await this.stageComposeFileOnlyMappings(
+          composeFileChain,
+          composeByFile,
+          composeFileChainSummary,
+          mappingsNeedingComposeUpdate,
+          mappingsNeedingRuntimeUpdate,
+          runtimeContext,
+        );
+        return false;
+      });
+    }
+
     const lifecycleClassifications = new Map<object, 'current' | 'peer' | 'indeterminate'>();
     const lifecycleAccessOptions = await Promise.all(
       mappingsNeedingRuntimeUpdate.map(async ({ container }) => {
@@ -3933,7 +3988,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
    * at `docker compose up` is Compose's own and is not scanned again by drydock.
    * A refusal ends the operation as failed, as it does on the pull path.
    */
-  private async gateComposeEnvTagStage(
+  private async gateStagedCandidate(
     container,
     logContainer,
     runtimeContext?: unknown,
@@ -3991,7 +4046,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       if (digestRefusal) {
         throw new ComposeEnvTagError(digestRefusal.code, digestRefusal.reason);
       }
-      await this.gateComposeEnvTagStage(container, logContainer, runtimeContext);
+      await this.gateStagedCandidate(container, logContainer, runtimeContext);
       const stageInput = {
         composeDocuments: composeFileChain.map((composeFilePath) =>
           composeByFile.get(composeFilePath),
@@ -4042,6 +4097,101 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
           phase: 'staged',
         });
       }
+    }
+  }
+
+  /**
+   * File-only mode: write each updated image into the compose file and stop.
+   * The write goes through the same backup, validation, compare-and-set and
+   * containment path as an applied update, and the candidate passes the same
+   * security gate first. Nothing is pulled, recreated, hooked or monitored.
+   *
+   * The outcome is reported as staged, exactly as an env-file stage is (a
+   * `succeeded` operation in the `staged` phase, an `update-staged` audit
+   * entry), never as an applied update, and the container record is left alone
+   * so the update stays available until the operator applies it.
+   *
+   * A service whose compose file already names the target is a no-op: no
+   * rewrite, no backup, no audit entry. The operation still ends staged so it
+   * does not sit open. A digest-only update has nothing to write into a tag
+   * and is refused instead of being reported as already staged.
+   */
+  async stageComposeFileOnlyMappings(
+    composeFileChain: string[],
+    composeByFile: Map<string, unknown>,
+    composeFileChainSummary: string,
+    mappingsNeedingComposeUpdate: ComposeFileOnlyMapping[],
+    mappingsNeedingRuntimeUpdate: ComposeFileOnlyMapping[],
+    runtimeContext?: unknown,
+  ): Promise<void> {
+    const writeMappings = mappingsNeedingRuntimeUpdate.filter((mapping) =>
+      mappingsNeedingComposeUpdate.includes(mapping),
+    );
+    for (const mapping of mappingsNeedingRuntimeUpdate) {
+      if (!writeMappings.includes(mapping)) {
+        this.refuseComposeFileOnlyDigestUpdate(mapping);
+      }
+    }
+    for (const { container } of writeMappings) {
+      await this.gateStagedCandidate(
+        container,
+        this.log.child({ container: container.name }),
+        runtimeContext,
+      );
+    }
+    const mutationSnapshots = await this.maybeApplyComposeFileMutations(
+      composeFileChain,
+      composeByFile,
+      composeFileChainSummary,
+      writeMappings,
+    );
+    const written = mutationSnapshots.length > 0;
+    for (const mapping of mappingsNeedingRuntimeUpdate) {
+      const { container } = mapping;
+      const mappingWritten = written && writeMappings.includes(mapping);
+      const message = buildComposeFileOnlyStageMessage(
+        mapping,
+        composeFileChainSummary,
+        mappingWritten,
+      );
+      this.log.child({ container: container.name }).info(message);
+      if (mappingWritten) {
+        this.recordAudit('update-staged', container, 'info', message);
+      }
+      this._stagedEnvTagContainerKeys.add(getComposeEnvTagStageKey(container));
+      const operationId = getRequestedOperationId(container, runtimeContext);
+      if (operationId) {
+        updateOperationStore.markOperationTerminal(operationId, {
+          status: 'succeeded',
+          phase: 'staged',
+        });
+      }
+    }
+  }
+
+  /**
+   * A compose file that already names the target has nothing left to stage,
+   * unless the update is a digest-only change: then the file names the running
+   * tag and the new digest has nowhere to go. With digest pinning the file
+   * records the digest, so a file already pinned to it really is staged.
+   */
+  private refuseComposeFileOnlyDigestUpdate(mapping: ComposeFileOnlyMapping): void {
+    if (this.configuration.digestPinning === true) {
+      return;
+    }
+    const { container } = mapping;
+    const refusal = refuseDigestOnlyEnvTagUpdate({
+      updateKind: container.updateKind?.kind,
+      runningTag: container.image.tag.value,
+      newTag: extractImageTag(mapping.update),
+    });
+    if (refusal) {
+      throw new Error(
+        `Cannot stage the update for ${container.name} in file-only mode: it is a digest-only ` +
+          `update, so the tag stays ${container.image.tag.value} and the compose file has ` +
+          'nothing to change. Pin the image by tag so updates move the tag, enable ' +
+          'digestPinning, or pull and recreate the service yourself.',
+      );
     }
   }
 
