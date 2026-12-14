@@ -61,6 +61,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Signing in from a deep link such as `/config?tab=groupPolicies` now returns you to that page with its query string, instead of dropping the tab.
 - Creating or editing a group policy now rejects a skip tag that isn't a valid Docker tag or a `major:N` / `minor:N.M` line entry, with a 400 that names the offending tag, instead of storing something that can never match.
 
+### Fixed
+
+- `config migrate` handles more WUD compose layouts. It no longer adds a second `AUTO` next to one already written as `DD_ACTION_*`, no longer crashes on a bare `"<<"` key, reads a Compose file with an `x-a=b` key as YAML, and ends a quoted `.env` value at the right quote after an escaped backslash. A service that merges an anchor and sets its own `AUTO`, or whose environment is a flow map, keeps its `AUTO` policy, and a very deep set of shared merge anchors no longer slows it down.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security
