@@ -1342,24 +1342,21 @@ class Registry<
    * name cannot rebind to an internal address after the caller's pre-check. When a proxy
    * applies, the proxy resolves the name instead, and that pre-check is the only enforcement.
    * `deadline` is the one signal for the whole redirect hop; it is not recreated per retry.
+   * The rate bucket, retry and request envelope come from the same core callRegistry uses.
    */
   private async fetchConfigBlobWithoutCredentials(
     url: string,
     deadline: AbortSignal,
   ): Promise<RegistryManifestConfigResponse> {
-    await acquireToken(getBucketForUrl(url));
-    const timeoutMs = getRedirectDeadlineMs();
     const proxied = this.applyOutboundProxy({
       url,
       method: 'get',
       headers: { Accept: CONFIG_BLOB_ACCEPT },
       responseType: 'json',
-      timeout: timeoutMs,
+      timeout: getRedirectDeadlineMs(),
       // axios' timeout only covers the response headers; this signal also ends a body that
       // drips forever, and it is shared with the DNS pre-check and retries.
       signal: deadline,
-      maxRedirects: 0,
-      maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
       httpAgent: DEFAULT_HTTP_KEEP_ALIVE_AGENT,
       httpsAgent: DEFAULT_HTTPS_KEEP_ALIVE_AGENT,
     });
@@ -1370,20 +1367,45 @@ class Registry<
     const requestOptions: AxiosRequestConfig = direct
       ? { ...proxied, httpAgent: REDIRECT_HTTP_AGENT, httpsAgent: REDIRECT_HTTPS_AGENT }
       : proxied;
-    const envelope = await withRetry<RegistryManifestConfigResponse>(
+    const envelope = await this.sendRegistryRequest<RegistryManifestConfigResponse>(
+      url,
+      'get',
+      requestOptions,
+      deadline,
+    );
+    return envelope.data;
+  }
+
+  /**
+   * The request core every registry call goes through, authenticated or not: take a rate-limit
+   * slot for the URL's host bucket, pin the redirect and response-size limits, and send it with
+   * retries. `signal`, when given, is the one deadline the retries share.
+   */
+  private async sendRegistryRequest<T>(
+    url: string,
+    method: Method,
+    requestOptions: RegistryRequestOptions,
+    signal?: AbortSignal,
+  ) {
+    await acquireToken(getBucketForUrl(url));
+    const redirectSafeRequestOptions = {
+      ...requestOptions,
+      maxRedirects: 0,
+      maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
+    };
+    return withRetry<T>(
       () =>
-        axios<RegistryManifestConfigResponse>(requestOptions).then((r) => ({
+        axios<T>(redirectSafeRequestOptions).then((r) => ({
           status: r.status,
           headers: r.headers as Record<string, string | undefined>,
           data: r.data,
         })),
       {
         logger: this.log,
-        requestLabel: this.buildRequestLabel(url, 'get'),
-        signal: deadline,
+        requestLabel: this.buildRequestLabel(url, method),
+        ...(signal ? { signal } : {}),
       },
     );
-    return envelope.data;
   }
 
   async callRegistry<T = unknown>(options: {
@@ -1442,26 +1464,8 @@ class Registry<
     });
 
     /** Execute a single registry request and return the envelope. */
-    const executeRequest = async (requestOptions: RegistryRequestOptions) => {
-      await acquireToken(getBucketForUrl(url));
-      const redirectSafeRequestOptions = {
-        ...requestOptions,
-        maxRedirects: 0,
-        maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
-      };
-      return withRetry<T>(
-        () =>
-          axios<T>(redirectSafeRequestOptions).then((r) => ({
-            status: r.status,
-            headers: r.headers as Record<string, string | undefined>,
-            data: r.data,
-          })),
-        {
-          logger: this.log,
-          requestLabel: this.buildRequestLabel(url, method),
-        },
-      );
-    };
+    const executeRequest = (requestOptions: RegistryRequestOptions) =>
+      this.sendRegistryRequest<T>(url, method, requestOptions);
 
     try {
       const envelope = await executeRequest(axiosOptionsWithConnectionReuse);

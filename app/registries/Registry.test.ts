@@ -321,6 +321,35 @@ describe('config blob redirects', () => {
     expect(authenticate).not.toHaveBeenCalled();
   });
 
+  test('sends the credential-less cross-origin request through the shared rate-limited retry core', async () => {
+    const axios = await mockedAxios();
+    axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+    const { acquireToken, getBucketForUrl } = await import('./token-bucket.js');
+    const { withRetry } = await import('./http-retry.js');
+    (acquireToken as ReturnType<typeof vi.fn>).mockClear();
+    (getBucketForUrl as ReturnType<typeof vi.fn>).mockClear();
+    (withRetry as ReturnType<typeof vi.fn>).mockClear();
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, CDN_URL);
+    });
+
+    await lookup(instance);
+
+    expect(getBucketForUrl).toHaveBeenCalledWith(CDN_URL);
+    expect(acquireToken).toHaveBeenCalledTimes(1);
+    const [, options] = (withRetry as ReturnType<typeof vi.fn>).mock.calls.at(-1) as [
+      unknown,
+      { logger: unknown; requestLabel: string; signal: AbortSignal },
+    ];
+    expect(options.logger).toBe(instance.log);
+    expect(options.requestLabel).toContain('get https://cdn.example/blobs/sha256:config');
+    expect(options.requestLabel).not.toContain('sig=abc');
+    expect(options.signal).toBe(axios.mock.calls[0][0].signal);
+    // The shared core pins the same redirect and size limits as every registry request.
+    expect(axios.mock.calls[0][0].maxRedirects).toBe(0);
+    expect(axios.mock.calls[0][0].maxContentLength).toBe(REGISTRY_MAX_RESPONSE_BYTES);
+  });
+
   test('does not apply the registry TLS agent to a cross-origin target', async () => {
     const axios = await mockedAxios();
     axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
