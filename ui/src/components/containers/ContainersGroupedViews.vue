@@ -122,7 +122,8 @@ function getMaturityCountdownLabel(c: Container): string | undefined {
 
 function getEnrichedPorts(c: Container) {
   return enrichContainerPorts(
-    c.details?.ports ?? [],
+    // Only called once the templates have seen a non-empty `c.details.ports`.
+    c.details.ports,
     c.portLabel,
     resolveHost(c.agent, window.location.hostname),
   );
@@ -347,22 +348,6 @@ function getUpdateHardBlockerMessage(container: Pick<Container, 'updateEligibili
     getPrimaryHardBlocker(container.updateEligibility)?.message ??
     t('containerComponents.groupedViews.blockedTooltip')
   );
-}
-
-const RECENT_FAILURE_DISPLAY_MS = 10 * 60 * 1000;
-
-function isContainerRecentlyFailed(c: {
-  lastUpdateFailureAt?: number;
-  lastUpdateFailureReason?: string;
-}): boolean {
-  if (!c.lastUpdateFailureAt || !c.lastUpdateFailureReason) {
-    return false;
-  }
-  return Date.now() - c.lastUpdateFailureAt < RECENT_FAILURE_DISPLAY_MS;
-}
-
-function recentFailureReasonText(c: { lastUpdateFailureReason?: string }): string {
-  return c.lastUpdateFailureReason ?? '';
 }
 
 function blockedUpdateTooltip(container: {
@@ -1138,7 +1123,7 @@ onScopeDispose(() => {
           </template>
         </template>
         <!-- Actions -->
-        <template #actions="{ row: c, cardMode }">
+        <template #actions="{ row: c }">
           <template v-if="isContainerTableRow(c)">
           <template v-if="!containerActionsEnabled">
             <div class="flex items-center justify-end gap-2">
@@ -1153,38 +1138,38 @@ onScopeDispose(() => {
           <!-- Icon-style actions (compact). In table mode each AppIconButton is `toolbar`
                size (w-8=32px) so all icons share the same fixed width and
                justify-end pins them to consistent X positions across rows,
-               while still fitting the 180px actions column. In card mode (cardMode=true)
-               they size up to `sm` (44px) touch targets — same buttons, same handlers. -->
+               while still fitting the 180px actions column. Card mode never reaches this slot:
+               the #card template below owns its own action row at the 44px `sm` target size. -->
           <template v-else-if="tableActionStyle === 'icons'">
             <div class="flex items-center justify-end gap-0.5">
-              <AppIconButton v-if="updateBtnState(c) === 'hard'" icon="lock" :size="cardMode ? 'sm' : 'toolbar'" variant="muted"
+              <AppIconButton v-if="updateBtnState(c) === 'hard'" icon="lock" size="toolbar" variant="muted"
                       class="cursor-not-allowed opacity-50"
                       :disabled="true"
                       :tooltip="tt(updateBtnTooltip(c))" @click.stop />
-              <AppIconButton v-else-if="updateBtnState(c) === 'soft'" icon="cloud-download" :size="cardMode ? 'sm' : 'toolbar'" variant="warning"
+              <AppIconButton v-else-if="updateBtnState(c) === 'soft'" icon="cloud-download" size="toolbar" variant="warning"
                       class="transition-[color,background-color,border-color,opacity,transform,box-shadow]"
                       :class="isRowLocked(c) ? 'opacity-50 cursor-not-allowed' : 'hover:dd-bg-hover hover:scale-110 active:scale-95'"
                       :disabled="isRowLocked(c)"
                       :tooltip="tt(updateBtnTooltip(c))" @click.stop="confirmUpdate(c)" />
-              <AppIconButton v-else-if="updateBtnState(c) === 'ready'" icon="cloud-download" :size="cardMode ? 'sm' : 'toolbar'" variant="muted"
+              <AppIconButton v-else-if="updateBtnState(c) === 'ready'" icon="cloud-download" size="toolbar" variant="muted"
                       class="transition-[color,background-color,border-color,opacity,transform,box-shadow]"
                       :class="isRowLocked(c) ? 'opacity-50 cursor-not-allowed' : 'hover:dd-text-success hover:dd-bg-hover hover:scale-110 active:scale-95'"
                       :disabled="isRowLocked(c)"
                       :tooltip="tt(updateBtnTooltip(c))" @click.stop="confirmUpdate(c)" />
-              <AppIconButton v-else-if="c.status === 'running'" icon="stop" :size="cardMode ? 'sm' : 'toolbar'" variant="muted"
+              <AppIconButton v-else-if="c.status === 'running'" icon="stop" size="toolbar" variant="muted"
                       class="transition-[color,background-color,border-color,opacity,transform,box-shadow]"
                       :class="isRowLocked(c) ? 'opacity-50 cursor-not-allowed' : 'hover:dd-text-danger hover:dd-bg-hover hover:scale-110 active:scale-95'"
                       :disabled="isRowLocked(c)"
                       :tooltip="tt(t('containerComponents.groupedViews.stopAction'))" @click.stop="confirmStop(c)" />
-              <AppIconButton v-else icon="play" :size="cardMode ? 'sm' : 'toolbar'" variant="muted"
+              <AppIconButton v-else icon="play" size="toolbar" variant="muted"
                       class="transition-[color,background-color,border-color,opacity,transform,box-shadow]"
                       :class="isRowLocked(c) ? 'opacity-50 cursor-not-allowed' : 'hover:dd-text-success hover:dd-bg-hover hover:scale-110 active:scale-95'"
                       :disabled="isRowLocked(c)"
                       :tooltip="tt(t('containerComponents.groupedViews.startAction'))" @click.stop="startContainer(c)" />
-              <AppIconButton v-if="canCancelUpdate(c)" icon="x" :size="cardMode ? 'sm' : 'toolbar'" variant="danger"
+              <AppIconButton v-if="canCancelUpdate(c)" icon="x" size="toolbar" variant="danger"
                       class="transition-[color,background-color,border-color,opacity,transform,box-shadow] hover:dd-bg-hover hover:scale-110 active:scale-95"
                       :tooltip="tt(t('containerComponents.groupedViews.cancelUpdateTooltip'))" @click.stop="cancelUpdate(c)" />
-              <AppIconButton icon="more" :size="cardMode ? 'sm' : 'toolbar'" variant="muted"
+              <AppIconButton icon="more" size="toolbar" variant="muted"
                       class="transition-[color,background-color,border-color,opacity,transform,box-shadow]"
                       :class="[
                         isRowLocked(c) ? 'opacity-50 cursor-not-allowed' : 'hover:dd-text hover:dd-bg-hover hover:scale-110 active:scale-95',

@@ -293,18 +293,17 @@ function shrinkColumnWidthsToFit(
   let remainingDeficit = deficit;
 
   while (remainingDeficit > 0.5 && shrinkable.length > 0) {
+    // `widths` holds every `base` key and `shrinkable` only keeps entries with more than 0.5px
+    // of headroom, so each lookup resolves and totalHeadroom is always positive.
     const totalHeadroom = shrinkable.reduce(
-      (acc, entry) => acc + ((widths.get(entry.key) ?? 0) - entry.sizing.minSize),
+      (acc, entry) => acc + ((widths.get(entry.key) as number) - entry.sizing.minSize),
       0,
     );
-    if (totalHeadroom <= 0) {
-      break;
-    }
 
     let absorbed = 0;
     const stillShrinkable: ColumnWidthEntry[] = [];
     for (const entry of shrinkable) {
-      const width = widths.get(entry.key) ?? 0;
+      const width = widths.get(entry.key) as number;
       const headroom = width - entry.sizing.minSize;
       const shrinkBy = Math.min(remainingDeficit * (headroom / totalHeadroom), headroom);
       const nextWidth = width - shrinkBy;
@@ -319,7 +318,7 @@ function shrinkColumnWidthsToFit(
   }
 
   for (const entry of base) {
-    const width = widths.get(entry.key) ?? entry.width;
+    const width = widths.get(entry.key) as number;
     widthMap[entry.key] = Math.max(entry.sizing.minSize, Math.floor(width));
   }
 }
@@ -356,10 +355,8 @@ function resolveColumnWidths(): Record<string, number> {
     return widthMap;
   }
 
+  // flexColumns only holds entries with flex > 0, so the total is always positive.
   const totalFlex = flexColumns.reduce((acc, entry) => acc + entry.sizing.flex, 0);
-  if (totalFlex <= 0) {
-    return widthMap;
-  }
 
   let remainingExtra = extra;
   let remainingFlex = totalFlex;
@@ -383,7 +380,8 @@ const resolvedColumnWidths = computed(resolveColumnWidths);
 const resolvedColumns = computed<ResolvedDataTableColumn[]>(() =>
   normalizedColumns.value.map(({ column, sizing }) => ({
     ...column,
-    resolvedWidth: resolvedColumnWidths.value[column.key] ?? sizing.size,
+    // resolveColumnWidths() seeds the map from these same columns, so every key resolves.
+    resolvedWidth: resolvedColumnWidths.value[column.key] as number,
     sizing,
   })),
 );
@@ -584,7 +582,8 @@ const rowOffsets = computed<number[]>(() => {
 
 const totalContentHeight = computed(() => {
   const offsets = rowOffsets.value;
-  return offsets[offsets.length - 1] ?? 0;
+  // rowOffsets always holds the leading 0 entry, so the last element exists.
+  return offsets[offsets.length - 1] as number;
 });
 
 function findFirstVisibleIndex(scrollTop: number): number {
@@ -631,9 +630,8 @@ function clampScrollTop() {
     return;
   }
   virtualScrollTop.value = maxScrollTop;
-  if (scrollViewportRef.value) {
-    scrollViewportRef.value.scrollTop = maxScrollTop;
-  }
+  // The scroll viewport div renders in every mode, so the ref is set whenever this watcher runs.
+  (scrollViewportRef.value as HTMLDivElement).scrollTop = maxScrollTop;
 }
 
 watch(
@@ -721,7 +719,8 @@ const topSpacerHeight = computed(() => {
   if (!virtualizationEnabled.value) {
     return 0;
   }
-  return rowOffsets.value[visibleRangeStart.value] ?? 0;
+  // visibleRangeStart never exceeds rows.length, and rowOffsets has rows.length + 1 entries.
+  return rowOffsets.value[visibleRangeStart.value] as number;
 });
 
 const bottomSpacerHeight = computed(() => {
@@ -729,7 +728,8 @@ const bottomSpacerHeight = computed(() => {
     return 0;
   }
   const total = totalContentHeight.value;
-  const offset = rowOffsets.value[visibleRangeEnd.value] ?? total;
+  // visibleRangeEnd is capped at rows.length, so its offset entry always exists.
+  const offset = rowOffsets.value[visibleRangeEnd.value] as number;
   return Math.max(0, total - offset);
 });
 
