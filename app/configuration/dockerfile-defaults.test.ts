@@ -57,6 +57,15 @@ describe('Dockerfile release defaults', () => {
     expect(dockerfile).toMatch(/\(#1021\)/u);
   });
 
+  test('image HEALTHCHECK is exec form, so it needs no shell', () => {
+    const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
+    const healthchecks = dockerfile.match(/^HEALTHCHECK .*$/gmu) ?? [];
+
+    expect(healthchecks).toEqual([
+      'HEALTHCHECK --interval=30s --timeout=5s CMD ["/bin/healthcheck"]',
+    ]);
+  });
+
   test('release image bundles neither Trivy nor cosign', () => {
     const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
 

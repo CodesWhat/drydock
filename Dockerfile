@@ -15,7 +15,9 @@ ENV DD_LOG_FORMAT=text
 # the bottom of this file reintroduces ARG/ENV DD_VERSION as the final
 # layer, where only the metadata changes per build.
 
-HEALTHCHECK --interval=30s --timeout=5s CMD ["sh", "-c", "if [ -n \"$DD_SERVER_ENABLED\" ] && [ \"$DD_SERVER_ENABLED\" != 'true' ]; then exit 0; fi; /bin/healthcheck ${DD_SERVER_PORT:-3000}"]
+# Exec form, no shell: /bin/healthcheck reads DD_SERVER_ENABLED, DD_SERVER_PORT and
+# DD_SERVER_TLS_ENABLED itself, and hands HTTPS to node dist/healthcheck.js.
+HEALTHCHECK --interval=30s --timeout=5s CMD ["/bin/healthcheck"]
 
 # Install system packages. Scanner and signature tooling (Trivy, Grype, Syft, cosign) is not
 # baked into the image; Drydock runs them from pinned worker images (app/configuration/index.ts).

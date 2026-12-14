@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Changed
+
+- The image healthcheck runs without a shell. `HEALTHCHECK` is now exec form (`["/bin/healthcheck"]`), and `/bin/healthcheck` reads `DD_SERVER_ENABLED`, `DD_SERVER_PORT` and `DD_SERVER_TLS_ENABLED` itself instead of leaving that to a `sh -c` wrapper. An HTTPS server is probed by `node dist/healthcheck.js` instead of the openssl CLI. A port argument still wins, so existing overrides such as `/bin/healthcheck 3000` keep working.
+
 ### Added
 
 - A `Load Test (Dev Line)` CI workflow runs the CI and behavior load tests every Wednesday against the newest `dev/vX.Y` branch (or one you pick when dispatching it), so a load regression shows up before the sync to main instead of after. The load-test steps now live in `load-test.yml`, which CI Verify calls with the same triggers as before and which the weekly workflow dispatches on the dev branch, so the dev code runs in its own branch context instead of being checked out from main. CI only, nothing in the shipped image changes.
