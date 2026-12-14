@@ -226,6 +226,10 @@
       "autoheal-gave-up": {
         "name": "自動修復を断念",
         "description": "自動修復が、まだ異常なコンテナの再起動を打ち切ったとき"
+      },
+      "container-rolled-back": {
+        "name": "コンテナをロールバック",
+        "description": "ヘルスチェックの失敗によりコンテナが以前のバージョンにロールバックされたとき"
       }
     },
     "columns": {

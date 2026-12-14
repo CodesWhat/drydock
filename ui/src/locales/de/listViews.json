@@ -226,6 +226,10 @@
       "autoheal-gave-up": {
         "name": "Auto-Heal aufgegeben",
         "description": "Wenn Auto-Heal einen weiterhin fehlerhaften Container nicht mehr neu startet"
+      },
+      "container-rolled-back": {
+        "name": "Container zurückgerollt",
+        "description": "Wenn eine fehlgeschlagene Integritätsprüfung einen Container auf die vorherige Version zurückrollt"
       }
     },
     "columns": {

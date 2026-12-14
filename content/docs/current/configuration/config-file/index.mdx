@@ -95,6 +95,8 @@ With no file, drydock keeps its historical tolerance: a component whose variable
 
 The v1.8 digest-watch default can be set as `defaults.watch.digest: false`, equivalent to `DD_DEFAULTS_WATCH_DIGEST=false`. Labels and matching image sets override it, and the environment overrides the file. This setting requires a restart and applies to watchers owned by the configured process; configure remote agents separately. See [Digest-watch default](/docs/configuration/watchers#digest-watch-default).
 
+The auto-rollback defaults can be set as `rollback.auto`, `rollback.window` and `rollback.interval`, equivalent to `DD_ROLLBACK_AUTO`, `DD_ROLLBACK_WINDOW` and `DD_ROLLBACK_INTERVAL`. Container labels override them one setting at a time. See [Environment defaults](/docs/configuration/rollback#environment-defaults).
+
 ## Discovery and `DD_CONFIG_FILE`
 
 | Setting | Value |

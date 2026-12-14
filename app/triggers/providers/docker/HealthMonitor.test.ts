@@ -27,6 +27,14 @@ vi.mock('../../../prometheus/audit.js', () => ({
   getAuditCounter: mockGetAuditCounter,
 }));
 
+var mockEmitRolledBack = vi.hoisted(() => vi.fn());
+var mockEmitRollbackFailed = vi.hoisted(() => vi.fn());
+vi.mock('../../../event/index.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../event/index.js')>()),
+  emitContainerRolledBack: mockEmitRolledBack,
+  emitContainerRollbackFailed: mockEmitRollbackFailed,
+}));
+
 function createMockLog() {
   return {
     info: vi.fn(),
@@ -1962,6 +1970,177 @@ describe('HealthMonitor', () => {
       await vi.advanceTimersByTimeAsync(20_000);
 
       expect(log.warn).not.toHaveBeenCalledWith(expect.stringContaining('no HEALTHCHECK'));
+      abortController.abort();
+    });
+  });
+
+  describe('rollback events', () => {
+    const backup = {
+      id: 'backup-1',
+      containerId: 'container-123',
+      containerName: 'test-container',
+      imageName: 'registry/test-image',
+      imageTag: '1.0.0',
+      timestamp: new Date().toISOString(),
+      triggerName: 'docker.update',
+    };
+
+    function startMonitor(inspectResult: unknown, triggerInstance = createMockTriggerInstance()) {
+      const log = createMockLog();
+      const abortController = startHealthMonitor({
+        dockerApi: createMockDockerApi(inspectResult),
+        container: createMonitoredContainer({ agent: 'edge-1' }),
+        containerId: 'container-123',
+        containerName: 'test-container',
+        backupImageTag: '2.0.0',
+        backupScope: { containerName: 'test-container' },
+        window: 300000,
+        interval: 10000,
+        triggerInstance,
+        log,
+      });
+      return { abortController, triggerInstance };
+    }
+
+    test('emits ContainerRolledBack with the window trigger once the previous version is back', async () => {
+      mockGetBackupsByName.mockReturnValue([backup]);
+      const { abortController } = startMonitor({
+        State: { Running: true, Health: { Status: 'unhealthy' } },
+      });
+
+      await vi.advanceTimersByTimeAsync(10000);
+
+      expect(mockEmitRolledBack).toHaveBeenCalledTimes(1);
+      expect(mockEmitRolledBack).toHaveBeenCalledWith({
+        containerId: 'container-000',
+        containerName: 'test-container',
+        watcher: 'local',
+        agent: 'edge-1',
+        fromVersion: '1.0.0',
+        toVersion: '2.0.0',
+        trigger: 'health-window',
+        reason: 'the health check reported unhealthy',
+        timestamp: expect.any(String),
+      });
+      expect(mockEmitRollbackFailed).not.toHaveBeenCalled();
+      abortController.abort();
+    });
+
+    test('names the liveness failure in the reason', async () => {
+      mockGetBackupsByName.mockReturnValue([backup]);
+      const log = createMockLog();
+      const livenessController = startHealthMonitor({
+        dockerApi: createMockDockerApi({
+          RestartCount: 0,
+          State: { Running: false, ExitCode: 137 },
+        }),
+        container: createMonitoredContainer(),
+        containerId: 'container-123',
+        containerName: 'test-container',
+        backupImageTag: '2.0.0',
+        backupScope: { containerName: 'test-container' },
+        window: 60_000,
+        interval: 10_000,
+        mode: 'liveness',
+        baselineRestartCount: 0,
+        triggerInstance: createMockTriggerInstance(),
+        log,
+      });
+
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(mockEmitRolledBack).toHaveBeenCalledWith(
+        expect.objectContaining({
+          trigger: 'health-window',
+          reason: 'the container exited with exit code 137',
+        }),
+      );
+      livenessController.abort();
+    });
+
+    test('emits ContainerRollbackFailed when the rollback throws and the new version stays', async () => {
+      mockGetBackupsByName.mockReturnValue([backup]);
+      const triggerInstance = createMockTriggerInstance();
+      triggerInstance.stopAndRemoveContainer.mockRejectedValue(new Error('stop failed'));
+      const { abortController } = startMonitor(
+        { State: { Running: true, Health: { Status: 'unhealthy' } } },
+        triggerInstance,
+      );
+
+      await vi.advanceTimersByTimeAsync(10000);
+
+      expect(mockEmitRollbackFailed).toHaveBeenCalledTimes(1);
+      expect(mockEmitRollbackFailed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          containerId: 'container-000',
+          containerName: 'test-container',
+          fromVersion: '1.0.0',
+          toVersion: '2.0.0',
+          trigger: 'health-window',
+          reason: 'stop failed',
+        }),
+      );
+      expect(mockEmitRolledBack).not.toHaveBeenCalled();
+      abortController.abort();
+    });
+
+    test('emits ContainerRollbackFailed with an empty restored version when the rollback fails before a backup is chosen', async () => {
+      mockGetBackupsByName.mockImplementation(() => {
+        throw new Error('backup store offline');
+      });
+      const { abortController } = startMonitor({
+        State: { Running: true, Health: { Status: 'unhealthy' } },
+      });
+
+      await vi.advanceTimersByTimeAsync(10000);
+
+      expect(mockEmitRollbackFailed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fromVersion: '',
+          toVersion: '2.0.0',
+          reason: 'backup store offline',
+        }),
+      );
+      abortController.abort();
+    });
+
+    test('emits ContainerRollbackFailed when there is no backup to roll back to', async () => {
+      mockGetBackupsByName.mockReturnValue([]);
+      const { abortController } = startMonitor({
+        State: { Running: true, Health: { Status: 'unhealthy' } },
+      });
+
+      await vi.advanceTimersByTimeAsync(10000);
+
+      expect(mockEmitRollbackFailed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fromVersion: '',
+          toVersion: '2.0.0',
+          trigger: 'health-window',
+          reason: 'no backup is available to roll back to',
+        }),
+      );
+      expect(mockEmitRolledBack).not.toHaveBeenCalled();
+      abortController.abort();
+    });
+
+    test('emits ContainerRollbackFailed when the container can no longer be found', async () => {
+      mockGetBackupsByName.mockReturnValue([backup]);
+      const triggerInstance = createMockTriggerInstance();
+      triggerInstance.getCurrentContainer.mockResolvedValue(undefined);
+      const { abortController } = startMonitor(
+        { State: { Running: true, Health: { Status: 'unhealthy' } } },
+        triggerInstance,
+      );
+
+      await vi.advanceTimersByTimeAsync(10000);
+
+      expect(mockEmitRollbackFailed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fromVersion: '1.0.0',
+          reason: 'the container could not be found to roll back',
+        }),
+      );
       abortController.abort();
     });
   });

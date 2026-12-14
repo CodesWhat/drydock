@@ -226,6 +226,10 @@
       "autoheal-gave-up": {
         "name": "自動修復已放棄",
         "description": "當自動修復不再重啟仍不健康的容器時"
+      },
+      "container-rolled-back": {
+        "name": "容器已回滾",
+        "description": "當健康檢查失敗導致容器回滾至先前版本時"
       }
     },
     "columns": {

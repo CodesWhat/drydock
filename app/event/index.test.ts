@@ -547,6 +547,76 @@ test('clearAllListenersForTests drops the autoheal handlers', async () => {
   expect(gaveUp).not.toHaveBeenCalled();
 });
 
+const rollbackPayload = {
+  containerId: 'c1',
+  containerName: 'web',
+  watcher: 'local',
+  fromVersion: '1.0.0',
+  toVersion: '1.1.0',
+  trigger: 'health-window' as const,
+  reason: 'container became unhealthy',
+  timestamp: '2026-01-01T00:00:00.000Z',
+};
+
+test('container rolled back handlers run by order and unsubscribe cleanly', async () => {
+  const calls: string[] = [];
+  event.registerContainerRolledBack(async () => void calls.push('late'), { id: 'z', order: 20 });
+  event.registerContainerRolledBack(async () => void calls.push('early'), { id: 'a', order: 10 });
+  const removed = vi.fn();
+  event.registerContainerRolledBack(removed)();
+
+  await event.emitContainerRolledBack(rollbackPayload);
+
+  expect(calls).toEqual(['early', 'late']);
+  expect(removed).not.toHaveBeenCalled();
+});
+
+test('container rollback failed handlers run by order and unsubscribe cleanly', async () => {
+  const calls: string[] = [];
+  const payload = { ...rollbackPayload, trigger: 'health-gate' as const };
+  event.registerContainerRollbackFailed(async () => void calls.push('late'), {
+    id: 'z',
+    order: 20,
+  });
+  event.registerContainerRollbackFailed(async () => void calls.push('early'), {
+    id: 'a',
+    order: 10,
+  });
+  const removed = vi.fn();
+  event.registerContainerRollbackFailed(removed)();
+
+  await event.emitContainerRollbackFailed(payload);
+
+  expect(calls).toEqual(['early', 'late']);
+  expect(removed).not.toHaveBeenCalled();
+});
+
+test('rollback events dispatch to their own handlers only', async () => {
+  const rolledBack = vi.fn();
+  const failed = vi.fn();
+  event.registerContainerRolledBack(rolledBack);
+  event.registerContainerRollbackFailed(failed);
+
+  await event.emitContainerRolledBack(rollbackPayload);
+
+  expect(rolledBack).toHaveBeenCalledWith(rollbackPayload);
+  expect(failed).not.toHaveBeenCalled();
+});
+
+test('clearAllListenersForTests drops the rollback handlers', async () => {
+  const rolledBack = vi.fn();
+  const failed = vi.fn();
+  event.registerContainerRolledBack(rolledBack);
+  event.registerContainerRollbackFailed(failed);
+
+  event.clearAllListenersForTests();
+  await event.emitContainerRolledBack(rollbackPayload);
+  await event.emitContainerRollbackFailed(rollbackPayload);
+
+  expect(rolledBack).not.toHaveBeenCalled();
+  expect(failed).not.toHaveBeenCalled();
+});
+
 test('container state alert handlers run by order and unsubscribe cleanly', async () => {
   const calls: string[] = [];
   event.registerContainerStateAlert(async () => void calls.push('late'), { id: 'z', order: 20 });

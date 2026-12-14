@@ -8,6 +8,7 @@ import {
   getStoreConfiguration,
 } from '../../../configuration/index.js';
 import {
+  type ContainerRollbackTrigger,
   emitContainerUpdateApplied,
   emitContainerUpdateFailed,
   emitSecurityAlert,
@@ -83,6 +84,7 @@ import {
 } from './pull-pacing.js';
 import RegistryResolver from './RegistryResolver.js';
 import RollbackMonitor from './RollbackMonitor.js';
+import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
 import SecurityGate, { type SecurityStatePatch } from './SecurityGate.js';
 import SelfUpdateOrchestrator, { type SelfUpdateClassification } from './SelfUpdateOrchestrator.js';
@@ -420,6 +422,8 @@ type RollbackTelemetryPayload = {
   details: string;
   fromVersion?: string;
   toVersion?: string;
+  /** Set when a health check forced the rollback, so the outcome reaches notifications. */
+  notify?: { trigger: ContainerRollbackTrigger; reason: string };
 };
 
 type PulledImageIdentityOutcome = {
@@ -2126,6 +2130,7 @@ class Docker<
     details,
     fromVersion,
     toVersion,
+    notify,
   }: RollbackTelemetryPayload) {
     const reasonLabel = String(reason || 'unspecified')
       .toLowerCase()
@@ -2142,6 +2147,18 @@ class Docker<
 
     const auditStatus = outcome === 'error' ? 'error' : outcome === 'success' ? 'success' : 'info';
     this.recordRollbackAudit(container, auditStatus, details, fromVersion, toVersion);
+
+    if (notify && outcome !== 'info') {
+      // Rollback audit rows run from the failing version to the restored one;
+      // the event names the restored version first, like the update events.
+      announceRollbackOutcome(outcome === 'success' ? 'rolled-back' : 'failed', {
+        container: container as RollbackEventContainer,
+        trigger: notify.trigger,
+        restoredVersion: toVersion ?? '',
+        attemptedVersion: fromVersion ?? '',
+        reason: notify.reason,
+      });
+    }
   }
 
   hasHealthcheckConfigured(containerSpec) {

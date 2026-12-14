@@ -226,6 +226,10 @@
       "autoheal-gave-up": {
         "name": "Autocorreção desistiu",
         "description": "Quando a autocorreção para de reiniciar um contêiner que continua não saudável"
+      },
+      "container-rolled-back": {
+        "name": "Rollback do contêiner",
+        "description": "Quando uma verificação de integridade com falha faz o rollback de um contêiner para a versão anterior"
       }
     },
     "columns": {

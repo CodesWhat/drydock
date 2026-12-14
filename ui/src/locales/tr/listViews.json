@@ -226,6 +226,10 @@
       "autoheal-gave-up": {
         "name": "Otomatik onarım vazgeçti",
         "description": "Otomatik onarım hâlâ sağlıksız olan bir kapsayıcıyı yeniden başlatmayı bıraktığında"
+      },
+      "container-rolled-back": {
+        "name": "Konteyner geri alındı",
+        "description": "Başarısız bir sağlık kontrolü bir konteyneri önceki sürümüne geri aldığında"
       }
     },
     "columns": {

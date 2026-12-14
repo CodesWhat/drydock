@@ -226,6 +226,10 @@
       "autoheal-gave-up": {
         "name": "Autorreparación abandonada",
         "description": "Cuando la autorreparación deja de reiniciar un contenedor que sigue en mal estado"
+      },
+      "container-rolled-back": {
+        "name": "Contenedor revertido",
+        "description": "Cuando una comprobación de estado fallida revierte un contenedor a su versión anterior"
       }
     },
     "columns": {

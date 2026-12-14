@@ -226,6 +226,10 @@
       "autoheal-gave-up": {
         "name": "Auto-heal Gave Up",
         "description": "When auto-heal stops restarting a container that is still unhealthy"
+      },
+      "container-rolled-back": {
+        "name": "Container Rolled Back",
+        "description": "When a failed health check rolls a container back to its previous version"
       }
     },
     "columns": {

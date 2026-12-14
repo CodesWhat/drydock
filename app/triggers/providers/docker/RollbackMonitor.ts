@@ -1,3 +1,4 @@
+import { getRollbackDefaults } from '../../../configuration/index.js';
 import type { ContainerBackupScope } from '../../../util/backup.js';
 import { parseEnvNonNegativeInteger } from '../../../util/parse.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
@@ -95,8 +96,6 @@ const REQUIRED_ROLLBACK_MONITOR_DEPENDENCY_KEYS = [
   'startHealthMonitor',
   'resolveContainerBackupScope',
 ] as const;
-const DEFAULT_ROLLBACK_WINDOW = 300000;
-const DEFAULT_ROLLBACK_INTERVAL = 10000;
 
 function parsePositiveDurationLabel(
   rawValue: string | undefined,
@@ -147,18 +146,20 @@ class RollbackMonitor {
 
   getConfig(container: RollbackContainer, defaultLivenessWindow?: number): RollbackConfig {
     const logger = this.getLogger()?.child?.({});
+    // DD_ROLLBACK_* env defaults sit beneath the labels, field by field.
+    const defaults = getRollbackDefaults();
     const rollbackWindow = parsePositiveDurationLabel(
       this.getPreferredLabelValue(container.labels, 'dd.rollback.window', logger),
       'dd.rollback.window',
-      DEFAULT_ROLLBACK_WINDOW,
-      `Invalid rollback window label value — using default ${DEFAULT_ROLLBACK_WINDOW}ms`,
+      defaults.window,
+      `Invalid rollback window label value — using default ${defaults.window}ms`,
       logger,
     );
     const rollbackInterval = parsePositiveDurationLabel(
       this.getPreferredLabelValue(container.labels, 'dd.rollback.interval', logger),
       'dd.rollback.interval',
-      DEFAULT_ROLLBACK_INTERVAL,
-      `Invalid rollback interval label value — using default ${DEFAULT_ROLLBACK_INTERVAL}ms`,
+      defaults.interval,
+      `Invalid rollback interval label value — using default ${defaults.interval}ms`,
       logger,
     );
 
@@ -171,7 +172,8 @@ class RollbackMonitor {
     return {
       autoRollback:
         (
-          this.getPreferredLabelValue(container.labels, 'dd.rollback.auto', logger) ?? 'false'
+          this.getPreferredLabelValue(container.labels, 'dd.rollback.auto', logger) ??
+          String(defaults.auto)
         ).toLowerCase() === 'true',
       rollbackWindow,
       rollbackInterval,

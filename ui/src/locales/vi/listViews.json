@@ -226,6 +226,10 @@
       "autoheal-gave-up": {
         "name": "Tự phục hồi đã bỏ cuộc",
         "description": "Khi tính năng tự phục hồi ngừng khởi động lại một container vẫn không khỏe"
+      },
+      "container-rolled-back": {
+        "name": "Container đã khôi phục",
+        "description": "Khi kiểm tra sức khỏe thất bại và container được khôi phục về phiên bản trước đó"
       }
     },
     "columns": {

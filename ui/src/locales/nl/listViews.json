@@ -226,6 +226,10 @@
       "autoheal-gave-up": {
         "name": "Automatisch herstel opgegeven",
         "description": "Wanneer automatisch herstel stopt met het herstarten van een container die nog steeds ongezond is"
+      },
+      "container-rolled-back": {
+        "name": "Container teruggedraaid",
+        "description": "Wanneer een mislukte gezondheidscontrole een container terugdraait naar de vorige versie"
       }
     },
     "columns": {

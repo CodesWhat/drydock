@@ -226,6 +226,10 @@
       "autoheal-gave-up": {
         "name": "Auto-riparazione abbandonata",
         "description": "Quando l'auto-riparazione smette di riavviare un container ancora non integro"
+      },
+      "container-rolled-back": {
+        "name": "Rollback del container",
+        "description": "Quando un controllo di integrità non riuscito riporta un container alla versione precedente"
       }
     },
     "columns": {

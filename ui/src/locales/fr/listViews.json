@@ -226,6 +226,10 @@
       "autoheal-gave-up": {
         "name": "Auto-réparation abandonnée",
         "description": "Quand l'auto-réparation cesse de redémarrer un conteneur toujours défaillant"
+      },
+      "container-rolled-back": {
+        "name": "Rollback du conteneur",
+        "description": "Quand un contrôle de santé échoué ramène un conteneur à sa version précédente"
       }
     },
     "columns": {
