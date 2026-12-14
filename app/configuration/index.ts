@@ -512,7 +512,7 @@ function normalizeWatcherMaintenanceEnvAliases(
   });
 
   Object.values(watcherConfigurations).forEach((watcherConfiguration) => {
-    // Stryker disable next-line ConditionalExpression: get() can leave an undefined or primitive value for a bare DD_WATCHER_<NAME> variable, and Object.hasOwn throws on undefined, but no test supplies one.
+    // Stryker disable next-line ConditionalExpression, LogicalOperator: get() can leave an undefined or primitive value for a bare DD_WATCHER_<NAME> variable, and Object.hasOwn throws on undefined, but no test supplies one.
     if (watcherConfiguration && Object.hasOwn(watcherConfiguration, 'maintenance')) {
       delete watcherConfiguration.maintenance;
     }
@@ -1090,8 +1090,8 @@ export function getRegistryWebhookAuthConfiguration() {
   return normalizeRegistryWebhookAuth(getWebhookConfiguration());
 }
 
-function parseSecuritySeverityList(rawValue: string | undefined): SecuritySeverity[] {
-  if (rawValue !== undefined && rawValue.trim().toUpperCase() === 'NONE') {
+function parseSecuritySeverityList(rawValue: string): SecuritySeverity[] {
+  if (rawValue.trim().toUpperCase() === 'NONE') {
     return [];
   }
   return parseDelimitedEnumList(
@@ -1113,7 +1113,7 @@ function parseSecuritySeverityList(rawValue: string | undefined): SecuritySeveri
   );
 }
 
-function parseSecuritySbomFormatList(rawValue: string | undefined): SecuritySbomFormat[] {
+function parseSecuritySbomFormatList(rawValue: string): SecuritySbomFormat[] {
   return parseDelimitedEnumList(
     rawValue,
     DEFAULT_SECURITY_SBOM_FORMATS,
@@ -1154,7 +1154,7 @@ function parseSecurityExtraArgs(rawValue: string | undefined, envName: string): 
 }
 
 function parseDelimitedEnumList<T extends string>(
-  rawValue: string | undefined,
+  rawValue: string,
   defaultRawValue: string,
   normalizeValue: (value: string) => string,
   isAllowedValue: (value: string) => value is T,
@@ -1168,11 +1168,8 @@ function parseDelimitedEnumList<T extends string>(
 ): T[] {
   // The defaults are module constants with no padding or empty entries.
   const defaultValues = defaultRawValue.split(',').filter(isAllowedValue);
-  if (!rawValue) {
-    return defaultValues;
-  }
 
-  // An all-empty list leaves parsedValues empty below, which already returns the defaults.
+  // An unset or all-empty list leaves parsedValues empty below, which already returns the defaults.
   const configuredValues = rawValue
     .split(',')
     .map((value) => normalizeValue(value.trim()))
