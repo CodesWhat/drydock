@@ -79,6 +79,9 @@ typings/
 # is committed; the real file is gitignored.
 test/.env.qa-creds
 
+# Local copy of the file watcher list the Playwright override mounts and edits.
+test/.qa-file-watcher/
+
 # parcel-bundler cache (https://parceljs.org/)
 .cache
 
