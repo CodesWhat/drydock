@@ -134,6 +134,10 @@ Use the exact version tag when reporting a regression. The 1.8.1 GA image retain
 
 <Callout type="warn">**Behind a reverse proxy?** If a TLS-terminating reverse proxy (Nginx Proxy Manager, Traefik, Caddy, Synology DSM, etc.) sits in front of Drydock, set `DD_SERVER_TRUSTPROXY=1` (the number of proxy hops) — otherwise every manual action in the UI fails with `403 CSRF validation failed`, and WebSocket log streaming (the dashboard log viewer, container logs) fails to connect too. See [the FAQ](/docs/faq#csrf-validation-failed-403-behind-a-reverse-proxy) for details.</Callout>
 
+## Hardened image
+
+From 1.10 there's also an opt-in `-hardened` tag for each release (for example `1.10.0-hardened`). It runs on a Docker Hardened Images Node 24 base with no shell, as UID 1000. It needs a `group_add` for direct socket mounts and doesn't support hooks or the command action. See the [Hardened Image guide](/docs/guides/hardened-image).
+
 ## Migrating from WUD
 
 If you are coming from What's Up Docker, migrate `WUD_*` environment variables and `wud.*` labels before starting v1.6 or later; those runtime aliases have been removed.

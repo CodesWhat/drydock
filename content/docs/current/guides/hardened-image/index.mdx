@@ -1,0 +1,171 @@
+---
+title: "Hardened Image"
+description: "The opt-in -hardened image tags, available from 1.10: a Docker Hardened Images Node 24 base with no shell, running as UID 1000. Covers the tags, Docker socket access, /store ownership, the healthcheck override and what the image can't do."
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+Drydock publishes an opt-in hardened image, available from 1.10. It's the same Drydock on a smaller base: a [Docker Hardened Images](https://docs.docker.com/dhi/) Node 24 runtime with no shell, no package manager and fewer packages than the default image, running as `USER 1000:1000` from the first instruction. The default image stays the default, and nothing changes unless you switch tags.
+
+## What's different
+
+| | Default image | Hardened image |
+| --- | --- | --- |
+| Base | Alpine with Node | Docker Hardened Images Node 24 (Alpine 3.24) |
+| Shell | `/bin/sh` and friends | None |
+| Starts as | root, then drops to `node` | UID 1000 from the start, no privilege drop |
+| Hooks and the command action | Supported | Refused at startup |
+| `docker exec ... sh` | Works | Doesn't, there's no shell |
+
+The trade-off is that anything that needs a shell is gone. Pulling the shell out removes what an attacker would use after a compromise, and it also removes what you'd use to poke around in a running container. Because the image never runs as root, it also can't fix file ownership for you at startup. You set that up on the host, as the sections below show.
+
+<Callout type="info">The hardened image is built from a Docker Hardened Images base that's pinned by digest in the Dockerfile. Building it yourself needs `docker login dhi.io`.</Callout>
+
+## Tags
+
+Hardened tags sit next to the default ones with a `-hardened` suffix, in the same three registries (Docker Hub, GitHub Container Registry and Quay.io).
+
+| Tag | Behavior |
+| --- | --- |
+| `1.10.0-rc.1-hardened` | Immutable release candidate |
+| `1.10-rc-hardened` | Rolling release-candidate channel for the 1.10 line |
+| `1.10.0-hardened` | Immutable exact GA release |
+| `1.10-hardened` | Rolling minor channel, GA only |
+| `1-hardened` | Rolling major channel, GA only |
+| `hardened` | Newest GA hardened release, the counterpart of `latest`. Never points at a prerelease |
+
+Pin the exact version tag for anything you care about. The version tag of a GA release is promoted from its release candidate unchanged, so the digest you tested is the one that ships.
+
+## Compose example
+
+The socket-proxy setup is the one to prefer. It's the default-image config from the [Quick Start](/docs/quickstart) with the image swapped and nothing else different:
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.10.0-hardened
+    container_name: drydock
+    restart: unless-stopped
+    depends_on:
+      - sockguard
+    environment:
+      - DD_WATCHER_LOCAL_HOST=sockguard
+      - DD_WATCHER_LOCAL_PORT=2375
+      - DD_AUTH_BASIC_ADMIN_USER=admin
+      - DD_AUTH_BASIC_ADMIN_HASH=${DD_ADMIN_HASH}
+    volumes:
+      - ./drydock-store:/store
+    ports:
+      - 3000:3000
+```
+
+See [Running Behind a Socket Proxy](/docs/guides/socket-proxy) for the `sockguard` service and the rules Drydock needs. If you mount the socket directly instead, read the next section first.
+
+## Docker socket access
+
+The hardened image starts as UID 1000, so it can't open `/var/run/docker.sock` unless that user is in the socket's group. Docker applies `group_add` straight to the process, so add the socket's gid:
+
+```bash
+stat -c %g /var/run/docker.sock
+```
+
+Then use that number:
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.10.0-hardened
+    group_add:
+      - "999"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./drydock-store:/store
+```
+
+Replace `999` with the gid `stat` printed.
+
+If you forget, the entrypoint checks every local socket your watchers use and refuses to start with this message:
+
+```text
+Drydock can't read and write the Docker socket at /var/run/docker.sock as uid 1000 (gid 1000). The socket is owned by gid 999.
+
+Fix (secure): add the socket's group to the container:
+  group_add: ["999"]
+or put a Docker socket proxy such as sockguard in front of the socket and point the watcher at it with DD_WATCHER_<name>_HOST.
+```
+
+A watcher that uses `DD_WATCHER_<name>_HOST` talks over TCP, so there's no socket to check and no `group_add` to set. That's the sockguard route.
+
+### Running as root anyway
+
+Starting as root isn't a way around the group. The hardened image has no privilege drop, so a root start is refused:
+
+```text
+Refusing implicit root mode: the hardened image has no privilege drop, so it must start as a non-root user.
+```
+
+The break-glass pair `DD_RUN_AS_ROOT=true` and `DD_ALLOW_INSECURE_ROOT=true` still works, and the entrypoint logs `WARNING: insecure root mode enabled`. Setting only `DD_RUN_AS_ROOT=true` is refused with `Refusing to run Drydock in root mode without explicit break-glass acknowledgment.` Use `group_add` or a socket proxy rather than either.
+
+## The /store folder
+
+The image ships an empty `/store` owned by `1000:1000` with mode `0700`. A bind mount takes the host folder's ownership instead of the image's, so make it writable by UID 1000:
+
+```bash
+mkdir -p ./drydock-store
+chown -R 1000:1000 ./drydock-store
+chmod 0700 ./drydock-store
+```
+
+If you're moving an existing store over from the default image, stop Drydock and change the ownership of the whole folder, because the default image may have written it as a different user:
+
+```bash
+chown -R 1000:1000 ./drydock-store
+```
+
+When `/store` exists but UID 1000 can't write to it, the entrypoint stops before SQLite fails with a bare "unable to open database file":
+
+```text
+Drydock can't write to the store folder /store as uid 1000 (gid 1000).
+
+Fix: make the host folder mounted at /store writable by that user, e.g.
+  chown -R 1000:1000 <host path>
+```
+
+If you've set `DD_STORE_PATH`, the message names that folder instead.
+
+## Healthcheck
+
+The image has an exec-form `HEALTHCHECK` that runs `/bin/healthcheck` with no shell. That binary reads `DD_SERVER_ENABLED`, `DD_SERVER_PORT` and `DD_SERVER_TLS_ENABLED` itself, and it passes when the server is disabled.
+
+You normally don't override it. If you need to, for a different interval or a fixed port, keep it in exec form:
+
+```yaml
+    healthcheck:
+      test: ["CMD", "/bin/healthcheck"]
+      interval: 30s
+      timeout: 5s
+```
+
+Don't use `CMD-SHELL` or the string form of `test`. Those run `/bin/sh -c`, which the hardened image doesn't have, so the container would report unhealthy forever. A port argument still works, for example `["CMD", "/bin/healthcheck", "3000"]`.
+
+## Limits
+
+Hooks and the command action both run through `/bin/sh -c`, so the hardened image refuses to start with either one configured. `DD_HOOKS_ENABLED=true` and any `DD_ACTION_COMMAND_*` variable trigger it:
+
+```text
+This image has no /bin/sh, but lifecycle hooks (DD_HOOKS_ENABLED=true) and the command action (DD_ACTION_COMMAND_BACKUP_CMD) need a shell to run.
+
+Use the default (non-hardened) Drydock image for hooks and the command action, or remove that configuration.
+```
+
+The message lists whichever of the two you've configured, and says "needs" when it's only one. If you rely on either, stay on the default image.
+
+There's also no shell for `docker exec`. `docker exec -it drydock sh` fails. The CLI that ships in the image still runs through Node, for example `docker exec -it drydock node dist/index.js config migrate --dry-run`, since that doesn't need a shell.
+
+The container command is restricted too. The entrypoint only runs scripts under `dist/`, and refuses anything else with `the hardened image only runs scripts under ...`.
+
+## Self-update
+
+[Self-update](/docs/configuration/self-update) works on the hardened image. The helper container that swaps Drydock for the new version runs the same image and starts as UID 1000 as well, so it needs the same socket access. Drydock copies the running container's `group_add` onto the helper, so the `group_add` you set above carries through to the update. Nothing extra to configure.
+
+This applies to the direct socket mount. With a socket proxy the helper talks to the proxy over the network and has no socket to reach.
