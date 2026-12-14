@@ -1,7 +1,9 @@
 import axios from 'axios';
-import { ddEnvVars } from '../../../configuration/index.js';
+import { ddEnvVars, getVersion } from '../../../configuration/index.js';
 import { getRegistryRequestTimeoutMs } from '../../configuration.js';
 import Ghcr, { getGhcrVersionsMaxPages } from './Ghcr.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 vi.mock('axios');
 vi.mock('../../token-bucket.js', () => ({
@@ -124,6 +126,7 @@ describe('GitHub Container Registry', () => {
       timeout: 30000,
       headers: {
         Accept: 'application/json',
+        'User-Agent': USER_AGENT,
         Authorization: `Basic ${expectedBasic}`,
       },
     });
@@ -153,6 +156,7 @@ describe('GitHub Container Registry', () => {
       timeout: 30000,
       headers: {
         Accept: 'application/json',
+        'User-Agent': USER_AGENT,
         Authorization: `Basic ${expectedBasic}`,
       },
     });
@@ -217,6 +221,7 @@ describe('GitHub Container Registry', () => {
       timeout: 30000,
       headers: {
         Accept: 'application/json',
+        'User-Agent': USER_AGENT,
       },
     });
     expect(result.headers.Authorization).toBe('Bearer registry-token');
@@ -258,6 +263,7 @@ describe('GitHub Container Registry', () => {
       timeout: 30000,
       headers: {
         Accept: 'application/json',
+        'User-Agent': USER_AGENT,
         Authorization: `Basic ${expectedBasic}`,
       },
     });
@@ -288,6 +294,7 @@ describe('GitHub Container Registry', () => {
       url: 'https://api.github.com/orgs/acme/packages/container/widgets/versions?per_page=100',
       headers: {
         Accept: 'application/vnd.github+json',
+        'User-Agent': USER_AGENT,
         Authorization: 'Bearer testtoken',
       },
       timeout: getRegistryRequestTimeoutMs(),
@@ -320,6 +327,7 @@ describe('GitHub Container Registry', () => {
       url: 'https://api.github.com/orgs/octocat/packages/container/demo/versions?per_page=100',
       headers: {
         Accept: 'application/vnd.github+json',
+        'User-Agent': USER_AGENT,
         Authorization: 'Bearer testtoken',
       },
       timeout: getRegistryRequestTimeoutMs(),
@@ -330,6 +338,7 @@ describe('GitHub Container Registry', () => {
       url: 'https://api.github.com/users/octocat/packages/container/demo/versions?per_page=100',
       headers: {
         Accept: 'application/vnd.github+json',
+        'User-Agent': USER_AGENT,
         Authorization: 'Bearer testtoken',
       },
       timeout: getRegistryRequestTimeoutMs(),
@@ -465,6 +474,7 @@ describe('GitHub Container Registry', () => {
       expect.objectContaining({
         headers: {
           Accept: 'application/vnd.github+json',
+          'User-Agent': USER_AGENT,
         },
       }),
     );
@@ -553,7 +563,11 @@ describe('GitHub Container Registry', () => {
     expect(axios).toHaveBeenNthCalledWith(1, {
       method: 'GET',
       url: 'https://api.github.com/orgs/acme/packages/container/widgets/versions?per_page=100',
-      headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer testtoken' },
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': USER_AGENT,
+        Authorization: 'Bearer testtoken',
+      },
       timeout: getRegistryRequestTimeoutMs(),
       maxContentLength: 8388608,
     });
@@ -561,7 +575,11 @@ describe('GitHub Container Registry', () => {
     expect(axios).toHaveBeenNthCalledWith(2, {
       method: 'GET',
       url: page2Url,
-      headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer testtoken' },
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': USER_AGENT,
+        Authorization: 'Bearer testtoken',
+      },
       timeout: getRegistryRequestTimeoutMs(),
       maxContentLength: 8388608,
     });
@@ -770,14 +788,22 @@ describe('GitHub Container Registry', () => {
     expect(axios).toHaveBeenNthCalledWith(2, {
       method: 'GET',
       url: 'https://api.github.com/users/octocat/packages/container/demo/versions?per_page=100',
-      headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer testtoken' },
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': USER_AGENT,
+        Authorization: 'Bearer testtoken',
+      },
       timeout: getRegistryRequestTimeoutMs(),
       maxContentLength: 8388608,
     });
     expect(axios).toHaveBeenNthCalledWith(3, {
       method: 'GET',
       url: page2Url,
-      headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer testtoken' },
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': USER_AGENT,
+        Authorization: 'Bearer testtoken',
+      },
       timeout: getRegistryRequestTimeoutMs(),
       maxContentLength: 8388608,
     });

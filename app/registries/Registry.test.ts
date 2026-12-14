@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import https from 'node:https';
+import { getVersion } from '../configuration/index.js';
 import log from '../log/index.js';
 import { getRegistryRequestTimeoutMs, REGISTRY_MAX_RESPONSE_BYTES } from './configuration.js';
 
@@ -319,6 +320,18 @@ describe('config blob redirects', () => {
     expect(request.auth).toBeUndefined();
     expect(request.withCredentials).not.toBe(true);
     expect(authenticate).not.toHaveBeenCalled();
+  });
+
+  test('identifies Drydock in the User-Agent of a cross-origin target', async () => {
+    const axios = await mockedAxios();
+    axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, CDN_URL);
+    });
+
+    await lookup(instance);
+
+    expect(axios.mock.calls[0][0].headers['User-Agent']).toBe(`Drydock/${getVersion()}`);
   });
 
   test('does not apply the registry TLS agent to a cross-origin target', async () => {

@@ -4,6 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import axios, { type AxiosRequestConfig, type AxiosResponse, type Method } from 'axios';
+import { getVersion } from '../configuration/index.js';
 import type { ContainerImage } from '../model/container.js';
 import { getSummaryTags } from '../prometheus/registry.js';
 import Component, { type ComponentConfiguration } from '../registry/Component.js';
@@ -17,6 +18,23 @@ import { assertValidProxyUrl, withOutboundProxy } from './proxy.js';
 import { acquireToken, getBucketForUrl } from './token-bucket.js';
 
 type RegistryRequestOptions = AxiosRequestConfig;
+
+/** The User-Agent Drydock identifies itself with on every registry request. */
+export function getRegistryUserAgent(): string {
+  return `Drydock/${getVersion()}`;
+}
+
+/** Add the Drydock User-Agent unless the request already names one. */
+function withRegistryUserAgent(requestOptions: AxiosRequestConfig): AxiosRequestConfig {
+  const headers = (requestOptions.headers || {}) as Record<string, unknown>;
+  if (Object.keys(headers).some((name) => name.toLowerCase() === 'user-agent')) {
+    return requestOptions;
+  }
+  return {
+    ...requestOptions,
+    headers: { ...headers, 'User-Agent': getRegistryUserAgent() } as AxiosRequestConfig['headers'],
+  };
+}
 
 interface RegistryManifest {
   digest?: string;
@@ -562,10 +580,13 @@ class Registry<
     return masked as TConfiguration;
   }
 
-  /** Route a registry request through the configured or environment proxy. */
+  /**
+   * Prepare a registry request for the wire: identify Drydock in the User-Agent and route it
+   * through the configured or environment proxy. Every registry axios call goes through here.
+   */
   protected applyOutboundProxy(requestOptions: AxiosRequestConfig): AxiosRequestConfig {
     return withOutboundProxy(
-      requestOptions,
+      withRegistryUserAgent(requestOptions),
       (this.configuration as { proxy?: string } | undefined)?.proxy,
     );
   }
