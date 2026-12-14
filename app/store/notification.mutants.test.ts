@@ -104,6 +104,13 @@ const EXPECTED_DEFAULTS: [string, string, boolean, boolean, string][] = [
     false,
     'When a manual-mode update enters the approval queue',
   ],
+  [
+    'container-rolled-back',
+    'Container Rolled Back',
+    true,
+    false,
+    'When a failed health check rolls a container back to its previous version',
+  ],
 ];
 
 describe('default rule catalog', () => {

@@ -219,6 +219,10 @@
       "update-pending-approval": {
         "name": "Atualização pendente de aprovação",
         "description": "Quando uma atualização no modo manual entra na fila de aprovação"
+      },
+      "container-rolled-back": {
+        "name": "Rollback do contêiner",
+        "description": "Quando uma verificação de integridade com falha faz o rollback de um contêiner para a versão anterior"
       }
     },
     "columns": {

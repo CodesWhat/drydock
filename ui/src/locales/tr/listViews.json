@@ -219,6 +219,10 @@
       "update-pending-approval": {
         "name": "Güncelleme onay bekliyor",
         "description": "Manuel modda bir güncelleme onay kuyruğuna girdiğinde"
+      },
+      "container-rolled-back": {
+        "name": "Konteyner geri alındı",
+        "description": "Başarısız bir sağlık kontrolü bir konteyneri önceki sürümüne geri aldığında"
       }
     },
     "columns": {

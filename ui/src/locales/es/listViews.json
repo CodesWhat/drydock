@@ -219,6 +219,10 @@
       "update-pending-approval": {
         "name": "Actualización pendiente de aprobación",
         "description": "Cuando una actualización en modo manual entra en la cola de aprobación"
+      },
+      "container-rolled-back": {
+        "name": "Contenedor revertido",
+        "description": "Cuando una comprobación de estado fallida revierte un contenedor a su versión anterior"
       }
     },
     "columns": {

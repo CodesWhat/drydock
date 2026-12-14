@@ -219,6 +219,10 @@
       "update-pending-approval": {
         "name": "Aktualizacja oczekuje na zatwierdzenie",
         "description": "Gdy aktualizacja w trybie ręcznym trafia do kolejki zatwierdzeń"
+      },
+      "container-rolled-back": {
+        "name": "Kontener cofnięty",
+        "description": "Gdy nieudana kontrola kondycji cofa kontener do poprzedniej wersji"
       }
     },
     "columns": {

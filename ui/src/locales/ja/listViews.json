@@ -219,6 +219,10 @@
       "update-pending-approval": {
         "name": "更新が承認待ち",
         "description": "手動モードの更新が承認キューに入ったとき"
+      },
+      "container-rolled-back": {
+        "name": "コンテナをロールバック",
+        "description": "ヘルスチェックの失敗によりコンテナが以前のバージョンにロールバックされたとき"
       }
     },
     "columns": {

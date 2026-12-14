@@ -219,6 +219,10 @@
       "update-pending-approval": {
         "name": "更新待审批",
         "description": "当手动模式的更新进入审批队列时"
+      },
+      "container-rolled-back": {
+        "name": "容器已回滚",
+        "description": "当健康检查失败导致容器回滚到之前的版本时"
       }
     },
     "columns": {

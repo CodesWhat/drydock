@@ -219,6 +219,10 @@
       "update-pending-approval": {
         "name": "업데이트 승인 대기 중",
         "description": "수동 모드 업데이트가 승인 대기열에 들어갈 때"
+      },
+      "container-rolled-back": {
+        "name": "컨테이너 롤백됨",
+        "description": "상태 점검 실패로 컨테이너가 이전 버전으로 롤백될 때"
       }
     },
     "columns": {

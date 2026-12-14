@@ -219,6 +219,10 @@
       "update-pending-approval": {
         "name": "Aggiornamento in attesa di approvazione",
         "description": "Quando un aggiornamento in modalità manuale entra nella coda di approvazione"
+      },
+      "container-rolled-back": {
+        "name": "Rollback del container",
+        "description": "Quando un controllo di integrità non riuscito riporta un container alla versione precedente"
       }
     },
     "columns": {

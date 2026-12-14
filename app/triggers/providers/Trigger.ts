@@ -136,7 +136,8 @@ type NotificationRuleId =
   | 'auth-abuse'
   | 'agent-version-mismatch'
   | 'maturity-cleared'
-  | 'update-pending-approval';
+  | 'update-pending-approval'
+  | 'container-rolled-back';
 
 const NOTIFICATION_RULE_IDS = new Set<NotificationRuleId>([
   'update-available',
@@ -154,6 +155,7 @@ const NOTIFICATION_RULE_IDS = new Set<NotificationRuleId>([
   'agent-version-mismatch',
   'maturity-cleared',
   'update-pending-approval',
+  'container-rolled-back',
 ]);
 
 /**
@@ -284,6 +286,16 @@ interface UpdatePendingApprovalNotificationEvent {
   toRef?: string;
 }
 
+/** One rule, two outcomes: `failed` tells a completed rollback from one that did not finish. */
+interface ContainerRolledBackNotificationEvent {
+  kind: 'container-rolled-back';
+  failed: boolean;
+  trigger: event.ContainerRollbackTrigger;
+  reason?: string;
+  fromVersion?: string;
+  toVersion?: string;
+}
+
 type TriggerNotificationEvent =
   | UpdateAppliedNotificationEvent
   | UpdateFailedNotificationEvent
@@ -295,7 +307,8 @@ type TriggerNotificationEvent =
   | AuthAbuseNotificationEvent
   | AgentVersionMismatchNotificationEvent
   | MaturityGateClearedNotificationEvent
-  | UpdatePendingApprovalNotificationEvent;
+  | UpdatePendingApprovalNotificationEvent
+  | ContainerRolledBackNotificationEvent;
 
 type TriggerContainer = Container & {
   notificationEvent?: TriggerNotificationEvent;
@@ -493,6 +506,8 @@ const CONTAINER_OOM_KILLED_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpres
 const CONTAINER_OOM_KILLED_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} was killed for running out of memory${buildLiteralTemplateExpression('event.exitCode ? " (exit code " + event.exitCode + ")" : ""')}`;
 const CONTAINER_RESTART_LOOP_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} is in a restart loop`;
 const CONTAINER_RESTART_LOOP_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} crashed ${buildLiteralTemplateExpression('event.restartCount')} times in ${buildLiteralTemplateExpression('event.windowSeconds')} seconds${buildLiteralTemplateExpression('event.exitCode ? " (last exit code " + event.exitCode + ")" : ""')}`;
+const CONTAINER_ROLLED_BACK_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}${buildLiteralTemplateExpression('event.failed ? "Rollback failed for " + container.name : "Rolled back " + container.name + " to " + event.fromVersion')}`;
+const CONTAINER_ROLLED_BACK_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}${buildLiteralTemplateExpression('container.name')} failed its health check after updating to ${buildLiteralTemplateExpression('event.toVersion')} and ${buildLiteralTemplateExpression('event.failed ? "the rollback did not complete: " + event.reason : "was rolled back to " + event.fromVersion')}`;
 const AUTH_ABUSE_SIMPLE_TITLE_TEMPLATE = `Repeated failed logins${buildLiteralTemplateExpression('event.source ? " from " + event.source : ""')}`;
 const AUTH_ABUSE_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('event.source ? "Source " + event.source : "Account " + event.username')} was locked out after ${buildLiteralTemplateExpression('event.failedAttempts')} failed login attempts in ${buildLiteralTemplateExpression('event.windowSeconds')} seconds. The lockout lasts ${buildLiteralTemplateExpression('event.lockoutSeconds')} seconds.`;
 const AGENT_VERSION_MISMATCH_SIMPLE_TITLE_TEMPLATE = `Agent ${buildLiteralTemplateExpression('event.agentName')} version mismatch`;
@@ -518,6 +533,7 @@ const NOTIFICATION_SIMPLE_TITLE_TEMPLATES: Partial<
   'agent-version-mismatch': AGENT_VERSION_MISMATCH_SIMPLE_TITLE_TEMPLATE,
   'maturity-cleared': MATURITY_GATE_CLEARED_SIMPLE_TITLE_TEMPLATE,
   'update-pending-approval': UPDATE_PENDING_APPROVAL_SIMPLE_TITLE_TEMPLATE,
+  'container-rolled-back': CONTAINER_ROLLED_BACK_SIMPLE_TITLE_TEMPLATE,
 };
 const NOTIFICATION_SIMPLE_BODY_TEMPLATES: Partial<
   Record<TriggerNotificationEvent['kind'], string>
@@ -536,6 +552,7 @@ const NOTIFICATION_SIMPLE_BODY_TEMPLATES: Partial<
   'agent-version-mismatch': AGENT_VERSION_MISMATCH_SIMPLE_BODY_TEMPLATE,
   'maturity-cleared': MATURITY_GATE_CLEARED_SIMPLE_BODY_TEMPLATE,
   'update-pending-approval': UPDATE_PENDING_APPROVAL_SIMPLE_BODY_TEMPLATE,
+  'container-rolled-back': CONTAINER_ROLLED_BACK_SIMPLE_BODY_TEMPLATE,
 };
 const NOTIFICATION_BATCH_TITLE_TEMPLATES: Partial<
   Record<TriggerNotificationEvent['kind'], string>
@@ -550,6 +567,7 @@ const NOTIFICATION_BATCH_TITLE_TEMPLATES: Partial<
   'container-restart-loop': `${buildLiteralTemplateExpression('containers.length')} containers are in a restart loop`,
   'maturity-cleared': `${buildLiteralTemplateExpression('containers.length')} updates ready to apply`,
   'update-pending-approval': `${buildLiteralTemplateExpression('containers.length')} updates awaiting approval`,
+  'container-rolled-back': `${buildLiteralTemplateExpression('containers.length')} containers hit a health-check rollback`,
 };
 
 /** Per-container row used in the security digest body template. */
@@ -765,6 +783,20 @@ function getContainerUnhealthyNotificationEvent(
   };
 }
 
+function getContainerRolledBackNotificationEvent(
+  notificationEvent: unknown,
+): ContainerRolledBackNotificationEvent {
+  return {
+    kind: 'container-rolled-back',
+    failed: safeGet(notificationEvent, 'failed') === true,
+    trigger:
+      safeGet(notificationEvent, 'trigger') === 'health-gate' ? 'health-gate' : 'health-window',
+    reason: getNonEmptyString(notificationEvent, 'reason'),
+    fromVersion: getNonEmptyString(notificationEvent, 'fromVersion'),
+    toVersion: getNonEmptyString(notificationEvent, 'toVersion'),
+  };
+}
+
 const CONTAINER_STATE_ALERT_KINDS: ReadonlySet<unknown> = new Set<event.ContainerStateAlertKind>([
   'container-stopped',
   'container-exited',
@@ -889,6 +921,10 @@ export function getNotificationEvent(
     return getContainerUnhealthyNotificationEvent(notificationEvent);
   }
 
+  if (kind === 'container-rolled-back') {
+    return getContainerRolledBackNotificationEvent(notificationEvent);
+  }
+
   if (CONTAINER_STATE_ALERT_KINDS.has(kind)) {
     return getContainerStateNotificationEvent(
       kind as event.ContainerStateAlertKind,
@@ -988,6 +1024,8 @@ class Trigger<
   private unregisterAgentDisconnected?: () => void;
   private unregisterContainerHealthTransition?: () => void;
   private unregisterContainerStateAlert?: () => void;
+  private unregisterContainerRolledBack?: () => void;
+  private unregisterContainerRollbackFailed?: () => void;
   private unregisterAuthAbuse?: () => void;
   private unregisterAgentVersionMismatch?: () => void;
   private unregisterMaturityGateCleared?: () => void;
@@ -1318,6 +1356,13 @@ class Trigger<
     );
     this.warnIfDigestRoutingIsSuppressed(dispatchDecision);
     return dispatchDecision;
+  }
+
+  private findContainerById(containerId: string): Container | undefined {
+    const container = storeContainer
+      .getContainersRaw()
+      .find((candidate) => candidate.id === containerId);
+    return container ? storeContainer.cloneContainer(container) : undefined;
   }
 
   private findContainerByBusinessId(containerName: string): Container | undefined {
@@ -1962,6 +2007,47 @@ class Trigger<
       allowAllWhenNoTriggers: true,
       defaultWhenRuleMissing: true,
       skipThreshold: true,
+    });
+  }
+
+  /** A health check rolled a container back and the previous version is running again. */
+  async handleContainerRolledBackEvent(payload: event.ContainerRolledBackEventPayload) {
+    await this.dispatchContainerRollbackEvent(payload, false);
+  }
+
+  /** A health-check rollback did not complete; the container may still run the new version. */
+  async handleContainerRollbackFailedEvent(payload: event.ContainerRollbackFailedEventPayload) {
+    await this.dispatchContainerRollbackEvent(payload, true);
+  }
+
+  /**
+   * Both rollback outcomes share the `container-rolled-back` rule. The payload carries no
+   * container snapshot, and a health-window rollback recreates the container under a new id,
+   * so look it up by id first and by watcher and name second.
+   */
+  private async dispatchContainerRollbackEvent(
+    payload: event.ContainerRollbackEventPayload,
+    failed: boolean,
+  ) {
+    const container =
+      this.findContainerById(payload.containerId) ||
+      this.findContainerByBusinessId(`${payload.watcher}_${payload.containerName}`);
+    const notificationContainer = container
+      ? withNotificationEvent(container, {
+          kind: 'container-rolled-back',
+          failed,
+          trigger: payload.trigger,
+          reason: payload.reason,
+          fromVersion: payload.fromVersion,
+          toVersion: payload.toVersion,
+        })
+      : undefined;
+
+    await this.dispatchContainerForEvent('container-rolled-back', notificationContainer, {
+      allowAllWhenNoTriggers: true,
+      defaultWhenRuleMissing: true,
+      skipThreshold: true,
+      notificationTriggersOnly: true,
     });
   }
 
@@ -4094,6 +4180,21 @@ class Trigger<
       },
     );
 
+    this.unregisterContainerRolledBack = event.registerContainerRolledBack(
+      async (payload) => this.handleContainerRolledBackEvent(payload),
+      {
+        id: this.getId(),
+        order: this.configuration.order,
+      },
+    );
+    this.unregisterContainerRollbackFailed = event.registerContainerRollbackFailed(
+      async (payload) => this.handleContainerRollbackFailedEvent(payload),
+      {
+        id: this.getId(),
+        order: this.configuration.order,
+      },
+    );
+
     this.unregisterAuthAbuse = event.registerAuthAbuse(
       async (payload) => this.handleAuthAbuseEvent(payload),
       {
@@ -4159,6 +4260,12 @@ class Trigger<
 
     this.unregisterContainerStateAlert?.();
     this.unregisterContainerStateAlert = undefined;
+
+    this.unregisterContainerRolledBack?.();
+    this.unregisterContainerRolledBack = undefined;
+
+    this.unregisterContainerRollbackFailed?.();
+    this.unregisterContainerRollbackFailed = undefined;
 
     this.unregisterAuthAbuse?.();
     this.unregisterAuthAbuse = undefined;
@@ -4855,7 +4962,16 @@ class Trigger<
                                     fromRef: '1.0.0',
                                     toRef: '1.1.0',
                                   }
-                                : { kind: ruleId };
+                                : ruleId === 'container-rolled-back'
+                                  ? {
+                                      kind: ruleId,
+                                      failed: false,
+                                      trigger: 'health-window',
+                                      reason: 'the health check reported unhealthy',
+                                      fromVersion: '1.0.0',
+                                      toVersion: '1.1.0',
+                                    }
+                                  : { kind: ruleId };
 
     return {
       id: 'drydock-preview',

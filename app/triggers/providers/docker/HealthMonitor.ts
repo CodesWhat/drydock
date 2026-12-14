@@ -10,6 +10,7 @@ import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from './created-container-candidate.js';
+import { announceRollbackOutcome } from './rollback-events.js';
 import { finishRollbackOperation, startRollbackOperation } from './rollback-operation.js';
 import { getRollbackCandidateTarget, recordUpdateRollback } from './rollback-state.js';
 
@@ -165,6 +166,8 @@ interface RollbackContext {
   backupImageDigest?: string;
   backupScope: ContainerBackupScope;
   mode: MonitorMode;
+  /** What the monitor saw that set the rollback off, for the notification. */
+  failureReason: string;
   log: LoggerLike;
 }
 
@@ -181,7 +184,7 @@ interface HealthPollContext {
   containerName: string;
   signal: AbortSignal;
   cleanup: () => void;
-  onUnhealthy: () => Promise<void>;
+  onUnhealthy: (failureReason: string) => Promise<void>;
   mode: MonitorMode;
   baselineRestartCount: number;
   log: LoggerLike;
@@ -309,6 +312,7 @@ async function runRollback(context: RollbackContext): Promise<void> {
     backupImageDigest,
     backupScope,
     mode,
+    failureReason,
     log,
   } = context;
 
@@ -319,15 +323,33 @@ async function runRollback(context: RollbackContext): Promise<void> {
     return;
   }
 
+  // The version a rollback restores is only known once a backup is chosen.
+  let restoredVersion = '';
+  const announce = (outcome: 'rolled-back' | 'failed', reason: string) =>
+    announceRollbackOutcome(outcome, {
+      container: {
+        id: monitoredContainer.id,
+        name: containerName,
+        watcher: monitoredContainer.watcher,
+        agent: monitoredContainer.agent,
+      },
+      trigger: 'health-window',
+      restoredVersion,
+      attemptedVersion: backupImageTag,
+      reason,
+    });
+
   let operationId: string | undefined;
   try {
     const backups = backupStore.getBackupsForContainer(backupScope);
     if (backups.length === 0) {
       log.warn(`No backups found for container ${containerName} — cannot auto-rollback`);
+      announce('failed', 'no backup is available to roll back to');
       return;
     }
 
     const latestBackup = backups[0];
+    restoredVersion = latestBackup.imageTag;
     // A record written before backup-time digest capture carries no
     // imageDigest of its own; the pre-update running image's digest (captured
     // before the health-checked update replaced it) is a trustworthy stand-in
@@ -360,6 +382,7 @@ async function runRollback(context: RollbackContext): Promise<void> {
     const currentContainer = await triggerInstance.getCurrentContainer(dockerApi, containerRef);
     if (!currentContainer) {
       log.warn(`Container ${containerName} not found — cannot auto-rollback`);
+      announce('failed', 'the container could not be found to roll back');
       return;
     }
 
@@ -426,6 +449,7 @@ async function runRollback(context: RollbackContext): Promise<void> {
     );
     finishRollbackOperation(operationId, {});
     recordRollbackSuccess(containerName, backupImageTag, latestBackup.imageTag, mode);
+    announce('rolled-back', failureReason);
     log.info(`Auto-rollback of container ${containerName} completed successfully`);
   } catch (error: unknown) {
     // recreateContainer may have created a replacement before a later step
@@ -437,6 +461,7 @@ async function runRollback(context: RollbackContext): Promise<void> {
     finishRollbackOperation(operationId, { error: message });
     log.error(`Auto-rollback failed for container ${containerName}: ${message}`);
     recordRollbackError(containerName, message);
+    announce('failed', message);
   }
 }
 
@@ -476,7 +501,7 @@ async function inspectLivenessAndHandle(context: HealthPollContext): Promise<voi
 
   log.warn(`Container ${containerName} ${failure} — initiating automatic rollback`);
   cleanup();
-  await onUnhealthy();
+  await onUnhealthy(`the container ${failure}`);
 }
 
 async function inspectHealthAndHandle(context: HealthPollContext): Promise<void> {
@@ -501,7 +526,7 @@ async function inspectHealthAndHandle(context: HealthPollContext): Promise<void>
 
   log.warn(`Container ${containerName} became unhealthy — initiating automatic rollback`);
   cleanup();
-  await onUnhealthy();
+  await onUnhealthy('the health check reported unhealthy');
 }
 
 function createPollHandler(context: HealthPollContext): () => Promise<void> {
@@ -606,7 +631,7 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
     containerName,
     signal,
     cleanup,
-    onUnhealthy: () =>
+    onUnhealthy: (failureReason) =>
       performRollback({
         dockerApi,
         triggerInstance,
@@ -619,6 +644,7 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
         backupImageDigest,
         backupScope,
         mode,
+        failureReason,
         log,
       }),
     mode,

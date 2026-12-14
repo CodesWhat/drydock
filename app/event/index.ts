@@ -243,6 +243,34 @@ export interface ContainerHealthTransitionEventPayload {
   health: 'unhealthy';
 }
 
+/** What forced the rollback: the post-update window monitor or the update-time health gate. */
+export type ContainerRollbackTrigger = 'health-window' | 'health-gate';
+
+/**
+ * Shared shape of the two rollback outcomes. `fromVersion` is the version the
+ * container was on before the update (the one a rollback restores) and
+ * `toVersion` is the version the update moved it to, matching the update
+ * events rather than the rollback audit rows.
+ */
+export interface ContainerRollbackEventPayload {
+  containerId: string;
+  containerName: string;
+  watcher: string;
+  agent?: string;
+  fromVersion: string;
+  toVersion: string;
+  trigger: ContainerRollbackTrigger;
+  /** Why the rollback ran, or why it failed. */
+  reason: string;
+  timestamp: string;
+}
+
+/** A health check forced a rollback and the previous version is running again. */
+export type ContainerRolledBackEventPayload = ContainerRollbackEventPayload;
+
+/** A health-check rollback did not complete; the container may still run the new version. */
+export type ContainerRollbackFailedEventPayload = ContainerRollbackEventPayload;
+
 export type ContainerStateAlertKind =
   | 'container-stopped'
   | 'container-exited'
@@ -387,6 +415,14 @@ const securityAlertHandlers = new Map<number, OrderedEventHandler<SecurityAlertE
 const containerHealthTransitionHandlers = new Map<
   number,
   OrderedEventHandler<ContainerHealthTransitionEventPayload>
+>();
+const containerRolledBackHandlers = new Map<
+  number,
+  OrderedEventHandler<ContainerRolledBackEventPayload>
+>();
+const containerRollbackFailedHandlers = new Map<
+  number,
+  OrderedEventHandler<ContainerRollbackFailedEventPayload>
 >();
 const containerStateAlertHandlers = new Map<
   number,
@@ -647,6 +683,48 @@ export function registerSecurityAlert(
   options: EventHandlerRegistrationOptions = {},
 ): () => void {
   return registerOrderedEventHandler(securityAlertHandlers, handler, options);
+}
+
+/**
+ * Emit ContainerRolledBack event (a health check rolled a container back to its previous version).
+ * @param payload
+ */
+export async function emitContainerRolledBack(
+  payload: ContainerRolledBackEventPayload,
+): Promise<void> {
+  await emitOrderedHandlers(containerRolledBackHandlers, payload);
+}
+
+/**
+ * Register to ContainerRolledBack event.
+ * @param handler
+ */
+export function registerContainerRolledBack(
+  handler: OrderedEventHandlerFn<ContainerRolledBackEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(containerRolledBackHandlers, handler, options);
+}
+
+/**
+ * Emit ContainerRollbackFailed event (a health-check rollback did not complete).
+ * @param payload
+ */
+export async function emitContainerRollbackFailed(
+  payload: ContainerRollbackFailedEventPayload,
+): Promise<void> {
+  await emitOrderedHandlers(containerRollbackFailedHandlers, payload);
+}
+
+/**
+ * Register to ContainerRollbackFailed event.
+ * @param handler
+ */
+export function registerContainerRollbackFailed(
+  handler: OrderedEventHandlerFn<ContainerRollbackFailedEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(containerRollbackFailedHandlers, handler, options);
 }
 
 /**
@@ -1064,6 +1142,8 @@ export function clearAllListenersForTests(): void {
   updateOperationChangedHandlers.clear();
   securityAlertHandlers.clear();
   containerHealthTransitionHandlers.clear();
+  containerRolledBackHandlers.clear();
+  containerRollbackFailedHandlers.clear();
   containerStateAlertHandlers.clear();
   authAbuseHandlers.clear();
   agentVersionMismatchHandlers.clear();

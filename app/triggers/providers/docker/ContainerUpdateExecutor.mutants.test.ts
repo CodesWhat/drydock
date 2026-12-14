@@ -908,6 +908,8 @@ describe('rollback after a failed update', () => {
       details: `Rollback completed after ${reason} during container update`,
       fromVersion: '1.0.1',
       toVersion: '1.0.0',
+      // Only the health gate is a health-check rollback worth announcing.
+      ...(stage === 'health' ? { notify: { trigger: 'health-gate', reason: 'health boom' } } : {}),
     });
     expect(log.warn).toHaveBeenCalledWith(
       `Container update failed for web, attempting rollback (${stage} boom)`,
@@ -972,6 +974,65 @@ describe('rollback after a failed update', () => {
     );
     expect(log.warn).toHaveBeenCalledWith(
       'Rollback failed to restart previous container web (restart boom)',
+    );
+  });
+
+  test('a failed restore after the health gate asks for a failure notification', async () => {
+    const { context, executor, log } = setupRunning(
+      {},
+      {
+        hasHealthcheckConfigured: vi.fn(() => true),
+        waitForContainerHealthy: vi.fn().mockRejectedValue(new Error('health boom')),
+        startContainer: vi
+          .fn()
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValueOnce(new Error('restart boom')),
+      },
+    );
+
+    await expect(executor.execute(context, createContainer(), log)).rejects.toThrow('health boom');
+
+    expect(executor.recordRollbackTelemetry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        outcome: 'error',
+        reason: 'health_gate_failed_rollback_failed',
+        notify: {
+          trigger: 'health-gate',
+          reason: 'health boom; the previous container could not be restored',
+        },
+      }),
+    );
+  });
+
+  test('a deferred restore after the health gate asks for a failure notification', async () => {
+    const connectionError = new Error('connect ECONNREFUSED 127.0.0.1:2375');
+    const scheduleDeferredReconciliation = vi.fn();
+    const { context, executor, log } = setupRunning(
+      {},
+      {
+        hasHealthcheckConfigured: vi.fn(() => true),
+        waitForContainerHealthy: vi.fn().mockRejectedValue(connectionError),
+        startContainer: vi
+          .fn()
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValueOnce(connectionError),
+        scheduleDeferredReconciliation,
+      },
+    );
+
+    await expect(executor.execute(context, createContainer(), log)).rejects.toThrow('ECONNREFUSED');
+
+    expect(scheduleDeferredReconciliation).toHaveBeenCalled();
+    expect(executor.recordRollbackTelemetry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        outcome: 'error',
+        reason: 'health_gate_failed_rollback_deferred',
+        notify: {
+          trigger: 'health-gate',
+          reason:
+            'connect ECONNREFUSED 127.0.0.1:2375; the Docker API was unavailable, so the rollback is deferred to a scheduled reconciliation',
+        },
+      }),
     );
   });
 

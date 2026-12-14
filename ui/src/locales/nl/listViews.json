@@ -219,6 +219,10 @@
       "update-pending-approval": {
         "name": "Update wacht op goedkeuring",
         "description": "Wanneer een update in handmatige modus de goedkeuringswachtrij binnenkomt"
+      },
+      "container-rolled-back": {
+        "name": "Container teruggedraaid",
+        "description": "Wanneer een mislukte gezondheidscontrole een container terugdraait naar de vorige versie"
       }
     },
     "columns": {

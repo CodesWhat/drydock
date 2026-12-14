@@ -1,4 +1,5 @@
 import { containerStopArgs } from '../../../agent/portwing-request-timeout.js';
+import type { ContainerRollbackTrigger } from '../../../event/index.js';
 import { isRollbackContainerName } from '../../../model/container.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
 import { OperationCancelledError } from '../../../store/update-operation.js';
@@ -197,6 +198,11 @@ type RollbackTelemetryPayload = {
   details: string;
   fromVersion?: string;
   toVersion?: string;
+  /**
+   * Set when a health check forced this rollback, so the outcome is announced
+   * to notifications as well as audited.
+   */
+  notify?: { trigger: ContainerRollbackTrigger; reason: string };
 };
 
 type RollbackConfig = {
@@ -1340,6 +1346,20 @@ class ContainerUpdateExecutor {
           : `Rollback failed after ${attemptState.failureReason}: ${getErrorMessage(error)}`,
       fromVersion: container.updateKind.remoteValue ?? container.image.tag.value,
       toVersion: container.updateKind.localValue ?? container.image.tag.value,
+      // The health gate is the only update-time failure a health check causes,
+      // so it is the only one announced as a health rollback.
+      ...(attemptState.failureReason === 'health_gate_failed'
+        ? {
+            notify: {
+              trigger: 'health-gate' as const,
+              reason: rollbackSucceeded
+                ? getErrorMessage(error)
+                : shouldDeferReconciliation
+                  ? `${getErrorMessage(error)}; the Docker API was unavailable, so the rollback is deferred to a scheduled reconciliation`
+                  : `${getErrorMessage(error)}; the previous container could not be restored`,
+            },
+          }
+        : {}),
     });
 
     const compatibilityError = this.buildRuntimeConfigCompatibilityError(

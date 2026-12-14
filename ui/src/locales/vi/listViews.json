@@ -219,6 +219,10 @@
       "update-pending-approval": {
         "name": "Cập nhật đang chờ phê duyệt",
         "description": "Khi một bản cập nhật ở chế độ thủ công vào hàng đợi phê duyệt"
+      },
+      "container-rolled-back": {
+        "name": "Container đã khôi phục",
+        "description": "Khi kiểm tra sức khỏe thất bại và container được khôi phục về phiên bản trước đó"
       }
     },
     "columns": {

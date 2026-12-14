@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- A rollback forced by a health check now sends a notification, whether the post-update health or liveness watch rolled the container back or the update's health gate failed and the previous container was put back. A rollback that fails and may leave the new version running notifies too. It's a new `container-rolled-back` rule, on by default, that goes to every notification trigger and never runs Command or update actions. Two new events, ContainerRolledBack and ContainerRollbackFailed, carry the container, versions, trigger and reason.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security

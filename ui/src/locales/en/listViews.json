@@ -219,6 +219,10 @@
       "update-pending-approval": {
         "name": "Update Pending Approval",
         "description": "When a manual-mode update enters the approval queue"
+      },
+      "container-rolled-back": {
+        "name": "Container Rolled Back",
+        "description": "When a failed health check rolls a container back to its previous version"
       }
     },
     "columns": {

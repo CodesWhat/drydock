@@ -101,6 +101,24 @@ Rollbacks take the same per-container lock updates do, so a rollback never runs 
 
 Each rollback is recorded as an operation, so container state alerts don't report the stop and restart Drydock does for it.
 
+### Rollback notifications
+
+A health check that forces a rollback now sends a notification through your notification triggers. Two paths count:
+
+- **The post-update watch.** The `dd.rollback.auto` health watch, or the liveness watch, rolls the container back to the previous image.
+- **The update-time health gate.** The new container never passed its health gate, so Drydock puts the previous container back. This one needs no label.
+
+The default title is `Rolled back <name> to <version>` and the body says which version the update moved to and which one is running again. If the rollback itself fails and the container may still run the new version, you get `Rollback failed for <name>` with the reason instead. A manual rollback doesn't notify, since you started it.
+
+The `container-rolled-back` rule is on by default and sends to every notification trigger. Assign triggers to it to narrow that, or disable it to silence these messages. Command and update actions never run for it. For example, a Slack trigger receives rollback messages with no extra setup:
+
+```bash
+DD_NOTIFICATION_SLACK_OPS_TOKEN=replace-with-slack-token
+DD_NOTIFICATION_SLACK_OPS_CHANNEL=ops-alerts
+```
+
+See [Triggers](/docs/configuration/triggers#event-types) for the rule, its template variables, and how to customize the message.
+
 ## Examples
 
 <Tabs items={["Docker Compose", "Docker"]}>

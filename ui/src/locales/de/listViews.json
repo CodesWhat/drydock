@@ -219,6 +219,10 @@
       "update-pending-approval": {
         "name": "Update wartet auf Genehmigung",
         "description": "Wenn ein Update im manuellen Modus in die Genehmigungswarteschlange aufgenommen wird"
+      },
+      "container-rolled-back": {
+        "name": "Container zurückgerollt",
+        "description": "Wenn eine fehlgeschlagene Integritätsprüfung einen Container auf die vorherige Version zurückrollt"
       }
     },
     "columns": {
