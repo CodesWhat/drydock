@@ -209,3 +209,11 @@ set.ignored = true
 [[triage]]
 match.rules = ["checkov:CKV_GHA_7"]
 set.ignored = true
+
+# radarlint S7026 asks for ADD instead of wget, but checkov CKV_DOCKER_4 rejects ADD,
+# so the two rules contradict. The hardened stage fetches tini with wget and
+# checks the published sha256 before using it.
+[[triage]]
+match.rules = ["radarlint-iac:docker:S7026"]
+match.file_patterns = ["Dockerfile"]
+set.ignored = true
