@@ -39,6 +39,7 @@ vi.mock('../store/update-operation.js', () => ({
   getActiveOperationByContainerIdentity: mockGetActiveOperationByContainerIdentity,
 }));
 
+import { ddEnvVars } from '../configuration/index.js';
 import { resetImagePreloads, setImagePreload } from '../updates/image-preload-state.js';
 import { toApiContainer } from './container/shared.js';
 import { enrichContainerLifecyclePayloadWithEligibility } from './sse-container-enrichment.js';
@@ -55,6 +56,40 @@ describe('enrichContainerLifecyclePayloadWithEligibility', () => {
     mockGetAgent.mockReturnValue(undefined);
     mockGetUpdateMode.mockReturnValue('auto');
     mockGetNotificationRule.mockReturnValue({ enabled: true });
+  });
+
+  describe('effective auto-rollback', () => {
+    afterEach(() => {
+      delete ddEnvVars.DD_ROLLBACK_AUTO;
+    });
+
+    test.each([
+      ['no label, global on', {}, 'true', true],
+      ['no label, global off', {}, 'false', false],
+      ['label false beats global on', { 'dd.rollback.auto': 'false' }, 'true', false],
+      ['label true beats global off', { 'dd.rollback.auto': 'true' }, 'false', true],
+    ])('%s', (_name, labels, globalDefault, expected) => {
+      ddEnvVars.DD_ROLLBACK_AUTO = globalDefault;
+      const result = enrichContainerLifecyclePayloadWithEligibility({
+        id: 'c1',
+        name: 'mysql',
+        labels,
+      } as any) as any;
+      expect(result.effectiveRollback.auto).toBe(expected);
+    });
+
+    test('resolves window and interval from labels, then the global defaults', () => {
+      ddEnvVars.DD_ROLLBACK_WINDOW = '120000';
+      ddEnvVars.DD_ROLLBACK_INTERVAL = '5000';
+      const result = enrichContainerLifecyclePayloadWithEligibility({
+        id: 'c1',
+        name: 'mysql',
+        labels: { 'dd.rollback.interval': '2000' },
+      } as any) as any;
+      delete ddEnvVars.DD_ROLLBACK_WINDOW;
+      delete ddEnvVars.DD_ROLLBACK_INTERVAL;
+      expect(result.effectiveRollback).toEqual({ auto: false, window: 120000, interval: 2000 });
+    });
   });
 
   describe('update mode reflection', () => {

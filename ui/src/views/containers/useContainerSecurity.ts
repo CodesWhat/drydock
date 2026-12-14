@@ -233,6 +233,10 @@ function createSelectedLifecycleHooks(
   });
 }
 
+function isPositiveNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
 function createSelectedAutoRollbackConfig(
   selectedContainerMeta: Readonly<Ref<Record<string, unknown> | undefined>>,
   t: (key: string) => string,
@@ -240,7 +244,16 @@ function createSelectedAutoRollbackConfig(
   return computed(() => {
     const labels = selectedContainerMeta.value?.labels;
     const enabledRaw = getPreferredLabelString(labels, 'dd.rollback.auto', 'wud.rollback.auto');
-    const enabled = parseBooleanLabelValue(enabledRaw);
+    const labelEnabled = parseBooleanLabelValue(enabledRaw);
+    // The server resolves each label against its DD_ROLLBACK_* default; fall
+    // back to the labels alone when a payload predates that field.
+    const effective = selectedContainerMeta.value?.effectiveRollback as
+      | { auto?: unknown; window?: unknown; interval?: unknown }
+      | undefined;
+    let enabled = labelEnabled;
+    if (typeof effective?.auto === 'boolean') {
+      enabled = effective.auto ? true : labelEnabled === undefined ? undefined : false;
+    }
     const windowRaw = getPreferredLabelString(labels, 'dd.rollback.window', 'wud.rollback.window');
     const intervalRaw = getPreferredLabelString(
       labels,
@@ -250,9 +263,16 @@ function createSelectedAutoRollbackConfig(
 
     const windowParsed = windowRaw ? Number.parseInt(windowRaw, 10) : Number.NaN;
     const intervalParsed = intervalRaw ? Number.parseInt(intervalRaw, 10) : Number.NaN;
-    const windowMs = Number.isFinite(windowParsed) && windowParsed > 0 ? windowParsed : 300000;
-    const intervalMs =
-      Number.isFinite(intervalParsed) && intervalParsed > 0 ? intervalParsed : 10000;
+    const windowMs = isPositiveNumber(effective?.window)
+      ? effective.window
+      : Number.isFinite(windowParsed) && windowParsed > 0
+        ? windowParsed
+        : 300000;
+    const intervalMs = isPositiveNumber(effective?.interval)
+      ? effective.interval
+      : Number.isFinite(intervalParsed) && intervalParsed > 0
+        ? intervalParsed
+        : 10000;
 
     return {
       enabledLabel:

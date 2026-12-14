@@ -1250,6 +1250,17 @@ export const openApiSchemas = {
         additionalProperties: true,
       },
       imagePreload: { $ref: '#/components/schemas/ImagePreload' },
+      effectiveRollback: {
+        type: 'object',
+        description:
+          'Post-update auto-rollback settings this container runs with. Each dd.rollback.* label wins over its DD_ROLLBACK_* default, one setting at a time.',
+        properties: {
+          auto: { type: 'boolean' },
+          window: { type: 'integer', minimum: 1, description: 'Watch window in milliseconds.' },
+          interval: { type: 'integer', minimum: 1, description: 'Check interval in milliseconds.' },
+        },
+        required: ['auto', 'window', 'interval'],
+      },
       notificationSkips: {
         type: 'array',
         items: { $ref: '#/components/schemas/ContainerNotificationSkip' },

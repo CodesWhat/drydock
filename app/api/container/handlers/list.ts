@@ -6,6 +6,7 @@ import {
   isActiveContainerUpdateOperationStatus,
   isContainerUpdateOperationKind,
 } from '../../../model/container-update-operation.js';
+import { resolveEffectiveRollback } from '../../../model/rollback-auto.js';
 import {
   computeUpdateEligibility,
   type UpdateEligibility,
@@ -173,6 +174,7 @@ export function attachUpdateEligibility(
   const imagePreload = getImagePreloadView(container);
   return createProjectionView(container, [
     ['updateEligibility', updateEligibility],
+    ['effectiveRollback', resolveEffectiveRollback(container)],
     ...(imagePreload ? ([['imagePreload', imagePreload]] as const) : []),
   ]);
 }

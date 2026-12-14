@@ -50,6 +50,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- The security panel shows auto-rollback as on when `DD_ROLLBACK_AUTO` enables it globally. It only read the container's `dd.rollback.*` labels, so a container with no label showed it as off while the monitor still rolled it back. The panel's window and interval now follow `DD_ROLLBACK_WINDOW` and `DD_ROLLBACK_INTERVAL` the same way. The API returns the resolved values as `effectiveRollback` (`auto`, `window`, `interval`).
 - When startup recovery found the original container untouched and still running, the `update-failed` message for a health gate failure said restoring the previous version failed. Nothing needed restoring, so it now carries no rollback note.
 ### Changed
 
