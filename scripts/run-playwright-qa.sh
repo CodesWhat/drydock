@@ -59,7 +59,7 @@ remove_stale_playwright_containers() {
 	stale=$(
 		{
 			docker ps -a --filter "name=drydock-playwright-" --format '{{.Names}}' || true
-			docker ps -a --filter "label=com.docker.compose.project.config_files=$COMPOSE_FILE" --format '{{.Names}}' || true
+			docker ps -a --filter "label=com.docker.compose.project.config_files=$COMPOSE_FILE,$COMPOSE_WATCHER_FILE" --format '{{.Names}}' || true
 		} | awk 'NF' | sort -u
 	)
 	if [[ -z $stale ]]; then
