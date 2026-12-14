@@ -166,6 +166,7 @@ export function normalizeGroupPolicyActions(input: unknown): GroupPolicyActions 
   if (error) {
     throw new GroupPolicyValidationError(`Invalid group action rules: ${error.message}`);
   }
+  // Stryker disable next-line ArrayDeclaration: a placeholder entry has no comma, colon or blank name, so it passes `assertValidExcludeEntry` exactly like an empty list.
   for (const entry of value.exclude ?? []) {
     assertValidExcludeEntry(entry);
   }
@@ -208,6 +209,7 @@ const UPDATE_MODE_RANK: Record<UpdateMode, number> = { notify: 0, manual: 1, aut
 
 /** The more restrictive of two update modes, ordered `notify < manual < auto`. */
 export function mostRestrictiveUpdateMode(a: UpdateMode, b: UpdateMode): UpdateMode {
+  // Stryker disable next-line EqualityOperator: equal ranks mean `a` and `b` are the same mode, so which one is returned makes no difference.
   return UPDATE_MODE_RANK[a] <= UPDATE_MODE_RANK[b] ? a : b;
 }
 
