@@ -17,6 +17,11 @@ The `ecr` registry lets you configure [ECR](https://aws.amazon.com/ecr/) integra
 | `DD_REGISTRY_ECR_{REGISTRY_NAME}_ACCESSKEYID` | ⚪ | A valid AWS Access Key Id (required for private images) | [Standard AWS Credentials](https://docs.aws.amazon.com/general/latest/gr/aws-sec-cred-types.html) | |
 | `DD_REGISTRY_ECR_{REGISTRY_NAME}_SECRETACCESSKEY` | ⚪ | A valid AWS Secret Access Key (required for private images) | [Standard AWS Credentials](https://docs.aws.amazon.com/general/latest/gr/aws-sec-cred-types.html) | |
 | `DD_REGISTRY_ECR_{REGISTRY_NAME}_REGION` | ⚪ | A valid AWS Region Code (required for private images) | [AWS Region list](https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints) | |
+| `DD_REGISTRY_ECR_{REGISTRY_NAME}_ACCOUNTID` | ⚪ | AWS account ID that owns the registry, used to scope registry webhooks to it (needs `REGION`) | 12 digit AWS account ID | The account of the IAM user, learned at the first authorization |
+
+### Webhook scoping
+
+A registry webhook for `ecr` can only refresh containers on the registries the configured `ecr` components cover. A component covers exactly one registry host, `<account>.dkr.ecr.<region>.amazonaws.com`, built from `DD_REGISTRY_ECR_{REGISTRY_NAME}_ACCOUNTID` and the region, or else the registry host AWS returns the first time the component authorizes. Until one of those is known the component covers every ECR host, which is the previous behavior, and drydock logs a warning naming the option the first time an ECR webhook arrives. Set `ACCOUNTID` to pin it before the first authorization, or when your containers pull from a different AWS account than the IAM user belongs to.
 
 <Callout type="warn">The AmazonEC2ContainerRegistryReadOnly Policy (or higher) must be attached to the AWS IAM User.</Callout>
 

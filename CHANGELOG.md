@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- ACR and ECR webhooks can be scoped to one registry instance. Set `DD_REGISTRY_ACR_{REGISTRY_NAME}_LOGINSERVER` or `DD_REGISTRY_ECR_{REGISTRY_NAME}_ACCOUNTID`; an ECR component also learns its registry host from its first authorization. Without either, webhooks keep covering every host of the provider and a warning names the option.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security

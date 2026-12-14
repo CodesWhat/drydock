@@ -1,3 +1,5 @@
+import logger from '../../log/index.js';
+import { sanitizeLogParam } from '../../log/sanitize.js';
 import type { Container } from '../../model/container.js';
 import { getRegistryAuthority } from '../../registries/providers/shared/registryAuthority.js';
 import { getImageForRegistryLookup } from '../../watchers/providers/docker/docker-helpers.js';
@@ -15,10 +17,14 @@ interface ProviderHostPolicy {
   allows: (host: string) => boolean;
 }
 
+const log = logger.child({ component: 'api.webhooks.registry-origin' });
+
 /** The part of a registry component the origin policy relies on. */
 interface RegistryOriginComponent {
   type?: string;
   match?: (image: { registry: { url: string } }) => boolean;
+  /** The one registry host this component is bound to, when it knows it. */
+  getInstanceHost?: () => string | undefined;
 }
 
 export type RegistryOriginComponents = Record<string, RegistryOriginComponent>;
@@ -34,8 +40,66 @@ const HOSTED_PROVIDER_POLICIES = {
 type ConfiguredProvider = Exclude<RegistryWebhookProvider, keyof typeof HOSTED_PROVIDER_POLICIES>;
 const CONFIGURED_PROVIDERS: readonly ConfiguredProvider[] = ['acr', 'ecr', 'harbor'];
 
-function componentServesHost(component: RegistryOriginComponent, host: string): boolean {
+/** Canonical `host[:port]` of a registry URL or bare host, with Docker Hub aliases folded together. */
+function normalizeRegistryHost(value: string): string | undefined {
+  const authority = getRegistryAuthority(value.trim());
+  if (!HOST_AUTHORITY_PATTERN.test(authority)) {
+    return undefined;
+  }
+  return DOCKER_HUB_ALIASES.has(authority) ? DOCKER_HUB_HOST : authority;
+}
+
+/** What the operator sets to pin ACR and ECR webhooks to one registry instance. */
+const INSTANCE_PIN_OPTIONS: Partial<
+  Record<ConfiguredProvider, { option: string; family: string }>
+> = {
+  acr: { option: 'LOGINSERVER', family: 'azurecr.io' },
+  ecr: { option: 'ACCOUNTID', family: 'AWS ECR' },
+};
+
+/** Components already warned about, so the warning is logged once per component. */
+const unpinnedComponentsWarned = new WeakSet<object>();
+
+/** The normalized host a component is pinned to, or undefined when it does not know one. */
+function getComponentInstanceHost(component: RegistryOriginComponent): string | undefined {
+  if (typeof component.getInstanceHost !== 'function') {
+    return undefined;
+  }
+  try {
+    const instanceHost = component.getInstanceHost();
+    return typeof instanceHost === 'string' ? normalizeRegistryHost(instanceHost) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function warnUnpinnedComponent(
+  provider: ConfiguredProvider,
+  componentId: string,
+  component: RegistryOriginComponent,
+): void {
+  const pin = INSTANCE_PIN_OPTIONS[provider];
+  if (!pin || unpinnedComponentsWarned.has(component)) {
+    return;
+  }
+  unpinnedComponentsWarned.add(component);
+  const name = componentId.startsWith(`${provider}.`)
+    ? componentId.slice(provider.length + 1)
+    : componentId;
+  log.warn(
+    `Registry webhooks for ${sanitizeLogParam(componentId)} accept every ${pin.family} host because no registry instance is pinned. Set DD_REGISTRY_${provider.toUpperCase()}_${sanitizeLogParam(name).toUpperCase()}_${pin.option} to scope them to one registry.`,
+  );
+}
+
+function componentServesHost(
+  component: RegistryOriginComponent,
+  instanceHost: string | undefined,
+  host: string,
+): boolean {
   if (typeof component.match !== 'function') {
+    return false;
+  }
+  if (instanceHost !== undefined && instanceHost !== host) {
     return false;
   }
   try {
@@ -52,10 +116,13 @@ function componentServesHost(component: RegistryOriginComponent, host: string): 
  * GHCR and Quay each own one host. ACR, ECR and Harbor span many hosts, and a
  * Harbor payload does not even name its own, so they cover the hosts that a
  * registry component of that type the operator configured matches. For Harbor
- * that is the configured URL. ACR and ECR components record no login server
- * or account, so their `match` accepts the whole Azure or AWS host family and
- * so does the policy. A catch-all would let one provider's credential refresh
- * another registry's containers.
+ * that is the configured URL. An ACR or ECR component that knows its instance
+ * (an ACR `loginserver`, an ECR `accountid` or the registry host AWS returned at
+ * auth) serves exactly that host. One that does not, a legacy configuration or
+ * an ECR component that has not authenticated yet, falls back to its `match`,
+ * which accepts the whole Azure or AWS host family, and a one-time warning names
+ * the option that pins it. A catch-all would let one provider's credential
+ * refresh another registry's containers.
  */
 function getProviderHostPolicy(
   provider: RegistryWebhookProvider,
@@ -64,19 +131,21 @@ function getProviderHostPolicy(
   if (!CONFIGURED_PROVIDERS.includes(provider as ConfiguredProvider)) {
     return HOSTED_PROVIDER_POLICIES[provider as keyof typeof HOSTED_PROVIDER_POLICIES];
   }
-  const components = Object.values(registries ?? {}).filter(
-    (component) => component?.type === provider,
-  );
-  return { allows: (host) => components.some((component) => componentServesHost(component, host)) };
-}
-
-/** Canonical `host[:port]` of a registry URL or bare host, with Docker Hub aliases folded together. */
-function normalizeRegistryHost(value: string): string | undefined {
-  const authority = getRegistryAuthority(value.trim());
-  if (!HOST_AUTHORITY_PATTERN.test(authority)) {
-    return undefined;
-  }
-  return DOCKER_HUB_ALIASES.has(authority) ? DOCKER_HUB_HOST : authority;
+  const components = Object.entries(registries ?? {})
+    .filter(([, component]) => component?.type === provider)
+    .map(([componentId, component]) => {
+      const instanceHost = getComponentInstanceHost(component);
+      if (instanceHost === undefined) {
+        warnUnpinnedComponent(provider as ConfiguredProvider, componentId, component);
+      }
+      return { component, instanceHost };
+    });
+  return {
+    allows: (host) =>
+      components.some(({ component, instanceHost }) =>
+        componentServesHost(component, instanceHost, host),
+      ),
+  };
 }
 
 function normalizeRepositoryPath(path: string, host: string): string {
