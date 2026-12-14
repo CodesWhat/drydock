@@ -241,6 +241,17 @@ jobs:
           cat "${credentials}" >>"${GITHUB_ENV}"
           rm -f "${credentials}"
 
+      # watcher-images.spec.ts edits a file watcher's image list. The override mounts
+      # the directory named by DD_PLAYWRIGHT_FILE_WATCHER_DIR, so every run starts
+      # from a fresh copy of the committed fixture instead of whatever a previous
+      # run left behind. The path reaches later steps through GITHUB_ENV only.
+      - name: Prepare file watcher fixture
+        run: |
+          set -euo pipefail
+          fixture_dir="$(mktemp -d "${RUNNER_TEMP}/file-watcher.XXXXXX")"
+          cp test/fixtures/file-watcher-images.yml "${fixture_dir}/images.yml"
+          echo "DD_PLAYWRIGHT_FILE_WATCHER_DIR=${fixture_dir}" >>"${GITHUB_ENV}"
+
       # Retry registry failures before starting containers. Reuse completed pulls
       # and the exact local QA build, then keep startup outside the retry boundary.
       - name: Pull QA fixture images
@@ -252,10 +263,10 @@ jobs:
           command: |
             set -euo pipefail
             docker image inspect drydock:dev >/dev/null
-            docker compose -p drydock-playwright -f test/qa-compose.yml pull --policy missing
+            docker compose -p drydock-playwright -f test/qa-compose.yml -f test/qa-compose.file-watcher.yml pull --policy missing
 
       - name: Start QA stack
-        run: docker compose -p drydock-playwright -f test/qa-compose.yml up -d --pull never
+        run: docker compose -p drydock-playwright -f test/qa-compose.yml -f test/qa-compose.file-watcher.yml up -d --pull never
 
       - name: Wait for QA health
         run: |
@@ -269,8 +280,8 @@ jobs:
           done
 
           echo "Drydock QA failed to become healthy after 180 seconds."
-          docker compose -p drydock-playwright -f test/qa-compose.yml ps
-          docker compose -p drydock-playwright -f test/qa-compose.yml logs --no-color --tail=30
+          docker compose -p drydock-playwright -f test/qa-compose.yml -f test/qa-compose.file-watcher.yml ps
+          docker compose -p drydock-playwright -f test/qa-compose.yml -f test/qa-compose.file-watcher.yml logs --no-color --tail=30
           exit 1
 
       # Run npm ci + playwright test inside the official Playwright
@@ -321,8 +332,8 @@ jobs:
 
       - name: Show QA logs on failure
         if: failure()
-        run: docker compose -p drydock-playwright -f test/qa-compose.yml logs --no-color
+        run: docker compose -p drydock-playwright -f test/qa-compose.yml -f test/qa-compose.file-watcher.yml logs --no-color
 
       - name: Stop QA stack
         if: always()
-        run: docker compose -p drydock-playwright -f test/qa-compose.yml down -v --remove-orphans
+        run: docker compose -p drydock-playwright -f test/qa-compose.yml -f test/qa-compose.file-watcher.yml down -v --remove-orphans

@@ -1,0 +1,50 @@
+{
+  "watcherImages": {
+    "title": "Obrazy",
+    "boundary": "Lista obrazów, którą czyta ten watcher plikowy. Każdy zapis zapisuje plik listy, a watcher od razu wczytuje go ponownie. Komentarze i niezmienione wpisy pozostają bez zmian.",
+    "open": "Zarządzaj obrazami",
+    "path": "Plik listy: {path}",
+    "empty": "Lista nie zawiera obrazów.",
+    "listLabel": "Obrazy na liście",
+    "edit": "Edytuj",
+    "remove": "Usuń",
+    "confirmRemove": "Usunąć {name} z listy?",
+    "add": "Dodaj obraz",
+    "reload": "Odrzuć zmiany i wczytaj ponownie",
+    "conflict": "Lista obrazów zmieniła się od czasu jej wczytania, więc nic nie zapisano. Wczytaj ponownie, aby zobaczyć aktualną listę przed dalszą edycją.",
+    "saved": "Zapisano. Watcher ponownie wczytał listę.",
+    "notApplied": "Zapisano, ale watcher nie wczytał listy poprawnie. Sprawdź plik i logi watchera.",
+    "entryProblem": "Wpis {entry}: {message}",
+    "fields": {
+      "image": "Odwołanie do obrazu",
+      "name": "Nazwa (opcjonalnie)",
+      "nameHelp": "Nadaje nazwę kontenerowi dla tego obrazu. Zostaw puste, aby wyprowadzić ją z obrazu.",
+      "labels": "Etykiety (opcjonalnie)",
+      "labelsHelp": "Jedno key=value w wierszu, na przykład dd.watch=true."
+    },
+    "formErrors": {
+      "imageRequired": "Podaj odwołanie do obrazu.",
+      "imageSpaces": "Odwołanie do obrazu nie może zawierać spacji.",
+      "labelFormat": "Zapisz każdą etykietę jako key=value, po jednej w wierszu."
+    },
+    "readOnly": {
+      "readOnlyFilesystem": "Plik listy znajduje się w systemie plików tylko do odczytu, więc nie można go tu edytować.",
+      "fileNotWritable": "Drydock nie może zapisywać do pliku listy, więc nie można go tu edytować.",
+      "directoryNotWritable": "Drydock nie może tworzyć plików w katalogu pliku listy, więc nie można go tu edytować.",
+      "fileNotReplaceable": "Plik listy jest używany i nie można go zastąpić, więc nie można go tu edytować.",
+      "fileMissing": "Plik listy jeszcze nie istnieje. Utwórz go poza Drydock przed edycją.",
+      "fileTooLarge": "Plik listy jest zbyt duży, aby go tu edytować.",
+      "fileInvalid": "Plik listy jest nieprawidłowy, więc nie można go tu edytować. Popraw w pliku problemy wymienione poniżej.",
+      "other": "Tego pliku listy nie można tu edytować."
+    },
+    "errors": {
+      "notFound": "Żaden watcher plikowy nie ma tej nazwy.",
+      "accessDenied": "Twoja sesja nie ma uprawnień do edycji tej listy.",
+      "recoveryAssurance": "Zalogowano kodem odzyskiwania, więc nie możesz zmieniać konfiguracji. Zaloguj się kodem z aplikacji uwierzytelniającej.",
+      "apiUnavailable": "Ten serwer nie udostępnia edytora listy obrazów.",
+      "rateLimited": "Zbyt wiele żądań do edytora. Poczekaj minutę przed ponownym wczytaniem.",
+      "loadFailed": "Nie udało się wczytać listy obrazów. Nie wysłano żadnych zmian.",
+      "saveUncertain": "Nie udało się potwierdzić wyniku zapisu. Wczytaj ponownie przed wprowadzeniem kolejnej zmiany."
+    }
+  }
+}

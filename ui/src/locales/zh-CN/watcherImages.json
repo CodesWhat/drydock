@@ -1,0 +1,50 @@
+{
+  "watcherImages": {
+    "title": "镜像",
+    "boundary": "此文件监视器读取的镜像列表。每次保存都会写入列表文件，监视器随即重新读取。注释和未改动的条目保持原样。",
+    "open": "管理镜像",
+    "path": "列表文件：{path}",
+    "empty": "列表中没有镜像。",
+    "listLabel": "列表中的镜像",
+    "edit": "编辑",
+    "remove": "移除",
+    "confirmRemove": "要从列表中移除 {name} 吗？",
+    "add": "添加镜像",
+    "reload": "放弃更改并重新加载",
+    "conflict": "镜像列表在你加载之后已发生变化，因此没有保存任何内容。请先重新加载以查看当前列表，再继续编辑。",
+    "saved": "已保存。监视器已重新加载列表。",
+    "notApplied": "已保存，但监视器未能正常重新加载列表。请检查文件和监视器日志。",
+    "entryProblem": "条目 {entry}：{message}",
+    "fields": {
+      "image": "镜像引用",
+      "name": "名称（可选）",
+      "nameHelp": "为此镜像的容器命名。留空则根据镜像生成名称。",
+      "labels": "标签（可选）",
+      "labelsHelp": "每行一个 key=value，例如 dd.watch=true。"
+    },
+    "formErrors": {
+      "imageRequired": "请输入镜像引用。",
+      "imageSpaces": "镜像引用不能包含空格。",
+      "labelFormat": "请将每个标签写成 key=value，每行一个。"
+    },
+    "readOnly": {
+      "readOnlyFilesystem": "列表文件位于只读文件系统中，无法在此编辑。",
+      "fileNotWritable": "Drydock 无法写入列表文件，因此无法在此编辑。",
+      "directoryNotWritable": "Drydock 无法在列表文件所在目录中创建文件，因此无法在此编辑。",
+      "fileNotReplaceable": "列表文件正在使用中，无法替换，因此无法在此编辑。",
+      "fileMissing": "列表文件尚不存在。请先在 Drydock 之外创建它，再进行编辑。",
+      "fileTooLarge": "列表文件过大，无法在此编辑。",
+      "fileInvalid": "列表文件无效，因此无法在此编辑。请在文件中修复下列问题。",
+      "other": "无法在此编辑该列表文件。"
+    },
+    "errors": {
+      "notFound": "没有使用此名称的文件监视器。",
+      "accessDenied": "你的会话无权编辑此列表。",
+      "recoveryAssurance": "你使用恢复码登录，因此无法更改配置。请使用身份验证器应用中的验证码登录。",
+      "apiUnavailable": "此服务器未提供镜像列表编辑器。",
+      "rateLimited": "编辑器请求过多。请等待一分钟后再加载。",
+      "loadFailed": "无法加载镜像列表。未发送任何更改。",
+      "saveUncertain": "无法确认保存结果。请先重新加载，再进行其他更改。"
+    }
+  }
+}

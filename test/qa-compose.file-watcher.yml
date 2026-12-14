@@ -1,0 +1,27 @@
+# Override for the Playwright stack: adds a `file` watcher with a writable image
+# list so watcher-images.spec.ts can edit it from the Watchers view (roadmap 7.5).
+#
+#   docker compose -p drydock-playwright -f test/qa-compose.yml -f test/qa-compose.file-watcher.yml ...
+#
+# It stays out of qa-compose.yml because Cucumber runs against that file and asserts
+# the shared watcher set.
+#
+# The list is replaced by writing a temp file next to it and renaming it over the
+# list, which a single-file bind mount refuses (EBUSY). So the mount is the
+# directory that holds images.yml, not the file.
+#
+# DD_PLAYWRIGHT_FILE_WATCHER_DIR is a fresh copy of test/fixtures/file-watcher-images.yml
+# saved as images.yml (the CI step does this under RUNNER_TEMP). The default is for
+# local runs: copy the fixture there first, and the spec leaves the list as it found it.
+services:
+  drydock:
+    volumes:
+      - ${DD_PLAYWRIGHT_FILE_WATCHER_DIR:-./.qa-file-watcher}:/qa-file-watcher
+    environment:
+      - DD_WATCHER_IMAGELIST_PROVIDER=file
+      - DD_WATCHER_IMAGELIST_PATH=/qa-file-watcher/images.yml
+      # Same parking as the local watcher: nothing scans behind the suite's back.
+      # The editor reloads the list itself after every save, so no file watch is needed.
+      - DD_WATCHER_IMAGELIST_CRON=0 0 29 2 *
+      - DD_WATCHER_IMAGELIST_JITTER=0
+      - DD_WATCHER_IMAGELIST_WATCHFILE=false

@@ -28,7 +28,7 @@ vi.mock('./reload.js', async (importOriginal) => {
   return { ...actual, reloadConfiguration: mockReloadConfiguration };
 });
 
-const { writeConfigurationSection } = await import('./write.js');
+const { writeConfigurationSection, writeFileAtomically } = await import('./write.js');
 
 function defaultReloadResult(): ConfigurationReloadResult {
   return {
@@ -415,6 +415,15 @@ describe('writeConfigurationSection', () => {
 
     const mode = fs.statSync(configPath).mode & 0o777;
     expect(mode).toBe(0o600);
+  });
+
+  test('writeFileAtomically keeps the mode the caller passes', async () => {
+    writeFixture(FIXTURE_WITH_COMMENTS);
+
+    await writeFileAtomically(configPath, 'a: 1\n', 0o644);
+
+    expect(fs.statSync(configPath).mode & 0o777).toBe(0o644);
+    expect(readRaw()).toBe('a: 1\n');
   });
 
   test('succeeds and reports restartRequired for a restart-only section', async () => {

@@ -50,6 +50,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Security
 
 - ACR and ECR webhooks can be scoped to one registry instance. Set `DD_REGISTRY_ACR_{REGISTRY_NAME}_LOGINSERVER` or `DD_REGISTRY_ECR_{REGISTRY_NAME}_ACCOUNTID`. Without one, webhooks keep covering every host of the provider and a warning names the option, with the exact ECR account once the component has authorized.
+- The image list behind a `file` watcher can be read and edited through `GET` and `PATCH /api/v1/config/editor/watchers/:name/images`. Edits add, change and remove entries with the watcher's own validation, keep the comments and untouched entries in the file, and are refused with a 409 when the revision is stale or the file is read-only, and with a 400, writing nothing, when an entry is invalid. The watcher re-reads the list as soon as it is saved. Admins can do the same from a `file` watcher's detail panel in the UI: an Images section lists the entries and adds, edits and removes them, shows the server's per-entry errors inline, offers a reload when the list changed underneath, explains why a list is read-only, and warns when the watcher did not reload cleanly.
 
 ## [1.9.0-rc.13] - 2026-12-14
 

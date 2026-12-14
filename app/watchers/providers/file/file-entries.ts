@@ -177,6 +177,71 @@ function validateEntry(rawEntry: unknown): { entry?: FileImageEntry; problems: s
   return { entry: { name, image: image as string, labels }, problems };
 }
 
+/** One problem found in an image list file. No `index` means the file as a whole. */
+export interface ImageListProblem {
+  /** Zero-based position of the entry the problem belongs to. */
+  index?: number;
+  message: string;
+}
+
+export interface ImageListInspection {
+  /** The entries as written, before validation; absent when the file is not a list. */
+  rawEntries?: unknown[];
+  /** The validated entries, complete only when `problems` is empty. */
+  entries: FileImageEntry[];
+  problems: ImageListProblem[];
+}
+
+/**
+ * Parse and validate the contents of an image list file, reporting every problem with the
+ * position of the entry it belongs to. `parseImageListFile` and the config editor both go
+ * through this, so there is one set of rules for what a valid list is.
+ */
+export function inspectImageListFile(content: string): ImageListInspection {
+  let document: unknown;
+  try {
+    document = yaml.parse(content);
+  } catch (error: unknown) {
+    return { entries: [], problems: [{ message: `invalid YAML (${getErrorMessage(error)})` }] };
+  }
+  if (document === null || document === undefined) {
+    return {
+      entries: [],
+      problems: [{ message: 'the file is empty; use "[]" for an empty list' }],
+    };
+  }
+  if (!Array.isArray(document)) {
+    return {
+      entries: [],
+      problems: [{ message: 'the file must contain a YAML list of images' }],
+    };
+  }
+
+  const problems: ImageListProblem[] = [];
+  const entries: FileImageEntry[] = [];
+  const seenNames = new Set<string>();
+  for (const [index, rawEntry] of document.entries()) {
+    const result = validateEntry(rawEntry);
+    for (const message of result.problems) {
+      problems.push({ index, message });
+    }
+    const { entry } = result;
+    if (!entry) {
+      continue;
+    }
+    if (seenNames.has(entry.name)) {
+      problems.push({
+        index,
+        message: `name "${entry.name}" is already used, set a unique name`,
+      });
+      continue;
+    }
+    seenNames.add(entry.name);
+    entries.push(entry);
+  }
+  return { rawEntries: document, entries, problems };
+}
+
 /**
  * Parse and validate the contents of an image list file.
  *
@@ -185,40 +250,13 @@ function validateEntry(rawEntry: unknown): { entry?: FileImageEntry; problems: s
  * problem found.
  */
 export function parseImageListFile(content: string): FileImageEntry[] {
-  let document: unknown;
-  try {
-    document = yaml.parse(content);
-  } catch (error: unknown) {
-    throw new FileImageListError([`invalid YAML (${getErrorMessage(error)})`]);
-  }
-  if (document === null || document === undefined) {
-    throw new FileImageListError(['the file is empty; use "[]" for an empty list']);
-  }
-  if (!Array.isArray(document)) {
-    throw new FileImageListError(['the file must contain a YAML list of images']);
-  }
-
-  const errors: string[] = [];
-  const entries: FileImageEntry[] = [];
-  const seenNames = new Set<string>();
-  for (const [index, rawEntry] of document.entries()) {
-    const { entry, problems } = validateEntry(rawEntry);
-    const where = `entry ${index + 1}`;
-    for (const problem of problems) {
-      errors.push(`${where}: ${problem}`);
-    }
-    if (!entry) {
-      continue;
-    }
-    if (seenNames.has(entry.name)) {
-      errors.push(`${where}: name "${entry.name}" is already used, set a unique name`);
-      continue;
-    }
-    seenNames.add(entry.name);
-    entries.push(entry);
-  }
-  if (errors.length > 0) {
-    throw new FileImageListError(errors);
+  const { entries, problems } = inspectImageListFile(content);
+  if (problems.length > 0) {
+    throw new FileImageListError(
+      problems.map(({ index, message }) =>
+        index === undefined ? message : `entry ${index + 1}: ${message}`,
+      ),
+    );
   }
   return entries;
 }

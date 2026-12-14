@@ -221,8 +221,22 @@ describe('QA credential consumers', () => {
     const generate = script.indexOf('qa-credentials.mjs');
     expect(generate).toBeGreaterThan(-1);
     expect(generate).toBeLessThan(
-      script.indexOf('docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" down'),
+      script.indexOf(
+        'docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" -f "$COMPOSE_WATCHER_FILE" down',
+      ),
     );
+  });
+
+  test('the local launcher layers the file watcher override and seeds its fixture dir', () => {
+    const script = read('scripts/run-playwright-qa.sh');
+    expect(script).toContain('qa-compose.file-watcher.yml');
+    expect(script).toContain('file-watcher-images.yml" "$FILE_WATCHER_DIR/images.yml"');
+    expect(script).toContain('export DD_PLAYWRIGHT_FILE_WATCHER_DIR="$FILE_WATCHER_DIR"');
+    const composeCalls = script.split('\n').filter((line) => line.includes('docker compose -p'));
+    expect(composeCalls.length).toBeGreaterThan(0);
+    for (const call of composeCalls) {
+      expect(call).toContain('-f "$COMPOSE_FILE" -f "$COMPOSE_WATCHER_FILE"');
+    }
   });
 
   test('the Playwright workflow generates masked credentials and hands them to the runner', () => {

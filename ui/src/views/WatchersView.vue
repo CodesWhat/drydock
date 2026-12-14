@@ -6,6 +6,7 @@ import AppBadge from '@/components/AppBadge.vue';
 import DataTableColumnPicker from '@/components/DataTableColumnPicker.vue';
 import DetailField from '@/components/DetailField.vue';
 import StatusDot from '@/components/StatusDot.vue';
+import WatcherImagesEditor from '@/components/WatcherImagesEditor.vue';
 import WatcherScheduleEditor from '@/components/WatcherScheduleEditor.vue';
 import { useBreakpoints } from '../composables/useBreakpoints';
 import { useSearchFromQuery } from '../composables/useSearchFromQuery';
@@ -447,6 +448,7 @@ onMounted(async () => {
             <DetailField :label="t('watchersView.detail.nextRun')" v-tooltip.top="selectedWatcher.nextRunAt ? formatAbsoluteTime(String(selectedWatcher.nextRunAt)) : ''">{{ selectedWatcher.nextRun }}</DetailField>
             <DetailField :label="t('watchersView.detail.lastRun')">{{ selectedWatcher.lastRun }}</DetailField>
             <WatcherScheduleEditor v-if="detailOpen" :watcher="{ id: String(selectedWatcher.id), name: String(selectedWatcher.name), agent: selectedWatcher.agent as string | undefined }" @saved="refreshSavedWatcher" />
+            <WatcherImagesEditor v-if="detailOpen && selectedWatcher.type === 'file' && !selectedWatcher.agent" :name="String(selectedWatcher.name)" />
             <DetailField v-for="(val, key) in selectedWatcher.config" :key="key" :label="String(key)" mono>{{ val }}</DetailField>
           </div>
         </template>

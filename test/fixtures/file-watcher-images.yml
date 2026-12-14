@@ -1,0 +1,4 @@
+# Image list for the `imagelist` file watcher in test/qa-compose.file-watcher.yml.
+# It starts empty so the shared QA fixture set and its scans stay as they are;
+# watcher-images.spec.ts adds an entry and removes it again.
+[]

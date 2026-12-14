@@ -1,0 +1,50 @@
+{
+  "watcherImages": {
+    "title": "Imágenes",
+    "boundary": "La lista de imágenes que lee este watcher de archivo. Cada guardado escribe el archivo de la lista y el watcher la vuelve a leer al instante. Los comentarios y las entradas sin cambios se conservan.",
+    "open": "Gestionar imágenes",
+    "path": "Archivo de la lista: {path}",
+    "empty": "La lista no tiene imágenes.",
+    "listLabel": "Imágenes de la lista",
+    "edit": "Editar",
+    "remove": "Quitar",
+    "confirmRemove": "¿Quitar {name} de la lista?",
+    "add": "Añadir imagen",
+    "reload": "Descartar cambios y recargar",
+    "conflict": "La lista de imágenes cambió desde que la cargaste, así que no se guardó nada. Recarga para ver la lista actual antes de volver a editar.",
+    "saved": "Guardado. El watcher recargó la lista.",
+    "notApplied": "Guardado, pero el watcher no recargó la lista correctamente. Revisa el archivo y los registros del watcher.",
+    "entryProblem": "Entrada {entry}: {message}",
+    "fields": {
+      "image": "Referencia de imagen",
+      "name": "Nombre (opcional)",
+      "nameHelp": "Pone nombre al contenedor de esta imagen. Déjalo vacío para derivarlo de la imagen.",
+      "labels": "Etiquetas (opcional)",
+      "labelsHelp": "Un key=value por línea, por ejemplo dd.watch=true."
+    },
+    "formErrors": {
+      "imageRequired": "Introduce una referencia de imagen.",
+      "imageSpaces": "Una referencia de imagen no puede contener espacios.",
+      "labelFormat": "Escribe cada etiqueta como key=value, una por línea."
+    },
+    "readOnly": {
+      "readOnlyFilesystem": "El archivo de la lista está en un sistema de archivos de solo lectura, así que no se puede editar aquí.",
+      "fileNotWritable": "Drydock no puede escribir en el archivo de la lista, así que no se puede editar aquí.",
+      "directoryNotWritable": "Drydock no puede crear archivos en el directorio del archivo de la lista, así que no se puede editar aquí.",
+      "fileNotReplaceable": "El archivo de la lista está en uso y no se puede reemplazar, así que no se puede editar aquí.",
+      "fileMissing": "El archivo de la lista aún no existe. Créalo fuera de Drydock antes de editar.",
+      "fileTooLarge": "El archivo de la lista es demasiado grande para editarlo aquí.",
+      "fileInvalid": "El archivo de la lista no es válido, así que no se puede editar aquí. Corrige en el archivo los problemas indicados abajo.",
+      "other": "El archivo de la lista no se puede editar aquí."
+    },
+    "errors": {
+      "notFound": "Ningún watcher de archivo tiene este nombre.",
+      "accessDenied": "Tu sesión no está autorizada para editar esta lista.",
+      "recoveryAssurance": "Iniciaste sesión con un código de recuperación, por lo que no puedes cambiar la configuración. Inicia sesión con un código de tu aplicación de autenticación.",
+      "apiUnavailable": "Este servidor no ofrece el editor de la lista de imágenes.",
+      "rateLimited": "Demasiadas solicitudes al editor. Espera un minuto antes de volver a cargar.",
+      "loadFailed": "No se pudo cargar la lista de imágenes. No se envió ningún cambio.",
+      "saveUncertain": "No se pudo confirmar el resultado del guardado. Recarga antes de hacer otro cambio."
+    }
+  }
+}

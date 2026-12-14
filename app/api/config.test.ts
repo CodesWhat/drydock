@@ -50,6 +50,15 @@ vi.mock('../configuration/file/editor.js', () => ({
   writeActionEdits: mockActionEdits,
 }));
 
+const { mockImagesSnapshot, mockImagesWrite } = vi.hoisted(() => ({
+  mockImagesSnapshot: vi.fn(),
+  mockImagesWrite: vi.fn(),
+}));
+vi.mock('../configuration/file/editor-images.js', () => ({
+  getWatcherImagesSnapshot: mockImagesSnapshot,
+  writeWatcherImages: mockImagesWrite,
+}));
+
 vi.mock('express', () => ({
   default: { Router: vi.fn(() => mockRouter) },
 }));
@@ -185,6 +194,53 @@ const ANONYMOUS_REFUSAL = {
 };
 
 describe('Config Router', () => {
+  test('the image list editor shares the editor limiters and refuses anyone below admin', async () => {
+    configRouter.init();
+    const route = '/editor/watchers/:name/images';
+    const get = mockRouter.get.mock.calls.find(([path]) => path === route);
+    const patch = mockRouter.patch.mock.calls.find(([path]) => path === route);
+    expect(get?.[1]).toBe(
+      mockRouter.get.mock.calls.find(([path]) => path === '/editor/watchers')?.[1],
+    );
+    expect(patch?.[1]).toBe(
+      mockRouter.patch.mock.calls.find(([path]) => path === '/editor/watchers')?.[1],
+    );
+    const denied = [
+      [get?.at(-1), { kind: 'api-key', scopes: ['admin'] }],
+      [get?.at(-1), { kind: 'session', username: 'v', role: 'operator' }],
+      [patch?.at(-1), { kind: 'api-key', scopes: ['read'] }],
+      [patch?.at(-1), { kind: 'session', username: 'o', role: 'operator' }],
+      [patch?.at(-1), { kind: 'session', username: 'v', role: 'viewer' }],
+    ];
+    for (const [handler, principal] of denied) {
+      const res = createResponse();
+      await handler({ principal, params: { name: 'staging' }, body: {} }, res);
+      expect(res.status).toHaveBeenCalledWith(403);
+    }
+    expect(mockImagesSnapshot).not.toHaveBeenCalled();
+    expect(mockImagesWrite).not.toHaveBeenCalled();
+
+    mockImagesWrite.mockResolvedValueOnce({
+      status: 200,
+      saved: true,
+      applied: true,
+      added: [],
+      changed: [],
+      removed: [],
+      errors: [],
+    });
+    const res = createResponse();
+    await patch?.at(-1)(
+      {
+        principal: { kind: 'session', username: 'a', role: 'admin' },
+        params: { name: 'staging' },
+        body: { revision: 'x', changes: [] },
+      },
+      res,
+    );
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockImagesWrite).toHaveBeenCalledWith('staging', { revision: 'x', changes: [] });
+  });
   test('action editor keeps shared limiters and session-only/admin boundaries', async () => {
     configRouter.init();
     const get = mockRouter.get.mock.calls.find(([path]) => path === '/editor/actions');

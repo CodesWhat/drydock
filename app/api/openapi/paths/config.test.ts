@@ -95,6 +95,21 @@ describe('configPaths', () => {
       expect.arrayContaining(['saved', 'applied']),
     );
   });
+  test('documents the file watcher image list editor with its conditional write contract', () => {
+    const route = configPaths['/api/v1/config/editor/watchers/{name}/images'];
+    expect(route.get.operationId).toBe('getWatcherImages');
+    expect(route.patch.operationId).toBe('writeWatcherImages');
+    expect(route.get.parameters).toEqual(route.patch.parameters);
+    expect(
+      route.patch.requestBody.content['application/json'].schema.properties.changes.maxItems,
+    ).toBe(32);
+    expect(Object.keys(route.patch.responses)).toEqual(
+      expect.arrayContaining(['200', '400', '403', '404', '409', '500']),
+    );
+    expect(route.patch.responses[200].content['application/json'].schema.required).toEqual(
+      expect.arrayContaining(['saved', 'applied', 'added', 'changed', 'removed']),
+    );
+  });
   test('/api/v1/config GET path is fully specified', () => {
     expect(configPaths['/api/v1/config']).toStrictEqual({
       get: {
@@ -434,6 +449,7 @@ describe('configPaths', () => {
   test('configPaths exports the existing routes and bounded watcher editor', () => {
     expect(Object.keys(configPaths)).toStrictEqual([
       '/api/v1/config/editor/watchers',
+      '/api/v1/config/editor/watchers/{name}/images',
       '/api/v1/config/editor/actions',
       '/api/v1/config/editor/triggers',
       '/api/v1/config',
