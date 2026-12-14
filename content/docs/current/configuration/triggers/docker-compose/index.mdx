@@ -130,8 +130,26 @@ The staged update is recorded in the audit log as `update-staged`, and the opera
 
 Drydock edits only the value. The key, `export` prefix, quotes, inline comment, other lines, line endings and final newline stay as they were. The file is replaced atomically, keeping its mode and owner, while holding the compose file lock.
 
+The preview also returns a `fingerprint` for the env file (the sha256 of its contents) as `compose.envTag.fingerprint`, so a client can tell whether the file changed since it looked. Staging doesn't take a fingerprint: it checks the file again under the lock and refuses with `env-file-drifted` if the variable no longer holds the tag the container is running.
+
+##### Security gate
+
+Nothing is pulled, so the security gate can't scan a pulled image, but it still runs before anything is written. Drydock verifies the signature and scans the candidate image straight from its registry, the same checks the pull path runs, with the same refusals and audit entries (`security-scan-blocked`, `security-scan-failed`, `security-signature-blocked`, `security-signature-failed`). A refusal stops the update before the env file is touched and the operation ends as failed. The gate honors `DD_SECURITY_GATE_MODE`, `dd.security.gate`, and `DD_SECURITY_AVAILABILITY_POLICY` the way it does for any other update, and is skipped when security scanning isn't configured. The scan covers the tag as it resolves when you stage the update. The pull at `docker compose up` is Compose's own, and Drydock doesn't scan it again, so a tag that moves between staging and `docker compose up` isn't covered.
+
+##### Digest-only updates
+
+An env file can only move a tag. When the update is a digest-only change (the tag stays the same and the image behind it changed), there is nothing to write, so Drydock refuses it with `digest-update-not-stageable` in both the preview and the update, instead of reporting it as staged. Pin the image by tag, so updates move the tag, or pull and recreate the service yourself.
+
+##### Remote agents
+
+When the container runs on an agent, the agent stages the change in its own env file. The controller records the operation as succeeded in the `staged` phase and adds the `update-staged` audit entry once, when the agent reports it.
+
+##### When staging is refused
+
 Drydock refuses to stage the change, and says why, when:
 
+- the update is a digest-only change (`digest-update-not-stageable`);
+- the security gate blocks the candidate image, as described above;
 - the env file resolves (after following symlinks) outside the compose project directory (`env-file-outside-stack`) or isn't a regular file (`env-file-not-regular`);
 - the variable is missing, defined more than once, or has a value Drydock can't rewrite safely;
 - the variable is also set in Drydock's own process environment, because the shell environment wins over an env file in Compose, so editing the file would not change the image;

@@ -1,7 +1,10 @@
 import { watch } from 'node:fs';
 import fs from 'node:fs/promises';
+import { getSecurityConfiguration } from '../../../configuration/index.js';
 import { getState } from '../../../registry/index.js';
+import { scanImageForVulnerabilities } from '../../../security/scan.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
+import TriggerPipelineError from '../docker/TriggerPipelineError.js';
 import { ComposeEnvTagError } from './ComposeEnvTag.js';
 import { stageComposeEnvTagUpdate } from './ComposeEnvTagWrite.js';
 import Dockercompose from './Dockercompose.js';
@@ -60,6 +63,7 @@ vi.mock('../../../store/update-operation.js', async (importOriginal) => {
     ...actual,
     getOperationById: vi.fn(),
     markOperationTerminal: vi.fn(),
+    updateOperation: vi.fn(),
     isOperationCancelRequested: vi.fn().mockReturnValue(false),
   };
 });
@@ -412,6 +416,209 @@ describe('Dockercompose env-file tag staging (S2)', () => {
       expect(trigger.recordAudit).not.toHaveBeenCalled();
       expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
       expect(trigger.updateContainerWithCompose).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('digest-only updates', () => {
+    const digestContainer = makeContainer({
+      id: 'c-app',
+      name: 'app',
+      imageName: 'ghcr.io/icoretech/codex-pooler',
+      tagValue: '1.0.0',
+      updateKind: 'digest',
+      remoteValue: 'sha256:abc',
+      updateAvailable: true,
+      labels: { 'com.docker.compose.service': 'app' },
+    });
+
+    test('refuses a digest update instead of reporting it as already staged', async () => {
+      const gateSpy = vi.spyOn(trigger, 'scanAndGatePostPull');
+
+      await expect(
+        trigger.processComposeFile(COMPOSE_FILE, [digestContainer], undefined, {
+          operationId: 'op-1',
+        }),
+      ).rejects.toMatchObject({
+        name: 'ComposeEnvTagError',
+        code: 'digest-update-not-stageable',
+        message: expect.stringContaining('Pin the image by tag'),
+      });
+
+      expect(stageComposeEnvTagUpdate).not.toHaveBeenCalled();
+      expect(gateSpy).not.toHaveBeenCalled();
+      expect(trigger.recordAudit).not.toHaveBeenCalled();
+      expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+    });
+
+    test('refuses an update whose candidate tag is the running tag even without a digest kind', async () => {
+      const sameTag = makeContainer({
+        ...digestContainer,
+        id: 'c-app',
+        updateKind: 'tag',
+        remoteValue: '1.0.0',
+        labels: { 'com.docker.compose.service': 'app' },
+      });
+      vi.spyOn(trigger, 'getNewImageFullName').mockReturnValue(
+        'ghcr.io/icoretech/codex-pooler:1.0.0',
+      );
+
+      await expect(trigger.processComposeFile(COMPOSE_FILE, [sameTag])).rejects.toMatchObject({
+        code: 'digest-update-not-stageable',
+      });
+
+      expect(stageComposeEnvTagUpdate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('security gate', () => {
+    const gateConfiguration = {
+      enabled: true,
+      gate: { mode: 'on' },
+      sbom: { enabled: false },
+      signature: { verify: false },
+      availabilityPolicy: 'block',
+    };
+    const blockedScan = {
+      scanner: 'trivy',
+      image: 'ghcr.io/icoretech/codex-pooler:1.1.0',
+      scannedAt: '2026-12-14T00:00:00.000Z',
+      status: 'blocked',
+      blockSeverities: ['CRITICAL', 'HIGH'],
+      blockingCount: 2,
+      summary: { unknown: 0, low: 0, medium: 0, high: 1, critical: 1 },
+      vulnerabilities: [],
+    };
+
+    afterEach(() => {
+      vi.mocked(getSecurityConfiguration).mockReturnValue({ enabled: false } as never);
+      vi.mocked(scanImageForVulnerabilities).mockReset();
+    });
+
+    test('verifies the signature and scans the candidate image before staging, without a pull', async () => {
+      const signatureSpy = vi.spyOn(trigger, 'verifySignaturePreUpdate').mockResolvedValue();
+      const scanSpy = vi
+        .spyOn(trigger, 'scanAndGatePostPull')
+        .mockImplementation(async (_context, _container, _log, options) => {
+          options.setPhase('scanning');
+          options.setPhase('sbom-generating');
+        });
+
+      await trigger.processComposeFile(COMPOSE_FILE, [appContainer], undefined, {
+        operationId: 'op-1',
+      });
+
+      const newImage = 'ghcr.io/icoretech/codex-pooler:1.1.0';
+      expect(signatureSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ newImage }),
+        appContainer,
+        expect.anything(),
+      );
+      expect(scanSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ newImage }),
+        appContainer,
+        expect.anything(),
+        expect.objectContaining({ setPhase: expect.any(Function) }),
+      );
+      expect(updateOperationStore.updateOperation).toHaveBeenCalledWith('op-1', {
+        phase: 'scanning',
+      });
+      expect(updateOperationStore.updateOperation).toHaveBeenCalledWith('op-1', {
+        phase: 'sbom-generating',
+      });
+      expect(signatureSpy.mock.invocationCallOrder[0]).toBeLessThan(
+        scanSpy.mock.invocationCallOrder[0],
+      );
+      expect(scanSpy.mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(stageComposeEnvTagUpdate).mock.invocationCallOrder[0],
+      );
+      expect(mockDockerApi.pull).not.toHaveBeenCalled();
+    });
+
+    test('does not touch the operation phase when the call carries no operation id', async () => {
+      vi.spyOn(trigger, 'verifySignaturePreUpdate').mockResolvedValue();
+      vi.spyOn(trigger, 'scanAndGatePostPull').mockImplementation(
+        async (_context, _container, _log, options) => options.setPhase('scanning'),
+      );
+
+      await trigger.processComposeFile(COMPOSE_FILE, [appContainer]);
+
+      expect(updateOperationStore.updateOperation).not.toHaveBeenCalled();
+    });
+
+    test('refuses to stage a candidate the scan blocks, with the pull path reason and audit', async () => {
+      vi.mocked(getSecurityConfiguration).mockReturnValue(gateConfiguration as never);
+      vi.mocked(scanImageForVulnerabilities).mockResolvedValue(blockedScan as never);
+
+      await expect(
+        trigger.processComposeFile(COMPOSE_FILE, [appContainer], undefined, {
+          operationId: 'op-1',
+        }),
+      ).rejects.toMatchObject({
+        code: 'security-scan-blocked',
+        message: expect.stringContaining('Security scan blocked update (2 vulnerabilities'),
+      });
+
+      expect(scanImageForVulnerabilities).toHaveBeenCalledWith(
+        expect.objectContaining({ image: 'ghcr.io/icoretech/codex-pooler:1.1.0' }),
+      );
+      expect(stageComposeEnvTagUpdate).not.toHaveBeenCalled();
+      expect(trigger.recordAudit).toHaveBeenCalledTimes(1);
+      expect(trigger.recordAudit).toHaveBeenCalledWith(
+        'security-scan-blocked',
+        appContainer,
+        'error',
+        expect.stringContaining('Security scan blocked update'),
+      );
+      expect(trigger.recordAudit).not.toHaveBeenCalledWith(
+        'update-staged',
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+      );
+      expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith('op-1', {
+        status: 'failed',
+        phase: 'failed',
+        lastError: expect.stringContaining('Security scan blocked update'),
+      });
+    });
+
+    test('a failed signature check refuses staging and fails the operation', async () => {
+      vi.spyOn(trigger, 'verifySignaturePreUpdate').mockRejectedValue(
+        new TriggerPipelineError('security-signature-failed', 'signature check failed'),
+      );
+      const scanSpy = vi.spyOn(trigger, 'scanAndGatePostPull');
+
+      await expect(trigger.trigger(appContainer, { operationId: 'op-1' })).rejects.toMatchObject({
+        code: 'security-signature-failed',
+      });
+
+      expect(scanSpy).not.toHaveBeenCalled();
+      expect(stageComposeEnvTagUpdate).not.toHaveBeenCalled();
+      expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith('op-1', {
+        status: 'failed',
+        phase: 'failed',
+        lastError: 'signature check failed',
+      });
+    });
+
+    test('a refusal without an operation id is still thrown and nothing is staged', async () => {
+      vi.spyOn(trigger, 'verifySignaturePreUpdate').mockRejectedValue(
+        new TriggerPipelineError('security-scan-failed', 'scanner down'),
+      );
+
+      await expect(trigger.processComposeFile(COMPOSE_FILE, [appContainer])).rejects.toMatchObject({
+        code: 'security-scan-failed',
+      });
+
+      expect(stageComposeEnvTagUpdate).not.toHaveBeenCalled();
+      expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+    });
+
+    test('the gate is off when security is not configured, and staging proceeds', async () => {
+      await trigger.processComposeFile(COMPOSE_FILE, [appContainer]);
+
+      expect(scanImageForVulnerabilities).not.toHaveBeenCalled();
+      expect(stageComposeEnvTagUpdate).toHaveBeenCalledTimes(1);
     });
   });
 

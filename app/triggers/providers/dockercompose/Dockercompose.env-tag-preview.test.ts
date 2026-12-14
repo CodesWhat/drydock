@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { watch } from 'node:fs';
 import fs from 'node:fs/promises';
 import { getState } from '../../../registry/index.js';
@@ -190,11 +191,40 @@ describe('Dockercompose env-file tag preview (S1, read-only)', () => {
           nextValue: '1.1.0',
           services: ['app', 'migrate'],
           summary: 'CODEX_POOLER_IMAGE_TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+          fingerprint: createHash('sha256')
+            .update('CODEX_POOLER_IMAGE_TAG=1.0.0\nOTHER=1\n')
+            .digest('hex'),
         },
       },
     });
     expect(fs.writeFile).not.toHaveBeenCalled();
     expect(fs.rename).not.toHaveBeenCalled();
+  });
+
+  test('refuses a digest-only update in the preview, before resolving the env file', async () => {
+    stubBasePreview('ghcr.io/icoretech/codex-pooler:1.0.0');
+    stubCompose({ app: { image: TAG_IMAGE } });
+    stubEnvFile({ '/stack/.env': 'CODEX_POOLER_IMAGE_TAG=1.0.0\n' });
+    const resolveSpy = vi.spyOn(trigger, 'resolveComposeEnvFilePath');
+    trigger.configuration.envfile = '.env';
+    const digestContainer = makeContainer({
+      name: 'app',
+      imageName: 'ghcr.io/icoretech/codex-pooler',
+      tagValue: '1.0.0',
+      updateKind: 'digest',
+      remoteValue: 'sha256:abc',
+      labels: { 'com.docker.compose.service': 'app' },
+    });
+
+    const result = await trigger.preview(digestContainer);
+
+    expect(result.compose.envTag).toMatchObject({
+      ok: false,
+      code: 'digest-update-not-stageable',
+      reason: expect.stringContaining('digest-only'),
+    });
+    expect(result.compose.mutation.willWrite).toBe(false);
+    expect(resolveSpy).not.toHaveBeenCalled();
   });
 
   test('an absolute env file path inside the stack is used as configured, and dry-run is reported', async () => {

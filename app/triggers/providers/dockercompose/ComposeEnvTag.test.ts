@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import {
   type ComposeEnvTagInput,
@@ -6,6 +7,7 @@ import {
   defaultComposeEnvFileIo,
   extractImageTag,
   parseComposeEnvEntries,
+  refuseDigestOnlyEnvTagUpdate,
   resolveComposeEnvTagUpdate,
 } from './ComposeEnvTag.js';
 import { getComposeInterpolationVariables } from './ComposeInterpolation.js';
@@ -97,7 +99,21 @@ describe('resolveComposeEnvTagUpdate', () => {
       currentValue: '1.0.0',
       nextValue: '1.1.0',
       services: ['app', 'migrate'],
+      fingerprint: createHash('sha256').update('CODEX_POOLER_IMAGE_TAG=1.0.0\n').digest('hex'),
     });
+  });
+
+  test('fingerprints the exact env file text, so any other change moves it', async () => {
+    const first = await run({}, { [ENV_FILE]: 'CODEX_POOLER_IMAGE_TAG=1.0.0\n' });
+    const same = await run({}, { [ENV_FILE]: 'CODEX_POOLER_IMAGE_TAG=1.0.0\n' });
+    const edited = await run({}, { [ENV_FILE]: 'CODEX_POOLER_IMAGE_TAG=1.0.0\nOTHER=1\n' });
+
+    expect(first).toMatchObject({ ok: true, fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(same).toEqual(first);
+    expect(edited).toMatchObject({ ok: true });
+    expect((edited as { fingerprint: string }).fingerprint).not.toBe(
+      (first as { fingerprint: string }).fingerprint,
+    );
   });
 
   test('checks that the env file is writable through the injected access check', async () => {
@@ -567,6 +583,37 @@ describe('extractImageTag', () => {
     [42, undefined],
   ])('extractImageTag(%j) is %j', (image, expected) => {
     expect(extractImageTag(image)).toBe(expected);
+  });
+});
+
+describe('refuseDigestOnlyEnvTagUpdate', () => {
+  test.each([
+    ['a digest update kind', { updateKind: 'digest', runningTag: '1.0.0', newTag: '1.1.0' }],
+    ['a candidate tag equal to the running tag', { runningTag: 'latest', newTag: 'latest' }],
+  ])('refuses %s and suggests pinning by tag', (_name, input) => {
+    const refusal = refuseDigestOnlyEnvTagUpdate(input);
+
+    expect(refusal).toMatchObject({ ok: false, code: 'digest-update-not-stageable' });
+    expect(refusal?.reason).toMatch(/digest/);
+    expect(refusal?.reason).toMatch(/[Pp]in the image by tag/);
+  });
+
+  test('names the unchanged tag in the reason, or says the same tag when it is unknown', () => {
+    expect(
+      refuseDigestOnlyEnvTagUpdate({ updateKind: 'digest', runningTag: '1.0.0' })?.reason,
+    ).toContain('the tag stays 1.0.0 and');
+    expect(refuseDigestOnlyEnvTagUpdate({ updateKind: 'digest' })?.reason).toContain(
+      'the tag stays the same and',
+    );
+  });
+
+  test.each([
+    ['a tag update', { updateKind: 'tag', runningTag: '1.0.0', newTag: '1.1.0' }],
+    ['no update kind and a moved tag', { runningTag: '1.0.0', newTag: '1.1.0' }],
+    ['no candidate tag, which resolution refuses itself', { runningTag: '1.0.0' }],
+    ['no running tag', { newTag: '1.1.0' }],
+  ])('lets %s through', (_name, input) => {
+    expect(refuseDigestOnlyEnvTagUpdate(input)).toBeUndefined();
   });
 });
 

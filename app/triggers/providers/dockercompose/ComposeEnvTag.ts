@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -26,7 +27,8 @@ export type ComposeEnvTagRefusalCode =
   | 'variable-duplicated'
   | 'env-value-unsupported'
   | 'env-file-not-writable'
-  | 'env-file-drifted';
+  | 'env-file-drifted'
+  | 'digest-update-not-stageable';
 
 /** A refusal raised by the write path, carrying the same stable codes as the preview. */
 export class ComposeEnvTagError extends Error {
@@ -47,6 +49,8 @@ export type ComposeEnvTagResult =
       currentValue: string;
       nextValue: string;
       services: string[];
+      /** sha256 (hex) of the env file text this resolution was worked out from. */
+      fingerprint: string;
     }
   | { ok: false; code: ComposeEnvTagRefusalCode; reason: string };
 
@@ -535,5 +539,32 @@ export async function resolveComposeEnvTagUpdate(
     currentValue,
     nextValue: newTag,
     services: usage.services,
+    fingerprint: createHash('sha256').update(envText).digest('hex'),
+  };
+}
+
+/**
+ * An env file can only move the tag. A digest-only update keeps the tag and
+ * changes the image behind it, so there is no value to write: refuse it rather
+ * than report a change that was never made.
+ */
+export function refuseDigestOnlyEnvTagUpdate(input: {
+  updateKind?: string;
+  runningTag?: string;
+  newTag?: string;
+}): { ok: false; code: 'digest-update-not-stageable'; reason: string } | undefined {
+  const { updateKind, runningTag, newTag } = input;
+  const tagIsUnchanged = newTag !== undefined && newTag === runningTag;
+  if (updateKind !== 'digest' && !tagIsUnchanged) {
+    return undefined;
+  }
+  return {
+    ok: false,
+    code: 'digest-update-not-stageable',
+    reason:
+      `This is a digest-only update: the tag stays ${runningTag ?? 'the same'} and only the image ` +
+      'behind it changed, and an env file tag cannot express that, so nothing was staged. ' +
+      'Pin the image by tag (for example 1.2.3 instead of a moving tag) so updates move the tag, ' +
+      'or pull and recreate the service yourself.',
   };
 }

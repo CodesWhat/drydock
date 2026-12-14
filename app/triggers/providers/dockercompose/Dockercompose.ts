@@ -39,6 +39,7 @@ import {
   ComposeEnvTagError,
   type ComposeEnvTagResult,
   extractImageTag,
+  refuseDigestOnlyEnvTagUpdate,
   resolveComposeEnvTagUpdate,
   resolveContainedComposeEnvFile,
 } from './ComposeEnvTag.js';
@@ -3924,6 +3925,47 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   }
 
   /**
+   * Run the pre-update security gate for a candidate that is staged, not
+   * pulled. It is the same signature check and vulnerability scan the pull path
+   * runs, with the same refusals and audit entries, but against the candidate
+   * image in the registry: the scanners resolve a remote reference, so nothing
+   * has to be pulled first. The scan covers the tag as it resolves now; the pull
+   * at `docker compose up` is Compose's own and is not scanned again by drydock.
+   * A refusal ends the operation as failed, as it does on the pull path.
+   */
+  private async gateComposeEnvTagStage(
+    container,
+    logContainer,
+    runtimeContext?: unknown,
+  ): Promise<void> {
+    const registry = this.resolveRegistryManager(container, logContainer, {
+      allowAnonymousFallback: true,
+    });
+    const newImage = this.getNewImageFullName(registry, container);
+    const auth = await this.getPullAuthForReference(registry, container, newImage, logContainer);
+    const operationId = getRequestedOperationId(container, runtimeContext);
+    try {
+      await this.verifySignaturePreUpdate({ newImage, auth }, container, logContainer);
+      await this.scanAndGatePostPull({ newImage, auth }, container, logContainer, {
+        setPhase: (phase) => {
+          if (operationId) {
+            updateOperationStore.updateOperation(operationId, { phase });
+          }
+        },
+      });
+    } catch (error: unknown) {
+      if (operationId) {
+        updateOperationStore.markOperationTerminal(operationId, {
+          status: 'failed',
+          phase: 'failed',
+          lastError: getErrorMessage(error),
+        });
+      }
+      throw error;
+    }
+  }
+
+  /**
    * Stage each interpolated image tag update in the opt-in env file and stop:
    * nothing is pulled, recreated or restarted, and services that share the
    * variable are left alone until the next `docker compose up`. The outcome is
@@ -3941,6 +3983,15 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     for (const { container, service, update } of mappings) {
       const logContainer = this.log.child({ container: container.name });
       const newTag = extractImageTag(update);
+      const digestRefusal = refuseDigestOnlyEnvTagUpdate({
+        updateKind: container.updateKind?.kind,
+        runningTag: container.image.tag.value,
+        newTag,
+      });
+      if (digestRefusal) {
+        throw new ComposeEnvTagError(digestRefusal.code, digestRefusal.reason);
+      }
+      await this.gateComposeEnvTagStage(container, logContainer, runtimeContext);
       const stageInput = {
         composeDocuments: composeFileChain.map((composeFilePath) =>
           composeByFile.get(composeFilePath),
@@ -4002,7 +4053,16 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     composeFiles: string[],
     service: string,
     newImage: unknown,
+    container: { updateKind?: { kind?: string }; image: { tag: { value?: string } } },
   ): Promise<ComposeEnvTagResult & { summary?: string }> {
+    const digestRefusal = refuseDigestOnlyEnvTagUpdate({
+      updateKind: container.updateKind?.kind,
+      runningTag: container.image.tag.value,
+      newTag: extractImageTag(newImage),
+    });
+    if (digestRefusal) {
+      return digestRefusal;
+    }
     const contained = await this.resolveComposeEnvFilePath(composeFiles);
     if (contained.ok === false) {
       return contained;
@@ -4043,7 +4103,12 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const serviceImage = (compose as ComposeFileWithServices)?.services?.[service]?.image;
     if (envFileConfigured && getComposeImageInterpolationVariables(serviceImage).length > 0) {
       // Read-only: describes the env-file change the update would stage.
-      const envTag = await this.previewComposeEnvTag(composeFiles, service, preview.newImage);
+      const envTag = await this.previewComposeEnvTag(
+        composeFiles,
+        service,
+        preview.newImage,
+        container,
+      );
       return {
         ...preview,
         compose: {

@@ -3080,6 +3080,44 @@ export class AgentClient {
       ...(payload.toVersion !== undefined ? { toVersion: payload.toVersion } : {}),
       ...(payload.container !== undefined ? { container: payload.container as never } : {}),
     });
+    if (payload.status === 'succeeded' && payload.phase === 'staged') {
+      this.auditAgentStagedOperation(payload);
+    }
+  }
+
+  /**
+   * A staged update (the agent wrote the new tag into an env file and replaced
+   * nothing) sends no update-applied event, and the update-staged audit entry
+   * the agent records stays in its own store. Record it here, once, when the
+   * operation reaches its terminal state, so the controller's audit trail shows
+   * the same outcome a local stage does.
+   */
+  private auditAgentStagedOperation(payload: {
+    operationId: string;
+    containerName: string;
+    containerId?: string;
+    fromVersion?: string;
+    toVersion?: string;
+    container?: Record<string, unknown>;
+  }): void {
+    const imageName =
+      toOptionalString(toOptionalRecord(payload.container?.image)?.name) ??
+      this.getStoredContainerForAgentOperation(payload)?.image?.name;
+    try {
+      auditStore.insertAudit({
+        id: '',
+        timestamp: new Date().toISOString(),
+        action: 'update-staged',
+        containerName: payload.containerName,
+        containerImage: imageName,
+        ...(payload.fromVersion !== undefined ? { fromVersion: payload.fromVersion } : {}),
+        ...(payload.toVersion !== undefined ? { toVersion: payload.toVersion } : {}),
+        status: 'info',
+        details: `Staged on agent ${this.name}; run docker compose up there to apply`,
+      });
+    } catch (auditError: unknown) {
+      this.log.warn(`Could not audit staged update: ${getErrorMessage(auditError)}`);
+    }
   }
 
   private maybeMarkAgentOperationSucceededFromAppliedPayload(
