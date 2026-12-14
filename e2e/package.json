@@ -60,7 +60,7 @@
     "@grpc/grpc-js": "1.14.7",
     "moment": "2.31.0",
     "http-cache-semantics": "4.3.0",
-    "argparse": "2.0.1",
+    "argparse": "3.0.4",
     "@azure/msal-node": "7.2.3"
   }
 }
