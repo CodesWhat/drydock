@@ -136,7 +136,8 @@ type NotificationRuleId =
   | 'auth-abuse'
   | 'agent-version-mismatch'
   | 'maturity-cleared'
-  | 'update-pending-approval';
+  | 'update-pending-approval'
+  | 'autoheal-gave-up';
 
 const NOTIFICATION_RULE_IDS = new Set<NotificationRuleId>([
   'update-available',
@@ -154,6 +155,7 @@ const NOTIFICATION_RULE_IDS = new Set<NotificationRuleId>([
   'agent-version-mismatch',
   'maturity-cleared',
   'update-pending-approval',
+  'autoheal-gave-up',
 ]);
 
 /**
@@ -284,6 +286,12 @@ interface UpdatePendingApprovalNotificationEvent {
   toRef?: string;
 }
 
+interface AutohealGaveUpNotificationEvent {
+  kind: 'autoheal-gave-up';
+  attempts: number;
+  lastStatus?: string;
+}
+
 type TriggerNotificationEvent =
   | UpdateAppliedNotificationEvent
   | UpdateFailedNotificationEvent
@@ -295,7 +303,8 @@ type TriggerNotificationEvent =
   | AuthAbuseNotificationEvent
   | AgentVersionMismatchNotificationEvent
   | MaturityGateClearedNotificationEvent
-  | UpdatePendingApprovalNotificationEvent;
+  | UpdatePendingApprovalNotificationEvent
+  | AutohealGaveUpNotificationEvent;
 
 type TriggerContainer = Container & {
   notificationEvent?: TriggerNotificationEvent;
@@ -501,6 +510,8 @@ const MATURITY_GATE_CLEARED_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpre
 const MATURITY_GATE_CLEARED_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')}${buildLiteralTemplateExpression('container.notificationWatcherSuffix')} can now be updated to ${buildLiteralTemplateExpression('container.result.tag ? container.result.tag : container.result.digest')}: the maturity period has passed${buildLiteralTemplateExpression('event.minAgeDays ? " (" + event.minAgeDays + " day minimum)" : ""')}${buildLiteralTemplateExpression(SECURITY_FAST_LANE_SIMPLE_BODY_EXPRESSION)}`;
 const UPDATE_PENDING_APPROVAL_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Update awaiting approval for container ${buildLiteralTemplateExpression('container.name')}${buildLiteralTemplateExpression('container.notificationWatcherSuffix')}`;
 const UPDATE_PENDING_APPROVAL_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')}${buildLiteralTemplateExpression('container.notificationWatcherSuffix')} has an update awaiting approval${buildLiteralTemplateExpression('event.fromRef && event.toRef ? ": " + event.fromRef + " to " + event.toRef : ""')}${buildLiteralTemplateExpression('event.approvalUrl ? "\\n" + event.approvalUrl : ""')}`;
+const AUTOHEAL_GAVE_UP_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Auto-heal gave up on ${buildLiteralTemplateExpression('container.name')}`;
+const AUTOHEAL_GAVE_UP_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}${buildLiteralTemplateExpression('container.name')} is still unhealthy after ${buildLiteralTemplateExpression('event.attempts')} restarts`;
 const NOTIFICATION_SIMPLE_TITLE_TEMPLATES: Partial<
   Record<TriggerNotificationEvent['kind'], string>
 > = {
@@ -518,6 +529,7 @@ const NOTIFICATION_SIMPLE_TITLE_TEMPLATES: Partial<
   'agent-version-mismatch': AGENT_VERSION_MISMATCH_SIMPLE_TITLE_TEMPLATE,
   'maturity-cleared': MATURITY_GATE_CLEARED_SIMPLE_TITLE_TEMPLATE,
   'update-pending-approval': UPDATE_PENDING_APPROVAL_SIMPLE_TITLE_TEMPLATE,
+  'autoheal-gave-up': AUTOHEAL_GAVE_UP_SIMPLE_TITLE_TEMPLATE,
 };
 const NOTIFICATION_SIMPLE_BODY_TEMPLATES: Partial<
   Record<TriggerNotificationEvent['kind'], string>
@@ -536,6 +548,7 @@ const NOTIFICATION_SIMPLE_BODY_TEMPLATES: Partial<
   'agent-version-mismatch': AGENT_VERSION_MISMATCH_SIMPLE_BODY_TEMPLATE,
   'maturity-cleared': MATURITY_GATE_CLEARED_SIMPLE_BODY_TEMPLATE,
   'update-pending-approval': UPDATE_PENDING_APPROVAL_SIMPLE_BODY_TEMPLATE,
+  'autoheal-gave-up': AUTOHEAL_GAVE_UP_SIMPLE_BODY_TEMPLATE,
 };
 const NOTIFICATION_BATCH_TITLE_TEMPLATES: Partial<
   Record<TriggerNotificationEvent['kind'], string>
@@ -544,6 +557,7 @@ const NOTIFICATION_BATCH_TITLE_TEMPLATES: Partial<
   'update-failed': `${buildLiteralTemplateExpression('containers.length')} updates failed`,
   'security-alert': `${buildLiteralTemplateExpression('containers.length')} security alerts`,
   'container-unhealthy': `${buildLiteralTemplateExpression('containers.length')} containers became unhealthy`,
+  'autoheal-gave-up': `Auto-heal gave up on ${buildLiteralTemplateExpression('containers.length')} containers`,
   'container-stopped': `${buildLiteralTemplateExpression('containers.length')} containers stopped`,
   'container-exited': `${buildLiteralTemplateExpression('containers.length')} containers exited unexpectedly`,
   'container-oom-killed': `${buildLiteralTemplateExpression('containers.length')} containers were OOM killed`,
@@ -837,6 +851,16 @@ function getUpdatePendingApprovalNotificationEvent(
   };
 }
 
+function getAutohealGaveUpNotificationEvent(
+  notificationEvent: unknown,
+): AutohealGaveUpNotificationEvent {
+  return {
+    kind: 'autoheal-gave-up',
+    attempts: getFiniteNumber(notificationEvent, 'attempts') ?? 0,
+    lastStatus: getNonEmptyString(notificationEvent, 'lastStatus'),
+  };
+}
+
 function getAgentNotificationEvent(
   kind: unknown,
   notificationEvent: unknown,
@@ -910,6 +934,10 @@ export function getNotificationEvent(
 
   if (kind === 'update-pending-approval') {
     return getUpdatePendingApprovalNotificationEvent(notificationEvent);
+  }
+
+  if (kind === 'autoheal-gave-up') {
+    return getAutohealGaveUpNotificationEvent(notificationEvent);
   }
 
   return getAgentNotificationEvent(kind, notificationEvent);
@@ -990,6 +1018,7 @@ class Trigger<
   private unregisterContainerStateAlert?: () => void;
   private unregisterAuthAbuse?: () => void;
   private unregisterAgentVersionMismatch?: () => void;
+  private unregisterAutohealGaveUp?: () => void;
   private unregisterMaturityGateCleared?: () => void;
   private unregisterApprovalPendingNotification?: () => void;
   private unregisterContainerUpdateAppliedForResolution?: () => void;
@@ -1318,6 +1347,13 @@ class Trigger<
     );
     this.warnIfDigestRoutingIsSuppressed(dispatchDecision);
     return dispatchDecision;
+  }
+
+  private findContainerById(containerId: string): Container | undefined {
+    const container = storeContainer
+      .getContainersRaw()
+      .find((candidate) => candidate.id === containerId);
+    return container ? storeContainer.cloneContainer(container) : undefined;
   }
 
   private findContainerByBusinessId(containerName: string): Container | undefined {
@@ -1962,6 +1998,30 @@ class Trigger<
       allowAllWhenNoTriggers: true,
       defaultWhenRuleMissing: true,
       skipThreshold: true,
+    });
+  }
+
+  /**
+   * Auto-heal gave up on a container. The executor emits this once per episode, so there is
+   * no dedup here. The payload carries no container snapshot, so look it up by id first.
+   */
+  async handleAutohealGaveUpEvent(payload: event.AutohealGaveUpEventPayload) {
+    const container =
+      this.findContainerById(payload.containerId) ||
+      this.findContainerByBusinessId(payload.containerName);
+    const notificationContainer = container
+      ? withNotificationEvent(container, {
+          kind: 'autoheal-gave-up',
+          attempts: payload.attempts,
+          lastStatus: payload.lastStatus,
+        })
+      : undefined;
+
+    await this.dispatchContainerForEvent('autoheal-gave-up', notificationContainer, {
+      allowAllWhenNoTriggers: true,
+      defaultWhenRuleMissing: true,
+      skipThreshold: true,
+      notificationTriggersOnly: true,
     });
   }
 
@@ -4110,6 +4170,14 @@ class Trigger<
       },
     );
 
+    this.unregisterAutohealGaveUp = event.registerAutohealGaveUp(
+      async (payload) => this.handleAutohealGaveUpEvent(payload),
+      {
+        id: this.getId(),
+        order: this.configuration.order,
+      },
+    );
+
     if (this.configuration.resolvenotifications) {
       this.log.info('Registering for notification resolution');
       this.unregisterContainerUpdateAppliedForResolution = event.registerContainerUpdateApplied(
@@ -4165,6 +4233,9 @@ class Trigger<
 
     this.unregisterAgentVersionMismatch?.();
     this.unregisterAgentVersionMismatch = undefined;
+
+    this.unregisterAutohealGaveUp?.();
+    this.unregisterAutohealGaveUp = undefined;
 
     this.unregisterMaturityGateCleared?.();
     this.unregisterMaturityGateCleared = undefined;
@@ -4855,7 +4926,9 @@ class Trigger<
                                     fromRef: '1.0.0',
                                     toRef: '1.1.0',
                                   }
-                                : { kind: ruleId };
+                                : ruleId === 'autoheal-gave-up'
+                                  ? { kind: ruleId, attempts: 3, lastStatus: 'unhealthy' }
+                                  : { kind: ruleId };
 
     return {
       id: 'drydock-preview',

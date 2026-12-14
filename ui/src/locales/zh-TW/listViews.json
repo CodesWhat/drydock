@@ -221,6 +221,10 @@
       "update-pending-approval": {
         "name": "更新待審批",
         "description": "當手動模式的更新進入審批佇列時"
+      },
+      "autoheal-gave-up": {
+        "name": "自動修復已放棄",
+        "description": "當自動修復不再重啟仍不健康的容器時"
       }
     },
     "columns": {

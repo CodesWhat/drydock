@@ -221,6 +221,10 @@
       "update-pending-approval": {
         "name": "Aktualizacja oczekuje na zatwierdzenie",
         "description": "Gdy aktualizacja w trybie ręcznym trafia do kolejki zatwierdzeń"
+      },
+      "autoheal-gave-up": {
+        "name": "Automatyczna naprawa przerwana",
+        "description": "Gdy automatyczna naprawa przestaje restartować kontener, który nadal jest niezdrowy"
       }
     },
     "columns": {

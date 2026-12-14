@@ -2283,6 +2283,34 @@ test('container unhealthy uses dedicated simple templates with and without previ
   expect(trigger.renderSimpleBody(base)).toBe('Container web has entered the unhealthy state');
 });
 
+test('getNotificationEvent preserves auto-heal gave-up metadata and defaults bad values', () => {
+  expect(
+    getNotificationEvent({
+      notificationEvent: { kind: 'autoheal-gave-up', attempts: 3, lastStatus: 'unhealthy' },
+    } as any),
+  ).toEqual({ kind: 'autoheal-gave-up', attempts: 3, lastStatus: 'unhealthy' });
+  expect(
+    getNotificationEvent({
+      notificationEvent: { kind: 'autoheal-gave-up', attempts: Number.NaN, lastStatus: '' },
+    } as any),
+  ).toEqual({ kind: 'autoheal-gave-up', attempts: 0, lastStatus: undefined });
+});
+
+test('auto-heal gave up uses dedicated simple and batch templates', () => {
+  trigger.configuration.simpletitle = 'custom title';
+  trigger.configuration.simplebody = 'custom body';
+  const gaveUp = {
+    name: 'web',
+    watcher: 'local',
+    notificationEvent: { kind: 'autoheal-gave-up', attempts: 3, lastStatus: 'unhealthy' },
+  };
+  expect(trigger.renderSimpleTitle(gaveUp)).toBe('Auto-heal gave up on web');
+  expect(trigger.renderSimpleBody(gaveUp)).toBe('web is still unhealthy after 3 restarts');
+  expect(trigger.renderBatchTitle([gaveUp, { ...gaveUp, name: 'api' }])).toBe(
+    'Auto-heal gave up on 2 containers',
+  );
+});
+
 test('container unhealthy batch title uses its dedicated template', () => {
   expect(
     trigger.renderBatchTitle([
@@ -3142,6 +3170,7 @@ test('previewNotificationTemplates supports every notification rule and rejects 
     'agent-version-mismatch',
     'maturity-cleared',
     'update-pending-approval',
+    'autoheal-gave-up',
   ];
 
   for (const ruleId of ruleIds) {
@@ -6800,6 +6829,101 @@ test('component lifecycle registers and unregisters container health transition 
   await trigger.init();
   await callback({ containerName: 'web', health: 'unhealthy' });
   expect(handler).toHaveBeenCalledWith({ containerName: 'web', health: 'unhealthy' });
+
+  await trigger.deregisterComponent();
+  expect(unregister).toHaveBeenCalledTimes(1);
+});
+
+describe('handleAutohealGaveUpEvent', () => {
+  const gaveUpContainer = {
+    id: 'heal-1',
+    watcher: 'local',
+    name: 'web',
+    labels: {},
+    updateAvailable: false,
+    updateKind: { kind: 'unknown' },
+  };
+  const payload = {
+    containerId: 'heal-1',
+    containerName: 'web',
+    watcher: 'local',
+    attempts: 3,
+    lastStatus: 'unhealthy' as const,
+    timestamp: '2026-12-14T00:00:00.000Z',
+  };
+
+  test('dispatches by container id, bypasses the threshold and reaches notification triggers only', async () => {
+    trigger.configuration.threshold = 'major';
+    storeContainer.getContainers.mockReturnValue([
+      { ...gaveUpContainer, id: 'other', name: 'other' },
+      gaveUpContainer,
+    ]);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+    await trigger.handleAutohealGaveUpEvent(payload);
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect((provider.mock.calls[0][0] as any).notificationEvent).toEqual({
+      kind: 'autoheal-gave-up',
+      attempts: 3,
+      lastStatus: 'unhealthy',
+    });
+    expect((provider.mock.calls[0][0] as any).id).toBe('heal-1');
+    expect(notificationStore.isTriggerEnabledForRule).toHaveBeenCalledWith(
+      'autoheal-gave-up',
+      trigger.getId(),
+      expect.objectContaining({ allowAllWhenNoTriggers: true, defaultWhenRuleMissing: true }),
+    );
+  });
+
+  test('falls back to the container name when the id is no longer stored', async () => {
+    storeContainer.getContainers.mockReturnValue([{ ...gaveUpContainer, id: 'renamed' }]);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+    await trigger.handleAutohealGaveUpEvent({ ...payload, containerName: 'local_web' });
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect((provider.mock.calls[0][0] as any).id).toBe('renamed');
+  });
+
+  test('does not dispatch for a missing container', async () => {
+    storeContainer.getContainers.mockReturnValue([]);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+    await trigger.handleAutohealGaveUpEvent(payload);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  test('does not dispatch when the rule is disabled', async () => {
+    storeContainer.getContainers.mockReturnValue([gaveUpContainer]);
+    notificationStore.getTriggerDispatchDecisionForRule.mockReturnValue({
+      enabled: false,
+      reason: 'rule-disabled',
+    } as any);
+    notificationStore.isTriggerEnabledForRule.mockReturnValue(false);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+    await trigger.handleAutohealGaveUpEvent(payload);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  test('an action trigger never runs for a give-up', async () => {
+    trigger.type = 'command';
+    storeContainer.getContainers.mockReturnValue([gaveUpContainer]);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+    await trigger.handleAutohealGaveUpEvent(payload);
+    expect(provider).not.toHaveBeenCalled();
+  });
+});
+
+test('component lifecycle registers and unregisters auto-heal gave-up handling', async () => {
+  const unregister = vi.fn();
+  let callback: any;
+  vi.spyOn(event, 'registerAutohealGaveUp').mockImplementation((handler) => {
+    callback = handler;
+    return unregister;
+  });
+  const handler = vi.spyOn(trigger, 'handleAutohealGaveUpEvent').mockResolvedValue(undefined);
+  trigger.configuration.auto = true;
+  trigger.configuration.mode = 'simple';
+
+  await trigger.init();
+  await callback({ containerId: 'c1' });
+  expect(handler).toHaveBeenCalledWith({ containerId: 'c1' });
 
   await trigger.deregisterComponent();
   expect(unregister).toHaveBeenCalledTimes(1);

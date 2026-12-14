@@ -221,6 +221,10 @@
       "update-pending-approval": {
         "name": "Actualización pendiente de aprobación",
         "description": "Cuando una actualización en modo manual entra en la cola de aprobación"
+      },
+      "autoheal-gave-up": {
+        "name": "Autorreparación abandonada",
+        "description": "Cuando la autorreparación deja de reiniciar un contenedor que sigue en mal estado"
       }
     },
     "columns": {

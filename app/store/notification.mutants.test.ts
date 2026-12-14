@@ -104,6 +104,13 @@ const EXPECTED_DEFAULTS: [string, string, boolean, boolean, string][] = [
     false,
     'When a manual-mode update enters the approval queue',
   ],
+  [
+    'autoheal-gave-up',
+    'Auto-heal Gave Up',
+    true,
+    false,
+    'When auto-heal stops restarting a container that is still unhealthy',
+  ],
 ];
 
 describe('default rule catalog', () => {

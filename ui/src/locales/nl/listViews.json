@@ -221,6 +221,10 @@
       "update-pending-approval": {
         "name": "Update wacht op goedkeuring",
         "description": "Wanneer een update in handmatige modus de goedkeuringswachtrij binnenkomt"
+      },
+      "autoheal-gave-up": {
+        "name": "Automatisch herstel opgegeven",
+        "description": "Wanneer automatisch herstel stopt met het herstarten van een container die nog steeds ongezond is"
       }
     },
     "columns": {

@@ -221,6 +221,10 @@
       "update-pending-approval": {
         "name": "Atualização pendente de aprovação",
         "description": "Quando uma atualização no modo manual entra na fila de aprovação"
+      },
+      "autoheal-gave-up": {
+        "name": "Autocorreção desistiu",
+        "description": "Quando a autocorreção para de reiniciar um contêiner que continua não saudável"
       }
     },
     "columns": {

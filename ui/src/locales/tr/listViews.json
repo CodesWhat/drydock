@@ -221,6 +221,10 @@
       "update-pending-approval": {
         "name": "Güncelleme onay bekliyor",
         "description": "Manuel modda bir güncelleme onay kuyruğuna girdiğinde"
+      },
+      "autoheal-gave-up": {
+        "name": "Otomatik onarım vazgeçti",
+        "description": "Otomatik onarım hâlâ sağlıksız olan bir kapsayıcıyı yeniden başlatmayı bıraktığında"
       }
     },
     "columns": {

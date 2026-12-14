@@ -221,6 +221,10 @@
       "update-pending-approval": {
         "name": "Mise à jour en attente d'approbation",
         "description": "Quand une mise à jour en mode manuel entre dans la file d'approbation"
+      },
+      "autoheal-gave-up": {
+        "name": "Auto-réparation abandonnée",
+        "description": "Quand l'auto-réparation cesse de redémarrer un conteneur toujours défaillant"
       }
     },
     "columns": {

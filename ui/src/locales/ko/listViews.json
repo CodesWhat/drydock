@@ -221,6 +221,10 @@
       "update-pending-approval": {
         "name": "업데이트 승인 대기 중",
         "description": "수동 모드 업데이트가 승인 대기열에 들어갈 때"
+      },
+      "autoheal-gave-up": {
+        "name": "자동 복구 포기",
+        "description": "자동 복구가 여전히 비정상인 컨테이너의 재시작을 중단할 때"
       }
     },
     "columns": {

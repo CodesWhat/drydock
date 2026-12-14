@@ -221,6 +221,10 @@
       "update-pending-approval": {
         "name": "更新が承認待ち",
         "description": "手動モードの更新が承認キューに入ったとき"
+      },
+      "autoheal-gave-up": {
+        "name": "自動修復を断念",
+        "description": "自動修復が、まだ異常なコンテナの再起動を打ち切ったとき"
       }
     },
     "columns": {

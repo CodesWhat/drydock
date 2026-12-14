@@ -221,6 +221,10 @@
       "update-pending-approval": {
         "name": "Aggiornamento in attesa di approvazione",
         "description": "Quando un aggiornamento in modalità manuale entra nella coda di approvazione"
+      },
+      "autoheal-gave-up": {
+        "name": "Auto-riparazione abbandonata",
+        "description": "Quando l'auto-riparazione smette di riavviare un container ancora non integro"
       }
     },
     "columns": {

@@ -221,6 +221,10 @@
       "update-pending-approval": {
         "name": "Update Pending Approval",
         "description": "When a manual-mode update enters the approval queue"
+      },
+      "autoheal-gave-up": {
+        "name": "Auto-heal Gave Up",
+        "description": "When auto-heal stops restarting a container that is still unhealthy"
       }
     },
     "columns": {

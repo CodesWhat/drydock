@@ -221,6 +221,10 @@
       "update-pending-approval": {
         "name": "Update wartet auf Genehmigung",
         "description": "Wenn ein Update im manuellen Modus in die Genehmigungswarteschlange aufgenommen wird"
+      },
+      "autoheal-gave-up": {
+        "name": "Auto-Heal aufgegeben",
+        "description": "Wenn Auto-Heal einen weiterhin fehlerhaften Container nicht mehr neu startet"
       }
     },
     "columns": {

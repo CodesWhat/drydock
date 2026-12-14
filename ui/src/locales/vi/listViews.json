@@ -221,6 +221,10 @@
       "update-pending-approval": {
         "name": "Cập nhật đang chờ phê duyệt",
         "description": "Khi một bản cập nhật ở chế độ thủ công vào hàng đợi phê duyệt"
+      },
+      "autoheal-gave-up": {
+        "name": "Tự phục hồi đã bỏ cuộc",
+        "description": "Khi tính năng tự phục hồi ngừng khởi động lại một container vẫn không khỏe"
       }
     },
     "columns": {
