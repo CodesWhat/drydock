@@ -536,3 +536,117 @@ describe('stored security hash', () => {
     expect(column('two', 'security_state_hash')).toBe(expected);
   });
 });
+
+describe('blank timestamps on an insert that matches a stashed lifecycle entry', () => {
+  const detectedAt = '2026-01-01T00:00:00.000Z';
+
+  function stashWithOnlyUpdateDetectedAt(withResult: boolean) {
+    seedContainer({
+      ...createContainerFixture({
+        id: 'old',
+        name: 'svc',
+        watcher: 'local',
+        ...(withResult ? { result: { tag: '2.0.0' } } : { result: undefined }),
+      }),
+      ...(withResult
+        ? { image: { ...createContainerFixture().image, tag: { value: '1.0.0' } } }
+        : {}),
+      updateDetectedAt: detectedAt,
+    });
+    container.deleteContainer('old', { replacementExpected: true });
+    expect(container._getUpdateLifecycleCacheForTests().size).toBe(1);
+  }
+
+  const replacement = (overrides: Record<string, unknown>) => ({
+    ...withUpdate({ id: 'new', name: 'svc', watcher: 'local' }),
+    ...overrides,
+  });
+
+  test('a blank firstSeenAt stays blank, and is rejected, when the stash recorded none', () => {
+    stashWithOnlyUpdateDetectedAt(true);
+
+    expect(() =>
+      container.insertContainer(replacement({ updateDetectedAt: '', firstSeenAt: '' })),
+    ).toThrow('"firstSeenAt"');
+  });
+
+  test('a blank maturityGatePendingSince stays blank, and is rejected, when the stash recorded none', () => {
+    stashWithOnlyUpdateDetectedAt(true);
+
+    expect(() =>
+      container.insertContainer(
+        replacement({ updateDetectedAt: '', maturityGatePendingSince: '' }),
+      ),
+    ).toThrow('"maturityGatePendingSince"');
+  });
+
+  test('a record with no raw update takes nothing from the stash, so a blank timestamp is rejected', () => {
+    stashWithOnlyUpdateDetectedAt(false);
+
+    expect(() =>
+      container.insertContainer(
+        createContainerFixture({
+          id: 'new',
+          name: 'svc',
+          watcher: 'local',
+          result: undefined,
+          updateDetectedAt: '',
+        }),
+      ),
+    ).toThrow('"updateDetectedAt"');
+  });
+});
+
+describe('the security state cache on an insert with an empty agent', () => {
+  test('an empty agent is not agent-owned, so the cached security state still lands on the record', () => {
+    const security = {
+      scan: {
+        scanner: 'trivy',
+        image: 'registry/image:1.2.3',
+        scannedAt: NOW.toISOString(),
+        status: 'passed',
+        blockSeverities: [],
+        blockingCount: 0,
+        summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 0 },
+        vulnerabilities: [],
+      },
+    };
+    container.cacheSecurityState('local', 'svc', security);
+    try {
+      const incoming = createContainerFixture({
+        id: 'new',
+        name: 'svc',
+        watcher: 'local',
+        agent: '',
+      });
+
+      // The schema rejects an empty agent, but only after the cache has been read.
+      expect(() => container.insertContainer(incoming)).toThrow('"agent"');
+
+      expect(incoming.security).toEqual(security);
+      expect(container.getCachedSecurityState('local', 'svc')).toEqual(security);
+    } finally {
+      container.clearAllCachedSecurityState();
+    }
+  });
+
+  test('an agent-owned record never reads the cached security state', () => {
+    const security = { scan: { scanner: 'trivy' } };
+    container.cacheSecurityState('local', 'svc', security);
+    try {
+      const incoming = createContainerFixture({
+        id: 'new',
+        name: 'svc',
+        watcher: 'local',
+        agent: 'edge',
+      });
+
+      container.insertContainer(incoming);
+
+      expect(incoming.security).not.toEqual(security);
+      expect(container.getCachedSecurityState('local', 'svc')).toEqual(security);
+    } finally {
+      container.clearAllCachedSecurityState();
+    }
+  });
+});
