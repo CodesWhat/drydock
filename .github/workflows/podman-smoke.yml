@@ -101,6 +101,7 @@ jobs:
           archive="${work}/podman-linux-amd64.tar.gz"
           mkdir -p "${work}"
           curl --fail --silent --show-error --location --retry 5 \
+            --connect-timeout 10 --max-time 120 --retry-max-time 180 \
             --output "${archive}" \
             "https://github.com/mgoltzsche/podman-static/releases/download/${PODMAN_STATIC_VERSION}/podman-linux-amd64.tar.gz"
           echo "${PODMAN_STATIC_SHA256}  ${archive}" | sha256sum --check --strict -
