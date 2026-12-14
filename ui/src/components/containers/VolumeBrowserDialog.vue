@@ -16,6 +16,7 @@ import { errorMessage } from '../../utils/error';
 import AppButton from '../AppButton.vue';
 import AppIcon from '../AppIcon.vue';
 import AppIconButton from '../AppIconButton.vue';
+import DataTable, { type DataTableColumn } from '../DataTable.vue';
 
 const props = defineProps<{
   volume: string;
@@ -53,6 +54,40 @@ const breadcrumbs = computed(() => {
     path: `/${segments.slice(0, index + 1).join('/')}`,
   }));
 });
+
+const columns = computed<DataTableColumn[]>(() => [
+  {
+    key: 'name',
+    label: t('containerComponents.volumeBrowser.columnName'),
+    align: 'text-left',
+    size: 260,
+    minSize: 140,
+    flex: 1,
+  },
+  {
+    key: 'type',
+    label: t('containerComponents.volumeBrowser.columnType'),
+    align: 'text-left',
+    size: 90,
+  },
+  {
+    key: 'size',
+    label: t('containerComponents.volumeBrowser.columnSize'),
+    align: 'text-right',
+    size: 90,
+  },
+  {
+    key: 'mtime',
+    label: t('containerComponents.volumeBrowser.columnModified'),
+    align: 'text-left',
+    size: 170,
+  },
+]);
+
+/** Rows are informational; selecting one does nothing. */
+function isStaticTableRow() {
+  return false;
+}
 
 const TYPE_LABEL_KEYS: Record<VolumeEntry['type'], string> = {
   file: 'containerComponents.volumeBrowser.typeFile',
@@ -379,61 +414,62 @@ onMounted(() => load('/'));
               data-test="volume-empty">
               {{ t('containerComponents.volumeBrowser.empty') }}
             </p>
-            <table v-else class="w-full text-xs" data-test="volume-entries">
-              <thead>
-                <tr class="dd-text-label dd-text-muted text-left">
-                  <th class="pb-2 pr-3 font-semibold">{{ t('containerComponents.volumeBrowser.columnName') }}</th>
-                  <th class="pb-2 pr-3 font-semibold">{{ t('containerComponents.volumeBrowser.columnType') }}</th>
-                  <th class="pb-2 pr-3 font-semibold text-right">{{ t('containerComponents.volumeBrowser.columnSize') }}</th>
-                  <th class="pb-2 pr-3 font-semibold">{{ t('containerComponents.volumeBrowser.columnModified') }}</th>
-                  <th class="pb-2 w-8" />
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="entry in listing.entries"
-                  :key="entry.name"
-                  class="dd-text"
-                  data-test="volume-entry">
-                  <td class="py-1 pr-3 font-mono">
-                    <button
-                      v-if="entry.type === 'dir'"
-                      type="button"
-                      class="inline-flex items-center gap-1.5 cursor-pointer hover:underline text-left"
-                      data-test="volume-open-dir"
-                      @click="load(childPath(entry.name))">
-                      <AppIcon :name="iconFor(entry)" :size="10" class="dd-text-muted" />
-                      <span class="break-all">{{ entry.name }}</span>
-                    </button>
-                    <span
-                      v-else
-                      class="inline-flex items-center gap-1.5"
-                      :class="{ 'dd-text-muted': entry.type !== 'file' }"
-                      :title="entry.type === 'symlink' ? symlinkTooltip(entry) : undefined"
-                      :data-test="entry.type === 'symlink' ? 'volume-symlink' : 'volume-file'">
-                      <AppIcon :name="iconFor(entry)" :size="10" class="dd-text-muted" />
-                      <span class="break-all">{{ entry.name }}</span>
-                      <span v-if="isUnreadable(entry)" class="dd-text-warning" data-test="volume-unreadable">
-                        {{ t('containerComponents.volumeBrowser.unreadable') }}
-                      </span>
-                    </span>
-                  </td>
-                  <td class="py-1 pr-3 dd-text-secondary">{{ typeLabel(entry) }}</td>
-                  <td class="py-1 pr-3 text-right tabular-nums dd-text-secondary">{{ sizeLabel(entry) }}</td>
-                  <td class="py-1 pr-3 dd-text-secondary whitespace-nowrap">{{ modifiedLabel(entry) }}</td>
-                  <td class="py-1 text-right">
-                    <AppIconButton
-                      v-if="entry.type === 'file' || entry.type === 'dir'"
-                      icon="cloud-download"
-                      size="sm"
-                      data-test="volume-download"
-                      :href="downloadUrl(entry)"
-                      :tooltip="downloadTooltip(entry)"
-                      :aria-label="downloadTooltip(entry)" />
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <DataTable
+              v-else
+              :columns="columns"
+              :rows="listing.entries"
+              row-key="name"
+              storage-key="volume-browser"
+              :row-interactive="isStaticTableRow"
+              show-actions
+              actions-width="56px"
+              fixed-layout
+              data-test="volume-entries">
+              <template #cell-name="{ row }">
+                <AppButton
+                  v-if="row.type === 'dir'"
+                  size="xs"
+                  variant="plain"
+                  weight="none"
+                  class="inline-flex items-center gap-1.5 hover:underline text-left font-mono"
+                  data-test="volume-open-dir"
+                  @click="load(childPath(row.name))">
+                  <AppIcon :name="iconFor(row)" :size="10" class="dd-text-muted" />
+                  <span class="break-all">{{ row.name }}</span>
+                </AppButton>
+                <span
+                  v-else
+                  class="inline-flex items-center gap-1.5 font-mono"
+                  :class="{ 'dd-text-muted': row.type !== 'file' }"
+                  :title="row.type === 'symlink' ? symlinkTooltip(row) : undefined"
+                  :data-test="row.type === 'symlink' ? 'volume-symlink' : 'volume-file'">
+                  <AppIcon :name="iconFor(row)" :size="10" class="dd-text-muted" />
+                  <span class="break-all">{{ row.name }}</span>
+                  <span v-if="isUnreadable(row)" class="dd-text-warning" data-test="volume-unreadable">
+                    {{ t('containerComponents.volumeBrowser.unreadable') }}
+                  </span>
+                </span>
+              </template>
+              <template #cell-type="{ row }">
+                <span class="dd-text-secondary">{{ typeLabel(row) }}</span>
+              </template>
+              <template #cell-size="{ row }">
+                <span class="tabular-nums dd-text-secondary">{{ sizeLabel(row) }}</span>
+              </template>
+              <template #cell-mtime="{ row }">
+                <span class="dd-text-secondary whitespace-nowrap">{{ modifiedLabel(row) }}</span>
+              </template>
+              <template #actions="{ row }">
+                <AppIconButton
+                  v-if="row.type === 'file' || row.type === 'dir'"
+                  icon="cloud-download"
+                  size="sm"
+                  data-test="volume-download"
+                  :href="downloadUrl(row)"
+                  :tooltip="downloadTooltip(row)"
+                  :aria-label="downloadTooltip(row)" />
+              </template>
+            </DataTable>
             <p
               v-if="listing.truncated"
               class="mt-3 text-2xs dd-text-muted"
