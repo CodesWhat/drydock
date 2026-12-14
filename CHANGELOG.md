@@ -33,6 +33,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Changed
 
 - The loopback Docker bridge that Drydock uses for Portwing agents now only forwards the Docker API calls Drydock itself makes, and answers anything else with a 403. It was already limited to loopback and a per-run bearer credential, and Drydock's own traffic is unchanged.
+
 ### Changed
 
 - Digest-only image updates now read as updates in the container list. The update badge is caution-colored instead of grey, and the short digest change (`1111111 → 2222222`) shows inline in the table and card views. The full digests stay in the tooltip ([#1811](https://github.com/CodesWhat/drydock/issues/1811)).
@@ -47,6 +48,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - The rate-limit wait on a cross-origin config blob redirect now ends at the redirect deadline instead of sleeping through it and then spending a token.
 - A Docker Distribution webhook push whose repository name held whitespace or a control character was turned into an image reference with that character in it. The event is now ignored, the same as one with no repository.
 - A Windows compose path could map to the parent of its bind destination. A drive path matched a bind source case-insensitively by string offset, and a character whose lower-case form is longer than the original (such as `İ`) shifted the offset so that the rest of the path began with `..`. Windows paths now match their bind source segment by segment.
+
 ### Changed
 
 - A locally built image scanned in a scanner worker is now uploaded once per scan into a short-lived `dd.scan-input` Docker volume that every Trivy, Grype and Syft worker of that scan mounts read-only, instead of being copied into each worker. Peak disk is one image in the volume plus the scanner cache, however many scanners and SBOM formats run. The volume is removed when the scan ends, and a startup and scheduled pass removes any a crash left behind. A socket proxy in front of the scanner Docker API now also needs `POST /volumes/create`, `GET /volumes`, `GET /containers/json` and `DELETE /volumes/{id}`.
@@ -59,6 +61,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - The security panel shows auto-rollback as on when `DD_ROLLBACK_AUTO` enables it globally. It only read the container's `dd.rollback.*` labels, so a container with no label showed it as off while the monitor still rolled it back. The panel's window and interval now follow `DD_ROLLBACK_WINDOW` and `DD_ROLLBACK_INTERVAL` the same way. The API returns the resolved values as `effectiveRollback` (`auto`, `window`, `interval`).
 - When startup recovery found the original container untouched and still running, the `update-failed` message for a health gate failure said restoring the previous version failed. Nothing needed restoring, so it now carries no rollback note.
+
 ### Changed
 
 - Registry lookups remember each image's config blob metadata by digest, so a poll that sees an unchanged image no longer re-requests the blob or the CDN redirect behind it.
@@ -66,13 +69,16 @@ Historical entry dates retain their original changelog headings; exact publicati
 - The container list and detail now show "Base image update, rebuild needed" for a locally built image whose base image has an update, since pulling can't apply it.
 - The ntfy trigger takes four optional fields: `MARKDOWN`, `TAGS` (comma-separated), and templated `ICON` and `CLICK` URLs. A rendered URL that isn't http(s) is left out with a warning and the notification still sends.
 - Digest updates on a floating tag now carry a semver diff (`patch`, `minor`, `major`) when the running and new image both set `org.opencontainers.image.version`. The diff shows in templates, the API and approvals. Notification thresholds treat these updates as before.
+
 ### Security
 
 - ACR and ECR webhooks can be scoped to one registry instance. Set `DD_REGISTRY_ACR_{REGISTRY_NAME}_LOGINSERVER` or `DD_REGISTRY_ECR_{REGISTRY_NAME}_ACCOUNTID`. Without one, webhooks keep covering every host of the provider and a warning names the option, with the exact ECR account once the component has authorized.
 - The image list behind a `file` watcher can be read and edited through `GET` and `PATCH /api/v1/config/editor/watchers/:name/images`. Edits add, change and remove entries with the watcher's own validation, keep the comments and untouched entries in the file, and are refused with a 409 when the revision is stale or the file is read-only, and with a 400, writing nothing, when an entry is invalid. The watcher re-reads the list as soon as it is saved. Admins can do the same from a `file` watcher's detail panel in the UI: an Images section lists the entries and adds, edits and removes them, shows the server's per-entry errors inline, offers a reload when the list changed underneath, explains why a list is read-only, and warns when the watcher did not reload cleanly.
+
 ### Fixed
 
 - The UI i18n gates now cover every view and component. Static attributes such as `description` and `empty-text`, array elements, and any `t()` or `keypath` key under an unknown namespace fail the check, and every view must translate something.
+
 ### Fixed
 
 - Signing in from a deep link such as `/config?tab=groupPolicies` now returns you to that page with its query string, instead of dropping the tab.
@@ -130,12 +136,15 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Security
 
 - A `dd.registry.lookup.image` (or `dd.registry.lookup.url`) label baked into an image is now ignored. Only a label set on the container itself can redirect registry lookups.
+
 ### Fixed
 
 - Compose services keep their inline `configs: content:` files after a Drydock update, on both the docker and dockercompose actions.
+
 ### Fixed
 
 - A remote agent now refuses an update when the image it pulls doesn't match the digest the controller approved, instead of installing whatever the tag points to by then.
+
 ### Fixed
 
 - If the self-update helper is killed after stopping the old Drydock container, the old container is now restored and restarted instead of leaving Drydock down.
@@ -175,6 +184,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Vulnerability scans and SBOMs work for locally built images that were never pushed to a registry. Drydock exports them from the Docker engine instead of asking the registry, which failed with 401 ([#1914](https://github.com/CodesWhat/drydock/issues/1914)). Scanner workers get the export through their scratch volume, so a Docker socket proxy in front of the scanner Docker API has to allow `PUT /containers/{id}/archive`. A locally built image on a remote agent reports that scanning it isn't supported.
 - Signature verification is skipped for locally built images, so Drydock no longer tries to verify `repo@<image id>` against a registry, which can't have it, and no longer sends registry credentials for it. Any signature state stored from before is cleared on the next scan.
 - Scanning a locally built image exports it from the Docker engine once per scan, so the vulnerability scan and the SBOM share one export, and a bulk scan exports it once per image instead of once per container. Containers on different agents never share that export, even when the watcher name and image id match.
+
 ### Changed
 
 - The Security view now shows each container's image on its row, and a Group by image toggle collapses containers that share an image into one row, counting the shared scan once ([#1811](https://github.com/CodesWhat/drydock/issues/1811)). The vulnerability overview API keeps `image` as the container name and adds `containerName`, `imageName` and `imageKey`.
