@@ -133,7 +133,7 @@ describe('a restricted key on a restriction-aware route', () => {
     for (const result of [outside, missing]) {
       expect(result.next).not.toHaveBeenCalled();
       expect(result.res.status).toHaveBeenCalledWith(404);
-      expect(bodyOf(result.res)).toEqual({ error: 'Container not found' });
+      expect(bodyOf(result.res)).toEqual({ error: 'Container not found', code: 'not-found' });
     }
     expect(mockRecordAuthzDenial).not.toHaveBeenCalled();
   });
@@ -229,7 +229,7 @@ describe('a restricted key on any other route (default deny)', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(bodyOf(res)).toEqual({ error: RESTRICTED_KEY_DENIED_MESSAGE });
+    expect(bodyOf(res)).toEqual({ error: RESTRICTED_KEY_DENIED_MESSAGE, code: 'forbidden' });
     expect(mockRecordAuthzDenial).toHaveBeenCalledTimes(1);
     expect(mockRecordAuthzDenial.mock.calls[0][1]).toEqual({ scope: RESTRICTED_KEY_DENIAL_SCOPE });
     expect(mockGetContainer).not.toHaveBeenCalled();

@@ -97,7 +97,7 @@ import * as containerActionsRouter from './container-actions.js';
 import { RESTRICTED_KEY_DENIED_MESSAGE, restrictedKeyGuard } from './restricted-key-guard.js';
 import { scoped } from './route-scopes.js';
 
-const NOT_FOUND = { error: 'Container not found' };
+const NOT_FOUND = { error: 'Container not found', code: 'not-found' };
 
 /** Stands in for a session: `X-Test-Session: <username>` signs the request in as that person. */
 const headerSessionAuthenticator: Authenticator = {
@@ -390,7 +390,10 @@ describe('API key restrictions', () => {
       const response = await call({ key }, path, { method });
 
       expect(response.status).toBe(403);
-      expect(await response.json()).toEqual({ error: RESTRICTED_KEY_DENIED_MESSAGE });
+      expect(await response.json()).toEqual({
+        error: RESTRICTED_KEY_DENIED_MESSAGE,
+        code: 'forbidden',
+      });
     });
 
     test('a denied route is audited as an authorization denial', async () => {

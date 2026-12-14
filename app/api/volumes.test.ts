@@ -290,7 +290,10 @@ describe('GET /:name/files', () => {
     await handlerFor('/:name/files')(adminRequest(), res);
 
     expect(res.statusCode).toBe(500);
-    expect(res.body).toStrictEqual({ error: 'Volume browser request failed' });
+    expect(res.body).toStrictEqual({
+      error: 'Volume browser request failed',
+      code: 'internal-error',
+    });
   });
 
   test('maps a volume browser error to its status and reason', async () => {
@@ -304,6 +307,7 @@ describe('GET /:name/files', () => {
     expect(res.statusCode).toBe(501);
     expect(res.body).toStrictEqual({
       error: 'not in a container',
+      code: 'not-implemented',
       details: { reason: 'not-containerized' },
     });
   });
@@ -786,7 +790,11 @@ describe('PUT /:name/files', () => {
     await uploadHandler()(upload(), res);
 
     expect(res.statusCode).toBe(409);
-    expect(res.body).toStrictEqual({ error: 'exists', details: { reason: 'exists' } });
+    expect(res.body).toStrictEqual({
+      error: 'exists',
+      code: 'conflict',
+      details: { reason: 'exists' },
+    });
     expect(res.setHeader).toHaveBeenCalledWith('Connection', 'close');
     expect(mockRecordAuditEvent).not.toHaveBeenCalled();
   });
@@ -810,7 +818,10 @@ describe('PUT /:name/files', () => {
     await uploadHandler()(upload(), res);
 
     expect(res.statusCode).toBe(500);
-    expect(res.body).toStrictEqual({ error: 'Volume browser request failed' });
+    expect(res.body).toStrictEqual({
+      error: 'Volume browser request failed',
+      code: 'internal-error',
+    });
   });
 
   describe('authorization', () => {

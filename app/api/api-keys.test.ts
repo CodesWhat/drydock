@@ -1279,6 +1279,7 @@ describe('operator access', () => {
     expect(res.status).toHaveBeenCalledWith(403);
     expect(bodyOf(res)).toStrictEqual({
       error: ROLE_CEILING_MESSAGE,
+      code: 'forbidden',
       details: {
         scopes: scopes.filter((scope) => scope === 'admin' || scope === 'api-keys:manage'),
       },
@@ -1458,7 +1459,7 @@ describe('operator access', () => {
     );
 
     expect(res.status).toHaveBeenCalledWith(404);
-    expect(bodyOf(res)).toStrictEqual({ error: UNKNOWN_KEY_MESSAGE });
+    expect(bodyOf(res)).toStrictEqual({ error: UNKNOWN_KEY_MESSAGE, code: 'not-found' });
     expect(apiKeyStore.findApiKeyById(admins.record.keyId)?.revokedAt).toBeNull();
     expect(mockRecordRevoked).not.toHaveBeenCalled();
   });
@@ -1746,6 +1747,7 @@ describe('restrictions', () => {
       expect(res.status).toHaveBeenCalledWith(403);
       expect(bodyOf(res)).toStrictEqual({
         error: RESTRICTION_CEILING_MESSAGE,
+        code: 'forbidden',
         details: { restrictions: exceeded },
       });
       expect(apiKeyStore.listApiKeys()).toHaveLength(1);
