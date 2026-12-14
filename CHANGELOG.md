@@ -33,6 +33,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - When startup recovery found the original container untouched and still running, the `update-failed` message for a health gate failure said restoring the previous version failed. Nothing needed restoring, so it now carries no rollback note.
+### Changed
+
+- Registry lookups remember each image's config blob metadata by digest, so a poll that sees an unchanged image no longer re-requests the blob or the CDN redirect behind it.
 
 ## [1.9.0-rc.13] - 2026-12-14
 

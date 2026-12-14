@@ -31,7 +31,7 @@ vi.mock('./token-bucket.js', () => ({
 }));
 
 import BaseRegistry from './BaseRegistry.js';
-import Registry, { checkedRedirectLookup } from './Registry.js';
+import Registry, { CONFIG_BLOB_CACHE_MAX_ENTRIES, checkedRedirectLookup } from './Registry.js';
 
 // --- Factory helpers (not used inside vi.mock, safe to define here) ---
 
@@ -319,6 +319,35 @@ describe('config blob redirects', () => {
     expect(request.auth).toBeUndefined();
     expect(request.withCredentials).not.toBe(true);
     expect(authenticate).not.toHaveBeenCalled();
+  });
+
+  test('sends the credential-less cross-origin request through the shared rate-limited retry core', async () => {
+    const axios = await mockedAxios();
+    axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+    const { acquireToken, getBucketForUrl } = await import('./token-bucket.js');
+    const { withRetry } = await import('./http-retry.js');
+    (acquireToken as ReturnType<typeof vi.fn>).mockClear();
+    (getBucketForUrl as ReturnType<typeof vi.fn>).mockClear();
+    (withRetry as ReturnType<typeof vi.fn>).mockClear();
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, CDN_URL);
+    });
+
+    await lookup(instance);
+
+    expect(getBucketForUrl).toHaveBeenCalledWith(CDN_URL);
+    expect(acquireToken).toHaveBeenCalledTimes(1);
+    const [, options] = (withRetry as ReturnType<typeof vi.fn>).mock.calls.at(-1) as [
+      unknown,
+      { logger: unknown; requestLabel: string; signal: AbortSignal },
+    ];
+    expect(options.logger).toBe(instance.log);
+    expect(options.requestLabel).toContain('get https://cdn.example/blobs/sha256:config');
+    expect(options.requestLabel).not.toContain('sig=abc');
+    expect(options.signal).toBe(axios.mock.calls[0][0].signal);
+    // The shared core pins the same redirect and size limits as every registry request.
+    expect(axios.mock.calls[0][0].maxRedirects).toBe(0);
+    expect(axios.mock.calls[0][0].maxContentLength).toBe(REGISTRY_MAX_RESPONSE_BYTES);
   });
 
   test('does not apply the registry TLS agent to a cross-origin target', async () => {
@@ -1057,6 +1086,130 @@ describe('config blob redirects', () => {
       const instance = blobRedirectRegistry(() => ({ created: 'not a date' }));
 
       expect(await lookup(instance)).toEqual({ digest: 'sha256:candidate', version: 2 });
+    });
+  });
+
+  describe('config blob metadata cache', () => {
+    /** A registry whose manifest names whichever config digest `state.configDigest` holds. */
+    function cachingRegistry(onBlob: (options: any) => unknown) {
+      const state = { configDigest: 'sha256:config' };
+      const instance: any = createMockedRegistry();
+      instance.callRegistry = vi.fn((options) => {
+        if (options.method === 'head') {
+          return { headers: { 'docker-content-digest': 'sha256:candidate' } };
+        }
+        if (options.url.includes('/blobs/')) {
+          return onBlob(options);
+        }
+        return {
+          schemaVersion: 2,
+          mediaType: 'application/vnd.oci.image.manifest.v1+json',
+          config: { digest: state.configDigest },
+        };
+      });
+      return { instance, state };
+    }
+
+    const redirectToCdn = () => {
+      throw redirectResponseError(307, CDN_URL);
+    };
+
+    test('a second poll with the same config digest makes no blob or CDN request', async () => {
+      const axios = await mockedAxios();
+      axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+      const { instance } = cachingRegistry(redirectToCdn);
+      const expected = {
+        digest: 'sha256:candidate',
+        version: 2,
+        created: '2026-08-02T12:00:00.000Z',
+        softwareVersion: '2.0.2',
+      };
+
+      expect(await lookup(instance)).toEqual(expected);
+      expect(await lookup(instance)).toEqual(expected);
+
+      expect(axios).toHaveBeenCalledTimes(1);
+      const blobCalls = instance.callRegistry.mock.calls.filter(([options]: [any]) =>
+        options.url.includes('/blobs/'),
+      );
+      expect(blobCalls).toHaveLength(1);
+    });
+
+    test('a different config digest is fetched', async () => {
+      const axios = await mockedAxios();
+      axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+      const { instance, state } = cachingRegistry(redirectToCdn);
+
+      await lookup(instance);
+      state.configDigest = 'sha256:other-config';
+      await lookup(instance);
+
+      expect(axios).toHaveBeenCalledTimes(2);
+    });
+
+    test('a failed redirect is not cached', async () => {
+      const axios = await mockedAxios();
+      axios.mockRejectedValueOnce(new Error('cdn down'));
+      axios.mockResolvedValue({ status: 200, headers: {}, data: CONFIG_BODY });
+      const { instance } = cachingRegistry(redirectToCdn);
+
+      expect(await lookup(instance)).toEqual({ digest: 'sha256:candidate', version: 2 });
+      expect((await lookup(instance)).softwareVersion).toBe('2.0.2');
+      expect(axios).toHaveBeenCalledTimes(2);
+    });
+
+    test('a thrown blob request is not cached', async () => {
+      await mockedAxios();
+      let attempt = 0;
+      const { instance } = cachingRegistry(() => {
+        attempt += 1;
+        if (attempt === 1) {
+          throw Object.assign(new Error('boom'), { response: { status: 500 } });
+        }
+        return CONFIG_BODY;
+      });
+
+      await expect(lookup(instance)).rejects.toThrow('boom');
+      expect((await lookup(instance)).softwareVersion).toBe('2.0.2');
+    });
+
+    test('a direct config blob response is cached too', async () => {
+      await mockedAxios();
+      const onBlob = vi.fn(() => CONFIG_BODY);
+      const { instance } = cachingRegistry(onBlob);
+
+      await lookup(instance);
+      expect((await lookup(instance)).softwareVersion).toBe('2.0.2');
+
+      expect(onBlob).toHaveBeenCalledTimes(1);
+    });
+
+    test('each registry instance keeps its own cache', async () => {
+      const onBlob = vi.fn(() => CONFIG_BODY);
+      await lookup(cachingRegistry(onBlob).instance);
+      await lookup(cachingRegistry(onBlob).instance);
+
+      expect(onBlob).toHaveBeenCalledTimes(2);
+    });
+
+    test('the cache is bounded and drops the least recently used digest', async () => {
+      const onBlob = vi.fn(() => CONFIG_BODY);
+      const { instance, state } = cachingRegistry(onBlob);
+      const fetchDigest = async (n: number) => {
+        state.configDigest = `sha256:config-${n}`;
+        await lookup(instance);
+      };
+
+      for (let n = 0; n < CONFIG_BLOB_CACHE_MAX_ENTRIES + 1; n += 1) {
+        await fetchDigest(n);
+      }
+      expect(onBlob).toHaveBeenCalledTimes(CONFIG_BLOB_CACHE_MAX_ENTRIES + 1);
+
+      // The newest digest is still cached, the oldest was evicted.
+      await fetchDigest(CONFIG_BLOB_CACHE_MAX_ENTRIES);
+      expect(onBlob).toHaveBeenCalledTimes(CONFIG_BLOB_CACHE_MAX_ENTRIES + 1);
+      await fetchDigest(0);
+      expect(onBlob).toHaveBeenCalledTimes(CONFIG_BLOB_CACHE_MAX_ENTRIES + 2);
     });
   });
 

@@ -10,6 +10,7 @@ import Component, { type ComponentConfiguration } from '../registry/Component.js
 import { isImmutableDigest } from '../security/digest.js';
 import { maskProxyUrl } from '../triggers/providers/ci-rebuild-shared.js';
 import { getErrorMessage } from '../util/error.js';
+import { LruCache } from '../util/lru-cache.js';
 import { getRegistryRequestTimeoutMs, REGISTRY_MAX_RESPONSE_BYTES } from './configuration.js';
 import { withRetry } from './http-retry.js';
 import { buildImageReference } from './image-reference.js';
@@ -298,6 +299,11 @@ function getRedirectDeadlineMs(): number {
 const CONFIG_BLOB_ACCEPT =
   'application/vnd.oci.image.config.v1+json, application/vnd.docker.container.image.v1+json, application/json';
 
+/** How many config blob digests each registry instance remembers across polls. */
+export const CONFIG_BLOB_CACHE_MAX_ENTRIES = 500;
+
+type ConfigBlobMetadata = Pick<RegistryManifest, 'created' | 'softwareVersion'>;
+
 function getRedirectLocation(error: unknown): string | undefined {
   const headers = (error as { response?: { headers?: Record<string, unknown> } })?.response
     ?.headers;
@@ -533,6 +539,15 @@ class Registry<
   TConfiguration extends ComponentConfiguration = ComponentConfiguration,
 > extends Component<TConfiguration> {
   private readonly truncatedListings = new Map<string, { truncatedAt: number }>();
+
+  /**
+   * Parsed config blob metadata by blob URL. A config blob is addressed by its digest, so what
+   * it holds never changes and a poll that sees the same digest can skip the blob request and
+   * the CDN hop behind it. Only a blob that was read is stored; a failed fetch is retried.
+   */
+  private readonly configBlobMetadata = new LruCache<string, ConfigBlobMetadata>(
+    CONFIG_BLOB_CACHE_MAX_ENTRIES,
+  );
 
   /**
    * Accept the optional per-registry `proxy` URL on every provider without
@@ -1209,6 +1224,10 @@ class Registry<
     digest: string,
   ): Promise<Pick<RegistryManifest, 'created' | 'softwareVersion'> | undefined> {
     const blobUrl = `${image.registry.url}/${image.name}/blobs/${digest}`;
+    const cached = this.configBlobMetadata.get(blobUrl);
+    if (cached !== undefined) {
+      return cached;
+    }
     try {
       const configResponse = await this.callRegistry<RegistryManifestConfigResponse>({
         image,
@@ -1216,10 +1235,13 @@ class Registry<
         url: blobUrl,
         headers: { Accept: CONFIG_BLOB_ACCEPT },
       });
-      return extractConfigBlobMetadata(configResponse);
+      return this.rememberConfigBlobMetadata(blobUrl, extractConfigBlobMetadata(configResponse));
     } catch (error: unknown) {
       if (isRedirectError(error)) {
-        return this.followConfigBlobRedirect(image, digest, blobUrl, error);
+        return this.rememberConfigBlobMetadata(
+          blobUrl,
+          await this.followConfigBlobRedirect(image, digest, blobUrl, error),
+        );
       }
       this.log.debug(
         `Unable to fetch image config blob created date for ${this.getImageFullName(
@@ -1229,6 +1251,17 @@ class Registry<
       );
       throw error;
     }
+  }
+
+  /** Remember the metadata of a blob that was read; an undefined result is a skipped fetch. */
+  private rememberConfigBlobMetadata(
+    blobUrl: string,
+    metadata: ConfigBlobMetadata | undefined,
+  ): ConfigBlobMetadata | undefined {
+    if (metadata !== undefined) {
+      this.configBlobMetadata.set(blobUrl, metadata);
+    }
+    return metadata;
   }
 
   /**
@@ -1309,26 +1342,21 @@ class Registry<
    * name cannot rebind to an internal address after the caller's pre-check. When a proxy
    * applies, the proxy resolves the name instead, and that pre-check is the only enforcement.
    * `deadline` is the one signal for the whole redirect hop; it is not recreated per retry.
+   * The rate bucket, retry and request envelope come from the same core callRegistry uses.
    */
   private async fetchConfigBlobWithoutCredentials(
     url: string,
     deadline: AbortSignal,
   ): Promise<RegistryManifestConfigResponse> {
-    // A rejection here (the deadline passing mid-wait) lands in the caller's skip(), so the
-    // lookup still returns the digest without the optional metadata.
-    await acquireToken(getBucketForUrl(url), deadline);
-    const timeoutMs = getRedirectDeadlineMs();
     const proxied = this.applyOutboundProxy({
       url,
       method: 'get',
       headers: { Accept: CONFIG_BLOB_ACCEPT },
       responseType: 'json',
-      timeout: timeoutMs,
+      timeout: getRedirectDeadlineMs(),
       // axios' timeout only covers the response headers; this signal also ends a body that
       // drips forever, and it is shared with the DNS pre-check and retries.
       signal: deadline,
-      maxRedirects: 0,
-      maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
       httpAgent: DEFAULT_HTTP_KEEP_ALIVE_AGENT,
       httpsAgent: DEFAULT_HTTPS_KEEP_ALIVE_AGENT,
     });
@@ -1339,20 +1367,49 @@ class Registry<
     const requestOptions: AxiosRequestConfig = direct
       ? { ...proxied, httpAgent: REDIRECT_HTTP_AGENT, httpsAgent: REDIRECT_HTTPS_AGENT }
       : proxied;
-    const envelope = await withRetry<RegistryManifestConfigResponse>(
+    const envelope = await this.sendRegistryRequest<RegistryManifestConfigResponse>(
+      url,
+      'get',
+      requestOptions,
+      deadline,
+    );
+    return envelope.data;
+  }
+
+  /**
+   * The request core every registry call goes through, authenticated or not: take a rate-limit
+   * slot for the URL's host bucket, pin the redirect and response-size limits, and send it with
+   * retries. `signal`, when given, is the one deadline the retries share.
+   */
+  private async sendRegistryRequest<T>(
+    url: string,
+    method: Method,
+    requestOptions: RegistryRequestOptions,
+    signal?: AbortSignal,
+  ) {
+    // A rejection here (the deadline passing mid-wait) lands in the caller's skip(), so the
+    // lookup still returns the digest without the optional metadata.
+    await (signal
+      ? acquireToken(getBucketForUrl(url), signal)
+      : acquireToken(getBucketForUrl(url)));
+    const redirectSafeRequestOptions = {
+      ...requestOptions,
+      maxRedirects: 0,
+      maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
+    };
+    return withRetry<T>(
       () =>
-        axios<RegistryManifestConfigResponse>(requestOptions).then((r) => ({
+        axios<T>(redirectSafeRequestOptions).then((r) => ({
           status: r.status,
           headers: r.headers as Record<string, string | undefined>,
           data: r.data,
         })),
       {
         logger: this.log,
-        requestLabel: this.buildRequestLabel(url, 'get'),
-        signal: deadline,
+        requestLabel: this.buildRequestLabel(url, method),
+        ...(signal ? { signal } : {}),
       },
     );
-    return envelope.data;
   }
 
   async callRegistry<T = unknown>(options: {
@@ -1411,26 +1468,8 @@ class Registry<
     });
 
     /** Execute a single registry request and return the envelope. */
-    const executeRequest = async (requestOptions: RegistryRequestOptions) => {
-      await acquireToken(getBucketForUrl(url));
-      const redirectSafeRequestOptions = {
-        ...requestOptions,
-        maxRedirects: 0,
-        maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
-      };
-      return withRetry<T>(
-        () =>
-          axios<T>(redirectSafeRequestOptions).then((r) => ({
-            status: r.status,
-            headers: r.headers as Record<string, string | undefined>,
-            data: r.data,
-          })),
-        {
-          logger: this.log,
-          requestLabel: this.buildRequestLabel(url, method),
-        },
-      );
-    };
+    const executeRequest = (requestOptions: RegistryRequestOptions) =>
+      this.sendRegistryRequest<T>(url, method, requestOptions);
 
     try {
       const envelope = await executeRequest(axiosOptionsWithConnectionReuse);
