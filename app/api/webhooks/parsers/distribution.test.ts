@@ -116,6 +116,21 @@ describe('parseDistributionWebhookPayload', () => {
     expect(isDistributionEnvelope(payload)).toBe(true);
   });
 
+  test('ignores a repository name that holds whitespace or control characters', () => {
+    const payload = {
+      events: [
+        { action: 'push', target: { repository: 'a b', tag: 'latest' } },
+        { action: 'push', target: { repository: 'a\nb', tag: 'latest' } },
+        { action: 'push', target: { repository: 'a\u0000b', tag: 'latest' } },
+        { action: 'push', target: { repository: ' a/b ', tag: 'latest' } },
+      ],
+    };
+
+    expect(parseDistributionWebhookPayload(payload)).toStrictEqual([
+      { image: 'a/b', tag: 'latest' },
+    ]);
+  });
+
   test('ignores layer blob pushes but keeps manifest, index and unlabeled pushes', () => {
     const payload = {
       events: [

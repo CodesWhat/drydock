@@ -39,24 +39,35 @@ export function normalizeWindowsDrivePath(candidate: string): string {
   return `${drive}:${rest}`;
 }
 
+function windowsPathSegments(normalizedPath: string): string[] {
+  return normalizedPath.split('/').filter((segment) => segment !== '');
+}
+
+// Compared segment by segment, never by string offset: lower-casing can change a
+// string's length ("İ" becomes two code units), which would shift a slice
+// taken from the original-case path into the source prefix and past a "..".
 function mapWindowsDrivePath(
   composeFilePath: string,
   bindMounts: readonly HostToContainerBindMount[],
 ): string {
-  const normalized = normalizeWindowsDrivePath(composeFilePath);
-  const comparable = normalized.toLowerCase();
+  const composeSegments = windowsPathSegments(normalizeWindowsDrivePath(composeFilePath));
   for (const bindMount of bindMounts) {
     if (!isWindowsDrivePath(bindMount.source)) {
       continue;
     }
-    const comparableSource = bindMount.source.toLowerCase();
-    if (comparable === comparableSource) {
-      return bindMount.destination;
+    const sourceSegments = windowsPathSegments(bindMount.source);
+    const isUnderSource = sourceSegments.every(
+      (segment, index) =>
+        index < composeSegments.length &&
+        composeSegments[index].toLowerCase() === segment.toLowerCase(),
+    );
+    if (!isUnderSource) {
+      continue;
     }
-    const sourcePrefix = comparableSource.endsWith('/') ? comparableSource : `${comparableSource}/`;
-    if (comparable.startsWith(sourcePrefix)) {
-      return path.join(bindMount.destination, normalized.slice(sourcePrefix.length));
-    }
+    const relativeSegments = composeSegments.slice(sourceSegments.length);
+    return relativeSegments.length === 0
+      ? bindMount.destination
+      : path.join(bindMount.destination, ...relativeSegments);
   }
   return composeFilePath;
 }
