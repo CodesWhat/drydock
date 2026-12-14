@@ -14,6 +14,7 @@ import {
   findShellFeatures,
   isEntrypoint,
   main,
+  resolveDelegatedScript,
   runPreflight,
 } from './entrypoint.js';
 
@@ -22,6 +23,16 @@ import {
 vi.mock('./index.js', () => ({}));
 
 const ENTRYPOINT_SOURCE = fileURLToPath(new URL('./entrypoint.ts', import.meta.url));
+
+// main() reads the container command from process.argv. Pin it so the runner's own
+// arguments never look like a script to delegate to.
+const RUNNER_ARGV = [...process.argv];
+beforeEach(() => {
+  process.argv = [RUNNER_ARGV[0], RUNNER_ARGV[1]];
+});
+afterEach(() => {
+  process.argv = [...RUNNER_ARGV];
+});
 
 interface FakeFsOptions {
   /** Map of path to the gid of an existing entry. */
@@ -68,9 +79,17 @@ function createDeps(overrides: Partial<EntrypointDeps> = {}): EntrypointDeps {
     stderr: vi.fn(),
     setExitCode: vi.fn(),
     importApp: vi.fn(async () => ({})),
+    argv: [],
+    cwd: () => '/home/node/app',
+    distDir: '/home/node/app/dist',
+    setScriptArgv: vi.fn(),
+    importScript: vi.fn(async () => ({})),
     ...overrides,
   };
 }
+
+const HELPER_SCRIPT = 'dist/triggers/providers/docker/self-update-controller-entrypoint.js';
+const HELPER_SCRIPT_ABSOLUTE = `/home/node/app/${HELPER_SCRIPT}`;
 
 describe('checkRootGuard', () => {
   test('allows a non-root user without looking at the env', () => {
@@ -401,6 +420,72 @@ describe('runPreflight', () => {
   });
 });
 
+describe('resolveDelegatedScript', () => {
+  const resolve = (argv: string[], present: string[] = [HELPER_SCRIPT_ABSOLUTE]) =>
+    resolveDelegatedScript(argv, createDeps({ fs: createFakeFs({ present }) }));
+
+  test('does nothing without arguments', () => {
+    expect(resolve([])).toBeUndefined();
+  });
+
+  test('resolves the self-update helper command, `node <script>`, under dist', () => {
+    expect(resolve(['node', HELPER_SCRIPT])).toEqual({
+      script: HELPER_SCRIPT_ABSOLUTE,
+      args: [],
+    });
+  });
+
+  test('accepts a path to node and an absolute script path', () => {
+    expect(resolve(['/usr/bin/node', HELPER_SCRIPT_ABSOLUTE])).toEqual({
+      script: HELPER_SCRIPT_ABSOLUTE,
+      args: [],
+    });
+  });
+
+  test('accepts the script without a leading node and passes the rest through', () => {
+    expect(resolve([HELPER_SCRIPT, '--once', 'x'])).toEqual({
+      script: HELPER_SCRIPT_ABSOLUTE,
+      args: ['--once', 'x'],
+    });
+  });
+
+  test('accepts a file whose name merely starts with two dots', () => {
+    const script = '/home/node/app/dist/..hidden.js';
+    expect(resolve(['node', script], [script])).toEqual({ script, args: [] });
+  });
+
+  test.each([
+    ['an absolute path outside dist', ['node', '/etc/passwd']],
+    ['a traversal out of dist', ['node', 'dist/../index.js']],
+    ['a sibling directory sharing the dist prefix', ['node', '/home/node/app/dist-evil/x.js']],
+    ['the dist directory itself', ['node', '/home/node/app/dist']],
+    ['a shell command', ['sh', '-c', 'id']],
+  ])('refuses %s and says what is allowed', (_name, argv) => {
+    const result = resolveDelegatedScript(
+      argv,
+      createDeps({ fs: createFakeFs({ present: argv.slice(1) }) }),
+    );
+    expect(result).toEqual({
+      failure: expect.stringContaining('only runs scripts under /home/node/app/dist'),
+    });
+    expect((result as { failure: string }).failure).toContain(
+      `Refusing to run ${argv[0] === 'node' ? argv[1] : argv[0]}`,
+    );
+  });
+
+  test('refuses `node` with no script', () => {
+    expect(resolve(['node'])).toEqual({
+      failure: expect.stringContaining('no script was given'),
+    });
+  });
+
+  test('refuses a script under dist that does not exist', () => {
+    expect(resolve(['node', HELPER_SCRIPT], [])).toEqual({
+      failure: expect.stringContaining(`${HELPER_SCRIPT_ABSOLUTE} does not exist`),
+    });
+  });
+});
+
 describe('main', () => {
   test('sets the umask, then imports the app on the happy path', async () => {
     const order: string[] = [];
@@ -459,6 +544,111 @@ describe('main', () => {
       vi.restoreAllMocks();
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe('main with a script argument', () => {
+  const helperDeps = (overrides: Partial<EntrypointDeps> = {}) =>
+    createDeps({
+      argv: ['node', HELPER_SCRIPT],
+      fs: createFakeFs({ present: [HELPER_SCRIPT_ABSOLUTE] }),
+      ...overrides,
+    });
+
+  test('runs the guards, then imports the helper script instead of the app', async () => {
+    const order: string[] = [];
+    const deps = helperDeps({
+      umask: vi.fn(() => order.push('umask')),
+      setScriptArgv: vi.fn(() => order.push('argv')),
+      importScript: vi.fn(async () => order.push('script')),
+    });
+    await main(deps);
+    expect(order).toEqual(['umask', 'argv', 'script']);
+    expect(deps.setScriptArgv).toHaveBeenCalledWith(HELPER_SCRIPT_ABSOLUTE, []);
+    expect(deps.importScript).toHaveBeenCalledWith(HELPER_SCRIPT_ABSOLUTE);
+    expect(deps.importApp).not.toHaveBeenCalled();
+    expect(deps.setExitCode).not.toHaveBeenCalled();
+  });
+
+  test('passes the arguments after the script on to it', async () => {
+    const deps = helperDeps({ argv: ['node', HELPER_SCRIPT, '--flag'] });
+    await main(deps);
+    expect(deps.setScriptArgv).toHaveBeenCalledWith(HELPER_SCRIPT_ABSOLUTE, ['--flag']);
+  });
+
+  test('still applies the startup guards to the script run', async () => {
+    const deps = helperDeps({ getuid: () => 0 });
+    await main(deps);
+    expect(deps.stderr).toHaveBeenCalledWith(expect.stringContaining('Refusing implicit root'));
+    expect(deps.setExitCode).toHaveBeenCalledWith(1);
+    expect(deps.importScript).not.toHaveBeenCalled();
+    expect(deps.importApp).not.toHaveBeenCalled();
+  });
+
+  test('refuses a script outside dist: prints why, exits 1, runs nothing', async () => {
+    const deps = helperDeps({ argv: ['node', '/etc/passwd'] });
+    await main(deps);
+    expect(deps.stderr).toHaveBeenCalledWith(
+      expect.stringContaining('Refusing to run /etc/passwd'),
+    );
+    expect(deps.setExitCode).toHaveBeenCalledWith(1);
+    expect(deps.setScriptArgv).not.toHaveBeenCalled();
+    expect(deps.importScript).not.toHaveBeenCalled();
+    expect(deps.importApp).not.toHaveBeenCalled();
+  });
+
+  test('starts Drydock when there is no argument', async () => {
+    const deps = createDeps({ argv: [] });
+    await main(deps);
+    expect(deps.importApp).toHaveBeenCalledOnce();
+    expect(deps.importScript).not.toHaveBeenCalled();
+    expect(deps.setScriptArgv).not.toHaveBeenCalled();
+  });
+});
+
+describe('main reading the real process for a script argument', () => {
+  const originalArgv = [...process.argv];
+  const scriptPath = path.join(path.dirname(ENTRYPOINT_SOURCE), 'util', 'sleep.ts');
+
+  afterEach(() => {
+    process.argv = originalArgv;
+    process.exitCode = undefined;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  test('imports a real script under its own directory and hands it the argv', async () => {
+    vi.stubEnv('DD_WATCHER_ENTRYPOINTTEST_HOST', 'proxy.internal');
+    vi.spyOn(process, 'umask').mockImplementation(() => 0);
+    vi.spyOn(process, 'getuid').mockReturnValue(1000);
+    vi.spyOn(process, 'getgid').mockReturnValue(1000);
+    process.argv = [originalArgv[0], ENTRYPOINT_SOURCE, 'node', scriptPath, '--extra'];
+    await main();
+    expect(process.argv).toEqual([originalArgv[0], scriptPath, '--extra']);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  test('resolves a relative script against the working directory', async () => {
+    vi.stubEnv('DD_WATCHER_ENTRYPOINTTEST_HOST', 'proxy.internal');
+    vi.spyOn(process, 'umask').mockImplementation(() => 0);
+    vi.spyOn(process, 'getuid').mockReturnValue(1000);
+    vi.spyOn(process, 'getgid').mockReturnValue(1000);
+    vi.spyOn(process, 'cwd').mockReturnValue(path.dirname(ENTRYPOINT_SOURCE));
+    process.argv = [originalArgv[0], ENTRYPOINT_SOURCE, 'node', 'util/sleep.ts'];
+    await main();
+    expect(process.argv[1]).toBe(scriptPath);
+  });
+
+  test('refuses a path outside its own directory with the real defaults', async () => {
+    vi.stubEnv('DD_WATCHER_ENTRYPOINTTEST_HOST', 'proxy.internal');
+    vi.spyOn(process, 'umask').mockImplementation(() => 0);
+    vi.spyOn(process, 'getuid').mockReturnValue(1000);
+    vi.spyOn(process, 'getgid').mockReturnValue(1000);
+    const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    process.argv = [originalArgv[0], ENTRYPOINT_SOURCE, 'node', '/etc/hosts'];
+    await main();
+    expect(write).toHaveBeenCalledWith(expect.stringContaining('Refusing to run /etc/hosts'));
+    expect(process.exitCode).toBe(1);
   });
 });
 
