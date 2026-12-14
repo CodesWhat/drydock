@@ -70,6 +70,8 @@
       "container-exited": "Container Exited",
       "container-oom-killed": "Container OOM Killed",
       "container-restart-loop": "Container Restart Loop",
+      "autoheal-restart": "Auto-heal Restart",
+      "autoheal-gave-up": "Auto-heal Gave Up",
       "env-reveal": "Environment Revealed",
       "debug-dump": "Debug Dump Downloaded",
       "config-read": "Configuration Read",

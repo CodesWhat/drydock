@@ -70,6 +70,8 @@
       "container-exited": "Kontener zakończył działanie",
       "container-oom-killed": "Kontener zabity z powodu braku pamięci",
       "container-restart-loop": "Kontener w pętli restartów",
+      "autoheal-restart": "Restart automatycznej naprawy",
+      "autoheal-gave-up": "Automatyczna naprawa przerwana",
       "env-reveal": "Wyświetlono zmienne środowiskowe",
       "debug-dump": "Pobrano dane diagnostyczne",
       "config-read": "Odczytano konfigurację",

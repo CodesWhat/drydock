@@ -70,6 +70,8 @@
       "container-exited": "انتهت الحاوية",
       "container-oom-killed": "تم إنهاء الحاوية بسبب نفاد الذاكرة",
       "container-restart-loop": "الحاوية في حلقة إعادة تشغيل",
+      "autoheal-restart": "إعادة تشغيل بالإصلاح التلقائي",
+      "autoheal-gave-up": "توقف الإصلاح التلقائي",
       "env-reveal": "تم إظهار متغيرات البيئة",
       "debug-dump": "تم تنزيل بيانات التصحيح",
       "config-read": "تمت قراءة الإعدادات",

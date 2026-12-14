@@ -80,6 +80,7 @@ async function loadEntryPoint({
   const maturitySchedulerInit = vi.fn();
   const cleanupSchedulerInit = vi.fn();
   const approvalReconcilerInit = vi.fn();
+  const autohealExecutorInit = vi.fn();
   const warmTrivyDatabase = vi.fn(async () => 'ready');
   const startOutboxWorker = vi.fn();
   const recoverInProgressOperationsOnStartup = vi.fn(async () => ({
@@ -120,6 +121,7 @@ async function loadEntryPoint({
   vi.doMock('./maturity/scheduler.js', () => ({ init: maturitySchedulerInit }));
   vi.doMock('./cleanup/scheduler.js', () => ({ init: cleanupSchedulerInit }));
   vi.doMock('./approvals/reconcile.js', () => ({ init: approvalReconcilerInit }));
+  vi.doMock('./autoheal/executor.js', () => ({ init: autohealExecutorInit }));
   vi.doMock('./security/scan.js', () => ({ warmTrivyDatabase }));
   vi.doMock('./notifications/outbox-worker.js', () => ({
     startOutboxWorker: vi.fn((options: { deliver: typeof deliverOutboxEntry }) => {
@@ -156,6 +158,7 @@ async function loadEntryPoint({
     maturitySchedulerInit,
     cleanupSchedulerInit,
     approvalReconcilerInit,
+    autohealExecutorInit,
     warmTrivyDatabase,
     startOutboxWorker,
     recoverInProgressOperationsOnStartup,
@@ -247,6 +250,7 @@ describe('entrypoint', () => {
     expect(harness.maturitySchedulerInit).toHaveBeenCalledOnce();
     expect(harness.cleanupSchedulerInit).toHaveBeenCalledOnce();
     expect(harness.approvalReconcilerInit).toHaveBeenCalledOnce();
+    expect(harness.autohealExecutorInit).toHaveBeenCalledOnce();
     expect(harness.warmTrivyDatabase).toHaveBeenCalledOnce();
     expect(harness.startOutboxWorker).toHaveBeenCalledOnce();
     expect(harness.recoverInProgressOperationsOnStartup).toHaveBeenCalledOnce();
@@ -289,6 +293,7 @@ describe('entrypoint', () => {
     expect(harness.agentManagerInit).not.toHaveBeenCalled();
     expect(harness.apiInit).not.toHaveBeenCalled();
     expect(harness.approvalReconcilerInit).not.toHaveBeenCalled();
+    expect(harness.autohealExecutorInit).not.toHaveBeenCalled();
     expect(harness.warmTrivyDatabase).toHaveBeenCalledOnce();
     expect(harness.startOutboxWorker).not.toHaveBeenCalled();
     expect(harness.recoverInProgressOperationsOnStartup).not.toHaveBeenCalled();

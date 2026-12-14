@@ -70,6 +70,8 @@
       "container-exited": "コンテナ終了",
       "container-oom-killed": "コンテナがメモリ不足で強制終了",
       "container-restart-loop": "コンテナの再起動ループ",
+      "autoheal-restart": "自動修復による再起動",
+      "autoheal-gave-up": "自動修復を断念",
       "env-reveal": "環境変数を表示",
       "debug-dump": "デバッグデータをダウンロード",
       "config-read": "設定を読み取り",

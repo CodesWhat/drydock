@@ -70,6 +70,8 @@
       "container-exited": "Konteyner sonlandı",
       "container-oom-killed": "Konteyner bellek yetersizliğinden öldürüldü",
       "container-restart-loop": "Konteyner yeniden başlatma döngüsünde",
+      "autoheal-restart": "Otomatik onarım yeniden başlatması",
+      "autoheal-gave-up": "Otomatik onarım vazgeçti",
       "env-reveal": "Ortam değişkenleri gösterildi",
       "debug-dump": "Hata ayıklama verileri indirildi",
       "config-read": "Yapılandırma okundu",

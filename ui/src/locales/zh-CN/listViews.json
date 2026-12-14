@@ -70,6 +70,8 @@
       "container-exited": "容器已退出",
       "container-oom-killed": "容器因内存不足被终止",
       "container-restart-loop": "容器重启循环",
+      "autoheal-restart": "自动修复重启",
+      "autoheal-gave-up": "自动修复已放弃",
       "env-reveal": "已显示环境变量",
       "debug-dump": "已下载调试数据",
       "config-read": "已读取配置",

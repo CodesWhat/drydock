@@ -70,6 +70,8 @@
       "container-exited": "Conteneur terminé",
       "container-oom-killed": "Conteneur tué par manque de mémoire",
       "container-restart-loop": "Conteneur en boucle de redémarrage",
+      "autoheal-restart": "Redémarrage par auto-réparation",
+      "autoheal-gave-up": "Auto-réparation abandonnée",
       "env-reveal": "Variables d’environnement affichées",
       "debug-dump": "Données de débogage téléchargées",
       "config-read": "Configuration lue",
