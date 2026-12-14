@@ -12,6 +12,7 @@ import logger from '../../log/index.js';
 import type { Database } from './driver.js';
 import {
   AGENT_ENROLLMENT_CODES_SQL,
+  API_KEY_REVOCATION_AUDIT_SQL,
   AUDIT_ACTOR_ROLE_SQL,
   AUDIT_ACTOR_SQL,
   CHANNEL_DIGEST_HISTORY_SQL,
@@ -79,6 +80,9 @@ export const AGENT_ENROLLMENT_CODES_MIGRATION_VERSION = 20;
 
 /** Database-backed local users behind /api/v1/users (RBAC S8a). */
 export const USERS_MIGRATION_VERSION = 21;
+
+/** Audit rows an API key revocation still owes, replayed until they are written. */
+export const API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION = 22;
 
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -300,6 +304,12 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
     version: USERS_MIGRATION_VERSION,
     note: 'add users for database-backed local accounts (RBAC S8a)',
     sql: USERS_SQL,
+  },
+  {
+    version: API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION,
+    // New table with no legacy source, so there is no collection importer for it.
+    note: 'add api_key_revocation_audit so a failed revocation audit is replayed, not lost',
+    sql: API_KEY_REVOCATION_AUDIT_SQL,
   },
 ];
 

@@ -236,6 +236,14 @@ describe('lifecycle events', () => {
     );
   });
 
+  test('a replayed revocation says when the keys were actually revoked', () => {
+    recordApiKeyRevokedAuditEvent(KEY_ID, 'user:scott', [KEY_ID], '2026-12-14T10:00:00.000Z');
+
+    expect(detailsOfLastAuditEvent()).toBe(
+      `Revoked API key ${KEY_ID}; by=user:scott; cascade=1; revokedAt=2026-12-14T10:00:00.000Z`,
+    );
+  });
+
   test('attributes a key-minted key to its parent rather than to a user', () => {
     recordApiKeyCreatedAuditEvent(KEY_ID, `api-key:${OTHER_KEY_ID}`, ['read']);
 

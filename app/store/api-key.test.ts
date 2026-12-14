@@ -716,6 +716,85 @@ describe('cascade revocation', () => {
   });
 });
 
+describe('pending revocation audits', () => {
+  test('a revocation records what its audit row needs in the same write', () => {
+    const root = createUserKey({ name: 'root' });
+    const child = apiKey.createApiKey({
+      name: 'child',
+      scopes: ['read'],
+      createdBy: { kind: 'api-key', keyId: root.record.keyId },
+    });
+    const now = new Date('2026-12-14T10:00:00.000Z');
+
+    const result = apiKey.revokeApiKey(root.record.keyId, { revokedBy: 'user:scott', now });
+
+    expect(apiKey.listPendingRevocationAudits()).toEqual([
+      {
+        id: result?.pendingAuditId,
+        keyId: root.record.keyId,
+        revokedBy: 'user:scott',
+        revokedKeyIds: [root.record.keyId, child.record.keyId],
+        revokedAt: now.toISOString(),
+      },
+    ]);
+  });
+
+  test('an unknown key records nothing', () => {
+    apiKey.revokeApiKey('ffffffffffff', { revokedBy: 'user:scott' });
+
+    expect(apiKey.listPendingRevocationAudits()).toEqual([]);
+  });
+
+  test('clearing one leaves the others, oldest first', () => {
+    const first = createUserKey({ name: 'first' });
+    const second = createUserKey({ name: 'second' });
+    const third = createUserKey({ name: 'third' });
+    const firstResult = apiKey.revokeApiKey(first.record.keyId, { revokedBy: 'user:a' });
+    apiKey.revokeApiKey(second.record.keyId, { revokedBy: 'user:b' });
+    apiKey.revokeApiKey(third.record.keyId, { revokedBy: 'user:c' });
+
+    apiKey.clearPendingRevocationAudit(firstResult?.pendingAuditId as number);
+
+    expect(apiKey.listPendingRevocationAudits().map((audit) => audit.keyId)).toEqual([
+      second.record.keyId,
+      third.record.keyId,
+    ]);
+    // Clearing an id that is already gone is not an error.
+    expect(() =>
+      apiKey.clearPendingRevocationAudit(firstResult?.pendingAuditId as number),
+    ).not.toThrow();
+  });
+
+  test('a stored key id list that is not a list of strings reads as empty', () => {
+    const created = createUserKey();
+    apiKey.revokeApiKey(created.record.keyId, { revokedBy: 'user:scott' });
+
+    for (const corrupt of ['not json', '{"a":1}', '[1,2]']) {
+      db.prepare('UPDATE api_key_revocation_audit SET revoked_key_ids = ?').run(corrupt);
+      expect(apiKey.listPendingRevocationAudits()[0].revokedKeyIds).toEqual([]);
+    }
+  });
+
+  test('survive pruning of the revoked key row', () => {
+    const created = createUserKey();
+    apiKey.revokeApiKey(created.record.keyId, {
+      revokedBy: 'user:scott',
+      now: new Date('2020-01-01T00:00:00.000Z'),
+    });
+
+    expect(apiKey.pruneRevokedApiKeys()).toBe(1);
+
+    expect(apiKey.listPendingRevocationAudits()).toHaveLength(1);
+  });
+
+  test('are empty and clearing is a no-op before the store is initialized', async () => {
+    const uninitialized = await loadUninitializedModule();
+
+    expect(uninitialized.listPendingRevocationAudits()).toEqual([]);
+    expect(() => uninitialized.clearPendingRevocationAudit(1)).not.toThrow();
+  });
+});
+
 describe('lastUsedAt throttle', () => {
   test('100 requests in 10 seconds produce exactly one store mutation', () => {
     const created = createUserKey();

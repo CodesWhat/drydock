@@ -172,17 +172,20 @@ export function recordApiKeyCreatedAuditEvent(
  * @param keyId
  * @param revokedBy
  * @param revokedKeyIds - the root plus every descendant this call revoked
+ * @param revokedAt - only for a replayed audit, whose row is written after the revocation
  */
 export function recordApiKeyRevokedAuditEvent(
   keyId: string,
   revokedBy: string,
   revokedKeyIds: readonly string[],
+  revokedAt?: string,
 ): void {
+  const when = revokedAt === undefined ? '' : `; revokedAt=${revokedAt}`;
   recordAuditEvent({
     action: 'api-key-revoked',
     status: 'success',
     containerName: API_KEY_AUDIT_SENTINEL,
-    details: `Revoked API key ${keyId}; by=${revokedBy}; cascade=${revokedKeyIds.length}`,
+    details: `Revoked API key ${keyId}; by=${revokedBy}; cascade=${revokedKeyIds.length}${when}`,
   });
 }
 

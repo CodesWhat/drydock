@@ -103,6 +103,23 @@ export interface ApiKeyRevocationResult {
   keyId: string;
   /** The root plus every descendant this call moved to revoked, in BFS order. */
   revokedKeyIds: string[];
+  /**
+   * The `api_key_revocation_audit` row this revocation wrote in the same
+   * transaction. The caller clears it once the audit event is stored.
+   */
+  pendingAuditId: number;
+}
+
+/** An `api-key-revoked` audit event a revocation owes and has not yet stored. */
+export interface PendingRevocationAudit {
+  id: number;
+  /** The key the revocation started from. */
+  keyId: string;
+  revokedBy: string;
+  /** The root plus every descendant that call revoked. */
+  revokedKeyIds: string[];
+  /** When the revocation happened, which is not when its audit event is written. */
+  revokedAt: string;
 }
 
 /**
@@ -607,6 +624,7 @@ export function revokeApiKey(
   const revokedKeyIds: string[] = [];
   const visited = new Set<string>();
   const queue: Row[] = [rootRow];
+  let pendingAuditId = 0;
 
   database.transaction(() => {
     const updateStatement = database.prepare(
@@ -628,10 +646,62 @@ export function revokeApiKey(
       }
       queue.push(...childrenStatement.all(rowKeyId));
     }
+    // Same transaction as the revocation: the keys cannot be revoked without the
+    // audit they owe being on record too.
+    const inserted = database
+      .prepare(
+        'INSERT INTO api_key_revocation_audit (key_id, revoked_by, revoked_key_ids, revoked_at) VALUES (?, ?, ?, ?)',
+      )
+      .run(keyId, options.revokedBy, JSON.stringify(revokedKeyIds), revokedAt);
+    pendingAuditId = Number(inserted.lastInsertRowid);
   });
 
   log.info({ keyId, cascadeCount: revokedKeyIds.length }, 'Revoked API key');
-  return { keyId, revokedKeyIds };
+  return { keyId, revokedKeyIds, pendingAuditId };
+}
+
+function parseKeyIdList(value: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed) && parsed.every((entry) => typeof entry === 'string')) {
+      return parsed;
+    }
+  } catch {
+    // Falls through: an unreadable list is no list.
+  }
+  return [];
+}
+
+/**
+ * Revocation audits that were recorded but never stored, oldest first.
+ * Empty before the store is initialized.
+ */
+export function listPendingRevocationAudits(): PendingRevocationAudit[] {
+  if (!db) {
+    return [];
+  }
+  return db
+    .prepare('SELECT * FROM api_key_revocation_audit ORDER BY id')
+    .all()
+    .map((row) => ({
+      id: Number(row.id),
+      keyId: String(row.key_id),
+      revokedBy: String(row.revoked_by),
+      revokedKeyIds: parseKeyIdList(String(row.revoked_key_ids)),
+      revokedAt: String(row.revoked_at),
+    }));
+}
+
+/**
+ * Drop a pending revocation audit once its event is stored. An id that is
+ * already gone is not an error.
+ * @param id
+ */
+export function clearPendingRevocationAudit(id: number): void {
+  if (!db) {
+    return;
+  }
+  db.prepare('DELETE FROM api_key_revocation_audit WHERE id = ?').run(id);
 }
 
 /**

@@ -40,6 +40,7 @@ describe('store/db/schema', () => {
       [
         ...INITIAL_SCHEMA_TABLES,
         'agent_enrollment_codes',
+        'api_key_revocation_audit',
         'channel_digest_history',
         'channel_head',
         'channel_observers',

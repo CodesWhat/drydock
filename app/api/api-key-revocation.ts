@@ -11,7 +11,13 @@
  */
 
 import log from '../log/index.js';
-import { type ApiKeyRevocationResult, listApiKeys, revokeApiKey } from '../store/api-key.js';
+import {
+  type ApiKeyRevocationResult,
+  clearPendingRevocationAudit,
+  listApiKeys,
+  listPendingRevocationAudits,
+  revokeApiKey,
+} from '../store/api-key.js';
 import { getErrorMessage } from '../util/error.js';
 import { recordApiKeyRevokedAuditEvent } from './api-key-audit.js';
 import { hasRoleScope, type Role } from './roles.js';
@@ -28,9 +34,60 @@ function creatorOfSessionKey(username: string): string {
 }
 
 /**
+ * Store one `api-key-revoked` audit event, then clear the pending record that
+ * owes it. The record goes only after the insert succeeds, so a failure at any
+ * point leaves it behind to be replayed rather than dropping the audit.
+ * @param replayedRevokedAt - set when replaying, so the row says when the keys
+ *   were actually revoked
+ */
+function storePendingAudit(
+  pendingId: number,
+  keyId: string,
+  revokedBy: string,
+  revokedKeyIds: readonly string[],
+  replayedRevokedAt?: string,
+): void {
+  if (replayedRevokedAt === undefined) {
+    recordApiKeyRevokedAuditEvent(keyId, revokedBy, revokedKeyIds);
+  } else {
+    recordApiKeyRevokedAuditEvent(keyId, revokedBy, revokedKeyIds, replayedRevokedAt);
+  }
+  clearPendingRevocationAudit(pendingId);
+}
+
+/**
+ * Write the audit events earlier revocations recorded but never stored. A key
+ * that is already revoked is skipped by every revocation walk, so without this
+ * a retry would succeed and the audit row would never exist.
+ *
+ * Runs before a new revocation records its own, so it never sees that one. A
+ * failure leaves its record in place for the next run and is returned, not
+ * thrown: it must not stop the revocation that triggered the replay.
+ */
+function replayPendingRevocationAudits(): unknown[] {
+  const errors: unknown[] = [];
+  for (const pending of listPendingRevocationAudits()) {
+    try {
+      storePendingAudit(
+        pending.id,
+        pending.keyId,
+        pending.revokedBy,
+        pending.revokedKeyIds,
+        pending.revokedAt,
+      );
+    } catch (error: unknown) {
+      errors.push(error);
+    }
+  }
+  return errors;
+}
+
+/**
  * Revoke and cut the streams, then audit. The audit goes last and its failure
  * is returned instead of thrown, so a failing audit insert never leaves a
- * dead key's streams open or stops the caller revoking the next key.
+ * dead key's streams open or stops the caller revoking the next key. The
+ * revocation already recorded the audit it owes, so a failure here is replayed
+ * by the next revocation.
  */
 function revokeAndAudit(
   keyId: string,
@@ -43,7 +100,7 @@ function revokeAndAudit(
   closeSseClientsForRevokedApiKeys(result.revokedKeyIds);
   closeStreamsForRevokedApiKeys(result.revokedKeyIds);
   try {
-    recordApiKeyRevokedAuditEvent(keyId, revokedBy, result.revokedKeyIds);
+    storePendingAudit(result.pendingAuditId, keyId, revokedBy, result.revokedKeyIds);
   } catch (auditError: unknown) {
     return { result, auditError };
   }
@@ -51,9 +108,28 @@ function revokeAndAudit(
 }
 
 /**
+ * Log every audit failure and throw them: the one error as it is, several as an
+ * AggregateError. Nothing is thrown for an empty list.
+ */
+function throwAuditErrors(errors: unknown[], summary: string): void {
+  if (errors.length === 0) {
+    return;
+  }
+  const logger = log.child({ component: 'api-key-revocation' });
+  for (const error of errors) {
+    logger.error(`Could not record the API key revocation audit event: ${getErrorMessage(error)}`);
+  }
+  if (errors.length === 1) {
+    throw errors[0];
+  }
+  throw new AggregateError(errors, summary);
+}
+
+/**
  * Revoke a key and its descendants, record it, and cut their streams.
  * Returns null when no such key exists. The revocation and the stream cut
- * stand even when the audit insert fails; that failure is thrown afterwards.
+ * stand even when the audit insert fails; that failure is thrown afterwards,
+ * and the audit is replayed by the next revocation.
  * @param keyId
  * @param revokedBy - `user:<name>` or `api-key:<id>`
  */
@@ -61,10 +137,15 @@ export function revokeApiKeyCascade(
   keyId: string,
   revokedBy: string,
 ): ApiKeyRevocationResult | null {
+  const errors = replayPendingRevocationAudits();
   const { result, auditError } = revokeAndAudit(keyId, revokedBy);
   if (auditError !== undefined) {
-    throw auditError;
+    errors.push(auditError);
   }
+  throwAuditErrors(
+    errors,
+    `Revoked API key ${keyId}, but ${errors.length} revocation audit events could not be recorded`,
+  );
   return result;
 }
 
@@ -85,6 +166,9 @@ export function revokeApiKeyCascade(
  * @param revokedBy - who is making the change, as `user:<name>`
  * Every matching key is revoked and its streams closed before an audit
  * failure surfaces: the failures are logged and thrown together at the end.
+ * Audits an earlier call failed to write are replayed first, so a retry of a
+ * change whose audit insert failed (its keys are already revoked and skipped
+ * below) still writes the row it owes.
  * @returns every key id revoked, descendants included
  */
 export function revokeKeysBeyondRole(
@@ -94,7 +178,7 @@ export function revokeKeysBeyondRole(
 ): string[] {
   const creator = creatorOfSessionKey(username).toLowerCase();
   const revoked: string[] = [];
-  const auditErrors: unknown[] = [];
+  const auditErrors = replayPendingRevocationAudits();
   for (const record of listApiKeys()) {
     if (record.revokedAt !== null || record.parentKeyId !== null) {
       continue;

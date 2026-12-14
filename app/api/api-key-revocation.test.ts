@@ -114,6 +114,113 @@ describe('a failing audit insert', () => {
   });
 });
 
+describe('replaying a revocation audit that failed to write', () => {
+  function failNextAudit() {
+    mockRecordRevoked.mockImplementationOnce(() => {
+      throw new Error('audit insert failed');
+    });
+  }
+
+  test('a retry after a failed audit writes the one missing row, once, and clears it', () => {
+    const key = mintFor('olive', ['containers:update']).record;
+    failNextAudit();
+    expect(() => revokeKeysBeyondRole('olive', null, 'user:scott')).toThrow(AggregateError);
+    expect(apiKeyStore.listPendingRevocationAudits()).toHaveLength(1);
+    const revokedAt = statusOf(key.keyId);
+    mockRecordRevoked.mockClear();
+
+    // The key is already revoked, so the walk has nothing to revoke; only the replay writes.
+    expect(revokeKeysBeyondRole('olive', null, 'user:scott')).toEqual([]);
+
+    expect(mockRecordRevoked).toHaveBeenCalledTimes(1);
+    expect(mockRecordRevoked).toHaveBeenCalledWith(key.keyId, 'user:scott', [key.keyId], revokedAt);
+    expect(apiKeyStore.listPendingRevocationAudits()).toEqual([]);
+    expect(statusOf(key.keyId)).toBe(revokedAt);
+
+    mockRecordRevoked.mockClear();
+    expect(revokeKeysBeyondRole('olive', null, 'user:scott')).toEqual([]);
+    expect(mockRecordRevoked).not.toHaveBeenCalled();
+  });
+
+  test('a success writes its row once and leaves nothing to replay', () => {
+    const key = mintFor('olive', ['read']).record;
+
+    revokeApiKeyCascade(key.keyId, 'user:scott');
+    revokeKeysBeyondRole('olive', null, 'user:scott');
+
+    expect(mockRecordRevoked).toHaveBeenCalledTimes(1);
+    expect(mockRecordRevoked).toHaveBeenCalledWith(key.keyId, 'user:scott', [key.keyId]);
+    expect(apiKeyStore.listPendingRevocationAudits()).toEqual([]);
+  });
+
+  test('revokeApiKeyCascade replays the earlier miss before it audits its own revocation', () => {
+    const first = mintFor('olive', ['read'], 'one').record;
+    const second = mintFor('olive', ['read'], 'two').record;
+    failNextAudit();
+    expect(() => revokeApiKeyCascade(first.keyId, 'user:scott')).toThrow('audit insert failed');
+    mockRecordRevoked.mockClear();
+
+    revokeApiKeyCascade(second.keyId, 'user:scott');
+
+    expect(mockRecordRevoked.mock.calls.map((call) => call[0])).toEqual([
+      first.keyId,
+      second.keyId,
+    ]);
+    expect(apiKeyStore.listPendingRevocationAudits()).toEqual([]);
+    expect(statusOf(first.keyId)).not.toBeNull();
+  });
+
+  test('a replay that fails again keeps the marker and is reported with the new audit failure', () => {
+    const first = mintFor('olive', ['read'], 'one').record;
+    const second = mintFor('olive', ['read'], 'two').record;
+    failNextAudit();
+    expect(() => revokeApiKeyCascade(first.keyId, 'user:scott')).toThrow();
+    mockRecordRevoked.mockImplementation(() => {
+      throw new Error('audit still down');
+    });
+
+    let thrown: unknown;
+    try {
+      revokeApiKeyCascade(second.keyId, 'user:scott');
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).errors).toHaveLength(2);
+    expect(apiKeyStore.listPendingRevocationAudits()).toHaveLength(2);
+    expect(statusOf(first.keyId)).not.toBeNull();
+    expect(statusOf(second.keyId)).not.toBeNull();
+
+    mockRecordRevoked.mockReset();
+    revokeKeysBeyondRole('nobody', null, 'user:scott');
+    expect(mockRecordRevoked).toHaveBeenCalledTimes(2);
+    expect(apiKeyStore.listPendingRevocationAudits()).toEqual([]);
+  });
+
+  test('a replay failure is thrown even when the retry revokes nothing', () => {
+    const key = mintFor('olive', ['read']).record;
+    failNextAudit();
+    expect(() => revokeApiKeyCascade(key.keyId, 'user:scott')).toThrow('audit insert failed');
+    failNextAudit();
+
+    expect(() => revokeKeysBeyondRole('olive', null, 'user:scott')).toThrow(AggregateError);
+
+    expect(apiKeyStore.listPendingRevocationAudits()).toHaveLength(1);
+    expect(statusOf(key.keyId)).not.toBeNull();
+  });
+
+  test('an unknown key still replays what is pending', () => {
+    const key = mintFor('olive', ['read']).record;
+    failNextAudit();
+    expect(() => revokeApiKeyCascade(key.keyId, 'user:scott')).toThrow();
+
+    expect(revokeApiKeyCascade('0'.repeat(12), 'user:scott')).toBeNull();
+
+    expect(apiKeyStore.listPendingRevocationAudits()).toEqual([]);
+  });
+});
+
 describe('revokeKeysBeyondRole', () => {
   test('skips a key that is gone from the store by the time it is revoked', () => {
     const live = mintFor('olive', ['read', 'admin']).record;
@@ -189,7 +296,9 @@ describe('revokeKeysBeyondRole', () => {
 
   test('an already revoked key is not revoked again or audited again', () => {
     const key = mintFor('olive', ['containers:update']).record;
-    apiKeyStore.revokeApiKey(key.keyId, { revokedBy: 'user:scott' });
+    const earlier = apiKeyStore.revokeApiKey(key.keyId, { revokedBy: 'user:scott' });
+    // Its audit was already stored, so nothing is owed.
+    apiKeyStore.clearPendingRevocationAudit(earlier?.pendingAuditId as number);
 
     expect(revokeKeysBeyondRole('olive', null, 'user:other')).toEqual([]);
     expect(mockRecordRevoked).not.toHaveBeenCalled();

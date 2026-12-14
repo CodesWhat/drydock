@@ -6,6 +6,7 @@ import { createMemoryDatabase, createMigratedMemoryDatabase } from '../../test/s
 import type { Database } from './driver.js';
 import {
   AGENT_ENROLLMENT_CODES_SQL,
+  API_KEY_REVOCATION_AUDIT_SQL,
   AUDIT_ACTOR_ROLE_SQL,
   AUDIT_ACTOR_SQL,
   CHANNEL_DIGEST_HISTORY_SQL,
@@ -104,6 +105,7 @@ describe('store/db/schema mutation pins', () => {
         CHANNEL_DIGEST_HISTORY_SQL,
         AGENT_ENROLLMENT_CODES_SQL,
         USERS_SQL,
+        API_KEY_REVOCATION_AUDIT_SQL,
       ]) {
         expect(sql.trim()).not.toBe('');
       }

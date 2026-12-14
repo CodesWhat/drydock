@@ -655,3 +655,23 @@ CREATE TABLE users (
   updated_at    TEXT NOT NULL
 ) STRICT;
 `;
+
+/**
+ * Migration 22: audit rows a key revocation still owes.
+ *
+ * The row is written in the same transaction that revokes, and deleted only once
+ * the `api-key-revoked` audit event is stored, so a failed audit insert leaves
+ * the work behind for the next revocation to replay instead of losing it behind
+ * a key that is already revoked. `revoked_key_ids` is a JSON array of the key
+ * ids that call revoked. There is no foreign key to `api_keys`: pruning a
+ * revoked key must not erase an audit it never got to write.
+ */
+export const API_KEY_REVOCATION_AUDIT_SQL = `
+CREATE TABLE api_key_revocation_audit (
+  id              INTEGER PRIMARY KEY,
+  key_id          TEXT NOT NULL,
+  revoked_by      TEXT NOT NULL,
+  revoked_key_ids TEXT NOT NULL,
+  revoked_at      TEXT NOT NULL
+) STRICT;
+`;
