@@ -1,0 +1,56 @@
+{
+  "apiExplorerView": {
+    "heading": "APIエクスプローラー",
+    "count": "{total} 件中 {shown} 件の操作",
+    "refresh": "更新",
+    "intro": "{title} {version}。Drydock が提供する操作を閲覧し、スキーマを確認して、読み取り専用のリクエストを試せます。",
+    "loading": "APIドキュメントを読み込み中…",
+    "selectPrompt": "操作を選択すると、パラメーター、スキーマ、レスポンスが表示されます。",
+    "untagged": "その他",
+    "search": {
+      "placeholder": "パス、概要、操作IDで絞り込み",
+      "empty": "一致する操作はありません。"
+    },
+    "errors": {
+      "load": "APIドキュメントを読み込めませんでした (HTTP {status})",
+      "invalid": "サーバーが OpenAPI ドキュメントではない内容を返しました",
+      "fallback": "APIドキュメントを読み込めませんでした",
+      "sameOriginOnly": "リクエストはこのサーバーにのみ送信できます"
+    },
+    "schema": {
+      "required": "必須",
+      "circular": "再帰参照",
+      "unresolved": "未解決の参照",
+      "values": "値:"
+    },
+    "detail": {
+      "deprecated": "非推奨",
+      "scope": "スコープ: {scope}",
+      "minRole": "最小ロール: {role}",
+      "parameters": "パラメーター",
+      "columns": {
+        "name": "名前",
+        "in": "場所",
+        "type": "型",
+        "required": "必須",
+        "description": "説明"
+      },
+      "yes": "はい",
+      "no": "いいえ",
+      "requestBody": "リクエストボディ",
+      "responses": "レスポンス",
+      "curl": "curl の例",
+      "copy": "コピー",
+      "copied": "コピーしました",
+      "copyFailed": "コピーに失敗しました"
+    },
+    "tryIt": {
+      "heading": "試す",
+      "hint": "現在のセッションで読み取り専用の GET を送信します。",
+      "send": "リクエストを送信",
+      "sending": "送信中…",
+      "failed": "リクエストに失敗しました",
+      "truncated": "表示のためレスポンスを省略しました。"
+    }
+  }
+}

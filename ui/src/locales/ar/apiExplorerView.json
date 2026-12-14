@@ -1,0 +1,56 @@
+{
+  "apiExplorerView": {
+    "heading": "مستكشف API",
+    "count": "{shown} من {total} عملية",
+    "refresh": "تحديث",
+    "intro": "{title} {version}. تصفّح العمليات التي يوفرها Drydock، واطّلع على مخططاتها، وجرّب طلبات للقراءة فقط.",
+    "loading": "جارٍ تحميل مستند API…",
+    "selectPrompt": "اختر عملية لعرض معاملاتها ومخططاتها وردودها.",
+    "untagged": "أخرى",
+    "search": {
+      "placeholder": "تصفية حسب المسار أو الملخص أو معرّف العملية",
+      "empty": "لا توجد عمليات مطابقة."
+    },
+    "errors": {
+      "load": "تعذّر تحميل مستند API (HTTP {status})",
+      "invalid": "أعاد الخادم محتوى ليس مستند OpenAPI",
+      "fallback": "تعذّر تحميل مستند API",
+      "sameOriginOnly": "لا يمكن إرسال الطلبات إلا إلى هذا الخادم"
+    },
+    "schema": {
+      "required": "مطلوب",
+      "circular": "مرجع متكرر",
+      "unresolved": "مرجع غير محلول",
+      "values": "القيم:"
+    },
+    "detail": {
+      "deprecated": "متقادم",
+      "scope": "النطاق: {scope}",
+      "minRole": "الحد الأدنى للدور: {role}",
+      "parameters": "المعاملات",
+      "columns": {
+        "name": "الاسم",
+        "in": "الموضع",
+        "type": "النوع",
+        "required": "مطلوب",
+        "description": "الوصف"
+      },
+      "yes": "نعم",
+      "no": "لا",
+      "requestBody": "نص الطلب",
+      "responses": "الردود",
+      "curl": "مثال curl",
+      "copy": "نسخ",
+      "copied": "تم النسخ",
+      "copyFailed": "فشل النسخ"
+    },
+    "tryIt": {
+      "heading": "جرّب",
+      "hint": "يرسل طلب GET للقراءة فقط باستخدام جلستك الحالية.",
+      "send": "إرسال الطلب",
+      "sending": "جارٍ الإرسال…",
+      "failed": "فشل الطلب",
+      "truncated": "تم اقتطاع الرد للعرض."
+    }
+  }
+}

@@ -70,6 +70,7 @@
     },
     "layout": {
       "nav": {
+        "apiExplorer": "Обозреватель API",
         "dashboard": "Панель управления",
         "dashboardFallback": "Панель управления",
         "containers": "Контейнеры",

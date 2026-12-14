@@ -70,6 +70,7 @@
     },
     "layout": {
       "nav": {
+        "apiExplorer": "Trình khám phá API",
         "dashboard": "Bảng điều khiển",
         "dashboardFallback": "Bảng điều khiển",
         "containers": "Container",

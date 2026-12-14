@@ -838,3 +838,14 @@ curl http://drydock:3000/api/v1/openapi.json
 ```
 
 The spec covers HTTP API endpoints with request/response schemas. You can import the URL into tools like Swagger UI, Redoc, or Postman for interactive exploration.
+
+### API explorer
+
+Drydock also has an explorer built into the UI, at **API Explorer** in the Settings group of the sidebar (`/api-explorer`). It reads the same OpenAPI document, so it always matches the version you're running, and any signed-in role can open it, including read-only users.
+
+- Operations are grouped by tag. The search box filters on path, summary or operation ID.
+- An operation shows its parameters, request body and responses. Schemas expand as a tree, and the `code` values of an error response are listed.
+- Each operation has a copyable `curl` example against the address you're browsing from. The key in it is a placeholder (`ddk_<your-api-key>`), so swap in a real one.
+- GET operations have a **Try it** form that fills the path and query parameters and sends the request with your current session. Operations that change anything have no Try it button. Use `curl` or your own client for those.
+
+The explorer doesn't load anything from outside your Drydock, so it works behind a strict content security policy.

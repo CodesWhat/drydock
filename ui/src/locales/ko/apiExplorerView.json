@@ -1,0 +1,56 @@
+{
+  "apiExplorerView": {
+    "heading": "API 탐색기",
+    "count": "작업 {total}개 중 {shown}개",
+    "refresh": "새로 고침",
+    "intro": "{title} {version}. Drydock이 제공하는 작업을 둘러보고 스키마를 확인하며 읽기 전용 요청을 시험해 보세요.",
+    "loading": "API 문서를 불러오는 중…",
+    "selectPrompt": "작업을 선택하면 매개변수, 스키마, 응답을 볼 수 있습니다.",
+    "untagged": "기타",
+    "search": {
+      "placeholder": "경로, 요약 또는 작업 ID로 필터링",
+      "empty": "일치하는 작업이 없습니다."
+    },
+    "errors": {
+      "load": "API 문서를 불러오지 못했습니다 (HTTP {status})",
+      "invalid": "서버가 OpenAPI 문서가 아닌 내용을 반환했습니다",
+      "fallback": "API 문서를 불러오지 못했습니다",
+      "sameOriginOnly": "요청은 이 서버로만 보낼 수 있습니다"
+    },
+    "schema": {
+      "required": "필수",
+      "circular": "재귀 참조",
+      "unresolved": "해결되지 않은 참조",
+      "values": "값:"
+    },
+    "detail": {
+      "deprecated": "사용 중단",
+      "scope": "범위: {scope}",
+      "minRole": "최소 역할: {role}",
+      "parameters": "매개변수",
+      "columns": {
+        "name": "이름",
+        "in": "위치",
+        "type": "유형",
+        "required": "필수",
+        "description": "설명"
+      },
+      "yes": "예",
+      "no": "아니요",
+      "requestBody": "요청 본문",
+      "responses": "응답",
+      "curl": "curl 예시",
+      "copy": "복사",
+      "copied": "복사됨",
+      "copyFailed": "복사 실패"
+    },
+    "tryIt": {
+      "heading": "시험해 보기",
+      "hint": "현재 세션으로 읽기 전용 GET을 보냅니다.",
+      "send": "요청 보내기",
+      "sending": "보내는 중…",
+      "failed": "요청에 실패했습니다",
+      "truncated": "표시를 위해 응답을 잘랐습니다."
+    }
+  }
+}

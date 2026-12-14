@@ -675,6 +675,21 @@ describe('AppLayout', () => {
       });
     });
 
+    it('keeps the API explorer in the nav for a viewer, who can read the API', async () => {
+      setCurrentAuthority({ role: 'viewer', scopes: ['read'] });
+      const wrapper = mountLayout();
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+
+      expect(navRoutes(wrapper)).toContain('/api-explorer');
+      const navItem = wrapper
+        .findAll('.nav-item-wrapper')
+        .find((candidate) => candidate.text().includes('API Explorer'));
+      expect(navItem).toBeDefined();
+      await navItem?.trigger('click');
+      expect(mockRouterPush).toHaveBeenCalledWith('/api-explorer');
+    });
+
     it('keeps the settings entry for an admin and when the role is unknown', async () => {
       setCurrentAuthority({ role: 'admin', scopes: ['admin'] });
       const admin = mountLayout();

@@ -36,6 +36,7 @@ const viewLoaders = {
   logs: () => import('../views/LogsView.vue'),
   containerLogs: () => import('../views/ContainerLogsView.vue'),
   approvals: () => import('../views/ApprovalsView.vue'),
+  apiExplorer: () => import('../views/ApiExplorerView.vue'),
 };
 
 function createLazyRoute(
@@ -70,6 +71,7 @@ const routes: RouteRecordRaw[] = [
       createLazyRoute(ROUTES.AUDIT, 'audit'),
       createLazyRoute(ROUTES.LOGS, 'logs'),
       createLazyRoute(ROUTES.APPROVALS, 'approvals'),
+      createLazyRoute(ROUTES.API_EXPLORER, 'apiExplorer', 'api-explorer'),
     ],
   },
   { path: '/:pathMatch(.*)*', redirect: ROUTES.DASHBOARD },

@@ -1,0 +1,56 @@
+{
+  "apiExplorerView": {
+    "heading": "API-Explorer",
+    "count": "{shown} von {total} Operationen",
+    "refresh": "Aktualisieren",
+    "intro": "{title} {version}. Durchsuche die Operationen von Drydock, lies ihre Schemas und probiere schreibgeschützte Anfragen aus.",
+    "loading": "API-Dokument wird geladen…",
+    "selectPrompt": "Wähle eine Operation, um Parameter, Schemas und Antworten zu sehen.",
+    "untagged": "Sonstige",
+    "search": {
+      "placeholder": "Nach Pfad, Zusammenfassung oder Operations-ID filtern",
+      "empty": "Keine passenden Operationen."
+    },
+    "errors": {
+      "load": "API-Dokument konnte nicht geladen werden (HTTP {status})",
+      "invalid": "Der Server hat etwas zurückgegeben, das kein OpenAPI-Dokument ist",
+      "fallback": "API-Dokument konnte nicht geladen werden",
+      "sameOriginOnly": "Anfragen können nur an diesen Server gehen"
+    },
+    "schema": {
+      "required": "erforderlich",
+      "circular": "rekursive Referenz",
+      "unresolved": "nicht aufgelöste Referenz",
+      "values": "Werte:"
+    },
+    "detail": {
+      "deprecated": "Veraltet",
+      "scope": "Scope: {scope}",
+      "minRole": "Mindestrolle: {role}",
+      "parameters": "Parameter",
+      "columns": {
+        "name": "Name",
+        "in": "In",
+        "type": "Typ",
+        "required": "Erforderlich",
+        "description": "Beschreibung"
+      },
+      "yes": "Ja",
+      "no": "Nein",
+      "requestBody": "Anfragekörper",
+      "responses": "Antworten",
+      "curl": "curl-Beispiel",
+      "copy": "Kopieren",
+      "copied": "Kopiert",
+      "copyFailed": "Kopieren fehlgeschlagen"
+    },
+    "tryIt": {
+      "heading": "Ausprobieren",
+      "hint": "Sendet ein schreibgeschütztes GET mit deiner aktuellen Sitzung.",
+      "send": "Anfrage senden",
+      "sending": "Wird gesendet…",
+      "failed": "Die Anfrage ist fehlgeschlagen",
+      "truncated": "Antwort für die Anzeige gekürzt."
+    }
+  }
+}

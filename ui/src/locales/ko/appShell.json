@@ -70,6 +70,7 @@
     },
     "layout": {
       "nav": {
+        "apiExplorer": "API 탐색기",
         "dashboard": "대시보드",
         "dashboardFallback": "대시보드",
         "containers": "컨테이너",

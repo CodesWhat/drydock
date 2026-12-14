@@ -70,6 +70,7 @@
     },
     "layout": {
       "nav": {
+        "apiExplorer": "API 瀏覽器",
         "dashboard": "儀表板",
         "dashboardFallback": "儀表板",
         "containers": "容器",

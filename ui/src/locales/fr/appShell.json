@@ -70,6 +70,7 @@
     },
     "layout": {
       "nav": {
+        "apiExplorer": "Explorateur d'API",
         "dashboard": "Tableau de bord",
         "dashboardFallback": "Tableau de bord",
         "containers": "Conteneurs",
