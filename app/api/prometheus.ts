@@ -6,6 +6,7 @@ import nocache from 'nocache';
 import { getServerConfiguration } from '../configuration/index.js';
 import { output } from '../prometheus/index.js';
 import * as auth from './auth.js';
+import { sendErrorResponse } from './error-response.js';
 import { scoped } from './route-scopes.js';
 
 /**
@@ -62,14 +63,14 @@ export function authenticateMetricsToken(req: Request, res: Response, next: Next
     !authHeader.toLowerCase().startsWith('bearer ') ||
     expectedMetricsTokenHash == null
   ) {
-    res.status(401).json({ error: 'Unauthorized' });
+    sendErrorResponse(res, 401, 'Unauthorized');
     return;
   }
 
   const token = authHeader.slice(7);
   const tokenHash = hashMetricsToken(token);
   if (!timingSafeEqual(tokenHash, expectedMetricsTokenHash)) {
-    res.status(401).json({ error: 'Unauthorized' });
+    sendErrorResponse(res, 401, 'Unauthorized');
     return;
   }
 

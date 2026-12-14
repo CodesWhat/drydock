@@ -8,6 +8,7 @@ import { Agent, fetch as undiciFetch } from 'undici';
 import { v4 as uuid } from 'uuid';
 import type { AuthRequest } from '../../../api/auth-types.js';
 import type { Authenticator } from '../../../api/authenticator-chain.js';
+import { sendErrorResponse } from '../../../api/error-response.js';
 import type { AuthenticatedPrincipal } from '../../../api/principal.js';
 import type { Role } from '../../../api/roles.js';
 import { writeSessionPrincipal } from '../../../api/session-principal.js';
@@ -808,7 +809,7 @@ class Oidc extends Authentication<OidcConfiguration> {
 
       if (!req.session) {
         this.log.warn('Unable to initialize OIDC checks because no session is available');
-        res.status(500).json({ error: 'Unable to initialize OIDC session' });
+        sendErrorResponse(res, 500, 'Unable to initialize OIDC session');
         return;
       }
       const authUrl = openidClient.buildAuthorizationUrl(this.getInitializedClient(), {
@@ -824,7 +825,7 @@ class Oidc extends Authentication<OidcConfiguration> {
         this.log.warn(
           `OIDC authorization redirect URL is not allowed for strategy ${sessionKey} (${redactUrlParams(authUrl)})`,
         );
-        res.status(500).json({ error: 'Unable to initialize OIDC session' });
+        sendErrorResponse(res, 500, 'Unable to initialize OIDC session');
         return;
       }
 
@@ -860,7 +861,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       });
     } catch (e: unknown) {
       this.log.warn(`Unable to initialize OIDC session (${sanitizeOidcErrorMessage(e)})`);
-      res.status(500).json({ error: 'Unable to initialize OIDC session' });
+      sendErrorResponse(res, 500, 'Unable to initialize OIDC session');
     }
   }
 
@@ -923,17 +924,17 @@ class Oidc extends Authentication<OidcConfiguration> {
           `OIDC login denied by access policy for strategy ${this.getSessionKey()} (${err.reason})`,
         );
         this.recordLoginMetrics('invalid', loginVerificationStartedAt);
-        res.status(403).json({ error: 'Access denied' });
+        sendErrorResponse(res, 403, 'Access denied');
         return;
       }
       this.log.warn(`Error when logging the user [${sanitizeOidcErrorMessage(err)}]`);
       this.recordLoginMetrics('error', loginVerificationStartedAt);
-      res.status(401).json({ error: 'Authentication failed' });
+      sendErrorResponse(res, 401, 'Authentication failed');
     }
   }
 
   respondAuthenticationError(res: Response, message: string): void {
-    res.status(401).json({ error: message });
+    sendErrorResponse(res, 401, message);
   }
 
   validateCallbackData(

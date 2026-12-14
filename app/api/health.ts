@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import express from 'express';
 import nocache from 'nocache';
+import { API_ERROR_CODES } from './error-codes.js';
 
 /**
  * Healthcheck router.
@@ -31,7 +32,11 @@ export function resetAuthReadyFnForTests(): void {
 
 function healthHandler(_req: Request, res: Response): void {
   if (!isAuthReady()) {
-    res.status(503).json({ status: 'starting', reason: 'auth strategies not yet registered' });
+    res.status(503).json({
+      status: 'starting',
+      code: API_ERROR_CODES.SERVICE_UNAVAILABLE,
+      reason: 'auth strategies not yet registered',
+    });
     return;
   }
   res.status(200).json({ uptime: process.uptime() });

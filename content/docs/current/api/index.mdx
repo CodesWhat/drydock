@@ -63,7 +63,7 @@ Every error response carries a `code`. It defaults from the HTTP status, and a f
 
 The update preview endpoint answers with its own body of `{ "code", "message", "details", "action" }`, using these codes: `container-not-found` (404), `container-runtime-not-found` (404), `no-trigger-configured` (404), `registry-auth-failed` (401/403), `registry-not-found` (422), `manifest-fetch-failed` (422), `registry-network-error` (503) and `preview-runtime-error` (500).
 
-Some routes still answer with their own error body and no `code` yet, such as the label override and preferences endpoints. Those move to the shared shape in a later release.
+A few routes keep their own error body and add `code` beside the fields they already had: the label override and preferences endpoints (a stale save carries `stale-revision`), the configuration editors, the `/health` 503 and the metrics and OIDC login errors. Rate-limit replies are plain text and carry no `code`.
 
 ## Authentication
 

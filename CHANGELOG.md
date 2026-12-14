@@ -11,6 +11,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Added
 
 - Every API error response now carries a machine-readable `code` next to `error` and `details`, defaulted from the HTTP status, with specific codes for stale group-policy revisions and changed dependency chains. The codes are listed in the API docs and the OpenAPI `ErrorResponse` schema.
+- The error replies that skipped the shared error helper now carry a `code` too: label overrides, preferences, the configuration editors, the metrics and OIDC login errors, the SSE self-update acknowledgement, the legacy container stats 410, the icon 404 and the 503 health replies. Existing fields are unchanged.
 
 ## [1.9.0-rc.13] - 2026-12-14
 
