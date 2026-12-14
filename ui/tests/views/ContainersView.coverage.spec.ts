@@ -148,7 +148,7 @@ const mockFilterStatus = ref('all');
 const mockFilterRegistry = ref('all');
 const mockFilterBouncer = ref('all');
 const mockFilterServer = ref('all');
-const mockFilterKind = ref('all');
+const mockFilterKinds = ref<string[]>([]);
 
 vi.mock('@/composables/useContainerFilters', async () => {
   const { useFleetDimensions } = await import('@/composables/useFleetDimensions');
@@ -160,7 +160,7 @@ vi.mock('@/composables/useContainerFilters', async () => {
       filterRegistry: mockFilterRegistry,
       filterBouncer: mockFilterBouncer,
       filterServer: mockFilterServer,
-      filterKind: mockFilterKind,
+      filterKinds: mockFilterKinds,
       filterHidePinned: ref(false),
       showFilters: ref(false),
       activeFilterCount: ref(0),
@@ -320,7 +320,7 @@ describe('ContainersView coverage', () => {
     mockFilterRegistry.value = 'all';
     mockFilterBouncer.value = 'all';
     mockFilterServer.value = 'all';
-    mockFilterKind.value = 'all';
+    mockFilterKinds.value = [];
     mockRoute.name = 'containers';
     mockRoute.path = '/containers';
     mockRoute.params = {};
@@ -509,10 +509,10 @@ describe('ContainersView coverage', () => {
       expect(vm.containerSortAsc).toBe(asc);
     });
 
-    it('resets filterKind to all when the query value is empty', async () => {
+    it('clears the kind selection when the query value is empty', async () => {
       mockRoute.query = { filterKind: '' };
       await mountView([makeContainer()]);
-      expect(mockFilterKind.value).toBe('all');
+      expect(mockFilterKinds.value).toEqual([]);
     });
 
     it('applies the status, registry, bouncer and host filters from the query', async () => {

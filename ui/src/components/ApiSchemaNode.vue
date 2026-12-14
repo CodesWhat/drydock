@@ -9,6 +9,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { SchemaTreeNode } from '../utils/openapi-explorer';
+import AppButton from './AppButton.vue';
 import AppIcon from './AppIcon.vue';
 
 const props = withDefaults(
@@ -33,16 +34,18 @@ const typeText = computed(() => {
 <template>
   <li class="py-0.5" data-testid="schema-node">
     <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-      <button
+      <AppButton
         v-if="expandable"
-        type="button"
+        size="none"
+        variant="plain"
+        weight="none"
         class="inline-flex items-center gap-1 font-mono text-2xs-plus font-semibold dd-text hover:underline"
         :aria-expanded="open"
         @click="open = !open"
       >
         <AppIcon :name="open ? 'chevron-down' : 'chevron-right'" :size="11" class="dd-text-muted" />
         {{ displayName }}
-      </button>
+      </AppButton>
       <span v-else class="font-mono text-2xs-plus font-semibold dd-text">{{ displayName }}</span>
       <span class="font-mono text-2xs dd-text-muted" data-testid="schema-type">{{ typeText }}</span>
       <span v-if="node.required" class="text-2xs dd-text-warning">{{ t('apiExplorerView.schema.required') }}</span>

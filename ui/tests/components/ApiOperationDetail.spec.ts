@@ -74,7 +74,7 @@ describe('ApiOperationDetail', () => {
 
   it('lists the parameters with their location, type, required flag and values', () => {
     const rows = mountDetail('GET /api/v1/containers/{id}').findAll(
-      '[data-testid="operation-parameter"]',
+      '[data-testid="operation-parameters"] .dd-data-table-row',
     );
     expect(rows.map((row) => row.findAll('td').map((cell) => cell.text().split('\n')[0]))).toEqual([
       ['id', 'path', 'string', 'Yes', 'Container identifier'],
@@ -83,7 +83,7 @@ describe('ApiOperationDetail', () => {
     ]);
 
     const enumRow = mountDetail('GET /api/v1/containers').findAll(
-      '[data-testid="operation-parameter"]',
+      '[data-testid="operation-parameters"] .dd-data-table-row',
     )[0];
     expect(enumRow.text()).toContain('running');
     expect(enumRow.text()).toContain('exited');

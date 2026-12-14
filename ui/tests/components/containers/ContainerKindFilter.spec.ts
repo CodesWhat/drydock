@@ -16,15 +16,6 @@ describe('ContainerKindFilter', () => {
     wrapper = mountWithPlugins(ContainerKindFilter, {
       attachTo: document.body,
       props: { modelValue, options: OPTIONS, allLabel: 'All Containers' },
-      global: {
-        stubs: {
-          AppButton: {
-            emits: ['click'],
-            template:
-              '<button v-bind="$attrs" type="button" @click="$emit(\'click\')"><slot /></button>',
-          },
-        },
-      },
     });
     return wrapper;
   }

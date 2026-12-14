@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import AppButton from '../AppButton.vue';
 
 // Checkbox-popover multi-select for the update-kind filter. The popover shell
 // (fixed positioning, flip-up, click-outside and Escape close) mirrors
@@ -78,15 +79,17 @@ onUnmounted(() => {
 
 <template>
   <div class="relative shrink-0" data-test="container-kind-filter">
-    <button
-      type="button"
-      class="px-2 py-1.5 dd-rounded text-2xs-plus font-semibold uppercase tracking-wide outline-none cursor-pointer dd-bg dd-text max-w-[220px] truncate"
+    <AppButton
+      size="compact"
+      variant="plain"
+      weight="none"
+      class="text-2xs-plus font-semibold uppercase tracking-wide outline-none cursor-pointer dd-bg dd-text max-w-[220px] truncate"
       :aria-expanded="showPicker"
       aria-haspopup="true"
       data-test="container-kind-filter-button"
       @click.stop="togglePicker($event)">
       {{ buttonLabel }}
-    </button>
+    </AppButton>
 
     <Teleport to="body">
       <div

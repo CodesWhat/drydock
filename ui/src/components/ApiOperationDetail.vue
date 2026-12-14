@@ -22,6 +22,7 @@ import ApiTryIt from './ApiTryIt.vue';
 import AppBadge from './AppBadge.vue';
 import AppButton from './AppButton.vue';
 import AppIcon from './AppIcon.vue';
+import DataTable, { type DataTableColumn } from './DataTable.vue';
 
 const props = defineProps<{
   doc: OpenApiDocument;
@@ -29,6 +30,36 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
+
+const parameterColumns = computed<DataTableColumn[]>(() => [
+  {
+    key: 'name',
+    label: t('apiExplorerView.detail.columns.name'),
+    align: 'text-left',
+    size: 160,
+    flex: 1,
+  },
+  { key: 'in', label: t('apiExplorerView.detail.columns.in'), align: 'text-left', size: 90 },
+  { key: 'type', label: t('apiExplorerView.detail.columns.type'), align: 'text-left', size: 130 },
+  {
+    key: 'required',
+    label: t('apiExplorerView.detail.columns.required'),
+    align: 'text-left',
+    size: 90,
+  },
+  {
+    key: 'description',
+    label: t('apiExplorerView.detail.columns.description'),
+    align: 'text-left',
+    size: 280,
+    flex: 2,
+  },
+]);
+
+/** Rows are informational; selecting one does nothing. */
+function isStaticTableRow() {
+  return false;
+}
 const { copyToClipboard, isCopied, isFailed } = useClipboard();
 
 const CURL_COPY_KEY = 'api-explorer-curl';
@@ -67,32 +98,35 @@ const responseEntries = computed(() =>
     <section v-if="operation.parameters.length > 0" class="space-y-2" data-testid="operation-parameters">
       <h4 class="text-2xs-plus font-semibold uppercase tracking-wide dd-text-muted">{{ t('apiExplorerView.detail.parameters') }}</h4>
       <div class="overflow-x-auto">
-        <table class="w-full text-start text-2xs-plus">
-          <thead>
-            <tr class="dd-text-muted">
-              <th class="py-1 pe-3 text-start font-medium">{{ t('apiExplorerView.detail.columns.name') }}</th>
-              <th class="py-1 pe-3 text-start font-medium">{{ t('apiExplorerView.detail.columns.in') }}</th>
-              <th class="py-1 pe-3 text-start font-medium">{{ t('apiExplorerView.detail.columns.type') }}</th>
-              <th class="py-1 pe-3 text-start font-medium">{{ t('apiExplorerView.detail.columns.required') }}</th>
-              <th class="py-1 text-start font-medium">{{ t('apiExplorerView.detail.columns.description') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="parameter in operation.parameters" :key="parameter.key" class="align-top" data-testid="operation-parameter">
-              <td class="py-1 pe-3 font-mono font-semibold dd-text">{{ parameter.name }}</td>
-              <td class="py-1 pe-3 dd-text-secondary">{{ parameter.in }}</td>
-              <td class="py-1 pe-3 font-mono dd-text-secondary">{{ parameter.type }}</td>
-              <td class="py-1 pe-3 dd-text-secondary">{{ parameter.required ? t('apiExplorerView.detail.yes') : t('apiExplorerView.detail.no') }}</td>
-              <td class="py-1 dd-text-muted whitespace-pre-wrap break-words">
-                {{ parameter.description }}
-                <span v-if="parameter.enumValues && parameter.enumValues.length > 0" class="block">
-                  {{ t('apiExplorerView.schema.values') }}
-                  <code v-for="value in parameter.enumValues" :key="value" class="font-mono dd-text-secondary me-1.5">{{ value }}</code>
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <DataTable
+          :columns="parameterColumns"
+          :rows="operation.parameters"
+          row-key="key"
+          storage-key="api-operation-parameters"
+          :row-interactive="isStaticTableRow"
+          fixed-layout>
+          <template #cell-name="{ row }">
+            <span class="font-mono font-semibold dd-text">{{ row.name }}</span>
+          </template>
+          <template #cell-in="{ row }">
+            <span class="dd-text-secondary">{{ row.in }}</span>
+          </template>
+          <template #cell-type="{ row }">
+            <span class="font-mono dd-text-secondary">{{ row.type }}</span>
+          </template>
+          <template #cell-required="{ row }">
+            <span class="dd-text-secondary">{{ row.required ? t('apiExplorerView.detail.yes') : t('apiExplorerView.detail.no') }}</span>
+          </template>
+          <template #cell-description="{ row }">
+            <span class="dd-text-muted whitespace-pre-wrap break-words">
+              {{ row.description }}
+              <span v-if="row.enumValues && row.enumValues.length > 0" class="block">
+                {{ t('apiExplorerView.schema.values') }}
+                <code v-for="value in row.enumValues" :key="value" class="font-mono dd-text-secondary me-1.5">{{ value }}</code>
+              </span>
+            </span>
+          </template>
+        </DataTable>
       </div>
     </section>
 

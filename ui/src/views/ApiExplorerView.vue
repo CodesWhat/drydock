@@ -122,8 +122,10 @@ onMounted(load);
           <h3 class="px-1 text-2xs-plus font-semibold uppercase tracking-wide dd-text-muted">{{ groupLabel(group.tag) }}</h3>
           <ul class="space-y-0.5">
             <li v-for="operation in group.operations" :key="operation.key">
-              <button
-                type="button"
+              <AppButton
+                size="none"
+                variant="plain"
+                weight="none"
                 class="flex w-full items-start gap-2 px-2 py-1.5 text-start dd-rounded transition-colors"
                 :class="operation.key === selectedKey ? 'dd-bg-elevated' : 'hover:dd-bg-elevated'"
                 :aria-current="operation.key === selectedKey ? 'true' : undefined"
@@ -136,7 +138,7 @@ onMounted(load);
                   <span class="block break-all font-mono text-2xs-plus dd-text">{{ operation.path }}</span>
                   <span v-if="operation.summary" class="block text-2xs dd-text-muted">{{ operation.summary }}</span>
                 </span>
-              </button>
+              </AppButton>
             </li>
           </ul>
         </section>
