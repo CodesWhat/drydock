@@ -461,6 +461,7 @@ describe('reconcile: recovery outcomes', () => {
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith('op-r', {
       status: 'failed',
       phase: 'recovery-failed',
+      rollbackReason: 'original_container_intact',
       lastError: 'Original container web is still active; update did not reach replacement',
       recoveredAt: expect.any(String),
     });

@@ -11,6 +11,11 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Added
 
 - A rollback forced by a health check now sends a notification, whether the post-update health or liveness watch rolled the container back or the update's health gate failed and the previous container was put back. A rollback that fails and may leave the new version running notifies too. It's a new `container-rolled-back` rule, on by default, that goes to every notification trigger and never runs Command or update actions. Two new events, ContainerRolledBack and ContainerRollbackFailed, carry the container, versions, trigger and reason. When Docker is down and the health-gate restore is deferred, the notification now follows up once the restore finishes or finally fails, and the `update-failed` message for a health gate failure says whether the container was rolled back (new `event.rollbackOutcome` and `event.rollbackNote` template variables, unset for other failures).
+- `DD_ROLLBACK_AUTO`, `DD_ROLLBACK_WINDOW` and `DD_ROLLBACK_INTERVAL` (YAML `rollback.auto`, `rollback.window`, `rollback.interval`) set install-wide defaults for the `dd.rollback.auto`, `dd.rollback.window` and `dd.rollback.interval` labels. A container label still wins, one setting at a time, so `dd.rollback.auto=false` opts a container out of a global enable. An invalid environment value fails startup; with none set, nothing changes.
+
+### Fixed
+
+- When startup recovery found the original container untouched and still running, the `update-failed` message for a health gate failure said restoring the previous version failed. Nothing needed restoring, so it now carries no rollback note.
 
 ## [1.9.0-rc.13] - 2026-12-14
 

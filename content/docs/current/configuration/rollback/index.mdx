@@ -68,6 +68,20 @@ Containers with a Docker `HEALTHCHECK` can automatically roll back if they becom
 | `dd.rollback.window` | number (ms) | `300000` | Duration to monitor health after update (5 minutes) |
 | `dd.rollback.interval` | number (ms) | `10000` | Frequency of health status checks (10 seconds) |
 
+### Environment defaults
+
+Set the same three settings once for every container with environment variables, instead of labelling each one. They can also be set in `drydock.yml` as `rollback.auto`, `rollback.window` and `rollback.interval`.
+
+| Env var | Required | Description | Supported values | Default value when missing |
+| --- | :---: | --- | --- | --- |
+| `DD_ROLLBACK_AUTO` | ⚪ | Default for `dd.rollback.auto` | `true`, `false` | `false` |
+| `DD_ROLLBACK_WINDOW` | ⚪ | Default for `dd.rollback.window`, in milliseconds | positive integer | `300000` |
+| `DD_ROLLBACK_INTERVAL` | ⚪ | Default for `dd.rollback.interval`, in milliseconds | positive integer | `10000` |
+
+A container label always wins over the environment, one setting at a time. A container that sets only `dd.rollback.window` still takes `DD_ROLLBACK_AUTO` and `DD_ROLLBACK_INTERVAL`. Setting `dd.rollback.auto=false` on a container opts it out of `DD_ROLLBACK_AUTO=true`. Precedence, highest first: the container label, the environment variable, then the built-in default.
+
+An invalid environment value, such as `DD_ROLLBACK_AUTO=yes` or `DD_ROLLBACK_WINDOW=0`, stops startup. An invalid label keeps its old behavior: Drydock logs a warning and uses the default for that setting, which is the environment value when you've set one. The environment defaults only apply to containers that have a `HEALTHCHECK` (or the liveness watch below), the same as the labels, and a restart is needed to change them.
+
 ### How It Works
 
 1. An update completes successfully

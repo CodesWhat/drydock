@@ -6031,6 +6031,10 @@ test.each([
     { phase: 'failed', rollbackReason: 'health_gate_failed' },
   ],
   ['a failure with no phase', {}],
+  [
+    'a recovery-failed operation whose original container is intact',
+    { phase: 'recovery-failed', rollbackReason: 'original_container_intact' },
+  ],
 ])(
   'handleContainerUpdateFailedEvent leaves the update-failed text alone for %s',
   async (_name, extra) => {

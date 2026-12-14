@@ -6,7 +6,7 @@ import { RE2JS } from 're2js';
 import setValue from 'set-value';
 import { logWarn } from '../log/warn.js';
 import { resolveConfiguredPath } from '../runtime/paths.js';
-import { toPositiveInteger } from '../util/parse.js';
+import { parseEnvNonNegativeInteger, toPositiveInteger } from '../util/parse.js';
 import { getConfigFileInterpolatedKeys, getConfigFileLayer } from './file/layer.js';
 import { type ConfigValueSource, mergeConfigLayers, toSettingKey } from './file/sources.js';
 
@@ -40,6 +40,9 @@ const DEFAULT_COSIGN_WORKER_IMAGE =
   'ghcr.io/sigstore/cosign/cosign:v3.1.4@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d';
 const DEFAULT_PORTWING_POLL_INTERVAL = 300;
 const DEFAULT_DIGEST_WATCH_SCHEMA = joi.boolean().label('DD_DEFAULTS_WATCH_DIGEST');
+const ROLLBACK_AUTO_SCHEMA = joi.boolean().label('DD_ROLLBACK_AUTO');
+export const DEFAULT_ROLLBACK_WINDOW_MS = 300_000;
+export const DEFAULT_ROLLBACK_INTERVAL_MS = 10_000;
 
 export type SecuritySeverity = (typeof SECURITY_SEVERITY_VALUES)[number];
 export type SecuritySbomFormat = (typeof SECURITY_SBOM_FORMAT_VALUES)[number];
@@ -224,6 +227,7 @@ export const configFileSecretPaths: Record<string, string> = Object.fromEntries(
 await replaceSecrets(ddEnvVars);
 
 getDefaultDigestWatch();
+getRollbackDefaults();
 
 /**
  * Validate the merged configuration against every component schema —
@@ -416,6 +420,43 @@ export function getDefaultDigestWatch(): boolean | undefined {
     throw error;
   }
   return value;
+}
+
+export interface RollbackDefaults {
+  auto: boolean;
+  window: number;
+  interval: number;
+}
+
+// Same bounds the dd.rollback.window / dd.rollback.interval labels enforce: a
+// plain positive integer of milliseconds. The label falls back to its default
+// with a warning; an environment default fails startup instead.
+function getRollbackDurationDefault(
+  name: 'DD_ROLLBACK_WINDOW' | 'DD_ROLLBACK_INTERVAL',
+  fallback: number,
+): number {
+  const parsed = parseEnvNonNegativeInteger(ddEnvVars[name] ?? String(fallback), name);
+  if (parsed === undefined || parsed <= 0) {
+    throw new Error(`${name} must be a positive integer number of milliseconds`);
+  }
+  return parsed;
+}
+
+/**
+ * Process-wide defaults for the post-update auto-rollback labels
+ * (`dd.rollback.auto`, `dd.rollback.window`, `dd.rollback.interval`). A
+ * container label overrides each field on its own.
+ */
+export function getRollbackDefaults(): RollbackDefaults {
+  const { value, error } = ROLLBACK_AUTO_SCHEMA.validate(ddEnvVars.DD_ROLLBACK_AUTO);
+  if (error) {
+    throw error;
+  }
+  return {
+    auto: value ?? false,
+    window: getRollbackDurationDefault('DD_ROLLBACK_WINDOW', DEFAULT_ROLLBACK_WINDOW_MS),
+    interval: getRollbackDurationDefault('DD_ROLLBACK_INTERVAL', DEFAULT_ROLLBACK_INTERVAL_MS),
+  };
 }
 
 function envFlagEnabled(value: string | undefined) {

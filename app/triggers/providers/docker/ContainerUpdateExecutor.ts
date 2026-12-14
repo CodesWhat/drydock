@@ -360,6 +360,12 @@ const REQUIRED_CONTAINER_UPDATE_EXECUTOR_DEPENDENCY_KEYS = [
 
 const DEFERRED_RECONCILIATION_DELAY_MS = 10_000;
 const HEALTH_GATE_ROLLBACK_REASON = 'health_gate_failed';
+/**
+ * Recorded when startup recovery finds the original container untouched and
+ * running. The operation still ends in `recovery-failed`, but no restore was
+ * needed or attempted, so update-failed must not claim one failed.
+ */
+const ORIGINAL_INTACT_ROLLBACK_REASON = 'original_container_intact';
 
 function isConnectionError(error: unknown): boolean {
   const message = getErrorMessage(error).toLowerCase();
@@ -695,6 +701,7 @@ class ContainerUpdateExecutor {
       updateOperationStore.markOperationTerminal(pending.id, {
         status: 'failed',
         phase: 'recovery-failed',
+        rollbackReason: ORIGINAL_INTACT_ROLLBACK_REASON,
         lastError: `Original container ${pending.oldName} is still active; update did not reach replacement`,
         recoveredAt: new Date().toISOString(),
       });
