@@ -24,4 +24,8 @@ describe('ROUTES', () => {
   it('defines a dedicated fleet health route', () => {
     expect(ROUTES.FLEET).toBe('/fleet');
   });
+
+  it('defines a dedicated API explorer route', () => {
+    expect(ROUTES.API_EXPLORER).toBe('/api-explorer');
+  });
 });
