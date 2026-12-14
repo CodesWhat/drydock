@@ -210,7 +210,7 @@ describe('containerPaths', () => {
         operationId: 'listContainers',
         parameters: containerListQueryParams,
         responses: {
-          200: jsonResponse('Containers', { $ref: '#/components/schemas/PaginatedResult' }),
+          200: jsonResponse('Containers', { $ref: '#/components/schemas/ContainerPage' }),
           401: errorResponse('Authentication required'),
         },
       },
