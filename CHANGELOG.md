@@ -11,6 +11,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - An API key revocation whose audit row failed to write is now recorded with the revocation and replayed by the next revocation, so a retry no longer skips the already-revoked keys and leaves the `api-key-revoked` event missing.
+- The rate-limit wait on a cross-origin config blob redirect now ends at the redirect deadline instead of sleeping through it and then spending a token.
 
 ## [1.9.0-rc.13] - 2026-12-14
 

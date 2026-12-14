@@ -495,6 +495,41 @@ describe('config blob redirects', () => {
     expect(await lookup(instance)).toEqual({ digest: 'sha256:candidate', version: 2 });
   });
 
+  test('stops waiting for a rate-limit token at the redirect deadline and returns no metadata', async () => {
+    const axios = await mockedAxios();
+    const { acquireToken } = await import('./token-bucket.js');
+    const actual = await vi.importActual<typeof import('./token-bucket.js')>('./token-bucket.js');
+    // A drained bucket refilling at 2/s would hold the hop for about 500 ms.
+    const bucket = { key: `redirect-deadline-${Math.random()}`, ratePerSec: 2, burst: 1 };
+    await actual.acquireToken(bucket);
+    vi.mocked(acquireToken).mockImplementation((_config, signal) =>
+      actual.acquireToken(bucket, signal),
+    );
+    const previousTimeout = process.env.DD_OUTBOUND_HTTP_TIMEOUT_MS;
+    process.env.DD_OUTBOUND_HTTP_TIMEOUT_MS = '50';
+    const instance = blobRedirectRegistry(() => {
+      throw redirectResponseError(307, CDN_URL);
+    });
+
+    try {
+      const startedAt = Date.now();
+      const result = await lookup(instance);
+      const elapsedMs = Date.now() - startedAt;
+
+      expect(result).toEqual({ digest: 'sha256:candidate', version: 2 });
+      expect(elapsedMs).toBeLessThan(400);
+      expect(axios).not.toHaveBeenCalled();
+      expect(vi.mocked(acquireToken).mock.calls.at(-1)?.[1]).toBeInstanceOf(AbortSignal);
+    } finally {
+      vi.mocked(acquireToken).mockImplementation(() => Promise.resolve());
+      if (previousTimeout === undefined) {
+        delete process.env.DD_OUTBOUND_HTTP_TIMEOUT_MS;
+      } else {
+        process.env.DD_OUTBOUND_HTTP_TIMEOUT_MS = previousTimeout;
+      }
+    }
+  });
+
   test('follows a same-origin redirect through the authenticated registry call', async () => {
     const axios = await mockedAxios();
     const instance = blobRedirectRegistry((options) => {
