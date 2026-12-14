@@ -41,6 +41,7 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
   private privateEcrAuthTokenFetch?: EcrAuthTokenFetchEntry;
 
   // Registry host AWS reported (proxyEndpoint) the last time this component authenticated.
+  // Advisory only: it is not an instance pin.
   private learnedInstanceHost?: string;
 
   getConfigurationSchema() {
@@ -56,22 +57,30 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
   }
 
   /**
-   * The private registry host this component is bound to: the one built from
-   * the configured `accountid` and `region`, else the one AWS reported as the
-   * proxyEndpoint of the first successful authorization. Unknown until one of
-   * those exists.
+   * The private registry host this component is bound to, built from the
+   * configured `accountid` and `region`. Only an explicit account pins it: the
+   * account AWS reports at authorization is the caller's own, while containers
+   * may legitimately pull cross-account.
    * @returns {string|undefined}
    */
   getInstanceHost(): string | undefined {
     const { accountid, region } = this.configuration;
-    if (accountid && region) {
-      const regionCode = region.toLowerCase();
-      const suffix = regionCode.startsWith('cn-') ? 'amazonaws.com.cn' : 'amazonaws.com';
-      const configuredHost = `${accountid}.dkr.ecr.${regionCode}.${suffix}`;
-      if (PRIVATE_ECR_ORIGIN_HOST_PATTERN.test(configuredHost)) {
-        return configuredHost;
-      }
+    if (!accountid || !region) {
+      return undefined;
     }
+    const regionCode = region.toLowerCase();
+    const suffix = regionCode.startsWith('cn-') ? 'amazonaws.com.cn' : 'amazonaws.com';
+    const configuredHost = `${accountid}.dkr.ecr.${regionCode}.${suffix}`;
+    return PRIVATE_ECR_ORIGIN_HOST_PATTERN.test(configuredHost) ? configuredHost : undefined;
+  }
+
+  /**
+   * The registry host AWS reported as the proxyEndpoint of the last successful
+   * authorization. It never scopes anything; it only lets the webhook origin
+   * warning suggest the exact `accountid` to pin.
+   * @returns {string|undefined}
+   */
+  getLearnedInstanceHost(): string | undefined {
     return this.learnedInstanceHost;
   }
 

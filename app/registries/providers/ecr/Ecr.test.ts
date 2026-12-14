@@ -1159,33 +1159,44 @@ describe('ECR instance host', () => {
     },
   );
 
-  test('is unknown before the first authorization and with no private credential', () => {
+  test('is unpinned without an accountid, before and after an authorization', async () => {
     expect(ecrWith(credentials).getInstanceHost()).toBeUndefined();
     expect(ecrWith({}).getInstanceHost()).toBeUndefined();
     expect(new Ecr().getInstanceHost()).toBeUndefined();
-  });
-
-  test('is learned from the proxyEndpoint of the first successful authorization', async () => {
     const instance = ecrWith(credentials);
     respondWithProxyEndpoint(`https://${ACCOUNT_HOST}`);
     await instance.fetchPrivateEcrAuthToken();
-    expect(instance.getInstanceHost()).toBe(ACCOUNT_HOST);
+    expect(instance.getInstanceHost()).toBeUndefined();
   });
 
-  test('stays learned while the cached authorization is reused', async () => {
+  test('has learned nothing before the first authorization', () => {
+    expect(ecrWith(credentials).getLearnedInstanceHost()).toBeUndefined();
+  });
+
+  test('records the proxyEndpoint of the first successful authorization as advisory only', async () => {
+    const instance = ecrWith(credentials);
+    respondWithProxyEndpoint(`https://${ACCOUNT_HOST}`);
+    await instance.fetchPrivateEcrAuthToken();
+    expect(instance.getLearnedInstanceHost()).toBe(ACCOUNT_HOST);
+    expect(instance.getInstanceHost()).toBeUndefined();
+  });
+
+  test('keeps the learned host while the cached authorization is reused', async () => {
     const instance = ecrWith(credentials);
     respondWithProxyEndpoint(`https://${ACCOUNT_HOST}`);
     await instance.fetchPrivateEcrAuthToken();
     await instance.fetchPrivateEcrAuthToken();
     expect(mockFetchEcrAuthorizationToken).toHaveBeenCalledTimes(1);
-    expect(instance.getInstanceHost()).toBe(ACCOUNT_HOST);
+    expect(instance.getLearnedInstanceHost()).toBe(ACCOUNT_HOST);
   });
 
-  test('a China region proxyEndpoint is learned', async () => {
+  test('a China region proxyEndpoint is recorded', async () => {
     const instance = ecrWith({ ...credentials, region: 'cn-north-1' });
     respondWithProxyEndpoint('https://123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn');
     await instance.fetchPrivateEcrAuthToken();
-    expect(instance.getInstanceHost()).toBe('123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn');
+    expect(instance.getLearnedInstanceHost()).toBe(
+      '123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn',
+    );
   });
 
   test.each([
@@ -1197,14 +1208,14 @@ describe('ECR instance host', () => {
     ['carrying userinfo', `https://user:pw@${ACCOUNT_HOST}`],
     ['another region', 'https://123456789012.dkr.ecr.us-east-1.amazonaws.com'],
     ['not an ECR host', 'https://123456789012.dkr.ecr.eu-west-1.amazonaws.com.attacker.example'],
-  ])('a proxyEndpoint that is %s is not learned', async (_label, proxyEndpoint) => {
+  ])('a proxyEndpoint that is %s is not recorded', async (_label, proxyEndpoint) => {
     const instance = ecrWith(credentials);
     respondWithProxyEndpoint(proxyEndpoint);
     await expect(instance.fetchPrivateEcrAuthToken()).resolves.toBe('QVdTOnh4eHg=');
-    expect(instance.getInstanceHost()).toBeUndefined();
+    expect(instance.getLearnedInstanceHost()).toBeUndefined();
   });
 
-  test('a proxyEndpoint from a superseded credential set is not learned', async () => {
+  test('a proxyEndpoint from a superseded credential set is not recorded', async () => {
     const instance = ecrWith(credentials);
     let resolveFirst: ((value: unknown) => void) | undefined;
     mockFetchEcrAuthorizationToken.mockReturnValueOnce(
@@ -1220,7 +1231,7 @@ describe('ECR instance host', () => {
       ],
     });
     await pending;
-    expect(instance.getInstanceHost()).toBeUndefined();
+    expect(instance.getLearnedInstanceHost()).toBeUndefined();
   });
 
   test('an explicit accountid pins the instance before any authorization', () => {
@@ -1236,19 +1247,21 @@ describe('ECR instance host', () => {
     ).toBe('123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn');
   });
 
-  test('an explicit accountid wins over the authorization endpoint', async () => {
+  test('an explicit accountid is the pin even when the authorization reports another account', async () => {
     const instance = ecrWith({ ...credentials, accountid: '210987654321' });
     respondWithProxyEndpoint(`https://${ACCOUNT_HOST}`);
     await instance.fetchPrivateEcrAuthToken();
     expect(instance.getInstanceHost()).toBe('210987654321.dkr.ecr.eu-west-1.amazonaws.com');
+    expect(instance.getLearnedInstanceHost()).toBe(ACCOUNT_HOST);
   });
 
-  test('an accountid with a region that cannot form an ECR host falls back to what was learned', async () => {
+  test('an accountid with a region that cannot form an ECR host pins nothing', () => {
     const instance = ecrWith({ ...credentials, accountid: '123456789012', region: 'bad region' });
     expect(instance.getInstanceHost()).toBeUndefined();
-    respondWithProxyEndpoint('https://123456789012.dkr.ecr.bad region.amazonaws.com');
-    await instance.fetchPrivateEcrAuthToken();
-    expect(instance.getInstanceHost()).toBeUndefined();
+  });
+
+  test('an accountid without a region pins nothing', () => {
+    expect(ecrWith({ accountid: '123456789012' }).getInstanceHost()).toBeUndefined();
   });
 
   test('match keeps accepting the whole ECR host family once the instance is known', () => {

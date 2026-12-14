@@ -133,10 +133,35 @@ describe('ECR webhook origin policy', () => {
     expect(mockLogWarn).not.toHaveBeenCalled();
   });
 
-  test('an instance learned from authorization pins the policy', () => {
+  test('a host learned from authorization does not pin: cross-account registries keep working with no config', () => {
     const component = ecrComponent();
-    component.getInstanceHost = () => '222222222222.dkr.ecr.eu-west-1.amazonaws.com';
-    expect(ids(ecrContainers, 'ecr', { 'ecr.main': component })).toEqual(['acct-b']);
+    component.getLearnedInstanceHost = () => '222222222222.dkr.ecr.eu-west-1.amazonaws.com';
+    expect(ids(ecrContainers, 'ecr', { 'ecr.main': component })).toEqual(['acct-a', 'acct-b']);
+  });
+
+  test('the warning suggests the exact account and host learned from authorization', () => {
+    const component = ecrComponent();
+    component.getLearnedInstanceHost = () => '222222222222.dkr.ecr.eu-west-1.amazonaws.com';
+    ids(ecrContainers, 'ecr', { 'ecr.main': component });
+    expect(mockLogWarn).toHaveBeenCalledTimes(1);
+    expect(String(mockLogWarn.mock.calls[0][0])).toContain(
+      'DD_REGISTRY_ECR_MAIN_ACCOUNTID=222222222222 to scope them to 222222222222.dkr.ecr.eu-west-1.amazonaws.com',
+    );
+  });
+
+  test('a learned host that does not carry an account falls back to the generic warning', () => {
+    const component = ecrComponent();
+    component.getLearnedInstanceHost = () => 'registry.dkr.ecr.eu-west-1.amazonaws.com';
+    ids(ecrContainers, 'ecr', { 'ecr.main': component });
+    const message = String(mockLogWarn.mock.calls[0][0]);
+    expect(message).toContain('DD_REGISTRY_ECR_MAIN_ACCOUNTID to scope them to one registry');
+    expect(message).not.toContain('ACCOUNTID=');
+  });
+
+  test('an explicit pin wins over the learned host and stays silent', () => {
+    const component = ecrComponent('111111111111');
+    component.getLearnedInstanceHost = () => '222222222222.dkr.ecr.eu-west-1.amazonaws.com';
+    expect(ids(ecrContainers, 'ecr', { 'ecr.main': component })).toEqual(['acct-a']);
     expect(mockLogWarn).not.toHaveBeenCalled();
   });
 
@@ -184,6 +209,38 @@ describe('instance host edge cases', () => {
     };
     expect(ids(azureContainers, 'acr', registries)).toEqual(['alpha', 'beta', 'gamma']);
     expect(mockLogWarn).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    [
+      'throws',
+      () => {
+        throw new Error('boom');
+      },
+    ],
+    ['is not a string', () => 42],
+    ['is not a host', () => 'bad host.io'],
+    ['is undefined', () => undefined],
+  ])('a getLearnedInstanceHost that %s gives the generic warning', (_label, getLearned) => {
+    const registries = {
+      'ecr.main': { type: 'ecr', match: served, getLearnedInstanceHost: getLearned },
+    };
+    expect(ids(ecrContainers, 'ecr', registries)).toEqual(['acct-a', 'acct-b']);
+    expect(String(mockLogWarn.mock.calls[0][0])).toContain('to scope them to one registry');
+  });
+
+  test('a learned host gives no ACR suggestion, since a login server cannot be derived from it', () => {
+    const registries = {
+      'acr.main': {
+        type: 'acr',
+        match: served,
+        getLearnedInstanceHost: () => 'alpha.azurecr.io',
+      },
+    };
+    expect(ids(azureContainers, 'acr', registries)).toEqual(['alpha', 'beta', 'gamma']);
+    expect(String(mockLogWarn.mock.calls[0][0])).toContain(
+      'DD_REGISTRY_ACR_MAIN_LOGINSERVER to scope them to one registry',
+    );
   });
 
   test('an instance host is compared in its normalized form', () => {

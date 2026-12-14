@@ -25,6 +25,8 @@ interface RegistryOriginComponent {
   match?: (image: { registry: { url: string } }) => boolean;
   /** The one registry host this component is bound to, when it knows it. */
   getInstanceHost?: () => string | undefined;
+  /** A host the component saw at auth. Advisory: it never scopes the policy, it only feeds the warning. */
+  getLearnedInstanceHost?: () => string | undefined;
 }
 
 export type RegistryOriginComponents = Record<string, RegistryOriginComponent>;
@@ -51,10 +53,22 @@ function normalizeRegistryHost(value: string): string | undefined {
 
 /** What the operator sets to pin ACR and ECR webhooks to one registry instance. */
 const INSTANCE_PIN_OPTIONS: Partial<
-  Record<ConfiguredProvider, { option: string; family: string }>
+  Record<
+    ConfiguredProvider,
+    {
+      option: string;
+      family: string;
+      /** The option value that pins a learned host, when the host implies one. */
+      valueForHost?: (host: string) => string | undefined;
+    }
+  >
 > = {
   acr: { option: 'LOGINSERVER', family: 'azurecr.io' },
-  ecr: { option: 'ACCOUNTID', family: 'AWS ECR' },
+  ecr: {
+    option: 'ACCOUNTID',
+    family: 'AWS ECR',
+    valueForHost: (host) => /^(\d{12})\./.exec(host)?.[1],
+  },
 };
 
 /** Components already warned about, so the warning is logged once per component. */
@@ -73,6 +87,19 @@ function getComponentInstanceHost(component: RegistryOriginComponent): string | 
   }
 }
 
+/** The normalized host a component saw at auth, or undefined when it saw none. */
+function getComponentLearnedHost(component: RegistryOriginComponent): string | undefined {
+  if (typeof component.getLearnedInstanceHost !== 'function') {
+    return undefined;
+  }
+  try {
+    const learnedHost = component.getLearnedInstanceHost();
+    return typeof learnedHost === 'string' ? normalizeRegistryHost(learnedHost) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function warnUnpinnedComponent(
   provider: ConfiguredProvider,
   componentId: string,
@@ -86,8 +113,15 @@ function warnUnpinnedComponent(
   const name = componentId.startsWith(`${provider}.`)
     ? componentId.slice(provider.length + 1)
     : componentId;
+  const optionName = `DD_REGISTRY_${provider.toUpperCase()}_${sanitizeLogParam(name).toUpperCase()}_${pin.option}`;
+  const learnedHost = getComponentLearnedHost(component);
+  const learnedValue = learnedHost === undefined ? undefined : pin.valueForHost?.(learnedHost);
+  const suggestion =
+    learnedHost !== undefined && learnedValue !== undefined
+      ? `${optionName}=${learnedValue} to scope them to ${learnedHost}`
+      : `${optionName} to scope them to one registry`;
   log.warn(
-    `Registry webhooks for ${sanitizeLogParam(componentId)} accept every ${pin.family} host because no registry instance is pinned. Set DD_REGISTRY_${provider.toUpperCase()}_${sanitizeLogParam(name).toUpperCase()}_${pin.option} to scope them to one registry.`,
+    `Registry webhooks for ${sanitizeLogParam(componentId)} accept every ${pin.family} host because no registry instance is pinned. Set ${suggestion}.`,
   );
 }
 
@@ -116,13 +150,12 @@ function componentServesHost(
  * GHCR and Quay each own one host. ACR, ECR and Harbor span many hosts, and a
  * Harbor payload does not even name its own, so they cover the hosts that a
  * registry component of that type the operator configured matches. For Harbor
- * that is the configured URL. An ACR or ECR component that knows its instance
- * (an ACR `loginserver`, an ECR `accountid` or the registry host AWS returned at
- * auth) serves exactly that host. One that does not, a legacy configuration or
- * an ECR component that has not authenticated yet, falls back to its `match`,
- * which accepts the whole Azure or AWS host family, and a one-time warning names
- * the option that pins it. A catch-all would let one provider's credential
- * refresh another registry's containers.
+ * that is the configured URL. An ACR or ECR component the operator pinned (an
+ * ACR `loginserver`, an ECR `accountid`) serves exactly that host. One that is
+ * not, a legacy configuration, falls back to its `match`, which accepts the
+ * whole Azure or AWS host family, and a one-time warning names the option that
+ * pins it (for ECR, with the account AWS reported at auth). A catch-all would
+ * let one provider's credential refresh another registry's containers.
  */
 function getProviderHostPolicy(
   provider: RegistryWebhookProvider,
