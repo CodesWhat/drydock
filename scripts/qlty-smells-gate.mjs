@@ -1,8 +1,18 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  evaluateBaseline,
+  formatBaselineReport,
+  loadBaseline,
+  lowerBaseline,
+  serializeBaseline,
+} from './qlty-smells-baseline.mjs';
+
+const DEFAULT_BASELINE = fileURLToPath(new URL('./qlty-smells-baseline.json', import.meta.url));
 
 function parseArgs(argv) {
   const defaults = {
@@ -12,6 +22,8 @@ function parseArgs(argv) {
     maxTotal: 0,
     sarifOutput: '',
     summaryOutput: '',
+    baseline: DEFAULT_BASELINE,
+    updateBaseline: false,
   };
 
   return argv.reduce((acc, arg) => {
@@ -44,6 +56,14 @@ function parseArgs(argv) {
     }
     if (key === 'summary-output') {
       acc.summaryOutput = value;
+      return acc;
+    }
+    if (key === 'baseline') {
+      acc.baseline = value;
+      return acc;
+    }
+    if (key === 'update-baseline') {
+      acc.updateBaseline = value === 'true';
       return acc;
     }
     return acc;
@@ -111,6 +131,37 @@ function writeOutputFile(path, content) {
   writeFileSync(path, content, 'utf8');
 }
 
+function enforceBaseline(options, total, ruleCounts) {
+  let baseline;
+  try {
+    baseline = loadBaseline(readFileSync(options.baseline, 'utf8'));
+  } catch (error) {
+    fail(
+      `Failed to read smells baseline ${options.baseline}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+
+  const current = { total, categories: Object.fromEntries(ruleCounts) };
+  const evaluation = evaluateBaseline(current, baseline);
+  const report = formatBaselineReport(evaluation, options.baseline);
+  for (const line of report) {
+    (evaluation.ok ? console.log : console.error)(line);
+  }
+  if (report.length > 0) {
+    appendSummary(['', ...report]);
+  }
+
+  if (!evaluation.ok) {
+    process.exit(1);
+  }
+  if (options.updateBaseline && evaluation.improved.length > 0) {
+    writeFileSync(options.baseline, serializeBaseline(lowerBaseline(current, baseline)), 'utf8');
+    console.log(`Lowered ${options.baseline}.`);
+  }
+}
+
 function main() {
   const options = parseArgs(process.argv.slice(2));
   if (!Number.isInteger(options.maxTotal) || options.maxTotal < 0) {
@@ -156,6 +207,13 @@ function main() {
   }
   appendSummary(summaryLines);
   writeOutputFile(options.summaryOutput, `${summaryLines.join('\n')}\n`);
+
+  // The baseline ratchet only applies to --scope=all. The changed-files scope
+  // stays advisory (or --enforce/--max-total) because a whole-repo baseline
+  // says nothing about a diff.
+  if (options.scope === 'all') {
+    enforceBaseline(options, total, ruleCounts);
+  }
 
   if (options.enforce && total > options.maxTotal) {
     console.error(

@@ -125,7 +125,7 @@ Add `!` before the colon (`feat(api)!: drop v1 tokens`), or a `BREAKING CHANGE:`
 3. `biome` — lint/format via `npx biome check .`
 4. `knip` — dead-code/unused-dependency check across `app`+`ui` via `./scripts/knip-gate.sh`
 5. `qlty` — static analysis via `./scripts/qlty-check-gate.sh all` (medium+ severity gate, budgeted at **4 minutes**)
-6. `qlty-smells` — code-smell advisory scan (non-blocking)
+6. `qlty-smells` — code-smell scan, advisory here (non-blocking); CI enforces the `scripts/qlty-smells-baseline.json` ratchet (counts can only go down, lower the baseline in the same PR)
 7. `scripts-test` — `node --test scripts/*.test.mjs`
 8. `workflow-tests` — `npm run test:workflows` (CI/workflow invariants, outside the app suite)
 9. `typecheck-ui` — `npm run typecheck --prefix ui`
