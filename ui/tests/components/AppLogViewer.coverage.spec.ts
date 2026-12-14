@@ -479,14 +479,19 @@ describe('AppLogViewer coverage', () => {
     });
 
     it('re-scrolls to the newest edge when the sort order flips while pinned', async () => {
-      const wrapper = mountViewer({ entries: makeEntries(3), autoScrollPinned: true });
+      const wrapper = mountViewer({
+        entries: makeEntries(3),
+        autoScrollPinned: true,
+        newestFirst: true,
+      });
+      await nextTick();
       const viewport = viewportOf(wrapper);
       setViewportMetrics(viewport, { scrollHeight: 900, clientHeight: 100, scrollTop: 0 });
 
-      await wrapper.setProps({ newestFirst: true });
+      await wrapper.setProps({ newestFirst: false });
       await nextTick();
 
-      expect(viewport.scrollTop).toBe(0);
+      expect(viewport.scrollTop).toBe(900);
     });
 
     it('leaves the scroll position alone when the sort order flips while unpinned', async () => {

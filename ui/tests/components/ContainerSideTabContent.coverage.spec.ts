@@ -346,13 +346,14 @@ describe('ContainerSideTabContent coverage', () => {
       });
 
       const wrapper = mountComponent();
+      const buttonLabels = wrapper.findAll('button').map((button) => button.text().trim());
       const blocked = wrapper
         .findAll('button')
-        .find((button) => button.attributes('disabled') !== undefined && button.text().length > 0);
+        .find((button) => button.text().trim() === 'Blocked');
 
-      expect(blocked).toBeDefined();
-      expect(wrapper.text()).not.toContain('Update now');
-      expect(wrapper.text()).not.toContain('Force update');
+      expect(blocked?.attributes('disabled')).toBeDefined();
+      expect(buttonLabels).not.toContain('Update Now');
+      expect(buttonLabels).not.toContain('Force Update');
     });
 
     it('labels group and override sources on skipped tags and digests and wires their reverts', async () => {
