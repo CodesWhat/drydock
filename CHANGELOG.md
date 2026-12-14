@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- Read-only Docker volume browser API (admin only, local watchers only): `GET /api/v1/volumes/:name/files` lists a directory and `GET /api/v1/volumes/:name/download` streams a tar, or one file with `format=raw`, through a short-lived locked-down helper container built from Drydock's own image. Symlinks are listed but never followed, downloads are capped at `DD_VOLUME_BROWSER_MAX_DOWNLOAD_BYTES` (default 512 MiB), and each use is audited as `volume-browse` or `volume-download`.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security

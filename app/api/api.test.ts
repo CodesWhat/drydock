@@ -81,6 +81,7 @@ vi.mock('./settings', mockInit);
 vi.mock('./preferences', mockInit);
 vi.mock('./store', mockInit);
 vi.mock('./debug', mockInit);
+vi.mock('./volumes', mockInit);
 vi.mock('./config', mockInit);
 vi.mock('./server', mockInit);
 vi.mock('./agent', mockInit);

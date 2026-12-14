@@ -46,6 +46,7 @@ const DOCKER_API_OPERATIONS: Record<string, Operation> = {
   'container.logs': { tier: 'scanner', endpoints: [ep('GET', '/containers/{id}/logs')] },
   'container.attach': { tier: 'scanner', endpoints: [ep('POST', '/containers/{id}/attach')] },
   'container.putArchive': { tier: 'scanner', endpoints: [ep('PUT', '/containers/{id}/archive')] },
+  'container.getArchive': { tier: 'scanner', endpoints: [ep('GET', '/containers/{id}/archive')] },
   'container.start': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/start')] },
   'container.stop': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/stop')] },
   'container.restart': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/restart')] },
@@ -59,6 +60,7 @@ const DOCKER_API_OPERATIONS: Record<string, Operation> = {
   'image.inspect': { tier: 'read', endpoints: [ep('GET', '/images/{name}/json')] },
   'image.remove': { tier: 'update', endpoints: [ep('DELETE', '/images/{name}')] },
   'volume.remove': { tier: 'cleanup', endpoints: [ep('DELETE', '/volumes/{id}')] },
+  'volume.inspect': { tier: 'cleanup', endpoints: [ep('GET', '/volumes/{id}')] },
   'network.connect': { tier: 'update', endpoints: [ep('POST', '/networks/{id}/connect')] },
 };
 
@@ -97,7 +99,7 @@ const CLIENT_CALL = new RegExp(
   'g',
 );
 const HANDLE_VERBS =
-  'inspect|stats|logs|attach|putArchive|start|stop|restart|kill|rename|wait|remove|exec|connect';
+  'inspect|stats|logs|attach|putArchive|getArchive|start|stop|restart|kill|rename|wait|remove|exec|connect';
 // A verb called on a named handle: `container.stop(`, `oldContainer.rename(`.
 const HANDLE_CALL = new RegExp(`\\b([A-Za-z_]\\w*)[?!]*\\s*\\.(${HANDLE_VERBS})\\(`, 'g');
 // A verb chained straight off a getter: `api.getImage(id).remove(`.

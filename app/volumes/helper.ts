@@ -1,0 +1,352 @@
+import { randomUUID } from 'node:crypto';
+import type { Readable } from 'node:stream';
+import { sanitizeLogParam } from '../log/sanitize.js';
+import { resolveSelfContainerIdentity } from '../triggers/providers/docker/SelfContainerIdentity.js';
+import { getSelfContainerIdentifier } from '../triggers/providers/dockercompose/ComposePathBindMounts.js';
+import { getErrorMessage } from '../util/error.js';
+import { VolumeBrowserError } from './errors.js';
+import { VOLUME_ROOT } from './path.js';
+
+export const HELPER_LABEL = 'dd.helper';
+export const HELPER_LABEL_VALUE = 'volume-browser';
+export const HELPER_RUN_LABEL = 'dd.helper.run';
+
+/** `nobody`: the helper only reads, and CapDrop ALL leaves root no more reach than this. */
+export const HELPER_USER = '65534:65534';
+
+const HELPER_MEMORY_BYTES = 128 * 1024 * 1024;
+const HELPER_PIDS_LIMIT = 64;
+const HELPER_LIFETIME_MARGIN_SECONDS = 30;
+const MAX_EXEC_OUTPUT_BYTES = 8 * 1024 * 1024;
+const MAX_STDERR_CHARS = 2048;
+
+const FRAME_STDOUT = 1;
+const FRAME_STDERR = 2;
+const FRAME_HEADER_BYTES = 8;
+
+interface SelfInspect {
+  Id?: string;
+  Name?: string;
+  Image?: string;
+  Config?: { Hostname?: string; Image?: string };
+  HostConfig?: { UTSMode?: string };
+}
+
+export interface HelperContainerSummary {
+  Id: string;
+  Names?: string[];
+  Labels?: Record<string, string>;
+}
+
+export interface HelperExec {
+  start(options: { hijack: boolean; stdin: boolean }): Promise<AsyncIterable<Buffer>>;
+}
+
+export interface HelperContainer {
+  start(): Promise<unknown>;
+  exec(options: Record<string, unknown>): Promise<HelperExec>;
+  getArchive(options: { path: string }): Promise<Readable>;
+  remove(options: { force: boolean }): Promise<unknown>;
+}
+
+/** The slice of dockerode the volume browser uses. */
+export interface HelperDockerApi {
+  getVolume(name: string): { inspect(): Promise<unknown> };
+  getContainer(id: string): {
+    inspect(): Promise<SelfInspect>;
+    remove(options: { force: boolean }): Promise<unknown>;
+  };
+  createContainer(options: Record<string, unknown>): Promise<HelperContainer>;
+  listContainers(options?: Record<string, unknown>): Promise<HelperContainerSummary[]>;
+}
+
+export interface HelperLease {
+  container: HelperContainer;
+  /** Aborts with a 504 `VolumeBrowserError` when the request timeout passes. */
+  signal: AbortSignal;
+  /** Force-removes the helper. Safe to call more than once. */
+  release(): Promise<void>;
+}
+
+interface HelperLogger {
+  info(message: string): void;
+  warn(message: string): void;
+}
+
+/** Run ids of helpers a request in this process still owns; the reaper leaves them alone. */
+const activeRuns = new Set<string>();
+
+/**
+ * Reject when `signal` aborts, whichever settles first. The underlying promise
+ * is not cancelled; its late result is dropped.
+ * @param promise - the work to wait on
+ * @param signal - the lease signal
+ */
+export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) {
+      promise.catch(() => undefined);
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
+async function inspectSelf(dockerApi: HelperDockerApi): Promise<SelfInspect | undefined> {
+  const identifier = getSelfContainerIdentifier();
+  if (identifier) {
+    try {
+      const inspected = await dockerApi.getContainer(identifier).inspect();
+      if (inspected.Config?.Hostname === identifier) {
+        return inspected;
+      }
+    } catch {
+      // Not a container name or id on this daemon (a custom hostname, or
+      // Drydock outside Docker); fall through to the scan below.
+    }
+  }
+  const identity = await resolveSelfContainerIdentity(dockerApi);
+  return identity ? dockerApi.getContainer(identity.id).inspect() : undefined;
+}
+
+/**
+ * The image the helper runs: the one Drydock itself runs from, read off its
+ * own container on this watcher's Docker host. That image is already on the
+ * host, so nothing is pulled.
+ * @param dockerApi - the watcher's Docker client
+ */
+export async function resolveHelperImage(dockerApi: HelperDockerApi): Promise<string> {
+  const inspected = await inspectSelf(dockerApi);
+  const image = inspected?.Image || inspected?.Config?.Image;
+  if (!image) {
+    throw new VolumeBrowserError(
+      501,
+      "Volume browsing reuses Drydock's own image for its helper, and Drydock's container could not be found on this watcher's Docker host",
+      'not-containerized',
+    );
+  }
+  return image;
+}
+
+function buildCreateOptions(
+  image: string,
+  volume: string,
+  runId: string,
+  lifetimeSeconds: number,
+): Record<string, unknown> {
+  return {
+    Image: image,
+    Entrypoint: ['sleep'],
+    Cmd: [String(lifetimeSeconds)],
+    User: HELPER_USER,
+    WorkingDir: '/',
+    NetworkDisabled: true,
+    Healthcheck: { Test: ['NONE'] },
+    Labels: {
+      [HELPER_LABEL]: HELPER_LABEL_VALUE,
+      [HELPER_RUN_LABEL]: runId,
+      // The helper runs Drydock's own image; without this the watcher would
+      // register it as a second Drydock and start checking it for updates.
+      'dd.watch': 'false',
+    },
+    HostConfig: {
+      Mounts: [
+        {
+          Type: 'volume',
+          Source: volume,
+          Target: VOLUME_ROOT,
+          ReadOnly: true,
+          VolumeOptions: { NoCopy: true },
+        },
+      ],
+      ReadonlyRootfs: true,
+      NetworkMode: 'none',
+      CapDrop: ['ALL'],
+      SecurityOpt: ['no-new-privileges'],
+      Memory: HELPER_MEMORY_BYTES,
+      MemorySwap: HELPER_MEMORY_BYTES,
+      PidsLimit: HELPER_PIDS_LIMIT,
+      AutoRemove: true,
+      Privileged: false,
+    },
+  };
+}
+
+async function removeQuietly(container: HelperContainer): Promise<void> {
+  try {
+    await container.remove({ force: true });
+  } catch {
+    // Already gone (AutoRemove, or a double release).
+  }
+}
+
+/**
+ * Start a helper container with the volume mounted read-only at `/v`.
+ *
+ * Everything is bounded by `timeoutMs`: creating the helper, every exec and
+ * the archive stream all race the lease signal. The helper's own command
+ * outlives the timeout by a margin and then exits, and `AutoRemove` takes it
+ * away. The caller releases the lease in a `finally`; startup also reaps
+ * whatever a crash left behind.
+ * @param dockerApi - the watcher's Docker client
+ * @param volume - the volume name, already confirmed to exist
+ * @param timeoutMs - the hard limit for the whole request
+ */
+export async function openHelper(
+  dockerApi: HelperDockerApi,
+  volume: string,
+  timeoutMs: number,
+): Promise<HelperLease> {
+  const runId = randomUUID();
+  activeRuns.add(runId);
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () =>
+      controller.abort(
+        new VolumeBrowserError(504, 'The volume browser request timed out', 'timeout'),
+      ),
+    timeoutMs,
+  );
+
+  let creation: Promise<HelperContainer> | undefined;
+  let created: HelperContainer | undefined;
+  let released = false;
+  const release = async (): Promise<void> => {
+    if (released) {
+      return;
+    }
+    released = true;
+    clearTimeout(timer);
+    if (created) {
+      await removeQuietly(created);
+    } else if (creation) {
+      // A create that has not answered yet: clean up behind it when it does,
+      // without holding this request open.
+      void creation.then(removeQuietly, () => undefined);
+    }
+    activeRuns.delete(runId);
+  };
+
+  try {
+    const image = await abortable(resolveHelperImage(dockerApi), controller.signal);
+    const lifetimeSeconds = Math.ceil(timeoutMs / 1000) + HELPER_LIFETIME_MARGIN_SECONDS;
+    creation = dockerApi
+      .createContainer(buildCreateOptions(image, volume, runId, lifetimeSeconds))
+      .then((container) => {
+        created = container;
+        return container;
+      });
+    const container = await abortable(creation, controller.signal);
+    await abortable(container.start(), controller.signal);
+    return { container, signal: controller.signal, release };
+  } catch (error) {
+    await release();
+    throw error;
+  }
+}
+
+/**
+ * Remove helpers a previous process left behind. Only containers that carry
+ * the helper label are touched, whatever the daemon's filter returned, and
+ * helpers a request in this process still owns are skipped. Never throws.
+ * @param dockerApi - a watcher's Docker client
+ * @param log - where to report what was removed
+ * @returns how many helpers were removed
+ */
+export async function reapVolumeBrowserHelpers(
+  dockerApi: HelperDockerApi,
+  log?: HelperLogger,
+): Promise<number> {
+  try {
+    const candidates = await dockerApi.listContainers({
+      all: true,
+      filters: { label: [`${HELPER_LABEL}=${HELPER_LABEL_VALUE}`] },
+    });
+    let removed = 0;
+    for (const candidate of candidates) {
+      const labels = candidate.Labels ?? {};
+      if (
+        labels[HELPER_LABEL] !== HELPER_LABEL_VALUE ||
+        activeRuns.has(labels[HELPER_RUN_LABEL] as string)
+      ) {
+        continue;
+      }
+      try {
+        await dockerApi.getContainer(candidate.Id).remove({ force: true });
+        removed += 1;
+      } catch {
+        // Removed by AutoRemove between the list and now.
+      }
+    }
+    if (removed > 0) {
+      log?.info(`Removed ${removed} leftover volume browser helper container(s)`);
+    }
+    return removed;
+  } catch (error: unknown) {
+    log?.warn(
+      `Unable to reap volume browser helpers (${sanitizeLogParam(getErrorMessage(error))})`,
+    );
+    return 0;
+  }
+}
+
+/**
+ * Run a command in the helper and collect what it prints. The command is an
+ * argv array, never a shell string. Output is read out of Docker's
+ * multiplexed stream and capped.
+ * @param lease - an open helper
+ * @param command - argv to run
+ */
+export async function execInHelper(
+  lease: HelperLease,
+  command: string[],
+): Promise<{ stdout: string; stderr: string }> {
+  const exec = await abortable(
+    lease.container.exec({
+      Cmd: command,
+      AttachStdout: true,
+      AttachStderr: true,
+      User: HELPER_USER,
+      WorkingDir: '/',
+    }),
+    lease.signal,
+  );
+  const stream = await abortable(exec.start({ hijack: true, stdin: false }), lease.signal);
+
+  const collect = async () => {
+    const stdout: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderr = '';
+    let pending = Buffer.alloc(0);
+    for await (const chunk of stream) {
+      pending = Buffer.concat([pending, chunk]);
+      while (pending.length >= FRAME_HEADER_BYTES) {
+        const size = pending.readUInt32BE(4);
+        if (pending.length < FRAME_HEADER_BYTES + size) {
+          break;
+        }
+        const kind = pending[0];
+        const payload = pending.subarray(FRAME_HEADER_BYTES, FRAME_HEADER_BYTES + size);
+        pending = pending.subarray(FRAME_HEADER_BYTES + size);
+        if (kind === FRAME_STDOUT) {
+          stdoutBytes += payload.length;
+          if (stdoutBytes > MAX_EXEC_OUTPUT_BYTES) {
+            throw new VolumeBrowserError(
+              502,
+              'The helper produced more output than the browser accepts',
+              'output-too-large',
+            );
+          }
+          stdout.push(payload);
+        } else if (kind === FRAME_STDERR) {
+          stderr = `${stderr}${payload.toString('utf8')}`.slice(0, MAX_STDERR_CHARS);
+        }
+      }
+    }
+    return { stdout: Buffer.concat(stdout).toString('utf8'), stderr };
+  };
+  return abortable(collect(), lease.signal);
+}

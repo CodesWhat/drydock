@@ -28,6 +28,7 @@ import { statsPaths } from './stats.js';
 import { totpFactorPaths } from './totp-factor.js';
 import { triggerPaths } from './triggers.js';
 import { userPaths } from './users.js';
+import { volumePaths } from './volumes.js';
 import { watcherInventoryPaths } from './watcher-inventory.js';
 
 const updateOperationIdPathParam = {
@@ -489,6 +490,7 @@ export const openApiPaths = {
   ...statsPaths,
   ...imagePaths,
   ...cleanupPaths,
+  ...volumePaths,
   ...dependencyGroupPaths,
   ...groupPolicyPaths,
   '/api/v1/operations/{id}/cancel': {

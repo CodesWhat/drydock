@@ -138,6 +138,8 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "تم إنشاء رمز تسجيل الوكيل",
       "agent-enroll-code-revoked": "تم إبطال رمز تسجيل الوكيل",

@@ -86,6 +86,8 @@ export interface AuditEntry {
     | 'notification-outbox-updated'
     | 'operation-cancelled'
     | 'agent-key-changed'
+    | 'volume-browse'
+    | 'volume-download'
     | 'auth-denied'
     | 'request-failed';
   containerName: string;

@@ -108,6 +108,8 @@ const actionTypes = [
   'notification-outbox-updated',
   'operation-cancelled',
   'agent-key-changed',
+  'volume-browse',
+  'volume-download',
   'auth-denied',
   'request-failed',
 ];

@@ -26,6 +26,7 @@ import debounce from '../../../util/debounce.js';
 import { getErrorMessage } from '../../../util/error.js';
 import parse from '../../../util/parse-image-name.js';
 import { sleep } from '../../../util/sleep.js';
+import { type HelperDockerApi, reapVolumeBrowserHelpers } from '../../../volumes/helper.js';
 import {
   forgetControllerLocalEnumeration,
   recordControllerLocalEnumeration,
@@ -782,6 +783,8 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     if (isObservationMode()) {
       return;
     }
+    // Best effort, never throws: clears volume browser helpers a dead process left behind.
+    void reapVolumeBrowserHelpers(this.dockerApi as unknown as HelperDockerApi, this.log);
     this.log.info(`Cron scheduled (${this.configuration.cron})`);
     this.watchCron = cron.schedule(
       this.configuration.cron,
