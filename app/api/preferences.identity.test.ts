@@ -158,6 +158,7 @@ describe('preferences through the OIDC identity', () => {
 
     expect(res.status).toHaveBeenCalledWith(409);
     expect(res.json).toHaveBeenCalledWith({
+      code: 'stale-revision',
       error: 'PREFERENCES_REVISION_STALE',
       currentRevision: 4,
     });
