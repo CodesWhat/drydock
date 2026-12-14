@@ -33,6 +33,7 @@ import * as notification from './notification.js';
 import * as notificationHistory from './notification-history.js';
 import * as notificationOutbox from './notification-outbox.js';
 import * as notificationSilence from './notification-silence.js';
+import * as oidcIdentity from './oidc-identity.js';
 import * as secrets from './secrets.js';
 import * as sessionStore from './session.js';
 import * as settings from './settings.js';
@@ -269,6 +270,7 @@ function createCollections(): void {
   notificationHistory.createCollections(sqliteDb as Database);
   notificationOutbox.createCollections(sqliteDb as Database);
   notificationSilence.createCollections(sqliteDb as Database);
+  oidcIdentity.createCollections(sqliteDb as Database);
   secrets.createCollections(sqliteDb as Database);
   sessionStore.createCollections(sqliteDb as Database);
   totp.createCollections(sqliteDb as Database);

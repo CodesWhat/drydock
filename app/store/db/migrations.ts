@@ -18,6 +18,7 @@ import {
   AUDIT_ACTOR_SQL,
   CHANNEL_DIGEST_HISTORY_SQL,
   INITIAL_SCHEMA_SQL,
+  OIDC_IDENTITIES_SQL,
   SCHEMA_MIGRATIONS_TABLE_SQL,
   TOTP_ENROLLMENT_FAILURES_SQL,
   TOTP_SUBJECT_STATE_SQL,
@@ -87,6 +88,9 @@ export const API_KEY_REVOCATION_AUDIT_MIGRATION_VERSION = 22;
 
 /** Optional agent, watcher and group allowlists on API keys (RBAC-SCOPE-KEYS). */
 export const API_KEY_RESTRICTIONS_MIGRATION_VERSION = 23;
+
+/** OIDC users identified by (issuer, subject) instead of username (OIDC-SUBJECT-KEY). */
+export const OIDC_IDENTITIES_MIGRATION_VERSION = 24;
 
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -319,6 +323,13 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
     version: API_KEY_RESTRICTIONS_MIGRATION_VERSION,
     note: 'add api_key_restriction for agent, watcher and group allowlists on API keys (RBAC-SCOPE-KEYS)',
     sql: API_KEY_RESTRICTIONS_SQL,
+  },
+  {
+    version: OIDC_IDENTITIES_MIGRATION_VERSION,
+    // Adds the identity table only. Existing ui_preferences rows stay keyed by
+    // username until a first OIDC login links them.
+    note: 'add oidc_identities keyed by issuer and subject (OIDC-SUBJECT-KEY)',
+    sql: OIDC_IDENTITIES_SQL,
   },
 ];
 

@@ -693,3 +693,31 @@ CREATE TABLE api_key_restriction (
   PRIMARY KEY (key_id, kind, value)
 ) STRICT;
 `;
+
+/**
+ * Migration 24: OIDC identity keyed by issuer and subject (OIDC-SUBJECT-KEY).
+ *
+ * `username` is only the last name the IdP's claim gave this identity, so it is
+ * mutable and may be NULL. A name is held by one identity per issuer: when the
+ * IdP hands a name to a different subject, the new identity takes it and the
+ * previous holder's copy is released (set NULL), so a lookup by name never
+ * finds two rows at one issuer. What stays put is `id`: `ui_preferences` rows
+ * for a linked identity are filed under `oidc:<id>`, never under the username.
+ * Legacy `ui_preferences` rows keep their username key until a first login
+ * links them, so this migration touches no existing row.
+ */
+export const OIDC_IDENTITIES_SQL = `
+CREATE TABLE oidc_identities (
+  id         TEXT PRIMARY KEY,
+  issuer     TEXT NOT NULL CHECK (issuer <> ''),
+  subject    TEXT NOT NULL CHECK (subject <> ''),
+  username   TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (issuer, subject)
+) STRICT;
+
+CREATE UNIQUE INDEX oidc_identities_issuer_username
+  ON oidc_identities(issuer, username) WHERE username IS NOT NULL;
+CREATE INDEX oidc_identities_username ON oidc_identities(username);
+`;

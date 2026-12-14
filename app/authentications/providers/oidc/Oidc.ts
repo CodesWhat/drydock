@@ -15,6 +15,7 @@ import { ddEnvVars, getPublicUrl, getServerConfiguration } from '../../../config
 import { sanitizeLogParam } from '../../../log/sanitize.js';
 import { observeAuthLoginDuration, recordAuthLogin } from '../../../prometheus/auth.js';
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
+import { linkOidcIdentity } from '../../../store/oidc-identity.js';
 import { getErrorChainMessage } from '../../../util/error.js';
 import { enforceConcurrentSessionLimit } from '../../../util/session-limit.js';
 import { sleep } from '../../../util/sleep.js';
@@ -1195,8 +1196,18 @@ class Oidc extends Authentication<OidcConfiguration> {
     }
     enforceOidcAccessPolicy(this.configuration, claims);
     const role = resolveOidcRole(this.configuration, claims);
+    const username = userInfo.email || userInfo.sub || 'unknown';
+    // Only a user that passed the access policy gets an identity. The subject
+    // was checked against the ID token (login) or the verified bearer token.
+    if (typeof userInfo.sub === 'string' && userInfo.sub !== '') {
+      linkOidcIdentity({
+        issuer: this.getInitializedClient().serverMetadata().issuer,
+        subject: userInfo.sub,
+        username,
+      });
+    }
     return {
-      username: userInfo.email || userInfo.sub || 'unknown',
+      username,
       ...(role === undefined ? {} : { role }),
     };
   }

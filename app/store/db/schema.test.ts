@@ -47,6 +47,7 @@ describe('store/db/schema', () => {
         'channel_observers',
         'container_label_overrides',
         'group_policies',
+        'oidc_identities',
         ...TOTP_TABLES,
         'schema_migrations',
         'users',

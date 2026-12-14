@@ -25,6 +25,12 @@ vi.mock('../../../store/totp.js', () => ({
   hasEnrolledUsername: vi.fn(() => false),
 }));
 
+const { mockLinkOidcIdentity } = vi.hoisted(() => ({ mockLinkOidcIdentity: vi.fn() }));
+
+vi.mock('../../../store/oidc-identity.js', () => ({
+  linkOidcIdentity: mockLinkOidcIdentity,
+}));
+
 vi.mock('../../../prometheus/auth.js', () => ({
   recordAuthLogin: mockRecordAuthLogin,
   observeAuthLoginDuration: mockObserveAuthLoginDuration,
@@ -5273,5 +5279,98 @@ describe('survivor killers: redaction, state checks, locks and config', () => {
         errorSpy.mockRestore();
       }
     });
+  });
+});
+
+describe('identity linking (OIDC-SUBJECT-KEY)', () => {
+  function runLogin(config: Record<string, unknown>, userInfo: Record<string, unknown>) {
+    oidc.configuration = { ...configurationValid, ...config };
+    openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({
+      access_token: 'access-token',
+      claims: () => ({ sub: 'sub-1' }),
+    });
+    openidClientMock.fetchUserInfo = vi.fn().mockResolvedValue({ sub: 'sub-1', ...userInfo });
+    const session: any = createSessionWithPending({ 'valid-state': createPendingCheck() });
+    session.regenerate = vi.fn((done) => done());
+    const req = createCallbackReq('/auth/oidc/default/cb?code=abc&state=valid-state', session);
+    const res = createRes();
+    return oidc.callback(req, res).then(() => ({ req, res, session }));
+  }
+
+  test('a login links the issuer, subject and username before the session is written', async () => {
+    const { res, session } = await runLogin({}, { email: 'user@example.com' });
+
+    expect(mockLinkOidcIdentity).toHaveBeenCalledTimes(1);
+    expect(mockLinkOidcIdentity).toHaveBeenCalledWith({
+      issuer: 'https://idp.example.com',
+      subject: 'sub-1',
+      username: 'user@example.com',
+    });
+    expectPersistedUser(session, 'user@example.com');
+    expect(res.redirect).toHaveBeenCalled();
+  });
+
+  test('the username falls back to the subject when there is no email', async () => {
+    await runLogin({}, {});
+
+    expect(mockLinkOidcIdentity).toHaveBeenCalledWith({
+      issuer: 'https://idp.example.com',
+      subject: 'sub-1',
+      username: 'sub-1',
+    });
+  });
+
+  test('a bearer request links the subject its token was verified for', async () => {
+    oidc.configuration = { ...configurationValid, bearer: true };
+    vi.spyOn(oidc, 'verifyBearerAccessToken').mockResolvedValue({ subject: 'sub-9' } as never);
+    openidClientMock.fetchUserInfo = vi
+      .fn()
+      .mockResolvedValue({ sub: 'sub-9', email: 'bearer@example.com' });
+
+    await expect(
+      oidc.authenticateBearer({ headers: { authorization: 'Bearer abcdef' } }),
+    ).resolves.toEqual({ kind: 'oidc', username: 'bearer@example.com' });
+
+    expect(mockLinkOidcIdentity).toHaveBeenCalledWith({
+      issuer: 'https://idp.example.com',
+      subject: 'sub-9',
+      username: 'bearer@example.com',
+    });
+  });
+
+  test.each([
+    ['no sub', { email: 'user@example.com' }],
+    ['an empty sub', { sub: '', email: 'user@example.com' }],
+    ['a non-string sub', { sub: 42, email: 'user@example.com' }],
+  ])('links nothing when userinfo has %s', async (_label, userInfo) => {
+    openidClientMock.fetchUserInfo = vi.fn().mockResolvedValue(userInfo);
+
+    await expect(oidc.getUserFromAccessToken('token')).resolves.toMatchObject({
+      username: 'user@example.com',
+    });
+
+    expect(mockLinkOidcIdentity).not.toHaveBeenCalled();
+  });
+
+  test('a user the access policy denies gets no identity', async () => {
+    const { res } = await runLogin(
+      { allowedemails: 'other@example.com' },
+      { email: 'user@example.com' },
+    );
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(mockLinkOidcIdentity).not.toHaveBeenCalled();
+  });
+
+  test('a store failure while linking fails the login instead of falling back to the username', async () => {
+    mockLinkOidcIdentity.mockImplementation(() => {
+      throw new Error('database is locked');
+    });
+
+    const { res, session } = await runLogin({}, { email: 'user@example.com' });
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.redirect).not.toHaveBeenCalled();
+    expect(session.passport).toBeUndefined();
   });
 });
