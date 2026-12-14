@@ -1357,7 +1357,7 @@ export function getSecurityConfiguration() {
       .object({
         policy: joi.string().insensitive().valid('block', 'warn').default('block'),
       })
-      .default({}),
+      .default(),
     docker: joi
       .object({
         socket: joi.string().default('/var/run/docker.sock'),
@@ -1365,19 +1365,19 @@ export function getSecurityConfiguration() {
         port: joi.number().integer().min(1).max(65535).default(2375),
         protocol: joi.string().valid('http', 'https').default('http'),
         network: joi.string().default('bridge'),
-        cache: joi.object({ volume: joi.string().default('drydock-scanner-cache') }).default({}),
+        cache: joi.object({ volume: joi.string().default('drydock-scanner-cache') }).default(),
       })
-      .default({}),
+      .default(),
     worker: joi
       .object({
         memory: joi.string().allow('').default(''),
       })
-      .default({}),
+      .default(),
     block: joi
       .object({
         severity: joi.string().allow('').default(DEFAULT_SECURITY_BLOCK_SEVERITY),
       })
-      .default({}),
+      .default(),
     trivy: joi
       .object({
         server: joi.string().allow('').default(''),
@@ -1389,19 +1389,19 @@ export function getSecurityConfiguration() {
           .min(MIN_TRIVY_MAX_OUTPUT_BYTES)
           .max(MAX_TRIVY_MAX_OUTPUT_BYTES)
           .default(DEFAULT_TRIVY_MAX_OUTPUT_BYTES),
-        args: joi.string().allow('').default('[]'),
+        args: joi.string().allow(''),
         image: joi
           .object({
             src: joi.string().allow('').default(''),
           })
-          .default({}),
+          .default(),
         worker: joi
           .object({
             image: joi.string().default(DEFAULT_TRIVY_WORKER_IMAGE),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
     grype: joi
       .object({
         command: joi.string().default('grype'),
@@ -1412,19 +1412,19 @@ export function getSecurityConfiguration() {
           .min(MIN_GRYPE_MAX_OUTPUT_BYTES)
           .max(MAX_GRYPE_MAX_OUTPUT_BYTES)
           .default(DEFAULT_GRYPE_MAX_OUTPUT_BYTES),
-        args: joi.string().allow('').default('[]'),
+        args: joi.string().allow(''),
         worker: joi
           .object({
             image: joi.string().default(DEFAULT_GRYPE_WORKER_IMAGE),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
     verify: joi
       .object({
         signatures: joi.boolean().default(false),
       })
-      .default({}),
+      .default(),
     cosign: joi
       .object({
         command: joi.string().default('cosign'),
@@ -1441,39 +1441,39 @@ export function getSecurityConfiguration() {
           .object({
             image: joi.string().default(DEFAULT_COSIGN_WORKER_IMAGE),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
     sbom: joi
       .object({
         enabled: joi.boolean().default(false),
         formats: joi.string().allow('').default(DEFAULT_SECURITY_SBOM_FORMATS),
         generator: joi.string().insensitive().valid('auto', 'trivy', 'syft').default('auto'),
       })
-      .default({}),
+      .default(),
     syft: joi
       .object({
         command: joi.string().default('syft'),
         timeout: joi.number().integer().min(1000).default(600000),
-        args: joi.string().allow('').default('[]'),
+        args: joi.string().allow(''),
         worker: joi
           .object({
             image: joi.string().default(DEFAULT_SYFT_WORKER_IMAGE),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
     gate: joi
       .object({
         mode: joi.string().insensitive().valid('on', 'off').default('on'),
         relative: joi.boolean().default(false),
       })
-      .default({}),
+      .default(),
     prune: joi
       .object({
         onblock: joi.boolean().default(true),
       })
-      .default({}),
+      .default(),
     scan: joi
       .object({
         cron: joi.string().allow('').default(''),
@@ -1484,9 +1484,9 @@ export function getSecurityConfiguration() {
           .object({
             timeout: joi.number().integer().min(0).default(1800000),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
   });
 
   const configurationToValidate = configurationSchema.validate(configurationFromEnv, {
@@ -1499,25 +1499,22 @@ export function getSecurityConfiguration() {
   const configuration = configurationToValidate.value;
   const scanner = configuration.scanner ? configuration.scanner.toLowerCase() : '';
   const backend = configuration.backend.toLowerCase() as 'auto' | 'command' | 'docker' | 'remote';
-  if (
-    backend === 'remote' &&
-    (scanner !== 'trivy' || !`${configuration.trivy?.server || ''}`.trim())
-  ) {
+  if (backend === 'remote' && (scanner !== 'trivy' || !configuration.trivy.server.trim())) {
     throw new Error(
       'DD_SECURITY_BACKEND=remote requires DD_SECURITY_SCANNER=trivy and DD_SECURITY_TRIVY_SERVER',
     );
   }
-  const blockSeverities = parseSecuritySeverityList(configuration.block?.severity);
-  const sbomFormats = parseSecuritySbomFormatList(configuration.sbom?.formats);
-  const workerMemoryBytes = parseSecurityWorkerMemory(configuration.worker?.memory ?? '');
-  const cosignKey = validateCosignKeyPath(configuration.cosign?.key || '');
+  const blockSeverities = parseSecuritySeverityList(configuration.block.severity);
+  const sbomFormats = parseSecuritySbomFormatList(configuration.sbom.formats);
+  const workerMemoryBytes = parseSecurityWorkerMemory(configuration.worker.memory);
+  const cosignKey = validateCosignKeyPath(configuration.cosign.key);
   resolveCosignTrustPolicy({
-    identity: configuration.cosign?.identity,
-    issuer: configuration.cosign?.issuer,
-    identityregexp: configuration.cosign?.identityregexp,
-    issuerregexp: configuration.cosign?.issuerregexp,
-    unconfigured: configuration.cosign?.unconfigured,
-    keysdir: configuration.cosign?.keysdir,
+    identity: configuration.cosign.identity,
+    issuer: configuration.cosign.issuer,
+    identityregexp: configuration.cosign.identityregexp,
+    issuerregexp: configuration.cosign.issuerregexp,
+    unconfigured: configuration.cosign.unconfigured,
+    keysdir: configuration.cosign.keysdir,
   });
   // `auto` backend treats an explicitly set DD_SECURITY_<PROVIDER>_COMMAND as a request for the
   // local command even when it does not resolve, so a typo fails loudly instead of silently
@@ -1536,77 +1533,72 @@ export function getSecurityConfiguration() {
     enabled: scanner !== '',
     scanner,
     backend,
-    availabilityPolicy: (configuration.availability?.policy || 'block').toLowerCase() as
-      | 'block'
-      | 'warn',
+    availabilityPolicy: configuration.availability.policy.toLowerCase() as 'block' | 'warn',
     docker: {
-      socket: configuration.docker?.socket || '/var/run/docker.sock',
-      host: configuration.docker?.host || '',
-      port: configuration.docker?.port || 2375,
-      protocol: (configuration.docker?.protocol || 'http') as 'http' | 'https',
-      network: configuration.docker?.network || 'bridge',
-      cacheVolumePrefix: configuration.docker?.cache?.volume || 'drydock-scanner-cache',
+      socket: configuration.docker.socket,
+      host: configuration.docker.host,
+      port: configuration.docker.port,
+      protocol: configuration.docker.protocol as 'http' | 'https',
+      network: configuration.docker.network,
+      cacheVolumePrefix: configuration.docker.cache.volume,
       workerMemoryBytes,
     },
     blockSeverities,
     trivy: {
-      server: configuration.trivy?.server || '',
-      command: configuration.trivy?.command || 'trivy',
+      server: configuration.trivy.server,
+      command: configuration.trivy.command,
       commandExplicit: isCommandExplicit('trivy'),
-      timeout: configuration.trivy?.timeout || 600000,
-      maxOutputBytes: configuration.trivy?.maxoutputbytes || DEFAULT_TRIVY_MAX_OUTPUT_BYTES,
-      imageSrc: configuration.trivy?.image?.src || '',
-      extraArgs: parseSecurityExtraArgs(configuration.trivy?.args, 'DD_SECURITY_TRIVY_ARGS'),
-      workerImage: configuration.trivy?.worker?.image || DEFAULT_TRIVY_WORKER_IMAGE,
+      timeout: configuration.trivy.timeout,
+      maxOutputBytes: configuration.trivy.maxoutputbytes,
+      imageSrc: configuration.trivy.image.src,
+      extraArgs: parseSecurityExtraArgs(configuration.trivy.args, 'DD_SECURITY_TRIVY_ARGS'),
+      workerImage: configuration.trivy.worker.image,
     },
     grype: {
-      command: configuration.grype?.command || 'grype',
+      command: configuration.grype.command,
       commandExplicit: isCommandExplicit('grype'),
-      timeout: configuration.grype?.timeout || 600000,
-      maxOutputBytes: configuration.grype?.maxoutputbytes || DEFAULT_GRYPE_MAX_OUTPUT_BYTES,
-      extraArgs: parseSecurityExtraArgs(configuration.grype?.args, 'DD_SECURITY_GRYPE_ARGS'),
-      workerImage: configuration.grype?.worker?.image || DEFAULT_GRYPE_WORKER_IMAGE,
+      timeout: configuration.grype.timeout,
+      maxOutputBytes: configuration.grype.maxoutputbytes,
+      extraArgs: parseSecurityExtraArgs(configuration.grype.args, 'DD_SECURITY_GRYPE_ARGS'),
+      workerImage: configuration.grype.worker.image,
     },
     signature: {
-      verify: Boolean(configuration.verify?.signatures),
+      verify: Boolean(configuration.verify.signatures),
       cosign: {
-        command: configuration.cosign?.command || 'cosign',
-        timeout: configuration.cosign?.timeout || 60000,
+        command: configuration.cosign.command,
+        timeout: configuration.cosign.timeout,
         key: cosignKey,
-        identity: configuration.cosign?.identity || '',
-        issuer: configuration.cosign?.issuer || '',
+        identity: configuration.cosign.identity,
+        issuer: configuration.cosign.issuer,
         commandExplicit: isCommandExplicit('cosign'),
-        workerImage: configuration.cosign?.worker?.image || DEFAULT_COSIGN_WORKER_IMAGE,
+        workerImage: configuration.cosign.worker.image,
       },
     },
     sbom: {
-      enabled: Boolean(configuration.sbom?.enabled),
+      enabled: Boolean(configuration.sbom.enabled),
       formats: sbomFormats,
-      generator: (configuration.sbom?.generator || 'auto').toLowerCase() as
-        | 'auto'
-        | 'trivy'
-        | 'syft',
+      generator: configuration.sbom.generator.toLowerCase() as 'auto' | 'trivy' | 'syft',
     },
     syft: {
-      command: configuration.syft?.command || 'syft',
+      command: configuration.syft.command,
       commandExplicit: isCommandExplicit('syft'),
-      timeout: configuration.syft?.timeout || 600000,
-      extraArgs: parseSecurityExtraArgs(configuration.syft?.args, 'DD_SECURITY_SYFT_ARGS'),
-      workerImage: configuration.syft?.worker?.image || DEFAULT_SYFT_WORKER_IMAGE,
+      timeout: configuration.syft.timeout,
+      extraArgs: parseSecurityExtraArgs(configuration.syft.args, 'DD_SECURITY_SYFT_ARGS'),
+      workerImage: configuration.syft.worker.image,
     },
     gate: {
-      mode: (configuration.gate?.mode || 'on').toLowerCase() as 'on' | 'off',
-      allowNoWorse: Boolean(configuration.gate?.relative),
+      mode: configuration.gate.mode.toLowerCase() as 'on' | 'off',
+      allowNoWorse: Boolean(configuration.gate.relative),
     },
     prune: {
-      onBlock: configuration.prune?.onblock !== false,
+      onBlock: configuration.prune.onblock !== false,
     },
     scan: {
-      cron: configuration.scan?.cron || '',
-      jitter: configuration.scan?.jitter ?? 60000,
-      concurrency: configuration.scan?.concurrency ?? 4,
-      batchTimeout: configuration.scan?.batch?.timeout ?? 1800000,
-      notifications: Boolean(configuration.scan?.notifications),
+      cron: configuration.scan.cron,
+      jitter: configuration.scan.jitter,
+      concurrency: configuration.scan.concurrency,
+      batchTimeout: configuration.scan.batch.timeout,
+      notifications: Boolean(configuration.scan.notifications),
     },
   };
 }
