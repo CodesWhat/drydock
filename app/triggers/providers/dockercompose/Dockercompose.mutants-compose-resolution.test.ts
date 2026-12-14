@@ -472,6 +472,33 @@ describe('Dockercompose mutation hardening: configuration and compose file resol
       );
     });
 
+    test('maps Windows drive paths in both labels through a drive bind mount (WUD 8323616e)', () => {
+      trigger._hostToContainerBindMounts = [{ source: 'C:/stacks', destination: '/srv/stacks' }];
+      expect(
+        trigger.getComposeFilesFromProjectLabels(
+          {
+            [configFilesLabel]: 'docker-compose.yml,C:\\stacks\\app\\override.yml',
+            [workingDirectoryLabel]: 'C:\\stacks\\app',
+          },
+          'web',
+        ),
+      ).toEqual(['/srv/stacks/app/docker-compose.yml', '/srv/stacks/app/override.yml']);
+      expect(mockLog.warn).not.toHaveBeenCalled();
+    });
+
+    test('warns and skips a Windows drive path no bind mount covers', () => {
+      trigger._hostToContainerBindMounts = [];
+      expect(
+        trigger.getComposeFilesFromProjectLabels(
+          { [configFilesLabel]: 'D:\\stacks\\compose.yml,/srv/ok.yml' },
+          'web',
+        ),
+      ).toEqual(['/srv/ok.yml']);
+      expect(mockLog.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Windows host path D:\\stacks\\compose.yml is not covered'),
+      );
+    });
+
     test('keeps the accepted files when another entry is rejected, for affinity too', () => {
       trigger.configuration.file = '/opt/drydock/test/compose.yml';
       const container = {

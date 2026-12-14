@@ -48,6 +48,7 @@ import { resolveExplicitComposeMacAddresses } from './ComposeMacIntent.js';
 import {
   getSelfContainerIdentifier as getRuntimeSelfContainerIdentifier,
   getSelfContainerBindMounts,
+  isWindowsDrivePath,
   mapComposePathToContainerBindMount as mapComposePathThroughBindMounts,
   parseHostToContainerBindMount as parseHostContainerBindMount,
 } from './ComposePathBindMounts.js';
@@ -1448,9 +1449,16 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     let composeWorkingDirectory: string | null = null;
     if (composeWorkingDirectoryRaw) {
       try {
-        composeWorkingDirectory = resolveConfiguredPath(composeWorkingDirectoryRaw, {
-          label: `Compose file label ${COMPOSE_PROJECT_WORKING_DIR_LABEL}`,
-        });
+        // A Windows drive path means nothing to path.resolve on Linux, so map it
+        // through the drive bind mounts before resolving config files against it.
+        composeWorkingDirectory = resolveConfiguredPath(
+          isWindowsDrivePath(composeWorkingDirectoryRaw.trim())
+            ? this.mapComposePathToContainerBindMount(composeWorkingDirectoryRaw.trim())
+            : composeWorkingDirectoryRaw,
+          {
+            label: `Compose file label ${COMPOSE_PROJECT_WORKING_DIR_LABEL}`,
+          },
+        );
       } catch (e: unknown) {
         this.log.warn(
           `Compose file label ${COMPOSE_PROJECT_WORKING_DIR_LABEL} on container ${containerName} is invalid (${getErrorMessage(e)})`,
@@ -1464,13 +1472,24 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       .map((composeFilePath) => composeFilePath.trim())
       .filter((composeFilePath) => composeFilePath.length > 0)
       .forEach((composeFilePathRaw) => {
-        const composeFilePath = composeWorkingDirectory
-          ? path.resolve(composeWorkingDirectory, composeFilePathRaw)
-          : composeFilePathRaw;
+        const composeFilePath =
+          composeWorkingDirectory && !isWindowsDrivePath(composeFilePathRaw)
+            ? path.resolve(composeWorkingDirectory, composeFilePathRaw)
+            : composeFilePathRaw;
         try {
-          const resolvedComposeFilePath = this.resolveComposeFilePath(composeFilePath, {
-            label: `Compose file label ${COMPOSE_PROJECT_CONFIG_FILES_LABEL}`,
-          });
+          let resolvedComposeFilePath: string;
+          if (isWindowsDrivePath(composeFilePath)) {
+            resolvedComposeFilePath = this.mapComposePathToContainerBindMount(composeFilePath);
+            if (isWindowsDrivePath(resolvedComposeFilePath)) {
+              throw new Error(
+                `Windows host path ${composeFilePath} is not covered by a bind mount of this container`,
+              );
+            }
+          } else {
+            resolvedComposeFilePath = this.resolveComposeFilePath(composeFilePath, {
+              label: `Compose file label ${COMPOSE_PROJECT_CONFIG_FILES_LABEL}`,
+            });
+          }
           // Containment runs AFTER bind-mount mapping (DR-127): a foreign host
           // path that maps onto one of Drydock's own mount destinations lands
           // inside an allowed root by construction, so mapping it first keeps
