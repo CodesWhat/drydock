@@ -91,7 +91,11 @@ import {
   getAudiencePinStore,
   parsePortwingInfo,
 } from './portwing-audience.js';
-import { PORTWING_CONTAINER_EVENT, PortwingStateAlerts } from './portwing-container-events.js';
+import {
+  CAPABILITY_EVENT_REPLAY,
+  PORTWING_CONTAINER_EVENT,
+  PortwingStateAlerts,
+} from './portwing-container-events.js';
 import { describePortwingReason, readPortwingReason } from './portwing-reason.js';
 import {
   CAPABILITY_REQUEST_TIMEOUT,
@@ -557,6 +561,18 @@ export class AgentClient {
     return (
       this.agentCapabilities.has(CAPABILITY_UPDATE_DIGEST) ||
       this.edgeAdapter?.supportsUpdateDigest === true
+    );
+  }
+
+  /**
+   * Whether the agent replays container events it missed across a reconnect (`event-replay`),
+   * so its events carry `timeNano` and `dedupeKey`. A standard agent advertises it in `dd:ack`;
+   * an edge agent in its hello, which only the adapter keeps.
+   */
+  get supportsEventReplay(): boolean {
+    return (
+      this.agentCapabilities.has(CAPABILITY_EVENT_REPLAY) ||
+      this.edgeAdapter?.supportsEventReplay === true
     );
   }
 
@@ -3494,7 +3510,7 @@ export class AgentClient {
       case PORTWING_CONTAINER_EVENT:
         // Portwing sends this only when it advertises the dd:container-event capability.
         this.portwingStateAlerts ??= new PortwingStateAlerts(this.name, this.log);
-        this.portwingStateAlerts.observe(data);
+        this.portwingStateAlerts.observe(data, this.supportsEventReplay);
         return;
       case 'dd:security-scan-cycle-complete': {
         const payload = this.parseSecurityScanCycleCompleteEventPayload(data);
