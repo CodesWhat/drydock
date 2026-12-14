@@ -220,12 +220,12 @@ describe('PortwingDockerBridge watch cycle (real Dockerode, real DockerWatcher)'
     expect(Buffer.concat(chunks).toString()).toContain('"Action":"start"');
 
     // The volume browser helper reaper looks for Drydock's own container when the watcher
-    // schedules its scans: it lists containers, then inspects each one. Those calls can land
-    // after the recording was cleared above, so leave them out of what this test is about.
-    const reaperIdentityScan = /^\/containers\/(?:json|[0-9a-f]{64}\/json)$/;
+    // schedules its scans, with one inspect of that container. It can land after the
+    // recording was cleared above, so leave that call out of what this test is about.
+    const reaperSelfInspect = /^\/containers\/[^/]+\/json$/;
     const targets = recorded
       .map((request) => request.target.split('?')[0])
-      .filter((target) => !reaperIdentityScan.test(target));
+      .filter((target) => !reaperSelfInspect.test(target));
     expect(targets).toEqual(['/info', '/version', '/events']);
   });
 

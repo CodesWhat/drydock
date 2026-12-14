@@ -7,13 +7,16 @@ import { promisify } from 'node:util';
 import { VolumeBrowserError } from './errors.js';
 
 const mockGetSelfContainerIdentifier = vi.hoisted(() => vi.fn());
-const mockResolveSelfContainerIdentity = vi.hoisted(() => vi.fn());
 
+// The host's real mount table says nothing about the fake daemon: Drydock is found by hostname here.
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const readFileSync = (...args: Parameters<typeof actual.readFileSync>) =>
+    args[0] === '/proc/self/mountinfo' ? '' : actual.readFileSync(...args);
+  return { ...actual, default: { ...actual, readFileSync }, readFileSync };
+});
 vi.mock('../triggers/providers/dockercompose/ComposePathBindMounts.js', () => ({
   getSelfContainerIdentifier: (...args: unknown[]) => mockGetSelfContainerIdentifier(...args),
-}));
-vi.mock('../triggers/providers/docker/SelfContainerIdentity.js', () => ({
-  resolveSelfContainerIdentity: (...args: unknown[]) => mockResolveSelfContainerIdentity(...args),
 }));
 
 import {
@@ -117,7 +120,6 @@ const dir = (name: string) => ({ ...file(name, 4096), type: 'dir', mode: 0o755 }
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetSelfContainerIdentifier.mockReturnValue('abc');
-  mockResolveSelfContainerIdentity.mockResolvedValue(null);
 });
 
 describe('getMaxDownloadBytes', () => {

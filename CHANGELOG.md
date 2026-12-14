@@ -44,6 +44,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- The volume browser helper cleanup at watcher startup no longer lists and inspects every container on the daemon to find Drydock itself. It inspects Drydock's own container id from the mount table once (the hostname only when there's no such id), and a watcher for a Docker host that doesn't run Drydock skips the cleanup after that one inspect. Volume browsing finds Drydock's image the same way, including when the container has a custom `hostname:`.
 - Security scans of a container whose running image has no pinned digest, and isn't a locally built image, are now skipped up front with the reason `image-not-pinned`. Before, the scheduled, on-demand and bulk scans ran a full scan of the mutable tag and then threw the result away because it couldn't be tied to the running image. The scheduler logs the skip at debug level, the bulk scan reports the container as `skipped`, and `POST /api/v1/containers/{id}/scan` answers `409` with the `image-not-pinned` error code.
 - An API key revocation whose audit row failed to write is now recorded with the revocation and replayed by the next revocation, so a retry no longer skips the already-revoked keys and leaves the `api-key-revoked` event missing.
 - The rate-limit wait on a cross-origin config blob redirect now ends at the redirect deadline instead of sleeping through it and then spending a token.
