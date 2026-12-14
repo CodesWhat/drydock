@@ -76,6 +76,14 @@ function need<T extends HTMLElement = HTMLElement>(test: string): T {
   return element;
 }
 
+function entryRows(): HTMLElement[] {
+  return [
+    ...document.body.querySelectorAll<HTMLElement>(
+      '[data-test="volume-entries"] .dd-data-table-row',
+    ),
+  ];
+}
+
 async function click(test: string) {
   need(test).click();
   await flushPromises();
@@ -130,7 +138,7 @@ describe('VolumeBrowserDialog', () => {
   it('lists entries with name, type, size and modified time', async () => {
     await opened();
 
-    const rows = qa('volume-entry');
+    const rows = entryRows();
     expect(rows).toHaveLength(5);
     expect(need('volume-browser').textContent).toContain('Volume data');
     expect(rows[1]?.textContent).toContain('app.conf');
@@ -331,7 +339,7 @@ describe('VolumeBrowserDialog', () => {
       await click('volume-retry');
 
       expect(q('volume-load-error')).toBeNull();
-      expect(qa('volume-entry')).toHaveLength(1);
+      expect(entryRows()).toHaveLength(1);
     });
 
     it('keeps the current folder open when another folder cannot be opened', async () => {
@@ -343,7 +351,7 @@ describe('VolumeBrowserDialog', () => {
       await click('volume-open-dir');
 
       expect(need('volume-load-error').textContent).toContain("isn't allowed");
-      expect(qa('volume-entry')).toHaveLength(5);
+      expect(entryRows()).toHaveLength(5);
       expect(qa('volume-breadcrumb-segment')).toHaveLength(0);
 
       mocks.listVolumeFiles.mockResolvedValueOnce(listing('/logs', []));
@@ -368,7 +376,7 @@ describe('VolumeBrowserDialog', () => {
     resolveSlow(listing('/stale', [entry({ name: 'stale' })]));
     await flushPromises();
 
-    expect(qa('volume-entry')).toHaveLength(1);
+    expect(entryRows()).toHaveLength(1);
     expect(need('volume-entries').textContent).toContain('fresh');
     expect(qa('volume-breadcrumb-segment').map((el) => el.textContent?.trim())).toEqual(['logs']);
   });
