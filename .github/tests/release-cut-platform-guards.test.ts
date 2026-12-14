@@ -82,7 +82,7 @@ test('both platform guards are committed executable', () => {
   }
 });
 
-test('release-cut signs images with cosign v3.1.4 and verifies with the patched default', () => {
+test('release-cut signs images with cosign v3.1.6 and verifies with the patched default', () => {
   const signer = getStep('Install cosign image signer');
   const verifier = getStep('Install cosign');
 
@@ -90,7 +90,7 @@ test('release-cut signs images with cosign v3.1.4 and verifies with the patched 
   // index lags a fresh signature, which the verify step retries through, and
   // verify-blob must stay on a version past GHSA-fx35-mq7g-6g98 (> 3.1.2).
   expect(signer?.uses).toMatch(/^sigstore\/cosign-installer@[0-9a-f]{40}$/);
-  expect(signer?.with?.['cosign-release']).toBe('v3.1.4');
+  expect(signer?.with?.['cosign-release']).toBe('v3.1.6');
   expect(signer?.with?.['install-dir']).toBe('$HOME/.cosign-image-signer');
   expect(verifier?.uses).toBe(signer?.uses);
   expect(verifier?.with?.['cosign-release']).toBeUndefined();

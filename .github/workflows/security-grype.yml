@@ -127,7 +127,7 @@ jobs:
         # Grype matches the lockfile-resolved versions — not the manifest
         # requirement graph — so it does not emit the phantom-dependency
         # findings the SCM manifest-graph scanners do.
-        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439  # v7.4.2
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         id: grype-deps
         env:
           # Name the config instead of letting Grype auto-detect one in the
@@ -143,7 +143,7 @@ jobs:
         # Code scanning uploads need a public repo or GHAS. Drydock is public,
         # so this runs; the guard keeps the job green on a fork/private mirror.
         if: always() && github.event.repository.visibility == 'public'
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: ${{ steps.grype-deps.outputs.sarif }}
           category: grype-deps
@@ -200,7 +200,7 @@ jobs:
       - name: Run Grype vulnerability scanner
         # The built image's package catalog is the dependency set actually
         # shipped — so this is the authoritative view of the runtime CVE surface.
-        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439  # v7.4.2
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         id: grype
         env:
           # Load the repo-root .grype.yaml explicitly (it carries no ignore rules
@@ -216,7 +216,7 @@ jobs:
 
       - name: Upload Grype SARIF to code scanning
         if: always() && github.event.repository.visibility == 'public'
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: ${{ steps.grype.outputs.sarif }}
           category: grype-image
