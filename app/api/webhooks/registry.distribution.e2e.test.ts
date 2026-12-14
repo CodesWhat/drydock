@@ -311,6 +311,7 @@ describe('api/webhooks/registry Docker Distribution E2E', () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({
+      code: 'bad-request',
       error: 'Unsupported registry webhook payload',
     });
     expect(watchContainer).not.toHaveBeenCalled();
@@ -332,6 +333,7 @@ describe('api/webhooks/registry Docker Distribution E2E', () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({
+      code: 'bad-request',
       error: 'Registry webhook payload does not match the provider in the URL',
     });
   });
@@ -353,6 +355,7 @@ describe('api/webhooks/registry Docker Distribution E2E', () => {
 
     expect(response.status).toBe(415);
     await expect(response.json()).resolves.toEqual({
+      code: 'unsupported-media-type',
       error: 'Content-Type must be application/json',
     });
   });
