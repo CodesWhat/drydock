@@ -1,11 +1,29 @@
 import { i18n } from '../boot/i18n';
 
+/**
+ * The env-file image tag change an interpolated compose image would get
+ * (`compose.envTag` in the preview): the change and the services that share
+ * the variable, or why it is refused.
+ */
+export type ContainerComposeEnvTagPreview =
+  | {
+      ok: true;
+      summary: string;
+      variable: string;
+      envFile: string;
+      currentValue: string;
+      nextValue: string;
+      services: string[];
+    }
+  | { ok: false; code: string; reason: string };
+
 export interface ContainerComposePreview {
   files: string[];
   service?: string;
   writableFile?: string;
   willWrite?: boolean;
   patch?: string;
+  envTag?: ContainerComposeEnvTagPreview;
 }
 
 export interface ContainerPreviewPayload extends Record<string, unknown> {
@@ -118,6 +136,40 @@ function normalizePatch(value: unknown): string | undefined {
   return undefined;
 }
 
+export function normalizeComposeEnvTagPreview(
+  value: unknown,
+): ContainerComposeEnvTagPreview | undefined {
+  const envTag = asRecord(value);
+  if (!envTag) {
+    return undefined;
+  }
+  if (envTag.ok === true) {
+    const summary = pickFirstString(envTag.summary);
+    const variable = pickFirstString(envTag.variable);
+    const envFile = pickFirstString(envTag.envFile);
+    const currentValue = pickFirstString(envTag.currentValue);
+    const nextValue = pickFirstString(envTag.nextValue);
+    if (!summary || !variable || !envFile || !currentValue || !nextValue) {
+      return undefined;
+    }
+    return {
+      ok: true,
+      summary,
+      variable,
+      envFile,
+      currentValue,
+      nextValue,
+      services: normalizeStringList(envTag.services),
+    };
+  }
+  if (envTag.ok === false) {
+    const code = pickFirstString(envTag.code);
+    const reason = pickFirstString(envTag.reason);
+    return code && reason ? { ok: false, code, reason } : undefined;
+  }
+  return undefined;
+}
+
 function normalizeComposePreview(
   payload: Record<string, unknown>,
 ): ContainerComposePreview | undefined {
@@ -216,12 +268,14 @@ function normalizeComposePreview(
     payload.composeWrite,
   );
 
+  const envTag = normalizeComposeEnvTagPreview(compose?.envTag);
+
   const hasComposeDetails = files.length > 0 || !!service || !!writableFile || !!patch;
   if (willWrite === undefined && hasComposeDetails && typeof payload.dryRun === 'boolean') {
     willWrite = !payload.dryRun;
   }
 
-  if (!hasComposeDetails && willWrite === undefined) {
+  if (!hasComposeDetails && willWrite === undefined && !envTag) {
     return undefined;
   }
 
@@ -231,6 +285,7 @@ function normalizeComposePreview(
     ...(writableFile ? { writableFile } : {}),
     ...(willWrite !== undefined ? { willWrite } : {}),
     ...(patch ? { patch } : {}),
+    ...(envTag ? { envTag } : {}),
   };
 }
 

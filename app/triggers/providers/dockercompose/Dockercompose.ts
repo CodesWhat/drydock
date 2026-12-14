@@ -36,10 +36,13 @@ import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
 import type { PostPullHookOptions } from '../docker/UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from '../docker/update-runtime-context.js';
 import {
+  ComposeEnvTagError,
   type ComposeEnvTagResult,
   extractImageTag,
   resolveComposeEnvTagUpdate,
+  resolveContainedComposeEnvFile,
 } from './ComposeEnvTag.js';
+import { type ComposeEnvTagStageResult, stageComposeEnvTagUpdate } from './ComposeEnvTagWrite.js';
 import ComposeFileLockManager from './ComposeFileLockManager.js';
 import { copyComposeFileMetadata } from './ComposeFileMetadata.js';
 import ComposeFileParser, {
@@ -632,7 +635,7 @@ function buildComposeInterpolatedImageError(
       'refusing to rewrite the compose file and flatten it to a literal tag. ' +
       `Update ${variables.length > 1 ? 'those variables' : 'the variable'} yourself ` +
       '(for example in the .env file) and recreate the service. ' +
-      'Updating the environment file automatically is planned for a later release.',
+      'Set the envfile option on this action to let drydock stage the new tag in that env file.',
   );
 }
 
@@ -971,6 +974,20 @@ function doesContainerBelongToCompose(compose, container) {
   return Boolean(getServiceKey(compose, container, currentImage));
 }
 
+function getComposeEnvTagStageKey(container): string {
+  return String(container?.id || container?.name);
+}
+
+function buildComposeEnvTagStageMessage(result: ComposeEnvTagStageResult, dryRun: boolean): string {
+  const change = `${result.variable}=${result.nextValue} in ${result.envFile} for ${result.services.join(', ')}`;
+  if (dryRun) {
+    return `Dry-run: would stage ${change}; no file was written`;
+  }
+  return result.written
+    ? `Staged ${change}; run docker compose up to apply`
+    : `Already staged ${change}; run docker compose up to apply`;
+}
+
 function buildComposePatchPreview(composeFile, service, currentImage, updateImage) {
   return {
     path: composeFile,
@@ -1007,6 +1024,12 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   _hostToContainerBindMountsLoaded = false;
   _hostToContainerBindMountsLoadPromise: Promise<void> | null = null;
   _hostToContainerBindMounts: HostToContainerBindMount[] = [];
+  /**
+   * Containers whose current trigger() call staged an env-file tag change.
+   * Staging recreates nothing, so trigger() needs this to tell it apart from
+   * an update that was silently skipped.
+   */
+  _stagedEnvTagContainerKeys = new Set<string>();
 
   get _composeCacheMaxEntries() {
     return this._composeFileParser._composeCacheMaxEntries;
@@ -2453,6 +2476,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
    * @returns {Promise<void>}
    */
   async trigger(container, runtimeContext?: unknown) {
+    const stagedEnvTagKey = getComposeEnvTagStageKey(container);
+    this._stagedEnvTagContainerKeys.delete(stagedEnvTagKey);
     const triggerBatchResults =
       runtimeContext === undefined
         ? await this.triggerBatch([container])
@@ -2468,6 +2493,12 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     }
 
     if (hasRuntimeUpdates) {
+      return;
+    }
+
+    // The new tag was staged in the env file: nothing was recreated, and that
+    // is the whole outcome, not a skipped update.
+    if (this._stagedEnvTagContainerKeys.delete(stagedEnvTagKey)) {
       return;
     }
 
@@ -3718,15 +3749,43 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       compose,
       resolvedComposeImages,
     );
-    const { mappingsNeedingComposeUpdate, mappingsNeedingRuntimeUpdate } =
-      this.splitComposeAndRuntimeMappings(versionMappings);
+    const {
+      mappingsNeedingComposeUpdate: composeCandidates,
+      mappingsNeedingRuntimeUpdate: runtimeCandidates,
+    } = this.splitComposeAndRuntimeMappings(versionMappings);
+    // With an opt-in env file, an interpolated image is staged there instead of
+    // refused; every other interpolated image keeps the refusal below.
+    const envTagMappings =
+      this.getComposeEnvFileSetting() === undefined
+        ? []
+        : runtimeCandidates.filter(
+            ({ current }) => getComposeImageInterpolationVariables(current).length > 0,
+          );
+    const withoutEnvTagMappings = (mappings: typeof runtimeCandidates) =>
+      envTagMappings.length === 0
+        ? mappings
+        : mappings.filter((mapping) => !envTagMappings.includes(mapping));
+    const mappingsNeedingRuntimeUpdate = withoutEnvTagMappings(runtimeCandidates);
+    // The compose file is never rewritten for a staged service.
+    const mappingsNeedingComposeUpdate = withoutEnvTagMappings(composeCandidates);
     // Refuse before reconciliation, any lock, write or container change
     // (dry-run included): the variable's value is not ours to flatten.
     this.assertComposeImageNotInterpolated(composeFileChainSummary, mappingsNeedingRuntimeUpdate);
     this.reconcileComposeMappings(composeFileChainSummary, versionMappings);
 
+    if (envTagMappings.length > 0) {
+      await this.stageComposeEnvTagMappings(
+        composeFileChain,
+        composeByFile,
+        envTagMappings,
+        runtimeContext,
+      );
+    }
+
     if (mappingsNeedingRuntimeUpdate.length === 0) {
-      this.logAllComposeContainersUpToDate(composeFileChainSummary, versionMappings);
+      if (envTagMappings.length === 0) {
+        this.logAllComposeContainersUpToDate(composeFileChainSummary, versionMappings);
+      }
       return false;
     }
 
@@ -3853,6 +3912,89 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   }
 
   /**
+   * Resolve the configured env file, relative to the first compose file's
+   * directory, to a real path that must be a regular file inside that
+   * directory (symlinks followed).
+   */
+  async resolveComposeEnvFilePath(composeFiles: string[]) {
+    return resolveContainedComposeEnvFile(
+      path.dirname(composeFiles[0]),
+      this.getComposeEnvFileSetting() as string,
+    );
+  }
+
+  /**
+   * Stage each interpolated image tag update in the opt-in env file and stop:
+   * nothing is pulled, recreated or restarted, and services that share the
+   * variable are left alone until the next `docker compose up`. The outcome is
+   * reported as staged (a `succeeded` operation in the `staged` phase, a
+   * `update-staged` audit entry), never as an applied update, and the
+   * container record is left alone so the update stays available until applied.
+   */
+  async stageComposeEnvTagMappings(
+    composeFileChain: string[],
+    composeByFile: Map<string, unknown>,
+    mappings: Array<ComposeRuntimeUpdateMapping & { update: string }>,
+    runtimeContext?: unknown,
+  ): Promise<void> {
+    const dryRun = this.configuration.dryrun === true;
+    for (const { container, service, update } of mappings) {
+      const logContainer = this.log.child({ container: container.name });
+      const newTag = extractImageTag(update);
+      const stageInput = {
+        composeDocuments: composeFileChain.map((composeFilePath) =>
+          composeByFile.get(composeFilePath),
+        ),
+        service,
+        newTag,
+        runningTag: container.image.tag.value,
+        dryRun,
+        log: this.log,
+      };
+      const contained = await this.resolveComposeEnvFilePath(composeFileChain);
+      if (contained.ok === false) {
+        throw new ComposeEnvTagError(contained.code, contained.reason);
+      }
+      const result = (await this.withComposeFileLock(contained.envFile, async (lockedFile) => {
+        // The path is resolved again under the lock, so a file or symlink swapped
+        // in since the first check cannot redirect the write.
+        const locked = await this.resolveComposeEnvFilePath(composeFileChain);
+        if (locked.ok === false) {
+          throw new ComposeEnvTagError(locked.code, locked.reason);
+        }
+        if (locked.envFile !== lockedFile) {
+          throw new ComposeEnvTagError(
+            'env-file-drifted',
+            `The env file ${lockedFile} now resolves to ${locked.envFile}, so it was not modified.`,
+          );
+        }
+        return stageComposeEnvTagUpdate({ ...stageInput, envFile: lockedFile });
+      })) as ComposeEnvTagStageResult;
+      const message = buildComposeEnvTagStageMessage(result, dryRun);
+      const operationId = getRequestedOperationId(container, runtimeContext);
+      if (dryRun) {
+        logContainer.warn(message);
+        if (operationId) {
+          updateOperationStore.markOperationTerminal(operationId, {
+            status: 'succeeded',
+            phase: 'dryrun',
+          });
+        }
+        continue;
+      }
+      logContainer.info(message);
+      this.recordAudit('update-staged', container, 'info', message);
+      this._stagedEnvTagContainerKeys.add(getComposeEnvTagStageKey(container));
+      if (operationId) {
+        updateOperationStore.markOperationTerminal(operationId, {
+          status: 'succeeded',
+          phase: 'staged',
+        });
+      }
+    }
+  }
+
+  /**
    * Preview moving an interpolated image tag by editing the opt-in env file.
    * Resolves and describes the change only; the env file is never written.
    */
@@ -3861,6 +4003,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     service: string,
     newImage: unknown,
   ): Promise<ComposeEnvTagResult & { summary?: string }> {
+    const contained = await this.resolveComposeEnvFilePath(composeFiles);
+    if (contained.ok === false) {
+      return contained;
+    }
     const composeDocuments = await Promise.all(
       composeFiles.map((composeFile) => this.getComposeFileAsObject(composeFile)),
     );
@@ -3868,10 +4014,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       composeDocuments,
       service,
       newTag: extractImageTag(newImage),
-      envFile: path.resolve(
-        path.dirname(composeFiles[0]),
-        this.getComposeEnvFileSetting() as string,
-      ),
+      envFile: contained.envFile,
     });
     if (!result.ok) {
       return result;
@@ -3899,8 +4042,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
 
     const serviceImage = (compose as ComposeFileWithServices)?.services?.[service]?.image;
     if (envFileConfigured && getComposeImageInterpolationVariables(serviceImage).length > 0) {
-      // Read-only: the update path still refuses an interpolated image, so
-      // nothing here is written.
+      // Read-only: describes the env-file change the update would stage.
+      const envTag = await this.previewComposeEnvTag(composeFiles, service, preview.newImage);
       return {
         ...preview,
         compose: {
@@ -3910,9 +4053,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
           mutation: {
             intent: 'update-compose-env-tag',
             dryRun: Boolean(this.configuration.dryrun),
-            willWrite: false,
+            willWrite: envTag.ok && !this.configuration.dryrun,
           },
-          envTag: await this.previewComposeEnvTag(composeFiles, service, preview.newImage),
+          envTag,
         },
       };
     }

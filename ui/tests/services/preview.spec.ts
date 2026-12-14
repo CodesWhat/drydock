@@ -1,5 +1,6 @@
 import {
   getPreviewUpdateKind,
+  normalizeComposeEnvTagPreview,
   normalizePreviewPayload,
   PreviewRequestError,
   previewContainer,
@@ -305,6 +306,72 @@ describe('preview service', () => {
     });
 
     parseSpy.mockRestore();
+  });
+
+  describe('compose.envTag', () => {
+    const okEnvTag = {
+      ok: true,
+      envFile: '/stack/.env',
+      variable: 'TAG',
+      currentValue: '1.0.0',
+      nextValue: '1.1.0',
+      services: ['app', ' migrate ', 7],
+      summary: 'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+    };
+
+    it('keeps the summary and the affected services of a resolved env-file change', () => {
+      const result = normalizePreviewPayload({
+        compose: { files: ['/stack/compose.yml'], service: 'app', envTag: okEnvTag },
+      });
+
+      expect(result.compose?.envTag).toEqual({
+        ok: true,
+        summary: 'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+        variable: 'TAG',
+        envFile: '/stack/.env',
+        currentValue: '1.0.0',
+        nextValue: '1.1.0',
+        services: ['app', 'migrate'],
+      });
+    });
+
+    it('accepts a resolved change that lists no services', () => {
+      const { services: _services, ...withoutServices } = okEnvTag;
+
+      expect(normalizeComposeEnvTagPreview(withoutServices)).toMatchObject({
+        ok: true,
+        services: [],
+      });
+    });
+
+    it('keeps the refusal code and reason', () => {
+      const result = normalizePreviewPayload({
+        compose: {
+          envTag: { ok: false, code: 'env-file-outside-stack', reason: 'The env file is outside.' },
+        },
+      });
+
+      expect(result.compose).toEqual({
+        files: [],
+        envTag: { ok: false, code: 'env-file-outside-stack', reason: 'The env file is outside.' },
+      });
+    });
+
+    it.each([
+      ['not an object', 'nope'],
+      ['an array', []],
+      ['neither ok nor refused', { code: 'x', reason: 'y' }],
+      ['a resolved change missing its summary', { ...okEnvTag, summary: undefined }],
+      ['a resolved change missing its variable', { ...okEnvTag, variable: '' }],
+      ['a resolved change missing its file', { ...okEnvTag, envFile: undefined }],
+      ['a resolved change missing its current value', { ...okEnvTag, currentValue: 1 }],
+      ['a resolved change missing its next value', { ...okEnvTag, nextValue: ' ' }],
+      ['a refusal without a code', { ok: false, reason: 'because' }],
+      ['a refusal without a reason', { ok: false, code: 'x' }],
+    ])('drops %s', (_name, envTag) => {
+      expect(normalizeComposeEnvTagPreview(envTag)).toBeUndefined();
+      expect(normalizePreviewPayload({ compose: { envTag } }).compose).toBeUndefined();
+    });
   });
 
   it('drops empty patch arrays from compose preview metadata', () => {

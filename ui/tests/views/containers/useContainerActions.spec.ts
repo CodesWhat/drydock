@@ -84,7 +84,8 @@ vi.mock('@/services/container-actions', () => ({
   updateContainers: mocks.updateContainers,
 }));
 
-vi.mock('@/services/preview', () => ({
+vi.mock('@/services/preview', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/preview')>()),
   previewContainer: mocks.previewContainer,
 }));
 

@@ -5,6 +5,7 @@ export interface AuditEntry {
     | 'update-available'
     | 'update-applied'
     | 'update-applied-dryrun'
+    | 'update-staged'
     | 'update-failed'
     | 'notification-delivery-failed'
     | 'container-update'

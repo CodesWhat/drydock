@@ -113,6 +113,7 @@
       "update-available": "Update Available",
       "update-applied": "Update Applied",
       "update-applied-dryrun": "Update Previewed (Dry Run)",
+      "update-staged": "Update Staged",
       "update-failed": "Update Failed",
       "auto-update-blocked": "Auto-Update Blocked",
       "security-fast-lane": "Security Fast Lane",

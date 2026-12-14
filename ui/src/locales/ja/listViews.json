@@ -113,6 +113,7 @@
       "update-available": "更新利用可能",
       "update-applied": "更新適用済み",
       "update-applied-dryrun": "更新プレビュー済み（ドライラン）",
+      "update-staged": "更新をステージ済み",
       "update-failed": "更新失敗",
       "auto-update-blocked": "自動更新ブロック",
       "security-fast-lane": "セキュリティ優先レーン",

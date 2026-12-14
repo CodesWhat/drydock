@@ -79,7 +79,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       writeFile: vi.fn().mockResolvedValue(undefined),
       rename: vi.fn().mockResolvedValue(undefined),
       unlink: vi.fn().mockResolvedValue(undefined),
-      stat: vi.fn().mockResolvedValue({ mtimeMs: Date.now() }),
+      stat: vi.fn().mockResolvedValue({ mtimeMs: Date.now(), isFile: () => true }),
+      realpath: vi.fn(async (filePath: string) => filePath),
     },
     access: vi.fn().mockResolvedValue(undefined),
     copyFile: vi.fn().mockResolvedValue(undefined),
@@ -87,7 +88,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     writeFile: vi.fn().mockResolvedValue(undefined),
     rename: vi.fn().mockResolvedValue(undefined),
     unlink: vi.fn().mockResolvedValue(undefined),
-    stat: vi.fn().mockResolvedValue({ mtimeMs: Date.now() }),
+    stat: vi.fn().mockResolvedValue({ mtimeMs: Date.now(), isFile: () => true }),
+    realpath: vi.fn(async (filePath: string) => filePath),
   };
 });
 
@@ -128,7 +130,8 @@ describe('Dockercompose env-file tag preview (S1, read-only)', () => {
     }));
     fs.access.mockResolvedValue(undefined);
     fs.readFile.mockResolvedValue(Buffer.from(''));
-    fs.stat.mockResolvedValue({ mtimeMs: Date.now() });
+    fs.stat.mockResolvedValue({ mtimeMs: Date.now(), isFile: () => true });
+    fs.realpath.mockImplementation(async (filePath: string) => filePath);
     fs.writeFile.mockClear();
     fs.rename.mockClear();
     trigger.configuration.file = undefined;
@@ -178,7 +181,7 @@ describe('Dockercompose env-file tag preview (S1, read-only)', () => {
         files: [COMPOSE_FILE],
         paths: [COMPOSE_FILE],
         service: 'app',
-        mutation: { intent: 'update-compose-env-tag', dryRun: false, willWrite: false },
+        mutation: { intent: 'update-compose-env-tag', dryRun: false, willWrite: true },
         envTag: {
           ok: true,
           envFile: '/stack/.env',
@@ -194,16 +197,19 @@ describe('Dockercompose env-file tag preview (S1, read-only)', () => {
     expect(fs.rename).not.toHaveBeenCalled();
   });
 
-  test('an absolute env file path is used as configured, and dry-run is reported', async () => {
+  test('an absolute env file path inside the stack is used as configured, and dry-run is reported', async () => {
     stubBasePreview();
     stubCompose({ app: { image: TAG_IMAGE } });
-    stubEnvFile({ '/etc/stack/versions.env': 'CODEX_POOLER_IMAGE_TAG=1.0.0\n' });
-    trigger.configuration.envfile = '/etc/stack/versions.env';
+    stubEnvFile({ '/stack/config/versions.env': 'CODEX_POOLER_IMAGE_TAG=1.0.0\n' });
+    trigger.configuration.envfile = '/stack/config/versions.env';
     trigger.configuration.dryrun = true;
 
     const result = await trigger.preview(container);
 
-    expect(result.compose.envTag).toMatchObject({ ok: true, envFile: '/etc/stack/versions.env' });
+    expect(result.compose.envTag).toMatchObject({
+      ok: true,
+      envFile: '/stack/config/versions.env',
+    });
     expect(result.compose.mutation).toEqual({
       intent: 'update-compose-env-tag',
       dryRun: true,
@@ -264,6 +270,33 @@ describe('Dockercompose env-file tag preview (S1, read-only)', () => {
     await expect(trigger.preview(container)).rejects.toThrow(
       /sets its image through a variable \(CODEX_POOLER_IMAGE_TAG\)/,
     );
+  });
+
+  test('refuses an env file that resolves outside the compose project directory', async () => {
+    stubBasePreview();
+    stubCompose({ app: { image: TAG_IMAGE } });
+    stubEnvFile({ '/etc/shadow.env': 'CODEX_POOLER_IMAGE_TAG=1.0.0\n' });
+    fs.realpath.mockImplementation(async (filePath: string) =>
+      filePath === '/stack/.env' ? '/etc/shadow.env' : filePath,
+    );
+    trigger.configuration.envfile = '.env';
+
+    const result = await trigger.preview(container);
+
+    expect(result.compose.envTag).toMatchObject({ ok: false, code: 'env-file-outside-stack' });
+    expect(result.compose.mutation.willWrite).toBe(false);
+  });
+
+  test('refuses an env file that is not a regular file', async () => {
+    stubBasePreview();
+    stubCompose({ app: { image: TAG_IMAGE } });
+    fs.stat.mockResolvedValue({ mtimeMs: Date.now(), isFile: () => false });
+    trigger.configuration.envfile = '.env';
+
+    const result = await trigger.preview(container);
+
+    expect(result.compose.envTag).toMatchObject({ ok: false, code: 'env-file-not-regular' });
+    expect(result.compose.mutation.willWrite).toBe(false);
   });
 
   test('the update path still refuses an interpolated image when an env file is configured', async () => {

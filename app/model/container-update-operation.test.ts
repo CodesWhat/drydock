@@ -49,6 +49,15 @@ describe('container update operation guards', () => {
     expect(isContainerUpdateOperationPhase(undefined)).toBe(false);
   });
 
+  test('staged is a terminal phase of a succeeded operation only', () => {
+    expect(isContainerUpdateOperationPhase('staged')).toBe(true);
+    expect(isActiveContainerUpdateOperationPhase('staged')).toBe(false);
+    expect(isTerminalContainerUpdateOperationPhase('staged')).toBe(true);
+    expect(isTerminalContainerUpdateOperationPhaseForStatus('succeeded', 'staged')).toBe(true);
+    expect(isTerminalContainerUpdateOperationPhaseForStatus('failed', 'staged')).toBe(false);
+    expect(resolveTerminalContainerUpdateOperationPhase('succeeded', 'staged')).toBe('staged');
+  });
+
   test('accepts known kinds, active phases, and terminal statuses', () => {
     expect(isContainerUpdateOperationKind('container-update')).toBe(true);
     expect(isContainerUpdateOperationKind('unknown')).toBe(false);

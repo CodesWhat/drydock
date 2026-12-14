@@ -43,6 +43,7 @@ The trigger will:
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_DIGESTPINNING` | ⚪ | Write digest-pinned compose image references when a digest is available | `true`, `false` | `false` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_COMPOSEFILEONCE` | ⚪ | Pull, gate, and rewrite the compose file once per service instead of once per container, then recreate every container of that service individually | `true`, `false` | `false` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_MOUNTPREFIXFALLBACK` | ⚪ | Allow compose file matching by trailing project-directory/file path when the Docker label/inspect path and trigger `FILE` differ only by host/container mount prefix | `true`, `false` | `false` |
+| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_ENVFILE` | ⚪ | Env file that holds the variable of an interpolated image tag (`image: repo/app:${TAG}`). Opt-in: Drydock writes the new tag there and stops, without recreating anything. See [Images set through a variable](#images-set-through-a-variable) | Path relative to the compose file directory, or absolute inside it | |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_CONCURRENCY` | ⚪ | Max simultaneous compose-file groups updated through this trigger; overrides the global [`DD_UPDATE_CONCURRENCY`](/docs/configuration/actions#update-concurrency). Bounds how many independent compose files update at once — every container sharing one compose file still updates together as a single unit, in the same order it always has. | Positive integer | inherits the global value (`1`) |
 
 This trigger also supports the [common configuration variables](/docs/configuration/triggers/#common-trigger-configuration), but only supports the `batch` mode.
@@ -117,9 +118,27 @@ Before persisting a compose mutation, Drydock validates the candidate file by pa
 
 ### Images set through a variable
 
-If the `image:` of the service being updated uses Compose interpolation (`$VAR`, `${VAR}`, `${VAR:-default}` or `${VAR?error}`), Drydock refuses the update instead of rewriting the file. Flattening `image: ${IMAGE}` or `image: repo/app:${TAG}` to a literal tag would silently break an `.env`-driven setup, because Drydock never edits `.env` and does not read `--env-file`.
+If the `image:` of the service being updated uses Compose interpolation (`$VAR`, `${VAR}`, `${VAR:-default}` or `${VAR?error}`), Drydock never flattens it to a literal tag. Rewriting `image: ${IMAGE}` or `image: repo/app:${TAG}` would silently break an `.env`-driven setup.
 
-The update fails before any file write, backup or container change, with an error that names the variable or variables. Previews and dry runs report the same refusal, and the failure reason is recorded in the audit log and sent to your notification triggers. To update such a service, change the variable yourself (for example `TAG=1.2.3` in `.env`) and recreate the service. An escaped `$$` is a literal dollar sign, not interpolation, so an image containing one is still rewritten. Writing the new value back to an opt-in environment file is planned for v1.10 ([discussion #1831](https://github.com/CodesWhat/drydock/discussions/1831)).
+By default the update is refused before any file write, backup or container change, with an error that names the variable or variables. Previews and dry runs report the same refusal, and the failure reason is recorded in the audit log and sent to your notification triggers. An escaped `$$` is a literal dollar sign, not interpolation, so an image containing one is still rewritten.
+
+#### Staging the new tag in an env file (opt-in)
+
+Set `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_ENVFILE` to the env file that holds the variable (a path relative to the compose file's directory, or absolute). For an image like `repo/app:${TAG}`, Drydock then writes the new tag into that file and stops. It does not pull the image, recreate or restart the container, or touch the other services that share the variable. The update is reported as staged, for example `Staged TAG=1.1.0 in /stack/.env for app, migrate; run docker compose up to apply`. Run `docker compose up` yourself to apply it to every service that uses the variable.
+
+The staged update is recorded in the audit log as `update-staged`, and the operation shows as succeeded with the phase `staged`. It does not count as an applied update, so the container keeps showing the update as available until you recreate it. The update preview shows the `TAG: old -> new in <file>` change and every service in the project that uses the variable, or the reason it can't be done.
+
+Drydock edits only the value. The key, `export` prefix, quotes, inline comment, other lines, line endings and final newline stay as they were. The file is replaced atomically, keeping its mode and owner, while holding the compose file lock.
+
+Drydock refuses to stage the change, and says why, when:
+
+- the env file resolves (after following symlinks) outside the compose project directory (`env-file-outside-stack`) or isn't a regular file (`env-file-not-regular`);
+- the variable is missing, defined more than once, or has a value Drydock can't rewrite safely;
+- the variable is also set in Drydock's own process environment, because the shell environment wins over an env file in Compose, so editing the file would not change the image;
+- the variable is used somewhere other than an image tag, so the edit would change more than the image;
+- the value in the file no longer matches the tag the container is running (`env-file-drifted`), which means someone edited it since the last check, or it changes between the read and the write.
+
+Without `ENVFILE`, interpolated images keep being refused as described above. Drydock does not read `--env-file` or a project-level `.env` on its own.
 
 ## Update Concurrency
 

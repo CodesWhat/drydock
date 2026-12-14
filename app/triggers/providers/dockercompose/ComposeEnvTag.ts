@@ -1,13 +1,14 @@
 import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { getErrorMessage } from '../../../util/error.js';
 import { getComposeInterpolationVariables } from './ComposeInterpolation.js';
 
 /**
- * Read-only resolution of "update this service's image tag by changing one
- * variable in one opt-in env file" (discussion #1831). Nothing here writes:
- * it works out which variable, which services share it and what the change
- * would be, or why it refuses.
+ * Resolution of "update this service's image tag by changing one variable in
+ * one opt-in env file" (discussion #1831). Nothing here writes: it works out
+ * which variable, which services share it and what the change would be, or why
+ * it refuses. The write itself lives in ComposeEnvTagWrite.ts.
  */
 
 export type ComposeEnvTagRefusalCode =
@@ -19,10 +20,24 @@ export type ComposeEnvTagRefusalCode =
   | 'variable-in-process-env'
   | 'variable-used-outside-image-tag'
   | 'env-file-unreadable'
+  | 'env-file-outside-stack'
+  | 'env-file-not-regular'
   | 'variable-not-in-env-file'
   | 'variable-duplicated'
   | 'env-value-unsupported'
-  | 'env-file-not-writable';
+  | 'env-file-not-writable'
+  | 'env-file-drifted';
+
+/** A refusal raised by the write path, carrying the same stable codes as the preview. */
+export class ComposeEnvTagError extends Error {
+  readonly code: ComposeEnvTagRefusalCode;
+
+  constructor(code: ComposeEnvTagRefusalCode, message: string) {
+    super(message);
+    this.name = 'ComposeEnvTagError';
+    this.code = code;
+  }
+}
 
 export type ComposeEnvTagResult =
   | {
@@ -299,6 +314,126 @@ export function parseComposeEnvEntries(text: string): ComposeEnvEntry[] {
     });
   }
   return entries;
+}
+
+/**
+ * Replace the value of the one `variable` assignment in `text`, leaving every
+ * other byte alone: the key, an `export` prefix, the quoting, a trailing
+ * comment, line endings and whether the text ends in a newline all stay.
+ * Returns undefined when the variable has no assignment that can be replaced
+ * safely (absent, or a quoted value that is unterminated or followed by text).
+ * Line walking mirrors parseComposeEnvEntries, so a line that parser treats as
+ * part of a multi-line quoted value is never mistaken for an assignment.
+ */
+export function replaceComposeEnvValue(
+  text: string,
+  variable: string,
+  nextValue: string,
+): string | undefined {
+  let position = 0;
+  while (position <= text.length) {
+    const newline = text.indexOf('\n', position);
+    const lineEnd = newline < 0 ? text.length : newline;
+    const contentEnd = newline > position && text[newline - 1] === '\r' ? newline - 1 : lineEnd;
+    const nextPosition = newline < 0 ? text.length + 1 : newline + 1;
+    const line = text.slice(position, contentEnd);
+    const assignment = ENV_ASSIGNMENT.exec(line);
+    if (!assignment) {
+      position = nextPosition;
+      continue;
+    }
+    const raw = assignment[2];
+    const valueStart = position + line.length - raw.length;
+    const quote = raw[0];
+    if (quote !== '"' && quote !== "'") {
+      if (assignment[1] !== variable) {
+        position = nextPosition;
+        continue;
+      }
+      const commentIndex = raw.search(/(?:^|\s)#/);
+      const valueLength = (commentIndex < 0 ? raw : raw.slice(0, commentIndex)).trimEnd().length;
+      const separator = valueLength === 0 && commentIndex >= 0 ? ' ' : '';
+      return (
+        text.slice(0, valueStart) + nextValue + separator + text.slice(valueStart + valueLength)
+      );
+    }
+    const closingQuote = findQuotedValueEnd(text.slice(valueStart + 1), quote);
+    if (closingQuote < 0) {
+      // The parser treats the rest of the file as this value.
+      return undefined;
+    }
+    const closingIndex = valueStart + 1 + closingQuote;
+    const closingNewline = text.indexOf('\n', closingIndex);
+    const closingLineEnd = closingNewline < 0 ? text.length : closingNewline;
+    if (assignment[1] !== variable) {
+      position = closingNewline < 0 ? text.length + 1 : closingNewline + 1;
+      continue;
+    }
+    const remainder = text.slice(closingIndex + 1, closingLineEnd).trim();
+    if (remainder !== '' && !remainder.startsWith('#')) {
+      return undefined;
+    }
+    return text.slice(0, valueStart + 1) + nextValue + text.slice(closingIndex);
+  }
+  return undefined;
+}
+
+export interface ComposeEnvPathIo {
+  realpath(filePath: string): Promise<string>;
+  stat(filePath: string): Promise<{ isFile(): boolean }>;
+}
+
+export const defaultComposeEnvPathIo: ComposeEnvPathIo = {
+  realpath: (filePath) => fs.realpath(filePath),
+  stat: (filePath) => fs.stat(filePath),
+};
+
+export type ContainedComposeEnvFile =
+  | { ok: true; envFile: string }
+  | { ok: false; code: ComposeEnvTagRefusalCode; reason: string };
+
+/**
+ * Resolve the configured env file against the compose project directory (the
+ * first compose file's directory) and require the real path, after symlinks,
+ * to be a regular file inside that directory. Preview and update both go
+ * through this, and the returned path is the one that is read and written.
+ */
+export async function resolveContainedComposeEnvFile(
+  projectDirectory: string,
+  configuredPath: string,
+  io: ComposeEnvPathIo = defaultComposeEnvPathIo,
+): Promise<ContainedComposeEnvFile> {
+  const candidate = path.resolve(projectDirectory, configuredPath);
+  let realProjectDirectory: string;
+  let realEnvFile: string;
+  let isRegularFile: boolean;
+  try {
+    realProjectDirectory = await io.realpath(projectDirectory);
+    realEnvFile = await io.realpath(candidate);
+    isRegularFile = (await io.stat(realEnvFile)).isFile();
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'env-file-unreadable',
+      reason: `Cannot resolve the env file ${candidate}: ${getErrorMessage(error)}`,
+    };
+  }
+  const relative = path.relative(realProjectDirectory, realEnvFile);
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    return {
+      ok: false,
+      code: 'env-file-outside-stack',
+      reason: `The env file ${realEnvFile} is outside the compose project directory ${realProjectDirectory}.`,
+    };
+  }
+  if (!isRegularFile) {
+    return {
+      ok: false,
+      code: 'env-file-not-regular',
+      reason: `The env file ${realEnvFile} is not a regular file.`,
+    };
+  }
+  return { ok: true, envFile: realEnvFile };
 }
 
 /**
