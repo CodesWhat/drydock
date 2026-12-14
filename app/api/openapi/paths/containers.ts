@@ -800,6 +800,9 @@ export const containerPaths = {
       400: errorResponse('Security scanner is not configured'),
       401: errorResponse('Authentication required'),
       404: errorResponse('Container not found'),
+      409: errorResponse(
+        'Scan skipped (code image-not-pinned): the running image is not pinned by digest',
+      ),
       429: errorResponse('Too many concurrent scans'),
       500: errorResponse('Security scan failed'),
     },

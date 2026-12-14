@@ -11,6 +11,8 @@ import { getErrorMessage } from '../../util/error.js';
 import * as sharedModule from './shared.js';
 import {
   getErrorStatusCode,
+  getUnpinnedScanSkipReason,
+  IMAGE_NOT_PINNED_SKIP_REASON,
   isSensitiveEnvEntry,
   isSensitiveKey,
   projectLabelOwnedForApi,
@@ -730,6 +732,41 @@ describe('api/container/shared', () => {
     test('falls back to the tag reference when the container has no digest record', () => {
       const container = { image: { tag: { value: 'latest' } } } as never;
       expect(resolveCurrentImageScanTarget(container, getName).scanImage).toBe('repo/app:latest');
+    });
+  });
+
+  describe('getUnpinnedScanSkipReason', () => {
+    test('returns image-not-pinned when the digest is a tag and nothing else pins the image', () => {
+      const container = {
+        image: { tag: { value: 'latest' }, digest: { value: 'latest' } },
+      } as never;
+      expect(getUnpinnedScanSkipReason(container)).toBe(IMAGE_NOT_PINNED_SKIP_REASON);
+      expect(IMAGE_NOT_PINNED_SKIP_REASON).toBe('image-not-pinned');
+    });
+
+    test('returns image-not-pinned when the container has no digest record', () => {
+      expect(getUnpinnedScanSkipReason({ image: { tag: { value: 'latest' } } } as never)).toBe(
+        'image-not-pinned',
+      );
+    });
+
+    test('returns undefined for a sha256 digest', () => {
+      const container = { image: { digest: { value: `sha256:${'a'.repeat(64)}` } } } as never;
+      expect(getUnpinnedScanSkipReason(container)).toBeUndefined();
+    });
+
+    test('returns undefined when a repo digest pins the image', () => {
+      const container = {
+        image: { digest: { value: 'latest', repoDigests: [`sha256:${'c'.repeat(64)}`] } },
+      } as never;
+      expect(getUnpinnedScanSkipReason(container)).toBeUndefined();
+    });
+
+    test('returns undefined for a locally built image pinned by its image id', () => {
+      const container = {
+        image: { id: `sha256:${'e'.repeat(64)}`, isLocalImage: true, tag: { value: 'latest' } },
+      } as never;
+      expect(getUnpinnedScanSkipReason(container)).toBeUndefined();
     });
   });
 

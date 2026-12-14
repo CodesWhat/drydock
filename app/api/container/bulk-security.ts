@@ -10,7 +10,7 @@ import { beginContainerScan } from '../../security/scan-state.js';
 import { uuidv7 } from '../../util/uuid.js';
 import { sendErrorResponse } from '../error-response.js';
 import type { BulkScanProgress } from '../sse.js';
-import { resolveCurrentImageScanTarget } from './shared.js';
+import { getUnpinnedScanSkipReason, resolveCurrentImageScanTarget } from './shared.js';
 
 export const MAX_CONCURRENT_BULK_SCANS = 4;
 
@@ -230,6 +230,7 @@ async function runBulkScan(
   const { containers, cycleId, requestId, startedAt, severity, signal } = options;
   let alertCount = 0;
   let completedCount = 0;
+  let skippedCount = 0;
   // Replicas of one locally built image would each export it from the engine and scan it, so
   // one scan per watcher and image id serves them all. The promise is stored before it is
   // awaited, so containers in the same wave and in later waves reuse it.
@@ -241,34 +242,50 @@ async function runBulkScan(
       MAX_CONCURRENT_BULK_SCANS,
       async (container) => {
         const containerId = container.id;
+        // A scan of a mutable tag could not be tied to the running image and would be
+        // discarded, so skip the container before the scanner runs.
+        const skipReason = getUnpinnedScanSkipReason(container);
+        if (skipReason) {
+          deps.log.info(`Bulk scan skipped for container ${containerId} (${skipReason})`);
+          completedCount += 1;
+          skippedCount += 1;
+          if (requestId) {
+            deps.broadcastScanCompleted(containerId, 'skipped', cycleId, {
+              requestId,
+              completedCount,
+              scheduledCount: containers.length,
+            });
+          } else {
+            deps.broadcastScanCompleted(containerId, 'skipped', cycleId);
+          }
+          return;
+        }
         deps.broadcastScanStarted(containerId, cycleId);
         const releaseScanState = beginContainerScan(containerId);
         let status = 'error';
         let superseded = false;
         try {
-          const { displayImage, scanImage, pinnedDigest } = resolveCurrentImageScanTarget(
-            container,
-            deps.getContainerImageFullName,
-          );
+          const target = resolveCurrentImageScanTarget(container, deps.getContainerImageFullName);
+          const { displayImage, scanImage } = target;
+          // A container with no pinned digest was skipped above.
+          const pinnedDigest = target.pinnedDigest as string;
           const auth = await deps.getContainerRegistryAuth(container);
           const localImage = deps.resolveLocalImageSource?.(container);
           const scanOptions = { image: scanImage, auth, localImage };
           // Bulk scans share one scanner run per image digest with the scheduled scan, so
           // containers on the same image (and a fresh cached result, under the scheduled
           // interval and scanner-fingerprint rules) are not scanned twice. Unlike a single
-          // manual scan, bulk may be served that cache. A container with no digest has no key
-          // to share on and scans alone; the result is discarded below anyway.
-          const sharedScan =
-            deps.scanImageWithDedup && pinnedDigest
-              ? await deps.scanImageWithDedup(
-                  {
-                    ...scanOptions,
-                    digest: pinnedDigest,
-                    trivyDbUpdatedAt: await readTrivyDatabaseUpdatedAt(deps),
-                  },
-                  deps.getScanIntervalMs?.() ?? 0,
-                )
-              : undefined;
+          // manual scan, bulk may be served that cache.
+          const sharedScan = deps.scanImageWithDedup
+            ? await deps.scanImageWithDedup(
+                {
+                  ...scanOptions,
+                  digest: pinnedDigest,
+                  trivyDbUpdatedAt: await readTrivyDatabaseUpdatedAt(deps),
+                },
+                deps.getScanIntervalMs?.() ?? 0,
+              )
+            : undefined;
           let rawScanResult = sharedScan?.scanResult;
           if (!rawScanResult) {
             let scanRequest: Promise<ContainerSecurityScan>;
@@ -286,9 +303,7 @@ async function runBulkScan(
             }
             rawScanResult = await scanRequest;
           }
-          const scanResult = pinnedDigest
-            ? { ...rawScanResult, image: displayImage, imageDigest: pinnedDigest }
-            : { ...rawScanResult, image: displayImage };
+          const scanResult = { ...rawScanResult, image: displayImage, imageDigest: pinnedDigest };
           status = scanResult.status;
 
           try {
@@ -302,14 +317,7 @@ async function runBulkScan(
             // (container removed or recreated under a new id) skip the write
             // rather than resurrecting a zombie record.
             const current = deps.storeContainer.getContainerRaw(containerId);
-            if (!pinnedDigest) {
-              // The scan resolved a mutable tag and the running image has no digest to
-              // verify it against, so its findings may describe a newer image.
-              superseded = true;
-              deps.log.info(
-                `Bulk scan result for container ${containerId} discarded (scan not bound to the running image)`,
-              );
-            } else if (current && runningImageReplaced(container, current)) {
+            if (current && runningImageReplaced(container, current)) {
               // The container moved to a newer image while the scan ran, so the
               // result describes a superseded image. Drop it from state and alerts.
               superseded = true;
@@ -335,7 +343,6 @@ async function runBulkScan(
             !sharedScan &&
             deps.updateDigestScanCache &&
             deps.getTrivyDatabaseStatus &&
-            pinnedDigest &&
             scanResult.status !== 'error'
           ) {
             try {
@@ -386,7 +393,7 @@ async function runBulkScan(
     const completedAt = new Date().toISOString();
     await deps.emitSecurityScanCycleComplete({
       cycleId,
-      scannedCount: completedCount,
+      scannedCount: completedCount - skippedCount,
       alertCount,
       scope: 'on-demand-bulk',
       startedAt,

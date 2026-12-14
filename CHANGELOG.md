@@ -44,6 +44,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Security scans of a container whose running image has no pinned digest, and isn't a locally built image, are now skipped up front with the reason `image-not-pinned`. Before, the scheduled, on-demand and bulk scans ran a full scan of the mutable tag and then threw the result away because it couldn't be tied to the running image. The scheduler logs the skip at debug level, the bulk scan reports the container as `skipped`, and `POST /api/v1/containers/{id}/scan` answers `409` with the `image-not-pinned` error code.
 - An API key revocation whose audit row failed to write is now recorded with the revocation and replayed by the next revocation, so a retry no longer skips the already-revoked keys and leaves the `api-key-revoked` event missing.
 - The rate-limit wait on a cross-origin config blob redirect now ends at the redirect deadline instead of sleeping through it and then spending a token.
 - A Docker Distribution webhook push whose repository name held whitespace or a control character was turned into an image reference with that character in it. The event is now ignored, the same as one with no repository.

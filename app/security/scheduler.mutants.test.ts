@@ -63,6 +63,8 @@ vi.mock('../api/container/shared.js', async (importOriginal) => ({
   resolveCurrentImageScanTarget: (
     await importOriginal<typeof import('../api/container/shared.js')>()
   ).resolveCurrentImageScanTarget,
+  getUnpinnedScanSkipReason: (await importOriginal<typeof import('../api/container/shared.js')>())
+    .getUnpinnedScanSkipReason,
   resolveContainerImageFullName: (...args: unknown[]) => mockResolveContainerImageFullName(...args),
   resolveContainerRegistryAuth: (...args: unknown[]) => mockResolveContainerRegistryAuth(...args),
 }));
@@ -461,7 +463,7 @@ describe('preservation window for a stored scan when a scheduled scan errors', (
 });
 
 describe('what gets scanned', () => {
-  test('keys the scan by the group digest when the running image has no immutable digest', async () => {
+  test('does not scan a container whose running image has no immutable digest', async () => {
     const tagOnly = createContainer({
       image: {
         ...createContainer().image,
@@ -473,10 +475,7 @@ describe('what gets scanned', () => {
 
     await runScheduledScans();
 
-    expect(mockScanImageWithDedup).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: 'mutable-tag-value-xyz' }),
-      expect.any(Number),
-    );
+    expect(mockScanImageWithDedup).not.toHaveBeenCalled();
   });
 
   test('keys the scan by the pinned running digest', async () => {
@@ -527,7 +526,7 @@ describe('what gets scanned', () => {
 });
 
 describe('discarded scans and failures are logged with a trimmed digest', () => {
-  test('logs the unbound tag scan with the first twelve characters of the group key', async () => {
+  test('logs the skipped unpinned container with its reason before any scan runs', async () => {
     const tagOnly = createContainer({
       image: {
         ...createContainer().image,
@@ -539,9 +538,10 @@ describe('discarded scans and failures are logged with a trimmed digest', () => 
 
     await runScheduledScans();
 
-    expect(infoMessages()).toContain(
-      'Discarding scan for container c1: scan of mutable-tag- is not bound to the running image',
+    expect(mockLogDebug).toHaveBeenCalledWith(
+      'Skipping scheduled scan for container c1 (image-not-pinned): running image is not pinned by digest',
     );
+    expect(mockScanImageWithDedup).not.toHaveBeenCalled();
   });
 
   test('logs the superseded scan with the first twelve characters of the digest', async () => {

@@ -1626,7 +1626,7 @@ describe('api/container/bulk-security', () => {
       expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     });
 
-    test('scans a container without a digest directly, since there is nothing to key on', async () => {
+    test('skips a container without a pinned digest instead of scanning it', async () => {
       const harness = createHarness({
         containers: [{ id: 'c1', name: 'nginx', image: tagOnlyImage({ value: '1.2.3' }) }],
       });
@@ -1636,7 +1636,7 @@ describe('api/container/bulk-security', () => {
       await waitForCycleComplete(harness.deps);
 
       expect(dedupe).not.toHaveBeenCalled();
-      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
   });
 
@@ -2029,7 +2029,7 @@ describe('api/container/bulk-security mutation guards', () => {
   });
 
   describe('discarded scan results', () => {
-    test('a scan that is not bound to a running digest is discarded and reported', async () => {
+    test('a container with no pinned digest is skipped with a reason before scanning', async () => {
       const harness = createHarness({ containers: [{ id: 'c1', image: tagOnlyImage() }] });
       harness.deps.scanImageForVulnerabilities.mockResolvedValue(
         createScanResult({
@@ -2041,10 +2041,36 @@ describe('api/container/bulk-security mutation guards', () => {
       await waitForCycleComplete(harness.deps);
 
       expect(harness.deps.log.info).toHaveBeenCalledWith(
-        'Bulk scan result for container c1 discarded (scan not bound to the running image)',
+        'Bulk scan skipped for container c1 (image-not-pinned)',
+      );
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
+      expect(harness.deps.broadcastScanStarted).not.toHaveBeenCalled();
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledWith(
+        'c1',
+        'skipped',
+        expect.any(String),
+      );
+      expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ scannedCount: 0 }),
       );
       expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
       expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+    });
+
+    test('a skipped container still counts toward the request progress', async () => {
+      const requestId = 'd'.repeat(32);
+      const harness = createHarness({ containers: [{ id: 'c1', image: tagOnlyImage() }] });
+
+      await callScanAll(harness.handlers, { requestId });
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledWith(
+        'c1',
+        'skipped',
+        expect.any(String),
+        { requestId, completedCount: 1, scheduledCount: 1 },
+      );
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
 
     test('a scan whose image was replaced while it ran is discarded and reported', async () => {

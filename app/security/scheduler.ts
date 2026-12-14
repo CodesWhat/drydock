@@ -1,6 +1,7 @@
 import { CronExpressionParser } from 'cron-parser';
 import cron from 'node-cron';
 import {
+  getUnpinnedScanSkipReason,
   resolveContainerImageFullName,
   resolveContainerRegistryAuth,
   resolveCurrentImageScanTarget,
@@ -18,7 +19,7 @@ import * as storeContainer from '../store/container.js';
 import { getErrorMessage } from '../util/error.js';
 import { uuidv7 } from '../util/uuid.js';
 import { getAbortReason } from './abort.js';
-import { getLocalImageId, runningImageReplaced } from './digest.js';
+import { runningImageReplaced } from './digest.js';
 import { resetFastLaneCandidateAttempts, scanFastLaneCandidates } from './fast-lane-candidates.js';
 import { createLocalImageSourceResolver } from './local-image.js';
 import { getTrivyDatabaseStatus } from './runtime.js';
@@ -198,7 +199,7 @@ async function scanDigestGroup(options: {
 
   try {
     const representative = group[0];
-    const { scanImage: image, pinnedDigest } = resolveCurrentImageScanTarget(
+    const { scanImage: image } = resolveCurrentImageScanTarget(
       representative,
       getContainerImageFullName,
     );
@@ -211,13 +212,12 @@ async function scanDigestGroup(options: {
     }
     startedBroadcast = true;
 
-    // Key the scan by the digest it was pinned to: a tag-valued group key could otherwise share
-    // one cached result across different images that fell back to the same tag.
+    // The group key is the digest every container in the group is pinned to.
     const { scanResult, fromCache } = await scanImageWithDedup(
       {
         image,
         auth,
-        digest: pinnedDigest ?? digest,
+        digest,
         trivyDbUpdatedAt,
         signal,
         localImage: resolveLocalImageSource(representative),
@@ -257,21 +257,6 @@ async function scanDigestGroup(options: {
     const currentGroup: Container[] = [];
     for (const container of group) {
       const current = storeContainer.getContainerRaw(container.id);
-      if (
-        !pinnedDigest ||
-        resolveCurrentImageScanTarget(container, getContainerImageFullName).pinnedDigest !==
-          pinnedDigest
-      ) {
-        // The scan resolved a mutable tag and the running image has no digest to verify
-        // it against, so its findings may describe a newer image than the one running.
-        // A group keyed by a tag can also hold other images: the result binds only to
-        // containers running the digest that was scanned.
-        logScheduler.info(
-          `Discarding scan for container ${container.id}: scan of ${digest.slice(0, 12)} is not bound to the running image`,
-        );
-        broadcastScanCompleted(container.id, scanResult.status);
-        continue;
-      }
       if (current && runningImageReplaced(container, current)) {
         // The container moved to a newer image while the scan ran. The result
         // describes a superseded image, so drop it: no store write, no alert.
@@ -378,23 +363,27 @@ function isScheduledScannerEnabled(
 }
 
 function getContainersWithDigestValues(containers: Container[]): Container[] {
-  // A locally built image has no registry digest to report, but its image id identifies it.
-  return containers.filter(
-    (container: Container) =>
-      (container.image?.digest?.value && typeof container.image.digest.value === 'string') ||
-      getLocalImageId(container) !== undefined,
-  );
+  // A container whose running image has no pinned digest (and is not a locally built image,
+  // which its image id pins) cannot have a scan bound to it, so skip it before scanning.
+  return containers.filter((container: Container) => {
+    const skipReason = getUnpinnedScanSkipReason(container);
+    if (skipReason) {
+      logScheduler.debug(
+        `Skipping scheduled scan for container ${container.id} (${skipReason}): running image is not pinned by digest`,
+      );
+      return false;
+    }
+    return true;
+  });
 }
 
 function groupContainersByDigest(containersWithDigest: Container[]): Map<string, Container[]> {
   const digestGroups = new Map<string, Container[]>();
   for (const container of containersWithDigest) {
     // Group by the digest the scan pins to. Containers that report the same tag but run
-    // different images must not share a group; fall back to the reported value when there
-    // is no pinned digest (those results are discarded at write-back anyway).
-    const digest =
-      resolveCurrentImageScanTarget(container, getContainerImageFullName).pinnedDigest ??
-      (container.image?.digest?.value as string);
+    // different images must not share a group.
+    const digest = resolveCurrentImageScanTarget(container, getContainerImageFullName)
+      .pinnedDigest as string;
     const group = digestGroups.get(digest);
     if (group) {
       group.push(container);
