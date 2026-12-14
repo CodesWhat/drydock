@@ -1406,6 +1406,9 @@ describe('getSecurityConfiguration', () => {
     ['a non-string entry', '[42]', 'DD_SECURITY_GRYPE_ARGS'],
     ['an empty entry', '["  "]', 'DD_SECURITY_SYFT_ARGS'],
     ['a NUL byte', '["bad\\u0000arg"]', 'DD_SECURITY_SYFT_ARGS'],
+    ['one non-string entry after a valid one', '["--ok", 42]', 'DD_SECURITY_TRIVY_ARGS'],
+    ['one empty entry after a valid one', '["--ok", " "]', 'DD_SECURITY_GRYPE_ARGS'],
+    ['one NUL byte entry after a valid one', '["--ok", "bad\\u0000arg"]', 'DD_SECURITY_SYFT_ARGS'],
   ])('should reject %s in provider extra arguments', (_label, value, key) => {
     configuration.ddEnvVars[key] = value;
 
