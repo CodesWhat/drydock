@@ -155,6 +155,7 @@ describe('Settings Router', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Invalid request parameters',
+      code: 'bad-request',
     });
   });
 
@@ -169,6 +170,7 @@ describe('Settings Router', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Invalid request parameters',
+      code: 'bad-request',
     });
   });
 

@@ -1971,7 +1971,7 @@ describe('createGetContainersHandler', () => {
     handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'bad list query' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'bad list query', code: 'bad-request' });
   });
 
   test('returns a generic invalid request message when the list builder throws a string', () => {
@@ -1988,7 +1988,7 @@ describe('createGetContainersHandler', () => {
     handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid request' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid request', code: 'bad-request' });
   });
 });
 

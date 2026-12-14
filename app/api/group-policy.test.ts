@@ -751,6 +751,7 @@ describe('PUT /group-policies/:id', () => {
     expect(result.body.error).toBe(
       'Group policy was changed by someone else. Reload it and apply the change again',
     );
+    expect(result.body.code).toBe('stale-revision');
     expect(groupPolicyStore.getGroupPolicyById(policy.id)?.updatePolicy).toEqual({
       maturityMode: 'all',
     });
@@ -847,6 +848,7 @@ describe('DELETE /group-policies/:id', () => {
 
     expect(result.status).toBe(409);
     expectContract(result, 'delete', '/api/v1/group-policies/{id}');
+    expect(result.body.code).toBe('stale-revision');
     expect(groupPolicyStore.getGroupPolicies()).toHaveLength(1);
     expect(auditRows('group-policy-cleared')).toEqual([]);
   });

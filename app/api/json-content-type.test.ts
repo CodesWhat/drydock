@@ -46,7 +46,10 @@ describe('json content-type middleware', () => {
     requireJsonContentTypeForMutations(req, res, next);
 
     expect(res.status).toHaveBeenCalledWith(415);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Content-Type must be application/json' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Content-Type must be application/json',
+      code: 'unsupported-media-type',
+    });
     expect(next).not.toHaveBeenCalled();
   });
 
@@ -74,7 +77,10 @@ describe('json content-type middleware', () => {
     requireJsonContentTypeForMutations(req, res, next);
 
     expect(res.status).toHaveBeenCalledWith(415);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Content-Type must be application/json' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Content-Type must be application/json',
+      code: 'unsupported-media-type',
+    });
     expect(next).not.toHaveBeenCalled();
   });
 
@@ -116,7 +122,10 @@ describe('json content-type middleware', () => {
     requireJsonContentTypeForMutations(req, res, next);
 
     expect(res.status).toHaveBeenCalledWith(415);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Content-Type must be application/json' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Content-Type must be application/json',
+      code: 'unsupported-media-type',
+    });
     expect(next).not.toHaveBeenCalled();
   });
 
@@ -173,7 +182,10 @@ describe('json content-type middleware', () => {
     requireJsonContentTypeForMutations(req, res, next);
 
     expect(res.status).toHaveBeenCalledWith(415);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Content-Type must be application/json' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Content-Type must be application/json',
+      code: 'unsupported-media-type',
+    });
   });
 
   test('calls req.is with exactly "application/json"', () => {

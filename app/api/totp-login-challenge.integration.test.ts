@@ -112,7 +112,7 @@ const BASIC_AUTH_HEADER = basicHeader(TEST_USER, TEST_PASSWORD);
 const HTTPS_HEADERS = { 'X-Forwarded-Proto': 'https' };
 const SESSION_SECRET = 'test-secret'; // gitleaks:allow — fixed throwaway signing secret for a test-only session store
 const SUBJECT_ID = deriveSubjectId('basic.default', TEST_USER);
-const UNAUTHORIZED = JSON.stringify({ error: 'Unauthorized' });
+const UNAUTHORIZED = JSON.stringify({ error: 'Unauthorized', code: 'unauthorized' });
 
 const keyringJson = JSON.stringify({ k1: Buffer.alloc(32, 1).toString('base64') });
 const keyring = parseTotpKeyring(keyringJson, 'k1');
@@ -864,7 +864,10 @@ describe('TOTP slice 3: login challenge and the closed Basic bypass', () => {
       for (const body of bad) {
         const response = await put(h, challenge.id, body);
         expect(response.status).toBe(400);
-        expect(await response.json()).toEqual({ error: 'Invalid request body' });
+        expect(await response.json()).toEqual({
+          error: 'Invalid request body',
+          code: 'bad-request',
+        });
       }
 
       expect((await put(h, challenge.id, { code })).status).toBe(200);

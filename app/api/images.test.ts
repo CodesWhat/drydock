@@ -231,7 +231,7 @@ describe('Images Router', () => {
       const res = await invokeGet('/', createMockRequest({ query: { host: 'missing' } }));
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Image host not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Image host not found', code: 'not-found' });
     });
 
     test('returns 501 for an unsupported agent host', async () => {
@@ -243,6 +243,7 @@ describe('Images Router', () => {
       expect(res.status).toHaveBeenCalledWith(501);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('agent connection'),
+        code: 'not-implemented',
       });
     });
   });
@@ -257,7 +258,10 @@ describe('Images Router', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container actions are disabled',
+        code: 'forbidden',
+      });
     });
 
     test('returns 400 when host is missing', async () => {
@@ -267,7 +271,7 @@ describe('Images Router', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'host is required' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'host is required', code: 'bad-request' });
     });
 
     test('returns 400 for an invalid mode', async () => {
@@ -277,7 +281,10 @@ describe('Images Router', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'mode must be "dangling" or "unused"' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'mode must be "dangling" or "unused"',
+        code: 'bad-request',
+      });
     });
 
     test('returns 404 for an unknown host', async () => {
@@ -287,7 +294,7 @@ describe('Images Router', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Image host not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Image host not found', code: 'not-found' });
     });
 
     test('returns 501 for an unsupported agent host', async () => {
@@ -373,6 +380,7 @@ describe('Images Router', () => {
           error:
             "The agent's Docker proxy returned no preview result. No prune was started. Retry the preview.",
           details: { reason: 'timeout' },
+          code: 'gateway-timeout',
         });
         expect(agentDockerApi.pruneImages).not.toHaveBeenCalled();
         expect(mockRecordAuditEvent).not.toHaveBeenCalled();
@@ -388,7 +396,7 @@ describe('Images Router', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'inventory failed' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'inventory failed', code: 'internal-error' });
     });
 
     test('stringifies a non-Error inventory failure', async () => {
@@ -400,7 +408,10 @@ describe('Images Router', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'inventory exploded' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'inventory exploded',
+        code: 'internal-error',
+      });
     });
   });
 
@@ -421,6 +432,7 @@ describe('Images Router', () => {
       expect(res.status).toHaveBeenCalledWith(428);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Confirmation required: X-DD-Confirm-Action=image-prune',
+        code: 'precondition-required',
       });
     });
 
@@ -430,21 +442,24 @@ describe('Images Router', () => {
       const res = await invokePostPrune(pruneRequest());
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container actions are disabled',
+        code: 'forbidden',
+      });
     });
 
     test('returns 400 when the body is missing entirely', async () => {
       const res = await invokePostPrune(pruneRequest({ body: undefined }));
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'host is required' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'host is required', code: 'bad-request' });
     });
 
     test('returns 400 when host is missing from the body', async () => {
       const res = await invokePostPrune(pruneRequest({ body: { mode: 'dangling' } }));
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'host is required' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'host is required', code: 'bad-request' });
     });
 
     test('returns 400 for an invalid mode', async () => {
@@ -453,7 +468,10 @@ describe('Images Router', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'mode must be "dangling" or "unused"' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'mode must be "dangling" or "unused"',
+        code: 'bad-request',
+      });
     });
 
     test('prunes dangling images, records a success audit entry and returns the result envelope', async () => {
@@ -510,6 +528,7 @@ describe('Images Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error: "The agent's Docker proxy failed. Refresh the image list to see the current state.",
         details: { reason: 'transport-failed' },
+        code: 'bad-gateway',
       });
       expect(mockRecordAuditEvent).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'image-prune', status: 'error' }),
@@ -591,6 +610,7 @@ describe('Images Router', () => {
         error:
           "The agent's Docker proxy returned no result; the prune may still be running. Refresh the image list.",
         details: { reason: 'timeout' },
+        code: 'gateway-timeout',
       });
     });
 
@@ -627,6 +647,7 @@ describe('Images Router', () => {
         error:
           "The agent's Docker proxy returned no result; the prune may still be running. Refresh the image list.",
         details: { reason: 'timeout' },
+        code: 'gateway-timeout',
       });
     });
 
@@ -638,7 +659,7 @@ describe('Images Router', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'permission denied' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'permission denied', code: 'internal-error' });
     });
 
     test('does not map a plain object rejection with no message to 504', async () => {
@@ -657,7 +678,7 @@ describe('Images Router', () => {
       const res = await invokePostPrune(pruneRequest());
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'disk error' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'disk error', code: 'internal-error' });
       expect(mockRecordAuditEvent).toHaveBeenCalledWith({
         action: 'image-prune',
         status: 'error',
@@ -674,7 +695,7 @@ describe('Images Router', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'boom string' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'boom string', code: 'internal-error' });
       expect(mockRecordAuditEvent).toHaveBeenCalledWith(
         expect.objectContaining({ details: 'boom string' }),
       );

@@ -58,7 +58,7 @@ describe('csrf mutant killers', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: PROXY_MESSAGE });
+    expect(res.json).toHaveBeenCalledWith({ error: PROXY_MESSAGE, code: 'forbidden' });
   });
 
   test('a plain mismatch returns the generic message, not the proxy hint', () => {
@@ -73,7 +73,7 @@ describe('csrf mutant killers', () => {
     );
 
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: GENERIC_MESSAGE });
+    expect(res.json).toHaveBeenCalledWith({ error: GENERIC_MESSAGE, code: 'forbidden' });
   });
 
   describe('protocol normalization', () => {

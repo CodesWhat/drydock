@@ -360,7 +360,10 @@ describe('Audit Router', () => {
 
     expect(mockGetAuditEntries).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid action query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid action query parameter',
+      code: 'bad-request',
+    });
   });
 
   test('should return 400 when container query parameter contains unsafe characters', () => {
@@ -374,7 +377,10 @@ describe('Audit Router', () => {
 
     expect(mockGetAuditEntries).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid container query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid container query parameter',
+      code: 'bad-request',
+    });
   });
 
   test('should pass actions filter as array to store', () => {
@@ -413,7 +419,10 @@ describe('Audit Router', () => {
 
     expect(mockGetAuditEntries).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid actions query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid actions query parameter',
+      code: 'bad-request',
+    });
   });
 
   test('should ignore empty actions parameter', () => {
@@ -599,7 +608,7 @@ describe('Audit Router date range and retention', () => {
         const res = createMockResponse();
         handlerFor(path)(createMockRequest({ query }), res);
         expect(res.status).toHaveBeenCalledWith(400);
-        expect(res.json).toHaveBeenCalledWith({ error: message });
+        expect(res.json).toHaveBeenCalledWith({ error: message, code: 'bad-request' });
       }
       expect(mockGetAuditEntries).not.toHaveBeenCalled();
     },
@@ -818,7 +827,10 @@ describe('Audit Router mutation hardening', () => {
     handlerFor('/')(createMockRequest({ query: { actor: 'bad\nactor' } }), res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid actor query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid actor query parameter',
+      code: 'bad-request',
+    });
   });
 
   test.each([
@@ -839,7 +851,10 @@ describe('Audit Router mutation hardening', () => {
     const res = createMockResponse();
     handlerFor('/export')(createMockRequest({ query: { format: 'xml' } }), res);
 
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid format query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid format query parameter',
+      code: 'bad-request',
+    });
   });
 
   test('stamps the export filename with dashes instead of colons and dots', () => {

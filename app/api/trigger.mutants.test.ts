@@ -122,7 +122,10 @@ describe('request body validation, local route', () => {
     await runTrigger({ params: { type: 'slack', name: 'default' }, body } as never, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid trigger request body' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid trigger request body',
+      code: 'bad-request',
+    });
     expect(trigger.trigger).not.toHaveBeenCalled();
     expect(warnings()).toContain(
       `Invalid trigger request body (type=slack, name=default, error=${reason})`,
@@ -150,7 +153,10 @@ describe('request body validation, local route', () => {
     await runTrigger({ params: { type: 'slack', name: 'default' }, body: undefined } as never, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid trigger request body' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid trigger request body',
+      code: 'bad-request',
+    });
     expect(trigger.trigger).not.toHaveBeenCalled();
   });
 
@@ -166,6 +172,7 @@ describe('request body validation, local route', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Cannot execute local trigger slack.default on remote container edge1.c1',
+      code: 'bad-request',
     });
     expect(warnings()).toContain(
       'Cannot execute local trigger slack.default on remote container edge1.c1',
@@ -184,6 +191,7 @@ describe('request body validation, local route', () => {
     expect(res.status).toHaveBeenCalledWith(404);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Error when running trigger slack.missing (trigger not found)',
+      code: 'not-found',
     });
     expect(warnings()).toContain('No trigger found(type=slack, name=missing)');
   });
@@ -305,7 +313,10 @@ describe('notification simulation, local route', () => {
     );
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid trigger request body' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid trigger request body',
+      code: 'bad-request',
+    });
     expect(trigger.trigger).not.toHaveBeenCalled();
     expect(warnings()).toContain(
       'Invalid notification simulation body (type=slack, name=default, error="name" must be a string. "status" must be a string. "updateAvailable" must be a boolean)',
@@ -440,7 +451,7 @@ describe('remote route', () => {
     const res = await run(params, { id: 'c1' });
 
     expect(res.status).toHaveBeenCalledWith(404);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Agent edge1 not found' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'Agent edge1 not found', code: 'not-found' });
   });
 
   test.each([
@@ -460,7 +471,10 @@ describe('remote route', () => {
     const res = await run(params, body);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid trigger request body' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid trigger request body',
+      code: 'bad-request',
+    });
     expect(client.runRemoteTrigger).not.toHaveBeenCalled();
     expect(warnings()).toContain(
       `Invalid remote trigger request body (agent=edge1, type=slack, name=default, ${reason})`,
@@ -482,7 +496,10 @@ describe('remote route', () => {
     const res = await run({ agent: 'edge1', type: 'command', name: 'x' }, undefined, ADMIN_KEY);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid trigger request body' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid trigger request body',
+      code: 'bad-request',
+    });
     expect(mockGetContainer).not.toHaveBeenCalled();
     expect(client.runRemoteTrigger).not.toHaveBeenCalled();
   });
@@ -493,7 +510,10 @@ describe('remote route', () => {
     const res = await run(params, { id: 'c1', name: 5, status: 7, updateAvailable: 'true' });
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid trigger request body' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid trigger request body',
+      code: 'bad-request',
+    });
     expect(client.runRemoteTrigger).not.toHaveBeenCalled();
     expect(warnings()).toContain(
       'Invalid remote notification simulation body (agent=edge1, type=slack, name=default, error="name" must be a string. "status" must be a string. "updateAvailable" must be a boolean)',
@@ -597,6 +617,7 @@ describe('remote route', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Remote update trigger edge1.docker.other not found',
+        code: 'not-found',
       });
     });
   });
@@ -641,7 +662,7 @@ describe('remote route', () => {
       const res = await run(params, { id: 'c1' });
 
       expect(res.status).toHaveBeenCalledWith(502);
-      expect(res.json).toHaveBeenCalledWith({ error: 'upstream said no' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'upstream said no', code: 'bad-gateway' });
     });
 
     test('a payload with object details keeps them', async () => {
@@ -653,7 +674,11 @@ describe('remote route', () => {
       const res = await run(params, { id: 'c1' });
 
       expect(res.status).toHaveBeenCalledWith(409);
-      expect(res.json).toHaveBeenCalledWith({ error: 'busy', details: { reason: 'locked' } });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'busy',
+        details: { reason: 'locked' },
+        code: 'conflict',
+      });
     });
   });
 });

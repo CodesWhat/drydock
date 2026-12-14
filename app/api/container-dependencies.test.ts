@@ -150,7 +150,7 @@ describe('Container Dependencies Router', () => {
       handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('returns the ordered wave list for the requested container dependency chain, excluding unrelated containers', () => {

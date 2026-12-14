@@ -238,7 +238,7 @@ describe('api/container/security', () => {
 
       expect(harness.storeContainer.getContainer).toHaveBeenCalledWith('c1');
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('returns an empty vulnerability payload when no scan exists', () => {
@@ -292,6 +292,7 @@ describe('api/container/security', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Unsupported SBOM format. Supported values: spdx-json, cyclonedx-json',
+        code: 'bad-request',
       });
       expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
     });
@@ -304,7 +305,7 @@ describe('api/container/security', () => {
 
       expect(harness.storeContainer.getContainer).toHaveBeenCalledWith('c1');
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
     });
 
@@ -321,7 +322,10 @@ describe('api/container/security', () => {
       const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
 
       expect(res.status).toHaveBeenCalledWith(503);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scanner is not configured' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scanner is not configured',
+        code: 'service-unavailable',
+      });
       expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
     });
 
@@ -338,7 +342,10 @@ describe('api/container/security', () => {
       const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
 
       expect(res.status).toHaveBeenCalledWith(503);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scanner is not configured' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scanner is not configured',
+        code: 'service-unavailable',
+      });
       expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
     });
 
@@ -496,6 +503,7 @@ describe('api/container/security', () => {
         expect(second.status).toHaveBeenCalledWith(429);
         expect(second.json).toHaveBeenCalledWith({
           error: 'Too many concurrent security scans in progress',
+          code: 'rate-limited',
         });
         expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1);
 
@@ -747,6 +755,7 @@ describe('api/container/security', () => {
         expect(res.status).toHaveBeenCalledWith(500);
         expect(res.json).toHaveBeenCalledWith({
           error: 'Error generating SBOM',
+          code: 'internal-error',
         });
       },
     );
@@ -761,6 +770,7 @@ describe('api/container/security', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error generating SBOM',
+        code: 'internal-error',
       });
     });
   });
@@ -883,7 +893,7 @@ describe('api/container/security', () => {
       const res = await callScanContainer(harness.handlers);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(harness.deps.broadcastScanStarted).not.toHaveBeenCalled();
       expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
@@ -901,7 +911,10 @@ describe('api/container/security', () => {
       const res = await callScanContainer(harness.handlers);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scanner is not configured' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scanner is not configured',
+        code: 'bad-request',
+      });
       expect(harness.deps.broadcastScanStarted).not.toHaveBeenCalled();
       expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
@@ -919,7 +932,10 @@ describe('api/container/security', () => {
       const res = await callScanContainer(harness.handlers);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scanner is not configured' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scanner is not configured',
+        code: 'bad-request',
+      });
       expect(harness.deps.broadcastScanStarted).not.toHaveBeenCalled();
       expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
@@ -952,6 +968,7 @@ describe('api/container/security', () => {
       expect(secondResponse.status).toHaveBeenCalledWith(429);
       expect(secondResponse.json).toHaveBeenCalledWith({
         error: 'Too many concurrent security scans in progress',
+        code: 'rate-limited',
       });
       expect(harness.deps.broadcastScanStarted).toHaveBeenCalledTimes(1);
       expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
@@ -1034,6 +1051,7 @@ describe('api/container/security', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Security scan failed',
+        code: 'internal-error',
       });
     });
 
@@ -1926,7 +1944,7 @@ describe('api/container/security', () => {
 
       expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
   });
 });
@@ -2600,7 +2618,10 @@ describe('api/container/security mutation guards', () => {
       const res = await callScanContainer(harness.handlers);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scan failed' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scan failed',
+        code: 'internal-error',
+      });
       expect(harness.deps.log.info).toHaveBeenCalledWith('Security scan failed (scanner offline)');
     });
 
@@ -2806,7 +2827,10 @@ describe('api/container/security mutation guards', () => {
       const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Error generating SBOM' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Error generating SBOM',
+        code: 'internal-error',
+      });
       expect(harness.deps.log.info).toHaveBeenCalledWith(
         `SBOM generation failed for ${CURRENT_IMAGE} (${reason})`,
       );

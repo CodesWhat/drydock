@@ -172,7 +172,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should allow unsafe methods when Sec-Fetch-Site is same-site and origin matches request host', () => {
@@ -233,7 +233,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should reject when Sec-Fetch-Site has whitespace around cross-site', () => {
@@ -255,7 +255,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should allow unsafe methods when forwarded proto indicates https behind reverse proxy (trust proxy ON)', () => {
@@ -361,7 +361,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should allow unsafe methods when forwarded host/proto match browser origin (trust proxy ON)', () => {
@@ -505,7 +505,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('trust proxy OFF behind a TLS-terminating proxy: 403 tells the user to set DD_SERVER_TRUSTPROXY (#418)', () => {
@@ -533,9 +533,11 @@ describe('CSRF middleware', () => {
     expect(res.status).toHaveBeenCalledWith(403);
     expect(res.json).toHaveBeenCalledWith({
       error: expect.stringContaining('DD_SERVER_TRUSTPROXY=1'),
+      code: 'forbidden',
     });
     expect(res.json).toHaveBeenCalledWith({
       error: expect.stringContaining('csrf-validation-failed-403-behind-a-reverse-proxy'),
+      code: 'forbidden',
     });
   });
 
@@ -556,7 +558,7 @@ describe('CSRF middleware', () => {
     requireSameOriginForMutations(req, res, next);
 
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('trust proxy OFF, X-Forwarded-Proto: http (no scheme upgrade): 403 keeps the plain message', () => {
@@ -577,7 +579,7 @@ describe('CSRF middleware', () => {
     requireSameOriginForMutations(req, res, next);
 
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('trust proxy ON: X-Forwarded-Host including port is honoured for expected origin', () => {
@@ -642,7 +644,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   // ─── End trust proxy gating ────────────────────────────────────────────────
@@ -683,7 +685,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should reject unsafe methods when both origin and referer are missing', () => {
@@ -702,7 +704,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should reject unsafe methods when host header is missing', () => {
@@ -721,7 +723,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should reject unsafe methods when host header is blank', () => {
@@ -741,7 +743,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should reject unsafe methods when origin is malformed', () => {
@@ -761,7 +763,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should reject unsafe methods when origin header is empty string', () => {
@@ -781,7 +783,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should reject unsafe methods when origin header is whitespace-only', () => {
@@ -801,7 +803,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should reject unsafe methods when protocol is not http or https', () => {
@@ -821,7 +823,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should skip CSRF validation for unsafe methods without cookies', () => {
@@ -920,7 +922,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should reject when expectedOrigin is present but requestOrigin is undefined', () => {
@@ -941,7 +943,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should reject when req.protocol is not a string (parseProtocol line 32 returns undefined)', () => {
@@ -968,7 +970,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   test('should reject when both expectedOrigin and requestOrigin are undefined (no host, no origin)', () => {
@@ -990,7 +992,7 @@ describe('CSRF middleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 
   describe('cookie-free unsafe requests', () => {
@@ -1131,6 +1133,7 @@ describe('CSRF middleware mutation guards', () => {
         'set DD_SERVER_TRUSTPROXY=1 and restart \u2014 without it Drydock sees the request as ' +
         'http:// while your browser uses https://. ' +
         'See https://getdrydock.com/docs/faq#csrf-validation-failed-403-behind-a-reverse-proxy',
+      code: 'forbidden',
     });
   });
 
@@ -1244,6 +1247,6 @@ describe('CSRF middleware mutation guards', () => {
     requireSameOriginForMutations(req, res, next);
 
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'CSRF validation failed', code: 'forbidden' });
   });
 });

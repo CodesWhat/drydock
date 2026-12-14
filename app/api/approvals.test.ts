@@ -338,7 +338,10 @@ describe('GET /', () => {
     getHandler('/')({ query }, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(vi.mocked(res.json).mock.calls[0][0]).toStrictEqual({ error: message });
+    expect(vi.mocked(res.json).mock.calls[0][0]).toStrictEqual({
+      error: message,
+      code: 'bad-request',
+    });
     expect(mockListApprovals).not.toHaveBeenCalled();
   });
 });
@@ -366,7 +369,10 @@ describe('GET /:id', () => {
 
     expect(mockGetApprovalById).toHaveBeenCalledWith('missing');
     expect(res.status).toHaveBeenCalledWith(404);
-    expect(vi.mocked(res.json).mock.calls[0][0]).toStrictEqual({ error: 'Approval not found' });
+    expect(vi.mocked(res.json).mock.calls[0][0]).toStrictEqual({
+      error: 'Approval not found',
+      code: 'not-found',
+    });
   });
 
   test('returns the row with live eligibility and its soft blockers as hold reasons', () => {
@@ -460,7 +466,7 @@ describe('decision preconditions', () => {
     const { status, body } = await callDecision(path);
 
     expect(status).toBe(404);
-    expect(body).toStrictEqual({ error: 'Approval not found' });
+    expect(body).toStrictEqual({ error: 'Approval not found', code: 'not-found' });
     expect(mockDecideApprovalIfPending).not.toHaveBeenCalled();
     expect(mockRecordAuditEvent).not.toHaveBeenCalled();
     expect(mockAnnounceApprovalEvent).not.toHaveBeenCalled();
@@ -474,7 +480,7 @@ describe('decision preconditions', () => {
       const { status, body } = await callDecision(path);
 
       expect(status).toBe(404);
-      expect(body).toStrictEqual({ error: 'Approval not found' });
+      expect(body).toStrictEqual({ error: 'Approval not found', code: 'not-found' });
       expect(mockRecordAuditEvent).not.toHaveBeenCalled();
     },
   );
@@ -488,7 +494,7 @@ describe('decision preconditions', () => {
     const { status, body } = await callDecision(path);
 
     expect(status).toBe(409);
-    expect(body).toStrictEqual({ error: 'Approval already decided' });
+    expect(body).toStrictEqual({ error: 'Approval already decided', code: 'conflict' });
     expect(mockRestoreApproval).not.toHaveBeenCalled();
   });
 
@@ -498,6 +504,7 @@ describe('decision preconditions', () => {
     expect(status).toBe(400);
     expect(body).toStrictEqual({
       error: 'Invalid note; expected a string of at most 500 characters',
+      code: 'bad-request',
     });
     expect(mockDecideApprovalIfPending).not.toHaveBeenCalled();
   });
@@ -515,6 +522,7 @@ describe('decision preconditions', () => {
     expect(status).toBe(400);
     expect(body).toStrictEqual({
       error: 'Invalid note; expected a string of at most 500 characters',
+      code: 'bad-request',
     });
     expect(mockDecideApprovalIfPending).not.toHaveBeenCalled();
   });
@@ -553,6 +561,7 @@ describe('decision preconditions', () => {
     expect(status).toBe(400);
     expect(responseBody).toStrictEqual({
       error: 'Invalid request body; expected a JSON object',
+      code: 'bad-request',
     });
     expect(mockDecideApprovalIfPending).not.toHaveBeenCalled();
   });
@@ -569,6 +578,7 @@ describe('decision preconditions', () => {
     expect(status).toBe(400);
     expect(responseBody).toStrictEqual({
       error: `Invalid request body; the allowed properties are ${allowed}`,
+      code: 'bad-request',
     });
     expect(mockDecideApprovalIfPending).not.toHaveBeenCalled();
   });
@@ -602,7 +612,7 @@ describe('decision preconditions', () => {
       const { status, body } = await callDecision(path);
 
       expect(status).toBe(404);
-      expect(body).toStrictEqual({ error: 'Container not found' });
+      expect(body).toStrictEqual({ error: 'Container not found', code: 'not-found' });
       expect(mockDecideApprovalIfPending).not.toHaveBeenCalled();
       expect(mockRecordAuditEvent).not.toHaveBeenCalled();
     },
@@ -624,7 +634,7 @@ describe('decision preconditions', () => {
       const { status, body } = await callDecision(path);
 
       expect(status).toBe(409);
-      expect(body).toStrictEqual({ error: 'Approval candidate superseded' });
+      expect(body).toStrictEqual({ error: 'Approval candidate superseded', code: 'conflict' });
       expect(mockDecideApprovalIfPending).not.toHaveBeenCalled();
       expect(mockRequestContainerUpdate).not.toHaveBeenCalled();
       expect(mockApplyContainerUpdatePolicyAction).not.toHaveBeenCalled();
@@ -637,7 +647,7 @@ describe('decision preconditions', () => {
     const { status, body } = await callDecision(path);
 
     expect(status).toBe(409);
-    expect(body).toStrictEqual({ error: 'Approval candidate superseded' });
+    expect(body).toStrictEqual({ error: 'Approval candidate superseded', code: 'conflict' });
     expect(mockDecideApprovalIfPending).not.toHaveBeenCalled();
   });
 
@@ -968,7 +978,7 @@ describe('POST /:id/approve', () => {
     const { status, body } = await callDecision('/:id/approve');
 
     expect(status).toBe(403);
-    expect(body).toStrictEqual({ error: 'Container actions are disabled' });
+    expect(body).toStrictEqual({ error: 'Container actions are disabled', code: 'forbidden' });
     expect(mockDecideApprovalIfPending).not.toHaveBeenCalled();
   });
 
@@ -991,7 +1001,10 @@ describe('POST /:id/approve', () => {
     const { status, body } = await callDecision('/:id/approve');
 
     expect(status).toBe(statusCode);
-    expect(body).toStrictEqual({ error: message });
+    expect(body).toStrictEqual({
+      error: message,
+      code: { 400: 'bad-request', 404: 'not-found', 409: 'conflict' }[statusCode],
+    });
     expect(mockRestoreApproval).toHaveBeenCalledWith(createRecord());
     expect(mockUpdateApproval).not.toHaveBeenCalled();
     expect(mockRecordAuditEvent).not.toHaveBeenCalled();
@@ -1026,7 +1039,10 @@ describe('POST /:id/approve', () => {
     const { status, body } = await callDecision('/:id/approve');
 
     expect(status).toBe(500);
-    expect(body).toStrictEqual({ error: 'Unable to accept container update' });
+    expect(body).toStrictEqual({
+      error: 'Unable to accept container update',
+      code: 'internal-error',
+    });
     expect(mockRestoreApproval).toHaveBeenCalledWith(createRecord());
   });
 
@@ -1125,7 +1141,10 @@ describe('POST /:id/reject', () => {
     const { status, body } = await callDecision('/:id/reject', { body: { scope } });
 
     expect(status).toBe(400);
-    expect(body).toStrictEqual({ error: 'Invalid scope; expected tag, minor, or major' });
+    expect(body).toStrictEqual({
+      error: 'Invalid scope; expected tag, minor, or major',
+      code: 'bad-request',
+    });
     expect(mockDecideApprovalIfPending).not.toHaveBeenCalled();
   });
 
@@ -1137,7 +1156,10 @@ describe('POST /:id/reject', () => {
     const { status, body } = await callDecision('/:id/reject', { body: { scope: 'major' } });
 
     expect(status).toBe(400);
-    expect(body).toStrictEqual({ error: 'Only a tag update can be skipped by major line' });
+    expect(body).toStrictEqual({
+      error: 'Only a tag update can be skipped by major line',
+      code: 'bad-request',
+    });
     expect(mockRestoreApproval).toHaveBeenCalledWith(createRecord());
     expect(mockRecordAuditEvent).not.toHaveBeenCalled();
   });
@@ -1150,7 +1172,10 @@ describe('POST /:id/reject', () => {
     const { status, body } = await callDecision('/:id/reject');
 
     expect(status).toBe(400);
-    expect(body).toStrictEqual({ error: 'No current update available to skip' });
+    expect(body).toStrictEqual({
+      error: 'No current update available to skip',
+      code: 'bad-request',
+    });
     expect(mockRestoreApproval).toHaveBeenCalledWith(createRecord());
     expect(mockRecordAuditEvent).not.toHaveBeenCalled();
   });
@@ -1249,6 +1274,7 @@ describe('POST /:id/defer', () => {
     expect(responseBody).toStrictEqual({
       error:
         'Invalid until; expected an RFC 3339 date-time in the future, at most 365 days from now',
+      code: 'bad-request',
     });
     expect(mockDecideApprovalIfPending).not.toHaveBeenCalled();
   });
@@ -1261,6 +1287,7 @@ describe('POST /:id/defer', () => {
       expect(status).toBe(400);
       expect(responseBody).toStrictEqual({
         error: 'Invalid days; expected an integer between 1 and 365',
+        code: 'bad-request',
       });
       expect(mockDecideApprovalIfPending).not.toHaveBeenCalled();
     },
@@ -1288,7 +1315,7 @@ describe('POST /:id/defer', () => {
     const { status, body } = await callDecision('/:id/defer', { body: { days: 1 } });
 
     expect(status).toBe(400);
-    expect(body).toStrictEqual({ error: 'Failed to update container policy' });
+    expect(body).toStrictEqual({ error: 'Failed to update container policy', code: 'bad-request' });
     expect(mockRestoreApproval).toHaveBeenCalledWith(createRecord());
     expect(mockRecordAuditEvent).not.toHaveBeenCalled();
   });
@@ -1347,6 +1374,7 @@ describe('POST /bulk', () => {
       expect(res.status).toHaveBeenCalledWith(428);
       expect(vi.mocked(res.json).mock.calls[0][0]).toStrictEqual({
         error: 'Confirmation required: X-DD-Confirm-Action=approvals-bulk-approve',
+        code: 'precondition-required',
       });
     });
 
@@ -1426,6 +1454,7 @@ describe('POST /bulk', () => {
       expect(status).toBe(400);
       expect(body).toStrictEqual({
         error: 'Invalid request body; scope is only valid with action reject',
+        code: 'bad-request',
       });
     });
 
@@ -1437,7 +1466,10 @@ describe('POST /bulk', () => {
       });
 
       expect(status).toBe(400);
-      expect(body).toStrictEqual({ error: 'Invalid scope; expected tag, minor, or major' });
+      expect(body).toStrictEqual({
+        error: 'Invalid scope; expected tag, minor, or major',
+        code: 'bad-request',
+      });
     });
   });
 
@@ -1466,6 +1498,7 @@ describe('POST /bulk', () => {
 
       expect(body).toStrictEqual({
         error: 'Invalid ids; expected a non-empty array of at most 200 approval ids',
+        code: 'bad-request',
       });
     });
 
@@ -1482,7 +1515,10 @@ describe('POST /bulk', () => {
       const { status, body } = await callBulk({ ids: ['approval-1'], action });
 
       expect(status).toBe(400);
-      expect(body).toStrictEqual({ error: 'Invalid action; expected approve, reject, or defer' });
+      expect(body).toStrictEqual({
+        error: 'Invalid action; expected approve, reject, or defer',
+        code: 'bad-request',
+      });
     });
 
     test('400s on a property the route does not read', async () => {
@@ -1750,6 +1786,7 @@ describe('under updateMode notify', () => {
     expect(status).toBe(409);
     expect(body).toStrictEqual({
       error: 'Update mode is notify; Drydock will not apply updates',
+      code: 'conflict',
     });
     expect(mockUpdateApproval).not.toHaveBeenCalled();
   });

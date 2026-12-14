@@ -208,6 +208,7 @@ describe('ambiguous container names', () => {
       expect(res.json).toHaveBeenCalledWith({
         error:
           'Ambiguous container name: matches multiple sources (agent=__local__,watcher=w1; agent=__local__,watcher=w2; agent=__local__,watcher=w3; agent=edge,watcher=w4). Add ?agent=__local__ for controller-local containers, or use ?agent= and/or ?watcher= to disambiguate.',
+        code: 'conflict',
       });
     },
   );
@@ -271,7 +272,10 @@ describe('failures are audited and counted', () => {
     await getHandler('/watch')(createMockRequest(), res);
 
     expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Error triggering watch cycle' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Error triggering watch cycle',
+      code: 'internal-error',
+    });
   });
 
   test('watch-all success reports how many watchers it triggered', async () => {
@@ -337,7 +341,10 @@ describe('failures are audited and counted', () => {
     }
 
     expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Error updating container web' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Error updating container web',
+      code: 'internal-error',
+    });
     expect(mockInsertAudit).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'webhook-update',

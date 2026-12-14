@@ -302,7 +302,10 @@ describe('api/container/logs', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(413);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container log download exceeds 16 MiB' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container log download exceeds 16 MiB',
+        code: 'payload-too-large',
+      });
       expect(res.send).not.toHaveBeenCalled();
     });
 
@@ -333,7 +336,10 @@ describe('api/container/logs', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(413);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container log download exceeds 16 MiB' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container log download exceeds 16 MiB',
+        code: 'payload-too-large',
+      });
       expect(res.send).not.toHaveBeenCalled();
     });
   });
@@ -414,7 +420,10 @@ describe('api/container/logs', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(413);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container log download exceeds 16 MiB' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container log download exceeds 16 MiB',
+        code: 'payload-too-large',
+      });
       expect(res.send).not.toHaveBeenCalled();
     });
 

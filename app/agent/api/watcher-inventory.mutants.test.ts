@@ -55,6 +55,7 @@ describe('operation id validation', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Inventory refresh requires a valid operationId',
+      code: 'bad-request',
     });
     expect(registry.getState).not.toHaveBeenCalled();
   });
@@ -73,7 +74,7 @@ describe('component lookup and results', () => {
     const res = response();
     await refreshWatcherInventory(request() as never, res as never);
     expect(res.status).toHaveBeenCalledWith(404);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Component not found' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'Component not found', code: 'not-found' });
   });
 
   test('keeps the result authoritative while the watcher is still registered', async () => {
@@ -91,7 +92,10 @@ describe('component lookup and results', () => {
     const res = response();
     await refreshWatcherInventory(request() as never, res as never);
     expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Inventory refresh failed' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Inventory refresh failed',
+      code: 'internal-error',
+    });
   });
 
   test('passes the operation error status and message through', async () => {
@@ -101,6 +105,7 @@ describe('component lookup and results', () => {
     expect(res.status).toHaveBeenCalledWith(501);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Inventory refresh is not supported by this watcher',
+      code: 'not-implemented',
     });
   });
 });

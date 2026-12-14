@@ -222,7 +222,10 @@ test('does not expose unexpected provider error text', async () => {
   const res = response();
   await handler()(request(), res);
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Inventory refresh failed' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Inventory refresh failed',
+    code: 'internal-error',
+  });
   expect(logWarn).toHaveBeenCalledExactlyOnceWith('Inventory refresh failed for docker.local');
 });
 

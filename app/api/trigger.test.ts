@@ -132,6 +132,7 @@ describe('Trigger Router', () => {
         expect(res.json).toHaveBeenCalledWith({
           error: 'API key is missing the required scope',
           details: { requiredScope: 'containers:update' },
+          code: 'forbidden',
         });
         expect(spy).not.toHaveBeenCalled();
         spy.mockRestore();
@@ -157,6 +158,7 @@ describe('Trigger Router', () => {
         expect(res.json).toHaveBeenCalledWith({
           error: 'API key is missing the required scope',
           details: { requiredScope: 'containers:update' },
+          code: 'forbidden',
         });
         expect(mockGetContainer).not.toHaveBeenCalled();
       },
@@ -223,6 +225,7 @@ describe('Trigger Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error: 'API key is missing the required scope',
         details: { requiredScope: 'triggers:test' },
+        code: 'forbidden',
       });
     });
 
@@ -246,7 +249,10 @@ describe('Trigger Router', () => {
       await runTrigger(req, res);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Invalid trigger request body' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Invalid trigger request body',
+        code: 'bad-request',
+      });
     });
 
     test('should return 400 when container id is not a string', async () => {
@@ -259,7 +265,10 @@ describe('Trigger Router', () => {
       await runTrigger(req, res);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Invalid trigger request body' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Invalid trigger request body',
+        code: 'bad-request',
+      });
     });
 
     test('should return 400 when container has agent (remote)', async () => {
@@ -274,6 +283,7 @@ describe('Trigger Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Cannot execute local trigger slack.default on remote container remote-agent.c1',
+        code: 'bad-request',
       });
     });
 
@@ -291,6 +301,7 @@ describe('Trigger Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error when running trigger slack.default (trigger not found)',
+        code: 'not-found',
       });
     });
 
@@ -508,6 +519,7 @@ describe('Trigger Router', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Update operation id already exists',
+        code: 'conflict',
       });
       expect(mockTrigger.trigger).not.toHaveBeenCalled();
     });
@@ -553,7 +565,7 @@ describe('Trigger Router', () => {
       spy.mockRestore();
 
       expect(res.status).toHaveBeenCalledWith(418);
-      expect(res.json).toHaveBeenCalledWith({ error: 'teapot' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'teapot', code: 'bad-request' });
     });
 
     test('should return 404 when docker update trigger targets a container missing from the store', async () => {
@@ -575,7 +587,7 @@ describe('Trigger Router', () => {
       await runTrigger(req, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(mockTrigger.trigger).not.toHaveBeenCalled();
     });
 
@@ -660,6 +672,7 @@ describe('Trigger Router', () => {
         expect(res.status).toHaveBeenCalledWith(409);
         expect(res.json).toHaveBeenCalledWith({
           error: 'Containers from a file watcher are notification-only',
+          code: 'conflict',
         });
       }
       expect(commandTrigger.trigger).not.toHaveBeenCalled();
@@ -708,6 +721,7 @@ describe('Trigger Router', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Cannot update temporary rollback container',
+        code: 'conflict',
       });
       expect(mockTrigger.trigger).not.toHaveBeenCalled();
     });
@@ -734,6 +748,7 @@ describe('Trigger Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error when running trigger slack.default',
         details: { reason: 'trigger failed' },
+        code: 'internal-error',
       });
       expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('trigger failed'));
     });
@@ -806,6 +821,7 @@ describe('Trigger Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error when running trigger slack.default',
         details: { reason: 'watcher not found' },
+        code: 'internal-error',
       });
     });
 
@@ -881,6 +897,7 @@ describe('Trigger Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Agent unknown not found',
+        code: 'not-found',
       });
     });
 
@@ -897,7 +914,10 @@ describe('Trigger Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Invalid trigger request body' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Invalid trigger request body',
+        code: 'bad-request',
+      });
     });
 
     test('should return 400 when container has no id', async () => {
@@ -913,7 +933,10 @@ describe('Trigger Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Invalid trigger request body' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Invalid trigger request body',
+        code: 'bad-request',
+      });
     });
 
     test('should return 400 when container id is not a string', async () => {
@@ -932,7 +955,10 @@ describe('Trigger Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Invalid trigger request body' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Invalid trigger request body',
+        code: 'bad-request',
+      });
       expect(mockAgentClient.runRemoteTrigger).not.toHaveBeenCalled();
     });
 
@@ -978,6 +1004,7 @@ describe('Trigger Router', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Cannot update temporary rollback container',
+        code: 'conflict',
       });
       expect(mockAgentClient.runRemoteTrigger).not.toHaveBeenCalled();
     });
@@ -1001,6 +1028,7 @@ describe('Trigger Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error when running remote trigger slack.default on agent my-agent',
         details: { reason: 'remote error' },
+        code: 'internal-error',
       });
       expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('remote error'));
     });
@@ -1024,6 +1052,7 @@ describe('Trigger Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error when running remote trigger slack.default on agent my-agent',
         details: { reason: 'remote error as string' },
+        code: 'internal-error',
       });
     });
 
@@ -1106,6 +1135,7 @@ describe('Trigger Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error when running remote trigger slack.default on agent my-agent',
         details: { reason: 'transport failure' },
+        code: 'internal-error',
       });
     });
 
@@ -1135,6 +1165,7 @@ describe('Trigger Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error when running remote trigger slack.default on agent my-agent',
         details: { reason: 'Request failed with status code 500' },
+        code: 'internal-error',
       });
     });
 
@@ -1170,6 +1201,7 @@ describe('Trigger Router', () => {
         details: {
           reason: 'No watcher found for container c1 (docker.default)',
         },
+        code: 'internal-error',
       });
     });
 
@@ -1337,6 +1369,7 @@ describe('Trigger Router', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Update operation id already exists',
+        code: 'conflict',
       });
       expect(mockAgentClient.runRemoteTrigger).not.toHaveBeenCalled();
     });
@@ -1418,7 +1451,7 @@ describe('Trigger Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(mockAgentClient.runRemoteTrigger).not.toHaveBeenCalled();
     });
 
@@ -1476,6 +1509,7 @@ describe('Trigger Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Remote update trigger my-agent.docker.update not found',
+        code: 'not-found',
       });
       expect(requestSpy).not.toHaveBeenCalled();
       expect(mockAgentClient.runRemoteTrigger).not.toHaveBeenCalled();
@@ -1523,7 +1557,7 @@ describe('Trigger Router', () => {
       spy.mockRestore();
 
       expect(res.status).toHaveBeenCalledWith(409);
-      expect(res.json).toHaveBeenCalledWith({ error: 'update in progress' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'update in progress', code: 'conflict' });
       expect(mockAgentClient.runRemoteTrigger).not.toHaveBeenCalled();
     });
 
@@ -1571,6 +1605,7 @@ describe('Trigger Router', () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Route agent agent-a does not own container agent-b.c1',
+        code: 'conflict',
       });
       expect(requestSpy).not.toHaveBeenCalled();
       expect(remoteAgentTrigger.trigger).not.toHaveBeenCalled();
@@ -1734,7 +1769,10 @@ describe('Trigger Router', () => {
         await runTrigger(localKeyRequest(type), res);
 
         expect(res.status).toHaveBeenCalledWith(403);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Container actions are disabled',
+          code: 'forbidden',
+        });
         expect(spy).not.toHaveBeenCalled();
         expect(trigger.trigger).not.toHaveBeenCalled();
         spy.mockRestore();
@@ -1752,7 +1790,10 @@ describe('Trigger Router', () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container actions are disabled',
+        code: 'forbidden',
+      });
       expect(agent.getAgent).not.toHaveBeenCalled();
       expect(spy).not.toHaveBeenCalled();
       spy.mockRestore();
@@ -1861,7 +1902,7 @@ describe('Trigger Router', () => {
         await runTrigger({ params: { type, name: 'ci' }, body: forgedBody() }, res);
 
         expect(res.status).toHaveBeenCalledWith(404);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+        expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
         expect(trigger.trigger).not.toHaveBeenCalled();
       },
     );
@@ -1876,6 +1917,7 @@ describe('Trigger Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Cannot execute local trigger command.ci on remote container edge1.c1',
+        code: 'bad-request',
       });
       expect(trigger.trigger).not.toHaveBeenCalled();
     });
@@ -1938,7 +1980,10 @@ describe('Trigger Router', () => {
       await runTrigger({ params: { type: 'slack', name: 'ci' }, body }, res);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Invalid trigger request body' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Invalid trigger request body',
+        code: 'bad-request',
+      });
       expect(trigger.trigger).not.toHaveBeenCalled();
     });
 
@@ -2011,7 +2056,10 @@ describe('Trigger Router', () => {
           );
 
           expect(res.status).toHaveBeenCalledWith(404);
-          expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+          expect(res.json).toHaveBeenCalledWith({
+            error: 'Container not found',
+            code: 'not-found',
+          });
           expect(client.runRemoteTrigger).not.toHaveBeenCalled();
         },
       );
@@ -2029,6 +2077,7 @@ describe('Trigger Router', () => {
         expect(res.status).toHaveBeenCalledWith(409);
         expect(res.json).toHaveBeenCalledWith({
           error: 'Route agent edge1 does not own container edge2.c1',
+          code: 'conflict',
         });
         expect(client.runRemoteTrigger).not.toHaveBeenCalled();
       });
@@ -2085,7 +2134,10 @@ describe('Trigger Router', () => {
         );
 
         expect(res.status).toHaveBeenCalledWith(400);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Invalid trigger request body' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Invalid trigger request body',
+          code: 'bad-request',
+        });
         expect(client.runRemoteTrigger).not.toHaveBeenCalled();
       });
     });

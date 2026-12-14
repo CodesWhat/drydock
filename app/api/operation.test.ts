@@ -63,7 +63,7 @@ describe('Operation Router', () => {
 
       expect(mockGetOperationById).toHaveBeenCalledWith('missing-op');
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Operation not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Operation not found', code: 'not-found' });
     });
 
     test('returns 409 when operation is already terminal', () => {
@@ -163,7 +163,7 @@ describe('Operation Router', () => {
       handler({ params: { id: 'op-4' } }, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Operation not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Operation not found', code: 'not-found' });
     });
 
     test('returns 500 when store throws', () => {
@@ -176,7 +176,10 @@ describe('Operation Router', () => {
       handler({ params: { id: 'op-5' } }, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Internal server error',
+        code: 'internal-error',
+      });
     });
   });
 });

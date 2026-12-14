@@ -162,7 +162,10 @@ describe('api/webhooks/registry', () => {
     await handler(req as any, res as any);
 
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Registry webhooks are disabled' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Registry webhooks are disabled',
+      code: 'forbidden',
+    });
   });
 
   test('returns 500 when webhook secret is missing', async () => {
@@ -179,7 +182,10 @@ describe('api/webhooks/registry', () => {
     await handler(req as any, res as any);
 
     expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Registry webhook secret is not configured' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Registry webhook secret is not configured',
+      code: 'internal-error',
+    });
   });
 
   test('returns 401 when signature verification fails', async () => {
@@ -199,7 +205,10 @@ describe('api/webhooks/registry', () => {
     await handler(req as any, res as any);
 
     expect(res.status).toHaveBeenCalledWith(401);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid registry webhook signature' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid registry webhook signature',
+      code: 'unauthorized',
+    });
   });
 
   test('returns 401 when registry webhook signature is missing', async () => {
@@ -222,7 +231,10 @@ describe('api/webhooks/registry', () => {
       }),
     );
     expect(res.status).toHaveBeenCalledWith(401);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Missing registry webhook signature' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Missing registry webhook signature',
+      code: 'unauthorized',
+    });
   });
 
   test('returns 400 when payload is not supported', async () => {
@@ -240,7 +252,10 @@ describe('api/webhooks/registry', () => {
     await handler(req as any, res as any);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Unsupported registry webhook payload' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Unsupported registry webhook payload',
+      code: 'bad-request',
+    });
   });
 
   test('dispatches checks and returns 202 for valid webhook payloads', async () => {
@@ -417,7 +432,10 @@ describe('api/webhooks/registry', () => {
         res as any,
       );
       expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Invalid registry webhook credentials' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Invalid registry webhook credentials',
+        code: 'unauthorized',
+      });
       expect(JSON.stringify(res.json.mock.calls)).not.toContain('wrong-secret-value-123');
     });
 
@@ -433,7 +451,10 @@ describe('api/webhooks/registry', () => {
         res as any,
       );
       expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Missing registry webhook credentials' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Missing registry webhook credentials',
+        code: 'unauthorized',
+      });
       expect(mockParseRegistryWebhookPayload).not.toHaveBeenCalled();
     });
 

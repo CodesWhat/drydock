@@ -350,7 +350,7 @@ describe('sse-self-update-ack-protocol mutation pins', () => {
       expect(res.status).toHaveBeenCalledTimes(1);
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledTimes(1);
-      expect(res.json).toHaveBeenCalledWith({ error: 'clientId is required' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'clientId is required', code: 'bad-request' });
     });
 
     test.each([
@@ -366,7 +366,7 @@ describe('sse-self-update-ack-protocol mutation pins', () => {
       expect(res.status).toHaveBeenCalledTimes(1);
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledTimes(1);
-      expect(res.json).toHaveBeenCalledWith({ error: `${field} is required` });
+      expect(res.json).toHaveBeenCalledWith({ error: `${field} is required`, code: 'bad-request' });
     });
 
     test('trims operationId, clientId and clientToken before matching', async () => {

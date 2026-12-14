@@ -34,6 +34,7 @@ describe('requireDestructiveActionConfirmation', () => {
     expect(res.status).toHaveBeenCalledWith(428);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Confirmation required: X-DD-Confirm-Action=delete-container',
+      code: 'precondition-required',
     });
   });
 
@@ -58,10 +59,12 @@ describe('requireDestructiveActionConfirmation', () => {
     expect(blankRes.status).toHaveBeenCalledWith(428);
     expect(blankRes.json).toHaveBeenCalledWith({
       error: 'Confirmation required: X-DD-Confirm-Action=delete-container',
+      code: 'precondition-required',
     });
     expect(missingRes.status).toHaveBeenCalledWith(428);
     expect(missingRes.json).toHaveBeenCalledWith({
       error: 'Confirmation required: X-DD-Confirm-Action=delete-container',
+      code: 'precondition-required',
     });
   });
 
@@ -120,6 +123,7 @@ describe('requireDestructiveActionConfirmation', () => {
 
     expect(res.json).toHaveBeenCalledWith({
       error: 'Confirmation required: X-DD-Confirm-Action=Delete-Container',
+      code: 'precondition-required',
     });
   });
 

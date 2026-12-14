@@ -404,6 +404,7 @@ describe('scope enforcement', () => {
     expect(json).toHaveBeenCalledWith({
       error: MISSING_SCOPE_MESSAGE,
       details: { requiredScope: 'containers:update' },
+      code: 'forbidden',
     });
   });
 
@@ -412,7 +413,7 @@ describe('scope enforcement', () => {
 
     expect(enforceApiKeyScope(apiKeyRequest([ADMIN_SCOPE]), res, SESSION_ONLY)).toBe(false);
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(json).toHaveBeenCalledWith({ error: SESSION_ONLY_MESSAGE });
+    expect(json).toHaveBeenCalledWith({ error: SESSION_ONLY_MESSAGE, code: 'forbidden' });
   });
 
   test('defers a dynamic route to its handler', () => {
@@ -473,6 +474,7 @@ describe('scoped() enforcement', () => {
     expect(json).toHaveBeenCalledWith({
       error: MISSING_SCOPE_MESSAGE,
       details: { requiredScope: 'admin' },
+      code: 'forbidden',
     });
   });
 
@@ -621,6 +623,7 @@ describe('role floors', () => {
       expect(json).toHaveBeenCalledWith({
         error: MISSING_SCOPE_MESSAGE,
         details: { requiredScope: 'containers:update' },
+        code: 'forbidden',
       });
     });
 
@@ -640,6 +643,7 @@ describe('role floors', () => {
       expect(json).toHaveBeenCalledWith({
         error: ROLE_DENIED_MESSAGE,
         details: { requiredScope: 'containers:update', requiredRole: 'operator' },
+        code: 'forbidden',
       });
     });
 
@@ -650,6 +654,7 @@ describe('role floors', () => {
       expect(json).toHaveBeenCalledWith({
         error: ROLE_DENIED_MESSAGE,
         details: { requiredRole: 'admin' },
+        code: 'forbidden',
       });
     });
 
@@ -701,6 +706,7 @@ describe('role floors', () => {
       expect(json).toHaveBeenCalledWith({
         error: ROLE_DENIED_MESSAGE,
         details: { requiredRole: 'admin' },
+        code: 'forbidden',
       });
     });
 

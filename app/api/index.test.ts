@@ -1047,6 +1047,7 @@ describe('API Index', () => {
     const baseUrl = `http://127.0.0.1:${address.port}`;
     const expectedBody = {
       error: 'The unversioned /api/* path was removed in v1.6.0. Use /api/v1/* instead.',
+      code: 'gone',
       details: {
         canonicalBasePath: '/api/v1',
         compat:
@@ -1405,6 +1406,7 @@ describe('API Index', () => {
     const expectedBody = {
       error:
         'The web UI is disabled (DD_SERVER_UI_ENABLED=false); the API remains available under /api/v1',
+      code: 'not-found',
     };
 
     try {
@@ -2190,7 +2192,10 @@ describe('API Index', () => {
     errorHandler(err, {}, res, vi.fn());
 
     expect(res.status).toHaveBeenCalledWith(422);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Internal server error',
+      code: 'unprocessable',
+    });
   });
 
   test('global error handler should default to 500 and generic message', async () => {
@@ -2213,7 +2218,10 @@ describe('API Index', () => {
     errorHandler({}, {}, res, vi.fn());
 
     expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Internal server error',
+      code: 'internal-error',
+    });
   });
 
   test('global error handler logs an unexplained error, and only repeats an already explained one at debug', async () => {
@@ -2244,7 +2252,10 @@ describe('API Index', () => {
     expect(mockLog.error).not.toHaveBeenCalled();
     expect(mockLog.debug).toHaveBeenCalledWith('Refused request: Local sign-in is refused');
     expect(res.status).toHaveBeenCalledWith(503);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Internal server error',
+      code: 'service-unavailable',
+    });
 
     errorHandler({ status: 503, message: 'something nobody explained' }, {}, res, vi.fn());
 

@@ -1284,6 +1284,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: expectedMessage,
+        code: 'bad-request',
       });
       expect(harness.deps.getContainersFromStore).not.toHaveBeenCalled();
     });
@@ -1697,6 +1698,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Invalid request',
+        code: 'bad-request',
       });
     });
   });
@@ -2600,7 +2602,7 @@ describe('api/container/crud', () => {
       const res = callGetContainer(harness.handlers, 'missing');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('includes active update-operation state on list and single-container responses', () => {
@@ -2906,7 +2908,7 @@ describe('api/container/crud', () => {
       const res = callGetContainerUpdateOperations(harness.handlers, 'missing');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(
         harness.deps.updateOperationStore.getOperationsByContainerIdentity,
       ).not.toHaveBeenCalled();
@@ -3089,7 +3091,7 @@ describe('api/container/crud', () => {
       const res = await callGetContainerReleaseNotes(harness.handlers, 'missing');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(mockGetFullReleaseNotesForContainer).not.toHaveBeenCalled();
     });
 
@@ -3101,7 +3103,10 @@ describe('api/container/crud', () => {
       const res = await callGetContainerReleaseNotes(harness.handlers, 'c1');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Release notes not available' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Release notes not available',
+        code: 'not-found',
+      });
     });
 
     test('returns 500 when release notes lookup throws', async () => {
@@ -3115,6 +3120,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error retrieving release notes (boom)',
+        code: 'internal-error',
       });
     });
   });
@@ -3154,7 +3160,10 @@ describe('api/container/crud', () => {
       const res = await callRevealContainerEnv(handlers);
 
       expect(res.status).toHaveBeenCalledWith(501);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Environment reveal is not available' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Environment reveal is not available',
+        code: 'not-implemented',
+      });
     });
 
     test.each([
@@ -3180,6 +3189,7 @@ describe('api/container/crud', () => {
         expect(res.status).toHaveBeenCalledWith(403);
         expect(res.json).toHaveBeenCalledWith({
           error: 'Environment reveal requires a signed-in user',
+          code: 'forbidden',
         });
         expect(JSON.stringify(res.json.mock.calls)).not.toContain('super-secret');
         expect(getContainer).not.toHaveBeenCalled();
@@ -3311,7 +3321,10 @@ describe('api/container/crud', () => {
       const res = await callRevealContainerEnv(harness.handlers);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Error fetching container environment' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Error fetching container environment',
+        code: 'internal-error',
+      });
       expect(harness.deps.auditStore.insertAudit).not.toHaveBeenCalled();
     });
 
@@ -3325,7 +3338,7 @@ describe('api/container/crud', () => {
       );
       const res = await callRevealContainerEnv(harness.handlers);
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('inspects the exact container by id so a reused name cannot leak another env', async () => {
@@ -3347,7 +3360,7 @@ describe('api/container/crud', () => {
       expect(getContainer).toHaveBeenCalledTimes(1);
       expect(getContainer).toHaveBeenCalledWith('old-id');
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('returns 500 when no local docker watcher is available', async () => {
@@ -3356,7 +3369,10 @@ describe('api/container/crud', () => {
       });
       let res = await callRevealContainerEnv(harness.handlers);
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'No watcher found for container c1' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'No watcher found for container c1',
+        code: 'internal-error',
+      });
 
       harness.deps.getWatchers.mockReturnValue({ 'docker.local': {} });
       res = await callRevealContainerEnv(harness.handlers);
@@ -3392,7 +3408,10 @@ describe('api/container/crud', () => {
       harness.deps.getAgent.mockReturnValue(undefined);
       const res = await callRevealContainerEnv(harness.handlers);
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Agent remote-a not found' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Agent remote-a not found',
+        code: 'internal-error',
+      });
     });
 
     test('tells the user to upgrade an agent that has no env route', async () => {
@@ -3406,6 +3425,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(501);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Env reveal needs the agent upgraded to this version',
+        code: 'not-implemented',
       });
       expect(harness.deps.auditStore.insertAudit).not.toHaveBeenCalled();
     });
@@ -3422,7 +3442,10 @@ describe('api/container/crud', () => {
       getContainerEnv.mockRejectedValue(new Error('agent down'));
       res = await callRevealContainerEnv(harness.handlers);
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Error fetching container environment' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Error fetching container environment',
+        code: 'internal-error',
+      });
     });
 
     test('returns 404 when the container is not found', async () => {
@@ -3431,7 +3454,7 @@ describe('api/container/crud', () => {
       const res = await callRevealContainerEnv(harness.handlers, 'missing');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(harness.deps.auditStore.insertAudit).not.toHaveBeenCalled();
     });
   });
@@ -3446,7 +3469,10 @@ describe('api/container/crud', () => {
       const res = await callDeleteContainer(harness.handlers, 'c1');
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container deletion is disabled' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container deletion is disabled',
+        code: 'forbidden',
+      });
       expect(harness.deps.storeContainer.deleteContainer).not.toHaveBeenCalled();
     });
 
@@ -3456,7 +3482,7 @@ describe('api/container/crud', () => {
       const res = await callDeleteContainer(harness.handlers, 'missing');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(harness.deps.storeContainer.deleteContainer).not.toHaveBeenCalled();
     });
 
@@ -3481,7 +3507,10 @@ describe('api/container/crud', () => {
       const res = await callDeleteContainer(harness.handlers);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Agent remote-a not found' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Agent remote-a not found',
+        code: 'internal-error',
+      });
       expect(harness.deps.storeContainer.deleteContainer).not.toHaveBeenCalled();
     });
 
@@ -3536,6 +3565,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error deleting container on agent (upstream unavailable)',
+        code: 'internal-error',
       });
     });
 
@@ -3633,6 +3663,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error when watching images (watch failed)',
+        code: 'internal-error',
       });
     });
 
@@ -3680,6 +3711,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Unknown request properties: unexpected',
+        code: 'bad-request',
       });
     });
 
@@ -3715,6 +3747,7 @@ describe('api/container/crud', () => {
       expect(invalidBodyRes.status).toHaveBeenCalledWith(400);
       expect(invalidBodyRes.json).toHaveBeenCalledWith({
         error: 'Request body must be an object',
+        code: 'bad-request',
       });
 
       const nonArrayIdsRes = await callWatchContainers(harness.handlers, {
@@ -3723,6 +3756,7 @@ describe('api/container/crud', () => {
       expect(nonArrayIdsRes.status).toHaveBeenCalledWith(400);
       expect(nonArrayIdsRes.json).toHaveBeenCalledWith({
         error: 'containerIds must be an array of non-empty strings',
+        code: 'bad-request',
       });
 
       const emptyIdsRes = await callWatchContainers(harness.handlers, {
@@ -3731,6 +3765,7 @@ describe('api/container/crud', () => {
       expect(emptyIdsRes.status).toHaveBeenCalledWith(400);
       expect(emptyIdsRes.json).toHaveBeenCalledWith({
         error: 'containerIds must not be empty',
+        code: 'bad-request',
       });
 
       const tooManyIdsRes = await callWatchContainers(harness.handlers, {
@@ -3739,6 +3774,7 @@ describe('api/container/crud', () => {
       expect(tooManyIdsRes.status).toHaveBeenCalledWith(400);
       expect(tooManyIdsRes.json).toHaveBeenCalledWith({
         error: 'containerIds must contain at most 200 entries',
+        code: 'bad-request',
       });
 
       const invalidIdRes = await callWatchContainers(harness.handlers, {
@@ -3747,6 +3783,7 @@ describe('api/container/crud', () => {
       expect(invalidIdRes.status).toHaveBeenCalledWith(400);
       expect(invalidIdRes.json).toHaveBeenCalledWith({
         error: 'containerIds must be an array of non-empty strings',
+        code: 'bad-request',
       });
     });
 
@@ -3835,7 +3872,7 @@ describe('api/container/crud', () => {
       });
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('watchContainers returns 500 when targeted watcher provider is missing', async () => {
@@ -3851,6 +3888,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'No provider found for container c1 and provider docker.local',
+        code: 'internal-error',
       });
     });
 
@@ -3860,7 +3898,7 @@ describe('api/container/crud', () => {
       const res = await callWatchContainer(harness.handlers, 'missing');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('watchContainer returns 500 when watcher is not registered', async () => {
@@ -3874,6 +3912,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'No provider found for container c1 and provider docker.local',
+        code: 'internal-error',
       });
     });
 
@@ -3921,7 +3960,7 @@ describe('api/container/crud', () => {
       expect(watcher.getContainers).toHaveBeenCalledTimes(1);
       expect(watcher.watchContainer).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('watchContainer runs watcher when getContainers confirms the target exists', async () => {
@@ -3968,6 +4007,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error when watching container c1',
+        code: 'internal-error',
       });
     });
 

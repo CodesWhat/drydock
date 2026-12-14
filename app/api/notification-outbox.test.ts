@@ -427,6 +427,7 @@ describe('Notification Outbox Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Invalid status query parameter. Must be one of: pending, delivered, dead-letter',
+        code: 'bad-request',
       });
     });
 
@@ -440,6 +441,7 @@ describe('Notification Outbox Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Invalid status query parameter. Must be one of: pending, delivered, dead-letter',
+        code: 'bad-request',
       });
     });
 
@@ -454,6 +456,7 @@ describe('Notification Outbox Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Invalid status query parameter. Must be one of: pending, delivered, dead-letter',
+        code: 'bad-request',
       });
       expect(JSON.stringify(res.body)).not.toContain(invalidStatus);
     });
@@ -469,7 +472,10 @@ describe('Notification Outbox Router', () => {
       handler({ query: {} }, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Internal server error',
+        code: 'internal-error',
+      });
     });
   });
 
@@ -528,6 +534,7 @@ describe('Notification Outbox Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Outbox entry not found or not in dead-letter status',
+        code: 'not-found',
       });
     });
 
@@ -637,7 +644,10 @@ describe('Notification Outbox Router', () => {
       handler({ params: { id: 'entry-1' } }, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Internal server error',
+        code: 'internal-error',
+      });
     });
 
     describe('action and CI rebuild entries', () => {
@@ -813,7 +823,7 @@ describe('Notification Outbox Router', () => {
       expect(mockGetOutboxEntry).toHaveBeenCalledWith('missing');
       expect(mockRemoveOutboxEntry).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Outbox entry not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Outbox entry not found', code: 'not-found' });
     });
 
     test('returns 500 when store throws', () => {
@@ -827,7 +837,10 @@ describe('Notification Outbox Router', () => {
       handler({ params: { id: 'entry-1' } }, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Internal server error',
+        code: 'internal-error',
+      });
     });
   });
 
