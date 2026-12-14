@@ -603,6 +603,7 @@ export const containerReleaseNotesSchema = joi.object({
 const releaseNotesUrlSchema = containerReleaseNotesSchema.extract('url');
 
 function hasSafeReleaseNotesUrl(notes: unknown): boolean {
+  // Stryker disable next-line ConditionalExpression: a non-object (string, number) has no `url`, so skipping the typeof check falls through to the same `url === undefined` return.
   if (!notes || typeof notes !== 'object') {
     return true;
   }
@@ -619,14 +620,17 @@ function hasSafeReleaseNotesUrl(notes: unknown): boolean {
  * than rejects; the notes are re-fetched on the next watch.
  */
 function stripUnsafeReleaseNotes(container: unknown): unknown {
+  // Stryker disable next-line ConditionalExpression: a primitive has no `result` or `currentReleaseNotes`, so nothing is dropped and the guard below returns the same value.
   if (!container || typeof container !== 'object') {
     return container;
   }
   const source = container as Record<string, unknown>;
   const result = source.result as Record<string, unknown> | undefined;
   const dropCurrent = !hasSafeReleaseNotesUrl(source.currentReleaseNotes);
+  // Stryker disable next-line ConditionalExpression: a non-object `result` has no `releaseNotes`, which `hasSafeReleaseNotesUrl` treats as safe.
   const dropUpdate =
     !!result && typeof result === 'object' && !hasSafeReleaseNotesUrl(result.releaseNotes);
+  // Stryker disable next-line ConditionalExpression,BlockStatement: skipping this early return only rebuilds an equal copy of the container, and `validate()` clones it through joi anyway.
   if (!dropCurrent && !dropUpdate) {
     return container;
   }
@@ -894,6 +898,7 @@ const VERSION_LABEL_PATTERN = /^v?\d/;
 function getDigestSemverDiff(container: Container): ContainerUpdateKind['semverDiff'] {
   const localVersion = container.image.softwareVersion;
   const remoteVersion = container.result.softwareVersion;
+  // Stryker disable ConditionalExpression,LogicalOperator: an undefined or non-numeric label ends in 'unknown' either way, because the pattern test fails on `undefined` and `tag.isGreater` rejects a label it cannot read as a version.
   if (
     localVersion === undefined ||
     remoteVersion === undefined ||
@@ -902,6 +907,7 @@ function getDigestSemverDiff(container: Container): ContainerUpdateKind['semverD
   ) {
     return 'unknown';
   }
+  // Stryker restore ConditionalExpression,LogicalOperator
   const localTransformed = transformTag(container.transformTags, localVersion);
   const remoteTransformed = transformTag(container.transformTags, remoteVersion);
   if (!tag.isGreater(remoteTransformed, localTransformed)) {
@@ -919,6 +925,7 @@ function getRawTagUpdate(container: Container): ContainerUpdateKind {
     return updateKind;
   }
 
+  // Stryker disable all: `hasTagOrCreatedUpdate` only feeds a guard that returns the same `updateKind` as the `!hasTagUpdate` guard right after it, so every mutation of it, and of the created-date fallback, changes nothing observable. The two initial values are overwritten before they are read.
   let hasTagOrCreatedUpdate = false;
   let hasTagUpdate = false;
   const localTag = transformTag(container.transformTags, container.image.tag.value);
@@ -936,6 +943,7 @@ function getRawTagUpdate(container: Container): ContainerUpdateKind {
   if (!hasTagOrCreatedUpdate) {
     return updateKind;
   }
+  // Stryker restore all
   if (!hasTagUpdate) {
     // Created-date-only updates are considered updates, but they do not
     // carry a stable remote value to be skipped as a specific version.
@@ -996,6 +1004,7 @@ function getRawUpdateKind(container: Container): ContainerUpdateKind {
     return tagUpdate;
   }
 
+  // Stryker disable ConditionalExpression,LogicalOperator,BlockStatement: `getRawDigestUpdate` repeats this guard and returns an unknown kind when it fails, which equals the unknown `tagUpdate` returned below.
   if (
     container.image.digest?.watch &&
     container.image.digest.value !== undefined &&
@@ -1006,6 +1015,7 @@ function getRawUpdateKind(container: Container): ContainerUpdateKind {
       return digestUpdate;
     }
   }
+  // Stryker restore ConditionalExpression,LogicalOperator,BlockStatement
 
   return tagUpdate;
 }
@@ -1052,6 +1062,7 @@ function isUpdateSuppressed(container: Container, updateKind: ContainerUpdateKin
 
   // The security fast lane lifts exactly these two holds; skip lists below still apply.
   if (container.securityFastLane === undefined) {
+    // Stryker disable next-line ConditionalExpression: an absent `snoozeUntil` parses to an invalid Date, which the NaN check below already rejects.
     if (updatePolicy.snoozeUntil) {
       const snoozeUntilDate = new Date(updatePolicy.snoozeUntil);
       if (!Number.isNaN(snoozeUntilDate.getTime()) && snoozeUntilDate.getTime() > Date.now()) {
@@ -1134,6 +1145,7 @@ function getRawUpdateMaturityLevel(
  */
 function getLinkVariables(container: Container, originalTagValue: string): Record<string, string> {
   let transformedTagValue = originalTagValue;
+  // Stryker disable ConditionalExpression,BlockStatement: `transformTag` returns the original for an absent formula, and the throwing assignment never ran, so the catch restores a value that is already there.
   if (container.transformTags) {
     try {
       transformedTagValue = transformTag(container.transformTags, originalTagValue);
@@ -1141,6 +1153,7 @@ function getLinkVariables(container: Container, originalTagValue: string): Recor
       transformedTagValue = originalTagValue;
     }
   }
+  // Stryker restore ConditionalExpression,BlockStatement
 
   const vars: Record<string, string> = {};
   vars.raw = originalTagValue; // deprecated, kept for backward compatibility
@@ -1463,6 +1476,7 @@ export function normalizeHealthFailingStreak(value: unknown): number | undefined
  * @returns {*}
  */
 export function validate(container: unknown): Container {
+  // Stryker disable next-line ConditionalExpression: reading `.health` off a primitive is undefined, the same as the guarded branch.
   const rawHealth =
     container && typeof container === 'object'
       ? (container as { health?: unknown }).health
@@ -1479,6 +1493,7 @@ export function validate(container: unknown): Container {
   const containerValidated = validation.value as Container;
 
   // Backward compatibility: old experimental branches persisted lookupUrl.
+  // Stryker disable OptionalChaining: the schema requires both `image` and `image.registry`, so validation has already thrown if either were missing.
   if (
     containerValidated.image?.registry?.lookupImage === undefined &&
     containerValidated.image?.registry?.lookupUrl !== undefined
@@ -1486,6 +1501,7 @@ export function validate(container: unknown): Container {
     containerValidated.image.registry.lookupImage = containerValidated.image.registry.lookupUrl;
   }
   delete containerValidated.image?.registry?.lookupUrl;
+  // Stryker restore OptionalChaining
 
   // Always derived from the canonical fields (agent, watcher, name, compose
   // labels) — recompute on every validate() so renames or label edits flow

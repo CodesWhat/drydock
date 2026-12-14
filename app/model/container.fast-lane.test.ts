@@ -148,6 +148,11 @@ describe('validate: security fast lane', () => {
     expect(container.validate(stale).securityFastLane).toBeUndefined();
   });
 
+  test('is not set when scans qualify but the candidate is not a pending update', () => {
+    const validated = container.validate(build({ result: { tag: '1.0.0', digest: NEW } }));
+    expect(validated.securityFastLane).toBeUndefined();
+  });
+
   test('a stored scan keeps its provenance through validate', () => {
     const validated = container.validate(build(held));
     expect(validated.security?.scan?.provenance).toEqual([PROVENANCE]);
