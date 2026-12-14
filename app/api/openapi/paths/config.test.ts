@@ -251,9 +251,14 @@ describe('configPaths', () => {
             {
               type: 'object',
               properties: {
+                code: {
+                  type: 'string',
+                  enum: ['bad-request'],
+                  description: 'Machine-readable error code.',
+                },
                 errors: { type: 'array', items: { ...configurationValidationErrorSchema } },
               },
-              required: ['errors'],
+              required: ['code', 'errors'],
               additionalProperties: false,
             },
           ),

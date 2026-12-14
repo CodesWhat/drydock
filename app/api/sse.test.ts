@@ -1758,6 +1758,7 @@ describe('SSE Router', () => {
         status: 'rejected',
         operationId: 'op-ack-invalid',
         reason: 'invalid-or-expired-client-token',
+        code: 'forbidden',
       });
       expect(sseRouter._pendingSelfUpdateAcks.has('op-ack-invalid')).toBe(true);
 
@@ -1827,6 +1828,7 @@ describe('SSE Router', () => {
         status: 'rejected',
         operationId: 'op-timing-safe',
         reason: 'client-not-bound-to-operation',
+        code: 'forbidden',
       });
       expect(mockTimingSafeEqual).toHaveBeenCalled();
     });
@@ -1910,6 +1912,7 @@ describe('SSE Router', () => {
         status: 'rejected',
         operationId: 'op-unknown-client',
         reason: 'invalid-or-expired-client-token',
+        code: 'forbidden',
       });
       expect(sseRouter._pendingSelfUpdateAcks.has('op-unknown-client')).toBe(true);
     });
@@ -1942,6 +1945,7 @@ describe('SSE Router', () => {
         status: 'rejected',
         operationId: 'op-constant-time',
         reason: 'invalid-or-expired-client-token',
+        code: 'forbidden',
       });
     });
   });

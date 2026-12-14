@@ -244,7 +244,7 @@ describe('Prometheus Router', () => {
 
       expect(next).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized', code: 'unauthorized' });
     });
 
     test('should return 401 when authorization header is missing', () => {
@@ -257,7 +257,7 @@ describe('Prometheus Router', () => {
 
       expect(next).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized', code: 'unauthorized' });
     });
 
     test('should accept lowercase "bearer" scheme (RFC 7235)', () => {
@@ -282,7 +282,7 @@ describe('Prometheus Router', () => {
 
       expect(next).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized', code: 'unauthorized' });
     });
 
     test('should reject a header whose first seven characters are not the bearer scheme', () => {
@@ -308,7 +308,7 @@ describe('Prometheus Router', () => {
 
       expect(next).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Unauthorized', code: 'unauthorized' });
     });
 
     test('should fall back to the authenticator chain when no metrics configuration exists', () => {
@@ -374,7 +374,7 @@ describe('Prometheus Router', () => {
       expect(initialRes.status).not.toHaveBeenCalled();
       expect(rotatedNext).not.toHaveBeenCalled();
       expect(rotatedRes.status).toHaveBeenCalledWith(401);
-      expect(rotatedRes.json).toHaveBeenCalledWith({ error: 'Unauthorized' });
+      expect(rotatedRes.json).toHaveBeenCalledWith({ error: 'Unauthorized', code: 'unauthorized' });
     });
 
     describe('coexistence with API key authentication', () => {

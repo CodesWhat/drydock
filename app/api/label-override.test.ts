@@ -468,6 +468,7 @@ describe('PATCH /containers/:id/label-overrides', () => {
     const result = await patch('1', { revision: 0, changes: [set('displayName', 'Other')] });
 
     expect(result.status).toBe(409);
+    expect(result.json.code).toBe('stale-revision');
     expectContract(CONTAINER_PATH, 'patch', 409, result.json);
     expect(result.json.snapshot.fields.displayName.override.value).toBe('TV');
     expect(storeContainer.getContainer('1')?.displayName).toBe('TV');
@@ -507,6 +508,7 @@ describe('PATCH /containers/:id/label-overrides', () => {
     storeContainer.insertContainer(watched('1'));
     const result = await patch('1', body);
     expect(result.status).toBe(400);
+    expect(result.json.code).toBe('bad-request');
     expect(result.json.errors).toEqual(errors);
     expectContract(CONTAINER_PATH, 'patch', 400, result.json);
     expect(labelOverrideStore.getLabelOverrides()).toEqual([]);
@@ -520,6 +522,7 @@ describe('PATCH /containers/:id/label-overrides', () => {
     const result = await patch('1', { revision: 0, changes: [set('displayName', 'x')] });
     expect(result.status).toBe(409);
     expect(result.json.readOnlyReason).toBe('rollback-container');
+    expect(result.json.code).toBe('conflict');
     expectContract(CONTAINER_PATH, 'patch', 409, result.json);
   });
 
@@ -799,6 +802,7 @@ describe('PATCH /containers/:id/label-overrides', () => {
 
       expect(result.status).toBe(422);
       expect(result.json.cycle).toEqual(['api', 'web']);
+      expect(result.json.code).toBe('unprocessable');
       expectContract(CONTAINER_PATH, 'patch', 422, result.json);
       expect(labelOverrideStore.getLabelOverrides()).toEqual([]);
     });
@@ -906,6 +910,7 @@ describe('DELETE /containers/:id/label-overrides', () => {
 
     const stale = await reset('1', 7);
     expect(stale.status).toBe(409);
+    expect(stale.json.code).toBe('stale-revision');
     expectContract(CONTAINER_PATH, 'delete', 409, stale.json);
     expect(storeContainer.getContainer('1')?.displayName).toBe('TV');
 
@@ -949,6 +954,7 @@ describe('DELETE /containers/:id/label-overrides', () => {
     const stale = await reset('1', 1, undefined, staleId);
 
     expect(stale.status).toBe(409);
+    expect(stale.json.code).toBe('stale-revision');
     expectContract(CONTAINER_PATH, 'delete', 409, stale.json);
     expect(stale.json.snapshot.overrideId).toBe(fresh.id);
     expect(storeContainer.getContainer('1')?.displayName).toBe('Second');
@@ -1116,6 +1122,7 @@ describe('DELETE /label-overrides/:overrideId', () => {
     expect((await rowDelete('nope', 1)).status).toBe(404);
     const stale = await rowDelete(overrideId, 9);
     expect(stale.status).toBe(409);
+    expect(stale.json.code).toBe('stale-revision');
     expectContract(ROW_PATH, 'delete', 409, stale.json);
     expect(stale.json.current.revision).toBe(1);
     const readKey = { kind: 'api-key', username: 'k', keyId: 'k1', scopes: ['read'] } as const;

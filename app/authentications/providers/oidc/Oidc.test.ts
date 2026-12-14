@@ -142,13 +142,13 @@ function mockSuccessfulGrant(mock: any) {
 /** Assert a 401 JSON error response */
 function expect401Json(res: any, error = 'Authentication failed') {
   expect(res.status).toHaveBeenCalledWith(401);
-  expect(res.json).toHaveBeenCalledWith({ error });
+  expect(res.json).toHaveBeenCalledWith({ error, code: 'unauthorized' });
 }
 
 /** Assert a 401 JSON error response with specific message */
 function expect401JsonMessage(res: any, message: string) {
   expect(res.status).toHaveBeenCalledWith(401);
-  expect(res.json).toHaveBeenCalledWith({ error: message });
+  expect(res.json).toHaveBeenCalledWith({ error: message, code: 'unauthorized' });
 }
 
 function expectDefaultRedirectPayload(res: any) {
@@ -685,7 +685,10 @@ test('OIDC remember route rejects malformed preferences before creating a sessio
       body: JSON.stringify({ remember: 'true' }),
     });
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: 'remember must be a boolean' });
+    await expect(response.json()).resolves.toEqual({
+      error: 'remember must be a boolean',
+      code: 'bad-request',
+    });
     expect(response.headers.get('set-cookie')).toBeNull();
   } finally {
     await new Promise((resolve, reject) => {
@@ -1052,7 +1055,10 @@ test('redirect should redact malformed authorization urls in logs', async () => 
   expect(oidc.log.debug).toHaveBeenCalledWith(expect.stringContaining('[unparseable URL]'));
   expect(oidc.log.warn).toHaveBeenCalledWith(expect.stringContaining('[unparseable URL]'));
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('redirect should reject unexpected authorization redirect host', async () => {
@@ -1065,7 +1071,10 @@ test('redirect should reject unexpected authorization redirect host', async () =
   await oidc.redirect(req, res);
 
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('redirect should reject non-http authorization redirect urls', async () => {
@@ -1076,7 +1085,10 @@ test('redirect should reject non-http authorization redirect urls', async () => 
   await oidc.redirect(req, res);
 
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('redirect should reject authorization redirects when authorization endpoint metadata is missing', async () => {
@@ -1095,7 +1107,10 @@ test('redirect should reject authorization redirects when authorization endpoint
   await oidc.redirect(req, res);
 
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('callback should fail with explicit message when callback state is missing', async () => {
@@ -1758,7 +1773,10 @@ test.each([
   await oidc.redirect(req, res);
 
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('redirect should respond with 500 when session save throws non-Error', async () => {
@@ -1774,7 +1792,10 @@ test('redirect should respond with 500 when session save throws non-Error', asyn
   await oidc.redirect(req, res);
 
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
   expect(oidc.log.warn).toHaveBeenCalledWith(
     expect.stringContaining('Unable to initialize OIDC session (unknown error)'),
   );
@@ -2154,7 +2175,10 @@ test('redirect should return 500 when session regenerate also fails after reload
 
   expect(regenerate).toHaveBeenCalledTimes(1);
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('redirect should skip session lock when sessionID is empty', async () => {
@@ -3087,6 +3111,7 @@ test('validateCallbackData should use exact error response when oidc checks are 
 
   expect(res.json).toHaveBeenCalledWith({
     error: 'OIDC session is missing or expired. Please retry authentication.',
+    code: 'unauthorized',
   });
 });
 
@@ -3111,6 +3136,7 @@ test('validateCallbackData should use exact error response when state is missing
 
   expect(res.json).toHaveBeenCalledWith({
     error: 'OIDC callback is missing state. Please retry authentication.',
+    code: 'unauthorized',
   });
 });
 
@@ -3135,6 +3161,7 @@ test('validateCallbackData should use exact error response when state not found'
 
   expect(res.json).toHaveBeenCalledWith({
     error: 'OIDC session state mismatch or expired. Please retry authentication.',
+    code: 'unauthorized',
   });
 });
 
@@ -3655,7 +3682,10 @@ test('redirect should warn and return 500 when req.session is null', async () =>
     'Unable to initialize OIDC checks because no session is available',
   );
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('redirect should use session lock when sessionID is a non-empty string', async () => {
@@ -4371,7 +4401,7 @@ describe('callback access policy', () => {
 
   function expectDenied({ res, session }: any) {
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Access denied' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'Access denied', code: 'forbidden' });
     expect(res.redirect).not.toHaveBeenCalled();
     expect(session.regenerate).not.toHaveBeenCalled();
     expect(session.passport).toBeUndefined();
@@ -4888,9 +4918,13 @@ describe('survivor killers: redaction, state checks, locks and config', () => {
       return { result, res };
     }
 
-    const MISSING_STATE = { error: 'OIDC callback is missing state. Please retry authentication.' };
+    const MISSING_STATE = {
+      error: 'OIDC callback is missing state. Please retry authentication.',
+      code: 'unauthorized',
+    };
     const MISMATCH = {
       error: 'OIDC session state mismatch or expired. Please retry authentication.',
+      code: 'unauthorized',
     };
 
     test('rejects a state with an invalid prefix as malformed', () => {

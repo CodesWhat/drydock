@@ -224,6 +224,7 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
 
       expect(response.status).toBe(400);
       expect(response.body).toStrictEqual({
+        code: 'bad-request',
         errors: [
           {
             path: 'document',
@@ -249,6 +250,7 @@ describe('PUT /api/v1/config/:section, from the URL to the file', () => {
 
     expect(response.status).toBe(400);
     expect(response.body).toStrictEqual({
+      code: 'bad-request',
       errors: [
         {
           path: 'document',

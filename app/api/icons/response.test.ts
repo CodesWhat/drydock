@@ -108,6 +108,7 @@ describe('icons/response', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'Icon simple/missing was not found',
       fallbackIcon: 'fab fa-docker',
+      code: 'not-found',
     });
   });
 
@@ -130,6 +131,7 @@ describe('icons/response', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'Icon selfhst/missing was not found',
       fallbackIcon: 'fab fa-docker',
+      code: 'not-found',
     });
   });
 });

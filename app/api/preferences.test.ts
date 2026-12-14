@@ -169,6 +169,7 @@ describe('preferences router', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'PREFERENCES_REVISION_STALE',
       currentRevision: 5,
+      code: 'stale-revision',
     });
     expect(broadcast).not.toHaveBeenCalled();
   });
@@ -204,6 +205,7 @@ describe('preferences router', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'PREFERENCES_API_VERSION_MISMATCH',
       supportedApiVersion: 1,
+      code: 'conflict',
     });
     expect(replaceStored).not.toHaveBeenCalled();
     expect(broadcast).not.toHaveBeenCalled();

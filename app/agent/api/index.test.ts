@@ -417,6 +417,7 @@ describe('Agent API index', () => {
       expect(res.json).toHaveBeenCalledWith({
         status: 'unhealthy',
         reason: 'no watchers registered',
+        code: 'service-unavailable',
       });
     });
 

@@ -249,6 +249,7 @@ describe('sse-self-update-ack-protocol', () => {
       status: 'rejected',
       operationId: 'op-2',
       reason: 'client-token-mismatch',
+      code: 'forbidden',
     });
 
     protocol.clearPendingSelfUpdateAcks();
@@ -289,6 +290,7 @@ describe('sse-self-update-ack-protocol', () => {
       status: 'rejected',
       operationId: 'op-unbound-client',
       reason: 'client-not-bound-to-operation',
+      code: 'forbidden',
     });
   });
 
