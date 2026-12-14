@@ -2,6 +2,7 @@ import { asNonEmptyString, asRecord } from './shared.js';
 import type { RegistryWebhookReference } from './types.js';
 
 const REGISTRY_HOST_PATTERN = /^[a-z0-9.-]+(?::\d{1,5})?$/i;
+const WHITESPACE_OR_CONTROL_PATTERN = /[\s\p{Cc}]/u;
 
 function getEnvelopeEvents(payload: unknown): Record<string, unknown>[] | undefined {
   const events = asRecord(payload)?.events;
@@ -69,7 +70,8 @@ export function parseDistributionWebhookPayload(payload: unknown): RegistryWebho
     }
     const target = asRecord(event.target);
     const repository = asNonEmptyString(target?.repository);
-    if (!target || !repository) {
+    // A repository name never holds whitespace or control characters; one that does is not an image.
+    if (!target || !repository || WHITESPACE_OR_CONTROL_PATTERN.test(repository)) {
       continue;
     }
     if (!isManifestMediaType(asNonEmptyString(target.mediaType))) {
