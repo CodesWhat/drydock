@@ -3,6 +3,11 @@ export interface RegistryWebhookReference {
   /** Empty for a manifest pushed by digest only. */
   tag: string;
   digest?: string;
+  /**
+   * The event named no registry host, so `image` is a bare repository path
+   * and its first segment is never a host, even when it looks like one.
+   */
+  hostless?: true;
 }
 
 export interface RegistryWebhookParseResult {

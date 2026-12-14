@@ -63,7 +63,7 @@ const envelopeLike = fc.record(
 );
 
 function expectCleanDistributionReferences(
-  references: { image: string; tag: string; digest?: string }[],
+  references: { image: string; tag: string; digest?: string; hostless?: true }[],
 ) {
   for (const reference of references) {
     expect(typeof reference.image).toBe('string');
@@ -181,6 +181,7 @@ describe('distribution webhook parser fuzz tests', () => {
           image: host ? `${host}/${repository}` : repository,
           tag: tag ?? '',
           ...(digest ? { digest } : {}),
+          ...(host ? {} : { hostless: true }),
         },
       ]);
     },
@@ -223,7 +224,9 @@ describe('distribution webhook parser fuzz tests', () => {
     const hostile = JSON.parse(
       '{"__proto__":{"polluted":true},"events":[{"action":"push","__proto__":{"polluted":true},"target":{"repository":"a/b","tag":"t","__proto__":{"polluted":true}}}]}',
     );
-    expect(parseDistributionWebhookPayload(hostile)).toEqual([{ image: 'a/b', tag: 't' }]);
+    expect(parseDistributionWebhookPayload(hostile)).toEqual([
+      { image: 'a/b', tag: 't', hostless: true },
+    ]);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 });

@@ -88,7 +88,12 @@ export function parseDistributionWebhookPayload(payload: unknown): RegistryWebho
       continue;
     }
     seen.add(key);
-    references.push({ image, tag, ...(digest ? { digest } : {}) });
+    references.push({
+      image,
+      tag,
+      ...(digest ? { digest } : {}),
+      ...(host ? {} : { hostless: true as const }),
+    });
   }
 
   return references;
