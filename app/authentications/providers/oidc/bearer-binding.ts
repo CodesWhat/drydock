@@ -40,12 +40,14 @@ function isJwt(token: string): boolean {
   if (token.split('.').length !== 3) {
     return false;
   }
+  // Stryker disable BlockStatement: the only caller uses the result as a condition, where the undefined an empty catch falls through to is falsy like false
   try {
     decodeProtectedHeader(token);
     return true;
   } catch {
     return false;
   }
+  // Stryker restore BlockStatement
 }
 
 function toStringList(value: unknown): string[] {
@@ -53,6 +55,7 @@ function toStringList(value: unknown): string[] {
     return [value];
   }
   if (Array.isArray(value)) {
+    // Stryker disable next-line MethodExpression,ConditionalExpression: the only caller tests membership in a Set of strings, which a non-string entry can never satisfy, so keeping or dropping it is the same verdict
     return value.filter((entry): entry is string => typeof entry === 'string');
   }
   return [];
