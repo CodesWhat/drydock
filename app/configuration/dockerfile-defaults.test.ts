@@ -61,9 +61,9 @@ describe('Dockerfile release defaults', () => {
     const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
     const healthchecks = dockerfile.match(/^HEALTHCHECK .*$/gmu) ?? [];
 
-    expect(healthchecks).toEqual([
-      'HEALTHCHECK --interval=30s --timeout=5s CMD ["/bin/healthcheck"]',
-    ]);
+    // One in the shared base stage (default image) and one in the shell-less hardened target.
+    const execForm = 'HEALTHCHECK --interval=30s --timeout=5s CMD ["/bin/healthcheck"]';
+    expect(healthchecks).toEqual([execForm, execForm]);
   });
 
   test('release image bundles neither Trivy nor cosign', () => {
