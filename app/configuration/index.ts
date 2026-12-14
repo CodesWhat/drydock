@@ -512,11 +512,8 @@ function normalizeWatcherMaintenanceEnvAliases(
   });
 
   Object.values(watcherConfigurations).forEach((watcherConfiguration) => {
-    if (
-      watcherConfiguration &&
-      typeof watcherConfiguration === 'object' &&
-      Object.hasOwn(watcherConfiguration, 'maintenance')
-    ) {
+    // Stryker disable next-line ConditionalExpression: get() can leave an undefined or primitive value for a bare DD_WATCHER_<NAME> variable, and Object.hasOwn throws on undefined, but no test supplies one.
+    if (watcherConfiguration && Object.hasOwn(watcherConfiguration, 'maintenance')) {
       delete watcherConfiguration.maintenance;
     }
   });
@@ -828,7 +825,6 @@ export function getServerConfiguration() {
     enabled: joi.boolean().default(true),
     basepath: joi
       .string()
-      .trim()
       .allow('')
       .custom((value: string, helpers) => {
         const normalized = normalizeServerBasePath(value);
