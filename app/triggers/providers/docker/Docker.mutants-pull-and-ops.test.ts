@@ -293,6 +293,32 @@ describe('pruneImages', () => {
     expect(removeSpy).toHaveBeenCalledTimes(1);
   });
 
+  test('treats a 409 from an image still used by another container as a skip (WUD 25cf990d)', async () => {
+    const inUse = Object.assign(
+      new Error('conflict: unable to delete abc (must be forced) - image is being used'),
+      { statusCode: 409 },
+    );
+    const removeSpy = vi.fn().mockRejectedValueOnce(inUse).mockResolvedValue(undefined);
+    const dockerApi = createPruneDockerApi(
+      [
+        { Id: 'shared', RepoTags: ['ecr.example.com/repo:0.8.0'] },
+        { Id: 'old', RepoTags: ['ecr.example.com/repo:0.9.0'] },
+      ],
+      removeSpy,
+    );
+    const logContainer = logs();
+    await expect(
+      docker.pruneImages(
+        dockerApi,
+        createEchoNormalizeRegistry(),
+        createPruneContainer(),
+        logContainer,
+      ),
+    ).resolves.toBeUndefined();
+    expect(removeSpy).toHaveBeenCalledTimes(2);
+    expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('image is being used'));
+  });
+
   test('keeps the tag a digest update is currently running', async () => {
     const dockerApi = createPruneDockerApi([
       { Id: 'running', RepoTags: ['ecr.example.com/repo:stable'] },
