@@ -16,6 +16,7 @@ interface EcrRegistryConfiguration extends BaseRegistryConfiguration {
   accesskeyid?: string;
   secretaccesskey?: string;
   region?: string;
+  accountid?: string;
 }
 
 interface EcrAuthTokenCacheEntry {
@@ -39,6 +40,10 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
 
   private privateEcrAuthTokenFetch?: EcrAuthTokenFetchEntry;
 
+  // Registry host AWS reported (proxyEndpoint) the last time this component authenticated.
+  // Advisory only: it is not an instance pin.
+  private learnedInstanceHost?: string;
+
   getConfigurationSchema() {
     return this.joi.alternatives([
       this.joi.string().allow(''),
@@ -46,8 +51,37 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
         accesskeyid: this.joi.string().required(),
         secretaccesskey: this.joi.string().required(),
         region: this.joi.string().required(),
+        accountid: this.joi.string().pattern(/^\d{12}$/),
       }),
     ]);
+  }
+
+  /**
+   * The private registry host this component is bound to, built from the
+   * configured `accountid` and `region`. Only an explicit account pins it: the
+   * account AWS reports at authorization is the caller's own, while containers
+   * may legitimately pull cross-account.
+   * @returns {string|undefined}
+   */
+  getInstanceHost(): string | undefined {
+    const { accountid, region } = this.configuration;
+    if (!accountid || !region) {
+      return undefined;
+    }
+    const regionCode = region.toLowerCase();
+    const suffix = regionCode.startsWith('cn-') ? 'amazonaws.com.cn' : 'amazonaws.com';
+    const configuredHost = `${accountid}.dkr.ecr.${regionCode}.${suffix}`;
+    return PRIVATE_ECR_ORIGIN_HOST_PATTERN.test(configuredHost) ? configuredHost : undefined;
+  }
+
+  /**
+   * The registry host AWS reported as the proxyEndpoint of the last successful
+   * authorization. It never scopes anything; it only lets the webhook origin
+   * warning suggest the exact `accountid` to pin.
+   * @returns {string|undefined}
+   */
+  getLearnedInstanceHost(): string | undefined {
+    return this.learnedInstanceHost;
   }
 
   /**
@@ -143,7 +177,13 @@ class Ecr extends BaseRegistry<EcrRegistryConfiguration> {
     });
     const command = new GetAuthorizationTokenCommand({});
     const authorizationToken = await ecr.send(command);
-    const token = authorizationToken.authorizationData[0].authorizationToken;
+    const { authorizationToken: token, proxyEndpoint } = authorizationToken.authorizationData[0];
+    if (
+      cacheKey === this.getPrivateEcrAuthTokenCacheKey() &&
+      this.isApprovedPrivateEcrRequestUrl(proxyEndpoint)
+    ) {
+      this.learnedInstanceHost = new URL(String(proxyEndpoint)).hostname.toLowerCase();
+    }
     if (
       typeof token === 'string' &&
       token.trim().length > 0 &&

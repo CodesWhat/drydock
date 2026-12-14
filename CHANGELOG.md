@@ -47,6 +47,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 - The container list and detail now show "Base image update, rebuild needed" for a locally built image whose base image has an update, since pulling can't apply it.
 - The ntfy trigger takes four optional fields: `MARKDOWN`, `TAGS` (comma-separated), and templated `ICON` and `CLICK` URLs. A rendered URL that isn't http(s) is left out with a warning and the notification still sends.
 - Digest updates on a floating tag now carry a semver diff (`patch`, `minor`, `major`) when the running and new image both set `org.opencontainers.image.version`. The diff shows in templates, the API and approvals. Notification thresholds treat these updates as before.
+### Security
+
+- ACR and ECR webhooks can be scoped to one registry instance. Set `DD_REGISTRY_ACR_{REGISTRY_NAME}_LOGINSERVER` or `DD_REGISTRY_ECR_{REGISTRY_NAME}_ACCOUNTID`. Without one, webhooks keep covering every host of the provider and a warning names the option, with the exact ECR account once the component has authorized.
 
 ## [1.9.0-rc.13] - 2026-12-14
 

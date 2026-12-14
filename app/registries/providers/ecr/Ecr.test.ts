@@ -1124,3 +1124,150 @@ describe('authenticate public ECR gallery under a private ECR configuration', ()
     expect(ecrPrivate.fetchPrivateEcrAuthToken).not.toHaveBeenCalled();
   });
 });
+
+describe('ECR instance host', () => {
+  const credentials = {
+    accesskeyid: 'accesskeyid',
+    secretaccesskey: 'secretaccesskey',
+    region: 'eu-west-1',
+  };
+  const ACCOUNT_HOST = '123456789012.dkr.ecr.eu-west-1.amazonaws.com';
+
+  function ecrWith(configuration: Record<string, unknown>) {
+    const instance = new Ecr();
+    instance.configuration = configuration as never;
+    return instance;
+  }
+
+  function respondWithProxyEndpoint(proxyEndpoint: unknown) {
+    mockFetchEcrAuthorizationToken.mockResolvedValue({
+      authorizationData: [{ authorizationToken: 'QVdTOnh4eHg=', proxyEndpoint }],
+    });
+  }
+
+  test('validateConfiguration accepts an optional 12 digit accountid', () => {
+    expect(ecr.validateConfiguration({ ...credentials, accountid: '123456789012' })).toStrictEqual({
+      ...credentials,
+      accountid: '123456789012',
+    });
+  });
+
+  test.each(['12345', 'abcdefghijkl', '1234567890123', ''])(
+    'validateConfiguration rejects the accountid %j',
+    (accountid) => {
+      expect(() => ecr.validateConfiguration({ ...credentials, accountid })).toThrow(/accountid/);
+    },
+  );
+
+  test('is unpinned without an accountid, before and after an authorization', async () => {
+    expect(ecrWith(credentials).getInstanceHost()).toBeUndefined();
+    expect(ecrWith({}).getInstanceHost()).toBeUndefined();
+    expect(new Ecr().getInstanceHost()).toBeUndefined();
+    const instance = ecrWith(credentials);
+    respondWithProxyEndpoint(`https://${ACCOUNT_HOST}`);
+    await instance.fetchPrivateEcrAuthToken();
+    expect(instance.getInstanceHost()).toBeUndefined();
+  });
+
+  test('has learned nothing before the first authorization', () => {
+    expect(ecrWith(credentials).getLearnedInstanceHost()).toBeUndefined();
+  });
+
+  test('records the proxyEndpoint of the first successful authorization as advisory only', async () => {
+    const instance = ecrWith(credentials);
+    respondWithProxyEndpoint(`https://${ACCOUNT_HOST}`);
+    await instance.fetchPrivateEcrAuthToken();
+    expect(instance.getLearnedInstanceHost()).toBe(ACCOUNT_HOST);
+    expect(instance.getInstanceHost()).toBeUndefined();
+  });
+
+  test('keeps the learned host while the cached authorization is reused', async () => {
+    const instance = ecrWith(credentials);
+    respondWithProxyEndpoint(`https://${ACCOUNT_HOST}`);
+    await instance.fetchPrivateEcrAuthToken();
+    await instance.fetchPrivateEcrAuthToken();
+    expect(mockFetchEcrAuthorizationToken).toHaveBeenCalledTimes(1);
+    expect(instance.getLearnedInstanceHost()).toBe(ACCOUNT_HOST);
+  });
+
+  test('a China region proxyEndpoint is recorded', async () => {
+    const instance = ecrWith({ ...credentials, region: 'cn-north-1' });
+    respondWithProxyEndpoint('https://123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn');
+    await instance.fetchPrivateEcrAuthToken();
+    expect(instance.getLearnedInstanceHost()).toBe(
+      '123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn',
+    );
+  });
+
+  test.each([
+    ['missing', undefined],
+    ['not a string', 42],
+    ['not a url', 'not a url'],
+    ['plain http', `http://${ACCOUNT_HOST}`],
+    ['on a port', `https://${ACCOUNT_HOST}:8443`],
+    ['carrying userinfo', `https://user:pw@${ACCOUNT_HOST}`],
+    ['another region', 'https://123456789012.dkr.ecr.us-east-1.amazonaws.com'],
+    ['not an ECR host', 'https://123456789012.dkr.ecr.eu-west-1.amazonaws.com.attacker.example'],
+  ])('a proxyEndpoint that is %s is not recorded', async (_label, proxyEndpoint) => {
+    const instance = ecrWith(credentials);
+    respondWithProxyEndpoint(proxyEndpoint);
+    await expect(instance.fetchPrivateEcrAuthToken()).resolves.toBe('QVdTOnh4eHg=');
+    expect(instance.getLearnedInstanceHost()).toBeUndefined();
+  });
+
+  test('a proxyEndpoint from a superseded credential set is not recorded', async () => {
+    const instance = ecrWith(credentials);
+    let resolveFirst: ((value: unknown) => void) | undefined;
+    mockFetchEcrAuthorizationToken.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFirst = resolve;
+      }),
+    );
+    const pending = instance.fetchPrivateEcrAuthToken();
+    instance.configuration = { ...credentials, accesskeyid: 'rotated' } as never;
+    resolveFirst?.({
+      authorizationData: [
+        { authorizationToken: 'QVdTOnh4eHg=', proxyEndpoint: `https://${ACCOUNT_HOST}` },
+      ],
+    });
+    await pending;
+    expect(instance.getLearnedInstanceHost()).toBeUndefined();
+  });
+
+  test('an explicit accountid pins the instance before any authorization', () => {
+    expect(ecrWith({ ...credentials, accountid: '123456789012' }).getInstanceHost()).toBe(
+      ACCOUNT_HOST,
+    );
+    expect(
+      ecrWith({
+        ...credentials,
+        accountid: '123456789012',
+        region: 'CN-north-1',
+      }).getInstanceHost(),
+    ).toBe('123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn');
+  });
+
+  test('an explicit accountid is the pin even when the authorization reports another account', async () => {
+    const instance = ecrWith({ ...credentials, accountid: '210987654321' });
+    respondWithProxyEndpoint(`https://${ACCOUNT_HOST}`);
+    await instance.fetchPrivateEcrAuthToken();
+    expect(instance.getInstanceHost()).toBe('210987654321.dkr.ecr.eu-west-1.amazonaws.com');
+    expect(instance.getLearnedInstanceHost()).toBe(ACCOUNT_HOST);
+  });
+
+  test('an accountid with a region that cannot form an ECR host pins nothing', () => {
+    const instance = ecrWith({ ...credentials, accountid: '123456789012', region: 'bad region' });
+    expect(instance.getInstanceHost()).toBeUndefined();
+  });
+
+  test('an accountid without a region pins nothing', () => {
+    expect(ecrWith({ accountid: '123456789012' }).getInstanceHost()).toBeUndefined();
+  });
+
+  test('match keeps accepting the whole ECR host family once the instance is known', () => {
+    const instance = ecrWith({ ...credentials, accountid: '123456789012' });
+    expect(
+      instance.match({ registry: { url: 'https://210987654321.dkr.ecr.eu-west-1.amazonaws.com' } }),
+    ).toBe(true);
+  });
+});
