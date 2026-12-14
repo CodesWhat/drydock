@@ -110,6 +110,8 @@ A health check that forces a rollback now sends a notification through your noti
 
 The default title is `Rolled back <name> to <version>` and the body says which version the update moved to and which one is running again. If the rollback itself fails and the container may still run the new version, you get `Rollback failed for <name>` with the reason instead. A manual rollback doesn't notify, since you started it.
 
+If the Docker API is down when the health gate fails, Drydock defers the restore and the first message says the rollback failed. Once the scheduled reconciliation puts the previous container back, you get a second `Rolled back <name> to <version>` message, or `Rollback failed for <name>` if it can't. The `update-failed` message for a health gate failure ends with the same outcome, such as `(rolled back to the previous version)`.
+
 The `container-rolled-back` rule is on by default and sends to every notification trigger. Assign triggers to it to narrow that, or disable it to silence these messages. Command and update actions never run for it. For example, a Slack trigger receives rollback messages with no extra setup:
 
 ```bash

@@ -13,6 +13,7 @@ import { getErrorMessage } from '../../../util/error.js';
 import { getCreatedContainerCandidate } from './created-container-candidate.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
 import { buildRollbackCascadeGuardError } from './rollback-cascade-guard.js';
+import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import type { PostPullHookOptions } from './UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from './update-runtime-context.js';
 
@@ -358,6 +359,7 @@ const REQUIRED_CONTAINER_UPDATE_EXECUTOR_DEPENDENCY_KEYS = [
 ] as const;
 
 const DEFERRED_RECONCILIATION_DELAY_MS = 10_000;
+const HEALTH_GATE_ROLLBACK_REASON = 'health_gate_failed';
 
 function isConnectionError(error: unknown): boolean {
   const message = getErrorMessage(error).toLowerCase();
@@ -611,6 +613,14 @@ class ContainerUpdateExecutor {
     }
 
     const recovered = !recoveryError;
+    this.announceDeferredHealthGateRestore(
+      pending,
+      container,
+      recovered ? 'rolled-back' : 'failed',
+      recovered
+        ? 'the previous container was restored after the Docker API came back'
+        : `the deferred restore of the previous container failed: ${getErrorMessage(recoveryError)}`,
+    );
     if (recovered) {
       updateOperationStore.markOperationTerminal(pending.id, {
         status: 'rolled-back',
@@ -638,6 +648,33 @@ class ContainerUpdateExecutor {
         : `Failed to recover interrupted update: ${getErrorMessage(recoveryError)}`,
       fromVersion: pending.fromVersion,
       toVersion: pending.toVersion,
+    });
+  }
+
+  /**
+   * A health-gate rollback deferred because the Docker API was down was
+   * announced as failed when it was deferred. When the scheduled reconciliation
+   * (or startup recovery) settles it, say how it ended. Any other operation
+   * already told its own story and stays quiet.
+   */
+  private announceDeferredHealthGateRestore(
+    pending: PendingContainerUpdateOperation,
+    container: ContainerForUpdate,
+    outcome: 'rolled-back' | 'failed',
+    detail: string,
+  ): void {
+    if (
+      pending.phase !== 'rollback-deferred' ||
+      pending.rollbackReason !== HEALTH_GATE_ROLLBACK_REASON
+    ) {
+      return;
+    }
+    announceRollbackOutcome(outcome, {
+      container: container as unknown as RollbackEventContainer,
+      trigger: 'health-gate',
+      restoredVersion: pending.fromVersion ?? '',
+      attemptedVersion: pending.toVersion ?? '',
+      reason: pending.lastError ? `${pending.lastError}; ${detail}` : detail,
     });
   }
 
@@ -723,6 +760,12 @@ class ContainerUpdateExecutor {
     pending: PendingContainerUpdateOperation,
     container: ContainerForUpdate,
   ): void {
+    this.announceDeferredHealthGateRestore(
+      pending,
+      container,
+      'failed',
+      'the deferred restore found no container to put back',
+    );
     updateOperationStore.markOperationTerminal(pending.id, {
       status: 'failed',
       phase: 'recovery-missing-containers',

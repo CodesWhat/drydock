@@ -5990,6 +5990,92 @@ test('handleContainerUpdateFailedEvent flags self-update notifications (#1501)',
   );
 });
 
+test.each([
+  ['rolled-back', 'rolled-back', 'rolled back to the previous version'],
+  ['recovered-rollback', 'rolled-back', 'rolled back to the previous version'],
+  ['rollback-deferred', 'pending', 'restoring the previous version is pending'],
+  ['rollback-failed', 'failed', 'restoring the previous version failed'],
+  ['recovery-failed', 'failed', 'restoring the previous version failed'],
+  ['recovery-missing-containers', 'failed', 'restoring the previous version failed'],
+])(
+  'handleContainerUpdateFailedEvent reports the %s health-gate rollback phase as %s',
+  async (phase, rollbackOutcome, note) => {
+    const container = { watcher: 'local', name: 'web', updateAvailable: false };
+    storeContainer.getContainers.mockReturnValue([container]);
+    const triggerSpy = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+    await trigger.handleContainerUpdateFailedEvent({
+      containerName: 'local_web',
+      error: 'Health gate failed: container web reported unhealthy',
+      phase,
+      rollbackReason: 'health_gate_failed',
+    });
+
+    const sent = triggerSpy.mock.calls[0][0] as any;
+    expect(sent.notificationEvent).toEqual({
+      kind: 'update-failed',
+      error: 'Health gate failed: container web reported unhealthy',
+      rollbackOutcome,
+      rollbackNote: note,
+    });
+    expect(trigger.renderSimpleBody(sent)).toBe(
+      `Container web update failed: Health gate failed: container web reported unhealthy (${note})`,
+    );
+  },
+);
+
+test.each([
+  ['a failure that is not a health gate', { phase: 'rolled-back', rollbackReason: 'pull_failed' }],
+  [
+    'a health gate failure with no rollback phase',
+    { phase: 'failed', rollbackReason: 'health_gate_failed' },
+  ],
+  ['a failure with no phase', {}],
+])(
+  'handleContainerUpdateFailedEvent leaves the update-failed text alone for %s',
+  async (_name, extra) => {
+    const container = { watcher: 'local', name: 'web', updateAvailable: false };
+    storeContainer.getContainers.mockReturnValue([container]);
+    const triggerSpy = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+    await trigger.handleContainerUpdateFailedEvent({
+      containerName: 'local_web',
+      error: 'pull access denied',
+      ...extra,
+    });
+
+    const sent = triggerSpy.mock.calls[0][0] as any;
+    expect(sent.notificationEvent).toEqual({ kind: 'update-failed', error: 'pull access denied' });
+    expect(trigger.renderSimpleBody(sent)).toBe('Container web update failed: pull access denied');
+  },
+);
+
+test('getNotificationEvent ignores an unknown update-failed rollback outcome', () => {
+  expect(
+    getNotificationEvent({
+      notificationEvent: { kind: 'update-failed', error: 'x', rollbackOutcome: 'bogus' },
+    } as any),
+  ).toEqual({ kind: 'update-failed', error: 'x' });
+  expect(
+    getNotificationEvent({
+      notificationEvent: { kind: 'update-failed', error: 'x', rollbackOutcome: 42 },
+    } as any),
+  ).toEqual({ kind: 'update-failed', error: 'x' });
+});
+
+test('getNotificationEvent derives the rollback note from a known update-failed rollback outcome', () => {
+  expect(
+    getNotificationEvent({
+      notificationEvent: { kind: 'update-failed', error: 'x', rollbackOutcome: 'pending' },
+    } as any),
+  ).toEqual({
+    kind: 'update-failed',
+    error: 'x',
+    rollbackOutcome: 'pending',
+    rollbackNote: 'restoring the previous version is pending',
+  });
+});
+
 test('getNotificationEvent preserves the selfUpdate flag on lifecycle events (#1501)', () => {
   expect(
     getNotificationEvent({

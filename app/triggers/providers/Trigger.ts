@@ -215,10 +215,21 @@ interface UpdateAppliedNotificationEvent {
   selfUpdate?: true;
 }
 
+/** How a health-gate failure's rollback stands, set only for that failure. */
+type UpdateFailedRollbackOutcome = 'rolled-back' | 'pending' | 'failed';
+
+const UPDATE_FAILED_ROLLBACK_NOTES: Record<UpdateFailedRollbackOutcome, string> = {
+  'rolled-back': 'rolled back to the previous version',
+  pending: 'restoring the previous version is pending',
+  failed: 'restoring the previous version failed',
+};
+
 interface UpdateFailedNotificationEvent {
   kind: 'update-failed';
   error?: string;
   selfUpdate?: true;
+  rollbackOutcome?: UpdateFailedRollbackOutcome;
+  rollbackNote?: string;
 }
 
 interface SecurityAlertNotificationEvent {
@@ -493,7 +504,7 @@ const AGENT_RECONNECT_SIMPLE_BODY_TEMPLATE = `Agent ${buildLiteralTemplateExpres
 const UPDATE_APPLIED_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} updated successfully`;
 const UPDATE_APPLIED_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} updated successfully`;
 const UPDATE_FAILED_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} update failed`;
-const UPDATE_FAILED_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} update failed${buildLiteralTemplateExpression('event.error ? ": " + event.error : ""')}`;
+const UPDATE_FAILED_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} update failed${buildLiteralTemplateExpression('event.error ? ": " + event.error : ""')}${buildLiteralTemplateExpression('event.rollbackNote ? " (" + event.rollbackNote + ")" : ""')}`;
 const SECURITY_ALERT_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Security alert for container ${buildLiteralTemplateExpression('container.name')}`;
 const SECURITY_ALERT_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Security alert for container ${buildLiteralTemplateExpression('container.name')}${buildLiteralTemplateExpression('event.blockingCount ? " (" + event.blockingCount + " blocking vulnerabilities)" : ""')}${buildLiteralTemplateExpression('event.details ? "\\n" + event.details : ""')}`;
 const CONTAINER_UNHEALTHY_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} is unhealthy`;
@@ -755,11 +766,47 @@ function getObjectProperty<T extends object>(target: unknown, property: string):
 function getUpdateFailedNotificationEvent(
   notificationEvent: unknown,
 ): UpdateFailedNotificationEvent {
+  const rollbackOutcome = safeGet(notificationEvent, 'rollbackOutcome');
+  const note =
+    typeof rollbackOutcome === 'string' &&
+    Object.hasOwn(UPDATE_FAILED_ROLLBACK_NOTES, rollbackOutcome)
+      ? {
+          rollbackOutcome: rollbackOutcome as UpdateFailedRollbackOutcome,
+          rollbackNote:
+            UPDATE_FAILED_ROLLBACK_NOTES[rollbackOutcome as UpdateFailedRollbackOutcome],
+        }
+      : {};
   return {
     kind: 'update-failed',
     error: getNonEmptyString(notificationEvent, 'error'),
     ...(safeGet(notificationEvent, 'selfUpdate') === true ? { selfUpdate: true as const } : {}),
+    ...note,
   };
+}
+
+/**
+ * Where a health-gate failure's rollback ended up, read off the terminal phase
+ * the operation store reports. Other failures say nothing about a rollback.
+ */
+function getHealthGateRollbackOutcome(
+  payload: ContainerUpdateFailedPayload,
+): UpdateFailedRollbackOutcome | undefined {
+  if (payload.rollbackReason !== 'health_gate_failed') {
+    return undefined;
+  }
+  switch (payload.phase) {
+    case 'rolled-back':
+    case 'recovered-rollback':
+      return 'rolled-back';
+    case 'rollback-deferred':
+      return 'pending';
+    case 'rollback-failed':
+    case 'recovery-failed':
+    case 'recovery-missing-containers':
+      return 'failed';
+    default:
+      return undefined;
+  }
 }
 
 function getSecurityAlertNotificationEvent(
@@ -1862,11 +1909,15 @@ class Trigger<
     // exact moment update-failed arrives, dropping the notification silently
     // — see issue #355.
     const container = payload.container || this.findContainerByBusinessId(payload.containerName);
+    const rollbackOutcome = getHealthGateRollbackOutcome(payload);
     const notificationContainer = container
       ? withNotificationEvent(container, {
           kind: 'update-failed',
           error: payload.error,
           ...(payload.selfUpdate === true ? { selfUpdate: true as const } : {}),
+          ...(rollbackOutcome
+            ? { rollbackOutcome, rollbackNote: UPDATE_FAILED_ROLLBACK_NOTES[rollbackOutcome] }
+            : {}),
         })
       : undefined;
 
