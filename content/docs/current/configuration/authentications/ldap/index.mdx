@@ -59,31 +59,9 @@ For Active Directory, use `implementation: activedirectory` and keep the filters
 
 ### Add the drydock client
 
-Add a client under `identity_providers.oidc`, as shown in the Authelia section of the [OpenID Connect page](/docs/configuration/authentications/oidc). Drydock doesn't ask for a `groups` scope, so to release groups you attach a claims policy that puts them in the ID token:
+Add a client under `identity_providers.oidc`, as shown in the Authelia section of the [OpenID Connect page](/docs/configuration/authentications/oidc).
 
-```yaml
-identity_providers:
-  oidc:
-    claims_policies:
-      drydock:
-        id_token:
-          - groups
-          - email
-          - email_verified
-          - preferred_username
-          - name
-    clients:
-      - client_id: my-drydock-client-id
-        client_name: drydock
-        client_secret: <hashed-client-secret>
-        claims_policy: drydock
-        redirect_uris:
-          - https://<your_drydock_public_domain>/auth/oidc/authelia/cb
-        scopes:
-          - openid
-          - profile
-          - email
-```
+<Callout type="warn">Authelia ties the `groups` claim to the `groups` scope, and a claims policy only copies a claim into the ID token when its scope was granted. Drydock requests `openid email profile` only, so Authelia doesn't release groups to it. You can sign in against LDAP through Authelia, but you can't map groups to roles. Use `DEFAULTROLE` to give everyone one role, or use Keycloak or Authentik if you need roles from groups.</Callout>
 
 ### Configure drydock
 
@@ -97,9 +75,7 @@ services:
       - DD_AUTH_OIDC_AUTHELIA_CLIENTID=my-drydock-client-id
       - DD_AUTH_OIDC_AUTHELIA_CLIENTSECRET=<client-secret>
       - DD_AUTH_OIDC_AUTHELIA_REDIRECT=true
-      - DD_AUTH_OIDC_AUTHELIA_ADMINGROUP=drydock-admins
-      - DD_AUTH_OIDC_AUTHELIA_VIEWERGROUP=drydock-viewers
-      - DD_AUTH_OIDC_AUTHELIA_DEFAULTROLE=none
+      - DD_AUTH_OIDC_AUTHELIA_DEFAULTROLE=viewer
 ```
 
 ## Keycloak with User Federation
@@ -174,6 +150,9 @@ Authentik imports from LDAP with an **LDAP source**. Under **Directory**, then *
 - **Base DN**: `dc=example,dc=com`
 - **Addition User DN**: `ou=people`
 - **Addition Group DN**: `ou=groups`
+- **User object filter** and **Group object filter**: `(objectClass=person)` and `(objectClass=groupOfNames)`, or `(objectClass=user)` and `(objectClass=group)` for Active Directory
+- **Group membership field**: `member`, with **User membership attribute** set to `distinguishedName`
+- **User Property Mappings** and **Group Property Mappings**: select the `authentik default LDAP` and `authentik default OpenLDAP` (or `Active Directory`) mappings
 
 Turn on **Sync groups** if you want directory groups as Authentik groups. Then create an OAuth2/OpenID provider and application for drydock as described in the Authentik section of the [OpenID Connect page](/docs/configuration/authentications/oidc). Authentik's default `profile` mapping already carries a `groups` claim, so group mapping needs no extra IdP setting.
 
@@ -247,7 +226,7 @@ Group changes apply the next time the person signs in.
 
 **`OIDC session is missing or expired` on the callback.** The session cookie didn't come back with the browser. Check `DD_SERVER_COOKIE_SAMESITE`; the default `lax` works for most setups and `strict` can break the callback.
 
-**Everyone gets `Access denied`.** Usually the `groups` claim is missing. Check that the IdP releases it to the drydock client (the claims policy in Authelia, the Group Membership mapper in Keycloak), and that the claim name matches `GROUPCLAIM`. Drydock logs the reason as a warning, for example `required group is missing`. If you use an email or domain allowlist and the directory doesn't mark addresses as verified, see `ALLOWUNVERIFIEDEMAIL` on the [OpenID Connect page](/docs/configuration/authentications/oidc#restricting-who-can-sign-in).
+**Everyone gets `Access denied`.** Usually the `groups` claim is missing. Check that the IdP releases it to the drydock client (the Group Membership mapper in Keycloak; Authelia doesn't release groups to drydock, see above), and that the claim name matches `GROUPCLAIM`. Drydock logs the reason as a warning, for example `required group is missing`. If you use an email or domain allowlist and the directory doesn't mark addresses as verified, see `ALLOWUNVERIFIEDEMAIL` on the [OpenID Connect page](/docs/configuration/authentications/oidc#restricting-who-can-sign-in).
 
 **Clock skew.** Tokens carry issue and expiry times, so a drydock host whose clock is well off from the IdP's can reject a good login. Run NTP on both. Bearer token checks allow 30 seconds of skew.
 
