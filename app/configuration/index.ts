@@ -1035,31 +1035,25 @@ export function getWebhookConfiguration() {
   const configuration = configurationToValidate.value;
   const hasAnyToken = [
     configuration.token,
-    configuration.tokens?.watchall,
-    configuration.tokens?.watch,
-    configuration.tokens?.update,
-  ].some((token) => typeof token === 'string' && token.length > 0);
+    configuration.tokens.watchall,
+    configuration.tokens.watch,
+    configuration.tokens.update,
+  ].some((token) => token.length > 0);
   const registryAuth = normalizeRegistryWebhookAuth(configuration);
   const hasStaticSecret =
     Boolean(configuration.staticsecret) ||
     REGISTRY_WEBHOOK_PROVIDERS.some((provider) =>
       Boolean(configuration.registries?.[provider]?.secret),
     );
-  const hasSecret =
-    (typeof configuration.secret === 'string' && configuration.secret.length > 0) ||
-    hasStaticSecret;
+  const hasSecret = configuration.secret.length > 0 || hasStaticSecret;
 
   const endpointTokens = [
-    configuration.tokens?.watchall,
-    configuration.tokens?.watch,
-    configuration.tokens?.update,
+    configuration.tokens.watchall,
+    configuration.tokens.watch,
+    configuration.tokens.update,
   ];
-  const hasAnyEndpointToken = endpointTokens.some(
-    (token) => typeof token === 'string' && token.length > 0,
-  );
-  const hasAllEndpointTokens = endpointTokens.every(
-    (token) => typeof token === 'string' && token.length > 0,
-  );
+  const hasAnyEndpointToken = endpointTokens.some((token) => token.length > 0);
+  const hasAllEndpointTokens = endpointTokens.every((token) => token.length > 0);
 
   if (configuration.enabled && hasAnyEndpointToken && !hasAllEndpointTokens) {
     throw new Error(
@@ -1164,36 +1158,31 @@ function parseDelimitedEnumList<T extends string>(
   defaultRawValue: string,
   normalizeValue: (value: string) => string,
   isAllowedValue: (value: string) => value is T,
-  options?: {
-    onInvalidValues?: (context: {
+  options: {
+    onInvalidValues: (context: {
       defaultValues: T[];
       parsedValues: T[];
       invalidValues: string[];
     }) => void;
   },
 ): T[] {
-  const defaultValues = defaultRawValue
-    .split(',')
-    .map((value) => value.trim())
-    .filter((value) => value !== '')
-    .filter(isAllowedValue);
+  // The defaults are module constants with no padding or empty entries.
+  const defaultValues = defaultRawValue.split(',').filter(isAllowedValue);
   if (!rawValue) {
     return defaultValues;
   }
 
+  // An all-empty list leaves parsedValues empty below, which already returns the defaults.
   const configuredValues = rawValue
     .split(',')
     .map((value) => normalizeValue(value.trim()))
     .filter((value) => value !== '');
-  if (configuredValues.length === 0) {
-    return defaultValues;
-  }
 
   const deduplicatedValues = Array.from(new Set(configuredValues));
   const parsedValues = deduplicatedValues.filter(isAllowedValue);
   const invalidValues = deduplicatedValues.filter((value) => !isAllowedValue(value));
   if (invalidValues.length > 0) {
-    options?.onInvalidValues?.({
+    options.onInvalidValues({
       defaultValues,
       parsedValues,
       invalidValues,
@@ -1210,6 +1199,7 @@ function validateCosignKeyPath(rawKeyPath: string): string {
     return '';
   }
 
+  const message = 'DD_SECURITY_COSIGN_KEY must reference an existing regular file';
   const resolvedKeyPath = resolveConfiguredPath(rawKeyPath, {
     label: 'DD_SECURITY_COSIGN_KEY',
   });
@@ -1217,16 +1207,10 @@ function validateCosignKeyPath(rawKeyPath: string): string {
   try {
     const keyStats = fs.statSync(resolvedKeyPath);
     if (!keyStats.isFile()) {
-      throw new Error('DD_SECURITY_COSIGN_KEY must reference an existing regular file');
+      throw new Error(message);
     }
-  } catch (e: unknown) {
-    if (
-      e instanceof Error &&
-      e.message === 'DD_SECURITY_COSIGN_KEY must reference an existing regular file'
-    ) {
-      throw e;
-    }
-    throw new Error('DD_SECURITY_COSIGN_KEY must reference an existing regular file');
+  } catch {
+    throw new Error(message);
   }
 
   return resolvedKeyPath;
@@ -1296,12 +1280,9 @@ function resolveCosignTrustPolicy(cosign: CosignTrustPolicyInput): CosignTrustPo
       'DD_SECURITY_COSIGN_ISSUER and DD_SECURITY_COSIGN_ISSUERREGEXP cannot both be set',
     );
   }
-  if (identityRegexp) {
-    assertCosignRegexpCompiles('DD_SECURITY_COSIGN_IDENTITYREGEXP', identityRegexp);
-  }
-  if (issuerRegexp) {
-    assertCosignRegexpCompiles('DD_SECURITY_COSIGN_ISSUERREGEXP', issuerRegexp);
-  }
+  // An unset regexp is '' and RE2 compiles the empty pattern, so no guard is needed.
+  assertCosignRegexpCompiles('DD_SECURITY_COSIGN_IDENTITYREGEXP', identityRegexp);
+  assertCosignRegexpCompiles('DD_SECURITY_COSIGN_ISSUERREGEXP', issuerRegexp);
   return {
     identityRegexp,
     issuerRegexp,
@@ -1717,11 +1698,12 @@ function parseSafePublicUrlCandidate(value: unknown): URL | undefined {
   const trimmedValue = value.trim();
   // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control char detection for input validation
   const controlCharacterPattern = /[\x00-\x1F\x7F]/;
-  if (trimmedValue.length === 0 || controlCharacterPattern.test(trimmedValue)) {
+  if (controlCharacterPattern.test(trimmedValue)) {
     return undefined;
   }
 
   let parsedUrl: URL;
+  // An empty string is not a valid URL, so it falls out through the catch below.
   try {
     parsedUrl = new URL(trimmedValue);
   } catch {
@@ -1757,7 +1739,11 @@ export function getPublicUrl(req: Request) {
   }
 
   // Try to infer from request, with strict validation to prevent host/header injection.
+  // Express leaves hostname undefined when the Host header is missing even though the type says
+  // string, so the fallbacks stay.
+  // Stryker disable next-line StringLiteral: equivalent, any non-URL fallback fails the same parse
   const protocol = typeof req.protocol === 'string' ? req.protocol : '';
+  // Stryker disable next-line StringLiteral: equivalent, any non-URL fallback fails the same parse
   const hostname = typeof req.hostname === 'string' ? req.hostname : '';
   const inferredPublicUrl = parseSafePublicUrlCandidate(`${protocol}://${hostname}`);
   if (!inferredPublicUrl) {
