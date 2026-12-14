@@ -553,7 +553,49 @@ async function refreshStoredContainerImageFields(
     }
   } catch (error) {
     if (context.requireImageDetails) throw error;
-    // Degrade gracefully to cached values.
+    // Degrade gracefully to cached values, except the registry lookup image:
+    // the cached one may be an image-baked redirect, so re-derive it from
+    // operator-only sources instead of keeping it.
+    reconcileStoredLookupImageWithoutImage(context);
+  }
+}
+
+/**
+ * Fail-closed lookup reconciliation for a cycle where the image inspect
+ * failed. The container labels were already filtered of image-baked lookup
+ * labels, so labels plus imgset (matched on the stored reference) are the only
+ * sources left. Never throws: the caller is degrading to cached values.
+ */
+function reconcileStoredLookupImageWithoutImage(context: RefreshStoredContainerImageFieldsContext) {
+  const { watcher, container, labelOverrides, helpers, containerInStore } = context;
+  try {
+    if (!containerInStore.image) {
+      return;
+    }
+    const containerLabels: Record<string, string> = container.Labels || {};
+    const resolvedLabelOverrides = helpers.resolveLabelsFromContainer(
+      containerLabels,
+      labelOverrides,
+    );
+    const storedReference: ParsedDockerImageReference = {
+      domain: extractRegistryDomainForMatching(containerInStore.image.registry?.url),
+      path: containerInStore.image.name,
+      tag: containerInStore.image.tag?.value,
+    };
+    const matchingImgset = helpers.getMatchingImgsetConfiguration(storedReference);
+    const expected = helpers.mergeConfigWithImgset(
+      resolvedLabelOverrides,
+      matchingImgset,
+      containerLabels,
+      watcher.configuration.tag,
+    ).lookupImage;
+    refreshStoredLookupImage(containerInStore, expected, helpers);
+  } catch (error: unknown) {
+    watcher.log?.debug?.(
+      `Unable to reconcile registry lookup image for container ${container.Id}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
   }
 }
 
