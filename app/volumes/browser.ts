@@ -82,6 +82,10 @@ const errorCodes = {
   EEXIST: 'exists',
 };
 const newFileMode = ${UPLOAD_FILE_MODE};
+const tempHexLength = 16;
+const tempPattern = new RegExp('^\\.dd-upload-[0-9a-f]{' + tempHexLength + '}$');
+const staleTempMs = 60 * 60 * 1000;
+const sweepLimit = 100;
 const flags = fs.constants;
 const dirFlags = flags.O_RDONLY | flags.O_DIRECTORY | flags.O_NOFOLLOW;
 
@@ -196,6 +200,33 @@ function inspectTarget(dir, name) {
   return stats;
 }
 
+// A helper killed with SIGKILL cannot clean up after itself. Before a new temp
+// file goes in, clear the regular temp files an earlier one left behind that
+// are over an hour old (a younger one may belong to a live upload). Best
+// effort: nothing here may fail the upload.
+function sweepStaleTemps(dir) {
+  try {
+    const now = Date.now();
+    let swept = 0;
+    const names = fs.readdirSync(under(dir, ''));
+    for (let index = 0; index < names.length && swept < sweepLimit; index += 1) {
+      const entryName = names[index];
+      if (!tempPattern.test(entryName)) continue;
+      try {
+        const full = under(dir, entryName);
+        const stats = fs.lstatSync(full);
+        if (!stats.isFile() || now - stats.mtimeMs <= staleTempMs) continue;
+        fs.unlinkSync(full);
+        swept += 1;
+      } catch (error) {
+        // Gone already or not ours to remove; leave it.
+      }
+    }
+  } catch (error) {
+    // Listing failed; the upload goes on.
+  }
+}
+
 function writeFile() {
   const parts = rel.split('/').filter(Boolean);
   if (parts.length === 0 || hasDotSegment(parts)) return report({ ok: false, code: 'bad-path' });
@@ -274,7 +305,8 @@ function writeFile() {
   try {
     parent = openPinned(parts);
     inspectTarget(parent, name);
-    const candidate = '.dd-upload-' + crypto.randomBytes(8).toString('hex');
+    sweepStaleTemps(parent);
+    const candidate = '.dd-upload-' + crypto.randomBytes(tempHexLength / 2).toString('hex');
     tempFd = fs.openSync(
       under(parent, candidate),
       flags.O_WRONLY | flags.O_CREAT | flags.O_EXCL | flags.O_NOFOLLOW,
@@ -328,6 +360,7 @@ function run() {
   const dir = fs.opendirSync(current);
   try {
     for (let item = dir.readSync(); item !== null; item = dir.readSync()) {
+      if (tempPattern.test(item.name)) continue;
       if (entries.length >= limit) {
         truncated = true;
         break;
