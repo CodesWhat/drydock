@@ -1665,7 +1665,7 @@ describe('api/container/security', () => {
       expect(persisted.security.scan).toBeDefined();
     });
 
-    test('discards a tag-resolved current-image scan that cannot be bound to the running image', async () => {
+    test('refuses a tag-resolved current-image scan that cannot be bound to the running image before scanning', async () => {
       const initialContainer = createContainer({
         image: {
           id: 'img-same',
@@ -1677,59 +1677,20 @@ describe('api/container/security', () => {
       });
       const harness = createHarness({ container: initialContainer });
       harness.storeContainer.getContainerRaw.mockReturnValue({ ...initialContainer });
-      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
-        createScanResult({
-          status: 'blocked',
-          summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 3 },
-          imageDigest: undefined,
-        }),
-      );
 
-      await callScanContainer(harness.handlers);
+      const res = await callScanContainer(harness.handlers);
 
-      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledWith({
-        image: CURRENT_IMAGE,
-        auth: AUTH,
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith({
+        error: expect.stringContaining('not pinned by digest'),
+        code: 'image-not-pinned',
+        details: { reason: 'image-not-pinned' },
       });
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
+      expect(harness.deps.broadcastScanStarted).not.toHaveBeenCalled();
       expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
       expect(harness.deps.updateDigestScanCache).not.toHaveBeenCalled();
-      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
-      expect(persisted.security.scan).toBeUndefined();
-    });
-
-    test('discards the current-image scan when a first digest appears mid-scan, since a tag scan may describe a newer image', async () => {
-      const initialContainer = createContainer({
-        image: {
-          id: 'img-same',
-          registry: { name: 'hub', url: 'my-registry' },
-          name: 'test/app',
-          tag: { value: '1.2.3' },
-          digest: { watch: true },
-        },
-      });
-      const harness = createHarness({ container: initialContainer });
-      harness.deps.scanImageForVulnerabilities.mockImplementationOnce(async () => {
-        harness.storeContainer.getContainerRaw.mockReturnValue({
-          ...initialContainer,
-          image: {
-            ...initialContainer.image,
-            digest: {
-              watch: true,
-              value: 'sha256:a7937b64b8caa58f03721bb6bacf5c78cb235febe0e70b1b84cd99541461a08e',
-            },
-          },
-        });
-        return createScanResult({
-          status: 'blocked',
-          summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 3 },
-        });
-      });
-
-      await callScanContainer(harness.handlers);
-
-      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
-      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
-      expect(persisted.security.scan).toBeUndefined();
+      expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
     });
 
     test('keeps the stored current-image state when the container moves during SBOM generation', async () => {
@@ -2690,7 +2651,7 @@ describe('api/container/security mutation guards', () => {
       expect(harness.deps.log.info).toHaveBeenCalledWith('Security scan failed (scanner offline)');
     });
 
-    test('discards and reports a result that is not bound to a running digest', async () => {
+    test('skips and reports a container that is not bound to a running digest', async () => {
       const harness = createHarness({
         container: createContainer({ image: imageWithoutDigest }),
       });
@@ -2701,8 +2662,9 @@ describe('api/container/security mutation guards', () => {
       await callScanContainer(harness.handlers);
 
       expect(harness.deps.log.info).toHaveBeenCalledWith(
-        'Security scan result for container c1 discarded (scan not bound to the running image)',
+        'Security scan skipped for container c1 (image-not-pinned)',
       );
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
       expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
     });
 

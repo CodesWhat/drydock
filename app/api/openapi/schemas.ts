@@ -109,6 +109,7 @@ export const openApiSchemas = {
           'gateway-timeout',
           'stale-revision',
           'dependency-chain-changed',
+          'image-not-pinned',
           'container-not-found',
           'container-runtime-not-found',
           'manifest-fetch-failed',

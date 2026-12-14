@@ -29,6 +29,7 @@ export const API_ERROR_CODES = {
   // Specific codes
   STALE_REVISION: 'stale-revision',
   DEPENDENCY_CHAIN_CHANGED: 'dependency-chain-changed',
+  IMAGE_NOT_PINNED: 'image-not-pinned',
 
   // Update preview
   CONTAINER_NOT_FOUND: 'container-not-found',

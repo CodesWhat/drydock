@@ -33,10 +33,15 @@ import {
 } from '../../security/scan.js';
 import { beginContainerScan } from '../../security/scan-state.js';
 import { uuidv7 } from '../../util/uuid.js';
+import { API_ERROR_CODES } from '../error-codes.js';
 import { sendErrorResponse } from '../error-response.js';
 import { enforceApiKeyScope } from '../route-scopes.js';
 import { getPathParamValue } from './request-helpers.js';
-import { resolveCurrentImageScanTarget } from './shared.js';
+import {
+  getUnpinnedScanSkipReason,
+  IMAGE_NOT_PINNED_SKIP_MESSAGE,
+  resolveCurrentImageScanTarget,
+} from './shared.js';
 
 interface SecurityStoreContainerApi {
   getContainer: (id: string) => Container | undefined;
@@ -450,46 +455,34 @@ async function scanCurrentImageWithSource(
   localImage: SharedLocalImage | undefined,
 ): Promise<CurrentImageScanOutcome> {
   const { context, container, securityConfiguration, cycleId } = options;
-  const {
-    displayImage: image,
-    scanImage,
-    pinnedDigest,
-  } = resolveCurrentImageScanTarget(container, context.getContainerImageFullName);
+  const target = resolveCurrentImageScanTarget(container, context.getContainerImageFullName);
+  const { displayImage: image, scanImage } = target;
+  // handleScanContainer refuses a container with no pinned digest before it gets here.
+  const pinnedDigest = target.pinnedDigest as string;
   context.log.info(`Running on-demand security scan for ${image}`);
   const auth = await context.getContainerRegistryAuth(container);
   // A manual scan is a deliberate rescan: the user expects fresh findings, so it is never
   // served a cached result (`reuseCachedResult: false`). It only joins a scan of the same
   // digest that is already running (a scheduled, bulk or other manual scan), so two requests
   // for one image share one scanner run. The finished result refreshes the digest cache for
-  // scheduled and bulk scans. Without a digest there is nothing to key on.
-  const sharedScan =
-    context.scanImageWithDedup && pinnedDigest
-      ? await context.scanImageWithDedup(
-          {
-            image: scanImage,
-            auth,
-            localImage,
-            digest: pinnedDigest,
-            trivyDbUpdatedAt: (await context.getTrivyDatabaseStatus())?.updatedAt,
-            reuseCachedResult: false,
-          },
-          0,
-        )
-      : undefined;
+  // scheduled and bulk scans.
+  const sharedScan = context.scanImageWithDedup
+    ? await context.scanImageWithDedup(
+        {
+          image: scanImage,
+          auth,
+          localImage,
+          digest: pinnedDigest,
+          trivyDbUpdatedAt: (await context.getTrivyDatabaseStatus())?.updatedAt,
+          reuseCachedResult: false,
+        },
+        0,
+      )
+    : undefined;
   const rawScanResult =
     sharedScan?.scanResult ??
     (await context.scanImageForVulnerabilities({ image: scanImage, auth, localImage }));
-  const scanResult = pinnedDigest
-    ? { ...rawScanResult, image, imageDigest: pinnedDigest }
-    : { ...rawScanResult, image };
-  if (!pinnedDigest) {
-    // The scan resolved a mutable tag and the running image has no digest to verify it
-    // against, so its findings may describe a newer image. Keep it out of state and alerts.
-    context.log.info(
-      `Security scan result for container ${container.id} discarded (scan not bound to the running image)`,
-    );
-    return { auth, scanResult, securityPatch: {}, alertCount: 0 };
-  }
+  const scanResult = { ...rawScanResult, image, imageDigest: pinnedDigest };
   const currentRecord = context.storeContainer.getContainerRaw(container.id);
   if (currentRecord && runningImageReplaced(container, currentRecord)) {
     // The container moved to a newer image while the scan ran, so this result
@@ -715,6 +708,19 @@ async function handleScanContainer(
     !['trivy', 'grype', 'both'].includes(securityConfiguration.scanner || '')
   ) {
     sendErrorResponse(res, 400, 'Security scanner is not configured');
+    return;
+  }
+
+  // A scan of a mutable tag could not be tied to the running image and would be discarded, so
+  // refuse it up front instead of running the scanner first.
+  const skipReason = getUnpinnedScanSkipReason(container);
+  if (skipReason) {
+    context.log.info(`Security scan skipped for container ${id} (${skipReason})`);
+    sendErrorResponse(res, 409, {
+      code: API_ERROR_CODES.IMAGE_NOT_PINNED,
+      message: IMAGE_NOT_PINNED_SKIP_MESSAGE,
+      details: { reason: skipReason },
+    });
     return;
   }
 

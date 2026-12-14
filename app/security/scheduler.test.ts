@@ -61,6 +61,8 @@ vi.mock('../api/container/shared.js', async (importOriginal) => ({
   resolveCurrentImageScanTarget: (
     await importOriginal<typeof import('../api/container/shared.js')>()
   ).resolveCurrentImageScanTarget,
+  getUnpinnedScanSkipReason: (await importOriginal<typeof import('../api/container/shared.js')>())
+    .getUnpinnedScanSkipReason,
   resolveContainerImageFullName: (...args: unknown[]) => mockResolveContainerImageFullName(...args),
   resolveContainerRegistryAuth: (...args: unknown[]) => mockResolveContainerRegistryAuth(...args),
 }));
@@ -2228,27 +2230,40 @@ describe('runScheduledScans', () => {
     expect(mockBroadcastScanCompleted).toHaveBeenCalledWith('c1', 'passed');
   });
 
-  test('should discard a scan of a tag-resolved image that cannot be bound to the running image', async () => {
-    // The registry omitted Docker-Content-Digest, so digest.value is the tag and the scan
-    // resolved the mutable tag. Its findings may describe a newer image than the running one.
+  test('should skip a tag-resolved image that cannot be bound to the running image before scanning', async () => {
+    // The registry omitted Docker-Content-Digest, so digest.value is the tag. A scan would
+    // resolve the mutable tag and be discarded, so the container is skipped up front.
     const tagOnly = createContainer({
       id: 'c1',
       image: { ...createContainer().image, digest: { watch: true, value: 'latest' } },
     });
     mockGetContainers.mockReturnValue([tagOnly]);
     mockGetContainerRaw.mockReturnValue(tagOnly);
-    mockScanImageWithDedup.mockResolvedValue({
-      scanResult: createScanResult({
-        summary: { unknown: 0, low: 0, medium: 0, high: 2, critical: 0 },
-      }),
-      fromCache: false,
-    });
 
     await runScheduledScans();
 
+    expect(mockScanImageWithDedup).not.toHaveBeenCalled();
+    expect(mockBroadcastScanStarted).not.toHaveBeenCalled();
     expect(mockUpdateContainer).not.toHaveBeenCalled();
     expect(mockEmitSecurityAlert).not.toHaveBeenCalled();
-    expect(mockBroadcastScanCompleted).toHaveBeenCalledWith('c1', 'passed');
+    expect(mockLogDebug).toHaveBeenCalledWith(expect.stringContaining('image-not-pinned'));
+    expect(mockLogDebug).toHaveBeenCalledWith(expect.stringContaining('c1'));
+  });
+
+  test('should scan the pinned containers and skip the unpinned one in a mixed batch', async () => {
+    const pinned = createContainer({ id: 'c1' });
+    const tagOnly = createContainer({
+      id: 'c2',
+      image: { ...createContainer().image, digest: { watch: true, value: 'latest' } },
+    });
+    mockGetContainers.mockReturnValue([pinned, tagOnly]);
+    mockScanImageWithDedup.mockResolvedValue({ scanResult: createScanResult(), fromCache: false });
+
+    await runScheduledScans();
+
+    expect(mockScanImageWithDedup).toHaveBeenCalledTimes(1);
+    expect(mockBroadcastScanStarted).toHaveBeenCalledWith('c1');
+    expect(mockBroadcastScanStarted).not.toHaveBeenCalledWith('c2');
   });
 
   test('scans each distinct pinned digest separately when containers share a tag-valued digest', async () => {

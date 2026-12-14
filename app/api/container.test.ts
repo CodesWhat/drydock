@@ -1866,6 +1866,37 @@ describe('Container Router', () => {
       });
     });
 
+    test('should return 409 image-not-pinned without scanning when the image has no pinned digest', async () => {
+      storeContainer.getContainer.mockReturnValue({
+        id: 'c1',
+        image: {
+          registry: { name: 'hub', url: 'my-registry' },
+          name: 'test/app',
+          tag: { value: '1.2.3' },
+          digest: { value: 'latest' },
+        },
+        security: {},
+      });
+      getSecurityConfiguration.mockReturnValue({
+        enabled: true,
+        scanner: 'trivy',
+        signature: { verify: false },
+        sbom: { enabled: false, formats: [] },
+      });
+
+      const res = await callScanContainer();
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          code: 'image-not-pinned',
+          details: { reason: 'image-not-pinned' },
+        }),
+      );
+      expect(mockScanImageForVulnerabilities).not.toHaveBeenCalled();
+      expect(mockBroadcastScanStarted).not.toHaveBeenCalled();
+    });
+
     test('should return 400 when scanner provider is unsupported', async () => {
       storeContainer.getContainer.mockReturnValue({ id: 'c1' });
       getSecurityConfiguration.mockReturnValue({
@@ -1975,6 +2006,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         details: {
           ports: [],
@@ -2081,6 +2113,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         security: {},
       });
@@ -2094,7 +2127,7 @@ describe('Container Router', () => {
       const res = await callScanContainer();
 
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledWith(
-        expect.objectContaining({ image: 'my-registry/test/app:1.2.3' }),
+        expect.objectContaining({ image: `my-registry/test/app@${SCAN_DIGEST}` }),
       );
       expect(res.status).toHaveBeenCalledWith(200);
     });
@@ -2229,6 +2262,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         security: {},
       });
@@ -2243,7 +2277,7 @@ describe('Container Router', () => {
 
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledWith(
         expect.objectContaining({
-          image: 'my-registry/test/app:1.2.3',
+          image: `my-registry/test/app@${SCAN_DIGEST}`,
           auth: undefined,
         }),
       );
@@ -2258,6 +2292,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         security: {},
       });
@@ -2287,6 +2322,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         security: {},
       });
