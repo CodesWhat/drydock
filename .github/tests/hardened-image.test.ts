@@ -299,9 +299,16 @@ describe('hardened image Grype gate', () => {
     expect(
       names.indexOf('Build hardened target for the smoke test (linux/amd64, loaded)'),
     ).toBeLessThan(gate);
-    expect(gate).toBeLessThan(
+    // The gate runs after both smoke tests, so a base-image CVE with no fix yet
+    // still lets the run prove the image starts and keeps its store.
+    expect(
       names.indexOf('Smoke test (read-only socket mount, group_add, custom port)'),
-    );
+    ).toBeLessThan(gate);
+    expect(
+      names.indexOf(
+        'Store smoke (sqlite and WAL files on a volume, healthy, reopens after restart)',
+      ),
+    ).toBeLessThan(gate);
   });
 });
 
