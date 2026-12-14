@@ -4449,12 +4449,11 @@ describe('getRegistryWebhookAuthConfiguration', () => {
 
   test('the distribution provider takes its own modes and secret', () => {
     configuration.ddEnvVars.DD_SERVER_WEBHOOK_REGISTRIES_DISTRIBUTION_MODES = 'bearer';
-    configuration.ddEnvVars.DD_SERVER_WEBHOOK_REGISTRIES_DISTRIBUTION_SECRET =
-      'distribution-secret-1';
+    configuration.ddEnvVars.DD_SERVER_WEBHOOK_REGISTRIES_DISTRIBUTION_SECRET = 'dist-secret-1';
     const auth = configuration.getRegistryWebhookAuthConfiguration();
     expect(auth.distribution).toStrictEqual({
       modes: ['bearer'],
-      staticSecret: 'distribution-secret-1',
+      staticSecret: 'dist-secret-1',
     });
   });
 
