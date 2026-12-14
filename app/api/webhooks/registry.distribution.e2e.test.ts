@@ -176,13 +176,60 @@ describe('api/webhooks/registry Docker Distribution E2E', () => {
       result: {
         provider: 'distribution',
         referencesMatched: 1,
-        containersMatched: 1,
-        checksTriggered: 1,
-        checksFailed: 0,
-        watchersMissing: 0,
       },
     });
     expect(watchedIds()).toEqual(['gitlab-image']);
+  });
+
+  test('the response is the same whether or not the envelope matched a watched image', async () => {
+    const matched = await post(
+      '/webhooks/registry/distribution',
+      { events: [gitlabPush()] },
+      EVENTS_V2,
+    );
+    const matchedBody = await matched.json();
+    watchContainer.mockClear();
+
+    const unknownRepository = await post(
+      '/webhooks/registry/distribution',
+      {
+        events: [
+          pushEvent(
+            { repository: 'group/project/unwatched', tag: 'v1' },
+            'registry.gitlab.example.com',
+          ),
+        ],
+      },
+      EVENTS_V2,
+    );
+    const unknownRepositoryBody = await unknownRepository.json();
+
+    const unknownHost = await post(
+      '/webhooks/registry/distribution',
+      {
+        events: [
+          pushEvent({ repository: 'group/project/image', tag: 'v1' }, 'registry.elsewhere.example'),
+        ],
+      },
+      EVENTS_V2,
+    );
+    const unknownHostBody = await unknownHost.json();
+
+    expect([matched.status, unknownRepository.status, unknownHost.status]).toEqual([202, 202, 202]);
+    expect(unknownRepositoryBody).toEqual(matchedBody);
+    expect(unknownHostBody).toEqual(matchedBody);
+    expect(watchContainer).not.toHaveBeenCalled();
+  });
+
+  test('a host-less event checks nothing while several distribution registries are configured', async () => {
+    const response = await post(
+      '/webhooks/registry/distribution',
+      { events: [pushEvent({ repository: 'group/project/image', tag: 'v1' }, undefined)] },
+      EVENTS_V2,
+    );
+
+    expect(response.status).toBe(202);
+    expect(watchContainer).not.toHaveBeenCalled();
   });
 
   test('a registry:2 envelope with the v2 events type checks the matching image', async () => {
@@ -262,8 +309,7 @@ describe('api/webhooks/registry Docker Distribution E2E', () => {
 
     expect(response.status).toBe(202);
     const json = (await response.json()) as { result: Record<string, number> };
-    expect(json.result.referencesMatched).toBe(4);
-    expect(json.result.containersMatched).toBe(3);
+    expect(json.result).toEqual({ provider: 'distribution', referencesMatched: 4 });
     expect(watchedIds()).toEqual(['gitlab-image', 'nginx', 'redis']);
   });
 
@@ -291,10 +337,6 @@ describe('api/webhooks/registry Docker Distribution E2E', () => {
       result: {
         provider: 'distribution',
         referencesMatched: 0,
-        containersMatched: 0,
-        checksTriggered: 0,
-        checksFailed: 0,
-        watchersMissing: 0,
       },
     });
     expect(watchContainer).not.toHaveBeenCalled();

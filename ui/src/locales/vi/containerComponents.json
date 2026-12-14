@@ -484,6 +484,7 @@
       "tooltip": "Tag này có thể được registry cập nhật tại chỗ. Bật dd.watch.digest=true hoặc dùng tag semver đầy đủ để phát hiện cập nhật hoàn chỉnh."
     },
     "labelLinks": {
+      "containerProvided": "{label} ({host}), liên kết do container cung cấp",
       "doc": "Tài liệu",
       "changelog": "Nhật ký thay đổi",
       "upstream": "Dự án gốc"

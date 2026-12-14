@@ -103,6 +103,87 @@ describe('registry origin: distribution provider', () => {
     ]);
   });
 
+  describe('host-less events', () => {
+    const other = container('other', 'group/project/image', 'https://registry.other.example.com');
+    const twoRegistries = {
+      gitlab: { type: 'gitlab', match: hostMatcher('registry.gitlab.example.com') },
+      other: { type: 'custom', match: hostMatcher('registry.other.example.com') },
+    };
+    const hostless = (image: string) =>
+      findContainersForImageReferences(
+        [gitlab, other, hub] as never[],
+        [{ image, tag: 'latest', hostless: true }],
+        'distribution',
+        twoRegistries as never,
+      ).map((match) => match.id);
+
+    test('match nothing when more than one distribution registry is configured', () => {
+      expect(hostless('group/project/image')).toEqual([]);
+    });
+
+    test('still match an explicit host when more than one registry is configured', () => {
+      expect(
+        matchIds(
+          [gitlab, other],
+          'registry.other.example.com/group/project/image',
+          'distribution',
+          twoRegistries,
+        ),
+      ).toEqual(['other']);
+    });
+
+    test('match nothing when no distribution registry is configured', () => {
+      expect(
+        findContainersForImageReferences(
+          [gitlab] as never[],
+          [{ image: 'group/project/image', tag: 'latest', hostless: true }],
+          'distribution',
+          { hub: { type: 'hub', match: () => true } } as never,
+        ),
+      ).toEqual([]);
+    });
+
+    test('resolve to the one configured registry only', () => {
+      const registries = {
+        gitlab: { type: 'gitlab', match: hostMatcher('registry.gitlab.example.com') },
+        harbor: { type: 'harbor', match: hostMatcher('registry.other.example.com') },
+      };
+      expect(
+        findContainersForImageReferences(
+          [gitlab, other, hub] as never[],
+          [{ image: 'group/project/image', tag: 'latest', hostless: true }],
+          'distribution',
+          registries as never,
+        ).map((match) => match.id),
+      ).toEqual(['gitlab']);
+    });
+
+    test('never read the first segment of the repository as a host', () => {
+      const lookalike = container(
+        'lookalike',
+        'registry.other.example.com/group/project/image',
+        'https://registry.gitlab.example.com',
+      );
+      const registries = {
+        gitlab: { type: 'gitlab', match: hostMatcher('registry.gitlab.example.com') },
+      };
+      expect(
+        findContainersForImageReferences(
+          [gitlab, other, lookalike] as never[],
+          [
+            {
+              image: 'registry.other.example.com/group/project/image',
+              tag: 'latest',
+              hostless: true,
+            },
+          ],
+          'distribution',
+          registries as never,
+        ).map((match) => match.id),
+      ).toEqual(['lookalike']);
+    });
+  });
+
   test('a harbor component does not serve the distribution provider and the reverse', () => {
     const registries = {
       harbor: { type: 'harbor', match: hostMatcher('registry.gitlab.example.com') },

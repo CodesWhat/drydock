@@ -166,6 +166,8 @@ DD_SERVER_WEBHOOK_REGISTRIES_DISTRIBUTION_MODES=bearer
 
 The envelope arrives as `application/vnd.docker.distribution.events.v1+json` (or `v2+json`), and plain `application/json` works too. The registry host comes from `request.host`, or from the host of `target.url` when that is missing, and has to belong to a registry you configured. Only manifest `push` events trigger a check. Pull, delete and layer blob events are accepted and ignored, and a push by digest with no tag still refreshes containers watching that repository. A body that isn't an event envelope gets a `400`.
 
+The Distribution credential is one per provider, not one per registry, so Drydock can't tell which of your registries sent an envelope. An event that names no host refreshes containers only when exactly one `custom`, `gitlab`, `gitea`, `forgejo`, `nexus`, `artifactory` or `proget` registry is configured. With several, put the registry's hostname in the event (`request.host` does this by default). The `202` response carries only `provider` and `referencesMatched`, the number of push references in the envelope, and never says whether a container matched.
+
 On GitLab, add the endpoint to the registry settings in `gitlab.rb` and run `gitlab-ctl reconfigure`:
 
 ```ruby

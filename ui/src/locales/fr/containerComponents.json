@@ -484,6 +484,7 @@
       "tooltip": "Ce tag peut être mis à jour en place par la registry. Activez dd.watch.digest=true ou utilisez un tag semver complet pour une détection complète des mises à jour."
     },
     "labelLinks": {
+      "containerProvided": "{label} ({host}), lien fourni par le conteneur",
       "doc": "Documentation",
       "changelog": "Journal des modifications",
       "upstream": "Projet amont"

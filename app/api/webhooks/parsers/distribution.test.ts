@@ -71,7 +71,7 @@ describe('parseDistributionWebhookPayload', () => {
     };
 
     expect(parseDistributionWebhookPayload(payload)).toStrictEqual([
-      { image: 'team/api', tag: '2.0' },
+      { image: 'team/api', tag: '2.0', hostless: true },
     ]);
   });
 
@@ -127,7 +127,7 @@ describe('parseDistributionWebhookPayload', () => {
     };
 
     expect(parseDistributionWebhookPayload(payload)).toStrictEqual([
-      { image: 'a/b', tag: 'latest' },
+      { image: 'a/b', tag: 'latest', hostless: true },
     ]);
   });
 
@@ -215,7 +215,17 @@ describe('parseDistributionWebhookPayload', () => {
       };
 
       expect(parseDistributionWebhookPayload(payload)).toStrictEqual([
-        { image: 'group/image', tag: 'latest', digest: DIGEST },
+        { image: 'group/image', tag: 'latest', digest: DIGEST, hostless: true },
+      ]);
+    });
+
+    test('marks a repository that looks like a host as hostless, never as a host', () => {
+      const payload = {
+        events: [pushEvent({ repository: 'registry.other.example.com/app', tag: '1' }, {})],
+      };
+
+      expect(parseDistributionWebhookPayload(payload)).toStrictEqual([
+        { image: 'registry.other.example.com/app', tag: '1', digest: DIGEST, hostless: true },
       ]);
     });
   });

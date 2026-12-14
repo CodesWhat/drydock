@@ -14,6 +14,11 @@ export type RegistryWebhookProvider = RegistryWebhookParseResult['provider'];
 interface ProviderHostPolicy {
   /** Registry a payload without an explicit host refers to, when the provider has one. */
   defaultHost?: string;
+  /**
+   * False when a payload that names no host cannot be tied to one registry, so
+   * it matches nothing. Undefined means a host-less payload is accepted.
+   */
+  acceptsHostless?: boolean;
   allows: (host: string) => boolean;
 }
 
@@ -168,7 +173,9 @@ function componentServesHost(
  * whole Azure or AWS host family, and a one-time warning names the option that
  * pins it (for ECR, with the account AWS reported at auth). Distribution
  * notifications cover the hosts of the configured self-hosted registry
- * components (custom, GitLab, Gitea, Forgejo, Nexus, Artifactory, ProGet). A
+ * components (custom, GitLab, Gitea, Forgejo, Nexus, Artifactory, ProGet), and
+ * an event that names no host only resolves while exactly one such component is
+ * configured, because the credential cannot tell which registry sent it. A
  * catch-all would let one provider's credential refresh another registry's
  * containers.
  */
@@ -190,6 +197,9 @@ function getProviderHostPolicy(
       return { component, instanceHost };
     });
   return {
+    // The Distribution credential is one per provider, not one per registry, so
+    // a host-less event only resolves when a single registry could have sent it.
+    ...(provider === 'distribution' ? { acceptsHostless: components.length === 1 } : {}),
     allows: (host) =>
       components.some(({ component, instanceHost }) =>
         componentServesHost(component, instanceHost, host),
@@ -227,7 +237,8 @@ function canonicalizeReference(
   policy: ProviderHostPolicy | undefined,
 ): CanonicalReference | undefined {
   const segments = stripTagAndDigest(reference.image.trim().toLowerCase()).split('/');
-  const hasExplicitHost = segments.length > 1 && looksLikeRegistryHost(segments[0]);
+  const hasExplicitHost =
+    !reference.hostless && segments.length > 1 && looksLikeRegistryHost(segments[0]);
 
   let host: string | undefined;
   if (hasExplicitHost) {
@@ -236,6 +247,9 @@ function canonicalizeReference(
       return undefined;
     }
   } else {
+    if (policy?.acceptsHostless === false) {
+      return undefined;
+    }
     host = policy ? policy.defaultHost : DOCKER_HUB_HOST;
   }
 

@@ -16,6 +16,15 @@ const props = withDefaults(
   { iconSize: 'sm' },
 );
 
+// The URL comes from the container's labels, so the name shown for a link
+// carries its real destination and says the link is container-provided.
+function describeLink(label: string, href: string): string {
+  return t('containerComponents.labelLinks.containerProvided', {
+    label,
+    host: new URL(href).hostname,
+  });
+}
+
 const entries = computed(() =>
   [
     {
@@ -39,7 +48,9 @@ const entries = computed(() =>
       label: t('containerComponents.labelLinks.upstream'),
       testId: 'upstream-link',
     },
-  ].filter((entry): entry is typeof entry & { href: string } => isHttpUrl(entry.href)),
+  ]
+    .filter((entry): entry is typeof entry & { href: string } => isHttpUrl(entry.href))
+    .map((entry) => ({ ...entry, label: describeLink(entry.label, entry.href) })),
 );
 </script>
 

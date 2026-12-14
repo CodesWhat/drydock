@@ -297,14 +297,9 @@ export const openApiSchemas = {
           checksFailed: { type: 'integer', minimum: 0 },
           watchersMissing: { type: 'integer', minimum: 0 },
         },
-        required: [
-          'provider',
-          'referencesMatched',
-          'containersMatched',
-          'checksTriggered',
-          'checksFailed',
-          'watchersMissing',
-        ],
+        // A Distribution envelope gets only provider and referencesMatched, so the
+        // response never says whether a container on any registry matched.
+        required: ['provider', 'referencesMatched'],
         additionalProperties: false,
       },
     },
