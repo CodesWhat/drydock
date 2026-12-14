@@ -32,9 +32,15 @@ fi
 # Guard only grep's no-match result: under pipefail a bare no-match grep would
 # abort the assignment before the fallback below runs, but a failing ls-remote
 # must still fail the step rather than quietly fall back to the default branch.
+#
+# ls-remote matches its pattern as a ref suffix, so a nested ref such as
+# refs/heads/archive/refs/heads/dev/v9.9 is listed too. Split each line into
+# SHA and full ref, keep only refs that are exactly refs/heads/dev/vX.Y, and
+# only then strip the prefix.
 base="$(git ls-remote --heads origin 'refs/heads/dev/v*' |
-	sed 's#.*refs/heads/##' |
-	{ grep -E '^dev/v[0-9]+\.[0-9]+$' || true; } |
+	awk -F '\t' '{ print $2 }' |
+	{ grep -E '^refs/heads/dev/v[0-9]+\.[0-9]+$' || true; } |
+	sed 's#^refs/heads/##' |
 	sort -t/ -k2 -V |
 	tail -1)"
 

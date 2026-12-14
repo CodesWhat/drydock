@@ -105,6 +105,83 @@ function runResolver(options: {
   }
 }
 
+// Expands one cron field (`*`, lists, ranges, steps) into the values it fires
+// on, or null when it uses syntax this helper doesn't evaluate (names, `?`, ...).
+function expandCronField(field: string, min: number, max: number): Set<number> | null {
+  const values = new Set<number>();
+  for (const part of field.split(',')) {
+    const match = /^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/.exec(part);
+    if (!match) return null;
+    const [, range, stepText] = match;
+    const step = stepText === undefined ? 1 : Number(stepText);
+    if (step < 1) return null;
+
+    let start: number;
+    let end: number;
+    if (range === '*') {
+      start = min;
+      end = max;
+    } else if (range.includes('-')) {
+      [start, end] = range.split('-').map(Number);
+    } else {
+      start = Number(range);
+      end = stepText === undefined ? start : max;
+    }
+    if (start < min || end > max || start > end) return null;
+    for (let value = start; value <= end; value += step) values.add(value);
+  }
+  return values;
+}
+
+// True when the cron expression fires on Wednesday at 05:00 UTC. Complex
+// expressions (non-`*` day-of-month or month, named fields) fall back to a
+// conservative check: overlap only when the minute is a literal 0 and the hour
+// covers 5.
+function firesWednesdayAtFive(cron: string): boolean {
+  const fields = cron.trim().split(/\s+/);
+  if (fields.length !== 5) return false;
+  const [minute, hour, dayOfMonth, month, dayOfWeek] = fields;
+
+  const minutes = expandCronField(minute, 0, 59);
+  const hours = expandCronField(hour, 0, 23);
+  const weekdays = expandCronField(dayOfWeek, 0, 7);
+  if (weekdays?.has(7)) weekdays.add(0);
+
+  if (minutes && hours && weekdays && dayOfMonth === '*' && month === '*') {
+    return minutes.has(0) && hours.has(5) && weekdays.has(3);
+  }
+  return minute === '0' && (hours?.has(5) ?? false);
+}
+
+describe('firesWednesdayAtFive', () => {
+  test.each([
+    ['0 5 * * 3', true],
+    ['0 5 * * 3,5', true],
+    ['0 5 * * 1-5', true],
+    ['0 */5 * * 3', true],
+    ['0 5 * * *', true],
+    ['*/30 3-6 * * 3', true],
+    ['0 5 * * 0', false],
+    ['0 5 * * 7', false],
+    ['0 6 * * 3', false],
+    ['30 5 * * 3', false],
+    ['0 5 * * 4-6', false],
+    ['0 6 * * 0', false],
+    ['30 6 * * 1', false],
+    // Too complex to evaluate: overlap only for a literal minute 0 covering hour 5.
+    ['0 5 1 * 3', true],
+    ['0 5 * JAN 2', true],
+    ['15 5 1 * 3', false],
+  ])('%s -> %s', (cron, expected) => {
+    expect(firesWednesdayAtFive(cron)).toBe(expected);
+  });
+
+  test('treats 0 and 7 as Sunday', () => {
+    expect(firesWednesdayAtFive('0 5 * * 0,3')).toBe(true);
+    expect(firesWednesdayAtFive('0 5 * * 7')).toBe(false);
+  });
+});
+
 describe('scripts/resolve-dev-line.sh dev line resolution', () => {
   test('picks the highest dev/vX.Y numerically, so dev/v1.10 beats dev/v1.9', () => {
     const result = runResolver({
@@ -120,6 +197,29 @@ describe('scripts/resolve-dev-line.sh dev line resolution', () => {
 
     expect(result.status).toBe(0);
     expect(result.output.name).toBe('dev/v1.10');
+  });
+
+  test('ignores nested refs that only end in refs/heads/dev/vX.Y', () => {
+    const result = runResolver({
+      lsRemoteOutput: [
+        'aaaaaaa\trefs/heads/dev/v1.9',
+        'bbbbbbb\trefs/heads/archive/refs/heads/dev/v9.9',
+        'ccccccc\trefs/heads/dev/v1.8',
+      ].join('\n'),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.name).toBe('dev/v1.9');
+  });
+
+  test('falls back to the default branch when only a nested dev ref exists', () => {
+    const result = runResolver({
+      lsRemoteOutput: 'bbbbbbb\trefs/heads/archive/refs/heads/dev/v9.9\n',
+      defaultBranch: 'main',
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.name).toBe('main');
   });
 
   test('resolves the active line when only one dev branch exists', () => {
@@ -231,8 +331,16 @@ describe('load-test-dev.yml', () => {
         })),
       );
 
-    const sameSlot = crons.filter(({ cron }) => cron === '0 5 * * 3').map(({ file }) => file);
-    expect(sameSlot).toStrictEqual(['load-test-dev.yml']);
+    // Exact string for this workflow's own schedule, overlap for everyone else.
+    expect(
+      crons.filter(({ file }) => file === 'load-test-dev.yml').map(({ cron }) => cron),
+    ).toStrictEqual(['0 5 * * 3']);
+
+    const overlapping = crons
+      .filter(({ file }) => file !== 'load-test-dev.yml')
+      .filter(({ cron }) => firesWednesdayAtFive(cron))
+      .map(({ file, cron }) => `${file}: ${cron}`);
+    expect(overlapping).toStrictEqual([]);
 
     // CI Verify's own full sweep stays on Sunday 06:00 and Monday 06:30 UTC.
     expect(
@@ -413,6 +521,24 @@ describe('load-test.yml', () => {
       expect(checkouts[0]?.uses, jobId).toBe(expectedActionUse('actions/checkout'));
       expect(checkouts[0]?.with, jobId).toMatchObject({ 'persist-credentials': false });
     }
+  });
+
+  test('carries the same npm env as ci-verify.yml, which a called workflow does not inherit', () => {
+    const npmEnv = (path: string) =>
+      Object.fromEntries(
+        Object.entries((loadWorkflow(path) as { env?: Record<string, unknown> }).env ?? {}).filter(
+          ([key]) => key.startsWith('NPM_CONFIG_'),
+        ),
+      );
+
+    const expected = npmEnv(ciVerifyPath);
+    expect(Object.keys(expected).sort()).toStrictEqual([
+      'NPM_CONFIG_AUDIT',
+      'NPM_CONFIG_FETCH_RETRIES',
+      'NPM_CONFIG_FETCH_TIMEOUT',
+      'NPM_CONFIG_FUND',
+    ]);
+    expect(npmEnv(reusablePath)).toStrictEqual(expected);
   });
 
   test('no checkout takes a ref, so a run never executes another branch', () => {

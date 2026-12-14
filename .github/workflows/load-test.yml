@@ -2,7 +2,7 @@ name: "Load Test (reusable)"
 
 # Artillery load-test profiles, started two ways:
 #   - workflow_call from ci-verify.yml (load-test-ci, load-test-behavior):
-#     release-matrix runs on push to main/release and on dispatch.
+#     release-matrix runs on push to main and on dispatch.
 #   - workflow_dispatch on a branch, which is how load-test-dev.yml runs the
 #     weekly dev-line test: it dispatches this workflow with `--ref dev/vX.Y`.
 #
@@ -40,6 +40,15 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # A called or dispatched workflow does not inherit ci-verify.yml's
+  # workflow-level env, so the same npm settings are repeated here. Keep the
+  # values identical to ci-verify.yml (a test compares them).
+  NPM_CONFIG_FETCH_TIMEOUT: "60000"
+  NPM_CONFIG_FETCH_RETRIES: "5"
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
 
 jobs:
   ci:
