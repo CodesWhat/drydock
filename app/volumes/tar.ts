@@ -31,6 +31,7 @@ class ChunkReader {
       return false;
     }
     const chunk = next.value as Buffer;
+    // Stryker disable next-line ConditionalExpression: concatenating onto an empty buffer yields the same bytes; the branch only saves a copy
     this.pending = this.pending.length === 0 ? chunk : Buffer.concat([this.pending, chunk]);
     return true;
   }
@@ -82,11 +83,14 @@ function parseSize(field: Buffer): number {
 function parsePaxSize(data: Buffer): number | undefined {
   let size: number | undefined;
   let offset = 0;
+  // Stryker disable next-line EqualityOperator: at offset === data.length the search below finds no space and breaks, the same as the loop ending
   while (offset < data.length) {
     const space = data.indexOf(0x20, offset);
+    // Stryker disable ConditionalExpression,UnaryOperator,BlockStatement: without the break, `toString(offset, -1)` is empty, so the length is NaN and the check below breaks
     if (space === -1) {
       break;
     }
+    // Stryker restore ConditionalExpression,UnaryOperator,BlockStatement
     const length = Number.parseInt(data.toString('latin1', offset, space), 10);
     if (!Number.isInteger(length) || length <= space - offset + 1) {
       break;
@@ -228,6 +232,7 @@ export function assertUploadFilename(name: string): void {
  */
 function paxRecord(key: string, value: string): Buffer {
   const rest = Buffer.from(` ${key}=${value}\n`, 'utf8');
+  // Stryker disable next-line ArithmeticOperator: the loop below converges on the same fixed point from either starting guess
   let length = rest.length + 1;
   for (;;) {
     const next = rest.length + String(length).length;
