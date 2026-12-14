@@ -164,8 +164,14 @@ function resolvePolicy(container: Container): AutohealPolicy {
   });
 }
 
-/** Why a restart has to wait for an update, or undefined when none is running. */
+/** Why a restart has to wait (an update, or Docker restarting it), or undefined. */
 function getUpdateBlocker(container: Container): string | undefined {
+  // Docker's own restart policy is already restarting it. `status` is Docker's
+  // State.Status, kept current from inspect on die/restart events (local) and from the
+  // agent's inventory (agent), so 'restarting' means State.Restarting is true.
+  if (container.status === 'restarting') {
+    return 'Docker is already restarting it';
+  }
   if (
     getActiveOperationByContainerId(container.id, { agent: container.agent }) !== undefined ||
     getActiveOperationByContainerIdentity(container.identityKey) !== undefined

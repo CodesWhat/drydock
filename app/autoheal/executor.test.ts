@@ -638,6 +638,45 @@ describe('updates and the post-update window', () => {
   });
 });
 
+describe('Docker already restarting the container', () => {
+  test.each([
+    ['a local container', {}, {}],
+    [
+      'an agent container',
+      { agent: 'edge', watcher: 'edge.docker.local' },
+      { agent: 'edge', watcher: 'edge.docker.local' },
+    ],
+  ])(
+    'leaves %s alone while its status is restarting, then restarts once it clears',
+    async (_name, containerOverrides, eventExtra) => {
+      const container = putContainer('c1', {
+        ...containerOverrides,
+        status: 'running',
+        labels: { ...BASE_LABELS, 'dd.autoheal.max-retries': '1' },
+      });
+
+      await transition('unhealthy', 'c1', eventExtra);
+      // A die event and the restart policy: the store now reports Docker restarting it.
+      container.status = 'restarting';
+      await advance(10_000 + 5 * AUTOHEAL_DEFER_MS);
+
+      expect(mocks.restart).not.toHaveBeenCalled();
+      expect(restartedSpy).not.toHaveBeenCalled();
+      expect(gaveUpSpy).not.toHaveBeenCalled();
+      expect(mocks.log.debug).toHaveBeenCalledWith(
+        expect.stringContaining('Docker is already restarting it'),
+      );
+
+      // Docker finished restarting it and it is still unhealthy.
+      container.status = 'running';
+      await advance(AUTOHEAL_DEFER_MS);
+
+      expect(mocks.restart).toHaveBeenCalledTimes(1);
+      expect(restartedSpy).toHaveBeenCalledWith(expect.objectContaining({ attempt: 1 }));
+    },
+  );
+});
+
 describe('removal and shutdown', () => {
   test('a removed container cancels its pending restart', async () => {
     putContainer();
