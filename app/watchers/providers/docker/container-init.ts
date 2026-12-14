@@ -1,6 +1,7 @@
 import { resolveComposeDependsOn as resolveComposeDependsOnDefault } from '../../../dependencies/compose-dependency-resolver.js';
 import log from '../../../log/index.js';
 import type { Container, TriggerCategory } from '../../../model/container.js';
+import { isHttpLinkTemplate } from '../../../model/link-template.js';
 import { recordLegacyInput } from '../../../prometheus/compatibility.js';
 import * as registry from '../../../registry/index.js';
 import { isObservationMode } from '../../../runtime/observation-mode.js';
@@ -31,7 +32,10 @@ import {
   ddDisplayName,
   ddInspectTagPath,
   ddInspectTagVersionOnly,
+  ddLinkChangelog,
+  ddLinkDoc,
   ddLinkTemplate,
+  ddLinkUpstream,
   ddNotificationExclude,
   ddNotificationInclude,
   ddPortLabel,
@@ -87,6 +91,9 @@ interface ResolvedContainerLabelOverrides {
   inspectTagPath?: string;
   inspectTagVersionOnly?: string;
   linkTemplate?: string;
+  linkDocTemplate?: string;
+  linkChangelogTemplate?: string;
+  linkUpstreamTemplate?: string;
   portLabel?: string;
   displayName?: string;
   displayIcon?: string;
@@ -229,6 +236,36 @@ const containerLabelOverrideMappings = [
   ddKey: string;
   overrideKey?: ContainerLabelOverrideKey;
 }>;
+
+/**
+ * The doc, changelog and upstream link labels. Not in the table above: each value is
+ * checked for an http(s) scheme before it is kept (see sanitizeLinkLabelTemplate).
+ */
+const linkLabelMappings = [
+  { key: 'linkDocTemplate', ddKey: ddLinkDoc },
+  { key: 'linkChangelogTemplate', ddKey: ddLinkChangelog },
+  { key: 'linkUpstreamTemplate', ddKey: ddLinkUpstream },
+] as const satisfies ReadonlyArray<{
+  key: keyof ResolvedContainerLabelOverrides;
+  ddKey: string;
+}>;
+
+/**
+ * Keep a link label only when its literal text opens with http:// or https://, so a
+ * `javascript:` or `data:` value never reaches the link actions. The value itself is
+ * left out of the log line; only the label name is named.
+ */
+function sanitizeLinkLabelTemplate(ddKey: string, value: string | undefined) {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (!isHttpLinkTemplate(trimmed)) {
+    log.debug(`Ignoring label "${ddKey}": the value must start with http:// or https://`);
+    return undefined;
+  }
+  return trimmed;
+}
 
 /** Get a canonical Docker label value. */
 export function getLabel(labels: Record<string, string>, ddKey: string) {
@@ -1084,6 +1121,10 @@ export function resolveLabelsFromContainer(
     resolvedOverrides[key] = overrideValue || getLabel(containerLabels, ddKey);
   }
 
+  for (const { key, ddKey } of linkLabelMappings) {
+    resolvedOverrides[key] = sanitizeLinkLabelTemplate(ddKey, getLabel(containerLabels, ddKey));
+  }
+
   return resolvedOverrides;
 }
 
@@ -1120,6 +1161,9 @@ export function applyDerivedLabelFieldsToContainer(
   container.tagCeiling = resolved.tagCeiling ?? tagPolicyFallbacks.tagCeiling;
   container.tagStops = resolved.tagStops ?? tagPolicyFallbacks.tagStops;
   container.linkTemplate = resolved.linkTemplate;
+  container.linkDocTemplate = resolved.linkDocTemplate;
+  container.linkChangelogTemplate = resolved.linkChangelogTemplate;
+  container.linkUpstreamTemplate = resolved.linkUpstreamTemplate;
   container.portLabel = resolved.portLabel;
   container.actionTriggerInclude = resolved.actionTriggerInclude;
   container.actionTriggerExclude = resolved.actionTriggerExclude;
@@ -1456,6 +1500,10 @@ export function mergeConfigWithImgset(
       labelOverrides.linkTemplate,
       matchingImgset?.linkTemplate,
     ),
+    // No imgset counterpart: the link labels are per-container only.
+    linkDocTemplate: labelOverrides.linkDocTemplate,
+    linkChangelogTemplate: labelOverrides.linkChangelogTemplate,
+    linkUpstreamTemplate: labelOverrides.linkUpstreamTemplate,
     displayName: getContainerConfigValue(labelOverrides.displayName, matchingImgset?.displayName),
     displayIcon: getContainerConfigValue(labelOverrides.displayIcon, matchingImgset?.displayIcon),
     // Imgset trigger.include/trigger.exclude are NOT category-split (by design — see

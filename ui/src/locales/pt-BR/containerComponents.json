@@ -483,6 +483,11 @@
       "badgeText": "tag flutuante",
       "tooltip": "Esta tag pode ser atualizada in-place pelo registry. Ative dd.watch.digest=true ou use uma tag semver completa para detecção completa de atualização."
     },
+    "labelLinks": {
+      "doc": "Documentação",
+      "changelog": "Registro de alterações",
+      "upstream": "Projeto upstream"
+    },
     "projectLink": {
       "viewProject": "Ver projeto"
     },

@@ -168,6 +168,7 @@ const enrichedPorts = computed(() =>
           :release-notes="selectedContainer.releaseNotes"
           :current-release-notes="selectedContainer.currentReleaseNotes"
           :release-link="selectedContainer.releaseLink"
+          :links="selectedContainer.links"
           :container-id="selectedContainer.id"
           :from-tag="selectedContainer.currentTag"
           :to-tag="selectedContainer.newTag"

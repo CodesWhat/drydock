@@ -483,6 +483,11 @@
       "badgeText": "floating tag",
       "tooltip": "Tag này có thể được registry cập nhật tại chỗ. Bật dd.watch.digest=true hoặc dùng tag semver đầy đủ để phát hiện cập nhật hoàn chỉnh."
     },
+    "labelLinks": {
+      "doc": "Tài liệu",
+      "changelog": "Nhật ký thay đổi",
+      "upstream": "Dự án gốc"
+    },
     "projectLink": {
       "viewProject": "Xem dự án"
     },

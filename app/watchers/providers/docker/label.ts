@@ -92,6 +92,14 @@ export const ddRuntimeRollbackImage = 'dd.runtime.rollback.image';
 export const ddLinkTemplate = 'dd.link.template';
 
 /**
+ * Optional templated http(s) links, shown as list actions next to the release link.
+ * Same `${key}` / `${key:N}` placeholders as `dd.link.template`.
+ */
+export const ddLinkDoc = 'dd.link.doc';
+export const ddLinkChangelog = 'dd.link.changelog';
+export const ddLinkUpstream = 'dd.link.upstream';
+
+/**
  * Optional friendly name to display.
  */
 export const ddDisplayName = 'dd.display.name';

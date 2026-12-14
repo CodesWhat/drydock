@@ -106,6 +106,19 @@ describe('stripContainerDetailOnlySecurityFields', () => {
     expect(stripContainerDetailOnlySecurityFields(container)).toBe(container);
   });
 
+  test('carries the rendered link label links into the list payload', () => {
+    const links = { doc: 'https://docs.test', changelog: 'https://changes.test' };
+    const container = {
+      id: 'c1',
+      links,
+      security: { scan: createScan('acme/web:1.0.0') },
+    } as never;
+
+    const projected = JSON.parse(JSON.stringify(stripContainerDetailOnlySecurityFields(container)));
+
+    expect(projected.links).toEqual(links);
+  });
+
   test('empties both vulnerability arrays and drops the detail-only documents', () => {
     const container = {
       id: 'c1',

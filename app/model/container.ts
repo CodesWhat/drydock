@@ -20,6 +20,12 @@ import type {
 } from './container-update-operation.js';
 import type { LabelOwnedState } from './label-owned.js';
 import {
+  leadingNumericComponents,
+  preserveComponent,
+  renderLinkTemplate,
+  toHttpLink,
+} from './link-template.js';
+import {
   getUpdateAgeMs,
   isMaturityGatePending,
   MATURITY_MIN_AGE_DAYS_MAX,
@@ -172,6 +178,13 @@ export interface ContainerReleaseNotes {
   url: string;
   publishedAt: string;
   provider: 'github' | 'gitlab' | 'gitea';
+}
+
+/** The rendered `dd.link.doc`, `dd.link.changelog` and `dd.link.upstream` links; each is http(s). */
+export interface ContainerLinks {
+  doc?: string;
+  changelog?: string;
+  upstream?: string;
 }
 
 export interface ContainerUpdateKind {
@@ -328,8 +341,16 @@ export interface Container {
   tagCeiling?: string;
   tagStops?: string;
   linkTemplate?: string;
+  /** Raw `dd.link.doc` template; `links.doc` is its rendered form. */
+  linkDocTemplate?: string;
+  /** Raw `dd.link.changelog` template; `links.changelog` is its rendered form. */
+  linkChangelogTemplate?: string;
+  /** Raw `dd.link.upstream` template; `links.upstream` is its rendered form. */
+  linkUpstreamTemplate?: string;
   portLabel?: string;
   link?: string;
+  /** Computed from the three link templates and the current tag; absent when none renders. */
+  links?: ContainerLinks;
   actionTriggerInclude?: string;
   actionTriggerExclude?: string;
   notificationTriggerInclude?: string;
@@ -633,6 +654,9 @@ const schema = joi.object({
   tagCeiling: joi.string(),
   tagStops: joi.string(),
   linkTemplate: joi.string(),
+  linkDocTemplate: joi.string(),
+  linkChangelogTemplate: joi.string(),
+  linkUpstreamTemplate: joi.string(),
   portLabel: joi.string(),
   link: joi.string(),
   actionTriggerInclude: joi.string(),
@@ -1101,15 +1125,11 @@ function getRawUpdateMaturityLevel(
 }
 
 /**
- * Render Link template.
- * @param container
- * @returns {undefined|*}
+ * The values a link template may use. `major`, `minor` and `patch` are the
+ * components as written in the tag, so `2024.03.07` keeps its zeros; they are
+ * empty when the tag isn't semver.
  */
-function getLink(container: Container, originalTagValue: string) {
-  if (!container?.linkTemplate) {
-    return undefined;
-  }
-
+function getLinkVariables(container: Container, originalTagValue: string): Record<string, string> {
   let transformedTagValue = originalTagValue;
   if (container.transformTags) {
     try {
@@ -1131,18 +1151,58 @@ function getLink(container: Container, originalTagValue: string) {
   if (container.image.tag.semver) {
     const versionSemver = parseSemver(vars.transformed);
     if (versionSemver) {
-      vars.major = String(versionSemver.major);
-      vars.minor = String(versionSemver.minor);
-      vars.patch = String(versionSemver.patch);
+      const written = leadingNumericComponents(vars.transformed);
+      vars.major = preserveComponent(written[0], versionSemver.major);
+      vars.minor = preserveComponent(written[1], versionSemver.minor);
+      vars.patch = preserveComponent(written[2], versionSemver.patch);
       vars.prerelease =
         versionSemver.prerelease && versionSemver.prerelease.length > 0
           ? String(versionSemver.prerelease[0])
           : '';
     }
   }
-  return container.linkTemplate.replaceAll(/\$\{(\w+)\}/g, (_, key) =>
-    key in vars ? vars[key] : '',
-  );
+  return vars;
+}
+
+/**
+ * Render Link template.
+ * @param container
+ * @returns {undefined|*}
+ */
+function getLink(container: Container, originalTagValue: string) {
+  if (!container?.linkTemplate) {
+    return undefined;
+  }
+  return renderLinkTemplate(container.linkTemplate, getLinkVariables(container, originalTagValue));
+}
+
+/**
+ * Render the doc, changelog and upstream link labels against the current tag.
+ * A link that doesn't render to an http(s) URL is left out; no template at all,
+ * or none that renders, gives undefined.
+ */
+function getLinks(container: Container): ContainerLinks | undefined {
+  const templates = {
+    doc: container.linkDocTemplate,
+    changelog: container.linkChangelogTemplate,
+    upstream: container.linkUpstreamTemplate,
+  };
+  let variables: Record<string, string> | undefined;
+  const links: ContainerLinks = {};
+  for (const [name, template] of Object.entries(templates) as [
+    keyof ContainerLinks,
+    string | undefined,
+  ][]) {
+    if (!template) {
+      continue;
+    }
+    variables ??= getLinkVariables(container, container.image.tag.value);
+    const link = toHttpLink(renderLinkTemplate(template, variables));
+    if (link) {
+      links[name] = link;
+    }
+  }
+  return Object.keys(links).length > 0 ? links : undefined;
 }
 
 function addSecurityFastLaneProperty(container: Container) {
@@ -1212,6 +1272,22 @@ function addLinkProperty(container: Container) {
         },
       });
     }
+  }
+}
+
+/**
+ * Computed links property, from the three link label templates.
+ *
+ * Materialized as plain data, like `tagPinned`: it is cloned on every store read, and
+ * a live getter would redo the tag transform for each clone. A `links` value that rode
+ * in on the input never survives, so a removed label doesn't leave a stale link behind.
+ * @param container
+ */
+function addLinksProperty(container: Container) {
+  delete container.links;
+  const links = getLinks(container);
+  if (links) {
+    container.links = links;
   }
 }
 
@@ -1426,6 +1502,7 @@ export function validate(container: unknown): Container {
   addUpdateAgeProperty(containerValidated);
   addUpdateMaturityLevelProperty(containerValidated);
   addLinkProperty(containerValidated);
+  addLinksProperty(containerValidated);
 
   // Add computed functions
   addResultChangedFunction(containerValidated);

@@ -497,6 +497,48 @@ describe('container-mapper', () => {
       expect(c.portLabel).toBeUndefined();
     });
 
+    it('maps the doc, changelog and upstream links', () => {
+      const c = mapApiContainer(
+        makeApiContainer({
+          links: {
+            doc: ' https://docs.example.com ',
+            changelog: 'https://example.com/changes',
+            upstream: 'http://example.com/repo',
+          },
+        }),
+      );
+      expect(c.links).toEqual({
+        doc: 'https://docs.example.com',
+        changelog: 'https://example.com/changes',
+        upstream: 'http://example.com/repo',
+      });
+    });
+
+    it('drops link values that are not http(s) urls and leaves links undefined when none remain', () => {
+      const mixed = mapApiContainer(
+        makeApiContainer({
+          links: {
+            doc: 'javascript:alert(1)',
+            changelog: 42,
+            upstream: 'https://example.com/repo',
+          },
+        }),
+      );
+      expect(mixed.links).toEqual({ upstream: 'https://example.com/repo' });
+
+      const none = mapApiContainer(
+        makeApiContainer({ links: { doc: 'data:text/html,hi', changelog: '', upstream: null } }),
+      );
+      expect(none.links).toBeUndefined();
+    });
+
+    it('leaves links undefined when the payload has none or a non-object', () => {
+      expect(mapApiContainer(makeApiContainer()).links).toBeUndefined();
+      expect(mapApiContainer(makeApiContainer({ links: 'https://example.com' })).links).toBe(
+        undefined,
+      );
+    });
+
     it('maps stopped status', () => {
       const c = mapApiContainer(makeApiContainer({ status: 'exited' }));
       expect(c.status).toBe('stopped');

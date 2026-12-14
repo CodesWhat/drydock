@@ -2837,6 +2837,56 @@ describe('ContainersGroupedViews', () => {
     );
   });
 
+  it('renders the doc, changelog and upstream label links in table rows and in More when the Resources column is hidden', async () => {
+    const container = makeContainer({
+      id: 'c-label-links',
+      name: 'grafana',
+      links: {
+        doc: 'https://docs.example.test',
+        changelog: 'https://example.test/changes',
+        upstream: 'https://github.com/upstream/project',
+      },
+    });
+    const { context, refs } = makeContext();
+    refs.filteredContainers.value = [container];
+    refs.displayContainers.value = [container];
+    refs.renderGroups.value = [
+      {
+        key: '__flat__',
+        name: null,
+        containers: [container],
+        containerCount: 1,
+        updatesAvailable: 0,
+        updatableCount: 0,
+      },
+    ];
+    mocked.context = context;
+
+    const wrapper = mountSubject();
+    await nextTick();
+
+    const labelLinkIds = (group: {
+      findAll: (selector: string) => Array<{ attributes: (name: string) => string | undefined }>;
+    }) =>
+      group
+        .findAll(
+          '[data-test="doc-link"], [data-test="changelog-link"], [data-test="upstream-link"]',
+        )
+        .map((action) => action.attributes('data-test'));
+    expect(labelLinkIds(wrapper.get('.links-cell-stub'))).toEqual([
+      'doc-link',
+      'changelog-link',
+      'upstream-link',
+    ]);
+
+    context.hiddenColumnKeys.value = ['links'];
+    refs.openActionsMenu.value = container.id;
+    await nextTick();
+
+    const resources = wrapper.get('[data-test="actions-menu-resource-actions"]');
+    expect(labelLinkIds(resources)).toEqual(['doc-link', 'changelog-link', 'upstream-link']);
+  });
+
   it('does not duplicate resource shortcuts in More while the Resources column is visible', async () => {
     const container = makeContainer({
       id: 'c-visible-resources',

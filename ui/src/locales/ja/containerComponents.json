@@ -483,6 +483,11 @@
       "badgeText": "フローティングタグ",
       "tooltip": "このタグはレジストリによってインプレースで更新される場合があります。完全な更新検出には dd.watch.digest=true を有効にするか、完全な semver タグを使用してください。"
     },
+    "labelLinks": {
+      "doc": "ドキュメント",
+      "changelog": "変更履歴",
+      "upstream": "アップストリームプロジェクト"
+    },
     "projectLink": {
       "viewProject": "プロジェクトを表示"
     },

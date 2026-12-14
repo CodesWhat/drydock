@@ -19,6 +19,7 @@ import type { ApiContainerUpdateOperation } from '../types/api';
 import type {
   ActionPolicy,
   Container,
+  ContainerLinks,
   ContainerReleaseNotes,
   ContainerSecurityDelta,
   ContainerSecuritySummary,
@@ -167,6 +168,7 @@ export interface ApiContainerInput {
   watcher?: unknown;
   agent?: unknown;
   portLabel?: unknown;
+  links?: unknown;
   image?: ApiContainerImage | null;
   result?: ApiContainerResult | null;
   updateAvailable?: unknown;
@@ -517,6 +519,25 @@ function deriveReleaseLink(apiContainer: ApiContainerInput): string | undefined 
   if (!trimmed) return undefined;
   if (!/^https?:\/\//i.test(trimmed)) return undefined;
   return trimmed;
+}
+
+const CONTAINER_LINK_KEYS = ['doc', 'changelog', 'upstream'] as const;
+
+/**
+ * The doc, changelog and upstream links from the `dd.link.*` labels. The server
+ * only sends http(s) urls; each one is checked again here before it can reach an href.
+ */
+function deriveContainerLinks(apiContainer: ApiContainerInput): ContainerLinks | undefined {
+  const source = apiContainer.links;
+  if (!source || typeof source !== 'object') return undefined;
+  const links: ContainerLinks = {};
+  for (const key of CONTAINER_LINK_KEYS) {
+    const value = asNonEmptyString((source as Record<string, unknown>)[key]);
+    if (isHttpUrl(value)) {
+      links[key] = value;
+    }
+  }
+  return Object.keys(links).length > 0 ? links : undefined;
 }
 
 function deriveImageCreated(apiContainer: ApiContainerInput): string | undefined {
@@ -984,6 +1005,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     releaseNotes: deriveReleaseNotes(apiContainer),
     currentReleaseNotes: deriveCurrentReleaseNotes(apiContainer),
     releaseLink: deriveReleaseLink(apiContainer),
+    links: deriveContainerLinks(apiContainer),
     updateDetectedAt: detectedAt,
     updateMaturityTooltip: formatUpdateAge(updateAgeMs, !!apiContainer.updateAvailable, t),
     updateEligibility: deriveUpdateEligibility(apiContainer),

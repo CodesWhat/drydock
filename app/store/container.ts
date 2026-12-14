@@ -1182,6 +1182,9 @@ function containerToRow(c: container.Container, securityHash: string): Container
   const linkConfig = {
     link: c.link,
     linkTemplate: c.linkTemplate,
+    linkDocTemplate: c.linkDocTemplate,
+    linkChangelogTemplate: c.linkChangelogTemplate,
+    linkUpstreamTemplate: c.linkUpstreamTemplate,
     portLabel: c.portLabel,
   };
   const tagConfig = {
@@ -1329,9 +1332,14 @@ function readStoredLabelOwned(
 function rowToContainer(row: Row): container.Container {
   const typedRow = row as unknown as ContainerRow;
   const linkConfig =
-    fromStoredJson<{ link?: string; linkTemplate?: string; portLabel?: string }>(
-      typedRow.link_config,
-    ) ?? {};
+    fromStoredJson<{
+      link?: string;
+      linkTemplate?: string;
+      linkDocTemplate?: string;
+      linkChangelogTemplate?: string;
+      linkUpstreamTemplate?: string;
+      portLabel?: string;
+    }>(typedRow.link_config) ?? {};
   const tagConfig =
     fromStoredJson<{
       includeTags?: string;
@@ -1414,6 +1422,9 @@ function rowToContainer(row: Row): container.Container {
     error: errorMessage === undefined ? undefined : { message: errorMessage },
     link: linkConfig.link,
     linkTemplate: linkConfig.linkTemplate,
+    linkDocTemplate: linkConfig.linkDocTemplate,
+    linkChangelogTemplate: linkConfig.linkChangelogTemplate,
+    linkUpstreamTemplate: linkConfig.linkUpstreamTemplate,
     portLabel: linkConfig.portLabel,
     includeTags: tagConfig.includeTags,
     excludeTags: tagConfig.excludeTags,

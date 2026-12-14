@@ -483,6 +483,11 @@
       "badgeText": "تسمية متحركة",
       "tooltip": "قد تُحدَّث هذه التسمية في مكانها من قِبَل السجل. فعّل dd.watch.digest=true أو استخدم تسمية semver كاملة للكشف الكامل عن التحديثات."
     },
+    "labelLinks": {
+      "doc": "التوثيق",
+      "changelog": "سجل التغييرات",
+      "upstream": "المشروع الأصلي"
+    },
     "projectLink": {
       "viewProject": "عرض المشروع"
     },

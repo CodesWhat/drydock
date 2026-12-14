@@ -167,6 +167,13 @@ export interface ContainerReleaseNotes {
   provider: string;
 }
 
+/** Rendered `dd.link.*` label links; the server only sends http(s) urls. */
+export interface ContainerLinks {
+  doc?: string;
+  changelog?: string;
+  upstream?: string;
+}
+
 export interface ContainerUpdateOperation {
   id: string;
   kind?: ContainerUpdateOperationKind;
@@ -212,6 +219,8 @@ export interface Container {
    */
   isDigestPinned: boolean;
   releaseLink?: string;
+  /** Links from the `dd.link.doc`, `dd.link.changelog` and `dd.link.upstream` labels. */
+  links?: ContainerLinks;
   suggestedTag?: string;
   sourceRepo?: string;
   releaseNotes?: ContainerReleaseNotes | null;
