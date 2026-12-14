@@ -404,6 +404,7 @@
       "filtersLabel": "篩選器",
       "filteredContainers": "已篩選 {count} 個容器 | 已篩選 {count} 個容器",
       "clearContainerIdFilter": "清除容器 ID 篩選條件",
+      "removeFilter": "移除篩選條件：{value}",
       "groupByDependencyTooltip": "依相依性分組"
     },
     "stats": {

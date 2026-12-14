@@ -173,14 +173,31 @@ describe('useContainerFilters', () => {
   describe('filter by kind', () => {
     it('should filter by specific updateKind', async () => {
       const filters = await loadFilters();
-      filters.filterKind.value = 'minor';
+      filters.filterKinds.value = ['minor'];
       expect(filters.filteredContainers.value).toHaveLength(1);
       expect(filters.filteredContainers.value[0].name).toBe('nginx');
     });
 
+    it('should match any of several selected kinds', async () => {
+      const filters = await loadFilters();
+      filters.filterKinds.value = ['minor', 'major'];
+      expect(filters.filteredContainers.value.map((c) => c.name).sort()).toEqual([
+        'nginx',
+        'postgres',
+      ]);
+      expect(filters.activeFilterCount.value).toBe(1);
+    });
+
+    it('should treat an empty selection as all containers', async () => {
+      const filters = await loadFilters();
+      filters.filterKinds.value = [];
+      expect(filters.filteredContainers.value).toHaveLength(3);
+      expect(filters.activeFilterCount.value).toBe(0);
+    });
+
     it('should filter by major', async () => {
       const filters = await loadFilters();
-      filters.filterKind.value = 'major';
+      filters.filterKinds.value = ['major'];
       expect(filters.filteredContainers.value).toHaveLength(1);
       expect(filters.filteredContainers.value[0].name).toBe('postgres');
     });
@@ -195,7 +212,7 @@ describe('useContainerFilters', () => {
       ]);
       const mod = await import('@/composables/useContainerFilters');
       const filters = mod.useContainerFilters(versionKinds);
-      filters.filterKind.value = 'version';
+      filters.filterKinds.value = ['version'];
 
       expect(filters.filteredContainers.value.map((c) => c.name)).toEqual([
         'major-update',
@@ -206,7 +223,7 @@ describe('useContainerFilters', () => {
 
     it('should filter "any" to containers with a newTag', async () => {
       const filters = await loadFilters();
-      filters.filterKind.value = 'any';
+      filters.filterKinds.value = ['any'];
       expect(filters.filteredContainers.value).toHaveLength(2);
       expect(filters.filteredContainers.value.map((c) => c.name).sort()).toEqual([
         'nginx',
@@ -225,7 +242,7 @@ describe('useContainerFilters', () => {
       const mod = await import('@/composables/useContainerFilters');
       const localContainers = ref([...containers.value, insightOnly]);
       const filters = mod.useContainerFilters(localContainers);
-      filters.filterKind.value = 'any';
+      filters.filterKinds.value = ['any'];
 
       expect(filters.filteredContainers.value.map((c) => c.name).sort()).toEqual([
         'nginx',
@@ -244,7 +261,7 @@ describe('useContainerFilters', () => {
       const mod = await import('@/composables/useContainerFilters');
       const localContainers = ref([...containers.value, blockedWithTag]);
       const filters = mod.useContainerFilters(localContainers);
-      filters.filterKind.value = 'blocked';
+      filters.filterKinds.value = ['blocked'];
 
       expect(filters.filteredContainers.value.map((c) => c.name)).toEqual(['api']);
     });
@@ -259,7 +276,7 @@ describe('useContainerFilters', () => {
       expect(filters.activeFilterCount.value).toBe(2);
       filters.filterBouncer.value = 'safe';
       filters.filterServer.value = 'local';
-      filters.filterKind.value = 'major';
+      filters.filterKinds.value = ['major'];
       expect(filters.activeFilterCount.value).toBe(5);
     });
 
@@ -278,7 +295,7 @@ describe('useContainerFilters', () => {
       filters.filterRegistry.value = 'ghcr';
       filters.filterBouncer.value = 'safe';
       filters.filterServer.value = 'remote';
-      filters.filterKind.value = 'major';
+      filters.filterKinds.value = ['major'];
 
       filters.clearFilters();
 
@@ -287,7 +304,7 @@ describe('useContainerFilters', () => {
       expect(filters.filterRegistry.value).toBe('all');
       expect(filters.filterBouncer.value).toBe('all');
       expect(filters.filterServer.value).toBe('all');
-      expect(filters.filterKind.value).toBe('all');
+      expect(filters.filterKinds.value).toEqual([]);
       expect(filters.filteredContainers.value).toHaveLength(3);
     });
   });
@@ -330,7 +347,7 @@ describe('useContainerFilters', () => {
             registry: 'ghcr',
             bouncer: 'all',
             server: 'remote',
-            kind: 'major',
+            kind: ['major', 'minor'],
           },
         },
       });
@@ -338,7 +355,42 @@ describe('useContainerFilters', () => {
       expect(filters.filterStatus.value).toBe('stopped');
       expect(filters.filterRegistry.value).toBe('ghcr');
       expect(filters.filterServer.value).toBe('remote');
-      expect(filters.filterKind.value).toBe('major');
+      expect(filters.filterKinds.value).toEqual(['major', 'minor']);
+    });
+
+    it('should read a legacy single-string kind from saved preferences', async () => {
+      localStorage.setItem(
+        'dd-preferences',
+        JSON.stringify({ schemaVersion: 13, containers: { filters: { kind: 'patch' } } }),
+      );
+      const filters = await loadFilters();
+      expect(filters.filterKinds.value).toEqual(['patch']);
+    });
+
+    it('should read a legacy "all" kind as no selection', async () => {
+      localStorage.setItem(
+        'dd-preferences',
+        JSON.stringify({ schemaVersion: 13, containers: { filters: { kind: 'all' } } }),
+      );
+      const filters = await loadFilters();
+      expect(filters.filterKinds.value).toEqual([]);
+    });
+
+    it('should normalise a legacy string that reaches the composable unmigrated', async () => {
+      const { preferences } = await import('@/preferences/store');
+      (preferences.containers.filters as { kind: unknown }).kind = 'minor';
+      const filters = await loadFilters();
+      expect(filters.filterKinds.value).toEqual(['minor']);
+    });
+
+    it('should persist the kind selection as an array', async () => {
+      const filters = await loadFilters();
+      const { flushPreferences } = await import('@/preferences/store');
+      filters.filterKinds.value = ['patch', 'minor'];
+      await nextTick();
+      flushPreferences();
+      const raw = JSON.parse(localStorage.getItem('dd-preferences') ?? '{}');
+      expect(raw.containers.filters.kind).toEqual(['patch', 'minor']);
     });
 
     it('should not persist search text', async () => {

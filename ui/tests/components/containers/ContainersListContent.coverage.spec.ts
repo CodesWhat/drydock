@@ -90,7 +90,7 @@ function makeContext(
     filterRegistry: ref('all'),
     filterServer: ref('all'),
     serverNames: computed(() => ['host-a']),
-    filterKind: ref('all'),
+    filterKinds: ref<string[]>([]),
     filterHidePinned: ref(false),
     clearFilters: vi.fn(),
     allColumns: [
@@ -172,12 +172,13 @@ describe('ContainersListContent coverage', () => {
 
     await wrapper.get('input[type="text"]').setValue('nginx');
     const selects = wrapper.findAll('select');
-    expect(selects).toHaveLength(5);
+    expect(selects).toHaveLength(4);
     await selects[0].setValue('running');
     await selects[1].setValue('safe');
     await selects[2].setValue('ghcr');
     await selects[3].setValue('host-a');
-    await selects[4].setValue('major');
+    // The kind filter is a checkbox popover, not a native select.
+    context.filterKinds.value = ['major', 'minor'];
     await wrapper.get('input[type="checkbox"]').setValue(true);
 
     expect(context.filterSearch.value).toBe('nginx');
@@ -185,7 +186,7 @@ describe('ContainersListContent coverage', () => {
     expect(context.filterBouncer.value).toBe('safe');
     expect(context.filterRegistry.value).toBe('ghcr');
     expect(context.filterServer.value).toBe('host-a');
-    expect(context.filterKind.value).toBe('major');
+    expect(context.filterKinds.value).toEqual(['major', 'minor']);
     expect(context.filterHidePinned.value).toBe(true);
   });
 
@@ -214,7 +215,7 @@ describe('ContainersListContent coverage', () => {
           filterBouncer: ref('safe') as any,
           filterRegistry: ref('dockerhub') as any,
           filterServer: ref('host-a') as any,
-          filterKind: ref('major') as any,
+          filterKinds: ref(['major']) as any,
           filterHidePinned: ref(true) as any,
         }),
       );
@@ -246,7 +247,7 @@ describe('ContainersListContent coverage', () => {
           filterStatus: ref('running') as any,
           filterBouncer: ref('safe') as any,
           filterRegistry: ref('dockerhub') as any,
-          filterKind: ref('major') as any,
+          filterKinds: ref(['major']) as any,
         }),
       );
       const text = wrapper.text();
@@ -257,7 +258,7 @@ describe('ContainersListContent coverage', () => {
     });
 
     it('uses an unmapped kind value as its own translation key and label', () => {
-      wrapper = mountWithContext(makeContext({ filterKind: ref('weird-kind') as any }));
+      wrapper = mountWithContext(makeContext({ filterKinds: ref(['weird-kind']) as any }));
       expect(wrapper.text()).toContain('weird-kind');
     });
   });

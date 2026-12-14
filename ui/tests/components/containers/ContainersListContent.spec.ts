@@ -107,7 +107,7 @@ function makeTemplateContext(
     filterRegistry: ref('all'),
     filterServer: ref('all'),
     serverNames: computed(() => []),
-    filterKind: ref('all'),
+    filterKinds: ref<string[]>([]),
     filterHidePinned: ref(false),
     clearFilters: vi.fn(),
     allColumns: [
@@ -153,7 +153,10 @@ describe('ContainersListContent', () => {
     wrapper = null;
   });
 
-  function mountWithContext(context: ContainersViewTemplateContext) {
+  function mountWithContext(
+    context: ContainersViewTemplateContext,
+    mountOptions: { attachTo?: HTMLElement } = {},
+  ) {
     const Parent = defineComponent({
       setup() {
         provide(containersViewTemplateContextKey, context);
@@ -162,6 +165,7 @@ describe('ContainersListContent', () => {
     });
 
     return mountWithPlugins(Parent, {
+      ...mountOptions,
       global: {
         stubs: {
           AppIconButton: {
@@ -344,21 +348,73 @@ describe('ContainersListContent', () => {
     expect(wrapper.find('[data-test="dd-toolbar-sort-select"]').exists()).toBe(false);
   });
 
-  it('renders the version update kind option with its translated label', () => {
+  it('renders the version update kind option with its translated label', async () => {
     const context = makeTemplateContext();
-    wrapper = mountWithContext(context);
+    wrapper = mountWithContext(context, { attachTo: document.body });
 
-    expect(wrapper.get('option[value="version"]').text()).toBe('Version Update');
+    await wrapper.get('[data-test="container-kind-filter-button"]').trigger('click');
+
+    expect(
+      document.body.querySelector('[data-test="container-kind-filter-option-version"]')
+        ?.textContent,
+    ).toContain('Version Update');
   });
 
   it('shows the translated version update active-filter chip', () => {
     const context = makeTemplateContext({
-      filterKind: ref('version'),
+      filterKinds: ref(['version']),
       activeFilterCount: computed(() => 1),
     });
     wrapper = mountWithContext(context);
 
     expect(wrapper.text()).toContain('Kind: Version Update');
+  });
+
+  it('selects two kinds from the picker and renders one removable chip per kind', async () => {
+    const context = makeTemplateContext();
+    wrapper = mountWithContext(context, { attachTo: document.body });
+
+    await wrapper.get('[data-test="container-kind-filter-button"]').trigger('click');
+    const panel = document.body.querySelector('[data-test="container-kind-filter-panel"]');
+    panel?.querySelector<HTMLElement>('[data-test="container-kind-filter-option-patch"]')?.click();
+    await nextTick();
+    panel?.querySelector<HTMLElement>('[data-test="container-kind-filter-option-minor"]')?.click();
+    await nextTick();
+
+    expect(context.filterKinds.value).toEqual(['patch', 'minor']);
+    expect(wrapper.get('[data-test="container-kind-filter-button"]').text()).toBe('Minor, Patch');
+    expect(wrapper.findAll('[data-test="active-filter-chip"]').map((chip) => chip.text())).toEqual([
+      'Kind: Patch',
+      'Kind: Minor',
+    ]);
+  });
+
+  it('removes a single kind when its chip is dismissed', async () => {
+    const context = makeTemplateContext({
+      filterKinds: ref(['patch', 'minor']),
+      activeFilterCount: computed(() => 1),
+    });
+    wrapper = mountWithContext(context);
+
+    const removeButtons = wrapper.findAll('[data-test="active-filter-chip-remove"]');
+    expect(removeButtons).toHaveLength(2);
+    await removeButtons[0].trigger('click');
+
+    expect(context.filterKinds.value).toEqual(['minor']);
+    expect(wrapper.findAll('[data-test="active-filter-chip"]').map((chip) => chip.text())).toEqual([
+      'Kind: Minor',
+    ]);
+  });
+
+  it('clears the whole kind selection from the picker "all" row', async () => {
+    const context = makeTemplateContext({ filterKinds: ref(['patch', 'minor']) });
+    wrapper = mountWithContext(context, { attachTo: document.body });
+
+    await wrapper.get('[data-test="container-kind-filter-button"]').trigger('click');
+    (document.body.querySelector('[data-test="container-kind-filter-all"]') as HTMLElement).click();
+    await nextTick();
+
+    expect(context.filterKinds.value).toEqual([]);
   });
 
   it('passes only labelled catalog columns (translated) to the picker', () => {

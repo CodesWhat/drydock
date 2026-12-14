@@ -48,6 +48,20 @@ export function isValidFontSize(v: unknown): v is number {
   return typeof v === 'number' && v >= 0.8 && v <= 1.3;
 }
 
+/**
+ * Normalise a stored update-kind filter to the multi-select array form. Accepts
+ * the legacy single string ('all' or one kind) and the current string array;
+ * 'all', empty strings and non-strings collapse away, and an empty result means
+ * "all containers".
+ */
+export function normalizeKindFilter(value: unknown): string[] {
+  const items = Array.isArray(value) ? value : [value];
+  const kinds = items.filter(
+    (item): item is string => typeof item === 'string' && item !== '' && item !== 'all',
+  );
+  return [...new Set(kinds)];
+}
+
 export function isValidLocale(v: unknown): boolean {
   return isSupportedLocale(v);
 }

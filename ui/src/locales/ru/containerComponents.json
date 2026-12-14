@@ -404,6 +404,7 @@
       "filtersLabel": "Фильтры",
       "filteredContainers": "Показан {count} контейнер | Показано {count} контейнеров",
       "clearContainerIdFilter": "Сбросить фильтр по ID контейнера",
+      "removeFilter": "Убрать фильтр: {value}",
       "groupByDependencyTooltip": "Группировать по зависимостям"
     },
     "stats": {

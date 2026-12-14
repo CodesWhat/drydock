@@ -404,6 +404,7 @@
       "filtersLabel": "Filters",
       "filteredContainers": "Filtered to {count} container | Filtered to {count} containers",
       "clearContainerIdFilter": "Clear container ID filter",
+      "removeFilter": "Remove filter: {value}",
       "groupByDependencyTooltip": "Group by dependency"
     },
     "stats": {

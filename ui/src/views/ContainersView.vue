@@ -578,7 +578,7 @@ const {
   filterRegistry,
   filterBouncer,
   filterServer,
-  filterKind,
+  filterKinds,
   filterHidePinned,
   showFilters,
   activeFilterCount,
@@ -625,9 +625,9 @@ const VALID_FILTER_KIND_VALUES = [
   'minor',
   'patch',
   'digest',
+  'blocked',
 ] as const;
 type FilterKindQueryValue = (typeof VALID_FILTER_KIND_VALUES)[number];
-const DEFAULT_FILTER_KIND: FilterKindQueryValue = 'all';
 const VALID_FILTER_KINDS: ReadonlySet<FilterKindQueryValue> = new Set(VALID_FILTER_KIND_VALUES);
 const DEFAULT_FILTER_VALUE = 'all';
 const QUERY_SYNC_KEYS = new Set([
@@ -714,16 +714,26 @@ function encodeSortQueryValue(key: string, asc: boolean): string | undefined {
   return asc ? key : `${key}-desc`;
 }
 
+// `?filterKind=patch,minor` — a comma-separated list; a lone value (the old
+// single-select form, `?filterKind=any`) is a one-element list.
+function parseFilterKindsQuery(raw: string): string[] {
+  const kinds = raw
+    .split(',')
+    .map((kind) => kind.trim())
+    .filter((kind) => kind !== 'all' && isFilterKindQueryValue(kind));
+  return [...new Set(kinds)];
+}
+
 function applyFilterKindFromQuery(queryValue: unknown) {
   const raw = firstQueryValue(queryValue);
   if (raw === undefined) {
     return;
   }
-  if (!raw) {
-    filterKind.value = DEFAULT_FILTER_KIND;
-    return;
+  const kinds = parseFilterKindsQuery(raw);
+  const current = filterKinds.value;
+  if (kinds.length !== current.length || kinds.some((kind, index) => kind !== current[index])) {
+    filterKinds.value = kinds;
   }
-  filterKind.value = isFilterKindQueryValue(raw) ? raw : DEFAULT_FILTER_KIND;
 }
 
 function applyFilterSearchFromQuery(
@@ -743,7 +753,7 @@ function applyFilterSearchFromQuery(
     filterRegistry.value = DEFAULT_FILTER_VALUE;
     filterBouncer.value = DEFAULT_FILTER_VALUE;
     filterServer.value = DEFAULT_FILTER_VALUE;
-    filterKind.value = DEFAULT_FILTER_KIND;
+    filterKinds.value = [];
   }
 }
 
@@ -935,8 +945,8 @@ function buildSyncedRouteQuery(): Record<string, string> {
   if (filterSearch.value) {
     nextQuery.q = filterSearch.value;
   }
-  if (filterKind.value !== DEFAULT_FILTER_KIND) {
-    nextQuery.filterKind = filterKind.value;
+  if (filterKinds.value.length > 0) {
+    nextQuery.filterKind = filterKinds.value.join(',');
   }
   if (filterStatus.value !== DEFAULT_FILTER_VALUE) {
     nextQuery.filterStatus = filterStatus.value;
@@ -988,7 +998,7 @@ async function syncRouteQueryFromState() {
 watch(
   [
     filterSearch,
-    filterKind,
+    filterKinds,
     filterStatus,
     filterRegistry,
     filterBouncer,
@@ -1656,7 +1666,7 @@ provide(containersViewTemplateContextKey, {
   filterRegistry,
   filterServer,
   serverNames,
-  filterKind,
+  filterKinds,
   filterHidePinned,
   clearFilters,
   allColumns,

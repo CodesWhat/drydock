@@ -404,6 +404,7 @@
       "filtersLabel": "الفلاتر",
       "filteredContainers": "تصفية إلى {count} حاوية | تصفية إلى {count} حاوية",
       "clearContainerIdFilter": "مسح فلتر معرّف الحاوية",
+      "removeFilter": "إزالة الفلتر: {value}",
       "groupByDependencyTooltip": "التجميع حسب التبعية"
     },
     "stats": {

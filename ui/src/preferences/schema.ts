@@ -73,7 +73,8 @@ export interface PreferencesSchema {
       registry: string;
       bouncer: string;
       server: string;
-      kind: string;
+      /** Selected update kinds; empty means all containers. */
+      kind: string[];
       hidePinned: boolean;
     };
     columns: string[];
@@ -109,7 +110,7 @@ export interface PreferencesSchema {
   sync: { enabled: boolean };
 }
 
-export const CURRENT_SCHEMA_VERSION = 13;
+export const CURRENT_SCHEMA_VERSION = 14;
 
 /**
  * Table-mode column keys for the five views that share the `DataTableColumnPicker`
@@ -183,7 +184,7 @@ export const DEFAULTS: PreferencesSchema = {
       registry: 'all',
       bouncer: 'all',
       server: 'all',
-      kind: 'all',
+      kind: [],
       hidePinned: false,
     },
     columns: [...CONTAINER_TABLE_COLUMN_KEYS],

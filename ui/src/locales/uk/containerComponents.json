@@ -404,6 +404,7 @@
       "filtersLabel": "Фільтри",
       "filteredContainers": "Відфільтровано: {count} контейнер | Відфільтровано: {count} контейнери",
       "clearContainerIdFilter": "Скасувати фільтр за ID контейнера",
+      "removeFilter": "Прибрати фільтр: {value}",
       "groupByDependencyTooltip": "Групувати за залежністю"
     },
     "stats": {
