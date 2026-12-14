@@ -652,6 +652,44 @@ describe('ConfigApiKeysTab review mode', () => {
     expect(row).toContain('ci');
   });
 
+  it('shows the creator name instead of the raw owner id for an OIDC-owned key', async () => {
+    useApiKeyReview().setApiKeyReviewPending(true);
+    vi.mocked(listApiKeys).mockResolvedValue(
+      page([
+        record({
+          createdBy: 'user:oidc:0b6f6c52-4d51-4c62-9a43-2f1d9a3f7e11',
+          createdByName: 'Ada Lovelace',
+        }),
+      ]),
+    );
+
+    const wrapper = await mountTab();
+
+    const row = rowAt(wrapper).text();
+    expect(row).toContain('Ada Lovelace');
+    expect(row).not.toContain('0b6f6c52');
+  });
+
+  it('renders a local key creator unchanged when no name is present', async () => {
+    useApiKeyReview().setApiKeyReviewPending(true);
+    vi.mocked(listApiKeys).mockResolvedValue(page([record({ createdBy: 'user:scott' })]));
+
+    const wrapper = await mountTab();
+
+    expect(rowAt(wrapper).text()).toContain('user:scott');
+  });
+
+  it('falls back to the raw owner id when the name is missing or empty', async () => {
+    useApiKeyReview().setApiKeyReviewPending(true);
+    vi.mocked(listApiKeys).mockResolvedValue(
+      page([record({ createdBy: 'user:oidc:abc', createdByName: '' })]),
+    );
+
+    const wrapper = await mountTab();
+
+    expect(rowAt(wrapper).text()).toContain('user:oidc:abc');
+  });
+
   it('still offers revoke per key, and revoking does not release the review', async () => {
     useApiKeyReview().setApiKeyReviewPending(true);
     vi.mocked(listApiKeys).mockResolvedValue(page([record()]));

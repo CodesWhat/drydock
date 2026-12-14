@@ -530,8 +530,8 @@ defineExpose({ load });
           <template #cell-scopes="{ row }">
             <span class="dd-text-body dd-text-muted">{{ row.scopes.join(', ') }}</span>
           </template>
-          <template #cell-createdBy="{ value }">
-            <span class="dd-text-body dd-text-muted">{{ value }}</span>
+          <template #cell-createdBy="{ row, value }">
+            <span class="dd-text-body dd-text-muted">{{ row.createdByName || value }}</span>
           </template>
           <template #cell-createdAt="{ row }">
             <span class="dd-text-body dd-text-muted">{{ formatTimestamp(row.createdAt) }}</span>
