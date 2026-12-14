@@ -452,6 +452,7 @@
       "filtersLabel": "Bộ lọc",
       "filteredContainers": "Lọc ra {count} container | Lọc ra {count} container",
       "clearContainerIdFilter": "Xóa bộ lọc ID container",
+      "removeFilter": "Bỏ bộ lọc: {value}",
       "groupByDependencyTooltip": "Nhóm theo phụ thuộc"
     },
     "stats": {

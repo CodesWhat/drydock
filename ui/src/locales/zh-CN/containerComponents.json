@@ -452,6 +452,7 @@
       "filtersLabel": "筛选器",
       "filteredContainers": "已筛选 {count} 个容器 | 已筛选 {count} 个容器",
       "clearContainerIdFilter": "清除容器 ID 筛选条件",
+      "removeFilter": "移除筛选条件：{value}",
       "groupByDependencyTooltip": "按依赖关系分组"
     },
     "stats": {

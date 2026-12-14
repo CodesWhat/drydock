@@ -154,7 +154,7 @@ const mockFilterStatus = ref('all');
 const mockFilterRegistry = ref('all');
 const mockFilterBouncer = ref('all');
 const mockFilterServer = ref('all');
-const mockFilterKind = ref('all');
+const mockFilterKinds = ref<string[]>([]);
 const mockFilterHidePinned = ref(false);
 
 vi.mock('@/composables/useContainerFilters', async () => {
@@ -167,7 +167,7 @@ vi.mock('@/composables/useContainerFilters', async () => {
       filterRegistry: mockFilterRegistry,
       filterBouncer: mockFilterBouncer,
       filterServer: mockFilterServer,
-      filterKind: mockFilterKind,
+      filterKinds: mockFilterKinds,
       filterHidePinned: mockFilterHidePinned,
       showFilters: mockShowFilters,
       activeFilterCount: mockActiveFilterCount,

@@ -452,6 +452,7 @@
       "filtersLabel": "フィルター",
       "filteredContainers": "{count} 件のコンテナに絞り込み | {count} 件のコンテナに絞り込み",
       "clearContainerIdFilter": "コンテナ ID フィルターをクリア",
+      "removeFilter": "フィルターを削除: {value}",
       "groupByDependencyTooltip": "依存関係でグループ化"
     },
     "stats": {

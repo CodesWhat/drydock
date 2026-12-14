@@ -5,6 +5,7 @@ import type { PickerColumn } from '../../composables/useViewColumnVisibility';
 import AppIconButton from '../AppIconButton.vue';
 import DataSortControl from '../DataSortControl.vue';
 import DataTableColumnPicker from '../DataTableColumnPicker.vue';
+import ContainerKindFilter from './ContainerKindFilter.vue';
 import ContainerSelectionBar from './ContainerSelectionBar.vue';
 import ContainersGroupedViews from './ContainersGroupedViews.vue';
 import FleetUpdateProgressBanner from './FleetUpdateProgressBanner.vue';
@@ -36,7 +37,7 @@ const {
   filterRegistry,
   filterServer,
   serverNames,
-  filterKind,
+  filterKinds,
   filterHidePinned,
   clearFilters,
   allColumns,
@@ -99,22 +100,56 @@ const pickerAutoHiddenColumnKeys = computed(() => {
   return pickerColumns.value.filter((column) => autoHidden.has(column.key)).map((c) => c.key);
 });
 
+const kindKeyMap: Record<string, string> = {
+  any: 'hasUpdate',
+  version: 'versionUpdate',
+  major: 'major',
+  minor: 'minor',
+  patch: 'patch',
+  digest: 'digest',
+  blocked: 'blocked',
+};
+
+function kindLabel(kind: string): string {
+  return t(`containerComponents.listContent.${kindKeyMap[kind] ?? kind}`) || kind;
+}
+
+const kindOptions = computed(() =>
+  Object.keys(kindKeyMap).map((value) => ({ value, label: kindLabel(value) })),
+);
+
+function removeKind(kind: string) {
+  filterKinds.value = filterKinds.value.filter((selected) => selected !== kind);
+}
+
+interface FilterChip {
+  label: string;
+  /** Set on chips the user can dismiss individually. */
+  remove?: () => void;
+}
+
 const activeFilterChips = computed(() => {
-  const chips: string[] = [];
+  const chips: FilterChip[] = [];
   const searchValue = filterSearch.value.trim();
 
   if (searchValue !== '') {
-    chips.push(t('containerComponents.listContent.filterSearch', { value: searchValue }));
+    chips.push({
+      label: t('containerComponents.listContent.filterSearch', { value: searchValue }),
+    });
   }
   if (filterStatus.value !== 'all') {
     const statusLabel =
       t(`containerComponents.listContent.${filterStatus.value}`) || filterStatus.value;
-    chips.push(t('containerComponents.listContent.filterStatus', { value: statusLabel }));
+    chips.push({
+      label: t('containerComponents.listContent.filterStatus', { value: statusLabel }),
+    });
   }
   if (filterBouncer.value !== 'all') {
     const bouncerLabel =
       t(`containerComponents.listContent.${filterBouncer.value}`) || filterBouncer.value;
-    chips.push(t('containerComponents.listContent.filterBouncer', { value: bouncerLabel }));
+    chips.push({
+      label: t('containerComponents.listContent.filterBouncer', { value: bouncerLabel }),
+    });
   }
   if (filterRegistry.value !== 'all') {
     const registryKey =
@@ -125,28 +160,23 @@ const activeFilterChips = computed(() => {
           : 'custom';
     const registryLabel =
       t(`containerComponents.listContent.${registryKey}`) || filterRegistry.value;
-    chips.push(t('containerComponents.listContent.filterRegistry', { value: registryLabel }));
+    chips.push({
+      label: t('containerComponents.listContent.filterRegistry', { value: registryLabel }),
+    });
   }
   if (filterServer.value !== 'all') {
-    chips.push(t('containerComponents.listContent.filterHost', { value: filterServer.value }));
+    chips.push({
+      label: t('containerComponents.listContent.filterHost', { value: filterServer.value }),
+    });
   }
-  if (filterKind.value !== 'all') {
-    const kindKeyMap: Record<string, string> = {
-      any: 'hasUpdate',
-      version: 'versionUpdate',
-      major: 'major',
-      minor: 'minor',
-      patch: 'patch',
-      digest: 'digest',
-      blocked: 'blocked',
-    };
-    const kindLabel =
-      t(`containerComponents.listContent.${kindKeyMap[filterKind.value] ?? filterKind.value}`) ||
-      filterKind.value;
-    chips.push(t('containerComponents.listContent.filterKind', { value: kindLabel }));
+  for (const kind of filterKinds.value) {
+    chips.push({
+      label: t('containerComponents.listContent.filterKind', { value: kindLabel(kind) }),
+      remove: () => removeKind(kind),
+    });
   }
   if (filterHidePinned.value) {
-    chips.push(t('containerComponents.listContent.filterHiddenPinned'));
+    chips.push({ label: t('containerComponents.listContent.filterHiddenPinned') });
   }
 
   return chips;
@@ -219,18 +249,10 @@ const activeFilterChips = computed(() => {
             {{ serverName }}
           </option>
         </select>
-        <select
-          v-model="filterKind"
-          class="px-2 py-1.5 dd-rounded text-2xs-plus font-semibold uppercase tracking-wide outline-none cursor-pointer dd-bg dd-text">
-          <option value="all">{{ t('containerComponents.listContent.allContainers') }}</option>
-          <option value="any">{{ t('containerComponents.listContent.hasUpdate') }}</option>
-          <option value="version">{{ t('containerComponents.listContent.versionUpdate') }}</option>
-          <option value="major">{{ t('containerComponents.listContent.major') }}</option>
-          <option value="minor">{{ t('containerComponents.listContent.minor') }}</option>
-          <option value="patch">{{ t('containerComponents.listContent.patch') }}</option>
-          <option value="digest">{{ t('containerComponents.listContent.digest') }}</option>
-          <option value="blocked">{{ t('containerComponents.listContent.blocked') }}</option>
-        </select>
+        <ContainerKindFilter
+          v-model="filterKinds"
+          :options="kindOptions"
+          :all-label="t('containerComponents.listContent.allContainers')" />
         <label
           class="flex items-center gap-1.5 px-2 py-1.5 dd-rounded text-2xs-plus font-semibold uppercase tracking-wide cursor-pointer dd-bg dd-text select-none"
           v-tooltip="t('containerComponents.listContent.hidePinnedTooltip')"
@@ -316,11 +338,21 @@ const activeFilterChips = computed(() => {
           </span>
           <span
             v-for="chip in activeFilterChips"
-            :key="chip"
-            class="px-2 py-1 dd-rounded text-2xs font-medium whitespace-nowrap dd-bg-elevated dd-text max-w-[240px] truncate"
-            v-tooltip.top="chip"
+            :key="chip.label"
+            class="inline-flex items-center gap-1 px-2 py-1 dd-rounded text-2xs font-medium whitespace-nowrap dd-bg-elevated dd-text max-w-[240px]"
+            data-test="active-filter-chip"
+            v-tooltip.top="chip.label"
           >
-            {{ chip }}
+            <span class="truncate">{{ chip.label }}</span>
+            <AppIconButton
+              v-if="chip.remove"
+              icon="xmark"
+              size="toolbar"
+              variant="plain"
+              class="-my-1 hover:opacity-70"
+              :aria-label="t('containerComponents.listContent.removeFilter', { value: chip.label })"
+              data-test="active-filter-chip-remove"
+              @click="chip.remove" />
           </span>
         </div>
       </template>

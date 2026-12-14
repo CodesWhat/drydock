@@ -173,7 +173,7 @@ const mockFilterStatus = ref('all');
 const mockFilterRegistry = ref('all');
 const mockFilterBouncer = ref('all');
 const mockFilterServer = ref('all');
-const mockFilterKind = ref('all');
+const mockFilterKinds = ref<string[]>([]);
 const mockFilterHidePinned = ref(false);
 
 vi.mock('@/composables/useContainerFilters', async () => {
@@ -186,7 +186,7 @@ vi.mock('@/composables/useContainerFilters', async () => {
       filterRegistry: mockFilterRegistry,
       filterBouncer: mockFilterBouncer,
       filterServer: mockFilterServer,
-      filterKind: mockFilterKind,
+      filterKinds: mockFilterKinds,
       filterHidePinned: mockFilterHidePinned,
       showFilters: mockShowFilters,
       activeFilterCount: mockActiveFilterCount,
@@ -461,7 +461,7 @@ function makeContainer(overrides: Partial<FixtureContainer> = {}): FixtureContai
 async function mountContainersView(
   containers: FixtureContainer[] = [],
   apiContainersInput?: any[],
-  options: { initialFilterKind?: string; realTable?: boolean } = {},
+  options: { initialFilterKinds?: string[]; realTable?: boolean } = {},
 ) {
   // The API returns raw objects; mapApiContainers transforms them
   const apiContainers =
@@ -488,7 +488,7 @@ async function mountContainersView(
   mockFilterRegistry.value = 'all';
   mockFilterBouncer.value = 'all';
   mockFilterServer.value = 'all';
-  mockFilterKind.value = options.initialFilterKind ?? 'all';
+  mockFilterKinds.value = options.initialFilterKinds ?? [];
   mockFilterHidePinned.value = false;
   mockSelectedContainer.value = null;
   mockDetailPanelOpen.value = false;
@@ -912,7 +912,7 @@ describe('ContainersView', () => {
     mockFilterRegistry.value = 'all';
     mockFilterBouncer.value = 'all';
     mockFilterServer.value = 'all';
-    mockFilterKind.value = 'all';
+    mockFilterKinds.value = [];
     mockFilterHidePinned.value = false;
     mockContainerScrollBlocked.value = false;
     mockContainerAutoFetchInterval.value = 0;
@@ -1652,31 +1652,59 @@ describe('ContainersView', () => {
     it('applies filterKind from route query', async () => {
       mockRoute.query = { filterKind: 'any' };
       await mountContainersView([makeContainer({ newTag: '2.0.0', updateKind: 'major' })]);
-      expect(mockFilterKind.value).toBe('any');
+      expect(mockFilterKinds.value).toEqual(['any']);
     });
 
     it('applies version filterKind from route query', async () => {
       mockRoute.query = { filterKind: 'version' };
       await mountContainersView([makeContainer({ newTag: '2.0.0', updateKind: 'major' })]);
-      expect(mockFilterKind.value).toBe('version');
+      expect(mockFilterKinds.value).toEqual(['version']);
     });
 
     it('applies filterKind from array route query', async () => {
       mockRoute.query = { filterKind: ['major'] };
       await mountContainersView([makeContainer({ newTag: '2.0.0', updateKind: 'major' })]);
-      expect(mockFilterKind.value).toBe('major');
+      expect(mockFilterKinds.value).toEqual(['major']);
     });
 
-    it('falls back to all for an invalid filterKind query', async () => {
+    it('applies a comma-separated filterKind list from the route query', async () => {
+      mockRoute.query = { filterKind: 'patch,minor,patch' };
+      await mountContainersView([makeContainer()]);
+      expect(mockFilterKinds.value).toEqual(['patch', 'minor']);
+    });
+
+    it('accepts the blocked kind from the route query', async () => {
+      mockRoute.query = { filterKind: 'blocked' };
+      await mountContainersView([makeContainer()]);
+      expect(mockFilterKinds.value).toEqual(['blocked']);
+    });
+
+    it('drops invalid entries from a filterKind list', async () => {
+      mockRoute.query = { filterKind: 'major, bogus ,all,minor' };
+      await mountContainersView([makeContainer()]);
+      expect(mockFilterKinds.value).toEqual(['major', 'minor']);
+    });
+
+    it('falls back to no kind selection for an invalid filterKind query', async () => {
       mockRoute.query = { filterKind: 'invalid-value' };
       await mountContainersView([makeContainer()]);
-      expect(mockFilterKind.value).toBe('all');
+      expect(mockFilterKinds.value).toEqual([]);
     });
 
-    it('keeps persisted filterKind when query omits filterKind', async () => {
+    it('treats filterKind=all and an empty filterKind as no selection', async () => {
+      mockRoute.query = { filterKind: 'all' };
+      await mountContainersView([makeContainer()], undefined, { initialFilterKinds: ['major'] });
+      expect(mockFilterKinds.value).toEqual([]);
+
+      mockRoute.query = { filterKind: '' };
+      await mountContainersView([makeContainer()], undefined, { initialFilterKinds: ['major'] });
+      expect(mockFilterKinds.value).toEqual([]);
+    });
+
+    it('keeps persisted filterKinds when query omits filterKind', async () => {
       mockRoute.query = {};
-      await mountContainersView([makeContainer()], undefined, { initialFilterKind: 'major' });
-      expect(mockFilterKind.value).toBe('major');
+      await mountContainersView([makeContainer()], undefined, { initialFilterKinds: ['major'] });
+      expect(mockFilterKinds.value).toEqual(['major']);
     });
 
     it('applies sort from route query', async () => {
@@ -1701,13 +1729,13 @@ describe('ContainersView', () => {
       mockFilterRegistry.value = 'dockerhub';
       mockFilterBouncer.value = 'safe';
       mockFilterServer.value = 'Local';
-      mockFilterKind.value = 'any';
+      mockFilterKinds.value = ['any'];
       await mountContainersView([makeContainer()]);
       expect(mockFilterStatus.value).toBe('all');
       expect(mockFilterRegistry.value).toBe('all');
       expect(mockFilterBouncer.value).toBe('all');
       expect(mockFilterServer.value).toBe('all');
-      expect(mockFilterKind.value).toBe('all');
+      expect(mockFilterKinds.value).toEqual([]);
     });
 
     it('syncs filter/sort state to URL query params', async () => {
@@ -1719,7 +1747,7 @@ describe('ContainersView', () => {
       mockFilterRegistry.value = 'dockerhub';
       mockFilterBouncer.value = 'safe';
       mockFilterServer.value = 'Local';
-      mockFilterKind.value = 'major';
+      mockFilterKinds.value = ['major'];
       vm.groupByStack = true;
       vm.containerSortKey = 'status';
       vm.containerSortAsc = false;
@@ -1744,13 +1772,37 @@ describe('ContainersView', () => {
     it('syncs version filterKind to the URL query', async () => {
       await mountContainersView([makeContainer()]);
 
-      mockFilterKind.value = 'version';
+      mockFilterKinds.value = ['version'];
       await flushPromises();
 
       const lastCall = mockRouterReplace.mock.calls.at(-1)?.[0];
       expect(lastCall).toEqual({
         query: expect.objectContaining({ filterKind: 'version' }),
       });
+    });
+
+    it('syncs several selected kinds to the URL query as a comma-separated list', async () => {
+      await mountContainersView([makeContainer()]);
+
+      mockFilterKinds.value = ['patch', 'minor'];
+      await flushPromises();
+
+      const lastCall = mockRouterReplace.mock.calls.at(-1)?.[0];
+      expect(lastCall).toEqual({
+        query: expect.objectContaining({ filterKind: 'patch,minor' }),
+      });
+    });
+
+    it('omits filterKind from the URL query when no kind is selected', async () => {
+      mockRoute.query = { filterKind: 'patch' };
+      await mountContainersView([makeContainer()]);
+      expect(mockFilterKinds.value).toEqual(['patch']);
+
+      mockFilterKinds.value = [];
+      await flushPromises();
+
+      const lastCall = mockRouterReplace.mock.calls.at(-1)?.[0];
+      expect(lastCall.query).not.toHaveProperty('filterKind');
     });
   });
 
@@ -1808,7 +1860,7 @@ describe('ContainersView', () => {
 
       mockFilterSearch.value = 'grafana';
       mockFilterStatus.value = 'running';
-      mockFilterKind.value = 'any';
+      mockFilterKinds.value = ['any'];
       mockFilterHidePinned.value = true;
       mockActiveFilterCount.value = 3;
       await flushPromises();
@@ -1837,7 +1889,7 @@ describe('ContainersView', () => {
         );
 
       expect(chip).toBeDefined();
-      expect(chip?.classes()).toContain('truncate');
+      expect(chip?.find('span.truncate').exists()).toBe(true);
     });
 
     it('hides active filter chips while the filter panel is open', async () => {
@@ -1846,7 +1898,7 @@ describe('ContainersView', () => {
       ]);
 
       mockFilterStatus.value = 'running';
-      mockFilterKind.value = 'any';
+      mockFilterKinds.value = ['any'];
       mockActiveFilterCount.value = 2;
       await flushPromises();
 
@@ -3904,7 +3956,7 @@ describe('ContainersView', () => {
       await flushPromises();
 
       expect(mockFilterSearch.value).toBe('redis');
-      expect(mockFilterKind.value).toBe('minor');
+      expect(mockFilterKinds.value).toEqual(['minor']);
       expect(vm.groupByStack).toBe(true);
     });
 
@@ -3913,7 +3965,7 @@ describe('ContainersView', () => {
       const vm = wrapper.vm as any;
 
       vm.applyFilterKindFromQuery(42);
-      expect(mockFilterKind.value).toBe('all');
+      expect(mockFilterKinds.value).toEqual([]);
     });
 
     it('covers sort toggling and all sort-key comparator branches', async () => {

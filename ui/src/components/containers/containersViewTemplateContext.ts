@@ -30,7 +30,7 @@ type ContainerFiltersContext = Pick<
   | 'filterBouncer'
   | 'filterRegistry'
   | 'filterServer'
-  | 'filterKind'
+  | 'filterKinds'
   | 'filterHidePinned'
   | 'showFilters'
   | 'activeFilterCount'

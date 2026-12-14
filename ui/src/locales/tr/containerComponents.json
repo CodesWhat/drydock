@@ -452,6 +452,7 @@
       "filtersLabel": "Filtreler",
       "filteredContainers": "{count} kapsayıcısına filtre uygulandı | {count} kapsayıcılara filtrelendi",
       "clearContainerIdFilter": "Konteyner kimliği filtresini temizle",
+      "removeFilter": "Filtreyi kaldır: {value}",
       "groupByDependencyTooltip": "Bağımlılığa göre grupla"
     },
     "stats": {

@@ -452,6 +452,7 @@
       "filtersLabel": "Filter",
       "filteredContainers": "Auf {count} Container gefiltert | Auf {count} Container gefiltert",
       "clearContainerIdFilter": "Container-ID-Filter löschen",
+      "removeFilter": "Filter entfernen: {value}",
       "groupByDependencyTooltip": "Nach Abhängigkeit gruppieren"
     },
     "stats": {

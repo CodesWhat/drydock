@@ -452,6 +452,7 @@
       "filtersLabel": "필터",
       "filteredContainers": "{count}개 컨테이너로 필터됨 | {count}개 컨테이너로 필터됨",
       "clearContainerIdFilter": "컨테이너 ID 필터 초기화",
+      "removeFilter": "필터 제거: {value}",
       "groupByDependencyTooltip": "종속성별로 그룹화"
     },
     "stats": {

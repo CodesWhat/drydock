@@ -130,10 +130,69 @@ describe('preferences migration', () => {
       );
     });
 
+    describe('update-kind filter multi-select (schema 13 to 14)', () => {
+      it('turns a single kind string into a one-element array', () => {
+        const result = migrate({ schemaVersion: 13, containers: { filters: { kind: 'patch' } } });
+
+        expect(result.schemaVersion).toBe(14);
+        expect(result.containers.filters.kind).toEqual(['patch']);
+      });
+
+      it('turns "all" into an empty array', () => {
+        const result = migrate({ schemaVersion: 13, containers: { filters: { kind: 'all' } } });
+
+        expect(result.containers.filters.kind).toEqual([]);
+      });
+
+      it('keeps the other filters when migrating the kind', () => {
+        const result = migrate({
+          schemaVersion: 13,
+          containers: { filters: { kind: 'minor', status: 'running' } },
+        });
+
+        expect(result.containers.filters.kind).toEqual(['minor']);
+        expect(result.containers.filters.status).toBe('running');
+      });
+
+      it('leaves the default kind alone when the saved data has no kind', () => {
+        const result = migrate({
+          schemaVersion: 13,
+          containers: { filters: { status: 'running' } },
+        });
+
+        expect(result.containers.filters.kind).toEqual([]);
+        expect(migrate({ schemaVersion: 13 }).containers.filters.kind).toEqual([]);
+      });
+
+      it('round-trips an array and drops duplicates, "all" and non-strings', () => {
+        const result = migrate({
+          schemaVersion: 14,
+          containers: { filters: { kind: ['patch', 'minor', 'patch', 'all', '', 7] } },
+        });
+
+        expect(result.containers.filters.kind).toEqual(['patch', 'minor']);
+      });
+
+      it('normalises a legacy string even at the current schema version', () => {
+        const result = migrate({
+          schemaVersion: 14,
+          containers: { filters: { kind: 'major' } },
+        });
+
+        expect(result.containers.filters.kind).toEqual(['major']);
+      });
+
+      it('resets a non-string, non-array kind to the default', () => {
+        const result = migrate({ schemaVersion: 14, containers: { filters: { kind: 42 } } });
+
+        expect(result.containers.filters.kind).toEqual([]);
+      });
+    });
+
     it('adds manual container groups when migrating schema version 11', () => {
       const result = migrate({ schemaVersion: 11, containers: { groupByStack: true } });
 
-      expect(result.schemaVersion).toBe(13);
+      expect(result.schemaVersion).toBe(14);
       expect(result.containers.manualGroups).toEqual({});
       expect(result.containers.groupByStack).toBe(true);
     });
@@ -144,14 +203,14 @@ describe('preferences migration', () => {
         containers: { manualGroups: { 'local::nginx': 'edge-services' } },
       });
 
-      expect(result.schemaVersion).toBe(13);
+      expect(result.schemaVersion).toBe(14);
       expect(result.containers.manualGroups).toEqual({ 'local::nginx': 'edge-services' });
     });
 
     it('restores container defaults when schema version 11 has malformed container preferences', () => {
       const result = migrate({ schemaVersion: 11, containers: 'invalid' });
 
-      expect(result.schemaVersion).toBe(13);
+      expect(result.schemaVersion).toBe(14);
       expect(result.containers.manualGroups).toEqual({});
       expect(result.containers.groupByStack).toBe(false);
     });
@@ -187,7 +246,7 @@ describe('preferences migration', () => {
         dashboard: { hiddenWidgets: ['host-status'], widgetOrder: ['stat-containers'] },
       });
 
-      expect(result.schemaVersion).toBe(13);
+      expect(result.schemaVersion).toBe(14);
       expect(result.dashboard.hiddenWidgets).toEqual([
         'host-status',
         'stat-images',
@@ -214,7 +273,7 @@ describe('preferences migration', () => {
 
     it('falls back to the default hidden widgets when schema 12 has no dashboard', () => {
       const result = migrate({ schemaVersion: 12, dashboard: undefined });
-      expect(result.schemaVersion).toBe(13);
+      expect(result.schemaVersion).toBe(14);
       expect(result.dashboard.hiddenWidgets).toEqual(DEFAULTS.dashboard.hiddenWidgets);
     });
 
@@ -229,7 +288,7 @@ describe('preferences migration', () => {
 
     it('adds disabled sync preferences when migrating schema version 10', () => {
       const result = migrate({ schemaVersion: 10, sync: undefined });
-      expect(result.schemaVersion).toBe(13);
+      expect(result.schemaVersion).toBe(14);
       expect(result.sync).toEqual({ enabled: false });
     });
 
@@ -975,7 +1034,7 @@ describe('preferences migration', () => {
         expect(result.containers.filters.registry).toBe('ghcr');
         expect(result.containers.filters.bouncer).toBe('safe');
         expect(result.containers.filters.server).toBe('local');
-        expect(result.containers.filters.kind).toBe('minor');
+        expect(result.containers.filters.kind).toEqual(['minor']);
       });
 
       it('should keep only string-valued filter fields', () => {
@@ -991,7 +1050,7 @@ describe('preferences migration', () => {
         );
         const result = migrateFromLegacyKeys();
         expect(result.containers.filters.status).toBe('running');
-        expect(result.containers.filters.kind).toBe('digest');
+        expect(result.containers.filters.kind).toEqual(['digest']);
       });
 
       it('should ignore filters payloads that contain no string values', () => {

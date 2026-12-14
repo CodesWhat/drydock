@@ -20,6 +20,7 @@ import {
   isValidFontSize,
   isValidLocale,
   isValidScale,
+  normalizeKindFilter,
   RADIUS_PRESETS,
   TABLE_ACTIONS,
   THEME_FAMILIES,
@@ -224,6 +225,10 @@ function sanitizeContainers(data: Record<string, unknown>): void {
   if (containers && typeof containers === 'object') {
     const c = containers as Record<string, unknown>;
     deleteIfInvalid(c, 'tableActions', TABLE_ACTIONS);
+    // The update-kind filter was a single string before it became multi-select.
+    if (isRecord(c.filters) && 'kind' in c.filters) {
+      c.filters.kind = normalizeKindFilter(c.filters.kind);
+    }
     // dropMalformedSections already removed a fleet or manualGroups that is not a plain object.
     if ('fleet' in c) {
       const fleet = c.fleet as Record<string, unknown>;
@@ -813,6 +818,23 @@ export function migrate(data: Record<string, unknown>): PreferencesSchema {
       };
     }
     data = { ...data, schemaVersion: 13 };
+  }
+
+  if (data.schemaVersion === 13) {
+    // The update-kind filter became a multi-select: 'all' becomes [] and a
+    // single kind becomes a one-element array.
+    const containers = isRecord(data.containers) ? data.containers : undefined;
+    const filters = containers && isRecord(containers.filters) ? containers.filters : undefined;
+    if (containers && filters && 'kind' in filters) {
+      data = {
+        ...data,
+        containers: {
+          ...containers,
+          filters: { ...filters, kind: normalizeKindFilter(filters.kind) },
+        },
+      };
+    }
+    data = { ...data, schemaVersion: 14 };
   }
 
   if (typeof data.schemaVersion === 'number' && data.schemaVersion < CURRENT_SCHEMA_VERSION) {
