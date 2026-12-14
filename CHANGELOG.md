@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- The UI i18n gates now cover every view and component. Static attributes such as `description` and `empty-text`, array elements, and any `t()` or `keypath` key under an unknown namespace fail the check, and every view must translate something.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security
