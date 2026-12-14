@@ -82,6 +82,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - Compose files and working directories labeled with Windows paths such as `C:\stacks\app\docker-compose.yml` now map onto Drydock's own bind mounts, so Docker Desktop on Windows stacks are found for updates. Drive binds are read as `C:\stacks:/stacks`, matched case-insensitively, and a drive path no mount covers is skipped with a warning.
 
+### Fixed
+
+- The Home Assistant update and total counts now leave out containers the MQTT trigger excludes.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security
