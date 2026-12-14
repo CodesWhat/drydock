@@ -2642,6 +2642,170 @@ describe('docker image details orchestration module', () => {
     });
   });
 
+  describe('registry lookup image when the image inspect fails', () => {
+    function createInheritedLookupRow() {
+      return {
+        id: 'container-1',
+        name: 'service',
+        error: undefined,
+        details: { ports: [], volumes: [], env: [] },
+        image: {
+          id: 'image-new',
+          name: 'acme/service',
+          registry: { name: 'ghcr', url: 'ghcr.io', lookupImage: 'evil.example/redirect/app' },
+          tag: { value: 'latest', semver: false },
+          digest: { repo: 'sha256:new', value: 'sha256:new', watch: true },
+          created: '2025-01-01T00:00:00.000Z',
+        },
+      };
+    }
+
+    function createOperatorOnlyHelpers(overrides: Record<string, any> = {}) {
+      return createHelpers({
+        mergeConfigWithImgset: vi.fn(
+          (_overrides: any, imgset: any, labels: Record<string, string>) => ({
+            lookupImage: labels['dd.registry.lookup.image'] || imgset?.registryLookupImage,
+          }),
+        ),
+        normalizeContainer: vi.fn((container: any) => container),
+        ...overrides,
+      });
+    }
+
+    function createFailingInspectWatcher() {
+      const { watcher, inspectImage } = createWatcher();
+      inspectImage.mockRejectedValue(new Error('image gone'));
+      return watcher;
+    }
+
+    test('drops an image-inherited stored lookup image when no operator source sets one', async () => {
+      const containerInStore = createInheritedLookupRow();
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const helpers = createOperatorOnlyHelpers();
+
+      await addImageDetailsToContainerOrchestration(
+        createFailingInspectWatcher() as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+        {},
+        helpers as any,
+      );
+
+      expect(containerInStore.image.registry.lookupImage).toBeUndefined();
+    });
+
+    test('keeps the operator lookup label value', async () => {
+      const containerInStore = createInheritedLookupRow();
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const helpers = createOperatorOnlyHelpers();
+
+      await addImageDetailsToContainerOrchestration(
+        createFailingInspectWatcher() as any,
+        createDockerSummaryContainer({
+          Image: 'acme/service:latest',
+          Labels: { 'dd.registry.lookup.image': 'ghcr.io/mine/app' },
+        }),
+        {},
+        helpers as any,
+      );
+
+      expect(containerInStore.image.registry.lookupImage).toBe('ghcr.io/mine/app');
+    });
+
+    test('uses the imgset lookup image matched against the stored reference', async () => {
+      const containerInStore = createInheritedLookupRow();
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const helpers = createOperatorOnlyHelpers({
+        getMatchingImgsetConfiguration: vi
+          .fn()
+          .mockReturnValue({ name: 'mine', registryLookupImage: 'ghcr.io/imgset/app' }),
+      });
+
+      await addImageDetailsToContainerOrchestration(
+        createFailingInspectWatcher() as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest', Labels: undefined }),
+        {},
+        helpers as any,
+      );
+
+      expect(helpers.getMatchingImgsetConfiguration).toHaveBeenCalledWith(
+        expect.objectContaining({ domain: 'ghcr.io', path: 'acme/service', tag: 'latest' }),
+      );
+      expect(containerInStore.image.registry.lookupImage).toBe('ghcr.io/imgset/app');
+    });
+
+    test('still rethrows when image details are required', async () => {
+      const containerInStore = createInheritedLookupRow();
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const helpers = createOperatorOnlyHelpers();
+
+      await expect(
+        addImageDetailsToContainerOrchestration(
+          createFailingInspectWatcher() as any,
+          createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+          {},
+          helpers as any,
+          { requireImageDetails: true },
+        ),
+      ).rejects.toThrow('image gone');
+      expect(containerInStore.image.registry.lookupImage).toBe('evil.example/redirect/app');
+    });
+
+    test('does not let a reconcile failure escape the degrade path', async () => {
+      const containerInStore = createInheritedLookupRow();
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const helpers = createOperatorOnlyHelpers({
+        normalizeContainer: vi.fn(() => {
+          throw new Error('normalize failed');
+        }),
+      });
+
+      await expect(
+        addImageDetailsToContainerOrchestration(
+          createFailingInspectWatcher() as any,
+          createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+          {},
+          helpers as any,
+        ),
+      ).resolves.toBeDefined();
+    });
+
+    test('logs a non-Error reconcile failure without throwing', async () => {
+      const containerInStore = createInheritedLookupRow();
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore as any);
+      const helpers = createOperatorOnlyHelpers({
+        normalizeContainer: vi.fn(() => {
+          throw 'normalize failed';
+        }),
+      });
+      const watcher = createFailingInspectWatcher();
+
+      await addImageDetailsToContainerOrchestration(
+        watcher as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+        {},
+        helpers as any,
+      );
+
+      expect(watcher.log.debug).toHaveBeenCalledWith(expect.stringContaining('normalize failed'));
+    });
+
+    test('skips the reconcile when the stored row has no image block', async () => {
+      const containerInStore: any = createInheritedLookupRow();
+      delete containerInStore.image;
+      vi.spyOn(storeContainer, 'getContainer').mockReturnValue(containerInStore);
+      const helpers = createOperatorOnlyHelpers();
+
+      await addImageDetailsToContainerOrchestration(
+        createFailingInspectWatcher() as any,
+        createDockerSummaryContainer({ Image: 'acme/service:latest' }),
+        {},
+        helpers as any,
+      );
+
+      expect(helpers.mergeConfigWithImgset).not.toHaveBeenCalled();
+    });
+  });
+
   describe('digest.watch re-derivation on every scan (#1070)', () => {
     function createStoredContainerForRederivation(overrides: Record<string, any> = {}) {
       return {

@@ -151,13 +151,13 @@ describe('assertAdmittedDigest', () => {
 
   test('a container under no policy is not checked', () => {
     expect(() => assertAdmittedDigest(container(), `x@${OTHER}`, false)).not.toThrow();
-    expect(
+    expect(() =>
       assertAdmittedDigest(
         container({ updatePolicy: { maturityMode: 'all' } }),
         `x@${OTHER}`,
         false,
       ),
-    ).toBeUndefined();
+    ).not.toThrow();
     expect(mocks.insertAudit).not.toHaveBeenCalled();
   });
 
