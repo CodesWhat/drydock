@@ -46,6 +46,24 @@ export function isOidcRoleMappingConfigured(configuration: OidcRoleMappingConfig
   return mappedGroupRoles(configuration).length > 0 || configuration.defaultrole !== undefined;
 }
 
+/** A group option is set (the access policy's or a role mapping's), so a groups claim is needed. */
+export function usesOidcGroupClaim(
+  configuration: OidcRoleMappingConfiguration & { requiredgroup?: string },
+): boolean {
+  return (
+    (configuration.requiredgroup ?? '').trim() !== '' || mappedGroupRoles(configuration).length > 0
+  );
+}
+
+/** The configured group claim is absent from the claims, whatever its value. */
+export function isOidcGroupClaimMissing(
+  configuration: OidcRoleMappingConfiguration,
+  claims: Record<string, unknown>,
+): boolean {
+  const claimName = (configuration.groupclaim ?? '').trim() || DEFAULT_OIDC_GROUP_CLAIM;
+  return !Object.hasOwn(claims, claimName);
+}
+
 function fallbackRole(configuration: OidcRoleMappingConfiguration): Role | 'none' {
   if (configuration.defaultrole !== undefined) {
     return configuration.defaultrole;

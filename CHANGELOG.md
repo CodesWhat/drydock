@@ -13,6 +13,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Operators can now create, list and revoke API keys from Settings or the API, limited to the scopes the operator role holds and to the keys they minted. Lowering a user's role in Settings > Users revokes the keys they minted that the new role no longer covers.
 - API keys can be restricted to some agents, watchers or groups with `restrictions` when you create them. A restricted key only sees and acts on matching containers (the controller's own are the reserved agent name `@controller`, which no agent can take, so an agent named `local` stays separate from them), and every route it can't scope answers 403. An out-of-scope container is a 404, the same as one that doesn't exist, so a key can't probe for it. A restricted key can only create keys at least as restricted as itself.
 
+- OIDC has a `DD_AUTH_OIDC_{name}_SCOPE` option, so providers like Authelia and Dex can send `groups` for role mapping. It defaults to `openid email profile`, and Drydock logs a warning when a group option is set and the first login has no groups claim.
+
 ### Fixed
 
 - An API key revocation whose audit row failed to write is now recorded with the revocation and replayed by the next revocation, so a retry no longer skips the already-revoked keys and leaves the `api-key-revoked` event missing.
