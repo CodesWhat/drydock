@@ -1,4 +1,8 @@
 **/.store/
+**/.stryker-tmp/
+.api-client/
+.claude/
+.planning/
 **/coverage/
 **/node_modules/
 **/tests/
