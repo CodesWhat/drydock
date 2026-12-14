@@ -113,6 +113,7 @@
       "update-available": "Доступно обновление",
       "update-applied": "Обновление применено",
       "update-applied-dryrun": "Предпросмотр обновления (dry run)",
+      "update-staged": "Обновление подготовлено",
       "update-failed": "Ошибка обновления",
       "auto-update-blocked": "Автообновление заблокировано",
       "security-fast-lane": "Быстрая полоса безопасности",

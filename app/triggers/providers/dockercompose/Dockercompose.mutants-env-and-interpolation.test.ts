@@ -274,7 +274,7 @@ describe('Dockercompose mutation hardening: env files, interpolation and image m
     test('names a single variable and the full remedy', () => {
       expect(() => refuse('${REG}/app:1')).toThrow(
         new Error(
-          'Compose service svc in compose.yml sets its image through a variable (REG) in "${REG}/app:1"; refusing to rewrite the compose file and flatten it to a literal tag. Update the variable yourself (for example in the .env file) and recreate the service. Updating the environment file automatically is planned for a later release.',
+          'Compose service svc in compose.yml sets its image through a variable (REG) in "${REG}/app:1"; refusing to rewrite the compose file and flatten it to a literal tag. Update the variable yourself (for example in the .env file) and recreate the service. Set the envfile option on this action to let drydock stage the new tag in that env file.',
         ),
       );
     });
@@ -282,7 +282,7 @@ describe('Dockercompose mutation hardening: env files, interpolation and image m
     test('names every variable once, in order, when there are several', () => {
       expect(() => refuse('${REG}/app:${TAG}-${REG}')).toThrow(
         new Error(
-          'Compose service svc in compose.yml sets its image through variables (REG, TAG) in "${REG}/app:${TAG}-${REG}"; refusing to rewrite the compose file and flatten it to a literal tag. Update those variables yourself (for example in the .env file) and recreate the service. Updating the environment file automatically is planned for a later release.',
+          'Compose service svc in compose.yml sets its image through variables (REG, TAG) in "${REG}/app:${TAG}-${REG}"; refusing to rewrite the compose file and flatten it to a literal tag. Update those variables yourself (for example in the .env file) and recreate the service. Set the envfile option on this action to let drydock stage the new tag in that env file.',
         ),
       );
     });

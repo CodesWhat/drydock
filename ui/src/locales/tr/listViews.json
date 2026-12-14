@@ -113,6 +113,7 @@
       "update-available": "Güncelleme Mevcut",
       "update-applied": "Güncelleme Uygulandı",
       "update-applied-dryrun": "Güncelleme önizlendi (deneme)",
+      "update-staged": "Güncelleme hazırlandı",
       "update-failed": "Güncelleme Başarısız",
       "auto-update-blocked": "Otomatik Güncelleme Engellendi",
       "security-fast-lane": "Güvenlik hızlı hattı",

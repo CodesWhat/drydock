@@ -113,6 +113,7 @@
       "update-available": "可用更新",
       "update-applied": "更新已应用",
       "update-applied-dryrun": "更新已预览（Dry Run）",
+      "update-staged": "更新已暂存",
       "update-failed": "更新失败",
       "auto-update-blocked": "自动更新被阻止",
       "security-fast-lane": "安全快速通道",

@@ -55,6 +55,7 @@ const actionTypes = [
   'label-override-cleared',
   'mqtt-command-update',
   'update-applied-dryrun',
+  'update-staged',
   'security-scan-skipped',
   'scanner-asset-pull-started',
   'scanner-asset-pull-succeeded',

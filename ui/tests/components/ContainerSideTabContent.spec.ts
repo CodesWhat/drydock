@@ -5,6 +5,7 @@ import { nextTick, ref } from 'vue';
 import { i18n } from '@/boot/i18n';
 import type AppButton from '@/components/AppButton.vue';
 import ContainerSideTabContent from '@/components/containers/ContainerSideTabContent.vue';
+import type { ContainerComposeEnvTagPreview } from '@/services/preview';
 import type { ApiContainerUpdateOperation } from '@/types/api';
 import type { Container } from '@/types/container';
 import { expectContainerQuickLinks } from '../helpers/containerQuickLinks';
@@ -60,6 +61,7 @@ const detailComposePreview = ref<{
   writableFile?: string;
   willWrite?: boolean;
   patch?: string;
+  envTag?: ContainerComposeEnvTagPreview;
 } | null>(null);
 const selectedRuntimeDriftWarnings = ref<string[]>([]);
 const selectedLifecycleHooks = ref({
@@ -816,6 +818,37 @@ describe('ContainerSideTabContent - Environment Variables', () => {
     expect(wrapper.text()).toContain('Running: yes');
     expect(wrapper.text()).toContain('Patch preview:');
     expect(wrapper.text()).toContain('@@ -1,3 +1,3 @@');
+  });
+
+  it('renders the env-file tag change and its refusal in the compose preview', async () => {
+    activeDetailTab.value = 'actions';
+    detailPreview.value = { currentImage: 'app:1.0.0', newImage: 'app:1.1.0', isRunning: true };
+    detailComposePreview.value = {
+      files: ['/stack/compose.yml'],
+      envTag: {
+        ok: true,
+        summary: 'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+        variable: 'TAG',
+        envFile: '/stack/.env',
+        currentValue: '1.0.0',
+        nextValue: '1.1.0',
+        services: ['app', 'migrate'],
+      },
+    };
+
+    const wrapper = mountComponent();
+    expect(wrapper.get('[data-test="compose-env-tag-summary"]').text()).toBe(
+      'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+    );
+    expect(wrapper.get('[data-test="compose-env-tag-services"]').text()).toBe('app, migrate');
+    wrapper.unmount();
+
+    detailComposePreview.value = {
+      files: ['/stack/compose.yml'],
+      envTag: { ok: false, code: 'env-file-drifted', reason: 'TAG changed.' },
+    };
+    const refused = mountComponent();
+    expect(refused.get('[data-test="compose-env-tag-refusal"]').text()).toBe('TAG changed.');
   });
 
   it('wires maturity policy action controls in actions tab', async () => {

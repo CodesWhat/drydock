@@ -34,6 +34,7 @@ import {
 } from '../../views/containers/useContainerTriggers';
 import { enrichContainerPorts } from '../../utils/ports';
 import { useAgentHosts } from '../../composables/useAgentHosts';
+import ContainerComposeEnvTagPreview from './ContainerComposeEnvTagPreview.vue';
 
 interface RevealEnvResponse {
   env?: Array<{ key: string; value: string }>;
@@ -989,6 +990,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                       <pre class="mt-1 p-2 dd-rounded whitespace-pre-wrap break-all text-2xs-plus dd-text font-mono"
                            :style="{ backgroundColor: 'var(--dd-bg-inset)' }">{{ detailComposePreview.patch }}</pre>
                     </div>
+                    <ContainerComposeEnvTagPreview v-if="detailComposePreview?.envTag" :env-tag="detailComposePreview.envTag" />
                   </template>
                 </div>
                 <div v-else class="dd-text-muted italic">

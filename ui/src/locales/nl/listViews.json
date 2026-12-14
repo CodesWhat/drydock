@@ -113,6 +113,7 @@
       "update-available": "Update beschikbaar",
       "update-applied": "Update toegepast",
       "update-applied-dryrun": "Update in voorbeeld getoond (dry run)",
+      "update-staged": "Update klaargezet",
       "update-failed": "Update mislukt",
       "auto-update-blocked": "Automatische update geblokkeerd",
       "security-fast-lane": "Beveiligings-fastlane",

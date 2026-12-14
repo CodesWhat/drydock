@@ -32,6 +32,7 @@ import {
 } from '../../views/containers/useContainerTriggers';
 import { enrichContainerPorts } from '../../utils/ports';
 import { useAgentHosts } from '../../composables/useAgentHosts';
+import ContainerComposeEnvTagPreview from './ContainerComposeEnvTagPreview.vue';
 
 const revealedEnvCache = reactive(new Map<string, Map<string, string>>());
 const revealedKeys = reactive(new Set<string>());
@@ -946,6 +947,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                       <pre class="mt-1 p-2 dd-rounded whitespace-pre-wrap break-all text-2xs dd-text font-mono"
                            :style="{ backgroundColor: 'var(--dd-bg)' }">{{ detailComposePreview.patch }}</pre>
                     </div>
+                    <ContainerComposeEnvTagPreview v-if="detailComposePreview?.envTag" :env-tag="detailComposePreview.envTag" />
                   </template>
                 </div>
                 <div v-else class="px-2.5 py-2 dd-rounded text-2xs-plus dd-text-muted italic"

@@ -56,6 +56,7 @@ const CONTAINER_UPDATE_OPERATION_PHASES = [
   'pull-failed',
   'prepare',
   'dryrun',
+  'staged',
   'renamed',
   'new-created',
   'old-stopped',

@@ -113,6 +113,7 @@
       "update-available": "Có bản cập nhật",
       "update-applied": "Đã áp dụng cập nhật",
       "update-applied-dryrun": "Đã xem trước cập nhật (Dry Run)",
+      "update-staged": "Đã chuẩn bị cập nhật",
       "update-failed": "Cập nhật thất bại",
       "auto-update-blocked": "Tự động cập nhật bị chặn",
       "security-fast-lane": "Làn nhanh bảo mật",

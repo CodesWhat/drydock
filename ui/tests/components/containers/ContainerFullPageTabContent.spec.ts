@@ -5,6 +5,7 @@ import { nextTick, ref } from 'vue';
 import { i18n } from '@/boot/i18n';
 import type AppButton from '@/components/AppButton.vue';
 import ContainerFullPageTabContent from '@/components/containers/ContainerFullPageTabContent.vue';
+import type { ContainerComposeEnvTagPreview } from '@/services/preview';
 import type { ApiContainerUpdateOperation } from '@/types/api';
 import { expectContainerQuickLinks } from '../../helpers/containerQuickLinks';
 import { seedOperation } from '../../helpers/operations';
@@ -124,6 +125,7 @@ const detailComposePreview = ref<{
   writableFile?: string;
   willWrite?: boolean;
   patch?: string;
+  envTag?: ContainerComposeEnvTagPreview;
 } | null>(null);
 const previewError = ref<string | null>(null);
 const previewErrorAction = ref<{ label: string; href: '/registries' | '/triggers' } | null>(null);
@@ -935,6 +937,36 @@ describe('ContainerFullPageTabContent', () => {
       wrapper.unmount();
       i18n.global.locale.value = originalLocale;
     }
+  });
+
+  it('renders the env-file tag change and its refusal in the compose preview', () => {
+    detailPreview.value = { currentImage: 'app:1.0.0', newImage: 'app:1.1.0', isRunning: true };
+    detailComposePreview.value = {
+      files: ['/stack/compose.yml'],
+      envTag: {
+        ok: true,
+        summary: 'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+        variable: 'TAG',
+        envFile: '/stack/.env',
+        currentValue: '1.0.0',
+        nextValue: '1.1.0',
+        services: ['app', 'migrate'],
+      },
+    };
+
+    const wrapper = mountComponent();
+    expect(wrapper.get('[data-test="compose-env-tag-summary"]').text()).toBe(
+      'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+    );
+    expect(wrapper.get('[data-test="compose-env-tag-services"]').text()).toBe('app, migrate');
+    wrapper.unmount();
+
+    detailComposePreview.value = {
+      files: ['/stack/compose.yml'],
+      envTag: { ok: false, code: 'env-file-drifted', reason: 'TAG changed.' },
+    };
+    const refused = mountComponent();
+    expect(refused.get('[data-test="compose-env-tag-refusal"]').text()).toBe('TAG changed.');
   });
 
   it('renders detailed preview, trigger, backups, and operation history branches', async () => {

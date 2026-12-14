@@ -113,6 +113,7 @@
       "update-available": "Update verfügbar",
       "update-applied": "Update angewendet",
       "update-applied-dryrun": "Update in Vorschau angezeigt (Dry Run)",
+      "update-staged": "Update vorgemerkt",
       "update-failed": "Update fehlgeschlagen",
       "auto-update-blocked": "Automatisches Update blockiert",
       "security-fast-lane": "Sicherheits-Schnellspur",

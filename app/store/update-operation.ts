@@ -851,6 +851,13 @@ function dispatchTerminalLifecycleEvent(
 ): void {
   switch (operation.status) {
     case 'succeeded':
+      // Intentionally silent for a staged update: the new tag sits in the env
+      // file but no container was replaced, so update-applied would clear the
+      // update-available notification state and tell the UI the container was
+      // updated. The compose trigger records an `update-staged` audit entry.
+      if (operation.phase === 'staged') {
+        return;
+      }
       void emitContainerUpdateApplied({
         ...buildTerminalLifecycleEventBase(operation, batchId),
         ...extra,

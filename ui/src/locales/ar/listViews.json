@@ -113,6 +113,7 @@
       "update-available": "تحديث متاح",
       "update-applied": "تم تطبيق التحديث",
       "update-applied-dryrun": "تمت معاينة التحديث (تشغيل تجريبي)",
+      "update-staged": "تم تجهيز التحديث",
       "update-failed": "فشل التحديث",
       "auto-update-blocked": "التحديث التلقائي محظور",
       "security-fast-lane": "المسار السريع الأمني",

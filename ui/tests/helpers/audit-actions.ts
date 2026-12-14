@@ -4,6 +4,7 @@ const backendAuditActions = {
   'update-available': true,
   'update-applied': true,
   'update-applied-dryrun': true,
+  'update-staged': true,
   'update-failed': true,
   'notification-delivery-failed': true,
   'container-update': true,

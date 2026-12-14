@@ -87,6 +87,7 @@ vi.mock('../store/update-operation.js', () => ({
   reopenTerminalOperation: vi.fn((id, patch) => ({ id, ...patch })),
   updateOperation: vi.fn((id, patch) => ({ id, ...patch })),
 }));
+vi.mock('../store/audit.js', () => ({ insertAudit: vi.fn() }));
 vi.mock('../util/uuid.js', () => ({
   uuidv7: vi.fn(() => '00000000-0000-7000-8000-000000000001'),
 }));
@@ -106,6 +107,7 @@ import {
 } from '../model/label-owned.js';
 import Hub from '../registries/providers/hub/Hub.js';
 import * as registry from '../registry/index.js';
+import * as auditStore from '../store/audit.js';
 import * as storeContainer from '../store/container.js';
 import * as updateOperationStore from '../store/update-operation.js';
 import {
@@ -3467,6 +3469,124 @@ describe('AgentClient', () => {
         'agent-test-agent-remote-op-dryrun',
         expect.objectContaining({ status: 'succeeded', phase: 'dryrun' }),
       );
+    });
+
+    describe('staged outcome from an agent', () => {
+      const stagedEvent = (overrides: Record<string, unknown> = {}) => ({
+        operationId: 'remote-op-staged',
+        containerName: 'local_nginx',
+        containerId: 'c1',
+        status: 'succeeded',
+        phase: 'staged',
+        fromVersion: '1.0.0',
+        toVersion: '1.1.0',
+        container: {
+          id: 'c1',
+          name: 'nginx',
+          watcher: 'local',
+          image: { name: 'nginx' },
+        },
+        ...overrides,
+      });
+
+      test('terminalizes the operation as staged and audits update-staged for the agent host', async () => {
+        await client.handleEvent('dd:update-operation-changed', stagedEvent());
+
+        expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
+          'agent-test-agent-remote-op-staged',
+          expect.objectContaining({ status: 'succeeded', phase: 'staged' }),
+        );
+        expect(auditStore.insertAudit).toHaveBeenCalledTimes(1);
+        expect(auditStore.insertAudit).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'update-staged',
+            containerName: 'local_nginx',
+            containerImage: 'nginx',
+            status: 'info',
+            fromVersion: '1.0.0',
+            toVersion: '1.1.0',
+            details: expect.stringContaining('agent test-agent'),
+          }),
+        );
+        // A staged update changes no container, so it is never announced as applied.
+        expect(event.emitContainerUpdateApplied).not.toHaveBeenCalled();
+      });
+
+      test('audits a staged outcome once, even when the agent reports it again', async () => {
+        vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) =>
+          id === 'remote-op-staged'
+            ? ({
+                id,
+                kind: 'container-update',
+                containerName: 'local_nginx',
+                agent: 'test-agent',
+                status: 'succeeded',
+                phase: 'staged',
+              } as any)
+            : undefined,
+        );
+
+        await client.handleEvent('dd:update-operation-changed', stagedEvent());
+
+        expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+        expect(auditStore.insertAudit).not.toHaveBeenCalled();
+      });
+
+      test('audits nothing for other succeeded phases or for a failure', async () => {
+        await client.handleEvent(
+          'dd:update-operation-changed',
+          stagedEvent({ operationId: 'remote-op-done', phase: 'succeeded' }),
+        );
+        await client.handleEvent(
+          'dd:update-operation-changed',
+          stagedEvent({ operationId: 'remote-op-dry', phase: 'dryrun' }),
+        );
+        await client.handleEvent(
+          'dd:update-operation-changed',
+          stagedEvent({ operationId: 'remote-op-bad', status: 'failed', phase: 'failed' }),
+        );
+
+        expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledTimes(3);
+        expect(auditStore.insertAudit).not.toHaveBeenCalled();
+      });
+
+      test('takes the image from the stored container when the event carries no snapshot', async () => {
+        vi.mocked(storeContainer.getContainer).mockReturnValue({
+          id: 'c1',
+          name: 'local_nginx',
+          watcher: 'local',
+          agent: 'test-agent',
+          image: { name: 'stored-nginx' },
+        } as any);
+
+        await client.handleEvent(
+          'dd:update-operation-changed',
+          stagedEvent({ fromVersion: undefined, toVersion: undefined, container: undefined }),
+        );
+
+        expect(auditStore.insertAudit).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'update-staged',
+            containerImage: 'stored-nginx',
+          }),
+        );
+        expect(auditStore.insertAudit).toHaveBeenCalledWith(
+          expect.not.objectContaining({ fromVersion: expect.anything() }),
+        );
+      });
+
+      test('an audit write failure is logged and does not stop the operation terminalizing', async () => {
+        vi.mocked(auditStore.insertAudit).mockImplementationOnce(() => {
+          throw new Error('audit store down');
+        });
+
+        await client.handleEvent('dd:update-operation-changed', stagedEvent());
+
+        expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
+          'agent-test-agent-remote-op-staged',
+          expect.objectContaining({ status: 'succeeded', phase: 'staged' }),
+        );
+      });
     });
 
     test('should omit non-object container payloads for update-applied events', async () => {
