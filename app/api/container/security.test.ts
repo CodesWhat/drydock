@@ -2294,9 +2294,13 @@ describe('api/container/security locally built images', () => {
     };
     const archivePaths: string[] = [];
     const useSharedExport = async (options: { image: string; localImage: SharedLocalImage }) => {
-      const archive = await options.localImage.prepare(options.image, undefined);
-      archivePaths.push(archive.hostPath);
-      expect(fs.readFileSync(archive.hostPath, 'utf8')).toBe('docker-save-bytes');
+      // The scan wrapper passes the staging its providers need: a host file for local commands.
+      const archive = await options.localImage.prepare(options.image, undefined, {
+        hostFile: true,
+      });
+      const hostPath = archive.hostPath as string;
+      archivePaths.push(hostPath);
+      expect(fs.readFileSync(hostPath, 'utf8')).toBe('docker-save-bytes');
     };
     harness.deps.scanImageForVulnerabilities.mockImplementation(async (options: never) => {
       await useSharedExport(options);
@@ -2331,7 +2335,8 @@ describe('api/container/security locally built images', () => {
     let archivePath = '';
     harness.deps.scanImageForVulnerabilities.mockImplementation(async (options: never) => {
       const { localImage, image } = options as { localImage: SharedLocalImage; image: string };
-      archivePath = (await localImage.prepare(image, undefined)).hostPath;
+      archivePath = (await localImage.prepare(image, undefined, { hostFile: true }))
+        .hostPath as string;
       harness.storeContainer.getContainerRaw.mockReturnValue(
         createLocalContainer({
           image: {
