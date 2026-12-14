@@ -21,9 +21,9 @@ const SCAN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const SCAN_INPUT_VOLUME_PREFIX = 'drydock-scan-input-';
 
 /** Label on the volume, stager and workers of one staged local-image scan; its value is the scan id. */
-export const ddScanInput = 'dd.scan-input';
+const ddScanInput = 'dd.scan-input';
 /** Label naming why Drydock created a helper volume or container, so cleanup can find it. */
-export const ddHelper = 'dd.helper';
+const ddHelper = 'dd.helper';
 
 export interface DockerScannerRegistryAuth {
   username?: string;

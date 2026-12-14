@@ -2,7 +2,7 @@ import { ApiError } from '../utils/error';
 
 const VOLUMES_API_BASE = '/api/v1/volumes';
 
-export type VolumeEntryType = 'file' | 'dir' | 'symlink' | 'other';
+type VolumeEntryType = 'file' | 'dir' | 'symlink' | 'other';
 
 export interface VolumeEntry {
   name: string;

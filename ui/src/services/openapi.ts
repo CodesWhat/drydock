@@ -181,12 +181,7 @@ export type {
   OpenApiParameter,
   OpenApiParameterLocation,
   OpenApiParameterOrRef,
-  OpenApiPathItem,
-  OpenApiRequestBody,
-  OpenApiResponse,
   OpenApiSchema,
-  OpenApiSecurityRequirement,
-  OpenApiTag,
   TryItResult,
 };
 export { getOpenApiDocument, MAX_TRY_IT_BODY_CHARS, sendTryItRequest, TRY_IT_TIMEOUT_MS };

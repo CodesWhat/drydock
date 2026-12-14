@@ -10,7 +10,7 @@ import { VOLUME_ROOT } from './path.js';
 
 export const HELPER_LABEL = 'dd.helper';
 export const HELPER_LABEL_VALUE = 'volume-browser';
-export const HELPER_RUN_LABEL = 'dd.helper.run';
+const HELPER_RUN_LABEL = 'dd.helper.run';
 
 /**
  * Root, so the one capability the helper keeps (DAC_READ_SEARCH, see
@@ -18,7 +18,7 @@ export const HELPER_RUN_LABEL = 'dd.helper.run';
  * process. Without it, owner-only data (a 0700 database directory) is
  * unreadable, and browsing app data is the point.
  */
-export const HELPER_USER = '0:0';
+const HELPER_USER = '0:0';
 
 const HELPER_MEMORY_BYTES = 128 * 1024 * 1024;
 const HELPER_PIDS_LIMIT = 64;
@@ -38,7 +38,7 @@ interface SelfInspect {
   HostConfig?: { UTSMode?: string };
 }
 
-export interface HelperContainerSummary {
+interface HelperContainerSummary {
   Id: string;
   /** The immutable id of the image the container runs, `sha256:...`. */
   ImageID?: string;
@@ -46,12 +46,12 @@ export interface HelperContainerSummary {
   Labels?: Record<string, string>;
 }
 
-export interface HelperExec {
+interface HelperExec {
   /** The hijacked exec connection: Docker's multiplexed output out, stdin in. */
   start(options: { hijack: boolean; stdin: boolean }): Promise<Duplex>;
 }
 
-export interface HelperContainer {
+interface HelperContainer {
   start(): Promise<unknown>;
   exec(options: Record<string, unknown>): Promise<HelperExec>;
   getArchive(options: { path: string }): Promise<Readable>;

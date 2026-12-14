@@ -387,7 +387,7 @@ export interface ComposeEnvPathIo {
   stat(filePath: string): Promise<{ isFile(): boolean }>;
 }
 
-export const defaultComposeEnvPathIo: ComposeEnvPathIo = {
+const defaultComposeEnvPathIo: ComposeEnvPathIo = {
   realpath: (filePath) => fs.realpath(filePath),
   stat: (filePath) => fs.stat(filePath),
 };
