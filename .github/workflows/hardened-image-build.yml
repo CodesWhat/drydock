@@ -21,6 +21,7 @@ permissions: {}
 
 env:
   SMOKE_IMAGE: drydock-hardened:smoke
+  SMOKE_IMAGE_ARM64: drydock-hardened:smoke-arm64
   SMOKE_CONTAINER: drydock-hardened-smoke
   SMOKE_PORT: "3100"
 
@@ -89,6 +90,21 @@ jobs:
               --load \
               --tag "${SMOKE_IMAGE}"
 
+      - name: Build hardened target for the architecture check (linux/arm64, loaded)
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
+        with:
+          timeout_minutes: 15
+          max_attempts: 3
+          retry_wait_seconds: 5
+          command: |
+            docker buildx build . \
+              --target hardened \
+              --platform linux/arm64 \
+              --build-arg DD_VERSION=ci-hardened \
+              --provenance=false \
+              --load \
+              --tag "${SMOKE_IMAGE_ARM64}"
+
       - name: Check the image shape (user, entrypoint, healthcheck, no shell)
         run: |
           set -euo pipefail
@@ -104,6 +120,15 @@ jobs:
             echo "::error::the hardened image ships /bin/sh"
             exit 1
           fi
+
+      # The release gate for #1021, run on the real DHI base. The image has no
+      # shell, so the probe runs its own node (scripts/check-image-arch.sh).
+      # Both images are local, so nothing is pulled; arm64 runs under QEMU.
+      - name: Check the shipped binaries match their platform (no shell in the image)
+        run: |
+          set -euo pipefail
+          scripts/check-image-arch.sh "${SMOKE_IMAGE}" linux/amd64 hardened
+          scripts/check-image-arch.sh "${SMOKE_IMAGE_ARM64}" linux/arm64 hardened
 
       - name: Smoke test (read-only socket mount, group_add, custom port)
         run: |

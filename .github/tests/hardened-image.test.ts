@@ -131,6 +131,50 @@ describe('hardened-image-build workflow', () => {
     expect(command).not.toContain('--push');
   });
 
+  test('loads an arm64 image so the architecture check can run both platforms', () => {
+    const step = getWorkflowStep(
+      workflowPath,
+      jobId,
+      'Build hardened target for the architecture check (linux/arm64, loaded)',
+    );
+    const command = String(step?.with?.command ?? '');
+
+    expect(command).toContain('--target hardened');
+    expect(command).toContain('--platform linux/arm64');
+    expect(command).toContain('--load');
+    expect(command).toContain('--tag "${SMOKE_IMAGE_ARM64}"');
+  });
+
+  test('checks the shipped binaries on both platforms with the shell-less flavor', () => {
+    const steps = loadWorkflow(workflowPath).jobs?.[jobId]?.steps ?? [];
+    const names = steps.map((step) => step.name);
+    const step = getWorkflowStep(
+      workflowPath,
+      jobId,
+      'Check the shipped binaries match their platform (no shell in the image)',
+    );
+
+    expect(step?.run).toContain(
+      'scripts/check-image-arch.sh "${SMOKE_IMAGE}" linux/amd64 hardened',
+    );
+    expect(step?.run).toContain(
+      'scripts/check-image-arch.sh "${SMOKE_IMAGE_ARM64}" linux/arm64 hardened',
+    );
+    // It needs both images built, and the container smoke runs after it.
+    const at = names.indexOf(
+      'Check the shipped binaries match their platform (no shell in the image)',
+    );
+    expect(at).toBeGreaterThan(
+      names.indexOf('Build hardened target for the architecture check (linux/arm64, loaded)'),
+    );
+    expect(at).toBeGreaterThan(
+      names.indexOf('Build hardened target for the smoke test (linux/amd64, loaded)'),
+    );
+    expect(at).toBeLessThan(
+      names.indexOf('Smoke test (read-only socket mount, group_add, custom port)'),
+    );
+  });
+
   test('smoke test mounts the socket read-only, adds its group and waits for healthy', () => {
     const run = getWorkflowStep(
       workflowPath,
