@@ -70,6 +70,7 @@
     },
     "layout": {
       "nav": {
+        "apiExplorer": "مستكشف API",
         "dashboard": "لوحة التحكم",
         "dashboardFallback": "لوحة التحكم",
         "containers": "الحاويات",

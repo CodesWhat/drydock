@@ -1,0 +1,56 @@
+{
+  "apiExplorerView": {
+    "heading": "Trình khám phá API",
+    "count": "{shown} trên {total} thao tác",
+    "refresh": "Làm mới",
+    "intro": "{title} {version}. Duyệt các thao tác Drydock cung cấp, đọc lược đồ của chúng và thử các yêu cầu chỉ đọc.",
+    "loading": "Đang tải tài liệu API…",
+    "selectPrompt": "Chọn một thao tác để xem tham số, lược đồ và phản hồi.",
+    "untagged": "Khác",
+    "search": {
+      "placeholder": "Lọc theo đường dẫn, tóm tắt hoặc ID thao tác",
+      "empty": "Không có thao tác nào khớp."
+    },
+    "errors": {
+      "load": "Không tải được tài liệu API (HTTP {status})",
+      "invalid": "Máy chủ trả về nội dung không phải tài liệu OpenAPI",
+      "fallback": "Không tải được tài liệu API",
+      "sameOriginOnly": "Yêu cầu chỉ có thể gửi tới máy chủ này"
+    },
+    "schema": {
+      "required": "bắt buộc",
+      "circular": "tham chiếu đệ quy",
+      "unresolved": "tham chiếu chưa phân giải",
+      "values": "Giá trị:"
+    },
+    "detail": {
+      "deprecated": "Không dùng nữa",
+      "scope": "Phạm vi: {scope}",
+      "minRole": "Vai trò tối thiểu: {role}",
+      "parameters": "Tham số",
+      "columns": {
+        "name": "Tên",
+        "in": "Vị trí",
+        "type": "Kiểu",
+        "required": "Bắt buộc",
+        "description": "Mô tả"
+      },
+      "yes": "Có",
+      "no": "Không",
+      "requestBody": "Nội dung yêu cầu",
+      "responses": "Phản hồi",
+      "curl": "Ví dụ curl",
+      "copy": "Sao chép",
+      "copied": "Đã sao chép",
+      "copyFailed": "Sao chép thất bại"
+    },
+    "tryIt": {
+      "heading": "Thử ngay",
+      "hint": "Gửi một GET chỉ đọc bằng phiên hiện tại của bạn.",
+      "send": "Gửi yêu cầu",
+      "sending": "Đang gửi…",
+      "failed": "Yêu cầu thất bại",
+      "truncated": "Phản hồi bị cắt ngắn để hiển thị."
+    }
+  }
+}

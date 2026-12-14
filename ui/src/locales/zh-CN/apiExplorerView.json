@@ -1,0 +1,56 @@
+{
+  "apiExplorerView": {
+    "heading": "API 浏览器",
+    "count": "共 {total} 个操作，显示 {shown} 个",
+    "refresh": "刷新",
+    "intro": "{title} {version}。浏览 Drydock 提供的操作，查看其模式，并尝试只读请求。",
+    "loading": "正在加载 API 文档…",
+    "selectPrompt": "选择一个操作以查看其参数、模式和响应。",
+    "untagged": "其他",
+    "search": {
+      "placeholder": "按路径、摘要或操作 ID 筛选",
+      "empty": "没有匹配的操作。"
+    },
+    "errors": {
+      "load": "无法加载 API 文档 (HTTP {status})",
+      "invalid": "服务器返回的不是 OpenAPI 文档",
+      "fallback": "无法加载 API 文档",
+      "sameOriginOnly": "请求只能发送到此服务器"
+    },
+    "schema": {
+      "required": "必填",
+      "circular": "递归引用",
+      "unresolved": "未解析的引用",
+      "values": "取值："
+    },
+    "detail": {
+      "deprecated": "已弃用",
+      "scope": "范围：{scope}",
+      "minRole": "最低角色：{role}",
+      "parameters": "参数",
+      "columns": {
+        "name": "名称",
+        "in": "位置",
+        "type": "类型",
+        "required": "必填",
+        "description": "说明"
+      },
+      "yes": "是",
+      "no": "否",
+      "requestBody": "请求体",
+      "responses": "响应",
+      "curl": "curl 示例",
+      "copy": "复制",
+      "copied": "已复制",
+      "copyFailed": "复制失败"
+    },
+    "tryIt": {
+      "heading": "试一试",
+      "hint": "使用当前会话发送只读 GET 请求。",
+      "send": "发送请求",
+      "sending": "发送中…",
+      "failed": "请求失败",
+      "truncated": "为便于显示，响应已截断。"
+    }
+  }
+}

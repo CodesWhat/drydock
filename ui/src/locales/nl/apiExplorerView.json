@@ -1,0 +1,56 @@
+{
+  "apiExplorerView": {
+    "heading": "API-verkenner",
+    "count": "{shown} van {total} bewerkingen",
+    "refresh": "Vernieuwen",
+    "intro": "{title} {version}. Blader door de bewerkingen die Drydock aanbiedt, lees hun schema's en probeer alleen-lezen verzoeken.",
+    "loading": "API-document laden…",
+    "selectPrompt": "Selecteer een bewerking om de parameters, schema's en antwoorden te zien.",
+    "untagged": "Overig",
+    "search": {
+      "placeholder": "Filter op pad, samenvatting of bewerkings-ID",
+      "empty": "Geen bewerkingen gevonden."
+    },
+    "errors": {
+      "load": "Kan het API-document niet laden (HTTP {status})",
+      "invalid": "De server gaf iets terug dat geen OpenAPI-document is",
+      "fallback": "Kan het API-document niet laden",
+      "sameOriginOnly": "Verzoeken kunnen alleen naar deze server gaan"
+    },
+    "schema": {
+      "required": "verplicht",
+      "circular": "recursieve verwijzing",
+      "unresolved": "onopgeloste verwijzing",
+      "values": "Waarden:"
+    },
+    "detail": {
+      "deprecated": "Verouderd",
+      "scope": "Scope: {scope}",
+      "minRole": "Minimale rol: {role}",
+      "parameters": "Parameters",
+      "columns": {
+        "name": "Naam",
+        "in": "In",
+        "type": "Type",
+        "required": "Verplicht",
+        "description": "Beschrijving"
+      },
+      "yes": "Ja",
+      "no": "Nee",
+      "requestBody": "Verzoekinhoud",
+      "responses": "Antwoorden",
+      "curl": "curl-voorbeeld",
+      "copy": "Kopiëren",
+      "copied": "Gekopieerd",
+      "copyFailed": "Kopiëren mislukt"
+    },
+    "tryIt": {
+      "heading": "Uitproberen",
+      "hint": "Stuurt een alleen-lezen GET met je huidige sessie.",
+      "send": "Verzoek verzenden",
+      "sending": "Verzenden…",
+      "failed": "Het verzoek is mislukt",
+      "truncated": "Antwoord ingekort voor weergave."
+    }
+  }
+}
