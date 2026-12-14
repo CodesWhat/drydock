@@ -4,6 +4,12 @@ import type { Request } from 'express';
 import joi from 'joi';
 import { RE2JS } from 're2js';
 import setValue from 'set-value';
+import {
+  AUTOHEAL_MAX_RETRIES_LIMIT,
+  type AutohealDefaults,
+  BUILT_IN_AUTOHEAL_DEFAULTS,
+  parseAutohealDuration,
+} from '../autoheal/policy.js';
 import { logWarn } from '../log/warn.js';
 import { resolveConfiguredPath } from '../runtime/paths.js';
 import { toPositiveInteger } from '../util/parse.js';
@@ -224,6 +230,7 @@ export const configFileSecretPaths: Record<string, string> = Object.fromEntries(
 await replaceSecrets(ddEnvVars);
 
 getDefaultDigestWatch();
+getAutohealDefaults();
 
 /**
  * Validate the merged configuration against every component schema —
@@ -416,6 +423,58 @@ export function getDefaultDigestWatch(): boolean | undefined {
     throw error;
   }
   return value;
+}
+
+function autohealDurationSchema(label: string, defaultMs: number) {
+  return joi
+    .string()
+    .trim()
+    .custom((value: string, helpers) => {
+      const ms = parseAutohealDuration(value);
+      return ms === undefined ? helpers.error('any.invalid') : ms;
+    }, 'auto-heal duration')
+    .default(defaultMs)
+    .label(label);
+}
+
+/**
+ * Global auto-heal defaults from `DD_AUTOHEAL_*`. Containers override each
+ * field with their `dd.autoheal*` labels (see `resolveAutohealPolicy`).
+ *
+ * - `DD_AUTOHEAL_ENABLED`: enable for every container (default false).
+ * - `DD_AUTOHEAL_DELAY`: wait before a restart (default 30s, max 24h).
+ * - `DD_AUTOHEAL_MAX_RETRIES`: restarts per unhealthy episode (default 3, 0-100).
+ * - `DD_AUTOHEAL_COOLDOWN`: minimum time between restarts (default 5m, max 24h).
+ *
+ * Durations take an integer plus an optional s/m/h unit; a bare integer is
+ * seconds. An invalid value throws, which fails startup.
+ */
+export function getAutohealDefaults(): AutohealDefaults {
+  const schema = joi.object().keys({
+    enabled: joi.boolean().default(BUILT_IN_AUTOHEAL_DEFAULTS.enabled).label('DD_AUTOHEAL_ENABLED'),
+    delayMs: autohealDurationSchema('DD_AUTOHEAL_DELAY', BUILT_IN_AUTOHEAL_DEFAULTS.delayMs),
+    maxRetries: joi
+      .number()
+      .integer()
+      .min(0)
+      .max(AUTOHEAL_MAX_RETRIES_LIMIT)
+      .default(BUILT_IN_AUTOHEAL_DEFAULTS.maxRetries)
+      .label('DD_AUTOHEAL_MAX_RETRIES'),
+    cooldownMs: autohealDurationSchema(
+      'DD_AUTOHEAL_COOLDOWN',
+      BUILT_IN_AUTOHEAL_DEFAULTS.cooldownMs,
+    ),
+  });
+  const { value, error } = schema.validate({
+    enabled: ddEnvVars.DD_AUTOHEAL_ENABLED,
+    delayMs: ddEnvVars.DD_AUTOHEAL_DELAY,
+    maxRetries: ddEnvVars.DD_AUTOHEAL_MAX_RETRIES,
+    cooldownMs: ddEnvVars.DD_AUTOHEAL_COOLDOWN,
+  });
+  if (error) {
+    throw error;
+  }
+  return value as AutohealDefaults;
 }
 
 function envFlagEnabled(value: string | undefined) {
