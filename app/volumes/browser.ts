@@ -478,7 +478,7 @@ async function runScript(
   try {
     parsed = JSON.parse(stdout);
   } catch {
-    parsed = undefined;
+    // Not JSON: `parsed` stays undefined and the check below refuses it.
   }
   if (typeof parsed !== 'object' || parsed === null) {
     const detail = stderr.trim().slice(0, 200);
@@ -522,6 +522,7 @@ function compareEntries(left: VolumeEntry, right: VolumeEntry): number {
     return leftRank - rightRank;
   }
   // Names are unique within a directory, so there is no tie to break.
+  // Stryker disable next-line EqualityOperator: names are unique within a directory, so `<` and `<=` only differ for equal names, which never occur
   return left.name < right.name ? -1 : 1;
 }
 
