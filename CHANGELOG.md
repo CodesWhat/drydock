@@ -8,6 +8,13 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.8.2-rc.1] - 2026-12-14
+
+> [!WARNING]
+> **Release candidate for opt-in testing. SQLite changes the on-disk store.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup imports existing JSON data into SQLite. Downgrading requires restoring the intended pre-upgrade JSON snapshot and any separate session file; changes made only in SQLite are not carried back. A fresh v1.8 installation has no pre-upgrade JSON snapshot. Start with a copy of your store and test containers.
+
+This is a maintenance candidate on the 1.8 line. It is 1.8.1 plus one registry lookup fix. It is planned for 1.8.2.
+
 ### Security
 
 - A `dd.registry.lookup.image` (or `dd.registry.lookup.url`) label baked into an image is now ignored. Only a label set on the container itself can redirect registry lookups.
@@ -3955,7 +3962,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.8.1...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.8.2-rc.1...HEAD
+[1.8.2-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.8.1...v1.8.2-rc.1
 [1.8.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0...v1.8.1
 [1.8.1-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.18...v1.8.1-rc.1
 [1.8.0]: https://github.com/CodesWhat/drydock/compare/v1.7.0...v1.8.0

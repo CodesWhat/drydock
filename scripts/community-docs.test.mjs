@@ -62,9 +62,9 @@ test('the roadmap preserves unfinished community requests', () => {
   assert.match(section, /not implemented/u);
   assert.match(section, /DD_DEFAULTS_WATCH_DIGEST/u);
   const candidate = readFileSync('apps/web/src/lib/site-config.ts', 'utf8').match(
-    /^\s*version: "([^"]+)"/mu,
+    /^\s*stableVersion: "([^"]+)"/mu,
   )?.[1];
-  assert.ok(candidate, 'the site must identify the current candidate');
+  assert.ok(candidate, 'the site must identify the latest stable release');
   assert.ok(section.includes(`available in v${candidate}`));
 });
 

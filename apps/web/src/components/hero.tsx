@@ -6,6 +6,8 @@ import { DOCS_ROOT, SITE_CONFIG } from "@/lib/site-config";
 
 // "1.8.0-rc.10" -> "v1.8". The pill names the series, not the exact RC.
 const rcSeries = `v${SITE_CONFIG.version.split(".").slice(0, 2).join(".")}`;
+// SITE_CONFIG is `as const`, so compare as strings: the two literals differ during an RC.
+const showsCandidate: boolean = (SITE_CONFIG.version as string) !== SITE_CONFIG.stableVersion;
 
 export function Hero() {
   return (
@@ -15,7 +17,7 @@ export function Hero() {
           <div>
             <p className="website-version">
               v{SITE_CONFIG.stableVersion} <span>stable</span>
-              {SITE_CONFIG.version !== SITE_CONFIG.stableVersion && (
+              {showsCandidate && (
                 <>
                   {" "}
                   <span aria-hidden="true">·</span>{" "}

@@ -56,7 +56,8 @@ test('every linked changelog heading has exactly one link definition', () => {
 test('v1.7 RC and prior releases have a complete chronological comparison-link chain', () => {
   const definitions = new Map(getLinkDefinitions(changelog).map(({ label, url }) => [label, url]));
   const expected = new Map([
-    ['Unreleased', `${repositoryUrl}/compare/v1.8.1...HEAD`],
+    ['Unreleased', `${repositoryUrl}/compare/v1.8.2-rc.1...HEAD`],
+    ['1.8.2-rc.1', `${repositoryUrl}/compare/v1.8.1...v1.8.2-rc.1`],
     ['1.8.1', `${repositoryUrl}/compare/v1.8.0...v1.8.1`],
     ['1.8.1-rc.1', `${repositoryUrl}/compare/v1.8.0-rc.18...v1.8.1-rc.1`],
     ['1.8.0', `${repositoryUrl}/compare/v1.7.0...v1.8.0`],
