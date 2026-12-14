@@ -1,0 +1,242 @@
+---
+title: "LDAP and Active Directory"
+description: "Drydock has no native LDAP login. Put your LDAP or Active Directory directory behind an OpenID Connect provider and sign in through the oidc authentication."
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+Drydock doesn't speak LDAP itself. There's no `DD_AUTH_LDAP_*` setting, and a native LDAP login is on hold until enough people ask for it. You can still sign in with accounts from an LDAP server or Active Directory by putting an identity provider (IdP) in between. The IdP checks passwords against your directory, and drydock talks to the IdP over [OpenID Connect](/docs/configuration/authentications/oidc).
+
+```text
+browser -> drydock -> IdP (Authelia, Keycloak, Authentik, Dex) -> LDAP / Active Directory
+```
+
+Drydock never sees the directory or the user's password. It only gets the OIDC claims the IdP chooses to release.
+
+<Callout type="info">The options below all come from the [OpenID Connect page](/docs/configuration/authentications/oidc), which lists every variable. This page only shows how to wire a directory behind an IdP and which drydock options to set for it.</Callout>
+
+## What drydock needs from the IdP
+
+- An OIDC client with the redirect URI `https://<your_drydock_public_domain>/auth/oidc/<auth_name>/cb`, where `<auth_name>` is the lowercase name you use in the env vars.
+- HTTPS discovery. `http://` discovery URLs are rejected.
+- The `openid`, `email` and `profile` scopes. Drydock requests exactly those three.
+- Optional, for [roles from groups](#mapping-directory-groups-to-roles): a `groups` claim in the ID token or the userinfo response.
+
+On the drydock side the minimum is the same for every IdP below:
+
+| Env var | Value |
+| --- | --- |
+| `DD_PUBLIC_URL` | Public URL of drydock, used to build the callback URL |
+| `DD_AUTH_OIDC_{auth_name}_DISCOVERY` | The IdP's `.well-known/openid-configuration` URL |
+| `DD_AUTH_OIDC_{auth_name}_CLIENTID` | Client ID from the IdP |
+| `DD_AUTH_OIDC_{auth_name}_CLIENTSECRET` | Client secret from the IdP |
+
+`DD_AUTH_OIDC_{auth_name}_REDIRECT=true` skips drydock's own login page and sends people straight to the IdP, which is usually what you want when the directory is the only way in.
+
+## Authelia with an LDAP backend
+
+Authelia checks passwords against LDAP in its `authentication_backend` section and acts as the OIDC provider for drydock.
+
+### Point Authelia at your directory
+
+In Authelia's `configuration.yml`:
+
+```yaml
+authentication_backend:
+  ldap:
+    implementation: custom
+    address: ldaps://ldap.example.com
+    base_dn: dc=example,dc=com
+    additional_users_dn: ou=people
+    users_filter: (&({username_attribute}={input})(objectClass=person))
+    additional_groups_dn: ou=groups
+    groups_filter: (&(member={dn})(objectClass=groupOfNames))
+    user: cn=authelia,ou=service,dc=example,dc=com
+    password: <ldap-bind-password>
+```
+
+For Active Directory, use `implementation: activedirectory` and keep the filters on their defaults unless your schema is unusual. See the [Authelia LDAP reference](https://www.authelia.com/configuration/first-factor/ldap/) for every option.
+
+### Add the drydock client
+
+Add a client under `identity_providers.oidc`, as shown in the Authelia section of the [OpenID Connect page](/docs/configuration/authentications/oidc).
+
+<Callout type="warn">Authelia ties the `groups` claim to the `groups` scope, and a claims policy only copies a claim into the ID token when its scope was granted. Drydock requests `openid email profile` only, so Authelia doesn't release groups to it. You can sign in against LDAP through Authelia, but you can't map groups to roles. Use `DEFAULTROLE` to give everyone one role, or use Keycloak or Authentik if you need roles from groups.</Callout>
+
+### Configure drydock
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.9.0-rc.13
+    environment:
+      - DD_PUBLIC_URL=https://<your_drydock_public_domain>
+      - DD_AUTH_OIDC_AUTHELIA_DISCOVERY=https://<your_authelia_public_domain>/.well-known/openid-configuration
+      - DD_AUTH_OIDC_AUTHELIA_CLIENTID=my-drydock-client-id
+      - DD_AUTH_OIDC_AUTHELIA_CLIENTSECRET=<client-secret>
+      - DD_AUTH_OIDC_AUTHELIA_REDIRECT=true
+      - DD_AUTH_OIDC_AUTHELIA_DEFAULTROLE=viewer
+```
+
+## Keycloak with User Federation
+
+Keycloak can read users from LDAP or Active Directory through **User Federation**, then expose them as ordinary realm users.
+
+### Add the LDAP provider
+
+In the Admin Console, open **User federation**, add an **LDAP** provider and fill in:
+
+- **Vendor**: `Other` for OpenLDAP, `Active Directory` for AD
+- **Connection URL**: `ldaps://ldap.example.com`
+- **Users DN**: `ou=people,dc=example,dc=com`
+- **Bind DN**: `cn=keycloak,ou=service,dc=example,dc=com`, with its credentials
+
+If you manage realms as code, the same provider looks like this in a realm export (trimmed to the relevant keys):
+
+```json
+{
+  "name": "corporate-ldap",
+  "providerId": "ldap",
+  "providerType": "org.keycloak.storage.UserStorageProvider",
+  "config": {
+    "vendor": ["other"],
+    "connectionUrl": ["ldaps://ldap.example.com"],
+    "usersDn": ["ou=people,dc=example,dc=com"],
+    "bindDn": ["cn=keycloak,ou=service,dc=example,dc=com"],
+    "bindCredential": ["<ldap-bind-password>"],
+    "usernameLDAPAttribute": ["uid"],
+    "rdnLDAPAttribute": ["uid"],
+    "uuidLDAPAttribute": ["entryUUID"],
+    "userObjectClasses": ["inetOrgPerson, organizationalPerson"],
+    "editMode": ["READ_ONLY"]
+  }
+}
+```
+
+For Active Directory use `sAMAccountName` for the username and RDN attributes, `objectGUID` for the UUID attribute and `person, organizationalPerson, user` for the object classes.
+
+To bring directory groups across, add a mapper of type `group-ldap-mapper` under the provider's **Mappers** tab, with **LDAP Groups DN** set to `ou=groups,dc=example,dc=com`.
+
+### Create the drydock client
+
+1. Create a client with **Client authentication** on (confidential) and the standard flow enabled.
+2. Set **Valid redirect URIs** to `https://<your_drydock_public_domain>/auth/oidc/keycloak/cb`.
+3. To release groups, open the client's **Client scopes** tab, then the `<client>-dedicated` scope, and add a mapper **By configuration** of type **Group Membership**. Set **Token Claim Name** to `groups`, turn **Full group path** off, and leave **Add to ID token** and **Add to userinfo** on.
+
+### Configure drydock
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.9.0-rc.13
+    environment:
+      - DD_PUBLIC_URL=https://<your_drydock_public_domain>
+      - DD_AUTH_OIDC_KEYCLOAK_DISCOVERY=https://keycloak.example.com/realms/<realm>/.well-known/openid-configuration
+      - DD_AUTH_OIDC_KEYCLOAK_CLIENTID=drydock
+      - DD_AUTH_OIDC_KEYCLOAK_CLIENTSECRET=<client-secret>
+      - DD_AUTH_OIDC_KEYCLOAK_REDIRECT=true
+      - DD_AUTH_OIDC_KEYCLOAK_ADMINGROUP=drydock-admins
+      - DD_AUTH_OIDC_KEYCLOAK_OPERATORGROUP=drydock-ops
+      - DD_AUTH_OIDC_KEYCLOAK_VIEWERGROUP=drydock-viewers
+      - DD_AUTH_OIDC_KEYCLOAK_DEFAULTROLE=none
+```
+
+## Authentik
+
+Authentik imports from LDAP with an **LDAP source**. Under **Directory**, then **Federation and Social login**, create an LDAP source with:
+
+- **Server URI**: `ldaps://ldap.example.com`
+- **Bind CN**: `cn=authentik,ou=service,dc=example,dc=com`, and its password
+- **Base DN**: `dc=example,dc=com`
+- **Addition User DN**: `ou=people`
+- **Addition Group DN**: `ou=groups`
+- **User object filter** and **Group object filter**: `(objectClass=person)` and `(objectClass=groupOfNames)`, or `(objectClass=user)` and `(objectClass=group)` for Active Directory
+- **Group membership field**: `member`, with **User membership attribute** set to `distinguishedName`
+- **User Property Mappings** and **Group Property Mappings**: select the `authentik default LDAP` and `authentik default OpenLDAP` (or `Active Directory`) mappings
+
+Turn on **Sync groups** if you want directory groups as Authentik groups. Then create an OAuth2/OpenID provider and application for drydock as described in the Authentik section of the [OpenID Connect page](/docs/configuration/authentications/oidc). Authentik's default `profile` mapping already carries a `groups` claim, so group mapping needs no extra IdP setting.
+
+```yaml
+environment:
+  - DD_PUBLIC_URL=https://<your_drydock_public_domain>
+  - DD_AUTH_OIDC_AUTHENTIK_DISCOVERY=https://authentik.example.com/application/o/drydock/.well-known/openid-configuration
+  - DD_AUTH_OIDC_AUTHENTIK_CLIENTID=<client-id>
+  - DD_AUTH_OIDC_AUTHENTIK_CLIENTSECRET=<client-secret>
+  - DD_AUTH_OIDC_AUTHENTIK_ADMINGROUP=drydock-admins
+```
+
+## Dex with the LDAP connector
+
+Dex federates LDAP through a connector in its own config:
+
+```yaml
+connectors:
+  - type: ldap
+    id: ldap
+    name: Corporate LDAP
+    config:
+      host: ldap.example.com:636
+      bindDN: cn=dex,ou=service,dc=example,dc=com
+      bindPW: <ldap-bind-password>
+      userSearch:
+        baseDN: ou=people,dc=example,dc=com
+        filter: (objectClass=person)
+        username: uid
+        idAttr: uid
+        emailAttr: mail
+        nameAttr: cn
+      groupSearch:
+        baseDN: ou=groups,dc=example,dc=com
+        filter: (objectClass=groupOfNames)
+        userMatchers:
+          - userAttr: DN
+            groupAttr: member
+        nameAttr: cn
+```
+
+For Active Directory, set `username: sAMAccountName`, `idAttr: DN` and a user filter of `(objectClass=person)`. Then register drydock as a Dex static client and use the Dex settings on the [OpenID Connect page](/docs/configuration/authentications/oidc#how-to-integrate-with-dex).
+
+<Callout type="warn">Dex only releases `groups` when the client asks for the `groups` scope, and drydock requests `openid email profile` only. With Dex you can sign in against LDAP, but you can't map groups to roles. Use `DEFAULTROLE` to give everyone one role, and manage per-user access in drydock.</Callout>
+
+## Mapping directory groups to roles
+
+Drydock can turn IdP groups into [roles](/docs/configuration/authentications/roles). It reads the claim named by `DD_AUTH_OIDC_{auth_name}_GROUPCLAIM` (default `groups`) from the userinfo response or the ID token.
+
+| Env var | What it does |
+| --- | --- |
+| `DD_AUTH_OIDC_{auth_name}_ADMINGROUP` | Members get `admin` |
+| `DD_AUTH_OIDC_{auth_name}_OPERATORGROUP` | Members get `operator` |
+| `DD_AUTH_OIDC_{auth_name}_VIEWERGROUP` | Members get `viewer` |
+| `DD_AUTH_OIDC_{auth_name}_DEFAULTROLE` | Role for anyone in none of those groups. `none` refuses the login |
+| `DD_AUTH_OIDC_{auth_name}_REQUIREDGROUP` | The user must belong to this group to sign in at all |
+| `DD_AUTH_OIDC_{auth_name}_GROUPCLAIM` | Claim that carries the groups |
+
+Each group variable takes one name or a comma-separated list, matched exactly including case. The highest matching role wins. Full behavior is in [Roles from groups](/docs/configuration/authentications/oidc#roles-from-groups).
+
+Two things trip people up with directories:
+
+- **Group names, not DNs.** Drydock compares against the claim value as the IdP sends it. If the IdP sends full DNs such as `cn=drydock-admins,ou=groups,dc=example,dc=com`, either fix the IdP mapper to send the common name, or put the whole DN in the variable. A comma inside a DN splits a list, so a short name is much easier.
+- **Nested groups.** Drydock only checks the groups in the claim. Whether a user in a nested group shows up in the parent depends on the IdP and the LDAP matching rule it uses.
+
+Group changes apply the next time the person signs in.
+
+## Troubleshooting
+
+**Redirect URI mismatch.** The IdP rejects the login with an error about the redirect URI. The URI registered at the IdP must match `${DD_PUBLIC_URL}/auth/oidc/<auth_name>/cb` exactly: scheme, host, port and the lowercase auth name. If drydock sits behind a proxy, `DD_PUBLIC_URL` has to be the public address, not the container's.
+
+**`OIDC session is missing or expired` on the callback.** The session cookie didn't come back with the browser. Check `DD_SERVER_COOKIE_SAMESITE`; the default `lax` works for most setups and `strict` can break the callback.
+
+**Everyone gets `Access denied`.** Usually the `groups` claim is missing. Check that the IdP releases it to the drydock client (the Group Membership mapper in Keycloak; Authelia doesn't release groups to drydock, see above), and that the claim name matches `GROUPCLAIM`. Drydock logs the reason as a warning, for example `required group is missing`. If you use an email or domain allowlist and the directory doesn't mark addresses as verified, see `ALLOWUNVERIFIEDEMAIL` on the [OpenID Connect page](/docs/configuration/authentications/oidc#restricting-who-can-sign-in).
+
+**Clock skew.** Tokens carry issue and expiry times, so a drydock host whose clock is well off from the IdP's can reject a good login. Run NTP on both. Bearer token checks allow 30 seconds of skew.
+
+**TLS to the IdP.** An IdP with a private or self-signed CA fails with a certificate error, often shown as `fetch failed`. Prefer giving drydock the CA:
+
+```yaml
+environment:
+  - DD_AUTH_OIDC_KEYCLOAK_CAFILE=/certs/ca.pem
+```
+
+The PEM file should hold the full chain, not just the leaf. `DD_AUTH_OIDC_{auth_name}_INSECURE=true` turns off certificate verification for OIDC calls only. Use it to confirm a TLS problem on a test setup, not in production.
+
+**LDAP problems.** If the IdP's own login page rejects a valid directory password, the problem is between the IdP and the directory, not drydock. Check the bind DN, the user and group base DNs, and that the IdP can reach `ldaps://` on port 636 with a certificate it trusts. The IdP's logs are the place to look.
