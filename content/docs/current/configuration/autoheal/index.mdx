@@ -1,0 +1,118 @@
+---
+title: "Auto-heal"
+description: "Restart containers that stay unhealthy, with a delay, a retry limit, a cooldown and global caps."
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+## Overview
+
+Auto-heal restarts a container whose Docker health check stays `unhealthy`. When a container goes unhealthy, Drydock waits a delay and restarts it if it's still unhealthy. It uses the same restart as the container Restart action, so a container owned by a remote agent is restarted through its agent.
+
+Auto-heal is off until you opt in. It only acts on containers with a `HEALTHCHECK`, because the trigger is the health status change Drydock already tracks. A container with no health check never becomes unhealthy, so there's nothing to heal.
+
+## Opting in and out
+
+| Setting | Effect |
+| --- | --- |
+| `dd.autoheal=true` | Opt this container in |
+| `dd.autoheal=false` | Opt this container out, even when auto-heal is on for everything |
+| `DD_AUTOHEAL_ENABLED=true` | Opt every container in. Containers can still opt out with `dd.autoheal=false` |
+
+With neither set, a container is left alone.
+
+```yaml
+services:
+  api:
+    image: myorg/api:1.4.2
+    labels:
+      - dd.autoheal=true
+      - dd.autoheal.delay=1m
+      - dd.autoheal.max-retries=5
+```
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock
+    environment:
+      - DD_AUTOHEAL_ENABLED=true
+```
+
+## Labels and defaults
+
+Each container can override the defaults with labels.
+
+| Label | Environment default | Description | Supported values | Default |
+| --- | --- | --- | --- | --- |
+| `dd.autoheal` | `DD_AUTOHEAL_ENABLED` | Opt the container in or out | `true`, `false` | `false` |
+| `dd.autoheal.delay` | `DD_AUTOHEAL_DELAY` | How long a container has to stay unhealthy before it's restarted | Duration | `30s` |
+| `dd.autoheal.max-retries` | `DD_AUTOHEAL_MAX_RETRIES` | Restarts per unhealthy episode before auto-heal gives up. `0` never restarts | Integer, `0` to `100` | `3` |
+| `dd.autoheal.cooldown` | `DD_AUTOHEAL_COOLDOWN` | Minimum time between two restarts of the same container | Duration | `5m` |
+
+A duration is an integer number of seconds with an optional `s`, `m` or `h` suffix, so `45`, `45s`, `5m` and `1h` are all valid. The maximum is 24 hours. A label wins over the environment default, and the environment default wins over the built-in one. A value that doesn't parse is ignored with a warning and the next level applies.
+
+## How an episode works
+
+An episode starts when a container becomes unhealthy and ends when it becomes healthy again.
+
+1. The container goes unhealthy. Drydock waits `dd.autoheal.delay`.
+2. If it's still unhealthy, Drydock restarts it. That's attempt 1.
+3. If it comes back unhealthy without ever reaching healthy, the next restart waits for `dd.autoheal.cooldown` to pass since the last one, then the delay again.
+4. After `dd.autoheal.max-retries` restarts and a container that's still unhealthy, Drydock stops. It records `autoheal-gave-up` and sends the [gave-up notification](#gave-up-notification), once for the episode.
+5. Becoming healthy ends the episode and resets the retry count. The next time the container goes unhealthy it starts fresh.
+
+A failed restart (the Docker call errored) counts as an attempt, so a container that can't be restarted doesn't loop forever.
+
+## Global caps
+
+Across every container, at most 2 auto-heal restarts run at once and at most 10 start per minute. This keeps a mass failure, such as a host losing its network, from hammering the Docker daemon. A restart that hits a cap is held back and checked again every 10 seconds. It isn't dropped and it doesn't count as an attempt.
+
+## Updates and rollback
+
+Auto-heal never restarts a container while Drydock is working on it. A restart is held back, not dropped, while:
+
+- an update operation is running for the container, or
+- the post-update health monitor is still watching it, which is the [`dd.rollback.window`](/docs/configuration/rollback) after an update with `dd.rollback.auto` on.
+
+Drydock checks again every 10 seconds. Once the update finishes and the rollback window closes, the held restart runs if the container is still unhealthy. An unhealthy container during that window is the rollback monitor's call, not auto-heal's.
+
+## Remote agents
+
+Auto-heal runs on the controller and covers containers on remote agents. The restart goes through the agent that owns the container, the same way the Restart action does.
+
+Some agents can't restart containers from the controller. Auto-heal skips containers on those agents, logs the reason at debug level, and never counts a skip as an attempt.
+
+## Disabling container actions
+
+Auto-heal is a container action. With `DD_SERVER_FEATURE_CONTAINERACTIONS=false` (see [Container Actions](/docs/configuration/actions#feature-flags)) auto-heal does nothing, whatever the labels say.
+
+## Gave-up notification
+
+When auto-heal gives up on a container, Drydock sends the `autoheal-gave-up` [notification rule](/docs/configuration/triggers#notification-rules) through your notification triggers (Slack, SMTP, ntfy and the rest). The rule is enabled by default and, with an empty trigger list, goes to every notification trigger. Assign specific triggers to narrow it, or disable the rule to silence it.
+
+- Default title: `Auto-heal gave up on <name>`
+- Default body: `<name> is still unhealthy after <n> restarts`
+- Default batch title: `Auto-heal gave up on <N> containers`
+
+Templates can use `event.attempts` and `event.lastStatus`. See the [template variable reference](/docs/configuration/triggers#template-variable-reference). One notification is sent per episode, however long the container stays unhealthy afterwards. Restarts themselves don't notify.
+
+```bash
+# Send auto-heal give-ups to ntfy only: assign the trigger to the rule in the
+# Notifications view, or leave the list empty to use every notification trigger.
+DD_NOTIFICATION_NTFY_OPS_URL=https://ntfy.example.com
+DD_NOTIFICATION_NTFY_OPS_TOPIC=drydock
+```
+
+## Audit log
+
+Auto-heal writes to the audit log:
+
+| Action | When |
+| --- | --- |
+| `autoheal-restart` | Each restart attempt, successful or failed |
+| `autoheal-gave-up` | Once per episode, when the retries are used up and the container is still unhealthy |
+
+Each restart is also logged.
+
+<Callout type="info">Set `dd.autoheal.max-retries=0` to opt a container in without ever restarting it. Auto-heal gives up as soon as the container has been unhealthy for the delay, so you get the `autoheal-gave-up` notification without a restart.</Callout>

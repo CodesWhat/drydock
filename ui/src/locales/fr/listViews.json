@@ -70,6 +70,8 @@
       "container-exited": "Conteneur terminé",
       "container-oom-killed": "Conteneur tué par manque de mémoire",
       "container-restart-loop": "Conteneur en boucle de redémarrage",
+      "autoheal-restart": "Redémarrage par auto-réparation",
+      "autoheal-gave-up": "Auto-réparation abandonnée",
       "env-reveal": "Variables d’environnement affichées",
       "debug-dump": "Données de débogage téléchargées",
       "config-read": "Configuration lue",
@@ -220,6 +222,10 @@
       "update-pending-approval": {
         "name": "Mise à jour en attente d'approbation",
         "description": "Quand une mise à jour en mode manuel entre dans la file d'approbation"
+      },
+      "autoheal-gave-up": {
+        "name": "Auto-réparation abandonnée",
+        "description": "Quand l'auto-réparation cesse de redémarrer un conteneur toujours défaillant"
       }
     },
     "columns": {

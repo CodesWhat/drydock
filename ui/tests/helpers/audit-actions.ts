@@ -30,6 +30,8 @@ const backendAuditActions = {
   'container-start': true,
   'container-stop': true,
   'container-restart': true,
+  'autoheal-restart': true,
+  'autoheal-gave-up': true,
   'webhook-watch': true,
   'webhook-watch-container': true,
   'webhook-update': true,

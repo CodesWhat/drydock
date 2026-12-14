@@ -187,6 +187,25 @@ test.each([
   expect(container.normalizeContainerHealth(value)).toBe(expected);
 });
 
+test.each([
+  [0, 0],
+  [3, 3],
+  [-1, undefined],
+  [1.5, undefined],
+  [Number.NaN, undefined],
+  ['3', undefined],
+  [undefined, undefined],
+])('normalizeHealthFailingStreak(%s) returns %s', (value, expected) => {
+  expect(container.normalizeHealthFailingStreak(value)).toBe(expected);
+});
+
+test('validate keeps a failing streak and rejects a negative one', () => {
+  expect(
+    container.validate(createValidContainer({ healthFailingStreak: 2 })).healthFailingStreak,
+  ).toBe(2);
+  expect(() => container.validate(createValidContainer({ healthFailingStreak: -1 }))).toThrow();
+});
+
 const UNKNOWN_UPDATE_KIND = {
   kind: 'unknown',
   localValue: undefined,

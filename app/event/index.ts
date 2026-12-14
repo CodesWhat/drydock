@@ -243,6 +243,59 @@ export interface ContainerHealthTransitionEventPayload {
   health: 'unhealthy';
 }
 
+export type ContainerHealthStatus = 'healthy' | 'unhealthy' | 'starting' | 'none';
+
+/**
+ * Every real health-status change of a container, from any watcher or agent.
+ * Unlike ContainerHealthTransition (the narrower "entered unhealthy"
+ * notification edge), `none` means no healthcheck or none observed yet, and a
+ * repeat of the same status never emits.
+ */
+export interface ContainerHealthStatusChangeEventPayload {
+  containerId: string;
+  containerName: string;
+  container?: Container;
+  watcher: string;
+  /** Set when the container is owned by a remote agent. */
+  agent?: string;
+  previousHealth: ContainerHealthStatus;
+  health: ContainerHealthStatus;
+  /** Docker's consecutive failed check count, when the observation carried it. */
+  failingStreak?: number;
+  timestamp: string;
+}
+
+/**
+ * Auto-heal restarted an unhealthy container, or tried to. One event per
+ * restart attempt, successful or not.
+ */
+export interface AutohealRestartedEventPayload {
+  containerId: string;
+  containerName: string;
+  watcher: string;
+  agent?: string;
+  /** 1-based restart attempt within the current unhealthy episode. */
+  attempt: number;
+  success: boolean;
+  /** Set when the restart failed. */
+  error?: string;
+}
+
+/**
+ * Auto-heal stopped restarting a container: it was still unhealthy after the
+ * episode's restart budget. Emitted once per episode.
+ */
+export interface AutohealGaveUpEventPayload {
+  containerId: string;
+  containerName: string;
+  watcher: string;
+  agent?: string;
+  /** Restarts run in the episode (the retry cap, or 0 when the cap is 0). */
+  attempts: number;
+  lastStatus: ContainerHealthStatus;
+  timestamp: string;
+}
+
 export type ContainerStateAlertKind =
   | 'container-stopped'
   | 'container-exited'
@@ -388,6 +441,15 @@ const containerHealthTransitionHandlers = new Map<
   number,
   OrderedEventHandler<ContainerHealthTransitionEventPayload>
 >();
+const containerHealthStatusChangeHandlers = new Map<
+  number,
+  OrderedEventHandler<ContainerHealthStatusChangeEventPayload>
+>();
+const autohealRestartedHandlers = new Map<
+  number,
+  OrderedEventHandler<AutohealRestartedEventPayload>
+>();
+const autohealGaveUpHandlers = new Map<number, OrderedEventHandler<AutohealGaveUpEventPayload>>();
 const containerStateAlertHandlers = new Map<
   number,
   OrderedEventHandler<ContainerStateAlertEventPayload>
@@ -732,6 +794,65 @@ export function registerContainerHealthTransition(
 }
 
 /**
+ * Emit ContainerHealthStatusChange event.
+ * @param payload
+ */
+export async function emitContainerHealthStatusChange(
+  payload: ContainerHealthStatusChangeEventPayload,
+): Promise<void> {
+  await emitOrderedHandlers(containerHealthStatusChangeHandlers, payload);
+}
+
+/**
+ * Register to ContainerHealthStatusChange event.
+ * @param handler
+ */
+export function registerContainerHealthStatusChange(
+  handler: OrderedEventHandlerFn<ContainerHealthStatusChangeEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(containerHealthStatusChangeHandlers, handler, options);
+}
+
+/**
+ * Emit AutohealRestarted event.
+ * @param payload
+ */
+export async function emitAutohealRestarted(payload: AutohealRestartedEventPayload): Promise<void> {
+  await emitOrderedHandlers(autohealRestartedHandlers, payload);
+}
+
+/**
+ * Register to AutohealRestarted event.
+ * @param handler
+ */
+export function registerAutohealRestarted(
+  handler: OrderedEventHandlerFn<AutohealRestartedEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(autohealRestartedHandlers, handler, options);
+}
+
+/**
+ * Emit AutohealGaveUp event.
+ * @param payload
+ */
+export async function emitAutohealGaveUp(payload: AutohealGaveUpEventPayload): Promise<void> {
+  await emitOrderedHandlers(autohealGaveUpHandlers, payload);
+}
+
+/**
+ * Register to AutohealGaveUp event.
+ * @param handler
+ */
+export function registerAutohealGaveUp(
+  handler: OrderedEventHandlerFn<AutohealGaveUpEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(autohealGaveUpHandlers, handler, options);
+}
+
+/**
  * Emit MaturityGateCleared event.
  * @param payload
  */
@@ -1064,6 +1185,9 @@ export function clearAllListenersForTests(): void {
   updateOperationChangedHandlers.clear();
   securityAlertHandlers.clear();
   containerHealthTransitionHandlers.clear();
+  containerHealthStatusChangeHandlers.clear();
+  autohealRestartedHandlers.clear();
+  autohealGaveUpHandlers.clear();
   containerStateAlertHandlers.clear();
   authAbuseHandlers.clear();
   agentVersionMismatchHandlers.clear();

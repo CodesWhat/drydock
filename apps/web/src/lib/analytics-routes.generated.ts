@@ -562,6 +562,7 @@ const routes = [
   "/docs/v1.9/configuration/authentications/oidc",
   "/docs/v1.9/configuration/authentications/roles",
   "/docs/v1.9/configuration/authentications/two-factor",
+  "/docs/v1.9/configuration/autoheal",
   "/docs/v1.9/configuration/cleanup",
   "/docs/v1.9/configuration/config-file",
   "/docs/v1.9/configuration/dashboard",

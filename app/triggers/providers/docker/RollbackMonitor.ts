@@ -335,7 +335,7 @@ class RollbackMonitor {
       log: options.logContainer,
     });
     if (controller) {
-      registerRollbackMonitor(container, controller);
+      registerRollbackMonitor(container, controller, options.window);
     }
   }
 }

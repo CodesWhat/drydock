@@ -70,6 +70,8 @@
       "container-exited": "컨테이너 종료됨",
       "container-oom-killed": "컨테이너 메모리 부족으로 종료됨",
       "container-restart-loop": "컨테이너 재시작 반복",
+      "autoheal-restart": "자동 복구 재시작",
+      "autoheal-gave-up": "자동 복구 포기",
       "env-reveal": "환경 변수 표시됨",
       "debug-dump": "디버그 데이터 다운로드됨",
       "config-read": "설정 읽음",
@@ -220,6 +222,10 @@
       "update-pending-approval": {
         "name": "업데이트 승인 대기 중",
         "description": "수동 모드 업데이트가 승인 대기열에 들어갈 때"
+      },
+      "autoheal-gave-up": {
+        "name": "자동 복구 포기",
+        "description": "자동 복구가 여전히 비정상인 컨테이너의 재시작을 중단할 때"
       }
     },
     "columns": {

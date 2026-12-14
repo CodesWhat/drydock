@@ -38,6 +38,8 @@ const actionTypes = [
   'container-start',
   'container-stop',
   'container-restart',
+  'autoheal-restart',
+  'autoheal-gave-up',
   'webhook-watch',
   'webhook-watch-container',
   'webhook-update',

@@ -46,6 +46,10 @@ vi.mock('../maturity/scheduler.js', () => ({
   shutdown: vi.fn(),
 }));
 
+vi.mock('../autoheal/executor.js', () => ({
+  shutdown: vi.fn(),
+}));
+
 import * as storeContainer from '../store/container.js';
 import { createContainerFixture } from '../test/helpers.js';
 import Component from './Component.js';

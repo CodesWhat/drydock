@@ -48,6 +48,10 @@ vi.mock('../maturity/scheduler.js', () => ({
   shutdown: vi.fn(),
 }));
 
+vi.mock('../autoheal/executor.js', () => ({
+  shutdown: vi.fn(),
+}));
+
 let registries = {};
 let triggers = {};
 let watchers = {};
@@ -1479,6 +1483,7 @@ test('shutdown should deregister all and exit 0', async () => {
   const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {});
   const securityScheduler = await import('../security/scheduler.js');
   const maturityScheduler = await import('../maturity/scheduler.js');
+  const autohealExecutor = await import('../autoheal/executor.js');
   registry.getState().trigger = {};
   registry.getState().registry = {};
   registry.getState().watcher = {};
@@ -1487,6 +1492,7 @@ test('shutdown should deregister all and exit 0', async () => {
   expect(store.save).toHaveBeenCalledTimes(1);
   expect(securityScheduler.shutdown).toHaveBeenCalledTimes(1);
   expect(maturityScheduler.shutdown).toHaveBeenCalledTimes(1);
+  expect(autohealExecutor.shutdown).toHaveBeenCalledTimes(1);
   expect(exitSpy).toHaveBeenCalledWith(0);
   exitSpy.mockRestore();
 });

@@ -70,6 +70,8 @@
       "container-exited": "Kontener zakończył działanie",
       "container-oom-killed": "Kontener zabity z powodu braku pamięci",
       "container-restart-loop": "Kontener w pętli restartów",
+      "autoheal-restart": "Restart automatycznej naprawy",
+      "autoheal-gave-up": "Automatyczna naprawa przerwana",
       "env-reveal": "Wyświetlono zmienne środowiskowe",
       "debug-dump": "Pobrano dane diagnostyczne",
       "config-read": "Odczytano konfigurację",
@@ -220,6 +222,10 @@
       "update-pending-approval": {
         "name": "Aktualizacja oczekuje na zatwierdzenie",
         "description": "Gdy aktualizacja w trybie ręcznym trafia do kolejki zatwierdzeń"
+      },
+      "autoheal-gave-up": {
+        "name": "Automatyczna naprawa przerwana",
+        "description": "Gdy automatyczna naprawa przestaje restartować kontener, który nadal jest niezdrowy"
       }
     },
     "columns": {

@@ -80,6 +80,7 @@ async function loadEntryPoint({
   const maturitySchedulerInit = vi.fn();
   const cleanupSchedulerInit = vi.fn();
   const approvalReconcilerInit = vi.fn();
+  const autohealExecutorInit = vi.fn();
   const warmTrivyDatabase = vi.fn(async () => 'ready');
   const reapStaleScanInputs = vi.fn(async () => undefined);
   const startOutboxWorker = vi.fn();
@@ -121,6 +122,7 @@ async function loadEntryPoint({
   vi.doMock('./maturity/scheduler.js', () => ({ init: maturitySchedulerInit }));
   vi.doMock('./cleanup/scheduler.js', () => ({ init: cleanupSchedulerInit }));
   vi.doMock('./approvals/reconcile.js', () => ({ init: approvalReconcilerInit }));
+  vi.doMock('./autoheal/executor.js', () => ({ init: autohealExecutorInit }));
   vi.doMock('./security/scan.js', () => ({ warmTrivyDatabase }));
   vi.doMock('./security/scan-input-reaper.js', () => ({ reapStaleScanInputs }));
   vi.doMock('./notifications/outbox-worker.js', () => ({
@@ -158,6 +160,7 @@ async function loadEntryPoint({
     maturitySchedulerInit,
     cleanupSchedulerInit,
     approvalReconcilerInit,
+    autohealExecutorInit,
     warmTrivyDatabase,
     reapStaleScanInputs,
     startOutboxWorker,
@@ -250,6 +253,7 @@ describe('entrypoint', () => {
     expect(harness.maturitySchedulerInit).toHaveBeenCalledOnce();
     expect(harness.cleanupSchedulerInit).toHaveBeenCalledOnce();
     expect(harness.approvalReconcilerInit).toHaveBeenCalledOnce();
+    expect(harness.autohealExecutorInit).toHaveBeenCalledOnce();
     expect(harness.warmTrivyDatabase).toHaveBeenCalledOnce();
     expect(harness.reapStaleScanInputs).toHaveBeenCalledOnce();
     expect(harness.startOutboxWorker).toHaveBeenCalledOnce();
@@ -293,6 +297,7 @@ describe('entrypoint', () => {
     expect(harness.agentManagerInit).not.toHaveBeenCalled();
     expect(harness.apiInit).not.toHaveBeenCalled();
     expect(harness.approvalReconcilerInit).not.toHaveBeenCalled();
+    expect(harness.autohealExecutorInit).not.toHaveBeenCalled();
     expect(harness.warmTrivyDatabase).toHaveBeenCalledOnce();
     expect(harness.reapStaleScanInputs).not.toHaveBeenCalled();
     expect(harness.startOutboxWorker).not.toHaveBeenCalled();

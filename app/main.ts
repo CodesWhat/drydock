@@ -3,6 +3,7 @@ import * as agentServer from './agent/api/index.js';
 import * as agentManager from './agent/index.js';
 import * as api from './api/index.js';
 import * as approvalReconciler from './approvals/reconcile.js';
+import * as autohealExecutor from './autoheal/executor.js';
 import { renderBanner } from './banner/index.js';
 import * as cleanupScheduler from './cleanup/scheduler.js';
 import { startConfigFileWatch } from './configuration/file/watch.js';
@@ -132,6 +133,10 @@ if (commandExitCode !== null) {
     // Reconcile the approval queue from watch results. Controller-only: the ledger is
     // never written by ingestion, so an enrolled agent can neither mint nor resolve a row.
     approvalReconciler.init();
+
+    // Restart opted-in containers that stay unhealthy (dd.autoheal). Controller-only: it
+    // restarts through the controller's own Docker access, agent containers included.
+    autohealExecutor.init();
 
     // Drain the notification outbox in the background. The deliver callback
     // resolves the destination trigger by id and lets it handle the entry;

@@ -70,6 +70,8 @@
       "container-exited": "Container terminato",
       "container-oom-killed": "Container terminato per memoria esaurita",
       "container-restart-loop": "Container in ciclo di riavvio",
+      "autoheal-restart": "Riavvio da auto-riparazione",
+      "autoheal-gave-up": "Auto-riparazione abbandonata",
       "env-reveal": "Variabili d’ambiente mostrate",
       "debug-dump": "Dati di debug scaricati",
       "config-read": "Configurazione letta",
@@ -220,6 +222,10 @@
       "update-pending-approval": {
         "name": "Aggiornamento in attesa di approvazione",
         "description": "Quando un aggiornamento in modalità manuale entra nella coda di approvazione"
+      },
+      "autoheal-gave-up": {
+        "name": "Auto-riparazione abbandonata",
+        "description": "Quando l'auto-riparazione smette di riavviare un container ancora non integro"
       }
     },
     "columns": {

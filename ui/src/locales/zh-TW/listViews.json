@@ -70,6 +70,8 @@
       "container-exited": "容器已結束",
       "container-oom-killed": "容器因記憶體不足被終止",
       "container-restart-loop": "容器重新啟動迴圈",
+      "autoheal-restart": "自動修復重新啟動",
+      "autoheal-gave-up": "自動修復已放棄",
       "env-reveal": "已顯示環境變數",
       "debug-dump": "已下載偵錯資料",
       "config-read": "已讀取設定",
@@ -220,6 +222,10 @@
       "update-pending-approval": {
         "name": "更新待審批",
         "description": "當手動模式的更新進入審批佇列時"
+      },
+      "autoheal-gave-up": {
+        "name": "自動修復已放棄",
+        "description": "當自動修復不再重啟仍不健康的容器時"
       }
     },
     "columns": {

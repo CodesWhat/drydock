@@ -2,6 +2,7 @@ import {
   type Container,
   getCanonicalContainerName,
   normalizeContainerHealth,
+  normalizeHealthFailingStreak,
 } from '../../../model/container.js';
 import { toDeclaredProjection } from '../../../model/label-owned.js';
 import { getErrorMessage } from '../../../util/error.js';
@@ -21,6 +22,7 @@ interface DockerContainerInspectLike {
     Status: string;
     Health?: {
       Status?: string;
+      FailingStreak?: number;
     };
   };
   Name?: string;
@@ -332,6 +334,12 @@ export function updateContainerFromInspect(
   if (oldHealth !== newHealth) {
     containerFound.health = newHealth;
     patch.health = newHealth;
+    const failingStreak = normalizeHealthFailingStreak(
+      dockerContainerInspect.State.Health?.FailingStreak,
+    );
+    if (failingStreak !== undefined) {
+      patch.healthFailingStreak = failingStreak;
+    }
     changed = true;
     dependencies.logInfo?.(`Health changed from ${oldHealth} to ${newHealth}`);
   }

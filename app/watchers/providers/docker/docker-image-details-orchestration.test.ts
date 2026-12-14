@@ -743,6 +743,47 @@ describe('docker image details orchestration module', () => {
     );
   });
 
+  test('the discovery patch carries Docker failing streak with the observed health', async () => {
+    const stored = {
+      id: 'container-1',
+      name: 'service',
+      displayName: 'service',
+      status: 'running',
+      health: 'starting',
+      details: { ports: [], volumes: [], env: [] },
+      image: {
+        id: 'image-old',
+        name: 'acme/service',
+        registry: { name: 'ghcr', url: 'ghcr.io' },
+        tag: { value: 'latest', semver: false },
+        digest: { repo: 'sha256:old', value: 'sha256:old', watch: false },
+        created: '2025-01-01T00:00:00.000Z',
+      },
+    };
+    vi.spyOn(storeContainer, 'getContainer').mockReturnValue(stored as any);
+    const updateContainerFields = vi
+      .spyOn(storeContainer, 'updateContainerFields')
+      .mockReturnValue(undefined);
+    const { watcher, inspectContainer } = createWatcher();
+    inspectContainer.mockResolvedValue({
+      State: { Health: { Status: 'unhealthy', FailingStreak: 4 } },
+    });
+
+    await addImageDetailsToContainerOrchestration(
+      watcher as any,
+      createDockerSummaryContainer(),
+      {},
+      createHelpers() as any,
+    );
+
+    expect(updateContainerFields).toHaveBeenCalledWith(
+      'container-1',
+      expect.objectContaining({ health: 'unhealthy', healthFailingStreak: 4 }),
+      undefined,
+      { labelOwned: 'declared' },
+    );
+  });
+
   describe('with a Drydock override on a label-owned field (spec 7.5)', () => {
     function storedWithOverride(overrides: Record<string, unknown> = {}) {
       const declaredSources = {
