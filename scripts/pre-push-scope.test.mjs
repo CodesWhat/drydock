@@ -27,8 +27,10 @@ const repoRoot = join(scriptsDir, '..');
 
 // Git exports GIT_DIR, GIT_INDEX_FILE and friends while a hook runs. Left in
 // place, the throwaway repos below would write into the real checkout.
+// DD_PREPUSH_BASE_REF set for the real push would point the throwaway repos at
+// a commit they don't have and turn every scope into a full run.
 for (const name of Object.keys(process.env)) {
-  if (name.startsWith('GIT_')) {
+  if (name.startsWith('GIT_') || name === 'DD_PREPUSH_BASE_REF') {
     delete process.env[name];
   }
 }
