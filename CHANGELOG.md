@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- The image list behind a `file` watcher can be read and edited through `GET` and `PATCH /api/v1/config/editor/watchers/:name/images`. Edits add, change and remove entries with the watcher's own validation, keep the comments and untouched entries in the file, and are refused with a 409 when the revision is stale or the file is read-only, and with a 400, writing nothing, when an entry is invalid. The watcher re-reads the list as soon as it is saved.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security

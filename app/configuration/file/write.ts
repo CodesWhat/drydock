@@ -169,15 +169,20 @@ function findExistingSectionKey(
 /**
  * Write `content` to a sibling temp file in the same directory as
  * `targetPath` — required for an atomic `rename` on the same filesystem —
- * `fsync` it, `chmod 0600`, then `rename` it into place. The temp file is
+ * `fsync` it, `chmod` it (0600 unless the caller passes the mode the file
+ * already has), then `rename` it into place. The temp file is
  * unlinked on any failure before or during that sequence so a failed write
  * never leaves debris behind; a failure at any point before `rename` leaves
  * `targetPath` itself completely untouched, which is the whole point of
  * writing beside it first instead of in place.
  */
-export async function writeFileAtomically(targetPath: string, content: string): Promise<void> {
+export async function writeFileAtomically(
+  targetPath: string,
+  content: string,
+  mode = 0o600,
+): Promise<void> {
   const tempPath = join(dirname(targetPath), `.${basename(targetPath)}.tmp-${randomUUID()}`);
-  const handle = await open(tempPath, 'w', 0o600);
+  const handle = await open(tempPath, 'w', mode);
   try {
     try {
       await handle.writeFile(content, 'utf-8');
@@ -185,7 +190,7 @@ export async function writeFileAtomically(targetPath: string, content: string): 
     } finally {
       await handle.close();
     }
-    await chmod(tempPath, 0o600);
+    await chmod(tempPath, mode);
     await rename(tempPath, targetPath);
   } catch (error) {
     await unlink(tempPath).catch(() => {});

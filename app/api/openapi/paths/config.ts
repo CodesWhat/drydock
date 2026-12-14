@@ -300,6 +300,83 @@ const watcherEditOutcomeSchema = {
   additionalProperties: false,
 } as const;
 
+const fileWatcherNamePathParam = {
+  name: 'name',
+  in: 'path',
+  required: true,
+  description: 'Name of a `file` watcher',
+  schema: { type: 'string' },
+} as const;
+const imageEntryInputSchema = {
+  description:
+    'An image reference string, or a map with `image` and optional `name`, `labels` (dd.* labels) and `tag` (include, exclude, transform, family), exactly as the file watcher accepts it.',
+  oneOf: [{ type: 'string' }, { type: 'object' }],
+} as const;
+const imageEntryErrorSchema = {
+  type: 'object',
+  properties: {
+    change: { type: 'integer', minimum: 0, description: 'Position in the request `changes`.' },
+    entry: { type: 'integer', minimum: 1, description: 'Position in the resulting list.' },
+    message: { type: 'string' },
+  },
+  required: ['message'],
+  additionalProperties: false,
+} as const;
+const watcherImagesEntrySchema = {
+  type: 'object',
+  properties: {
+    name: { type: 'string' },
+    image: { type: 'string' },
+    labels: { type: 'object', additionalProperties: { type: 'string' } },
+    raw: { description: 'The entry as written in the file.' },
+  },
+  required: ['name', 'image', 'labels'],
+  additionalProperties: false,
+} as const;
+const watcherImagesSnapshotSchema = {
+  type: 'object',
+  properties: {
+    watcher: { type: 'string' },
+    path: { type: 'string' },
+    available: { type: 'boolean' },
+    revision: { type: 'string' },
+    writable: { type: 'boolean' },
+    readOnlyReason: {
+      type: 'string',
+      description:
+        'file-missing, file-too-large, file-invalid, read-only-filesystem, file-not-writable or directory-not-writable.',
+    },
+    entries: { type: 'array', items: watcherImagesEntrySchema },
+    errors: { type: 'array', items: imageEntryErrorSchema },
+  },
+  required: ['watcher', 'path', 'available', 'writable', 'entries'],
+  additionalProperties: false,
+} as const;
+const watcherImagesOutcomeSchema = {
+  type: 'object',
+  properties: {
+    saved: { type: 'boolean' },
+    applied: { type: 'boolean' },
+    revision: { type: 'string' },
+    readOnlyReason: { type: 'string' },
+    added: { type: 'array', items: { type: 'string' } },
+    changed: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { from: { type: 'string' }, to: { type: 'string' } },
+        required: ['from', 'to'],
+        additionalProperties: false,
+      },
+    },
+    removed: { type: 'array', items: { type: 'string' } },
+    entries: { type: 'array', items: watcherImagesEntrySchema },
+    errors: { type: 'array', items: imageEntryErrorSchema },
+  },
+  required: ['saved', 'applied', 'added', 'changed', 'removed', 'errors'],
+  additionalProperties: false,
+} as const;
+
 const watcherEditorPaths = {
   '/api/v1/config/editor/watchers': {
     get: {
@@ -389,6 +466,111 @@ const watcherEditorPaths = {
         413: errorResponse('Payload exceeds the global 256kb body limit'),
         429: errorResponse('Config write rate limit exceeded'),
         500: jsonResponse('Unable to save before writing', watcherEditOutcomeSchema),
+      },
+    },
+  },
+  '/api/v1/config/editor/watchers/{name}/images': {
+    get: {
+      tags: ['System'],
+      summary: "Get a file watcher's image list for editing",
+      operationId: 'getWatcherImages',
+      description:
+        'Session-only. Returns the entries of the YAML image list behind a `file` watcher, an opaque revision over the file bytes, and whether the list can be written. A missing file, a list that does not validate, a file over 1 MiB and a read-only mount or directory report `writable: false` with a `readOnlyReason`; a missing file also reports `available: false`. Nothing is created when the file is missing.',
+      parameters: [fileWatcherNamePathParam],
+      responses: {
+        200: jsonResponse('Image list snapshot', watcherImagesSnapshotSchema),
+        401: errorResponse('Authentication required'),
+        403: errorResponse('This route is not reachable with an API key'),
+        404: errorResponse('No file watcher has that name'),
+        429: errorResponse('Config read rate limit exceeded'),
+        500: errorResponse('Unable to read the image list'),
+      },
+    },
+    patch: {
+      tags: ['System'],
+      summary: "Add, edit and remove entries in a file watcher's image list",
+      operationId: 'writeWatcherImages',
+      description:
+        "Admin-only. Up to 32 add, set and remove operations guarded by the revision from the snapshot. Entries are validated by the file watcher's own parser, and the exact bytes that would be written are validated, so an invalid entry is a 400 with a per-entry error and nothing is written. Comments, key order and untouched entries are preserved. The write is a temp file in the same directory renamed over the list, keeping the file mode. A stale revision is a 409 carrying the current revision, and a read-only list is a 409 with its `readOnlyReason`; neither writes. After the write the watcher re-reads the list; `applied` reports whether it did. A browser session that signed in with a two-factor recovery code is refused with 403 and `details.reason` of `recovery-assurance`.",
+      parameters: [fileWatcherNamePathParam],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              properties: {
+                revision: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' },
+                changes: {
+                  type: 'array',
+                  minItems: 1,
+                  maxItems: 32,
+                  items: {
+                    oneOf: [
+                      {
+                        type: 'object',
+                        properties: {
+                          operation: { type: 'string', enum: ['add'] },
+                          entry: imageEntryInputSchema,
+                        },
+                        required: ['operation', 'entry'],
+                        additionalProperties: false,
+                      },
+                      {
+                        type: 'object',
+                        properties: {
+                          operation: { type: 'string', enum: ['set'] },
+                          name: { type: 'string', minLength: 1, maxLength: 253 },
+                          entry: imageEntryInputSchema,
+                        },
+                        required: ['operation', 'name', 'entry'],
+                        additionalProperties: false,
+                      },
+                      {
+                        type: 'object',
+                        properties: {
+                          operation: { type: 'string', enum: ['remove'] },
+                          name: { type: 'string', minLength: 1, maxLength: 253 },
+                        },
+                        required: ['operation', 'name'],
+                        additionalProperties: false,
+                      },
+                    ],
+                  },
+                },
+              },
+              required: ['revision', 'changes'],
+              additionalProperties: false,
+            },
+          },
+        },
+      },
+      responses: {
+        200: jsonResponse(
+          'Saved; `applied` says whether the watcher re-read it',
+          watcherImagesOutcomeSchema,
+        ),
+        400: jsonResponse(
+          'Invalid request or entry; nothing was written',
+          watcherImagesOutcomeSchema,
+        ),
+        401: errorResponse('Authentication required'),
+        403: errorResponse(
+          'API key is missing the required scope, or the calling session signed in with a two-factor recovery code',
+        ),
+        404: errorResponse('No file watcher has that name'),
+        409: jsonResponse(
+          'Stale revision, missing, invalid or read-only list; nothing was written',
+          watcherImagesOutcomeSchema,
+        ),
+        413: errorResponse('Payload exceeds the global 256kb body limit'),
+        429: errorResponse('Config write rate limit exceeded'),
+        500: jsonResponse('Unable to save the image list', {
+          oneOf: [
+            watcherImagesOutcomeSchema,
+            errorResponse('Unable to save the image list').content['application/json'].schema,
+          ],
+        }),
       },
     },
   },

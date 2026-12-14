@@ -24,6 +24,7 @@ import log from '../log/index.js';
 import { getErrorMessage } from '../util/error.js';
 import { refuseAnonymousEnrollment } from './anonymous-enrollment.js';
 import { recordAuditEvent } from './audit-events.js';
+import { patchWatcherImages, readWatcherImages } from './config-images.js';
 import { validateCandidateConfiguration } from './config-validate.js';
 import { sendErrorResponse } from './error-response.js';
 import type { PrincipalCarrier } from './principal.js';
@@ -587,6 +588,16 @@ export function init() {
     scoped(SESSION_ONLY, readWatcherEditor, { role: 'admin' }),
   );
   router.patch('/editor/watchers', configWriteRateLimit, scoped('admin', patchWatcherEditor));
+  router.get(
+    '/editor/watchers/:name/images',
+    configReadRateLimit,
+    scoped(SESSION_ONLY, readWatcherImages, { role: 'admin' }),
+  );
+  router.patch(
+    '/editor/watchers/:name/images',
+    configWriteRateLimit,
+    scoped('admin', patchWatcherImages),
+  );
   router.get(
     '/editor/triggers',
     configReadRateLimit,
