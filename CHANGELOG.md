@@ -12,6 +12,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - A `Load Test (Dev Line)` CI workflow runs the CI and behavior load tests every Wednesday against the newest `dev/vX.Y` branch (or one you pick when dispatching it), so a load regression shows up before the sync to main instead of after. The load-test steps now live in `load-test.yml`, which CI Verify calls with the same triggers as before and which the weekly workflow dispatches on the dev branch, so the dev code runs in its own branch context instead of being checked out from main. CI only, nothing in the shipped image changes.
 
+### Performance
+
+- The containers view no longer copies its container lookup maps on every live container event. A burst of 1,000 events against 1,000 containers dropped from about 1.8 s to a few milliseconds in the UI.
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security

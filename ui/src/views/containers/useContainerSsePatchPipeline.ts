@@ -126,14 +126,19 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
           ? raw.name
           : '';
 
-    const nextId = { ...input.containerIdMap.value, [containerId]: containerId };
-    const nextMeta = { ...input.containerMetaMap.value, [containerId]: raw };
+    // Mutate the reactive maps in place. Copying them with object spread on
+    // every event made a burst O(events x containers) through the reactive
+    // proxy (1000 events against 1000 containers took ~1.8 s). The refs are
+    // deep, so a keyed write only notifies readers of that key, plus key
+    // iterators when the key is new.
+    const idMap = input.containerIdMap.value;
+    const metaMap = input.containerMetaMap.value;
+    idMap[containerId] = containerId;
+    metaMap[containerId] = raw;
     if (uiName) {
-      nextId[uiName] = containerId;
-      nextMeta[uiName] = raw;
+      idMap[uiName] = containerId;
+      metaMap[uiName] = raw;
     }
-    input.containerIdMap.value = nextId;
-    input.containerMetaMap.value = nextMeta;
   }
 
   function removeLookupMapsForContainer(id: string, name: string | undefined) {
@@ -143,18 +148,15 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     if (!hasId && !hasName) {
       return;
     }
-    const nextId = { ...input.containerIdMap.value };
-    const nextMeta = { ...input.containerMetaMap.value };
+    const metaMap = input.containerMetaMap.value;
     if (hasId) {
-      delete nextId[id];
-      delete nextMeta[id];
+      delete current[id];
+      delete metaMap[id];
     }
     if (hasName) {
-      delete nextId[name!];
-      delete nextMeta[name!];
+      delete current[name!];
+      delete metaMap[name!];
     }
-    input.containerIdMap.value = nextId;
-    input.containerMetaMap.value = nextMeta;
   }
 
   // Apply a single-container SSE payload in place instead of falling back to a
