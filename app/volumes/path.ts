@@ -61,6 +61,10 @@ export function normalizeVolumePath(raw: unknown): VolumePath {
 
   const normalized = path.posix.normalize(`/${raw}`);
   const relative = normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
+  // The slash added above counts too, or an accepted path could be too long to accept again.
+  if (relative.length > MAX_PATH_LENGTH) {
+    throw invalid(`path must be at most ${MAX_PATH_LENGTH} characters`);
+  }
   return {
     relative,
     absolute: relative === '/' ? VOLUME_ROOT : `${VOLUME_ROOT}${relative}`,

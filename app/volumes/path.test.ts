@@ -84,6 +84,14 @@ describe('normalizeVolumePath', () => {
     expect(rejection(`/${'a'.repeat(4096)}`).reason).toBe('invalid-path');
   });
 
+  test('counts the leading slash the normalizer adds toward the length limit', () => {
+    // 4096 characters without a slash normalize to 4097, which the same function
+    // would refuse to take back.
+    expect(rejection('a'.repeat(4096)).reason).toBe('invalid-path');
+    expect(normalizeVolumePath(`/${'a'.repeat(4095)}`).relative).toHaveLength(4096);
+    expect(normalizeVolumePath('a'.repeat(4095)).relative).toHaveLength(4096);
+  });
+
   test('does not throw on a malformed percent sequence', () => {
     expect(normalizeVolumePath('/bad%zz')).toMatchObject({ relative: '/bad%zz' });
   });
