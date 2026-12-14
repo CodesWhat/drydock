@@ -255,10 +255,27 @@ Scanning a locally built image in a worker also stages the image once per scan i
 | --- | --- |
 | `GET /volumes/{id}` | Check the volume exists on this host |
 | `GET /images/{id}/json` | Check Drydock's own image is on this host before using it for the helper |
-| `POST /containers/{id}/exec` | List a directory, or check an upload path, inside the helper |
-| `POST /exec/{id}/start` | Run the listing or the check |
+| `POST /containers/{id}/exec` | List a directory, or write an uploaded file, inside the helper |
+| `POST /exec/{id}/start` | Run the listing or the write, and stream the upload into its stdin |
 | `GET /containers/{id}/archive` | Download a file or directory as a tar |
-| `PUT /containers/{id}/archive` | Write an uploaded file into the volume |
+
+An upload doesn't use `PUT /containers/{id}/archive`. The helper writes the file itself, so a proxy that serves only the volume browser doesn't need that rule.
+
+Beyond the rules, sockguard needs a few settings changed or it refuses to start, or answers `403` to the helper's exec and create calls. Put them on the separate instance's config:
+
+```yaml title="sockguard-volume-browser.yaml"
+# The helper's exec calls carry a body sockguard can't inspect.
+insecure_allow_body_blind_writes: true
+# Downloads return file contents out of the helper through the archive endpoint.
+insecure_allow_read_exfiltration: true
+request_body:
+  exec:
+    # The helper runs as root so it can read owner-only data.
+    allow_root_user: true
+  container_create:
+    # The only capabilities the helper keeps: read any file, write any file, set the owner.
+    allowed_capabilities: [DAC_READ_SEARCH, DAC_OVERRIDE, CHOWN]
+```
 
 Like the scanner workers, serve these from a separate sockguard instance with its own config instead of widening the one that serves your watcher. A volume holds whatever your containers wrote to it, so keep the feature off any proxy you don't want that reachable through.
 
