@@ -40,6 +40,8 @@ interface SelfInspect {
 
 export interface HelperContainerSummary {
   Id: string;
+  /** The immutable id of the image the container runs, `sha256:...`. */
+  ImageID?: string;
   Names?: string[];
   Labels?: Record<string, string>;
 }
@@ -82,7 +84,11 @@ export interface HelperLease {
 interface HelperLogger {
   info(message: string): void;
   warn(message: string): void;
+  debug?(message: string): void;
 }
+
+/** The shape of the run id `openHelper` gives each helper (a v4 UUID). */
+const RUN_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** Run ids of helpers a request in this process still owns; the reaper leaves them alone. */
 const activeRuns = new Set<string>();
@@ -322,9 +328,15 @@ export async function openHelper(
 }
 
 /**
- * Remove helpers a previous process left behind. Only containers that carry
- * the helper label are touched, whatever the daemon's filter returned, and
- * helpers a request in this process still owns are skipped. Never throws.
+ * Remove helpers a previous process left behind. A label proves nothing: an
+ * image publisher can bake `dd.helper` into an image and every container from
+ * it inherits the label. So a container is removed only when it carries the
+ * helper label and a run id of the shape Drydock generates, and runs the very
+ * image id Drydock resolves for its own helpers. Anything else is left alone,
+ * as are helpers a request in this process still owns (their lease releases
+ * them). Helpers of an older Drydock image are not matched either; they end
+ * themselves when their `sleep` runs out and `AutoRemove` takes them. Never
+ * throws.
  * @param dockerApi - a watcher's Docker client
  * @param log - where to report what was removed
  * @returns how many helpers were removed
@@ -334,6 +346,15 @@ export async function reapVolumeBrowserHelpers(
   log?: HelperLogger,
 ): Promise<number> {
   try {
+    let trustedImage: string;
+    try {
+      trustedImage = await resolveHelperImage(dockerApi);
+    } catch (error: unknown) {
+      log?.debug?.(
+        `Skipping volume browser helper reap, no trusted helper image (${sanitizeLogParam(getErrorMessage(error))})`,
+      );
+      return 0;
+    }
     const candidates = await dockerApi.listContainers({
       all: true,
       filters: { label: [`${HELPER_LABEL}=${HELPER_LABEL_VALUE}`] },
@@ -341,10 +362,18 @@ export async function reapVolumeBrowserHelpers(
     let removed = 0;
     for (const candidate of candidates) {
       const labels = candidate.Labels ?? {};
+      const runId = labels[HELPER_RUN_LABEL];
+      if (runId !== undefined && activeRuns.has(runId)) {
+        continue;
+      }
       if (
         labels[HELPER_LABEL] !== HELPER_LABEL_VALUE ||
-        activeRuns.has(labels[HELPER_RUN_LABEL] as string)
+        !RUN_ID_PATTERN.test(runId ?? '') ||
+        candidate.ImageID !== trustedImage
       ) {
+        log?.debug?.(
+          `Leaving container ${sanitizeLogParam(candidate.Id)} alone: it is not a volume browser helper of this Drydock image`,
+        );
         continue;
       }
       try {

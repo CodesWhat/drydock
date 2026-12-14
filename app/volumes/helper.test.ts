@@ -553,10 +553,13 @@ describe('execInHelper', () => {
 });
 
 describe('reapVolumeBrowserHelpers', () => {
-  const helper = (id: string, run = 'old-run') => ({
+  const OLD_RUN = '0b9d2a52-7c1e-4e55-8f0a-6f1f3c9a2d11';
+  const helper = (id: string, run: string = OLD_RUN, imageId: string = SELF_IMAGE) => ({
     Id: id,
+    ImageID: imageId,
     Labels: { 'dd.helper': 'volume-browser', 'dd.helper.run': run },
   });
+  const createLogger = () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() });
 
   test('removes every leftover labelled helper', async () => {
     const { docker, mocks, container } = createDocker();
@@ -577,11 +580,85 @@ describe('reapVolumeBrowserHelpers', () => {
   test('reports the count to the logger', async () => {
     const { docker, mocks } = createDocker();
     mocks.listContainers.mockResolvedValue([helper('h1')]);
-    const log = { info: vi.fn(), warn: vi.fn() };
+    const log = createLogger();
 
     await reapVolumeBrowserHelpers(docker, log);
 
     expect(log.info).toHaveBeenCalledWith('Removed 1 leftover volume browser helper container(s)');
+  });
+
+  describe('a label alone is never enough', () => {
+    const OTHER_IMAGE = `sha256:${'d'.repeat(64)}`;
+
+    test('leaves a workload from another image alone, however it got the helper label', async () => {
+      const { docker, mocks, container } = createDocker();
+      // An image publisher can bake dd.helper and a plausible run id into an image.
+      mocks.listContainers.mockResolvedValue([helper('workload', OLD_RUN, OTHER_IMAGE)]);
+      const log = createLogger();
+
+      await expect(reapVolumeBrowserHelpers(docker, log)).resolves.toBe(0);
+
+      expect(container.remove).not.toHaveBeenCalled();
+      expect(mocks.getContainer).not.toHaveBeenCalledWith('workload');
+      expect(log.debug).toHaveBeenCalledWith(expect.stringContaining('workload'));
+      expect(log.info).not.toHaveBeenCalled();
+    });
+
+    test('leaves a container alone when the daemon reports no image id for it', async () => {
+      const { docker, mocks, container } = createDocker();
+      mocks.listContainers.mockResolvedValue([
+        { Id: 'no-image', Labels: helper('x').Labels },
+        { ...helper('blank-image'), ImageID: '' },
+      ]);
+
+      await expect(reapVolumeBrowserHelpers(docker, createLogger())).resolves.toBe(0);
+
+      expect(container.remove).not.toHaveBeenCalled();
+    });
+
+    test('leaves a container alone when its run id is not one Drydock generates', async () => {
+      const { docker, mocks, container } = createDocker();
+      mocks.listContainers.mockResolvedValue([
+        helper('a', 'old-run'),
+        helper('b', ''),
+        helper('c', `${OLD_RUN}-extra`),
+        helper('d', OLD_RUN.toUpperCase()),
+        { Id: 'e', ImageID: SELF_IMAGE, Labels: { 'dd.helper': 'volume-browser' } },
+      ]);
+      const log = createLogger();
+
+      await expect(reapVolumeBrowserHelpers(docker, log)).resolves.toBe(0);
+
+      expect(container.remove).not.toHaveBeenCalled();
+      expect(log.debug).toHaveBeenCalledTimes(5);
+    });
+
+    test('removes the matching helper and spares the lookalike in the same listing', async () => {
+      const { docker, mocks } = createDocker();
+      mocks.listContainers.mockResolvedValue([
+        helper('real'),
+        helper('lookalike', OLD_RUN, OTHER_IMAGE),
+      ]);
+
+      await expect(reapVolumeBrowserHelpers(docker)).resolves.toBe(1);
+
+      expect(mocks.getContainer).toHaveBeenCalledWith('real');
+      expect(mocks.getContainer).not.toHaveBeenCalledWith('lookalike');
+    });
+
+    test("removes nothing when Drydock's own image cannot be resolved", async () => {
+      const { docker, mocks, container } = createDocker({
+        selfInspect: { Config: { Hostname: 'other' } },
+      });
+      mocks.listContainers.mockResolvedValue([helper('h1')]);
+      const log = createLogger();
+
+      await expect(reapVolumeBrowserHelpers(docker, log)).resolves.toBe(0);
+
+      expect(mocks.listContainers).not.toHaveBeenCalled();
+      expect(container.remove).not.toHaveBeenCalled();
+      expect(log.debug).toHaveBeenCalledWith(expect.stringContaining('Skipping'));
+    });
   });
 
   test('never touches a container that lacks the helper label, even if the daemon ignored the filter', async () => {
