@@ -914,3 +914,26 @@ describe('completing a login', () => {
     });
   });
 });
+
+describe('scope and group claim messages', () => {
+  test('an empty scope fails with a message naming the default scope', () => {
+    const { error } = oidc.getConfigurationSchema().validate({
+      ...baseConfiguration,
+      scope: '',
+    });
+    expect(error?.message).toBe(
+      '"scope" must list at least one scope, for example "openid email profile"',
+    );
+  });
+
+  test('the missing groups claim warning names the scope and claim remedies', () => {
+    oidc.configuration = { ...baseConfiguration, admingroup: 'dd-admins' };
+    oidc.warnIfGroupClaimMissing({});
+    expect(oidc.log.warn).toHaveBeenCalledTimes(1);
+    expect(oidc.log.warn).toHaveBeenCalledWith(
+      'OIDC group options are set but the groups claim is missing from the first login; ' +
+        'your IdP may need the groups scope, e.g. DD_AUTH_OIDC_<name>_SCOPE="openid email profile groups", ' +
+        'or GROUPCLAIM may name a different claim',
+    );
+  });
+});

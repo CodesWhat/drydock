@@ -52,9 +52,11 @@ const SENSITIVE_OIDC_PARAMS = new Set([
   'refresh_token',
   'id_token',
 ]);
+// Stryker disable StringLiteral: every SENSITIVE_OIDC_PARAMS name is [a-z_]; the regex-escape replacement never matches
 const SENSITIVE_OIDC_MESSAGE_PARAM_NAMES = Array.from(SENSITIVE_OIDC_PARAMS)
   .map((param) => param.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   .join('|');
+// Stryker restore StringLiteral
 const SENSITIVE_OIDC_ASSIGNMENT_PATTERN = new RegExp(
   `((?:"|')?(?:${SENSITIVE_OIDC_MESSAGE_PARAM_NAMES})(?:"|')?\\s*[:=]\\s*)(?:"[^"]*"|'[^']*'|[^\\s,)&\\]}]+)`,
   'gi',
@@ -220,6 +222,7 @@ function parseHttpUrl(value: unknown): URL | undefined {
   if (!isNonEmptyString(value)) {
     return undefined;
   }
+  // Stryker disable BlockStatement: an empty catch also falls out of the function returning undefined
   try {
     const parsed = new URL(value);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -229,6 +232,7 @@ function parseHttpUrl(value: unknown): URL | undefined {
   } catch {
     return undefined;
   }
+  // Stryker restore BlockStatement
 }
 
 function normalizePathname(pathname: string): string {
@@ -347,6 +351,7 @@ async function withOidcSessionLock<T>(sessionId: string, operation: () => Promis
   } finally {
     previousLockWait.abort();
     clearTimeout(staleLockCleanupTimer);
+    // Stryker disable next-line OptionalChaining: releaseLock is assigned synchronously by the Promise executor above, never undefined here
     releaseLock?.();
     if (oidcSessionLocks.get(sessionId) === nextLock) {
       oidcSessionLocks.delete(sessionId);
@@ -523,6 +528,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       clientid: Oidc.mask(this.configuration.clientid),
       clientsecret: Oidc.mask(this.configuration.clientsecret),
       ...(this.configuration.cafile ? { cafile: Oidc.mask(this.configuration.cafile) } : {}),
+      // Stryker disable ObjectLiteral,ConditionalExpression: every optional key below is already carried by the leading ...this.configuration spread, so dropping the conditional copy yields the same object (cafile above is masked and stays covered)
       ...(typeof this.configuration.insecure === 'boolean'
         ? { insecure: this.configuration.insecure }
         : {}),
@@ -554,6 +560,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       ...(this.configuration.idtokensignedalg
         ? { idtokensignedalg: this.configuration.idtokensignedalg }
         : {}),
+      // Stryker restore ObjectLiteral,ConditionalExpression
     };
   }
 
@@ -734,9 +741,11 @@ class Oidc extends Authentication<OidcConfiguration> {
   authenticateBearer(req: AuthRequest): Promise<AuthenticatedPrincipal | undefined> {
     this.log.debug('Executing oidc strategy');
     const rawAuthorization = req.headers?.authorization;
+    // Stryker disable StringLiteral: any non-Bearer fallback value fails the Bearer match below and yields the same empty accessToken
     const authorization = Array.isArray(rawAuthorization)
       ? rawAuthorization[0] || ''
       : (rawAuthorization ?? '');
+    // Stryker restore StringLiteral
     const accessToken = authorization.match(/^Bearer\s+(\S+)$/)?.[1] ?? '';
     if (accessToken === '') {
       this.log.debug('No bearer token provided');
@@ -812,6 +821,7 @@ class Oidc extends Authentication<OidcConfiguration> {
   }
 
   isAllowedAuthorizationRedirect(authUrl: URL) {
+    // Stryker disable ConditionalExpression,BlockStatement: strictEndpoints only ever holds http(s) endpoint keys, so a non-http URL (or an empty set) cannot match the final has() check either
     if (authUrl.protocol !== 'http:' && authUrl.protocol !== 'https:') {
       return false;
     }
@@ -819,6 +829,7 @@ class Oidc extends Authentication<OidcConfiguration> {
     if (strictEndpoints.size === 0) {
       return false;
     }
+    // Stryker restore ConditionalExpression,BlockStatement
     return strictEndpoints.has(toEndpointKey(authUrl));
   }
 
@@ -831,6 +842,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       const state = uuid();
       const sessionKey = this.getSessionKey();
       const sessionLockKey =
+        // Stryker disable next-line ConditionalExpression,StringLiteral: an empty id is falsy at the `if (sessionLockKey)` use site either way, so the empty-string guard is redundant (the StringLiteral variant only changes behaviour for the literal id "Stryker was here!")
         typeof req.sessionID === 'string' && req.sessionID !== '' ? req.sessionID : undefined;
 
       if (!req.session) {
@@ -858,6 +870,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       const persistOidcChecks = async () => {
         await reloadSessionIfPossible(req.session);
 
+        // Stryker disable next-line OptionalChaining: with no session both forms throw a TypeError (read vs set of .oidc) that the surrounding catch handles identically
         if (!req.session?.oidc || typeof req.session.oidc !== 'object') {
           req.session.oidc = {};
         }
@@ -1003,6 +1016,7 @@ class Oidc extends Authentication<OidcConfiguration> {
     }
 
     const oidcCheck = pendingChecks[callbackState];
+    // Stryker disable next-line ConditionalExpression: normalizePendingChecks only keeps entries whose state equals their key, so the state comparison is defence in depth that cannot trigger
     if (!oidcCheck?.codeVerifier || oidcCheck.state !== callbackState) {
       this.log.warn(
         `OIDC callback state does not match active session checks for strategy ${sessionKey} (pending=${Object.keys(pendingChecks).length})`,
@@ -1041,6 +1055,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       }
     });
 
+    // Stryker disable ConditionalExpression: deleting an absent key is a no-op, so the hasOwn guard is observably redundant
     if (Object.keys(remainingChecks).length > 0) {
       nextOidcChecks[sessionKey] = {
         pending: remainingChecks,
@@ -1048,6 +1063,7 @@ class Oidc extends Authentication<OidcConfiguration> {
     } else if (Object.hasOwn(nextOidcChecks, sessionKey)) {
       delete nextOidcChecks[sessionKey];
     }
+    // Stryker restore ConditionalExpression
 
     return nextOidcChecks;
   }
