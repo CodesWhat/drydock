@@ -163,6 +163,15 @@ jobs:
           chmod 0755 "${plugin_dir}/docker-scout"
           docker scout version
 
+      # Docker Scout only reads attestations for a Docker Hub login; the dhi.io
+      # login above isn't enough. DHI_USERNAME/DHI_PASSWORD are a read-only
+      # Docker Hub credential for the same account.
+      - name: Log in to Docker Hub for Docker Scout
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          username: ${{ secrets.DHI_USERNAME }}
+          password: ${{ secrets.DHI_PASSWORD }}
+
       - name: Fetch the DHI VEX statements for the base image
         id: vex
         run: |
