@@ -211,6 +211,36 @@ describe('json content-type middleware', () => {
     expect(res.status).not.toHaveBeenCalled();
   });
 
+  test('allows a Distribution events envelope on a registry webhook route', () => {
+    const req = createRequest({
+      headers: { 'content-length': '12' },
+      path: '/webhooks/registry/distribution',
+      is: vi.fn((type: string | string[]) => Array.isArray(type)),
+    });
+    const res = createMockResponse();
+    const next = vi.fn() as NextFunction;
+
+    requireJsonContentTypeForMutations(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  test('still rejects a Distribution events envelope outside the registry webhook routes', () => {
+    const req = createRequest({
+      headers: { 'content-length': '12' },
+      path: '/containers',
+      is: vi.fn((type: string | string[]) => Array.isArray(type)),
+    });
+    const res = createMockResponse();
+    const next = vi.fn() as NextFunction;
+
+    requireJsonContentTypeForMutations(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(415);
+    expect(next).not.toHaveBeenCalled();
+  });
+
   test('shouldParseJsonBody returns false for DELETE', () => {
     expect(shouldParseJsonBody('DELETE')).toBe(false);
   });

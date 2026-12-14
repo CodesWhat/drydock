@@ -10,6 +10,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Added
 
+- Registry webhooks accept Docker Distribution notification envelopes at `/api/v1/webhooks/registry/distribution`, so `registry:2`, GitLab and other Docker Distribution based registries can trigger an immediate check on push. Drydock reads the envelope as `application/vnd.docker.distribution.events.v1+json`, `v2+json` or plain `application/json` on the registry webhook routes only, takes manifest `push` events (a push by digest with no tag still matches the watched repository) and ignores pull and layer events. The registry host comes from `request.host` or `target.url` and has to match a configured `custom`, `gitlab`, `gitea`, `forgejo`, `nexus`, `artifactory` or `proget` registry. It uses the same auth modes as the other providers, set with `DD_SERVER_WEBHOOK_REGISTRIES_DISTRIBUTION_MODES`.
+
 - A `Load Test (Dev Line)` CI workflow runs the CI and behavior load tests every Wednesday against the newest `dev/vX.Y` branch (or one you pick when dispatching it), so a load regression shows up before the sync to main instead of after. The load-test steps now live in `load-test.yml`, which CI Verify calls with the same triggers as before and which the weekly workflow dispatches on the dev branch, so the dev code runs in its own branch context instead of being checked out from main. CI only, nothing in the shipped image changes.
 
 ## [1.9.0-rc.13] - 2026-12-14

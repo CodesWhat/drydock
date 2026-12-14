@@ -112,8 +112,12 @@ const registryWebhookProviderPathParam = {
   name: 'provider',
   in: 'path',
   required: true,
-  description: 'Registry provider: dockerhub, ghcr, harbor, quay, acr or ecr.',
-  schema: { type: 'string', enum: ['dockerhub', 'ghcr', 'harbor', 'quay', 'acr', 'ecr'] },
+  description:
+    'Registry provider: dockerhub, ghcr, harbor, quay, acr, ecr or distribution. Use distribution for Docker Distribution notification envelopes (registry:2, GitLab, Gitea, Forgejo, Nexus), sent as application/json or application/vnd.docker.distribution.events.v1+json / v2+json.',
+  schema: {
+    type: 'string',
+    enum: ['dockerhub', 'ghcr', 'harbor', 'quay', 'acr', 'ecr', 'distribution'],
+  },
 } as const;
 
 const registryWebhookSecretPathParam = {

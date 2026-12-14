@@ -32,7 +32,19 @@ const HOSTED_PROVIDER_POLICIES = {
 
 /** Providers that cover whichever registries the operator configured a component for. */
 type ConfiguredProvider = Exclude<RegistryWebhookProvider, keyof typeof HOSTED_PROVIDER_POLICIES>;
-const CONFIGURED_PROVIDERS: readonly ConfiguredProvider[] = ['acr', 'ecr', 'harbor'];
+
+/**
+ * The registry component types each configured provider covers. Distribution
+ * notifications come from self-hosted registries (registry:2, GitLab, Gitea,
+ * Forgejo, Nexus), so they cover those component types and never Docker Hub,
+ * GHCR, Quay or a cloud registry.
+ */
+const CONFIGURED_PROVIDER_COMPONENT_TYPES: Record<ConfiguredProvider, readonly string[]> = {
+  acr: ['acr'],
+  ecr: ['ecr'],
+  harbor: ['harbor'],
+  distribution: ['custom', 'gitlab', 'gitea', 'forgejo', 'nexus', 'artifactory', 'proget'],
+};
 
 function componentServesHost(component: RegistryOriginComponent, host: string): boolean {
   if (typeof component.match !== 'function') {
@@ -54,18 +66,21 @@ function componentServesHost(component: RegistryOriginComponent, host: string): 
  * registry component of that type the operator configured matches. For Harbor
  * that is the configured URL. ACR and ECR components record no login server
  * or account, so their `match` accepts the whole Azure or AWS host family and
- * so does the policy. A catch-all would let one provider's credential refresh
- * another registry's containers.
+ * so does the policy. Distribution notifications cover the hosts of the
+ * configured self-hosted registry components (custom, GitLab, Gitea, Forgejo,
+ * Nexus, Artifactory, ProGet). A catch-all would let one provider's credential
+ * refresh another registry's containers.
  */
 function getProviderHostPolicy(
   provider: RegistryWebhookProvider,
   registries: RegistryOriginComponents | undefined,
 ): ProviderHostPolicy {
-  if (!CONFIGURED_PROVIDERS.includes(provider as ConfiguredProvider)) {
+  if (!Object.hasOwn(CONFIGURED_PROVIDER_COMPONENT_TYPES, provider)) {
     return HOSTED_PROVIDER_POLICIES[provider as keyof typeof HOSTED_PROVIDER_POLICIES];
   }
-  const components = Object.values(registries ?? {}).filter(
-    (component) => component?.type === provider,
+  const componentTypes = CONFIGURED_PROVIDER_COMPONENT_TYPES[provider as ConfiguredProvider];
+  const components = Object.values(registries ?? {}).filter((component) =>
+    componentTypes.includes(component?.type as string),
   );
   return { allows: (host) => components.some((component) => componentServesHost(component, host)) };
 }

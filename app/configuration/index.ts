@@ -952,6 +952,7 @@ export const REGISTRY_WEBHOOK_PROVIDERS = [
   'quay',
   'acr',
   'ecr',
+  'distribution',
 ] as const;
 export type RegistryWebhookProvider = (typeof REGISTRY_WEBHOOK_PROVIDERS)[number];
 

@@ -1,4 +1,5 @@
 import { parseAcrWebhookPayload } from './acr.js';
+import { isDistributionEnvelope, parseDistributionWebhookPayload } from './distribution.js';
 import { parseDockerHubWebhookPayload } from './docker-hub.js';
 import { parseEcrEventBridgePayload } from './ecr.js';
 import { parseGhcrWebhookPayload } from './ghcr.js';
@@ -9,6 +10,12 @@ import type { RegistryWebhookParseResult, RegistryWebhookReference } from './typ
 interface RegistryWebhookParser {
   provider: RegistryWebhookParseResult['provider'];
   parse: (payload: unknown) => RegistryWebhookReference[];
+  /**
+   * Recognizes a well-formed payload of this provider that carries nothing to
+   * check (a pull event, say). Such a payload gets no references but is not
+   * an unsupported payload either.
+   */
+  recognizes?: (payload: unknown) => boolean;
 }
 
 const parsers: RegistryWebhookParser[] = [
@@ -36,6 +43,11 @@ const parsers: RegistryWebhookParser[] = [
     provider: 'ecr',
     parse: parseEcrEventBridgePayload,
   },
+  {
+    provider: 'distribution',
+    parse: parseDistributionWebhookPayload,
+    recognizes: isDistributionEnvelope,
+  },
 ];
 
 export function parseRegistryWebhookPayload(
@@ -49,6 +61,11 @@ export function parseRegistryWebhookPayload(
         references,
       };
     }
+  }
+
+  const recognizing = parsers.find((parser) => parser.recognizes?.(payload));
+  if (recognizing) {
+    return { provider: recognizing.provider, references: [] };
   }
 
   return undefined;
