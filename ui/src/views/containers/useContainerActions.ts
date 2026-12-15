@@ -166,12 +166,10 @@ function markPendingActionState(args: {
   args.actionPending.value.set(args.pendingKey, args.snapshot);
   args.actionPendingLifecycleModes.value.set(args.pendingKey, args.mode);
 
+  // A fresh mark restarts the lifecycle signal. Only 'update'-mode keys ever
+  // read the observed set, so a presence-mode mark has nothing to record.
   const nextObserved = new Set(args.actionPendingLifecycleObserved.value);
-  if (args.mode === 'update') {
-    nextObserved.delete(args.pendingKey);
-  } else {
-    nextObserved.add(args.pendingKey);
-  }
+  nextObserved.delete(args.pendingKey);
   args.actionPendingLifecycleObserved.value = nextObserved;
   args.startPolling(args.pendingKey);
 }
@@ -356,10 +354,9 @@ async function updateAllInGroupState(
   const headActionInProgress = new Map(args.actionInProgress.value);
   headActionInProgress.set(firstTargetActionKey, 'update');
   args.actionInProgress.value = headActionInProgress;
-  let acceptedTargetIds: string[] = [];
   try {
     const response = await apiUpdateContainers(groupContainerIds);
-    acceptedTargetIds = response.accepted.map((accepted) => accepted.containerId);
+    const acceptedTargetIds = response.accepted.map((accepted) => accepted.containerId);
     const acceptedTargetIdSet = new Set(acceptedTargetIds);
 
     const toast = useToast();
@@ -424,9 +421,6 @@ async function updateAllInGroupState(
         args.t('containerComponents.actionToasts.groupUpdateFailed', { name: args.group.key }),
     );
   } finally {
-    if (acceptedTargetIds.length === 0) {
-      args.clearBatch(args.group.key);
-    }
     const nextActionInProgress = new Map(args.actionInProgress.value);
     nextActionInProgress.delete(firstTargetActionKey);
     args.actionInProgress.value = nextActionInProgress;
@@ -499,10 +493,9 @@ async function runBulkUpdateState(args: {
   const headActionInProgress = new Map(args.actionInProgress.value);
   headActionInProgress.set(firstTargetActionKey, 'update');
   args.actionInProgress.value = headActionInProgress;
-  let acceptedTargetIds: string[] = [];
   try {
     const response = await apiUpdateContainers(targetIds);
-    acceptedTargetIds = response.accepted.map((accepted) => accepted.containerId);
+    const acceptedTargetIds = response.accepted.map((accepted) => accepted.containerId);
     const acceptedTargetIdSet = new Set(acceptedTargetIds);
 
     const toast = useToast();
@@ -519,7 +512,6 @@ async function runBulkUpdateState(args: {
     }
 
     await args.loadContainers();
-    const isMultiContainerBatch = acceptedTargetIds.length >= 2;
     // The head is the first ACCEPTED target in request order, not simply
     // frozenUpdateTargets[0]: if the first requested target was itself
     // rejected, frozenUpdateTargets[0] never appears in acceptedTargetIdSet,
@@ -540,12 +532,13 @@ async function runBulkUpdateState(args: {
         snapshot: container,
         mode: 'update',
       });
-      if (isMultiContainerBatch && container.id !== headTargetId) {
+      if (container.id !== headTargetId) {
         // Mark containers waiting behind the batch head as queued right away:
         // a client-side signal so they render a "Queued" state immediately,
         // rather than looking stalled until their own operation is next
         // observed. It clears itself via prunePendingActionsState once that
-        // container's pending action settles.
+        // container's pending action settles. A lone accepted target is its
+        // own head, so it is never marked.
         nextGroupUpdateQueue.add(container.id);
       }
     }
@@ -830,23 +823,12 @@ async function confirmDependencyGroupUpdateState(args: {
 
 function stopPendingActionsPollingState(
   pendingActionsPollTimer: Ref<ReturnType<typeof setTimeout> | null>,
-  pendingActionsPollIntervalMs?: Ref<number>,
+  pendingActionsPollIntervalMs: Ref<number>,
 ) {
-  if (!pendingActionsPollTimer.value) {
-    // c8 ignore next 3: the optional param is always passed by the only caller; defensive guard
-    /* c8 ignore next 3 */
-    if (pendingActionsPollIntervalMs) {
-      pendingActionsPollIntervalMs.value = PENDING_ACTIONS_POLL_INTERVAL_MS;
-    }
-    return;
-  }
-  clearTimeout(pendingActionsPollTimer.value);
+  // clearTimeout ignores undefined, so an idle (null) timer needs no branch.
+  clearTimeout(pendingActionsPollTimer.value ?? undefined);
   pendingActionsPollTimer.value = null;
-  // c8 ignore next 3: the optional param is always passed by the only caller; defensive guard
-  /* c8 ignore next 3 */
-  if (pendingActionsPollIntervalMs) {
-    pendingActionsPollIntervalMs.value = PENDING_ACTIONS_POLL_INTERVAL_MS;
-  }
+  pendingActionsPollIntervalMs.value = PENDING_ACTIONS_POLL_INTERVAL_MS;
 }
 
 function clearPendingActionState(args: {
@@ -932,15 +914,13 @@ export function prunePendingActionsState(args: {
     if (actionKey) {
       liveContainersByActionKey.set(actionKey, container);
     }
-    const identityKey = getContainerActionIdentityKey(container);
-    if (identityKey) {
-      liveContainersByIdentityKey.set(identityKey, container);
-    }
+    // An empty identity key is stored too, but the lookup below skips empty keys.
+    liveContainersByIdentityKey.set(getContainerActionIdentityKey(container), container);
   }
 
   for (const [pendingKey, startTime] of args.actionPendingStartTimes.value.entries()) {
     const snapshot = args.actionPending.value.get(pendingKey);
-    const snapshotIdentityKey = snapshot ? getContainerActionIdentityKey(snapshot) : '';
+    const snapshotIdentityKey = snapshot ? getContainerActionIdentityKey(snapshot) : undefined;
     const liveContainer =
       liveContainersByActionKey.get(pendingKey) ??
       (snapshotIdentityKey ? liveContainersByIdentityKey.get(snapshotIdentityKey) : undefined);
@@ -1059,13 +1039,13 @@ function buildStaleParentsWarning(args: {
   containers: Container[];
   t: TranslateFn;
 }): { suffix: string; acceptLabel?: string } {
-  if (!args.containerId) {
-    return { suffix: '' };
-  }
+  // A missing id has no adjacency entry, so it finds no parents and yields an
+  // empty suffix. The container itself is never reported as its own parent, so
+  // the default dispatch set needs no entry for it.
   const staleParents = findStaleParents({
     adjacency: args.adjacency,
-    containerId: args.containerId,
-    dispatchIds: args.dispatchIds ?? new Set([args.containerId]),
+    containerId: args.containerId as string,
+    dispatchIds: args.dispatchIds ?? new Set<string>(),
     hasPendingUpdate: (id) => {
       const container = args.containers.find((c) => c.id === id);
       return container ? Boolean(container.newTag) : undefined;
@@ -1103,10 +1083,8 @@ function buildDependentsNote(args: {
   name: string;
   t: TranslateFn;
 }): string {
-  if (!args.containerId) {
-    return '';
-  }
-  const dependentIds = [...collectTransitiveChildIds(args.adjacency, args.containerId)];
+  // A missing id has no adjacency entry, so it has no dependents.
+  const dependentIds = [...collectTransitiveChildIds(args.adjacency, args.containerId as string)];
   if (dependentIds.length === 0) {
     return '';
   }
@@ -1553,9 +1531,6 @@ export function useContainerActions(input: UseContainerActionsInput) {
   let actionTabDetailRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   function clearActionTabDetailRefreshTimer() {
-    if (actionTabDetailRefreshTimer === undefined) {
-      return;
-    }
     clearTimeout(actionTabDetailRefreshTimer);
     actionTabDetailRefreshTimer = undefined;
   }
@@ -1756,14 +1731,6 @@ export function useContainerActions(input: UseContainerActionsInput) {
     if (typeof target === 'string') {
       return false;
     }
-    const hasTrackedUpdateAction = hasTrackedContainerActionOfKind(
-      actionInProgress.value,
-      target,
-      'update',
-    );
-    if (hasTrackedUpdateAction) {
-      return false;
-    }
     const hasAnyTrackedAction = hasTrackedContainerAction(actionInProgress.value, target);
     if (hasAnyTrackedAction) {
       return false;
@@ -1928,7 +1895,6 @@ export function useContainerActions(input: UseContainerActionsInput) {
         });
         const currentArgs = groupUpdateArgs({ key: groupKey, containers: confirmedContainers });
         const currentTargets = getGroupUpdateTargets(currentArgs);
-        if (currentTargets.length === 0) return;
         if (currentTargets.length < dispatchIds.size) {
           updateAllInGroup({ key: groupKey, containers: currentTargets });
           return;
@@ -2071,7 +2037,7 @@ export function useContainerActions(input: UseContainerActionsInput) {
       rejectLabel: t('containerComponents.confirmDialogs.cancel'),
       acceptLabel: dialog.acceptLabel,
       accept: () => {
-        const finalPlan = plan.staleParents.length > 0 ? withStaleParents(plan) : plan;
+        const finalPlan = withStaleParents(plan);
         const byId = new Map(
           input.containers.value.map((container) => [container.id, container] as const),
         );
