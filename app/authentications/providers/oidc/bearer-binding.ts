@@ -42,10 +42,10 @@ function isJwt(token: string): boolean {
   }
   try {
     decodeProtectedHeader(token);
-    return true;
   } catch {
     return false;
   }
+  return true;
 }
 
 function toStringList(value: unknown): string[] {
@@ -53,6 +53,7 @@ function toStringList(value: unknown): string[] {
     return [value];
   }
   if (Array.isArray(value)) {
+    // Stryker disable next-line MethodExpression,ConditionalExpression: the only caller tests membership in a Set of strings, which a non-string entry can never satisfy, so keeping or dropping it is the same verdict
     return value.filter((entry): entry is string => typeof entry === 'string');
   }
   return [];

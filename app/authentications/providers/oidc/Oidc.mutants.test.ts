@@ -770,6 +770,58 @@ describe('callback flow', () => {
     expect(session.passport).toBeUndefined();
   });
 
+  test('a callback without a state never reaches the token endpoint even when the grant would succeed', async () => {
+    stubGrant();
+    const session = createSession({ oidc: { default: { pending: pendingFor(STATE_A) } } });
+    const res = createRes();
+    await oidc.callback(
+      createReq({
+        originalUrl: '/auth/oidc/default/cb?code=abc',
+        session,
+        sessionID: 'current-session',
+        sessionStore: {},
+      }),
+      res,
+    );
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(openidClientMock.authorizationCodeGrant).not.toHaveBeenCalled();
+    expect(session.regenerate).not.toHaveBeenCalled();
+    expect(session.passport).toBeUndefined();
+  });
+
+  test('a stored check whose own state differs from the key it sits under is never honoured', async () => {
+    stubGrant();
+    const session = createSession({
+      oidc: {
+        default: {
+          pending: {
+            [STATE_A]: { state: STATE_B, codeVerifier: 'forged-verifier', createdAt: Date.now() },
+          },
+        },
+      },
+    });
+    const res = createRes();
+    await oidc.callback(callbackReq(STATE_A, session), res);
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'OIDC session state mismatch or expired. Please retry authentication.',
+      code: 'unauthorized',
+    });
+    expect(openidClientMock.authorizationCodeGrant).not.toHaveBeenCalled();
+    expect(session.passport).toBeUndefined();
+  });
+
+  test('a legacy single check only answers to its own state', async () => {
+    stubGrant();
+    const session = createSession({
+      oidc: { default: { state: STATE_A, codeVerifier: 'legacy-verifier' } },
+    });
+    const res = createRes();
+    await oidc.callback(callbackReq(STATE_B, session), res);
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(openidClientMock.authorizationCodeGrant).not.toHaveBeenCalled();
+  });
+
   test('a grant without an access token is an authentication failure', async () => {
     openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({});
     const session = createSession({ oidc: { default: { pending: pendingFor(STATE_A) } } });
@@ -912,5 +964,28 @@ describe('completing a login', () => {
       providerId: oidc.getId(),
       role: 'viewer',
     });
+  });
+});
+
+describe('scope and group claim messages', () => {
+  test('an empty scope fails with a message naming the default scope', () => {
+    const { error } = oidc.getConfigurationSchema().validate({
+      ...baseConfiguration,
+      scope: '',
+    });
+    expect(error?.message).toBe(
+      '"scope" must list at least one scope, for example "openid email profile"',
+    );
+  });
+
+  test('the missing groups claim warning names the scope and claim remedies', () => {
+    oidc.configuration = { ...baseConfiguration, admingroup: 'dd-admins' };
+    oidc.warnIfGroupClaimMissing({});
+    expect(oidc.log.warn).toHaveBeenCalledTimes(1);
+    expect(oidc.log.warn).toHaveBeenCalledWith(
+      'OIDC group options are set but the groups claim is missing from the first login; ' +
+        'your IdP may need the groups scope, e.g. DD_AUTH_OIDC_<name>_SCOPE="openid email profile groups", ' +
+        'or GROUPCLAIM may name a different claim',
+    );
   });
 });

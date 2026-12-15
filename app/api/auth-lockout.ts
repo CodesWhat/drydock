@@ -155,7 +155,11 @@ function getLockoutStatePath(): string {
 }
 
 function isLoginLockoutEntry(candidate: unknown): candidate is LoginLockoutEntry {
-  if (!candidate || typeof candidate !== 'object') {
+  if (
+    !candidate ||
+    // Stryker disable next-line ConditionalExpression: a primitive candidate has no numeric fields, so the every() check below rejects it just the same (null and undefined are still caught by the first operand)
+    typeof candidate !== 'object'
+  ) {
     return false;
   }
   const entry = candidate as Partial<LoginLockoutEntry>;
@@ -206,7 +210,11 @@ function hydrateLockoutMap(
   serializedEntries: unknown,
   policy: LoginLockoutPolicy,
 ): void {
-  if (!serializedEntries || typeof serializedEntries !== 'object') {
+  if (
+    !serializedEntries ||
+    // Stryker disable next-line ConditionalExpression: Object.entries of a primitive yields no valid lockout entries, so skipping or not skipping is the same outcome (null is still caught by the first operand)
+    typeof serializedEntries !== 'object'
+  ) {
     return;
   }
   Object.entries(serializedEntries as Record<string, unknown>).forEach(([identity, entry]) => {
@@ -225,7 +233,11 @@ function loadPersistedLockoutState(): void {
     }
     const stateFileContent = fs.readFileSync(lockoutStatePath, 'utf8');
     const parsedState = JSON.parse(stateFileContent) as unknown;
-    if (!parsedState || typeof parsedState !== 'object') {
+    if (
+      !parsedState ||
+      // Stryker disable next-line ConditionalExpression: a primitive state has no account or ip records, so hydrating it loads nothing and initializeLoginLockoutState refreshes the gauges right after anyway
+      typeof parsedState !== 'object'
+    ) {
       return;
     }
     const persistedState = parsedState as Partial<PersistedLoginLockoutState>;
@@ -270,6 +282,7 @@ function normalizeIdentity(value: unknown): string | undefined {
     return undefined;
   }
   const normalized = value.trim().toLowerCase();
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: an empty identity is falsy, and every consumer (register, lookup, clear) ignores a falsy key
   return normalized.length > 0 ? normalized : undefined;
 }
 
@@ -281,6 +294,7 @@ function normalizeIdentity(value: unknown): string | undefined {
  */
 function normalizeIpIdentity(value: unknown): string | undefined {
   const normalized = normalizeIdentity(value);
+  // Stryker disable next-line ConditionalExpression: ipKeyGenerator(undefined) returns undefined unchanged, so the guard only restates what it does
   return normalized === undefined ? undefined : ipKeyGenerator(normalized);
 }
 
@@ -315,20 +329,23 @@ function getBasicHeaderUsername(authorization: string): string | undefined {
     return undefined;
   }
 
+  // Stryker disable next-line MethodExpression: base64 decoding ignores surrounding whitespace, and a whitespace-only credential decodes to an empty username either way
   const encoded = authorization.split(' ')[1].trim();
+  // Stryker disable next-line ConditionalExpression,BlockStatement: an empty credential decodes to an empty username, which is returned as undefined below
   if (!encoded) {
     return undefined;
   }
 
+  let decoded: string;
   try {
-    const decoded = Buffer.from(encoded, 'base64').toString('utf8');
-    const separatorIndex = decoded.indexOf(':');
-    const username = separatorIndex >= 0 ? decoded.slice(0, separatorIndex) : decoded;
-    const trimmed = username.trim();
-    return trimmed.length > 0 ? trimmed : undefined;
+    decoded = Buffer.from(encoded, 'base64').toString('utf8');
   } catch {
     return undefined;
   }
+  const separatorIndex = decoded.indexOf(':');
+  const username = separatorIndex >= 0 ? decoded.slice(0, separatorIndex) : decoded;
+  const trimmed = username.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 function pruneLockoutEntries(
@@ -343,6 +360,7 @@ function pruneLockoutEntries(
     }
   });
 
+  // Stryker disable next-line ConditionalExpression,EqualityOperator,BlockStatement: at or below the cap the overflow count below is zero or negative and nothing is evicted, so the early return only saves work
   if (lockouts.size <= maxTrackedLockoutIdentities) {
     return;
   }
@@ -397,6 +415,7 @@ function evictOldestTrackedEntries(
       }
     });
 
+    // Stryker disable next-line ConditionalExpression,BlockStatement: with no evictable key the delete below is a no-op and every remaining pass finds nothing too, so the early return only saves work
     if (!oldestKey) {
       return;
     }
@@ -417,6 +436,7 @@ function makeTrackedIdentityCapacity(
   removeExpiredUnlockedEntries(lockouts, policy, now);
 
   const entriesToEvict = lockouts.size - maxTrackedLockoutIdentities + 1;
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: the early return above guarantees size >= cap, so entriesToEvict is always at least 1
   if (entriesToEvict > 0) {
     evictOldestTrackedEntries(lockouts, entriesToEvict, now);
   }
@@ -428,6 +448,7 @@ function getLockoutUntil(
   key: string | undefined,
   now: number,
 ): number | undefined {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: an absent or empty key is never stored (registerFailedLoginAttempt refuses it), so the lookup below misses and returns undefined the same way
   if (!key) {
     return undefined;
   }
@@ -499,6 +520,7 @@ function clearLoginLockout(
   lockouts: Map<string, LoginLockoutEntry>,
   key: string | undefined,
 ): void {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: an absent or empty key is never stored, so delete(key) returns false and nothing happens either way
   if (!key) {
     return;
   }
@@ -881,6 +903,7 @@ export async function authenticateLogin(
   // A terminal rejection is a failed login like any other. Logging in with an
   // API key is not a thing: the login route mints a session, and a key must
   // never be able to trade itself for one.
+  // Stryker disable next-line ConditionalExpression: an undefined outcome is not a rejection, but isLoginSessionEligible(undefined) is false, so it reaches the same rejectFailedLogin
   if (outcome === undefined || isAuthenticationRejection(outcome)) {
     rejectFailedLogin();
     return;

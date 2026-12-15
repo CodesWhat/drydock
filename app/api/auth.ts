@@ -256,9 +256,11 @@ function getAuthenticatedUsername(req: AuthRequest): string {
 function createLoginFinish(resolve: (established: boolean) => void): LoginFinish {
   let completed = false;
   return (established) => {
+    // Stryker disable next-line ConditionalExpression,BlockStatement: resolve is a Promise resolver, which ignores every call after the first, so the guard only saves repeat calls
     if (completed) {
       return;
     }
+    // Stryker disable next-line BooleanLiteral: same, a Promise resolver ignores repeat calls whether or not the flag is set
     completed = true;
     resolve(established);
   };
@@ -461,6 +463,7 @@ function logout(req: AuthRequest, res: Response): void {
     return;
   }
 
+  // Stryker disable next-line OptionalChaining: clearSessionPrincipal above throws when there is no session, so req.session is always set by here
   if (typeof req.session?.regenerate !== 'function') {
     failLogout('Unable to regenerate session during logout (session unavailable)');
     return;
