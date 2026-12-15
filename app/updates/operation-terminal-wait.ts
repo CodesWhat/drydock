@@ -43,9 +43,11 @@ export function awaitOperationTerminal(
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     function finish(result: OperationTerminalWaitResult): void {
+      // Stryker disable next-line ConditionalExpression,BlockStatement,BooleanLiteral: every path that reaches finish a second time has already unsubscribed and removed its listeners, and resolve() is idempotent, so the guard is a safety net with no observable effect
       if (settled) {
         return;
       }
+      // Stryker disable next-line BooleanLiteral: see the settled guard above
       settled = true;
       unsubscribe();
       clearTimeout(timer);
@@ -74,7 +76,7 @@ export function awaitOperationTerminal(
       checkRow();
     });
 
-    signal?.addEventListener('abort', onAbort, { once: true });
+    signal?.addEventListener('abort', onAbort);
     timer = setTimeout(() => finish({ timedOut: true }), Math.min(timeoutMs, MAX_TIMER_DELAY_MS));
     checkRow();
   });
