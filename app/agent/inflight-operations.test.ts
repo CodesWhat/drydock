@@ -57,6 +57,10 @@ describe('in-flight remote operations', () => {
       phase: 'failed',
       lastError: expect.stringContaining(AGENT_DISCONNECTED_REASON),
     });
+    expect(AGENT_DISCONNECTED_REASON).toBe('agent-disconnected');
+    expect(mockMarkOperationTerminal.mock.calls[0][1].lastError).toBe(
+      'agent-disconnected: agent edge-1 disconnected before the update reported an outcome',
+    );
     release();
   });
 

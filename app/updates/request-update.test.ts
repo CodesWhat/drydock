@@ -3069,6 +3069,28 @@ describe('request-update', () => {
       );
       expect(api.trigger.trigger).toHaveBeenCalledTimes(1);
     });
+
+    test('flag on: the ambiguous warning names every ambiguous ref with its candidates', async () => {
+      configuration.ddEnvVars[flag] = 'true';
+      const api = entry({
+        id: 'c-api',
+        name: 'api',
+        dependsOn: ['edge-1:db', 'edge-1:cache'],
+        dependsOnSource: 'label',
+      });
+      await runAcceptedContainerUpdates([api], {
+        dependencyContext: [
+          api.container,
+          createContainer({ id: 'c-db1', name: 'db', agent: 'edge-1', watcher: 'a' }),
+          createContainer({ id: 'c-db2', name: 'db', agent: 'edge-1', watcher: 'b' }),
+          createContainer({ id: 'c-cache1', name: 'cache', agent: 'edge-1', watcher: 'a' }),
+          createContainer({ id: 'c-cache2', name: 'cache', agent: 'edge-1', watcher: 'b' }),
+        ],
+      });
+      expect(mockLogWarn).toHaveBeenCalledWith(
+        'Dependency graph for this update batch has 2 ambiguous qualified reference(s), each matching more than one container (edge-1:db: c-db1, c-db2; edge-1:cache: c-cache1, c-cache2); those edges were dropped and the dependents dispatch unordered relative to them',
+      );
+    });
   });
 
   describe('hard-blocker enforcement via update-eligibility', () => {

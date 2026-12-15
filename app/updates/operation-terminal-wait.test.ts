@@ -43,6 +43,15 @@ describe('awaitOperationTerminal', () => {
     await expect(wait).resolves.toEqual({ timedOut: false, operation: row('succeeded') });
   });
 
+  test('settles once when two terminal events are dispatched together', async () => {
+    const wait = awaitOperationTerminal('op-1', { timeoutMs: 10_000 });
+
+    mockGetOperationById.mockReturnValue(row('succeeded'));
+    await Promise.all([changed('op-1', 'succeeded'), changed('op-1', 'succeeded')]);
+
+    await expect(wait).resolves.toEqual({ timedOut: false, operation: row('succeeded') });
+  });
+
   test.each(['rolled-back', 'failed', 'expired', 'skipped-dependency'])(
     'resolves on a %s event',
     async (status) => {

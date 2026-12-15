@@ -967,6 +967,7 @@ export async function runAcceptedContainerUpdates(
         await runNextWaveEntry();
       }),
     );
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: Promise.all([]) resolves with nothing to wait on, so the guard only skips one empty microtask tick
     if (remoteOutcomeWaits.length > 0) {
       await Promise.all(remoteOutcomeWaits);
     }
