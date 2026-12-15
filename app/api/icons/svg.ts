@@ -93,8 +93,6 @@ const SVG_ATTRIBUTE_OUTPUT_NAMES = new Map([
   ['viewbox', 'viewBox'],
 ]);
 
-const URL_REFERENCE_ATTRIBUTES = new Set(['clip-path', 'fill', 'href', 'mask', 'stroke']);
-
 const parser = new XMLParser({
   preserveOrder: true,
   ignoreAttributes: false,
@@ -161,8 +159,10 @@ function decodeXmlCharacterReferences(value: string) {
   return current;
 }
 
-function containsUnsafeProtocol(value: string) {
-  const decodedValue = Array.from(decodeXmlCharacterReferences(value))
+// Drops every code point at or below 0x20 so whitespace and control characters
+// can't split a keyword like `url(` or `javascript:` apart.
+function removeWhitespaceAndControls(value: string) {
+  return Array.from(value)
     .filter((character) => {
       const codePoint = character.codePointAt(0);
       return (
@@ -170,8 +170,13 @@ function containsUnsafeProtocol(value: string) {
         codePoint !== undefined && codePoint > 0x20
       );
     })
-    .join('')
-    .toLowerCase();
+    .join('');
+}
+
+function containsUnsafeProtocol(value: string) {
+  const decodedValue = removeWhitespaceAndControls(
+    decodeXmlCharacterReferences(value),
+  ).toLowerCase();
   return (
     decodedValue.includes('javascript:') ||
     decodedValue.includes('data:') ||
@@ -188,7 +193,7 @@ function containsCssEscape(value: string) {
 
 function containsOnlyLocalUrlReferences(value: string) {
   const decodedValue = decodeXmlCharacterReferences(value);
-  const urlReferences = decodedValue.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/giu);
+  const urlReferences = decodedValue.matchAll(/url\(\s*(['"]?)([\s\S]*?)\1\s*\)/giu);
   for (const urlReference of urlReferences) {
     // Stryker disable next-line OptionalChaining: group 2 is (.*?), which always takes part in the match
     if (!urlReference[2]?.trim().startsWith('#')) {
@@ -196,6 +201,20 @@ function containsOnlyLocalUrlReferences(value: string) {
     }
   }
   return true;
+}
+
+// A url() the browser would read can be split by whitespace or control
+// characters (`u&#9;rl(`) or hidden behind character references, so the value
+// is judged both decoded and with those characters removed.
+function hasOnlyLocalUrlReferences(value: string) {
+  const decodedValue = decodeXmlCharacterReferences(value);
+  const compactValue = removeWhitespaceAndControls(decodedValue);
+  if (!/url\(/iu.test(compactValue)) {
+    return true;
+  }
+  return (
+    containsOnlyLocalUrlReferences(decodedValue) && containsOnlyLocalUrlReferences(compactValue)
+  );
 }
 
 function isSafeSvgAttributeValue(attributeName: string, attributeValue: unknown) {
@@ -207,13 +226,10 @@ function isSafeSvgAttributeValue(attributeName: string, attributeValue: unknown)
   if (containsUnsafeProtocol(attributeValue) || containsCssEscape(attributeValue)) {
     return false;
   }
-  if (URL_REFERENCE_ATTRIBUTES.has(attributeName)) {
-    if (attributeName === 'href' && !attributeValue.startsWith('#')) {
-      return false;
-    }
-    return containsOnlyLocalUrlReferences(attributeValue);
+  if (attributeName === 'href' && !attributeValue.startsWith('#')) {
+    return false;
   }
-  return !/url\(/iu.test(attributeValue) || containsOnlyLocalUrlReferences(attributeValue);
+  return hasOnlyLocalUrlReferences(attributeValue);
 }
 
 function sanitizeSvgAttributes(attributes: unknown) {
