@@ -408,10 +408,10 @@ function parseContainerQueryCacheKey(cacheKey) {
       queryEntries.push([parsedEntry[0], parsedEntry[1]]);
     }
     return queryEntries;
-    // Stryker disable next-line BlockStatement: the function returns undefined when the catch body is empty, which is what it returns explicitly
   } catch {
-    return undefined;
+    // A malformed or unsafe query returns undefined, like the explicit returns above.
   }
+  return undefined;
 }
 
 function getContainersQueryIndexValueKey(value) {
@@ -1463,10 +1463,10 @@ export function buildImportedContainerRow(rawContainer: unknown): ContainerRow |
   try {
     const validated = validateContainer(rawContainer);
     return containerToRow(validated, getSecurityStateHash(validated.security));
-    // Stryker disable next-line BlockStatement: a function that falls off the end returns undefined, the same value the catch returns
   } catch {
-    return undefined;
+    // A document that fails validation is skipped, not imported.
   }
+  return undefined;
 }
 
 /** Insert one row built by `buildImportedContainerRow` into `database`. */
