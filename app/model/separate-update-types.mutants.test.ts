@@ -47,6 +47,33 @@ describe('selectCandidateWithinThreshold mutants', () => {
     expect(selectCandidateWithinThreshold(container, 'minor')).toBe(container);
   });
 
+  test('an index digest is dropped, not copied as undefined, when the candidate has no digest', () => {
+    const container = createContainer({
+      result: {
+        tag: '3.0.0',
+        updateCandidates: { minor: { tag: '1.5.0', semverDiff: 'minor', indexDigest: 'sha256:i' } },
+      },
+    });
+    const selected = selectCandidateWithinThreshold(container, 'minor');
+
+    expect(selected.result?.tag).toBe('1.5.0');
+    expect(Object.keys(selected.result ?? {})).not.toContain('digest');
+    expect(Object.keys(selected.result ?? {})).not.toContain('indexDigest');
+  });
+
+  test('a candidate with a digest but no index digest carries no indexDigest key', () => {
+    const container = createContainer({
+      result: {
+        tag: '3.0.0',
+        updateCandidates: { minor: { tag: '1.5.0', semverDiff: 'minor', digest: 'sha256:d' } },
+      },
+    });
+    const selected = selectCandidateWithinThreshold(container, 'minor');
+
+    expect(selected.result?.digest).toBe('sha256:d');
+    expect(Object.keys(selected.result ?? {})).not.toContain('indexDigest');
+  });
+
   test('a selected candidate carries the original candidates and the running tag', () => {
     const container = createContainer({});
     const selected = selectCandidateWithinThreshold(container, 'minor');
