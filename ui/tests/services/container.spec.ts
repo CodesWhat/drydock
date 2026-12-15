@@ -856,8 +856,8 @@ describe('Container Service', () => {
     it('throws ApiError with HTTP status', async () => {
       vi.mocked(fetch).mockResolvedValueOnce({
         ok: false,
-        status: 429,
-        statusText: 'Too Many Requests',
+        status: 500,
+        statusText: 'Internal Server Error',
         json: async () => ({}),
       } as any);
 
@@ -867,8 +867,30 @@ describe('Container Service', () => {
       expect(thrown).toEqual(
         expect.objectContaining({
           name: 'ApiError',
+          status: 500,
+          message: 'Scan failed for c1 (HTTP 500): Internal Server Error',
+        }),
+      );
+    });
+
+    it('explains a 429 in plain words without the HTTP status or server text', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        statusText: 'Too Many Requests',
+        json: async () => ({
+          error: 'Another scan or SBOM generation is still running. Try again in a moment.',
+        }),
+      } as any);
+
+      const thrown = await scanContainer('c1').catch((error) => error);
+
+      expect(thrown).toBeInstanceOf(ApiError);
+      expect(thrown).toEqual(
+        expect.objectContaining({
+          name: 'ApiError',
           status: 429,
-          message: 'Scan failed for c1 (HTTP 429): Too Many Requests',
+          message: 'Another scan or SBOM generation is still running. Try again in a moment.',
         }),
       );
     });
