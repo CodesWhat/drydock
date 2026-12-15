@@ -12,6 +12,10 @@ name: "Hardened image: build and smoke"
 
 on:
   workflow_dispatch:
+  # TEMPORARY: dispatch needs this file on main, so run it from the branch once.
+  # Revert the commit that adds this trigger before merging into integrate.
+  push:
+    branches: [ci/v1.10-hardened-base-bump]
 
 concurrency:
   group: hardened-image-build-${{ github.workflow }}-${{ github.ref }}
