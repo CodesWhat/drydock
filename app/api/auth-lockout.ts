@@ -155,8 +155,11 @@ function getLockoutStatePath(): string {
 }
 
 function isLoginLockoutEntry(candidate: unknown): candidate is LoginLockoutEntry {
-  // Stryker disable next-line ConditionalExpression: a primitive candidate has no numeric fields, so the every() check below rejects it just the same (null and undefined are still caught by the first test)
-  if (!candidate || typeof candidate !== 'object') {
+  if (
+    !candidate ||
+    // Stryker disable next-line ConditionalExpression: a primitive candidate has no numeric fields, so the every() check below rejects it just the same (null and undefined are still caught by the first operand)
+    typeof candidate !== 'object'
+  ) {
     return false;
   }
   const entry = candidate as Partial<LoginLockoutEntry>;
@@ -207,8 +210,11 @@ function hydrateLockoutMap(
   serializedEntries: unknown,
   policy: LoginLockoutPolicy,
 ): void {
-  // Stryker disable next-line ConditionalExpression: Object.entries of a primitive yields no valid lockout entries, so skipping or not skipping is the same outcome (null still has to be caught by the first test)
-  if (!serializedEntries || typeof serializedEntries !== 'object') {
+  if (
+    !serializedEntries ||
+    // Stryker disable next-line ConditionalExpression: Object.entries of a primitive yields no valid lockout entries, so skipping or not skipping is the same outcome (null is still caught by the first operand)
+    typeof serializedEntries !== 'object'
+  ) {
     return;
   }
   Object.entries(serializedEntries as Record<string, unknown>).forEach(([identity, entry]) => {
@@ -227,8 +233,11 @@ function loadPersistedLockoutState(): void {
     }
     const stateFileContent = fs.readFileSync(lockoutStatePath, 'utf8');
     const parsedState = JSON.parse(stateFileContent) as unknown;
-    // Stryker disable next-line ConditionalExpression: a primitive state has no account or ip records, so hydrating it loads nothing and initializeLoginLockoutState refreshes the gauges right after anyway
-    if (!parsedState || typeof parsedState !== 'object') {
+    if (
+      !parsedState ||
+      // Stryker disable next-line ConditionalExpression: a primitive state has no account or ip records, so hydrating it loads nothing and initializeLoginLockoutState refreshes the gauges right after anyway
+      typeof parsedState !== 'object'
+    ) {
       return;
     }
     const persistedState = parsedState as Partial<PersistedLoginLockoutState>;
@@ -327,17 +336,16 @@ function getBasicHeaderUsername(authorization: string): string | undefined {
     return undefined;
   }
 
-  // Stryker disable BlockStatement: Buffer.from(..., 'base64') never throws, and an empty catch would return undefined anyway
+  let decoded: string;
   try {
-    const decoded = Buffer.from(encoded, 'base64').toString('utf8');
-    const separatorIndex = decoded.indexOf(':');
-    const username = separatorIndex >= 0 ? decoded.slice(0, separatorIndex) : decoded;
-    const trimmed = username.trim();
-    return trimmed.length > 0 ? trimmed : undefined;
+    decoded = Buffer.from(encoded, 'base64').toString('utf8');
   } catch {
     return undefined;
   }
-  // Stryker restore BlockStatement
+  const separatorIndex = decoded.indexOf(':');
+  const username = separatorIndex >= 0 ? decoded.slice(0, separatorIndex) : decoded;
+  const trimmed = username.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 function pruneLockoutEntries(
