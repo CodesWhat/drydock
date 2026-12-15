@@ -10,6 +10,7 @@ import {
   type CosignTrustMaterial,
   resolveCosignPolicy as resolveCosignPolicyDefault,
 } from '../../../security/cosign-policy.js';
+import { applyRelativeVerdict, getFreshRunningScan } from '../../../security/relative-gate.js';
 import type {
   ContainerSecuritySbom,
   ContainerSecurityScan,
@@ -660,12 +661,6 @@ class SecurityGate {
     return buildImageReference(image.registry.url, image.name, image.tag.value);
   }
 
-  isNoWorseThanCurrent(candidate: VulnerabilitySummary, current: VulnerabilitySummary): boolean {
-    return (['critical', 'high', 'medium', 'low', 'unknown'] as const).every(
-      (severity) => candidate[severity] <= current[severity],
-    );
-  }
-
   applyRelativeGate(
     container: SecurityContainer,
     scanResult: VulnerabilityScanResult,
@@ -677,45 +672,10 @@ class SecurityGate {
 
     const currentContainer = this.stateStore.getContainer(container.id) || container;
     const currentScan = currentContainer.security?.scan || container.security?.scan;
-    const currentImage =
-      this.getCurrentImageReference(currentContainer) || this.getCurrentImageReference(container);
-    const currentDigest = currentContainer.image?.digest?.value || container.image?.digest?.value;
-    if (
-      !currentScan ||
-      currentScan.status === 'error' ||
-      !currentImage ||
-      currentScan.image !== currentImage ||
-      (currentDigest !== undefined && currentScan.imageDigest !== currentDigest)
-    ) {
-      return {
-        ...scanResult,
-        relativeGate: {
-          decision: 'blocked',
-          reason: 'current-scan-unavailable',
-        },
-      };
-    }
-
-    if (!this.isNoWorseThanCurrent(scanResult.summary, currentScan.summary)) {
-      return {
-        ...scanResult,
-        relativeGate: {
-          decision: 'blocked',
-          reason: 'candidate-worse',
-          currentSummary: currentScan.summary,
-        },
-      };
-    }
-
-    return {
-      ...scanResult,
-      status: 'passed',
-      relativeGate: {
-        decision: 'passed',
-        reason: 'no-worse-than-current',
-        currentSummary: currentScan.summary,
-      },
-    };
+    return applyRelativeVerdict(
+      scanResult,
+      getFreshRunningScan(currentScan, [currentContainer, container]),
+    );
   }
 
   maybeEmitHighSeverityAlert(

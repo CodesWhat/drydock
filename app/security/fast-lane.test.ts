@@ -7,6 +7,7 @@ import {
   SECURITY_FAST_LANE_ID_CAP,
   SECURITY_FAST_LANE_LABEL,
   updateScanMatchesCandidate,
+  updateScanMatchesCandidateDigest,
 } from './fast-lane.js';
 import { recordScannerProvenance, resetScannerProvenance } from './provenance.js';
 
@@ -441,5 +442,26 @@ describe('updateScanMatchesCandidate', () => {
     expect(updateScanMatchesCandidate(container, { image: '2.0.0' } as never)).toBe(true);
     expect(updateScanMatchesCandidate(container, { image: 'repo/app:3.0.0' } as never)).toBe(false);
     expect(updateScanMatchesCandidate({} as Container, base)).toBe(false);
+  });
+});
+
+describe('updateScanMatchesCandidateDigest', () => {
+  const base = { image: 'repo/app:2.0.0' } as never;
+
+  test('matches only on the candidate digest, from the stamped digest or the image reference', () => {
+    const container = { result: { digest: NEW } } as unknown as Container;
+    expect(updateScanMatchesCandidateDigest(container, { ...base, imageDigest: NEW })).toBe(true);
+    expect(updateScanMatchesCandidateDigest(container, { image: `repo/app@${NEW}` } as never)).toBe(
+      true,
+    );
+    expect(updateScanMatchesCandidateDigest(container, { ...base, imageDigest: 'sha256:x' })).toBe(
+      false,
+    );
+  });
+
+  test('never falls back to the tag', () => {
+    const container = { result: { tag: '2.0.0' } } as unknown as Container;
+    expect(updateScanMatchesCandidateDigest(container, base)).toBe(false);
+    expect(updateScanMatchesCandidateDigest({} as Container, base)).toBe(false);
   });
 });

@@ -19,6 +19,7 @@ import {
 import { isImmutableDigest, runningImageReplaced } from '../../security/digest.js';
 import { isSecurityFastLaneEnabled } from '../../security/fast-lane.js';
 import type { LocalImageSource } from '../../security/local-image-source.js';
+import { applyRelativeVerdict, getFreshRunningScan } from '../../security/relative-gate.js';
 import {
   getTrivyDatabaseStatus as getTrivyDatabaseStatusDefault,
   type TrivyDatabaseStatus,
@@ -579,9 +580,19 @@ async function scanUpdateImage(options: {
         auth,
       });
       // Stamp the candidate digest so the scan is recognisable as that candidate's.
-      securityPatch.updateScan = candidateDigest
+      const stampedUpdateScan = candidateDigest
         ? { ...updateScanResult, imageDigest: candidateDigest }
         : updateScanResult;
+      // With the relative gate on, judge the candidate against the running image's scan now,
+      // so a blocked running image does not hold an update that is no worse than it.
+      // Only this run's own scan counts: when the image was replaced mid-scan the patch has
+      // none, and the older stored scan describes a superseded image.
+      securityPatch.updateScan = securityConfiguration.gate?.allowNoWorse
+        ? applyRelativeVerdict(
+            stampedUpdateScan,
+            getFreshRunningScan(securityPatch.scan, [container]),
+          )
+        : stampedUpdateScan;
 
       if (securityConfiguration.signature.verify) {
         securityPatch.updateSignature = await verifyImageSignatureWithPolicy({

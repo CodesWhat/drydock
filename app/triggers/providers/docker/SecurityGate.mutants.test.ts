@@ -590,6 +590,38 @@ describe('applyRelativeGate', () => {
     }
   });
 
+  test('an added LOW or UNKNOWN finding does not fail a CRITICAL,HIGH relative gate', () => {
+    const { gate } = createHarness();
+
+    const result = gate.applyRelativeGate(
+      createScannedContainer() as never,
+      scanResult('blocked', { ...noWorse, low: 4, unknown: 2 }) as never,
+      allowNoWorse,
+    );
+
+    expect(result.status).toBe('passed');
+    expect(result.relativeGate).toMatchObject({ decision: 'passed' });
+  });
+
+  test('an added MEDIUM finding fails a gate that blocks on MEDIUM', () => {
+    const { gate } = createHarness();
+
+    const result = gate.applyRelativeGate(
+      createScannedContainer() as never,
+      scanResult(
+        'blocked',
+        { ...noWorse, medium: 1 },
+        {
+          blockSeverities: ['CRITICAL', 'HIGH', 'MEDIUM'],
+        },
+      ) as never,
+      allowNoWorse,
+    );
+
+    expect(result.status).toBe('blocked');
+    expect(result.relativeGate).toMatchObject({ reason: 'candidate-worse' });
+  });
+
   test('a worse candidate stays blocked and reports the baseline', () => {
     const { gate } = createHarness();
 

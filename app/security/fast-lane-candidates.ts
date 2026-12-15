@@ -2,6 +2,7 @@ import {
   resolveContainerImageFullName,
   resolveContainerRegistryAuth,
 } from '../api/container/shared.js';
+import { isRelativeSecurityGateEnabled } from '../configuration/index.js';
 import log from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import type { Container } from '../model/container.js';
@@ -14,6 +15,7 @@ import {
   isSecurityFastLaneEnabled,
   needsFastLaneCandidateScan,
 } from './fast-lane.js';
+import { applyRelativeVerdict, getFreshRunningScan } from './relative-gate.js';
 import { getTrivyDatabaseStatus } from './runtime.js';
 import { type ContainerSecurityScan, scanImageWithDedup } from './scan.js';
 
@@ -132,9 +134,14 @@ function storeCandidateScan(container: Container, scanResult: ContainerSecurityS
   if (!current || hasCandidateIdentityChanged(container.result, current.result)) {
     return false;
   }
+  // Judge the candidate against this container's own running scan: replicas sharing one
+  // candidate scan can run images with different findings.
+  const updateScan = isRelativeSecurityGateEnabled()
+    ? applyRelativeVerdict(scanResult, getFreshRunningScan(current.security?.scan, [current]))
+    : scanResult;
   storeContainer.updateContainer({
     ...current,
-    security: { ...(current.security || {}), updateScan: scanResult },
+    security: { ...(current.security || {}), updateScan },
   });
   return true;
 }
