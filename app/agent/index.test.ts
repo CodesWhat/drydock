@@ -57,7 +57,7 @@ describe('agent/index', () => {
     expect(manager.addAgent).toHaveBeenCalledTimes(2);
   });
 
-  test.each(['@controller', ' @Controller '])(
+  test.each(['@controller', ' @Controller ', 'controller', 'Controller'])(
     'init should skip an agent named %j, the reserved controller name',
     async (reserved) => {
       registry.getState.mockReturnValue({

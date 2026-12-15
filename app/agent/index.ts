@@ -16,7 +16,9 @@ export async function init(): Promise<void> {
     const config = agentComponent.configuration as AgentClientConfig;
 
     if (isReservedAgentName(name)) {
-      log.warn(`Skipping agent ${name}: the name is reserved for the controller's own containers`);
+      log.warn(
+        `Skipping agent ${name}: the name is reserved for the controller's own containers (dd.depends_on uses controller:<name> for them)`,
+      );
       return;
     }
     if (!config.host) {

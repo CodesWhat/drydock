@@ -2,6 +2,7 @@ import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import yaml from 'yaml';
+import { getCrossHostOrderingEnabled } from '../../../configuration/index.js';
 import { buildDependencyGraph, topologicalSort } from '../../../dependencies/dependency-graph.js';
 import { sanitizeLogParam } from '../../../log/sanitize.js';
 import {
@@ -532,7 +533,9 @@ function sortMappingsByDependencyOrder(
       dependsOnAction: mapping.container.dependsOnAction,
     };
   });
-  const { nodes, edges } = buildDependencyGraph(graphContainers);
+  const { nodes, edges } = buildDependencyGraph(graphContainers, {
+    crossHostOrdering: getCrossHostOrderingEnabled(),
+  });
   const { waves } = topologicalSort(nodes, edges);
 
   const ordered: ComposeRuntimeUpdateMapping[] = [];

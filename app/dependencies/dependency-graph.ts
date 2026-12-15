@@ -1,3 +1,4 @@
+import { CONTROLLER_DEPENDENCY_QUALIFIER } from '../agent/reserved-name.js';
 import type { Container } from '../model/container.js';
 
 /**
@@ -92,9 +93,9 @@ export interface BuildDependencyGraphOptions {
 
 /**
  * Reserved `<agent>:` qualifier for the controller's own containers, which
- * have no `agent`. An agent literally named "controller" cannot be addressed.
+ * have no `agent`. Agent registration refuses the name, so it is unambiguous.
  */
-export const CONTROLLER_QUALIFIER = 'controller';
+export const CONTROLLER_QUALIFIER = CONTROLLER_DEPENDENCY_QUALIFIER;
 
 export interface DependencyRef {
   /** Qualifier as written, or undefined for a plain same-host name. */

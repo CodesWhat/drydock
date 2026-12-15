@@ -1364,10 +1364,11 @@ export function resolveDependsOnFromLabels(
       if (!warnedMalformedReferences.has(warnKey)) {
         warnedMalformedReferences.add(warnKey);
         warn(
-          `Container "${containerName}" has a malformed "${ddDependsOn}" entry "${name}" (expected "<name>", "<agent>:<name>" or "controller:<name>"), entry dropped.`,
+          `Container "${containerName}" has a malformed "${ddDependsOn}" entry "${name}" (expected "<name>", "<agent>:<name>" or "controller:<name>"); it will show as unresolved.`,
         );
       }
-      return false;
+      // Kept on purpose: the graph reports it as unresolved, so it stays visible.
+      return true;
     }
     if (name !== containerName) {
       return true;

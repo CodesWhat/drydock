@@ -1017,10 +1017,10 @@ labels:
 ```
 
 - `<agent>:<name>` matches the container called `<name>` on that agent, across all of the agent's watchers.
-- `controller:<name>` matches a container on the controller itself, which has no agent. The word `controller` is reserved, so an agent can't be addressed under that name.
+- `controller:<name>` matches a container on the controller itself, which has no agent. The word `controller` is reserved: an agent configured with that name is skipped at startup with a warning, and an edge agent that announces it gets a `portwing-edge-<id>` name instead.
 - A plain `<name>` behaves as before: same agent and watcher only.
 - A reference that matches more than one container on the agent is reported as `ambiguous` and the edge is dropped, with a warning in the log. An unknown agent or name is reported as `unresolved`.
-- A malformed entry (`:name`, `agent:`, `a:b:c`) is dropped with a warning.
+- A malformed entry (`:name`, `agent:`, `a:b:c`) logs a warning and is reported as `unresolved`.
 - With the flag off, a reference to another agent is reported as `crossHostIgnored`, as for any cross-host target. A reference to the labelled container's own agent works like a plain name.
 
 This release only builds the edges, so the containers are ordered into waves. A container on another agent still counts as finished once the agent accepts the request, so the dependent doesn't yet wait for the remote update to complete. Waiting comes in a follow-up. `dd.depends_on` overrides saved through the API still take plain names only.

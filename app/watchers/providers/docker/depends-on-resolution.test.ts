@@ -78,13 +78,13 @@ describe('resolveDependsOnFromLabels', () => {
     ).toEqual({ dependsOn: ['edge-1:db', 'db'], dependsOnAction: 'update' });
   });
 
-  test.each([':db', 'edge-1:', 'a:b:c'])('drops malformed entry %j with a warning', (entry) => {
+  test.each([':db', 'edge-1:', 'a:b:c'])('keeps malformed entry %j and warns', (entry) => {
     const warn = vi.fn();
     const result = resolveDependsOnFromLabels({ 'dd.depends_on': `${entry},cache` }, 'web', {
       warn,
       warnedMalformedReferences: new Set<string>(),
     });
-    expect(result.dependsOn).toEqual(['cache']);
+    expect(result.dependsOn).toEqual([entry, 'cache']);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('malformed'));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(entry));
@@ -106,10 +106,10 @@ describe('resolveDependsOnFromLabels', () => {
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
-  test('an all-malformed label still overrides compose with an empty list', () => {
+  test('an all-malformed label still overrides compose and stays visible as an entry', () => {
     expect(
       resolveDependsOnFromLabels({ 'dd.depends_on': ':db' }, 'web', { warn: vi.fn() }),
-    ).toEqual({ dependsOn: [], dependsOnAction: 'update' });
+    ).toEqual({ dependsOn: [':db'], dependsOnAction: 'update' });
   });
 
   test('warns about a malformed entry through the default logger', () => {
