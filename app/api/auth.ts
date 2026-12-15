@@ -254,16 +254,16 @@ function getAuthenticatedUsername(req: AuthRequest): string {
 }
 
 function createLoginFinish(resolve: (established: boolean) => void): LoginFinish {
-  // Stryker disable BooleanLiteral,ConditionalExpression,BlockStatement: resolve is a Promise resolver, which ignores every call after the first, so the guard only saves repeat calls
   let completed = false;
   return (established) => {
+    // Stryker disable next-line ConditionalExpression,BlockStatement: resolve is a Promise resolver, which ignores every call after the first, so the guard only saves repeat calls
     if (completed) {
       return;
     }
+    // Stryker disable next-line BooleanLiteral: same, a Promise resolver ignores repeat calls whether or not the flag is set
     completed = true;
     resolve(established);
   };
-  // Stryker restore BooleanLiteral,ConditionalExpression,BlockStatement
 }
 
 function handleLoginSuccess(req: AuthRequest, res: Response, finish: LoginFinish): void {
