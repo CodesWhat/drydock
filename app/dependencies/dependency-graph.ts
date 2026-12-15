@@ -157,6 +157,7 @@ function indexBy(
   for (const container of containers) {
     const outerKey = outerKeyOf(container);
     const innerKey = innerKeyOf(container);
+    // Stryker disable next-line ConditionalExpression,LogicalOperator,BlockStatement: a key-less container indexed under `undefined` is never looked up (lookups use defined string keys), so skipping it only saves memory
     if (outerKey === undefined || innerKey === undefined) {
       continue;
     }
@@ -212,6 +213,7 @@ function findLabelCandidates(
   source: DependencyGraphContainer,
   targetName: string,
 ): DependencyGraphContainer[] {
+  // Stryker disable next-line OptionalChaining: the source container is itself in the index under its own watcher, so the outer lookup is always defined
   const candidates = index.get(source.watcher)?.get(targetName) ?? [];
   return candidates.filter((candidate) => candidate.id !== source.id);
 }
@@ -267,7 +269,7 @@ export function buildDependencyGraph(
 
   for (const container of containers) {
     const dependsOn = container.dependsOn;
-    if (!dependsOn || dependsOn.length === 0) {
+    if (!dependsOn) {
       continue;
     }
 
@@ -392,6 +394,7 @@ function stronglyConnectedComponents(
   const indices = new Map<string, number>();
   const lowlink = new Map<string, number>();
   const onStack = new Set<string>();
+  // Stryker disable next-line ArrayDeclaration: a stray bottom entry is never reached, popping stops at the component root
   const stack: string[] = [];
   const components: string[][] = [];
 
@@ -510,6 +513,7 @@ export function topologicalSort(
   }
   for (const edge of validEdges) {
     inDegree.set(edge.from, (inDegree.get(edge.from) as number) + 1);
+    // Stryker disable next-line ArrayDeclaration: a junk dependent has a NaN in-degree and never reaches zero, so it can't change a wave
     const list = dependents.get(edge.to) ?? [];
     list.push(edge.from);
     dependents.set(edge.to, list);
@@ -533,6 +537,7 @@ export function topologicalSort(
     // together in this same round).
     const next = new Set<string>();
     for (const id of queue) {
+      // Stryker disable next-line ArrayDeclaration: a junk dependent has a NaN in-degree and never reaches zero, so it can't change a wave
       for (const dependent of dependents.get(id) ?? []) {
         const remaining = (inDegree.get(dependent) as number) - 1;
         inDegree.set(dependent, remaining);
@@ -547,6 +552,7 @@ export function topologicalSort(
   const cycles: string[][] = [];
   const remaining = [...nodeIds].filter((id) => !processed.has(id));
 
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: with nothing left over the cycle pass builds empty maps and pushes nothing, so the guard only skips work
   if (remaining.length > 0) {
     // Built once, over the full remaining set — not rebuilt/shrunk per
     // round. Pre-seeded to `[]` for every remaining id (mirroring the
@@ -587,6 +593,7 @@ export function topologicalSort(
     // processing components in layer order directly — preserves both the
     // cross-layer wave order and, within a layer, the same relative
     // ordering a fresh per-round computation would have produced.
+    // Stryker disable next-line ArrayDeclaration: every layer is assigned before it is read (components arrive dependencies-first), so the preallocated length is only a hint
     const componentLayer: number[] = new Array(components.length).fill(0);
     const layerBuckets: { nodeIds: string[]; cycleEntries: string[][] }[] = [];
 
@@ -597,6 +604,7 @@ export function topologicalSort(
         for (const target of adjacency.get(nodeId) as string[]) {
           const targetComponentIndex = componentIdByNode.get(target) as number;
           if (targetComponentIndex === componentIndex) {
+            // Stryker disable next-line ConditionalExpression: a multi-node component is already reported as a cycle, so the flag only matters for a single node, where the target is that node
             if (target === nodeId) {
               isSelfLoop = true;
             }

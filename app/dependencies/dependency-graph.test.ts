@@ -927,3 +927,103 @@ describe('resolveDependencyActionKind (PR #681 review #2/#3)', () => {
     ).toBe('update');
   });
 });
+
+describe('dependency graph mutation guards', () => {
+  const project = 'com.docker.compose.project';
+  const service = 'com.docker.compose.service';
+
+  test('a compose source with an empty project label never matches other empty-project containers', () => {
+    const containers = [
+      makeContainer({
+        id: 'web',
+        name: 'web',
+        labels: { [project]: '', [service]: 'web' },
+        dependsOn: ['db'],
+        dependsOnSource: 'compose',
+      }),
+      makeContainer({ id: 'db', name: 'db', labels: { [project]: '', [service]: 'db' } }),
+    ];
+    const result = buildDependencyGraph(containers);
+    expect(result.edges).toEqual([]);
+    expect(result.unresolved).toEqual([{ nodeId: 'web', missingTarget: 'db' }]);
+  });
+
+  test('a compose source whose project has no indexed service is unresolved, not a crash', () => {
+    const containers = [
+      makeContainer({
+        id: 'web',
+        name: 'web',
+        labels: { [project]: 'p' },
+        dependsOn: ['db'],
+        dependsOnSource: 'compose',
+      }),
+    ];
+    expect(buildDependencyGraph(containers).unresolved).toEqual([
+      { nodeId: 'web', missingTarget: 'db' },
+    ]);
+  });
+
+  test('a compose service depending on its own service name is unresolved', () => {
+    const containers = [
+      makeContainer({
+        id: 'web',
+        name: 'web',
+        labels: { [project]: 'p', [service]: 'svc' },
+        dependsOn: ['svc'],
+        dependsOnSource: 'compose',
+      }),
+    ];
+    const result = buildDependencyGraph(containers);
+    expect(result.edges).toEqual([]);
+    expect(result.unresolved).toEqual([{ nodeId: 'web', missingTarget: 'svc' }]);
+  });
+
+  test('a label dependency on its own container name is unresolved', () => {
+    const containers = [makeContainer({ id: 'web', name: 'web', dependsOn: ['web'] })];
+    const result = buildDependencyGraph(containers);
+    expect(result.edges).toEqual([]);
+    expect(result.unresolved).toEqual([{ nodeId: 'web', missingTarget: 'web' }]);
+  });
+
+  test('wave order breaks name ties by id and otherwise follows the name, not the id', () => {
+    expect(
+      topologicalSort([node('z1', 'alpha'), node('a1', 'zulu'), node('m1', 'alpha')], []),
+    ).toEqual({ waves: [['m1', 'z1', 'a1']], cycles: [] });
+  });
+
+  test('an edge pointing at an unknown node id does not hold its dependent back', () => {
+    expect(
+      topologicalSort([node('a'), node('b')], [edge('b', 'ghost'), edge('ghost', 'a')]),
+    ).toEqual({ waves: [['a', 'b']], cycles: [] });
+  });
+
+  test('a cycle is scheduled after every acyclic wave, whatever its own dependencies', () => {
+    const nodes = [node('a'), node('b'), node('c'), node('x'), node('y')];
+    const edges = [edge('b', 'a'), edge('c', 'b'), edge('x', 'y'), edge('y', 'x')];
+    expect(topologicalSort(nodes, edges)).toEqual({
+      waves: [['a'], ['b'], ['c'], ['x', 'y']],
+      cycles: [['x', 'y']],
+    });
+  });
+
+  test('nodes downstream of a cycle land in a later wave than the cycle', () => {
+    const nodes = [node('x'), node('y'), node('z'), node('w')];
+    const edges = [edge('x', 'y'), edge('y', 'x'), edge('z', 'x'), edge('w', 'z')];
+    expect(topologicalSort(nodes, edges)).toEqual({
+      waves: [['x', 'y'], ['z'], ['w']],
+      cycles: [['x', 'y']],
+    });
+  });
+
+  test('a self-loop is reported as a cycle', () => {
+    expect(topologicalSort([node('a'), node('b')], [edge('a', 'a'), edge('b', 'a')])).toEqual({
+      waves: [['a'], ['b']],
+      cycles: [['a']],
+    });
+  });
+
+  test('collectTransitiveDependents terminates on a dependent cycle', () => {
+    const dependents = buildDependentsByDependency([edge('a', 'b'), edge('b', 'a')]);
+    expect(collectTransitiveDependents('a', dependents)).toEqual(new Set(['a', 'b']));
+  });
+});
