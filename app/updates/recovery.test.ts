@@ -1172,6 +1172,62 @@ describe('queued recovery with cross-host upstreams lost to a restart (COMM-219 
     expect(mockGetOperationsByContainerId).not.toHaveBeenCalled();
   });
 
+  test('an unrelated edge elsewhere in the graph does not block an entry', () => {
+    const cache = { id: 'c-cache', name: 'cache', watcher: 'local', agent: 'edge-1' };
+    const other = {
+      id: 'c-other',
+      name: 'other',
+      watcher: 'local',
+      dependsOn: ['edge-1:cache'],
+      dependsOnSource: 'label',
+    };
+    const everything = [db, api, cache, other];
+    mockGetContainers.mockReturnValue(everything);
+    mockListActiveOperations.mockReturnValue([queued('op-api', 'c-api')]);
+    mockGetOperationsByContainerId.mockImplementation((id: string) =>
+      id === 'c-cache' ? [{ id: 'op-cache', status: 'expired', batchId: 'batch-1' }] : [],
+    );
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 0 });
+
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+  });
+
+  test('a dependency cycle does not make an entry its own blocker', () => {
+    const x = {
+      id: 'c-x',
+      name: 'x',
+      watcher: 'local',
+      dependsOn: ['y'],
+      dependsOnSource: 'label',
+    };
+    const y = {
+      id: 'c-y',
+      name: 'y',
+      watcher: 'local',
+      dependsOn: ['x'],
+      dependsOnSource: 'label',
+    };
+    mockGetContainers.mockReturnValue([x, y]);
+    mockGetContainer.mockImplementation((id: string) => [x, y].find((c) => c.id === id));
+    mockListActiveOperations.mockReturnValue([queued('op-x', 'c-x')]);
+    mockGetOperationsByContainerId.mockImplementation((id: string) =>
+      id === 'c-x' ? [{ id: 'op-x-earlier', status: 'failed', batchId: 'batch-1' }] : [],
+    );
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 0 });
+
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+  });
+
+  test('nothing accepted: the dependency graph is not built', () => {
+    mockListActiveOperations.mockReturnValue([queued('op-gone', 'c-gone')]);
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 0, abandoned: 1 });
+
+    expect(mockGetContainers).not.toHaveBeenCalled();
+  });
+
   test('flag off: an expired upstream does not change recovery', () => {
     delete configuration.ddEnvVars[flag];
     mockListActiveOperations.mockReturnValue([queued('op-api', 'c-api')]);
