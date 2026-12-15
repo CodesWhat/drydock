@@ -43,6 +43,36 @@ describe('health status change payload', () => {
   });
 });
 
+describe('declared label-owned write without a stored row', () => {
+  test('an incoming label-owned state is honored, not recaptured from the flat fields', () => {
+    const declaredSources = {
+      displayName: 'watcher',
+      displayIcon: 'unset',
+      dependsOn: 'unset',
+      dependsOnAction: 'unset',
+      notificationTriggerInclude: 'unset',
+      notificationTriggerExclude: 'unset',
+      actionTriggerInclude: 'unset',
+      actionTriggerExclude: 'unset',
+      actionTriggerAuto: 'unset',
+    };
+    const roundTrip = {
+      ...createContainerFixture({ id: 'rt-1', name: 'rt', displayName: 'flat value' }),
+      labelOwned: {
+        v: 1 as const,
+        declared: { displayName: 'From state' },
+        declaredSources,
+        sources: {} as never,
+      },
+    };
+
+    const written = container.updateContainer(roundTrip, { labelOwned: 'declared' });
+
+    expect(written.labelOwned?.declared.displayName).toBe('From state');
+    expect(written.displayName).toBe('From state');
+  });
+});
+
 describe('security state comparison', () => {
   test('a changed number inside the security state is a change', () => {
     const withSummary = (critical: number) => ({

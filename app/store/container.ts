@@ -1538,9 +1538,11 @@ function stashUpdatePolicyUnderKey(
   if (Object.keys(updatePolicyOverrides).length === 0) {
     return;
   }
+  // Stryker disable next-line OptionalChaining: callers hand in the stored, validated document, which is never undefined
   if (isRollbackContainerName(containerRaw?.name)) {
     return;
   }
+  // Stryker disable next-line ConditionalExpression,BlockStatement: unreachable, see the istanbul note below
   /* istanbul ignore next -- unreachable: deleteContainer validates the stored document before
      calling this, and the schema rejects an empty id, watcher or name, so a key always derives. */
   if (cacheKey === undefined) {
@@ -1577,6 +1579,7 @@ function stashUpdatePolicyUnderKey(
   }
   while (updatePolicyRetentionCache.size > UPDATE_POLICY_RETENTION_CACHE_MAX_ENTRIES) {
     const oldestKey = updatePolicyRetentionCache.keys().next().value;
+    // Stryker disable next-line ConditionalExpression,BlockStatement: unreachable, the loop only runs while the cache holds more than its (positive) cap, so a first key exists
     /* istanbul ignore next */
     if (oldestKey === undefined) {
       break;
@@ -1627,6 +1630,7 @@ function isAuthoritativeOverrideLayer(overrides, authoritativeEmptyOverrides = f
  * run it only once the container being inserted has validated.
  */
 function takeRetainedUpdatePolicyEntry(cacheKey: string | undefined, consumed: Array<() => void>) {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: the cache never holds an undefined key, so the lookup below returns undefined for it anyway; the guard only satisfies the Map key type
   if (cacheKey === undefined) {
     return undefined;
   }
@@ -1718,7 +1722,7 @@ function findIdentitySiblings(candidate, matchAnyName = false): IdentitySibling[
 }
 
 function isAgentOwnedContainer(candidate): boolean {
-  return typeof candidate?.agent === 'string' && candidate.agent !== '';
+  return typeof candidate.agent === 'string' && candidate.agent !== '';
 }
 
 /**
@@ -1765,10 +1769,12 @@ function getLivePredecessorUpdatePolicyOverrides(
  */
 function takeIdentityRetainedUpdatePolicyEntry(incoming, consumed: Array<() => void>) {
   const cacheKey = deriveContainerIdentityKey(incoming);
+  // Stryker disable next-line ConditionalExpression: the cache never holds an undefined key, so `get(undefined)` yields the same undefined; the check only satisfies the Map key type
   const entry = cacheKey === undefined ? undefined : updatePolicyRetentionCache.get(cacheKey);
   if (!entry) {
     return undefined;
   }
+  // Stryker disable next-line ConditionalExpression: with no excluded id the comparison needs `incoming.id` to be undefined too, and an id-less container fails validateContainer before any consumed entry is applied, so the outcome is unobservable
   if (entry.excludedContainerId !== undefined && entry.excludedContainerId === incoming.id) {
     return undefined;
   }
@@ -1809,7 +1815,8 @@ function takeUnexpiredRetainedUpdatePolicyOverrides(
   const identityKey = deriveContainerIdentityKey(incoming);
   const idKey = deriveContainerIdRetentionKey(incoming);
   const keys = [...updatePolicyRetentionCache.keys()];
-  const positionOf = (key: string | undefined) => (key === undefined ? -1 : keys.indexOf(key));
+  // An undefined key never has an entry (the take helpers return undefined for it), so its position is never read.
+  const positionOf = (key: string | undefined) => keys.indexOf(key as string);
   const [candidate] = [
     {
       entry: takeIdentityRetainedUpdatePolicyEntry(incoming, consumed),
@@ -1819,6 +1826,7 @@ function takeUnexpiredRetainedUpdatePolicyOverrides(
   ]
     .filter(({ entry }) => entry !== undefined && entry.expiresAt > nowMs)
     .sort((first, second) => second.position - first.position);
+  // Stryker disable next-line OptionalChaining: the filter above only keeps candidates whose entry is defined
   return candidate?.entry?.updatePolicyOverrides;
 }
 
@@ -1922,6 +1930,7 @@ function getLabelOverrideFieldsFor(
   record: Pick<container.Container, 'name' | 'watcher' | 'agent' | 'labels'>,
 ) {
   const scope = labelOverrideStore.deriveLabelOverrideScope(record);
+  // Stryker disable next-line ConditionalExpression: unreachable, see the istanbul note below
   /* istanbul ignore next -- unreachable: every record here has passed validateContainer,
      which requires a non-empty watcher and name, so a scope always derives. */
   return scope === undefined ? undefined : labelOverrideStore.getLabelOverrideFields(scope.key);
@@ -2083,6 +2092,7 @@ export function insertContainer(container, context?: ContainerLifecycleEventCont
     });
     emitContainerAdded(containerAddedEventPayload, ...(context ? [context] : []));
   }
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: pure fast path, removeSupersededPredecessorRows iterates the same map and does nothing when it is empty
   if (supersededPredecessors.size > 0) {
     removeSupersededPredecessorRows(containerToSave.id);
   }
@@ -2165,6 +2175,7 @@ export function updateContainer(
   );
   const containerCurrentSecurityHash = getStoredContainerSecurityStateHash(containerCurrent);
   const containerNextSecurityHash =
+    // Stryker disable next-line ConditionalExpression: without an incoming `security` the merged record carries the stored security, so recomputing gives the stored hash; reusing it only skips the hashing
     !hasSecurity && containerCurrent
       ? containerCurrentSecurityHash
       : storeContainerSecurityStateHash(containerToReturn);
@@ -2185,6 +2196,7 @@ export function updateContainer(
     void emitContainerHealthTransition({
       containerName: containerToReturn.name,
       container: redactContainerRuntimeEnv({ ...containerToReturn }),
+      // Stryker disable next-line OptionalChaining: a health transition needs a stored container to transition from
       previousHealth: containerCurrent?.health,
       health: 'unhealthy',
     });
