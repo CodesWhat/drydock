@@ -253,19 +253,6 @@ function getAuthenticatedUsername(req: AuthRequest): string {
   return getIdentityUsername(req)?.trim() ?? '';
 }
 
-function createLoginFinish(resolve: (established: boolean) => void): LoginFinish {
-  let completed = false;
-  return (established) => {
-    // Stryker disable next-line ConditionalExpression,BlockStatement: resolve is a Promise resolver, which ignores every call after the first, so the guard only saves repeat calls
-    if (completed) {
-      return;
-    }
-    // Stryker disable next-line BooleanLiteral: same, a Promise resolver ignores repeat calls whether or not the flag is set
-    completed = true;
-    resolve(established);
-  };
-}
-
 function handleLoginSuccess(req: AuthRequest, res: Response, finish: LoginFinish): void {
   recordLoginAuditEvent(req, 'success', LOGIN_SUCCESS_AUDIT_MESSAGE);
   getUser(req, res);
@@ -393,7 +380,8 @@ function establishLoginSession(
   options: { revokeOtherSessions: boolean } = { revokeOtherSessions: false },
 ): Promise<boolean> {
   return new Promise((resolve) => {
-    const finish = createLoginFinish(resolve);
+    // The promise resolver is the finish callback: it ignores every call after the first.
+    const finish: LoginFinish = resolve;
     const failLogin: LoginErrorHandler = (errorMessage, errorOptions) =>
       handleLoginError(req, res, finish, errorMessage, errorOptions);
 
