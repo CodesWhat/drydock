@@ -70,19 +70,26 @@ function drainBuffer(): LogEntry[] {
   return readRingBuffer(buffer, start, count, MAX_SIZE);
 }
 
+// Own keys only, so a level named like an Object.prototype member (constructor, toString)
+// ranks as unknown instead of resolving to an inherited function.
+function levelRank(level: string): number {
+  return Object.hasOwn(LEVEL_ORDER, level) ? LEVEL_ORDER[level] : 0;
+}
+
 export function getMinLevel(level?: string): number {
-  // Stryker disable next-line ConditionalExpression,BlockStatement: an undefined or empty level misses LEVEL_ORDER and falls through to the same `?? 0` on the next lines.
+  // Stryker disable next-line ConditionalExpression,BlockStatement: an undefined or empty level is not an own key of LEVEL_ORDER, so levelRank returns the same 0.
   if (!level) {
     return 0;
   }
-  return LEVEL_ORDER[level] ?? 0;
+  return levelRank(level);
 }
 
 export function meetsMinLevel(entry: LogEntry, minLevel: number): boolean {
+  // Stryker disable next-line ConditionalExpression,EqualityOperator,BlockStatement: levelRank never returns below 0, so for a minLevel of 0 the comparison below is true as well.
   if (minLevel <= 0) {
     return true;
   }
-  return (LEVEL_ORDER[entry.level] ?? 0) >= minLevel;
+  return levelRank(entry.level) >= minLevel;
 }
 
 export function matchesComponent(entry: LogEntry, component?: string): boolean {

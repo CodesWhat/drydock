@@ -98,6 +98,26 @@ describe('tail', () => {
   });
 });
 
+describe('level names that collide with Object.prototype members', () => {
+  const colliding = ['constructor', 'toString', 'hasOwnProperty', '__proto__'];
+
+  test.each(colliding)('a requested level of %s is unknown and filters nothing', (level) => {
+    expect(buffer.getMinLevel(level)).toBe(0);
+
+    buffer.addEntry(entry({ level: 'debug', msg: 'debug' }));
+    buffer.addEntry(entry({ level: 'info', msg: 'info' }));
+    expect(buffer.getEntries({ level }).map((e) => e.msg)).toStrictEqual(['debug', 'info']);
+  });
+
+  test.each(colliding)(
+    'an entry logged at level %s passes when no level filter is set',
+    (level) => {
+      expect(buffer.meetsMinLevel(entry({ level }), 0)).toBe(true);
+      expect(buffer.meetsMinLevel(entry({ level }), buffer.getMinLevel('info'))).toBe(false);
+    },
+  );
+});
+
 describe('component listing', () => {
   test('is empty before any entry is added', () => {
     expect(buffer.getComponents()).toStrictEqual([]);
