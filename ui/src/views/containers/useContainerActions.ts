@@ -739,11 +739,20 @@ async function confirmDependencyGroupUpdateState(args: {
     // must match it exactly), so a member hidden by the current filter can't
     // be left out. Name it in the dialog instead of updating it unannounced.
     let hiddenCount = 0;
+    // Only a chain with an edge across hosts needs the host named; with the
+    // feature off the API sends no edges, so labels stay as they were.
+    const spansHosts = preview.edges?.some((edge) => edge.crossHost === true) ?? false;
     const waveList = preview.waves
       .map((wave, index) => {
         const names = wave.containers
           .map((c) => {
-            let label = c.actionKind === 'restart' ? `${c.name} (restart)` : c.name;
+            let label = c.name;
+            if (spansHosts) {
+              label += ` @ ${c.agent ?? args.t('containerComponents.dependencyGraph.controllerHost')}`;
+            }
+            if (c.actionKind === 'restart') {
+              label += ' (restart)';
+            }
             if (args.shownIds && !args.shownIds.has(c.id)) {
               hiddenCount += 1;
               label += ` (${args.t('containerComponents.confirmDialogs.dependencyGroup.hiddenMarker')})`;
@@ -780,6 +789,12 @@ async function confirmDependencyGroupUpdateState(args: {
     }
     if (preview.warnings.unresolved.length > 0) {
       message += args.t('containerComponents.confirmDialogs.dependencyGroup.unresolvedWarning');
+    }
+    const ambiguous = preview.warnings.ambiguous ?? [];
+    if (ambiguous.length > 0) {
+      message += args.t('containerComponents.confirmDialogs.dependencyGroup.ambiguousWarning', {
+        targets: ambiguous.map((entry) => entry.target).join(', '),
+      });
     }
 
     args.confirm.require({

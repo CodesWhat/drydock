@@ -668,6 +668,7 @@
         "waveList": "\n\nUpdate-Reihenfolge:\n{list}",
         "cycleWarning": "\n\nWarnung: Ein Abhängigkeitszyklus wurde erkannt ({cycles}). Container im Zyklus werden möglicherweise in beliebiger Reihenfolge aktualisiert.",
         "unresolvedWarning": "\n\nWarnung: Einige Abhängigkeits-Labels verweisen auf Container, die nicht gefunden werden konnten. Diese werden übersprungen.",
+        "ambiguousWarning": "\n\nWarnung: {targets} passt auf mehr als einen Container, daher wird diese Abhängigkeit übersprungen. Qualifiziere sie mit agent:name, damit sie genau einen Container trifft.",
         "acceptLabel": "Update-Kette",
         "previewFailedTitle": "Vorschau der Abhängigkeitskette nicht möglich",
         "previewFailedDetail": "Die Vorschau der Abhängigkeitskette für {name} konnte nicht geladen werden.",
@@ -909,6 +910,8 @@
       "dependsOnCount": "Hängt von {count} ab",
       "requiredByCount": "Benötigt von {count}",
       "unresolved": "Fehlende Abhängigkeit: {targets}",
+      "ambiguous": "Mehrdeutige Abhängigkeit: {targets}. Qualifiziere sie mit agent:name, damit sie einen Container trifft.",
+      "controllerHost": "Controller",
       "dependentsNote": "{dependents} hängt von {name} ab und wird nicht mit aktualisiert oder neu gestartet. Mit „Abhängigkeitsgruppe aktualisieren“ lässt sich die ganze Kette der Reihe nach aktualisieren. | {dependents} hängen von {name} ab und werden nicht mit aktualisiert oder neu gestartet. Mit „Abhängigkeitsgruppe aktualisieren“ lässt sich die ganze Kette der Reihe nach aktualisieren."
     },
     "selection": {

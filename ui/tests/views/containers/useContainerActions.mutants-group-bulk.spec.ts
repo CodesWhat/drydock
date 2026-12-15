@@ -464,6 +464,87 @@ describe('useContainerActions mutants: dependency group update', () => {
     );
   });
 
+  describe('cross-host chains', () => {
+    const crossHostEdge = {
+      from: 'web-1',
+      to: 'db-1',
+      action: 'update',
+      source: 'label',
+      toAgent: 'agent-2',
+      crossHost: true,
+    };
+
+    it('labels each container with its agent when the chain spans hosts', async () => {
+      const { composable } = await mountDb();
+      mocks.previewUpdateChain.mockResolvedValueOnce({
+        waves: [
+          {
+            index: 0,
+            containers: [{ id: 'db-1', name: 'db', actionKind: 'update', agent: 'agent-2' }],
+          },
+          { index: 1, containers: [{ id: 'web-1', name: 'web', actionKind: 'restart' }] },
+        ],
+        edges: [crossHostEdge],
+        warnings: { cycles: [], unresolved: [], ambiguous: [] },
+      });
+
+      await composable.confirmDependencyGroupUpdate(target);
+
+      expect(lastDialog().message).toBe(
+        tt('containerComponents.confirmDialogs.dependencyGroup.message', {
+          name: 'db',
+          count: 1,
+        }) +
+          tt('containerComponents.confirmDialogs.dependencyGroup.waveList', {
+            list: `1. db @ agent-2\n2. web @ ${tt('containerComponents.dependencyGraph.controllerHost')} (restart)`,
+          }),
+      );
+    });
+
+    it('leaves names unlabelled when no edge crosses hosts', async () => {
+      const { composable } = await mountDb();
+      mocks.previewUpdateChain.mockResolvedValueOnce({
+        waves: [
+          {
+            index: 0,
+            containers: [{ id: 'db-1', name: 'db', actionKind: 'update', agent: 'agent-2' }],
+          },
+        ],
+        edges: [{ ...crossHostEdge, crossHost: false }],
+        warnings: { cycles: [], unresolved: [], ambiguous: [] },
+      });
+
+      await composable.confirmDependencyGroupUpdate(target);
+
+      expect(lastDialog().message).toContain('1. db');
+      expect(lastDialog().message).not.toContain('@');
+    });
+
+    it('warns about ambiguous references and tells the user to qualify them', async () => {
+      const { composable } = await mountDb();
+      mocks.previewUpdateChain.mockResolvedValueOnce({
+        waves: [],
+        warnings: {
+          cycles: [],
+          unresolved: [],
+          ambiguous: [
+            { nodeId: 'web-1', target: 'agent-2:db', candidateIds: ['db-1', 'db-2'] },
+            { nodeId: 'web-1', target: 'agent-2:cache', candidateIds: ['c-1', 'c-2'] },
+          ],
+        },
+      });
+
+      await composable.confirmDependencyGroupUpdate(target);
+
+      expect(lastDialog().message).toBe(
+        tt('containerComponents.confirmDialogs.dependencyGroup.messageSingle', { name: 'db' }) +
+          tt('containerComponents.confirmDialogs.dependencyGroup.ambiguousWarning', {
+            targets: 'agent-2:db, agent-2:cache',
+          }),
+      );
+    });
+  });
+
   it('shows the preview failure with the container name when the error carries no message', async () => {
     const { composable, error } = await mountDb();
     mocks.previewUpdateChain.mockRejectedValueOnce({});

@@ -802,6 +802,19 @@ onScopeDispose(() => {
                     })
                   }}
                 </AppBadge>
+                <AppBadge
+                  v-if="adjacency.ambiguousTargetsByNodeId.has(c.id)"
+                  tone="warning"
+                  size="xs"
+                  class="shrink-0"
+                  data-test="container-ambiguous-badge"
+                >
+                  {{
+                    t('containerComponents.dependencyGraph.ambiguous', {
+                      targets: adjacency.ambiguousTargetsByNodeId.get(c.id)?.join(', '),
+                    })
+                  }}
+                </AppBadge>
               </div>
               <div class="text-2xs mt-0.5 truncate dd-text-muted">{{ c.image }}</div>
           </div>

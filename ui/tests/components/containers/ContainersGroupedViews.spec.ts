@@ -4529,6 +4529,24 @@ describe('ContainersGroupedViews', () => {
       ).toBe(false);
     });
 
+    it('shows an ambiguous-reference badge only on the container that declares it', async () => {
+      setupDependencyView();
+      const graph = useDependencyGraph().graph.value;
+      if (graph) {
+        graph.ambiguous = [{ nodeId: 'c-web', target: 'edge-1:db', candidateIds: ['x', 'y'] }];
+      }
+
+      const wrapper = mountSubject();
+      await nextTick();
+
+      expect(rowByName(wrapper, 'web').get('[data-test="container-ambiguous-badge"]').text()).toBe(
+        'Ambiguous dependency: edge-1:db. Qualify it with agent:name so it matches one container.',
+      );
+      expect(
+        rowByName(wrapper, 'db').find('[data-test="container-ambiguous-badge"]').exists(),
+      ).toBe(false);
+    });
+
     it('routes the group Update All through the dependency chain confirmation', async () => {
       const { spies } = setupDependencyView();
 

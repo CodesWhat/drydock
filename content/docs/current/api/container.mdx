@@ -429,7 +429,23 @@ curl http://drydock:3000/api/v1/containers/dependencies
 }
 ```
 
-Returns 200 with the graph.
+Returns 200 with the graph. Both `unresolved` and `ambiguous` (a reference that matched more than one container) are always present, and `ambiguous` stays empty unless cross-host ordering is on.
+
+With `DD_UPDATE_CROSS_HOST_ORDERING=true` (1.10, experimental), a qualified `<agent>:<name>` reference becomes a real edge and each edge also carries the agent on each end:
+
+```json
+{
+  "from": "c2",
+  "to": "c9",
+  "action": "update",
+  "source": "label",
+  "fromAgent": "agent-1",
+  "toAgent": "agent-2",
+  "crossHost": true
+}
+```
+
+`fromAgent` and `toAgent` are left out for a container on the controller, and `crossHost` is `false` for an edge between two containers on the same host. With the flag off these three fields are not sent.
 
 ## Preview an update chain
 
@@ -445,11 +461,13 @@ curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d
     { "index": 0, "containers": [{ "id": "c1", "name": "db", "actionKind": "update" }] },
     { "index": 1, "containers": [{ "id": "c2", "name": "web", "actionKind": "restart" }] }
   ],
-  "warnings": { "cycles": [], "unresolved": [] }
+  "warnings": { "cycles": [], "unresolved": [], "ambiguous": [] }
 }
 ```
 
 Returns 200 with the wave preview, or 404 if the container is not found.
+
+`warnings.ambiguous` lists each reference that matched more than one container, as `{ nodeId, target, candidateIds }`. Qualify the reference as `agent:name` so it matches one container. With `DD_UPDATE_CROSS_HOST_ORDERING=true` the response also carries `edges` (shaped like the edges above, with `fromAgent`, `toAgent` and `crossHost`) and an `agent` on each wave container that runs on an agent. With the flag off neither is sent.
 
 ## Bulk update a dependency chain
 

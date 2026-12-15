@@ -668,6 +668,7 @@
         "waveList": "\n\nThứ tự cập nhật:\n{list}",
         "cycleWarning": "\n\nCảnh báo: đã phát hiện vòng lặp phụ thuộc ({cycles}). Các container trong vòng lặp này có thể được cập nhật theo thứ tự bất kỳ.",
         "unresolvedWarning": "\n\nCảnh báo: một số nhãn phụ thuộc tham chiếu đến các container không thể tìm thấy. Những container đó sẽ bị bỏ qua.",
+        "ambiguousWarning": "\n\nCảnh báo: {targets} khớp với nhiều hơn một container nên phụ thuộc này sẽ bị bỏ qua. Hãy chỉ định rõ bằng agent:name để nó khớp đúng một container.",
         "acceptLabel": "Cập nhật chuỗi",
         "previewFailedTitle": "Không thể xem trước chuỗi cập nhật",
         "previewFailedDetail": "Không thể tải bản xem trước chuỗi phụ thuộc cho {name}.",
@@ -909,6 +910,8 @@
       "dependsOnCount": "Phụ thuộc vào {count}",
       "requiredByCount": "Được {count} yêu cầu",
       "unresolved": "Thiếu phụ thuộc: {targets}",
+      "ambiguous": "Phụ thuộc không rõ ràng: {targets}. Hãy chỉ định rõ bằng agent:name để nó khớp một container.",
+      "controllerHost": "bộ điều khiển",
       "dependentsNote": "{dependents} phụ thuộc vào {name} và không được cập nhật hoặc khởi động lại cùng với nó. Dùng Cập nhật nhóm phụ thuộc để cập nhật cả chuỗi theo thứ tự. | {dependents} phụ thuộc vào {name} và không được cập nhật hoặc khởi động lại cùng với nó. Dùng Cập nhật nhóm phụ thuộc để cập nhật cả chuỗi theo thứ tự."
     },
     "selection": {
