@@ -2387,6 +2387,24 @@ describe('request-update', () => {
       expect(awaitOperationTerminal).not.toHaveBeenCalled();
     });
 
+    test('a remote entry is waited on when only a transitive dependent was accepted (A -> B not accepted -> C)', async () => {
+      const a = remoteDb('c-a');
+      const b = dependent('c-b', ['edge-1:c-a']);
+      const c = dependent('c-c', ['c-b']);
+
+      const run = runAcceptedContainerUpdates([a, c], {
+        dependencyContext: [a.container, b.container, c.container],
+      });
+      await settle();
+
+      expect(awaitOperationTerminal).toHaveBeenCalledWith('op-c-a', { timeoutMs: 1_800_000 });
+      expect(c.trigger.trigger).not.toHaveBeenCalled();
+
+      await finishRemote('op-c-a', 'succeeded');
+      await expect(run).resolves.toBeUndefined();
+      expect(c.trigger.trigger).toHaveBeenCalledTimes(1);
+    });
+
     test('a remote entry whose dependents were not accepted is not waited on', async () => {
       const db = remoteDb();
       const api = dependent('c-api', ['edge-1:c-db']);

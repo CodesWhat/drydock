@@ -841,7 +841,7 @@ export async function runAcceptedContainerUpdates(
     ? getCrossHostWaitTimeoutMs(updateOperationStore.getUpdateOperationActiveTtlMs())
     : 0;
   const hasAcceptedDependent = (containerId: string): boolean =>
-    (dependentsByDependency.get(containerId) ?? []).some((dependentId) =>
+    [...collectTransitiveDependents(containerId, dependentsByDependency)].some((dependentId) =>
       entryById.has(dependentId),
     );
 
@@ -932,7 +932,9 @@ export async function runAcceptedContainerUpdates(
         await runNextWaveEntry();
       }),
     );
-    await Promise.all(remoteOutcomeWaits);
+    if (remoteOutcomeWaits.length > 0) {
+      await Promise.all(remoteOutcomeWaits);
+    }
 
     const skipsThisWave = [
       ...failedEntriesThisWave.map((entry) => ({ entry, unconfirmed: false })),
