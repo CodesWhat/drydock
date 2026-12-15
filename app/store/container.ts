@@ -3076,12 +3076,9 @@ export function deleteContainer(id, options: DeleteContainerOptions = {}) {
         updateLifecycleCache.delete(lifecycleCacheKey);
         const lifecycleEntry: UpdateLifecycleCacheEntry = {
           updateDetectedAt: containerRaw.updateDetectedAt,
-          firstSeenAt:
-            typeof containerRaw.firstSeenAt === 'string' ? containerRaw.firstSeenAt : undefined,
-          maturityGatePendingSince:
-            typeof containerRaw.maturityGatePendingSince === 'string'
-              ? containerRaw.maturityGatePendingSince
-              : undefined,
+          // The stored document is validated: each of these is an ISO string or absent.
+          firstSeenAt: containerRaw.firstSeenAt,
+          maturityGatePendingSince: containerRaw.maturityGatePendingSince,
           resultSignature: getResultSignature(containerRaw),
           expiresAt: Date.now() + UPDATE_LIFECYCLE_CACHE_TTL_MS,
         };
