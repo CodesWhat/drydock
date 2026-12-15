@@ -40,14 +40,12 @@ function isJwt(token: string): boolean {
   if (token.split('.').length !== 3) {
     return false;
   }
-  // Stryker disable BlockStatement: the only caller uses the result as a condition, where the undefined an empty catch falls through to is falsy like false
   try {
     decodeProtectedHeader(token);
-    return true;
   } catch {
     return false;
   }
-  // Stryker restore BlockStatement
+  return true;
 }
 
 function toStringList(value: unknown): string[] {
