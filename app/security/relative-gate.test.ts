@@ -140,6 +140,18 @@ describe('getFreshRunningScan', () => {
     ).toBe(fresh);
   });
 
+  test('accepts a scan that carries a digest when none is known for the running image', () => {
+    const fresh = runningScan();
+    expect(
+      getFreshRunningScan(fresh, [running({ image: { ...running().image, digest: undefined } })]),
+    ).toBe(fresh);
+  });
+
+  test('rejects every scan when the running image has no tag', () => {
+    const noTag = running({ image: { ...running().image, tag: undefined } });
+    expect(getFreshRunningScan(runningScan(), [noTag])).toBeUndefined();
+  });
+
   test.each([
     ['missing', undefined],
     ['errored', runningScan({ status: 'error' })],
