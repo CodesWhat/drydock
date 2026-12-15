@@ -1939,8 +1939,13 @@ export class EdgeAgentAdapter {
     }
 
     // A cross-host wave may be waiting on an update this agent was running. The
-    // connection is gone, so no terminal event can arrive: fail it now.
-    failInFlightRemoteOperations(this.agentName);
+    // connection is gone, so no terminal event can arrive: fail it now. A late
+    // disconnect from an old adapter must not fail operations running over a
+    // newer session registered under the same name.
+    const current = getAgent(this.agentName);
+    if (!current || current === this.client) {
+      failInFlightRemoteOperations(this.agentName);
+    }
 
     // Bug 3, leg 3: instance-checked removal. manager.removeAgent() matches
     // purely by name string and removes every registry entry with that name —

@@ -5302,6 +5302,23 @@ describe('EdgeAgentAdapter — in-flight cross-host operations (COMM-219 S3)', (
     );
   });
 
+  test('an old adapter disconnecting after a newer one registered leaves the operations alone', async () => {
+    const stale = createAdapter();
+    stale.adapter.activate();
+    const newer = createAdapter();
+    newer.adapter.activate();
+    const untrack = trackInFlightRemoteOperation(stale.client.name, 'op-db');
+    vi.mocked(updateOperationStore.markOperationTerminal).mockClear();
+
+    await stale.adapter.onDisconnect();
+
+    expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+
+    await newer.adapter.onDisconnect();
+    untrack();
+    expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledTimes(1);
+  });
+
   test('a controller shutdown leaves the waited operation alone', async () => {
     const { adapter, client } = createAdapter();
     adapter.activate();
