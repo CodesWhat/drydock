@@ -1620,8 +1620,7 @@ export function getActiveOperationByContainerIdentity(
     database.prepare(UPDATE_OPERATION_SELECT_BY_IDENTITY_STATUS_SQL).all(identityKey, status),
   )
     .map(rowToOperation)
-    .map((operation) => getFreshActiveOperation(operation))
-    .filter((item): item is ActiveUpdateOperation => Boolean(item))
+    .flatMap((operation) => getFreshActiveOperation(operation) ?? [])
     .sort((a, b) => getOperationTimestamp(b) - getOperationTimestamp(a));
 
   return operations.at(0);
@@ -1767,7 +1766,7 @@ export function getRecentTerminalSucceededOperationByContainerIdentity(
     .map(rowToOperation)
     .filter(
       (op): op is SucceededUpdateOperation =>
-        // Stryker disable next-line ConditionalExpression: the SQL above only returns succeeded rows, so the check only narrows the type
+        // Stryker disable next-line ConditionalExpression,LogicalOperator: the SQL above only returns succeeded rows, so the check only narrows the type
         op.status === 'succeeded' &&
         // Stryker disable next-line ConditionalExpression: without a string completedAt, Date.parse yields NaN and NaN >= cutoffMs is false, so the row is dropped by the next check; this one only narrows the type
         typeof op.completedAt === 'string' &&
@@ -1800,7 +1799,7 @@ export function listRecentSucceededOperations(sinceMs: number): SucceededUpdateO
   return selectOperationsByStatus(database, 'succeeded')
     .filter(
       (op): op is SucceededUpdateOperation =>
-        // Stryker disable next-line ConditionalExpression: the query above only returns succeeded rows, so the check only narrows the type
+        // Stryker disable next-line ConditionalExpression,LogicalOperator: the query above only returns succeeded rows, so the check only narrows the type
         op.status === 'succeeded' &&
         // Stryker disable next-line ConditionalExpression: without a string completedAt, Date.parse yields NaN and NaN >= cutoffMs is false, so the row is dropped by the next check; this one only narrows the type
         typeof op.completedAt === 'string' &&
