@@ -1,7 +1,7 @@
 name: Fuzz (Nightly Deep)
 
-# A nightly 100k-run pass over the registry webhook and Compose parser fuzz
-# targets. CI Verify's weekly sweep runs every fuzz file at 10k runs; these are
+# A nightly 100k-run pass over the registry webhook, Compose parser, dependency
+# reference and Argon2 hash parser fuzz targets. CI Verify's weekly sweep runs every fuzz file at 10k runs; these are
 # the input-facing parsers, so they get a deeper run every night. The seed
 # stays unset so each night draws a fresh one, and the summary prints the
 # FUZZ_SEED/FUZZ_NUM_RUNS line to reproduce a failure locally.
@@ -70,6 +70,8 @@ jobs:
           npx vitest run --reporter=verbose \
             api/webhooks/**/*.fuzz.test.ts \
             triggers/providers/dockercompose/*.fuzz.test.ts \
+            dependencies/dependency-graph.fuzz.test.ts \
+            authentications/providers/basic/password-hash.fuzz.test.ts \
             2>&1 | tee ../artifacts/fuzz/fuzz-test.log
         working-directory: app
 
