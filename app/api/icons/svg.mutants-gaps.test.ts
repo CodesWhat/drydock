@@ -10,13 +10,10 @@ function sanitizeRect(attributes: string) {
   ).toString('utf8');
 }
 
-test('a decoded newline inside url() keeps the reference from being read as one', () => {
-  // `.` in the url() pattern stops at a newline, so a reference broken by one has no match to
-  // judge and the value is kept. It stays escaped text in the output, so the browser never sees
-  // a newline inside url(). Pinned as is: the entity has to be decoded to reach this branch.
-  expect(sanitizeRect('fill="url(http:&amp;newline;//evil)"')).toBe(
-    `<svg ${SVG_NS}><rect fill="url(http:&amp;newline;//evil)"/></svg>`,
-  );
+test('a decoded newline inside url() does not hide a remote reference', () => {
+  expect(sanitizeRect('fill="url(http:&amp;newline;//evil)"')).toBe(`<svg ${SVG_NS}><rect/></svg>`);
+  expect(sanitizeRect('fill="url(http:&#10;//evil)"')).toBe(`<svg ${SVG_NS}><rect/></svg>`);
+  expect(sanitizeRect('color="url(http:&#13;&#10;//evil)"')).toBe(`<svg ${SVG_NS}><rect/></svg>`);
 });
 
 test('a decoded newline next to the whitespace around the url is still judged', () => {
@@ -24,11 +21,36 @@ test('a decoded newline next to the whitespace around the url is still judged', 
   expect(sanitizeRect('fill="url(http://evil&amp;newline;)"')).toBe(`<svg ${SVG_NS}><rect/></svg>`);
 });
 
-test('a decoded tab inside the url word keeps the value from being read as a reference', () => {
-  // Same shape as the newline case: the decoded text is u<TAB>rl(, which is no url( to judge. The
-  // value stays escaped text in the output, so the browser does not read it as one either.
-  expect(sanitizeRect('fill="u&amp;tab;rl(http://evil)"')).toBe(
-    `<svg ${SVG_NS}><rect fill="u&amp;tab;rl(http://evil)"/></svg>`,
+test('a decoded tab inside the url word does not hide a remote reference', () => {
+  expect(sanitizeRect('fill="u&amp;tab;rl(http://evil)"')).toBe(`<svg ${SVG_NS}><rect/></svg>`);
+  expect(sanitizeRect('fill="u&#9;rl(http://evil)"')).toBe(`<svg ${SVG_NS}><rect/></svg>`);
+  expect(sanitizeRect('color="u&#9;rl(http://evil)"')).toBe(`<svg ${SVG_NS}><rect/></svg>`);
+});
+
+test('whitespace or control characters splitting url( or sitting inside the reference are judged', () => {
+  expect(sanitizeRect('color="ur&#10;l(http://evil)"')).toBe(`<svg ${SVG_NS}><rect/></svg>`);
+  expect(sanitizeRect('color="url&#1;(http://evil)"')).toBe(`<svg ${SVG_NS}><rect/></svg>`);
+  expect(sanitizeRect('color="url(&#32;&#9;h&#9;ttp://evil)"')).toBe(
+    `<svg ${SVG_NS}><rect/></svg>`,
+  );
+  expect(sanitizeRect('stroke="U&#32;RL(http://evil)"')).toBe(`<svg ${SVG_NS}><rect/></svg>`);
+});
+
+test('a url( only visible after character reference decoding is judged on any attribute', () => {
+  expect(sanitizeRect('color="u&amp;#114;l(http://evil)"')).toBe(`<svg ${SVG_NS}><rect/></svg>`);
+  expect(sanitizeRect('color="u&#114;l(http://evil)"')).toBe(`<svg ${SVG_NS}><rect/></svg>`);
+  expect(sanitizeRect('stop-color="&#117;rl(//evil/x)"')).toBe(`<svg ${SVG_NS}><rect/></svg>`);
+});
+
+test('local url() references survive, including ones padded or split by whitespace', () => {
+  expect(sanitizeRect('fill="url(#grad)"')).toBe(`<svg ${SVG_NS}><rect fill="url(#grad)"/></svg>`);
+  expect(sanitizeRect('color="url(#a)"')).toBe(`<svg ${SVG_NS}><rect color="url(#a)"/></svg>`);
+  expect(sanitizeRect(`fill="url( '#a' )"`)).toBe(
+    `<svg ${SVG_NS}><rect fill="url( &apos;#a&apos; )"/></svg>`,
+  );
+  expect(sanitizeRect('href="#id"')).toBe(`<svg ${SVG_NS}><rect href="#id"/></svg>`);
+  expect(sanitizeRect('color="u&#9;rl(#a)"')).toBe(
+    `<svg ${SVG_NS}><rect color="u&amp;#9;rl(#a)"/></svg>`,
   );
 });
 
