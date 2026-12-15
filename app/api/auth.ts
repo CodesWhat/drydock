@@ -254,6 +254,7 @@ function getAuthenticatedUsername(req: AuthRequest): string {
 }
 
 function createLoginFinish(resolve: (established: boolean) => void): LoginFinish {
+  // Stryker disable BooleanLiteral,ConditionalExpression,BlockStatement: resolve is a Promise resolver, which ignores every call after the first, so the guard only saves repeat calls
   let completed = false;
   return (established) => {
     if (completed) {
@@ -262,6 +263,7 @@ function createLoginFinish(resolve: (established: boolean) => void): LoginFinish
     completed = true;
     resolve(established);
   };
+  // Stryker restore BooleanLiteral,ConditionalExpression,BlockStatement
 }
 
 function handleLoginSuccess(req: AuthRequest, res: Response, finish: LoginFinish): void {
@@ -461,6 +463,7 @@ function logout(req: AuthRequest, res: Response): void {
     return;
   }
 
+  // Stryker disable next-line OptionalChaining: clearSessionPrincipal above throws when there is no session, so req.session is always set by here
   if (typeof req.session?.regenerate !== 'function') {
     failLogout('Unable to regenerate session during logout (session unavailable)');
     return;
