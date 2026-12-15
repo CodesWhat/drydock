@@ -1479,6 +1479,17 @@ export function isRelativeSecurityGateEnabled(): boolean {
   return value === true;
 }
 
+/**
+ * The severities DD_SECURITY_BLOCK_SEVERITY blocks on. Read on its own, like
+ * isRelativeSecurityGateEnabled, so per-container callers skip the full validation.
+ */
+export function getSecurityBlockSeverities(): SecuritySeverity[] {
+  const block = get('dd.security.block', ddEnvVars) as { severity?: unknown };
+  return parseSecuritySeverityList(
+    typeof block.severity === 'string' ? block.severity : DEFAULT_SECURITY_BLOCK_SEVERITY,
+  );
+}
+
 export function getSecurityConfiguration() {
   const configurationFromEnv = get('dd.security', ddEnvVars);
   const configurationSchema = joi.object().keys({

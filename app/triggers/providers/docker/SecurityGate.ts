@@ -10,7 +10,7 @@ import {
   type CosignTrustMaterial,
   resolveCosignPolicy as resolveCosignPolicyDefault,
 } from '../../../security/cosign-policy.js';
-import { applyRelativeVerdict } from '../../../security/relative-gate.js';
+import { applyRelativeVerdict, getFreshRunningScan } from '../../../security/relative-gate.js';
 import type {
   ContainerSecuritySbom,
   ContainerSecurityScan,
@@ -672,20 +672,10 @@ class SecurityGate {
 
     const currentContainer = this.stateStore.getContainer(container.id) || container;
     const currentScan = currentContainer.security?.scan || container.security?.scan;
-    const currentImage =
-      this.getCurrentImageReference(currentContainer) || this.getCurrentImageReference(container);
-    const currentDigest = currentContainer.image?.digest?.value || container.image?.digest?.value;
-    if (
-      !currentScan ||
-      currentScan.status === 'error' ||
-      !currentImage ||
-      currentScan.image !== currentImage ||
-      (currentDigest !== undefined && currentScan.imageDigest !== currentDigest)
-    ) {
-      return applyRelativeVerdict(scanResult, undefined);
-    }
-
-    return applyRelativeVerdict(scanResult, currentScan);
+    return applyRelativeVerdict(
+      scanResult,
+      getFreshRunningScan(currentScan, [currentContainer, container]),
+    );
   }
 
   maybeEmitHighSeverityAlert(

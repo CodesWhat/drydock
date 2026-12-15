@@ -19,6 +19,7 @@ const SECURITY_KEYS = [
   'DD_SECURITY_GRYPE_ARGS',
   'DD_SECURITY_SYFT_ARGS',
   'DD_SECURITY_GATE_RELATIVE',
+  'DD_SECURITY_BLOCK_SEVERITY',
 ] as const;
 
 afterEach(() => {
@@ -46,6 +47,16 @@ describe('scanner provider and execution backend configuration', () => {
 
     configuration.ddEnvVars.DD_SECURITY_GATE_RELATIVE = 'not-a-boolean';
     expect(configuration.isRelativeSecurityGateEnabled()).toBe(false);
+  });
+
+  test('getSecurityBlockSeverities reads DD_SECURITY_BLOCK_SEVERITY on its own', () => {
+    expect(configuration.getSecurityBlockSeverities()).toStrictEqual(['CRITICAL', 'HIGH']);
+
+    configuration.ddEnvVars.DD_SECURITY_BLOCK_SEVERITY = 'critical, medium';
+    expect(configuration.getSecurityBlockSeverities()).toStrictEqual(['CRITICAL', 'MEDIUM']);
+
+    configuration.ddEnvVars.DD_SECURITY_BLOCK_SEVERITY = 'NONE';
+    expect(configuration.getSecurityBlockSeverities()).toStrictEqual([]);
   });
 
   test('defaults the backend to auto with the pinned ghcr worker images', () => {

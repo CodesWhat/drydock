@@ -65,6 +65,19 @@ export function updateScanMatchesCandidate(container: Container, updateScan: Con
   );
 }
 
+/**
+ * Like updateScanMatchesCandidate, but only a known candidate digest counts: a tag can move to
+ * another image after the scan, so a tag-only match never clears a security hold.
+ */
+export function updateScanMatchesCandidateDigest(container: Container, updateScan: ContainerScan) {
+  const candidateDigest = container.result?.digest;
+  return Boolean(
+    candidateDigest &&
+      (updateScan.imageDigest === candidateDigest ||
+        updateScan.image.endsWith(`@${candidateDigest}`)),
+  );
+}
+
 export interface FastLaneCandidateDigests {
   /** Digest of the platform manifest the candidate scan and the install are bound to. */
   digest: string;

@@ -1217,6 +1217,50 @@ describe('api/container/security', () => {
         );
       });
 
+      test('never compares against the pre-scan snapshot when the image was replaced mid-scan', async () => {
+        const scannedId = ['sha256', '2'.repeat(64)].join(':');
+        const replacedId = ['sha256', '1'.repeat(64)].join(':');
+        const baseline = createContainer();
+        const container = createContainer({
+          image: { ...baseline.image, id: scannedId },
+          security: { scan: blockedScan(CURRENT_IMAGE) },
+        });
+        const harness = createHarness({
+          container,
+          securityConfiguration: relativeConfiguration(true),
+        });
+        harness.storeContainer.getContainerRaw.mockReturnValue({
+          ...container,
+          image: { ...container.image, id: replacedId },
+        } as never);
+        harness.deps.scanImageForVulnerabilities
+          .mockResolvedValueOnce(blockedScan(CURRENT_IMAGE))
+          .mockResolvedValueOnce(blockedScan(UPDATE_IMAGE));
+
+        await callScanContainer(harness.handlers);
+
+        const stored = harness.storeContainer.updateContainer.mock.calls[0][0];
+        expect(stored.security.updateScan).toMatchObject({
+          status: 'blocked',
+          relativeGate: { decision: 'blocked', reason: 'current-scan-unavailable' },
+        });
+      });
+
+      test('blocks with current-scan-unavailable when the run produced no usable running scan', async () => {
+        const harness = createHarness({ securityConfiguration: relativeConfiguration(true) });
+        harness.deps.scanImageForVulnerabilities
+          .mockResolvedValueOnce(createScanResult({ image: CURRENT_IMAGE, status: 'error' }))
+          .mockResolvedValueOnce(blockedScan(UPDATE_IMAGE));
+
+        await callScanContainer(harness.handlers);
+
+        const stored = harness.storeContainer.updateContainer.mock.calls[0][0];
+        expect(stored.security.updateScan.relativeGate).toStrictEqual({
+          decision: 'blocked',
+          reason: 'current-scan-unavailable',
+        });
+      });
+
       test.each([
         ['the relative gate is off', false],
         ['the gate config is absent', undefined],

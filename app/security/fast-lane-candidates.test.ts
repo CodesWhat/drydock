@@ -207,16 +207,26 @@ describe('fast lane candidate scanning', () => {
 
     describe('relative gate verdict', () => {
       const BLOCKING = { critical: 1, high: 1, medium: 0, low: 0, unknown: 0 };
+      // The running scan names the image reference the container runs, as the gate requires.
       const blockedRunning = {
         ...runningScan,
+        image: 'repo/app:1.0.0',
         blockSeverities: ['CRITICAL', 'HIGH'],
         summary: BLOCKING,
       };
+      const runningImage = (digest: string) => ({
+        registry: { url: 'repo' },
+        name: 'app',
+        tag: { value: '1.0.0' },
+        digest: { watch: false, value: digest },
+      });
+      const withRunning = (scan: unknown, overrides: Record<string, unknown> = {}) =>
+        candidate({ image: runningImage(RUN), security: { scan }, ...overrides });
 
       beforeEach(() => {
         ddEnvVars.DD_SECURITY_GATE_RELATIVE = 'true';
-        mocks.getContainersRaw.mockReturnValue([candidate({ security: { scan: blockedRunning } })]);
-        mocks.getContainerRaw.mockReturnValue(candidate({ security: { scan: blockedRunning } }));
+        mocks.getContainersRaw.mockReturnValue([withRunning(blockedRunning)]);
+        mocks.getContainerRaw.mockReturnValue(withRunning(blockedRunning));
       });
 
       afterEach(() => {
@@ -260,12 +270,42 @@ describe('fast lane candidate scanning', () => {
         expect(stored.relativeGate).toBeUndefined();
       });
 
-      test('stores the scan untouched when the record has no running scan', async () => {
+      test.each([
+        ['has no running scan', () => candidate({ security: undefined })],
+        [
+          'runs a different digest than the running scan describes',
+          () => withRunning(blockedRunning, { image: runningImage(OTHER) }),
+        ],
+        [
+          'runs a different image than the running scan describes',
+          () => withRunning({ ...blockedRunning, image: 'repo/app:0.9.0' }),
+        ],
+        [
+          'holds an errored running scan',
+          () => withRunning({ ...blockedRunning, status: 'error' }),
+        ],
+      ])('is current-scan-unavailable when the record %s', async (_label, record) => {
         mocks.scanImageForVulnerabilities.mockResolvedValue(blockedCandidate(BLOCKING));
-        mocks.getContainerRaw.mockReturnValue(candidate({ security: undefined }));
+        mocks.getContainerRaw.mockReturnValue(record());
         expect(await scanFastLaneCandidates(options())).toBe(1);
         const stored = mocks.updateContainer.mock.calls[0][0].security.updateScan;
-        expect(stored.relativeGate).toBeUndefined();
+        expect(stored.status).toBe('blocked');
+        expect(stored.relativeGate).toStrictEqual({
+          decision: 'blocked',
+          reason: 'current-scan-unavailable',
+        });
+      });
+
+      test('judges against the persisted record, not the earlier snapshot', async () => {
+        mocks.scanImageForVulnerabilities.mockResolvedValue(blockedCandidate(BLOCKING));
+        mocks.getContainersRaw.mockReturnValue([withRunning(blockedRunning)]);
+        mocks.getContainerRaw.mockReturnValue(
+          withRunning(blockedRunning, { image: runningImage(OTHER) }),
+        );
+        expect(await scanFastLaneCandidates(options())).toBe(1);
+        expect(mocks.updateContainer.mock.calls[0][0].security.updateScan.relativeGate.reason).toBe(
+          'current-scan-unavailable',
+        );
       });
     });
 

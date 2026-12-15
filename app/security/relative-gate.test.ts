@@ -1,4 +1,8 @@
-import { applyRelativeVerdict, isNoWorseThanCurrent } from './relative-gate.js';
+import {
+  applyRelativeVerdict,
+  getFreshRunningScan,
+  isNoWorseThanCurrent,
+} from './relative-gate.js';
 
 const ZERO = { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 };
 
@@ -102,5 +106,62 @@ describe('applyRelativeVerdict', () => {
       decision: 'blocked',
       reason: 'current-scan-unavailable',
     });
+  });
+});
+
+describe('getFreshRunningScan', () => {
+  const DIGEST = `sha256:${'a'.repeat(64)}`;
+  const running = (overrides: Record<string, unknown> = {}) => ({
+    image: {
+      registry: { url: 'https://registry-1.docker.io/v2' },
+      name: 'library/nginx',
+      tag: { value: '1.0.0' },
+      digest: { value: DIGEST },
+    },
+    ...overrides,
+  });
+  const runningScan = (overrides: Record<string, unknown> = {}) =>
+    scan({
+      status: 'passed',
+      image: 'registry-1.docker.io/library/nginx:1.0.0',
+      imageDigest: DIGEST,
+      ...overrides,
+    });
+
+  test('returns a scan of the current image and digest', () => {
+    const fresh = runningScan();
+    expect(getFreshRunningScan(fresh, [running()])).toBe(fresh);
+  });
+
+  test('accepts a scan when no digest is known for the running image', () => {
+    const fresh = runningScan({ imageDigest: undefined });
+    expect(
+      getFreshRunningScan(fresh, [running({ image: { ...running().image, digest: {} } })]),
+    ).toBe(fresh);
+  });
+
+  test.each([
+    ['missing', undefined],
+    ['errored', runningScan({ status: 'error' })],
+    ['of another image', runningScan({ image: 'registry-1.docker.io/library/nginx:0.9.0' })],
+    ['of another digest', runningScan({ imageDigest: `sha256:${'b'.repeat(64)}` })],
+    ['without a digest when one is known', runningScan({ imageDigest: undefined })],
+  ])('rejects a scan that is %s', (_label, candidate) => {
+    expect(getFreshRunningScan(candidate, [running()])).toBeUndefined();
+  });
+
+  test('rejects every scan when the running image has no reference', () => {
+    expect(getFreshRunningScan(runningScan(), [{}, { image: { name: 'nginx' } }])).toBeUndefined();
+  });
+
+  test('takes the image reference and digest from the first container that has one', () => {
+    const fresh = runningScan();
+    expect(getFreshRunningScan(fresh, [{}, running()])).toBe(fresh);
+    expect(
+      getFreshRunningScan(fresh, [
+        running({ image: { ...running().image, digest: { value: `sha256:${'c'.repeat(64)}` } } }),
+        running(),
+      ]),
+    ).toBeUndefined();
   });
 });

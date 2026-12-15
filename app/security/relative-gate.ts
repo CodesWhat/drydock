@@ -1,4 +1,5 @@
 import type { SecuritySeverity } from '../configuration/index.js';
+import { buildImageReference } from '../registries/image-reference.js';
 import type { ContainerSecurityScan, ContainerVulnerabilitySummary } from './scan.js';
 
 /**
@@ -67,4 +68,46 @@ export function applyRelativeVerdict(
       currentSummary: currentScan.summary,
     },
   };
+}
+
+interface RunningImageSource {
+  image?: {
+    registry?: { url?: string };
+    name?: string;
+    tag?: { value?: string };
+    digest?: { value?: string };
+  };
+}
+
+function runningImageReference(container: RunningImageSource): string | undefined {
+  const image = container.image;
+  if (!image?.registry?.url || !image.name || !image.tag?.value) {
+    return undefined;
+  }
+  return buildImageReference(image.registry.url, image.name, image.tag.value);
+}
+
+/**
+ * The running image's scan, only when it still describes the running image: it must have
+ * completed, name the current image reference, and carry the current digest when one is known.
+ * Otherwise undefined, so the relative verdict comes out `current-scan-unavailable`. The
+ * containers are tried in order for the image reference and the digest (the persisted record
+ * first, then the caller's snapshot).
+ */
+export function getFreshRunningScan(
+  scan: ContainerSecurityScan | undefined,
+  containers: readonly RunningImageSource[],
+): ContainerSecurityScan | undefined {
+  const currentImage = containers.map(runningImageReference).find((ref) => ref !== undefined);
+  const currentDigest = containers.map((container) => container.image?.digest?.value).find(Boolean);
+  if (
+    !scan ||
+    scan.status === 'error' ||
+    !currentImage ||
+    scan.image !== currentImage ||
+    (currentDigest !== undefined && scan.imageDigest !== currentDigest)
+  ) {
+    return undefined;
+  }
+  return scan;
 }

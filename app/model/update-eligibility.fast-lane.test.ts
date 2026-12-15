@@ -214,11 +214,27 @@ describe('security fast lane eligibility', () => {
       const result = computeUpdateEligibility(
         makeContainer({
           securityFastLane: undefined,
-          security: security({ status: 'passed', relativeGate: { decision: 'passed' } }),
+          result: { tag: '1.0.1', digest: 'sha256:cand' },
+          security: security({
+            status: 'passed',
+            imageDigest: 'sha256:cand',
+            relativeGate: { decision: 'passed' },
+          }),
         }),
         context(),
       );
       expect(result.eligible).toBe(true);
+    });
+
+    test('a relative pass bound only to the candidate tag no longer lifts it', () => {
+      const result = computeUpdateEligibility(
+        makeContainer({
+          securityFastLane: undefined,
+          security: security({ status: 'passed', relativeGate: { decision: 'passed' } }),
+        }),
+        context(),
+      );
+      expect(reasons(result)).toStrictEqual(['security-scan-blocked']);
     });
   });
 });

@@ -15,7 +15,7 @@ import {
   isSecurityFastLaneEnabled,
   needsFastLaneCandidateScan,
 } from './fast-lane.js';
-import { applyRelativeVerdict } from './relative-gate.js';
+import { applyRelativeVerdict, getFreshRunningScan } from './relative-gate.js';
 import { getTrivyDatabaseStatus } from './runtime.js';
 import { type ContainerSecurityScan, scanImageWithDedup } from './scan.js';
 
@@ -136,11 +136,9 @@ function storeCandidateScan(container: Container, scanResult: ContainerSecurityS
   }
   // Judge the candidate against this container's own running scan: replicas sharing one
   // candidate scan can run images with different findings.
-  const runningScan = current.security?.scan;
-  const updateScan =
-    isRelativeSecurityGateEnabled() && runningScan
-      ? applyRelativeVerdict(scanResult, runningScan)
-      : scanResult;
+  const updateScan = isRelativeSecurityGateEnabled()
+    ? applyRelativeVerdict(scanResult, getFreshRunningScan(current.security?.scan, [current]))
+    : scanResult;
   storeContainer.updateContainer({
     ...current,
     security: { ...(current.security || {}), updateScan },
