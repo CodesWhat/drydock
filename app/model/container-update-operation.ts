@@ -254,6 +254,7 @@ function isSucceededContainerUpdateOperationPhase(
   value: unknown,
 ): value is SucceededContainerUpdateOperationPhase {
   return (
+    // Stryker disable next-line ConditionalExpression: `includes` is false for any non-string, so the typeof guard only narrows the type.
     typeof value === 'string' &&
     (SUCCEEDED_CONTAINER_UPDATE_OPERATION_PHASES as readonly string[]).includes(value)
   );
@@ -263,6 +264,7 @@ function isRolledBackContainerUpdateOperationPhase(
   value: unknown,
 ): value is RolledBackContainerUpdateOperationPhase {
   return (
+    // Stryker disable next-line ConditionalExpression: `includes` is false for any non-string, so the typeof guard only narrows the type.
     typeof value === 'string' &&
     (ROLLED_BACK_CONTAINER_UPDATE_OPERATION_PHASES as readonly string[]).includes(value)
   );
