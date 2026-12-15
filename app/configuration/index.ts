@@ -565,6 +565,28 @@ export function getCrossHostOrderingEnabled(): boolean {
 }
 
 /**
+ * `DD_UPDATE_CROSS_HOST_WAIT_TIMEOUT` (ms): how long a wave waits for a remote
+ * upstream update to reach a terminal status before its dependents are skipped
+ * as `upstream-unconfirmed`. Defaults to `defaultMs` (the active-operation TTL,
+ * passed in because the store owns that value). An unset value uses the
+ * default silently; an invalid one warns and uses the default.
+ */
+export function getCrossHostWaitTimeoutMs(defaultMs: number): number {
+  const raw = ddEnvVars.DD_UPDATE_CROSS_HOST_WAIT_TIMEOUT?.trim();
+  if (!raw) {
+    return defaultMs;
+  }
+  const parsed = toPositiveInteger(raw, 0);
+  if (parsed === 0) {
+    logWarn(
+      `Invalid DD_UPDATE_CROSS_HOST_WAIT_TIMEOUT "${raw}": expected a positive integer in milliseconds. Falling back to ${defaultMs}.`,
+    );
+    return defaultMs;
+  }
+  return parsed;
+}
+
+/**
  * Return the path configured via DD_PORTWING_AUTHORIZED_KEYS, or undefined if unset.
  * When set, drydock loads this authorized_keys file at startup to pre-populate
  * the agent-key registry without requiring one-by-one REST API registration.

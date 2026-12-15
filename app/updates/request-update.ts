@@ -5,7 +5,7 @@ import {
   isTriggerCompatibleWithContainer,
   NO_DOCKER_TRIGGER_FOUND_ERROR,
 } from '../api/docker-trigger.js';
-import { getCrossHostOrderingEnabled } from '../configuration/index.js';
+import { getCrossHostOrderingEnabled, getCrossHostWaitTimeoutMs } from '../configuration/index.js';
 import {
   buildDependencyGraph,
   buildDependentsByDependency,
@@ -55,6 +55,7 @@ import {
   classifyDuplicateOpTerminalStatus,
   isDuplicateStyleError,
 } from './duplicate-op-classification.js';
+import { awaitOperationTerminal } from './operation-terminal-wait.js';
 import { hasUpdateConcurrencyCap } from './update-locks.js';
 
 interface UpdateQueueBatchMetadata {
@@ -730,10 +731,26 @@ export async function enqueueContainerUpdates(
   };
 }
 
-interface SkipDependencyInfo {
-  reason: 'upstream-failed';
-  blockingContainerId: string;
-  blockingOperationId: string;
+type SkipDependencyInfo =
+  | {
+      reason: 'upstream-failed';
+      blockingContainerId: string;
+      blockingOperationId: string;
+    }
+  | {
+      reason: 'upstream-unconfirmed';
+      blockingContainerId: string;
+      blockingOperationId: string;
+      timeoutMs: number;
+    };
+
+function describeSkipDependency(skipInfo: SkipDependencyInfo): string {
+  const upstream = `upstream dependency ${sanitizeLogParam(skipInfo.blockingContainerId)}`;
+  const operation = `operation ${sanitizeLogParam(skipInfo.blockingOperationId)}`;
+  if (skipInfo.reason === 'upstream-unconfirmed') {
+    return `Skipped: ${upstream} did not report an outcome within ${skipInfo.timeoutMs}ms (${operation})`;
+  }
+  return `Skipped: ${upstream} failed (${operation})`;
 }
 
 function markEntrySkippedDependency(
@@ -746,7 +763,7 @@ function markEntrySkippedDependency(
     skippedDependencyReason: skipInfo.reason,
     blockingContainerId: skipInfo.blockingContainerId,
     blockingOperationId: skipInfo.blockingOperationId,
-    lastError: `Skipped: upstream dependency ${sanitizeLogParam(skipInfo.blockingContainerId)} failed (operation ${sanitizeLogParam(skipInfo.blockingOperationId)})`,
+    lastError: describeSkipDependency(skipInfo),
   });
 }
 
@@ -813,10 +830,21 @@ export async function runAcceptedContainerUpdates(
   let firstError: unknown;
   const toSkip = new Map<string, SkipDependencyInfo>();
 
-  // TODO(COMM-219 S2): with DD_UPDATE_CROSS_HOST_ORDERING on, an edge can now
-  // point at a container on another agent, but a remote entry still counts as
-  // done when its dispatch returns (the agent's 202). The next wave must wait
-  // for the remote operation to go terminal before it starts.
+  // With DD_UPDATE_CROSS_HOST_ORDERING on, a remote entry's dispatch only
+  // returns the agent's 202 (acceptance), so an agent-hosted entry that has a
+  // dependent waits for its operation row to go terminal before the next wave
+  // starts. A non-succeeded outcome skips its dependents; no outcome by the
+  // deadline skips them as upstream-unconfirmed. Agent-disconnect handling and
+  // reconnect resync are COMM-219 S3; until then the deadline bounds a lost event.
+  const crossHostOrdering = getCrossHostOrderingEnabled();
+  const crossHostWaitTimeoutMs = crossHostOrdering
+    ? getCrossHostWaitTimeoutMs(updateOperationStore.getUpdateOperationActiveTtlMs())
+    : 0;
+  const hasAcceptedDependent = (containerId: string): boolean =>
+    (dependentsByDependency.get(containerId) ?? []).some((dependentId) =>
+      entryById.has(dependentId),
+    );
+
   for (const wave of waves) {
     const waveEntries: AcceptedContainerUpdateRequest[] = [];
     for (const id of wave) {
@@ -839,7 +867,23 @@ export async function runAcceptedContainerUpdates(
     }
 
     const failedEntriesThisWave: AcceptedContainerUpdateRequest[] = [];
+    const unconfirmedEntriesThisWave: AcceptedContainerUpdateRequest[] = [];
+    const remoteOutcomeWaits: Promise<void>[] = [];
     let nextIndex = 0;
+
+    async function awaitRemoteOutcome(entry: AcceptedContainerUpdateRequest): Promise<void> {
+      const outcome = await awaitOperationTerminal(entry.operationId, {
+        timeoutMs: crossHostWaitTimeoutMs,
+      });
+      if (!('operation' in outcome)) {
+        log.warn(
+          `Remote update ${sanitizeLogParam(entry.operationId)} for ${sanitizeLogParam(entry.container.id)} reported no terminal outcome within ${crossHostWaitTimeoutMs}ms; skipping its dependents`,
+        );
+        unconfirmedEntriesThisWave.push(entry);
+      } else if (outcome.operation.status !== 'succeeded') {
+        failedEntriesThisWave.push(entry);
+      }
+    }
 
     async function runNextWaveEntry(): Promise<void> {
       while (nextIndex < waveEntries.length) {
@@ -864,6 +908,15 @@ export async function runAcceptedContainerUpdates(
             });
           } else {
             await entry.trigger.trigger(entry.container, { operationId: entry.operationId });
+            if (
+              crossHostOrdering &&
+              entry.container.agent &&
+              hasAcceptedDependent(entry.container.id)
+            ) {
+              // Don't hold a worker slot while the agent works; the wave as a
+              // whole still waits below.
+              remoteOutcomeWaits.push(awaitRemoteOutcome(entry));
+            }
           }
         } catch (error: unknown) {
           markAcceptedQueuedOperationFailed(entry.operationId, error);
@@ -879,19 +932,29 @@ export async function runAcceptedContainerUpdates(
         await runNextWaveEntry();
       }),
     );
+    await Promise.all(remoteOutcomeWaits);
 
-    for (const failedEntry of failedEntriesThisWave) {
+    const skipsThisWave = [
+      ...failedEntriesThisWave.map((entry) => ({ entry, unconfirmed: false })),
+      ...unconfirmedEntriesThisWave.map((entry) => ({ entry, unconfirmed: true })),
+    ];
+    for (const { entry: blockingEntry, unconfirmed } of skipsThisWave) {
       const descendants = collectTransitiveDependents(
-        failedEntry.container.id,
+        blockingEntry.container.id,
         dependentsByDependency,
       );
       for (const descendantId of descendants) {
         if (!toSkip.has(descendantId)) {
-          toSkip.set(descendantId, {
-            reason: 'upstream-failed',
-            blockingContainerId: failedEntry.container.id,
-            blockingOperationId: failedEntry.operationId,
-          });
+          const blocking = {
+            blockingContainerId: blockingEntry.container.id,
+            blockingOperationId: blockingEntry.operationId,
+          };
+          toSkip.set(
+            descendantId,
+            unconfirmed
+              ? { reason: 'upstream-unconfirmed', timeoutMs: crossHostWaitTimeoutMs, ...blocking }
+              : { reason: 'upstream-failed', ...blocking },
+          );
         }
       }
     }

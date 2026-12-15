@@ -1337,6 +1337,27 @@ describe('Update Operation Store', () => {
     }
   });
 
+  test('getUpdateOperationActiveTtlMs returns the 30 minute default and honors DD_UPDATE_OPERATION_ACTIVE_TTL_MS', async () => {
+    vi.resetModules();
+    const previousActiveTtlMs = process.env.DD_UPDATE_OPERATION_ACTIVE_TTL_MS;
+    try {
+      delete process.env.DD_UPDATE_OPERATION_ACTIVE_TTL_MS;
+      const defaults = await import('./update-operation.js');
+      expect(defaults.getUpdateOperationActiveTtlMs()).toBe(30 * 60 * 1000);
+
+      vi.resetModules();
+      process.env.DD_UPDATE_OPERATION_ACTIVE_TTL_MS = '60000';
+      const overridden = await import('./update-operation.js');
+      expect(overridden.getUpdateOperationActiveTtlMs()).toBe(60000);
+    } finally {
+      if (previousActiveTtlMs === undefined) {
+        delete process.env.DD_UPDATE_OPERATION_ACTIVE_TTL_MS;
+      } else {
+        process.env.DD_UPDATE_OPERATION_ACTIVE_TTL_MS = previousActiveTtlMs;
+      }
+    }
+  });
+
   test('getInProgressOperationByContainerId should match replacement container IDs stored in newContainerId', () => {
     const operation = insertOp(updateOperation, {
       containerName: 'web',
