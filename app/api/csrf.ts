@@ -15,15 +15,18 @@ const CSRF_REVERSE_PROXY_MESSAGE =
   'See https://getdrydock.com/docs/faq#csrf-validation-failed-403-behind-a-reverse-proxy';
 
 function parseOrigin(value: unknown): string | undefined {
+  // Stryker disable next-line ConditionalExpression,MethodExpression,StringLiteral: a blank value makes new URL throw, which the catch below turns into the same undefined
   if (typeof value !== 'string' || value.trim() === '') {
     return undefined;
   }
 
+  // Stryker disable BlockStatement: an empty catch also falls out of the function returning undefined
   try {
     return new URL(value).origin;
   } catch {
     return undefined;
   }
+  // Stryker restore BlockStatement
 }
 
 function getFirstForwardedValue(value: unknown): string | undefined {
@@ -65,6 +68,7 @@ function getExpectedOrigin(req: Request): string | undefined {
   const host =
     (trustProxyEnabled ? getFirstForwardedValue(req.get('x-forwarded-host')) : undefined) ??
     req.get('host');
+  // Stryker disable next-line ConditionalExpression,MethodExpression,StringLiteral: a blank host makes the origin URL invalid, so parseOrigin returns undefined just the same
   if (typeof host !== 'string' || host.trim() === '') {
     return undefined;
   }
@@ -82,6 +86,7 @@ function getRequestOrigin(req: Request): string | undefined {
 }
 
 function isUnsafeMethod(method: unknown): boolean {
+  // Stryker disable next-line StringLiteral: an empty method and any other non-safe string are both unsafe
   return !SAFE_METHODS.has(String(method || '').toUpperCase());
 }
 
@@ -148,6 +153,7 @@ export function requireSameOriginForMutations(
   const expectedOrigin = getExpectedOrigin(req);
   const requestOrigin = getRequestOrigin(req);
 
+  // Stryker disable next-line LogicalOperator: requestOrigin !== expectedOrigin already rejects whenever exactly one origin is missing, and `&&` still rejects when both are
   if (!expectedOrigin || !requestOrigin || requestOrigin !== expectedOrigin) {
     recordAuthzDenial(req as PrincipalCarrier, { scope: CSRF_DENIAL_SCOPE });
     sendErrorResponse(
