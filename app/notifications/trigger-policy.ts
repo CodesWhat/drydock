@@ -1,6 +1,7 @@
 import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
 
 export function isNotificationTriggerType(type: string | undefined): boolean {
+  // Stryker disable next-line MethodExpression: `getTriggerCategoryForType` lowercases its input again, so the case applied here is invisible.
   const typeNormalized = `${type || ''}`.trim().toLowerCase();
   if (!typeNormalized) {
     return false;
@@ -27,6 +28,7 @@ export function doesNotificationTriggerReferenceMatchId(
   const triggerReferenceNormalized = `${triggerReference || ''}`.trim().toLowerCase();
   const triggerIdNormalized = `${triggerId || ''}`.trim().toLowerCase();
 
+  // Stryker disable next-line LogicalOperator: with only one side empty, no comparison below can match (an empty id yields an empty trigger name, an empty reference never equals a non-empty id part).
   if (!triggerReferenceNormalized || !triggerIdNormalized) {
     return false;
   }
@@ -44,6 +46,7 @@ export function doesNotificationTriggerReferenceMatchId(
     return true;
   }
 
+  // Stryker disable next-line EqualityOperator: an id with exactly two parts has `provider.name` equal to the id itself, which the exact comparison above already matched.
   if (triggerIdParts.length >= 2) {
     const provider = triggerIdParts.at(-2);
     const providerAndName = `${provider}.${triggerName}`;
@@ -91,7 +94,9 @@ export function normalizeNotificationTriggerIds(
     new Set(
       triggerIds
         .filter((triggerId) => typeof triggerId === 'string')
+        // Stryker disable MethodExpression: `resolveNotificationTriggerIds` trims its reference again, so trimming here first changes nothing.
         .map((triggerId) => triggerId.trim())
+        // Stryker restore MethodExpression
         .flatMap((triggerId) => resolveNotificationTriggerIds(triggerId, allowedTriggerIds)),
     ),
   ).sort();
