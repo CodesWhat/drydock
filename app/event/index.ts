@@ -85,6 +85,7 @@ const DEFAULT_HANDLER_TIMEOUT_MS = 30_000;
 let handlerTimeoutMs = parseHandlerTimeoutMs(process.env.DD_EVENT_HANDLER_TIMEOUT_MS);
 
 export function parseHandlerTimeoutMs(raw: string | undefined): number {
+  // Stryker disable next-line ConditionalExpression,MethodExpression,StringLiteral,BlockStatement: an undefined or blank raw value converts to NaN or 0 on the next line and is rejected by the `!Number.isFinite(parsed) || parsed <= 0` check, which returns the same default.
   if (typeof raw !== 'string' || raw.trim() === '') {
     return DEFAULT_HANDLER_TIMEOUT_MS;
   }
@@ -558,9 +559,11 @@ function compareOrderedHandlers<TPayload>(
   if (handlerA.order !== handlerB.order) {
     return handlerA.order - handlerB.order;
   }
+  // Stryker disable next-line ConditionalExpression: for equal ids localeCompare returns 0 instead of falling through to the sequence tie-break, and Array.prototype.sort is stable over a list that emitOrderedHandlers builds in registration order from the Map, so the order is the same.
   if (handlerA.id !== handlerB.id) {
     return handlerA.id.localeCompare(handlerB.id);
   }
+  // Stryker disable next-line ArithmeticOperator: the input list is already in registration (sequence) order and V8's stable sort compares (later, earlier), so a constant positive result for equal order and id leaves that order untouched, the same as the real difference.
   return handlerA.sequence - handlerB.sequence;
 }
 

@@ -12,6 +12,7 @@ function formatDate(date: Date): string {
 
 export function formatLogDisplayTimestamp(timestamp: number | string | undefined | null): string {
   if (typeof timestamp === 'number') {
+    // Stryker disable next-line ConditionalExpression,BlockStatement: a non-finite number makes `new Date(timestamp)` invalid, and the `Number.isNaN(date.getTime())` check below returns the same '-'.
     if (!Number.isFinite(timestamp)) {
       return '-';
     }

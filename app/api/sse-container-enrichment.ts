@@ -36,6 +36,7 @@ export function buildEligibilityContext(container: Container): UpdateEligibility
       // Scoped by identity so cross-agent same-named ops don't pollute enrichment (issue #411).
       const byIdentity = byId ? undefined : getActiveOperationByContainerIdentity(c.identityKey);
       const matched = byId ?? byIdentity;
+      // Stryker disable next-line ConditionalExpression: a truthy non-object has no string id, so the `!id` return below gives undefined for it too.
       if (!matched || typeof matched !== 'object') return undefined;
       const m = matched as unknown as Record<string, unknown>;
       const id = typeof m.id === 'string' ? m.id : undefined;
@@ -53,6 +54,7 @@ export function buildEligibilityContext(container: Container): UpdateEligibility
 export function enrichContainerLifecyclePayloadWithEligibility(
   payload: ContainerLifecycleEventPayload,
 ): ContainerLifecycleEventPayload {
+  // Stryker disable next-line ConditionalExpression: a truthy non-object payload has no string id, so the `typeof payload.id` operand returns the payload unchanged anyway.
   if (!payload || typeof payload !== 'object' || typeof payload.id !== 'string') {
     return payload;
   }
