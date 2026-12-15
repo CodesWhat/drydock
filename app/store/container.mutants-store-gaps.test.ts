@@ -73,6 +73,18 @@ describe('declared label-owned write without a stored row', () => {
   });
 });
 
+describe('redactStoredRegistryUrls on an image without a registry', () => {
+  test('skips a row whose image matched the filter but carries no registry', () => {
+    container.insertContainer(createContainerFixture({ id: 'noreg', name: 'noreg' }));
+    db.prepare('UPDATE containers SET image = ? WHERE id = ?').run(
+      JSON.stringify({ name: 'user@host/app', tag: { value: '1' } }),
+      'noreg',
+    );
+
+    expect(container.redactStoredRegistryUrls()).toEqual({ containers: 0 });
+  });
+});
+
 describe('security state comparison', () => {
   test('a changed number inside the security state is a change', () => {
     const withSummary = (critical: number) => ({

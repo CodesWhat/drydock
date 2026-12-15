@@ -2397,6 +2397,7 @@ function getCachedOrComputedContainersByQuery(query: Record<string, unknown> = {
   // accept keeps matching identically instead of drifting from a
   // hand-written SQL equivalent.
   let containerList = rowsToContainersReusingUnchanged(db.prepare(CONTAINER_SELECT_ALL_SQL).all());
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: `every` over no entries is true, so the filter keeps every container; the guard only skips building a copy
   if (exactMatchEntries.length > 0) {
     containerList = containerList.filter((containerItem) =>
       exactMatchEntries.every(
@@ -2486,8 +2487,9 @@ function projectContainerForStats(c: container.Container): ContainerStatProjecti
     security: {
       scan: {
         summary: {
-          critical: Number(c.security?.scan?.summary?.critical ?? 0),
-          high: Number(c.security?.scan?.summary?.high ?? 0),
+          // The schema requires `summary` on every scan.
+          critical: Number(c.security?.scan?.summary.critical ?? 0),
+          high: Number(c.security?.scan?.summary.high ?? 0),
         },
       },
     },
@@ -2586,15 +2588,15 @@ export function redactStoredRegistryUrls(): { containers: number } {
   let containers = 0;
   for (const row of rows) {
     const image = fromStoredJson<{ registry?: { url?: unknown } }>(row.image as string);
-    const url = image?.registry?.url;
-    if (image?.registry === undefined || typeof url !== 'string') {
+    const url = image.registry?.url;
+    if (typeof url !== 'string') {
       continue;
     }
     const stripped = stripUrlCredentials(url);
     if (stripped === url) {
       continue;
     }
-    image.registry.url = stripped;
+    (image.registry as { url?: unknown }).url = stripped;
     update.run(toStoredJson(image), row.id);
     containers += 1;
   }
@@ -2658,6 +2660,7 @@ export function clearMaturityGatePendingSince(id: string): boolean {
   }
   const containerBefore = rowToContainer(row);
   db.prepare('UPDATE containers SET maturity_gate_pending_since = NULL WHERE id = ?').run(id);
+  // Stryker disable next-line ObjectLiteral: the cache check passes when either the before or the after record matches, and every query the after record matches that the before record does not (one on an absent marker) matches an empty object as well
   const containerAfter = { ...containerBefore, maturityGatePendingSince: undefined };
   invalidateContainersCacheForMutation(containerBefore, containerAfter);
   return true;
@@ -2740,6 +2743,7 @@ export function reconcileGroupPolicySnapshots(): number {
   let reconciled = 0;
   for (const row of readGroupPolicyStateRows()) {
     const hasPolicy =
+      // Stryker disable next-line ConditionalExpression: the policy map has no null key, so the lookup is undefined for a null group anyway; the guard only satisfies the string parameter type
       row.group !== null && groupPolicyStore.getGroupPolicyForGroup(row.group) !== undefined;
     if (!hasPolicy && !hasGroupPolicyLayer(row.layer)) {
       continue;
@@ -2773,6 +2777,7 @@ function refreshLabelOverrideScope(
     .all(scope.watcher, scope.agent);
   for (const row of rows) {
     const current = rowToContainer(row);
+    // Stryker disable next-line OptionalChaining: `current` is a stored, validated record with a watcher and name, so a scope always derives
     if (labelOverrideStore.deriveLabelOverrideScope(current)?.key !== scope.key) {
       continue;
     }
@@ -2959,6 +2964,7 @@ function shouldStashUpdatePolicyForReplacement(
   // Nothing to retain means nothing to stash; skip the sibling lookups below, which read
   // every row of the record's watcher on its agent.
   if (Object.keys(getUpdatePolicyOverrides(containerRaw)).length === 0) {
+    // Stryker disable next-line BooleanLiteral: stashUpdatePolicyUnderKey returns early on empty overrides, so `true` stashes nothing either; the early return only saves the sibling lookups
     return false;
   }
   if (options.replacementExpected === true) {
@@ -3057,12 +3063,12 @@ export function deleteContainer(id, options: DeleteContainerOptions = {}) {
     }
     if (
       options.replacementExpected === true &&
-      !(typeof containerRaw?.agent === 'string' && containerRaw.agent !== '') &&
-      !isRollbackContainerName(containerRaw?.name) &&
-      typeof containerRaw?.updateDetectedAt === 'string' &&
-      containerRaw.updateDetectedAt.length > 0
+      !isAgentOwnedContainer(containerRaw) &&
+      !isRollbackContainerName(containerRaw.name) &&
+      typeof containerRaw.updateDetectedAt === 'string'
     ) {
       const lifecycleCacheKey = deriveContainerIdentityKey(containerRaw);
+      // Stryker disable next-line ConditionalExpression: unreachable, see the istanbul note below
       /* istanbul ignore else -- unreachable: containerRaw is the just-deleted stored
          document, so watcher and name are already schema-validated non-empty strings
          and a key always derives. */
@@ -3071,12 +3077,9 @@ export function deleteContainer(id, options: DeleteContainerOptions = {}) {
         const lifecycleEntry: UpdateLifecycleCacheEntry = {
           updateDetectedAt: containerRaw.updateDetectedAt,
           firstSeenAt:
-            typeof containerRaw.firstSeenAt === 'string' && containerRaw.firstSeenAt.length > 0
-              ? containerRaw.firstSeenAt
-              : undefined,
+            typeof containerRaw.firstSeenAt === 'string' ? containerRaw.firstSeenAt : undefined,
           maturityGatePendingSince:
-            typeof containerRaw.maturityGatePendingSince === 'string' &&
-            containerRaw.maturityGatePendingSince.length > 0
+            typeof containerRaw.maturityGatePendingSince === 'string'
               ? containerRaw.maturityGatePendingSince
               : undefined,
           resultSignature: getResultSignature(containerRaw),
@@ -3099,6 +3102,7 @@ export function deleteContainer(id, options: DeleteContainerOptions = {}) {
         }
         while (updateLifecycleCache.size > UPDATE_LIFECYCLE_CACHE_MAX_ENTRIES) {
           const oldestLifecycleKey = updateLifecycleCache.keys().next().value;
+          // Stryker disable next-line ConditionalExpression,BlockStatement: unreachable, the loop only runs while the cache holds more than its (positive) cap, so a first key exists
           /* istanbul ignore next */
           if (oldestLifecycleKey === undefined) {
             break;
