@@ -165,7 +165,10 @@ function containsUnsafeProtocol(value: string) {
   const decodedValue = Array.from(decodeXmlCharacterReferences(value))
     .filter((character) => {
       const codePoint = character.codePointAt(0);
-      return codePoint !== undefined && codePoint > 0x20;
+      return (
+        // Stryker disable next-line ConditionalExpression: Array.from yields non-empty strings, so codePointAt(0) is always a number
+        codePoint !== undefined && codePoint > 0x20
+      );
     })
     .join('')
     .toLowerCase();
@@ -187,6 +190,7 @@ function containsOnlyLocalUrlReferences(value: string) {
   const decodedValue = decodeXmlCharacterReferences(value);
   const urlReferences = decodedValue.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/giu);
   for (const urlReference of urlReferences) {
+    // Stryker disable next-line OptionalChaining: group 2 is (.*?), which always takes part in the match
     if (!urlReference[2]?.trim().startsWith('#')) {
       return false;
     }
@@ -213,7 +217,12 @@ function isSafeSvgAttributeValue(attributeName: string, attributeValue: unknown)
 }
 
 function sanitizeSvgAttributes(attributes: unknown) {
-  if (!attributes || typeof attributes !== 'object' || Array.isArray(attributes)) {
+  if (
+    !attributes ||
+    // Stryker disable next-line ConditionalExpression: a primitive has no @_ keys, so the loop below drops everything and returns undefined anyway
+    typeof attributes !== 'object' ||
+    Array.isArray(attributes)
+  ) {
     return undefined;
   }
 
@@ -240,6 +249,7 @@ function sanitizeSvgAttributes(attributes: unknown) {
     sanitizedAttributes[`${SVG_ATTRIBUTE_PREFIX}${outputAttributeName}`] = attributeValue;
   }
 
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: the builder writes the same markup for an empty attribute map as for none
   return Object.keys(sanitizedAttributes).length > 0 ? sanitizedAttributes : undefined;
 }
 
@@ -250,7 +260,12 @@ function getSvgNodeElementName(node: SvgNode) {
 function sanitizeSvgNode(node: unknown, parentElementName?: string): SvgNode | null {
   // c8 ignore next 3: parser always emits plain objects in the nodes array; defensive guard
   /* c8 ignore next 3 */
-  if (!node || typeof node !== 'object' || Array.isArray(node)) {
+  if (
+    !node ||
+    // Stryker disable next-line ConditionalExpression: a primitive has no allowed element key, so it ends in null below anyway
+    typeof node !== 'object' ||
+    Array.isArray(node)
+  ) {
     return null;
   }
 
@@ -289,6 +304,7 @@ function sanitizeSvgNode(node: unknown, parentElementName?: string): SvgNode | n
     [outputElementName]: children,
   };
   const sanitizedAttributes = sanitizeSvgAttributes(svgNode[SVG_ATTRIBUTES_KEY]);
+  // Stryker disable next-line ConditionalExpression: the builder writes the same markup for an empty or missing attribute map
   if (sanitizedAttributes) {
     sanitizedNode[SVG_ATTRIBUTES_KEY] = sanitizedAttributes;
   }
@@ -310,6 +326,7 @@ function sanitizeSvgPayload(payload: Buffer) {
     throw new Error('Invalid icon payload: svg doctype is not supported');
   }
 
+  // Stryker disable next-line ObjectLiteral: false is the validator's default, so the option object only states it
   const validationResult = XMLValidator.validate(svgText, { allowBooleanAttributes: false });
   if (validationResult !== true) {
     throw new Error('Invalid icon payload: expected valid svg xml');
