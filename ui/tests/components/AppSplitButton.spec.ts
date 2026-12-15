@@ -3,6 +3,10 @@ import { defineComponent } from 'vue';
 import AppSplitButton from '@/components/AppSplitButton.vue';
 
 describe('AppSplitButton', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it.each([
     ['muted', 'dd-border-strong', 'dd-bg-button', 'dd-bg-elevated'],
     ['warning', 'dd-border-warning', 'dd-bg-warning-muted', 'brightness-125'],
@@ -91,6 +95,11 @@ describe('AppSplitButton', () => {
   );
 
   it('isolates each native click and activation keys without cancelling defaults or arrow navigation', () => {
+    // Vue drops a bubbling event for a listener whose attach time is not strictly
+    // earlier than the event's Date.now() stamp. Mounting and dispatching in the
+    // same millisecond tripped that guard, so give every Date.now() call a new tick.
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 2));
     const rowClick = vi.fn();
     const rowKeydown = vi.fn();
     const primaryClick = vi.fn();
