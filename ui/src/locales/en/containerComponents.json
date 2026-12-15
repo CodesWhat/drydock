@@ -699,6 +699,7 @@
       "scanTriggered": "Scan triggered: {name}",
       "scanFailedTitle": "Scan failed: {name}",
       "scanFailedDetail": "Scan failed for {name}",
+      "scanBusy": "Another scan or SBOM generation is still running. Try again in a moment.",
       "actionFailedDetail": "Action failed for {name}",
       "updateFailedTitle": "Update failed: {name}",
       "deleted": "Deleted: {name}",

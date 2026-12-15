@@ -572,6 +572,10 @@ async function scanContainer(containerId: string, signal?: AbortSignal) {
     credentials: 'include',
     ...(signal ? { signal } : {}),
   });
+  if (response.status === 429) {
+    // The slot was still busy after the server's bounded wait. Say so plainly rather than as an HTTP failure.
+    throw new ApiError(i18n.global.t('containerComponents.actionToasts.scanBusy'), 429);
+  }
   if (!response.ok) {
     let details = '';
     try {

@@ -699,6 +699,7 @@
       "scanTriggered": "Scan iniciado: {name}",
       "scanFailedTitle": "Scan falhou: {name}",
       "scanFailedDetail": "Falha no scan de {name}",
+      "scanBusy": "Outro scan ou a geração de um SBOM ainda está em andamento. Tente novamente em instantes.",
       "actionFailedDetail": "Falha na ação de {name}",
       "updateFailedTitle": "Atualização falhou: {name}",
       "deleted": "Excluído: {name}",

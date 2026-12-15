@@ -699,6 +699,7 @@
       "scanTriggered": "Scan gestart: {name}",
       "scanFailedTitle": "Scan mislukt: {name}",
       "scanFailedDetail": "Scan mislukt voor {name}",
+      "scanBusy": "Een andere scan of SBOM-generatie is nog bezig. Probeer het zo meteen opnieuw.",
       "actionFailedDetail": "Actie mislukt voor {name}",
       "updateFailedTitle": "Update mislukt: {name}",
       "deleted": "Verwijderd: {name}",

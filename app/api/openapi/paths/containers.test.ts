@@ -483,7 +483,9 @@ describe('containerPaths', () => {
           409: errorResponse(
             'Scan skipped (code image-not-pinned): the running image is not pinned by digest',
           ),
-          429: errorResponse('Too many concurrent scans'),
+          429: errorResponse(
+            'Another scan or SBOM generation held the on-demand slot for the whole wait (up to 2 minutes). The request queues for the slot first.',
+          ),
           500: errorResponse('Security scan failed'),
         },
       },

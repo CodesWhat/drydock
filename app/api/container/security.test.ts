@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -10,7 +11,11 @@ import {
   isContainerScanning,
 } from '../../security/scan-state.js';
 import { createMockResponse } from '../../test/helpers.js';
-import { createDefaultCosignPolicyResolver, createSecurityHandlers } from './security.js';
+import {
+  createDefaultCosignPolicyResolver,
+  createSecurityHandlers,
+  ON_DEMAND_SLOT_WAIT_TIMEOUT_MS,
+} from './security.js';
 
 vi.mock('../../configuration/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../configuration/index.js')>();
@@ -176,8 +181,19 @@ function apiKeyPrincipal(scopes: string[]) {
   return { kind: 'api-key', keyId: 'k1', scopes };
 }
 
+/** A mock response that can emit 'close' like a real socket-backed response. */
+function createClientResponse() {
+  const emitter = new EventEmitter();
+  return Object.assign(createMockResponse(), {
+    once: emitter.once.bind(emitter),
+    off: emitter.off.bind(emitter),
+    emit: emitter.emit.bind(emitter),
+    listenerCount: emitter.listenerCount.bind(emitter),
+  });
+}
+
 async function callScanContainer(handlers: ReturnType<typeof createSecurityHandlers>) {
-  const res = createMockResponse();
+  const res = createClientResponse();
   await handlers.scanContainer({ params: { id: 'c1' } } as any, res as any);
   return res;
 }
@@ -199,7 +215,7 @@ async function callGetContainerSbom(
     principal?: unknown;
   } = {},
 ) {
-  const res = createMockResponse();
+  const res = createClientResponse();
   await handlers.getContainerSbom(
     {
       params: { id: options.id ?? 'c1' },
@@ -494,24 +510,85 @@ describe('api/container/security', () => {
                 releaseFirst = () => resolve(createSbomResult(CURRENT_IMAGE));
               }),
           )
+          .mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE))
           .mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE));
 
         const first = callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
         await vi.waitFor(() => expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1));
-        const second = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        const second = callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        await Promise.resolve();
+        await Promise.resolve();
 
-        expect(second.status).toHaveBeenCalledWith(429);
-        expect(second.json).toHaveBeenCalledWith({
-          error: 'Too many concurrent security scans in progress',
-          code: 'rate-limited',
-        });
+        // The second request queues behind the first instead of failing.
         expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1);
 
         releaseFirst?.();
         expect((await first).status).toHaveBeenCalledWith(200);
+        expect((await second).status).toHaveBeenCalledWith(200);
+        expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(2);
 
         const third = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
         expect(third.status).toHaveBeenCalledWith(200);
+      });
+
+      test('a queued SBOM request whose client disconnects never runs and the next waiter gets the slot', async () => {
+        const harness = createHarness({ container: createContainer({ security: undefined }) });
+        let releaseFirst: (() => void) | undefined;
+        harness.deps.generateImageSbom
+          .mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                releaseFirst = () => resolve(createSbomResult(CURRENT_IMAGE));
+              }),
+          )
+          .mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE));
+
+        const first = callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        await vi.waitFor(() => expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1));
+
+        const dropped = createClientResponse();
+        const droppedDone = harness.handlers.getContainerSbom(
+          { params: { id: 'c1' }, query: { format: 'spdx-json' } } as any,
+          dropped as any,
+        );
+        const third = callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(dropped.listenerCount('close')).toBe(1);
+
+        dropped.emit('close');
+        await droppedDone;
+        expect(dropped.listenerCount('close')).toBe(0);
+        expect(dropped.status).not.toHaveBeenCalled();
+
+        releaseFirst?.();
+        expect((await first).status).toHaveBeenCalledWith(200);
+        expect((await third).status).toHaveBeenCalledWith(200);
+        expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(2);
+      });
+
+      test('returns 429 once a queued SBOM request waits past the slot timeout', async () => {
+        vi.useFakeTimers();
+        try {
+          const harness = createHarness({ container: createContainer({ security: undefined }) });
+          harness.deps.generateImageSbom.mockImplementationOnce(() => new Promise(() => {}));
+
+          void callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+          await vi.advanceTimersByTimeAsync(0);
+          const second = callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+          await vi.advanceTimersByTimeAsync(ON_DEMAND_SLOT_WAIT_TIMEOUT_MS);
+          const res = await second;
+
+          expect(res.status).toHaveBeenCalledWith(429);
+          expect(res.listenerCount('close')).toBe(0);
+          expect(res.json).toHaveBeenCalledWith({
+            error: 'Another scan or SBOM generation is still running. Try again in a moment.',
+            code: 'rate-limited',
+          });
+          expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1);
+        } finally {
+          vi.useRealTimers();
+        }
       });
 
       test('a failed generation releases the budget', async () => {
@@ -1122,7 +1199,7 @@ describe('api/container/security', () => {
       expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
 
-    test('returns 429 when another on-demand scan is already running', async () => {
+    test('queues a scan behind another running on-demand scan instead of rejecting it', async () => {
       const harness = createHarness({
         container: createContainer({
           updateAvailable: false,
@@ -1142,26 +1219,98 @@ describe('api/container/security', () => {
               releaseFirstScan = () => resolve(firstScanResult);
             }),
         )
+        .mockResolvedValueOnce(thirdScanResult)
         .mockResolvedValueOnce(thirdScanResult);
 
       const firstResponsePromise = callScanContainer(harness.handlers);
-      const secondResponse = await callScanContainer(harness.handlers);
+      const secondResponsePromise = callScanContainer(harness.handlers);
+      await Promise.resolve();
+      await Promise.resolve();
 
-      expect(secondResponse.status).toHaveBeenCalledWith(429);
-      expect(secondResponse.json).toHaveBeenCalledWith({
-        error: 'Too many concurrent security scans in progress',
-        code: 'rate-limited',
-      });
+      // The second scan queues behind the first instead of failing.
       expect(harness.deps.broadcastScanStarted).toHaveBeenCalledTimes(1);
       expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
 
       releaseFirstScan?.();
       const firstResponse = await firstResponsePromise;
       expect(firstResponse.status).toHaveBeenCalledWith(200);
+      const secondResponse = await secondResponsePromise;
+      expect(secondResponse.status).toHaveBeenCalledWith(200);
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(2);
 
       const thirdResponse = await callScanContainer(harness.handlers);
       expect(thirdResponse.status).toHaveBeenCalledWith(200);
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(3);
+    });
+
+    test('a queued scan whose client disconnects never runs and the next waiter gets the slot', async () => {
+      const harness = createHarness({
+        container: createContainer({ updateAvailable: false, result: undefined }),
+      });
+      let releaseFirstScan: (() => void) | undefined;
+      harness.deps.scanImageForVulnerabilities
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              releaseFirstScan = () => resolve(createScanResult());
+            }),
+        )
+        .mockResolvedValueOnce(createScanResult());
+
+      const first = callScanContainer(harness.handlers);
+      await vi.waitFor(() =>
+        expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1),
+      );
+
+      const dropped = createClientResponse();
+      const droppedDone = harness.handlers.scanContainer(
+        { params: { id: 'c1' } } as any,
+        dropped as any,
+      );
+      const third = callScanContainer(harness.handlers);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(dropped.listenerCount('close')).toBe(1);
+
+      dropped.emit('close');
+      await droppedDone;
+      expect(dropped.listenerCount('close')).toBe(0);
+      expect(dropped.status).not.toHaveBeenCalled();
+
+      releaseFirstScan?.();
+      expect((await first).status).toHaveBeenCalledWith(200);
+      expect((await third).status).toHaveBeenCalledWith(200);
       expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(2);
+      expect(harness.deps.broadcastScanStarted).toHaveBeenCalledTimes(2);
+    });
+
+    test('returns 429 once a queued scan waits past the slot timeout', async () => {
+      vi.useFakeTimers();
+      try {
+        const harness = createHarness({
+          container: createContainer({ updateAvailable: false, result: undefined }),
+        });
+        harness.deps.scanImageForVulnerabilities.mockImplementationOnce(
+          () => new Promise(() => {}),
+        );
+
+        void callScanContainer(harness.handlers);
+        await vi.advanceTimersByTimeAsync(0);
+        const second = callScanContainer(harness.handlers);
+        await vi.advanceTimersByTimeAsync(ON_DEMAND_SLOT_WAIT_TIMEOUT_MS);
+        const res = await second;
+
+        expect(res.status).toHaveBeenCalledWith(429);
+        expect(res.listenerCount('close')).toBe(0);
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Another scan or SBOM generation is still running. Try again in a moment.',
+          code: 'rate-limited',
+        });
+        expect(harness.deps.broadcastScanStarted).toHaveBeenCalledTimes(1);
+        expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     test('runs only current-image scan and clears stale update fields when no update is available', async () => {

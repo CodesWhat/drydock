@@ -699,6 +699,7 @@
       "scanTriggered": "Scan ausgelöst: {name}",
       "scanFailedTitle": "Scan fehlgeschlagen: {name}",
       "scanFailedDetail": "Scan für {name} fehlgeschlagen",
+      "scanBusy": "Ein anderer Scan oder eine SBOM-Erstellung läuft noch. Versuche es gleich noch einmal.",
       "actionFailedDetail": "Aktion für {name} fehlgeschlagen",
       "updateFailedTitle": "Update fehlgeschlagen: {name}",
       "deleted": "Gelöscht: {name}",

@@ -69,6 +69,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Pressing Scan while the container's SBOM was still generating (opening the security view starts one) failed with `HTTP 429 Too many concurrent security scans in progress` (discussion #1555). The on-demand scan and SBOM routes share one slot, and a second request used to be turned away at once. It now waits in line for up to 2 minutes and runs when the slot frees, so the cap stays at one. Only a wait that runs out returns 429, with the message "Another scan or SBOM generation is still running. Try again in a moment.", and the UI shows that text instead of the raw HTTP error.
+
 - The security panel shows auto-rollback as on when `DD_ROLLBACK_AUTO` enables it globally. It only read the container's `dd.rollback.*` labels, so a container with no label showed it as off while the monitor still rolled it back. The panel's window and interval now follow `DD_ROLLBACK_WINDOW` and `DD_ROLLBACK_INTERVAL` the same way. The API returns the resolved values as `effectiveRollback` (`auto`, `window`, `interval`).
 - When startup recovery found the original container untouched and still running, the `update-failed` message for a health gate failure said restoring the previous version failed. Nothing needed restoring, so it now carries no rollback note.
 

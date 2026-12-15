@@ -699,6 +699,7 @@
       "scanTriggered": "스캔 트리거됨: {name}",
       "scanFailedTitle": "스캔 실패: {name}",
       "scanFailedDetail": "{name} 스캔 실패",
+      "scanBusy": "다른 스캔 또는 SBOM 생성이 아직 진행 중입니다. 잠시 후 다시 시도하세요.",
       "actionFailedDetail": "{name} 작업 실패",
       "updateFailedTitle": "업데이트 실패: {name}",
       "deleted": "삭제됨: {name}",

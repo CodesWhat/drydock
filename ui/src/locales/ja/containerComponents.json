@@ -699,6 +699,7 @@
       "scanTriggered": "スキャンを開始しました：{name}",
       "scanFailedTitle": "スキャンに失敗しました：{name}",
       "scanFailedDetail": "{name} のスキャンに失敗しました",
+      "scanBusy": "別のスキャンまたは SBOM の生成がまだ実行中です。しばらくしてからもう一度お試しください。",
       "actionFailedDetail": "{name} のアクションに失敗しました",
       "updateFailedTitle": "更新に失敗しました：{name}",
       "deleted": "削除しました：{name}",

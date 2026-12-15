@@ -699,6 +699,7 @@
       "scanTriggered": "已触发扫描：{name}",
       "scanFailedTitle": "扫描失败：{name}",
       "scanFailedDetail": "扫描 {name} 失败",
+      "scanBusy": "另一个扫描或 SBOM 生成仍在运行。请稍后再试。",
       "actionFailedDetail": "{name} 操作失败",
       "updateFailedTitle": "更新失败：{name}",
       "deleted": "已删除：{name}",

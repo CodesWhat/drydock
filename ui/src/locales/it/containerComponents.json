@@ -699,6 +699,7 @@
       "scanTriggered": "Scansione avviata: {name}",
       "scanFailedTitle": "Scansione non riuscita: {name}",
       "scanFailedDetail": "Scansione non riuscita per {name}",
+      "scanBusy": "Un'altra scansione o la generazione di un SBOM è ancora in corso. Riprova tra un momento.",
       "actionFailedDetail": "Azione non riuscita per {name}",
       "updateFailedTitle": "Aggiornamento non riuscito: {name}",
       "deleted": "Eliminato: {name}",

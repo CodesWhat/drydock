@@ -699,6 +699,7 @@
       "scanTriggered": "Escaneo iniciado: {name}",
       "scanFailedTitle": "Escaneo fallido: {name}",
       "scanFailedDetail": "El escaneo falló para {name}",
+      "scanBusy": "Otro escaneo o la generación de un SBOM sigue en curso. Inténtalo de nuevo en un momento.",
       "actionFailedDetail": "La acción falló para {name}",
       "updateFailedTitle": "Actualización fallida: {name}",
       "deleted": "Eliminado: {name}",

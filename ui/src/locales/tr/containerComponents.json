@@ -699,6 +699,7 @@
       "scanTriggered": "Tarama tetiklendi: {name}",
       "scanFailedTitle": "Tarama başarısız oldu: {name}",
       "scanFailedDetail": "{name} için tarama başarısız oldu",
+      "scanBusy": "Başka bir tarama veya SBOM oluşturma hâlâ çalışıyor. Birazdan tekrar deneyin.",
       "actionFailedDetail": "{name} için eylem başarısız oldu",
       "updateFailedTitle": "Güncelleme başarısız oldu: {name}",
       "deleted": "Silindi: {name}",
