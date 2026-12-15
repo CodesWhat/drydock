@@ -104,8 +104,9 @@ function resolveActiveOperationPhase(args: {
     return args.phase;
   }
   if (
-    args.previousPhase !== undefined &&
-    isActiveContainerUpdateOperationPhaseForStatus(args.status, args.previousPhase)
+    isActiveContainerUpdateOperationPhaseForStatus(args.status, args.previousPhase) &&
+    // Stryker disable next-line ConditionalExpression: the phase guard above already rejects undefined, so this check only narrows the type
+    args.previousPhase !== undefined
   ) {
     return args.previousPhase;
   }
@@ -207,11 +208,14 @@ export function applyUpdateOperationSseToHold(
     }
     const resolved = args.resolvePreviousOperation?.(container);
     const previousOperation =
-      resolved && (parsed.operationId === undefined || resolved.id === parsed.operationId)
+      resolved &&
+      // Stryker disable next-line ConditionalExpression: nextOperation is only used when operationId is truthy, so the undefined case never reaches the hold
+      (parsed.operationId === undefined || resolved.id === parsed.operationId)
         ? resolved
         : undefined;
     const nextOperation: ContainerUpdateOperation = {
       ...(previousOperation ?? {}),
+      // Stryker disable next-line StringLiteral: nextOperation is only used when operationId is truthy, so the id never falls back to ''
       id: parsed.operationId ?? previousOperation?.id ?? '',
       ...(parsed.batchId !== undefined ? { batchId: parsed.batchId } : {}),
       ...(parsed.queuePosition !== undefined ? { queuePosition: parsed.queuePosition } : {}),
@@ -224,7 +228,7 @@ export function applyUpdateOperationSseToHold(
       }),
       updatedAt: new Date().toISOString(),
     };
-    if (parsed.operationId && parsed.operationId.length > 0) {
+    if (parsed.operationId) {
       holds.holdOperationDisplay({
         operationId: parsed.operationId,
         operation: nextOperation,
