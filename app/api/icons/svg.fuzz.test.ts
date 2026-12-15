@@ -70,6 +70,47 @@ describe('icons/svg fuzz', () => {
     },
   );
 
+  // Whitespace and control characters, written literally or as a decimal or hex
+  // character reference, dropped between the letters of `url(` and of the target.
+  const splitter = fc.oneof(
+    fc.constant(''),
+    fc.constantFrom('\t', '\n', '\r', ' ', '\u0001', '\u000b', '\u001f'),
+    fc.constantFrom('&#9;', '&#10;', '&#13;', '&#32;', '&#x9;', '&#xA;', '&#x1;', '&#x1F;'),
+  );
+  const splitSpelling = (text: string) =>
+    fc.tuple(...Array.from(text).map(() => splitter)).map((gaps) =>
+      Array.from(text)
+        .map((character, index) => `${character}${gaps[index]}`)
+        .join(''),
+    );
+
+  fcTest.prop([
+    fc.constantFrom(...URL_REFERENCE_ATTRIBUTES),
+    splitSpelling('url('),
+    splitSpelling('http://evil.example/x'),
+    fc.constantFrom('', 'fill:', 'none '),
+  ])(
+    'never emits a non-local url reference split by whitespace, control characters or entities',
+    (attribute, opener, target, prefix) => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" ${attribute}="${prefix}${opener}${target})"/></svg>`;
+
+      let sanitized: string;
+      try {
+        sanitized = sanitizeSvgPayload(Buffer.from(svg)).toString('utf8');
+      } catch {
+        // Rejecting the whole payload is also safe.
+        return;
+      }
+
+      const compact = Array.from(sanitized)
+        .filter((character) => (character.codePointAt(0) as number) > 0x20)
+        .join('')
+        .toLowerCase();
+      expect(compact).not.toContain('url(http');
+      expect(compact).not.toContain('evil');
+    },
+  );
+
   fcTest.prop([fc.constantFrom(...URL_REFERENCE_ATTRIBUTES), fc.stringMatching(/^[a-z0-9]{1,8}$/)])(
     'keeps local url references intact',
     (attribute, id) => {
