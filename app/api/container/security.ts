@@ -42,6 +42,7 @@ import {
   getUnpinnedScanSkipReason,
   IMAGE_NOT_PINNED_SKIP_MESSAGE,
   resolveCurrentImageScanTarget,
+  resolveCurrentImageSignatureReference,
 } from './shared.js';
 
 interface SecurityStoreContainerApi {
@@ -183,9 +184,11 @@ async function verifyImageSignatureWithPolicy(options: {
   context: ResolvedSecurityHandlerContext;
   container: Container;
   image: string;
+  /** Tried first when set; `image` is the fallback if that finds no signatures. */
+  preferredImage?: string;
   auth: RegistryAuth | undefined;
 }): Promise<ContainerSignatureVerification | undefined> {
-  const { context, container, image, auth } = options;
+  const { context, container, image, preferredImage, auth } = options;
   let decision: CosignPolicyDecision;
   try {
     decision = await context.resolveCosignPolicy(container);
@@ -206,6 +209,19 @@ async function verifyImageSignatureWithPolicy(options: {
   }
   if (decision.action === 'error') {
     return buildSignatureErrorResult(image, decision.error);
+  }
+  if (preferredImage) {
+    const preferred = await context.verifyImageSignature({
+      image: preferredImage,
+      auth,
+      cosign: decision.material,
+    });
+    if (preferred.status !== 'unverified') {
+      return preferred;
+    }
+    context.log.info(
+      `No signatures found on ${preferredImage}, retrying against ${image} for ${context.fullName(container)}`,
+    );
   }
   return context.verifyImageSignature({ image, auth, cosign: decision.material });
 }
@@ -458,6 +474,10 @@ async function scanCurrentImageWithSource(
   const { context, container, securityConfiguration, cycleId } = options;
   const target = resolveCurrentImageScanTarget(container, context.getContainerImageFullName);
   const { displayImage: image, scanImage } = target;
+  const indexImage = resolveCurrentImageSignatureReference(
+    container,
+    context.getContainerImageFullName,
+  );
   // handleScanContainer refuses a container with no pinned digest before it gets here.
   const pinnedDigest = target.pinnedDigest as string;
   context.log.info(`Running on-demand security scan for ${image}`);
@@ -529,6 +549,9 @@ async function scanCurrentImageWithSource(
             context,
             container,
             image: scanImage,
+            // Publishers sign a multi-arch image's index digest, not the platform manifest
+            // the scan is pinned to.
+            preferredImage: indexImage === scanImage ? undefined : indexImage,
             auth,
           });
   }
