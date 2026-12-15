@@ -1,5 +1,5 @@
 import { migrate, migrateFromLegacyKeys } from '@/preferences/migrate';
-import { CURRENT_SCHEMA_VERSION } from '@/preferences/schema';
+import { CURRENT_SCHEMA_VERSION, DEFAULTS } from '@/preferences/schema';
 
 describe('legacy key cleanup after migrating', () => {
   beforeEach(() => {
@@ -70,10 +70,22 @@ describe('legacy values that only pass the first check', () => {
     localStorage.clear();
   });
 
-  it('ignores a legacy sort that has only a key', () => {
-    localStorage.setItem('dd-containers-sort-v1', JSON.stringify({ key: 'status' }));
+  it.each([
+    ['only a key', { key: 'status' }],
+    ['a key and no direction', { key: 'k' }],
+    ['a numeric key', { key: 5, asc: true }],
+    ['a non-boolean direction', { key: 'status', asc: 'yes' }],
+    ['a null value', null],
+  ])('ignores a legacy sort with %s', (_label, sort) => {
+    localStorage.setItem('dd-containers-sort-v1', JSON.stringify(sort));
 
-    expect(migrateFromLegacyKeys().containers.sort.key).not.toBe('status');
+    expect(migrateFromLegacyKeys().containers.sort).toEqual(DEFAULTS.containers.sort);
+  });
+
+  it('keeps a stored sidebar setting', () => {
+    localStorage.setItem('dd-sidebar-v1', 'true');
+
+    expect(migrateFromLegacyKeys().layout.sidebarCollapsed).toBe(true);
   });
 
   it('adds softwareVersion once when migrating schema 6 columns', () => {

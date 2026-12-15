@@ -53,13 +53,8 @@ function deleteIfInvalid(obj: Record<string, unknown>, key: string, allow: Set<s
   // string and must not survive to reach deepMerge/applyRadius etc. verbatim.
   // An absent key stays absent either way (delete on a missing key is a
   // no-op) — mergeDefaults fills in the default for absent keys.
-  if (
-    !(
-      allow.has(obj[key] as string) &&
-      // Stryker disable next-line ConditionalExpression: the allow-list only holds strings, so has() already rejects every non-string value
-      typeof obj[key] === 'string'
-    )
-  ) {
+  // The allow-lists only hold strings, so has() already rejects every non-string value.
+  if (!allow.has(obj[key] as string)) {
     delete obj[key];
   }
 }
@@ -111,10 +106,8 @@ function normalizeLegacyGridLayout(
   responsiveLayouts: Record<string, unknown> | undefined,
 ): void {
   if (!Array.isArray(dashboard.gridLayout)) {
-    // Stryker disable next-line ConditionalExpression: deleting a key that is not there is a no-op
-    if ('gridLayout' in dashboard) {
-      delete dashboard.gridLayout;
-    }
+    // Deleting a key that is not there is a no-op, so no presence check.
+    delete dashboard.gridLayout;
     return;
   }
 
@@ -261,22 +254,20 @@ function sanitizeContainers(data: Record<string, unknown>): void {
       );
     }
 
-    // Stryker disable next-line ConditionalExpression: a missing columns key fails isStringArray and the delete below is a no-op
-    if ('columns' in c) {
-      if (!isStringArray(c.columns)) {
-        delete c.columns;
-      } else {
-        const visible = new Set(c.columns);
-        const allKnownKeys = [
-          ...CONTAINER_TABLE_COLUMN_KEYS,
-          ...CONTAINER_TABLE_OPT_IN_COLUMN_KEYS,
-        ] as readonly string[];
-        c.columns = allKnownKeys.filter(
-          (key) =>
-            visible.has(key) ||
-            (CONTAINER_TABLE_REQUIRED_COLUMN_KEYS as readonly string[]).includes(key),
-        );
-      }
+    // A missing columns key fails isStringArray and the delete is a no-op, so no presence check.
+    if (!isStringArray(c.columns)) {
+      delete c.columns;
+    } else {
+      const visible = new Set(c.columns);
+      const allKnownKeys = [
+        ...CONTAINER_TABLE_COLUMN_KEYS,
+        ...CONTAINER_TABLE_OPT_IN_COLUMN_KEYS,
+      ] as readonly string[];
+      c.columns = allKnownKeys.filter(
+        (key) =>
+          visible.has(key) ||
+          (CONTAINER_TABLE_REQUIRED_COLUMN_KEYS as readonly string[]).includes(key),
+      );
     }
   }
 }
@@ -356,14 +347,13 @@ function sanitizeViews(data: Record<string, unknown>): void {
         continue;
       }
       sanitizeViewHiddenColumns(v[viewKey] as Record<string, unknown>, viewKey);
-      // Stryker disable next-line ConditionalExpression: only agents has a density in the defaults, so mergeDefaults drops it from every other view anyway
-      if (viewKey === 'agents') {
-        deleteIfInvalid(
-          v[viewKey] as Record<string, unknown>,
-          'density',
-          new Set(['normal', 'compact']),
-        );
-      }
+    }
+    if ('agents' in v) {
+      deleteIfInvalid(
+        v.agents as Record<string, unknown>,
+        'density',
+        new Set(['normal', 'compact']),
+      );
     }
   }
 }
@@ -394,9 +384,8 @@ function readString(key: string): string | undefined {
 function readJSON<T>(key: string, guard: (v: unknown) => v is T): T | undefined {
   try {
     const raw = localStorage.getItem(key);
-    // Stryker disable next-line ConditionalExpression: JSON.parse(null) yields null, which every guard passed here rejects
-    if (raw === null) return undefined;
-    const parsed: unknown = JSON.parse(raw);
+    // A missing key reads as null and JSON.parse(null) yields null, which every guard rejects.
+    const parsed: unknown = JSON.parse(raw as string);
     // Stryker disable BlockStatement: an empty catch falls off the end and returns undefined, the same value
     return guard(parsed) ? parsed : undefined;
   } catch {
@@ -413,29 +402,11 @@ function isBoolean(v: unknown): v is boolean {
   return typeof v === 'boolean';
 }
 
-// Stryker disable ConditionalExpression,LogicalOperator: the object pre-checks in isSortObject and isLegacyFilters are unobservable. Their only caller is readJSON on JSON.parse output inside its try/catch, so a null that gets past a weakened pre-check throws and is caught as undefined, and any other non-object has no key, asc or filter fields.
 function isSortObject(v: unknown): v is { key: string; asc: boolean } {
-  return (
-    v !== null &&
-    typeof v === 'object' &&
-    typeof (v as Record<string, unknown>).key === 'string' &&
-    typeof (v as Record<string, unknown>).asc === 'boolean'
-  );
+  const candidate = v as { key?: unknown; asc?: unknown } | null;
+  // Stryker disable next-line OptionalChaining: the only caller is readJSON, whose try/catch turns the null this would throw on into the same undefined as a rejected value
+  return typeof candidate?.key === 'string' && typeof candidate.asc === 'boolean';
 }
-
-interface LegacyFilters {
-  status?: string;
-  registry?: string;
-  bouncer?: string;
-  server?: string;
-  kind?: string;
-}
-
-function isLegacyFilters(v: unknown): v is LegacyFilters {
-  return v !== null && typeof v === 'object';
-}
-
-// Stryker restore ConditionalExpression,LogicalOperator
 
 // ─── Legacy key migration ───────────────────────────────────
 
@@ -490,70 +461,39 @@ function scheduleLegacyKeyCleanup(): void {
 
 const LEGACY_FILTER_KEYS = ['status', 'registry', 'bouncer', 'server', 'kind'] as const;
 
-function migrateThemePreference(): Record<string, string> | undefined {
-  const family = readString('drydock-theme-family-v1');
-  const variant = readString('drydock-theme-variant-v1');
+// The migrators below copy what the legacy keys hold without validating it. sanitize() runs on
+// the result and drops every invalid or missing value, and deepMerge ignores undefined, so the
+// checks that used to sit here changed nothing.
 
-  const theme: Record<string, string> = {};
-  // Stryker disable next-line ConditionalExpression,LogicalOperator: sanitize() drops an invalid or missing family from the result, so a weaker check changes nothing
-  if (family && THEME_FAMILIES.has(family)) {
-    theme.family = family;
-  }
-  // Stryker disable next-line ConditionalExpression,LogicalOperator: sanitize() drops an invalid or missing variant from the result, so a weaker check changes nothing
-  if (variant && THEME_VARIANTS.has(variant)) {
-    theme.variant = variant;
-  }
-
-  // Stryker disable next-line ConditionalExpression,EqualityOperator: an empty theme object merges into the defaults as a no-op
-  return Object.keys(theme).length > 0 ? theme : undefined;
+function migrateThemePreference(): Record<string, string | undefined> {
+  return {
+    family: readString('drydock-theme-family-v1'),
+    variant: readString('drydock-theme-variant-v1'),
+  };
 }
 
-function migrateFontPreference(): { family: string } | undefined {
-  const font = readString('drydock-font-family-v1');
-  // Stryker disable next-line ConditionalExpression,LogicalOperator: sanitize() drops an invalid or missing family from the result, so a weaker check changes nothing
-  if (font && FONT_FAMILIES.has(font)) {
-    return { family: font };
-  }
-  return undefined;
+function migrateFontPreference(): { family: string | undefined } {
+  return { family: readString('drydock-font-family-v1') };
 }
 
-function migrateIconsPreference(): Record<string, unknown> | undefined {
-  const iconLib = readString('drydock-icon-library-v1');
-  const iconScaleRaw = readString('drydock-icon-scale-v1');
-  const iconScale = iconScaleRaw ? Number.parseFloat(iconScaleRaw) : undefined;
-  const icons: Record<string, unknown> = {};
-  // Stryker disable next-line ConditionalExpression,LogicalOperator: sanitize() drops an invalid or missing library from the result, so a weaker check changes nothing
-  if (iconLib && ICON_LIBRARIES.has(iconLib)) {
-    icons.library = iconLib;
-  }
-  // Stryker disable next-line ConditionalExpression,LogicalOperator: sanitize() drops an invalid or missing scale from the result, so a weaker check changes nothing
-  if (iconScale !== undefined && isValidScale(iconScale)) {
-    icons.scale = iconScale;
-  }
-  // An empty icons object merges into the defaults as a no-op, so there is no early return for "nothing valid".
-  return icons;
+function migrateIconsPreference(): Record<string, unknown> {
+  return {
+    library: readString('drydock-icon-library-v1'),
+    // A missing key reads as the string "undefined", which parses to NaN and is dropped by sanitizeIcons.
+    scale: Number.parseFloat(String(readString('drydock-icon-scale-v1'))),
+  };
 }
 
-function migrateAppearancePreference(): { radius: string } | undefined {
-  const radius = readString('drydock-radius-v1');
-  // Stryker disable next-line ConditionalExpression,LogicalOperator: sanitize() drops an invalid or missing radius from the result, so a weaker check changes nothing
-  if (radius && RADIUS_PRESETS.has(radius)) {
-    return { radius };
-  }
-  return undefined;
+function migrateAppearancePreference(): { radius: string | undefined } {
+  return { radius: readString('drydock-radius-v1') };
 }
 
-function migrateLayoutPreference(): { sidebarCollapsed: boolean } | undefined {
-  const parsed = readJSON('dd-sidebar-v1', isBoolean);
-  // Stryker disable next-line ConditionalExpression,BlockStatement: deepMerge ignores an undefined sidebarCollapsed, so the defaults stay either way
-  if (parsed === undefined) {
-    return undefined;
-  }
-  return { sidebarCollapsed: parsed };
+function migrateLayoutPreference(): { sidebarCollapsed: boolean | undefined } {
+  return { sidebarCollapsed: readJSON('dd-sidebar-v1', isBoolean) };
 }
 
 function migrateContainerFilters(): Record<string, string> | undefined {
-  const filters = readJSON('dd-containers-filters-v1', isLegacyFilters);
+  const filters = readJSON('dd-containers-filters-v1', isRecord);
   if (!filters) {
     return undefined;
   }
@@ -566,85 +506,49 @@ function migrateContainerFilters(): Record<string, string> | undefined {
     }
   }
 
-  // Stryker disable next-line ConditionalExpression,EqualityOperator: an empty filters object merges into the defaults as a no-op
-  return Object.keys(migrated).length > 0 ? migrated : undefined;
+  return migrated;
 }
 
-function migrateContainersPreference(): Record<string, unknown> | undefined {
-  const containers: Record<string, unknown> = {};
-
-  const tableActions = readString('dd-table-actions-v1');
-  // Stryker disable next-line ConditionalExpression,LogicalOperator: sanitize() drops an invalid or missing tableActions from the result, so a weaker check changes nothing
-  if (tableActions && TABLE_ACTIONS.has(tableActions)) {
-    containers.tableActions = tableActions;
-  }
-
-  const groupByStack = readString('dd-group-by-stack-v1');
-  // Stryker disable next-line ConditionalExpression,EqualityOperator,StringLiteral: groupByStack defaults to false, so skipping this or writing false for any other value merges to the same result
-  if (groupByStack === 'true' || groupByStack === 'false') {
-    containers.groupByStack = groupByStack === 'true';
-  }
-
-  const sort = readJSON('dd-containers-sort-v1', isSortObject);
-  // Stryker disable next-line ConditionalExpression: dropMalformedSections removes an undefined sort before the merge
-  if (sort) {
-    containers.sort = sort;
-  }
-
-  const filters = migrateContainerFilters();
-  // Stryker disable next-line ConditionalExpression: dropMalformedSections removes undefined filters before the merge
-  if (filters) {
-    containers.filters = filters;
-  }
+function migrateContainersPreference(): Record<string, unknown> {
+  const containers: Record<string, unknown> = {
+    tableActions: readString('dd-table-actions-v1'),
+    // groupByStack defaults to false, so any value but "true" merges to the default.
+    groupByStack: readString('dd-group-by-stack-v1') === 'true',
+    sort: readJSON('dd-containers-sort-v1', isSortObject),
+    filters: migrateContainerFilters(),
+  };
 
   const columns = readJSON('dd-table-cols-v1', isStringArray);
   if (columns) {
     // Legacy column preferences predate the Resources column, so show the
     // shipped default once on migration. Current-schema users can hide it and
     // that explicit choice is preserved by sanitizeContainers.
-    // Stryker disable next-line StringLiteral: sanitizeContainers rebuilds the column list without duplicates, so appending 'links' twice changes nothing
-    containers.columns = columns.includes('links') ? columns : [...columns, 'links'];
+    const hasLinks = columns.includes(
+      // Stryker disable next-line StringLiteral: sanitizeContainers rebuilds the column list without duplicates, so appending 'links' a second time changes nothing
+      'links',
+    );
+    containers.columns = hasLinks ? columns : [...columns, 'links'];
   }
 
-  // Stryker disable next-line ConditionalExpression,EqualityOperator: an empty containers object merges into the defaults as a no-op
-  return Object.keys(containers).length > 0 ? containers : undefined;
+  return containers;
 }
 
-function migrateDashboardPreference(): { widgetOrder: string[] } | undefined {
-  const widgetOrder = readJSON('dd-dashboard-widget-order-v3', isStringArray);
-  // Stryker disable next-line ConditionalExpression: deepMerge ignores an undefined widgetOrder, so the defaults stay either way
-  if (widgetOrder) {
-    return { widgetOrder };
-  }
-  return undefined;
+function migrateDashboardPreference(): { widgetOrder: string[] | undefined } {
+  return { widgetOrder: readJSON('dd-dashboard-widget-order-v3', isStringArray) };
 }
 
 function migrateSortableViewPreference(args: {
   sortFieldKey: string;
   sortFieldOutputKey: string;
   sortAscKey: string;
-}): Record<string, unknown> | undefined {
-  const sortField = readString(args.sortFieldKey);
-  const sortAsc = readJSON(args.sortAscKey, isBoolean);
-  // Stryker disable next-line ConditionalExpression,BlockStatement: an empty preference object merges into the defaults as a no-op
-  if (sortField === undefined && sortAsc === undefined) {
-    return undefined;
-  }
-
-  const preference: Record<string, unknown> = {};
-  // Stryker disable next-line ConditionalExpression: deepMerge ignores an undefined sort field, so the defaults stay either way
-  if (sortField !== undefined) {
-    preference[args.sortFieldOutputKey] = sortField;
-  }
-  // Stryker disable next-line ConditionalExpression: deepMerge ignores an undefined sortAsc, so the defaults stay either way
-  if (sortAsc !== undefined) {
-    preference.sortAsc = sortAsc;
-  }
-
-  return preference;
+}): Record<string, unknown> {
+  return {
+    [args.sortFieldOutputKey]: readString(args.sortFieldKey),
+    sortAsc: readJSON(args.sortAscKey, isBoolean),
+  };
 }
 
-function migrateSecurityViewPreference(): Record<string, unknown> | undefined {
+function migrateSecurityViewPreference(): Record<string, unknown> {
   return migrateSortableViewPreference({
     sortFieldKey: 'dd-security-sort-field-v1',
     sortFieldOutputKey: 'sortField',
@@ -652,7 +556,7 @@ function migrateSecurityViewPreference(): Record<string, unknown> | undefined {
   });
 }
 
-function migrateAgentsViewPreference(): Record<string, unknown> | undefined {
+function migrateAgentsViewPreference(): Record<string, unknown> {
   return migrateSortableViewPreference({
     sortFieldKey: 'dd-agents-sort-key-v1',
     sortFieldOutputKey: 'sortKey',
@@ -660,23 +564,11 @@ function migrateAgentsViewPreference(): Record<string, unknown> | undefined {
   });
 }
 
-function migrateViewsPreference(): Record<string, unknown> | undefined {
-  const views: Record<string, unknown> = {};
-
-  const security = migrateSecurityViewPreference();
-  // Stryker disable next-line ConditionalExpression: dropMalformedSections removes an undefined security view before the merge
-  if (security) {
-    views.security = security;
-  }
-
-  const agents = migrateAgentsViewPreference();
-  // Stryker disable next-line ConditionalExpression: dropMalformedSections removes an undefined agents view before the merge
-  if (agents) {
-    views.agents = agents;
-  }
-
-  // Stryker disable next-line ConditionalExpression,EqualityOperator: an empty views object merges into the defaults as a no-op
-  return Object.keys(views).length > 0 ? views : undefined;
+function migrateViewsPreference(): Record<string, unknown> {
+  return {
+    security: migrateSecurityViewPreference(),
+    agents: migrateAgentsViewPreference(),
+  };
 }
 
 function persistMigratedPreferences(result: PreferencesSchema): void {
@@ -694,18 +586,17 @@ function persistMigratedPreferences(result: PreferencesSchema): void {
 }
 
 export function migrateFromLegacyKeys(): PreferencesSchema {
-  // Stryker disable next-line ObjectLiteral: DEFAULTS carries the same current schemaVersion, so the merge restores it
-  const prefs: Record<string, unknown> = { schemaVersion: CURRENT_SCHEMA_VERSION };
-  // A section the legacy keys did not hold is undefined here, and dropMalformedSections removes
-  // every undefined section before the merge, so each one is assigned without a presence check.
-  prefs.theme = migrateThemePreference();
-  prefs.font = migrateFontPreference();
-  prefs.icons = migrateIconsPreference();
-  prefs.appearance = migrateAppearancePreference();
-  prefs.layout = migrateLayoutPreference();
-  prefs.containers = migrateContainersPreference();
-  prefs.dashboard = migrateDashboardPreference();
-  prefs.views = migrateViewsPreference();
+  // DEFAULTS carries the current schemaVersion, so the merge supplies it.
+  const prefs: Record<string, unknown> = {
+    theme: migrateThemePreference(),
+    font: migrateFontPreference(),
+    icons: migrateIconsPreference(),
+    appearance: migrateAppearancePreference(),
+    layout: migrateLayoutPreference(),
+    containers: migrateContainersPreference(),
+    dashboard: migrateDashboardPreference(),
+    views: migrateViewsPreference(),
+  };
 
   sanitize(prefs);
   const result = mergeDefaults(prefs);
@@ -814,28 +705,15 @@ export function migrate(data: Record<string, unknown>): PreferencesSchema {
     data = { ...data, schemaVersion: 13 };
   }
 
-  // Stryker disable next-line BlockStatement: sanitizeContainers normalizes filters.kind the same way for every schema version, and the catch-all below sets the version
-  if (data.schemaVersion === 13) {
-    // The update-kind filter became a multi-select: 'all' becomes [] and a
-    // single kind becomes a one-element array.
-    const containers = isRecord(data.containers) ? data.containers : undefined;
-    const filters = containers && isRecord(containers.filters) ? containers.filters : undefined;
-    // Stryker disable next-line ConditionalExpression,StringLiteral,BlockStatement: sanitizeContainers normalizes filters.kind the same way for every schema version
-    if (containers && filters && 'kind' in filters) {
-      data = {
-        ...data,
-        containers: {
-          ...containers,
-          filters: { ...filters, kind: normalizeKindFilter(filters.kind) },
-        },
-      };
-    }
-    data = { ...data, schemaVersion: 14 };
-  }
+  // Version 13 to 14 turned the update-kind filter into a multi-select ('all' becomes [] and a
+  // single kind a one-element array). sanitizeContainers applies that same normalization to every
+  // saved filters.kind, and the step below raises the version, so there is no 13 step of its own.
 
-  // Stryker disable next-line EqualityOperator: at the current version the spread writes the same version back
-  if (typeof data.schemaVersion === 'number' && data.schemaVersion < CURRENT_SCHEMA_VERSION) {
-    data = { ...data, schemaVersion: CURRENT_SCHEMA_VERSION };
+  if (typeof data.schemaVersion === 'number') {
+    data = {
+      ...data,
+      schemaVersion: Math.max(data.schemaVersion, CURRENT_SCHEMA_VERSION),
+    };
   }
 
   sanitize(data);

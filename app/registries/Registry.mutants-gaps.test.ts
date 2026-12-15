@@ -181,6 +181,17 @@ describe('manifest helpers', () => {
     expect(debug).not.toHaveBeenCalled();
   });
 
+  test('never treats a missing platform digest as agreeing with the list', async () => {
+    const r = createRegistry();
+    const indexDigest = `sha256:${'a'.repeat(64)}`;
+    r.resolveOuterListDigest = vi.fn(async () => indexDigest);
+
+    // Even a chain that ends in a missing entry must not match a missing platform digest.
+    await expect(
+      r.resolveListBinding(imageInput(), 'tag', [undefined], undefined),
+    ).resolves.toEqual({ indexDigest, platformBindingMismatch: true });
+  });
+
   test('does not keep a cache slot for a skipped config blob fetch', () => {
     const r = createRegistry();
 
