@@ -238,23 +238,39 @@ interface OnDemandScanState {
 
 /**
  * Take the on-demand slot, waiting in line (bounded) while another SBOM generation or scan holds
- * it. Returns false when the wait times out. A released slot is handed straight to the next
- * waiter, so the in-flight count never exceeds MAX_CONCURRENT_ON_DEMAND_SCANS.
+ * it. Resolves 'timeout' when the wait runs out and 'disconnected' when the client goes away
+ * first, in which case the request never takes the slot. A released slot is handed straight to
+ * the next waiter, so the in-flight count never exceeds MAX_CONCURRENT_ON_DEMAND_SCANS.
+ * The response's 'close' event is the reliable abort signal: while queued nothing has been sent,
+ * so any close means the client left (the request's own 'close' also fires on a normal finish).
  */
-function acquireOnDemandSlot(scanState: OnDemandScanState): Promise<boolean> {
+function acquireOnDemandSlot(
+  scanState: OnDemandScanState,
+  res: Response,
+): Promise<'acquired' | 'timeout' | 'disconnected'> {
   if (scanState.inFlightOnDemandScans < MAX_CONCURRENT_ON_DEMAND_SCANS) {
     scanState.inFlightOnDemandScans += 1;
-    return Promise.resolve(true);
+    return Promise.resolve('acquired');
   }
-  return new Promise<boolean>((resolve) => {
-    const waiter = () => {
+  return new Promise((resolve) => {
+    const settle = (outcome: 'acquired' | 'timeout' | 'disconnected') => {
       clearTimeout(timer);
-      resolve(true);
+      res.off('close', onClose);
+      resolve(outcome);
+    };
+    const leaveQueue = () => {
+      scanState.waiters.splice(scanState.waiters.indexOf(waiter), 1);
+    };
+    const waiter = () => settle('acquired');
+    const onClose = () => {
+      leaveQueue();
+      settle('disconnected');
     };
     const timer = setTimeout(() => {
-      scanState.waiters.splice(scanState.waiters.indexOf(waiter), 1);
-      resolve(false);
+      leaveQueue();
+      settle('timeout');
     }, ON_DEMAND_SLOT_WAIT_TIMEOUT_MS);
+    res.once('close', onClose);
     scanState.waiters.push(waiter);
   });
 }
@@ -391,7 +407,11 @@ async function handleGetContainerSbom(
   if (!enforceApiKeyScope(req, res, 'containers:watch')) {
     return;
   }
-  if (!(await acquireOnDemandSlot(scanState))) {
+  const sbomSlot = await acquireOnDemandSlot(scanState, res);
+  if (sbomSlot === 'disconnected') {
+    return;
+  }
+  if (sbomSlot === 'timeout') {
     sendErrorResponse(res, 429, SLOT_BUSY_MESSAGE);
     return;
   }
@@ -795,7 +815,11 @@ async function handleScanContainer(
     return;
   }
 
-  if (!(await acquireOnDemandSlot(scanState))) {
+  const scanSlot = await acquireOnDemandSlot(scanState, res);
+  if (scanSlot === 'disconnected') {
+    return;
+  }
+  if (scanSlot === 'timeout') {
     sendErrorResponse(res, 429, SLOT_BUSY_MESSAGE);
     return;
   }
