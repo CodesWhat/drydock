@@ -35,6 +35,7 @@ const expectedPolicy: Record<string, EgressPolicy> = {
   'e2e-playwright.yml/changes': 'block',
   'main-is-released.yml/grace': 'block',
   'quality-mutation-monthly.yml/stryker': 'block',
+  'quality-mutation-monthly.yml/stryker-targeted': 'block',
   'quality-mutation-monthly.yml/aggregate': 'block',
   'quality-portwing-fleet-soak.yml/fleet-soak': 'block',
   'security-grype.yml/grype-deps': 'block',

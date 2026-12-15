@@ -183,6 +183,86 @@ test('mutation workflow slices cover the app and ui Stryker targets without over
   expect(overlappingUiFiles).toStrictEqual([]);
 });
 
+test('mutation workflow takes targeted dispatch inputs that default to empty', () => {
+  const workflow = loadWorkflow(workflowPath);
+  const inputs = (
+    workflow.on as unknown as {
+      workflow_dispatch?: { inputs?: Record<string, Record<string, unknown>> };
+    }
+  ).workflow_dispatch?.inputs;
+
+  for (const name of ['mutate', 'workspace']) {
+    expect(inputs?.[name], `${name} input`).toMatchObject({
+      required: false,
+      type: 'string',
+      default: '',
+    });
+  }
+  expect(workflow.on?.schedule).toStrictEqual([{ cron: '15 6 1 * *' }]);
+});
+
+test('targeted run replaces the matrix only when mutate is set and runs on schedule otherwise', () => {
+  const workflow = loadWorkflow(workflowPath);
+  const matrixJob = workflow.jobs?.stryker as { if?: string };
+  const targetedJob = workflow.jobs?.['stryker-targeted'] as {
+    if?: string;
+    name?: string;
+    steps?: Array<Record<string, any>>;
+  };
+  const aggregateJob = workflow.jobs?.aggregate as { if?: string };
+
+  // On schedule `inputs.mutate` is null, which equals '' in an Actions expression.
+  expect(matrixJob.if).toBe("inputs.mutate == ''");
+  expect(targetedJob.if).toBe("inputs.mutate != ''");
+  expect(targetedJob.name).toBe('Quality: Stryker Targeted (${{ inputs.workspace }})');
+  expect(aggregateJob.if).toBe("always() && inputs.mutate == ''");
+  expect(workflow.jobs?.stryker?.strategy?.matrix?.include).toHaveLength(33);
+
+  const steps = targetedJob.steps ?? [];
+  const names = steps.map((step) => step.name);
+  expect(names[0]).toBe('Harden Runner');
+  expect(names[1]).toBe('Validate dispatch inputs');
+  expect(names.indexOf('Validate dispatch inputs')).toBeLessThan(names.indexOf('Checkout'));
+  expect(names.indexOf('Validate dispatch inputs')).toBeLessThan(
+    names.indexOf('Run Stryker (targeted)'),
+  );
+
+  const runStep = steps.find((step) => step.name === 'Run Stryker (targeted)');
+  expect(runStep?.run).toContain('./node_modules/.bin/stryker run --mutate "${TARGET_MUTATE}"');
+  expect(runStep?.run).not.toContain('--incrementalFile');
+
+  const upload = steps.find((step) => step.name === 'Upload mutation report');
+  expect(upload?.if).toBe('always()');
+  expect(upload?.with?.name).toContain('mutation-report-targeted-');
+});
+
+test('targeted run validates inputs and only passes them to run scripts through env', () => {
+  const workflow = loadWorkflow(workflowPath);
+  const targetedJob = workflow.jobs?.['stryker-targeted'] as {
+    env?: Record<string, string>;
+    steps?: Array<Record<string, any>>;
+  };
+
+  expect(targetedJob.env).toMatchObject({
+    TARGET_WORKSPACE: '${{ inputs.workspace }}',
+    TARGET_MUTATE: '${{ inputs.mutate }}',
+  });
+
+  const validate = targetedJob.steps?.find((step) => step.name === 'Validate dispatch inputs');
+  expect(validate?.run).toContain(
+    '"${TARGET_WORKSPACE}" != "app" && "${TARGET_WORKSPACE}" != "ui"',
+  );
+  expect(validate?.run).toContain("allowed='^[A-Za-z0-9/._*:,!-]+$'");
+  expect(validate?.run).toContain('exit 1');
+
+  for (const step of targetedJob.steps ?? []) {
+    expect(String(step.run ?? ''), `${step.name} run script`).not.toMatch(/\$\{\{\s*inputs\./);
+  }
+  const install = targetedJob.steps?.find((step) => step.name === 'Install dependencies');
+  expect(String(install?.with?.command)).not.toMatch(/\$\{\{\s*inputs\./);
+  expect(String(install?.with?.command)).toContain('${{ env.TARGET_WORKSPACE }}');
+});
+
 test('mutation shards exclude *.test.helpers.ts files and never list one', () => {
   const workflow = loadWorkflow(workflowPath);
   const matrixEntries = workflow.jobs?.stryker?.strategy?.matrix?.include ?? [];
