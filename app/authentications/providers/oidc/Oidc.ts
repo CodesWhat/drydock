@@ -833,12 +833,12 @@ class Oidc extends Authentication<OidcConfiguration> {
   }
 
   isAllowedAuthorizationRedirect(authUrl: URL) {
-    // Stryker disable next-line ConditionalExpression,BlockStatement: unreachable as a rejecting guard. strictEndpoints only holds keys built at Oidc.ts:ADD from parseHttpUrl results (http or https), and toEndpointKey (Oidc.ts:KEYFN) prefixes the URL origin, so a non-http(s) URL can never equal one and the final strictEndpoints.has at Oidc.ts:HAS returns false for it
+    // Stryker disable next-line ConditionalExpression,BlockStatement: unreachable as a rejecting guard. strictEndpoints only holds keys built at Oidc.ts:823 from parseHttpUrl results (http or https only, Oidc.ts:221), and toEndpointKey (Oidc.ts:242) starts with the URL origin, so a non-http(s) URL can never equal one and the final strictEndpoints.has at Oidc.ts:845 returns false for it
     if (authUrl.protocol !== 'http:' && authUrl.protocol !== 'https:') {
       return false;
     }
     const { strictEndpoints } = this.getAllowedAuthorizationRedirects();
-    // Stryker disable next-line ConditionalExpression,BlockStatement: an empty Set.has is always false, so the final strictEndpoints.has at Oidc.ts:HAS gives the same answer
+    // Stryker disable next-line ConditionalExpression,BlockStatement: an empty Set.has is always false, so the final strictEndpoints.has at Oidc.ts:845 gives the same answer
     if (strictEndpoints.size === 0) {
       return false;
     }
@@ -1031,7 +1031,7 @@ class Oidc extends Authentication<OidcConfiguration> {
     }
 
     const oidcCheck = pendingChecks[callbackState];
-    if (!oidcCheck?.codeVerifier || oidcCheck.state !== callbackState) {
+    if (!oidcCheck?.codeVerifier) {
       this.log.warn(
         `OIDC callback state does not match active session checks for strategy ${sessionKey} (pending=${Object.keys(pendingChecks).length})`,
       );
