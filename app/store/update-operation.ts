@@ -1111,23 +1111,25 @@ function reconcileStaleActiveOperationsOnStartup(): number {
 }
 
 function getPersistedBatchId(operation: UpdateOperation): string | undefined {
-  return typeof operation.batchId === 'string' && operation.batchId !== ''
-    ? operation.batchId
-    : undefined;
+  return operation.batchId || undefined;
 }
 
 function rehydrateActiveBatchMembership(): void {
+  // Stryker disable ConditionalExpression,BlockStatement: unreachable, see the c8 note below
   // c8 ignore next 3 -- only called from createCollections, right after db is assigned.
   if (!db) {
     return;
   }
+  // Stryker restore ConditionalExpression,BlockStatement
   const database = db;
   const activeOperations = ACTIVE_STATUSES.flatMap((status) =>
     selectOperationsByStatus(database, status),
   );
   const activeBatchIds = new Set(
+    // Stryker disable next-line MethodExpression: the registry is only read with a defined batch id, so an extra `undefined` key (and the non-batch operations filed under it) is never looked up
     activeOperations.map((operation) => getPersistedBatchId(operation)).filter(Boolean),
   );
+  // Stryker disable next-line ConditionalExpression,BlockStatement: with no batch ids the loop below runs zero times, so returning early only skips building the member list
   if (activeBatchIds.size === 0) {
     return;
   }
@@ -1206,7 +1208,8 @@ export function insertOperation(
   if (op.agent === '') op.agent = undefined;
   if (op.watcher === '') op.watcher = undefined;
   const savedContainer = op.container;
-  if (savedContainer && typeof savedContainer === 'object') {
+  // A truthy non-object has no agent or watcher property, so the checks below skip it.
+  if (savedContainer) {
     const c = savedContainer as Record<string, unknown>;
     if (c.agent === '' || c.watcher === '') {
       // Clone rather than mutate in place: the container snapshot belongs to the
@@ -1229,11 +1232,8 @@ export function insertOperation(
   }
 
   // Register batch membership for batch-completion tracking.
-  const insertedBatchId =
-    typeof (operationToSave as { batchId?: unknown }).batchId === 'string' &&
-    (operationToSave as { batchId?: unknown }).batchId !== ''
-      ? (operationToSave as { batchId: string }).batchId
-      : undefined;
+  const insertedBatchId = getPersistedBatchId(operationToSave);
+  // Stryker disable next-line ConditionalExpression: the registry is only read with a defined batch id, so a `undefined` key filed for a non-batch operation is never looked up
   if (insertedBatchId) {
     if (!batchMemberRegistry.has(insertedBatchId)) {
       batchMemberRegistry.set(insertedBatchId, new Set<string>());
@@ -1270,6 +1270,7 @@ export function getFreshSelfUpdateOperationById(id: string): UpdateOperation | u
     return undefined;
   }
 
+  // Stryker disable next-line ConditionalExpression: markOperationTerminal returns an already-terminal row unchanged, so a terminal row past the grace window comes back the same either way
   if (isActiveOperationStatus(op.status)) {
     if (Date.now() - getOperationTimestamp(op) > SELF_UPDATE_OPERATION_GRACE_MS) {
       return markOperationTerminal(id, {
@@ -1286,10 +1287,12 @@ function persistOperationPatch(
   id: string,
   patch: PersistedUpdateOperationPatch = {},
 ): UpdateOperation | undefined {
+  // Stryker disable ConditionalExpression,BlockStatement: unreachable, see the c8 note below
   // c8 ignore next 3 -- callers only reach here after getOperationById confirmed db is set.
   if (!db) {
     return undefined;
   }
+  // Stryker restore ConditionalExpression,BlockStatement
   const database = db;
   const existing = selectOperationById(database, id);
   if (!existing) {
@@ -1412,7 +1415,6 @@ export function reopenTerminalOperation(
     oldContainerStopped: undefined,
     ...patch,
     phase: resolvedPhase,
-    ...(patch.oldContainerStopped === false ? { oldContainerStopped: false } : {}),
     completedAt: undefined,
     lastError: undefined,
     rollbackReason: undefined,
@@ -1433,11 +1435,7 @@ export function markOperationTerminal(
   }
 
   // Capture batchId before writing terminal state for event correlation.
-  const preBatchId =
-    typeof (existing as { batchId?: unknown }).batchId === 'string' &&
-    (existing as { batchId?: unknown }).batchId !== ''
-      ? (existing as { batchId: string }).batchId
-      : undefined;
+  const preBatchId = getPersistedBatchId(existing);
 
   const completedAt =
     typeof patch.completedAt === 'string' && patch.completedAt.trim() !== ''
@@ -1458,6 +1456,7 @@ export function markOperationTerminal(
   // After writing terminal state, check if this was the last active operation in the batch.
   if (preBatchId) {
     // Check remaining active ops in batch (active ops still have batchId set).
+    // Stryker disable ArrayDeclaration: unreachable, see the c8 note below
     // c8 ignore next: db is always set when preBatchId is truthy
     /* c8 ignore next */
     const remainingActive = db
@@ -1467,12 +1466,14 @@ export function markOperationTerminal(
           .map(rowToOperation)
           .filter((operation) => isActiveOperationStatus(operation.status))
       : [];
+    // Stryker restore ArrayDeclaration
 
     if (remainingActive.length === 0) {
       // All operations in this batch have reached a terminal state.
       // Use the in-memory registry to reconstruct full batch membership.
       const memberIds = batchMemberRegistry.get(preBatchId);
-      if (memberIds && memberIds.size > 0) {
+      // A registered batch always holds at least the operation that registered it.
+      if (memberIds) {
         batchMemberRegistry.delete(preBatchId);
         const incomplete = incompleteRehydratedBatchIds.delete(preBatchId);
 
@@ -1490,10 +1491,8 @@ export function markOperationTerminal(
         }> = [];
 
         for (const memberId of memberIds) {
-          // c8 ignore next: updated is always defined here; the ?? fallback is a null-safety guard
-          /* c8 ignore next */
-          const op =
-            memberId === id ? (updated ?? getOperationById(memberId)) : getOperationById(memberId);
+          // The member being finalized was just written, so this read returns `updated`.
+          const op = getOperationById(memberId);
           if (!op) {
             continue;
           }
@@ -1768,7 +1767,9 @@ export function getRecentTerminalSucceededOperationByContainerIdentity(
     .map(rowToOperation)
     .filter(
       (op): op is SucceededUpdateOperation =>
+        // Stryker disable next-line ConditionalExpression: the SQL above only returns succeeded rows, so the check only narrows the type
         op.status === 'succeeded' &&
+        // Stryker disable next-line ConditionalExpression: without a string completedAt, Date.parse yields NaN and NaN >= cutoffMs is false, so the row is dropped by the next check; this one only narrows the type
         typeof op.completedAt === 'string' &&
         Date.parse(op.completedAt) >= cutoffMs,
     )
@@ -1799,7 +1800,9 @@ export function listRecentSucceededOperations(sinceMs: number): SucceededUpdateO
   return selectOperationsByStatus(database, 'succeeded')
     .filter(
       (op): op is SucceededUpdateOperation =>
+        // Stryker disable next-line ConditionalExpression: the query above only returns succeeded rows, so the check only narrows the type
         op.status === 'succeeded' &&
+        // Stryker disable next-line ConditionalExpression: without a string completedAt, Date.parse yields NaN and NaN >= cutoffMs is false, so the row is dropped by the next check; this one only narrows the type
         typeof op.completedAt === 'string' &&
         Date.parse(op.completedAt) >= cutoffMs,
     )
@@ -1837,6 +1840,7 @@ export function getOperationsByContainerId(containerId: string): UpdateOperation
 }
 
 export function cancelQueuedOperation(id: string): UpdateOperation | undefined {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: getOperationById returns undefined without a db, which the next check already turns into the same return
   if (!db) {
     return undefined;
   }
@@ -1881,6 +1885,7 @@ export function isOperationCancelledError(error: unknown): error is OperationCan
 export function requestOperationCancellation(
   id: string,
 ): { outcome: 'cancelled' | 'cancel-requested'; operation: UpdateOperation } | undefined {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: getOperationById returns undefined without a db, which the next check already turns into the same return
   if (!db) {
     return undefined;
   }
@@ -1910,6 +1915,7 @@ export function requestOperationCancellation(
  * whether to abort.
  */
 export function isOperationCancelRequested(id: string | undefined): boolean {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: getOperationById returns undefined for a missing id and Boolean(undefined?.cancelRequested) is the same false
   if (!id) {
     return false;
   }
