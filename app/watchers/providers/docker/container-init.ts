@@ -1,4 +1,5 @@
 import { resolveComposeDependsOn as resolveComposeDependsOnDefault } from '../../../dependencies/compose-dependency-resolver.js';
+import { parseDependencyRef } from '../../../dependencies/dependency-graph.js';
 import log from '../../../log/index.js';
 import type { Container, TriggerCategory } from '../../../model/container.js';
 import { isHttpLinkTemplate } from '../../../model/link-template.js';
@@ -1268,6 +1269,7 @@ export function applyEffectiveDockerConfigFromLabels(
 }
 
 const warnedDependsOnSelfReferences = new Set<string>();
+const warnedMalformedDependsOnReferences = new Set<string>();
 const warnedInvalidDependsOnActions = new Set<string>();
 
 export interface ResolvedDependsOn {
@@ -1284,6 +1286,7 @@ export interface ContainerDependsOnResolution {
 interface ResolveDependsOnOptions {
   warn?: (message: string) => void;
   warnedSelfReferences?: Set<string>;
+  warnedMalformedReferences?: Set<string>;
   warnedInvalidActions?: Set<string>;
 }
 
@@ -1326,6 +1329,8 @@ export function resolveDependsOnFromLabels(
 ): ResolvedDependsOn {
   const warn = options.warn || ((message: string) => log.warn(message));
   const warnedSelfReferences = options.warnedSelfReferences || warnedDependsOnSelfReferences;
+  const warnedMalformedReferences =
+    options.warnedMalformedReferences || warnedMalformedDependsOnReferences;
   const warnedInvalidActions = options.warnedInvalidActions || warnedInvalidDependsOnActions;
 
   const rawAction = getLabel(labels, ddDependsOnAction);
@@ -1351,6 +1356,20 @@ export function resolveDependsOnFromLabels(
   }
 
   const dependsOn = parseDependsOnNames(rawDependsOn).filter((name) => {
+    // `<agent>:<name>` entries are kept as written; the graph resolves them.
+    // A qualified entry can legitimately share this container's name (the
+    // target lives on another host), so only plain names count as self.
+    if (parseDependencyRef(name) === undefined) {
+      const warnKey = `${containerName}:${name}`;
+      if (!warnedMalformedReferences.has(warnKey)) {
+        warnedMalformedReferences.add(warnKey);
+        warn(
+          `Container "${containerName}" has a malformed "${ddDependsOn}" entry "${name}" (expected "<name>", "<agent>:<name>" or "@controller:<name>"); it will show as unresolved.`,
+        );
+      }
+      // Kept on purpose: the graph reports it as unresolved, so it stays visible.
+      return true;
+    }
     if (name !== containerName) {
       return true;
     }

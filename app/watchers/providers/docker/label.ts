@@ -162,7 +162,8 @@ export const ddWebhookEnabled = 'dd.webhook.enabled';
 export const ddDependsOn = 'dd.depends_on';
 
 /**
- * Action to take on this container's dependents when it updates
+ * Action to take on this container (the dependent, the one carrying the
+ * label) when a container it depends on updates
  * ('update' | 'restart', default: 'update').
  */
 export const ddDependsOnAction = 'dd.depends_on.action';

@@ -1,10 +1,18 @@
 import { createMockRequest, createMockResponse } from '../test/helpers.js';
 import { validateOpenApiJsonResponse } from './openapi-contract.js';
 
-const { mockRouter, mockGetContainer, mockGetContainers } = vi.hoisted(() => ({
-  mockRouter: { use: vi.fn(), get: vi.fn(), post: vi.fn() },
-  mockGetContainer: vi.fn(),
-  mockGetContainers: vi.fn(),
+const { mockRouter, mockGetContainer, mockGetContainers, mockCrossHostOrdering } = vi.hoisted(
+  () => ({
+    mockRouter: { use: vi.fn(), get: vi.fn(), post: vi.fn() },
+    mockGetContainer: vi.fn(),
+    mockGetContainers: vi.fn(),
+    mockCrossHostOrdering: vi.fn(() => false),
+  }),
+);
+
+vi.mock('../configuration/index.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../configuration/index.js')>()),
+  getCrossHostOrderingEnabled: mockCrossHostOrdering,
 }));
 
 vi.mock('express', () => ({
@@ -39,6 +47,108 @@ function makeContainer(overrides: Record<string, unknown> = {}) {
 describe('Container Dependencies Router', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockCrossHostOrdering.mockReturnValue(false);
+  });
+
+  describe('cross-host qualified references', () => {
+    const web = () => makeContainer({ id: 'web', name: 'web', dependsOn: ['edge-1:db'] });
+    const dbOn = (id: string, watcher = 'remote') =>
+      makeContainer({ id, name: 'db', agent: 'edge-1', watcher });
+
+    test('GET /dependencies keeps the edge in crossHostIgnored while the flag is off', () => {
+      mockGetContainers.mockReturnValue([web(), dbOn('db-1')]);
+      const res = createMockResponse();
+      getHandler('get', '/dependencies')(createMockRequest(), res);
+      const payload = res.json.mock.calls[0][0];
+      expect(payload.edges).toEqual([]);
+      expect(payload.crossHostIgnored).toEqual([{ from: 'web', to: 'db-1' }]);
+      expect(payload.ambiguous).toEqual([]);
+    });
+
+    test('GET /dependencies returns the cross-host edge with the flag on', () => {
+      mockCrossHostOrdering.mockReturnValue(true);
+      mockGetContainers.mockReturnValue([web(), dbOn('db-1')]);
+      const res = createMockResponse();
+      getHandler('get', '/dependencies')(createMockRequest(), res);
+      const payload = res.json.mock.calls[0][0];
+      expect(payload.edges).toEqual([
+        expect.objectContaining({ from: 'web', to: 'db-1', action: 'update' }),
+      ]);
+      expect(payload.crossHostIgnored).toEqual([]);
+    });
+
+    test('GET /dependencies serializes ambiguous refs and matches the OpenAPI contract', () => {
+      mockCrossHostOrdering.mockReturnValue(true);
+      mockGetContainers.mockReturnValue([web(), dbOn('db-1'), dbOn('db-2', 'other')]);
+      const res = createMockResponse();
+      getHandler('get', '/dependencies')(createMockRequest(), res);
+      const payload = res.json.mock.calls[0][0];
+      expect(payload.ambiguous).toEqual([
+        { nodeId: 'web', target: 'edge-1:db', candidateIds: ['db-1', 'db-2'] },
+      ]);
+      const contractValidation = validateOpenApiJsonResponse({
+        path: '/api/v1/containers/dependencies',
+        method: 'get',
+        statusCode: '200',
+        payload,
+      });
+      expect(contractValidation.errors).toStrictEqual([]);
+      expect(contractValidation.valid).toBe(true);
+    });
+
+    test('update-chain-preview orders a cross-host pair with the flag on and warns on ambiguity', () => {
+      mockCrossHostOrdering.mockReturnValue(true);
+      const app = makeContainer({
+        id: 'app',
+        name: 'app',
+        dependsOn: ['edge-1:db', 'edge-1:cache'],
+      });
+      const containers = [
+        app,
+        dbOn('db-1'),
+        makeContainer({ id: 'cache-1', name: 'cache', agent: 'edge-1', watcher: 'remote' }),
+        makeContainer({ id: 'cache-2', name: 'cache', agent: 'edge-1', watcher: 'other' }),
+      ];
+      mockGetContainer.mockReturnValue(app);
+      mockGetContainers.mockReturnValue(containers);
+      const res = createMockResponse();
+      getHandler('post', '/:id/update-chain-preview')(
+        createMockRequest({ params: { id: 'app' } }),
+        res,
+      );
+      const payload = res.json.mock.calls[0][0];
+      expect(
+        payload.waves.map((wave: { containers: { id: string }[] }) =>
+          wave.containers.map((c) => c.id),
+        ),
+      ).toEqual([['db-1'], ['app']]);
+      expect(payload.warnings.unresolved).toEqual([]);
+      expect(payload.warnings.ambiguous).toEqual([
+        { nodeId: 'app', target: 'edge-1:cache', candidateIds: ['cache-1', 'cache-2'] },
+      ]);
+      const contractValidation = validateOpenApiJsonResponse({
+        path: '/api/v1/containers/{id}/update-chain-preview',
+        method: 'post',
+        statusCode: '200',
+        payload,
+      });
+      expect(contractValidation.errors).toStrictEqual([]);
+      expect(contractValidation.valid).toBe(true);
+    });
+
+    test('update-chain-preview leaves the pair unordered with the flag off', () => {
+      mockGetContainer.mockReturnValue(web());
+      mockGetContainers.mockReturnValue([web(), dbOn('db-1')]);
+      const res = createMockResponse();
+      getHandler('post', '/:id/update-chain-preview')(
+        createMockRequest({ params: { id: 'web' } }),
+        res,
+      );
+      const payload = res.json.mock.calls[0][0];
+      expect(payload.waves).toEqual([
+        { index: 0, containers: [{ id: 'web', name: 'web', actionKind: 'update' }] },
+      ]);
+    });
   });
 
   describe('init', () => {
@@ -178,7 +288,7 @@ describe('Container Dependencies Router', () => {
         { index: 1, containers: [{ id: 'api', name: 'api', actionKind: 'update' }] },
         { index: 2, containers: [{ id: 'proxy', name: 'proxy', actionKind: 'restart' }] },
       ]);
-      expect(payload.warnings).toEqual({ cycles: [], unresolved: [] });
+      expect(payload.warnings).toEqual({ cycles: [], unresolved: [], ambiguous: [] });
 
       const contractValidation = validateOpenApiJsonResponse({
         path: '/api/v1/containers/{id}/update-chain-preview',

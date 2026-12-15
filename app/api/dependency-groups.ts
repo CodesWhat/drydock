@@ -1,6 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import nocache from 'nocache';
-import { getServerConfiguration } from '../configuration/index.js';
+import { getCrossHostOrderingEnabled, getServerConfiguration } from '../configuration/index.js';
 import {
   buildDependencyGraph,
   collectContainerIdsWithResolvedDependsOn,
@@ -59,7 +59,9 @@ function annotateAcceptedWithWave(
   accepted: AcceptedContainerUpdateRequest[],
   dependencyContext: Container[],
 ): DependencyGroupAcceptedItem[] {
-  const { nodes, edges } = buildDependencyGraph(dependencyContext);
+  const { nodes, edges } = buildDependencyGraph(dependencyContext, {
+    crossHostOrdering: getCrossHostOrderingEnabled(),
+  });
   const { waves } = topologicalSort(nodes, edges);
   const waveIndexById = new Map<string, number>();
   waves.forEach((wave, index) => {

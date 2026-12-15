@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import nocache from 'nocache';
+import { getCrossHostOrderingEnabled } from '../configuration/index.js';
 import {
   buildDependencyGraph,
   collectContainerIdsWithResolvedDependsOn,
@@ -23,7 +24,10 @@ function getContainerDependencies(_req: Request, res: Response) {
   // Same container set as the list handler (rollback containers hidden), so
   // dependencyCount on list rows always agrees with this graph's edges.
   const containers = storeContainer.getContainers({ excludeRollbackContainers: true });
-  const { nodes, edges, unresolved, crossHostIgnored } = buildDependencyGraph(containers);
+  const { nodes, edges, unresolved, ambiguous, crossHostIgnored } = buildDependencyGraph(
+    containers,
+    { crossHostOrdering: getCrossHostOrderingEnabled() },
+  );
   const { cycles } = topologicalSort(nodes, edges);
   const containerById = new Map<string, Container>(
     containers.map((container) => [container.id, container]),
@@ -43,6 +47,7 @@ function getContainerDependencies(_req: Request, res: Response) {
     edges,
     cycles,
     unresolved,
+    ambiguous,
     crossHostIgnored,
   });
 }
@@ -57,17 +62,28 @@ function getContainerDependencies(_req: Request, res: Response) {
 function resolveDependencyChain(rootId: string): {
   chainContainers: Container[];
   unresolved: ReturnType<typeof buildDependencyGraph>['unresolved'];
+  ambiguous: ReturnType<typeof buildDependencyGraph>['ambiguous'];
   cycles: string[][];
 } {
+  const graphOptions = { crossHostOrdering: getCrossHostOrderingEnabled() };
   const allContainers = storeContainer.getContainers();
-  const { edges } = buildDependencyGraph(allContainers);
-  const componentIds = getConnectedComponentIds(rootId, edges);
+  const full = buildDependencyGraph(allContainers, graphOptions);
+  const componentIds = getConnectedComponentIds(rootId, full.edges);
   const chainContainers = allContainers.filter((container) => componentIds.has(container.id));
 
-  const scoped = buildDependencyGraph(chainContainers);
+  const scoped = buildDependencyGraph(chainContainers, graphOptions);
   const { cycles } = topologicalSort(scoped.nodes, scoped.edges);
 
-  return { chainContainers, unresolved: scoped.unresolved, cycles };
+  // An ambiguous ref's candidates sit outside the chain (it has no edge), so
+  // the scoped pass can only see it as unresolved. Report it from the full
+  // graph instead, once.
+  const ambiguous = full.ambiguous.filter((entry) => componentIds.has(entry.nodeId));
+  const ambiguousKeys = new Set(ambiguous.map((entry) => `${entry.nodeId}\u0000${entry.target}`));
+  const unresolved = scoped.unresolved.filter(
+    (entry) => !ambiguousKeys.has(`${entry.nodeId}\u0000${entry.missingTarget}`),
+  );
+
+  return { chainContainers, unresolved, ambiguous, cycles };
 }
 
 /**
@@ -85,11 +101,13 @@ function previewUpdateChain(req: Request, res: Response) {
     return;
   }
 
-  const { chainContainers, unresolved, cycles } = resolveDependencyChain(id);
+  const { chainContainers, unresolved, ambiguous, cycles } = resolveDependencyChain(id);
   const containerById = new Map<string, Container>(
     chainContainers.map((container) => [container.id, container]),
   );
-  const { nodes, edges } = buildDependencyGraph(chainContainers);
+  const { nodes, edges } = buildDependencyGraph(chainContainers, {
+    crossHostOrdering: getCrossHostOrderingEnabled(),
+  });
   const { waves } = topologicalSort(nodes, edges);
   const containerIdsWithResolvedDependsOn = collectContainerIdsWithResolvedDependsOn(edges);
 
@@ -110,7 +128,7 @@ function previewUpdateChain(req: Request, res: Response) {
         };
       }),
     })),
-    warnings: { cycles, unresolved },
+    warnings: { cycles, unresolved, ambiguous },
   });
 }
 

@@ -1744,6 +1744,18 @@ export const openApiSchemas = {
     required: ['nodeId', 'missingTarget'],
     additionalProperties: false,
   },
+  DependencyGraphAmbiguousEdge: {
+    type: 'object',
+    description:
+      'A qualified <agent>:<name> reference that matched more than one container on that agent. The edge is dropped.',
+    properties: {
+      nodeId: { type: 'string' },
+      target: { type: 'string', description: 'The reference as written, e.g. edge-1:db.' },
+      candidateIds: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['nodeId', 'target', 'candidateIds'],
+    additionalProperties: false,
+  },
   DependencyGraphCrossHostIgnoredEdge: {
     type: 'object',
     properties: {
@@ -1767,12 +1779,16 @@ export const openApiSchemas = {
         type: 'array',
         items: { $ref: '#/components/schemas/DependencyGraphUnresolvedEdge' },
       },
+      ambiguous: {
+        type: 'array',
+        items: { $ref: '#/components/schemas/DependencyGraphAmbiguousEdge' },
+      },
       crossHostIgnored: {
         type: 'array',
         items: { $ref: '#/components/schemas/DependencyGraphCrossHostIgnoredEdge' },
       },
     },
-    required: ['nodes', 'edges', 'cycles', 'unresolved', 'crossHostIgnored'],
+    required: ['nodes', 'edges', 'cycles', 'unresolved', 'ambiguous', 'crossHostIgnored'],
     additionalProperties: false,
   },
   UpdateChainPreviewWaveContainer: {
@@ -1809,8 +1825,12 @@ export const openApiSchemas = {
             type: 'array',
             items: { $ref: '#/components/schemas/DependencyGraphUnresolvedEdge' },
           },
+          ambiguous: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/DependencyGraphAmbiguousEdge' },
+          },
         },
-        required: ['cycles', 'unresolved'],
+        required: ['cycles', 'unresolved', 'ambiguous'],
         additionalProperties: false,
       },
     },

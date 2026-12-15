@@ -1,3 +1,4 @@
+import * as configuration from '../../configuration/index.js';
 import { type ActionPolicyTrigger, resolveForTrigger } from '../../model/action-policy.js';
 import type { Container } from '../../model/container.js';
 import {
@@ -352,6 +353,38 @@ describe('api/label-override/references', () => {
           { field: 'dependsOn', code: 'unresolved-dependency', reference: 'ghost' },
           { field: 'dependsOn', code: 'cross-host-dependency', reference: 'queue' },
         ],
+      });
+    });
+
+    describe('DD_UPDATE_CROSS_HOST_ORDERING', () => {
+      // x (agent one) depends on y (agent two) by a qualified label; the
+      // override gives y a dependency on z, which depends back on x.
+      const x = container('x1', 'x', {
+        agent: 'one',
+        dependsOn: ['two:y'],
+        dependsOnSource: 'label',
+      });
+      const y = container('y1', 'y', { agent: 'two' });
+      const z = container('z1', 'z', {
+        agent: 'two',
+        dependsOn: ['one:x'],
+        dependsOnSource: 'label',
+      });
+      const evaluate = () => evaluateDependencyOverride(['z'], new Set(['y1']), [x, y, z]);
+
+      afterEach(() => {
+        delete configuration.ddEnvVars.DD_UPDATE_CROSS_HOST_ORDERING;
+      });
+
+      test('flag off: the cross-host edges are ignored, so there is no cycle', () => {
+        expect(evaluate().cycle).toBeUndefined();
+      });
+
+      test('flag on: a cycle through a cross-host edge is found, with no cross-host warning', () => {
+        configuration.ddEnvVars.DD_UPDATE_CROSS_HOST_ORDERING = 'true';
+        const result = evaluate();
+        expect(result.cycle).toEqual(['x', 'y', 'z']);
+        expect(result.warnings).toEqual([]);
       });
     });
 

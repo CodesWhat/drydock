@@ -82,6 +82,7 @@ vi.mock('./dependency-restart.js', () => ({
   restartDependentContainer: mockRestartDependentContainer,
 }));
 
+import * as configuration from '../configuration/index.js';
 import * as groupPolicyStore from '../store/group-policy.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import {
@@ -2192,6 +2193,74 @@ describe('request-update', () => {
       expect(mockLogWarn).toHaveBeenCalledWith(
         expect.stringContaining('1 unresolved target(s) and 0 cross-host edge(s) ignored'),
       );
+    });
+  });
+
+  describe('cross-host qualified dependency references (COMM-219 S1)', () => {
+    const flag = 'DD_UPDATE_CROSS_HOST_ORDERING';
+
+    afterEach(() => {
+      delete configuration.ddEnvVars[flag];
+    });
+
+    function entry(container: Record<string, unknown>) {
+      return {
+        operationId: `op-${container.name}`,
+        container: createContainer({ watcher: 'local', ...container }),
+        trigger: { type: 'docker', trigger: vi.fn().mockResolvedValue(undefined) },
+      };
+    }
+
+    test('flag off: a qualified ref to another agent is an ignored cross-host edge', async () => {
+      await runAcceptedContainerUpdates([
+        entry({ id: 'c-api', name: 'api', dependsOn: ['edge-1:db'], dependsOnSource: 'label' }),
+        entry({ id: 'c-db', name: 'db', agent: 'edge-1' }),
+      ]);
+      expect(mockLogWarn).toHaveBeenCalledWith(
+        expect.stringContaining('0 unresolved target(s) and 1 cross-host edge(s) ignored'),
+      );
+    });
+
+    test('flag on: the qualified ref orders the dependency into an earlier wave', async () => {
+      configuration.ddEnvVars[flag] = 'true';
+      const started: string[] = [];
+      const api = entry({
+        id: 'c-api',
+        name: 'api',
+        dependsOn: ['edge-1:db'],
+        dependsOnSource: 'label',
+      });
+      const db = entry({ id: 'c-db', name: 'db', agent: 'edge-1' });
+      api.trigger.trigger = vi.fn(async () => {
+        started.push('api');
+      });
+      db.trigger.trigger = vi.fn(async () => {
+        started.push('db');
+      });
+      await runAcceptedContainerUpdates([api, db]);
+      expect(started).toEqual(['db', 'api']);
+      expect(mockLogWarn).not.toHaveBeenCalled();
+    });
+
+    test('flag on: an ambiguous ref is logged and the dependent still dispatches', async () => {
+      configuration.ddEnvVars[flag] = 'true';
+      const api = entry({
+        id: 'c-api',
+        name: 'api',
+        dependsOn: ['edge-1:db'],
+        dependsOnSource: 'label',
+      });
+      await runAcceptedContainerUpdates([api], {
+        dependencyContext: [
+          api.container,
+          createContainer({ id: 'c-db1', name: 'db', agent: 'edge-1', watcher: 'a' }),
+          createContainer({ id: 'c-db2', name: 'db', agent: 'edge-1', watcher: 'b' }),
+        ],
+      });
+      expect(mockLogWarn).toHaveBeenCalledWith(
+        expect.stringContaining('1 ambiguous qualified reference(s)'),
+      );
+      expect(api.trigger.trigger).toHaveBeenCalledTimes(1);
     });
   });
 

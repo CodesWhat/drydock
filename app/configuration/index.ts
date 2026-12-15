@@ -557,6 +557,14 @@ export function getWudCardCompatEnabled() {
 }
 
 /**
+ * `DD_UPDATE_CROSS_HOST_ORDERING` (experimental, default false): lets
+ * `dd.depends_on=<agent>:<name>` build dependency edges across hosts.
+ */
+export function getCrossHostOrderingEnabled(): boolean {
+  return envFlagEnabled(ddEnvVars.DD_UPDATE_CROSS_HOST_ORDERING);
+}
+
+/**
  * Return the path configured via DD_PORTWING_AUTHORIZED_KEYS, or undefined if unset.
  * When set, drydock loads this authorized_keys file at startup to pre-populate
  * the agent-key registry without requiring one-by-one REST API registration.
