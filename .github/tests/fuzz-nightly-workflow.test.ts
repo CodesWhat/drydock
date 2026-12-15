@@ -39,13 +39,15 @@ test('uses 100000 runs per property inside a 90 minute budget', () => {
   expect(fuzzJob()['timeout-minutes']).toBe(90);
 });
 
-test('runs only the webhook and compose fuzz files', () => {
+test('runs only the webhook, compose, dependency and password hash fuzz files', () => {
   const step = fuzzStep('Run webhook and compose fuzz tests');
   const run = step.run ?? '';
 
   expect(step['working-directory']).toBe('app');
   expect(run).toContain('api/webhooks/**/*.fuzz.test.ts');
   expect(run).toContain('triggers/providers/dockercompose/*.fuzz.test.ts');
+  expect(run).toContain('dependencies/dependency-graph.fuzz.test.ts');
+  expect(run).toContain('authentications/providers/basic/password-hash.fuzz.test.ts');
   // failglob makes a glob that stops matching fail the run instead of passing a literal.
   expect(run).toContain('shopt -s globstar failglob');
   // No bare '.fuzz.test.ts' filter: that would pull in every fuzz file in the repo.
