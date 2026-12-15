@@ -222,17 +222,16 @@ function parseHttpUrl(value: unknown): URL | undefined {
   if (!isNonEmptyString(value)) {
     return undefined;
   }
-  // Stryker disable BlockStatement: an empty catch also falls out of the function returning undefined
+  let parsed: URL;
   try {
-    const parsed = new URL(value);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return undefined;
-    }
-    return parsed;
+    parsed = new URL(value);
   } catch {
     return undefined;
   }
-  // Stryker restore BlockStatement
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return undefined;
+  }
+  return parsed;
 }
 
 function normalizePathname(pathname: string): string {
@@ -528,39 +527,52 @@ class Oidc extends Authentication<OidcConfiguration> {
       clientid: Oidc.mask(this.configuration.clientid),
       clientsecret: Oidc.mask(this.configuration.clientsecret),
       ...(this.configuration.cafile ? { cafile: Oidc.mask(this.configuration.cafile) } : {}),
-      // Stryker disable ObjectLiteral,ConditionalExpression: every optional key below is already carried by the leading ...this.configuration spread, so dropping the conditional copy yields the same object (cafile above is masked and stays covered)
+      // Stryker disable next-line ConditionalExpression: with the condition replaced by false the spread adds nothing, and insecure is already carried by the ...this.configuration spread
       ...(typeof this.configuration.insecure === 'boolean'
-        ? { insecure: this.configuration.insecure }
+        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
+          { insecure: this.configuration.insecure }
         : {}),
       redirect: this.configuration.redirect,
+      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
       ...(this.configuration.logouturl ? { logouturl: this.configuration.logouturl } : {}),
       timeout: this.configuration.timeout,
       bearer: this.configuration.bearer,
       ...(this.configuration.beareraudiences
-        ? { beareraudiences: this.configuration.beareraudiences }
+        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
+          { beareraudiences: this.configuration.beareraudiences }
         : {}),
       ...(this.configuration.allowedemails
-        ? { allowedemails: this.configuration.allowedemails }
+        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
+          { allowedemails: this.configuration.allowedemails }
         : {}),
       ...(this.configuration.allowedemaildomains
-        ? { allowedemaildomains: this.configuration.allowedemaildomains }
+        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
+          { allowedemaildomains: this.configuration.allowedemaildomains }
         : {}),
+      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
       ...(this.configuration.allowunverifiedemail ? { allowunverifiedemail: true } : {}),
+      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
       ...(this.configuration.requireemailverified ? { requireemailverified: true } : {}),
       ...(this.configuration.requiredgroup
-        ? { requiredgroup: this.configuration.requiredgroup }
+        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
+          { requiredgroup: this.configuration.requiredgroup }
         : {}),
+      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
       ...(this.configuration.groupclaim ? { groupclaim: this.configuration.groupclaim } : {}),
+      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
       ...(this.configuration.admingroup ? { admingroup: this.configuration.admingroup } : {}),
       ...(this.configuration.operatorgroup
-        ? { operatorgroup: this.configuration.operatorgroup }
+        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
+          { operatorgroup: this.configuration.operatorgroup }
         : {}),
+      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
       ...(this.configuration.viewergroup ? { viewergroup: this.configuration.viewergroup } : {}),
+      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
       ...(this.configuration.defaultrole ? { defaultrole: this.configuration.defaultrole } : {}),
       ...(this.configuration.idtokensignedalg
-        ? { idtokensignedalg: this.configuration.idtokensignedalg }
+        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
+          { idtokensignedalg: this.configuration.idtokensignedalg }
         : {}),
-      // Stryker restore ObjectLiteral,ConditionalExpression
     };
   }
 
@@ -821,15 +833,15 @@ class Oidc extends Authentication<OidcConfiguration> {
   }
 
   isAllowedAuthorizationRedirect(authUrl: URL) {
-    // Stryker disable ConditionalExpression,BlockStatement: strictEndpoints only ever holds http(s) endpoint keys, so a non-http URL (or an empty set) cannot match the final has() check either
+    // Stryker disable next-line ConditionalExpression,BlockStatement: unreachable as a rejecting guard. strictEndpoints only holds keys built at Oidc.ts:ADD from parseHttpUrl results (http or https), and toEndpointKey (Oidc.ts:KEYFN) prefixes the URL origin, so a non-http(s) URL can never equal one and the final strictEndpoints.has at Oidc.ts:HAS returns false for it
     if (authUrl.protocol !== 'http:' && authUrl.protocol !== 'https:') {
       return false;
     }
     const { strictEndpoints } = this.getAllowedAuthorizationRedirects();
+    // Stryker disable next-line ConditionalExpression,BlockStatement: an empty Set.has is always false, so the final strictEndpoints.has at Oidc.ts:HAS gives the same answer
     if (strictEndpoints.size === 0) {
       return false;
     }
-    // Stryker restore ConditionalExpression,BlockStatement
     return strictEndpoints.has(toEndpointKey(authUrl));
   }
 
@@ -842,8 +854,11 @@ class Oidc extends Authentication<OidcConfiguration> {
       const state = uuid();
       const sessionKey = this.getSessionKey();
       const sessionLockKey =
+        typeof req.sessionID === 'string' &&
         // Stryker disable next-line ConditionalExpression,StringLiteral: an empty id is falsy at the `if (sessionLockKey)` use site either way, so the empty-string guard is redundant (the StringLiteral variant only changes behaviour for the literal id "Stryker was here!")
-        typeof req.sessionID === 'string' && req.sessionID !== '' ? req.sessionID : undefined;
+        req.sessionID !== ''
+          ? req.sessionID
+          : undefined;
 
       if (!req.session) {
         this.log.warn('Unable to initialize OIDC checks because no session is available');
@@ -1016,7 +1031,6 @@ class Oidc extends Authentication<OidcConfiguration> {
     }
 
     const oidcCheck = pendingChecks[callbackState];
-    // Stryker disable next-line ConditionalExpression: normalizePendingChecks only keeps entries whose state equals their key, so the state comparison is defence in depth that cannot trigger
     if (!oidcCheck?.codeVerifier || oidcCheck.state !== callbackState) {
       this.log.warn(
         `OIDC callback state does not match active session checks for strategy ${sessionKey} (pending=${Object.keys(pendingChecks).length})`,
@@ -1055,15 +1069,14 @@ class Oidc extends Authentication<OidcConfiguration> {
       }
     });
 
-    // Stryker disable ConditionalExpression: deleting an absent key is a no-op, so the hasOwn guard is observably redundant
     if (Object.keys(remainingChecks).length > 0) {
       nextOidcChecks[sessionKey] = {
         pending: remainingChecks,
       };
-    } else if (Object.hasOwn(nextOidcChecks, sessionKey)) {
+    } else {
+      // delete of an absent key is a no-op, so no existence guard is needed
       delete nextOidcChecks[sessionKey];
     }
-    // Stryker restore ConditionalExpression
 
     return nextOidcChecks;
   }
