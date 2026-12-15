@@ -4,7 +4,7 @@
 # the multi-arch index published in docker-hardened-images/log (dhi/node/24-alpine3.24);
 # override with --build-arg HARDENED_BASE_IMAGE=... Must stay above the first FROM so it
 # is visible to FROM lines.
-ARG HARDENED_BASE_IMAGE=dhi.io/node:24-alpine3.24@sha256:5d0a6ab82ca504d9b812c69cb46e6f8fae43743787f1992db592344b7fa11696
+ARG HARDENED_BASE_IMAGE=dhi.io/node:24-alpine3.24@sha256:1103ff956dbe308ef3341a73ab47dfdc008b429e75129dd9207da30ac039a840
 
 # Common Stage
 # Pin the image index digest, never a per-platform manifest digest: buildx
