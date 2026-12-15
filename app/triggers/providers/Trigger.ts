@@ -454,11 +454,17 @@ function getContainerUpdateAppliedEventContainerName(
     return payload || undefined;
   }
 
-  if (!payload || typeof payload !== 'object') {
+  if (
+    !payload ||
+    // Stryker disable next-line ConditionalExpression: a number, boolean, bigint or symbol payload falls through to the containerName read below, which is undefined on a primitive, so the result is the same
+    typeof payload !== 'object'
+  ) {
     return undefined;
   }
 
-  return typeof payload.containerName === 'string' && payload.containerName !== ''
+  return typeof payload.containerName === 'string' &&
+    // Stryker disable next-line ConditionalExpression,StringLiteral: an empty containerName returns '' instead of undefined, and every caller tests the result for falsiness
+    payload.containerName !== ''
     ? payload.containerName
     : undefined;
 }
@@ -475,6 +481,7 @@ function getContainerUpdateAppliedEventNotificationKey(
   }
 
   const payloadContainer =
+    // Stryker disable next-line StringLiteral: the only caller already tried getContainerNotificationKey(payload.container) and got a falsy key, so this lookup repeats that result
     'container' in payload ? (payload.container as Container | undefined) : undefined;
 
   return (
@@ -693,7 +700,7 @@ function buildAgentContainer(
     notificationEvent: {
       kind: eventKind,
       agentName,
-      reason: eventKind === 'agent-disconnect' ? reason : undefined,
+      reason,
     },
   };
 }
@@ -818,6 +825,7 @@ function getHealthGateRollbackOutcome(
     case 'recovery-failed':
     case 'recovery-missing-containers':
       return 'failed';
+    // Stryker disable next-line ConditionalExpression: dropping the default clause falls out of the switch, which also returns undefined
     default:
       return undefined;
   }
@@ -968,6 +976,7 @@ export function getNotificationEvent(
     container,
     'notificationEvent',
   );
+  // Stryker disable next-line ConditionalExpression,BlockStatement: a missing event reads as kind undefined, matches no branch below, and getAgentNotificationEvent returns undefined for it
   if (!notificationEvent) {
     return undefined;
   }
@@ -1366,6 +1375,7 @@ class Trigger<
     if (error instanceof Error) {
       return error.message;
     }
+    // Stryker disable next-line ConditionalExpression: String(value) and a template literal both run ToString for every non-symbol, so only a symbol needs this branch
     if (typeof error === 'symbol') {
       return String(error);
     }
@@ -1835,10 +1845,12 @@ class Trigger<
     }
 
     const payloadContainer =
+      // Stryker disable next-line ConditionalExpression,LogicalOperator: a string payload reads .container as undefined, and a null payload never gets here because the name check above already returned
       typeof payload === 'object' && payload !== null
         ? (payload as event.ContainerUpdateAppliedEventPayload).container
         : undefined;
     const payloadSelfUpdate =
+      // Stryker disable next-line ConditionalExpression: a string payload reads .selfUpdate as undefined, and a null payload never gets here because the name check above already returned
       typeof payload === 'object' && payload !== null && payload.selfUpdate === true;
     const container = payloadContainer || this.findContainerByBusinessId(containerName);
     const notificationKey = getContainerNotificationKey(container) || containerName;
@@ -1848,6 +1860,7 @@ class Trigger<
     // The reported name is not agent-qualified, so it only reaches buffer
     // entries of the container's own agent. An agent container is filed under
     // its id, which the id delete above already covers.
+    // Stryker disable next-line OptionalChaining: without a container the notification key is the container name, so the name comparison short-circuits before .agent is read
     if (!evictedBufferedUpdate && containerName !== notificationKey && !container?.agent) {
       evictedBufferedUpdate = this.digestBufferStore.delete(containerName);
     }
@@ -1870,8 +1883,7 @@ class Trigger<
     // update has been applied so the next detected update (even at the same
     // hash by coincidence) should notify again. Clear both the simple/batch
     // channel and the digest channel so every subscriber can re-fire.
-    const containerIdForHistory =
-      typeof container?.id === 'string' && container.id !== '' ? container.id : undefined;
+    const containerIdForHistory = typeof container?.id === 'string' ? container.id : undefined;
     if (containerIdForHistory) {
       clearNotificationSkip(this.getId(), containerIdForHistory);
       notificationHistoryStore.clearNotificationsForContainerAndEvent(
@@ -2327,8 +2339,7 @@ class Trigger<
     container: Container,
     eventKind: notificationHistoryStore.NotificationEventKind,
   ): boolean {
-    const containerId =
-      typeof container?.id === 'string' && container.id !== '' ? container.id : undefined;
+    const containerId = typeof container?.id === 'string' ? container.id : undefined;
     if (!containerId) {
       // No stable id — fall back to permissive "not notified" so we don't
       // silently swallow legitimate events on degenerate records.
@@ -2347,8 +2358,7 @@ class Trigger<
     container: Container,
     eventKind: notificationHistoryStore.NotificationEventKind,
   ) {
-    const containerId =
-      typeof container?.id === 'string' && container.id !== '' ? container.id : undefined;
+    const containerId = typeof container?.id === 'string' ? container.id : undefined;
     if (!containerId) {
       return;
     }
@@ -2408,8 +2418,7 @@ class Trigger<
       this.recordSkip(container, 'once-already-sent');
       return false;
     }
-    const containerId =
-      typeof container?.id === 'string' && container.id !== '' ? container.id : undefined;
+    const containerId = typeof container?.id === 'string' ? container.id : undefined;
     if (!containerId) {
       // No stable id to key a reservation on, same permissive fallback as
       // hasAlreadyNotifiedForResult; nothing to dedup against.
@@ -2464,8 +2473,7 @@ class Trigger<
     if (!this.configuration.once) {
       return;
     }
-    const containerId =
-      typeof container?.id === 'string' && container.id !== '' ? container.id : undefined;
+    const containerId = typeof container?.id === 'string' ? container.id : undefined;
     if (!containerId) {
       return;
     }
@@ -2511,8 +2519,7 @@ class Trigger<
       if (!container.updateAvailable) {
         continue;
       }
-      const containerId =
-        typeof container.id === 'string' && container.id !== '' ? container.id : undefined;
+      const containerId = typeof container.id === 'string' ? container.id : undefined;
       if (!containerId) {
         continue;
       }
@@ -2690,11 +2697,10 @@ class Trigger<
     const nameKey = getContainerNameKey(container);
 
     const hasIdKey = this.recentlyAppliedContainerKeys.has(key);
-    const hasNameKey = nameKey !== undefined && this.recentlyAppliedContainerKeys.has(nameKey);
+    const hasNameKey =
+      // Stryker disable next-line ConditionalExpression: Map.has(undefined) is false, the same answer the guard gives
+      nameKey !== undefined && this.recentlyAppliedContainerKeys.has(nameKey);
 
-    if (!hasIdKey && !hasNameKey) {
-      return;
-    }
     if (hasIdKey) {
       this.recentlyAppliedContainerKeys.delete(key);
       this.log.debug(`Cleared ${key} from recently-applied suppression set (${liftLogContext})`);
@@ -2879,7 +2885,11 @@ class Trigger<
     // triggers (`isUpdateActionTrigger()` is false for them — see
     // `UPDATE_ACTION_TRIGGER_TYPES`), so they fall through to the unchanged
     // plain include/exclude path below, preserving today's behavior exactly.
-    if (category === 'action' && this.isUpdateActionTrigger()) {
+    if (
+      // Stryker disable next-line ConditionalExpression: every update-action type is also an action type (UPDATE_ACTION_TRIGGER_TYPES is a subset of ACTION_TRIGGER_TYPES), so the second operand implies the first
+      category === 'action' &&
+      this.isUpdateActionTrigger()
+    ) {
       // A locally built image is never replaced by a pulled registry image. Command
       // triggers skip this branch, which is how a user wires a rebuild.
       if (isLocalBuildContainer(containerResult)) {
@@ -3798,6 +3808,7 @@ class Trigger<
     containers: Container[],
     deferredIds: Set<string>,
   ): void {
+    // Stryker disable next-line ConditionalExpression,BlockStatement: with nothing deferred the loop below skips every container, so this early return only saves the walk
     if (deferredIds.size === 0) {
       return;
     }
@@ -3990,7 +4001,9 @@ class Trigger<
       return this.flushUpdateDigestBuffer();
     }
     // security-alert-digest
+    // Stryker disable next-line OptionalChaining: a security-alert-digest eventKind can only come from a defined options object, since the default kind returned above
     const cycleId = options?.cycleId;
+    // Stryker disable next-line OptionalChaining: same as above, options is always defined by here
     const cyclePayload = options?.cyclePayload;
     if (!cycleId || !cyclePayload) {
       this.log.warn(
@@ -4018,6 +4031,7 @@ class Trigger<
   }
 
   isTriggerExcluded(containerResult: Container, triggerExclude: string | undefined) {
+    // Stryker disable next-line ConditionalExpression,BlockStatement: matchesTriggerReferenceList returns false for an empty reference list, so the early return gives the same answer
     if (!triggerExclude) {
       return false;
     }
@@ -4462,6 +4476,7 @@ class Trigger<
         .default('0 8 * * *')
         .custom((value, helpers) => {
           if (!cron.validate(value)) {
+            // Stryker disable next-line ObjectLiteral: Joi adds the validated value to the error context itself, so passing it again changes nothing
             return helpers.error('string.pattern.base', { value });
           }
           return value;
@@ -4577,7 +4592,11 @@ class Trigger<
    * re-deriving the category/type guard themselves.
    */
   private isActionPolicyDispatchWinner(container: Container): boolean {
-    if (this.getCategory() !== 'action' || !this.isUpdateActionTrigger()) {
+    if (
+      // Stryker disable next-line ConditionalExpression: every update-action type is also an action type, so the second operand implies the first
+      this.getCategory() !== 'action' ||
+      !this.isUpdateActionTrigger()
+    ) {
       return true;
     }
     const winner = selectActionTrigger(this.getActionPolicyCandidateTriggers(), container, {
@@ -4698,6 +4717,7 @@ class Trigger<
     const dependencyDeferred: Container[] = [];
     const groupDeferred: Container[] = [];
     const upstreamBlocked = [...windowDeferred, ...groupHeld];
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: with nothing blocked the loop below has no iterations, so building the graph first changes nothing
     if (upstreamBlocked.length > 0) {
       const { edges } = buildDependencyGraph([...containers, ...groupHeld], {
         crossHostOrdering: getCrossHostOrderingEnabled(),
@@ -4856,6 +4876,7 @@ class Trigger<
   async handleContainerUpdateApplied(payload: ContainerUpdateAppliedEventPayload) {
     const containerName = getContainerUpdateAppliedEventContainerName(payload);
     const payloadContainer =
+      // Stryker disable next-line ConditionalExpression: a string payload reads .container as undefined, so the object check is redundant
       typeof payload === 'object' && payload !== null
         ? (payload as event.ContainerUpdateAppliedEventPayload).container
         : undefined;
@@ -4865,6 +4886,7 @@ class Trigger<
         ? getContainerNotificationKey(this.findContainerByBusinessId(containerName))
         : undefined) ||
       getContainerUpdateAppliedEventNotificationKey(payload);
+    // Stryker disable next-line ConditionalExpression,BlockStatement: notificationResults has no undefined or empty key, so the lookup below returns early with the same result
     if (!containerId) {
       return;
     }
@@ -5256,6 +5278,7 @@ class Trigger<
       return overrideTitle;
     }
     const notificationEvent =
+      // Stryker disable next-line ConditionalExpression,EqualityOperator: getNotificationEvent(undefined) returns undefined, the same as the empty-batch branch
       containers.length > 0 ? getNotificationEvent(containers[0]) : undefined;
     const defaultTemplate = resolveNotificationTemplate(
       notificationEvent,
