@@ -678,14 +678,12 @@ function deriveOperationIdentityKey(op: {
       return fromSnapshot;
     }
   }
-  if (typeof op.watcher === 'string' && op.watcher && typeof op.containerName === 'string') {
-    return getContainerIdentityKey({
-      agent: op.agent,
-      watcher: op.watcher,
-      name: op.containerName,
-    });
-  }
-  return undefined;
+  // getContainerIdentityKey is undefined for a missing or empty watcher or name.
+  return getContainerIdentityKey({
+    agent: op.agent,
+    watcher: op.watcher,
+    name: op.containerName,
+  });
 }
 
 /**
@@ -704,9 +702,10 @@ function deriveOperationIdentityKey(op: {
 export function buildImportedUpdateOperationRow(
   rawOperation: unknown,
 ): UpdateOperationRow | undefined {
-  if (!rawOperation || typeof rawOperation !== 'object') {
+  if (!rawOperation) {
     return undefined;
   }
+  // A non-object primitive has no string `id`, so the field checks below reject it.
   const record = rawOperation as Record<string, unknown>;
   if (
     typeof record.id !== 'string' ||
@@ -761,6 +760,7 @@ function isActiveUpdateOperation(operation: UpdateOperation): operation is Activ
 function isInProgressUpdateOperation(
   operation: UpdateOperation,
 ): operation is InProgressUpdateOperation {
+  // Stryker disable next-line ConditionalExpression: every caller reads rows its SQL already filtered to 'in-progress', so the predicate only narrows the type
   return operation.status === 'in-progress';
 }
 
@@ -784,14 +784,17 @@ function emitOperationChangedEvent(operation: UpdateOperation): void {
     containerId: operation.containerId,
     newContainerId: operation.newContainerId,
     batchId:
+      // Stryker disable next-line ConditionalExpression: a stored batch id is text or absent, so the check only narrows the type
       typeof (operation as { batchId?: unknown }).batchId === 'string'
         ? (operation as { batchId: string }).batchId
         : undefined,
     queuePosition:
+      // Stryker disable next-line ConditionalExpression: a stored queue position is an integer or absent, so the check only narrows the type
       typeof (operation as { queuePosition?: unknown }).queuePosition === 'number'
         ? (operation as { queuePosition: number }).queuePosition
         : undefined,
     queueTotal:
+      // Stryker disable next-line ConditionalExpression: a stored queue total is an integer or absent, so the check only narrows the type
       typeof (operation as { queueTotal?: unknown }).queueTotal === 'number'
         ? (operation as { queueTotal: number }).queueTotal
         : undefined,
@@ -888,16 +891,12 @@ function dispatchTerminalLifecycleEvent(
           : {}),
       });
       return;
-    case 'expired':
-      // Intentionally silent: an expired (TTL-swept / startup-orphaned) operation
-      // never completed nor was confirmed failed, so emitting `update-failed`
-      // here would surface a false "update failed" notification. See issue #410.
-      return;
-    case 'skipped-dependency':
-      // Intentionally silent: a dependency-ordered wave dispatch never attempted
-      // this container (upstream failure or maintenance-window deferral), so it
-      // was neither applied nor genuinely failed. See design §3 (#219).
-      return;
+    // 'expired' and 'skipped-dependency' fall through to no event, on purpose.
+    // An expired (TTL-swept / startup-orphaned) operation never completed nor was
+    // confirmed failed, so `update-failed` would surface a false notification
+    // (issue #410). A dependency-ordered wave dispatch never attempted a skipped
+    // container (upstream failure or maintenance-window deferral), so it was
+    // neither applied nor genuinely failed (design §3, #219).
   }
 }
 
@@ -917,10 +916,12 @@ function expireActiveOperationWithMessage(
   operation: UpdateOperation,
   message: string,
 ): UpdateOperation | undefined {
+  // Stryker disable ConditionalExpression,BlockStatement: unreachable, see the c8 note below
   // c8 ignore next 3 -- callers only reach here once db is confirmed set.
   if (!db) {
     return operation;
   }
+  // Stryker restore ConditionalExpression,BlockStatement
   const existing = selectOperationById(db, operation.id);
   if (!existing || !isActiveOperationStatus(existing.status)) {
     return existing;
@@ -963,10 +964,12 @@ function getFreshActiveOperation(
 }
 
 function pruneOperationsForRetention(nowMs = Date.now()): number {
+  // Stryker disable ConditionalExpression,BlockStatement: unreachable, see the c8 note below
   // c8 ignore next 3 -- only called from createCollections, right after db is assigned.
   if (!db) {
     return 0;
   }
+  // Stryker restore ConditionalExpression,BlockStatement
   const database = db;
   // Query only terminal rows per status using the existing status index,
   // avoiding a full-table materialisation that would load active ops too.
@@ -979,6 +982,7 @@ function pruneOperationsForRetention(nowMs = Date.now()): number {
     selectOperationRetentionRowsByStatus(database, status),
   );
 
+  // Stryker disable next-line ConditionalExpression,BlockStatement: with no terminal rows the code below keeps nothing to remove and returns toRemove.length, 0, the same value; the guard only skips that work
   if (terminalRows.length === 0) {
     return 0;
   }
@@ -996,6 +1000,7 @@ function pruneOperationsForRetention(nowMs = Date.now()): number {
 
   const toRemove = terminalRows.filter((row) => !retainedTerminalIds.has(row.id));
 
+  // Stryker disable next-line ConditionalExpression,BlockStatement: the delete loop runs zero times for no rows and the return is toRemove.length, 0, the same value; the guard only skips preparing the statement
   if (toRemove.length === 0) {
     return 0;
   }
@@ -1020,7 +1025,8 @@ function isResumableActiveOperationOnStartup(operation: ActiveUpdateOperation): 
   if (operation.kind === 'self-update') {
     return false;
   }
-  return operation.status === 'queued' || operation.status === 'in-progress';
+  // An active operation is queued or in progress, so every non-self-update one resumes.
+  return true;
 }
 
 function resetActiveOperationToQueuedOnStartup(
@@ -1056,14 +1062,17 @@ function refreshInProgressOperationForStartupRecovery(
 }
 
 function reconcileStaleActiveOperationsOnStartup(): number {
+  // Stryker disable ConditionalExpression,BlockStatement: unreachable, see the c8 note below
   // c8 ignore next 3 -- only called from createCollections, right after db is assigned.
   if (!db) {
     return 0;
   }
+  // Stryker restore ConditionalExpression,BlockStatement
   const database = db;
   const operations = ACTIVE_STATUSES.flatMap((status) =>
     selectOperationsByStatus(database, status),
   );
+  // Stryker disable next-line ConditionalExpression,BlockStatement: the loop below runs zero times for no rows and the return is operations.length, 0, the same value
   if (operations.length === 0) {
     return 0;
   }
