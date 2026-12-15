@@ -98,11 +98,8 @@ describe('Dockerfile hardened target', () => {
 describe('hardened-image-build workflow', () => {
   const workflow = loadWorkflow(workflowPath);
 
-  test('runs on dispatch and the temporary branch push, with empty workflow permissions and read-only job permissions', () => {
-    expect(workflow.on).toEqual({
-      workflow_dispatch: null,
-      push: { branches: ['ci/v1.10-hardened-base-bump'] },
-    });
+  test('is dispatch-only with empty workflow permissions and read-only job permissions', () => {
+    expect(workflow.on).toEqual({ workflow_dispatch: null });
     expect(workflow).toMatchObject({ permissions: {} });
     expect(workflow.jobs?.[jobId]?.permissions).toEqual({ contents: 'read' });
   });
