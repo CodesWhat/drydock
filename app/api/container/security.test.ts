@@ -1151,6 +1151,92 @@ describe('api/container/security', () => {
   });
 
   describe('scanContainer update-image path', () => {
+    describe('relative gate verdict', () => {
+      const BLOCKING = { unknown: 0, low: 0, medium: 0, high: 1, critical: 1 };
+      const relativeConfiguration = (allowNoWorse: boolean | undefined) => ({
+        enabled: true,
+        scanner: 'trivy',
+        signature: { verify: false },
+        sbom: { enabled: false, formats: [] },
+        ...(allowNoWorse === undefined ? {} : { gate: { mode: 'on', allowNoWorse } }),
+      });
+      const blockedScan = (image: string, summary = BLOCKING) =>
+        createScanResult({
+          image,
+          status: 'blocked',
+          blockSeverities: ['CRITICAL', 'HIGH'],
+          blockingCount: summary.critical + summary.high,
+          summary,
+        });
+
+      test('stores a passed relative verdict when the candidate is no worse than the running image', async () => {
+        const harness = createHarness({ securityConfiguration: relativeConfiguration(true) });
+        const currentScan = blockedScan(CURRENT_IMAGE);
+        harness.deps.scanImageForVulnerabilities
+          .mockResolvedValueOnce(currentScan)
+          .mockResolvedValueOnce(blockedScan(UPDATE_IMAGE));
+
+        await callScanContainer(harness.handlers);
+
+        expect(harness.storeContainer.updateContainer).toHaveBeenCalledWith(
+          expect.objectContaining({
+            security: expect.objectContaining({
+              updateScan: expect.objectContaining({
+                status: 'passed',
+                relativeGate: {
+                  decision: 'passed',
+                  reason: 'no-worse-than-current',
+                  currentSummary: BLOCKING,
+                },
+              }),
+            }),
+          }),
+        );
+      });
+
+      test('stores a blocked relative verdict when the candidate is worse', async () => {
+        const harness = createHarness({ securityConfiguration: relativeConfiguration(true) });
+        harness.deps.scanImageForVulnerabilities
+          .mockResolvedValueOnce(blockedScan(CURRENT_IMAGE))
+          .mockResolvedValueOnce(blockedScan(UPDATE_IMAGE, { ...BLOCKING, critical: 3 }));
+
+        await callScanContainer(harness.handlers);
+
+        expect(harness.storeContainer.updateContainer).toHaveBeenCalledWith(
+          expect.objectContaining({
+            security: expect.objectContaining({
+              updateScan: expect.objectContaining({
+                status: 'blocked',
+                relativeGate: expect.objectContaining({
+                  decision: 'blocked',
+                  reason: 'candidate-worse',
+                }),
+              }),
+            }),
+          }),
+        );
+      });
+
+      test.each([
+        ['the relative gate is off', false],
+        ['the gate config is absent', undefined],
+      ])('stores the candidate scan untouched when %s', async (_label, allowNoWorse) => {
+        const harness = createHarness({
+          securityConfiguration: relativeConfiguration(allowNoWorse),
+        });
+        const updateScan = blockedScan(UPDATE_IMAGE);
+        harness.deps.scanImageForVulnerabilities
+          .mockResolvedValueOnce(blockedScan(CURRENT_IMAGE))
+          .mockResolvedValueOnce(updateScan);
+
+        await callScanContainer(harness.handlers);
+
+        const stored = harness.storeContainer.updateContainer.mock.calls[0][0];
+        expect(stored.security.updateScan).toStrictEqual(updateScan);
+        expect(stored.security.updateScan.relativeGate).toBeUndefined();
+      });
+    });
+
     test('runs signature verification for both current and update images when configured', async () => {
       const harness = createHarness({
         securityConfiguration: {

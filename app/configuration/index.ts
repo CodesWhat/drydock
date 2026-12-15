@@ -1469,6 +1469,16 @@ function parseSecurityWorkerMemory(value: string): number {
   return bytes;
 }
 
+/**
+ * Whether DD_SECURITY_GATE_RELATIVE is on. Read on its own so per-container callers (update
+ * eligibility) do not validate the whole security configuration for one flag.
+ */
+export function isRelativeSecurityGateEnabled(): boolean {
+  const gate = get('dd.security.gate', ddEnvVars) as { relative?: unknown };
+  const { value } = joi.boolean().default(false).validate(gate.relative);
+  return value === true;
+}
+
 export function getSecurityConfiguration() {
   const configurationFromEnv = get('dd.security', ddEnvVars);
   const configurationSchema = joi.object().keys({

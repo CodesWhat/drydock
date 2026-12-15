@@ -3,6 +3,7 @@ import {
   findDockerTriggerForContainer,
   isTriggerExecutionCompatibleWithContainer,
 } from '../api/docker-trigger.js';
+import { isRelativeSecurityGateEnabled } from '../configuration/index.js';
 import { type SecurityFastLane, updateScanMatchesCandidate } from '../security/fast-lane.js';
 import type { UpdateMode } from '../store/settings.js';
 import type Trigger from '../triggers/providers/Trigger.js';
@@ -126,6 +127,26 @@ function makeBlocker(
   severityOverride?: UpdateBlockerSeverity,
 ): UpdateBlocker {
   return { ...blocker, severity: severityOverride ?? BLOCKER_SEVERITY[blocker.reason] };
+}
+
+function makeSecurityScanBlocker(): UpdateBlocker {
+  return makeBlocker({
+    reason: 'security-scan-blocked',
+    message: 'Security scan is blocking this update (critical/high vulnerabilities).',
+    actionable: true,
+    actionHint: 'Lower the scan severity threshold before updating.',
+  });
+}
+
+function makeCandidateNotScannedBlocker(): UpdateBlocker {
+  return makeBlocker({
+    reason: 'security-scan-blocked',
+    message:
+      'The running image has blocking vulnerabilities and the update candidate has not been scanned, so the relative security gate cannot compare them.',
+    actionable: true,
+    actionHint:
+      'Scan the update candidate by running a security scan on this container. The relative gate clears the hold when the candidate is no worse than the running image.',
+  });
 }
 
 /**
@@ -404,22 +425,25 @@ export function computeUpdateEligibility(
   // image we'd pull; the current scan reflects vulnerabilities we're already running.
   // Either is grounds to halt an update until the operator triages.
   const updateScan = container.security?.updateScan;
+  const candidateScanMatches = () =>
+    updateScan !== undefined && updateScanMatchesCandidate(container, updateScan);
   const candidatePassedRelative =
     updateScan?.status === 'passed' &&
     updateScan.relativeGate?.decision === 'passed' &&
-    updateScanMatchesCandidate(container, updateScan);
-  if (
-    container.security?.updateScan?.status === 'blocked' ||
-    (container.security?.scan?.status === 'blocked' && !candidatePassedRelative)
-  ) {
-    blockers.push(
-      makeBlocker({
-        reason: 'security-scan-blocked',
-        message: 'Security scan is blocking this update (critical/high vulnerabilities).',
-        actionable: true,
-        actionHint: 'Lower the scan severity threshold before updating.',
-      }),
-    );
+    candidateScanMatches();
+  if (updateScan?.status === 'blocked') {
+    blockers.push(makeSecurityScanBlocker());
+  } else if (container.security?.scan?.status === 'blocked' && !candidatePassedRelative) {
+    // The running image is blocked and no relative verdict cleared it. With the relative gate
+    // on, a pending candidate that was scanned and passed outright is no worse than the running
+    // image, and one that was never scanned has to be scanned before it can be compared.
+    if (!isRelativeSecurityGateEnabled()) {
+      blockers.push(makeSecurityScanBlocker());
+    } else if (!candidateScanMatches()) {
+      blockers.push(makeCandidateNotScannedBlocker());
+    } else if (updateScan?.status !== 'passed') {
+      blockers.push(makeSecurityScanBlocker());
+    }
   }
 
   // 1b. last-update-rolled-back — fires when the last update attempt for this

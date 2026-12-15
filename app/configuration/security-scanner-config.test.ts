@@ -35,6 +35,19 @@ describe('scanner provider and execution backend configuration', () => {
     });
   });
 
+  test('isRelativeSecurityGateEnabled reads only DD_SECURITY_GATE_RELATIVE', () => {
+    expect(configuration.isRelativeSecurityGateEnabled()).toBe(false);
+
+    configuration.ddEnvVars.DD_SECURITY_GATE_RELATIVE = 'true';
+    expect(configuration.isRelativeSecurityGateEnabled()).toBe(true);
+
+    configuration.ddEnvVars.DD_SECURITY_GATE_RELATIVE = 'false';
+    expect(configuration.isRelativeSecurityGateEnabled()).toBe(false);
+
+    configuration.ddEnvVars.DD_SECURITY_GATE_RELATIVE = 'not-a-boolean';
+    expect(configuration.isRelativeSecurityGateEnabled()).toBe(false);
+  });
+
   test('defaults the backend to auto with the pinned ghcr worker images', () => {
     expect(configuration.getSecurityConfiguration()).toMatchObject({
       enabled: false,

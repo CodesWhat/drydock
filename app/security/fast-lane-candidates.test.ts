@@ -34,6 +34,7 @@ vi.mock('./scan.js', () => ({
 }));
 vi.mock('./runtime.js', () => ({ getTrivyDatabaseStatus: mocks.getTrivyDatabaseStatus }));
 
+import { ddEnvVars } from '../configuration/index.js';
 import {
   resetFastLaneCandidateAttempts,
   scanFastLaneCandidates,
@@ -202,6 +203,70 @@ describe('fast lane candidate scanning', () => {
           }),
         }),
       );
+    });
+
+    describe('relative gate verdict', () => {
+      const BLOCKING = { critical: 1, high: 1, medium: 0, low: 0, unknown: 0 };
+      const blockedRunning = {
+        ...runningScan,
+        blockSeverities: ['CRITICAL', 'HIGH'],
+        summary: BLOCKING,
+      };
+
+      beforeEach(() => {
+        ddEnvVars.DD_SECURITY_GATE_RELATIVE = 'true';
+        mocks.getContainersRaw.mockReturnValue([candidate({ security: { scan: blockedRunning } })]);
+        mocks.getContainerRaw.mockReturnValue(candidate({ security: { scan: blockedRunning } }));
+      });
+
+      afterEach(() => {
+        delete ddEnvVars.DD_SECURITY_GATE_RELATIVE;
+      });
+
+      const blockedCandidate = (summary: Record<string, number>) => ({
+        ...passedScan,
+        status: 'blocked',
+        blockSeverities: ['CRITICAL', 'HIGH'],
+        summary,
+      });
+
+      test('stores the verdict against the running scan of that container', async () => {
+        mocks.scanImageForVulnerabilities.mockResolvedValue(blockedCandidate(BLOCKING));
+        expect(await scanFastLaneCandidates(options())).toBe(1);
+        expect(mocks.updateContainer.mock.calls[0][0].security.updateScan).toMatchObject({
+          status: 'passed',
+          imageDigest: NEW,
+          relativeGate: { decision: 'passed', reason: 'no-worse-than-current' },
+        });
+      });
+
+      test('stores a blocked verdict for a worse candidate', async () => {
+        mocks.scanImageForVulnerabilities.mockResolvedValue(
+          blockedCandidate({ ...BLOCKING, critical: 4 }),
+        );
+        expect(await scanFastLaneCandidates(options())).toBe(1);
+        expect(mocks.updateContainer.mock.calls[0][0].security.updateScan).toMatchObject({
+          status: 'blocked',
+          relativeGate: { decision: 'blocked', reason: 'candidate-worse' },
+        });
+      });
+
+      test('stores the scan untouched when the relative gate is off', async () => {
+        delete ddEnvVars.DD_SECURITY_GATE_RELATIVE;
+        mocks.scanImageForVulnerabilities.mockResolvedValue(blockedCandidate(BLOCKING));
+        expect(await scanFastLaneCandidates(options())).toBe(1);
+        const stored = mocks.updateContainer.mock.calls[0][0].security.updateScan;
+        expect(stored.status).toBe('blocked');
+        expect(stored.relativeGate).toBeUndefined();
+      });
+
+      test('stores the scan untouched when the record has no running scan', async () => {
+        mocks.scanImageForVulnerabilities.mockResolvedValue(blockedCandidate(BLOCKING));
+        mocks.getContainerRaw.mockReturnValue(candidate({ security: undefined }));
+        expect(await scanFastLaneCandidates(options())).toBe(1);
+        const stored = mocks.updateContainer.mock.calls[0][0].security.updateScan;
+        expect(stored.relativeGate).toBeUndefined();
+      });
     });
 
     test('falls back to an empty registry state and keeps the existing security state', async () => {
