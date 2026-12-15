@@ -203,6 +203,25 @@ function validateExtraArgs(value: unknown): string[] {
   });
 }
 
+/**
+ * `grype db update` arguments. Only the config file flags carry over from the operator's extra
+ * arguments, so a `db.update-url` mirror set there is honoured by the update as well as the scan.
+ */
+export function buildGrypeWarmupArgs(extraArgs: unknown): string[] {
+  const validated = validateExtraArgs(extraArgs);
+  const configArgs: string[] = [];
+  for (let index = 0; index < validated.length; index += 1) {
+    const argument = validated[index];
+    if (argument.startsWith('--config=')) {
+      configArgs.push(argument);
+    } else if ((argument === '-c' || argument === '--config') && index + 1 < validated.length) {
+      configArgs.push(argument, validated[index + 1]);
+      index += 1;
+    }
+  }
+  return ['db', 'update', ...configArgs];
+}
+
 export function buildGrypeInvocation(
   options: GrypeInvocationOptions,
   configuration: GrypeInvocationConfiguration,
@@ -212,7 +231,9 @@ export function buildGrypeInvocation(
     throw new Error(`Grype command "${command}" is invalid; use a command name or absolute path`);
   }
 
-  const env = { ...process.env };
+  // The database is updated once by the warm-up. Grype takes no lock on it, so scans that each
+  // updated it would download and unpack a full copy apiece.
+  const env: NodeJS.ProcessEnv = { ...process.env, GRYPE_DB_AUTO_UPDATE: 'false' };
   if (options.auth?.password !== undefined && options.archivePath === undefined) {
     env.SYFT_REGISTRY_AUTH_USERNAME = options.auth.username ?? '';
     env.SYFT_REGISTRY_AUTH_PASSWORD = options.auth.password;

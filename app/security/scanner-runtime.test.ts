@@ -143,6 +143,30 @@ test('mounts a staged scan read-only at the scratch path and moves TMPDIR to the
   );
 });
 
+test('a Grype worker scan keeps GRYPE_DB_AUTO_UPDATE so it never downloads the database', async () => {
+  const grype = createBackend();
+  const runtime = createScannerRuntime({
+    configuration: createConfiguration({ scanner: 'grype', sbom: { enabled: false } }),
+    backends: { grype },
+  });
+
+  await runtime.run({
+    provider: 'grype',
+    args: ['registry:img:1'],
+    env: { GRYPE_DB_AUTO_UPDATE: 'false', UNRELATED: 'dropped' },
+    timeoutMs: 1000,
+    maxOutputBytes: 1024,
+  });
+
+  expect(grype.run).toHaveBeenCalledWith(
+    expect.objectContaining({
+      env: expect.objectContaining({ GRYPE_DB_AUTO_UPDATE: 'false' }),
+    }),
+  );
+  const call = grype.run.mock.calls[0][0] as unknown as { env: Record<string, string> };
+  expect(call.env.UNRELATED).toBeUndefined();
+});
+
 test('a run with no staged scan keeps the scratch TMPDIR and passes no input volume', async () => {
   const grype = createBackend();
   const runtime = createScannerRuntime({

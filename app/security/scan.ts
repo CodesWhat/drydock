@@ -26,6 +26,7 @@ import {
 import type { ScannerInputArchive } from './backends/docker.js';
 import type { CosignTrustMaterial } from './cosign-policy.js';
 import { isImmutableDigest, isScannedRefPinnedTo } from './digest.js';
+import { createGrypeDatabaseWarmup } from './grype-warmup.js';
 import { type LocalImageSource, LocalImageUnsupportedError } from './local-image-source.js';
 import {
   buildScanProvenance,
@@ -38,6 +39,7 @@ import {
 import {
   buildGrypeInvocation,
   buildGrypeOutputLimitMessage,
+  buildGrypeWarmupArgs,
   parseGrypeReport,
 } from './providers/grype.js';
 import { hasValidCommandPath, loadTrivyVersionPayload } from './runtime.js';
@@ -206,6 +208,11 @@ const MAX_STORED_VULNERABILITIES = 500;
 const TRIVY_PROCESS_TIMEOUT_GRACE_MS = 30_000;
 const TRIVY_DB_WARMUP_TIMEOUT_MS = 10 * 60 * 1000;
 const TRIVY_DB_WARMUP_MAX_BUFFER_BYTES = 512 * 1024;
+const GRYPE_DB_WARMUP_TIMEOUT_MS = 10 * 60 * 1000;
+const GRYPE_DB_WARMUP_MAX_BUFFER_BYTES = 512 * 1024;
+// Anchore publishes a new Grype database daily, so one update per six hours keeps scans current.
+const GRYPE_DB_FRESHNESS_MS = 6 * 60 * 60 * 1000;
+const GRYPE_DB_FAILURE_COOLDOWN_MS = 15 * 60 * 1000;
 const DEFAULT_DIGEST_SCAN_CACHE_MAX_ENTRIES = getDefaultCacheMaxEntries();
 const COSIGN_UNVERIFIED_PATTERNS = [
   'no matching signatures',
@@ -565,6 +572,95 @@ export const warmTrivyDatabase = createTrivyDatabaseWarmup({
     );
   },
 });
+
+const logGrypeWarmup = log.child({ component: 'security.grype-warmup' });
+
+const sharedGrypeDatabaseWarmup = createGrypeDatabaseWarmup({
+  freshnessMs: GRYPE_DB_FRESHNESS_MS,
+  failureCooldownMs: GRYPE_DB_FAILURE_COOLDOWN_MS,
+  run: async () => {
+    const configuration = getSecurityConfiguration();
+    if (!usesLocalCommand('grype', configuration)) {
+      await getDefaultScannerRuntime().assets.warm('grype');
+      return;
+    }
+    const command = `${configuration.grype.command || 'grype'}`.trim() || 'grype';
+    if (!hasValidCommandPath(command)) {
+      throw new Error(
+        `Grype command "${sanitizeLogParam(command)}" is invalid; use a command name or absolute path`,
+      );
+    }
+    await runCommand({
+      command,
+      args: buildGrypeWarmupArgs(configuration.grype.extraArgs),
+      timeout: GRYPE_DB_WARMUP_TIMEOUT_MS,
+      maxBuffer: GRYPE_DB_WARMUP_MAX_BUFFER_BYTES,
+      env: process.env,
+      commandName: 'Grype database warm-up',
+    });
+  },
+  onFailure: (error) => {
+    logGrypeWarmup.warn(
+      `Grype database warm-up failed (${sanitizeLogParam(
+        getScanErrorMessage(error, 'Unknown Grype database warm-up error'),
+      )}); scans use the database already on disk. If none exists they fail until the next warm-up at ${new Date(
+        Date.now() + GRYPE_DB_FAILURE_COOLDOWN_MS,
+      ).toISOString()}`,
+    );
+  },
+});
+
+let loggedGrypeUpdateOptOut = false;
+
+/** The operator turned Grype's own database auto-update off, so they manage the database. */
+function operatorDisabledGrypeUpdates(): boolean {
+  const value = process.env.GRYPE_DB_AUTO_UPDATE?.trim().toLowerCase();
+  return value === 'false' || value === '0';
+}
+
+function rejectOnAbort(signal: AbortSignal): { promise: Promise<never>; dispose: () => void } {
+  let onAbort: () => void = () => undefined;
+  const promise = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(getAbortReason(signal, 'Security scan aborted'));
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  // The race may already have settled by the time an abort rejects this.
+  promise.catch(() => undefined);
+  return { promise, dispose: () => signal.removeEventListener('abort', onAbort) };
+}
+
+/**
+ * Updates the Grype database once for every scan that needs it. Per-image scans run with
+ * GRYPE_DB_AUTO_UPDATE=false, so this is the only place Grype downloads the database. It is
+ * skipped when the operator set that variable themselves (air-gapped or pre-seeded databases).
+ * A cancelled scan stops waiting at once; the shared update keeps running for the others.
+ */
+export async function warmGrypeDatabase(
+  signal?: AbortSignal,
+): Promise<'ready' | 'failed' | 'skipped'> {
+  if (operatorDisabledGrypeUpdates()) {
+    if (!loggedGrypeUpdateOptOut) {
+      loggedGrypeUpdateOptOut = true;
+      logGrypeWarmup.debug(
+        'GRYPE_DB_AUTO_UPDATE is disabled by the operator; skipping the Grype database warm-up',
+      );
+    }
+    return 'skipped';
+  }
+  if (!signal) {
+    return sharedGrypeDatabaseWarmup();
+  }
+  const aborted = rejectOnAbort(signal);
+  try {
+    return await Promise.race([sharedGrypeDatabaseWarmup(), aborted.promise]);
+  } finally {
+    aborted.dispose();
+  }
+}
 
 function buildTrivyEnvironment(options: ScanImageOptions) {
   const env = { ...process.env };
@@ -1141,12 +1237,7 @@ async function scanWithProvider(
       );
       return { provider, vulnerabilities: report.vulnerabilities, provenance };
     }
-    if (!usesLocalCommand('grype', configuration)) {
-      const runtime = getDefaultScannerRuntime();
-      if (runtime.assets.get('grype').state !== 'ready') {
-        await runtime.assets.warm('grype');
-      }
-    }
+    await warmGrypeDatabase(options.signal);
     throwIfAborted(options.signal);
     const output = await runGrypeVulnerabilityCommandWithRetry(options, configuration);
     const report = parseGrypeReport(output, configuration.grype.maxOutputBytes);
