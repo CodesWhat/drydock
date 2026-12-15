@@ -7,6 +7,7 @@ import {
   type DependencyEdge,
   type DependencyNode,
   getConnectedComponentIds,
+  parseDependencyRef,
   resolveDependencyActionKind,
   topologicalSort,
 } from './dependency-graph.js';
@@ -26,6 +27,7 @@ describe('buildDependencyGraph', () => {
       nodes: [],
       edges: [],
       unresolved: [],
+      ambiguous: [],
       crossHostIgnored: [],
     });
   });
@@ -255,6 +257,287 @@ function node(id: string, name = id, agent?: string): DependencyNode {
   return { id, name, agent };
 }
 
+describe('parseDependencyRef', () => {
+  test('an unqualified name has no agent', () => {
+    expect(parseDependencyRef('db')).toEqual({ name: 'db' });
+  });
+
+  test('splits <agent>:<name>', () => {
+    expect(parseDependencyRef('edge-1:db')).toEqual({ agent: 'edge-1', name: 'db' });
+  });
+
+  test('keeps the reserved controller qualifier as the agent field', () => {
+    expect(parseDependencyRef('controller:db')).toEqual({ agent: 'controller', name: 'db' });
+  });
+
+  test.each([':db', 'edge-1:', ':', 'a:b:c', 'a::b'])('rejects malformed ref %j', (raw) => {
+    expect(parseDependencyRef(raw)).toBeUndefined();
+  });
+});
+
+describe('buildDependencyGraph qualified references', () => {
+  const on = { crossHostOrdering: true };
+  const off = { crossHostOrdering: false };
+
+  function fleet(extra: Record<string, any>[] = []) {
+    return [
+      makeContainer({ id: 'web', name: 'web', dependsOn: ['agent-b:db'] }),
+      makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b', watcher: 'remote' }),
+      ...extra,
+    ];
+  }
+
+  describe('flag off', () => {
+    test.each([
+      ['option omitted', undefined],
+      ['option false', off],
+      ['option empty', {}],
+    ])('sends a ref to another agent to crossHostIgnored (%s)', (_label, options) => {
+      const result = buildDependencyGraph(fleet(), options);
+      expect(result.edges).toEqual([]);
+      expect(result.crossHostIgnored).toEqual([{ from: 'web', to: 'db-b' }]);
+      expect(result.unresolved).toEqual([]);
+      expect(result.ambiguous).toEqual([]);
+    });
+
+    test('picks the alphabetically-first candidate id for crossHostIgnored', () => {
+      const containers = fleet([
+        makeContainer({ id: 'a-db', name: 'db', agent: 'agent-b', watcher: 'other' }),
+      ]);
+      expect(buildDependencyGraph(containers, off).crossHostIgnored).toEqual([
+        { from: 'web', to: 'a-db' },
+      ]);
+    });
+
+    test('reports a ref to an agent or name nobody has as unresolved', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', dependsOn: ['nope:db', 'agent-b:ghost'] }),
+        makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b' }),
+      ];
+      expect(buildDependencyGraph(containers, off).unresolved).toEqual([
+        { nodeId: 'web', missingTarget: 'nope:db' },
+        { nodeId: 'web', missingTarget: 'agent-b:ghost' },
+      ]);
+    });
+
+    test('resolves a ref to the dependent own agent like an unqualified name', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', agent: 'agent-b', dependsOn: ['agent-b:db'] }),
+        makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b' }),
+        makeContainer({ id: 'db-local', name: 'db' }),
+      ];
+      const result = buildDependencyGraph(containers, off);
+      expect(result.edges).toEqual([
+        { from: 'web', to: 'db-b', action: 'update', source: 'label' },
+      ]);
+      expect(result.crossHostIgnored).toEqual([]);
+    });
+
+    test('own-agent ref still honours the same-watcher rule and reports the original text', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', agent: 'agent-b', dependsOn: ['agent-b:db'] }),
+        makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b', watcher: 'elsewhere' }),
+      ];
+      const result = buildDependencyGraph(containers, off);
+      expect(result.edges).toEqual([]);
+      expect(result.unresolved).toEqual([{ nodeId: 'web', missingTarget: 'agent-b:db' }]);
+    });
+
+    test('controller:<name> on a controller-side dependent resolves like unqualified', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', dependsOn: ['controller:db'] }),
+        makeContainer({ id: 'db', name: 'db' }),
+      ];
+      expect(buildDependencyGraph(containers, off).edges).toEqual([
+        { from: 'web', to: 'db', action: 'update', source: 'label' },
+      ]);
+    });
+
+    test('controller:<name> on an agent-side dependent is cross-host', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', agent: 'agent-b', dependsOn: ['controller:db'] }),
+        makeContainer({ id: 'db', name: 'db' }),
+      ];
+      const result = buildDependencyGraph(containers, off);
+      expect(result.edges).toEqual([]);
+      expect(result.crossHostIgnored).toEqual([{ from: 'web', to: 'db' }]);
+    });
+
+    test('a qualified ref never matches the dependent itself', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', agent: 'agent-b', dependsOn: ['agent-b:web'] }),
+      ];
+      expect(buildDependencyGraph(containers, off).unresolved).toEqual([
+        { nodeId: 'web', missingTarget: 'agent-b:web' },
+      ]);
+    });
+  });
+
+  describe('flag on', () => {
+    test('builds a real edge across hosts', () => {
+      const result = buildDependencyGraph(fleet(), on);
+      expect(result.edges).toEqual([
+        { from: 'web', to: 'db-b', action: 'update', source: 'label' },
+      ]);
+      expect(result.crossHostIgnored).toEqual([]);
+      expect(result.unresolved).toEqual([]);
+      expect(result.ambiguous).toEqual([]);
+    });
+
+    test('carries the dependent action and source onto the edge', () => {
+      const containers = [
+        makeContainer({
+          id: 'web',
+          name: 'web',
+          dependsOn: ['agent-b:db'],
+          dependsOnAction: 'restart',
+          dependsOnSource: 'override',
+        }),
+        makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b' }),
+      ];
+      expect(buildDependencyGraph(containers, on).edges).toEqual([
+        { from: 'web', to: 'db-b', action: 'restart', source: 'override' },
+      ]);
+    });
+
+    test('matches across every watcher of the target agent', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', watcher: 'w1', dependsOn: ['agent-b:db'] }),
+        makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b', watcher: 'w9' }),
+      ];
+      expect(buildDependencyGraph(containers, on).edges).toHaveLength(1);
+    });
+
+    test('controller:<name> targets containers with no agent, from an agent-side dependent', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', agent: 'agent-b', dependsOn: ['controller:db'] }),
+        makeContainer({ id: 'db', name: 'db', watcher: 'local' }),
+        makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b' }),
+      ];
+      const result = buildDependencyGraph(containers, on);
+      expect(result.edges).toEqual([{ from: 'web', to: 'db', action: 'update', source: 'label' }]);
+    });
+
+    test('reports more than one match as ambiguous, drops the edge', () => {
+      const containers = fleet([
+        makeContainer({ id: 'a-db', name: 'db', agent: 'agent-b', watcher: 'other' }),
+      ]);
+      const result = buildDependencyGraph(containers, on);
+      expect(result.edges).toEqual([]);
+      expect(result.ambiguous).toEqual([
+        { nodeId: 'web', target: 'agent-b:db', candidateIds: ['a-db', 'db-b'] },
+      ]);
+      expect(result.unresolved).toEqual([]);
+      expect(result.crossHostIgnored).toEqual([]);
+    });
+
+    test('reports an unknown agent or an unknown name as unresolved', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', dependsOn: ['nope:db', 'agent-b:ghost'] }),
+        makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b' }),
+      ];
+      const result = buildDependencyGraph(containers, on);
+      expect(result.unresolved).toEqual([
+        { nodeId: 'web', missingTarget: 'nope:db' },
+        { nodeId: 'web', missingTarget: 'agent-b:ghost' },
+      ]);
+      expect(result.edges).toEqual([]);
+    });
+
+    test('a qualified ref never matches the dependent itself', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', agent: 'agent-b', dependsOn: ['agent-b:web'] }),
+      ];
+      expect(buildDependencyGraph(containers, on).unresolved).toEqual([
+        { nodeId: 'web', missingTarget: 'agent-b:web' },
+      ]);
+    });
+
+    test('same-name containers on different agents are not ambiguous for a qualified ref', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', dependsOn: ['agent-b:db'] }),
+        makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b' }),
+        makeContainer({ id: 'db-c', name: 'db', agent: 'agent-c' }),
+      ];
+      expect(buildDependencyGraph(containers, on).edges.map((edge) => edge.to)).toEqual(['db-b']);
+    });
+
+    test('unqualified refs keep the first same-agent candidate rule', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', agent: 'agent-b', dependsOn: ['db'] }),
+        makeContainer({ id: 'db-z', name: 'db', agent: 'agent-b' }),
+        makeContainer({ id: 'db-a', name: 'db', agent: 'agent-b' }),
+        makeContainer({ id: 'db-local', name: 'db' }),
+      ];
+      const result = buildDependencyGraph(containers, on);
+      expect(result.edges.map((edge) => edge.to)).toEqual(['db-a']);
+      expect(result.ambiguous).toEqual([]);
+    });
+
+    test('unqualified cross-agent refs stay in crossHostIgnored', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', dependsOn: ['db'] }),
+        makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b' }),
+      ];
+      const result = buildDependencyGraph(containers, on);
+      expect(result.edges).toEqual([]);
+      expect(result.crossHostIgnored).toEqual([{ from: 'web', to: 'db-b' }]);
+    });
+
+    test('compose-sourced names are never parsed as qualified refs', () => {
+      const labels = { 'com.docker.compose.project': 'p', 'com.docker.compose.service': 'svc' };
+      const containers = [
+        makeContainer({
+          id: 'web',
+          name: 'web',
+          labels: { 'com.docker.compose.project': 'p' },
+          dependsOn: ['agent-b:db'],
+          dependsOnSource: 'compose',
+        }),
+        makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b', labels }),
+      ];
+      expect(buildDependencyGraph(containers, on).unresolved).toEqual([
+        { nodeId: 'web', missingTarget: 'agent-b:db' },
+      ]);
+    });
+
+    test('malformed refs stay unresolved', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', dependsOn: [':db', 'agent-b:', 'a:b:c'] }),
+        makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b' }),
+      ];
+      expect(buildDependencyGraph(containers, on).unresolved).toHaveLength(3);
+    });
+
+    test('collapses a qualified and an unqualified ref to the same target into one edge', () => {
+      const containers = [
+        makeContainer({
+          id: 'web',
+          name: 'web',
+          agent: 'agent-b',
+          dependsOn: ['db', 'agent-b:db'],
+        }),
+        makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b' }),
+      ];
+      expect(buildDependencyGraph(containers, on).edges).toHaveLength(1);
+    });
+
+    test('an edge cycle that crosses hosts is reported by Tarjan as one cycle', () => {
+      const containers = [
+        makeContainer({ id: 'a1', name: 'a', agent: 'one', dependsOn: ['two:b'] }),
+        makeContainer({ id: 'b1', name: 'b', agent: 'two', dependsOn: ['controller:c'] }),
+        makeContainer({ id: 'c1', name: 'c', dependsOn: ['one:a'] }),
+        makeContainer({ id: 'd1', name: 'd', agent: 'two', dependsOn: ['one:a'] }),
+      ];
+      const { nodes, edges } = buildDependencyGraph(containers, on);
+      expect(edges).toHaveLength(4);
+      const { waves, cycles } = topologicalSort(nodes, edges);
+      expect(cycles).toEqual([['a1', 'b1', 'c1']]);
+      expect(waves).toEqual([['a1', 'b1', 'c1'], ['d1']]);
+    });
+  });
+});
+
 describe('topologicalSort', () => {
   test('empty graph produces no waves and no cycles', () => {
     expect(topologicalSort([], [])).toEqual({ waves: [], cycles: [] });
@@ -460,6 +743,7 @@ describe('computeDependencyGraph', () => {
       waves: [['db'], ['web']],
       cycles: [],
       unresolved: [{ nodeId: 'web', missingTarget: 'ghost' }],
+      ambiguous: [],
       crossHostIgnored: [],
     });
   });
@@ -469,8 +753,20 @@ describe('computeDependencyGraph', () => {
       waves: [],
       cycles: [],
       unresolved: [],
+      ambiguous: [],
       crossHostIgnored: [],
     });
+  });
+
+  test('forwards the cross-host option and keeps a host-crossing cycle as one wave', () => {
+    const containers = [
+      makeContainer({ id: 'a1', name: 'a', agent: 'one', dependsOn: ['two:b'] }),
+      makeContainer({ id: 'b1', name: 'b', agent: 'two', dependsOn: ['one:a'] }),
+    ];
+    const result = computeDependencyGraph(containers, { crossHostOrdering: true });
+    expect(result.waves).toEqual([['a1', 'b1']]);
+    expect(result.cycles).toEqual([['a1', 'b1']]);
+    expect(computeDependencyGraph(containers).cycles).toEqual([]);
   });
 });
 

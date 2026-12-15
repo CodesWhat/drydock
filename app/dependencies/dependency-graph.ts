@@ -50,12 +50,26 @@ interface CrossHostIgnoredEdge {
   to: string;
 }
 
+/**
+ * A qualified `<agent>:<name>` reference that matched more than one container
+ * on the named agent (cross-host ordering, COMM-219). The edge is dropped
+ * rather than guessing which candidate was meant.
+ */
+interface AmbiguousDependencyEdge {
+  nodeId: string;
+  /** The reference exactly as written, e.g. `edge-1:db`. */
+  target: string;
+  /** Ids of every matching container, sorted. */
+  candidateIds: string[];
+}
+
 export interface DependencyGraphResult {
   /** Topological levels; index 0 has no unresolved deps, dispatched first. */
   waves: string[][];
   /** Groups of node ids involved in a cycle (unordered among themselves). */
   cycles: string[][];
   unresolved: UnresolvedDependencyEdge[];
+  ambiguous: AmbiguousDependencyEdge[];
   crossHostIgnored: CrossHostIgnoredEdge[];
 }
 
@@ -63,7 +77,50 @@ export interface BuildDependencyGraphResult {
   nodes: DependencyNode[];
   edges: DependencyEdge[];
   unresolved: UnresolvedDependencyEdge[];
+  ambiguous: AmbiguousDependencyEdge[];
   crossHostIgnored: CrossHostIgnoredEdge[];
+}
+
+export interface BuildDependencyGraphOptions {
+  /**
+   * `DD_UPDATE_CROSS_HOST_ORDERING`. When true, qualified `<agent>:<name>`
+   * references build real edges across hosts. Default false: a qualified
+   * reference to another agent is reported in `crossHostIgnored`.
+   */
+  crossHostOrdering?: boolean;
+}
+
+/**
+ * Reserved `<agent>:` qualifier for the controller's own containers, which
+ * have no `agent`. An agent literally named "controller" cannot be addressed.
+ */
+export const CONTROLLER_QUALIFIER = 'controller';
+
+export interface DependencyRef {
+  /** Qualifier as written, or undefined for a plain same-host name. */
+  agent?: string;
+  name: string;
+}
+
+/**
+ * Parse one `dd.depends_on` entry. `name` is unqualified, `<agent>:<name>` is
+ * qualified (`controller:<name>` addresses the controller's own containers).
+ * Container and agent names can't contain `:`, so the split is unambiguous.
+ * Returns undefined for a malformed entry (`:name`, `agent:`, `a:b:c`).
+ *
+ * Qualified refs are persisted as the plain `agent:name` string inside
+ * `dependsOn`, so the stored shape, the agent wire format and label overrides
+ * stay unchanged; this is the single place they are parsed.
+ */
+export function parseDependencyRef(raw: string): DependencyRef | undefined {
+  const parts = raw.split(':');
+  if (parts.length === 1) {
+    return { name: raw };
+  }
+  if (parts.length === 2 && parts[0] !== '' && parts[1] !== '') {
+    return { agent: parts[0], name: parts[1] };
+  }
+  return undefined;
 }
 
 type DependencyGraphContainer = Pick<
@@ -170,7 +227,9 @@ function findLabelCandidates(
  */
 export function buildDependencyGraph(
   containers: DependencyGraphContainer[],
+  options: BuildDependencyGraphOptions = {},
 ): BuildDependencyGraphResult {
+  const crossHostOrdering = options.crossHostOrdering === true;
   const nodes: DependencyNode[] = containers.map((container) => ({
     id: container.id,
     name: container.name,
@@ -179,7 +238,9 @@ export function buildDependencyGraph(
 
   const edges: DependencyEdge[] = [];
   const unresolved: UnresolvedDependencyEdge[] = [];
+  const ambiguous: AmbiguousDependencyEdge[] = [];
   const crossHostIgnored: CrossHostIgnoredEdge[] = [];
+  const seenEdges = new Set<string>();
 
   // Built once per call rather than re-scanning `containers` for every
   // `dependsOn` entry of every container.
@@ -193,6 +254,13 @@ export function buildDependencyGraph(
     (container) => container.labels?.[COMPOSE_PROJECT_LABEL],
     (container) => container.labels?.[COMPOSE_SERVICE_LABEL],
   );
+  // Agent -> name -> containers, across every watcher of that agent. The
+  // controller's own containers (no agent) sit under the '' key.
+  const agentNameIndex = indexBy(
+    containers,
+    (container) => normalizeAgent(container.agent),
+    (container) => container.name,
+  );
 
   for (const container of containers) {
     const dependsOn = container.dependsOn;
@@ -203,15 +271,26 @@ export function buildDependencyGraph(
     const action = container.dependsOnAction ?? 'update';
     const source = container.dependsOnSource ?? 'label';
 
-    for (const targetName of dependsOn) {
+    const addEdge = (to: string) => {
+      const key = `${container.id}\u0000${to}`;
+      if (seenEdges.has(key)) {
+        return;
+      }
+      seenEdges.add(key);
+      edges.push({ from: container.id, to, action, source });
+    };
+
+    // `reportAs` is the entry as written, so a qualified ref that falls back
+    // to the same-host lookup is still reported under its own text.
+    const resolveSameHost = (lookupName: string, reportAs: string) => {
       const candidates =
         source === 'compose'
-          ? findComposeCandidates(composeCandidateIndex, container, targetName)
-          : findLabelCandidates(labelCandidateIndex, container, targetName);
+          ? findComposeCandidates(composeCandidateIndex, container, lookupName)
+          : findLabelCandidates(labelCandidateIndex, container, lookupName);
 
       if (candidates.length === 0) {
-        unresolved.push({ nodeId: container.id, missingTarget: targetName });
-        continue;
+        unresolved.push({ nodeId: container.id, missingTarget: reportAs });
+        return;
       }
 
       const orderedCandidates = [...candidates].sort((a, b) => a.id.localeCompare(b.id));
@@ -221,14 +300,57 @@ export function buildDependencyGraph(
 
       if (!sameAgentCandidate) {
         crossHostIgnored.push({ from: container.id, to: orderedCandidates[0].id });
+        return;
+      }
+
+      addEdge(sameAgentCandidate.id);
+    };
+
+    for (const targetName of dependsOn) {
+      // Compose service names are never qualified, and a malformed or
+      // unqualified entry takes the original lookup (a malformed one matches
+      // no container name, so it lands in `unresolved` as before).
+      const ref = source === 'compose' ? undefined : parseDependencyRef(targetName);
+      if (ref?.agent === undefined) {
+        resolveSameHost(targetName, targetName);
         continue;
       }
 
-      edges.push({ from: container.id, to: sameAgentCandidate.id, action, source });
+      const targetAgent = ref.agent === CONTROLLER_QUALIFIER ? '' : ref.agent;
+
+      if (!crossHostOrdering && targetAgent === normalizeAgent(container.agent)) {
+        resolveSameHost(ref.name, targetName);
+        continue;
+      }
+
+      const candidates = (agentNameIndex.get(targetAgent)?.get(ref.name) ?? [])
+        .filter((candidate) => candidate.id !== container.id)
+        .sort((a, b) => a.id.localeCompare(b.id));
+
+      if (candidates.length === 0) {
+        unresolved.push({ nodeId: container.id, missingTarget: targetName });
+        continue;
+      }
+
+      if (!crossHostOrdering) {
+        crossHostIgnored.push({ from: container.id, to: candidates[0].id });
+        continue;
+      }
+
+      if (candidates.length > 1) {
+        ambiguous.push({
+          nodeId: container.id,
+          target: targetName,
+          candidateIds: candidates.map((candidate) => candidate.id),
+        });
+        continue;
+      }
+
+      addEdge(candidates[0].id);
     }
   }
 
-  return { nodes, edges, unresolved, crossHostIgnored };
+  return { nodes, edges, unresolved, ambiguous, crossHostIgnored };
 }
 
 /**
@@ -507,10 +629,14 @@ export function topologicalSort(
  */
 export function computeDependencyGraph(
   containers: DependencyGraphContainer[],
+  options: BuildDependencyGraphOptions = {},
 ): DependencyGraphResult {
-  const { nodes, edges, unresolved, crossHostIgnored } = buildDependencyGraph(containers);
+  const { nodes, edges, unresolved, ambiguous, crossHostIgnored } = buildDependencyGraph(
+    containers,
+    options,
+  );
   const { waves, cycles } = topologicalSort(nodes, edges);
-  return { waves, cycles, unresolved, crossHostIgnored };
+  return { waves, cycles, unresolved, ambiguous, crossHostIgnored };
 }
 
 /**

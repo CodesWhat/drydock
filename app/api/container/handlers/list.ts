@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { getCrossHostOrderingEnabled } from '../../../configuration/index.js';
 import { buildDependencyGraph } from '../../../dependencies/dependency-graph.js';
 import type { Container, ContainerUpdateOperationState } from '../../../model/container.js';
 import {
@@ -199,7 +200,9 @@ function buildDependencyCounts(
   const fleet = context.getContainersRawFromStore({ excludeRollbackContainers: true });
   // A key restricted to some containers must not learn about dependencies on the others.
   const allContainers = scopeFilter ? fleet.filter(scopeFilter) : fleet;
-  const { edges } = buildDependencyGraph(allContainers);
+  const { edges } = buildDependencyGraph(allContainers, {
+    crossHostOrdering: getCrossHostOrderingEnabled(),
+  });
   const dependencyCountById = new Map<string, number>();
   const dependentCountById = new Map<string, number>();
   for (const edge of edges) {

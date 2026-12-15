@@ -5,6 +5,7 @@ import {
   isTriggerCompatibleWithContainer,
   NO_DOCKER_TRIGGER_FOUND_ERROR,
 } from '../api/docker-trigger.js';
+import { getCrossHostOrderingEnabled } from '../configuration/index.js';
 import {
   buildDependencyGraph,
   buildDependentsByDependency,
@@ -588,7 +589,9 @@ export async function enqueueContainerUpdates(
   // Rejections that only mean "nothing to apply" must not block dependents.
   const noWorkRejections = new Set<RejectedContainerUpdateRequest>();
 
-  const { edges } = buildDependencyGraph(containers);
+  const { edges } = buildDependencyGraph(containers, {
+    crossHostOrdering: getCrossHostOrderingEnabled(),
+  });
   const containerIdsWithResolvedDependsOn = collectContainerIdsWithResolvedDependsOn(edges);
 
   for (const container of containers) {
@@ -784,7 +787,10 @@ export async function runAcceptedContainerUpdates(
 
   const entryById = new Map(accepted.map((entry) => [entry.container.id, entry]));
   const dependencyContext = options.dependencyContext ?? accepted.map((entry) => entry.container);
-  const { nodes, edges, unresolved, crossHostIgnored } = buildDependencyGraph(dependencyContext);
+  const { nodes, edges, unresolved, ambiguous, crossHostIgnored } = buildDependencyGraph(
+    dependencyContext,
+    { crossHostOrdering: getCrossHostOrderingEnabled() },
+  );
   const { waves } = topologicalSort(nodes, edges);
   const dependentsByDependency = buildDependentsByDependency(edges);
   const containerIdsWithResolvedDependsOn = collectContainerIdsWithResolvedDependsOn(edges);
@@ -794,10 +800,23 @@ export async function runAcceptedContainerUpdates(
       `Dependency graph for this update batch has ${unresolved.length} unresolved target(s) and ${crossHostIgnored.length} cross-host edge(s) ignored; affected containers dispatch unordered relative to those targets`,
     );
   }
+  if (ambiguous.length > 0) {
+    log.warn(
+      `Dependency graph for this update batch has ${ambiguous.length} ambiguous qualified reference(s), each matching more than one container (${ambiguous
+        .map((entry) => `${entry.target}: ${entry.candidateIds.join(', ')}`)
+        .join(
+          '; ',
+        )}); those edges were dropped and the dependents dispatch unordered relative to them`,
+    );
+  }
 
   let firstError: unknown;
   const toSkip = new Map<string, SkipDependencyInfo>();
 
+  // TODO(COMM-219 S2): with DD_UPDATE_CROSS_HOST_ORDERING on, an edge can now
+  // point at a container on another agent, but a remote entry still counts as
+  // done when its dispatch returns (the agent's 202). The next wave must wait
+  // for the remote operation to go terminal before it starts.
   for (const wave of waves) {
     const waveEntries: AcceptedContainerUpdateRequest[] = [];
     for (const id of wave) {

@@ -1,6 +1,6 @@
 import cron, { type ScheduledTask } from 'node-cron';
 import { getAgents } from '../../agent/manager.js';
-import { getServerName } from '../../configuration/index.js';
+import { getCrossHostOrderingEnabled, getServerName } from '../../configuration/index.js';
 import {
   buildDependencyGraph,
   buildDependentsByDependency,
@@ -4699,7 +4699,9 @@ class Trigger<
     const groupDeferred: Container[] = [];
     const upstreamBlocked = [...windowDeferred, ...groupHeld];
     if (upstreamBlocked.length > 0) {
-      const { edges } = buildDependencyGraph([...containers, ...groupHeld]);
+      const { edges } = buildDependencyGraph([...containers, ...groupHeld], {
+        crossHostOrdering: getCrossHostOrderingEnabled(),
+      });
       const dependentsByDependency = buildDependentsByDependency(edges);
       const containerById = new Map(containers.map((container) => [container.id, container]));
       for (const blockedContainer of upstreamBlocked) {

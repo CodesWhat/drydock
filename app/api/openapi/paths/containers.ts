@@ -87,7 +87,7 @@ export const containerPaths = {
       tags: ['Containers'],
       summary: 'Get the full resolved dependency graph',
       description:
-        'Thin serializer over the pure dependency graph engine — nodes, edges, cycles, unresolved dependsOn targets, and cross-host edges ignored by design. Powers the dependency hierarchy view in one call.',
+        'Thin serializer over the pure dependency graph engine — nodes, edges, cycles, unresolved and ambiguous dependsOn targets, and cross-host edges ignored by design. Powers the dependency hierarchy view in one call.',
       operationId: 'getContainerDependencies',
       responses: {
         200: jsonResponse('Dependency graph', {

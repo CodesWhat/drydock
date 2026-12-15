@@ -60,6 +60,7 @@ vi.mock('../prometheus/container-actions.js', () => ({
 vi.mock('../configuration/index.js', () => ({
   getServerConfiguration: mockGetServerConfiguration,
   getVersion: vi.fn(() => 'test-version'),
+  getCrossHostOrderingEnabled: vi.fn(() => false),
 }));
 
 vi.mock('../store/update-operation.js', () => ({

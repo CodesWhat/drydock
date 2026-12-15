@@ -979,7 +979,7 @@ To fine-tune the behaviour of drydock _per container_, you can add labels on the
 | `dd.autoheal.delay` | ⚪ | How long the container must stay unhealthy before auto-heal restarts it | Integer seconds with an optional `s`, `m` or `h` suffix (max `24h`) | `DD_AUTOHEAL_DELAY` → `30s` |
 | `dd.autoheal.max-retries` | ⚪ | Restarts per unhealthy episode before auto-heal gives up and sends the `autoheal-gave-up` notification. `0` never restarts | Integer, `0` to `100` | `DD_AUTOHEAL_MAX_RETRIES` → `3` |
 | `dd.autoheal.cooldown` | ⚪ | Minimum time between two auto-heal restarts of the container | Integer seconds with an optional `s`, `m` or `h` suffix (max `24h`) | `DD_AUTOHEAL_COOLDOWN` → `5m` |
-| `dd.depends_on` | ⚪ | Comma-separated list of container names this container depends on. Overrides compose-file `depends_on` detection entirely (no merge) — when set, drydock uses exactly this list. Setting it to an empty value declares "no dependencies" and also suppresses compose detection. A self-reference is dropped with a warning. | CSV container names | Detected from the compose file's `depends_on` when the container is compose-managed; otherwise none |
+| `dd.depends_on` | ⚪ | Comma-separated list of container names this container depends on. Overrides compose-file `depends_on` detection entirely (no merge) — when set, drydock uses exactly this list. Setting it to an empty value declares "no dependencies" and also suppresses compose detection. A self-reference is dropped with a warning. An entry can be written `<agent>:<name>` to point at a container on another agent (1.10, experimental, see [Cross-host references](#cross-host-references-110-experimental)). | CSV container names, or `<agent>:<name>` | Detected from the compose file's `depends_on` when the container is compose-managed; otherwise none |
 | `dd.depends_on.action` | ⚪ | What to do with this container itself (the dependent that carries the label) when a container it depends on updates. It does not apply to the containers that depend on this one. Applies to both label-declared and compose-detected dependencies. An unrecognized value falls back to `update` with a warning. | `update`, `restart` | `update` |
 | `dd.update.mode` | ⚪ | Update routing mode for infrastructure containers (socket proxies, etc.) | `infrastructure` | standard update path |
 | `dd.runtime.entrypoint.origin` | ⚪ | Tracks whether the container's entrypoint was explicitly set or inherited from the image. Used during updates to decide whether to preserve the current entrypoint or let the new image defaults apply. | `explicit`, `inherited`, `unknown` | auto-detected |
@@ -993,7 +993,7 @@ A `dd.tag.include` or `dd.tag.exclude` regex that fails to compile fails closed.
 
 <Callout type="info" title="Dependency-ordered updates">
 
-Label-declared dependencies are limited to containers on the same agent and watcher; Compose-detected dependencies resolve service names within the same Compose project and agent. Cross-host dependency updates and restarts are not supported, including a controller on one host coordinating Tdarr nodes on other hosts. A matching target on another agent is reported as `crossHostIgnored` and is not dispatched; a label target outside the watcher's name scope is unresolved. The dependency UI does not extend this scope. See [discussion #219](https://github.com/CodesWhat/drydock/discussions/219) for the remaining cross-host request.
+Label-declared dependencies are limited to containers on the same agent and watcher; Compose-detected dependencies resolve service names within the same Compose project and agent. Cross-host dependency updates and restarts are not supported by default, including a controller on one host coordinating Tdarr nodes on other hosts; the experimental [cross-host references](#cross-host-references-110-experimental) below are the opt-in start of that. A matching target on another agent is reported as `crossHostIgnored` and is not dispatched; a label target outside the watcher's name scope is unresolved. The dependency UI does not extend this scope. See [discussion #219](https://github.com/CodesWhat/drydock/discussions/219) for the remaining cross-host request.
 
 `dd.depends_on` and `dd.depends_on.action` don't just record a relationship — they change dispatch order. Any bulk update (a manual multi-select, a group update, a maintenance-window batch) is partitioned into topological "waves" before dispatch: a container never starts updating until every container it depends on has finished. Dependents configured with `dd.depends_on.action=restart` are restarted (not re-pulled) once their dependency's update completes; if an earlier wave fails outright, dependents that never got a chance to run land in a `skipped-dependency` status rather than silently vanishing from the operations list. A dependency cycle is never a deadlock — cycle members are grouped into one unordered wave and dispatched together.
 
@@ -1006,6 +1006,24 @@ Rows also carry "Depends on N" and "Required by N" badges, and the single-contai
 Each row also gets a checkbox, and the list header has a "select all" checkbox for everything currently visible under your filters. Checking any row opens a floating bar showing how many containers are selected, with buttons to update the selection or clear it. Update selected opens a confirm dialog that sorts your selection into what will update, what's blocked or already updating and why, what has policy warnings you're overriding, what's skipped, and (the same dependency check as above, applied to the whole batch) which of the selected containers depend on a container that also has an update waiting; you can add those parents to the batch from the same dialog instead of updating the child first.
 
 </Callout>
+
+#### Cross-host references (1.10, experimental)
+
+Set `DD_UPDATE_CROSS_HOST_ORDERING=true` on the controller to let `dd.depends_on` entries name a container on another agent. It defaults to `false`.
+
+```yaml
+labels:
+  - dd.depends_on=tdarr-server,edge-1:tdarr-node,controller:redis
+```
+
+- `<agent>:<name>` matches the container called `<name>` on that agent, across all of the agent's watchers.
+- `controller:<name>` matches a container on the controller itself, which has no agent. The word `controller` is reserved, so an agent can't be addressed under that name.
+- A plain `<name>` behaves as before: same agent and watcher only.
+- A reference that matches more than one container on the agent is reported as `ambiguous` and the edge is dropped, with a warning in the log. An unknown agent or name is reported as `unresolved`.
+- A malformed entry (`:name`, `agent:`, `a:b:c`) is dropped with a warning.
+- With the flag off, a reference to another agent is reported as `crossHostIgnored`, as for any cross-host target. A reference to the labelled container's own agent works like a plain name.
+
+This release only builds the edges, so the containers are ordered into waves. A container on another agent still counts as finished once the agent accepts the request, so the dependent doesn't yet wait for the remote update to complete. Waiting comes in a follow-up. `dd.depends_on` overrides saved through the API still take plain names only.
 
 <Callout type="warn">`dd.inspect.tag.path` is optional and opt-in. Use it only when your image metadata tracks the running app version reliably; some images set unrelated values. By default the extracted value overwrites the image tag (enabling update detection against the embedded semver) and is also written to `image.softwareVersion` (shown in the Version column). Add `dd.inspect.tag.version-only=true` when you want the Version column populated without changing how drydock matches updates. Also note that legacy alias `dd.registry.lookup.url` is still accepted for compatibility, but prefer `dd.registry.lookup.image`.</Callout>
 
