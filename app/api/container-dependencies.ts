@@ -68,7 +68,9 @@ function getContainerDependencies(_req: Request, res: Response) {
       return {
         id: node.id,
         name: node.name,
+        // Stryker disable next-line OptionalChaining: every node is built from `containers`, so the lookup always hits; the `?.` only satisfies the Map type
         displayName: container?.displayName ?? node.name,
+        // Stryker disable next-line OptionalChaining: same always-hit lookup as displayName above
         watcher: container?.watcher,
         agent: node.agent,
       };
@@ -146,13 +148,17 @@ function previewUpdateChain(req: Request, res: Response) {
         const container = containerById.get(containerId);
         return {
           id: containerId,
+          // Stryker disable next-line OptionalChaining: every wave id comes from chainContainers, so the lookup always hits
           name: container?.name,
+          // Stryker disable StringLiteral: unreachable fallback, see the v8 ignore below
           /* v8 ignore next -- defensive only: containerById is built from the
              same chainContainers set buildDependencyGraph/topologicalSort ran
              over, so every wave containerId always has a match. */
           actionKind: container
             ? resolveDependencyActionKind(container, containerIdsWithResolvedDependsOn)
             : 'update',
+          // Stryker restore StringLiteral
+          // Stryker disable next-line OptionalChaining: the container always exists here, see above
           ...(crossHostOrdering && container?.agent ? { agent: container.agent } : {}),
         };
       }),

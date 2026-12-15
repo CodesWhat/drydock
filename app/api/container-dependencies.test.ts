@@ -253,6 +253,95 @@ describe('Container Dependencies Router', () => {
         { index: 0, containers: [{ id: 'web', name: 'web', actionKind: 'update' }] },
       ]);
     });
+
+    test('GET /dependencies leaves out the agent keys for a controller-local end', () => {
+      mockCrossHostOrdering.mockReturnValue(true);
+      mockGetContainers.mockReturnValue([
+        makeContainer({
+          id: 'app',
+          name: 'app',
+          agent: 'edge-2',
+          dependsOn: ['@controller:cache'],
+        }),
+        makeContainer({ id: 'cache', name: 'cache' }),
+        makeContainer({ id: 'web', name: 'web', dependsOn: ['edge-2:app'] }),
+      ]);
+      const res = createMockResponse();
+      getHandler('get', '/dependencies')(createMockRequest(), res);
+      const edges = res.json.mock.calls[0][0].edges;
+      expect(edges).toStrictEqual([
+        {
+          from: 'app',
+          to: 'cache',
+          action: 'update',
+          source: 'label',
+          fromAgent: 'edge-2',
+          crossHost: true,
+        },
+        {
+          from: 'web',
+          to: 'app',
+          action: 'update',
+          source: 'label',
+          toAgent: 'edge-2',
+          crossHost: true,
+        },
+      ]);
+    });
+
+    test('update-chain-preview names the agent only with the flag on and only for agent containers', () => {
+      const app = makeContainer({ id: 'app', name: 'app', agent: 'edge-1', dependsOn: ['db'] });
+      const db = makeContainer({ id: 'db', name: 'db', agent: 'edge-1' });
+      mockGetContainer.mockReturnValue(app);
+      mockGetContainers.mockReturnValue([app, db]);
+
+      const off = createMockResponse();
+      getHandler('post', '/:id/update-chain-preview')(
+        createMockRequest({ params: { id: 'app' } }),
+        off,
+      );
+      expect(off.json.mock.calls[0][0].waves).toStrictEqual([
+        { index: 0, containers: [{ id: 'db', name: 'db', actionKind: 'update' }] },
+        { index: 1, containers: [{ id: 'app', name: 'app', actionKind: 'update' }] },
+      ]);
+      expect(off.json.mock.calls[0][0]).not.toHaveProperty('edges');
+
+      mockCrossHostOrdering.mockReturnValue(true);
+      const localApp = makeContainer({ id: 'app', name: 'app', dependsOn: ['db'] });
+      const localDb = makeContainer({ id: 'db', name: 'db' });
+      mockGetContainer.mockReturnValue(localApp);
+      mockGetContainers.mockReturnValue([localApp, localDb]);
+      const on = createMockResponse();
+      getHandler('post', '/:id/update-chain-preview')(
+        createMockRequest({ params: { id: 'app' } }),
+        on,
+      );
+      expect(on.json.mock.calls[0][0].waves).toStrictEqual([
+        { index: 0, containers: [{ id: 'db', name: 'db', actionKind: 'update' }] },
+        { index: 1, containers: [{ id: 'app', name: 'app', actionKind: 'update' }] },
+      ]);
+    });
+
+    test('update-chain-preview reports only the ambiguous refs inside the chain', () => {
+      mockCrossHostOrdering.mockReturnValue(true);
+      const app = makeContainer({ id: 'app', name: 'app', dependsOn: ['edge-1:cache'] });
+      const other = makeContainer({ id: 'other', name: 'other', dependsOn: ['edge-1:cache'] });
+      mockGetContainer.mockReturnValue(app);
+      mockGetContainers.mockReturnValue([
+        app,
+        other,
+        makeContainer({ id: 'cache-1', name: 'cache', agent: 'edge-1', watcher: 'remote' }),
+        makeContainer({ id: 'cache-2', name: 'cache', agent: 'edge-1', watcher: 'other' }),
+      ]);
+      const res = createMockResponse();
+      getHandler('post', '/:id/update-chain-preview')(
+        createMockRequest({ params: { id: 'app' } }),
+        res,
+      );
+      expect(res.json.mock.calls[0][0].warnings.ambiguous).toEqual([
+        { nodeId: 'app', target: 'edge-1:cache', candidateIds: ['cache-1', 'cache-2'] },
+      ]);
+    });
   });
 
   describe('init', () => {
