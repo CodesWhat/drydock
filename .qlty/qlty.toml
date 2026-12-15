@@ -217,3 +217,10 @@ set.ignored = true
 match.rules = ["radarlint-iac:docker:S7026"]
 match.file_patterns = ["Dockerfile"]
 set.ignored = true
+
+# ripgrep runs in comment mode to surface TODO/NOTE markers on PRs, but qlty
+# check --all now reports them as issues and the gate fails on any issue. They
+# mostly match test fixtures and env names (NOTE=...), so keep them out of the gate.
+[[triage]]
+match.rules = ["ripgrep:TODO", "ripgrep:NOTE", "ripgrep:BUG", "ripgrep:FIXME", "ripgrep:HACK", "ripgrep:XXX"]
+set.ignored = true
