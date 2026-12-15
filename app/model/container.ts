@@ -627,9 +627,7 @@ function stripUnsafeReleaseNotes(container: unknown): unknown {
   const source = container as Record<string, unknown>;
   const result = source.result as Record<string, unknown> | undefined;
   const dropCurrent = !hasSafeReleaseNotesUrl(source.currentReleaseNotes);
-  // Stryker disable next-line ConditionalExpression: a non-object `result` has no `releaseNotes`, which `hasSafeReleaseNotesUrl` treats as safe.
-  const dropUpdate =
-    !!result && typeof result === 'object' && !hasSafeReleaseNotesUrl(result.releaseNotes);
+  const dropUpdate = !!result && !hasSafeReleaseNotesUrl(result.releaseNotes);
   // Stryker disable next-line ConditionalExpression,BlockStatement: skipping this early return only rebuilds an equal copy of the container, and `validate()` clones it through joi anyway.
   if (!dropCurrent && !dropUpdate) {
     return container;
@@ -1476,11 +1474,7 @@ export function normalizeHealthFailingStreak(value: unknown): number | undefined
  * @returns {*}
  */
 export function validate(container: unknown): Container {
-  // Stryker disable next-line ConditionalExpression: reading `.health` off a primitive is undefined, the same as the guarded branch.
-  const rawHealth =
-    container && typeof container === 'object'
-      ? (container as { health?: unknown }).health
-      : undefined;
+  const rawHealth = container ? (container as { health?: unknown }).health : undefined;
   const healthChecked =
     rawHealth !== undefined && normalizeContainerHealth(rawHealth) === undefined
       ? { ...(container as Record<string, unknown>), health: undefined }
