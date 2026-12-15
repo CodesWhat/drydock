@@ -66,7 +66,7 @@ import * as updateOperationStore from '../store/update-operation.js';
 import { resolveDispatchedDigest } from '../triggers/providers/docker/dispatched-digest.js';
 import { resolveMaturityAdmission } from '../triggers/providers/docker/maturity-admission.js';
 import { getRequestedOperationId } from '../triggers/providers/docker/update-runtime-context.js';
-import { getErrorMessage } from '../util/error.js';
+import { getErrorMessage, getErrorStatusCode } from '../util/error.js';
 import { uuidv7 } from '../util/uuid.js';
 import { findControllerLocalWatcherClaimingContainerId } from '../watchers/controller-local-container-ids.js';
 import { InventoryRefreshOperationError } from '../watchers/inventory-refresh.js';
@@ -86,6 +86,7 @@ import type { AgentAuthMode } from './components/Agent.js';
 import { usesControllerDockerTransport } from './controller-docker-transport.js';
 import type { EdgeAgentAdapter, EdgeRequestOptions } from './EdgeAgentAdapter.js';
 import { isValidAgentId, loadEd25519PrivateKey, signRequest } from './ed25519-signer.js';
+import { listInFlightRemoteOperationIds } from './inflight-operations.js';
 import {
   AudienceMismatchError,
   AudiencePinUnavailableError,
@@ -2096,6 +2097,48 @@ export class AgentClient {
       });
       if (!this.isPortwing) {
         checkAgentVersion(this.name, this.info.version);
+      }
+    }
+    void this.resyncInFlightOperations();
+  }
+
+  /**
+   * After a (re)connect, read the state of every operation the controller is
+   * still waiting on for this agent (COMM-219 cross-host ordering), so a
+   * terminal `dd:update-operation-changed` event lost during the disconnect gap
+   * is applied through the same path as a live event. Does nothing, and makes no
+   * request, when nothing is being waited on (always the case with the flag off).
+   * An operation the agent no longer knows stays waiting; the wait deadline
+   * bounds it and the outcome is then reported as unconfirmed.
+   */
+  async resyncInFlightOperations(): Promise<void> {
+    for (const operationId of listInFlightRemoteOperationIds(this.name)) {
+      try {
+        const target = `/api/operations/${encodeURIComponent(operationId)}`;
+        const response = await axios.get<Record<string, unknown>>(
+          `${this.baseUrl}${target}`,
+          this.buildRequestConfig('GET', target),
+        );
+        const payload = this.parseAgentUpdateOperationChangedPayload(response.data);
+        if (payload && isTerminalContainerUpdateOperationStatus(payload.status)) {
+          this.markAgentOperationTerminal({
+            ...payload,
+            status: payload.status,
+            ...(toOptionalString(response.data.lastError) !== undefined
+              ? { lastError: toOptionalString(response.data.lastError) }
+              : {}),
+          });
+        }
+      } catch (error: unknown) {
+        if (getErrorStatusCode(error) === 404) {
+          this.log.warn(
+            `Agent ${sanitizeLogParam(this.name)} no longer knows operation ${sanitizeLogParam(operationId)}; its outcome stays unconfirmed`,
+          );
+        } else {
+          this.log.warn(
+            `Could not resync operation ${sanitizeLogParam(operationId)} from agent ${sanitizeLogParam(this.name)}: ${getErrorMessage(error)}`,
+          );
+        }
       }
     }
   }

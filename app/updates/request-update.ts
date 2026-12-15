@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { trackInFlightRemoteOperation } from '../agent/inflight-operations.js';
+import { getAgent } from '../agent/manager.js';
 import {
   AGENT_LIFECYCLE_UNSUPPORTED_ERROR,
   isAgentLifecycleUnsupported,
@@ -635,6 +637,27 @@ export async function enqueueContainerUpdates(
   }
   preparedAccepted = lifecycleSupported;
 
+  // With cross-host ordering on, an entry on an agent that is offline or unknown
+  // is rejected before anything starts (COMM-219 S3). Its dependents are then
+  // rejected through the rejected-upstream path below. Flag off keeps today's
+  // behavior: the dispatch itself fails against the unreachable agent.
+  if (getCrossHostOrderingEnabled()) {
+    const reachable: PreparedContainerUpdateRequest[] = [];
+    for (const prepared of preparedAccepted) {
+      const agentName = prepared.container.agent;
+      if (agentName && !getAgent(agentName)?.isConnected) {
+        rejected.push({
+          container: prepared.container,
+          message: `Agent ${agentName} is offline or unknown; the update was not started`,
+          statusCode: 503,
+        });
+        continue;
+      }
+      reachable.push(prepared);
+    }
+    preparedAccepted = reachable;
+  }
+
   if (rejected.length > 0 && preparedAccepted.length > 0) {
     const dependentsByDependency = buildDependentsByDependency(edges);
     const blockingRejectionByContainerId = new Map<string, RejectedContainerUpdateRequest>();
@@ -834,8 +857,9 @@ export async function runAcceptedContainerUpdates(
   // returns the agent's 202 (acceptance), so an agent-hosted entry that has a
   // dependent waits for its operation row to go terminal before the next wave
   // starts. A non-succeeded outcome skips its dependents; no outcome by the
-  // deadline skips them as upstream-unconfirmed. Agent-disconnect handling and
-  // reconnect resync are COMM-219 S3; until then the deadline bounds a lost event.
+  // deadline skips them as upstream-unconfirmed. An edge agent disconnect fails
+  // the waited operation (agent-disconnected), and an SSE agent's reconnect
+  // resyncs it; see agent/inflight-operations.ts.
   const crossHostOrdering = getCrossHostOrderingEnabled();
   const crossHostWaitTimeoutMs = crossHostOrdering
     ? getCrossHostWaitTimeoutMs(updateOperationStore.getUpdateOperationActiveTtlMs())
@@ -871,10 +895,21 @@ export async function runAcceptedContainerUpdates(
     const remoteOutcomeWaits: Promise<void>[] = [];
     let nextIndex = 0;
 
-    async function awaitRemoteOutcome(entry: AcceptedContainerUpdateRequest): Promise<void> {
-      const outcome = await awaitOperationTerminal(entry.operationId, {
-        timeoutMs: crossHostWaitTimeoutMs,
-      });
+    async function awaitRemoteOutcome(
+      entry: AcceptedContainerUpdateRequest,
+      agentName: string,
+    ): Promise<void> {
+      // Registered for the whole wait so a reconnecting SSE agent can be asked
+      // for this operation's state, and a disconnecting edge agent can fail it.
+      const untrack = trackInFlightRemoteOperation(agentName, entry.operationId);
+      let outcome: Awaited<ReturnType<typeof awaitOperationTerminal>>;
+      try {
+        outcome = await awaitOperationTerminal(entry.operationId, {
+          timeoutMs: crossHostWaitTimeoutMs,
+        });
+      } finally {
+        untrack();
+      }
       if (!('operation' in outcome)) {
         log.warn(
           `Remote update ${sanitizeLogParam(entry.operationId)} for ${sanitizeLogParam(entry.container.id)} reported no terminal outcome within ${crossHostWaitTimeoutMs}ms; skipping its dependents`,
@@ -915,7 +950,7 @@ export async function runAcceptedContainerUpdates(
             ) {
               // Don't hold a worker slot while the agent works; the wave as a
               // whole still waits below.
-              remoteOutcomeWaits.push(awaitRemoteOutcome(entry));
+              remoteOutcomeWaits.push(awaitRemoteOutcome(entry, entry.container.agent));
             }
           }
         } catch (error: unknown) {

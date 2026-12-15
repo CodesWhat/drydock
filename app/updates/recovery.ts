@@ -2,6 +2,8 @@ import {
   findDockerTriggerForContainer,
   isTriggerCompatibleWithContainer,
 } from '../api/docker-trigger.js';
+import { getCrossHostOrderingEnabled } from '../configuration/index.js';
+import { buildDependencyGraph } from '../dependencies/dependency-graph.js';
 import log from '../log/index.js';
 import type { Container } from '../model/container.js';
 import * as registry from '../registry/index.js';
@@ -233,6 +235,43 @@ function withApprovedDigest(container: Container, persisted: Container | undefin
 }
 
 /**
+ * The first expired or failed operation, in the same batch, of any container
+ * the given container transitively depends on.
+ */
+function findLostUpstreamOperation(
+  containerId: string,
+  batchId: string | undefined,
+  edges: ReturnType<typeof buildDependencyGraph>['edges'],
+): { containerId: string; operation: { id: string; status: string } } | undefined {
+  if (!batchId) {
+    return undefined;
+  }
+  const seen = new Set<string>([containerId]);
+  const queue = [containerId];
+  while (queue.length > 0) {
+    const current = queue.shift() as string;
+    for (const edge of edges) {
+      if (edge.from !== current || seen.has(edge.to)) {
+        continue;
+      }
+      seen.add(edge.to);
+      queue.push(edge.to);
+      const lost = updateOperationStore
+        .getOperationsByContainerId(edge.to)
+        .find(
+          (operation) =>
+            operation.batchId === batchId &&
+            (operation.status === 'expired' || operation.status === 'failed'),
+        );
+      if (lost) {
+        return { containerId: edge.to, operation: lost };
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
  * After registry initialisation, scan the operation store for queued
  * operations left over from a previous process run and dispatch them.
  *
@@ -293,6 +332,35 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
       },
       batchId: typeof operation.batchId === 'string' ? operation.batchId : undefined,
     });
+  }
+
+  if (getCrossHostOrderingEnabled() && accepted.length > 0) {
+    // An upstream operation lost to the restart (expired, or failed) never
+    // reports an outcome to a waiter, and recovery has no entry for it, so its
+    // dependents would dispatch on an unknown result. Skip them instead.
+    const { edges } = buildDependencyGraph(containerStore.getContainers() as Container[], {
+      crossHostOrdering: true,
+    });
+    for (let index = accepted.length - 1; index >= 0; index -= 1) {
+      const { request, batchId } = accepted[index];
+      const blocking = findLostUpstreamOperation(request.container.id, batchId, edges);
+      if (!blocking) {
+        continue;
+      }
+      const unconfirmed = blocking.operation.status === 'expired';
+      updateOperationStore.markOperationTerminal(request.operationId, {
+        status: 'skipped-dependency',
+        phase: 'skipped-dependency',
+        skippedDependencyReason: unconfirmed ? 'upstream-unconfirmed' : 'upstream-failed',
+        blockingContainerId: blocking.containerId,
+        blockingOperationId: blocking.operation.id,
+        lastError: unconfirmed
+          ? `Skipped: upstream dependency ${blocking.containerId} was lost to a restart before reporting an outcome (operation ${blocking.operation.id})`
+          : `Skipped: upstream dependency ${blocking.containerId} failed (operation ${blocking.operation.id})`,
+      });
+      accepted.splice(index, 1);
+      abandoned++;
+    }
   }
 
   if (accepted.length > 0) {

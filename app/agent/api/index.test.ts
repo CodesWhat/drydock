@@ -92,6 +92,9 @@ vi.mock('./trigger.js', () => ({
   runTrigger: vi.fn(),
   runTriggerBatch: vi.fn(),
 }));
+vi.mock('./operation.js', () => ({
+  getOperation: vi.fn(),
+}));
 vi.mock('./event.js', () => ({
   initEvents: vi.fn(),
   subscribeEvents: mockSubscribeEvents,
@@ -333,6 +336,13 @@ describe('Agent API index', () => {
       await init();
       const getCalls = mockApp.get.mock.calls;
       expect(getCalls.find(([path]) => path === '/api/containers/:id/env')).toBeDefined();
+    });
+
+    test('should register the single operation state route', async () => {
+      process.env.DD_AGENT_SECRET = 'secret';
+      await init();
+      const getCalls = mockApp.get.mock.calls;
+      expect(getCalls.find(([path]) => path === '/api/operations/:id')).toBeDefined();
     });
 
     test('should reject an excess authenticated event stream with the standard error response', async () => {

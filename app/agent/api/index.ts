@@ -16,6 +16,7 @@ import { hashToken } from '../../util/crypto.js';
 import { parseLogQueryInteger } from '../../util/parse.js';
 import * as containerApi from './container.js';
 import * as eventApi from './event.js';
+import * as operationApi from './operation.js';
 import * as triggerApi from './trigger.js';
 import * as watcherApi from './watcher.js';
 import { refreshWatcherInventory } from './watcher-inventory.js';
@@ -227,6 +228,7 @@ export async function init() {
   app.get('/api/watchers', watcherApi.getWatchers);
   app.get('/api/watchers/:type/:name', watcherApi.getWatcher);
   app.get('/api/triggers', triggerApi.getTriggers);
+  app.get('/api/operations/:id', operationApi.getOperation);
   app.get('/api/events', (req: Request, res: Response) => {
     if (!eventApi.subscribeEvents(req, res)) {
       sendErrorResponse(res, 429, 'Too many SSE connections');

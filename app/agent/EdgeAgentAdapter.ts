@@ -28,6 +28,7 @@ import {
 } from './AgentResponseTooLargeError.js';
 import { EdgeKeyRotationController } from './edge-key-rotation.js';
 import { addAgent, getAgent, removeAgent } from './index.js';
+import { failInFlightRemoteOperations } from './inflight-operations.js';
 import { CAPABILITY_EVENT_REPLAY } from './portwing-container-events.js';
 import {
   CAPABILITY_CANCEL,
@@ -1935,6 +1936,15 @@ export class EdgeAgentAdapter {
 
     if (this.shuttingDown) {
       return;
+    }
+
+    // A cross-host wave may be waiting on an update this agent was running. The
+    // connection is gone, so no terminal event can arrive: fail it now. A late
+    // disconnect from an old adapter must not fail operations running over a
+    // newer session registered under the same name.
+    const current = getAgent(this.agentName);
+    if (!current || current === this.client) {
+      failInFlightRemoteOperations(this.agentName);
     }
 
     // Bug 3, leg 3: instance-checked removal. manager.removeAgent() matches

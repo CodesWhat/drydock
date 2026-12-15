@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const {
   mockListActiveOperations,
   mockGetOperationById,
   mockMarkOperationTerminal,
+  mockGetOperationsByContainerId,
   mockGetContainer,
   mockGetContainers,
   mockGetState,
@@ -14,6 +15,7 @@ const {
   mockListActiveOperations: vi.fn(),
   mockGetOperationById: vi.fn(),
   mockMarkOperationTerminal: vi.fn(),
+  mockGetOperationsByContainerId: vi.fn(() => []),
   mockGetContainer: vi.fn(),
   mockGetContainers: vi.fn(),
   mockGetState: vi.fn(),
@@ -26,6 +28,7 @@ vi.mock('../store/update-operation.js', () => ({
   listActiveOperations: mockListActiveOperations,
   getOperationById: mockGetOperationById,
   markOperationTerminal: mockMarkOperationTerminal,
+  getOperationsByContainerId: mockGetOperationsByContainerId,
 }));
 
 vi.mock('../store/container.js', () => ({
@@ -57,6 +60,7 @@ vi.mock('../log/index.js', () => ({
   },
 }));
 
+import * as configuration from '../configuration/index.js';
 import {
   findRecoveryUpdateTrigger,
   parseRecoveryBootConcurrency,
@@ -590,6 +594,39 @@ describe('recoverQueuedOperationsOnStartup', () => {
     );
   });
 
+  test('expires an agent-owned in-progress operation: recovery never re-attaches a cross-host wait to it (COMM-219 S3)', async () => {
+    const container = { id: 'c-db', name: 'db', watcher: 'local', agent: 'edge-1' };
+    // An agent-routed update trigger only forwards to the agent; it has no
+    // local Docker reconciliation to run, so recovery cannot resume the wait.
+    const agentTrigger = { type: 'docker', getId: () => 'edge-1.docker.update', agent: 'edge-1' };
+    mockListActiveOperations.mockReturnValue([
+      {
+        id: 'op-db',
+        status: 'in-progress',
+        phase: 'prepare',
+        containerName: 'db',
+        container,
+        triggerName: 'edge-1.docker.update',
+      },
+    ]);
+    mockGetContainer.mockReturnValue(container);
+    mockGetState.mockReturnValue({ trigger: { 'edge-1.docker.update': agentTrigger } });
+
+    await expect(recoverInProgressOperationsOnStartup()).resolves.toEqual({
+      reconciled: 0,
+      abandoned: 1,
+    });
+    expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+      'op-db',
+      expect.objectContaining({
+        status: 'expired',
+        phase: 'expired',
+        lastError: expect.stringContaining('no compatible recovery trigger'),
+      }),
+    );
+    expect(mockDispatchAcceptedGroups).not.toHaveBeenCalled();
+  });
+
   test('legacy in-progress recovery skips a Portainer trigger instead of invoking Docker recovery', async () => {
     const container = { id: 'c-portainer-legacy', name: 'web', watcher: 'local' };
     const reconcile = vi.fn().mockResolvedValue(undefined);
@@ -1018,5 +1055,133 @@ describe('recoverQueuedOperationsOnStartup', () => {
       'op-bad',
       expect.objectContaining({ status: 'failed' }),
     );
+  });
+});
+
+describe('queued recovery with cross-host upstreams lost to a restart (COMM-219 S3)', () => {
+  const flag = 'DD_UPDATE_CROSS_HOST_ORDERING';
+  const db = { id: 'c-db', name: 'db', watcher: 'local', agent: 'edge-1' };
+  const api = {
+    id: 'c-api',
+    name: 'api',
+    watcher: 'local',
+    dependsOn: ['edge-1:db'],
+    dependsOnSource: 'label',
+  };
+  const proxy = {
+    id: 'c-proxy',
+    name: 'proxy',
+    watcher: 'local',
+    dependsOn: ['api'],
+    dependsOnSource: 'label',
+  };
+  const trigger = { type: 'docker', trigger: vi.fn(), getId: () => 'docker.local' };
+
+  function queued(id: string, containerId: string, batchId = 'batch-1') {
+    return { id, status: 'queued', containerId, containerName: containerId, batchId };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    configuration.ddEnvVars[flag] = 'true';
+    mockIsTriggerCompatibleWithContainer.mockReturnValue(true);
+    mockGetState.mockReturnValue({ trigger: { 'docker.local': trigger } });
+    mockGetContainers.mockReturnValue([db, api, proxy]);
+    mockGetContainer.mockImplementation((id: string) =>
+      [db, api, proxy].find((container) => container.id === id),
+    );
+    mockFindDockerTriggerForContainer.mockReturnValue(trigger);
+    mockGetOperationsByContainerId.mockReturnValue([]);
+  });
+
+  afterEach(() => {
+    delete configuration.ddEnvVars[flag];
+  });
+
+  test('an expired upstream in the batch skips its dependents as upstream-unconfirmed', () => {
+    mockListActiveOperations.mockReturnValue([
+      queued('op-api', 'c-api'),
+      queued('op-proxy', 'c-proxy'),
+    ]);
+    mockGetOperationsByContainerId.mockImplementation((id: string) =>
+      id === 'c-db'
+        ? [
+            { id: 'op-other', status: 'expired', batchId: 'batch-0' },
+            { id: 'op-db', status: 'expired', batchId: 'batch-1' },
+          ]
+        : [],
+    );
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 0, abandoned: 2 });
+
+    for (const operationId of ['op-api', 'op-proxy']) {
+      expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+        operationId,
+        expect.objectContaining({
+          status: 'skipped-dependency',
+          phase: 'skipped-dependency',
+          skippedDependencyReason: 'upstream-unconfirmed',
+          blockingContainerId: 'c-db',
+          blockingOperationId: 'op-db',
+          lastError: expect.stringContaining('lost to a restart'),
+        }),
+      );
+    }
+    expect(mockDispatchAcceptedGroups).not.toHaveBeenCalled();
+  });
+
+  test('a failed upstream in the batch skips its dependents as upstream-failed', () => {
+    mockListActiveOperations.mockReturnValue([queued('op-api', 'c-api')]);
+    mockGetOperationsByContainerId.mockImplementation((id: string) =>
+      id === 'c-db' ? [{ id: 'op-db', status: 'failed', batchId: 'batch-1' }] : [],
+    );
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 0, abandoned: 1 });
+
+    expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+      'op-api',
+      expect.objectContaining({
+        status: 'skipped-dependency',
+        skippedDependencyReason: 'upstream-failed',
+        blockingContainerId: 'c-db',
+        blockingOperationId: 'op-db',
+        lastError: expect.stringContaining('failed'),
+      }),
+    );
+  });
+
+  test('a succeeded upstream lets its dependents proceed', () => {
+    mockListActiveOperations.mockReturnValue([queued('op-api', 'c-api')]);
+    mockGetOperationsByContainerId.mockImplementation((id: string) =>
+      id === 'c-db' ? [{ id: 'op-db', status: 'succeeded', batchId: 'batch-1' }] : [],
+    );
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 0 });
+
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+    expect(mockDispatchAcceptedGroups).toHaveBeenCalledTimes(1);
+  });
+
+  test('an entry with no batch id is not checked', () => {
+    mockListActiveOperations.mockReturnValue([
+      { id: 'op-api', status: 'queued', containerId: 'c-api', containerName: 'api' },
+    ]);
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 0 });
+
+    expect(mockGetOperationsByContainerId).not.toHaveBeenCalled();
+  });
+
+  test('flag off: an expired upstream does not change recovery', () => {
+    delete configuration.ddEnvVars[flag];
+    mockListActiveOperations.mockReturnValue([queued('op-api', 'c-api')]);
+    mockGetOperationsByContainerId.mockReturnValue([
+      { id: 'op-db', status: 'expired', batchId: 'batch-1' },
+    ]);
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 0 });
+
+    expect(mockGetOperationsByContainerId).not.toHaveBeenCalled();
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
   });
 });
