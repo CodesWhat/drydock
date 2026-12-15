@@ -79,6 +79,7 @@ export function isTagSkipped(
   skipTags: readonly string[] | undefined,
   transformTags: string | undefined,
 ): boolean {
+  // Stryker disable next-line ConditionalExpression: an empty list falls through to `includes` and an empty `lineSkips`, which also return false.
   if (!Array.isArray(skipTags) || skipTags.length === 0) {
     return false;
   }
@@ -88,9 +89,11 @@ export function isTagSkipped(
   const lineSkips = skipTags
     .map((entry) => parseLineSkipEntry(entry))
     .filter((entry): entry is LineSkip => entry !== undefined);
+  // Stryker disable ConditionalExpression,BlockStatement: with no line entries `some` below is false, so this early return changes nothing.
   if (lineSkips.length === 0) {
     return false;
   }
+  // Stryker restore ConditionalExpression,BlockStatement
   const line = getTagLine(rawTag, transformTags);
   if (!line) {
     return false;
@@ -111,6 +114,7 @@ export function filterLineSkippedTags(
   skipTags: readonly string[] | undefined,
   transformTags: string | undefined,
 ): string[] {
+  // Stryker disable next-line ArrayDeclaration: a placeholder entry is no `major:N` or `minor:N.M` line, so it is filtered out exactly like an empty list.
   const lineEntries = (skipTags ?? []).filter((entry) => parseLineSkipEntry(entry) !== undefined);
   if (lineEntries.length === 0) {
     return tags;

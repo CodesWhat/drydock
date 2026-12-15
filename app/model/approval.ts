@@ -200,6 +200,7 @@ export function classifyApprovalCandidate(
     // candidate.
     getActiveOperation: () => undefined,
     updateMode,
+    // Stryker disable next-line ConditionalExpression: the eligibility check reads `=== false`, so an explicit `undefined` behaves exactly like an absent key.
     ...(options.isSelfUpdateAvailable !== undefined
       ? { isSelfUpdateAvailable: options.isSelfUpdateAvailable }
       : {}),
@@ -321,6 +322,7 @@ export function buildApprovalRecordInput(container: Container): ApprovalRecordIn
 
   const updateKind = container.updateKind?.kind ?? 'unknown';
   const identityKey = getContainerIdentityKey(container);
+  // Stryker disable next-line OptionalChaining: `candidateRef` came from `container.result`, so the early return above already guarantees `result` is defined here.
   const releaseNotesUrl = container.result?.releaseNotes?.url;
 
   return {
@@ -356,6 +358,7 @@ export function isApprovalDeferred(record: ApprovalRecord, nowMs: number): boole
   if (record.decision !== 'deferred' || isApprovalResolved(record)) {
     return false;
   }
+  // Stryker disable next-line ConditionalExpression,BlockStatement: `Date.parse(undefined)` is NaN, which the `Number.isFinite` check below rejects, so the guard only short-circuits an identical result.
   if (record.deferredUntil === undefined) {
     return false;
   }

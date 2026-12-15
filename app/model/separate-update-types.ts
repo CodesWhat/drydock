@@ -58,6 +58,7 @@ function withCandidate(container: Container, candidate: UpdateCandidate): Contai
       ...(candidate.releaseMaturity === undefined
         ? {}
         : { releaseMaturity: candidate.releaseMaturity }),
+      // Stryker disable next-line OptionalChaining: a candidate only exists when `selectCandidateWithinThreshold` read `container.result.updateCandidates`.
       updateCandidates: container.result?.updateCandidates,
     },
     updateKind: {
@@ -66,6 +67,7 @@ function withCandidate(container: Container, candidate: UpdateCandidate): Contai
       remoteValue: candidate.tag,
       semverDiff: candidate.semverDiff,
     },
+    // Stryker disable next-line BooleanLiteral: the final return overwrites `updateAvailable` from `isUpdateSuppressed`, and the fast lane evaluation does not read it.
     updateAvailable: true,
   };
   const securityFastLane = evaluateSecurityFastLane(unevaluated);
@@ -116,8 +118,10 @@ export function applySeparateUpdateTypes(
   if (!isSeparateUpdateTypesEnabled(trigger)) {
     return container;
   }
+  // Stryker disable MethodExpression,OptionalChaining,StringLiteral: the trigger is defined once it opted in, and `isThresholdReached` lowercases and defaults its threshold itself.
   return selectCandidateWithinThreshold(
     container,
     (trigger?.configuration?.threshold ?? 'all').toLowerCase(),
   );
+  // Stryker restore MethodExpression,OptionalChaining,StringLiteral
 }

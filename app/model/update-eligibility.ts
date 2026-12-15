@@ -385,6 +385,7 @@ export function computeUpdateEligibility(
   // 0. self-update-unavailable — fires only when the container is the Drydock self-container
   // AND the caller has explicitly determined that self-update cannot run (isSelfUpdateAvailable
   // === false). When the field is undefined we fail-open (do not block).
+  // Stryker disable next-line OptionalChaining: `hasRawTagOrDigestUpdate` returns early unless `image` and `result` exist, so this and the other `image?.`/`result?.` reads below never see undefined.
   if (context.isSelfUpdateAvailable === false && isSelfContainerImage(container.image?.name)) {
     blockers.push(
       makeBlocker({
@@ -430,6 +431,7 @@ export function computeUpdateEligibility(
   // release) is never blocked. The operator can also opt out via
   // dd.update.rollback-gate=off.
   if (container.updateRollback) {
+    // Stryker disable next-line OptionalChaining: `result` is always defined past the `hasRawTagOrDigestUpdate` early return.
     const candidateTarget = container.result?.digest ?? container.result?.tag;
     const rollbackGateLabelRaw = container.labels?.['dd.update.rollback-gate'];
     const rollbackGateOff =
@@ -438,6 +440,7 @@ export function computeUpdateEligibility(
 
     if (
       !rollbackGateOff &&
+      // Stryker disable next-line ConditionalExpression: a candidate that passed `hasRawTagOrDigestUpdate` always carries a tag or digest, so `candidateTarget` is never undefined here.
       candidateTarget !== undefined &&
       candidateTarget === container.updateRollback.targetDigest
     ) {
@@ -462,6 +465,7 @@ export function computeUpdateEligibility(
 
   // 2. snoozed
   const snoozeUntil = container.updatePolicy?.snoozeUntil;
+  // Stryker disable next-line ConditionalExpression: an absent `snoozeUntil` gives an invalid Date, which the `Number.isFinite` check below rejects.
   if (snoozeUntil) {
     const snoozeUntilMs = new Date(snoozeUntil).getTime();
     if (Number.isFinite(snoozeUntilMs) && snoozeUntilMs > now) {
@@ -479,6 +483,7 @@ export function computeUpdateEligibility(
 
   // 3. skip-tag. Only a tag update: `isUpdateSuppressed` applies skipTags to tag updates
   // alone, and a same-tag digest update carries `result.tag` equal to the running tag.
+  // Stryker disable next-line OptionalChaining: `result` is always defined past the `hasRawTagOrDigestUpdate` early return.
   const remoteTag = container.result?.tag;
   const skipTags = container.updatePolicy?.skipTags;
   if (
@@ -498,6 +503,7 @@ export function computeUpdateEligibility(
   }
 
   // 4. skip-digest
+  // Stryker disable next-line OptionalChaining: `result` is always defined past the `hasRawTagOrDigestUpdate` early return.
   const remoteDigest = container.result?.digest;
   const skipDigests = container.updatePolicy?.skipDigests;
   if (remoteDigest && Array.isArray(skipDigests) && skipDigests.includes(remoteDigest)) {
@@ -558,8 +564,10 @@ export function computeUpdateEligibility(
   }
 
   if (isReleaseMaturityGatePending(container, now)) {
+    // Stryker disable next-line OptionalChaining: `result` is always defined past the `hasRawTagOrDigestUpdate` early return.
     const evidence = container.result?.releaseMaturity;
     // Version-family evidence wins; channel history only speaks for a candidate without it.
+    // Stryker disable next-line OptionalChaining: `result` is always defined past the `hasRawTagOrDigestUpdate` early return.
     const channelEvidence = evidence ? undefined : container.result?.channelMaturity;
     const requiredReleases = container.updatePolicy.maturitySkipReleases;
     const policySource = container.updatePolicySources?.maturitySkipReleases;
@@ -622,6 +630,7 @@ export function computeUpdateEligibility(
   ): TriggerInstanceMethods | undefined {
     if (!triggers) return undefined;
     for (const trigger of Object.values(triggers)) {
+      // Stryker disable next-line StringLiteral: any placeholder that is not a docker trigger type misses `DOCKER_TRIGGER_TYPES` exactly like `''`.
       const type = (trigger as unknown as { type?: string }).type ?? '';
       if (
         DOCKER_TRIGGER_TYPES.has(type.toLowerCase()) &&
@@ -748,6 +757,7 @@ export function computeUpdateEligibility(
     const selection = selectActionTrigger(
       context.triggers as unknown as Record<string, ActionPolicyTrigger> | undefined,
       container,
+      // Stryker disable next-line ObjectLiteral: `requireAuto` is read as a truthy flag, so an empty options object behaves like `false`.
       { requireAuto: false },
     );
 
@@ -807,10 +817,12 @@ export function computeUpdateEligibility(
             '(or `dd.action.auto`, for a trigger configured with AUTO=onauto).',
           details: {
             triggerInclude,
+            // Stryker disable next-line OptionalChaining: `selectActionTrigger` has already called `getId()` on every compatible trigger, so a trigger without one throws before this line.
             triggerId: t.getId?.(),
           },
         }),
       );
+      // Stryker disable next-line OptionalChaining: same as above, `getId` is guaranteed by the earlier selection.
       actionPolicy = { state: 'blocked', reason: 'not-included', triggerId: t.getId?.() };
     } else {
       // manual/auto: no blocker, but still worth reflecting so the UI can show the
@@ -818,6 +830,7 @@ export function computeUpdateEligibility(
       // An `auto` resolution only means automatic when the winner's threshold accepts this
       // candidate; below it the trigger's auto path skips the update, so it needs approval.
       const belowThreshold =
+        // Stryker disable next-line ConditionalExpression: a manual winner maps to 'manual' whether or not the threshold check runs.
         selection.state === 'auto' && !isTriggerThresholdReached(selection.trigger, container);
       actionPolicy = {
         state: belowThreshold ? 'manual' : selection.state,

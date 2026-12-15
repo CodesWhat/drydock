@@ -246,6 +246,7 @@ function inferDeclaredSource(
     case 'dependsOnAction':
       return (DEPENDS_ON_ACTIONS as readonly unknown[]).includes(
         labelValue?.trim().toLowerCase(),
+        // Stryker disable next-line OptionalChaining: the `includes` check above is false for an undefined `labelValue`, so this is only reached with a defined one.
       ) && labelValue?.trim().toLowerCase() === value
         ? 'label'
         : 'default';
@@ -305,6 +306,7 @@ function isIdSuffix(shorter: string, longer: string): boolean {
   const short = shorter.split('.');
   const long = longer.split('.');
   return (
+    // Stryker disable next-line ConditionalExpression: a longer `short` leaves `long.at(i - short.length)` undefined for its leading parts, so the `every` below already fails.
     short.length <= long.length && short.every((part, i) => part === long.at(i - short.length))
   );
 }
@@ -323,6 +325,7 @@ function mayOverlap(first: string, second: string): boolean {
  */
 export function isEntryPermittedByDeclared(entry: string, declared: string | undefined): boolean {
   const [candidate] = toRoutingReferences([entry]);
+  // Stryker disable next-line StringLiteral: a placeholder reference only overlaps an entry that is literally that placeholder, so no real entry tells it from `''`.
   const first = toRoutingReferences(splitAndTrimCommaSeparatedList(declared ?? '')).find(
     (reference) => mayOverlap(reference.id, candidate.id),
   );
@@ -588,12 +591,14 @@ function isDeclaredValue(value: unknown): value is LabelOwnedDeclaredValue {
  */
 export function parseLabelOwnedState(raw: unknown): ParsedLabelOwnedState {
   const document =
+    // Stryker disable next-line ConditionalExpression: a null, primitive or array `raw` has no `v === 1`, so it reads as unreadable exactly like the undefined document.
     raw !== null && typeof raw === 'object' && !Array.isArray(raw)
       ? (raw as Record<string, unknown>)
       : undefined;
   const readable =
     document?.v === 1 && document.declared !== null && typeof document.declared === 'object';
   const declaredDocument = readable ? (document.declared as Record<string, unknown>) : {};
+  // Stryker disable OptionalChaining: `readable` is only true when `document` is defined, so the `?.` is unreachable defence.
   const sourceDocument =
     readable && document?.declaredSources !== null && typeof document?.declaredSources === 'object'
       ? (document.declaredSources as Record<string, unknown>)
@@ -602,6 +607,7 @@ export function parseLabelOwnedState(raw: unknown): ParsedLabelOwnedState {
     readable && document?.sources !== null && typeof document?.sources === 'object'
       ? (document.sources as Record<string, unknown>)
       : {};
+  // Stryker restore OptionalChaining
   const declared: LabelOwnedDeclared = {};
   const unknown: LabelOwnedField[] = [];
   const declaredSources = {} as Record<LabelOwnedField, LabelOwnedDeclaredSource>;
