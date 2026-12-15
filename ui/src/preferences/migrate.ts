@@ -53,7 +53,8 @@ function deleteIfInvalid(obj: Record<string, unknown>, key: string, allow: Set<s
   // string and must not survive to reach deepMerge/applyRadius etc. verbatim.
   // An absent key stays absent either way (delete on a missing key is a
   // no-op) — mergeDefaults fills in the default for absent keys.
-  if (!(typeof obj[key] === 'string' && allow.has(obj[key] as string))) {
+  // The allow-lists only hold strings, so has() already rejects every non-string value.
+  if (!allow.has(obj[key] as string)) {
     delete obj[key];
   }
 }
@@ -105,9 +106,8 @@ function normalizeLegacyGridLayout(
   responsiveLayouts: Record<string, unknown> | undefined,
 ): void {
   if (!Array.isArray(dashboard.gridLayout)) {
-    if ('gridLayout' in dashboard) {
-      delete dashboard.gridLayout;
-    }
+    // Deleting a key that is not there is a no-op, so no presence check.
+    delete dashboard.gridLayout;
     return;
   }
 
@@ -184,7 +184,7 @@ function sanitizeLocale(data: Record<string, unknown>): void {
 
 function sanitizeTheme(data: Record<string, unknown>): void {
   const theme = data.theme;
-  if (theme && typeof theme === 'object') {
+  if (theme) {
     const t = theme as Record<string, unknown>;
     deleteIfInvalid(t, 'family', THEME_FAMILIES);
     deleteIfInvalid(t, 'variant', THEME_VARIANTS);
@@ -193,14 +193,14 @@ function sanitizeTheme(data: Record<string, unknown>): void {
 
 function sanitizeFont(data: Record<string, unknown>): void {
   const font = data.font;
-  if (font && typeof font === 'object') {
+  if (font) {
     deleteIfInvalid(font as Record<string, unknown>, 'family', FONT_FAMILIES);
   }
 }
 
 function sanitizeIcons(data: Record<string, unknown>): void {
   const icons = data.icons;
-  if (icons && typeof icons === 'object') {
+  if (icons) {
     const i = icons as Record<string, unknown>;
     deleteIfInvalid(i, 'library', ICON_LIBRARIES);
     if ('scale' in i && !isValidScale(i.scale)) {
@@ -211,7 +211,7 @@ function sanitizeIcons(data: Record<string, unknown>): void {
 
 function sanitizeAppearance(data: Record<string, unknown>): void {
   const appearance = data.appearance;
-  if (appearance && typeof appearance === 'object') {
+  if (appearance) {
     const a = appearance as Record<string, unknown>;
     deleteIfInvalid(a, 'radius', RADIUS_PRESETS);
     if ('fontSize' in a && !isValidFontSize(a.fontSize)) {
@@ -222,7 +222,7 @@ function sanitizeAppearance(data: Record<string, unknown>): void {
 
 function sanitizeContainers(data: Record<string, unknown>): void {
   const containers = data.containers;
-  if (containers && typeof containers === 'object') {
+  if (containers) {
     const c = containers as Record<string, unknown>;
     deleteIfInvalid(c, 'tableActions', TABLE_ACTIONS);
     // The update-kind filter was a single string before it became multi-select.
@@ -254,21 +254,20 @@ function sanitizeContainers(data: Record<string, unknown>): void {
       );
     }
 
-    if ('columns' in c) {
-      if (!isStringArray(c.columns)) {
-        delete c.columns;
-      } else {
-        const visible = new Set(c.columns);
-        const allKnownKeys = [
-          ...CONTAINER_TABLE_COLUMN_KEYS,
-          ...CONTAINER_TABLE_OPT_IN_COLUMN_KEYS,
-        ] as readonly string[];
-        c.columns = allKnownKeys.filter(
-          (key) =>
-            visible.has(key) ||
-            (CONTAINER_TABLE_REQUIRED_COLUMN_KEYS as readonly string[]).includes(key),
-        );
-      }
+    // A missing columns key fails isStringArray and the delete is a no-op, so no presence check.
+    if (!isStringArray(c.columns)) {
+      delete c.columns;
+    } else {
+      const visible = new Set(c.columns);
+      const allKnownKeys = [
+        ...CONTAINER_TABLE_COLUMN_KEYS,
+        ...CONTAINER_TABLE_OPT_IN_COLUMN_KEYS,
+      ] as readonly string[];
+      c.columns = allKnownKeys.filter(
+        (key) =>
+          visible.has(key) ||
+          (CONTAINER_TABLE_REQUIRED_COLUMN_KEYS as readonly string[]).includes(key),
+      );
     }
   }
 }
@@ -328,7 +327,7 @@ function sanitizeViewHiddenColumns(
 
 function sanitizeViews(data: Record<string, unknown>): void {
   const views = data.views;
-  if (views && typeof views === 'object') {
+  if (views) {
     const v = views as Record<string, unknown>;
     // dropMalformedSections already removed any view section that is not a plain object.
     if ('logs' in v) {
@@ -348,13 +347,13 @@ function sanitizeViews(data: Record<string, unknown>): void {
         continue;
       }
       sanitizeViewHiddenColumns(v[viewKey] as Record<string, unknown>, viewKey);
-      if (viewKey === 'agents') {
-        deleteIfInvalid(
-          v[viewKey] as Record<string, unknown>,
-          'density',
-          new Set(['normal', 'compact']),
-        );
-      }
+    }
+    if ('agents' in v) {
+      deleteIfInvalid(
+        v.agents as Record<string, unknown>,
+        'density',
+        new Set(['normal', 'compact']),
+      );
     }
   }
 }
@@ -374,8 +373,10 @@ function sanitizeSync(data: Record<string, unknown>): void {
 function readString(key: string): string | undefined {
   try {
     const v = localStorage.getItem(key);
+    // Stryker disable BlockStatement: an empty catch falls off the end and returns undefined, the same value
     return typeof v === 'string' ? v : undefined;
   } catch {
+    // Stryker restore BlockStatement
     return undefined;
   }
 }
@@ -383,10 +384,12 @@ function readString(key: string): string | undefined {
 function readJSON<T>(key: string, guard: (v: unknown) => v is T): T | undefined {
   try {
     const raw = localStorage.getItem(key);
-    if (raw === null) return undefined;
-    const parsed: unknown = JSON.parse(raw);
+    // A missing key reads as null and JSON.parse(null) yields null, which every guard rejects.
+    const parsed: unknown = JSON.parse(raw as string);
+    // Stryker disable BlockStatement: an empty catch falls off the end and returns undefined, the same value
     return guard(parsed) ? parsed : undefined;
   } catch {
+    // Stryker restore BlockStatement
     return undefined;
   }
 }
@@ -400,24 +403,9 @@ function isBoolean(v: unknown): v is boolean {
 }
 
 function isSortObject(v: unknown): v is { key: string; asc: boolean } {
-  return (
-    v !== null &&
-    typeof v === 'object' &&
-    typeof (v as Record<string, unknown>).key === 'string' &&
-    typeof (v as Record<string, unknown>).asc === 'boolean'
-  );
-}
-
-interface LegacyFilters {
-  status?: string;
-  registry?: string;
-  bouncer?: string;
-  server?: string;
-  kind?: string;
-}
-
-function isLegacyFilters(v: unknown): v is LegacyFilters {
-  return v !== null && typeof v === 'object';
+  const candidate = v as { key?: unknown; asc?: unknown } | null;
+  // Stryker disable next-line OptionalChaining: the only caller is readJSON, whose try/catch turns the null this would throw on into the same undefined as a rejected value
+  return typeof candidate?.key === 'string' && typeof candidate.asc === 'boolean';
 }
 
 // ─── Legacy key migration ───────────────────────────────────
@@ -473,76 +461,39 @@ function scheduleLegacyKeyCleanup(): void {
 
 const LEGACY_FILTER_KEYS = ['status', 'registry', 'bouncer', 'server', 'kind'] as const;
 
-function migrateThemePreference(): Record<string, string> | undefined {
-  const family = readString('drydock-theme-family-v1');
-  const variant = readString('drydock-theme-variant-v1');
-  if (!family && !variant) {
-    return undefined;
-  }
+// The migrators below copy what the legacy keys hold without validating it. sanitize() runs on
+// the result and drops every invalid or missing value, and deepMerge ignores undefined, so the
+// checks that used to sit here changed nothing.
 
-  const theme: Record<string, string> = {};
-  if (family && THEME_FAMILIES.has(family)) {
-    theme.family = family;
-  }
-  if (variant && THEME_VARIANTS.has(variant)) {
-    theme.variant = variant;
-  }
-
-  return Object.keys(theme).length > 0 ? theme : undefined;
+function migrateThemePreference(): Record<string, string | undefined> {
+  return {
+    family: readString('drydock-theme-family-v1'),
+    variant: readString('drydock-theme-variant-v1'),
+  };
 }
 
-function migrateFontPreference(): { family: string } | undefined {
-  const font = readString('drydock-font-family-v1');
-  if (font && FONT_FAMILIES.has(font)) {
-    return { family: font };
-  }
-  return undefined;
+function migrateFontPreference(): { family: string | undefined } {
+  return { family: readString('drydock-font-family-v1') };
 }
 
-function migrateIconsPreference(): Record<string, unknown> | undefined {
-  const iconLib = readString('drydock-icon-library-v1');
-  const iconScaleRaw = readString('drydock-icon-scale-v1');
-  const iconScale = iconScaleRaw ? Number.parseFloat(iconScaleRaw) : undefined;
-  if (
-    (!iconLib || !ICON_LIBRARIES.has(iconLib)) &&
-    (iconScale === undefined || !isValidScale(iconScale))
-  ) {
-    return undefined;
-  }
-
-  const icons: Record<string, unknown> = {};
-  if (iconLib && ICON_LIBRARIES.has(iconLib)) {
-    icons.library = iconLib;
-  }
-  if (iconScale !== undefined && isValidScale(iconScale)) {
-    icons.scale = iconScale;
-  }
-  return icons;
+function migrateIconsPreference(): Record<string, unknown> {
+  return {
+    library: readString('drydock-icon-library-v1'),
+    // A missing key reads as the string "undefined", which parses to NaN and is dropped by sanitizeIcons.
+    scale: Number.parseFloat(String(readString('drydock-icon-scale-v1'))),
+  };
 }
 
-function migrateAppearancePreference(): { radius: string } | undefined {
-  const radius = readString('drydock-radius-v1');
-  if (radius && RADIUS_PRESETS.has(radius)) {
-    return { radius };
-  }
-  return undefined;
+function migrateAppearancePreference(): { radius: string | undefined } {
+  return { radius: readString('drydock-radius-v1') };
 }
 
-function migrateLayoutPreference(): { sidebarCollapsed: boolean } | undefined {
-  const sidebar = readString('dd-sidebar-v1');
-  if (sidebar === undefined) {
-    return undefined;
-  }
-
-  const parsed = readJSON('dd-sidebar-v1', isBoolean);
-  if (parsed === undefined) {
-    return undefined;
-  }
-  return { sidebarCollapsed: parsed };
+function migrateLayoutPreference(): { sidebarCollapsed: boolean | undefined } {
+  return { sidebarCollapsed: readJSON('dd-sidebar-v1', isBoolean) };
 }
 
 function migrateContainerFilters(): Record<string, string> | undefined {
-  const filters = readJSON('dd-containers-filters-v1', isLegacyFilters);
+  const filters = readJSON('dd-containers-filters-v1', isRecord);
   if (!filters) {
     return undefined;
   }
@@ -555,74 +506,49 @@ function migrateContainerFilters(): Record<string, string> | undefined {
     }
   }
 
-  return Object.keys(migrated).length > 0 ? migrated : undefined;
+  return migrated;
 }
 
-function migrateContainersPreference(): Record<string, unknown> | undefined {
-  const containers: Record<string, unknown> = {};
-
-  const tableActions = readString('dd-table-actions-v1');
-  if (tableActions && TABLE_ACTIONS.has(tableActions)) {
-    containers.tableActions = tableActions;
-  }
-
-  const groupByStack = readString('dd-group-by-stack-v1');
-  if (groupByStack === 'true' || groupByStack === 'false') {
-    containers.groupByStack = groupByStack === 'true';
-  }
-
-  const sort = readJSON('dd-containers-sort-v1', isSortObject);
-  if (sort) {
-    containers.sort = sort;
-  }
-
-  const filters = migrateContainerFilters();
-  if (filters) {
-    containers.filters = filters;
-  }
+function migrateContainersPreference(): Record<string, unknown> {
+  const containers: Record<string, unknown> = {
+    tableActions: readString('dd-table-actions-v1'),
+    // groupByStack defaults to false, so any value but "true" merges to the default.
+    groupByStack: readString('dd-group-by-stack-v1') === 'true',
+    sort: readJSON('dd-containers-sort-v1', isSortObject),
+    filters: migrateContainerFilters(),
+  };
 
   const columns = readJSON('dd-table-cols-v1', isStringArray);
   if (columns) {
     // Legacy column preferences predate the Resources column, so show the
     // shipped default once on migration. Current-schema users can hide it and
     // that explicit choice is preserved by sanitizeContainers.
-    containers.columns = columns.includes('links') ? columns : [...columns, 'links'];
+    const hasLinks = columns.includes(
+      // Stryker disable next-line StringLiteral: sanitizeContainers rebuilds the column list without duplicates, so appending 'links' a second time changes nothing
+      'links',
+    );
+    containers.columns = hasLinks ? columns : [...columns, 'links'];
   }
 
-  return Object.keys(containers).length > 0 ? containers : undefined;
+  return containers;
 }
 
-function migrateDashboardPreference(): { widgetOrder: string[] } | undefined {
-  const widgetOrder = readJSON('dd-dashboard-widget-order-v3', isStringArray);
-  if (widgetOrder) {
-    return { widgetOrder };
-  }
-  return undefined;
+function migrateDashboardPreference(): { widgetOrder: string[] | undefined } {
+  return { widgetOrder: readJSON('dd-dashboard-widget-order-v3', isStringArray) };
 }
 
 function migrateSortableViewPreference(args: {
   sortFieldKey: string;
   sortFieldOutputKey: string;
   sortAscKey: string;
-}): Record<string, unknown> | undefined {
-  const sortField = readString(args.sortFieldKey);
-  const sortAsc = readJSON(args.sortAscKey, isBoolean);
-  if (sortField === undefined && sortAsc === undefined) {
-    return undefined;
-  }
-
-  const preference: Record<string, unknown> = {};
-  if (sortField !== undefined) {
-    preference[args.sortFieldOutputKey] = sortField;
-  }
-  if (sortAsc !== undefined) {
-    preference.sortAsc = sortAsc;
-  }
-
-  return preference;
+}): Record<string, unknown> {
+  return {
+    [args.sortFieldOutputKey]: readString(args.sortFieldKey),
+    sortAsc: readJSON(args.sortAscKey, isBoolean),
+  };
 }
 
-function migrateSecurityViewPreference(): Record<string, unknown> | undefined {
+function migrateSecurityViewPreference(): Record<string, unknown> {
   return migrateSortableViewPreference({
     sortFieldKey: 'dd-security-sort-field-v1',
     sortFieldOutputKey: 'sortField',
@@ -630,7 +556,7 @@ function migrateSecurityViewPreference(): Record<string, unknown> | undefined {
   });
 }
 
-function migrateAgentsViewPreference(): Record<string, unknown> | undefined {
+function migrateAgentsViewPreference(): Record<string, unknown> {
   return migrateSortableViewPreference({
     sortFieldKey: 'dd-agents-sort-key-v1',
     sortFieldOutputKey: 'sortKey',
@@ -638,20 +564,11 @@ function migrateAgentsViewPreference(): Record<string, unknown> | undefined {
   });
 }
 
-function migrateViewsPreference(): Record<string, unknown> | undefined {
-  const views: Record<string, unknown> = {};
-
-  const security = migrateSecurityViewPreference();
-  if (security) {
-    views.security = security;
-  }
-
-  const agents = migrateAgentsViewPreference();
-  if (agents) {
-    views.agents = agents;
-  }
-
-  return Object.keys(views).length > 0 ? views : undefined;
+function migrateViewsPreference(): Record<string, unknown> {
+  return {
+    security: migrateSecurityViewPreference(),
+    agents: migrateAgentsViewPreference(),
+  };
 }
 
 function persistMigratedPreferences(result: PreferencesSchema): void {
@@ -669,46 +586,17 @@ function persistMigratedPreferences(result: PreferencesSchema): void {
 }
 
 export function migrateFromLegacyKeys(): PreferencesSchema {
-  const prefs: Record<string, unknown> = { schemaVersion: CURRENT_SCHEMA_VERSION };
-  const theme = migrateThemePreference();
-  if (theme) {
-    prefs.theme = theme;
-  }
-
-  const font = migrateFontPreference();
-  if (font) {
-    prefs.font = font;
-  }
-
-  const icons = migrateIconsPreference();
-  if (icons) {
-    prefs.icons = icons;
-  }
-
-  const appearance = migrateAppearancePreference();
-  if (appearance) {
-    prefs.appearance = appearance;
-  }
-
-  const layout = migrateLayoutPreference();
-  if (layout) {
-    prefs.layout = layout;
-  }
-
-  const containers = migrateContainersPreference();
-  if (containers) {
-    prefs.containers = containers;
-  }
-
-  const dashboard = migrateDashboardPreference();
-  if (dashboard) {
-    prefs.dashboard = dashboard;
-  }
-
-  const views = migrateViewsPreference();
-  if (views) {
-    prefs.views = views;
-  }
+  // DEFAULTS carries the current schemaVersion, so the merge supplies it.
+  const prefs: Record<string, unknown> = {
+    theme: migrateThemePreference(),
+    font: migrateFontPreference(),
+    icons: migrateIconsPreference(),
+    appearance: migrateAppearancePreference(),
+    layout: migrateLayoutPreference(),
+    containers: migrateContainersPreference(),
+    dashboard: migrateDashboardPreference(),
+    views: migrateViewsPreference(),
+  };
 
   sanitize(prefs);
   const result = mergeDefaults(prefs);
@@ -752,12 +640,9 @@ export function migrate(data: Record<string, unknown>): PreferencesSchema {
     // Add softwareVersion column for all existing users so they see it immediately.
     const containers = data.containers;
     if (isRecord(containers) && isStringArray(containers.columns)) {
-      const cols = containers.columns as string[];
-      if (!cols.includes('softwareVersion')) {
-        const versionIdx = cols.indexOf('version');
-        const insertAt = versionIdx >= 0 ? versionIdx + 1 : cols.length;
-        cols.splice(insertAt, 0, 'softwareVersion');
-      }
+      // sanitizeContainers rebuilds the column list in its canonical order without duplicates,
+      // so neither the insert position nor an existing softwareVersion entry matters here.
+      (containers.columns as string[]).push('softwareVersion');
     }
     data = { ...data, schemaVersion: 7 };
   }
@@ -820,25 +705,15 @@ export function migrate(data: Record<string, unknown>): PreferencesSchema {
     data = { ...data, schemaVersion: 13 };
   }
 
-  if (data.schemaVersion === 13) {
-    // The update-kind filter became a multi-select: 'all' becomes [] and a
-    // single kind becomes a one-element array.
-    const containers = isRecord(data.containers) ? data.containers : undefined;
-    const filters = containers && isRecord(containers.filters) ? containers.filters : undefined;
-    if (containers && filters && 'kind' in filters) {
-      data = {
-        ...data,
-        containers: {
-          ...containers,
-          filters: { ...filters, kind: normalizeKindFilter(filters.kind) },
-        },
-      };
-    }
-    data = { ...data, schemaVersion: 14 };
-  }
+  // Version 13 to 14 turned the update-kind filter into a multi-select ('all' becomes [] and a
+  // single kind a one-element array). sanitizeContainers applies that same normalization to every
+  // saved filters.kind, and the step below raises the version, so there is no 13 step of its own.
 
-  if (typeof data.schemaVersion === 'number' && data.schemaVersion < CURRENT_SCHEMA_VERSION) {
-    data = { ...data, schemaVersion: CURRENT_SCHEMA_VERSION };
+  if (typeof data.schemaVersion === 'number') {
+    data = {
+      ...data,
+      schemaVersion: Math.max(data.schemaVersion, CURRENT_SCHEMA_VERSION),
+    };
   }
 
   sanitize(data);

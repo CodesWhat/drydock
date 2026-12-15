@@ -103,10 +103,8 @@ function resolveActiveOperationPhase(args: {
   if (isActiveContainerUpdateOperationPhaseForStatus(args.status, args.phase)) {
     return args.phase;
   }
-  if (
-    args.previousPhase !== undefined &&
-    isActiveContainerUpdateOperationPhaseForStatus(args.status, args.previousPhase)
-  ) {
+  // The phase guard rejects undefined, so a missing previousPhase needs no check of its own.
+  if (isActiveContainerUpdateOperationPhaseForStatus(args.status, args.previousPhase)) {
     return args.previousPhase;
   }
   return args.status === 'queued' ? 'queued' : 'pulling';
@@ -206,12 +204,12 @@ export function applyUpdateOperationSseToHold(
       return { terminal: false, releaseScheduled: false };
     }
     const resolved = args.resolvePreviousOperation?.(container);
-    const previousOperation =
-      resolved && (parsed.operationId === undefined || resolved.id === parsed.operationId)
-        ? resolved
-        : undefined;
+    // nextOperation only reaches the hold when parsed.operationId is set, so an event without
+    // one has no use for a previous operation and needs no special case.
+    const previousOperation = resolved?.id === parsed.operationId ? resolved : undefined;
     const nextOperation: ContainerUpdateOperation = {
       ...(previousOperation ?? {}),
+      // Stryker disable next-line StringLiteral: nextOperation is only used when operationId is truthy, so the id never falls back to ''
       id: parsed.operationId ?? previousOperation?.id ?? '',
       ...(parsed.batchId !== undefined ? { batchId: parsed.batchId } : {}),
       ...(parsed.queuePosition !== undefined ? { queuePosition: parsed.queuePosition } : {}),
@@ -224,7 +222,7 @@ export function applyUpdateOperationSseToHold(
       }),
       updatedAt: new Date().toISOString(),
     };
-    if (parsed.operationId && parsed.operationId.length > 0) {
+    if (parsed.operationId) {
       holds.holdOperationDisplay({
         operationId: parsed.operationId,
         operation: nextOperation,
