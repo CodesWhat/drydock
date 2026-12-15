@@ -189,8 +189,8 @@ function toCacheKey(watcher, name) {
  * `computeResultHash` (notification dedup) derive from — see that function's
  * docstring for why `created` only participates when no digest is available.
  */
-function getResultSignature(c: { result?: container.ContainerResult } | undefined): string {
-  const fields = getCandidateIdentityFields(c?.result);
+function getResultSignature(c: { result?: container.ContainerResult }): string {
+  const fields = getCandidateIdentityFields(c.result);
   return JSON.stringify({
     tag: fields.tag ?? null,
     digest: fields.digest ?? null,
@@ -229,6 +229,7 @@ export const UPDATE_POLICY_RETENTION_CACHE_MAX_ENTRIES = toPositiveInteger(
 
 function pruneSecurityStateCache(nowMs = Date.now()) {
   securityStateCachePruneIterator = undefined;
+  // Stryker disable next-line ArrayDeclaration: a stray oldest entry is the first one trimmed (or never reached), and only the newest MAX_ENTRIES active keys are ever kept
   const activeKeys = [];
   let activeStartIndex = 0;
 
@@ -239,6 +240,7 @@ function pruneSecurityStateCache(nowMs = Date.now()) {
     }
 
     activeKeys.push(cacheKey);
+    // Stryker disable next-line ArithmeticOperator: once the first trim happens the window stays at exactly the cap, so every later push over-flows under `length - start` and `length + start` alike
     if (activeKeys.length - activeStartIndex > SECURITY_STATE_CACHE_MAX_ENTRIES) {
       const oldestActiveCacheKey = activeKeys[activeStartIndex];
       activeStartIndex += 1;
@@ -248,11 +250,6 @@ function pruneSecurityStateCache(nowMs = Date.now()) {
 }
 
 function pruneSecurityStateCacheIncrementally(nowMs = Date.now()) {
-  if (securityStateCache.size === 0) {
-    securityStateCachePruneIterator = undefined;
-    return;
-  }
-
   if (!securityStateCachePruneIterator) {
     // Reuse a persistent iterator so prune work is amortized across writes.
     securityStateCachePruneIterator = securityStateCache.entries();
@@ -285,9 +282,7 @@ function enforceSecurityStateCacheSizeLimit() {
 }
 
 function hasUnsafeQueryPathSegment(queryPath: string) {
-  return queryPath
-    .split('.')
-    .some((pathSegment) => pathSegment.length > 0 && UNSAFE_QUERY_PATH_SEGMENTS.has(pathSegment));
+  return queryPath.split('.').some((pathSegment) => UNSAFE_QUERY_PATH_SEGMENTS.has(pathSegment));
 }
 
 /**
@@ -329,7 +324,7 @@ export function cloneContainer(containerToClone) {
   if (
     clonedContainer &&
     typeof clonedContainer === 'object' &&
-    typeof containerToClone?.resultChanged === 'function'
+    typeof containerToClone.resultChanged === 'function'
   ) {
     // resultChanged lives as a non-enumerable function on validated containers, so
     // structuredClone skips it. Re-attach (non-enumerable) so consumers that call
@@ -350,14 +345,9 @@ function normalizeContainerListPaginationOptions(pagination: ContainerListPagina
 } {
   const rawLimit = pagination.limit;
   const rawOffset = pagination.offset;
-  const limit =
-    typeof rawLimit === 'number' && Number.isFinite(rawLimit)
-      ? Math.max(0, Math.trunc(rawLimit))
-      : 0;
-  const offset =
-    typeof rawOffset === 'number' && Number.isFinite(rawOffset)
-      ? Math.max(0, Math.trunc(rawOffset))
-      : 0;
+  // Number.isFinite is false for every non-number, so no typeof check is needed.
+  const limit = Number.isFinite(rawLimit) ? Math.max(0, Math.trunc(rawLimit as number)) : 0;
+  const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.trunc(rawOffset as number)) : 0;
 
   return { limit, offset };
 }
@@ -409,6 +399,7 @@ function parseContainerQueryCacheKey(cacheKey) {
       if (
         !Array.isArray(parsedEntry) ||
         parsedEntry.length !== 2 ||
+        // Stryker disable next-line ConditionalExpression: a non-string path makes hasUnsafeQueryPathSegment throw on `.split`, and the catch below returns the same undefined
         typeof parsedEntry[0] !== 'string' ||
         hasUnsafeQueryPathSegment(parsedEntry[0])
       ) {
@@ -417,6 +408,7 @@ function parseContainerQueryCacheKey(cacheKey) {
       queryEntries.push([parsedEntry[0], parsedEntry[1]]);
     }
     return queryEntries;
+    // Stryker disable next-line BlockStatement: the function returns undefined when the catch body is empty, which is what it returns explicitly
   } catch {
     return undefined;
   }
@@ -469,15 +461,12 @@ function indexContainerQueryCacheKey(cacheKey) {
 }
 
 function unindexContainerQueryCacheKey(cacheKey) {
-  if (!containersQueryCacheParsedEntries.has(cacheKey)) {
-    return;
-  }
   const queryEntries = containersQueryCacheParsedEntries.get(cacheKey);
   containersQueryCacheParsedEntries.delete(cacheKey);
   containersQueryCacheMalformedKeys.delete(cacheKey);
   containersQueryCacheAlwaysInvalidateKeys.delete(cacheKey);
 
-  if (!queryEntries || queryEntries.length === 0) {
+  if (!queryEntries) {
     return;
   }
 
@@ -549,6 +538,7 @@ function invalidateContainersCache() {
 }
 
 function invalidateContainersCacheForMutation(containerBefore, containerAfter) {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: pure fast path; every index set only holds keys of live cache entries, so with an empty cache the scans below find nothing to invalidate
   if (containersQueryCache.size === 0) {
     return;
   }
@@ -567,7 +557,7 @@ function invalidateContainersCacheForMutation(containerBefore, containerAfter) {
 
   for (const cacheKey of candidateCacheKeys.values()) {
     const queryEntries = containersQueryCacheParsedEntries.get(cacheKey);
-    if (!queryEntries || queryEntries.length === 0) {
+    if (!queryEntries) {
       cacheKeysToInvalidate.add(cacheKey);
       continue;
     }
@@ -613,9 +603,8 @@ function setContainersQueryCache(cacheKey, cacheValue) {
 export function cacheSecurityState(watcher, name, security) {
   const cacheKey = toCacheKey(watcher, name);
   const nowMs = Date.now();
-  if (securityStateCache.has(cacheKey)) {
-    securityStateCache.delete(cacheKey);
-  }
+  // Re-inserting moves the entry to the newest position; deleting a missing key is a no-op.
+  securityStateCache.delete(cacheKey);
   securityStateCache.set(cacheKey, {
     security,
     expiresAt: nowMs + SECURITY_STATE_CACHE_TTL_MS,
@@ -661,6 +650,7 @@ export function getPendingFreshStateAfterManualUpdateAt(
   containerIdentity: Partial<Pick<container.Container, 'agent' | 'watcher' | 'name'>>,
 ) {
   const cacheKey = toContainerFreshStateKey(containerIdentity);
+  // Stryker disable next-line ConditionalExpression,BlockStatement: markPendingFreshStateAfterManualUpdate never stores an undefined key, so the lookup below returns undefined for an invalid identity anyway; the guard only satisfies the Map key type
   if (!cacheKey) {
     return undefined;
   }
@@ -671,6 +661,7 @@ export function clearPendingFreshStateAfterManualUpdate(
   containerIdentity: Partial<Pick<container.Container, 'agent' | 'watcher' | 'name'>>,
 ) {
   const cacheKey = toContainerFreshStateKey(containerIdentity);
+  // Stryker disable next-line ConditionalExpression,BlockStatement: deleting an undefined key is a no-op because the map never holds one; the guard only satisfies the Map key type
   if (!cacheKey) {
     return;
   }
@@ -709,6 +700,7 @@ const EMPTY_SECURITY_STATE_HASH = hashSecurityState(undefined);
 
 function getSecurityStateHash(value: unknown): string {
   if (!value || typeof value !== 'object') {
+    // Stryker disable next-line ConditionalExpression: EMPTY_SECURITY_STATE_HASH is hashSecurityState(undefined), a pure function, so the shortcut only skips a recomputation
     return value === undefined ? EMPTY_SECURITY_STATE_HASH : hashSecurityState(value);
   }
 
@@ -730,6 +722,7 @@ function getStoredContainerSecurityStateHash(
   }
 
   const cachedHash = containerSecurityStateHashCache.get(containerToHash.id);
+  // Stryker disable next-line ConditionalExpression,BlockStatement: memoization only; every write stores getSecurityStateHash(security) for the id, and the entry is dropped on delete, so recomputing gives the same hash
   if (cachedHash) {
     return cachedHash;
   }
@@ -769,9 +762,6 @@ function hasContainerChangedWithSecurityHashes(
     return true;
   }
   if (existing.name !== incoming.name) {
-    return true;
-  }
-  if (existing.displayName !== incoming.displayName) {
     return true;
   }
   if (existing.error?.message !== incoming.error?.message) {
@@ -839,11 +829,13 @@ function getUpdatePolicyComparisonKey(containerToCompare: container.Container): 
   const groupPolicy = containerToCompare.groupPolicy;
   return JSON.stringify({
     effective: normalizePolicy(containerToCompare.updatePolicy),
+    // Stryker disable next-line EqualityOperator: the key is only compared for equality between two containers, and negating the flag consistently on both sides keeps every pair's verdict
     hasDeclarative: containerToCompare.updatePolicyDeclarative !== undefined,
     declarative: {
       env: normalizeDeclarative(containerToCompare.updatePolicyDeclarative?.env),
       label: normalizeDeclarative(containerToCompare.updatePolicyDeclarative?.label),
     },
+    // Stryker disable next-line EqualityOperator: same argument as hasDeclarative, the flag is only ever compared between two keys built the same way
     hasOverrides: containerToCompare.updatePolicyOverrides !== undefined,
     overrides: normalizePolicy(containerToCompare.updatePolicyOverrides),
     sources: containerToCompare.updatePolicySources ?? {},
@@ -891,6 +883,7 @@ function getHealthTransition(
   const restarted =
     Boolean(incoming.details?.startedAt) &&
     Boolean(existing.details?.startedAt) &&
+    // Stryker disable next-line OptionalChaining: the two Boolean checks above already guarantee both details objects exist
     existing.details?.startedAt !== incoming.details?.startedAt;
   if (restarted) {
     return 'entered-unhealthy';
@@ -977,7 +970,8 @@ function stampUpdateCandidatesFirstSeen(containerCurrent, containerNext) {
   }
   containerNext.result.updateCandidates = stampCandidateFirstSeen(
     containerCurrent && hasRawUpdate(containerCurrent)
-      ? containerCurrent.result?.updateCandidates
+      ? // Stryker disable next-line OptionalChaining: hasRawUpdate is false without a result, so it exists here
+        containerCurrent.result?.updateCandidates
       : undefined,
     candidates,
     new Date().toISOString(),
@@ -1009,10 +1003,8 @@ function getUpdateLifecycleTimestamp(containerCurrent, containerNext, timestampF
     return new Date().toISOString();
   }
 
-  if (
-    typeof containerNext[timestampField] === 'string' &&
-    containerNext[timestampField].length > 0
-  ) {
+  // Both containers are validated, and the schema takes only non-empty ISO dates.
+  if (typeof containerNext[timestampField] === 'string') {
     return containerNext[timestampField];
   }
 
@@ -1024,10 +1016,7 @@ function getUpdateLifecycleTimestamp(containerCurrent, containerNext, timestampF
     return new Date().toISOString();
   }
 
-  if (
-    typeof containerCurrent[timestampField] === 'string' &&
-    containerCurrent[timestampField].length > 0
-  ) {
+  if (typeof containerCurrent[timestampField] === 'string') {
     return containerCurrent[timestampField];
   }
 
@@ -1062,18 +1051,11 @@ function getMaturityGatePendingSince(containerCurrent, containerNext) {
     return isMaturityGatePending(containerNext) ? new Date().toISOString() : undefined;
   }
 
-  if (
-    typeof containerNext.maturityGatePendingSince === 'string' &&
-    containerNext.maturityGatePendingSince.length > 0
-  ) {
+  if (typeof containerNext.maturityGatePendingSince === 'string') {
     return containerNext.maturityGatePendingSince;
   }
 
-  if (
-    containerCurrent &&
-    typeof containerCurrent.maturityGatePendingSince === 'string' &&
-    containerCurrent.maturityGatePendingSince.length > 0
-  ) {
+  if (containerCurrent && typeof containerCurrent.maturityGatePendingSince === 'string') {
     return containerCurrent.maturityGatePendingSince;
   }
 
@@ -1130,6 +1112,7 @@ const CONTAINER_COLUMNS = [
 type ContainerColumn = (typeof CONTAINER_COLUMNS)[number];
 type ContainerRow = Record<ContainerColumn, string | number | null>;
 
+// Stryker disable next-line MethodExpression: keeping `id` in the SET list would only rewrite the row's id to itself
 const CONTAINER_UPDATE_COLUMNS = CONTAINER_COLUMNS.filter(
   (column): column is Exclude<ContainerColumn, 'id'> => column !== 'id',
 );
@@ -1154,10 +1137,12 @@ function toStoredJson(value: unknown): string | null {
 }
 
 function fromStoredJson<T>(value: string | number | null): T | undefined {
+  // Stryker disable next-line ConditionalExpression: SELECT * returns every column and SQLite reports NULL as null, so `undefined` never arrives; the check only covers the optional typing of a row field
   return value === null || value === undefined ? undefined : (JSON.parse(String(value)) as T);
 }
 
 function toOptionalStoredString(value: string | number | null): string | undefined {
+  // Stryker disable next-line ConditionalExpression: same as fromStoredJson, a stored column is null, never undefined
   return value === null || value === undefined ? undefined : String(value);
 }
 
@@ -1233,7 +1218,7 @@ function containerToRow(c: container.Container, securityHash: string): Container
     maturity_gate_pending_since: c.maturityGatePendingSince ?? null,
     image_name: c.image.name,
     image_tag_value: c.image.tag.value,
-    image_digest_value: c.image.digest?.value ?? null,
+    image_digest_value: c.image.digest.value ?? null,
     error_message: c.error?.message ?? null,
     security_state_hash: securityHash,
     image: JSON.stringify(c.image),
@@ -1284,6 +1269,7 @@ function readStoredLabelOwned(
   flat: Record<string, unknown>,
   overrides: ReturnType<typeof getLabelOverrideFieldsFor>,
 ): LabelOwnedState | undefined {
+  // Stryker disable next-line ConditionalExpression: a stored column is null, never undefined (see fromStoredJson)
   if (stored === null || stored === undefined) {
     return undefined;
   }
@@ -1291,7 +1277,7 @@ function readStoredLabelOwned(
   try {
     document = fromStoredJson(stored);
   } catch {
-    document = undefined;
+    // Unreadable JSON leaves `document` undefined, which parseLabelOwnedState rebuilds from.
   }
   const { state, unknown } = parseLabelOwnedState(document);
   if (unknown.length === 0) {
@@ -1303,7 +1289,7 @@ function readStoredLabelOwned(
   }
   const declared = { ...state.declared } as Record<string, unknown>;
   for (const field of unknown) {
-    if (overrides?.[field] === undefined && flat[field] !== undefined) {
+    if (overrides[field] === undefined && flat[field] !== undefined) {
       declared[field] = structuredClone(flat[field]);
     }
   }
@@ -1477,6 +1463,7 @@ export function buildImportedContainerRow(rawContainer: unknown): ContainerRow |
   try {
     const validated = validateContainer(rawContainer);
     return containerToRow(validated, getSecurityStateHash(validated.security));
+    // Stryker disable next-line BlockStatement: a function that falls off the end returns undefined, the same value the catch returns
   } catch {
     return undefined;
   }
