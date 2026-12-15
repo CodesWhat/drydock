@@ -248,6 +248,7 @@ function enqueueTrivy<T>(operation: () => Promise<T>, signal?: AbortSignal): Pro
         throwIfAborted(signal);
         return await operation();
       } finally {
+        // Stryker disable next-line OptionalChaining: the Promise executor above runs synchronously, so `resolve` is always assigned before this finally block can run
         resolve?.();
       }
     });
@@ -259,7 +260,9 @@ export function _resetTrivyQueueForTesting(): void {
 }
 
 /** @internal — test-only reject queue to exercise defensive recovery path */
+// Stryker disable next-line BlockStatement: test-only helper; enqueueTrivy swallows a rejected tail with `.catch(() => undefined)`, so a queue left resolved behaves identically
 export function _setTrivyQueueRejectedForTesting(): void {
+  // Stryker disable next-line StringLiteral: the rejection message of this test-only helper is swallowed and never observed
   trivyQueue = Promise.reject(new Error('forced queue rejection'));
 }
 
@@ -274,6 +277,7 @@ function createEmptySummary(): ContainerVulnerabilitySummary {
 }
 
 function normalizeSeverity(severity: string | undefined): SecuritySeverity {
+  // Stryker disable next-line StringLiteral: any placeholder for a missing severity is not a member of SECURITY_SEVERITIES, so it maps to UNKNOWN exactly like the empty string
   const severityNormalized = `${severity || ''}`.trim().toUpperCase();
   if (SECURITY_SEVERITIES.includes(severityNormalized as SecuritySeverity)) {
     return severityNormalized as SecuritySeverity;
@@ -338,6 +342,7 @@ function parseTrivyReport(trivyOutput: string, maxOutputBytes: number): ParsedSc
     'Trivy',
     TRIVY_MAX_OUTPUT_ENV_VAR,
   ) as TrivyRawOutput;
+  // Stryker disable next-line ArrayDeclaration: a placeholder element has no Target or Vulnerabilities (optional chaining below), so it contributes no findings, same as an empty list
   const results = Array.isArray(parsedOutput?.Results) ? parsedOutput.Results : [];
   const vulnerabilities = results.flatMap((result) => {
     const target = typeof result?.Target === 'string' ? result.Target : undefined;
@@ -394,6 +399,7 @@ function runCommand(options: {
       options.signal?.removeEventListener('abort', handleAbort);
     };
     const stopHeartbeat = () => {
+      // Stryker disable next-line ConditionalExpression: clearInterval(undefined) is a no-op, so running the body without a heartbeat changes nothing
       if (heartbeat !== undefined) {
         clearInterval(heartbeat);
         heartbeat = undefined;
@@ -683,6 +689,7 @@ function toTrivyFormat(format: string): string {
 }
 
 function isShortFlag(flag: string): boolean {
+  // Stryker disable next-line ConditionalExpression,LogicalOperator,StringLiteral: the only caller also requires `!argument.startsWith('--')`, which no argument can satisfy while matching a `--long` protected flag by prefix, and every single-dash protected flag in both lists (Trivy, Syft) is exactly two characters, so the result of this predicate never differs for any flag we pass
   return flag.length === 2 && flag.startsWith('-') && flag !== '--';
 }
 
@@ -717,6 +724,7 @@ function buildTrivyArgs(
   configuration: ReturnType<typeof getSecurityConfiguration>,
   outputFormat: 'json' | SecuritySbomFormat,
   platform?: string,
+  // Stryker disable next-line BooleanLiteral: both callers pass archiveMode explicitly, so the default is never used
   archiveMode = false,
 ) {
   const args = [
@@ -814,6 +822,7 @@ async function runTrivyWorker(
   try {
     return await getDefaultScannerRuntime().run({ provider: 'trivy', ...invocation });
   } catch (error: unknown) {
+    // Stryker disable next-line StringLiteral: the fallback only stands in for a missing message, and no placeholder text can match the "Scanner worker output exceeded N bytes" pattern
     if (DOCKER_WORKER_OUTPUT_LIMIT_PATTERN.test(getScanErrorMessage(error, ''))) {
       throw new Error(buildTrivyOutputLimitMessage(invocation.maxOutputBytes));
     }
@@ -826,6 +835,7 @@ function runTrivyVulnerabilityCommand(
   configuration: ReturnType<typeof getSecurityConfiguration>,
 ): Promise<string> {
   return enqueueTrivy(() => {
+    // Stryker disable next-line StringLiteral: an empty or placeholder fallback is replaced by the trailing `|| 'trivy'`
     const trivyCommand = `${configuration.trivy.command || 'trivy'}`.trim() || 'trivy';
     if (!hasValidCommandPath(trivyCommand)) {
       throw new Error(
@@ -872,6 +882,7 @@ function runTrivySbomCommand(
   format: SecuritySbomFormat,
 ): Promise<string> {
   return enqueueTrivy(() => {
+    // Stryker disable next-line StringLiteral: an empty or placeholder fallback is replaced by the trailing `|| 'trivy'`
     const trivyCommand = `${configuration.trivy.command || 'trivy'}`.trim() || 'trivy';
     if (!hasValidCommandPath(trivyCommand)) {
       throw new Error(
@@ -954,6 +965,7 @@ function runGrypeVulnerabilityCommand(
       signal: options.signal,
     })
     .catch((error: unknown) => {
+      // Stryker disable next-line StringLiteral: the fallback only stands in for a missing message, and no placeholder text can match the "Scanner worker output exceeded N bytes" pattern
       if (DOCKER_WORKER_OUTPUT_LIMIT_PATTERN.test(getScanErrorMessage(error, ''))) {
         throw new Error(buildGrypeOutputLimitMessage(invocation.maxBuffer));
       }
@@ -996,6 +1008,7 @@ function runSyftSbomCommand(
   configuration: ReturnType<typeof getSecurityConfiguration>,
   format: SecuritySbomFormat,
 ): Promise<string> {
+  // Stryker disable next-line StringLiteral: an empty or placeholder fallback is replaced by the trailing `|| 'syft'`
   const command = `${configuration.syft.command || 'syft'}`.trim() || 'syft';
   if (!hasValidCommandPath(command)) {
     throw new Error(
@@ -1099,6 +1112,7 @@ async function runCosignVerifyCommand(
   configuration: ReturnType<typeof getSecurityConfiguration>,
 ): Promise<string> {
   const runInWorker = !usesLocalCommand('cosign', configuration);
+  // Stryker disable next-line StringLiteral: an empty or placeholder fallback is replaced by the trailing `|| 'cosign'`
   const cosignCommand = `${configuration.signature.cosign.command || 'cosign'}`.trim() || 'cosign';
   if (!runInWorker && !hasValidCommandPath(cosignCommand)) {
     throw new Error(
@@ -1292,6 +1306,7 @@ function mergeProviderVulnerabilities(results: ProviderScanResult[]): ContainerV
         return;
       }
       existing.scanners = Array.from(new Set([...existing.scanners!, result.provider])).sort();
+      // Stryker disable next-line EqualityOperator: ranks are unique per severity, so an equal rank means the same severity and the assignment is a no-op
       if (severityRank[vulnerability.severity] > severityRank[existing.severity]) {
         existing.severity = vulnerability.severity;
       }
@@ -1358,7 +1373,9 @@ function resolveSbomFormats(
 }
 
 function parseCosignSignaturesCount(rawOutput: string): number {
+  // Stryker disable next-line MethodExpression: JSON.parse ignores surrounding whitespace and the line fallback trims each line, so untrimmed output counts the same
   const output = rawOutput.trim();
+  // Stryker disable next-line ConditionalExpression,StringLiteral,BlockStatement: empty output also fails JSON.parse and yields no non-empty lines, so the fallback below returns the same 0
   if (output === '') {
     return 0;
   }
@@ -1368,6 +1385,7 @@ function parseCosignSignaturesCount(rawOutput: string): number {
     if (Array.isArray(parsed)) {
       return parsed.length;
     }
+    // Stryker disable next-line ConditionalExpression,LogicalOperator: the `true` and `||` variants only change a primitive or null result from 0 to 1, and the caller reports at least one signature either way; the variants that skip this return are pinned by the multi-line object test
     if (parsed && typeof parsed === 'object') {
       return 1;
     }
@@ -1375,6 +1393,7 @@ function parseCosignSignaturesCount(rawOutput: string): number {
     // Cosign can emit JSON objects per line; parse line by line as a fallback.
   }
 
+  // Stryker disable next-line MethodExpression: an empty line fails JSON.parse and is skipped by the try/catch below, so dropping the filter changes nothing
   const lines = output
     .split('\n')
     .map((line) => line.trim())
@@ -1407,6 +1426,7 @@ function getScanErrorMessage(error: unknown, fallback: string): string {
   }
 
   const message = (error as { message?: unknown }).message;
+  // Stryker disable next-line BlockStatement: without this branch a non-empty string still reaches `${message}` below and an empty one reaches the fallback, the same results
   if (typeof message === 'string') {
     return message || fallback;
   }
@@ -1772,8 +1792,10 @@ export async function scanImageForVulnerabilities(
   const blockingCount = getBlockingCount(vulnerabilities, blockSeverities);
   const status: SecurityScanStatus =
     blockingCount > 0 ? 'blocked' : errors.length > 0 ? 'error' : 'passed';
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: with no errors join gives '', which the falsy `error` checks below treat as absent
   const error = errors.length > 0 ? errors.join('; ') : undefined;
   const provenance =
+    // Stryker disable next-line ConditionalExpression: a provider that errored reports no provenance, so buildScanProvenance returns undefined for any scan with errors anyway
     errors.length > 0
       ? undefined
       : buildScanProvenance(providerResults.map((result) => result.provenance));
@@ -1926,6 +1948,7 @@ export async function generateImageSbom(
   };
 
   if (errors.length > 0) {
+    // Stryker disable next-line StringLiteral: only two SBOM formats exist and at least one generated on this path, so at most one error is joined and the separator never appears
     sbomResult.error = errors.join('; ');
     logSecurity.warn(`SBOM generation partially failed (${sanitizeLogParam(sbomResult.error)})`);
   } else {
@@ -1978,6 +2001,7 @@ function waitForDigestScan(
   return new Promise((resolve, reject) => {
     let attached = true;
     const detach = () => {
+      // Stryker disable next-line BooleanLiteral: the `attached` guards below only skip a second detach after the shared run settles, which touches nothing but a count nobody reads again
       attached = false;
       signal?.removeEventListener('abort', handleAbort);
       entry.waiterCount -= 1;
@@ -1996,6 +2020,7 @@ function waitForDigestScan(
 
     entry.promise.then(
       (result) => {
+        // Stryker disable next-line ConditionalExpression,BlockStatement: an aborted waiter has already rejected, so resolving it again is a no-op and the repeated detach only touches the settled run's count
         if (!attached) {
           return;
         }
@@ -2003,6 +2028,7 @@ function waitForDigestScan(
         resolve(result);
       },
       (error: unknown) => {
+        // Stryker disable next-line ConditionalExpression,BlockStatement: an aborted waiter has already rejected, so rejecting it again is a no-op and the repeated detach only touches the settled run's count
         if (!attached) {
           return;
         }
@@ -2018,6 +2044,7 @@ function setDigestScanCacheEntry(
   scanResult: ContainerSecurityScan,
   assetUpdatedAt: string,
 ): void {
+  // Stryker disable next-line ConditionalExpression: deleting an absent key is a no-op
   if (digestScanCache.has(digest)) {
     digestScanCache.delete(digest);
   }
@@ -2127,6 +2154,7 @@ export async function scanImageWithDedup(
 
   const existingEntry = digestScansInFlight.get(key);
   if (existingEntry) {
+    // Stryker disable next-line BlockStatement: the new run overwrites this map entry with digestScansInFlight.set below, so deleting the aborted one first changes nothing
     if (existingEntry.controller.signal.aborted) {
       // No await between reading `existingEntry` above and deleting here, so
       // nothing can replace the map entry in between. The identity recheck
