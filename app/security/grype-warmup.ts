@@ -32,9 +32,11 @@ export function createGrypeDatabaseWarmup(
     if (inFlight) {
       return inFlight;
     }
+    // Stryker disable next-line ConditionalExpression: with no success recorded, `now() - undefined` is NaN and `NaN < freshnessMs` is false, so the undefined check is only there for the type
     if (lastSuccessAt !== undefined && now() - lastSuccessAt < options.freshnessMs) {
       return Promise.resolve('ready');
     }
+    // Stryker disable next-line ConditionalExpression: with no failure recorded, `now() - undefined` is NaN and `NaN < failureCooldownMs` is false, so the undefined check is only there for the type
     if (lastFailureAt !== undefined && now() - lastFailureAt < options.failureCooldownMs) {
       return Promise.resolve('failed');
     }
@@ -48,6 +50,7 @@ export function createGrypeDatabaseWarmup(
       } catch (error: unknown) {
         lastFailureAt = now();
         try {
+          // Stryker disable next-line OptionalChaining: calling an absent onFailure throws a TypeError, which the surrounding catch swallows exactly like the observer failing, so the outcome is the same
           options.onFailure?.(error);
         } catch {
           // A best-effort warm-up must not fail because its observer failed.
