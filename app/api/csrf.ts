@@ -15,18 +15,21 @@ const CSRF_REVERSE_PROXY_MESSAGE =
   'See https://getdrydock.com/docs/faq#csrf-validation-failed-403-behind-a-reverse-proxy';
 
 function parseOrigin(value: unknown): string | undefined {
-  // Stryker disable next-line ConditionalExpression,MethodExpression,StringLiteral: a blank value makes new URL throw, which the catch below turns into the same undefined
-  if (typeof value !== 'string' || value.trim() === '') {
+  if (
+    typeof value !== 'string' ||
+    // Stryker disable next-line ConditionalExpression,MethodExpression,StringLiteral: a blank value makes new URL throw, and the catch below returns the same undefined
+    value.trim() === ''
+  ) {
     return undefined;
   }
 
-  // Stryker disable BlockStatement: an empty catch also falls out of the function returning undefined
+  let parsed: URL;
   try {
-    return new URL(value).origin;
+    parsed = new URL(value);
   } catch {
     return undefined;
   }
-  // Stryker restore BlockStatement
+  return parsed.origin;
 }
 
 function getFirstForwardedValue(value: unknown): string | undefined {
@@ -68,8 +71,11 @@ function getExpectedOrigin(req: Request): string | undefined {
   const host =
     (trustProxyEnabled ? getFirstForwardedValue(req.get('x-forwarded-host')) : undefined) ??
     req.get('host');
-  // Stryker disable next-line ConditionalExpression,MethodExpression,StringLiteral: a blank host makes the origin URL invalid, so parseOrigin returns undefined just the same
-  if (typeof host !== 'string' || host.trim() === '') {
+  if (
+    typeof host !== 'string' ||
+    // Stryker disable next-line ConditionalExpression,MethodExpression,StringLiteral: a blank host makes the origin URL invalid, so parseOrigin returns undefined just the same
+    host.trim() === ''
+  ) {
     return undefined;
   }
 
@@ -153,7 +159,7 @@ export function requireSameOriginForMutations(
   const expectedOrigin = getExpectedOrigin(req);
   const requestOrigin = getRequestOrigin(req);
 
-  // Stryker disable next-line LogicalOperator: requestOrigin !== expectedOrigin already rejects whenever exactly one origin is missing, and `&&` still rejects when both are
+  // Stryker disable next-line LogicalOperator: the third operand on csrf.ts:163 (requestOrigin !== expectedOrigin) already rejects whenever exactly one origin is missing (undefined !== string), and `!expectedOrigin && !requestOrigin` still rejects when both are missing
   if (!expectedOrigin || !requestOrigin || requestOrigin !== expectedOrigin) {
     recordAuthzDenial(req as PrincipalCarrier, { scope: CSRF_DENIAL_SCOPE });
     sendErrorResponse(
