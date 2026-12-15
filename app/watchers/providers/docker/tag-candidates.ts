@@ -53,6 +53,7 @@ function compileFilter(
   pattern: string,
   logger: TagCandidatesLogger,
 ): { regex: { test(value: string): boolean } } | { error: string } {
+  // Stryker disable next-line StringLiteral: compileFilterRegex always warns before it returns null, so this initial value is overwritten before it can be read
   let reason = '';
   const regex = compileFilterRegex(pattern, {
     warn: (message) => {
@@ -91,6 +92,10 @@ function resolveFilterPattern(
   return null;
 }
 
+type IncludeExcludeFilterResult =
+  | { filteredTags: string[]; allowIncludeFilterRecovery: boolean }
+  | { filterError: string };
+
 /**
  * Apply include/exclude regex filters to tags.
  * Returns the filtered tags and whether include-filter recovery mode is active.
@@ -103,7 +108,7 @@ function applyIncludeExcludeFilters(
   container: Container,
   tags: string[],
   logContainer: TagCandidatesLogger,
-): { filteredTags: string[]; allowIncludeFilterRecovery: boolean; filterError?: string } {
+): IncludeExcludeFilterResult {
   let filteredTags = tags;
   let allowIncludeFilterRecovery = false;
   const usesVariables = (pattern: string | undefined) => pattern?.includes('${') ?? false;
@@ -125,7 +130,7 @@ function applyIncludeExcludeFilters(
     }
     const includeTagsRegex = compileFilter('include', includePattern, logContainer);
     if ('error' in includeTagsRegex) {
-      return { filteredTags: [], allowIncludeFilterRecovery, filterError: includeTagsRegex.error };
+      return { filterError: includeTagsRegex.error };
     }
     const { regex } = includeTagsRegex;
     filteredTags = filteredTags.filter((tag) => regex.test(tag));
@@ -152,7 +157,7 @@ function applyIncludeExcludeFilters(
     }
     const excludeTagsRegex = compileFilter('exclude', excludePattern, logContainer);
     if ('error' in excludeTagsRegex) {
-      return { filteredTags: [], allowIncludeFilterRecovery, filterError: excludeTagsRegex.error };
+      return { filterError: excludeTagsRegex.error };
     }
     const { regex } = excludeTagsRegex;
     filteredTags = filteredTags.filter((tag) => !regex.test(tag));
@@ -168,7 +173,7 @@ export function getFirstDigitIndex(value: string): number {
 
 export function getCurrentPrefix(value: string): string {
   const firstDigitIndex = getFirstDigitIndex(value);
-  return firstDigitIndex >= 0 ? value.slice(0, firstDigitIndex) : '';
+  return value.slice(0, Math.max(firstDigitIndex, 0));
 }
 
 function startsWithDigit(value: string): boolean {
@@ -193,14 +198,17 @@ function getReleaseMaturitySourcesForContainer(
   tags: string[],
   logger: TagCandidatesLogger,
 ): VersionTagSource[] {
-  const { filteredTags } = applyIncludeExcludeFilters(container, tags, logger);
+  const filters = applyIncludeExcludeFilters(container, tags, logger);
+  if ('filterError' in filters) {
+    return [];
+  }
+  const { filteredTags } = filters;
   const currentShape = getNumericTagShape(container.image.tag.value, container.transformTags);
   const normalizePrefix = (value: string) => (value === 'v' || value === 'V' ? '' : value);
   const referenceShape = currentShape
     ? {
         ...currentShape,
         prefix: normalizePrefix(currentShape.prefix),
-        numericSegments: [...currentShape.numericSegments, '0', '0'].slice(0, 3),
       }
     : null;
   return filteredTags
@@ -299,25 +307,19 @@ function normalizeSuffixTemplate(suffix: string): string {
 }
 
 /**
- * #498: pre-compiled RE2 pattern for isPrereleaseSuffix(). Matches only
- * conventional prerelease identifiers, optionally followed by a numeric
- * qualifier (e.g. "-rc.1", "-beta2") — never a variant/build suffix like
- * "-openvino" or "-alpine3.19". Compiled once at module load, mirroring the
- * REJECTED_CREDENTIAL_DEFAULT_PATTERN pattern in BaseRegistry.ts.
- */
-const PRERELEASE_SUFFIX_PATTERN = RE2JS.compile(
-  '^[-._]?(rc|alpha|beta|pre|preview|dev|next|canary|snapshot)([._-]?[0-9]+)*$',
-);
-
-/**
  * #498: true when `suffix` is a conventional prerelease identifier (rc,
  * alpha, beta, pre, preview, dev, next, canary, snapshot — optionally
  * followed by a numeric qualifier). Lets a prerelease-pinned tag (e.g.
  * "1.5.2-rc.1") see its own bare GA release ("1.5.2") in isSuffixCompatible,
  * without opening the door to unrelated variant suffixes.
+ *
+ * The RE2 pattern is compiled per call (it only runs for a bare candidate
+ * against a suffixed reference) so it is not a module-load constant.
  */
 export function isPrereleaseSuffix(suffix: string): boolean {
-  return PRERELEASE_SUFFIX_PATTERN.matches(suffix.toLowerCase());
+  return RE2JS.compile(
+    '^[-._]?(rc|alpha|beta|pre|preview|dev|next|canary|snapshot)([._-]?[0-9]+)*$',
+  ).matches(suffix.toLowerCase());
 }
 
 /**
@@ -341,7 +343,7 @@ function isPrecisionOnlyExtension(shorterTemplate: string, longerTemplate: strin
   // A genuine precision-only extension needs at least one digit placeholder
   // ("#"); punctuation alone (e.g. a trailing "." or "..") is not a more
   // precise spelling of the same variant and must stay rejected.
-  return extra.length > 0 && /^\.?#(?:\.#)*$/.test(extra);
+  return /^\.?#(?:\.#)*$/.test(extra);
 }
 
 /**
@@ -377,9 +379,10 @@ function isSuffixCompatible(
   // build/variant (e.g. "-alpine-perl", "-alpine-slim", "-perl" against an
   // "-alpine" reference) must be rejected under both family policies — only
   // a same-variant, precision-only extension (digits/dots) is accepted.
-  return candidateTemplate.length > referenceTemplate.length
-    ? isPrecisionOnlyExtension(referenceTemplate, candidateTemplate)
-    : isPrecisionOnlyExtension(candidateTemplate, referenceTemplate);
+  return (
+    isPrecisionOnlyExtension(referenceTemplate, candidateTemplate) ||
+    isPrecisionOnlyExtension(candidateTemplate, referenceTemplate)
+  );
 }
 
 function getTagFamilyPolicy(
@@ -436,7 +439,8 @@ function isSemverFamilyMatch(
   tagFamilyPolicy: TagFamilyPolicy,
   allowPrereleaseToGA: boolean,
 ): boolean {
-  if (!referenceShape || referenceGroups === undefined) {
+  // referenceGroups is derived from referenceShape, so it is undefined exactly when the shape is null.
+  if (!referenceShape) {
     return true;
   }
 
@@ -467,10 +471,6 @@ function isGreaterCandidateTag(
   currentTransformedTag: string,
   allowIncludeFilterRecovery: boolean,
 ): boolean {
-  if (transformedTag === currentTransformedTag) {
-    return false;
-  }
-
   // #1499: recovery lets a current tag outside dd.tag.include move into the
   // include family, but never backwards. Compare the numeric core only (the
   // suffix that put the current tag outside the filter is ignored); a tie or
@@ -602,9 +602,6 @@ function getCeilingState(
     logCeilingIgnoredOnce(container, logContainer);
   }
   const stop = getActiveUpgradeStop(stops, running);
-  if (!applicableCeiling && !stop) {
-    return undefined;
-  }
   return { ceiling: applicableCeiling, running, stop };
 }
 
@@ -764,13 +761,13 @@ export function filterBySegmentCount(tags: string[], container: Container): stri
 
 /**
  * #921: strip leading zeros from a digit run, matching the value
- * Number.parseInt(run, 10) would have produced (e.g. "007" -> "7"; "000" ->
- * "0"), but as a string so no precision is lost for runs longer than
- * Number.MAX_SAFE_INTEGER can represent exactly.
+ * Number.parseInt(run, 10) would have produced (e.g. "007" -> "7"), but as a
+ * string so no precision is lost for runs longer than Number.MAX_SAFE_INTEGER
+ * can represent exactly. An all-zero run strips to "", which orders below every
+ * other run exactly as "0" would.
  */
 function normalizeDigitRun(run: string): string {
-  const stripped = run.replace(/^0+/, '');
-  return stripped === '' ? '0' : stripped;
+  return run.replace(/^0+/, '');
 }
 
 /**
@@ -794,10 +791,10 @@ function compareDigitRunsDescending(a: string, b: string): number {
   if (normalizedA.length !== normalizedB.length) {
     return normalizedB.length - normalizedA.length;
   }
-  if (normalizedA === normalizedB) {
-    return 0;
+  if (normalizedA < normalizedB) {
+    return 1;
   }
-  return normalizedA < normalizedB ? 1 : -1;
+  return normalizedA > normalizedB ? -1 : 0;
 }
 
 /**
@@ -807,8 +804,10 @@ function compareDigitRunsDescending(a: string, b: string): number {
  */
 function compareNumericSegmentsDescending(a: NumericTagShape, b: NumericTagShape): number {
   const segmentCount = Math.max(a.numericSegments.length, b.numericSegments.length);
-  for (let i = 0; i < segmentCount; i += 1) {
+  for (const i of Array(segmentCount).keys()) {
+    // Stryker disable next-line StringLiteral: an absent segment and '0' both normalize to the same digit run, so the fallback value never changes the comparison
     const aSegment = a.numericSegments[i] ?? '0';
+    // Stryker disable next-line StringLiteral: an absent segment and '0' both normalize to the same digit run, so the fallback value never changes the comparison
     const bSegment = b.numericSegments[i] ?? '0';
     const comparison = compareDigitRunsDescending(aSegment, bSegment);
     if (comparison !== 0) {
@@ -830,9 +829,6 @@ function compareExactSuffixMatch(
   b: NumericTagShape,
   referenceSuffixTemplate: string | undefined,
 ): number {
-  if (referenceSuffixTemplate === undefined) {
-    return 0;
-  }
   const aExact = normalizeSuffixTemplate(a.suffix) === referenceSuffixTemplate;
   const bExact = normalizeSuffixTemplate(b.suffix) === referenceSuffixTemplate;
   if (aExact === bExact) {
@@ -849,7 +845,7 @@ function compareExactSuffixMatch(
  * compareDigitRunsDescending.
  */
 function getSuffixDigitRuns(suffix: string): string[] {
-  return suffix.match(/\d+/g) ?? [];
+  return Array.from(suffix.matchAll(/\d+/g), (match) => match[0]);
 }
 
 /**
@@ -1046,16 +1042,14 @@ function filterMeaningfulInsightCandidates(
   }
   return candidates.filter((candidateTag) => {
     const candidateTransformedTag = transformTag(container.transformTags, candidateTag);
-    const candidateShape = getNumericTagShapeFromTransformedTag(candidateTransformedTag);
-    // #498: defensive only. A candidate only reaches this array by surviving
-    // isSemverFamilyMatch, which (whenever currentShape here is non-null,
-    // i.e. its own reference-shape computation was non-null) requires that
-    // same candidate to have produced a non-null shape there too — computed
-    // from the exact same (container.transformTags, candidateTag) inputs.
-    /* v8 ignore next 3 -- unreachable given the invariant above; kept for type-safety and defense-in-depth */
-    if (!candidateShape) {
-      return true;
-    }
+    // #498: a candidate only reaches this array by surviving isSemverFamilyMatch,
+    // which (whenever currentShape here is non-null, i.e. its own reference-shape
+    // computation was non-null) requires that same candidate to have produced a
+    // non-null shape there too — computed from the exact same
+    // (container.transformTags, candidateTag) inputs.
+    const candidateShape = getNumericTagShapeFromTransformedTag(
+      candidateTransformedTag,
+    ) as NumericTagShape;
     if (compareNumericSegmentsDescending(currentShape, candidateShape) !== 0) {
       return true;
     }
@@ -1093,10 +1087,6 @@ function computePinGateInsight(
     true,
     ceilingState,
   );
-
-  if (insightCandidates.length === 0) {
-    return undefined;
-  }
 
   const currentTransformedTag = transformTag(container.transformTags, container.image.tag.value);
   const currentShape = getNumericTagShapeFromTransformedTag(currentTransformedTag);
@@ -1158,14 +1148,11 @@ export function getTagCandidates(
   logContainer: TagCandidatesLogger,
   computeInsight = true,
 ): TagCandidatesResult {
-  const {
-    filteredTags: includedTags,
-    allowIncludeFilterRecovery,
-    filterError,
-  } = applyIncludeExcludeFilters(container, tags, logContainer);
-  if (filterError) {
-    return { tags: [], error: filterError };
+  const filters = applyIncludeExcludeFilters(container, tags, logContainer);
+  if ('filterError' in filters) {
+    return { tags: [], error: filters.filterError };
   }
+  const { filteredTags: includedTags, allowIncludeFilterRecovery } = filters;
   // Rejected major/minor lines never compete, so the next eligible tag is the one offered.
   const baseTags = filterLineSkippedTags(
     includedTags,
