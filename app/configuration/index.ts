@@ -1733,6 +1733,7 @@ export type SecurityConfiguration = Pick<
   'enabled' | 'scanner' | 'gate' | 'prune'
 > & {
   backend?: ReturnType<typeof getSecurityConfiguration>['backend'];
+  scan: Pick<ReturnType<typeof getSecurityConfiguration>['scan'], 'concurrency'>;
   availabilityPolicy?: ReturnType<typeof getSecurityConfiguration>['availabilityPolicy'];
   sbom: Pick<ReturnType<typeof getSecurityConfiguration>['sbom'], 'enabled' | 'formats'> &
     Partial<Pick<ReturnType<typeof getSecurityConfiguration>['sbom'], 'generator'>>;

@@ -1756,6 +1756,7 @@ describe('Container Router', () => {
       getSecurityConfiguration.mockReturnValue({
         enabled: true,
         scanner: 'trivy',
+        scan: { concurrency: 4 },
         signature: { verify: false },
         sbom: { enabled: false, formats: [] },
       });
@@ -1780,6 +1781,7 @@ describe('Container Router', () => {
       getSecurityConfiguration.mockReturnValue({
         enabled: true,
         scanner: 'trivy',
+        scan: { concurrency: 4 },
         signature: { verify: false },
         sbom: { enabled: false, formats: [] },
       });

@@ -7,11 +7,14 @@ import {
   isContainerScanning,
 } from '../../security/scan-state.js';
 import { createMockResponse } from '../../test/helpers.js';
-import { createBulkSecurityHandlers, MAX_CONCURRENT_BULK_SCANS } from './bulk-security.js';
+import { createBulkSecurityHandlers } from './bulk-security.js';
 
 const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const BOUND_DIGEST = `sha256:${'b'.repeat(64)}`;
+
+// The DD_SECURITY_SCAN_CONCURRENCY default the harness configures.
+const MAX_CONCURRENT_BULK_SCANS = 4;
 
 function createContainer(overrides: Record<string, unknown> = {}) {
   return {
@@ -53,7 +56,9 @@ function createScanResult(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function createHarness(options: { containers?: Record<string, unknown>[] } = {}) {
+function createHarness(
+  options: { containers?: Record<string, unknown>[]; concurrency?: number } = {},
+) {
   const containers = (options.containers ?? [createContainer()]).map((c) => createContainer(c));
 
   const storeContainer = {
@@ -74,6 +79,7 @@ function createHarness(options: { containers?: Record<string, unknown>[] } = {})
     getSecurityConfiguration: vi.fn(() => ({
       enabled: true,
       scanner: 'trivy',
+      scan: { concurrency: options.concurrency ?? MAX_CONCURRENT_BULK_SCANS },
       signature: { verify: false },
       sbom: { enabled: false, formats: [] as ('spdx-json' | 'cyclonedx-json')[] },
     })),
@@ -244,6 +250,7 @@ describe('api/container/bulk-security', () => {
       harness.deps.getSecurityConfiguration.mockReturnValueOnce({
         enabled: false,
         scanner: 'trivy',
+        scan: { concurrency: 4 },
         signature: { verify: false },
         sbom: { enabled: false, formats: [] },
       });
@@ -262,6 +269,7 @@ describe('api/container/bulk-security', () => {
       harness.deps.getSecurityConfiguration.mockReturnValueOnce({
         enabled: true,
         scanner: 'grype',
+        scan: { concurrency: 4 },
         signature: { verify: false },
         sbom: { enabled: false, formats: [] },
       });
@@ -940,9 +948,37 @@ describe('api/container/bulk-security', () => {
   });
 
   describe('concurrency', () => {
-    test('MAX_CONCURRENT_BULK_SCANS is exported and equals 4', () => {
-      expect(MAX_CONCURRENT_BULK_SCANS).toBe(4);
-    });
+    test.each([
+      { configured: 1, expectedMax: 1 },
+      { configured: 2, expectedMax: 2 },
+      { configured: 0, expectedMax: 1 },
+    ])(
+      'respects a configured scan concurrency of $configured (max in flight $expectedMax)',
+      async ({ configured, expectedMax }) => {
+        const totalContainers = 5;
+        const containers = Array.from({ length: totalContainers }, (_, i) => ({
+          id: `c${i + 1}`,
+          name: `container-${i + 1}`,
+        }));
+        const harness = createHarness({ containers, concurrency: configured });
+
+        let maxConcurrent = 0;
+        let currentConcurrent = 0;
+        harness.deps.scanImageForVulnerabilities.mockImplementation(async () => {
+          currentConcurrent += 1;
+          maxConcurrent = Math.max(maxConcurrent, currentConcurrent);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          currentConcurrent -= 1;
+          return createScanResult();
+        });
+
+        await callScanAll(harness.handlers);
+        await waitForCycleComplete(harness.deps);
+
+        expect(maxConcurrent).toBe(expectedMax);
+        expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(totalContainers);
+      },
+    );
 
     test('does not exceed MAX_CONCURRENT_BULK_SCANS simultaneous scans', async () => {
       const totalContainers = MAX_CONCURRENT_BULK_SCANS + 2; // 6 containers

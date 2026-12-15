@@ -39,6 +39,9 @@ vi.mock('./runtime.js', async () => {
   };
 });
 vi.mock('./scanner-runtime.js', () => ({ getDefaultScannerRuntime: () => mockDockerRuntime }));
+vi.mock('./grype-warmup.js', () => ({
+  createGrypeDatabaseWarmup: () => vi.fn(async () => 'ready'),
+}));
 vi.mock('./trivy-warmup.js', () => ({
   createTrivyDatabaseWarmup: (options: NonNullable<typeof warmupControl.options>) => {
     warmupControl.options = options;

@@ -6,13 +6,12 @@ import { runningImageReplaced } from '../../security/digest.js';
 import type { LocalImageSource } from '../../security/local-image-source.js';
 import type { TrivyDatabaseStatus } from '../../security/runtime.js';
 import type { ContainerSecurityScan } from '../../security/scan.js';
+import { normalizeScanConcurrency } from '../../security/scan-concurrency.js';
 import { beginContainerScan } from '../../security/scan-state.js';
 import { uuidv7 } from '../../util/uuid.js';
 import { sendErrorResponse } from '../error-response.js';
 import type { BulkScanProgress } from '../sse.js';
 import { getUnpinnedScanSkipReason, resolveCurrentImageScanTarget } from './shared.js';
-
-export const MAX_CONCURRENT_BULK_SCANS = 4;
 
 // Matches WATCH_CONTAINERS_MAX_IDS in handlers/actions.ts deliberately. The cap
 // matters even more here: each accepted id drives a vulnerability scan rather
@@ -220,6 +219,8 @@ interface BulkScanOptions {
   requestId?: string;
   startedAt: string;
   severity: SeverityFilter;
+  /** DD_SECURITY_SCAN_CONCURRENCY, the same cap scheduled scans use. */
+  concurrency: number;
   signal?: AbortSignal;
 }
 
@@ -227,7 +228,7 @@ async function runBulkScan(
   deps: BulkSecurityHandlerDependencies,
   options: BulkScanOptions,
 ): Promise<void> {
-  const { containers, cycleId, requestId, startedAt, severity, signal } = options;
+  const { containers, cycleId, requestId, startedAt, severity, concurrency, signal } = options;
   let alertCount = 0;
   let completedCount = 0;
   let skippedCount = 0;
@@ -239,7 +240,7 @@ async function runBulkScan(
   try {
     await runConcurrently(
       containers,
-      MAX_CONCURRENT_BULK_SCANS,
+      concurrency,
       async (container) => {
         const containerId = container.id;
         // A scan of a mutable tag could not be tied to the running image and would be
@@ -459,6 +460,7 @@ export function createBulkSecurityHandlers(deps: BulkSecurityHandlerDependencies
         requestId,
         startedAt,
         severity,
+        concurrency: normalizeScanConcurrency(securityConfiguration.scan.concurrency),
         signal: abortController.signal,
       }).catch((err: unknown) => {
         deps.log.error(`Bulk scan cycle ${cycleId} failed: ${deps.getErrorMessage(err)}`);

@@ -234,6 +234,15 @@ describe('buildGrypeInvocation', () => {
     expect(invocation.env.PATH).toBe(process.env.PATH);
   });
 
+  test('turns off the Grype database auto-update so a scan never downloads it', () => {
+    const invocation = buildGrypeInvocation(
+      { image: 'alpine:3.22' },
+      { timeout: 60_000, maxOutputBytes: 128 * MIB },
+    );
+
+    expect(invocation.env.GRYPE_DB_AUTO_UPDATE).toBe('false');
+  });
+
   test('uses the default command when no command is configured', () => {
     const invocation = buildGrypeInvocation(
       { image: 'alpine:3.22' },

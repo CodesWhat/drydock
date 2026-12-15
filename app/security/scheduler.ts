@@ -24,6 +24,7 @@ import { resetFastLaneCandidateAttempts, scanFastLaneCandidates } from './fast-l
 import { createLocalImageSourceResolver } from './local-image.js';
 import { getTrivyDatabaseStatus } from './runtime.js';
 import { clearDigestScanCache, scanImageWithDedup } from './scan.js';
+import { normalizeScanConcurrency } from './scan-concurrency.js';
 import { reapStaleScanInputs } from './scan-input-reaper.js';
 import { beginContainerScan } from './scan-state.js';
 
@@ -392,10 +393,6 @@ function groupContainersByDigest(containersWithDigest: Container[]): Map<string,
     }
   }
   return digestGroups;
-}
-
-function normalizeScanConcurrency(concurrency: unknown): number {
-  return Math.max(1, Math.floor(Number(concurrency) || 1));
 }
 
 function normalizeBatchTimeoutMs(batchTimeout: unknown): number {

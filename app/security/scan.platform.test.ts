@@ -23,6 +23,9 @@ vi.mock('../log/index.js', () => ({
 vi.mock('./runtime.js', () => ({
   hasValidCommandPath: (...args: unknown[]) => mockHasValidCommandPath(...args),
 }));
+vi.mock('./grype-warmup.js', () => ({
+  createGrypeDatabaseWarmup: () => vi.fn(async () => 'ready'),
+}));
 vi.mock('./trivy-warmup.js', async () => {
   const actual = await vi.importActual<typeof import('./trivy-warmup.js')>('./trivy-warmup.js');
   return { ...actual, createTrivyDatabaseWarmup: () => vi.fn(async () => 'ready') };

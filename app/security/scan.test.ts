@@ -16,6 +16,12 @@ const logChildCalls = vi.hoisted(() => [] as unknown[][]);
 const mockHasValidCommandPath = vi.hoisted(() => vi.fn());
 const mockNoteBundledTrivyRemoval = vi.hoisted(() => vi.fn());
 const mockWarmTrivyDatabase = vi.hoisted(() => vi.fn(async () => 'ready'));
+const mockWarmGrypeDatabase = vi.hoisted(() => vi.fn(async () => 'ready'));
+const grypeWarmupFactoryControl = vi.hoisted(() => ({
+  options: undefined as
+    | { run: () => Promise<void>; onFailure: (error: unknown) => void }
+    | undefined,
+}));
 const mockDockerRuntime = vi.hoisted(() => ({
   run: vi.fn(),
   stageInput: vi.fn(),
@@ -83,6 +89,17 @@ vi.mock('./runtime.js', () => ({
 vi.mock('./scanner-runtime.js', () => ({
   getDefaultScannerRuntime: () => mockDockerRuntime,
 }));
+
+vi.mock('./grype-warmup.js', async () => {
+  const actual = await vi.importActual<typeof import('./grype-warmup.js')>('./grype-warmup.js');
+  return {
+    ...actual,
+    createGrypeDatabaseWarmup: (options: NonNullable<typeof grypeWarmupFactoryControl.options>) => {
+      grypeWarmupFactoryControl.options = options;
+      return mockWarmGrypeDatabase;
+    },
+  };
+});
 
 vi.mock('./trivy-warmup.js', async () => {
   const actual = await vi.importActual<typeof import('./trivy-warmup.js')>('./trivy-warmup.js');
@@ -201,6 +218,7 @@ beforeEach(() => {
   _resetErrorRetryFloorForTesting();
   mockHasValidCommandPath.mockReturnValue(true);
   mockWarmTrivyDatabase.mockResolvedValue('ready');
+  mockWarmGrypeDatabase.mockResolvedValue('ready');
   mockDockerRuntime.run.mockResolvedValue(JSON.stringify({ Results: [] }));
   mockDockerRuntime.stageInput.mockResolvedValue(undefined);
   mockDockerRuntime.removeInput.mockResolvedValue(undefined);
@@ -2045,22 +2063,38 @@ test('Docker backend warms missing Trivy assets before scanning', async () => {
   );
 });
 
-test('Docker backend warms missing Grype assets and runs Grype without a local command', async () => {
+test('a Trivy-only scan warms the Trivy database and leaves Grype alone', async () => {
+  const execFileMock = vi.fn((_command, _args, _options, callback) => {
+    callback(null, JSON.stringify({ Results: [] }), '');
+    return { exitCode: 0 };
+  });
+  childProcessControl.execFileImpl = execFileMock;
+
+  await scanImageForVulnerabilities({ image: 'registry.example/app:1' });
+
+  expect(mockWarmTrivyDatabase).toHaveBeenCalledTimes(1);
+  expect(mockWarmGrypeDatabase).not.toHaveBeenCalled();
+  for (const [, , options] of execFileMock.mock.calls) {
+    expect((options as { env: NodeJS.ProcessEnv }).env.GRYPE_DB_AUTO_UPDATE).toBeUndefined();
+  }
+});
+
+test('Docker backend warms the Grype database once and runs Grype without a local command', async () => {
   mockGetSecurityConfiguration.mockReturnValue({
     ...createEnabledConfiguration(),
     scanner: 'grype',
     backend: 'docker',
   });
-  mockDockerRuntime.assets.get.mockReturnValue({ state: 'missing' });
   mockDockerRuntime.run.mockResolvedValueOnce(JSON.stringify({ matches: [] }));
 
   const result = await scanImageForVulnerabilities({ image: 'registry.example/app:1' });
 
   expect(result.status).toBe('passed');
-  expect(mockDockerRuntime.assets.warm).toHaveBeenCalledWith('grype');
+  expect(mockWarmGrypeDatabase).toHaveBeenCalledTimes(1);
   expect(mockDockerRuntime.run).toHaveBeenCalledWith(
     expect.objectContaining({
       provider: 'grype',
+      env: expect.objectContaining({ GRYPE_DB_AUTO_UPDATE: 'false' }),
       maxOutputBytes: 128 * 1024 * 1024,
       args: expect.arrayContaining(['registry:registry.example/app:1']),
     }),

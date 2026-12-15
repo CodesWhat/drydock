@@ -212,7 +212,9 @@ export function buildGrypeInvocation(
     throw new Error(`Grype command "${command}" is invalid; use a command name or absolute path`);
   }
 
-  const env = { ...process.env };
+  // The database is updated once by the warm-up. Grype takes no lock on it, so scans that each
+  // updated it would download and unpack a full copy apiece.
+  const env: NodeJS.ProcessEnv = { ...process.env, GRYPE_DB_AUTO_UPDATE: 'false' };
   if (options.auth?.password !== undefined && options.archivePath === undefined) {
     env.SYFT_REGISTRY_AUTH_USERNAME = options.auth.username ?? '';
     env.SYFT_REGISTRY_AUTH_PASSWORD = options.auth.password;
