@@ -56,11 +56,11 @@ describe('resolveDependsOnFromLabels', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  test('keeps agent:name and controller:name entries as written', () => {
+  test('keeps agent:name and @controller:name entries as written', () => {
     expect(
-      resolveDependsOnFromLabels({ 'dd.depends_on': 'edge-1:db, controller:redis, cache' }, 'web'),
+      resolveDependsOnFromLabels({ 'dd.depends_on': 'edge-1:db, @controller:redis, cache' }, 'web'),
     ).toEqual({
-      dependsOn: ['edge-1:db', 'controller:redis', 'cache'],
+      dependsOn: ['edge-1:db', '@controller:redis', 'cache'],
       dependsOnAction: 'update',
     });
   });

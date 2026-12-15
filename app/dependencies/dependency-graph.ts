@@ -1,4 +1,4 @@
-import { CONTROLLER_DEPENDENCY_QUALIFIER } from '../agent/reserved-name.js';
+import { LOCAL_AGENT_RESTRICTION_VALUE } from '../agent/reserved-name.js';
 import type { Container } from '../model/container.js';
 
 /**
@@ -93,9 +93,11 @@ export interface BuildDependencyGraphOptions {
 
 /**
  * Reserved `<agent>:` qualifier for the controller's own containers, which
- * have no `agent`. Agent registration refuses the name, so it is unambiguous.
+ * have no `agent`. It is `@controller`, the name agent registration already
+ * refuses, so it can't collide with a real agent (including one called
+ * "controller", which is addressed as `controller:<name>` like any other).
  */
-export const CONTROLLER_QUALIFIER = CONTROLLER_DEPENDENCY_QUALIFIER;
+export const CONTROLLER_QUALIFIER = LOCAL_AGENT_RESTRICTION_VALUE;
 
 export interface DependencyRef {
   /** Qualifier as written, or undefined for a plain same-host name. */
@@ -105,7 +107,7 @@ export interface DependencyRef {
 
 /**
  * Parse one `dd.depends_on` entry. `name` is unqualified, `<agent>:<name>` is
- * qualified (`controller:<name>` addresses the controller's own containers).
+ * qualified (`@controller:<name>` addresses the controller's own containers).
  * Container and agent names can't contain `:`, so the split is unambiguous.
  * Returns undefined for a malformed entry (`:name`, `agent:`, `a:b:c`).
  *

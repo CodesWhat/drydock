@@ -19,7 +19,6 @@ import {
   type WebSocketLike,
 } from '../agent/EdgeAgentAdapter.js';
 import { getAgent } from '../agent/manager.js';
-import { isReservedAgentName } from '../agent/reserved-name.js';
 import {
   getPortwingPollInterval,
   getServerConfiguration,
@@ -686,10 +685,7 @@ function computeAgentName(hello: HelloMessage): string {
         .replace(/^-|-$/g, '')
         .slice(0, 63)
     : '';
-  // A reserved controller name would shadow the controller's own containers.
-  return sanitized && !isReservedAgentName(sanitized)
-    ? sanitized
-    : `portwing-edge-${hello.agentId}`;
+  return sanitized || `portwing-edge-${hello.agentId}`;
 }
 
 interface PortwingWsGatewayDependencies {

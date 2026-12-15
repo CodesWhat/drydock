@@ -1013,11 +1013,11 @@ Set `DD_UPDATE_CROSS_HOST_ORDERING=true` on the controller to let `dd.depends_on
 
 ```yaml
 labels:
-  - dd.depends_on=tdarr-server,edge-1:tdarr-node,controller:redis
+  - dd.depends_on=tdarr-server,edge-1:tdarr-node,@controller:redis
 ```
 
 - `<agent>:<name>` matches the container called `<name>` on that agent, across all of the agent's watchers.
-- `controller:<name>` matches a container on the controller itself, which has no agent. The word `controller` is reserved: an agent configured with that name is skipped at startup with a warning, and an edge agent that announces it gets a `portwing-edge-<id>` name instead.
+- `@controller:<name>` matches a container on the controller itself, which has no agent. `@controller` is the name no agent can take, so it never collides with a real agent, including one that happens to be called `controller` (that one is addressed as `controller:<name>`).
 - A plain `<name>` behaves as before: same agent and watcher only.
 - A reference that matches more than one container on the agent is reported as `ambiguous` and the edge is dropped, with a warning in the log. An unknown agent or name is reported as `unresolved`.
 - A malformed entry (`:name`, `agent:`, `a:b:c`) logs a warning and is reported as `unresolved`.

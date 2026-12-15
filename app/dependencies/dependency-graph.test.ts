@@ -267,7 +267,7 @@ describe('parseDependencyRef', () => {
   });
 
   test('keeps the reserved controller qualifier as the agent field', () => {
-    expect(parseDependencyRef('controller:db')).toEqual({ agent: 'controller', name: 'db' });
+    expect(parseDependencyRef('@controller:db')).toEqual({ agent: '@controller', name: 'db' });
   });
 
   test.each([':db', 'edge-1:', ':', 'a:b:c', 'a::b'])('rejects malformed ref %j', (raw) => {
@@ -343,9 +343,9 @@ describe('buildDependencyGraph qualified references', () => {
       expect(result.unresolved).toEqual([{ nodeId: 'web', missingTarget: 'agent-b:db' }]);
     });
 
-    test('controller:<name> on a controller-side dependent resolves like unqualified', () => {
+    test('@controller:<name> on a controller-side dependent resolves like unqualified', () => {
       const containers = [
-        makeContainer({ id: 'web', name: 'web', dependsOn: ['controller:db'] }),
+        makeContainer({ id: 'web', name: 'web', dependsOn: ['@controller:db'] }),
         makeContainer({ id: 'db', name: 'db' }),
       ];
       expect(buildDependencyGraph(containers, off).edges).toEqual([
@@ -353,14 +353,30 @@ describe('buildDependencyGraph qualified references', () => {
       ]);
     });
 
-    test('controller:<name> on an agent-side dependent is cross-host', () => {
+    test('@controller:<name> on an agent-side dependent is cross-host', () => {
       const containers = [
-        makeContainer({ id: 'web', name: 'web', agent: 'agent-b', dependsOn: ['controller:db'] }),
+        makeContainer({ id: 'web', name: 'web', agent: 'agent-b', dependsOn: ['@controller:db'] }),
         makeContainer({ id: 'db', name: 'db' }),
       ];
       const result = buildDependencyGraph(containers, off);
       expect(result.edges).toEqual([]);
       expect(result.crossHostIgnored).toEqual([{ from: 'web', to: 'db' }]);
+    });
+
+    test('flag off: controller:<name> from a real "controller" agent resolves as its own agent', () => {
+      const containers = [
+        makeContainer({
+          id: 'web',
+          name: 'web',
+          agent: 'controller',
+          dependsOn: ['controller:db'],
+        }),
+        makeContainer({ id: 'db-agent', name: 'db', agent: 'controller' }),
+        makeContainer({ id: 'db-own', name: 'db' }),
+      ];
+      expect(buildDependencyGraph(containers, off).edges.map((edge) => edge.to)).toEqual([
+        'db-agent',
+      ]);
     });
 
     test('a qualified ref never matches the dependent itself', () => {
@@ -408,14 +424,26 @@ describe('buildDependencyGraph qualified references', () => {
       expect(buildDependencyGraph(containers, on).edges).toHaveLength(1);
     });
 
-    test('controller:<name> targets containers with no agent, from an agent-side dependent', () => {
+    test('@controller:<name> targets containers with no agent, from an agent-side dependent', () => {
       const containers = [
-        makeContainer({ id: 'web', name: 'web', agent: 'agent-b', dependsOn: ['controller:db'] }),
+        makeContainer({ id: 'web', name: 'web', agent: 'agent-b', dependsOn: ['@controller:db'] }),
         makeContainer({ id: 'db', name: 'db', watcher: 'local' }),
         makeContainer({ id: 'db-b', name: 'db', agent: 'agent-b' }),
       ];
       const result = buildDependencyGraph(containers, on);
       expect(result.edges).toEqual([{ from: 'web', to: 'db', action: 'update', source: 'label' }]);
+    });
+
+    test('a real agent named "controller" is addressed as controller:<name>, not as the controller', () => {
+      const containers = [
+        makeContainer({ id: 'web', name: 'web', dependsOn: ['controller:db', '@controller:db'] }),
+        makeContainer({ id: 'db-agent', name: 'db', agent: 'controller' }),
+        makeContainer({ id: 'db-own', name: 'db' }),
+      ];
+      const result = buildDependencyGraph(containers, on);
+      expect(result.edges.map((edge) => edge.to)).toEqual(['db-agent', 'db-own']);
+      expect(result.ambiguous).toEqual([]);
+      expect(result.unresolved).toEqual([]);
     });
 
     test('reports more than one match as ambiguous, drops the edge', () => {
@@ -525,7 +553,7 @@ describe('buildDependencyGraph qualified references', () => {
     test('an edge cycle that crosses hosts is reported by Tarjan as one cycle', () => {
       const containers = [
         makeContainer({ id: 'a1', name: 'a', agent: 'one', dependsOn: ['two:b'] }),
-        makeContainer({ id: 'b1', name: 'b', agent: 'two', dependsOn: ['controller:c'] }),
+        makeContainer({ id: 'b1', name: 'b', agent: 'two', dependsOn: ['@controller:c'] }),
         makeContainer({ id: 'c1', name: 'c', dependsOn: ['one:a'] }),
         makeContainer({ id: 'd1', name: 'd', agent: 'two', dependsOn: ['one:a'] }),
       ];

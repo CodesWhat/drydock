@@ -11,17 +11,7 @@
  */
 export const LOCAL_AGENT_RESTRICTION_VALUE = '@controller';
 
-/**
- * The qualifier `dd.depends_on=controller:<name>` uses for the controller's
- * own containers. An agent can't take it either, or the reference would
- * silently bind to the wrong host.
- */
-export const CONTROLLER_DEPENDENCY_QUALIFIER = 'controller';
-
-/** True when a configured agent name is a reserved controller name. */
+/** True when a configured agent name is the reserved controller name. */
 export function isReservedAgentName(name: string): boolean {
-  const normalized = name.trim().toLowerCase();
-  return (
-    normalized === LOCAL_AGENT_RESTRICTION_VALUE || normalized === CONTROLLER_DEPENDENCY_QUALIFIER
-  );
+  return name.trim().toLowerCase() === LOCAL_AGENT_RESTRICTION_VALUE;
 }

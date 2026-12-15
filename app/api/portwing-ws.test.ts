@@ -1618,17 +1618,6 @@ describe('hello verification — agentName sanitization', () => {
     expect(client?.name).toBe('portwing-edge-agent-allbad-1');
   });
 
-  test.each([
-    ['controller', 'a1000000000000000000000000000006', 'agent-ctrl-1'],
-    ['Controller!', 'a1000000000000000000000000000007', 'agent-ctrl-2'],
-  ])(
-    'an agentName %j that slugs to the reserved controller name falls back to portwing-edge-<agentId>',
-    async (agentName, keyId, agentId) => {
-      const client = await helloWithAgentName(agentId, keyId, { agentName });
-      expect(client?.name).toBe(`portwing-edge-${agentId}`);
-    },
-  );
-
   test('an omitted agentName falls back to portwing-edge-<agentId> without crashing', async () => {
     const client = await helloWithAgentName('agent-none-1', 'a1000000000000000000000000000005', {
       agentName: undefined,

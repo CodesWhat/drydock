@@ -7,21 +7,11 @@ describe('agent/reserved-name', () => {
     expect(LOCAL_AGENT_RESTRICTION_VALUE).not.toMatch(/^[a-z0-9-]{1,64}$/);
   });
 
-  test.each([
-    '@controller',
-    '@Controller',
-    '  @CONTROLLER  ',
-    'controller',
-    'Controller',
-    ' CONTROLLER ',
-  ])('%j is reserved', (name) => {
+  test.each(['@controller', '@Controller', '  @CONTROLLER  '])('%j is reserved', (name) => {
     expect(isReservedAgentName(name)).toBe(true);
   });
 
-  test.each(['local', '@controller2', 'controller-2', 'my-controller', 'edge-a', ''])(
-    '%j is not reserved',
-    (name) => {
-      expect(isReservedAgentName(name)).toBe(false);
-    },
-  );
+  test.each(['local', 'controller', '@controller2', 'edge-a', ''])('%j is not reserved', (name) => {
+    expect(isReservedAgentName(name)).toBe(false);
+  });
 });
