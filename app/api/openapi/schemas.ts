@@ -1731,6 +1731,21 @@ export const openApiSchemas = {
         description:
           'Where the dependency was declared: a Docker label, Compose depends_on, or a Drydock label override.',
       },
+      fromAgent: {
+        type: 'string',
+        description:
+          'Agent running the dependent container. Present only with DD_UPDATE_CROSS_HOST_ORDERING=true, and omitted for a controller-local container.',
+      },
+      toAgent: {
+        type: 'string',
+        description:
+          'Agent running the dependency. Present only with DD_UPDATE_CROSS_HOST_ORDERING=true, and omitted for a controller-local container.',
+      },
+      crossHost: {
+        type: 'boolean',
+        description:
+          'True when the two ends run on different hosts. Present only with DD_UPDATE_CROSS_HOST_ORDERING=true.',
+      },
     },
     required: ['from', 'to', 'action', 'source'],
     additionalProperties: false,
@@ -1797,6 +1812,11 @@ export const openApiSchemas = {
       id: { type: 'string' },
       name: { type: 'string' },
       actionKind: { type: 'string', enum: ['update', 'restart'] },
+      agent: {
+        type: 'string',
+        description:
+          'Agent running the container. Present only with DD_UPDATE_CROSS_HOST_ORDERING=true, and omitted for a controller-local container.',
+      },
     },
     required: ['id', 'name', 'actionKind'],
     additionalProperties: false,
@@ -1817,6 +1837,12 @@ export const openApiSchemas = {
     type: 'object',
     properties: {
       waves: { type: 'array', items: { $ref: '#/components/schemas/UpdateChainPreviewWave' } },
+      edges: {
+        type: 'array',
+        items: { $ref: '#/components/schemas/DependencyGraphEdge' },
+        description:
+          'Resolved edges inside the chain, with the agent on each end. Present only with DD_UPDATE_CROSS_HOST_ORDERING=true.',
+      },
       warnings: {
         type: 'object',
         properties: {

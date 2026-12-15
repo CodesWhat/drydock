@@ -4,6 +4,8 @@ import { getCrossHostOrderingEnabled } from '../configuration/index.js';
 import {
   buildDependencyGraph,
   collectContainerIdsWithResolvedDependsOn,
+  type DependencyEdge,
+  type DependencyNode,
   getConnectedComponentIds,
   resolveDependencyActionKind,
   topologicalSort,
@@ -16,6 +18,32 @@ import { scoped } from './route-scopes.js';
 const router = express.Router();
 
 /**
+ * With cross-host ordering on, name the agent on each end of an edge and say
+ * whether it spans hosts. A controller-local container has no agent, so its
+ * side is omitted. With the flag off the edges are returned untouched.
+ */
+function serializeEdges(
+  edges: DependencyEdge[],
+  nodes: DependencyNode[],
+  crossHostOrdering: boolean,
+) {
+  if (!crossHostOrdering) {
+    return edges;
+  }
+  const agentById = new Map(nodes.map((node) => [node.id, node.agent]));
+  return edges.map((edge) => {
+    const fromAgent = agentById.get(edge.from);
+    const toAgent = agentById.get(edge.to);
+    return {
+      ...edge,
+      ...(fromAgent === undefined ? {} : { fromAgent }),
+      ...(toAgent === undefined ? {} : { toAgent }),
+      crossHost: (fromAgent ?? '') !== (toAgent ?? ''),
+    };
+  });
+}
+
+/**
  * GET /dependencies — full resolved dependency graph over every listed
  * container (design §4). Thin serializer over the pure graph engine
  * (dependency-graph.ts) — no duplicate resolution logic lives here.
@@ -24,9 +52,10 @@ function getContainerDependencies(_req: Request, res: Response) {
   // Same container set as the list handler (rollback containers hidden), so
   // dependencyCount on list rows always agrees with this graph's edges.
   const containers = storeContainer.getContainers({ excludeRollbackContainers: true });
+  const crossHostOrdering = getCrossHostOrderingEnabled();
   const { nodes, edges, unresolved, ambiguous, crossHostIgnored } = buildDependencyGraph(
     containers,
-    { crossHostOrdering: getCrossHostOrderingEnabled() },
+    { crossHostOrdering },
   );
   const { cycles } = topologicalSort(nodes, edges);
   const containerById = new Map<string, Container>(
@@ -44,7 +73,7 @@ function getContainerDependencies(_req: Request, res: Response) {
         agent: node.agent,
       };
     }),
-    edges,
+    edges: serializeEdges(edges, nodes, crossHostOrdering),
     cycles,
     unresolved,
     ambiguous,
@@ -105,9 +134,8 @@ function previewUpdateChain(req: Request, res: Response) {
   const containerById = new Map<string, Container>(
     chainContainers.map((container) => [container.id, container]),
   );
-  const { nodes, edges } = buildDependencyGraph(chainContainers, {
-    crossHostOrdering: getCrossHostOrderingEnabled(),
-  });
+  const crossHostOrdering = getCrossHostOrderingEnabled();
+  const { nodes, edges } = buildDependencyGraph(chainContainers, { crossHostOrdering });
   const { waves } = topologicalSort(nodes, edges);
   const containerIdsWithResolvedDependsOn = collectContainerIdsWithResolvedDependsOn(edges);
 
@@ -125,9 +153,11 @@ function previewUpdateChain(req: Request, res: Response) {
           actionKind: container
             ? resolveDependencyActionKind(container, containerIdsWithResolvedDependsOn)
             : 'update',
+          ...(crossHostOrdering && container?.agent ? { agent: container.agent } : {}),
         };
       }),
     })),
+    ...(crossHostOrdering ? { edges: serializeEdges(edges, nodes, true) } : {}),
     warnings: { cycles, unresolved, ambiguous },
   });
 }
