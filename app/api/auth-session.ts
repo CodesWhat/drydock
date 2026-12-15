@@ -112,6 +112,7 @@ async function withBasicSessionLock<T>(lockKey: string, operation: () => Promise
   } finally {
     previousLockWait.abort();
     clearTimeout(staleLockCleanupTimer);
+    // Stryker disable next-line OptionalChaining: releaseLock is assigned synchronously by the Promise executor above, never undefined here
     releaseLock?.();
     if (basicSessionLocks.get(lockKey) === nextLock) {
       basicSessionLocks.delete(lockKey);
