@@ -65,18 +65,13 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
   }
 
   function setContainerIndex(container: Container, index: number) {
-    const previousIdAtIndex = containerIdByIndex.get(index);
-    if (previousIdAtIndex && previousIdAtIndex !== container.id) {
-      containerIndexById.delete(previousIdAtIndex);
-    }
     if (!container.id) {
       containerIdByIndex.delete(index);
       return;
     }
-    const previousIndexForId = containerIndexById.get(container.id);
-    if (previousIndexForId !== undefined && previousIndexForId !== index) {
-      containerIdByIndex.delete(previousIndexForId);
-    }
+    // Drop the slot this id used to occupy. When it is the same slot it is
+    // registered again below.
+    containerIdByIndex.delete(containerIndexById.get(container.id) ?? -1);
     containerIndexById.set(container.id, index);
     containerIdByIndex.set(index, container.id);
   }
@@ -91,17 +86,19 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
       if (shiftedId) {
         containerIdByIndex.set(index, shiftedId);
         containerIndexById.set(shiftedId, index);
-      } else {
-        containerIdByIndex.delete(index);
       }
+      // Slot `index` was already emptied (by the removal or by the previous
+      // iteration's delete below), so a blank source row needs no delete here.
       containerIdByIndex.delete(index + 1);
     }
   }
 
-  function resolveContainerLookupId(id: unknown, name: unknown): string | undefined {
-    const idKey = typeof id === 'string' && id.length > 0 ? id : undefined;
-    if (idKey) {
-      return input.containerIdMap.value[idKey] ?? idKey;
+  function resolveContainerLookupId(
+    id: string | undefined,
+    name: string | undefined,
+  ): string | undefined {
+    if (id) {
+      return input.containerIdMap.value[id] ?? id;
     }
     // applyContainerPatch rejects payloads that carry neither an id nor a name.
     return input.containerIdMap.value[name as string];
@@ -128,7 +125,7 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     }
   }
 
-  function findContainerIndexByIdOrName(id: unknown, name: unknown): number {
+  function findContainerIndexByIdOrName(id: string | undefined, name: string | undefined): number {
     const containerId = resolveContainerLookupId(id, name);
     return containerId ? (containerIndexById.get(containerId) ?? -1) : -1;
   }
@@ -251,9 +248,8 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
       const previousId = existing.id;
       const previousServer = existing.server;
       Object.assign(existing, mapped);
-      if (previousId !== existing.id) {
-        containerIndexById.delete(previousId);
-      }
+      // Drop the old id's entry; setContainerIndex registers the current id again.
+      containerIndexById.delete(previousId);
       setContainerIndex(existing, idx);
       if (existing.server !== previousServer) {
         input.refreshServerNames?.();
@@ -271,14 +267,11 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     // Hot path for dd:update-operation-changed: prefer the O(1) Map index built
     // by setContainerIndex / rebuildContainerIndexById so we don't re-scan
     // containers.value (which can be 100s of rows) on every operation event.
-    if (typeof target.containerId === 'string') {
-      const idx = containerIndexById.get(target.containerId);
-      if (idx !== undefined) return input.containers.value[idx];
-    }
-    if (typeof target.newContainerId === 'string') {
-      const idx = containerIndexById.get(target.newContainerId);
-      if (idx !== undefined) return input.containers.value[idx];
-    }
+    // An absent id looks up as undefined, which is never a key, so it falls through.
+    const idxByContainerId = containerIndexById.get(target.containerId!);
+    if (idxByContainerId !== undefined) return input.containers.value[idxByContainerId];
+    const idxByNewContainerId = containerIndexById.get(target.newContainerId!);
+    if (idxByNewContainerId !== undefined) return input.containers.value[idxByNewContainerId];
     // Name lookup falls back to a linear scan because the composable does not
     // maintain a name -> index map; the parent view holds containerIdMap for
     // that purpose, but it is not in scope here. Name-only targets are rare
