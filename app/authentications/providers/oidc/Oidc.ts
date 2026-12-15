@@ -52,11 +52,8 @@ const SENSITIVE_OIDC_PARAMS = new Set([
   'refresh_token',
   'id_token',
 ]);
-// Stryker disable StringLiteral: every SENSITIVE_OIDC_PARAMS name is [a-z_]; the regex-escape replacement never matches
-const SENSITIVE_OIDC_MESSAGE_PARAM_NAMES = Array.from(SENSITIVE_OIDC_PARAMS)
-  .map((param) => param.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  .join('|');
-// Stryker restore StringLiteral
+// Every SENSITIVE_OIDC_PARAMS name is [a-z_], so none needs regex escaping.
+const SENSITIVE_OIDC_MESSAGE_PARAM_NAMES = Array.from(SENSITIVE_OIDC_PARAMS).join('|');
 const SENSITIVE_OIDC_ASSIGNMENT_PATTERN = new RegExp(
   `((?:"|')?(?:${SENSITIVE_OIDC_MESSAGE_PARAM_NAMES})(?:"|')?\\s*[:=]\\s*)(?:"[^"]*"|'[^']*'|[^\\s,)&\\]}]+)`,
   'gi',
@@ -325,7 +322,8 @@ function normalizePendingChecks(rawChecks: unknown): OidcPendingChecks {
 
 async function withOidcSessionLock<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
   const previousLock = oidcSessionLocks.get(sessionId) || Promise.resolve();
-  let releaseLock: (() => void) | undefined;
+  // The Promise executor runs synchronously, so this placeholder is replaced before any use.
+  let releaseLock: () => void = () => {};
   const currentLock = new Promise<void>((resolve) => {
     releaseLock = resolve;
   });
@@ -350,8 +348,7 @@ async function withOidcSessionLock<T>(sessionId: string, operation: () => Promis
   } finally {
     previousLockWait.abort();
     clearTimeout(staleLockCleanupTimer);
-    // Stryker disable next-line OptionalChaining: releaseLock is assigned synchronously by the Promise executor above, never undefined here
-    releaseLock?.();
+    releaseLock();
     if (oidcSessionLocks.get(sessionId) === nextLock) {
       oidcSessionLocks.delete(sessionId);
     }
@@ -527,52 +524,9 @@ class Oidc extends Authentication<OidcConfiguration> {
       clientid: Oidc.mask(this.configuration.clientid),
       clientsecret: Oidc.mask(this.configuration.clientsecret),
       ...(this.configuration.cafile ? { cafile: Oidc.mask(this.configuration.cafile) } : {}),
-      // Stryker disable next-line ConditionalExpression: with the condition replaced by false the spread adds nothing, and insecure is already carried by the ...this.configuration spread
-      ...(typeof this.configuration.insecure === 'boolean'
-        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-          { insecure: this.configuration.insecure }
-        : {}),
       redirect: this.configuration.redirect,
-      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-      ...(this.configuration.logouturl ? { logouturl: this.configuration.logouturl } : {}),
       timeout: this.configuration.timeout,
       bearer: this.configuration.bearer,
-      ...(this.configuration.beareraudiences
-        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-          { beareraudiences: this.configuration.beareraudiences }
-        : {}),
-      ...(this.configuration.allowedemails
-        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-          { allowedemails: this.configuration.allowedemails }
-        : {}),
-      ...(this.configuration.allowedemaildomains
-        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-          { allowedemaildomains: this.configuration.allowedemaildomains }
-        : {}),
-      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-      ...(this.configuration.allowunverifiedemail ? { allowunverifiedemail: true } : {}),
-      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-      ...(this.configuration.requireemailverified ? { requireemailverified: true } : {}),
-      ...(this.configuration.requiredgroup
-        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-          { requiredgroup: this.configuration.requiredgroup }
-        : {}),
-      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-      ...(this.configuration.groupclaim ? { groupclaim: this.configuration.groupclaim } : {}),
-      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-      ...(this.configuration.admingroup ? { admingroup: this.configuration.admingroup } : {}),
-      ...(this.configuration.operatorgroup
-        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-          { operatorgroup: this.configuration.operatorgroup }
-        : {}),
-      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-      ...(this.configuration.viewergroup ? { viewergroup: this.configuration.viewergroup } : {}),
-      // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-      ...(this.configuration.defaultrole ? { defaultrole: this.configuration.defaultrole } : {}),
-      ...(this.configuration.idtokensignedalg
-        ? // Stryker disable next-line ObjectLiteral: key already carried by the ...this.configuration spread
-          { idtokensignedalg: this.configuration.idtokensignedalg }
-        : {}),
     };
   }
 
@@ -753,12 +707,8 @@ class Oidc extends Authentication<OidcConfiguration> {
   authenticateBearer(req: AuthRequest): Promise<AuthenticatedPrincipal | undefined> {
     this.log.debug('Executing oidc strategy');
     const rawAuthorization = req.headers?.authorization;
-    // Stryker disable StringLiteral: any non-Bearer fallback value fails the Bearer match below and yields the same empty accessToken
-    const authorization = Array.isArray(rawAuthorization)
-      ? rawAuthorization[0] || ''
-      : (rawAuthorization ?? '');
-    // Stryker restore StringLiteral
-    const accessToken = authorization.match(/^Bearer\s+(\S+)$/)?.[1] ?? '';
+    const authorization = Array.isArray(rawAuthorization) ? rawAuthorization[0] : rawAuthorization;
+    const accessToken = authorization?.match(/^Bearer\s+(\S+)$/)?.[1] ?? '';
     if (accessToken === '') {
       this.log.debug('No bearer token provided');
       return Promise.resolve(undefined);
@@ -838,10 +788,6 @@ class Oidc extends Authentication<OidcConfiguration> {
       return false;
     }
     const { strictEndpoints } = this.getAllowedAuthorizationRedirects();
-    // Stryker disable next-line ConditionalExpression,BlockStatement: an empty Set.has is always false, so the final strictEndpoints.has at Oidc.ts:845 gives the same answer
-    if (strictEndpoints.size === 0) {
-      return false;
-    }
     return strictEndpoints.has(toEndpointKey(authUrl));
   }
 
@@ -853,12 +799,8 @@ class Oidc extends Authentication<OidcConfiguration> {
       const codeChallenge = await openidClient.calculatePKCECodeChallenge(codeVerifier);
       const state = uuid();
       const sessionKey = this.getSessionKey();
-      const sessionLockKey =
-        typeof req.sessionID === 'string' &&
-        // Stryker disable next-line ConditionalExpression,StringLiteral: an empty id is falsy at the `if (sessionLockKey)` use site either way, so the empty-string guard is redundant (the StringLiteral variant only changes behaviour for the literal id "Stryker was here!")
-        req.sessionID !== ''
-          ? req.sessionID
-          : undefined;
+      // An empty id is falsy at the `if (sessionLockKey)` use site, so it needs no check of its own.
+      const sessionLockKey = typeof req.sessionID === 'string' ? req.sessionID : undefined;
 
       if (!req.session) {
         this.log.warn('Unable to initialize OIDC checks because no session is available');
@@ -885,8 +827,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       const persistOidcChecks = async () => {
         await reloadSessionIfPossible(req.session);
 
-        // Stryker disable next-line OptionalChaining: with no session both forms throw a TypeError (read vs set of .oidc) that the surrounding catch handles identically
-        if (!req.session?.oidc || typeof req.session.oidc !== 'object') {
+        if (!req.session.oidc || typeof req.session.oidc !== 'object') {
           req.session.oidc = {};
         }
         const pendingChecks = normalizePendingChecks(req.session.oidc[sessionKey]);
