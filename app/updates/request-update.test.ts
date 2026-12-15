@@ -62,7 +62,15 @@ vi.mock('../store/update-operation.js', () => ({
   hasOtherActiveOperationByContainerIdentity: mockHasOtherActiveOperationByContainerIdentity,
   insertOperation: mockInsertOperation,
   markOperationTerminal: mockMarkOperationTerminal,
+  getUpdateOperationActiveTtlMs: () => 1_800_000,
 }));
+
+// Real waiter (driven by real update-operation-changed events), wrapped so the
+// tests can assert whether the dispatcher called it.
+vi.mock('./operation-terminal-wait.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./operation-terminal-wait.js')>();
+  return { awaitOperationTerminal: vi.fn(actual.awaitOperationTerminal) };
+});
 
 vi.mock('../registry/index.js', () => ({
   getState: mockGetState,
@@ -83,8 +91,10 @@ vi.mock('./dependency-restart.js', () => ({
 }));
 
 import * as configuration from '../configuration/index.js';
+import * as event from '../event/index.js';
 import * as groupPolicyStore from '../store/group-policy.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
+import { awaitOperationTerminal } from './operation-terminal-wait.js';
 import {
   buildAcceptedUpdateRuntimeContext,
   dispatchAccepted,
@@ -2196,6 +2206,301 @@ describe('request-update', () => {
     });
   });
 
+  describe('cross-host remote wait between waves (COMM-219 S2)', () => {
+    const orderingFlag = 'DD_UPDATE_CROSS_HOST_ORDERING';
+    const timeoutVar = 'DD_UPDATE_CROSS_HOST_WAIT_TIMEOUT';
+    const opStatus = new Map<string, string>();
+
+    beforeEach(() => {
+      opStatus.clear();
+      configuration.ddEnvVars[orderingFlag] = 'true';
+      mockGetOperationById.mockImplementation((id: string) => ({
+        id,
+        status: opStatus.get(id) ?? 'queued',
+        phase: opStatus.get(id) ?? 'queued',
+      }));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      event.clearAllListenersForTests();
+      delete configuration.ddEnvVars[orderingFlag];
+      delete configuration.ddEnvVars[timeoutVar];
+    });
+
+    async function settle() {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    async function finishRemote(operationId: string, status: string) {
+      opStatus.set(operationId, status);
+      await event.emitUpdateOperationChanged({
+        operationId,
+        containerName: 'x',
+        status,
+        phase: status,
+      });
+      await settle();
+    }
+
+    function remoteDb(id = 'c-db', trigger = vi.fn().mockResolvedValue(undefined)) {
+      return {
+        operationId: `op-${id}`,
+        container: createContainer({ id, name: id, watcher: 'local', agent: 'edge-1' }),
+        trigger: { type: 'docker', trigger },
+      };
+    }
+
+    function dependent(
+      id: string,
+      dependsOn: string[],
+      options: { agent?: string; trigger?: ReturnType<typeof vi.fn> } = {},
+    ) {
+      return {
+        operationId: `op-${id}`,
+        container: createContainer({
+          id,
+          name: id,
+          watcher: 'local',
+          dependsOn,
+          dependsOnSource: 'label',
+          ...(options.agent ? { agent: options.agent } : {}),
+        }),
+        trigger: {
+          type: 'docker',
+          trigger: options.trigger ?? vi.fn().mockResolvedValue(undefined),
+        },
+      };
+    }
+
+    test('wave 2 does not start until the remote wave-1 row goes terminal', async () => {
+      const db = remoteDb();
+      const api = dependent('c-api', ['edge-1:c-db']);
+
+      const run = runAcceptedContainerUpdates([api, db]);
+      await settle();
+
+      expect(db.trigger.trigger).toHaveBeenCalledTimes(1);
+      expect(awaitOperationTerminal).toHaveBeenCalledWith('op-c-db', { timeoutMs: 1_800_000 });
+      expect(api.trigger.trigger).not.toHaveBeenCalled();
+
+      await finishRemote('op-c-db', 'succeeded');
+
+      await expect(run).resolves.toBeUndefined();
+      expect(api.trigger.trigger).toHaveBeenCalledTimes(1);
+      expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+    });
+
+    test('starts wave 2 at once when the remote row is already terminal', async () => {
+      opStatus.set('op-c-db', 'succeeded');
+      const db = remoteDb();
+      const api = dependent('c-api', ['edge-1:c-db']);
+
+      await runAcceptedContainerUpdates([db, api]);
+
+      expect(api.trigger.trigger).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(['failed', 'rolled-back', 'expired', 'skipped-dependency'])(
+      'a remote upstream that ends %s skips its dependents with blocking ids',
+      async (status) => {
+        const db = remoteDb();
+        const api = dependent('c-api', ['edge-1:c-db']);
+        const proxy = dependent('c-proxy', ['c-api']);
+
+        const run = runAcceptedContainerUpdates([db, api, proxy]);
+        await settle();
+        await finishRemote('op-c-db', status);
+
+        // The agent already recorded its own failure, so the batch does not rethrow.
+        await expect(run).resolves.toBeUndefined();
+        expect(api.trigger.trigger).not.toHaveBeenCalled();
+        expect(proxy.trigger.trigger).not.toHaveBeenCalled();
+        for (const operationId of ['op-c-api', 'op-c-proxy']) {
+          expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+            operationId,
+            expect.objectContaining({
+              status: 'skipped-dependency',
+              skippedDependencyReason: 'upstream-failed',
+              blockingContainerId: 'c-db',
+              blockingOperationId: 'op-c-db',
+              lastError: expect.stringContaining('failed'),
+            }),
+          );
+        }
+      },
+    );
+
+    test('a timeout skips dependents as upstream-unconfirmed and logs it', async () => {
+      vi.useFakeTimers();
+      configuration.ddEnvVars[timeoutVar] = '1000';
+      const db = remoteDb();
+      const api = dependent('c-api', ['edge-1:c-db']);
+      const proxy = dependent('c-proxy', ['c-api']);
+
+      const run = runAcceptedContainerUpdates([db, api, proxy]);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(api.trigger.trigger).not.toHaveBeenCalled();
+      expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(run).resolves.toBeUndefined();
+
+      expect(awaitOperationTerminal).toHaveBeenCalledWith('op-c-db', { timeoutMs: 1000 });
+      expect(api.trigger.trigger).not.toHaveBeenCalled();
+      expect(proxy.trigger.trigger).not.toHaveBeenCalled();
+      for (const operationId of ['op-c-api', 'op-c-proxy']) {
+        expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+          operationId,
+          expect.objectContaining({
+            status: 'skipped-dependency',
+            skippedDependencyReason: 'upstream-unconfirmed',
+            blockingContainerId: 'c-db',
+            blockingOperationId: 'op-c-db',
+            lastError: expect.stringContaining('did not report an outcome within 1000ms'),
+          }),
+        );
+      }
+      expect(mockLogWarn).toHaveBeenCalledWith(
+        expect.stringContaining('reported no terminal outcome within 1000ms'),
+      );
+    });
+
+    test('an invalid timeout setting falls back to the active-operation TTL', async () => {
+      configuration.ddEnvVars[timeoutVar] = 'soon';
+      const db = remoteDb();
+      const api = dependent('c-api', ['edge-1:c-db']);
+      opStatus.set('op-c-db', 'succeeded');
+
+      await runAcceptedContainerUpdates([db, api]);
+
+      expect(awaitOperationTerminal).toHaveBeenCalledWith('op-c-db', { timeoutMs: 1_800_000 });
+    });
+
+    test('a remote entry with no later dependent is not waited on', async () => {
+      const lonely = remoteDb('c-lonely');
+      const local = dependent('c-local', []);
+
+      await runAcceptedContainerUpdates([lonely, local]);
+
+      expect(lonely.trigger.trigger).toHaveBeenCalledTimes(1);
+      expect(awaitOperationTerminal).not.toHaveBeenCalled();
+    });
+
+    test('a remote entry is waited on when only a transitive dependent was accepted (A -> B not accepted -> C)', async () => {
+      const a = remoteDb('c-a');
+      const b = dependent('c-b', ['edge-1:c-a']);
+      const c = dependent('c-c', ['c-b']);
+
+      const run = runAcceptedContainerUpdates([a, c], {
+        dependencyContext: [a.container, b.container, c.container],
+      });
+      await settle();
+
+      expect(awaitOperationTerminal).toHaveBeenCalledWith('op-c-a', { timeoutMs: 1_800_000 });
+      expect(c.trigger.trigger).not.toHaveBeenCalled();
+
+      await finishRemote('op-c-a', 'succeeded');
+      await expect(run).resolves.toBeUndefined();
+      expect(c.trigger.trigger).toHaveBeenCalledTimes(1);
+    });
+
+    test('a remote entry whose dependents were not accepted is not waited on', async () => {
+      const db = remoteDb();
+      const api = dependent('c-api', ['edge-1:c-db']);
+
+      await runAcceptedContainerUpdates([db], {
+        dependencyContext: [db.container, api.container],
+      });
+
+      expect(db.trigger.trigger).toHaveBeenCalledTimes(1);
+      expect(awaitOperationTerminal).not.toHaveBeenCalled();
+    });
+
+    test('a local entry behaves as before and is not waited on', async () => {
+      const db = {
+        operationId: 'op-c-db',
+        container: createContainer({ id: 'c-db', name: 'c-db', watcher: 'local' }),
+        trigger: { type: 'docker', trigger: vi.fn().mockResolvedValue(undefined) },
+      };
+      const api = dependent('c-api', ['c-db']);
+
+      await runAcceptedContainerUpdates([api, db]);
+
+      expect(awaitOperationTerminal).not.toHaveBeenCalled();
+      expect(db.trigger.trigger).toHaveBeenCalledTimes(1);
+      expect(api.trigger.trigger).toHaveBeenCalledTimes(1);
+    });
+
+    test('a local upstream failure still skips dependents as upstream-failed', async () => {
+      const db = {
+        operationId: 'op-c-db',
+        container: createContainer({ id: 'c-db', name: 'c-db', watcher: 'local' }),
+        trigger: { type: 'docker', trigger: vi.fn().mockRejectedValue(new Error('pull denied')) },
+      };
+      const api = dependent('c-api', ['c-db']);
+
+      await expect(runAcceptedContainerUpdates([db, api])).rejects.toThrow('pull denied');
+
+      expect(awaitOperationTerminal).not.toHaveBeenCalled();
+      expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+        'op-c-api',
+        expect.objectContaining({
+          skippedDependencyReason: 'upstream-failed',
+          lastError: expect.stringContaining('failed'),
+        }),
+      );
+    });
+
+    test('a remote dispatch that throws is a failure and is not waited on', async () => {
+      const db = remoteDb('c-db', vi.fn().mockRejectedValue(new Error('agent refused')));
+      const api = dependent('c-api', ['edge-1:c-db']);
+
+      await expect(runAcceptedContainerUpdates([db, api])).rejects.toThrow('agent refused');
+
+      expect(awaitOperationTerminal).not.toHaveBeenCalled();
+      expect(api.trigger.trigger).not.toHaveBeenCalled();
+      expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+        'op-c-api',
+        expect.objectContaining({ skippedDependencyReason: 'upstream-failed' }),
+      );
+    });
+
+    test('remote entries in one wave dispatch in parallel and the next wave waits for all of them', async () => {
+      const dbA = remoteDb('c-a');
+      const dbB = remoteDb('c-b');
+      const api = dependent('c-api', ['edge-1:c-a', 'edge-1:c-b']);
+
+      const run = runAcceptedContainerUpdates([dbA, dbB, api], { concurrency: 1 });
+      await settle();
+
+      // concurrency 1 serializes the dispatch calls, but waiting on the first
+      // remote outcome must not hold the only worker slot.
+      expect(dbA.trigger.trigger).toHaveBeenCalledTimes(1);
+      expect(dbB.trigger.trigger).toHaveBeenCalledTimes(1);
+
+      await finishRemote('op-c-a', 'succeeded');
+      expect(api.trigger.trigger).not.toHaveBeenCalled();
+
+      await finishRemote('op-c-b', 'succeeded');
+      await expect(run).resolves.toBeUndefined();
+      expect(api.trigger.trigger).toHaveBeenCalledTimes(1);
+    });
+
+    test('with the flag off a remote entry is dispatched exactly as before, with no waiter calls', async () => {
+      delete configuration.ddEnvVars[orderingFlag];
+      const db = remoteDb();
+      const api = dependent('c-api', ['c-db'], { agent: 'edge-1' });
+
+      await runAcceptedContainerUpdates([db, api]);
+
+      expect(awaitOperationTerminal).not.toHaveBeenCalled();
+      expect(db.trigger.trigger).toHaveBeenCalledTimes(1);
+      expect(api.trigger.trigger).toHaveBeenCalledTimes(1);
+      expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+    });
+  });
+
   describe('cross-host qualified dependency references (COMM-219 S1)', () => {
     const flag = 'DD_UPDATE_CROSS_HOST_ORDERING';
 
@@ -2223,6 +2528,13 @@ describe('request-update', () => {
 
     test('flag on: the qualified ref orders the dependency into an earlier wave', async () => {
       configuration.ddEnvVars[flag] = 'true';
+      // The remote db has a dependent, so the dispatcher waits for its row;
+      // report it already succeeded (the wait itself is covered in the S2 block).
+      mockGetOperationById.mockReturnValue({
+        id: 'op-db',
+        status: 'succeeded',
+        phase: 'succeeded',
+      });
       const started: string[] = [];
       const api = entry({
         id: 'c-api',

@@ -95,6 +95,7 @@ vi.mock('../configuration/index.js', () => ({
   getServerConfiguration: mockGetServerConfiguration,
   getVersion: vi.fn(() => 'test-version'),
   getCrossHostOrderingEnabled: vi.fn(() => false),
+  getCrossHostWaitTimeoutMs: vi.fn((defaultMs: number) => defaultMs),
 }));
 
 vi.mock('../store/container.js', () => ({

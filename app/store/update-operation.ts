@@ -68,9 +68,14 @@ interface UpdateOperationBase {
    * dependency-ordered wave dispatch never attempted this container —
    * `upstream-failed` when a dependency in its chain failed/rolled back this
    * cycle, `waiting-on-dependency-window` when a dependency was deferred by
-   * its own maintenance window. See design §3.
+   * its own maintenance window. `upstream-unconfirmed` is set when a
+   * cross-host upstream never reported a terminal outcome before the wait
+   * deadline. See design §3.
    */
-  skippedDependencyReason?: 'upstream-failed' | 'waiting-on-dependency-window';
+  skippedDependencyReason?:
+    | 'upstream-failed'
+    | 'waiting-on-dependency-window'
+    | 'upstream-unconfirmed';
   /** The upstream container id that caused a `skipped-dependency` terminal state. */
   blockingContainerId?: string;
   /** The upstream operation id that caused a `skipped-dependency` terminal state. */
@@ -243,7 +248,10 @@ interface InsertUpdateOperationInput
   lastError?: string;
   recoveredAt?: string;
   completedAt?: string;
-  skippedDependencyReason?: 'upstream-failed' | 'waiting-on-dependency-window';
+  skippedDependencyReason?:
+    | 'upstream-failed'
+    | 'waiting-on-dependency-window'
+    | 'upstream-unconfirmed';
   blockingContainerId?: string;
   blockingOperationId?: string;
   cancelRequested?: boolean;
@@ -339,6 +347,11 @@ const UPDATE_OPERATION_ACTIVE_TTL_MS = toPositiveInteger(
   process.env.DD_UPDATE_OPERATION_ACTIVE_TTL_MS,
   DEFAULT_UPDATE_OPERATION_ACTIVE_TTL_MS,
 );
+
+/** The active-operation TTL in ms (`DD_UPDATE_OPERATION_ACTIVE_TTL_MS`, default 30 minutes). */
+export function getUpdateOperationActiveTtlMs(): number {
+  return UPDATE_OPERATION_ACTIVE_TTL_MS;
+}
 
 /**
  * The `update_operations` table's columns, in the fixed order every

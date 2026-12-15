@@ -65,6 +65,7 @@ vi.mock('../configuration', () => ({
   getServerConfiguration: mockGetServerConfiguration,
   getVersion: vi.fn(() => 'test-version'),
   getCrossHostOrderingEnabled: vi.fn(() => false),
+  getCrossHostWaitTimeoutMs: vi.fn((defaultMs: number) => defaultMs),
 }));
 
 vi.mock('../store/update-operation', () => ({

@@ -111,6 +111,7 @@ vi.mock('../registry', () => ({
 vi.mock('../configuration', () => ({
   getVersion: vi.fn(() => '1.0.0'),
   getCrossHostOrderingEnabled: vi.fn(() => false),
+  getCrossHostWaitTimeoutMs: vi.fn((defaultMs: number) => defaultMs),
   getRollbackDefaults: vi.fn(() => ({ auto: false, window: 300000, interval: 10000 })),
   getCosignTrustPolicyConfiguration: vi.fn(() => ({
     identityRegexp: '',
