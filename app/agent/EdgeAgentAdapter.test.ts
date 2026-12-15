@@ -13,6 +13,7 @@ import { WebSocketServer } from 'ws';
  */
 import { emitAgentConnected, emitAgentDisconnected } from '../event/index.js';
 import * as registry from '../registry/index.js';
+import * as updateOperationStore from '../store/update-operation.js';
 import * as ids from '../util/uuid.js';
 import { AgentClient } from './AgentClient.js';
 import {
@@ -33,8 +34,13 @@ import {
   type HelloMessage,
   type WebSocketLike,
 } from './EdgeAgentAdapter.js';
+import { AGENT_DISCONNECTED_REASON, trackInFlightRemoteOperation } from './inflight-operations.js';
 import * as manager from './manager.js';
 
+vi.mock('../store/update-operation.js', () => ({
+  getOperationById: vi.fn(),
+  markOperationTerminal: vi.fn(),
+}));
 vi.mock('../log/index.js', () => ({
   default: {
     child: vi.fn(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() })),
@@ -5266,5 +5272,45 @@ describe('EdgeAgentAdapter — pending state frame budget', () => {
     expect(second.ws.close).not.toHaveBeenCalled();
     blocked.finish();
     await settle();
+  });
+});
+
+describe('EdgeAgentAdapter — in-flight cross-host operations (COMM-219 S3)', () => {
+  beforeEach(() => {
+    vi.mocked(updateOperationStore.markOperationTerminal).mockClear();
+    vi.mocked(updateOperationStore.getOperationById).mockReturnValue({
+      id: 'op-db',
+      status: 'in-progress',
+    } as never);
+  });
+
+  test('a disconnect fails the operation the controller is waiting on with agent-disconnected', async () => {
+    const { adapter, client } = createAdapter();
+    adapter.activate();
+    const untrack = trackInFlightRemoteOperation(client.name, 'op-db');
+
+    await adapter.onDisconnect();
+    untrack();
+
+    expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
+      'op-db',
+      expect.objectContaining({
+        status: 'failed',
+        phase: 'failed',
+        lastError: expect.stringContaining(AGENT_DISCONNECTED_REASON),
+      }),
+    );
+  });
+
+  test('a controller shutdown leaves the waited operation alone', async () => {
+    const { adapter, client } = createAdapter();
+    adapter.activate();
+    const untrack = trackInFlightRemoteOperation(client.name, 'op-db');
+
+    adapter.shutdown();
+    await adapter.onDisconnect();
+    untrack();
+
+    expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
   });
 });

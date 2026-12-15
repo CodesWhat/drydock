@@ -124,6 +124,7 @@ import {
 import { AgentResponseTooLargeError } from './AgentResponseTooLargeError.js';
 import { EdgeAgentAdapter } from './EdgeAgentAdapter.js';
 import { bodySha256Hex, buildCanonicalMessage, EMPTY_BODY_SHA256_HEX } from './ed25519-signer.js';
+import { trackInFlightRemoteOperation } from './inflight-operations.js';
 
 // Stand-in for the controller's own default Docker watcher. The ingestion
 // gate only needs a watcher's registry id and whether an agent owns it.
@@ -13004,6 +13005,150 @@ describe('AgentClient', () => {
 
       expect(mockLogChild.warn).toHaveBeenCalledWith(
         expect.stringContaining('Unable to refresh Portwing container c1'),
+      );
+    });
+  });
+
+  describe('in-flight operation resync after a reconnect (COMM-219 S3)', () => {
+    const waitedRow = {
+      id: 'op-db',
+      kind: 'container-update',
+      containerName: 'db',
+      agent: 'test-agent',
+      status: 'in-progress',
+      container: { id: 'c1', name: 'db', agent: 'test-agent', watcher: 'local' },
+    };
+    let untrack: () => void;
+
+    beforeEach(() => {
+      vi.mocked(axios.get).mockReset();
+      vi.mocked(updateOperationStore.getOperationById).mockReturnValue(waitedRow as never);
+      untrack = trackInFlightRemoteOperation('test-agent', 'op-db');
+    });
+
+    afterEach(() => {
+      untrack();
+    });
+
+    test('a terminal state lost in the gap is applied through the terminal path', async () => {
+      vi.mocked(axios.get).mockResolvedValueOnce({
+        data: {
+          operationId: 'op-db',
+          containerName: 'db',
+          containerId: 'c1',
+          status: 'failed',
+          phase: 'failed',
+          lastError: 'pull failed',
+        },
+      });
+
+      await client.resyncInFlightOperations();
+
+      expect(axios.get).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(axios.get).mock.calls[0][0]).toBe(
+        'https://localhost:3001/api/operations/op-db',
+      );
+      expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
+        'op-db',
+        expect.objectContaining({ status: 'failed', phase: 'failed', lastError: 'pull failed' }),
+      );
+    });
+
+    test('a terminal state without an error message is applied without a lastError', async () => {
+      vi.mocked(axios.get).mockResolvedValueOnce({
+        data: {
+          operationId: 'op-db',
+          containerName: 'db',
+          status: 'succeeded',
+          phase: 'succeeded',
+        },
+      });
+
+      await client.resyncInFlightOperations();
+
+      expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
+        'op-db',
+        expect.not.objectContaining({ lastError: expect.anything() }),
+      );
+    });
+
+    test('an operation still running is left for the live events', async () => {
+      vi.mocked(axios.get).mockResolvedValueOnce({
+        data: { operationId: 'op-db', containerName: 'db', status: 'in-progress' },
+      });
+
+      await client.resyncInFlightOperations();
+
+      expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+    });
+
+    test('an unparseable body is ignored', async () => {
+      vi.mocked(axios.get).mockResolvedValueOnce({ data: { status: 'failed' } });
+
+      await client.resyncInFlightOperations();
+
+      expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+    });
+
+    test('an operation the agent no longer knows stays waiting and is logged', async () => {
+      vi.mocked(axios.get).mockRejectedValueOnce({ response: { status: 404 } });
+
+      await client.resyncInFlightOperations();
+
+      expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+      expect(mockLogChild.warn).toHaveBeenCalledWith(
+        expect.stringContaining('no longer knows operation op-db'),
+      );
+    });
+
+    test('a failed resync request is logged and does not stop the other operations', async () => {
+      const untrackSecond = trackInFlightRemoteOperation('test-agent', 'op-api');
+      vi.mocked(axios.get)
+        .mockRejectedValueOnce(new Error('socket hang up'))
+        .mockResolvedValueOnce({
+          data: { operationId: 'op-api', containerName: 'api', status: 'in-progress' },
+        });
+
+      await client.resyncInFlightOperations();
+      untrackSecond();
+
+      expect(axios.get).toHaveBeenCalledTimes(2);
+      expect(mockLogChild.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Could not resync operation op-db'),
+      );
+    });
+
+    test('a successful handshake resyncs the operations being waited on', async () => {
+      vi.mocked(axios.get)
+        .mockResolvedValueOnce({ data: [] }) // containers
+        .mockResolvedValueOnce({ data: [] }) // watchers
+        .mockResolvedValueOnce({ data: [] }) // triggers
+        .mockResolvedValueOnce({
+          data: { operationId: 'op-db', containerName: 'db', status: 'succeeded' },
+        });
+
+      await client.handshake();
+      await vi.waitFor(() =>
+        expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
+          'op-db',
+          expect.objectContaining({ status: 'succeeded' }),
+        ),
+      );
+    });
+
+    test('with nothing being waited on, a handshake makes no resync request', async () => {
+      untrack();
+      vi.mocked(axios.get)
+        .mockResolvedValueOnce({ data: [] })
+        .mockResolvedValueOnce({ data: [] })
+        .mockResolvedValueOnce({ data: [] });
+
+      await client.handshake();
+      await client.resyncInFlightOperations();
+
+      expect(axios.get).toHaveBeenCalledTimes(3);
+      expect(vi.mocked(axios.get).mock.calls.map(([url]) => url)).not.toContainEqual(
+        expect.stringContaining('/api/operations/'),
       );
     });
   });

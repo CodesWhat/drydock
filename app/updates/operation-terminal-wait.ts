@@ -25,8 +25,9 @@ export type OperationTerminalWaitResult =
  * then again on each terminal-status event for this operation id.
  *
  * Never rejects. A timeout or abort resolves `{ timedOut: true }`, and the
- * subscription is always released. Agent disconnects are not handled here
- * (COMM-219 S3); until then the timeout is what bounds a lost terminal event.
+ * subscription is always released. Agent disconnects are handled outside it
+ * (agent/inflight-operations.ts fails an edge agent's operations, and an SSE
+ * agent's reconnect resyncs them); the timeout bounds anything still lost.
  */
 export function awaitOperationTerminal(
   operationId: string,

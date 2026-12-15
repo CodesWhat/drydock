@@ -590,6 +590,39 @@ describe('recoverQueuedOperationsOnStartup', () => {
     );
   });
 
+  test('expires an agent-owned in-progress operation: recovery never re-attaches a cross-host wait to it (COMM-219 S3)', async () => {
+    const container = { id: 'c-db', name: 'db', watcher: 'local', agent: 'edge-1' };
+    // An agent-routed update trigger only forwards to the agent; it has no
+    // local Docker reconciliation to run, so recovery cannot resume the wait.
+    const agentTrigger = { type: 'docker', getId: () => 'edge-1.docker.update', agent: 'edge-1' };
+    mockListActiveOperations.mockReturnValue([
+      {
+        id: 'op-db',
+        status: 'in-progress',
+        phase: 'prepare',
+        containerName: 'db',
+        container,
+        triggerName: 'edge-1.docker.update',
+      },
+    ]);
+    mockGetContainer.mockReturnValue(container);
+    mockGetState.mockReturnValue({ trigger: { 'edge-1.docker.update': agentTrigger } });
+
+    await expect(recoverInProgressOperationsOnStartup()).resolves.toEqual({
+      reconciled: 0,
+      abandoned: 1,
+    });
+    expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+      'op-db',
+      expect.objectContaining({
+        status: 'expired',
+        phase: 'expired',
+        lastError: expect.stringContaining('no compatible recovery trigger'),
+      }),
+    );
+    expect(mockDispatchAcceptedGroups).not.toHaveBeenCalled();
+  });
+
   test('legacy in-progress recovery skips a Portainer trigger instead of invoking Docker recovery', async () => {
     const container = { id: 'c-portainer-legacy', name: 'web', watcher: 'local' };
     const reconcile = vi.fn().mockResolvedValue(undefined);

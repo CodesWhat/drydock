@@ -90,6 +90,7 @@ vi.mock('./dependency-restart.js', () => ({
   restartDependentContainer: mockRestartDependentContainer,
 }));
 
+import { listInFlightRemoteOperationIds } from '../agent/inflight-operations.js';
 import * as configuration from '../configuration/index.js';
 import * as event from '../event/index.js';
 import * as groupPolicyStore from '../store/group-policy.js';
@@ -2498,6 +2499,203 @@ describe('request-update', () => {
       expect(db.trigger.trigger).toHaveBeenCalledTimes(1);
       expect(api.trigger.trigger).toHaveBeenCalledTimes(1);
       expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cross-host partial failure (COMM-219 S3)', () => {
+    const orderingFlag = 'DD_UPDATE_CROSS_HOST_ORDERING';
+    const trigger = {
+      type: 'docker',
+      trigger: vi.fn().mockResolvedValue(undefined),
+      agent: 'edge-1',
+      configuration: { threshold: 'all' },
+      getId: () => 'docker.update',
+      isTriggerIncluded: () => true,
+      isTriggerExcluded: () => false,
+    };
+
+    const localTrigger = {
+      ...trigger,
+      trigger: vi.fn().mockResolvedValue(undefined),
+      agent: undefined,
+      getId: () => 'docker.local',
+    };
+
+    beforeEach(() => {
+      configuration.ddEnvVars[orderingFlag] = 'true';
+      mockGetState.mockReturnValue({
+        trigger: { 'docker.update': trigger, 'docker.local': localTrigger },
+        watcher: {},
+      });
+    });
+
+    afterEach(() => {
+      event.clearAllListenersForTests();
+      delete configuration.ddEnvVars[orderingFlag];
+    });
+
+    function remoteDb(overrides: Record<string, unknown> = {}) {
+      return createContainer({
+        id: 'c-db',
+        name: 'db',
+        watcher: 'local',
+        agent: 'edge-1',
+        image: { name: 'postgres', tag: { value: '1.0.0' } },
+        result: { tag: '1.1.0' },
+        ...overrides,
+      });
+    }
+
+    function localApi(overrides: Record<string, unknown> = {}) {
+      return createContainer({
+        id: 'c-api',
+        name: 'api',
+        watcher: 'local',
+        dependsOn: ['edge-1:db'],
+        dependsOnSource: 'label',
+        image: { name: 'api', tag: { value: '1.0.0' } },
+        result: { tag: '1.1.0' },
+        ...overrides,
+      });
+    }
+
+    test('an entry on an offline agent is rejected with 503 and its dependents with 409; nothing starts', async () => {
+      mockGetAgent.mockReturnValue({ name: 'edge-1', isConnected: false });
+
+      const result = await enqueueContainerUpdates([remoteDb(), localApi()], {
+        source: 'manual',
+      });
+
+      expect(result.accepted).toEqual([]);
+      expect(result.rejected).toEqual([
+        expect.objectContaining({
+          container: expect.objectContaining({ id: 'c-db' }),
+          statusCode: 503,
+          message: expect.stringContaining('offline or unknown'),
+        }),
+        expect.objectContaining({
+          container: expect.objectContaining({ id: 'c-api' }),
+          statusCode: 409,
+          message: 'Required upstream dependency c-db was not admitted',
+        }),
+      ]);
+      expect(mockInsertOperation).not.toHaveBeenCalled();
+      expect(trigger.trigger).not.toHaveBeenCalled();
+    });
+
+    test('an entry on an unknown agent is rejected with 503', async () => {
+      mockGetAgent.mockReturnValue(undefined);
+
+      const result = await enqueueContainerUpdates([remoteDb()], { trigger, source: 'manual' });
+
+      expect(result.accepted).toEqual([]);
+      expect(result.rejected).toEqual([
+        expect.objectContaining({
+          container: expect.objectContaining({ id: 'c-db' }),
+          statusCode: 503,
+        }),
+      ]);
+    });
+
+    test('an entry on a connected agent is admitted', async () => {
+      mockGetAgent.mockReturnValue({ name: 'edge-1', isConnected: true });
+
+      const result = await enqueueContainerUpdates([remoteDb(), localApi()], {
+        source: 'manual',
+      });
+
+      expect(result.rejected).toEqual([]);
+      expect(result.accepted.map((entry) => entry.container.id).sort()).toEqual(['c-api', 'c-db']);
+      expect(mockGetAgent).toHaveBeenCalledWith('edge-1');
+    });
+
+    test('flag off: an offline agent does not change admission', async () => {
+      delete configuration.ddEnvVars[orderingFlag];
+      mockGetAgent.mockReturnValue({ name: 'edge-1', isConnected: false });
+
+      const result = await enqueueContainerUpdates([remoteDb()], { trigger, source: 'manual' });
+
+      expect(result.rejected).toEqual([]);
+      expect(result.accepted).toHaveLength(1);
+      expect(mockGetAgent).not.toHaveBeenCalled();
+    });
+
+    describe('in-flight waited operations', () => {
+      function entry(container: ReturnType<typeof remoteDb>, id: string) {
+        return {
+          operationId: `op-${id}`,
+          container,
+          trigger: { type: 'docker', trigger: vi.fn().mockResolvedValue(undefined) },
+        };
+      }
+
+      test('the waited operation is tracked per agent while waiting and released when it settles', async () => {
+        mockGetOperationById.mockImplementation((id: string) => ({
+          id,
+          status: 'in-progress',
+          phase: 'in-progress',
+        }));
+        const db = entry(remoteDb(), 'db');
+        const api = entry(localApi(), 'api');
+
+        const run = runAcceptedContainerUpdates([db, api]);
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(listInFlightRemoteOperationIds('edge-1')).toEqual(['op-db']);
+
+        mockGetOperationById.mockImplementation((id: string) => ({
+          id,
+          status: 'succeeded',
+          phase: 'succeeded',
+        }));
+        await event.emitUpdateOperationChanged({
+          operationId: 'op-db',
+          containerName: 'db',
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
+        await run;
+
+        expect(listInFlightRemoteOperationIds('edge-1')).toEqual([]);
+        expect(api.trigger.trigger).toHaveBeenCalledTimes(1);
+      });
+
+      test('an agent-disconnected failure skips the dependents with the blocking ids', async () => {
+        mockGetOperationById.mockImplementation((id: string) => ({
+          id,
+          status: 'in-progress',
+          phase: 'in-progress',
+        }));
+        const db = entry(remoteDb(), 'db');
+        const api = entry(localApi(), 'api');
+
+        const run = runAcceptedContainerUpdates([db, api]);
+        await new Promise((resolve) => setImmediate(resolve));
+
+        mockGetOperationById.mockImplementation((id: string) => ({
+          id,
+          status: 'failed',
+          phase: 'failed',
+          lastError: 'agent-disconnected: agent edge-1 disconnected',
+        }));
+        await event.emitUpdateOperationChanged({
+          operationId: 'op-db',
+          containerName: 'db',
+          status: 'failed',
+          phase: 'failed',
+        });
+        await run;
+
+        expect(api.trigger.trigger).not.toHaveBeenCalled();
+        expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+          'op-api',
+          expect.objectContaining({
+            status: 'skipped-dependency',
+            skippedDependencyReason: 'upstream-failed',
+            blockingContainerId: 'c-db',
+            blockingOperationId: 'op-db',
+          }),
+        );
+      });
     });
   });
 
