@@ -217,8 +217,11 @@ const MAX_TRUNCATED_LISTING_ENTRIES = 1000;
  * quoted string.
  */
 function splitLinkHeader(link: string): string[] {
+  // Stryker disable next-line ArrayDeclaration: a junk first entry has no `<url>; rel` shape, so parseNextPageLink skips it
   const entries: string[] = [];
+  // Stryker disable next-line StringLiteral: junk before a link-value is ignored, the link regex is unanchored and finds the first `<url>` itself
   let current = '';
+  // Stryker disable next-line BooleanLiteral: starting inside angle brackets only defers a split before the first `<`, and that text never holds a link-value
   let inAngle = false;
   let inQuote = false;
   for (const char of link) {
@@ -230,6 +233,7 @@ function splitLinkHeader(link: string): string[] {
       inAngle = false;
     } else if (char === ',' && !inAngle && !inQuote) {
       entries.push(current);
+      // Stryker disable next-line StringLiteral: junk before a link-value is ignored, the link regex is unanchored and finds the first `<url>` itself
       current = '';
       continue;
     }
@@ -252,6 +256,7 @@ function hasNextRelation(parameters: string): boolean {
   if (match === null) {
     return false;
   }
+  // Stryker disable next-line Regex: splitting on single whitespace only adds empty tokens, which never equal `next`
   return match[1].split(/\s+/u).some((relation) => relation.toLowerCase() === 'next');
 }
 
@@ -275,6 +280,7 @@ function parseNextPageLink(link: string | undefined): string | undefined {
       continue;
     }
     if (hasNextRelation(match[2])) {
+      // Stryker disable next-line MethodExpression: the only caller resolves this through new URL(), which strips surrounding whitespace itself
       return match[1].trim();
     }
   }
@@ -301,8 +307,10 @@ function resolveNextPageUrl(registryUrl: string, link: string | undefined): stri
   try {
     const base = new URL(registryUrl);
     const resolved = new URL(next, `${registryUrl}/`);
+    // Stryker disable BlockStatement: an empty catch falls off the end and returns undefined, the same value
     return resolved.origin === base.origin ? resolved.toString() : undefined;
   } catch {
+    // Stryker restore BlockStatement
     return undefined;
   }
 }
@@ -334,10 +342,14 @@ export const CONFIG_BLOB_CACHE_MAX_ENTRIES = 500;
 type ConfigBlobMetadata = Pick<RegistryManifest, 'created' | 'softwareVersion'>;
 
 function getRedirectLocation(error: unknown): string | undefined {
+  // Stryker disable next-line OptionalChaining: the only caller passes an error isRedirectError accepted, so error and response are always set
   const headers = (error as { response?: { headers?: Record<string, unknown> } })?.response
     ?.headers;
   const location = headers?.location ?? headers?.Location;
-  return typeof location === 'string' && location.trim().length > 0 ? location.trim() : undefined;
+  return typeof location === 'string' && location.trim().length > 0
+    ? // Stryker disable next-line MethodExpression: the target is resolved through new URL(), which strips surrounding whitespace itself
+      location.trim()
+    : undefined;
 }
 
 /**
@@ -364,8 +376,10 @@ function resolveConfigBlobRedirect(
     if (target.protocol === 'https:' || (target.protocol === 'http:' && sameOrigin)) {
       return { url: target.toString(), sameOrigin };
     }
+    // Stryker disable BlockStatement: an empty catch falls off the end and returns undefined, the same value
     return undefined;
   } catch {
+    // Stryker restore BlockStatement
     return undefined;
   }
 }
@@ -412,16 +426,21 @@ function isBlockedRedirectAddress(address: string): boolean {
  */
 async function isRefusedRedirectHost(hostname: string): Promise<boolean> {
   const host = hostname
-    .replace(/^\[|\]$/g, '')
+    .replace(
+      // Stryker disable next-line Regex: the hostname comes from new URL(), which only brackets a whole IPv6 literal, so a bracket never sits mid-name
+      /^\[|\]$/g,
+      '',
+    )
     .replace(/\.$/, '')
     .toLowerCase();
   if (net.isIP(host) !== 0) {
     return isBlockedRedirectAddress(host);
   }
   if (
-    host === 'localhost' ||
     !host.includes('.') ||
-    INTERNAL_HOSTNAME_SUFFIXES.some((suffix) => host.endsWith(suffix))
+    INTERNAL_HOSTNAME_SUFFIXES.some((suffix) => host.endsWith(suffix)) ||
+    // Stryker disable next-line ConditionalExpression,StringLiteral: `localhost` has no dot, so the single-label check above already refuses it
+    host === 'localhost'
   ) {
     return true;
   }
@@ -442,6 +461,7 @@ async function isRefusedRedirectHost(hostname: string): Promise<boolean> {
 function settleBeforeDeadline<T>(work: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
   return new Promise((resolve) => {
     const onAbort = () => resolve(undefined);
+    // Stryker disable next-line ObjectLiteral,BooleanLiteral: an AbortSignal fires abort once and the finally below removes the listener, so `once` changes nothing observable
     signal.addEventListener('abort', onAbort, { once: true });
     work.then(resolve).finally(() => {
       signal.removeEventListener('abort', onAbort);
@@ -514,9 +534,13 @@ function filterManifestByPlatform(
   variant?: string,
 ): ManifestEntry | undefined {
   const matches = manifests.filter(
-    (m) => m?.platform?.architecture === architecture && m?.platform?.os === os,
+    (m) =>
+      m?.platform?.architecture === architecture &&
+      // Stryker disable next-line OptionalChaining: the architecture check above already proved platform exists
+      m?.platform?.os === os,
   );
 
+  // Stryker disable next-line ConditionalExpression,BlockStatement: with no match `best` is matches[0], which is undefined, so the guard returns the same value
   if (matches.length === 0) {
     return undefined;
   }
@@ -525,7 +549,12 @@ function filterManifestByPlatform(
   let best = matches[0];
 
   // Refine using variant when multiple matches exist
-  if (matches.length > 1 && variant !== undefined) {
+  if (
+    variant !== undefined &&
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: with a single match the variant search can only return that same entry
+    matches.length > 1
+  ) {
+    // Stryker disable next-line OptionalChaining: every entry in `matches` passed the platform filter above, so platform exists
     const variantMatch = matches.find((m) => m.platform?.variant === variant);
     if (variantMatch) {
       best = variantMatch;
@@ -539,8 +568,10 @@ function filterManifestByPlatform(
 function handleSchemaV1(response: RegistryManifestResponse): RegistryManifest {
   let v1Compat: { config?: { Image?: string }; created?: string };
   try {
+    // Stryker disable next-line OptionalChaining: a missing history entry throws a TypeError that the catch below turns into the same error
     v1Compat = JSON.parse(response.history?.[0]?.v1Compatibility);
     if (!v1Compat || typeof v1Compat !== 'object') {
+      // Stryker disable next-line StringLiteral: the catch below replaces this message
       throw new Error('v1Compatibility is not an object');
     }
   } catch {
@@ -719,6 +750,7 @@ class Registry<
     let pageCount = 0;
     let truncated = false;
     while (hasNext) {
+      // Stryker disable next-line OptionalChaining: slice always returns an array, so the trailing `?.` can never short-circuit
       const lastItem = page?.data?.tags?.slice(-1)?.[0];
 
       page = await this.getTagsPage(image, lastItem, link);
@@ -729,6 +761,7 @@ class Registry<
       for (const tag of pageTags) {
         if (tags.length >= MAX_TAG_ITEMS) {
           truncated = true;
+          // Stryker disable next-line BooleanLiteral: tags is at the bound here, so the check after the loop clears hasNext anyway
           hasNext = false;
           break;
         }
@@ -802,7 +835,8 @@ class Registry<
     let tailAdded = 0;
     while (tailHasNext) {
       const tailLastItem: string | undefined = tailPage
-        ? tailPage.data?.tags?.slice(-1)?.[0]
+        ? // Stryker disable next-line OptionalChaining: slice always returns an array, so the trailing `?.` can never short-circuit
+          tailPage.data?.tags?.slice(-1)?.[0]
         : currentTag;
       tailPage = await this.getTagsPage(image, tailLastItem, tailLink);
       const tailTags = tailPage.data?.tags ?? [];
@@ -947,7 +981,12 @@ class Registry<
     options?: RegistryLookupOptions,
   ): Promise<string | undefined> {
     const imageToInspect = structuredClone(image);
-    const tagToLookup = typeof tag === 'string' && tag.length > 0 ? tag : imageToInspect.tag?.value;
+    const tagToLookup =
+      typeof tag === 'string' &&
+      // Stryker disable next-line ConditionalExpression,EqualityOperator: an empty tag is falsy below, so it ends up on the image's own tag either way
+      tag.length > 0
+        ? tag
+        : imageToInspect.tag?.value;
     if (tagToLookup && imageToInspect.tag) {
       imageToInspect.tag.value = tagToLookup;
     } else if (tagToLookup) {
@@ -1105,7 +1144,10 @@ class Registry<
     if (!indexDigest) {
       return { indexUnverified: true };
     }
-    const agrees = platformDigest !== undefined && listedChain.at(-1) === platformDigest;
+    const agrees =
+      listedChain.at(-1) === platformDigest &&
+      // Stryker disable next-line ConditionalExpression: listedChain is never empty here and holds strings, so the equality above already rejects an undefined platformDigest
+      platformDigest !== undefined;
     return agrees ? { indexDigest } : { indexDigest, platformBindingMismatch: true };
   }
 
@@ -1162,8 +1204,10 @@ class Registry<
       if (ArrayBuffer.isView(body)) {
         bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
       } else if (body instanceof ArrayBuffer) {
+        // Stryker disable BlockStatement: an empty else leaves bytes unset, hashing it throws and the catch below returns the same false
         bytes = Buffer.from(body);
       } else {
+        // Stryker restore BlockStatement
         return false;
       }
       if (`sha256:${createHash('sha256').update(bytes).digest('hex')}` !== indexDigest) {
@@ -1561,6 +1605,7 @@ class Registry<
         typeof error === 'object' &&
         (error as { response?: { status?: number } }).response?.status === 401
       ) {
+        // Stryker disable next-line OptionalChaining: this branch only runs when error.response.status is 401, so response is always set
         const wwwAuth: string | undefined = (
           error as { response?: { headers?: Record<string, string | undefined> } }
         ).response?.headers?.['www-authenticate'];
