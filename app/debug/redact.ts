@@ -70,6 +70,7 @@ function isEnvStyleKey(key: string): boolean {
 
 function isProviderSpecificSensitiveEnvField(tokens: string[]): boolean {
   const field = tokens.at(-1);
+  // Stryker disable next-line ConditionalExpression,BlockStatement: with no tokens there is no field and `tokens.some` below is false anyway.
   if (field === undefined) {
     return false;
   }
@@ -107,6 +108,7 @@ function isSensitiveKey(key: string): boolean {
  * the dump has to, or it is the laxer of the two views of the same data.
  */
 function hasEmbeddedCredentials(value: string): boolean {
+  // Stryker disable next-line StringLiteral: a value without `@` has no userinfo, so `hasUrlCredentials` rejects it whether or not this prefilter ran.
   return value.includes('@') && hasUrlCredentials(value);
 }
 
