@@ -619,8 +619,10 @@ function collectionStartAt(ranges: Array<[number, number]>, offset: number): num
     if (
       offset >= rangeStart &&
       offset < rangeEnd &&
-      // Stryker disable next-line ConditionalExpression,EqualityOperator,ArithmeticOperator: ranges arrive outer first, so a later containing range is never larger and this only breaks ties
-      rangeEnd - rangeStart < end - start
+      // Stryker disable next-line ConditionalExpression,EqualityOperator: ranges arrive outer first, so a later containing range is never larger and this only breaks ties
+      rangeEnd - rangeStart <
+        // Stryker disable next-line ArithmeticOperator: start is never negative here once a range is chosen, so end + start is at least the chosen size and never turns a later, smaller range away
+        end - start
     ) {
       start = rangeStart;
       end = rangeEnd;
@@ -964,8 +966,8 @@ function preserveWudTriggerAutoDefault(
       continue;
     }
     const scope = collectionStartAt(ranges, lineStarts[index] + match[1].length);
-    // Stryker disable next-line MethodExpression: upper or lower, the key groups the same triggers
-    const triggerKey = `${type.toLowerCase()}|${segments[1]}`;
+    // The key patterns only accept A-Z, 0-9 and _, so the type is already upper case.
+    const triggerKey = `${type}|${segments[1]}`;
     const id = `${scope}|${triggerKey}`;
     const entry = entryByLine.get(index);
     const tracked: Pick<
