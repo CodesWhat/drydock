@@ -131,6 +131,10 @@ interface SecurityHandlerDependencies {
 }
 
 const MAX_CONCURRENT_ON_DEMAND_SCANS = 1;
+/** How long a request waits for the on-demand slot before it gets a 429. */
+export const ON_DEMAND_SLOT_WAIT_TIMEOUT_MS = 120_000;
+const SLOT_BUSY_MESSAGE =
+  'Another scan or SBOM generation is still running. Try again in a moment.';
 const GENERIC_SBOM_ERROR_MESSAGE = 'Error generating SBOM';
 const GENERIC_SCAN_ERROR_MESSAGE = 'Security scan failed';
 
@@ -228,6 +232,40 @@ async function verifyImageSignatureWithPolicy(options: {
 
 interface OnDemandScanState {
   inFlightOnDemandScans: number;
+  /** Requests waiting for the single on-demand slot, oldest first. */
+  waiters: Array<() => void>;
+}
+
+/**
+ * Take the on-demand slot, waiting in line (bounded) while another SBOM generation or scan holds
+ * it. Returns false when the wait times out. A released slot is handed straight to the next
+ * waiter, so the in-flight count never exceeds MAX_CONCURRENT_ON_DEMAND_SCANS.
+ */
+function acquireOnDemandSlot(scanState: OnDemandScanState): Promise<boolean> {
+  if (scanState.inFlightOnDemandScans < MAX_CONCURRENT_ON_DEMAND_SCANS) {
+    scanState.inFlightOnDemandScans += 1;
+    return Promise.resolve(true);
+  }
+  return new Promise<boolean>((resolve) => {
+    const waiter = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      scanState.waiters.splice(scanState.waiters.indexOf(waiter), 1);
+      resolve(false);
+    }, ON_DEMAND_SLOT_WAIT_TIMEOUT_MS);
+    scanState.waiters.push(waiter);
+  });
+}
+
+function releaseOnDemandSlot(scanState: OnDemandScanState): void {
+  const next = scanState.waiters.shift();
+  if (next) {
+    next();
+    return;
+  }
+  scanState.inFlightOnDemandScans = Math.max(0, scanState.inFlightOnDemandScans - 1);
 }
 
 function getEmptyVulnerabilityResponse() {
@@ -353,11 +391,10 @@ async function handleGetContainerSbom(
   if (!enforceApiKeyScope(req, res, 'containers:watch')) {
     return;
   }
-  if (scanState.inFlightOnDemandScans >= MAX_CONCURRENT_ON_DEMAND_SCANS) {
-    sendErrorResponse(res, 429, 'Too many concurrent security scans in progress');
+  if (!(await acquireOnDemandSlot(scanState))) {
+    sendErrorResponse(res, 429, SLOT_BUSY_MESSAGE);
     return;
   }
-  scanState.inFlightOnDemandScans += 1;
 
   try {
     const { displayImage: image, scanImage } = resolveCurrentImageScanTarget(
@@ -433,7 +470,7 @@ async function handleGetContainerSbom(
     context.log.info(`SBOM generation failed (${context.getErrorMessage(error)})`);
     sendErrorResponse(res, 500, GENERIC_SBOM_ERROR_MESSAGE);
   } finally {
-    scanState.inFlightOnDemandScans = Math.max(0, scanState.inFlightOnDemandScans - 1);
+    releaseOnDemandSlot(scanState);
   }
 }
 
@@ -758,14 +795,13 @@ async function handleScanContainer(
     return;
   }
 
-  if (scanState.inFlightOnDemandScans >= MAX_CONCURRENT_ON_DEMAND_SCANS) {
-    sendErrorResponse(res, 429, 'Too many concurrent security scans in progress');
+  if (!(await acquireOnDemandSlot(scanState))) {
+    sendErrorResponse(res, 429, SLOT_BUSY_MESSAGE);
     return;
   }
 
   const cycleId = uuidv7();
   const startedAt = new Date().toISOString();
-  scanState.inFlightOnDemandScans += 1;
   context.broadcastScanStarted(id);
   const releaseScanState = beginContainerScan(id);
 
@@ -804,7 +840,7 @@ async function handleScanContainer(
     sendErrorResponse(res, 500, GENERIC_SCAN_ERROR_MESSAGE);
   } finally {
     releaseScanState();
-    scanState.inFlightOnDemandScans = Math.max(0, scanState.inFlightOnDemandScans - 1);
+    releaseOnDemandSlot(scanState);
     const completedAt = new Date().toISOString();
     await context.emitSecurityScanCycleComplete({
       cycleId,
@@ -827,6 +863,7 @@ export function createSecurityHandlers(dependencies: SecurityHandlerDependencies
   };
   const scanState: OnDemandScanState = {
     inFlightOnDemandScans: 0,
+    waiters: [],
   };
 
   return {
