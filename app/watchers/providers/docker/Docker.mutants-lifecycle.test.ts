@@ -294,6 +294,26 @@ describe('Docker watcher mutation follow-ups: lifecycle', () => {
       expect(docker.dockerEventsStream).toBeUndefined();
     });
 
+    test('does not clear timers that were never armed', async () => {
+      await docker.register('watcher', 'docker', 'test', {});
+      docker.watchCronTimeout = undefined;
+      docker.listenDockerEventsTimeout = undefined;
+      docker.dockerEventsReconnectTimeout = undefined;
+      const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+
+      await docker.deregisterComponent();
+
+      expect(clearSpy).not.toHaveBeenCalledWith(undefined);
+      clearSpy.mockRestore();
+    });
+
+    test('ignores a docker event that cannot be summarised', () => {
+      docker.recentDockerEvents = [];
+      docker.recordRecentDockerEvent(undefined);
+      docker.recordRecentDockerEvent('not an event');
+      expect(docker.recentDockerEvents).toEqual([]);
+    });
+
     test('cleanupDockerEventsStream keeps the stream alive unless asked to destroy it', async () => {
       await docker.register('watcher', 'docker', 'test', {});
       const stream = { on: vi.fn(), removeAllListeners: vi.fn(), destroy: vi.fn() };

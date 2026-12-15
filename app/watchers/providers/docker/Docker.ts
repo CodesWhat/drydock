@@ -471,7 +471,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
           password: this.joi.string(),
           bearer: this.joi.string(),
           insecure: this.joi.boolean().default(false),
-          oidc: this.joi.object().unknown(true),
+          oidc: this.joi.object(),
         })
         .when('protocol', { is: 'ssh', then: this.joi.forbidden() }),
       cafile: this.joi.string().when('protocol', { is: 'ssh', then: this.joi.forbidden() }),
@@ -1801,7 +1801,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       // before the '@sha256:' suffix. The deploy ref already carries an
       // authoritative tag — return it directly without consulting RepoTags.
       const atDigestIndex = imageNameToParse.indexOf('@sha256:');
-      if (atDigestIndex > 0 && imageNameToParse.lastIndexOf(':', atDigestIndex) > 0) {
+      if (imageNameToParse.lastIndexOf(':', atDigestIndex) > 0) {
         const parsedHybrid = parse(imageNameToParse.substring(0, atDigestIndex));
         if (parsedHybrid.tag) {
           return parsedHybrid;
