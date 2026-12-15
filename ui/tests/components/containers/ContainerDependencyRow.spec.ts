@@ -154,7 +154,7 @@ describe('ContainerDependencyRow', () => {
       const warning = wrapper.find('[data-test="container-dependency-ambiguous"]');
       expect(warning.exists()).toBe(true);
       expect(warning.text()).toContain('agent-2:db');
-      expect(warning.text()).toContain('agent:name');
+      expect(warning.text()).toContain('distinct names');
     });
 
     it('hides the ambiguous warning when there is none', () => {

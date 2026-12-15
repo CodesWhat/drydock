@@ -668,7 +668,7 @@
         "waveList": "\n\nKolejność aktualizacji:\n{list}",
         "cycleWarning": "\n\nOstrzeżenie: wykryto cykl zależności ({cycles}). Kontenery w cyklu mogą zostać zaktualizowane w dowolnej kolejności.",
         "unresolvedWarning": "\n\nOstrzeżenie: niektóre etykiety zależności odwołują się do kontenerów, których nie można znaleźć. Zostaną one pominięte.",
-        "ambiguousWarning": "\n\nOstrzeżenie: {targets} pasuje do więcej niż jednego kontenera, więc ta zależność zostanie pominięta. Zakwalifikuj ją przez agent:name, aby pasowała dokładnie do jednego kontenera.",
+        "ambiguousWarning": "\n\nOstrzeżenie: {targets} pasuje do więcej niż jednego kontenera na tym hoście, więc zależność zostanie pominięta. Nadaj kontenerom unikalne nazwy, aby odwołanie pasowało dokładnie do jednego.",
         "acceptLabel": "Zaktualizuj łańcuch",
         "previewFailedTitle": "Nie można wyświetlić podglądu łańcucha aktualizacji",
         "previewFailedDetail": "Nie udało się załadować podglądu łańcucha zależności dla {name}.",
@@ -910,7 +910,7 @@
       "dependsOnCount": "Zależy od {count}",
       "requiredByCount": "Wymagany przez {count}",
       "unresolved": "Brakująca zależność: {targets}",
-      "ambiguous": "Niejednoznaczna zależność: {targets}. Zakwalifikuj ją przez agent:name, aby pasowała do jednego kontenera.",
+      "ambiguous": "Niejednoznaczna zależność: {targets} pasuje do więcej niż jednego kontenera na tym hoście i jest pomijana. Nadaj kontenerom unikalne nazwy, aby pasowała dokładnie do jednego.",
       "controllerHost": "kontroler",
       "dependentsNote": "{dependents} zależy od {name} i nie jest aktualizowany ani restartowany razem z nim. Użyj opcji Aktualizuj grupę zależności, aby zaktualizować cały łańcuch po kolei. | {dependents} zależą od {name} i nie są aktualizowane ani restartowane razem z nim. Użyj opcji Aktualizuj grupę zależności, aby zaktualizować cały łańcuch po kolei."
     },

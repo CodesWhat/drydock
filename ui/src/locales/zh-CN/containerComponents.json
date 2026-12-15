@@ -668,7 +668,7 @@
         "waveList": "\n\n更新顺序：\n{list}",
         "cycleWarning": "\n\n警告：检测到依赖循环（{cycles}）。循环中的容器可能以任意顺序更新。",
         "unresolvedWarning": "\n\n警告：部分依赖标签引用的容器未找到，这些容器将被跳过。",
-        "ambiguousWarning": "\n\n警告：{targets} 匹配多个容器，因此该依赖将被跳过。请用 agent:name 限定，使其恰好匹配一个容器。",
+        "ambiguousWarning": "\n\n警告：{targets} 在该主机上匹配多个容器，因此该依赖将被跳过。请给容器设置不同的名称，使引用恰好匹配一个容器。",
         "acceptLabel": "更新链",
         "previewFailedTitle": "无法预览更新链",
         "previewFailedDetail": "无法加载 {name} 的依赖链预览。",
@@ -910,7 +910,7 @@
       "dependsOnCount": "依赖 {count} 个",
       "requiredByCount": "被 {count} 个依赖",
       "unresolved": "缺少依赖：{targets}",
-      "ambiguous": "依赖不明确：{targets}。请用 agent:name 限定，使其匹配一个容器。",
+      "ambiguous": "依赖不明确：{targets} 在该主机上匹配多个容器，因此被跳过。请给容器设置不同的名称，使其恰好匹配一个容器。",
       "controllerHost": "控制器",
       "dependentsNote": "{dependents} 依赖 {name}，不会随它一起更新或重启。使用“更新依赖组”可按顺序更新整条依赖链。 | {dependents} 依赖 {name}，不会随它一起更新或重启。使用“更新依赖组”可按顺序更新整条依赖链。"
     },

@@ -4540,7 +4540,7 @@ describe('ContainersGroupedViews', () => {
       await nextTick();
 
       expect(rowByName(wrapper, 'web').get('[data-test="container-ambiguous-badge"]').text()).toBe(
-        'Ambiguous dependency: edge-1:db. Qualify it with agent:name so it matches one container.',
+        'Ambiguous dependency: edge-1:db matches more than one container on that host, so it is skipped. Give the containers distinct names so it matches exactly one.',
       );
       expect(
         rowByName(wrapper, 'db').find('[data-test="container-ambiguous-badge"]').exists(),

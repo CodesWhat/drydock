@@ -668,7 +668,7 @@
         "waveList": "\n\nOrdre de mise à jour :\n{list}",
         "cycleWarning": "\n\nAvertissement : un cycle de dépendances a été détecté ({cycles}). Les conteneurs du cycle peuvent être mis à jour dans un ordre arbitraire.",
         "unresolvedWarning": "\n\nAvertissement : certains labels de dépendance référencent des conteneurs introuvables. Ceux-ci seront ignorés.",
-        "ambiguousWarning": "\n\nAvertissement : {targets} correspond à plusieurs conteneurs, cette dépendance est donc ignorée. Qualifiez-la avec agent:name pour qu'elle corresponde à un seul conteneur.",
+        "ambiguousWarning": "\n\nAvertissement : {targets} correspond à plusieurs conteneurs sur cet hôte, la dépendance est donc ignorée. Donnez des noms distincts aux conteneurs pour que la référence en désigne exactement un.",
         "acceptLabel": "Mettre à jour la chaîne",
         "previewFailedTitle": "Impossible de prévisualiser la chaîne de mise à jour",
         "previewFailedDetail": "Impossible de charger l'aperçu de la chaîne de dépendances pour {name}.",
@@ -910,7 +910,7 @@
       "dependsOnCount": "Dépend de {count}",
       "requiredByCount": "Requis par {count}",
       "unresolved": "Dépendance manquante : {targets}",
-      "ambiguous": "Dépendance ambiguë : {targets}. Qualifiez-la avec agent:name pour qu'elle corresponde à un conteneur.",
+      "ambiguous": "Dépendance ambiguë : {targets} correspond à plusieurs conteneurs sur cet hôte et est ignorée. Donnez des noms distincts aux conteneurs pour qu'elle en désigne exactement un.",
       "controllerHost": "contrôleur",
       "dependentsNote": "{dependents} dépend de {name} et n'est ni mis à jour ni redémarré avec lui. Utilisez Mettre à jour le groupe de dépendances pour mettre à jour toute la chaîne dans l'ordre. | {dependents} dépendent de {name} et ne sont ni mis à jour ni redémarrés avec lui. Utilisez Mettre à jour le groupe de dépendances pour mettre à jour toute la chaîne dans l'ordre."
     },

@@ -520,7 +520,7 @@ describe('useContainerActions mutants: dependency group update', () => {
       expect(lastDialog().message).not.toContain('@');
     });
 
-    it('warns about ambiguous references and tells the user to qualify them', async () => {
+    it('warns about ambiguous references and tells the user to rename the containers', async () => {
       const { composable } = await mountDb();
       mocks.previewUpdateChain.mockResolvedValueOnce({
         waves: [],

@@ -668,7 +668,7 @@
         "waveList": "\n\nOrdem de atualização:\n{list}",
         "cycleWarning": "\n\nAviso: um ciclo de dependência foi detectado ({cycles}). Os contêineres no ciclo podem ser atualizados em ordem arbitrária.",
         "unresolvedWarning": "\n\nAviso: algumas labels de dependência referenciam contêineres que não puderam ser encontrados. Esses serão ignorados.",
-        "ambiguousWarning": "\n\nAviso: {targets} corresponde a mais de um contêiner, então essa dependência será ignorada. Qualifique-a com agent:name para que corresponda a exatamente um contêiner.",
+        "ambiguousWarning": "\n\nAviso: {targets} corresponde a mais de um contêiner nesse host, então a dependência será ignorada. Dê nomes distintos aos contêineres para que a referência corresponda a exatamente um.",
         "acceptLabel": "Atualizar cadeia",
         "previewFailedTitle": "Não foi possível pré-visualizar a cadeia de atualização",
         "previewFailedDetail": "Falha ao carregar a prévia da cadeia de dependências para {name}.",
@@ -910,7 +910,7 @@
       "dependsOnCount": "Depende de {count}",
       "requiredByCount": "Requerido por {count}",
       "unresolved": "Dependência ausente: {targets}",
-      "ambiguous": "Dependência ambígua: {targets}. Qualifique-a com agent:name para que corresponda a um contêiner.",
+      "ambiguous": "Dependência ambígua: {targets} corresponde a mais de um contêiner nesse host e será ignorada. Dê nomes distintos aos contêineres para que corresponda a exatamente um.",
       "controllerHost": "controlador",
       "dependentsNote": "{dependents} depende de {name} e não é atualizado nem reiniciado junto com ele. Use Atualizar grupo de dependências para atualizar toda a cadeia em ordem. | {dependents} dependem de {name} e não são atualizados nem reiniciados junto com ele. Use Atualizar grupo de dependências para atualizar toda a cadeia em ordem."
     },

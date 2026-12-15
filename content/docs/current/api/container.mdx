@@ -467,7 +467,7 @@ curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d
 
 Returns 200 with the wave preview, or 404 if the container is not found.
 
-`warnings.ambiguous` lists each reference that matched more than one container, as `{ nodeId, target, candidateIds }`. Qualify the reference as `agent:name` so it matches one container. With `DD_UPDATE_CROSS_HOST_ORDERING=true` the response also carries `edges` (shaped like the edges above, with `fromAgent`, `toAgent` and `crossHost`) and an `agent` on each wave container that runs on an agent. With the flag off neither is sent.
+`warnings.ambiguous` lists each reference that matched more than one container, as `{ nodeId, target, candidateIds }`. Give the containers distinct names so the reference matches exactly one. With `DD_UPDATE_CROSS_HOST_ORDERING=true` the response also carries `edges` (shaped like the edges above, with `fromAgent`, `toAgent` and `crossHost`) and an `agent` on each wave container that runs on an agent. With the flag off neither is sent.
 
 ## Bulk update a dependency chain
 

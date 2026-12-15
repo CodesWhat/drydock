@@ -668,7 +668,7 @@
         "waveList": "\n\nOrdine di aggiornamento:\n{list}",
         "cycleWarning": "\n\nAvviso: è stato rilevato un ciclo di dipendenze ({cycles}). I container nel ciclo potrebbero aggiornarsi in un ordine arbitrario.",
         "unresolvedWarning": "\n\nAvviso: alcune label di dipendenza fanno riferimento a container che non è stato possibile trovare. Questi verranno saltati.",
-        "ambiguousWarning": "\n\nAvviso: {targets} corrisponde a più di un container, quindi questa dipendenza viene saltata. Qualificala con agent:name in modo che corrisponda esattamente a un container.",
+        "ambiguousWarning": "\n\nAvviso: {targets} corrisponde a più di un container su quell'host, quindi la dipendenza viene saltata. Dai ai container nomi distinti in modo che il riferimento corrisponda esattamente a uno.",
         "acceptLabel": "Aggiorna catena",
         "previewFailedTitle": "Impossibile visualizzare l'anteprima della catena di aggiornamento",
         "previewFailedDetail": "Impossibile caricare l'anteprima della catena di dipendenze per {name}.",
@@ -910,7 +910,7 @@
       "dependsOnCount": "Dipende da {count}",
       "requiredByCount": "Richiesto da {count}",
       "unresolved": "Dipendenza mancante: {targets}",
-      "ambiguous": "Dipendenza ambigua: {targets}. Qualificala con agent:name in modo che corrisponda a un container.",
+      "ambiguous": "Dipendenza ambigua: {targets} corrisponde a più di un container su quell'host e viene saltata. Dai ai container nomi distinti in modo che corrisponda esattamente a uno.",
       "controllerHost": "controller",
       "dependentsNote": "{dependents} dipende da {name} e non viene aggiornato né riavviato con esso. Usa Aggiorna gruppo di dipendenze per aggiornare l'intera catena in ordine. | {dependents} dipendono da {name} e non vengono aggiornati né riavviati con esso. Usa Aggiorna gruppo di dipendenze per aggiornare l'intera catena in ordine."
     },
