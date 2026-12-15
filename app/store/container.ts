@@ -1774,8 +1774,11 @@ function takeIdentityRetainedUpdatePolicyEntry(incoming, consumed: Array<() => v
   if (!entry) {
     return undefined;
   }
-  // Stryker disable next-line ConditionalExpression: with no excluded id the comparison needs `incoming.id` to be undefined too, and an id-less container fails validateContainer before any consumed entry is applied, so the outcome is unobservable
-  if (entry.excludedContainerId !== undefined && entry.excludedContainerId === incoming.id) {
+  if (
+    // Stryker disable next-line ConditionalExpression: with no excluded id the comparison needs `incoming.id` to be undefined too, and an id-less container fails validateContainer before any consumed entry is applied, so the outcome is unobservable
+    entry.excludedContainerId !== undefined &&
+    entry.excludedContainerId === incoming.id
+  ) {
     return undefined;
   }
   if (isAgentOwnedContainer(incoming)) {
