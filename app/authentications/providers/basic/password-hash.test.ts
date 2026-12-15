@@ -144,6 +144,7 @@ describe('password-hash', () => {
       ['only two parameters', phc('m=19456,t=2')],
       ['a duplicate parameter', phc('m=19456,m=19456,t=2')],
       ['an unknown parameter key', phc('m=19456,t=2,x=1')],
+      ['an unknown parameter key that sorts before m', phc('a=1,m=19456,t=2,p=1')],
       ['a parameter without a value', phc('m=19456,t=2,p')],
       ['a parameter with two equals signs', phc('m=19456,t=2,p=1=1')],
       ['an empty parameter value', phc('m=,t=2,p=1')],
@@ -152,6 +153,14 @@ describe('password-hash', () => {
       ['out-of-range parallelism', phc('m=19456,t=2,p=17')],
     ])('rejects a PHC hash with %s', (_label, encoded) => {
       expect(parseArgon2Hash(encoded)).toBeUndefined();
+    });
+
+    test('reads multi-digit PHC passes and parallelism', () => {
+      expect(parseArgon2Hash(phc('m=19456,t=10,p=16'))).toMatchObject({
+        memory: 19456,
+        passes: 10,
+        parallelism: 16,
+      });
     });
 
     test('reads PHC parameters in any order', () => {
