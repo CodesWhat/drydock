@@ -245,7 +245,7 @@ SFC instrumentation includes script and generated-template mappings, not a claim
 
 ### Mutation testing
 
-Stryker runs monthly (`.github/workflows/quality-mutation-monthly.yml`), advisory only. Use it as a quality signal, not a score target.
+Stryker runs monthly (`.github/workflows/quality-mutation-monthly.yml`), advisory only. Use it as a quality signal, not a score target. To run one file or a few against the workspace's full suite, dispatch it: `gh workflow run quality-mutation-monthly.yml --ref <branch> -f workspace=ui -f mutate=src/views/containers/useContainerActions.ts` (comma-separated globs or `file:start-end` ranges, relative to the workspace).
 
 ### Dependency & container scanning
 
