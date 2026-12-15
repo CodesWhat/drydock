@@ -226,7 +226,11 @@ export function getRemoteAuthResolution(
   getFirstConfigString: (value: unknown, paths: string[]) => string | undefined,
 ) {
   const hasBearer = Boolean(auth?.bearer);
-  const hasBasic = Boolean(auth?.user && auth?.password);
+  const hasBasic = Boolean(
+    auth?.user &&
+      // Stryker disable next-line OptionalChaining: an undefined auth already short-circuits on auth?.user above
+      auth?.password,
+  );
   const hasOidcConfig = Boolean(
     getFirstConfigString(auth?.oidc, OIDC_TOKEN_ENDPOINT_PATHS) ||
       getFirstConfigString(auth?.oidc, OIDC_ACCESS_TOKEN_PATHS) ||
@@ -423,7 +427,8 @@ export async function refreshRemoteOidcAccessToken(context: OidcContext) {
   const { grantType, deviceUrl } = determineGrantType(context);
 
   // Device code flow: delegate to the dedicated method
-  if (grantType === 'urn:ietf:params:oauth:grant-type:device_code' && deviceUrl) {
+  // determineGrantType only returns a deviceUrl together with the device_code grant.
+  if (deviceUrl) {
     await performDeviceCodeFlow(context, deviceUrl, {
       tokenEndpoint,
       clientId: oidcClientId,
@@ -571,7 +576,7 @@ export function handleTokenErrorResponse(
   context: { watcherName: string; log: Pick<OidcLogger, 'debug'> },
 ): { continuePolling: boolean; newIntervalMs: number } {
   const errorResponse = getOidcTokenErrorPayload(e);
-  const errorCode = errorResponse?.error || '';
+  const errorCode = errorResponse?.error;
 
   if (errorCode === 'authorization_pending') {
     context.log.debug(
@@ -650,10 +655,8 @@ export async function pollDeviceCodeToken(
         timeout: timeout || OIDC_DEFAULT_TIMEOUT_MS,
       });
     } catch (e: unknown) {
-      const result = handleTokenErrorResponse(e, currentIntervalMs, context);
-      if (result.continuePolling) {
-        currentIntervalMs = result.newIntervalMs;
-      }
+      // handleTokenErrorResponse either throws or asks to keep polling.
+      currentIntervalMs = handleTokenErrorResponse(e, currentIntervalMs, context).newIntervalMs;
       continue;
     }
 
