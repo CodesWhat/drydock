@@ -1,5 +1,5 @@
 import type { Container, ContainerImage } from '../../model/container.js';
-import { buildImageReference } from '../../registries/image-reference.js';
+import { buildImageReference, cleanRegistryUrl } from '../../registries/image-reference.js';
 import {
   referenceTargetsRegistry,
   registryComponentServesImage,
@@ -300,6 +300,59 @@ export function resolveCurrentImageScanTarget(
   const pinnedDigest = findRegistryPinnedDigest(container);
   const scanImage = pinnedDigest ? getImageFullName(container, pinnedDigest) : displayImage;
   return { displayImage, scanImage, pinnedDigest };
+}
+
+/**
+ * Repository names a `repo@digest` entry may use for this image: the image name alone, the
+ * name under its registry host, and, for a Docker Hub official image, the name without the
+ * `library/` prefix the engine drops.
+ */
+function getImageRepositoryNames(container: Container): Set<string> {
+  const name = container.image.name.toLowerCase();
+  const names = new Set([name]);
+  if (name.startsWith('library/')) {
+    names.add(name.slice('library/'.length));
+  }
+  const host = cleanRegistryUrl(container.image.registry.url).toLowerCase();
+  [...names].forEach((repository) => names.add(`${host}/${repository}`));
+  return names;
+}
+
+/**
+ * Reference to verify the running image's cosign signature against. A multi-arch image is
+ * signed on its index digest, which the stored repo digests carry, while `digest.value` is the
+ * platform manifest the scanner needs. Returns the index-digest reference, or undefined when
+ * none of the repo digests belongs to this image's repository (or the image is a local build,
+ * which has no registry copy), in which case the scan reference is the one to verify.
+ */
+export function resolveCurrentImageSignatureReference(
+  container: Container,
+  getImageFullName: (container: Container, tagOverride?: string) => string,
+): string | undefined {
+  if (getLocalImageId(container)) {
+    return undefined;
+  }
+  const repoDigests = container.image?.digest?.repoDigests ?? [];
+  if (repoDigests.length === 0) {
+    return undefined;
+  }
+  const repositoryNames = getImageRepositoryNames(container);
+  for (const entry of repoDigests) {
+    const separatorIndex = entry.indexOf('@');
+    const digest = separatorIndex === -1 ? entry : entry.slice(separatorIndex + 1);
+    if (!SHA256_DIGEST_PATTERN.test(digest)) {
+      continue;
+    }
+    // A bare digest was already filtered to this image's repository when it was stored.
+    if (
+      separatorIndex !== -1 &&
+      !repositoryNames.has(entry.slice(0, separatorIndex).toLowerCase())
+    ) {
+      continue;
+    }
+    return getImageFullName(container, digest);
+  }
+  return undefined;
 }
 
 function findRegistryPinnedDigest(container: Container): string | undefined {

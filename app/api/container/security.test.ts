@@ -827,6 +827,128 @@ describe('api/container/security', () => {
     });
   });
 
+  describe('scanContainer signature reference', () => {
+    const INDEX_DIGEST = `sha256:${'d'.repeat(64)}`;
+    const indexImage = `my-registry/test/app@${INDEX_DIGEST}`;
+    const platformImage = `my-registry/test/app@${RUNNING_DIGEST}`;
+
+    function createMultiArchHarness(repoDigests: string[]) {
+      return createHarness({
+        container: createContainer({
+          image: {
+            registry: { name: 'hub', url: 'my-registry' },
+            name: 'test/app',
+            tag: { value: '1.2.3' },
+            digest: { value: RUNNING_DIGEST, repoDigests },
+          },
+          updateAvailable: false,
+        }),
+        securityConfiguration: {
+          enabled: true,
+          scanner: 'trivy',
+          signature: { verify: true },
+          sbom: { enabled: false, formats: [] },
+        },
+      });
+    }
+
+    test('verifies the index digest while the scan stays on the platform digest', async () => {
+      const harness = createMultiArchHarness([INDEX_DIGEST]);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({ image: platformImage }),
+      );
+      harness.deps.verifyImageSignature.mockResolvedValueOnce(createSignatureResult(indexImage));
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledWith({
+        image: platformImage,
+        auth: AUTH,
+      });
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledTimes(1);
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledWith({
+        image: indexImage,
+        auth: AUTH,
+        cosign: expect.any(Object),
+      });
+    });
+
+    test('falls back to the platform digest when the index has no signatures', async () => {
+      const harness = createMultiArchHarness([INDEX_DIGEST]);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({ image: platformImage }),
+      );
+      const platformSignature = createSignatureResult(platformImage);
+      harness.deps.verifyImageSignature
+        .mockResolvedValueOnce(
+          createSignatureResult(indexImage, { status: 'unverified', signatures: 0 }),
+        )
+        .mockResolvedValueOnce(platformSignature);
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.verifyImageSignature).toHaveBeenNthCalledWith(1, {
+        image: indexImage,
+        auth: AUTH,
+        cosign: expect.any(Object),
+      });
+      expect(harness.deps.verifyImageSignature).toHaveBeenNthCalledWith(2, {
+        image: platformImage,
+        auth: AUTH,
+        cosign: expect.any(Object),
+      });
+      expect(harness.storeContainer.updateContainer.mock.calls[0][0].security.signature).toBe(
+        platformSignature,
+      );
+    });
+
+    test('does not retry the platform digest after an error on the index', async () => {
+      const harness = createMultiArchHarness([INDEX_DIGEST]);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({ image: platformImage }),
+      );
+      harness.deps.verifyImageSignature.mockResolvedValueOnce(
+        createSignatureResult(indexImage, { status: 'error', signatures: 0 }),
+      );
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledTimes(1);
+    });
+
+    test('verifies once when the repo digest is the scanned digest', async () => {
+      const harness = createMultiArchHarness([RUNNING_DIGEST]);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({ image: platformImage }),
+      );
+      harness.deps.verifyImageSignature.mockResolvedValueOnce(
+        createSignatureResult(platformImage, { status: 'unverified', signatures: 0 }),
+      );
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledTimes(1);
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledWith(
+        expect.objectContaining({ image: platformImage }),
+      );
+    });
+
+    test('ignores a repo digest from another repository', async () => {
+      const harness = createMultiArchHarness([`other.io/x/y@${INDEX_DIGEST}`]);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({ image: platformImage }),
+      );
+      harness.deps.verifyImageSignature.mockResolvedValueOnce(createSignatureResult(platformImage));
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledTimes(1);
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledWith(
+        expect.objectContaining({ image: platformImage }),
+      );
+    });
+  });
+
   describe('scanContainer digest sharing', () => {
     function createSharedScanHarness() {
       const harness = createHarness({
