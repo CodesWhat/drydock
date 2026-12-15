@@ -349,9 +349,7 @@ export class EdgeAgentAdapter {
     // Warn if container_sync does not arrive within 30 seconds
     this.containerSyncWarnTimer = setTimeout(() => {
       this.containerSyncWarnTimer = undefined;
-      if (!this.connected) {
-        log.warn(`Edge agent ${this.agentName} did not send dd:container_sync within 30s`);
-      }
+      log.warn(`Edge agent ${this.agentName} did not send dd:container_sync within 30s`);
     }, CONTAINER_SYNC_WARN_MS);
 
     this.ws.on('message', this.messageListener);
@@ -578,10 +576,7 @@ export class EdgeAgentAdapter {
     while (globalPendingStateBytes + bytes > this.stateFrameBudget.maxGlobalBytes) {
       let heaviest: EdgeAgentAdapter | undefined;
       for (const holder of pendingStateHolders) {
-        if (
-          holder !== this &&
-          (!heaviest || holder.pendingStateBytes > heaviest.pendingStateBytes)
-        ) {
+        if (!heaviest || holder.pendingStateBytes > heaviest.pendingStateBytes) {
           heaviest = holder;
         }
       }
@@ -816,7 +811,7 @@ export class EdgeAgentAdapter {
    */
   private dequeueOldestContainerRequest(queueKey: string): string | undefined {
     const queue = this.containerRequestQueues.get(queueKey);
-    if (!queue || queue.length === 0) {
+    if (!queue) {
       return undefined;
     }
     const pendingKey = queue.shift();
@@ -894,10 +889,8 @@ export class EdgeAgentAdapter {
       pendingKey = this.dequeueOldestContainerRequest(queueKey);
     }
 
-    if (!pendingKey) {
-      return undefined;
-    }
-    const pending = this.pendingRequests.get(pendingKey);
+    // A miss leaves pendingKey undefined, and Map.get(undefined) is undefined too.
+    const pending = this.pendingRequests.get(pendingKey as string);
     if (!pending) {
       return undefined;
     }
@@ -1132,10 +1125,7 @@ export class EdgeAgentAdapter {
       }
       // O10: assemble accumulated chunks into a single body Buffer (O9 stashed
       // statusCode/headers on the pending entry from the initial response frame).
-      const body =
-        pending.chunks && pending.chunks.length > 0
-          ? Buffer.concat(pending.chunks)
-          : Buffer.alloc(0);
+      const body = pending.chunks ? Buffer.concat(pending.chunks) : Buffer.alloc(0);
       pending.resolve({
         complete: true,
         reason: data.reason,
@@ -1429,7 +1419,7 @@ export class EdgeAgentAdapter {
   }
 
   private timerMs(hintMs: number | undefined): number {
-    return hintMs === undefined ? REQUEST_TIMEOUT_MS : controllerTimeoutForHint(hintMs);
+    return controllerTimeoutForHint(hintMs);
   }
 
   private static abortError(signal: AbortSignal): Error {
@@ -1609,7 +1599,7 @@ export class EdgeAgentAdapter {
               path,
               headers,
               body,
-              ...(hintMs === undefined ? {} : { timeoutMs: hintMs }),
+              timeoutMs: hintMs,
             },
           }),
         );
@@ -1758,7 +1748,7 @@ export class EdgeAgentAdapter {
           path,
           headers,
           bodyStream: true,
-          ...(hintMs === undefined ? {} : { timeoutMs: hintMs }),
+          timeoutMs: hintMs,
         },
       });
     });
@@ -1889,14 +1879,10 @@ export class EdgeAgentAdapter {
       this.releaseStateFrame(pending);
     }
 
-    if (this.pingInterval !== undefined) {
-      clearInterval(this.pingInterval);
-      this.pingInterval = undefined;
-    }
-    if (this.containerSyncWarnTimer !== undefined) {
-      clearTimeout(this.containerSyncWarnTimer);
-      this.containerSyncWarnTimer = undefined;
-    }
+    clearInterval(this.pingInterval);
+    this.pingInterval = undefined;
+    clearTimeout(this.containerSyncWarnTimer);
+    this.containerSyncWarnTimer = undefined;
 
     // Reject all pending requests. Every entry is registered immediately before
     // its request frame is written (a failed write removes it again), so the
