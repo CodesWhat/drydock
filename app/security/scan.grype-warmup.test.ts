@@ -7,6 +7,7 @@ const mockGetSecurityConfiguration = vi.hoisted(() => vi.fn());
 const mockHasValidCommandPath = vi.hoisted(() => vi.fn());
 const mockLogWarn = vi.hoisted(() => vi.fn());
 const mockLogDebug = vi.hoisted(() => vi.fn());
+const mockLogChild = vi.hoisted(() => vi.fn());
 const execControl = vi.hoisted(() => ({
   impl: null as null | ((...args: unknown[]) => unknown),
 }));
@@ -26,7 +27,10 @@ vi.mock('../configuration/index.js', async () => {
 });
 vi.mock('../log/index.js', () => ({
   default: {
-    child: () => ({ info: vi.fn(), warn: mockLogWarn, error: vi.fn(), debug: mockLogDebug }),
+    child: (bindings: unknown) => {
+      mockLogChild(bindings);
+      return { info: vi.fn(), warn: mockLogWarn, error: vi.fn(), debug: mockLogDebug };
+    },
   },
 }));
 vi.mock('./runtime.js', () => ({
@@ -446,6 +450,76 @@ describe('abort', () => {
     await expect(scan.warmGrypeDatabase(controller.signal)).resolves.toBe('ready');
 
     expect(removeListener).toHaveBeenCalledWith('abort', expect.any(Function));
+  });
+});
+
+describe('warm-up details', () => {
+  test('logs under the grype warm-up component', () => {
+    expect(mockLogChild).toHaveBeenCalledWith({ component: 'security.grype-warmup' });
+  });
+
+  test.each([
+    ['trims a configured command', '  my-grype  ', 'my-grype'],
+    ['uses the configured command', 'my-grype', 'my-grype'],
+    ['falls back to grype for a blank command', '   ', 'grype'],
+  ])('%s', async (_label, configured, expected) => {
+    stubGrype();
+    mockGetSecurityConfiguration.mockReturnValue(
+      configuration({ grype: { ...configuration().grype, command: configured } }),
+    );
+
+    await expect(scan.warmGrypeDatabase()).resolves.toBe('ready');
+
+    expect(dbUpdates()[0].command).toBe(expected);
+  });
+
+  test('names the warm-up in a failed update message', async () => {
+    stubGrype('fail');
+
+    await scan.warmGrypeDatabase();
+
+    expect(mockLogWarn).toHaveBeenCalledWith(
+      expect.stringContaining('Grype database warm-up command failed'),
+    );
+  });
+
+  test('logs a generic message when a worker warm-up fails without a reason', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(configuration({ backend: 'docker' }));
+    mockDockerRuntime.assets.warm.mockRejectedValue(undefined);
+
+    await expect(scan.warmGrypeDatabase()).resolves.toBe('failed');
+
+    expect(mockLogWarn).toHaveBeenCalledWith(
+      expect.stringContaining('(Unknown Grype database warm-up error)'),
+    );
+  });
+
+  test('reports the next warm-up time fifteen minutes after the failure', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-03-01T00:00:00.000Z'));
+      mockGetSecurityConfiguration.mockReturnValue(configuration({ backend: 'docker' }));
+      mockDockerRuntime.assets.warm.mockRejectedValue(new Error('pull failed'));
+
+      await scan.warmGrypeDatabase();
+
+      expect(mockLogWarn).toHaveBeenCalledWith(
+        expect.stringContaining('next warm-up at 2026-03-01T00:15:00.000Z'),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a signal aborted without an Error reason rejects with the default abort message', async () => {
+    stubGrype();
+    const controller = new AbortController();
+    controller.abort('stop');
+
+    await expect(scan.warmGrypeDatabase(controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+      message: 'Security scan aborted',
+    });
   });
 });
 
