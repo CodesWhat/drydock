@@ -97,7 +97,7 @@ export interface BuildDependencyGraphOptions {
  * refuses, so it can't collide with a real agent (including one called
  * "controller", which is addressed as `controller:<name>` like any other).
  */
-export const CONTROLLER_QUALIFIER = LOCAL_AGENT_RESTRICTION_VALUE;
+const CONTROLLER_QUALIFIER = LOCAL_AGENT_RESTRICTION_VALUE;
 
 export interface DependencyRef {
   /** Qualifier as written, or undefined for a plain same-host name. */
