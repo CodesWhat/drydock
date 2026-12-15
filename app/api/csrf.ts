@@ -15,11 +15,7 @@ const CSRF_REVERSE_PROXY_MESSAGE =
   'See https://getdrydock.com/docs/faq#csrf-validation-failed-403-behind-a-reverse-proxy';
 
 function parseOrigin(value: unknown): string | undefined {
-  if (
-    typeof value !== 'string' ||
-    // Stryker disable next-line ConditionalExpression,MethodExpression,StringLiteral: a blank value makes new URL throw, and the catch below returns the same undefined
-    value.trim() === ''
-  ) {
+  if (typeof value !== 'string') {
     return undefined;
   }
 
@@ -71,11 +67,7 @@ function getExpectedOrigin(req: Request): string | undefined {
   const host =
     (trustProxyEnabled ? getFirstForwardedValue(req.get('x-forwarded-host')) : undefined) ??
     req.get('host');
-  if (
-    typeof host !== 'string' ||
-    // Stryker disable next-line ConditionalExpression,MethodExpression,StringLiteral: a blank host makes the origin URL invalid, so parseOrigin returns undefined just the same
-    host.trim() === ''
-  ) {
+  if (typeof host !== 'string') {
     return undefined;
   }
 
@@ -92,8 +84,7 @@ function getRequestOrigin(req: Request): string | undefined {
 }
 
 function isUnsafeMethod(method: unknown): boolean {
-  // Stryker disable next-line StringLiteral: an empty method and any other non-safe string are both unsafe
-  return !SAFE_METHODS.has(String(method || '').toUpperCase());
+  return !SAFE_METHODS.has(String(method).toUpperCase());
 }
 
 function isSessionCookieRequest(req: Request): boolean {
@@ -159,7 +150,7 @@ export function requireSameOriginForMutations(
   const expectedOrigin = getExpectedOrigin(req);
   const requestOrigin = getRequestOrigin(req);
 
-  // Stryker disable next-line LogicalOperator: the third operand on csrf.ts:163 (requestOrigin !== expectedOrigin) already rejects whenever exactly one origin is missing (undefined !== string), and `!expectedOrigin && !requestOrigin` still rejects when both are missing
+  // Stryker disable next-line LogicalOperator: kept as defense in depth. The comparison alone already rejects a missing request origin when one is expected, but a CSRF check must fail closed on a missing origin without relying on `undefined !== string`, so a later edit to the comparison can't let two missing origins match
   if (!expectedOrigin || !requestOrigin || requestOrigin !== expectedOrigin) {
     recordAuthzDenial(req as PrincipalCarrier, { scope: CSRF_DENIAL_SCOPE });
     sendErrorResponse(
