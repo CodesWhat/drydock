@@ -307,19 +307,22 @@ function normalizeSuffixTemplate(suffix: string): string {
 }
 
 /**
+ * #498: pre-compiled RE2 pattern for isPrereleaseSuffix(). Compiled once at
+ * module load because isSuffixCompatible calls it per candidate tag.
+ */
+const PRERELEASE_SUFFIX_PATTERN = RE2JS.compile(
+  '^[-._]?(rc|alpha|beta|pre|preview|dev|next|canary|snapshot)([._-]?[0-9]+)*$',
+);
+
+/**
  * #498: true when `suffix` is a conventional prerelease identifier (rc,
  * alpha, beta, pre, preview, dev, next, canary, snapshot — optionally
  * followed by a numeric qualifier). Lets a prerelease-pinned tag (e.g.
  * "1.5.2-rc.1") see its own bare GA release ("1.5.2") in isSuffixCompatible,
  * without opening the door to unrelated variant suffixes.
- *
- * The RE2 pattern is compiled per call (it only runs for a bare candidate
- * against a suffixed reference) so it is not a module-load constant.
  */
 export function isPrereleaseSuffix(suffix: string): boolean {
-  return RE2JS.compile(
-    '^[-._]?(rc|alpha|beta|pre|preview|dev|next|canary|snapshot)([._-]?[0-9]+)*$',
-  ).matches(suffix.toLowerCase());
+  return PRERELEASE_SUFFIX_PATTERN.matches(suffix.toLowerCase());
 }
 
 /**
