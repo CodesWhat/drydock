@@ -584,7 +584,8 @@ const sharedGrypeDatabaseWarmup = createGrypeDatabaseWarmup({
       await getDefaultScannerRuntime().assets.warm('grype');
       return;
     }
-    const command = `${configuration.grype.command || 'grype'}`.trim() || 'grype';
+    const configuredCommand = `${configuration.grype.command || ''}`.trim();
+    const command = configuredCommand || 'grype';
     if (!hasValidCommandPath(command)) {
       throw new Error(
         `Grype command "${sanitizeLogParam(command)}" is invalid; use a command name or absolute path`,
@@ -619,14 +620,15 @@ function operatorDisabledGrypeUpdates(): boolean {
 }
 
 function rejectOnAbort(signal: AbortSignal): { promise: Promise<never>; dispose: () => void } {
-  let onAbort: () => void = () => undefined;
+  // Assigned synchronously by the Promise executor below.
+  let onAbort!: () => void;
   const promise = new Promise<never>((_resolve, reject) => {
     onAbort = () => reject(getAbortReason(signal, 'Security scan aborted'));
     if (signal.aborted) {
       onAbort();
       return;
     }
-    signal.addEventListener('abort', onAbort, { once: true });
+    signal.addEventListener('abort', onAbort);
   });
   // The race may already have settled by the time an abort rejects this.
   promise.catch(() => undefined);
