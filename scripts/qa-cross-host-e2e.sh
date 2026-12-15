@@ -142,7 +142,8 @@ poll() {
 # the stack's network, through the probe container.
 api() {
 	local method="$1" path="$2" confirm="${3:-}"
-	local cmd="curl -fsS -H \"Authorization: Basic \$QA_AUTH\""
+	# shellcheck disable=SC2016 # $QA_AUTH expands inside the probe container
+	local cmd='curl -fsS -H "Authorization: Basic $QA_AUTH"'
 	if [ "${method}" = "POST" ]; then
 		if [ -n "${confirm}" ]; then
 			cmd="${cmd} -H \"X-DD-Confirm-Action: ${confirm}\""
