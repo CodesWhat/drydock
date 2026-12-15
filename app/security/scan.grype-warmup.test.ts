@@ -6,6 +6,7 @@ import { vi } from 'vitest';
 const mockGetSecurityConfiguration = vi.hoisted(() => vi.fn());
 const mockHasValidCommandPath = vi.hoisted(() => vi.fn());
 const mockLogWarn = vi.hoisted(() => vi.fn());
+const mockLogDebug = vi.hoisted(() => vi.fn());
 const execControl = vi.hoisted(() => ({
   impl: null as null | ((...args: unknown[]) => unknown),
 }));
@@ -25,7 +26,7 @@ vi.mock('../configuration/index.js', async () => {
 });
 vi.mock('../log/index.js', () => ({
   default: {
-    child: () => ({ info: vi.fn(), warn: mockLogWarn, error: vi.fn(), debug: vi.fn() }),
+    child: () => ({ info: vi.fn(), warn: mockLogWarn, error: vi.fn(), debug: mockLogDebug }),
   },
 }));
 vi.mock('./runtime.js', () => ({
@@ -304,5 +305,158 @@ describe('worker mode', () => {
     expect(mockDockerRuntime.assets.warm).toHaveBeenCalledTimes(1);
     expect(mockDockerRuntime.run).toHaveBeenCalledTimes(images.length);
     expect(mockLogWarn).toHaveBeenCalledWith(expect.stringContaining('worker image pull failed'));
+  });
+});
+
+describe('operator opt-out', () => {
+  test.each(['false', '0', 'FALSE', ' false '])(
+    'skips the warm-up in command mode when GRYPE_DB_AUTO_UPDATE is %j',
+    async (value) => {
+      vi.stubEnv('GRYPE_DB_AUTO_UPDATE', value);
+      stubGrype();
+
+      const results = await Promise.all(
+        images.map((image) => scan.scanImageForVulnerabilities({ image })),
+      );
+
+      expect(results.map((result) => result.status)).toEqual([
+        'passed',
+        'passed',
+        'passed',
+        'passed',
+      ]);
+      expect(dbUpdates()).toHaveLength(0);
+      expect(imageScans()).toHaveLength(images.length);
+      for (const call of imageScans()) {
+        expect(call.env.GRYPE_DB_AUTO_UPDATE).toBe('false');
+      }
+    },
+  );
+
+  test('skips the warm-up in worker mode and logs the opt-out once at debug level', async () => {
+    vi.stubEnv('GRYPE_DB_AUTO_UPDATE', 'false');
+    mockGetSecurityConfiguration.mockReturnValue(configuration({ backend: 'docker' }));
+
+    await Promise.all(images.map((image) => scan.scanImageForVulnerabilities({ image })));
+
+    expect(mockDockerRuntime.assets.warm).not.toHaveBeenCalled();
+    expect(mockDockerRuntime.run).toHaveBeenCalledTimes(images.length);
+    expect(mockLogDebug).toHaveBeenCalledTimes(1);
+    expect(mockLogDebug).toHaveBeenCalledWith(expect.stringContaining('GRYPE_DB_AUTO_UPDATE'));
+  });
+
+  test('warm-up returns skipped', async () => {
+    vi.stubEnv('GRYPE_DB_AUTO_UPDATE', '0');
+
+    await expect(scan.warmGrypeDatabase()).resolves.toBe('skipped');
+  });
+
+  test.each(['true', '1', ''])('still warms when GRYPE_DB_AUTO_UPDATE is %j', async (value) => {
+    vi.stubEnv('GRYPE_DB_AUTO_UPDATE', value);
+    stubGrype();
+
+    await scan.scanImageForVulnerabilities({ image: 'img:1' });
+
+    expect(dbUpdates()).toHaveLength(1);
+  });
+});
+
+describe('operator config file', () => {
+  test('carries the config file arguments into the command-mode update', async () => {
+    stubGrype();
+    mockGetSecurityConfiguration.mockReturnValue(
+      configuration({
+        grype: {
+          ...configuration().grype,
+          extraArgs: ['--quiet', '-c', '/etc/grype.yaml', '--platform', 'linux/arm64'],
+        },
+      }),
+    );
+
+    await scan.scanImageForVulnerabilities({ image: 'img:1' });
+
+    expect(dbUpdates()[0].args).toEqual(['db', 'update', '-c', '/etc/grype.yaml']);
+  });
+});
+
+describe('abort', () => {
+  test('a scan whose signal is already aborted rejects without starting an update', async () => {
+    stubGrype();
+    const controller = new AbortController();
+    controller.abort(new Error('cancelled'));
+
+    await expect(
+      scan.scanImageForVulnerabilities({ image: 'img:1', signal: controller.signal }),
+    ).rejects.toThrow('cancelled');
+
+    expect(imageScans()).toHaveLength(0);
+  });
+
+  test('aborting while waiting on the update returns at once and the update keeps running', async () => {
+    let finishUpdate!: () => void;
+    execControl.impl = (command, args, options, callback) => {
+      const typedArgs = args as string[];
+      calls.push({
+        command: command as string,
+        args: typedArgs,
+        env: (options as { env: NodeJS.ProcessEnv }).env,
+      });
+      const done = callback as (error: Error | null, stdout: string, stderr: string) => void;
+      if (typedArgs[0] === 'db') {
+        finishUpdate = () => done(null, '', '');
+      } else {
+        setImmediate(() => done(null, EMPTY_GRYPE_REPORT, ''));
+      }
+      return { exitCode: 0 };
+    };
+    const controller = new AbortController();
+
+    const cancelled = scan.scanImageForVulnerabilities({
+      image: 'img:1',
+      signal: controller.signal,
+    });
+    const other = scan.scanImageForVulnerabilities({ image: 'img:2' });
+    await vi.waitFor(() => expect(dbUpdates()).toHaveLength(1));
+    controller.abort(new Error('cancelled'));
+
+    await expect(cancelled).rejects.toThrow('cancelled');
+    expect(imageScans()).toHaveLength(0);
+
+    finishUpdate();
+    await expect(other).resolves.toMatchObject({ status: 'passed' });
+    expect(dbUpdates()).toHaveLength(1);
+    expect(imageScans()).toHaveLength(1);
+  });
+
+  test('the warm-up rejects at once for a signal that is already aborted', async () => {
+    stubGrype();
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(scan.warmGrypeDatabase(controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+  });
+
+  test('a signal that never aborts leaves the shared result untouched and removes its listener', async () => {
+    stubGrype();
+    const controller = new AbortController();
+    const removeListener = vi.spyOn(controller.signal, 'removeEventListener');
+
+    await expect(scan.warmGrypeDatabase(controller.signal)).resolves.toBe('ready');
+
+    expect(removeListener).toHaveBeenCalledWith('abort', expect.any(Function));
+  });
+});
+
+describe('failure wording', () => {
+  test('says scans use the database on disk and when the next warm-up is', async () => {
+    stubGrype('fail');
+
+    await scan.warmGrypeDatabase();
+
+    const message = mockLogWarn.mock.calls.map(([line]) => String(line)).join('\n');
+    expect(message).toContain('scans use the database already on disk');
+    expect(message).toMatch(/they fail until the next warm-up at \d{4}-\d{2}-\d{2}T/);
   });
 });

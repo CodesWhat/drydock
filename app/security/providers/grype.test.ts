@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { buildGrypeInvocation, parseGrypeOutput } from './grype.js';
+import { buildGrypeInvocation, buildGrypeWarmupArgs, parseGrypeOutput } from './grype.js';
 
 const MIB = 1024 * 1024;
 
@@ -306,5 +306,36 @@ describe('buildGrypeInvocation', () => {
         { command: 'grype', timeout: 60_000, extraArgs: extraArgs as string[] },
       ),
     ).toThrow('Grype extra arguments');
+  });
+});
+
+describe('buildGrypeWarmupArgs', () => {
+  test.each([
+    [[], ['db', 'update']],
+    [undefined, ['db', 'update']],
+    [
+      ['--quiet', '--platform', 'linux/arm64'],
+      ['db', 'update'],
+    ],
+    [
+      ['-c', '/etc/grype.yaml'],
+      ['db', 'update', '-c', '/etc/grype.yaml'],
+    ],
+    [
+      ['--config', '/etc/grype.yaml'],
+      ['db', 'update', '--config', '/etc/grype.yaml'],
+    ],
+    [['--config=/etc/grype.yaml'], ['db', 'update', '--config=/etc/grype.yaml']],
+    [
+      ['--quiet', '-c', '/a.yaml', '--config=/b.yaml'],
+      ['db', 'update', '-c', '/a.yaml', '--config=/b.yaml'],
+    ],
+    [['-c'], ['db', 'update']],
+  ])('carries only the config file arguments from %j', (extraArgs, expected) => {
+    expect(buildGrypeWarmupArgs(extraArgs)).toEqual(expected);
+  });
+
+  test('rejects extra arguments that fail validation', () => {
+    expect(() => buildGrypeWarmupArgs(['--output', 'table'])).toThrow('Grype extra arguments');
   });
 });
