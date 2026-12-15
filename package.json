@@ -4,6 +4,7 @@
     "prepare": "lefthook install",
     "api:client:check": "node scripts/api-client-check.mjs",
     "release:precheck": "node scripts/release-precut-check.mjs",
+    "qa:cross-host": "bash scripts/qa-cross-host-e2e.sh",
     "test:workflows": "vitest run .github/tests --config .github/tests/vitest.config.mjs --maxWorkers=1 --fileParallelism=false"
   },
   "engines": {
