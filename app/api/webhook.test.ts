@@ -94,6 +94,7 @@ vi.mock('../configuration/index.js', () => ({
   getWebhookConfiguration: mockGetWebhookConfiguration,
   getServerConfiguration: mockGetServerConfiguration,
   getVersion: vi.fn(() => 'test-version'),
+  getCrossHostOrderingEnabled: vi.fn(() => false),
 }));
 
 vi.mock('../store/container.js', () => ({
