@@ -699,6 +699,7 @@
       "scanTriggered": "已觸發掃描：{name}",
       "scanFailedTitle": "掃描失敗：{name}",
       "scanFailedDetail": "{name} 的掃描失敗",
+      "scanBusy": "另一個掃描或 SBOM 產生作業仍在執行。請稍後再試。",
       "actionFailedDetail": "{name} 的操作失敗",
       "updateFailedTitle": "更新失敗：{name}",
       "deleted": "已刪除：{name}",

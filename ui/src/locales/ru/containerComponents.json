@@ -699,6 +699,7 @@
       "scanTriggered": "Сканирование запущено: {name}",
       "scanFailedTitle": "Ошибка сканирования: {name}",
       "scanFailedDetail": "Не удалось выполнить сканирование для {name}",
+      "scanBusy": "Другое сканирование или генерация SBOM ещё выполняется. Повторите попытку через некоторое время.",
       "actionFailedDetail": "Не удалось выполнить действие для {name}",
       "updateFailedTitle": "Ошибка обновления: {name}",
       "deleted": "Удалено: {name}",

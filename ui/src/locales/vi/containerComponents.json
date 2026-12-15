@@ -699,6 +699,7 @@
       "scanTriggered": "Đã kích hoạt quét: {name}",
       "scanFailedTitle": "Quét thất bại: {name}",
       "scanFailedDetail": "Quét thất bại cho {name}",
+      "scanBusy": "Một lần quét khác hoặc việc tạo SBOM vẫn đang chạy. Hãy thử lại sau giây lát.",
       "actionFailedDetail": "Thao tác thất bại cho {name}",
       "updateFailedTitle": "Cập nhật thất bại: {name}",
       "deleted": "Đã xóa: {name}",

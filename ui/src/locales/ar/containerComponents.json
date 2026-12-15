@@ -699,6 +699,7 @@
       "scanTriggered": "تم بدء الفحص: {name}",
       "scanFailedTitle": "فشل الفحص: {name}",
       "scanFailedDetail": "فشل الفحص لـ {name}",
+      "scanBusy": "ما زال فحص آخر أو إنشاء SBOM قيد التنفيذ. حاول مرة أخرى بعد قليل.",
       "actionFailedDetail": "فشل الإجراء لـ {name}",
       "updateFailedTitle": "فشل التحديث: {name}",
       "deleted": "تم الحذف: {name}",
