@@ -47,6 +47,7 @@ interface SelfUpdateAckProtocol {
   sweepStalePendingSelfUpdateAcks(options: SelfUpdateAckSweepOptions): void;
 }
 
+// Stryker disable next-line StringLiteral: the dummy only equalises timing for an unknown client, and `hashMatches && activeClient` in findActiveClientByTokenConstantTime rejects it whatever its value is.
 const DUMMY_CLIENT_TOKEN_HASH = hashToken('drydock-sse-dummy-client-token');
 
 interface SelfUpdateAckProtocolContext {
@@ -64,6 +65,7 @@ interface ParsedAckRequest {
 }
 
 function parseAckTimeoutMs(value: unknown, defaultAckTimeoutMs: number): number {
+  // Stryker disable next-line StringLiteral: any non-numeric stand-in for a missing value parses to NaN, the same as the empty string.
   const parsed = Number.parseInt(String(value ?? ''), 10);
   if (!Number.isFinite(parsed) || parsed <= 0) {
     return defaultAckTimeoutMs;
@@ -105,6 +107,7 @@ function finalizePendingAck(context: SelfUpdateAckProtocolContext, operationId: 
     return;
   }
   pending.resolved = true;
+  // Stryker disable next-line ConditionalExpression: clearTimeout(undefined) is a no-op, so clearing unconditionally changes nothing.
   if (pending.timeoutHandle) {
     globalThis.clearTimeout(pending.timeoutHandle);
     pending.timeoutHandle = undefined;
@@ -182,8 +185,11 @@ async function broadcastSelfUpdate(
   if (!operationId) {
     return;
   }
+  // Stryker disable next-line OptionalChaining: payload is non-nullish here, the `!operationId` return above already handled a null or undefined payload.
   const requiresAck = payload?.requiresAck === true;
+  // Stryker disable next-line OptionalChaining: same guard, payload is non-nullish after the `!operationId` return above.
   const ackTimeoutMs = parseAckTimeoutMs(payload?.ackTimeoutMs, context.defaultAckTimeoutMs);
+  // Stryker disable next-line OptionalChaining: same guard, payload is non-nullish after the `!operationId` return above.
   const startedAt = payload?.startedAt || new Date().toISOString();
   const eventPayload = {
     opId: operationId,
