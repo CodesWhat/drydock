@@ -542,12 +542,14 @@ function sortMappingsByDependencyOrder(
   for (const wave of waves) {
     for (const id of wave) {
       const mapping = mappingById.get(id);
+      // Stryker disable ConditionalExpression,BlockStatement: equivalent, unreachable defensive guard (see the note below)
       /* v8 ignore next 3 -- defensive only: every wave id originates from
          graphContainers built from this same mappings array, so mappingById
          (keyed the same way) always has a match. */
       if (!mapping) {
         continue;
       }
+      // Stryker restore ConditionalExpression,BlockStatement
       ordered.push(mapping);
     }
   }
@@ -608,6 +610,7 @@ function resolveComposeInterpolation(
   value: unknown,
   environment: Record<string, string> = {},
 ): unknown {
+  // Stryker disable next-line StringLiteral: equivalent, the replace below leaves a string without a ${ expression unchanged
   if (typeof value !== 'string' || !value.includes('${')) {
     return value;
   }
@@ -621,6 +624,7 @@ function resolveComposeInterpolation(
       fallback: string | undefined,
     ) => {
       // An escaped `$$` is a literal dollar: leave it, and whatever follows it, alone.
+      // Stryker disable next-line ConditionalExpression,BlockStatement: equivalent, with no variable name the lookups below fall through to returning expression anyway
       if (variableName === undefined) {
         return expression;
       }
@@ -673,6 +677,7 @@ function composeImageRepositoryMatchesRuntime(
   composeImage: unknown,
   runtimeImage: unknown,
 ): boolean {
+  // Stryker disable next-line StringLiteral: equivalent, without a ${ the repository part below resolves to the same repository key as the early return
   if (typeof composeImage !== 'string' || !composeImage.includes('${')) {
     return getImageRepositoryKey(runtimeImage) === getImageRepositoryKey(composeImage);
   }
@@ -712,12 +717,15 @@ function parseDoubleQuotedComposeEnvironmentValue(value: string): string | undef
 }
 
 function findComposeQuotedValueEnd(value: string, quote: string): number {
+  // Stryker disable next-line EqualityOperator: equivalent, value[value.length] is undefined and never equals the quote
   for (let index = 0; index < value.length; index++) {
     if (value[index] !== quote) {
       continue;
     }
     let backslashCount = 0;
+    // Stryker disable next-line ConditionalExpression: equivalent, value[-1] is undefined and never equals a backslash, so the walk stops at the start anyway
     for (let preceding = index - 1; preceding >= 0 && value[preceding] === '\\'; preceding--) {
+      // Stryker disable next-line UpdateOperator: equivalent, only the parity of backslashCount is read and a negative odd count is still odd
       backslashCount++;
     }
     if (backslashCount % 2 === 0) {
@@ -744,6 +752,7 @@ function parseComposeEnvironmentFile(contents: string): Record<string, string> {
     if (value.startsWith("'")) {
       let quotedValue = value.slice(1);
       let closingIndex = findComposeQuotedValueEnd(quotedValue, "'");
+      // Stryker disable next-line EqualityOperator,ArithmeticOperator: equivalent, running past the last line only appends an "undefined" line, which holds no closing quote, so the key is invalid either way
       while (closingIndex < 0 && lineIndex + 1 < lines.length) {
         lineIndex++;
         quotedValue += `\n${lines[lineIndex]}`;
@@ -763,6 +772,7 @@ function parseComposeEnvironmentFile(contents: string): Record<string, string> {
     if (value.startsWith('"')) {
       let quotedValue = value.slice(1);
       let closingIndex = findComposeQuotedValueEnd(quotedValue, '"');
+      // Stryker disable next-line EqualityOperator,ArithmeticOperator: equivalent, running past the last line only appends an "undefined" line, which holds no closing quote, so the key is invalid either way
       while (closingIndex < 0 && lineIndex + 1 < lines.length) {
         lineIndex++;
         quotedValue += `\n${lines[lineIndex]}`;
@@ -793,6 +803,7 @@ function parseComposeEnvironmentFile(contents: string): Record<string, string> {
       continue;
     }
     const commentIndex = value.search(/\s#/);
+    // Stryker disable next-line EqualityOperator: equivalent, value was trimStart()ed so a comment can never start at index 0
     const unquotedValue = (commentIndex < 0 ? value : value.slice(0, commentIndex))
       .trimEnd()
       .replace(/\\\$/g, COMPOSE_ESCAPED_DOLLAR);
@@ -832,6 +843,7 @@ function getServiceKey(compose, container, currentImage) {
     const normalizedServiceImage = normalizeImplicitLatest(resolvedServiceImage);
 
     // Match priority (most strict to most lenient):
+    // Stryker disable ConditionalExpression,BlockStatement: equivalent, the exact tiers only short-circuit what the substring tiers below would also accept, and the result is a plain boolean
     // 1) Exact `service.image` match.
     if (serviceImage === imageToMatch) {
       return true;
@@ -843,7 +855,9 @@ function getServiceKey(compose, container, currentImage) {
     if (normalizedServiceImage === imageToMatch) {
       return true;
     }
+    // Stryker restore ConditionalExpression,BlockStatement
     // 3) Substring match against raw `service.image`.
+    // Stryker disable next-line ConditionalExpression,BlockStatement: equivalent, a substring that lies outside a ${} expression survives interpolation, so the normalized check below accepts it too
     if (serviceImage.includes(imageToMatch)) {
       return true;
     }
@@ -877,6 +891,7 @@ function hasExplicitRegistryHost(imageReference: string): boolean {
   }
   const referenceWithoutDigest = imageReference.split('@')[0];
   const firstSlashIndex = referenceWithoutDigest.indexOf('/');
+  // Stryker disable next-line EqualityOperator: equivalent, a leading slash gives an empty first segment, which fails every host check below and returns false too
   if (firstSlashIndex < 0) {
     return false;
   }
@@ -952,6 +967,7 @@ function getErrorCode(error: unknown): string | undefined {
  */
 function isPathWithinAllowedRoot(candidate: string, root: string): boolean {
   const relative = path.relative(root, candidate);
+  // Stryker disable next-line ConditionalExpression,StringLiteral,BlockStatement: equivalent, an empty relative path falls through every check below to the same true
   if (relative === '') {
     return true;
   }
@@ -1496,6 +1512,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     if (!composeProjectFilesLabel) {
       return [];
     }
+    // Stryker disable next-line OptionalChaining: equivalent, the config files label read above proved labels is defined
     const composeWorkingDirectoryRaw = labels?.[COMPOSE_PROJECT_WORKING_DIR_LABEL];
     let composeWorkingDirectory: string | null = null;
     if (composeWorkingDirectoryRaw) {
@@ -1600,6 +1617,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   getComposeFilesForContainer(container: ComposeContainerReference): string[] {
     const context = this.createComposeLabelResolutionContext(null, { logRejections: false });
     const composeFiles = this.getConfiguredComposeFilesForContainer(container, { context });
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent, with no rejected paths the spread below is the same empty array composeFiles already is
     if (composeFiles.length === 0 && context.rejectedLabelPaths.length > 0) {
       return [...context.rejectedLabelPaths];
     }
@@ -1739,6 +1757,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       return null;
     }
     const normalizedValue = value.trim();
+    // Stryker disable next-line ConditionalExpression,BlockStatement: equivalent, an empty value matches neither hex pattern below and ends in the same null
     if (!normalizedValue) {
       return null;
     }
@@ -1773,6 +1792,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const followedTag = container?.image?.tag?.value;
     if (
       container?.result?.channelMaturity?.lag === true &&
+      // Stryker disable next-line OptionalChaining: equivalent, the lag check above already proved container is defined
       container?.updateKind?.kind === 'digest' &&
       followedTag
     ) {
@@ -1786,6 +1806,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     if (this.configuration.digestPinning === true) {
       const digestPinningCandidate =
         container?.result?.digest ||
+        // Stryker disable next-line OptionalChaining: equivalent, a digest kind proves container and updateKind are defined
         (container?.updateKind?.kind === 'digest' ? container?.updateKind?.remoteValue : undefined);
       const digestToPin = this.normalizeDigestPinningValue(digestPinningCandidate);
       if (digestToPin) {
@@ -1873,6 +1894,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       composeFileChain.join(', '),
       mappings.map((mapping) => ({
         ...mapping,
+        // Stryker disable OptionalChaining: equivalent, getComposeFileChainAsObject always returns an object with a services map
         current: isPlainObject(compose?.services?.[mapping.service])
           ? (compose.services[mapping.service] as { image?: unknown }).image
           : undefined,
@@ -1882,12 +1904,14 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
             : undefined,
           resolvedComposeImages.get(mapping.service),
         ),
+        // Stryker restore OptionalChaining
       })),
     );
   }
 
   reconcileComposeMappings(composeFileChainSummary, versionMappings) {
     this.assertComposeRepositoryContinuity(composeFileChainSummary, versionMappings);
+    // Stryker disable next-line StringLiteral: equivalent, only 'off' and 'block' are checked below, so an empty mode behaves exactly like 'warn'
     const reconciliationMode = this.configuration.reconciliationMode || 'warn';
     if (reconciliationMode === 'off') {
       return;
@@ -2224,12 +2248,14 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     // guards left the side effects behind on a refresh that then aborted
     // (DR-75). performContainerUpdate hands that path a post-pull hook with the
     // gate suppressed, so the deferred steps still have something to run them.
+    // Stryker disable OptionalChaining: equivalent, the first operand already short-circuits an undefined runtimeContext
     if (
       runtimeContext?.dockerApi &&
       runtimeContext?.registry &&
       runtimeContext?.auth !== undefined &&
       runtimeContext?.newImage
     ) {
+      // Stryker restore OptionalChaining
       return {
         dockerApi: runtimeContext.dockerApi,
         registry: runtimeContext.registry,
@@ -2322,6 +2348,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       runtimeContext.registry = context.registry;
     }
 
+    // Stryker disable next-line ConditionalExpression: equivalent, Object.assign ignores an undefined source
     if (composeCtx.runtimeContext) {
       Object.assign(runtimeContext, composeCtx.runtimeContext);
     }
@@ -2509,11 +2536,13 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       return false;
     }
 
+    // Stryker disable OptionalChaining: equivalent, an undefined context throws the same TypeError at context.dockerApi either way
     const currentContainer =
       context?.currentContainer ?? (await this.getCurrentContainer(context.dockerApi, container));
     const currentContainerSpec =
       context?.currentContainerSpec ??
       (await this.inspectContainer(currentContainer, logContainer));
+    // Stryker restore OptionalChaining
 
     const selfUpdateContext = {
       ...context,
@@ -2568,6 +2597,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     }
 
     throw new Error(
+      // Stryker disable next-line OptionalChaining: equivalent, an undefined container already returned at the updateAvailable check above
       `No compose updates were applied for container ${container?.name || 'unknown'}`,
     );
   }
@@ -2726,6 +2756,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     }
     for (const localBuild of localBuilds) {
       this.log.warn(
+        // Stryker disable next-line OptionalChaining: equivalent, localBuilds only holds containers isLocalBuildContainer already dereferenced
         `Skipping container ${localBuild?.name} in the compose update batch: ${LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE}`,
       );
     }
@@ -2866,6 +2897,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const mappingsByService = new Map<string, ComposeRuntimeUpdateMapping[]>();
     for (const mapping of mappingsNeedingRuntimeUpdate) {
       const serviceMappings = mappingsByService.get(mapping.service);
+      // Stryker disable next-line BlockStatement: equivalent, only serviceMappings[0] is read below, so the replicas pushed here never matter
       if (serviceMappings) {
         serviceMappings.push(mapping);
       } else {
@@ -3111,6 +3143,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
           status: 'skipped-dependency',
           phase: 'skipped-dependency',
           skippedDependencyReason: 'upstream-failed',
+          // Stryker disable next-line OptionalChaining: equivalent, this branch only runs when isBlocking is false, which needs a defined blockingContext
           blockingContainerId: blockingContext?.containerId,
           blockingOperationId,
         });
@@ -3165,6 +3198,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     }
   }
 
+  // Stryker disable next-line ArrayDeclaration: equivalent, normalizeComposeFileChain falls back to [composeFile] for an empty chain
   async loadComposeProcessingContext(composeFile, composeFiles = [composeFile]) {
     const composeFileChain = this.normalizeComposeFileChain(composeFile, composeFiles);
     const composeFileChainSummary = composeFileChain.join(', ');
@@ -3407,6 +3441,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
                 )
               : mutationSnapshot.originalText;
           await this.writeComposeFile(filePath, restoreText);
+          // Stryker disable next-line BooleanLiteral: equivalent, restoreComposeFileMutations ignores the lock callback's result
           return true;
         });
       } catch (restoreError: unknown) {
@@ -3640,8 +3675,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         runtimeUpdateRecorded = true;
         completedRuntimeUpdates.push({
           service,
+          // Stryker disable OptionalChaining: equivalent, container is a mapping's container and always defined here
           /* v8 ignore next -- runtime update payloads usually include the container name. */
           ...(typeof container?.name === 'string' ? { containerName: container.name } : {}),
+          // Stryker restore OptionalChaining
         });
       };
       composeContext.onRuntimeUpdateApplied = recordRuntimeUpdate;
@@ -3786,6 +3823,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   async processComposeFile(
     composeFile,
     containers,
+    // Stryker disable next-line ArrayDeclaration: equivalent, normalizeComposeFileChain falls back to [composeFile] for an empty chain
     composeFiles = [composeFile],
     runtimeContext?: unknown,
   ): Promise<boolean> {
@@ -3821,6 +3859,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
             ({ current }) => getComposeImageInterpolationVariables(current).length > 0,
           );
     const withoutEnvTagMappings = (mappings: typeof runtimeCandidates) =>
+      // Stryker disable next-line ConditionalExpression: equivalent, filtering against an empty list returns the same mappings
       envTagMappings.length === 0
         ? mappings
         : mappings.filter((mapping) => !envTagMappings.includes(mapping));
@@ -3883,7 +3922,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         }
         const infrastructureUpdate = this.isInfrastructureUpdate(container);
         return {
-          selfUpdate: classification === 'current',
           bypassGlobalCap: classification === 'current' || infrastructureUpdate,
           exclusive: classification === 'current' || infrastructureUpdate,
         };
@@ -3956,6 +3994,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const compose = await this.getComposeFileChainAsObject(composeFiles, composeByFile);
     const resolvedComposeImages = await this.getComposeResolvedImages(composeFiles, compose);
     const service = getServiceKey(compose, container, currentImage);
+    // Stryker disable next-line OptionalChaining: equivalent, getComposeFileChainAsObject always returns an object with a services map
     if (!service || !compose?.services?.[service]) {
       const composeFileSummary = composeFiles.join(', ');
       throw new Error(
@@ -3967,6 +4006,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     // every update path keeps refusing it.
     if (options.allowInterpolatedImage !== true) {
       this.assertComposeImageNotInterpolated(composeFiles.join(', '), [
+        // Stryker disable next-line OptionalChaining: equivalent, the guard above proved compose.services[service] exists
         { service, current: (compose as ComposeFileWithServices).services?.[service]?.image },
       ]);
     }
@@ -3975,8 +4015,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         container,
         service,
         runtimeImage: currentImage,
+        // Stryker disable next-line OptionalChaining: equivalent, the guard above proved compose.services[service] exists
         current: (compose as ComposeFileWithServices).services?.[service]?.image,
         currentResolved: resolveComposeImageForContinuity(
+          // Stryker disable next-line OptionalChaining: equivalent, the guard above proved compose.services[service] exists
           (compose as ComposeFileWithServices).services?.[service]?.image,
           resolvedComposeImages.get(service),
         ),
@@ -4067,6 +4109,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       const logContainer = this.log.child({ container: container.name });
       const newTag = extractImageTag(update);
       const digestRefusal = refuseDigestOnlyEnvTagUpdate({
+        // Stryker disable next-line OptionalChaining: equivalent, a mapping with no updateKind never reaches staging because getNewImageFullName dereferences it first
         updateKind: container.updateKind?.kind,
         runningTag: container.image.tag.value,
         newTag,
@@ -4278,6 +4321,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       { allowInterpolatedImage: envFileConfigured },
     );
 
+    // Stryker disable next-line OptionalChaining: equivalent, resolveComposeServiceContext only returns a service that exists in compose.services
     const serviceImage = (compose as ComposeFileWithServices)?.services?.[service]?.image;
     if (envFileConfigured && getComposeImageInterpolationVariables(serviceImage).length > 0) {
       // Read-only: describes the env-file change the update would stage.
@@ -4305,6 +4349,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
 
     const mapping = this.mapCurrentVersionToUpdateVersion(compose, container);
     const currentServiceImage =
+      // Stryker disable next-line OptionalChaining: equivalent, resolveComposeServiceContext only returns a service that exists in compose.services
       mapping?.current || (compose as ComposeFileWithServices)?.services?.[service]?.image;
     const targetServiceImage = mapping
       ? this.getComposeMutationImageReference(container, mapping.update, currentServiceImage)
@@ -4443,6 +4488,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     return map[architecture.toLowerCase()];
   }
 
+  // Stryker disable ConditionalExpression,BlockStatement,OptionalChaining: equivalent, a missing info function, an undefined info result and a rejected call all end in the TypeError or rejection caught below and return undefined
   private static async getDockerDaemonArchitecture(
     dockerApi: DockerApiLike,
   ): Promise<string | undefined> {
@@ -4461,6 +4507,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     }
   }
 
+  // Stryker restore ConditionalExpression,BlockStatement,OptionalChaining
   private static attachComposeRollbackOutcome(
     error: unknown,
     rollbackOutcome: ComposeRollbackOutcome,
@@ -4629,6 +4676,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       return resolveExplicitComposeMacAddresses({
         composeDocuments,
         service,
+        // Stryker disable next-line OptionalChaining: equivalent, the runtime network names above already came from a defined currentContainerSpec
         project: currentContainerSpec?.Config?.Labels?.[COMPOSE_PROJECT_LABEL],
         runtimeNetworkNames,
         primaryNetworkName: this.runtimeConfigManager.getPrimaryNetworkName(
@@ -4966,6 +5014,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     // shared to protect (DR-67).
     const preflightedServiceIdentity =
       runtimeContext.pulledImageId !== undefined ||
+      // Stryker disable next-line ConditionalExpression: equivalent, the flag only matters when an expected image ID exists, and that is runtimeContext.pulledImageId, already covered by the first operand
       runtimeContext.imageIdentity !== undefined ||
       typeof runtimeContext.onPulledImageIdResolved === 'function';
     // Nothing to re-resolve once the preflight has an answer for the service.
@@ -5065,6 +5114,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
 
     // Capture the original container spec for rollback before we do anything
     // destructive. The Config.Image field holds the old image reference.
+    // Stryker disable next-line OptionalChaining: equivalent, currentContainerSpec was inspected and dereferenced (State.Running) earlier in this refresh
     const originalImage: string = currentContainerSpec?.Config?.Image ?? newImage;
     const rollbackSpec = {
       ...currentContainerSpec,
@@ -5326,6 +5376,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       return undefined;
     }
     const serviceToUpdate = compose.services[serviceKeyToUpdate];
+    // Stryker disable next-line OptionalChaining: equivalent, getServiceKey only returns a key whose service definition is a non-null object
     if (!serviceToUpdate?.image) {
       this.log.warn(
         `Could not update service ${serviceKeyToUpdate} for container ${container.name} because image is missing`,

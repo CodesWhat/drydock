@@ -430,6 +430,7 @@ export function getDefaultDigestWatch(): boolean | undefined {
 }
 
 function autohealDurationSchema(label: string, defaultMs: number) {
+  // Stryker disable next-line MethodExpression: equivalent, parseAutohealDuration trims its input itself
   return joi
     .string()
     .trim()
@@ -1255,6 +1256,7 @@ function parseSecuritySbomFormatList(rawValue: string): SecuritySbomFormat[] {
       onInvalidValues: ({ invalidValues, parsedValues, defaultValues }) => {
         const warningBase = `Invalid DD_SECURITY_SBOM_FORMATS values: ${invalidValues.join(', ')}. Allowed values: ${SECURITY_SBOM_FORMAT_VALUES.join(', ')}.`;
         if (parsedValues.length === 0) {
+          // Stryker disable next-line StringLiteral: equivalent, the SBOM default list has one entry so the join separator never shows
           logWarn(`${warningBase} Falling back to defaults: ${defaultValues.join(', ')}.`);
         } else {
           logWarn(`${warningBase} Invalid values were ignored.`);
@@ -1273,9 +1275,11 @@ function parseSecurityExtraArgs(rawValue: string | undefined, envName: string): 
     if (
       !Array.isArray(parsed) ||
       parsed.some(
+        // Stryker disable next-line ConditionalExpression: equivalent, a non-string entry has no trim() so the TypeError lands in the same catch
         (value) => typeof value !== 'string' || value.trim() === '' || value.includes('\0'),
       )
     ) {
+      // Stryker disable next-line StringLiteral: equivalent, the catch below discards this message
       throw new Error('invalid');
     }
     return parsed.map((value) => value.trim());
