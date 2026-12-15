@@ -32,8 +32,7 @@ export function extractGroups(claim: unknown): string[] {
     return claim.filter((entry): entry is string => typeof entry === 'string');
   }
   if (typeof claim === 'string') {
-    // Stryker disable next-line Regex: splitting on a single separator and dropping the empty pieces gives the same list as splitting on a run of them
-    return claim.split(/[\s,]+/).filter((entry) => entry !== '');
+    return claim.split(/[\s,]/).filter((entry) => entry !== '');
   }
   return [];
 }
@@ -85,9 +84,11 @@ export function enforceOidcAccessPolicy(
     }
     const at = email.lastIndexOf('@');
     // An address with nothing before the @ names no mailbox, so no entry admits it.
-    // Stryker disable next-line ConditionalExpression,EqualityOperator,StringLiteral: the next statement throws first whenever at <= 0, so the domain is only read when at > 0
-    const domain = at > 0 ? email.slice(at + 1) : '';
-    if (at <= 0 || (!emails.includes(email) && !(domain !== '' && domains.includes(domain)))) {
+    if (at <= 0) {
+      throw new OidcAccessDeniedError('email is not on the allowlist');
+    }
+    const domain = email.slice(at + 1);
+    if (!emails.includes(email) && !(domain !== '' && domains.includes(domain))) {
       throw new OidcAccessDeniedError('email is not on the allowlist');
     }
   }
