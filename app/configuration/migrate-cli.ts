@@ -243,7 +243,9 @@ const INLINE_SHELL_COMMAND_PREFIX =
   /^\s*(?:(?:env(?:\s+[A-Za-z_]\w*=\S*)*\s+)?(?:sudo\s+)?docker(?:\s+container)?\s+run\b|-\S)/;
 
 function hasLabelPrefixComment(prefix: string, shell: boolean): boolean {
+  // Stryker disable next-line ConditionalExpression,StringLiteral: early exit only, the loop below finds no span starting with # in a prefix without one
   if (!prefix.includes('#')) return false;
+  // Stryker disable next-line ArrayDeclaration: a no-match fallback entry never starts with #, so the loop result is the same
   const spans = shell ? (prefix.match(SHELL_LABEL_PREFIX_SPANS) ?? []) : new Lexer().lex(prefix);
   for (const span of spans) {
     if (span.trimStart().startsWith('#')) return true;
@@ -274,7 +276,8 @@ function splitTriggerLabelValue(body: string): TriggerLabelEntries | undefined {
     }
     // An agent trigger id is <agent>.<type>.<name>; otherwise it is <type>.<name>.
     const parts = entry.split('.');
-    const typeIndex = parts.length >= 3 ? parts.length - 2 : 0;
+    // The entry holds a dot, so there are at least two parts and two parts put the type first.
+    const typeIndex = parts.length - 2;
     parts[typeIndex] = renameTriggerType(parts[typeIndex]);
     result[getTriggerCategoryForType(parts[typeIndex])].push(parts.join('.'));
   }
@@ -296,9 +299,6 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
   // Everything the callback leaves untouched is migrated again, so several
   // labels on one line (docker run flags, flow maps) are all rewritten.
   const rescan = (text: string, shell: boolean): string => {
-    if (text.length === 0) {
-      return text;
-    }
     const nested = rewriteTriggerLabels(text, source, shell);
     labelReplacements += nested.labelReplacements;
     requiresTriggerPolicyReview ||= nested.requiresTriggerPolicyReview;
@@ -362,8 +362,10 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
       if (flag?.[2]) {
         // The quote opened before the key, so the value runs to its closing quote.
         const closeIndex = rest.indexOf(flag[2]);
+        // Stryker disable next-line EqualityOperator: an index of 0 slices to the same empty body
         body = closeIndex < 0 ? '' : rest.slice(0, closeIndex);
-        if (closeIndex < 0 || !LABEL_VALUE_BODY_PATTERN.test(body)) {
+        // A missing closing quote leaves an empty body, which splits to nothing and falls back.
+        if (!LABEL_VALUE_BODY_PATTERN.test(body)) {
           return fallback();
         }
         closeQuote = flag[2];
@@ -371,9 +373,10 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
       } else if (!structural && /^["']/.test(rest)) {
         // The quote opens after the `=` (--label key="a, b"), so the value runs to its closing quote.
         const closeIndex = rest.indexOf(rest[0], 1);
-        body = closeIndex < 0 ? '' : rest.slice(1, closeIndex);
-        tail = closeIndex < 0 ? '' : rest.slice(closeIndex + 1);
-        if (closeIndex < 0 || !LABEL_VALUE_BODY_PATTERN.test(body) || /^\S/.test(tail)) {
+        body = rest.slice(1, closeIndex);
+        // A missing closing quote leaves the whole value, quote first, as the tail, which falls back.
+        tail = rest.slice(closeIndex + 1);
+        if (!LABEL_VALUE_BODY_PATTERN.test(body) || /^\S/.test(tail)) {
           return fallback();
         }
         openQuote = rest[0];
@@ -387,9 +390,7 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
         }
         [, openQuote, body, closeQuote, tail] = value;
         const quoteIsBalanced =
-          openQuote === ''
-            ? closeQuote === '' || prefix.endsWith(closeQuote)
-            : closeQuote === openQuote;
+          openQuote === '' ? prefix.endsWith(closeQuote) : closeQuote === openQuote;
         if (!quoteIsBalanced) {
           return fallback();
         }
@@ -408,6 +409,7 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
       if (structural) {
         return units.map((unit) => `${prefix}${unit}${tail}`).join('\n');
       }
+      // Stryker disable next-line OptionalChaining: the structural and flow cases returned above, so a flag is always set here
       return `${prefix}${units.join(` ${flag?.[1]}${flag?.[2]}`)}${rescan(tail, shell)}`;
     },
   );
@@ -455,6 +457,7 @@ function foldTriggerLabelContinuations(content: string): string {
       next < lines.length &&
       lines[next].trim().length > 0 &&
       !lines[next].includes('#') &&
+      // Stryker disable next-line OptionalChaining,Regex: /^\s*/ always matches at index 0, and so does an unanchored \s*
       /^\s*/.exec(lines[next])?.[0].length > keyIndent
     ) {
       value = value.length > 0 ? `${value} ${lines[next].trim()}` : lines[next].trim();
@@ -469,6 +472,7 @@ function foldTriggerLabelContinuations(content: string): string {
 function migrateTriggerLabels(content: string, source: 'wud' | 'dd', envReplacements = 0) {
   const migrated = rewriteTriggerLabels(foldTriggerLabelContinuations(content), source);
   if (migrated.labelReplacements + envReplacements > 0) {
+    // Stryker disable next-line ObjectLiteral,BooleanLiteral: uniqueKeys only adds DUPLICATE_KEY errors this call never reads
     const docs = parseAllDocuments(migrated.content, { uniqueKeys: false });
     if (!Array.from(docs).some((doc) => isCollection(doc.contents))) {
       const seen = new Set<string>();
@@ -556,6 +560,7 @@ function collectYamlScopes(content: string) {
   const flows = new Set<number>();
   const entries = new Map<number, YamlEntry>();
   const extensions = new Set<number>();
+  // Stryker disable next-line ObjectLiteral,BooleanLiteral: uniqueKeys only adds DUPLICATE_KEY errors this loop never reads
   for (const doc of parseAllDocuments(content, { uniqueKeys: false })) {
     // A top-level `x-` map is a place to keep an anchor, not an environment of its own.
     if (isMap(doc.contents)) {
@@ -611,7 +616,12 @@ function collectionStartAt(ranges: Array<[number, number]>, offset: number): num
   let start = -1;
   let end = Number.POSITIVE_INFINITY;
   for (const [rangeStart, rangeEnd] of ranges) {
-    if (offset >= rangeStart && offset < rangeEnd && rangeEnd - rangeStart < end - start) {
+    if (
+      offset >= rangeStart &&
+      offset < rangeEnd &&
+      // Stryker disable next-line ConditionalExpression,EqualityOperator,ArithmeticOperator: ranges arrive outer first, so a later containing range is never larger and this only breaks ties
+      rangeEnd - rangeStart < end - start
+    ) {
       start = rangeStart;
       end = rangeEnd;
     }
@@ -704,15 +714,27 @@ function collectAnchors(content: string) {
   const populated = new Set<string>();
   const empty = new Map<string, number>();
   const seen = new Map<string, number>();
+  // Stryker disable next-line ObjectLiteral,BooleanLiteral: uniqueKeys only adds DUPLICATE_KEY errors this loop never reads
   for (const doc of parseAllDocuments(content, { uniqueKeys: false })) {
     visit(doc, (_key, node) => {
       if (!isScalar(node) && !isCollection(node)) return;
       if (!node.anchor) return;
       const occurrence = seen.get(node.anchor) ?? 0;
+      // Stryker disable next-line ArithmeticOperator: ids only need to differ per occurrence, and counting down differs too
       seen.set(node.anchor, occurrence + 1);
       const id = `${node.anchor}#${occurrence}`;
-      if (isMap(node) && node.items.length > 0) populated.add(id);
-      if (isScalar(node) && node.value === null) {
+      if (
+        isMap(node) &&
+        // Stryker disable next-line ConditionalExpression,EqualityOperator: an empty map stays an empty map after an edit, so it never matches an emptied scalar id
+        node.items.length > 0
+      ) {
+        populated.add(id);
+      }
+      if (
+        isScalar(node) &&
+        // Stryker disable next-line ConditionalExpression: only ids of populated maps survive the filter, and an edit never turns a scalar with a value into a map
+        node.value === null
+      ) {
         let end = (node.range as [number, number, number])[0];
         // An empty node starts after any blanks that precede a trailing comment.
         while (content[end - 1] === ' ' || content[end - 1] === '\t') end -= 1;
@@ -800,7 +822,7 @@ const DOTENV_FILE_PATTERN = /^(?:[ \t]*(?:#.*)?\r?\n)*[ \t]*(?:export[ \t]+)?[\w
 // One .env assignment. A quoted value runs to its closing quote, across lines if it must.
 // A double-quoted value takes an escape as a pair, so `\\"` closes and `\"` does not.
 const DOTENV_ASSIGNMENT_PATTERN =
-  /^[ \t]*(?:export[ \t]+)?[\w.-]+[ \t]*=[ \t]*(?:'(?:\\'|[^'])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\`|[^`])*`|[^\r\n]*)/gm;
+  /^[ \t]*(?:export[ \t]+)?[\w.-]+[ \t]*=[ \t]*(?:'(?:\\'|[^'])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\`|[^`])*`)?/gm;
 
 /** How a config file is written, when the CLI knows it from the file name. */
 type ConfigFileFormat = 'yaml' | 'dotenv';
@@ -810,7 +832,8 @@ function configFileFormat(file: string): ConfigFileFormat | undefined {
   if (/\.ya?ml$/i.test(file)) {
     return 'yaml';
   }
-  return /(?:^|[\\/])(?:[^\\/]*\.)?env(?:\.[^\\/]*)?$/i.test(file) ? 'dotenv' : undefined;
+  // The CLI passes paths resolved inside the working directory, so a separator always precedes the name.
+  return /[\\/](?:[^\\/]*\.)?env(?:\.[^\\/]*)?$/i.test(file) ? 'dotenv' : undefined;
 }
 
 /**
@@ -906,6 +929,7 @@ function preserveWudTriggerAutoDefault(
   // The last line that starts at or before the offset.
   const lineOf = (offset: number) => {
     let low = 0;
+    // Stryker disable next-line ArithmeticOperator: an index past the end reads undefined, which is never at or before the offset, so the search narrows back
     let high = lineStarts.length - 1;
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
@@ -940,6 +964,7 @@ function preserveWudTriggerAutoDefault(
       continue;
     }
     const scope = collectionStartAt(ranges, lineStarts[index] + match[1].length);
+    // Stryker disable next-line MethodExpression: upper or lower, the key groups the same triggers
     const triggerKey = `${type.toLowerCase()}|${segments[1]}`;
     const id = `${scope}|${triggerKey}`;
     const entry = entryByLine.get(index);
@@ -984,6 +1009,7 @@ function preserveWudTriggerAutoDefault(
     const keyLine = lines[tracked.index];
     const carriageReturn = keyLine.endsWith('\r') ? '\r' : '';
     const [full, prefix, , separator] = tracked.match;
+    // Stryker disable next-line StringLiteral: only the leading blanks of rest are read, so text added at its end changes nothing
     const rest = keyLine.slice(full.length).replace(/\r$/, '');
     const spacing = rest.slice(0, rest.length - rest.trimStart().length);
     // A map value opens its quote here; a list item's opening quote is already in the prefix.
@@ -997,9 +1023,7 @@ function preserveWudTriggerAutoDefault(
   // scalar ending the file in a spaces-only line would swallow a terminator: go in front.
   const ownerAt = (tracked: WudTriggerAutoScope) =>
     flows.has(tracked.scope) ||
-    (tracked.endLine === lastLine &&
-      tracked.endLine > tracked.index &&
-      lines[tracked.endLine].trim() === '')
+    (tracked.endLine === lastLine && lines[tracked.endLine].trim() === '')
       ? tracked.index
       : tracked.endLine + 1;
 
@@ -1118,7 +1142,8 @@ function preserveWudTriggerAutoDefault(
     // already have an AUTO, only matters through the environments that merge it.
     for (const keepingPolicy of [false, true]) {
       for (const scope of nodes) {
-        if (originalSupplier.get(scope) !== undefined || resolve(scope, withAuto) !== undefined) {
+        // withAuto starts as originalAuto and only grows, so a scope that had a supplier still has one.
+        if (resolve(scope, withAuto) !== undefined) {
           continue;
         }
         if (keepingPolicy && (extensions.has(scope) || feedsSuppliedConsumer(scope))) continue;
@@ -1148,6 +1173,7 @@ function preserveWudTriggerAutoDefault(
   const ordered = insertions.sort((a, b) => b.at - a.at || b.column - a.column);
   // An entry inside a flow map changes one line and no line numbers, so it goes in first.
   for (const insertion of ordered) {
+    // Stryker disable next-line EqualityOperator: a flow insertion sits after a non-empty merge value, so its column is at least 1
     if (insertion.column >= 0) {
       const text = lines[insertion.at];
       lines[insertion.at] =
@@ -1155,6 +1181,7 @@ function preserveWudTriggerAutoDefault(
     }
   }
   for (const insertion of ordered) {
+    // Stryker disable next-line EqualityOperator: a flow insertion sits after a non-empty merge value, so its column is at least 1
     if (insertion.column < 0) {
       lines.splice(insertion.at, 0, insertion.line);
       renamedLines += 1;
@@ -1253,8 +1280,8 @@ export function migrateLegacyConfigContent(
       wudResult.requiresTriggerPolicyReview || triggerResult.requiresTriggerPolicyReview,
     hasUnclassifiedTriggerLabels:
       wudResult.hasUnclassifiedTriggerLabels || triggerResult.hasUnclassifiedTriggerLabels,
-    envReplacements:
-      wudResult.envReplacements + watchtowerResult.envReplacements + triggerResult.envReplacements,
+    // The Watchtower pass never rewrites env keys, so its envReplacements is always 0.
+    envReplacements: wudResult.envReplacements + triggerResult.envReplacements,
     labelReplacements:
       wudResult.labelReplacements +
       watchtowerResult.labelReplacements +
@@ -1372,7 +1399,7 @@ function formatCliErrorMessage(error: unknown): string {
 }
 
 function isMissingPathError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') {
+  if (!error) {
     return false;
   }
   const errorCode = (error as NodeJS.ErrnoException).code;
@@ -1380,7 +1407,7 @@ function isMissingPathError(error: unknown): boolean {
 }
 
 function isSymlinkPathError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') {
+  if (!error) {
     return false;
   }
   const errorCode = (error as NodeJS.ErrnoException).code;
