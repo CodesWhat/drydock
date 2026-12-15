@@ -668,6 +668,7 @@
         "waveList": "\n\n更新順序：\n{list}",
         "cycleWarning": "\n\n警告：依存関係の循環が検出されました（{cycles}）。循環内のコンテナは任意の順序で更新される場合があります。",
         "unresolvedWarning": "\n\n警告：一部の依存関係ラベルが見つからないコンテナを参照しています。これらはスキップされます。",
+        "ambiguousWarning": "\n\n警告：{targets} はそのホスト上の複数のコンテナに一致するため、この依存関係はスキップされます。参照が1つのコンテナだけに一致するよう、コンテナに別々の名前を付けてください。",
         "acceptLabel": "チェーンを更新",
         "previewFailedTitle": "更新チェーンをプレビューできません",
         "previewFailedDetail": "{name} の依存関係チェーンのプレビューの読み込みに失敗しました。",
@@ -909,6 +910,8 @@
       "dependsOnCount": "{count} 件に依存",
       "requiredByCount": "{count} 件から必要とされています",
       "unresolved": "依存先が見つかりません: {targets}",
+      "ambiguous": "依存先が曖昧です: {targets} はそのホスト上の複数のコンテナに一致するためスキップされます。1つだけに一致するよう、コンテナに別々の名前を付けてください。",
+      "controllerHost": "コントローラー",
       "dependentsNote": "{dependents} は {name} に依存しており、{name} と一緒には更新も再起動もされません。依存グループを更新を使うと、チェーン全体を順番に更新できます。 | {dependents} は {name} に依存しており、{name} と一緒には更新も再起動もされません。依存グループを更新を使うと、チェーン全体を順番に更新できます。"
     },
     "selection": {

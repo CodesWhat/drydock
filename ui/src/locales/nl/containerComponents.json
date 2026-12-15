@@ -668,6 +668,7 @@
         "waveList": "\n\nUpdatevolgorde:\n{list}",
         "cycleWarning": "\n\nWaarschuwing: er is een afhankelijkheidscyclus gedetecteerd ({cycles}). Containers in de cyclus kunnen in willekeurige volgorde worden bijgewerkt.",
         "unresolvedWarning": "\n\nWaarschuwing: sommige afhankelijkheidslabels verwijzen naar containers die niet konden worden gevonden. Deze worden overgeslagen.",
+        "ambiguousWarning": "\n\nWaarschuwing: {targets} komt overeen met meer dan één container op die host, dus de afhankelijkheid wordt overgeslagen. Geef de containers unieke namen zodat de verwijzing precies één container treft.",
         "acceptLabel": "Keten bijwerken",
         "previewFailedTitle": "Kan geen voorbeeld van de afhankelijkheidsketen tonen",
         "previewFailedDetail": "Kan het voorbeeld van de afhankelijkheidsketen voor {name} niet laden.",
@@ -909,6 +910,8 @@
       "dependsOnCount": "Afhankelijk van {count}",
       "requiredByCount": "Vereist door {count}",
       "unresolved": "Ontbrekende afhankelijkheid: {targets}",
+      "ambiguous": "Dubbelzinnige afhankelijkheid: {targets} komt overeen met meer dan één container op die host en wordt overgeslagen. Geef de containers unieke namen zodat hij precies één container treft.",
+      "controllerHost": "controller",
       "dependentsNote": "{dependents} is afhankelijk van {name} en wordt niet samen met die container bijgewerkt of herstart. Gebruik Afhankelijkheidsgroep bijwerken om de hele keten in volgorde bij te werken. | {dependents} zijn afhankelijk van {name} en worden niet samen met die container bijgewerkt of herstart. Gebruik Afhankelijkheidsgroep bijwerken om de hele keten in volgorde bij te werken."
     },
     "selection": {

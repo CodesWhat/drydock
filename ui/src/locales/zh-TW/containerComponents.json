@@ -668,6 +668,7 @@
         "waveList": "\n\n更新順序：\n{list}",
         "cycleWarning": "\n\n警告：偵測到依賴循環（{cycles}）。循環中的容器可能以任意順序更新。",
         "unresolvedWarning": "\n\n警告：部分依賴標籤所參照的容器找不到，這些容器將被跳過。",
+        "ambiguousWarning": "\n\n警告：{targets} 在該主機上符合多個容器，因此該相依項目將被跳過。請為容器設定不同的名稱，使參照恰好符合一個容器。",
         "acceptLabel": "更新鏈",
         "previewFailedTitle": "無法預覽更新鏈",
         "previewFailedDetail": "無法載入 {name} 的依賴鏈預覽。",
@@ -909,6 +910,8 @@
       "dependsOnCount": "依賴 {count} 個",
       "requiredByCount": "被 {count} 個依賴",
       "unresolved": "缺少相依項目：{targets}",
+      "ambiguous": "相依項目不明確：{targets} 在該主機上符合多個容器，因此被跳過。請為容器設定不同的名稱，使其恰好符合一個容器。",
+      "controllerHost": "控制器",
       "dependentsNote": "{dependents} 依賴 {name}，不會隨它一起更新或重新啟動。使用「更新相依群組」可依序更新整條相依鏈。 | {dependents} 依賴 {name}，不會隨它一起更新或重新啟動。使用「更新相依群組」可依序更新整條相依鏈。"
     },
     "selection": {

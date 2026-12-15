@@ -18,6 +18,7 @@ function makeGraph(overrides: Partial<DependencyGraph> = {}): DependencyGraph {
     edges: overrides.edges ?? [],
     cycles: overrides.cycles ?? [],
     unresolved: overrides.unresolved ?? [],
+    ambiguous: overrides.ambiguous,
     crossHostIgnored: overrides.crossHostIgnored ?? [],
   };
 }
@@ -31,6 +32,25 @@ describe('buildDependencyAdjacency', () => {
     expect(adjacency.nodeById.size).toBe(0);
     expect(adjacency.cycleMemberIds.size).toBe(0);
     expect(adjacency.unresolvedTargetsByNodeId.size).toBe(0);
+  });
+
+  it('indexes ambiguous targets by node and tolerates a graph without them', () => {
+    const withAmbiguous = buildDependencyAdjacency(
+      makeGraph({
+        nodes: [makeNode('app')],
+        ambiguous: [
+          { nodeId: 'app', target: 'edge-1:db', candidateIds: ['a', 'b'] },
+          { nodeId: 'app', target: 'edge-1:cache', candidateIds: ['c', 'd'] },
+        ],
+      }),
+    );
+    expect(withAmbiguous.ambiguousTargetsByNodeId.get('app')).toEqual([
+      'edge-1:db',
+      'edge-1:cache',
+    ]);
+
+    expect(buildDependencyAdjacency(makeGraph()).ambiguousTargetsByNodeId.size).toBe(0);
+    expect(buildDependencyAdjacency(null).ambiguousTargetsByNodeId.size).toBe(0);
   });
 
   it('returns empty maps for an undefined graph', () => {

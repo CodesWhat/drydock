@@ -136,6 +136,110 @@ describe('Container Dependencies Router', () => {
       expect(contractValidation.valid).toBe(true);
     });
 
+    test('GET /dependencies names the agent on each end of an edge with the flag on', () => {
+      mockCrossHostOrdering.mockReturnValue(true);
+      const local = makeContainer({ id: 'cache', name: 'cache' });
+      const app = makeContainer({
+        id: 'app',
+        name: 'app',
+        agent: 'edge-2',
+        watcher: 'remote2',
+        dependsOn: ['edge-1:db', '@controller:cache'],
+      });
+      mockGetContainers.mockReturnValue([app, dbOn('db-1'), local]);
+      const res = createMockResponse();
+      getHandler('get', '/dependencies')(createMockRequest(), res);
+      const payload = res.json.mock.calls[0][0];
+      expect(payload.edges).toEqual([
+        expect.objectContaining({
+          from: 'app',
+          to: 'db-1',
+          fromAgent: 'edge-2',
+          toAgent: 'edge-1',
+          crossHost: true,
+        }),
+        {
+          from: 'app',
+          to: 'cache',
+          action: 'update',
+          source: 'label',
+          fromAgent: 'edge-2',
+          crossHost: true,
+        },
+      ]);
+      expect(
+        validateOpenApiJsonResponse({
+          path: '/api/v1/containers/dependencies',
+          method: 'get',
+          statusCode: '200',
+          payload,
+        }).errors,
+      ).toStrictEqual([]);
+    });
+
+    test('GET /dependencies marks same-host edges crossHost false with the flag on', () => {
+      mockCrossHostOrdering.mockReturnValue(true);
+      mockGetContainers.mockReturnValue([
+        makeContainer({ id: 'web', name: 'web', dependsOn: ['db'] }),
+        makeContainer({ id: 'db', name: 'db' }),
+      ]);
+      const res = createMockResponse();
+      getHandler('get', '/dependencies')(createMockRequest(), res);
+      expect(res.json.mock.calls[0][0].edges).toEqual([
+        { from: 'web', to: 'db', action: 'update', source: 'label', crossHost: false },
+      ]);
+    });
+
+    test('GET /dependencies leaves edges untouched with the flag off', () => {
+      mockGetContainers.mockReturnValue([
+        makeContainer({ id: 'web', name: 'web', dependsOn: ['db'] }),
+        makeContainer({ id: 'db', name: 'db' }),
+      ]);
+      const res = createMockResponse();
+      getHandler('get', '/dependencies')(createMockRequest(), res);
+      expect(res.json.mock.calls[0][0].edges).toEqual([
+        { from: 'web', to: 'db', action: 'update', source: 'label' },
+      ]);
+    });
+
+    test('update-chain-preview adds edges and wave agents with the flag on', () => {
+      mockCrossHostOrdering.mockReturnValue(true);
+      const app = makeContainer({ id: 'app', name: 'app', dependsOn: ['edge-1:db'] });
+      mockGetContainer.mockReturnValue(app);
+      mockGetContainers.mockReturnValue([app, dbOn('db-1')]);
+      const res = createMockResponse();
+      getHandler('post', '/:id/update-chain-preview')(
+        createMockRequest({ params: { id: 'app' } }),
+        res,
+      );
+      const payload = res.json.mock.calls[0][0];
+      expect(payload.waves).toEqual([
+        {
+          index: 0,
+          containers: [{ id: 'db-1', name: 'db', actionKind: 'update', agent: 'edge-1' }],
+        },
+        { index: 1, containers: [{ id: 'app', name: 'app', actionKind: 'update' }] },
+      ]);
+      expect(payload.edges).toEqual([
+        {
+          from: 'app',
+          to: 'db-1',
+          action: 'update',
+          source: 'label',
+          toAgent: 'edge-1',
+          crossHost: true,
+        },
+      ]);
+      expect(
+        validateOpenApiJsonResponse({
+          path: '/api/v1/containers/{id}/update-chain-preview',
+          method: 'post',
+          statusCode: '200',
+          payload,
+        }).errors,
+      ).toStrictEqual([]);
+    });
+
     test('update-chain-preview leaves the pair unordered with the flag off', () => {
       mockGetContainer.mockReturnValue(web());
       mockGetContainers.mockReturnValue([web(), dbOn('db-1')]);

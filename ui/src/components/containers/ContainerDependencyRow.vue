@@ -25,9 +25,21 @@ const emit = defineEmits<{
 const parents = computed(() => getDirectParents(props.adjacency, props.container.id));
 const children = computed(() => getDirectChildren(props.adjacency, props.container.id));
 
+const ownAgent = computed(() => props.adjacency.nodeById.get(props.container.id)?.agent);
+
+// A neighbour on another host is named with its agent, e.g. "api @ agent-2".
+// Same-host edges (every edge while cross-host ordering is off) stay bare.
 function nodeLabel(node: DependencyGraphNode) {
-  return node.displayName || node.name;
+  const label = node.displayName || node.name;
+  if (node.agent === ownAgent.value) {
+    return label;
+  }
+  return `${label} @ ${node.agent ?? t('containerComponents.dependencyGraph.controllerHost')}`;
 }
+
+const ambiguousTargets = computed(
+  () => props.adjacency.ambiguousTargetsByNodeId.get(props.container.id) ?? [],
+);
 
 // Hidden (not merely disabled) when there's nothing to bulk-update or the
 // user lacks the same permission the stack header's Update All button
@@ -49,7 +61,17 @@ const showUpdateGroupButton = computed(() => props.containerActionsEnabled && pr
       <span class="dd-text-muted font-semibold">{{ t('containerComponents.dependencyGraph.requiredBy') }}:</span>
       <span class="dd-text truncate">{{ children.map(nodeLabel).join(', ') }}</span>
     </span>
-    <AppBadge v-if="cycle" tone="warning" size="xs" class="shrink-0" data-test="container-dependency-cycle">
+    <AppBadge
+      v-if="ambiguousTargets.length"
+      tone="warning"
+      size="xs"
+      class="shrink-0"
+      data-test="container-dependency-ambiguous"
+    >
+      <AppIcon name="warning" :size="10" class="mr-1" />
+      {{ t('containerComponents.dependencyGraph.ambiguous', { targets: ambiguousTargets.join(', ') }) }}
+    </AppBadge>
+    <AppBadge v-if="cycle"tone="warning" size="xs" class="shrink-0" data-test="container-dependency-cycle">
       <AppIcon name="warning" :size="10" class="mr-1" />
       {{ t('containerComponents.dependencyGraph.cycle') }}
     </AppBadge>

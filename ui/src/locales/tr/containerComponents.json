@@ -668,6 +668,7 @@
         "waveList": "\n\nGüncelleme sırası:\n{list}",
         "cycleWarning": "\n\nUyarı: bir bağımlılık döngüsü tespit edildi ({cycles}). Döngüdeki kapsayıcılar rastgele bir sırayla güncellenebilir.",
         "unresolvedWarning": "\n\nUyarı: bazı bağımlılık etiketleri bulunamayan kapsayıcılara işaret ediyor. Bunlar atlanacaktır.",
+        "ambiguousWarning": "\n\nUyarı: {targets} o ana makinedeki birden fazla kapsayıcıyla eşleşiyor, bu yüzden bağımlılık atlanacak. Başvurunun tam olarak bir kapsayıcıyla eşleşmesi için kapsayıcılara benzersiz adlar verin.",
         "acceptLabel": "Zinciri Güncelle",
         "previewFailedTitle": "Güncelleme zinciri önizlenemiyor",
         "previewFailedDetail": "{name} için bağımlılık zinciri önizlemesi yüklenemedi.",
@@ -909,6 +910,8 @@
       "dependsOnCount": "{count} bağımlılığa sahip",
       "requiredByCount": "{count} kapsayıcı tarafından gerekli",
       "unresolved": "Eksik bağımlılık: {targets}",
+      "ambiguous": "Belirsiz bağımlılık: {targets} o ana makinedeki birden fazla kapsayıcıyla eşleşiyor ve atlanıyor. Tam olarak bir kapsayıcıyla eşleşmesi için kapsayıcılara benzersiz adlar verin.",
+      "controllerHost": "denetleyici",
       "dependentsNote": "{dependents}, {name} kapsayıcısına bağımlıdır ve onunla birlikte güncellenmez veya yeniden başlatılmaz. Tüm zinciri sırayla güncellemek için Bağımlılık grubunu güncelle seçeneğini kullanın. | {dependents}, {name} kapsayıcısına bağımlıdır ve onunla birlikte güncellenmez veya yeniden başlatılmaz. Tüm zinciri sırayla güncellemek için Bağımlılık grubunu güncelle seçeneğini kullanın."
     },
     "selection": {

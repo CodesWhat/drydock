@@ -13,6 +13,7 @@ function makeGraph(overrides: Partial<DependencyGraph> = {}): DependencyGraph {
     edges: overrides.edges ?? [],
     cycles: overrides.cycles ?? [],
     unresolved: overrides.unresolved ?? [],
+    ambiguous: overrides.ambiguous,
     crossHostIgnored: overrides.crossHostIgnored ?? [],
   };
 }
@@ -80,6 +81,87 @@ describe('ContainerDependencyRow', () => {
 
     expect(wrapper.find('[data-test="container-dependency-parents"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="container-dependency-children"]').exists()).toBe(false);
+  });
+
+  describe('cross-host edges', () => {
+    const agentNode = (id: string, agent?: string): DependencyGraphNode => ({
+      id,
+      name: id,
+      displayName: id,
+      ...(agent ? { agent } : {}),
+    });
+
+    it('labels a parent on another agent with that agent', () => {
+      const adjacency = buildDependencyAdjacency(
+        makeGraph({
+          nodes: [agentNode('web', 'agent-1'), agentNode('api', 'agent-2')],
+          edges: [{ from: 'web', to: 'api', action: 'update', source: 'label', crossHost: true }],
+        }),
+      );
+      const wrapper = mountRow({ adjacency });
+
+      expect(wrapper.find('[data-test="container-dependency-parents"]').text()).toContain(
+        'api @ agent-2',
+      );
+    });
+
+    it('labels a child on another agent and a controller-local one as controller', () => {
+      const adjacency = buildDependencyAdjacency(
+        makeGraph({
+          nodes: [agentNode('web', 'agent-1'), agentNode('db'), agentNode('job', 'agent-3')],
+          edges: [
+            { from: 'web', to: 'db', action: 'update', source: 'label', crossHost: true },
+            { from: 'job', to: 'db', action: 'update', source: 'label', crossHost: true },
+          ],
+        }),
+      );
+      const parents = mountRow({ adjacency })
+        .find('[data-test="container-dependency-parents"]')
+        .text();
+      expect(parents).toContain('db @ controller');
+
+      const children = mountRow({
+        container: { id: 'db', name: 'db', identityKey: 'db' },
+        adjacency,
+      })
+        .find('[data-test="container-dependency-children"]')
+        .text();
+      expect(children).toContain('web @ agent-1');
+      expect(children).toContain('job @ agent-3');
+    });
+
+    it('adds no agent label to a same-host edge', () => {
+      const adjacency = buildDependencyAdjacency(
+        makeGraph({
+          nodes: [agentNode('web', 'agent-1'), agentNode('db', 'agent-1')],
+          edges: [{ from: 'web', to: 'db', action: 'update', source: 'label', crossHost: false }],
+        }),
+      );
+      const wrapper = mountRow({ adjacency });
+
+      expect(wrapper.find('[data-test="container-dependency-parents"]').text()).not.toContain('@');
+    });
+
+    it('shows an ambiguous-reference warning with the reference as written', () => {
+      const adjacency = buildDependencyAdjacency(
+        makeGraph({
+          nodes: [agentNode('web')],
+          ambiguous: [{ nodeId: 'web', target: 'agent-2:db', candidateIds: ['a', 'b'] }],
+        }),
+      );
+      const wrapper = mountRow({ adjacency });
+
+      const warning = wrapper.find('[data-test="container-dependency-ambiguous"]');
+      expect(warning.exists()).toBe(true);
+      expect(warning.text()).toContain('agent-2:db');
+      expect(warning.text()).toContain('distinct names');
+    });
+
+    it('hides the ambiguous warning when there is none', () => {
+      const wrapper = mountRow();
+
+      expect(wrapper.find('[data-test="container-dependency-ambiguous"]').exists()).toBe(false);
+    });
   });
 
   it('shows a cycle chip when the cycle prop is true', () => {

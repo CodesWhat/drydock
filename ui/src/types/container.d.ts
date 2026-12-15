@@ -303,11 +303,21 @@ export interface DependencyGraphEdge {
   to: string;
   action: 'update' | 'restart';
   source: 'label' | 'compose' | 'override';
+  /** Agent on each end; sent only with cross-host ordering on, omitted for the controller. */
+  fromAgent?: string;
+  toAgent?: string;
+  crossHost?: boolean;
 }
 
 export interface DependencyGraphUnresolvedEdge {
   nodeId: string;
   missingTarget: string;
+}
+
+export interface DependencyGraphAmbiguousEdge {
+  nodeId: string;
+  target: string;
+  candidateIds: string[];
 }
 
 export interface DependencyGraphCrossHostIgnoredEdge {
@@ -320,6 +330,7 @@ export interface DependencyGraph {
   edges: DependencyGraphEdge[];
   cycles: string[][];
   unresolved: DependencyGraphUnresolvedEdge[];
+  ambiguous?: DependencyGraphAmbiguousEdge[];
   crossHostIgnored: DependencyGraphCrossHostIgnoredEdge[];
 }
 
@@ -327,6 +338,8 @@ export interface UpdateChainPreviewWaveContainer {
   id: string;
   name: string;
   actionKind: 'update' | 'restart';
+  /** Sent only with cross-host ordering on, omitted for a controller-local container. */
+  agent?: string;
 }
 
 export interface UpdateChainPreviewWave {
@@ -336,8 +349,11 @@ export interface UpdateChainPreviewWave {
 
 export interface UpdateChainPreview {
   waves: UpdateChainPreviewWave[];
+  /** Resolved edges with agents; sent only with cross-host ordering on. */
+  edges?: DependencyGraphEdge[];
   warnings: {
     cycles: string[][];
     unresolved: DependencyGraphUnresolvedEdge[];
+    ambiguous?: DependencyGraphAmbiguousEdge[];
   };
 }
