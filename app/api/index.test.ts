@@ -1557,6 +1557,71 @@ describe('API Index', () => {
     expect(mockApp.use).toHaveBeenCalledWith('helmet-middleware');
   });
 
+  async function renderHelmetHeaders(frameancestors?: string[]) {
+    mockGetServerConfiguration.mockReturnValue({
+      enabled: true,
+      port: 3000,
+      cors: {},
+      tls: {},
+      ...(frameancestors ? { frameancestors } : {}),
+    });
+    vi.resetModules();
+    const indexRouter = await import('./index.js');
+    await indexRouter.init();
+
+    const helmetOptions = mockHelmet.mock.calls.at(-1)?.[0];
+    const actualHelmet = (await vi.importActual<{ default: (options: unknown) => any }>('helmet'))
+      .default;
+    const headers: Record<string, string> = {};
+    const res = {
+      setHeader: (name: string, value: string) => {
+        headers[name.toLowerCase()] = value;
+      },
+      removeHeader: (name: string) => {
+        delete headers[name.toLowerCase()];
+      },
+    };
+    actualHelmet(helmetOptions)({}, res, () => undefined);
+    return { helmetOptions, headers };
+  }
+
+  test('should keep frame-ancestors self and X-Frame-Options SAMEORIGIN when no frame ancestors are configured', async () => {
+    const { helmetOptions, headers } = await renderHelmetHeaders();
+
+    expect(helmetOptions).not.toHaveProperty('xFrameOptions');
+    expect(helmetOptions.contentSecurityPolicy.directives).not.toHaveProperty('frame-ancestors');
+    expect(headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(headers['content-security-policy']).toContain("frame-ancestors 'self'");
+    expect(headers['content-security-policy']).not.toContain("frame-ancestors 'self' ");
+    expect(mockLog.info).not.toHaveBeenCalledWith(expect.stringContaining('Embedding in iframes'));
+  });
+
+  test('should keep default framing headers when the frame ancestors list is empty', async () => {
+    const { headers } = await renderHelmetHeaders([]);
+
+    expect(headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(headers['content-security-policy']).toContain("frame-ancestors 'self'");
+  });
+
+  test('should allow configured frame ancestors in CSP and drop X-Frame-Options', async () => {
+    const { headers } = await renderHelmetHeaders([
+      'https://ha.example.com',
+      'https://*.example.org:8443',
+    ]);
+
+    expect(headers['x-frame-options']).toBeUndefined();
+    expect(headers['content-security-policy']).toContain(
+      "frame-ancestors 'self' https://ha.example.com https://*.example.org:8443",
+    );
+    // Everything else in the policy is unchanged.
+    expect(headers['content-security-policy']).toContain("default-src 'self'");
+    expect(headers['content-security-policy']).toContain("script-src 'self'");
+    expect(headers['cross-origin-embedder-policy']).toBe('require-corp');
+    expect(mockLog.info).toHaveBeenCalledWith(
+      'Embedding in iframes is allowed from: https://ha.example.com, https://*.example.org:8443',
+    );
+  });
+
   test('should not allow Iconify CDN in CSP connect-src when internetless mode is enabled', async () => {
     mockGetServerConfiguration.mockReturnValue({
       enabled: true,

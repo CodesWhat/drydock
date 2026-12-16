@@ -33,6 +33,7 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 | `DD_SERVER_METRICS_TOKEN` | ⚪ | Bearer token for `/metrics` Prometheus scraping (takes priority over session auth when set) | String (minimum 16 characters) | |
 | `DD_SESSION_SECRET` | ⚪ | Override the auto-generated, persisted session secret used for cookie signing | Any non-empty string (whitespace-only values are ignored) | auto-generated and persisted to `/store` on first boot |
 | `DD_SERVER_COOKIE_SAMESITE` | ⚪ | Session cookie SameSite policy for auth flows (`none` requires HTTPS) | `strict`, `lax`, `none` | `lax` |
+| `DD_SERVER_FRAMEANCESTORS` | ⚪ | Origins allowed to embed the UI in an iframe. See [Embedding in an iframe](#embedding-in-an-iframe) | Comma separated list of origins (`http(s)://host[:port]`, optional `*.` wildcard subdomain) | — (same origin only) |
 | `DD_SERVER_SESSION_MAXCONCURRENTSESSIONS` | ⚪ | Maximum concurrent authenticated sessions per user (oldest sessions are revoked first at login when limit is reached) | integer (`>=1`) | `5` |
 | `DD_SERVER_RATELIMIT_IDENTITYKEYING` | ⚪ | Key authenticated-route rate limits by session/username instead of IP (prevents collisions for multiple users behind shared proxies) | `true`, `false` | `false` |
 | `DD_SERVER_RATELIMIT_MAX` | ⚪ | Maximum requests accepted by the outer API limiter in each 15-minute window | integer (`>0`) | `1000` |
@@ -87,6 +88,37 @@ No additional configuration is required — drydock detects the TLS state and ad
 - Use `lax` (default) for typical web + OIDC setups.
 - Use `strict` only when drydock and IdP are same-site and you want the strictest cookie policy.
 - Use `none` only when you explicitly need cross-site cookies (for example embedded UI), and only over HTTPS. Setting `DD_SERVER_COOKIE_SAMESITE=none` causes a startup validation check -- drydock will refuse to start unless `DD_SERVER_TLS_ENABLED=true` or `DD_SERVER_TRUSTPROXY` is set, ensuring cookies are only sent over a secure transport.
+
+## Embedding in an iframe
+
+By default drydock refuses to be framed by any other origin (`Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`). To embed the UI in a dashboard such as Home Assistant, Homepage or Organizr, list the dashboard's origin in `DD_SERVER_FRAMEANCESTORS`:
+
+- Each entry is an origin: `http://` or `https://`, a host and an optional port, with no path, query or fragment. A wildcard subdomain such as `https://*.example.com` is allowed.
+- `*`, `'none'`, other schemes and empty entries are rejected, and drydock won't start until the value is fixed.
+- When set, the CSP becomes `frame-ancestors 'self' <your origins>` and the `X-Frame-Options` header is dropped. It can't express an allowlist, and browsers use `frame-ancestors` when both are present. Nothing else in the CSP changes.
+- Drydock logs the allowed origins once at startup.
+
+A cross-site iframe also needs the session cookie to be sent from inside the frame, so login only works if you set [`DD_SERVER_COOKIE_SAMESITE=none`](#session-cookie-samesite-guidance) and serve drydock over HTTPS (or behind a TLS-terminating proxy with `DD_SERVER_TRUSTPROXY` set). If the dashboard and drydock share a registrable domain (for example `ha.example.com` and `drydock.example.com`), the frame is same-site and the default `lax` works.
+
+Home Assistant `panel_iframe` example, with Home Assistant at `https://ha.example.com`:
+
+```yaml title="docker-compose.yml"
+services:
+  drydock:
+    image: codeswhat/drydock
+    environment:
+      - DD_SERVER_FRAMEANCESTORS=https://ha.example.com
+      - DD_SERVER_COOKIE_SAMESITE=none
+      - DD_SERVER_TRUSTPROXY=1
+```
+
+```yaml title="configuration.yaml (Home Assistant)"
+panel_iframe:
+  drydock:
+    title: Drydock
+    icon: mdi:docker
+    url: https://drydock.example.com
+```
 
 ## Concurrent Session Guidance
 

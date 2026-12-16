@@ -594,6 +594,7 @@ test('getServerConfiguration should return configured api (new vars)', async () 
       delete: true,
       containeractions: true,
     },
+    frameancestors: [],
     metrics: {},
     port: 4000,
     session: {},
@@ -616,6 +617,7 @@ test('getServerConfiguration should allow disabling metrics auth', async () => {
       delete: true,
       containeractions: true,
     },
+    frameancestors: [],
     metrics: {
       auth: false,
       token: '',
@@ -2501,6 +2503,73 @@ describe('getServerConfiguration – schema boundary values', () => {
     const config2 = configuration.getServerConfiguration();
     expect((config2.cookie as { samesite: string }).samesite).toBe('lax');
     delete configuration.ddEnvVars.DD_SERVER_COOKIE_SAMESITE;
+  });
+
+  describe('DD_SERVER_FRAMEANCESTORS', () => {
+    afterEach(() => {
+      delete configuration.ddEnvVars.DD_SERVER_FRAMEANCESTORS;
+    });
+
+    test('defaults to an empty list when unset or blank', () => {
+      delete configuration.ddEnvVars.DD_SERVER_FRAMEANCESTORS;
+      expect(configuration.getServerConfiguration().frameancestors).toEqual([]);
+      configuration.ddEnvVars.DD_SERVER_FRAMEANCESTORS = '  ';
+      expect(configuration.getServerConfiguration().frameancestors).toEqual([]);
+    });
+
+    test.each([
+      ['https://ha.example.com', ['https://ha.example.com']],
+      ['http://homeassistant.local:8123', ['http://homeassistant.local:8123']],
+      ['https://*.example.com', ['https://*.example.com']],
+      ['https://*.example.com:8443', ['https://*.example.com:8443']],
+      ['http://192.168.1.10:3000', ['http://192.168.1.10:3000']],
+      ['http://[::1]:8123', ['http://[::1]:8123']],
+      [
+        ' https://a.example.com , HTTPS://B.example.com ',
+        ['https://a.example.com', 'https://b.example.com'],
+      ],
+      ['https://a.example.com,https://a.example.com', ['https://a.example.com']],
+    ])('accepts %j', (value, expected) => {
+      configuration.ddEnvVars.DD_SERVER_FRAMEANCESTORS = value;
+      expect(configuration.getServerConfiguration().frameancestors).toEqual(expected);
+    });
+
+    test.each([
+      ['*', '"*"'],
+      ["'none'", '"\'none\'"'],
+      ["'self'", '"\'self\'"'],
+      ['ftp://example.com', '"ftp://example.com"'],
+      ['example.com', '"example.com"'],
+      ['https://', '"https://"'],
+      ['https://example.com/path', '"https://example.com/path"'],
+      ['https://example.com/', '"https://example.com/"'],
+      ['https://example.com?x=1', '"https://example.com?x=1"'],
+      ['https://example.com#frag', '"https://example.com#frag"'],
+      ['https://*', '"https://*"'],
+      ['https://*.', '"https://*."'],
+      ['https://exa*mple.com', '"https://exa*mple.com"'],
+      ['https://example.com:', '"https://example.com:"'],
+      ['https://user@example.com', '"https://user@example.com"'],
+      ['https://ok.example.com, *', '"*"'],
+    ])('rejects %j naming the bad entry', (value, named) => {
+      configuration.ddEnvVars.DD_SERVER_FRAMEANCESTORS = value;
+      expect(() => configuration.getServerConfiguration()).toThrow(
+        new RegExp(
+          `DD_SERVER_FRAMEANCESTORS entry ${named.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&')}`,
+        ),
+      );
+    });
+
+    test.each([
+      'https://a.example.com,',
+      ',https://a.example.com',
+      'https://a.example.com,,https://b.example.com',
+    ])('rejects an empty entry in %j', (value) => {
+      configuration.ddEnvVars.DD_SERVER_FRAMEANCESTORS = value;
+      expect(() => configuration.getServerConfiguration()).toThrow(
+        'DD_SERVER_FRAMEANCESTORS contains an empty entry',
+      );
+    });
   });
 
   test('cookie samesite value is trimmed before validation', () => {
