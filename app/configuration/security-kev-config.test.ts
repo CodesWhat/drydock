@@ -74,6 +74,26 @@ describe('getSecurityKevConfiguration', () => {
     });
   });
 
+  test('trims whitespace around the URL and the refresh duration', () => {
+    configuration.ddEnvVars.DD_SECURITY_KEV_URL = '  http://mirror.internal:8080/kev.json  ';
+    configuration.ddEnvVars.DD_SECURITY_KEV_REFRESH = ' 1h ';
+
+    expect(configuration.getSecurityKevConfiguration()).toMatchObject({
+      url: 'http://mirror.internal:8080/kev.json',
+      refreshMs: 3600000,
+    });
+  });
+
+  test('a whitespace-only URL or refresh falls back to the default', () => {
+    configuration.ddEnvVars.DD_SECURITY_KEV_URL = '   ';
+    configuration.ddEnvVars.DD_SECURITY_KEV_REFRESH = '   ';
+
+    expect(configuration.getSecurityKevConfiguration()).toMatchObject({
+      url: DEFAULT_URL,
+      refreshMs: 24 * 60 * 60 * 1000,
+    });
+  });
+
   test('ignores an unknown DD_SECURITY_KEV_* option', () => {
     configuration.ddEnvVars.DD_SECURITY_KEV_UNKNOWN = 'x';
 
