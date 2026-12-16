@@ -299,7 +299,7 @@ describe('configuration', () => {
 
   test('registers a rate limited redirect and callback route pair', () => {
     oidc.name = 'main';
-    const app = { use: vi.fn(), get: vi.fn() };
+    const app = { use: vi.fn(), get: vi.fn(), post: vi.fn() };
     oidc.registerAuthenticationRoutes(app);
 
     expect(mockRateLimit).toHaveBeenCalledTimes(1);
@@ -743,6 +743,7 @@ describe('callback flow', () => {
       kind: 'oidc',
       username: 'user@example.com',
       providerId: oidc.getId(),
+      idpSub: 'subject-1',
     });
   });
 

@@ -13,7 +13,7 @@ const ASYMMETRIC_ALGORITHMS = [
   'EdDSA',
 ];
 
-const DEFAULT_CLOCK_TOLERANCE_SECONDS = 30;
+export const DEFAULT_CLOCK_TOLERANCE_SECONDS = 30;
 
 type Claims = Record<string, unknown>;
 

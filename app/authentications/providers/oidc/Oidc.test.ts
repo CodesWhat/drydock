@@ -133,9 +133,9 @@ function failSessionPersistence(session: any, message: string) {
 }
 
 /** Assert the callback persisted the identity under the session user key. */
-function expectPersistedUser(session: any, username: string) {
+function expectPersistedUser(session: any, username: string, extra: Record<string, string> = {}) {
   expect(session.passport).toEqual({
-    user: JSON.stringify({ v: 2, kind: 'oidc', username, providerId: oidc.getId() }),
+    user: JSON.stringify({ v: 2, kind: 'oidc', username, providerId: oidc.getId(), ...extra }),
   });
 }
 
@@ -341,6 +341,7 @@ test('getAuthenticator should wire redirect/callback routes to oidc handlers', a
   const appMock = {
     use: vi.fn(),
     get: vi.fn(),
+    post: vi.fn(),
   };
   const redirectSpy = vi.spyOn(oidc, 'redirect').mockResolvedValue(undefined);
   const callbackSpy = vi.spyOn(oidc, 'callback').mockResolvedValue(undefined);
@@ -361,7 +362,7 @@ test('getAuthenticator should wire redirect/callback routes to oidc handlers', a
 
 describe('getAuthenticator / authenticateBearer', () => {
   function createAuthenticatorApp() {
-    return { use: vi.fn(), get: vi.fn() };
+    return { use: vi.fn(), get: vi.fn(), post: vi.fn() };
   }
 
   beforeEach(() => {
@@ -1879,6 +1880,48 @@ test('callback should pass id_token sub as expectedSubject to fetchUserInfo', as
   expect(res.redirect).toHaveBeenCalledWith('https://dd.example.com');
 });
 
+describe('callback records the provider session for back-channel logout', () => {
+  async function loginWithClaims(claims: Record<string, unknown> | undefined) {
+    openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({
+      access_token: 'access-token',
+      claims: () => claims,
+    });
+    openidClientMock.fetchUserInfo = vi.fn().mockResolvedValue({ email: 'user@example.com' });
+    const session = createSessionWithPending({ 'valid-state': createPendingCheck() });
+    await oidc.callback(
+      createCallbackReq('/auth/oidc/default/cb?code=abc&state=valid-state', session),
+      createRes(),
+    );
+    return JSON.parse((session as any).passport.user);
+  }
+
+  test('stores the ID token sid and sub on the session identity', async () => {
+    const user = await loginWithClaims({ sub: 'idp-user-1', sid: 'idp-session-1' });
+    expect(user).toMatchObject({ idpSid: 'idp-session-1', idpSub: 'idp-user-1' });
+  });
+
+  test('stores only the sub when the provider sends no sid', async () => {
+    const user = await loginWithClaims({ sub: 'idp-user-1' });
+    expect(user.idpSub).toBe('idp-user-1');
+    expect(user).not.toHaveProperty('idpSid');
+  });
+
+  test('stores neither when the ID token has no claims', async () => {
+    const user = await loginWithClaims(undefined);
+    expect(user).not.toHaveProperty('idpSid');
+    expect(user).not.toHaveProperty('idpSub');
+  });
+
+  test('leaves out an id that is empty, not a string or too long for a session row', async () => {
+    const user = await loginWithClaims({ sub: 'x'.repeat(513), sid: '' });
+    expect(user).not.toHaveProperty('idpSid');
+    expect(user).not.toHaveProperty('idpSub');
+    const numeric = await loginWithClaims({ sub: 42, sid: 7 });
+    expect(numeric).not.toHaveProperty('idpSid');
+    expect(numeric).not.toHaveProperty('idpSub');
+  });
+});
+
 test('callback should return 401 when fetchUserInfo rejects due to sub mismatch', async () => {
   openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({
     access_token: 'access-token',
@@ -2994,7 +3037,7 @@ test('initAuthentication should pass exact integer timeout for round millisecond
 // --- getAuthenticator / rateLimit config mutant killers ---
 
 test('getAuthenticator should configure rate limiter with 50 max requests per window', async () => {
-  const appMock = { use: vi.fn(), get: vi.fn() };
+  const appMock = { use: vi.fn(), get: vi.fn(), post: vi.fn() };
   oidc.name = 'test-oidc';
 
   oidc.getAuthenticator(appMock);
@@ -4420,7 +4463,7 @@ describe('callback access policy', () => {
 
   test('behaves as before when no policy option is set', async () => {
     const result = await runCallback({}, { email: 'user@example.com' });
-    expectPersistedUser(result.session, 'user@example.com');
+    expectPersistedUser(result.session, 'user@example.com', { idpSub: 'sub-1' });
     expect(result.res.redirect).toHaveBeenCalled();
   });
 
@@ -4429,7 +4472,7 @@ describe('callback access policy', () => {
       { allowedemails: 'USER@example.com' },
       { email: 'user@example.com', email_verified: true },
     );
-    expectPersistedUser(result.session, 'user@example.com');
+    expectPersistedUser(result.session, 'user@example.com', { idpSub: 'sub-1' });
     expect(result.res.redirect).toHaveBeenCalled();
   });
 
@@ -4602,7 +4645,7 @@ describe('group-to-role mapping', () => {
 
   test('stores no role when nothing is mapped, so the user stays admin', async () => {
     const { session } = await runLogin({}, { groups: ['anything'] });
-    expectPersistedUser(session, 'user@example.com');
+    expectPersistedUser(session, 'user@example.com', { idpSub: 'sub-1' });
   });
 
   test('the highest matching role wins', async () => {
@@ -4685,6 +4728,7 @@ describe('group-to-role mapping', () => {
       username: 'user@example.com',
       providerId: oidc.getId(),
       role: 'viewer',
+      idpSub: 'sub-1',
     });
   });
 
@@ -5340,7 +5384,7 @@ describe('identity linking (OIDC-SUBJECT-KEY)', () => {
       subject: 'sub-1',
       username: 'user@example.com',
     });
-    expectPersistedUser(session, 'user@example.com');
+    expectPersistedUser(session, 'user@example.com', { idpSub: 'sub-1' });
     expect(res.redirect).toHaveBeenCalled();
   });
 

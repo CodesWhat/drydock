@@ -134,6 +134,41 @@ If your IdP puts a separate API audience on the access token instead of the clie
 
 <Callout type="warn">As of v1.8, bearer authentication is opt-in, and tokens issued for other clients stop working. Machine clients that reuse a token minted for another application must request one for the drydock client (or for an audience listed in `BEARERAUDIENCES`). See [DEPRECATIONS](https://github.com/CodesWhat/drydock/blob/main/DEPRECATIONS.md#oidc-bearer-tokens-must-be-issued-for-this-client).</Callout>
 
+## Back-channel logout
+
+Drydock supports [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html). When a person signs out at the IdP, or an admin disables them there, the IdP calls Drydock and the Drydock sessions that login opened end on their own, open event streams included. Nothing needs enabling on the Drydock side, and it works alongside the redirect to the IdP's `end_session_endpoint` that signing out of Drydock already does.
+
+Register this URL at the IdP as the client's `backchannel_logout_uri`:
+
+```text
+https://<your_drydock_public_domain>/auth/oidc/<auth_name>/backchannel-logout
+```
+
+`<auth_name>` is the name in your `DD_AUTH_OIDC_{auth_name}_*` variables, in lowercase, the same one used in the `/cb` redirect URI.
+
+The IdP makes this call itself, so Drydock has to be reachable from the IdP, not just from your browser. If Drydock is only published on an address the IdP can't reach, the call never arrives and nothing is logged on the Drydock side. The endpoint takes no session cookie and no CSRF token. The logout token it receives is the credential, and a request is refused with `400 {"error":"invalid_request"}` unless the token:
+
+- is signed with a key from the IdP's `jwks_uri`, using the algorithm set by `IDTOKENSIGNEDALG` (`RS256` by default),
+- has `iss` equal to the IdP's issuer and your client ID in `aud`,
+- has an `iat` no more than five minutes old (30 seconds of clock skew allowed), and an unexpired `exp` if it has one,
+- has a `jti` Drydock hasn't seen before,
+- has the `http://schemas.openid.net/event/backchannel-logout` event, no `nonce`, and a `sid` or a `sub`.
+
+The response never says which check failed. The reason goes to the Drydock log without the token. The body has to be `application/x-www-form-urlencoded` and no bigger than 16 KB, and the endpoint shares the OIDC route rate limit (50 requests per 15 minutes per address).
+
+Which sessions end depends on what the token carries:
+
+- **With a `sid`**, only the sessions that logged in with that IdP session end. Other devices of the same person stay signed in. Set `backchannel_logout_session_required` at the IdP so it always sends one.
+- **With only a `sub`**, every session of that IdP subject through this provider ends.
+- **A token that matches no session** still gets `200`, as the specification asks. A session minted before you upgraded has no recorded `sid` or `sub`, so a logout can't find it and it lasts until it expires or the person signs out.
+
+Each logout that ended sessions is recorded in the audit log as `auth-sessions-revoked`, with the count and no IdP identifiers.
+
+| IdP | Where to set it |
+| --- | --- |
+| Keycloak | In the client's settings, under Logout settings, set **Backchannel logout URL** to the URL above and turn on **Backchannel logout session required**. |
+| Authentik | In the OAuth2/OpenID provider, add the URL above as a logout URI and set its logout method to back-channel. Field names vary a little between Authentik versions. |
+
 ## How to integrate with&nbsp;[Authelia](https://www.authelia.com)
 
 ![logo](/docs/assets/configuration/authentications/oidc/authelia.png)

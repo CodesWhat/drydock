@@ -200,6 +200,37 @@ describe('serializeSessionUser', () => {
     expect(deserializeSessionUser(serializeSessionUser(user))).toEqual(user);
   });
 
+  test('round-trips the provider session id and subject kept for back-channel logout', () => {
+    const user = {
+      username: 'alice',
+      identity: {
+        type: 'oidc' as const,
+        providerId: 'oidc.partner',
+        idpSid: 'sid-1',
+        idpSub: 'sub-1',
+      },
+    };
+    expect(serializeSessionUser(user)).toBe(
+      '{"v":2,"kind":"oidc","username":"alice","providerId":"oidc.partner","idpSid":"sid-1","idpSub":"sub-1"}',
+    );
+    expect(deserializeSessionUser(serializeSessionUser(user))).toEqual(user);
+  });
+
+  test('leaves the provider session ids off a session minted before they were kept', () => {
+    const user = deserializeSessionUser('{"v":2,"kind":"oidc","username":"alice"}');
+    expect(Object.hasOwn(user.identity as object, 'idpSid')).toBe(false);
+    expect(Object.hasOwn(user.identity as object, 'idpSub')).toBe(false);
+  });
+
+  test('rejects an empty provider session id or subject', () => {
+    expect(() =>
+      deserializeSessionUser('{"v":2,"kind":"oidc","username":"alice","idpSid":""}'),
+    ).toThrow();
+    expect(() =>
+      deserializeSessionUser('{"v":2,"kind":"oidc","username":"alice","idpSub":""}'),
+    ).toThrow();
+  });
+
   test('leaves the identity id off a session minted before ids were carried', () => {
     const user = deserializeSessionUser('{"v":2,"kind":"oidc","username":"alice"}');
     expect(user.identity).toEqual({ type: 'oidc' });

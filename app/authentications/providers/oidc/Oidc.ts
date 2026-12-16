@@ -6,6 +6,7 @@ import { createRemoteJWKSet, type JWTVerifyGetKey, customFetch as joseCustomFetc
 import * as openidClientLibrary from 'openid-client';
 import { Agent, fetch as undiciFetch } from 'undici';
 import { v4 as uuid } from 'uuid';
+import { recordAuditEvent } from '../../../api/audit-events.js';
 import type { AuthRequest } from '../../../api/auth-types.js';
 import type { Authenticator } from '../../../api/authenticator-chain.js';
 import { sendErrorResponse } from '../../../api/error-response.js';
@@ -18,10 +19,23 @@ import { observeAuthLoginDuration, recordAuthLogin } from '../../../prometheus/a
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
 import { linkOidcIdentity } from '../../../store/oidc-identity.js';
 import { getErrorChainMessage } from '../../../util/error.js';
-import { enforceConcurrentSessionLimit } from '../../../util/session-limit.js';
+import {
+  destroyOidcSessionsForIdpLogout,
+  enforceConcurrentSessionLimit,
+  type SessionStoreLike,
+} from '../../../util/session-limit.js';
 import { sleep } from '../../../util/sleep.js';
 import Authentication from '../Authentication.js';
 import { enforceOidcAccessPolicy, OidcAccessDeniedError } from './access-policy.js';
+import {
+  type LogoutTokenContext,
+  LogoutTokenError,
+  LogoutTokenReplayCache,
+  readLogoutTokenParameter,
+  registerBackchannelLogoutRoute,
+  sendInvalidRequest,
+  verifyLogoutToken,
+} from './backchannel-logout.js';
 import { type BearerBindingContext, verifyBearerBinding } from './bearer-binding.js';
 import {
   highestConfiguredOidcRole,
@@ -71,6 +85,7 @@ const OIDC_ABS_PATH_PATTERN = /(?<=^|\s)\/[^\s/]+(?:\/[^\s/]*)+/g;
 interface OidcAppLike {
   use: (path: string, middleware: unknown) => void;
   get: (path: string, handler: (req: Request, res: Response) => void) => void;
+  post: (path: string, handler: (req: Request, res: Response) => void) => void;
 }
 
 interface OidcPendingCheck {
@@ -105,6 +120,9 @@ interface OidcAuthenticatedUser {
   identityId?: string;
   /** Set only when group-to-role mapping is configured. */
   role?: Role;
+  /** The provider's `sid` and `sub` from the ID token of a browser login, for back-channel logout. */
+  idpSid?: string;
+  idpSub?: string;
 }
 
 type OidcVerifyDone = (error: unknown, user?: OidcAuthenticatedUser | false) => void;
@@ -175,6 +193,17 @@ const ID_TOKEN_SIGNED_ALGORITHMS = [
 ] as const;
 
 const BEARER_DISABLED_WARNING_INTERVAL_MS = 5 * 60 * 1000;
+const DEFAULT_ID_TOKEN_SIGNED_ALG = 'RS256';
+// A provider id longer than this is not stored: it rides in every session row.
+const MAX_IDP_SESSION_VALUE_LENGTH = 512;
+
+function readIdpSessionValue(value: unknown): string | undefined {
+  return typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= MAX_IDP_SESSION_VALUE_LENGTH
+    ? value
+    : undefined;
+}
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
@@ -437,6 +466,7 @@ class Oidc extends Authentication<OidcConfiguration> {
   bearerJwks?: { uri: string; getKey: JWTVerifyGetKey };
   private lastBearerDisabledWarningAt = Number.NEGATIVE_INFINITY;
   private groupClaimChecked = false;
+  readonly logoutTokenReplayCache = new LogoutTokenReplayCache();
 
   getSessionKey() {
     return this.name || 'default';
@@ -672,6 +702,10 @@ class Oidc extends Authentication<OidcConfiguration> {
     app.get(`/auth/oidc/${this.name}/cb`, (req, res) => {
       void this.callback(req, res);
     });
+    // Called by the identity provider, not a browser: no session, no CSRF token.
+    registerBackchannelLogoutRoute(app, this.name, (req, res) =>
+      this.handleBackchannelLogout(req, res),
+    );
   }
 
   /**
@@ -896,6 +930,14 @@ class Oidc extends Authentication<OidcConfiguration> {
         idTokenClaims as Record<string, unknown> | undefined,
       );
 
+      const idpSid = readIdpSessionValue(idTokenClaims?.sid);
+      const idpSub = readIdpSessionValue(idTokenClaims?.sub);
+      const sessionUser: OidcAuthenticatedUser = {
+        ...user,
+        ...(idpSid === undefined ? {} : { idpSid }),
+        ...(idpSub === undefined ? {} : { idpSub }),
+      };
+
       const rememberMePreference = req.session?.rememberMe;
       await this.persistCallbackSession(
         req,
@@ -913,7 +955,7 @@ class Oidc extends Authentication<OidcConfiguration> {
         currentSessionId: req.sessionID,
       });
 
-      this.completeLogin(req, res, user, loginVerificationStartedAt);
+      this.completeLogin(req, res, sessionUser, loginVerificationStartedAt);
     } catch (err: unknown) {
       if (err instanceof OidcAccessDeniedError) {
         this.log.warn(
@@ -1092,6 +1134,8 @@ class Oidc extends Authentication<OidcConfiguration> {
       providerId: this.getId(),
       ...(user.identityId === undefined ? {} : { identityId: user.identityId }),
       ...(user.role === undefined ? {} : { role: user.role }),
+      ...(user.idpSid === undefined ? {} : { idpSid: user.idpSid }),
+      ...(user.idpSub === undefined ? {} : { idpSub: user.idpSub }),
     };
     writeSessionPrincipal(req as unknown as AuthRequest, principal);
     req.principal = principal;
@@ -1158,6 +1202,114 @@ class Oidc extends Authentication<OidcConfiguration> {
         : {}),
     };
     return verifyBearerBinding(accessToken, context);
+  }
+
+  /**
+   * What a logout token is checked against: this provider's issuer and client,
+   * the one algorithm its ID tokens are configured for, and its signing keys.
+   * An HS* algorithm is verified with the client secret, as for an ID token.
+   */
+  getLogoutTokenContext(): LogoutTokenContext {
+    const metadata = this.getInitializedClient().serverMetadata();
+    const algorithm = this.configuration.idtokensignedalg ?? DEFAULT_ID_TOKEN_SIGNED_ALG;
+    let key: LogoutTokenContext['key'];
+    if (algorithm.startsWith('HS')) {
+      key = new TextEncoder().encode(this.configuration.clientsecret);
+    } else if (metadata.jwks_uri) {
+      key = this.getBearerKeyResolver(metadata.jwks_uri);
+    } else {
+      throw new Error('The OIDC provider publishes no jwks_uri to verify a logout token with');
+    }
+    return {
+      issuer: metadata.issuer,
+      clientId: this.configuration.clientid,
+      algorithm,
+      key,
+      replayCache: this.logoutTokenReplayCache,
+    };
+  }
+
+  private recordBackchannelLogoutAudit(sessions: number, incomplete: boolean): void {
+    try {
+      recordAuditEvent({
+        action: 'auth-sessions-revoked',
+        status: incomplete ? 'info' : 'success',
+        containerName: 'authentication',
+        details: `reason=idp-backchannel-logout; provider=${sanitizeLogParam(this.name)}; sessions=${sessions}${incomplete ? '; incomplete' : ''}`,
+      });
+    } catch (error: unknown) {
+      this.log.warn(
+        `Unable to record the back-channel logout audit entry (${sanitizeOidcErrorMessage(error)})`,
+      );
+    }
+  }
+
+  /**
+   * POST /auth/oidc/<name>/backchannel-logout (OpenID Connect Back-Channel
+   * Logout 1.0). The identity provider calls it when a person signs out or is
+   * disabled there, and the sessions that login opened end through the same
+   * revocation that signing out elsewhere uses. A valid token that matches no
+   * session is still a success, as the specification asks.
+   *
+   * A refusal is always the same `invalid_request` body; the check that failed
+   * goes to the log by name, and the token never does.
+   */
+  async handleBackchannelLogout(req: Request, res: Response): Promise<void> {
+    res.set('Cache-Control', 'no-store');
+    let verified: Awaited<ReturnType<typeof verifyLogoutToken>>;
+    try {
+      const logoutToken = await readLogoutTokenParameter(req, res);
+      await this.ensureClientInitialized();
+      verified = await verifyLogoutToken(logoutToken, this.getLogoutTokenContext());
+    } catch (error: unknown) {
+      if (error instanceof LogoutTokenError) {
+        this.log.warn(
+          `OIDC back-channel logout refused for strategy ${this.getSessionKey()} (${sanitizeLogParam(error.reason)})`,
+        );
+        sendInvalidRequest(res);
+        return;
+      }
+      this.log.warn(
+        `Unable to process an OIDC back-channel logout for strategy ${this.getSessionKey()} (${sanitizeOidcErrorMessage(error)})`,
+      );
+      res.status(500).json({ error: 'server_error' });
+      return;
+    }
+
+    const { sid, sub, replayKey } = verified;
+    let revoked: number;
+    try {
+      const sessionStore = (req as AuthRequest).sessionStore as SessionStoreLike | undefined;
+      if (sessionStore === undefined) {
+        throw new Error('no session store is available');
+      }
+      revoked = await destroyOidcSessionsForIdpLogout({
+        providerId: this.getId(),
+        sid,
+        sub,
+        sessionStore,
+      });
+    } catch (error: unknown) {
+      // The provider will present the token again, and it has to be let in.
+      this.logoutTokenReplayCache.forget(replayKey);
+      const destroyed = (error as { destroyed?: unknown }).destroyed;
+      if (typeof destroyed === 'number' && destroyed > 0) {
+        this.recordBackchannelLogoutAudit(destroyed, true);
+      }
+      this.log.warn(
+        `Unable to end the sessions of an OIDC back-channel logout for strategy ${this.getSessionKey()} (${sanitizeOidcErrorMessage(error)})`,
+      );
+      res.status(500).json({ error: 'server_error' });
+      return;
+    }
+
+    if (revoked > 0) {
+      this.recordBackchannelLogoutAudit(revoked, false);
+    }
+    this.log.info(
+      `OIDC back-channel logout for strategy ${this.getSessionKey()} ended ${revoked} session(s)`,
+    );
+    res.status(200).end();
   }
 
   recordLoginMetrics(outcome: 'success' | 'invalid' | 'locked' | 'error', startedAt: bigint): void {

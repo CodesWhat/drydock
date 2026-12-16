@@ -52,6 +52,10 @@ const v2OidcSchema = joi
     providerId: joi.string(),
     // Absent on a session minted before OIDC identities were linked.
     identityId: joi.string(),
+    // The provider's session id and subject, kept for back-channel logout.
+    // Absent when the provider sent none, and on older sessions.
+    idpSid: joi.string(),
+    idpSub: joi.string(),
   })
   .required()
   .unknown(false);
@@ -81,6 +85,8 @@ function parseSessionUserValue(value: unknown): SessionUser {
     const role = oidc.role as Role | undefined;
     const providerId = oidc.providerId as string | undefined;
     const identityId = oidc.identityId as string | undefined;
+    const idpSid = oidc.idpSid as string | undefined;
+    const idpSub = oidc.idpSub as string | undefined;
     return {
       username: oidc.username as string,
       identity: {
@@ -88,6 +94,8 @@ function parseSessionUserValue(value: unknown): SessionUser {
         ...(role === undefined ? {} : { role }),
         ...(providerId === undefined ? {} : { providerId }),
         ...(identityId === undefined ? {} : { identityId }),
+        ...(idpSid === undefined ? {} : { idpSid }),
+        ...(idpSub === undefined ? {} : { idpSub }),
       },
     };
   }
@@ -138,6 +146,8 @@ export function serializeSessionUser(user: SessionUser): string {
       ...(identity.role === undefined ? {} : { role: identity.role }),
       ...(identity.providerId === undefined ? {} : { providerId: identity.providerId }),
       ...(identity.identityId === undefined ? {} : { identityId: identity.identityId }),
+      ...(identity.idpSid === undefined ? {} : { idpSid: identity.idpSid }),
+      ...(identity.idpSub === undefined ? {} : { idpSub: identity.idpSub }),
     });
   }
   return JSON.stringify({
