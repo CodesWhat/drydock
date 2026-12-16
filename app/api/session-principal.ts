@@ -68,8 +68,8 @@ function sessionIdentityOf(principal: AuthenticatedPrincipal): SessionIdentity |
         ...(principal.role === undefined ? {} : { role: principal.role }),
         ...(principal.providerId === undefined ? {} : { providerId: principal.providerId }),
         ...(principal.identityId === undefined ? {} : { identityId: principal.identityId }),
-        ...(principal.idpSid === undefined ? {} : { idpSid: principal.idpSid }),
-        ...(principal.idpSub === undefined ? {} : { idpSub: principal.idpSub }),
+        ...(principal.idpSidHash === undefined ? {} : { idpSidHash: principal.idpSidHash }),
+        ...(principal.idpSubHash === undefined ? {} : { idpSubHash: principal.idpSubHash }),
         ...(principal.idpIssHash === undefined ? {} : { idpIssHash: principal.idpIssHash }),
         ...(principal.idpClientIdHash === undefined
           ? {}

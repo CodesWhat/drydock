@@ -198,6 +198,8 @@ async function createSession(
   const {
     username = 'alice@example.com',
     providerId = 'oidc.idp1',
+    idpSid,
+    idpSub,
     ...ids
   } = {
     idpIssHash: hashIdpValue(ISSUER),
@@ -211,7 +213,17 @@ async function createSession(
       {
         cookie: { originalMaxAge: 60_000, expires: new Date(Date.now() + 60_000) },
         passport: {
-          user: serializeSessionUser({ username, identity: { type: 'oidc', providerId, ...ids } }),
+          user: serializeSessionUser({
+            username,
+            identity: {
+              type: 'oidc',
+              providerId,
+              // A login stores the provider's sid and sub as digests.
+              ...(idpSid === undefined ? {} : { idpSidHash: hashIdpValue(idpSid) }),
+              ...(idpSub === undefined ? {} : { idpSubHash: hashIdpValue(idpSub) }),
+              ...ids,
+            },
+          }),
         },
       } as never,
       (error) => (error ? reject(error) : resolve()),
@@ -770,6 +782,120 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
       expect(response.status).toBe(200);
       expect(await exists('s-long', target)).toBe(false);
       expect(await exists('s-short', target)).toBe(true);
+    });
+  });
+
+  describe('a sid or sub of any length', () => {
+    test('a 2000-character sid ends its session, and only that one', async () => {
+      const sid = 's'.repeat(2000);
+      await createSession('s-long', { idpSid: sid });
+      await createSession('s-short', { idpSid: 'sid-alice' });
+
+      const response = await post(form(await signToken(claims({ sid }))));
+
+      expect(response.status).toBe(200);
+      expect(await exists('s-long')).toBe(false);
+      expect(await exists('s-short')).toBe(true);
+      expect(harness.oidc.logoutMarkers.has(ExpiringKeySet.keyFor(ISSUER, sid), Date.now())).toBe(
+        true,
+      );
+    });
+
+    test('a 2000-character sub ends its sessions, and only those', async () => {
+      const sub = 'x'.repeat(2000);
+      await createSession('s-long', { idpSub: sub });
+      await createSession('s-long-too', { idpSid: 'sid-1', idpSub: sub });
+      await createSession('s-short', { idpSub: 'sub-alice' });
+
+      const response = await post(form(await signToken(claims({ sid: undefined, sub }))));
+
+      expect(response.status).toBe(200);
+      expect(await exists('s-long')).toBe(false);
+      expect(await exists('s-long-too')).toBe(false);
+      expect(await exists('s-short')).toBe(true);
+      expect(
+        harness.oidc.logoutSubjectMarkers.has(subjectLogoutKey(ISSUER, CLIENT_ID, sub), Date.now()),
+      ).toBe(true);
+    });
+
+    test('a sid that differs only past 512 characters is another session', async () => {
+      const common = 's'.repeat(600);
+      await createSession('s-a', { idpSid: `${common}a` });
+      await createSession('s-b', { idpSid: `${common}b` });
+
+      await post(form(await signToken(claims({ sid: `${common}a` }))));
+
+      expect(await exists('s-a')).toBe(false);
+      expect(await exists('s-b')).toBe(true);
+    });
+  });
+
+  describe('the time the logout arrived, before the key set was fetched', () => {
+    const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+    /** An IdP whose key set takes as long as the test says, and tells it when it was asked. */
+    function slowKeys() {
+      let release: () => void = () => undefined;
+      let asked: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const wasAsked = new Promise<void>((resolve) => {
+        asked = resolve;
+      });
+      const getKey = (async (header: never, token: never) => {
+        asked();
+        await gate;
+        return localJwks(header, token);
+      }) as never;
+      return { getKey, release, wasAsked };
+    }
+
+    test('a sign-in completed while the key set loads survives the logout', async () => {
+      const keys = slowKeys();
+      const oidc = createOidc();
+      oidc.bearerJwks = { uri: JWKS_URI, getKey: keys.getKey };
+      const target = await start({ oidc });
+      await createSession('s-old', { idpSid: 'sid-alice', issuedAt: Date.now() - 60_000 }, target);
+      const token = await signToken(claims({ sid: 'sid-alice', iat: nowSeconds() }));
+
+      const pending = post(form(token), { target });
+      await keys.wasAsked;
+      await pause(25);
+      // The person signs in again after the logout arrived, while its token is still being checked.
+      await createSession('s-new', { idpSid: 'sid-alice', issuedAt: Date.now() }, target);
+      await pause(25);
+      keys.release();
+      const response = await pending;
+
+      expect(response.status).toBe(200);
+      expect(await exists('s-old', target)).toBe(false);
+      expect(await exists('s-new', target)).toBe(true);
+    });
+
+    test('the marker of a sub-only logout is dated by arrival, not by when it was verified', async () => {
+      const keys = slowKeys();
+      const oidc = createOidc();
+      oidc.bearerJwks = { uri: JWKS_URI, getKey: keys.getKey };
+      const target = await start({ oidc });
+      const token = await signToken(
+        claims({ sid: undefined, sub: 'sub-alice', iat: nowSeconds() + 5 }),
+      );
+
+      const before = Date.now();
+      const pending = post(form(token), { target });
+      await keys.wasAsked;
+      await pause(40);
+      const releasedAt = Date.now();
+      keys.release();
+      expect((await pending).status).toBe(200);
+
+      const markedAt = oidc.logoutSubjectMarkers.get(
+        subjectLogoutKey(ISSUER, CLIENT_ID, 'sub-alice'),
+        Date.now(),
+      );
+      expect(markedAt).toBeGreaterThanOrEqual(before);
+      expect(markedAt).toBeLessThan(releasedAt - 20);
     });
   });
 

@@ -15,6 +15,7 @@ vi.mock('../log/index.js', () => ({
 }));
 
 import { deriveSubjectId } from '../api/totp-identity.js';
+import { hashIdpValue } from '../authentications/providers/oidc/backchannel-logout.js';
 import {
   destroyOidcSessionsForIdpLogout,
   destroyOtherOidcSessions,
@@ -1181,9 +1182,15 @@ describe('destroyOidcSessionsForIdpLogout', () => {
     clientIdHash: 'client-digest',
     notAfterMs: 5000,
   };
+  const digest = hashIdpValue;
+  // A session as a login stores it: the provider's sid and sub as digests.
   const oidc = (
     username: string,
-    ids: {
+    {
+      idpSid,
+      idpSub,
+      ...ids
+    }: {
       idpSid?: string;
       idpSub?: string;
       idpIssHash?: string;
@@ -1198,6 +1205,8 @@ describe('destroyOidcSessionsForIdpLogout', () => {
       kind: 'oidc',
       username,
       providerId: 'oidc.idp',
+      ...(idpSid === undefined ? {} : { idpSidHash: digest(idpSid) }),
+      ...(idpSub === undefined ? {} : { idpSubHash: digest(idpSub) }),
       idpIssHash: idp.issuerHash,
       idpClientIdHash: idp.clientIdHash,
       issuedAt: 1000,
@@ -1227,8 +1236,8 @@ describe('destroyOidcSessionsForIdpLogout', () => {
     const destroyed = await destroyOidcSessionsForIdpLogout({
       ...idp,
       providerId: 'oidc.idp',
-      sid: 'sid-1',
-      sub: 'sub-1',
+      sidHash: digest('sid-1'),
+      subHash: digest('sub-1'),
       sessionStore,
     });
 
@@ -1252,7 +1261,7 @@ describe('destroyOidcSessionsForIdpLogout', () => {
       destroyOidcSessionsForIdpLogout({
         ...idp,
         providerId: 'oidc.idp',
-        sid: 'sid-1',
+        sidHash: digest('sid-1'),
         sessionStore,
       }),
     ).resolves.toBe(1);
@@ -1260,7 +1269,7 @@ describe('destroyOidcSessionsForIdpLogout', () => {
       destroyOidcSessionsForIdpLogout({
         ...idp,
         providerId: 'oidc.idp',
-        sub: 'sub-1',
+        subHash: digest('sub-1'),
         sessionStore,
       }),
     ).resolves.toBe(0);
@@ -1280,7 +1289,7 @@ describe('destroyOidcSessionsForIdpLogout', () => {
       destroyOidcSessionsForIdpLogout({
         ...idp,
         providerId: 'oidc.idp',
-        sid: 'sid-1',
+        sidHash: digest('sid-1'),
         sessionStore,
       }),
     ).resolves.toBe(0);
@@ -1288,7 +1297,7 @@ describe('destroyOidcSessionsForIdpLogout', () => {
       destroyOidcSessionsForIdpLogout({
         ...idp,
         providerId: 'oidc.idp',
-        sub: 'sub-1',
+        subHash: digest('sub-1'),
         sessionStore,
       }),
     ).resolves.toBe(0);
@@ -1306,7 +1315,7 @@ describe('destroyOidcSessionsForIdpLogout', () => {
       destroyOidcSessionsForIdpLogout({
         ...idp,
         providerId: 'oidc.idp',
-        sid: 'sid-1',
+        sidHash: digest('sid-1'),
         sessionStore,
       }),
     ).resolves.toBe(2);
@@ -1324,7 +1333,7 @@ describe('destroyOidcSessionsForIdpLogout', () => {
     const destroyed = await destroyOidcSessionsForIdpLogout({
       ...idp,
       providerId: 'oidc.idp',
-      sub: 'sub-1',
+      subHash: digest('sub-1'),
       sessionStore,
     });
 
@@ -1349,7 +1358,7 @@ describe('destroyOidcSessionsForIdpLogout', () => {
       destroyOidcSessionsForIdpLogout({
         ...idp,
         providerId: 'oidc.idp',
-        sid: 'sid-1',
+        sidHash: digest('sid-1'),
         sessionStore,
       }),
     ).resolves.toBe(1);
@@ -1372,7 +1381,7 @@ describe('destroyOidcSessionsForIdpLogout', () => {
     await destroyOidcSessionsForIdpLogout({
       ...idp,
       providerId: 'oidc.idp',
-      sub: 'sub-1',
+      subHash: digest('sub-1'),
       sessionStore,
     });
     const result = await enforceConcurrentSessionLimit({
@@ -1402,7 +1411,7 @@ describe('destroyOidcSessionsForIdpLogout', () => {
       destroyOidcSessionsForIdpLogout({
         ...idp,
         providerId: 'oidc.idp',
-        sub: 'sub-1',
+        subHash: digest('sub-1'),
         sessionStore,
       }),
     ).rejects.toMatchObject({ message: 'disk full', destroyed: 1 });

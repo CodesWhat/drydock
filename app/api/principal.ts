@@ -45,12 +45,13 @@ export type SessionIdentity =
        */
       readonly identityId?: string;
       /**
-       * The identity provider's own session id (`sid` claim) and subject, recorded at
-       * login so a back-channel logout token can find the session. Absent when the
-       * provider sent none, and on a session minted before they were recorded.
+       * SHA-256 digests of the identity provider's own session id (`sid` claim) and
+       * subject, recorded at login so a back-channel logout token can find the
+       * session. A digest, so an id of any length fits. Absent when the provider
+       * sent none, and on a session minted before they were recorded.
        */
-      readonly idpSid?: string;
-      readonly idpSub?: string;
+      readonly idpSidHash?: string;
+      readonly idpSubHash?: string;
       /**
        * SHA-256 digests of the issuer and client id the login was verified
        * against; a logout matches on both. A digest, so a value of any length
@@ -85,9 +86,9 @@ interface OidcPrincipal extends HumanPrincipalBase {
   readonly providerId?: string;
   /** The linked (issuer, subject) identity this login or token resolved to. */
   readonly identityId?: string;
-  /** The provider's `sid` and `sub` for a browser login, kept on the session for back-channel logout. */
-  readonly idpSid?: string;
-  readonly idpSub?: string;
+  /** Digests of the provider's `sid` and `sub` for a browser login, kept on the session for back-channel logout. */
+  readonly idpSidHash?: string;
+  readonly idpSubHash?: string;
   readonly idpIssHash?: string;
   readonly idpClientIdHash?: string;
   readonly issuedAt?: number;

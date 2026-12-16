@@ -758,7 +758,7 @@ describe('callback flow', () => {
       kind: 'oidc',
       username: 'user@example.com',
       providerId: oidc.getId(),
-      idpSub: 'subject-1',
+      idpSubHash: hashIdpValue('subject-1'),
       idpIssHash: hashIdpValue('https://idp.example.com'),
       idpClientIdHash: hashIdpValue('client-id-value'),
       issuedAt: expect.any(Number),
