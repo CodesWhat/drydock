@@ -5275,3 +5275,114 @@ describe('survivor killers: redaction, state checks, locks and config', () => {
     });
   });
 });
+
+describe('configurable authorization scope', () => {
+  async function redirectScope(config: Record<string, unknown>) {
+    oidc.configuration = { ...configurationValid, ...config };
+    await oidc.redirect(createReq({ session: { save: vi.fn((cb) => cb()) } }), createRes());
+    return openidClientMock.buildAuthorizationUrl.mock.calls[0][1].scope;
+  }
+
+  test('defaults to openid email profile', async () => {
+    expect(await redirectScope({})).toBe('openid email profile');
+  });
+
+  test('uses a custom scope in the authorization request', async () => {
+    expect(await redirectScope({ scope: 'openid email profile groups' })).toBe(
+      'openid email profile groups',
+    );
+  });
+
+  test('schema leaves scope unset by default', () => {
+    const { error, value } = oidc.getConfigurationSchema().validate(configurationValid);
+    expect(error).toBeUndefined();
+    expect(value.scope).toBeUndefined();
+  });
+
+  test('schema rejects a scope without openid', () => {
+    const { error } = oidc
+      .getConfigurationSchema()
+      .validate({ ...configurationValid, scope: 'email profile groups' });
+    expect(error?.message).toContain('openid');
+  });
+
+  test('schema rejects an empty scope', () => {
+    expect(
+      oidc.getConfigurationSchema().validate({ ...configurationValid, scope: '' }).error,
+    ).toBeDefined();
+  });
+
+  test('schema rejects control characters in a scope', () => {
+    for (const scope of ['openid\tgroups', 'openid gro\u0000ups', 'openid\ngroups']) {
+      expect(
+        oidc.getConfigurationSchema().validate({ ...configurationValid, scope }).error,
+      ).toBeDefined();
+    }
+  });
+
+  test('schema normalizes whitespace and dedupes tokens', () => {
+    const { error, value } = oidc
+      .getConfigurationSchema()
+      .validate({ ...configurationValid, scope: '  openid   groups email groups  openid ' });
+    expect(error).toBeUndefined();
+    expect(value.scope).toBe('openid groups email');
+  });
+
+  test('maskConfiguration keeps the scope readable', () => {
+    oidc.configuration = { ...configurationValid, scope: 'openid groups' };
+    expect(oidc.maskConfiguration()).toMatchObject({ scope: 'openid groups' });
+  });
+});
+
+describe('missing group claim warning', () => {
+  function runLogin(config: Record<string, unknown>, userInfo: Record<string, unknown> = {}) {
+    oidc.configuration = { ...configurationValid, ...config };
+    openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({
+      access_token: 'access-token',
+      claims: () => ({ sub: 'sub-1' }),
+    });
+    openidClientMock.fetchUserInfo = vi
+      .fn()
+      .mockResolvedValue({ sub: 'sub-1', email: 'user@example.com', ...userInfo });
+    const session: any = createSessionWithPending({ 'valid-state': createPendingCheck() });
+    session.regenerate = vi.fn((done) => done());
+    const req = createCallbackReq('/auth/oidc/default/cb?code=abc&state=valid-state', session);
+    return oidc.callback(req, createRes());
+  }
+
+  function groupWarnings() {
+    return oidc.log.warn.mock.calls.filter(([message]) => String(message).includes('scope'));
+  }
+
+  test('warns once per provider when role mapping is on and the claim is missing', async () => {
+    await runLogin({ admingroup: 'dd-admins' });
+    await runLogin({ admingroup: 'dd-admins' });
+    const warnings = groupWarnings();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0][0]).toContain('"groups"');
+    expect(warnings[0][0]).toContain('scope: openid email profile groups');
+  });
+
+  test('names a custom group claim', async () => {
+    await runLogin({ viewergroup: 'dd-view', groupclaim: 'roles' });
+    expect(groupWarnings()[0][0]).toContain('"roles"');
+  });
+
+  test('does not warn without group role mapping', async () => {
+    await runLogin({});
+    await runLogin({ defaultrole: 'viewer' });
+    expect(groupWarnings()).toHaveLength(0);
+  });
+
+  test('does not warn when the claim is present', async () => {
+    await runLogin({ admingroup: 'dd-admins' }, { groups: ['other'] });
+    expect(groupWarnings()).toHaveLength(0);
+  });
+
+  test('never logs claim values', async () => {
+    await runLogin({ admingroup: 'dd-admins' }, { secretclaim: 'super-secret-value' });
+    const logged = JSON.stringify(oidc.log.warn.mock.calls);
+    expect(logged).not.toContain('super-secret-value');
+    expect(logged).not.toContain('user@example.com');
+  });
+});

@@ -16,6 +16,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - A `Load Test (Dev Line)` CI workflow runs the CI and behavior load tests every Wednesday against the newest `dev/vX.Y` branch (or one you pick when dispatching it), so a load regression shows up before the sync to main instead of after. The load-test steps now live in `load-test.yml`, which CI Verify calls with the same triggers as before and which the weekly workflow dispatches on the dev branch, so the dev code runs in its own branch context instead of being checked out from main. CI only, nothing in the shipped image changes.
 
+### Fixed
+
+- OIDC role mapping now works with IdPs that only send the `groups` claim when the `groups` scope is requested, such as Synology SSO. The new `DD_AUTH_OIDC_{name}_SCOPE` option sets the scopes drydock requests (default `openid email profile`), for example `openid email profile groups`. Drydock doesn't add `groups` on its own, since some IdPs reject unknown scopes. When a group role option is set and a login arrives without the group claim, drydock logs a warning once per provider that suggests adding the group scope. ([#1971](https://github.com/CodesWhat/drydock/issues/1971))
+
 ## [1.9.0-rc.13] - 2026-12-14
 
 ### Security
