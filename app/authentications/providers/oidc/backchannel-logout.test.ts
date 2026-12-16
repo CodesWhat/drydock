@@ -1,11 +1,12 @@
 import { createLocalJWKSet, errors, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import {
   BACKCHANNEL_LOGOUT_EVENT,
+  ExpiringKeySet,
   LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS,
   LOGOUT_TOKEN_MAX_AGE_SECONDS,
+  LogoutTokenCapacityError,
   type LogoutTokenContext,
   LogoutTokenError,
-  LogoutTokenReplayCache,
   verifyLogoutToken,
 } from './backchannel-logout.js';
 
@@ -40,6 +41,7 @@ function claims(overrides: Claims = {}): Claims {
     iss: ISSUER,
     aud: CLIENT_ID,
     iat: nowSeconds(),
+    exp: nowSeconds() + 300,
     jti: `jti-${jtiCounter}`,
     events: { [BACKCHANNEL_LOGOUT_EVENT]: {} },
     sid: 'idp-session-1',
@@ -61,7 +63,7 @@ function context(overrides: Partial<LogoutTokenContext> = {}): LogoutTokenContex
     clientId: CLIENT_ID,
     algorithm: 'RS256',
     key: getKey,
-    replayCache: new LogoutTokenReplayCache(),
+    replayCache: new ExpiringKeySet(),
     ...overrides,
   };
 }
@@ -96,10 +98,17 @@ describe('verifyLogoutToken', () => {
     expect(verified).toMatchObject({ sid: 'idp-session-1', sub: 'user-1' });
   });
 
-  test('accepts an audience array that contains the client', async () => {
+  test('accepts an audience array that contains the client, with azp naming it', async () => {
     await expect(
-      verifyLogoutToken(await sign(claims({ aud: ['other', CLIENT_ID] })), context()),
+      verifyLogoutToken(
+        await sign(claims({ aud: ['other', CLIENT_ID], azp: CLIENT_ID })),
+        context(),
+      ),
     ).resolves.toBeDefined();
+  });
+
+  test('refuses an audience array that leaves the client out', async () => {
+    await expectRefused(await sign(claims({ aud: ['other', 'another'], azp: CLIENT_ID })), /aud/);
   });
 
   test('accepts a token that has not expired', async () => {
@@ -205,7 +214,7 @@ describe('verifyLogoutToken', () => {
   });
 
   test('accepts the same jti from a different issuer', async () => {
-    const cache = new LogoutTokenReplayCache();
+    const cache = new ExpiringKeySet();
     await verifyLogoutToken(await sign(claims({ jti: 'shared' })), context({ replayCache: cache }));
     const otherIssuer = 'https://other-idp.example.com';
     await expect(
@@ -278,68 +287,166 @@ describe('verifyLogoutToken', () => {
 
   test('uses the injected clock', async () => {
     const stale = nowSeconds() - 3600;
-    const token = await sign(claims({ iat: stale }));
+    const token = await sign(claims({ iat: stale, exp: stale + 300 }));
     await expect(
       verifyLogoutToken(token, context({ now: () => new Date((stale + 5) * 1000) })),
     ).resolves.toBeDefined();
   });
+
+  test('refuses a token with no exp', async () => {
+    await expectRefused(await sign(claims({ exp: undefined })), /:exp$/);
+  });
+
+  test('refuses several audiences unless azp names the client', async () => {
+    const aud = ['other', CLIENT_ID];
+    await expectRefused(await sign(claims({ aud })), /azp-invalid/);
+    await expectRefused(await sign(claims({ aud, azp: 'other' })), /azp-invalid/);
+    await expect(
+      verifyLogoutToken(await sign(claims({ aud, azp: CLIENT_ID })), context()),
+    ).resolves.toBeDefined();
+  });
+
+  test('wants no azp for a single audience', async () => {
+    await expect(
+      verifyLogoutToken(await sign(claims({ aud: [CLIENT_ID], azp: 'other' })), context()),
+    ).resolves.toBeDefined();
+    await expect(
+      verifyLogoutToken(await sign(claims({ aud: CLIENT_ID })), context()),
+    ).resolves.toBeDefined();
+  });
+
+  describe('keeping a jti until the token can no longer be accepted', () => {
+    const startMs = Date.now();
+    const at = (offsetSeconds: number) => () => new Date(startMs + offsetSeconds * 1000);
+
+    test('a token with a future iat is still a replay 330 seconds after it arrived', async () => {
+      const nowSec = Math.floor(startMs / 1000);
+      const iat = nowSec + LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS - 5;
+      const token = await sign(claims({ iat, exp: nowSec + 3600 }));
+      const ctx = context({ now: at(0) });
+      await verifyLogoutToken(token, ctx);
+
+      // The age check still takes it: 340 - 25 seconds is inside max age plus tolerance.
+      await expectRefused(token, /jti-replayed/, { ...ctx, now: at(340) });
+      // The last second the age check still takes it.
+      await expectRefused(token, /jti-replayed/, { ...ctx, now: at(355) });
+      // Once the age check refuses it too, the table has nothing left to remember.
+      await expectRefused(token, /JWT_EXPIRED:iat$/, { ...ctx, now: at(357) });
+    });
+
+    test('a token that expires early is forgotten with it', async () => {
+      const nowSec = Math.floor(startMs / 1000);
+      const ctx = context({ now: at(0) });
+      await verifyLogoutToken(await sign(claims({ iat: nowSec, exp: nowSec + 60 })), ctx);
+      const soonest = ctx.replayCache.retryAfterSeconds(startMs);
+      expect(soonest).toBe(60 + LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS + 1);
+    });
+  });
+
+  describe('when the replay table is full', () => {
+    test('refuses with the time to wait instead of dropping a live entry', async () => {
+      const cache = new ExpiringKeySet(2);
+      const nowMs = Date.now();
+      cache.add('x', nowMs, nowMs + 90_000);
+      cache.add('y', nowMs, nowMs + 200_000);
+
+      const error = await verifyLogoutToken(
+        await sign(claims()),
+        context({ replayCache: cache }),
+      ).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(LogoutTokenCapacityError);
+      expect((error as LogoutTokenCapacityError).retryAfterSeconds).toBeGreaterThanOrEqual(89);
+      expect((error as LogoutTokenCapacityError).retryAfterSeconds).toBeLessThanOrEqual(90);
+      expect(cache.size).toBe(2);
+    });
+
+    test('takes the token once expired entries have made room', async () => {
+      const cache = new ExpiringKeySet(2);
+      const nowMs = Date.now();
+      cache.add('x', nowMs - 10_000, nowMs - 1);
+      cache.add('y', nowMs - 10_000, nowMs - 1);
+
+      await expect(
+        verifyLogoutToken(await sign(claims()), context({ replayCache: cache })),
+      ).resolves.toBeDefined();
+    });
+  });
 });
 
-describe('LogoutTokenReplayCache', () => {
+describe('ExpiringKeySet', () => {
   test('refuses a key it holds and takes one it does not', () => {
-    const cache = new LogoutTokenReplayCache(10, 1000);
-    expect(cache.claim('a', 0)).toBe(true);
-    expect(cache.claim('a', 1)).toBe(false);
-    expect(cache.claim('b', 1)).toBe(true);
+    const cache = new ExpiringKeySet(10);
+    expect(cache.add('a', 0, 1000)).toBe('added');
+    expect(cache.add('a', 1, 1000)).toBe('present');
+    expect(cache.add('b', 1, 1000)).toBe('added');
   });
 
-  test('forgets a key after its lifetime', () => {
-    const cache = new LogoutTokenReplayCache(10, 1000);
-    cache.claim('a', 0);
-    cache.claim('b', 500);
-    expect(cache.claim('a', 999)).toBe(false);
-    expect(cache.claim('a', 1000)).toBe(true);
-    expect(cache.claim('b', 1499)).toBe(false);
-    expect(cache.claim('b', 1500)).toBe(true);
+  test('forgets each key at its own expiry', () => {
+    const cache = new ExpiringKeySet(10);
+    cache.add('a', 0, 1000);
+    cache.add('b', 0, 3000);
+    expect(cache.has('a', 999)).toBe(true);
+    expect(cache.has('a', 1000)).toBe(false);
+    expect(cache.add('a', 1000, 5000)).toBe('added');
+    expect(cache.has('b', 2999)).toBe(true);
+    expect(cache.has('b', 3000)).toBe(false);
   });
 
-  test('never holds more than its limit, and drops the oldest first', () => {
-    const cache = new LogoutTokenReplayCache(3, 60_000);
-    for (const key of ['a', 'b', 'c', 'd', 'e']) {
-      cache.claim(key, 0);
-      expect(cache.size).toBeLessThanOrEqual(3);
+  test('never evicts a live key: a full set says so', () => {
+    const cache = new ExpiringKeySet(3);
+    for (const key of ['a', 'b', 'c']) {
+      expect(cache.add(key, 0, 60_000)).toBe('added');
     }
+    expect(cache.add('d', 1, 60_000)).toBe('full');
     expect(cache.size).toBe(3);
-    expect(cache.claim('e', 0)).toBe(false);
-    expect(cache.claim('c', 0)).toBe(false);
-    expect(cache.claim('a', 0)).toBe(true);
+    expect(cache.has('a', 1)).toBe(true);
+    expect(cache.has('d', 1)).toBe(false);
+  });
+
+  test('makes room from expired keys before it is full', () => {
+    const cache = new ExpiringKeySet(3);
+    cache.add('a', 0, 100);
+    cache.add('b', 0, 60_000);
+    cache.add('c', 0, 200);
+    expect(cache.add('d', 1000, 60_000)).toBe('added');
+    expect(cache.size).toBe(2);
+    expect(cache.has('b', 1000)).toBe(true);
+    expect(cache.has('d', 1000)).toBe(true);
   });
 
   test('stays bounded under a flood of distinct ids', () => {
-    const cache = new LogoutTokenReplayCache(100, 60_000);
+    const cache = new ExpiringKeySet(100);
     for (let index = 0; index < 5000; index += 1) {
-      cache.claim(`jti-${index}`, index);
+      cache.add(`jti-${index}`, 0, 60_000);
     }
     expect(cache.size).toBe(100);
   });
 
-  test('lets a forgotten key be claimed again', () => {
-    const cache = new LogoutTokenReplayCache(10, 1000);
-    cache.claim('a', 0);
-    cache.forget('a');
-    expect(cache.claim('a', 1)).toBe(true);
+  test('says how long until the soonest key frees a place', () => {
+    const cache = new ExpiringKeySet(2);
+    cache.add('a', 0, 40_500);
+    cache.add('b', 0, 90_000);
+    expect(cache.retryAfterSeconds(0)).toBe(41);
+    expect(cache.retryAfterSeconds(40_499)).toBe(1);
+    expect(cache.retryAfterSeconds(90_000)).toBe(1);
   });
 
-  test('keys by a fixed-size digest of issuer and jti', () => {
-    const short = LogoutTokenReplayCache.keyFor(ISSUER, 'j');
-    const long = LogoutTokenReplayCache.keyFor(ISSUER, 'j'.repeat(20_000));
+  test('lets a forgotten key be added again', () => {
+    const cache = new ExpiringKeySet(10);
+    cache.add('a', 0, 1000);
+    cache.forget('a');
+    expect(cache.add('a', 1, 1000)).toBe('added');
+  });
+
+  test('keys by a fixed-size digest of issuer and value', () => {
+    const short = ExpiringKeySet.keyFor(ISSUER, 'j');
+    const long = ExpiringKeySet.keyFor(ISSUER, 'j'.repeat(20_000));
     expect(short).toHaveLength(64);
     expect(long).toHaveLength(64);
-    expect(LogoutTokenReplayCache.keyFor('https://a', 'x')).not.toBe(
-      LogoutTokenReplayCache.keyFor('https://b', 'x'),
+    expect(ExpiringKeySet.keyFor('https://a', 'x')).not.toBe(
+      ExpiringKeySet.keyFor('https://b', 'x'),
     );
-    expect(LogoutTokenReplayCache.keyFor('a', 'bc')).not.toBe(
-      LogoutTokenReplayCache.keyFor('ab', 'c'),
-    );
+    expect(ExpiringKeySet.keyFor('a', 'bc')).not.toBe(ExpiringKeySet.keyFor('ab', 'c'));
   });
 });

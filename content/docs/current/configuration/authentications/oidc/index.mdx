@@ -150,17 +150,26 @@ The IdP makes this call itself, so Drydock has to be reachable from the IdP, not
 
 - is signed with a key from the IdP's `jwks_uri`, using the algorithm set by `IDTOKENSIGNEDALG` (`RS256` by default),
 - has `iss` equal to the IdP's issuer and your client ID in `aud`,
-- has an `iat` no more than five minutes old (30 seconds of clock skew allowed), and an unexpired `exp` if it has one,
-- has a `jti` Drydock hasn't seen before,
-- has the `http://schemas.openid.net/event/backchannel-logout` event, no `nonce`, and a `sid` or a `sub`.
+- has an `iat` no more than five minutes old (30 seconds of clock skew allowed) and an unexpired `exp`, which the specification requires,
+- has a `jti` Drydock hasn't seen before. Drydock remembers each one until the token couldn't be accepted any more anyway, so a replay is refused for as long as it would otherwise work,
+- has the `http://schemas.openid.net/event/backchannel-logout` event, no `nonce`, and a `sid` or a `sub`,
+- names only your client ID as its audience, or lists several audiences with `azp` set to your client ID.
 
-The response never says which check failed. The reason goes to the Drydock log without the token. The body has to be `application/x-www-form-urlencoded` and no bigger than 16 KB, and the endpoint shares the OIDC route rate limit (50 requests per 15 minutes per address).
+The response never says which check failed. The reason goes to the Drydock log without the token. The body has to be `application/x-www-form-urlencoded` and no bigger than 16 KB.
+
+The endpoint has a rate limit of its own, 300 requests per 15 minutes per address and provider, so browser sign-ins from the same address (limited to 50 per 15 minutes) can't use it up. If Drydock is holding so many recent logout tokens that it can't tell a new one from a replay, it answers `503 {"error":"temporarily_unavailable"}` with a `Retry-After` header and doesn't end anything, and the IdP should send the logout again.
 
 Which sessions end depends on what the token carries:
 
 - **With a `sid`**, only the sessions that logged in with that IdP session end. Other devices of the same person stay signed in. Set `backchannel_logout_session_required` at the IdP so it always sends one.
 - **With only a `sub`**, every session of that IdP subject through this provider ends.
-- **A token that matches no session** still gets `200`, as the specification asks. A session minted before you upgraded has no recorded `sid` or `sub`, so a logout can't find it and it lasts until it expires or the person signs out.
+- **A token that matches no session** still gets `200`, as the specification asks.
+
+A session has to match on the issuer and your client ID too, not just the `sid` or `sub`, so a logout from one IdP can't end the session of another that happens to use the same IDs. Drydock records the issuer, the client ID and the sign-in time on the session at login. **Sessions created before this release have none of these, so a logout never matches them.** They last until they expire or the person signs out, and every sign-in after the upgrade is covered.
+
+A logout only ends sessions that signed in at or before the time on its token (plus the 30 seconds of clock skew). If the IdP has to send a logout again after a partial failure, a person who signed in again in between stays signed in.
+
+When a logout names an IdP session that has no Drydock session yet, Drydock remembers it for about five and a half minutes. A sign-in that was already under way for that IdP session, which would otherwise finish just after the logout, is refused with `401 Authentication failed`. Only a `sid` is remembered this way, never a `sub`, so a person who was disabled and re-enabled can sign in again right away.
 
 Each logout that ended sessions is recorded in the audit log as `auth-sessions-revoked`, with the count and no IdP identifiers.
 

@@ -21,9 +21,12 @@ export const LOGOUT_TOKEN_MAX_BODY_BYTES = 16 * 1024;
 /** How old a logout token's `iat` may be. */
 export const LOGOUT_TOKEN_MAX_AGE_SECONDS = 5 * 60;
 export const LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS = DEFAULT_CLOCK_TOLERANCE_SECONDS;
-/** A token is refused once it is older than max age plus tolerance, so that is how long its jti is remembered. */
-const REPLAY_TTL_MS = (LOGOUT_TOKEN_MAX_AGE_SECONDS + LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS) * 1000;
+/** How long a logout of one provider session is remembered against a login still in flight. */
+export const LOGOUT_MARKER_TTL_MS =
+  (LOGOUT_TOKEN_MAX_AGE_SECONDS + LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS) * 1000;
 export const LOGOUT_TOKEN_REPLAY_MAX_ENTRIES = 10_000;
+/** Per provider and address, per 15 minutes. The IdP is a server, not a browser, and may send a burst. */
+export const BACKCHANNEL_LOGOUT_RATE_LIMIT = 300;
 
 const FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded';
 const formBodyParser = express.urlencoded({
@@ -45,48 +48,72 @@ export class LogoutTokenError extends Error {
 }
 
 /**
- * Logout token ids already accepted. The key is a digest of issuer and jti, so
- * an id of any length costs the same, and the table holds at most `maxEntries`:
- * when it is full the oldest entry makes room.
+ * A bounded set of keys that each expire at a time of their own. It holds the
+ * logout token ids already accepted, and the provider sessions already logged
+ * out. The key is a digest, so an input of any length costs the same.
+ *
+ * An entry is only dropped once it has expired. When the set is full of live
+ * entries, `add` says so and keeps them all: evicting a live id would let its
+ * token be replayed, and evicting a live logout would let its login through.
  */
-export class LogoutTokenReplayCache {
-  private readonly seen = new Map<string, number>();
+export class ExpiringKeySet {
+  private readonly entries = new Map<string, number>();
 
-  constructor(
-    private readonly maxEntries = LOGOUT_TOKEN_REPLAY_MAX_ENTRIES,
-    private readonly ttlMs = REPLAY_TTL_MS,
-  ) {}
+  constructor(private readonly maxEntries = LOGOUT_TOKEN_REPLAY_MAX_ENTRIES) {}
 
-  static keyFor(issuer: string, jti: string): string {
-    return createHash('sha256').update(issuer).update('\n').update(jti).digest('hex');
+  static keyFor(issuer: string, value: string): string {
+    return createHash('sha256').update(issuer).update('\n').update(value).digest('hex');
   }
 
   get size(): number {
-    return this.seen.size;
+    return this.entries.size;
   }
 
-  /** Remember an id. False when it was already remembered and has not expired. */
-  claim(key: string, nowMs: number): boolean {
-    // Every entry lives the same time, so insertion order is expiry order.
-    for (const [seenKey, expiresAt] of this.seen) {
-      if (expiresAt > nowMs) {
-        break;
+  has(key: string, nowMs: number): boolean {
+    const expiresAt = this.entries.get(key);
+    return expiresAt !== undefined && expiresAt > nowMs;
+  }
+
+  /** Remember a key until `expiresAtMs`. Expired entries make room first. */
+  add(key: string, nowMs: number, expiresAtMs: number): 'added' | 'present' | 'full' {
+    if (this.has(key, nowMs)) {
+      return 'present';
+    }
+    if (this.entries.size >= this.maxEntries) {
+      this.prune(nowMs);
+      if (this.entries.size >= this.maxEntries) {
+        return 'full';
       }
-      this.seen.delete(seenKey);
     }
-    if (this.seen.has(key)) {
-      return false;
-    }
-    while (this.seen.size >= this.maxEntries) {
-      this.seen.delete(this.seen.keys().next().value as string);
-    }
-    this.seen.set(key, nowMs + this.ttlMs);
-    return true;
+    this.entries.set(key, expiresAtMs);
+    return 'added';
   }
 
-  /** Let an id be presented again, for a token whose revocation failed and will be retried. */
+  /** Let a key be added again, for a token whose revocation failed and will be retried. */
   forget(key: string): void {
-    this.seen.delete(key);
+    this.entries.delete(key);
+  }
+
+  /** Seconds until the soonest entry expires, at least one: what a refused caller should wait. */
+  retryAfterSeconds(nowMs: number): number {
+    const soonest = Math.min(...this.entries.values());
+    return Math.max(1, Math.ceil((soonest - nowMs) / 1000));
+  }
+
+  private prune(nowMs: number): void {
+    for (const [key, expiresAt] of this.entries) {
+      if (expiresAt <= nowMs) {
+        this.entries.delete(key);
+      }
+    }
+  }
+}
+
+/** The replay table is full of tokens that can still be accepted, so this one can't be told apart from a replay. */
+export class LogoutTokenCapacityError extends Error {
+  constructor(readonly retryAfterSeconds: number) {
+    super('replay-table-full');
+    this.name = 'LogoutTokenCapacityError';
   }
 }
 
@@ -98,14 +125,16 @@ export interface LogoutTokenContext {
   algorithm: string;
   /** The provider's JWKS, or the client secret for an HS* algorithm. */
   key: JWTVerifyGetKey | Uint8Array;
-  replayCache: LogoutTokenReplayCache;
+  replayCache: ExpiringKeySet;
   now?: () => Date;
 }
 
 export interface VerifiedLogoutToken {
   sid?: string;
   sub?: string;
-  /** Pass to {@link LogoutTokenReplayCache.forget} to let the token be retried. */
+  /** When the IdP issued the token, in seconds: sessions that logged in after it are not its to end. */
+  iat: number;
+  /** Pass to {@link ExpiringKeySet.forget} to let the token be retried. */
   replayKey: string;
 }
 
@@ -125,7 +154,8 @@ async function verifySignedClaims(token: string, context: LogoutTokenContext, no
     algorithms: [context.algorithm],
     clockTolerance: LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS,
     maxTokenAge: LOGOUT_TOKEN_MAX_AGE_SECONDS,
-    requiredClaims: ['iat', 'jti'],
+    // Back-Channel Logout 1.0 section 2.4 makes exp REQUIRED, with iat and jti.
+    requiredClaims: ['iat', 'exp', 'jti'],
     currentDate: now,
   };
   try {
@@ -167,9 +197,13 @@ export async function verifyLogoutToken(
   const now = context.now?.() ?? new Date();
   const payload = await verifySignedClaims(token, context, now);
 
-  const { jti, events } = payload;
+  const { jti, events, aud, azp } = payload;
   if (typeof jti !== 'string' || jti === '') {
     throw new LogoutTokenError('jti-invalid');
+  }
+  // OIDC Core 3.1.3.7: with several audiences, azp has to name this client.
+  if (Array.isArray(aud) && aud.length > 1 && azp !== context.clientId) {
+    throw new LogoutTokenError('azp-invalid');
   }
   if (
     !isRecord(events) ||
@@ -188,13 +222,29 @@ export async function verifyLogoutToken(
   }
 
   // Last, so only a token that is otherwise good takes a place in the table.
-  const replayKey = LogoutTokenReplayCache.keyFor(context.issuer, jti);
-  if (!context.replayCache.claim(replayKey, now.getTime())) {
+  // It is kept until nothing could accept the token any more: not after exp,
+  // and not after iat plus the max age, each with the tolerance. That is read
+  // on this server's clock, and an iat a little ahead of it counts from there.
+  // The age check compares whole seconds and takes the last one, so the entry
+  // runs to the end of that second.
+  const iat = payload.iat as number;
+  const exp = payload.exp as number;
+  const replayKey = ExpiringKeySet.keyFor(context.issuer, jti);
+  const nowMs = now.getTime();
+  const lastAcceptableMs =
+    (Math.min(exp, iat + LOGOUT_TOKEN_MAX_AGE_SECONDS) + LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS + 1) *
+    1000;
+  const claimed = context.replayCache.add(replayKey, nowMs, lastAcceptableMs);
+  if (claimed === 'present') {
     throw new LogoutTokenError('jti-replayed');
+  }
+  if (claimed === 'full') {
+    throw new LogoutTokenCapacityError(context.replayCache.retryAfterSeconds(nowMs));
   }
   return {
     ...(sid === undefined ? {} : { sid }),
     ...(sub === undefined ? {} : { sub }),
+    iat,
     replayKey,
   };
 }
@@ -233,32 +283,48 @@ interface BackchannelLogoutApp {
   post: (path: string, handler: (req: Request, res: Response) => void) => void;
 }
 
-const handlersByApp = new WeakMap<object, Map<string, BackchannelLogoutHandler>>();
+/** The rate limiter of one provider's endpoint, run before its handler. */
+export type BackchannelLogoutLimiter = (req: Request, res: Response, next: () => void) => unknown;
+
+interface BackchannelLogoutRoute {
+  handler: BackchannelLogoutHandler;
+  limiter: BackchannelLogoutLimiter;
+}
+
+const routesByApp = new WeakMap<object, Map<string, BackchannelLogoutRoute>>();
 
 /**
  * Route the provider's logout calls to its handler. One route per app answers
  * for every provider name, so a name nothing registered gets a 404 from here
  * instead of falling through to the session-guarded routes behind it.
+ *
+ * The limiter runs here, on the provider the route resolved, and not as a
+ * prefix mount of the raw path. A mount on `/auth/oidc/<name>` is matched
+ * against the path as written, so `/auth/oidc/%69dp1/...` skipped it while this
+ * route decoded the same name and dispatched it.
  */
 export function registerBackchannelLogoutRoute(
   app: BackchannelLogoutApp,
   providerName: string,
-  handler: BackchannelLogoutHandler,
+  route: BackchannelLogoutRoute,
 ): void {
-  const existing = handlersByApp.get(app);
+  const existing = routesByApp.get(app);
   if (existing !== undefined) {
-    existing.set(providerName, handler);
+    existing.set(providerName, route);
     return;
   }
-  const handlers = new Map([[providerName, handler]]);
-  handlersByApp.set(app, handlers);
+  const routes = new Map([[providerName, route]]);
+  routesByApp.set(app, routes);
   app.post(BACKCHANNEL_LOGOUT_ROUTE, (req, res) => {
-    const providerHandler = handlers.get(String(req.params.provider));
-    if (providerHandler === undefined) {
+    const resolved = routes.get(String(req.params.provider));
+    if (resolved === undefined) {
       res.set('Cache-Control', 'no-store');
       res.status(404).json({ error: 'not_found' });
       return;
     }
-    void providerHandler(req, res);
+    res.set('Cache-Control', 'no-store');
+    void resolved.limiter(req, res, () => {
+      void resolved.handler(req, res);
+    });
   });
 }

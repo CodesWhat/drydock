@@ -70,6 +70,9 @@ function sessionIdentityOf(principal: AuthenticatedPrincipal): SessionIdentity |
         ...(principal.identityId === undefined ? {} : { identityId: principal.identityId }),
         ...(principal.idpSid === undefined ? {} : { idpSid: principal.idpSid }),
         ...(principal.idpSub === undefined ? {} : { idpSub: principal.idpSub }),
+        ...(principal.idpIss === undefined ? {} : { idpIss: principal.idpIss }),
+        ...(principal.idpClientId === undefined ? {} : { idpClientId: principal.idpClientId }),
+        ...(principal.issuedAt === undefined ? {} : { issuedAt: principal.issuedAt }),
       };
     case 'session':
       return principal.identity;

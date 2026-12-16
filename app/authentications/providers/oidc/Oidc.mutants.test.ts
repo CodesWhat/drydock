@@ -302,10 +302,19 @@ describe('configuration', () => {
     const app = { use: vi.fn(), get: vi.fn(), post: vi.fn() };
     oidc.registerAuthenticationRoutes(app);
 
-    expect(mockRateLimit).toHaveBeenCalledTimes(1);
-    expect(mockRateLimit).toHaveBeenCalledWith({
+    expect(mockRateLimit).toHaveBeenCalledTimes(2);
+    expect(mockRateLimit).toHaveBeenNthCalledWith(1, {
       windowMs: 15 * 60 * 1000,
       max: 50,
+      skip: expect.any(Function),
+      standardHeaders: true,
+      legacyHeaders: false,
+      validate: { xForwardedForHeader: false },
+    });
+    // The identity provider's calls have a bucket of their own.
+    expect(mockRateLimit).toHaveBeenNthCalledWith(2, {
+      windowMs: 15 * 60 * 1000,
+      max: 300,
       standardHeaders: true,
       legacyHeaders: false,
       validate: { xForwardedForHeader: false },
@@ -315,6 +324,18 @@ describe('configuration', () => {
       '/auth/oidc/main/redirect',
       '/auth/oidc/main/cb',
     ]);
+    expect(app.post.mock.calls.map(([route]: [string]) => route)).toEqual([
+      '/auth/oidc/:provider/backchannel-logout',
+    ]);
+
+    const { skip } = mockRateLimit.mock.calls[0][0] as {
+      skip: (req: { method: string; path: string }) => boolean;
+    };
+    expect(skip({ method: 'POST', path: '/backchannel-logout' })).toBe(true);
+    expect(skip({ method: 'POST', path: '/backchannel-logout/' })).toBe(true);
+    expect(skip({ method: 'GET', path: '/backchannel-logout' })).toBe(false);
+    expect(skip({ method: 'POST', path: '/redirect' })).toBe(false);
+    expect(skip({ method: 'GET', path: '/cb' })).toBe(false);
 
     oidc.redirect = vi.fn();
     oidc.callback = vi.fn();
@@ -744,6 +765,9 @@ describe('callback flow', () => {
       username: 'user@example.com',
       providerId: oidc.getId(),
       idpSub: 'subject-1',
+      idpIss: 'https://idp.example.com',
+      idpClientId: 'client-id-value',
+      issuedAt: expect.any(Number),
     });
   });
 
@@ -945,12 +969,16 @@ describe('completing a login', () => {
   test('the principal carries a role only when the user has one', () => {
     const session = createSession();
     const req = createReq({ session }) as any;
+    const before = Date.now();
     oidc.completeLogin(req, createRes(), { username: 'plain' }, process.hrtime.bigint());
     expect(req.principal).toStrictEqual({
       kind: 'oidc',
       username: 'plain',
       providerId: oidc.getId(),
+      issuedAt: expect.any(Number),
     });
+    expect(req.principal.issuedAt).toBeGreaterThanOrEqual(before);
+    expect(req.principal.issuedAt).toBeLessThanOrEqual(Date.now());
 
     const ranked = createReq({ session: createSession() }) as any;
     oidc.completeLogin(
@@ -964,6 +992,7 @@ describe('completing a login', () => {
       username: 'ranked',
       providerId: oidc.getId(),
       role: 'viewer',
+      issuedAt: expect.any(Number),
     });
   });
 });

@@ -1176,10 +1176,33 @@ describe('destroyOtherOidcSessions', () => {
 });
 
 describe('destroyOidcSessionsForIdpLogout', () => {
+  const idp = {
+    issuer: 'https://idp.example.com',
+    clientId: 'dd-client',
+    notAfterMs: 5000,
+  };
   const oidc = (
     username: string,
-    ids: { idpSid?: string; idpSub?: string; providerId?: string; identityId?: string } = {},
-  ) => JSON.stringify({ v: 2, kind: 'oidc', username, providerId: 'oidc.idp', ...ids });
+    ids: {
+      idpSid?: string;
+      idpSub?: string;
+      idpIss?: string;
+      idpClientId?: string;
+      issuedAt?: number;
+      providerId?: string;
+      identityId?: string;
+    } = {},
+  ) =>
+    JSON.stringify({
+      v: 2,
+      kind: 'oidc',
+      username,
+      providerId: 'oidc.idp',
+      idpIss: idp.issuer,
+      idpClientId: idp.clientId,
+      issuedAt: 1000,
+      ...ids,
+    });
   const entry = (user: string) => ({ passport: { user } });
 
   function storeOf(stored: Record<string, unknown>) {
@@ -1202,6 +1225,7 @@ describe('destroyOidcSessionsForIdpLogout', () => {
     });
 
     const destroyed = await destroyOidcSessionsForIdpLogout({
+      ...idp,
       providerId: 'oidc.idp',
       sid: 'sid-1',
       sub: 'sub-1',
@@ -1213,6 +1237,82 @@ describe('destroyOidcSessionsForIdpLogout', () => {
     expect(mockCloseStreams).toHaveBeenCalledWith(['hit']);
   });
 
+  test('matches the issuer and the client as well, for a sid and for a sub', async () => {
+    const sessionStore = storeOf({
+      hit: entry(oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1' })),
+      'other-issuer': entry(
+        oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpIss: 'https://evil.example.com' }),
+      ),
+      'other-client': entry(
+        oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpClientId: 'someone-else' }),
+      ),
+    });
+
+    await expect(
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sid: 'sid-1',
+        sessionStore,
+      }),
+    ).resolves.toBe(1);
+    await expect(
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sub: 'sub-1',
+        sessionStore,
+      }),
+    ).resolves.toBe(0);
+    expect(sessionStore.destroy.mock.calls.map(([sid]) => sid)).toEqual(['hit']);
+  });
+
+  test('never matches a session recorded without an issuer, a client or a login time', async () => {
+    const sessionStore = storeOf({
+      'no-iss': entry(oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpIss: undefined })),
+      'no-client': entry(
+        oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpClientId: undefined }),
+      ),
+      'no-time': entry(oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', issuedAt: undefined })),
+    });
+
+    await expect(
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sid: 'sid-1',
+        sessionStore,
+      }),
+    ).resolves.toBe(0);
+    await expect(
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sub: 'sub-1',
+        sessionStore,
+      }),
+    ).resolves.toBe(0);
+    expect(sessionStore.destroy).not.toHaveBeenCalled();
+  });
+
+  test('ends a session whose login finished at or before the cutoff, and no later one', async () => {
+    const sessionStore = storeOf({
+      before: entry(oidc('john', { idpSid: 'sid-1', issuedAt: 4999 })),
+      at: entry(oidc('john', { idpSid: 'sid-1', issuedAt: 5000 })),
+      after: entry(oidc('john', { idpSid: 'sid-1', issuedAt: 5001 })),
+    });
+
+    await expect(
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sid: 'sid-1',
+        sessionStore,
+      }),
+    ).resolves.toBe(2);
+    expect(sessionStore.destroy.mock.calls.map(([sid]) => sid).sort()).toEqual(['at', 'before']);
+  });
+
   test('with only a sub, destroys every session of that subject for the provider', async () => {
     const sessionStore = storeOf({
       a: entry(oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1' })),
@@ -1222,6 +1322,7 @@ describe('destroyOidcSessionsForIdpLogout', () => {
     });
 
     const destroyed = await destroyOidcSessionsForIdpLogout({
+      ...idp,
       providerId: 'oidc.idp',
       sub: 'sub-1',
       sessionStore,
@@ -1234,7 +1335,7 @@ describe('destroyOidcSessionsForIdpLogout', () => {
   test('destroys nothing when it is given neither id', async () => {
     const sessionStore = storeOf({ a: entry(oidc('john', { idpSid: 'sid-1' })) });
     await expect(
-      destroyOidcSessionsForIdpLogout({ providerId: 'oidc.idp', sessionStore }),
+      destroyOidcSessionsForIdpLogout({ ...idp, providerId: 'oidc.idp', sessionStore }),
     ).resolves.toBe(0);
     expect(sessionStore.all).not.toHaveBeenCalled();
   });
@@ -1245,7 +1346,12 @@ describe('destroyOidcSessionsForIdpLogout', () => {
       good: entry(oidc('john', { idpSid: 'sid-1' })),
     });
     await expect(
-      destroyOidcSessionsForIdpLogout({ providerId: 'oidc.idp', sid: 'sid-1', sessionStore }),
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sid: 'sid-1',
+        sessionStore,
+      }),
     ).resolves.toBe(1);
   });
 
@@ -1264,6 +1370,7 @@ describe('destroyOidcSessionsForIdpLogout', () => {
     });
 
     await destroyOidcSessionsForIdpLogout({
+      ...idp,
       providerId: 'oidc.idp',
       sub: 'sub-1',
       sessionStore,
@@ -1292,7 +1399,12 @@ describe('destroyOidcSessionsForIdpLogout', () => {
     };
 
     await expect(
-      destroyOidcSessionsForIdpLogout({ providerId: 'oidc.idp', sub: 'sub-1', sessionStore }),
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sub: 'sub-1',
+        sessionStore,
+      }),
     ).rejects.toMatchObject({ message: 'disk full', destroyed: 1 });
     expect(mockCloseStreams).toHaveBeenCalledWith(['ok', 'bad']);
   });

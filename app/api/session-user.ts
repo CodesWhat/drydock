@@ -56,6 +56,10 @@ const v2OidcSchema = joi
     // Absent when the provider sent none, and on older sessions.
     idpSid: joi.string(),
     idpSub: joi.string(),
+    idpIss: joi.string(),
+    idpClientId: joi.string(),
+    // When the login completed. A back-channel logout only ends sessions at or before it.
+    issuedAt: joi.number().integer().min(0),
   })
   .required()
   .unknown(false);
@@ -87,6 +91,9 @@ function parseSessionUserValue(value: unknown): SessionUser {
     const identityId = oidc.identityId as string | undefined;
     const idpSid = oidc.idpSid as string | undefined;
     const idpSub = oidc.idpSub as string | undefined;
+    const idpIss = oidc.idpIss as string | undefined;
+    const idpClientId = oidc.idpClientId as string | undefined;
+    const issuedAt = oidc.issuedAt as number | undefined;
     return {
       username: oidc.username as string,
       identity: {
@@ -96,6 +103,9 @@ function parseSessionUserValue(value: unknown): SessionUser {
         ...(identityId === undefined ? {} : { identityId }),
         ...(idpSid === undefined ? {} : { idpSid }),
         ...(idpSub === undefined ? {} : { idpSub }),
+        ...(idpIss === undefined ? {} : { idpIss }),
+        ...(idpClientId === undefined ? {} : { idpClientId }),
+        ...(issuedAt === undefined ? {} : { issuedAt }),
       },
     };
   }
@@ -148,6 +158,9 @@ export function serializeSessionUser(user: SessionUser): string {
       ...(identity.identityId === undefined ? {} : { identityId: identity.identityId }),
       ...(identity.idpSid === undefined ? {} : { idpSid: identity.idpSid }),
       ...(identity.idpSub === undefined ? {} : { idpSub: identity.idpSub }),
+      ...(identity.idpIss === undefined ? {} : { idpIss: identity.idpIss }),
+      ...(identity.idpClientId === undefined ? {} : { idpClientId: identity.idpClientId }),
+      ...(identity.issuedAt === undefined ? {} : { issuedAt: identity.issuedAt }),
     });
   }
   return JSON.stringify({

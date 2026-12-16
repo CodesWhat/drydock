@@ -28,9 +28,13 @@ import { sleep } from '../../../util/sleep.js';
 import Authentication from '../Authentication.js';
 import { enforceOidcAccessPolicy, OidcAccessDeniedError } from './access-policy.js';
 import {
+  BACKCHANNEL_LOGOUT_RATE_LIMIT,
+  ExpiringKeySet,
+  LOGOUT_MARKER_TTL_MS,
+  LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS,
+  LogoutTokenCapacityError,
   type LogoutTokenContext,
   LogoutTokenError,
-  LogoutTokenReplayCache,
   readLogoutTokenParameter,
   registerBackchannelLogoutRoute,
   sendInvalidRequest,
@@ -120,9 +124,15 @@ interface OidcAuthenticatedUser {
   identityId?: string;
   /** Set only when group-to-role mapping is configured. */
   role?: Role;
-  /** The provider's `sid` and `sub` from the ID token of a browser login, for back-channel logout. */
+  /**
+   * What a browser login records on its session for back-channel logout: the
+   * provider's `sid` and `sub` from the ID token, and the issuer and client the
+   * login was verified against.
+   */
   idpSid?: string;
   idpSub?: string;
+  idpIss?: string;
+  idpClientId?: string;
 }
 
 type OidcVerifyDone = (error: unknown, user?: OidcAuthenticatedUser | false) => void;
@@ -466,7 +476,11 @@ class Oidc extends Authentication<OidcConfiguration> {
   bearerJwks?: { uri: string; getKey: JWTVerifyGetKey };
   private lastBearerDisabledWarningAt = Number.NEGATIVE_INFINITY;
   private groupClaimChecked = false;
-  readonly logoutTokenReplayCache = new LogoutTokenReplayCache();
+  /** Logout token ids accepted and still acceptable by anything else, so a replay is refused. */
+  readonly logoutTokenReplayCache = new ExpiringKeySet();
+  /** Provider sessions an accepted logout named, so a login that was already in flight is refused. */
+  readonly logoutMarkers = new ExpiringKeySet();
+  backchannelLogoutRateLimit = BACKCHANNEL_LOGOUT_RATE_LIMIT;
 
   getSessionKey() {
     return this.name || 'default';
@@ -691,6 +705,17 @@ class Oidc extends Authentication<OidcConfiguration> {
     const oidcLimiter = rateLimit({
       windowMs: 15 * 60 * 1000,
       max: 50,
+      // The identity provider's back-channel calls have a limiter of their own,
+      // so browser traffic from the same address can't use up their budget.
+      skip: (req: Request) =>
+        req.method === 'POST' && req.path.replace(/\/+$/, '') === '/backchannel-logout',
+      standardHeaders: true,
+      legacyHeaders: false,
+      validate: { xForwardedForHeader: false },
+    });
+    const backchannelLimiter = rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: this.backchannelLogoutRateLimit,
       standardHeaders: true,
       legacyHeaders: false,
       validate: { xForwardedForHeader: false },
@@ -703,9 +728,10 @@ class Oidc extends Authentication<OidcConfiguration> {
       void this.callback(req, res);
     });
     // Called by the identity provider, not a browser: no session, no CSRF token.
-    registerBackchannelLogoutRoute(app, this.name, (req, res) =>
-      this.handleBackchannelLogout(req, res),
-    );
+    registerBackchannelLogoutRoute(app, this.name, {
+      handler: (req, res) => this.handleBackchannelLogout(req, res),
+      limiter: backchannelLimiter,
+    });
   }
 
   /**
@@ -930,13 +956,37 @@ class Oidc extends Authentication<OidcConfiguration> {
         idTokenClaims as Record<string, unknown> | undefined,
       );
 
+      const metadata = this.getInitializedClient().serverMetadata();
       const idpSid = readIdpSessionValue(idTokenClaims?.sid);
       const idpSub = readIdpSessionValue(idTokenClaims?.sub);
+      const recordsIdpSession = idpSid !== undefined || idpSub !== undefined;
+      const idpIss = recordsIdpSession ? readIdpSessionValue(metadata.issuer) : undefined;
+      const idpClientId = recordsIdpSession
+        ? readIdpSessionValue(this.configuration.clientid)
+        : undefined;
       const sessionUser: OidcAuthenticatedUser = {
         ...user,
         ...(idpSid === undefined ? {} : { idpSid }),
         ...(idpSub === undefined ? {} : { idpSub }),
+        ...(idpIss === undefined ? {} : { idpIss }),
+        ...(idpClientId === undefined ? {} : { idpClientId }),
       };
+
+      // The IdP may have logged this session out while the login was still in
+      // flight: the logout found no session to end and left a marker. Checked
+      // as late as possible, after UserInfo and right before the session is saved.
+      const loggedOutSid = idTokenClaims?.sid;
+      if (
+        typeof loggedOutSid === 'string' &&
+        this.logoutMarkers.has(ExpiringKeySet.keyFor(metadata.issuer, loggedOutSid), Date.now())
+      ) {
+        this.log.warn(
+          `OIDC login refused for strategy ${this.getSessionKey()}: the identity provider already logged that session out`,
+        );
+        this.recordLoginMetrics('invalid', loginVerificationStartedAt);
+        sendErrorResponse(res, 401, 'Authentication failed');
+        return;
+      }
 
       const rememberMePreference = req.session?.rememberMe;
       await this.persistCallbackSession(
@@ -1136,6 +1186,10 @@ class Oidc extends Authentication<OidcConfiguration> {
       ...(user.role === undefined ? {} : { role: user.role }),
       ...(user.idpSid === undefined ? {} : { idpSid: user.idpSid }),
       ...(user.idpSub === undefined ? {} : { idpSub: user.idpSub }),
+      ...(user.idpIss === undefined ? {} : { idpIss: user.idpIss }),
+      ...(user.idpClientId === undefined ? {} : { idpClientId: user.idpClientId }),
+      // When this login completed: a back-channel logout never ends a newer one.
+      issuedAt: Date.now(),
     };
     writeSessionPrincipal(req as unknown as AuthRequest, principal);
     req.principal = principal;
@@ -1244,6 +1298,15 @@ class Oidc extends Authentication<OidcConfiguration> {
     }
   }
 
+  /** A full table is not the caller's fault: ask the IdP to deliver the token again later. */
+  private sendRetryLater(res: Response, retryAfterSeconds: number): void {
+    this.log.warn(
+      `OIDC back-channel logout deferred for strategy ${this.getSessionKey()}: the table of recent logouts is full`,
+    );
+    res.set('Retry-After', String(retryAfterSeconds));
+    res.status(503).json({ error: 'temporarily_unavailable' });
+  }
+
   /**
    * POST /auth/oidc/<name>/backchannel-logout (OpenID Connect Back-Channel
    * Logout 1.0). The identity provider calls it when a person signs out or is
@@ -1257,16 +1320,22 @@ class Oidc extends Authentication<OidcConfiguration> {
   async handleBackchannelLogout(req: Request, res: Response): Promise<void> {
     res.set('Cache-Control', 'no-store');
     let verified: Awaited<ReturnType<typeof verifyLogoutToken>>;
+    let context: LogoutTokenContext;
     try {
       const logoutToken = await readLogoutTokenParameter(req, res);
       await this.ensureClientInitialized();
-      verified = await verifyLogoutToken(logoutToken, this.getLogoutTokenContext());
+      context = this.getLogoutTokenContext();
+      verified = await verifyLogoutToken(logoutToken, context);
     } catch (error: unknown) {
       if (error instanceof LogoutTokenError) {
         this.log.warn(
           `OIDC back-channel logout refused for strategy ${this.getSessionKey()} (${sanitizeLogParam(error.reason)})`,
         );
         sendInvalidRequest(res);
+        return;
+      }
+      if (error instanceof LogoutTokenCapacityError) {
+        this.sendRetryLater(res, error.retryAfterSeconds);
         return;
       }
       this.log.warn(
@@ -1276,7 +1345,26 @@ class Oidc extends Authentication<OidcConfiguration> {
       return;
     }
 
-    const { sid, sub, replayKey } = verified;
+    const { sid, sub, iat, replayKey } = verified;
+
+    // Whether or not a session matches, a logout of one provider session is
+    // remembered, so a login of that session still in flight is refused when
+    // it reaches the callback. Only a sid gets one: a sub marker would keep the
+    // person from signing in again.
+    if (sid !== undefined) {
+      const nowMs = Date.now();
+      const marker = this.logoutMarkers.add(
+        ExpiringKeySet.keyFor(context.issuer, sid),
+        nowMs,
+        nowMs + LOGOUT_MARKER_TTL_MS,
+      );
+      if (marker === 'full') {
+        this.logoutTokenReplayCache.forget(replayKey);
+        this.sendRetryLater(res, this.logoutMarkers.retryAfterSeconds(nowMs));
+        return;
+      }
+    }
+
     let revoked: number;
     try {
       const sessionStore = (req as AuthRequest).sessionStore as SessionStoreLike | undefined;
@@ -1285,8 +1373,12 @@ class Oidc extends Authentication<OidcConfiguration> {
       }
       revoked = await destroyOidcSessionsForIdpLogout({
         providerId: this.getId(),
+        issuer: context.issuer,
+        clientId: context.clientId,
         sid,
         sub,
+        // A retry of this token must not take a login newer than the logout.
+        notAfterMs: (iat + LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS) * 1000,
         sessionStore,
       });
     } catch (error: unknown) {
