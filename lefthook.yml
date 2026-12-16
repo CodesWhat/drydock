@@ -141,6 +141,10 @@ pre-push:
     # before the UI workspace starts. SCAN-KEV timed out twice at 10m on
     # 2026-12-15 at load 4 with every test passing, so the budget, not the
     # code, was failing the push. Narrow branches still finish in a minute or two.
+    # Repo-wide guard specs (ALWAYS_GUARDS in scripts/pre-push-scope.mjs) run on
+    # every scoped push: they read the source tree with fs, so `vitest related`
+    # never selects them. On 2026-12-15 back-channel logout landed 5 uncoded
+    # JSON error replies on integrate and only a full run caught it.
     tests:
       run: ./scripts/pre-push-tests.sh
       priority: 11
