@@ -1081,6 +1081,34 @@ The response shape matches entries from the `GET /api/v1/containers/:id/update-o
 
 Returns 200 with the operation on success, 400 if no ID is provided, or 404 if the operation is not found.
 
+## Summarize update outcomes
+
+`GET /api/v1/operations/summary`
+
+Counts finished update operations per UTC day, for the dashboard Update History widget. It needs the `read` scope. Operations run by agents are included.
+
+```bash
+curl "http://drydock:3000/api/v1/operations/summary?range=7d"
+
+{
+  "range": "7d",
+  "from": "2026-12-09T00:00:00.000Z",
+  "to": "2026-12-15T10:00:00.000Z",
+  "days": [
+    { "date": "2026-12-09", "applied": 0, "failed": 0, "rolledBack": 0 },
+    { "date": "2026-12-10", "applied": 3, "failed": 1, "rolledBack": 0 }
+  ],
+  "totals": { "applied": 3, "failed": 1, "rolledBack": 0 }
+}
+```
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `range` | string | `30d` | `7d`, `30d` or `90d`. The window is that many UTC days ending today |
+| `by` | string | | `agent` adds an `agents` array with the same counts per agent. `agent` is `null` for updates the controller ran itself |
+
+Every day in the window is present, with zeros on days nothing finished. A day is the UTC date the operation completed. `succeeded` counts as `applied`, `failed` as `failed` and `rolled-back` as `rolledBack`. Queued and in-progress operations aren't counted, and neither are `expired` and `skipped-dependency` ones. Any other `range`, or a `by` other than `agent`, returns 400 with the code `bad-request`.
+
 ## Cancel an update operation
 
 `POST /api/v1/operations/:id/cancel`

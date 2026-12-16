@@ -140,6 +140,22 @@
       "loadFailed": "无法加载最近活动",
       "empty": "暂无最近活动",
       "system": "系统"
+    },
+    "operationsHistory": {
+      "title": "更新历史",
+      "rangeLabel": "时间范围",
+      "range7d": "7 天",
+      "range30d": "30 天",
+      "range90d": "90 天",
+      "applied": "已应用",
+      "failed": "失败",
+      "rolledBack": "已回滚",
+      "loading": "正在加载更新历史...",
+      "loadFailed": "无法加载更新历史",
+      "empty": "此期间没有更新",
+      "summary": "最近 {days} 天的更新结果：已应用 {applied}，失败 {failed}，已回滚 {rolledBack}。",
+      "dayTitle": "{date}：已应用 {applied}，失败 {failed}，已回滚 {rolledBack}",
+      "date": "日期"
     }
   }
 }

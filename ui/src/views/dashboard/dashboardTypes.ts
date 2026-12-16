@@ -16,6 +16,7 @@ export const DASHBOARD_WIDGET_IDS = [
   'stat-triggers',
   'stat-watchers',
   'recent-activity',
+  'operations-history',
 ] as const;
 
 export type DashboardWidgetId = (typeof DASHBOARD_WIDGET_IDS)[number];
@@ -29,6 +30,7 @@ export const DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS = [
   'stat-triggers',
   'stat-watchers',
   'recent-activity',
+  'operations-history',
 ] as const satisfies readonly DashboardWidgetId[];
 
 interface DashboardWidgetMeta {
@@ -134,6 +136,13 @@ export const DASHBOARD_WIDGET_META: DashboardWidgetMeta[] = [
   {
     id: 'recent-activity',
     labelKey: 'dashboardView.recentActivity.title',
+    category: 'widget',
+    canStretch: true,
+    defaultSpan: 2,
+  },
+  {
+    id: 'operations-history',
+    labelKey: 'dashboardView.operationsHistory.title',
     category: 'widget',
     canStretch: true,
     defaultSpan: 2,

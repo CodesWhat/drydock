@@ -140,6 +140,22 @@
       "loadFailed": "Impossibile caricare l'attività recente",
       "empty": "Nessuna attività recente",
       "system": "Sistema"
+    },
+    "operationsHistory": {
+      "title": "Cronologia aggiornamenti",
+      "rangeLabel": "Intervallo di tempo",
+      "range7d": "7 giorni",
+      "range30d": "30 giorni",
+      "range90d": "90 giorni",
+      "applied": "Applicati",
+      "failed": "Falliti",
+      "rolledBack": "Ripristinati",
+      "loading": "Caricamento della cronologia aggiornamenti...",
+      "loadFailed": "Impossibile caricare la cronologia aggiornamenti",
+      "empty": "Nessun aggiornamento in questo periodo",
+      "summary": "Esiti degli aggiornamenti negli ultimi {days} giorni: {applied} applicati, {failed} falliti, {rolledBack} ripristinati.",
+      "dayTitle": "{date}: {applied} applicati, {failed} falliti, {rolledBack} ripristinati",
+      "date": "Data"
     }
   }
 }

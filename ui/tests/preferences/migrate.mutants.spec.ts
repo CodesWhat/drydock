@@ -215,6 +215,7 @@ describe('schema version handling', () => {
       'stat-triggers',
       'stat-watchers',
       'recent-activity',
+      'operations-history',
     ]);
   });
 

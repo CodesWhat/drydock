@@ -80,6 +80,7 @@ describe('dashboardWidgetLayout', () => {
 
     test('opt-in widgets ship hidden and sit below the established layout', () => {
       expect([...DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS].sort()).toEqual([
+        'operations-history',
         'recent-activity',
         'stat-images',
         'stat-triggers',

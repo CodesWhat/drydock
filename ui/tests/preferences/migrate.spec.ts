@@ -134,7 +134,7 @@ describe('preferences migration', () => {
       it('turns a single kind string into a one-element array', () => {
         const result = migrate({ schemaVersion: 13, containers: { filters: { kind: 'patch' } } });
 
-        expect(result.schemaVersion).toBe(14);
+        expect(result.schemaVersion).toBe(15);
         expect(result.containers.filters.kind).toEqual(['patch']);
       });
 
@@ -192,7 +192,7 @@ describe('preferences migration', () => {
     it('adds manual container groups when migrating schema version 11', () => {
       const result = migrate({ schemaVersion: 11, containers: { groupByStack: true } });
 
-      expect(result.schemaVersion).toBe(14);
+      expect(result.schemaVersion).toBe(15);
       expect(result.containers.manualGroups).toEqual({});
       expect(result.containers.groupByStack).toBe(true);
     });
@@ -203,14 +203,14 @@ describe('preferences migration', () => {
         containers: { manualGroups: { 'local::nginx': 'edge-services' } },
       });
 
-      expect(result.schemaVersion).toBe(14);
+      expect(result.schemaVersion).toBe(15);
       expect(result.containers.manualGroups).toEqual({ 'local::nginx': 'edge-services' });
     });
 
     it('restores container defaults when schema version 11 has malformed container preferences', () => {
       const result = migrate({ schemaVersion: 11, containers: 'invalid' });
 
-      expect(result.schemaVersion).toBe(14);
+      expect(result.schemaVersion).toBe(15);
       expect(result.containers.manualGroups).toEqual({});
       expect(result.containers.groupByStack).toBe(false);
     });
@@ -246,13 +246,14 @@ describe('preferences migration', () => {
         dashboard: { hiddenWidgets: ['host-status'], widgetOrder: ['stat-containers'] },
       });
 
-      expect(result.schemaVersion).toBe(14);
+      expect(result.schemaVersion).toBe(15);
       expect(result.dashboard.hiddenWidgets).toEqual([
         'host-status',
         'stat-images',
         'stat-triggers',
         'stat-watchers',
         'recent-activity',
+        'operations-history',
       ]);
       expect(result.dashboard.widgetOrder).toEqual(['stat-containers']);
     });
@@ -268,12 +269,36 @@ describe('preferences migration', () => {
         'stat-images',
         'stat-triggers',
         'stat-watchers',
+        'operations-history',
       ]);
+    });
+
+    it('hides the Update History widget once for a schema 14 save and keeps a later unhide', () => {
+      const hidden = migrate({
+        schemaVersion: 14,
+        dashboard: { hiddenWidgets: ['host-status'] },
+      });
+      expect(hidden.schemaVersion).toBe(15);
+      expect(hidden.dashboard.hiddenWidgets).toEqual(['host-status', 'operations-history']);
+
+      const unhidden = migrate({
+        schemaVersion: 15,
+        dashboard: { hiddenWidgets: ['host-status'] },
+      });
+      expect(unhidden.dashboard.hiddenWidgets).toEqual(['host-status']);
+    });
+
+    it('does not duplicate Update History when a schema 14 save already hides it', () => {
+      const result = migrate({
+        schemaVersion: 14,
+        dashboard: { hiddenWidgets: ['operations-history'] },
+      });
+      expect(result.dashboard.hiddenWidgets).toEqual(['operations-history']);
     });
 
     it('falls back to the default hidden widgets when schema 12 has no dashboard', () => {
       const result = migrate({ schemaVersion: 12, dashboard: undefined });
-      expect(result.schemaVersion).toBe(14);
+      expect(result.schemaVersion).toBe(15);
       expect(result.dashboard.hiddenWidgets).toEqual(DEFAULTS.dashboard.hiddenWidgets);
     });
 
@@ -283,12 +308,12 @@ describe('preferences migration', () => {
         dashboard: { hiddenWidgets: ['stat-images'] },
       });
 
-      expect(result.dashboard.hiddenWidgets).toEqual(['stat-images']);
+      expect(result.dashboard.hiddenWidgets).toEqual(['stat-images', 'operations-history']);
     });
 
     it('adds disabled sync preferences when migrating schema version 10', () => {
       const result = migrate({ schemaVersion: 10, sync: undefined });
-      expect(result.schemaVersion).toBe(14);
+      expect(result.schemaVersion).toBe(15);
       expect(result.sync).toEqual({ enabled: false });
     });
 

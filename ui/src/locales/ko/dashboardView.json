@@ -140,6 +140,22 @@
       "loadFailed": "최근 활동을 불러오지 못했습니다",
       "empty": "최근 활동이 없습니다",
       "system": "시스템"
+    },
+    "operationsHistory": {
+      "title": "업데이트 기록",
+      "rangeLabel": "기간",
+      "range7d": "7일",
+      "range30d": "30일",
+      "range90d": "90일",
+      "applied": "적용됨",
+      "failed": "실패",
+      "rolledBack": "롤백됨",
+      "loading": "업데이트 기록을 불러오는 중...",
+      "loadFailed": "업데이트 기록을 불러오지 못했습니다",
+      "empty": "이 기간에 업데이트가 없습니다",
+      "summary": "최근 {days}일 업데이트 결과: 적용 {applied}건, 실패 {failed}건, 롤백 {rolledBack}건.",
+      "dayTitle": "{date}: 적용 {applied}건, 실패 {failed}건, 롤백 {rolledBack}건",
+      "date": "날짜"
     }
   }
 }

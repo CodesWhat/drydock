@@ -47,6 +47,7 @@ Larger panels that visualize trends and breakdowns.
 | **Host Status** | Agent and watcher connectivity. Shows each host's connection status (green = connected, red = disconnected), address, and running / total container count. |
 | **Update Breakdown** | Four-column grid showing major, minor, patch, and same-tag **image update** counts with color-coded pills and proportional progress bars. |
 | **Recent Activity** | Optional, hidden by default. The latest 10 audit log entries with time, actor (the trigger that acted, or System), action and target. Click a row to open the Audit view filtered to that container, or use **View audit log** for the full list. It reads the same audit API as the Audit view, so it needs the same access, and it only fetches while the widget is shown. Minimum size 4 columns by 4 rows. |
+| **Update History** | Optional, hidden by default. A stacked bar per day of updates that were applied, failed or rolled back, with a 7, 30 or 90 day toggle (30 by default). Days are UTC dates, and updates run by agents are counted. Screen readers get a text summary and a table of the same numbers. It only fetches while the widget is shown. Minimum size 4 columns by 4 rows. |
 
 All detail widgets use a `ResizeObserver` to detect their rendered height and progressively collapse content as the widget shrinks — headers hide below ~200 px, list items reduce from 5 to 3 to 1, and charts switch between full and compact layouts. This means a widget resized to a compact size still displays meaningful data instead of overflowing.
 

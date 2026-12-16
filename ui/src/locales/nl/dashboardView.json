@@ -140,6 +140,22 @@
       "loadFailed": "Recente activiteit kon niet worden geladen",
       "empty": "Geen recente activiteit",
       "system": "Systeem"
+    },
+    "operationsHistory": {
+      "title": "Updategeschiedenis",
+      "rangeLabel": "Tijdbereik",
+      "range7d": "7 dagen",
+      "range30d": "30 dagen",
+      "range90d": "90 dagen",
+      "applied": "Toegepast",
+      "failed": "Mislukt",
+      "rolledBack": "Teruggedraaid",
+      "loading": "Updategeschiedenis laden...",
+      "loadFailed": "Updategeschiedenis laden mislukt",
+      "empty": "Geen updates in deze periode",
+      "summary": "Updateresultaten van de afgelopen {days} dagen: {applied} toegepast, {failed} mislukt, {rolledBack} teruggedraaid.",
+      "dayTitle": "{date}: {applied} toegepast, {failed} mislukt, {rolledBack} teruggedraaid",
+      "date": "Datum"
     }
   }
 }

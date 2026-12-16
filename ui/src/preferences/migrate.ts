@@ -709,6 +709,27 @@ export function migrate(data: Record<string, unknown>): PreferencesSchema {
   // single kind a one-element array). sanitizeContainers applies that same normalization to every
   // saved filters.kind, and the step below raises the version, so there is no 13 step of its own.
 
+  // 13 and 14 both land here: the 13 to 14 step above has no version bump of its own.
+  if (
+    typeof data.schemaVersion === 'number' &&
+    data.schemaVersion >= 13 &&
+    data.schemaVersion < 15
+  ) {
+    // The Update History widget is opt-in. Hide it once for saved layouts so
+    // upgrading never changes what a user already sees; unhiding it later is preserved.
+    const dashboard = isRecord(data.dashboard) ? data.dashboard : undefined;
+    if (dashboard && Array.isArray(dashboard.hiddenWidgets)) {
+      const hidden = dashboard.hiddenWidgets as unknown[];
+      if (!hidden.includes('operations-history')) {
+        data = {
+          ...data,
+          dashboard: { ...dashboard, hiddenWidgets: [...hidden, 'operations-history'] },
+        };
+      }
+    }
+    data = { ...data, schemaVersion: 15 };
+  }
+
   if (typeof data.schemaVersion === 'number') {
     data = {
       ...data,

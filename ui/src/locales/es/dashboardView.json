@@ -140,6 +140,22 @@
       "loadFailed": "No se pudo cargar la actividad reciente",
       "empty": "Sin actividad reciente",
       "system": "Sistema"
+    },
+    "operationsHistory": {
+      "title": "Historial de actualizaciones",
+      "rangeLabel": "Intervalo de tiempo",
+      "range7d": "7 días",
+      "range30d": "30 días",
+      "range90d": "90 días",
+      "applied": "Aplicadas",
+      "failed": "Fallidas",
+      "rolledBack": "Revertidas",
+      "loading": "Cargando historial de actualizaciones...",
+      "loadFailed": "No se pudo cargar el historial de actualizaciones",
+      "empty": "Sin actualizaciones en este periodo",
+      "summary": "Resultados de actualización de los últimos {days} días: {applied} aplicadas, {failed} fallidas, {rolledBack} revertidas.",
+      "dayTitle": "{date}: {applied} aplicadas, {failed} fallidas, {rolledBack} revertidas",
+      "date": "Fecha"
     }
   }
 }

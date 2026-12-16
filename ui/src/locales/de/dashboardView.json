@@ -140,6 +140,22 @@
       "loadFailed": "Letzte Aktivität konnte nicht geladen werden",
       "empty": "Keine aktuelle Aktivität",
       "system": "System"
+    },
+    "operationsHistory": {
+      "title": "Update-Verlauf",
+      "rangeLabel": "Zeitraum",
+      "range7d": "7 Tage",
+      "range30d": "30 Tage",
+      "range90d": "90 Tage",
+      "applied": "Angewendet",
+      "failed": "Fehlgeschlagen",
+      "rolledBack": "Zurückgerollt",
+      "loading": "Update-Verlauf wird geladen...",
+      "loadFailed": "Update-Verlauf konnte nicht geladen werden",
+      "empty": "Keine Updates in diesem Zeitraum",
+      "summary": "Update-Ergebnisse der letzten {days} Tage: {applied} angewendet, {failed} fehlgeschlagen, {rolledBack} zurückgerollt.",
+      "dayTitle": "{date}: {applied} angewendet, {failed} fehlgeschlagen, {rolledBack} zurückgerollt",
+      "date": "Datum"
     }
   }
 }

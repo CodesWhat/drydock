@@ -313,6 +313,7 @@ describe('useDashboardWidgetOrder', () => {
       'stat-triggers',
       'stat-watchers',
       'recent-activity',
+      'operations-history',
     ]);
     expect(state.draggedWidgetId.value).toBeNull();
     expect(preferences.dashboard.widgetOrder).toEqual(state.widgetOrder.value);
@@ -725,6 +726,7 @@ describe('useDashboardWidgetOrder', () => {
       'stat-triggers',
       'stat-watchers',
       'recent-activity',
+      'operations-history',
     ]);
   });
 

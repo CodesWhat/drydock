@@ -140,6 +140,22 @@
       "loadFailed": "Không thể tải hoạt động gần đây",
       "empty": "Chưa có hoạt động gần đây",
       "system": "Hệ thống"
+    },
+    "operationsHistory": {
+      "title": "Lịch sử cập nhật",
+      "rangeLabel": "Khoảng thời gian",
+      "range7d": "7 ngày",
+      "range30d": "30 ngày",
+      "range90d": "90 ngày",
+      "applied": "Đã áp dụng",
+      "failed": "Thất bại",
+      "rolledBack": "Đã hoàn tác",
+      "loading": "Đang tải lịch sử cập nhật...",
+      "loadFailed": "Không thể tải lịch sử cập nhật",
+      "empty": "Không có cập nhật trong khoảng thời gian này",
+      "summary": "Kết quả cập nhật trong {days} ngày qua: {applied} đã áp dụng, {failed} thất bại, {rolledBack} đã hoàn tác.",
+      "dayTitle": "{date}: {applied} đã áp dụng, {failed} thất bại, {rolledBack} đã hoàn tác",
+      "date": "Ngày"
     }
   }
 }

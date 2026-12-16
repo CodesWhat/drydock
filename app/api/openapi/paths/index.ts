@@ -502,6 +502,43 @@ export const openApiPaths = {
   ...volumePaths,
   ...dependencyGroupPaths,
   ...groupPolicyPaths,
+  '/api/v1/operations/summary': {
+    get: {
+      tags: ['Containers'],
+      summary: 'Count update outcomes per UTC day',
+      description:
+        'Counts finished update operations per UTC day over the last 7, 30 or 90 days, ' +
+        'zero-filled so every day is present. succeeded counts as applied, failed as failed ' +
+        'and rolled-back as rolledBack. Queued, in-progress, expired and skipped-dependency ' +
+        'operations are not counted. Operations run by agents are included. ' +
+        'by=agent adds a per-agent total.',
+      operationId: 'getOperationsSummary',
+      parameters: [
+        {
+          name: 'range',
+          in: 'query',
+          required: false,
+          description: 'Window ending today (UTC). Defaults to 30d.',
+          schema: { type: 'string', enum: ['7d', '30d', '90d'], default: '30d' },
+        },
+        {
+          name: 'by',
+          in: 'query',
+          required: false,
+          description: 'agent adds a per-agent breakdown to the response.',
+          schema: { type: 'string', enum: ['agent'] },
+        },
+      ],
+      responses: {
+        200: jsonResponse('Update outcomes per day', {
+          $ref: '#/components/schemas/OperationsSummary',
+        }),
+        400: errorResponse('Invalid range or by parameter'),
+        401: errorResponse('Authentication required'),
+        500: errorResponse('Internal server error'),
+      },
+    },
+  },
   '/api/v1/operations/{id}/cancel': {
     post: {
       tags: ['Containers', 'Actions'],

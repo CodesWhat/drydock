@@ -34,6 +34,7 @@ import { errorMessage } from '../utils/error';
 import { getPrimaryHardBlocker, getSoftBlockers } from '../utils/update-eligibility';
 import type { ContainerStatsSummarySnapshot } from '../services/stats';
 import DashboardHostStatusWidget from './dashboard/components/DashboardHostStatusWidget.vue';
+import DashboardOperationsHistoryWidget from './dashboard/components/DashboardOperationsHistoryWidget.vue';
 import DashboardRecentActivityWidget from './dashboard/components/DashboardRecentActivityWidget.vue';
 import DashboardRecentUpdatesWidget from './dashboard/components/DashboardRecentUpdatesWidget.vue';
 import DashboardResourceUsageWidget from './dashboard/components/DashboardResourceUsageWidget.vue';
@@ -55,6 +56,7 @@ import {
 } from './dashboard/dashboardWidgetLayout';
 import { useDashboardComputed } from './dashboard/useDashboardComputed';
 import { useDashboardData } from './dashboard/useDashboardData';
+import { useDashboardOperationsHistory } from './dashboard/useDashboardOperationsHistory';
 import { useDashboardRecentActivity } from './dashboard/useDashboardRecentActivity';
 import { useDashboardWidgetOrder } from './dashboard/useDashboardWidgetOrder';
 
@@ -205,6 +207,15 @@ const {
   error: recentActivityError,
   loading: recentActivityLoading,
 } = useDashboardRecentActivity({ enabled: computed(() => isWidgetVisible('recent-activity')) });
+
+const {
+  error: operationsHistoryError,
+  loading: operationsHistoryLoading,
+  range: operationsHistoryRange,
+  summary: operationsHistorySummary,
+} = useDashboardOperationsHistory({
+  enabled: computed(() => isWidgetVisible('operations-history')),
+});
 
 const {
   DONUT_CIRCUMFERENCE,
@@ -947,6 +958,15 @@ function confirmDashboardUpdateAll() {
               :edit-mode="editMode"
               @open-entry="navigateTo({ path: ROUTES.AUDIT, query: { container: $event.containerName } })"
               @view-all="navigateTo(ROUTES.AUDIT)" />
+
+            <DashboardOperationsHistoryWidget
+              v-else-if="item.i === 'operations-history'"
+              v-model:range="operationsHistoryRange"
+              class="h-full"
+              :summary="operationsHistorySummary"
+              :error="operationsHistoryError"
+              :loading="operationsHistoryLoading"
+              :edit-mode="editMode" />
 
             <DashboardUpdateBreakdownWidget
               v-else-if="item.i === 'update-breakdown'"

@@ -140,6 +140,22 @@
       "loadFailed": "無法載入最近活動",
       "empty": "尚無最近活動",
       "system": "系統"
+    },
+    "operationsHistory": {
+      "title": "更新歷程",
+      "rangeLabel": "時間範圍",
+      "range7d": "7 天",
+      "range30d": "30 天",
+      "range90d": "90 天",
+      "applied": "已套用",
+      "failed": "失敗",
+      "rolledBack": "已回復",
+      "loading": "正在載入更新歷程...",
+      "loadFailed": "無法載入更新歷程",
+      "empty": "此期間沒有更新",
+      "summary": "最近 {days} 天的更新結果：已套用 {applied}，失敗 {failed}，已回復 {rolledBack}。",
+      "dayTitle": "{date}：已套用 {applied}，失敗 {failed}，已回復 {rolledBack}",
+      "date": "日期"
     }
   }
 }
