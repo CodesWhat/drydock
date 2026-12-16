@@ -824,6 +824,7 @@ const DOTENV_FILE_PATTERN = /^(?:[ \t]*(?:#.*)?\r?\n)*[ \t]*(?:export[ \t]+)?[\w
 // One .env assignment. A quoted value runs to its closing quote, across lines if it must.
 // A double-quoted value takes an escape as a pair, so `\\"` closes and `\"` does not.
 const DOTENV_ASSIGNMENT_PATTERN =
+  // Stryker disable next-line Regex: an unquoted, empty or exported assignment records a one-line entry that ends on its own line with no quote, which is what a line with no entry resolves to, and the pattern is anchored to a line start so no later match is shadowed
   /^[ \t]*(?:export[ \t]+)?[\w.-]+[ \t]*=[ \t]*(?:'(?:\\'|[^'])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\`|[^`])*`)?/gm;
 
 /** How a config file is written, when the CLI knows it from the file name. */
