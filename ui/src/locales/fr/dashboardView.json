@@ -140,6 +140,22 @@
       "loadFailed": "Impossible de charger l'activité récente",
       "empty": "Aucune activité récente",
       "system": "Système"
+    },
+    "operationsHistory": {
+      "title": "Historique des mises à jour",
+      "rangeLabel": "Période",
+      "range7d": "7 jours",
+      "range30d": "30 jours",
+      "range90d": "90 jours",
+      "applied": "Appliquées",
+      "failed": "Échouées",
+      "rolledBack": "Annulées",
+      "loading": "Chargement de l'historique des mises à jour...",
+      "loadFailed": "Impossible de charger l'historique des mises à jour",
+      "empty": "Aucune mise à jour sur cette période",
+      "summary": "Résultats des mises à jour sur les {days} derniers jours : {applied} appliquées, {failed} échouées, {rolledBack} annulées.",
+      "dayTitle": "{date} : {applied} appliquées, {failed} échouées, {rolledBack} annulées",
+      "date": "Date"
     }
   }
 }

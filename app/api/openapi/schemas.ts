@@ -2369,6 +2369,56 @@ export const openApiSchemas = {
     required: ['pending', 'deferred', 'decidedToday'],
     additionalProperties: false,
   },
+  OperationsSummary: {
+    type: 'object',
+    description: 'Update outcomes per UTC day behind the dashboard history widget.',
+    properties: {
+      range: { type: 'string', enum: ['7d', '30d', '90d'] },
+      from: { type: 'string', format: 'date-time', description: 'Start of the first UTC day.' },
+      to: { type: 'string', format: 'date-time' },
+      days: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            date: { type: 'string', description: 'UTC date, YYYY-MM-DD.' },
+            applied: { type: 'integer', minimum: 0 },
+            failed: { type: 'integer', minimum: 0 },
+            rolledBack: { type: 'integer', minimum: 0 },
+          },
+          required: ['date', 'applied', 'failed', 'rolledBack'],
+          additionalProperties: false,
+        },
+      },
+      totals: {
+        type: 'object',
+        properties: {
+          applied: { type: 'integer', minimum: 0 },
+          failed: { type: 'integer', minimum: 0 },
+          rolledBack: { type: 'integer', minimum: 0 },
+        },
+        required: ['applied', 'failed', 'rolledBack'],
+        additionalProperties: false,
+      },
+      agents: {
+        type: 'array',
+        description: 'Present with by=agent. agent is null for the controller itself.',
+        items: {
+          type: 'object',
+          properties: {
+            agent: { type: ['string', 'null'] },
+            applied: { type: 'integer', minimum: 0 },
+            failed: { type: 'integer', minimum: 0 },
+            rolledBack: { type: 'integer', minimum: 0 },
+          },
+          required: ['agent', 'applied', 'failed', 'rolledBack'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['range', 'from', 'to', 'days', 'totals'],
+    additionalProperties: false,
+  },
   ApprovalDecisionResult: {
     type: 'object',
     description: 'The row as it stands after a reject or a defer.',

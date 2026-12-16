@@ -330,7 +330,7 @@ describe('DashboardView', () => {
         editToggle.click();
         await flushPromises();
         const checkboxes = wrapper.findAll('aside input[type="checkbox"]');
-        expect(checkboxes).toHaveLength(14);
+        expect(checkboxes).toHaveLength(15);
         await checkboxes[0].setValue(false);
         expect((checkboxes[0].element as HTMLInputElement).checked).toBe(false);
         const requests = mockGetAllContainers.mock.calls.length;
@@ -352,6 +352,7 @@ describe('DashboardView', () => {
           'Triggers',
           'Watchers',
           'Activité récente',
+          'Historique des mises à jour',
         ]);
         expect(
           (wrapper.find('aside input[type="checkbox"]').element as HTMLInputElement).checked,
@@ -421,6 +422,7 @@ describe('DashboardView', () => {
         ['S'],
         ['S'],
         ['S'],
+        ['M', 'L'],
         ['M', 'L'],
       ]);
     });
@@ -1625,6 +1627,7 @@ describe('DashboardView', () => {
         'stat-triggers',
         'stat-watchers',
         'recent-activity',
+        'operations-history',
       ]);
     });
 

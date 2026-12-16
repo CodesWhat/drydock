@@ -140,6 +140,22 @@
       "loadFailed": "Nie udało się załadować ostatniej aktywności",
       "empty": "Brak ostatniej aktywności",
       "system": "System"
+    },
+    "operationsHistory": {
+      "title": "Historia aktualizacji",
+      "rangeLabel": "Zakres czasu",
+      "range7d": "7 dni",
+      "range30d": "30 dni",
+      "range90d": "90 dni",
+      "applied": "Zastosowane",
+      "failed": "Nieudane",
+      "rolledBack": "Wycofane",
+      "loading": "Ładowanie historii aktualizacji...",
+      "loadFailed": "Nie udało się załadować historii aktualizacji",
+      "empty": "Brak aktualizacji w tym okresie",
+      "summary": "Wyniki aktualizacji z ostatnich {days} dni: {applied} zastosowanych, {failed} nieudanych, {rolledBack} wycofanych.",
+      "dayTitle": "{date}: {applied} zastosowanych, {failed} nieudanych, {rolledBack} wycofanych",
+      "date": "Data"
     }
   }
 }

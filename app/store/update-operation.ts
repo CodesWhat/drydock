@@ -1942,3 +1942,117 @@ export function toApiUpdateOperation<
   } = op;
   return rest;
 }
+
+export const OPERATION_SUMMARY_RANGES = ['7d', '30d', '90d'] as const;
+
+export type OperationSummaryRange = (typeof OPERATION_SUMMARY_RANGES)[number];
+
+interface OperationOutcomeCounts {
+  applied: number;
+  failed: number;
+  rolledBack: number;
+}
+
+interface OperationOutcomeDay extends OperationOutcomeCounts {
+  /** UTC calendar date, `YYYY-MM-DD`. */
+  date: string;
+}
+
+interface OperationOutcomeAgent extends OperationOutcomeCounts {
+  /** Agent name, or `null` for operations the controller ran itself. */
+  agent: string | null;
+}
+
+export interface OperationOutcomeSummary {
+  range: OperationSummaryRange;
+  from: string;
+  to: string;
+  days: OperationOutcomeDay[];
+  totals: OperationOutcomeCounts;
+  agents?: OperationOutcomeAgent[];
+}
+
+/**
+ * Terminal status to outcome. `expired` (a stale active row swept by the TTL) and
+ * `skipped-dependency` (never started) are not update outcomes and stay out of the
+ * counts, as do the active `queued` and `in-progress` rows.
+ */
+const OPERATION_OUTCOME_BY_STATUS: Readonly<Record<string, keyof OperationOutcomeCounts>> = {
+  succeeded: 'applied',
+  failed: 'failed',
+  'rolled-back': 'rolledBack',
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Counts in SQL so the rows never reach JS. The status + updated_at predicate rides
+// update_operations_status_updated_at; updated_at >= completed_at for a controller-run
+// row, so it is a superset prefilter and the COALESCE predicate is the exact cut. The
+// day is the UTC date: SQLite date() normalizes a zone offset an agent may have sent.
+const UPDATE_OPERATION_OUTCOMES_BY_DAY_SQL = `SELECT date(COALESCE(completed_at, updated_at)) AS day,
+  status, agent, COUNT(*) AS n
+FROM update_operations
+WHERE status IN ('succeeded', 'failed', 'rolled-back')
+  AND updated_at >= ?
+  AND COALESCE(completed_at, updated_at) >= ?
+GROUP BY day, status, agent`;
+
+function emptyOutcomeCounts(): OperationOutcomeCounts {
+  return { applied: 0, failed: 0, rolledBack: 0 };
+}
+
+/**
+ * Update outcomes per UTC day over the last `range` days (today included), zero-filled.
+ * Agent-run operations live in the same table, tagged with `agent`.
+ */
+export function getOperationOutcomeSummary(
+  range: OperationSummaryRange,
+  options: { nowMs?: number; byAgent?: boolean } = {},
+): OperationOutcomeSummary {
+  const nowMs = options.nowMs ?? Date.now();
+  const dayCount = Number.parseInt(range, 10);
+  const startMs = Math.floor(nowMs / DAY_MS) * DAY_MS - (dayCount - 1) * DAY_MS;
+  const fromIso = new Date(startMs).toISOString();
+
+  const days = new Map<string, OperationOutcomeDay>();
+  for (let index = 0; index < dayCount; index += 1) {
+    const date = new Date(startMs + index * DAY_MS).toISOString().slice(0, 10);
+    days.set(date, { date, ...emptyOutcomeCounts() });
+  }
+  const totals = emptyOutcomeCounts();
+  const agents = new Map<string, OperationOutcomeAgent>();
+
+  if (db) {
+    const rows = db.prepare(UPDATE_OPERATION_OUTCOMES_BY_DAY_SQL).all(fromIso, fromIso);
+    for (const row of rows) {
+      const outcome = OPERATION_OUTCOME_BY_STATUS[String(row.status)];
+      const bucket = days.get(String(row.day));
+      const count = Number(row.n);
+      if (!outcome || !bucket) {
+        continue;
+      }
+      bucket[outcome] += count;
+      totals[outcome] += count;
+      if (options.byAgent) {
+        const agent = typeof row.agent === 'string' && row.agent !== '' ? row.agent : null;
+        const agentKey = agent ?? '';
+        const entry = agents.get(agentKey) ?? { agent, ...emptyOutcomeCounts() };
+        entry[outcome] += count;
+        agents.set(agentKey, entry);
+      }
+    }
+  }
+
+  return {
+    range,
+    from: fromIso,
+    to: new Date(nowMs).toISOString(),
+    days: [...days.values()],
+    totals,
+    ...(options.byAgent
+      ? {
+          agents: [...agents.values()].sort((a, b) => (a.agent ?? '').localeCompare(b.agent ?? '')),
+        }
+      : {}),
+  };
+}

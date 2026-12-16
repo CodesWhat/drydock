@@ -116,7 +116,7 @@ export interface PreferencesSchema {
   sync: { enabled: boolean };
 }
 
-export const CURRENT_SCHEMA_VERSION = 14;
+export const CURRENT_SCHEMA_VERSION = 15;
 
 /**
  * Table-mode column keys for the five views that share the `DataTableColumnPicker`
@@ -210,8 +210,15 @@ export const DEFAULTS: PreferencesSchema = {
       'stat-triggers',
       'stat-watchers',
       'recent-activity',
+      'operations-history',
     ],
-    hiddenWidgets: ['stat-images', 'stat-triggers', 'stat-watchers', 'recent-activity'],
+    hiddenWidgets: [
+      'stat-images',
+      'stat-triggers',
+      'stat-watchers',
+      'recent-activity',
+      'operations-history',
+    ],
     gridLayout: [],
     gridLayouts: {
       xxs: undefined,

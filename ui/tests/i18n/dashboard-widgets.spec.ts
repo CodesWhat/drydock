@@ -16,6 +16,7 @@ const titleKeys = [
   'dashboardView.stats.triggers',
   'dashboardView.stats.watchers',
   'dashboardView.recentActivity.title',
+  'dashboardView.operationsHistory.title',
 ];
 
 describe('dashboard widget picker translations', () => {

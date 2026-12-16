@@ -140,6 +140,22 @@
       "loadFailed": "Failed to load recent activity",
       "empty": "No recent activity",
       "system": "System"
+    },
+    "operationsHistory": {
+      "title": "Update History",
+      "rangeLabel": "Time range",
+      "range7d": "7 days",
+      "range30d": "30 days",
+      "range90d": "90 days",
+      "applied": "Applied",
+      "failed": "Failed",
+      "rolledBack": "Rolled back",
+      "loading": "Loading update history...",
+      "loadFailed": "Failed to load update history",
+      "empty": "No updates in this period",
+      "summary": "Update outcomes for the last {days} days: {applied} applied, {failed} failed, {rolledBack} rolled back.",
+      "dayTitle": "{date}: {applied} applied, {failed} failed, {rolledBack} rolled back",
+      "date": "Date"
     }
   }
 }

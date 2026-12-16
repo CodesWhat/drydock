@@ -99,6 +99,7 @@ const EXPECTED_ROLE_MATRIX = [
   'GET /api/v1/notifications/outbox → viewer',
   'GET /api/v1/notifications/silences → viewer',
   'GET /api/v1/openapi.json → viewer',
+  'GET /api/v1/operations/summary → viewer',
   'GET /api/v1/portwing/enrollment-codes → admin',
   'GET /api/v1/portwing/keys → admin',
   'GET /api/v1/preferences → viewer',

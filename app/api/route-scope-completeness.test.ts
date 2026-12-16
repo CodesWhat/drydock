@@ -112,6 +112,7 @@ const EXPECTED_ROUTE_SCOPES = [
   'GET /api/v1/notifications/outbox → read',
   'GET /api/v1/notifications/silences → read',
   'GET /api/v1/openapi.json → read',
+  'GET /api/v1/operations/summary → read',
   'GET /api/v1/portwing/enrollment-codes → session-only',
   'GET /api/v1/portwing/keys → session-only',
   'GET /api/v1/preferences → read',

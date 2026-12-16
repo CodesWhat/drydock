@@ -140,6 +140,22 @@
       "loadFailed": "فشل تحميل النشاط الأخير",
       "empty": "لا يوجد نشاط حديث",
       "system": "النظام"
+    },
+    "operationsHistory": {
+      "title": "سجل التحديثات",
+      "rangeLabel": "النطاق الزمني",
+      "range7d": "7 أيام",
+      "range30d": "30 يومًا",
+      "range90d": "90 يومًا",
+      "applied": "تم التطبيق",
+      "failed": "فشل",
+      "rolledBack": "تم التراجع",
+      "loading": "جارٍ تحميل سجل التحديثات...",
+      "loadFailed": "تعذر تحميل سجل التحديثات",
+      "empty": "لا توجد تحديثات في هذه الفترة",
+      "summary": "نتائج التحديث خلال آخر {days} يومًا: {applied} تم تطبيقها، {failed} فشلت، {rolledBack} تم التراجع عنها.",
+      "dayTitle": "{date}: {applied} تم تطبيقها، {failed} فشلت، {rolledBack} تم التراجع عنها",
+      "date": "التاريخ"
     }
   }
 }

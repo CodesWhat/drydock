@@ -77,6 +77,7 @@ export const WIDGET_CONSTRAINTS: Record<DashboardWidgetId, WidgetLayoutConstrain
   'stat-triggers': { minW: 2, minH: 3, maxW: 6, maxH: 6, defaultW: 3, defaultH: 3 },
   'stat-watchers': { minW: 2, minH: 3, maxW: 6, maxH: 6, defaultW: 3, defaultH: 3 },
   'recent-activity': { minW: 4, minH: 4, maxW: 12, maxH: 16, defaultW: 12, defaultH: 10 },
+  'operations-history': { minW: 4, minH: 4, maxW: 12, maxH: 16, defaultW: 12, defaultH: 8 },
 };
 
 const DEFAULT_LAYOUT: WidgetLayoutItem[] = [
@@ -100,6 +101,7 @@ const DEFAULT_LAYOUT: WidgetLayoutItem[] = [
   { i: 'stat-triggers', x: 3, y: 28, w: 3, h: 3 },
   { i: 'stat-watchers', x: 6, y: 28, w: 3, h: 3 },
   { i: 'recent-activity', x: 0, y: 31, w: 12, h: 10 },
+  { i: 'operations-history', x: 0, y: 41, w: 12, h: 8 },
 ];
 
 const DEFAULT_LAYOUT_BY_ID = new Map(DEFAULT_LAYOUT.map((item) => [item.i, item] as const));

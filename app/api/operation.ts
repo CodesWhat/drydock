@@ -3,6 +3,9 @@ import nocache from 'nocache';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import {
   getOperationById,
+  getOperationOutcomeSummary,
+  OPERATION_SUMMARY_RANGES,
+  type OperationSummaryRange,
   requestOperationCancellation,
   toApiUpdateOperation,
 } from '../store/update-operation.js';
@@ -51,8 +54,39 @@ function cancelOperation(req: Request<{ id: string }>, res: Response) {
   }
 }
 
+function getOperationsSummary(req: Request, res: Response) {
+  const { range = '30d', by } = req.query;
+  if (
+    typeof range !== 'string' ||
+    !(OPERATION_SUMMARY_RANGES as readonly string[]).includes(range)
+  ) {
+    sendErrorResponse(res, 400, {
+      message: `range must be one of ${OPERATION_SUMMARY_RANGES.join(', ')}`,
+      code: API_ERROR_CODES.BAD_REQUEST,
+    });
+    return;
+  }
+  if (by !== undefined && by !== 'agent') {
+    sendErrorResponse(res, 400, {
+      message: 'by must be agent when present',
+      code: API_ERROR_CODES.BAD_REQUEST,
+    });
+    return;
+  }
+  try {
+    res
+      .status(200)
+      .json(
+        getOperationOutcomeSummary(range as OperationSummaryRange, { byAgent: by === 'agent' }),
+      );
+  } catch (e: unknown) {
+    sendErrorResponse(res, 500, sanitizeApiError(e));
+  }
+}
+
 export function init() {
   router.use(nocache());
+  router.get('/summary', scoped('read', getOperationsSummary));
   router.post('/:id/cancel', scoped('containers:update', cancelOperation));
   return router;
 }
