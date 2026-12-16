@@ -166,6 +166,52 @@ describe('getOperationOutcomeSummary', () => {
     ]);
   });
 
+  test('skips a completion stamped after the range instead of counting it', () => {
+    insertRow({ status: 'succeeded', completedAt: '2026-12-16T05:00:00.000Z' });
+    insertRow({ status: 'failed', completedAt: '2026-12-15T08:00:00.000Z' });
+
+    const summary = updateOperation.getOperationOutcomeSummary('7d', { nowMs: NOW_MS });
+
+    expect(summary.totals).toStrictEqual({ applied: 0, failed: 1, rolledBack: 0 });
+    expect(summary.days).toHaveLength(7);
+    expect(summary.days.at(-1)?.date).toBe('2026-12-15');
+  });
+
+  test('groups an empty-string agent with the local operations', () => {
+    insertRow({ status: 'succeeded' });
+    insertRow({ status: 'failed', agent: '' });
+    insertRow({ status: 'succeeded', agent: 'edge-a' });
+
+    const summary = updateOperation.getOperationOutcomeSummary('7d', {
+      nowMs: NOW_MS,
+      byAgent: true,
+    });
+
+    expect(summary.agents).toStrictEqual([
+      { agent: null, applied: 1, failed: 1, rolledBack: 0 },
+      { agent: 'edge-a', applied: 1, failed: 0, rolledBack: 0 },
+    ]);
+  });
+
+  test('orders byAgent entries local first, then alphabetically', () => {
+    insertRow({ status: 'succeeded', agent: 'zeta' });
+    insertRow({ status: 'succeeded', agent: 'alpha' });
+    insertRow({ status: 'succeeded', agent: 'mid' });
+    insertRow({ status: 'succeeded' });
+
+    const summary = updateOperation.getOperationOutcomeSummary('7d', {
+      nowMs: NOW_MS,
+      byAgent: true,
+    });
+
+    expect(summary.agents?.map((entry) => entry.agent)).toStrictEqual([
+      null,
+      'alpha',
+      'mid',
+      'zeta',
+    ]);
+  });
+
   test('returns zero-filled days when the store is not initialized', async () => {
     vi.resetModules();
     const fresh = await import('./update-operation.js');
