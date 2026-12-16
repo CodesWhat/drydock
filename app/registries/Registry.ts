@@ -16,6 +16,7 @@ import { getRegistryRequestTimeoutMs, REGISTRY_MAX_RESPONSE_BYTES } from './conf
 import { withRetry } from './http-retry.js';
 import { buildImageReference } from './image-reference.js';
 import { assertValidProxyUrl, withOutboundProxy } from './proxy.js';
+import { fetchFromRegistryMirrors, getActiveRegistryMirrors } from './registry-mirrors.js';
 import { acquireToken, getBucketForUrl } from './token-bucket.js';
 
 type RegistryRequestOptions = AxiosRequestConfig;
@@ -314,6 +315,9 @@ function resolveNextPageUrl(registryUrl: string, link: string | undefined): stri
     return undefined;
   }
 }
+
+/** The two lookups a registry mirror may serve: a tag list, or a manifest by tag or digest. */
+const MIRRORABLE_PATH = /^\/v2\/[^?]+\/(?:tags\/list|manifests\/([^/?]+))(?:\?.*)?$/;
 
 function isRedirectError(error: unknown): boolean {
   const status =
@@ -1500,6 +1504,54 @@ class Registry<
     );
   }
 
+  /**
+   * The upstream origin whose tag and manifest lookups the Docker daemon's registry mirrors
+   * may serve. Only Docker Hub opts in; every other registry returns undefined.
+   */
+  protected getDaemonMirrorUpstream(): string | undefined {
+    return undefined;
+  }
+
+  /**
+   * Serve a tag list or manifest lookup from the daemon's registry mirrors, or return
+   * undefined so the caller goes upstream. Nothing here uses this registry's credentials:
+   * the request is built without authenticate().
+   */
+  private async tryDaemonRegistryMirrors<T>(
+    url: string,
+    method: Method,
+    headers: AxiosRequestConfig['headers'],
+  ): Promise<AxiosResponse<T> | undefined> {
+    const upstream = this.getDaemonMirrorUpstream();
+    if (!upstream || !url.startsWith(`${upstream}/v2/`)) {
+      return undefined;
+    }
+    const mirrors = getActiveRegistryMirrors();
+    const lowerMethod = method.toLowerCase();
+    if (mirrors.length === 0 || (lowerMethod !== 'get' && lowerMethod !== 'head')) {
+      return undefined;
+    }
+    const pathAndQuery = url.slice(upstream.length);
+    const reference = MIRRORABLE_PATH.exec(pathAndQuery);
+    if (!reference) {
+      return undefined;
+    }
+    const manifestReference = reference[1] ? decodeURIComponent(reference[1]) : undefined;
+    const accept = (headers as Record<string, unknown> | undefined)?.Accept;
+    const response = await fetchFromRegistryMirrors({
+      mirrors,
+      pathAndQuery,
+      method: lowerMethod,
+      accept: typeof accept === 'string' ? accept : 'application/json',
+      responseType: 'json',
+      expectedDigest:
+        manifestReference && isImmutableDigest(manifestReference) ? manifestReference : undefined,
+      decorate: (options) => this.applyOutboundProxy(options),
+      log: this.log,
+    });
+    return response as AxiosResponse<T> | undefined;
+  }
+
   async callRegistry<T = unknown>(options: {
     image: ContainerImage;
     url: string;
@@ -1535,6 +1587,11 @@ class Registry<
     responseType?: AxiosRequestConfig['responseType'];
     resolveWithFullResponse?: boolean;
   }): Promise<T | AxiosResponse<T>> {
+    const mirrored = await this.tryDaemonRegistryMirrors<T>(url, method, headers);
+    if (mirrored) {
+      return resolveWithFullResponse ? mirrored : mirrored.data;
+    }
+
     const start = Date.now();
 
     // Request options

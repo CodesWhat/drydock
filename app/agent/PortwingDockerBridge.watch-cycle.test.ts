@@ -190,10 +190,11 @@ describe('PortwingDockerBridge watch cycle (real Dockerode, real DockerWatcher)'
       'GET /containers/json',
       `GET /images/${IMAGE_ID}/json`,
     ]);
-    // Registration seeds the container ids and probes the engine before any scan.
+    // Registration seeds the container ids, probes the engine and reads the
+    // daemon's registry mirrors before any scan.
     expect(
       [...new Set(registrationRequests.map((r) => `${r.method} ${r.target.split('?')[0]}`))].sort(),
-    ).toEqual(['GET /containers/json', 'GET /version']);
+    ).toEqual(['GET /containers/json', 'GET /info', 'GET /version']);
     for (const request of recorded) {
       expect(
         matchDockerApiRequest(request.method, request.target).allowed,

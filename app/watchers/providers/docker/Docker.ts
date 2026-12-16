@@ -17,6 +17,7 @@ import {
   getLoggerInitFailureCounter,
   getWatchContainerGauge,
 } from '../../../prometheus/watcher.js';
+import { runWithRegistryMirrors } from '../../../registries/registry-mirrors.js';
 import type { ComponentConfiguration } from '../../../registry/Component.js';
 import * as registry from '../../../registry/index.js';
 import { isObservationMode } from '../../../runtime/observation-mode.js';
@@ -124,6 +125,7 @@ import {
 } from './docker-image-details-orchestration.js';
 import { createDockerInventoryRefresh, type DockerInventoryWatcher } from './docker-inventory.js';
 import { type DockerRecentEvent, toRecentDockerEvent } from './docker-recent-event.js';
+import { DaemonRegistryMirrors } from './docker-registry-mirrors.js';
 import {
   applyRemoteAuthHeadersForWatcher,
   ensureRemoteAuthHeadersForWatcher,
@@ -207,6 +209,7 @@ export interface DockerWatcherConfiguration
   watchbydefault: boolean;
   watchall: boolean;
   watchevents: boolean;
+  registrymirrors: boolean;
   composedependencies: boolean;
   maintenancewindow?: string;
   maintenancewindowtz: string;
@@ -362,6 +365,11 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
   // call failed, or some containers could not be inspected). The one-shot
   // `scan` command reads it, because watch() itself only logs these.
   public lastScanIncomplete: boolean = false;
+  private readonly daemonRegistryMirrors = new DaemonRegistryMirrors({
+    isEnabled: () => this.configuration.registrymirrors !== false,
+    readInfo: () => this.dockerApi.info(),
+    getLog: () => this.log,
+  });
   // Bumped on every getContainers() call before its first await, so a
   // stale call's listContainers() result can tell it no longer owns the
   // right to record the claim set (see recordControllerLocalEnumeration()
@@ -483,6 +491,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       watchall: this.joi.boolean().default(false),
       ...getContainerFilterConfigurationSchema(this.joi),
       watchevents: this.joi.boolean().default(true),
+      registrymirrors: this.joi.boolean().default(true),
       composedependencies: this.joi.boolean().default(true),
       maintenancewindow: joi.string().cron().optional(),
       maintenancewindowtz: this.joi.string().default('UTC'),
@@ -777,6 +786,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
         );
       }
     }
+    await this.daemonRegistryMirrors.refresh();
     await seedControllerLocalEnumeration(this, this.dockerApi, this.log);
     // The one-shot `scan` command drives watch() itself and exits, so it gets
     // no cron, startup scan, docker events stream or update listener.
@@ -1739,7 +1749,9 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
 
   /** Whether the registry still serves the manifest `digest` (a lag target a tag has moved off). */
   async probeChannelManifest(container: Container, digest: string): Promise<boolean> {
-    return probeManifestDigest(container, digest);
+    return runWithRegistryMirrors(await this.daemonRegistryMirrors.getActive(), () =>
+      probeManifestDigest(container, digest),
+    );
   }
 
   /**
@@ -1763,10 +1775,12 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       { ...container, tagFamily, tagCeiling, tagStops },
       storeContainer.getContainer(container.id)?.updatePolicy?.skipTags,
     );
-    return findNewVersionState(watchedContainer, logContainer, {
-      ...options,
-      pinInfoEnabled: tagPolicy.tagPinInfo,
-    });
+    return runWithRegistryMirrors(await this.daemonRegistryMirrors.getActive(), () =>
+      findNewVersionState(watchedContainer, logContainer, {
+        ...options,
+        pinInfoEnabled: tagPolicy.tagPinInfo,
+      }),
+    );
   }
 
   /**

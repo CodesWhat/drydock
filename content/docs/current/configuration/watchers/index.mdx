@@ -91,6 +91,7 @@ and label-backed settings are not made editable by this four-field feature.
 | `DD_WATCHER_{watcher_name}_WATCHALL` | ⚪ | Include containers in **every** state (created, paused, exited, restarting, etc.) — not just running ones | `true`, `false` | `false` |
 | `DD_WATCHER_{watcher_name}_WATCHBYDEFAULT` | ⚪ | Watch containers that don't have an explicit `dd.watch` label | `true`, `false` | `true` |
 | `DD_WATCHER_{watcher_name}_WATCHEVENTS` | ⚪ | If drydock must monitor docker events | `true`, `false` | `true` |
+| `DD_WATCHER_{watcher_name}_REGISTRYMIRRORS` | ⚪ | Check Docker Hub through the daemon's `registry-mirrors` first (see [Docker daemon registry mirrors](#registry-mirrors)) | `true`, `false` | `true` |
 | `DD_WATCHER_{watcher_name}_RESTARTLOOP_THRESHOLD` | ⚪ | Crashes inside the window that raise a `container-restart-loop` notification (see [container state alerts](/docs/configuration/triggers#container-state-alerts)) | Integer, 2 or more | `3` |
 | `DD_WATCHER_{watcher_name}_RESTARTLOOP_WINDOW` | ⚪ | Restart loop window in seconds | Integer, 1 or more | `300` |
 | `DD_WATCHER_{watcher_name}_IMGSET_{imgset_name}_*` | ⚪ | Shared per-image defaults (image match + include/exclude/transform/link/display/trigger/lookup) | See **Image Set Presets** section below | |
@@ -171,6 +172,20 @@ The default cron is `0 */6 * * *` (every 6 hours). With many watched containers 
 - **Remote auth is fail-closed** — Use HTTPS (`PROTOCOL=https`) for remote watcher auth (`AUTH_*`). Mounted TLS files provide mTLS material and also satisfy the auth safety check, but they do not replace the watcher protocol setting. Set `AUTH_INSECURE=true` only if you intentionally need legacy fail-open behavior.
 - **Digest watching and Hub quotas** — Watching image digests causes usage of the _Docker Registry Pull API_, which is restricted by [**Quotas on the Docker Hub**](https://docs.docker.com/docker-hub/usage/). By default, drydock enables digest watching for both mutable floating tags (`latest`, `stable`, `v3`, `16-alpine`, `10.6`) and fully-pinned specific tags (`1.4.5`), so those tags update in place and same-tag rebuilds are detected without the container being moved to a different tag. Version climbing across tags for a pinned image is opt-in via `dd.tag.include` or `dd.tag.family=loose`. You can force or disable digest watching per container using the `dd.watch.digest` label or per image with `IMGSET_*_WATCH_DIGEST`. If you face [quota related errors](https://docs.docker.com/docker-hub/usage/#how-do-i-know-my-pull-requests-are-being-limited), consider slowing down the watcher rate by adjusting the `DD_WATCHER_{watcher_name}_CRON` variable.
 </Callout>
+
+### Docker daemon registry mirrors {#registry-mirrors}
+
+If the Docker daemon sets `registry-mirrors` in its `daemon.json`, Drydock checks Docker Hub through those mirrors first. Each watcher reads `RegistryConfig.Mirrors` from `docker info` when it starts and again about once an hour, so a changed `daemon.json` is picked up without a restart. A pull-through cache keeps those checks off your Docker Hub rate limit, and an air-gapped host that can only reach its mirror can still look up tags.
+
+- **Docker Hub only.** Official images (`library/*`) and `user/repo` images on `docker.io` use the mirrors. Images on GHCR, Quay or any other registry never do.
+- **What goes through a mirror.** The tag list and the manifest and digest lookups, in the mirror order from `daemon.json`. If a mirror answers with a network error, a timeout, a 5xx, a 404 or an auth failure, Drydock tries the next one and then Docker Hub itself. The optional lookup of an image's created date reads a config blob and still goes to Docker Hub.
+- **Credentials.** Your Docker Hub credentials are never sent to a mirror. If a mirror asks for a Bearer token, Drydock fetches an anonymous one from the realm the mirror names.
+- **Digests.** The digest comes from the mirror's `Docker-Content-Digest` header, the same value Docker Hub sends. A digest lookup whose response has no valid header, or one that doesn't match the digest that was asked for, is treated as a failed mirror attempt.
+- **A cache only.** Mirrors never change the image name or digest Drydock reports, or the reference an update pulls. The pull still goes through the Docker daemon, which uses its own mirror settings. A mirror that lags Docker Hub can show a new tag later than Docker Hub would.
+- **Dead mirrors.** After 3 failures in a row (network errors, timeouts, 5xx or auth failures) a mirror is skipped for 5 minutes, so one that's down doesn't add a timeout to every check. A 404 for an image the mirror doesn't have doesn't count.
+- **Remote hosts and agents.** The mirrors come from the daemon that runs the containers. A watcher on a remote Docker host uses that host's mirrors, and an agent uses the mirrors of its own daemon, because the agent does its own registry lookups. The mirror URLs have to be reachable from where the lookup runs. Only `http` and `https` mirror URLs are used.
+
+Set `DD_WATCHER_{watcher_name}_REGISTRYMIRRORS=false` to ignore the daemon's mirrors for a watcher.
 
 ## Variable examples
 
