@@ -650,6 +650,11 @@ HIGH (\${scan.highCount}):
 
 Scan ran from \${scan.startedAt} to \${scan.completedAt}.`;
 
+const DEFAULT_NO_UPDATES_TITLE_TEMPLATE = 'Drydock: no updates (${watcher})';
+
+const DEFAULT_NO_UPDATES_BODY_TEMPLATE =
+  'Checked ${count} containers on ${watcher}, no updates found.';
+
 function truncateReleaseNotesBody(body: string, maxLength: number) {
   if (body.length <= maxLength) {
     return body;
@@ -1065,6 +1070,14 @@ export interface TriggerConfiguration extends ComponentConfiguration {
   securitydigesttitle?: string;
   securitydigestbody?: string;
   /**
+   * Opt-in "nothing to update" heartbeat (notification triggers only; action
+   * triggers reject it). Sends one message per clean watcher cycle that left
+   * nothing this trigger would notify about.
+   */
+  noupdates?: boolean;
+  noupdatestitle?: string;
+  noupdatesbody?: string;
+  /**
    * Per-action DD_ACTION_<TYPE>_<NAME>_CONCURRENCY override for how many
    * update operations this action instance runs at once. Only declared in
    * the Joi schema of action-type triggers (docker, dockercompose, command);
@@ -1101,6 +1114,7 @@ class Trigger<
   private unregisterContainerReport?: () => void;
   private unregisterDigestContainerReport?: () => void;
   private unregisterContainerReports?: () => void;
+  private unregisterWatcherSnapshotForNoUpdates?: () => void;
   private unregisterContainerUpdateAppliedForAutoDispatch?: () => void;
   private unregisterContainerUpdateFailed?: () => void;
   private unregisterSecurityAlert?: () => void;
@@ -3186,6 +3200,77 @@ class Trigger<
   }
 
   /**
+   * `noupdates` heartbeat. Runs on the watcher snapshot, which Docker.watch() emits once per
+   * full scan that enumerated every container cleanly (never for a partial or errored
+   * enumeration, never for a pending-discoveries slice).
+   *
+   * Sends one message when, among the containers this trigger would act on (include/exclude
+   * labels, agent, rollback rules), none has an error and none has an update that reaches the
+   * trigger threshold. A container with an error means the registry check did not complete, so
+   * "no updates" would be a false all-clear and nothing is sent. An update the trigger already
+   * notified about (`once`) still counts as an update, so the heartbeat stays quiet then too.
+   * This handler must never reject: emitOrderedHandlers awaits it ahead of later handlers.
+   */
+  private async handleNoUpdatesWatcherCycle(
+    payload: event.WatcherSnapshotEventPayload,
+  ): Promise<void> {
+    try {
+      if (!this.getUpdateAvailableAutoTriggerDispatchDecision().enabled) {
+        return;
+      }
+      const threshold = this.getSimpleModeThreshold();
+      const scoped = payload.containers
+        .map(
+          (container) =>
+            this.withSeparateUpdateType(
+              Trigger.withCurrentGroupPolicy({ container, changed: false }),
+            ).container,
+        )
+        .filter((container) => this.getMustTriggerDecision(container).allowed);
+      if (scoped.some((container) => container.error)) {
+        this.log.debug(
+          `Watcher ${payload.watcher.name} cycle had container errors => skip no-updates notification`,
+        );
+        return;
+      }
+      if (
+        scoped.some(
+          (container) =>
+            container.updateAvailable && Trigger.isThresholdReached(container, threshold),
+        )
+      ) {
+        return;
+      }
+      const vars = {
+        watcher: payload.watcher.name,
+        type: payload.watcher.type,
+        count: scoped.length,
+      };
+      let status: 'success' | 'error' = 'error';
+      try {
+        await this.triggerBatch(scoped, {
+          title: renderTemplate(
+            this.configuration.noupdatestitle ?? DEFAULT_NO_UPDATES_TITLE_TEMPLATE,
+            vars,
+          ),
+          body: renderTemplate(
+            this.configuration.noupdatesbody ?? DEFAULT_NO_UPDATES_BODY_TEMPLATE,
+            vars,
+          ),
+        });
+        status = 'success';
+      } finally {
+        this.incrementTriggerCounter(status);
+      }
+    } catch (e: unknown) {
+      this.log.warn(
+        `Failed to send the no-updates notification for ${payload.watcher.name} (${Trigger.getErrorMessage(e)})`,
+      );
+      this.log.debug(e);
+    }
+  }
+
+  /**
    * Handle container report (simple mode).
    * @param containerReport
    * @returns {Promise<void>}
@@ -4211,6 +4296,18 @@ class Trigger<
         this.log.info(`Digest scheduled (${digestCronExpression})`);
       }
 
+      if (this.getCategory() === 'notification' && this.configuration.noupdates === true) {
+        // Emitted once per clean, full watcher cycle (see Docker.watch()), after the
+        // container reports above, so an update notification always goes out first.
+        this.unregisterWatcherSnapshotForNoUpdates = event.registerWatcherSnapshot(
+          async (payload) => this.handleNoUpdatesWatcherCycle(payload),
+          {
+            id: this.getId(),
+            order: this.configuration.order,
+          },
+        );
+      }
+
       this.unregisterMaturityGateCleared = event.registerMaturityGateCleared(
         async (payload) => this.handleMaturityGateClearedEvent(payload),
         {
@@ -4363,6 +4460,9 @@ class Trigger<
     this.unregisterContainerReports?.();
     this.unregisterContainerReports = undefined;
 
+    this.unregisterWatcherSnapshotForNoUpdates?.();
+    this.unregisterWatcherSnapshotForNoUpdates = undefined;
+
     this.unregisterContainerUpdateAppliedForAutoDispatch?.();
     this.unregisterContainerUpdateAppliedForAutoDispatch = undefined;
 
@@ -4493,6 +4593,11 @@ class Trigger<
         .default('simple'),
       securitydigesttitle: this.joi.string().optional(),
       securitydigestbody: this.joi.string().optional(),
+      noupdates: this.getCategory() === 'notification' ? this.joi.boolean() : this.joi.forbidden(),
+      noupdatestitle:
+        this.getCategory() === 'notification' ? this.joi.string() : this.joi.forbidden(),
+      noupdatesbody:
+        this.getCategory() === 'notification' ? this.joi.string() : this.joi.forbidden(),
     });
     const schemaValidated = schemaWithDefaultOptions.validate(configuration);
     if (schemaValidated.error) {
