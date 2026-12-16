@@ -78,7 +78,7 @@ A denied user gets a `403` with `Access denied` and no session. Drydock logs the
 
 By default every OIDC user is `admin`. Map your IdP's groups to [roles](/docs/configuration/authentications/roles) to limit that. The groups come from the same claim as `REQUIREDGROUP`, named by `GROUPCLAIM` (default `groups`), as an array or a single string.
 
-Some IdPs, Authelia and Dex among them, only send the `groups` claim when the `groups` scope is requested. Drydock asks for `openid email profile` and doesn't add `groups` itself, because some IdPs reject a scope they don't know. For those IdPs, set `SCOPE`:
+Some IdPs, Authelia, Dex and Synology SSO among them, only send the `groups` claim when the `groups` scope is requested. Drydock asks for `openid email profile` and doesn't add `groups` itself, because some IdPs reject a scope they don't know. For those IdPs, set `SCOPE`:
 
 ```bash
 DD_AUTH_OIDC_AUTHELIA_SCOPE="openid email profile groups"
