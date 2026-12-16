@@ -16,6 +16,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import {
+  ALWAYS_GUARDS,
   classifyChangedFiles,
   computeScope,
   GUARDED_INPUTS,
@@ -186,13 +187,20 @@ test('classifyChangedFiles maps files that guard tests read outside the module g
 test('planWorkspaceTests names the guard tests behind a changed source file', () => {
   const plan = (file, workspace) =>
     planWorkspaceTests([file], workspace, { cwd: join(import.meta.dirname, '..') }).run;
-  assert.deepEqual(plan('healthcheck.c', 'app'), ['healthcheck.binary.test.ts']);
-  assert.deepEqual(plan('app/api/container.ts', 'app'), [
-    'configuration/index.test.ts',
-    'api/error-response-consistency.test.ts',
-  ]);
-  assert.deepEqual(plan('crowdin.yml', 'ui'), ['tests/boot/crowdin-config.spec.ts']);
-  assert.deepEqual(plan('ui/src/locales/fr/common.json', 'ui'), ['tests/i18n/']);
+  // The always-run guards follow the input-specific ones.
+  const withAlways = (workspace, inputGuards) => [
+    ...new Set([...inputGuards, ...ALWAYS_GUARDS[workspace]]),
+  ];
+  assert.deepEqual(plan('healthcheck.c', 'app'), withAlways('app', ['healthcheck.binary.test.ts']));
+  assert.deepEqual(
+    plan('app/api/container.ts', 'app'),
+    withAlways('app', ['configuration/index.test.ts', 'api/error-response-consistency.test.ts']),
+  );
+  assert.deepEqual(
+    plan('crowdin.yml', 'ui'),
+    withAlways('ui', ['tests/boot/crowdin-config.spec.ts']),
+  );
+  assert.deepEqual(plan('ui/src/locales/fr/common.json', 'ui'), withAlways('ui', ['tests/i18n/']));
   assert.ok(plan('ui/src/components/Foo.vue', 'ui').includes('tests/i18n/no-raw-text.spec.ts'));
   assert.deepEqual(plan('ui/src/locales/fr/common.json', 'app'), []);
 });
@@ -206,6 +214,71 @@ test('every guard test named in GUARDED_INPUTS exists', () => {
       );
     }
   }
+});
+
+test('every ALWAYS_GUARDS entry exists', () => {
+  for (const [workspace, guards] of Object.entries(ALWAYS_GUARDS)) {
+    for (const guard of guards) {
+      assert.ok(existsSync(join(repoRoot, workspace, guard)), `${workspace}/${guard}`);
+    }
+  }
+});
+
+// Heuristic for a new unlisted guard: a spec that walks a directory with fs and
+// reads files from the walk. Specs that only read one named file are not guards.
+// Guards already tied to an input in GUARDED_INPUTS are skipped.
+test('every spec that walks a source tree is a listed guard', () => {
+  const listed = new Set([
+    ...Object.entries(ALWAYS_GUARDS).flatMap(([workspace, guards]) =>
+      guards.map((guard) => `${workspace}/${guard}`),
+    ),
+    ...GUARDED_INPUTS.flatMap(({ workspace, tests }) =>
+      tests.map((guard) => `${workspace}/${guard}`),
+    ),
+  ]);
+  const isListed = (file) =>
+    [...listed].some((entry) => (entry.endsWith('/') ? file.startsWith(entry) : file === entry));
+  const specs = execFileSync('git', ['ls-files', 'app/*.test.ts', 'ui/tests/*.spec.ts'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter(Boolean);
+  const walkers = specs.filter((file) => {
+    const source = readFileSync(join(repoRoot, file), 'utf8');
+    const walks = /\bglobSync\(|\breaddirSync\([^)]*(?:withFileTypes|recursive)/u.test(source);
+    const readsFiles = /\breadFileSync\(/u.test(source);
+    // Specs that build their own temp fixtures or mock fs walk those, not the tree.
+    const fixtures = /mkdtemp|tmpdir\(|vi\.(?:spyOn|mock)\([^)]*(?:readdirSync|readFileSync)/u.test(
+      source,
+    );
+    return walks && readsFiles && !fixtures;
+  });
+  assert.deepEqual(
+    walkers.filter((file) => !isListed(file)),
+    [],
+    'a spec that walks a tree with fs must be added to ALWAYS_GUARDS (or GUARDED_INPUTS)',
+  );
+});
+
+test('planWorkspaceTests adds the always-run guards to any workspace with a testable change', (t) => {
+  const cwd = createRepo(t);
+  for (const [workspace, guards] of Object.entries(ALWAYS_GUARDS)) {
+    for (const guard of guards.filter((entry) => !entry.endsWith('/'))) {
+      mkdirSync(dirname(join(cwd, workspace, guard)), { recursive: true });
+      writeFileSync(join(cwd, workspace, guard), '');
+    }
+  }
+  const appPlan = planWorkspaceTests(['app/api/x.ts'], 'app', { cwd });
+  assert.deepEqual(appPlan.related, ['api/x.ts']);
+  assert.ok(appPlan.run.includes('api/error-code-coverage.test.ts'));
+  const uiPlan = planWorkspaceTests(['ui/src/Foo.vue'], 'ui', { cwd });
+  assert.ok(uiPlan.run.includes('tests/i18n/key-parity.spec.ts'));
+  assert.deepEqual(planWorkspaceTests(['README.md'], 'app', { cwd }), { related: [], run: [] });
+  assert.deepEqual(planWorkspaceTests(['app/package.json'], 'app', { cwd }), {
+    related: [],
+    run: [],
+  });
 });
 
 test('planWorkspaceTests keeps other workspaces and rerun-trigger names out of vitest related', (t) => {

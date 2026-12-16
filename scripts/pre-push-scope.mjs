@@ -14,6 +14,7 @@
 //          package-lock.json (CI runs the full suites on those)
 // related  run `vitest related` on the workspace's changed files (tests that
 //          import one) plus the guard tests that read the changed files with fs
+//          plus the always-run repo-wide guards (ALWAYS_GUARDS)
 // full     run the whole workspace suite without coverage (test config
 //          change, a deleted or renamed source file whose
 //          importers `vitest related` can't find, or the base could not be
@@ -139,6 +140,44 @@ export const GUARDED_INPUTS = [
   },
   { input: /^ui\/index\.html$/u, workspace: 'ui', tests: ['tests/config/index-html.spec.ts'] },
 ];
+
+// Repo-wide guard specs: they walk or count a whole source tree, so any change
+// in the workspace can break one, and no input pattern above can say which.
+// Whenever a workspace runs in `related` mode with at least one testable
+// change, these run too. Paths are relative to the workspace. All of them take
+// about a second each, so running the lot adds a few seconds to a push.
+//
+// Why: on 2026-12-15 back-channel logout landed 5 uncoded JSON error replies on
+// integrate. `vitest related` never selected app/api/error-code-coverage.test.ts
+// because it reads the route files with fs instead of importing them, and only
+// a full run caught it. A new spec that scans the tree needs an entry here. The
+// test file checks every path exists and that no unlisted spec scans a tree.
+export const ALWAYS_GUARDS = {
+  app: [
+    'api/audit-coverage.test.ts',
+    'api/error-code-coverage.test.ts',
+    'api/error-response-consistency.test.ts',
+    'configuration/index.test.ts',
+    'registry/provider-tests.test.ts',
+    'watchers/providers/docker/Docker.structure.test.ts',
+    'watchers/providers/docker/docker-api-surface.test.ts',
+  ],
+  ui: [
+    'tests/architecture/',
+    'tests/components/ButtonStandard.spec.ts',
+    'tests/components/ComponentImports.spec.ts',
+    'tests/components/DataTableColumnSizingStandard.spec.ts',
+    'tests/components/StatusPresentationStandard.spec.ts',
+    'tests/components/TypographyStandard.spec.ts',
+    'tests/i18n/key-parity.spec.ts',
+    'tests/i18n/locales.spec.ts',
+    'tests/i18n/no-raw-text.spec.ts',
+    'tests/i18n/placeholder-parity.spec.ts',
+    'tests/i18n/used-keys-exist.spec.ts',
+    'tests/layouts/rtl-logical-classes.spec.ts',
+    'tests/style.spec.ts',
+  ],
+};
 
 // Vitest's default forceRerunTriggers (`**/package.json/**` and
 // `**/{vitest,vite}.config.*/**`) match any changed file with one of these
@@ -281,6 +320,11 @@ export function planWorkspaceTests(files, workspace, { cwd = process.cwd() } = {
       related.add(relative);
     } else if (TEST_FILE.test(relative)) {
       run.add(relative);
+    }
+  }
+  if (related.size > 0 || run.size > 0) {
+    for (const guard of ALWAYS_GUARDS[workspace] ?? []) {
+      run.add(guard);
     }
   }
   return {
