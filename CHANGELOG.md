@@ -8,6 +8,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.14] - 2026-12-16
+
 ### Security
 
 - `semver` is bumped to 7.8.6, and 6.3.2 for build tooling, for GHSA-rfgr-cjwv-66j6 (ReDoS in range parsing). Drydock doesn't parse version ranges at runtime, so this only clears the advisory.
@@ -4473,7 +4475,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.13...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.14...HEAD
+[1.9.0-rc.14]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.13...v1.9.0-rc.14
 [1.9.0-rc.13]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.12...v1.9.0-rc.13
 [1.9.0-rc.12]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.11...v1.9.0-rc.12
 [1.9.0-rc.11]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.10...v1.9.0-rc.11
