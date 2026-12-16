@@ -33,6 +33,8 @@ export interface ImageSummary {
   unknown: number;
   total: number;
   fixable: number;
+  /** Findings in the CISA KEV catalog; absent when there are none or the KEV feed is off. */
+  kev?: number;
   delta?: ContainerSecurityDelta;
   hasUpdate?: boolean;
   containersWithUpdate?: string[];
@@ -184,6 +186,7 @@ function toVulnerability(
     primaryUrl: vulnerability.primaryUrl ?? '',
     image,
     publishedDate: vulnerability.publishedDate ?? '',
+    ...(vulnerability.kev === true ? { kev: true } : {}),
   };
 }
 
@@ -357,6 +360,7 @@ function incrementImageSummary(summary: ImageSummary, vulnerability: Vulnerabili
   else summary.unknown += 1;
 
   if (vulnerability.fixedIn) summary.fixable += 1;
+  if (vulnerability.kev) summary.kev = (summary.kev ?? 0) + 1;
   summary.total += 1;
 }
 

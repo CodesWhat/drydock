@@ -282,6 +282,25 @@ describe('request-update', () => {
       );
     });
 
+    test('names the KEV fixes of the KEV policy in the audit entry', async () => {
+      await enqueueContainerUpdate(
+        heldContainer({
+          securityFastLane: {
+            fixedIds: ['CVE-2021-44228'],
+            fixedCount: 1,
+            fixedCritical: 0,
+            fixedHigh: 0,
+            fixedKev: 1,
+          },
+        }) as never,
+        { trigger: dockerTrigger(), source: 'automatic' },
+      );
+
+      expect(mockInsertAudit.mock.calls[0][0].details).toBe(
+        'Security fast lane: fixes 0 critical and 0 high and 1 other KEV (CVE-2021-44228); lifted snoozed',
+      );
+    });
+
     test('nothing is recorded when no hold was lifted', async () => {
       await enqueueContainerUpdate(heldContainer({ updatePolicy: undefined }) as never, {
         trigger: dockerTrigger(),

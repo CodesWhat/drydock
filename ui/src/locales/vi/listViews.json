@@ -335,6 +335,11 @@
       "new": "{count} mới",
       "both": "{fixed} đã vá, {new} mới"
     },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
+    },
     "deltaTooltips": {
       "fixedSingle": "Cập nhật vá {count} lỗ hổng",
       "fixedMultiple": "Cập nhật vá {count} lỗ hổng",

@@ -681,6 +681,7 @@ const schema = joi.object({
     fixedCount: joi.number().integer().min(1).required(),
     fixedCritical: joi.number().integer().min(0).required(),
     fixedHigh: joi.number().integer().min(0).required(),
+    fixedKev: joi.number().integer().min(1),
   }),
   updatePolicy: joi.object({
     skipTags: joi.array().items(joi.string()),

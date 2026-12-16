@@ -851,6 +851,10 @@ onUnmounted(() => {
                      :style="{ color: severityColor(highestSeverity(row)).text }"
                      v-tooltip.top="localizedSeverity(highestSeverity(row))" />
             <span class="font-medium dd-text truncate">{{ row.label }}</span>
+            <AppBadge v-if="row.kev" tone="danger" size="xs" class="px-1.5 py-0 shrink-0" data-test="security-row-kev-count"
+                  v-tooltip.top="t('securityView.kev.countTooltip', { count: row.kev })">
+              {{ row.kev }} {{ t('securityView.kev.badge') }}
+            </AppBadge>
             <AppBadge v-if="row.delta && row.delta.fixed > 0 && row.delta.new === 0"
                   tone="success" size="xs" class="px-1.5 py-0 shrink-0"
                   v-tooltip.top="row.delta.fixed === 1 ? t('securityView.deltaTooltips.fixedSingle', { count: row.delta.fixed }) : t('securityView.deltaTooltips.fixedMultiple', { count: row.delta.fixed })">
@@ -973,6 +977,10 @@ onUnmounted(() => {
                 </AppBadge>
                 <AppBadge v-if="row.low > 0" tone="info" size="xs">
                   {{ row.low }} {{ t('securityView.badge.low') }}
+                </AppBadge>
+                <AppBadge v-if="row.kev" tone="danger" size="xs" data-test="security-card-kev-count"
+                      v-tooltip.top="t('securityView.kev.countTooltip', { count: row.kev })">
+                  {{ row.kev }} {{ t('securityView.kev.badge') }}
                 </AppBadge>
                 <span class="text-2xs dd-text-muted ml-auto shrink-0">{{ row.total }} {{ t('securityView.card.total') }}</span>
                 <span v-if="row.fixable > 0" class="text-2xs font-medium shrink-0"

@@ -336,6 +336,12 @@ export const containerPaths = {
                     items: { type: 'string' },
                   },
                   updateSummary: { $ref: '#/components/schemas/VulnerabilitySummary' },
+                  kevCount: {
+                    type: 'integer',
+                    minimum: 0,
+                    description:
+                      'How many of the container findings are in the CISA KEV catalog. Present only while the KEV feed is loaded (DD_SECURITY_KEV_ENABLED).',
+                  },
                   vulnerabilities: {
                     type: 'array',
                     items: {
@@ -350,6 +356,12 @@ export const containerPaths = {
                         target: { type: 'string' },
                         primaryUrl: { type: 'string' },
                         publishedDate: { type: 'string' },
+                        kev: {
+                          type: 'boolean',
+                          enum: [true],
+                          description:
+                            'Present and true only when the CVE is in the CISA KEV catalog.',
+                        },
                       },
                       required: [
                         'id',

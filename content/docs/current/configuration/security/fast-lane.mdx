@@ -37,7 +37,18 @@ Drydock compares two scans that already exist: the latest scan of the running im
 - at least one critical or high vulnerability ID (a CVE or GHSA) in the running image's scan is missing from the candidate's critical and high IDs;
 - the candidate has no critical ID that the running image didn't already list as critical or high.
 
-An update that only fixes medium or low findings doesn't qualify, and neither does one that brings in a new critical, even if it fixes others.
+An update that only fixes medium or low findings doesn't qualify, and neither does one that brings in a new critical, even if it fixes others. The one exception is the opt-in [KEV policy](#known-exploited-vulnerabilities) below.
+
+### Known exploited vulnerabilities
+
+With `DD_SECURITY_FASTLANE_KEV=true` and the [CISA KEV feed](/docs/configuration/security#known-exploited-vulnerabilities-cisa-kev) on (`DD_SECURITY_KEV_ENABLED=true`), a CISA KEV finding of any severity counts as a fix. An update that fixes at least one qualifies even if it fixes no critical or high finding. It's off by default, so nothing changes until you set it. It doesn't opt any container in either: a container still needs `dd.security.fastlane=true` or `DD_SECURITY_FASTLANE=true`.
+
+Every check above still applies: the digest-bound scans, complete and comparable scans, no new critical, the install's digest check and the rest of what the fast lane doesn't lift. The KEV policy adds two rules of its own:
+
+- a KEV finding only counts as fixed when the candidate's stored findings are complete. A scan cut off at the 500 finding limit can't show that a finding is gone, so it proves nothing for a medium or low KEV finding;
+- an update that's only on the fast lane because of a KEV fix is refused when the candidate brings a KEV finding the running image doesn't have.
+
+If the feed isn't loaded (off, or an outage with no saved copy), the policy finds nothing and the normal rules apply.
 
 ### Newer tags and newer digests
 
@@ -84,6 +95,7 @@ The container, and so every update notification and event that carries it, gets 
 | `fixedCount` | How many were fixed in total |
 | `fixedCritical` | How many of them were critical |
 | `fixedHigh` | How many of them were high |
+| `fixedKev` | How many KEV findings of other severities the update fixes (`DD_SECURITY_FASTLANE_KEV`). Only present when it's above 0, and counted in `fixedCount` and listed in `fixedIds` after the critical and high ones |
 
 The default simple update message adds `(security fast lane: fixes N critical or high vulnerabilities)` when it's set. In a custom template you can test it like any other field:
 

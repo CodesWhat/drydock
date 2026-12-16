@@ -335,6 +335,11 @@
       "new": "新增 {count} 个",
       "both": "已修复 {fixed} 个，新增 {new} 个"
     },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
+    },
     "deltaTooltips": {
       "fixedSingle": "更新可修复 {count} 个漏洞",
       "fixedMultiple": "更新可修复 {count} 个漏洞",

@@ -1,11 +1,17 @@
 import type { Container } from '../model/container.js';
 import { isImmutableDigest, isScannedRefPinnedTo } from './digest.js';
+import { isKevCatalogActive, isKevListed } from './kev-catalog.js';
 import { isScanProvenanceCurrent } from './provenance.js';
 
 /** Per-container opt-in (or opt-out of the global default). */
 export const SECURITY_FAST_LANE_LABEL = 'dd.security.fastlane';
 /** Global default for containers that carry no label. */
 export const SECURITY_FAST_LANE_ENV = 'DD_SECURITY_FASTLANE';
+/**
+ * Global, off by default: an update that fixes a CISA KEV finding of any severity qualifies, not
+ * only one that fixes critical or high findings. It does not opt a container in to the fast lane.
+ */
+export const SECURITY_FAST_LANE_KEV_ENV = 'DD_SECURITY_FASTLANE_KEV';
 /** Most fixed vulnerability IDs carried on the container, events and audit entries. */
 export const SECURITY_FAST_LANE_ID_CAP = 10;
 
@@ -16,6 +22,11 @@ export interface SecurityFastLane {
   fixedCount: number;
   fixedCritical: number;
   fixedHigh: number;
+  /**
+   * KEV findings of other severities the candidate fixes (`DD_SECURITY_FASTLANE_KEV`), counted
+   * in `fixedCount` and listed in `fixedIds` after the critical and high ones. Absent when none.
+   */
+  fixedKev?: number;
 }
 
 type ContainerScan = NonNullable<NonNullable<Container['security']>['scan']>;
@@ -172,13 +183,58 @@ export function needsFastLaneCandidateScan(container: Container): boolean {
   return !(candidate && isComparableCandidateScan(candidate, running, candidateDigest));
 }
 
+function isFastLaneKevEnabled(): boolean {
+  return parseBoolean(process.env[SECURITY_FAST_LANE_KEV_ENV]) === true;
+}
+
+/** Whether the stored findings are the whole scan; a list cut off at the storage limit is not. */
+function hasCompleteFindingList(scan: ContainerScan): boolean {
+  const { summary, vulnerabilities } = scan;
+  const total = summary.unknown + summary.low + summary.medium + summary.high + summary.critical;
+  return vulnerabilities.length >= total;
+}
+
+function collectFindingIds(scan: ContainerScan): Set<string> {
+  return new Set([
+    ...scan.vulnerabilities.map((vulnerability) => vulnerability.id),
+    ...(scan.severityIds?.critical ?? []),
+    ...(scan.severityIds?.high ?? []),
+  ]);
+}
+
+/**
+ * The KEV side of the verdict, when `DD_SECURITY_FASTLANE_KEV` is on and the catalog is loaded:
+ * the KEV findings the running image has that the candidate no longer has (other than the
+ * critical and high ones `counted` already holds), and whether the candidate has a KEV finding
+ * the running image does not. A fix only counts when the candidate's own list is complete,
+ * since an ID missing from a truncated list proves nothing.
+ */
+function evaluateKevFixes(
+  running: ContainerScan,
+  candidate: ContainerScan,
+  counted: ReadonlySet<string>,
+): { fixed: string[]; introduced: boolean } {
+  if (!isFastLaneKevEnabled() || !isKevCatalogActive() || !hasCompleteFindingList(candidate)) {
+    return { fixed: [], introduced: false };
+  }
+  const runningIds = collectFindingIds(running);
+  const candidateIds = collectFindingIds(candidate);
+  const fixed = [...runningIds].filter(
+    (id) => isKevListed(id) && !candidateIds.has(id) && !counted.has(id),
+  );
+  const introduced = [...candidateIds].some((id) => isKevListed(id) && !runningIds.has(id));
+  return { fixed: fixed.sort(), introduced };
+}
+
 /**
  * Decide whether the pending candidate is a security fix for what is running, from scans
  * that already exist. Never scans anything.
  *
  * "Fixes" means at least one critical or high vulnerability ID in the running image's
  * latest scan is absent from the candidate's critical and high IDs, and the candidate
- * carries no critical ID the running image did not already list as critical or high. Both
+ * carries no critical ID the running image did not already list as critical or high. With
+ * `DD_SECURITY_FASTLANE_KEV` on, a CISA KEV finding of any severity that the candidate no
+ * longer has counts as a fix too. Both
  * scans must be complete (no error, full ID sets recorded before the stored list is cut
  * off), positively bound to the running digest and the pending candidate digest, and
  * comparable in time and scanner. Anything less means no fast lane.
@@ -208,8 +264,14 @@ export function evaluateSecurityFastLane(container: Container): SecurityFastLane
     (id) => !candidateAll.has(id) && !fixedCriticalSet.has(id),
   );
 
-  const fixedCount = fixedCritical.length + fixedHigh.length;
+  const fixedBySeverity = fixedCritical.length + fixedHigh.length;
+  const kev = evaluateKevFixes(running, candidate, new Set([...fixedCritical, ...fixedHigh]));
+  const fixedCount = fixedBySeverity + kev.fixed.length;
   if (fixedCount === 0) {
+    return undefined;
+  }
+  // An update that is only here for a KEV fix must not bring another known-exploited finding.
+  if (fixedBySeverity === 0 && kev.introduced) {
     return undefined;
   }
   for (const id of candidateCritical) {
@@ -219,12 +281,13 @@ export function evaluateSecurityFastLane(container: Container): SecurityFastLane
   }
 
   return {
-    fixedIds: [...[...fixedCritical].sort(), ...[...fixedHigh].sort()].slice(
+    fixedIds: [...[...fixedCritical].sort(), ...[...fixedHigh].sort(), ...kev.fixed].slice(
       0,
       SECURITY_FAST_LANE_ID_CAP,
     ),
     fixedCount,
     fixedCritical: fixedCritical.length,
     fixedHigh: fixedHigh.length,
+    ...(kev.fixed.length > 0 ? { fixedKev: kev.fixed.length } : {}),
   };
 }
