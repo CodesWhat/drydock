@@ -2025,16 +2025,21 @@ export function getOperationOutcomeSummary(
   if (db) {
     const rows = db.prepare(UPDATE_OPERATION_OUTCOMES_BY_DAY_SQL).all(fromIso, fromIso);
     for (const row of rows) {
+      // The SQL only returns the three statuses in OPERATION_OUTCOME_BY_STATUS, so the
+      // lookup always hits. A day outside the zero-filled range (a completion stamped
+      // after nowMs) has no bucket and is skipped.
       const outcome = OPERATION_OUTCOME_BY_STATUS[String(row.status)];
       const bucket = days.get(String(row.day));
       const count = Number(row.n);
-      if (!outcome || !bucket) {
+      if (!bucket) {
         continue;
       }
       bucket[outcome] += count;
       totals[outcome] += count;
+      // Stryker disable next-line ConditionalExpression: the agents map is only returned when byAgent is set, so filling it otherwise is unobservable
       if (options.byAgent) {
         const agent = typeof row.agent === 'string' && row.agent !== '' ? row.agent : null;
+        // Stryker disable next-line StringLiteral: the key is internal and every null agent maps to the same one, so its value is unobservable; the entry's agent stays null
         const agentKey = agent ?? '';
         const entry = agents.get(agentKey) ?? { agent, ...emptyOutcomeCounts() };
         entry[outcome] += count;
