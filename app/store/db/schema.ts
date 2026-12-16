@@ -511,6 +511,7 @@ export const INITIAL_SCHEMA_SQL = [
   CREDENTIAL_TABLES_SQL,
   NOTIFICATION_TABLES_SQL,
   CACHE_AND_SESSION_TABLES_SQL,
+  // Stryker disable next-line StringLiteral: every SQL block starts and ends with a newline, so the separator is redundant
 ].join('\n');
 
 /** Every table the initial migration creates, in no particular order. */

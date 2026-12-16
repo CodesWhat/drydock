@@ -100,9 +100,13 @@ const parser = new XMLParser({
   parseTagValue: false,
   parseAttributeValue: false,
   trimValues: false,
+  // Stryker disable next-line BooleanLiteral: defence in depth, the element allowlist drops a kept declaration node with the same output
   ignoreDeclaration: true,
+  // Stryker disable next-line BooleanLiteral: defence in depth, the element allowlist drops a kept processing instruction node with the same output
   ignorePiTags: true,
+  // Stryker disable next-line StringLiteral: defence in depth, the element allowlist drops a kept comment node with the same output
   commentPropName: '#comment',
+  // Stryker disable next-line BooleanLiteral: XMLValidator.validate runs first with the same setting, so a bare attribute never reaches the parser
   allowBooleanAttributes: false,
 });
 
@@ -209,9 +213,6 @@ function containsOnlyLocalUrlReferences(value: string) {
 function hasOnlyLocalUrlReferences(value: string) {
   const decodedValue = decodeXmlCharacterReferences(value);
   const compactValue = removeWhitespaceAndControls(decodedValue);
-  if (!/url\(/iu.test(compactValue)) {
-    return true;
-  }
   return (
     containsOnlyLocalUrlReferences(decodedValue) && containsOnlyLocalUrlReferences(compactValue)
   );
