@@ -72,10 +72,13 @@ import { expect, test } from 'vitest';
 // single-flight and id selection logic lives in docker-cron-watch.ts and container-init.ts.
 // Bumped from 1913 for the volume browser helper reaper (roadmap 7.6): one import and one
 // call site in init(). The reaper itself lives in volumes/helper.ts.
-test('Docker watcher implementation should stay under 1915 lines', () => {
+// Bumped from 1915 for the daemon registry mirrors: the registrymirrors option and its schema
+// key, the DaemonRegistryMirrors field, and the mirror scope around findNewVersion and
+// probeChannelManifest. Reading and refreshing the mirrors lives in docker-registry-mirrors.ts.
+test('Docker watcher implementation should stay under 1929 lines', () => {
   const currentFile = fileURLToPath(import.meta.url);
   const dockerPath = path.resolve(path.dirname(currentFile), 'Docker.ts');
   const lineCount = fs.readFileSync(dockerPath, 'utf8').split('\n').length;
 
-  expect(lineCount).toBeLessThanOrEqual(1915);
+  expect(lineCount).toBeLessThanOrEqual(1929);
 });
