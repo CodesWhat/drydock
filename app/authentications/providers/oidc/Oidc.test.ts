@@ -135,7 +135,7 @@ function failSessionPersistence(session: any, message: string) {
 
 /** What a login with a `sub` of sub-1 records beside the user: the subject, issuer and client. */
 const recordedIdp = {
-  idpSub: 'sub-1',
+  idpSubHash: hashIdpValue('sub-1'),
   idpIssHash: hashIdpValue('https://idp.example.com'),
   idpClientIdHash: hashIdpValue('123465798'),
 };
@@ -1912,28 +1912,34 @@ describe('callback records the provider session for back-channel logout', () => 
 
   test('stores the ID token sid and sub on the session identity', async () => {
     const user = await loginWithClaims({ sub: 'idp-user-1', sid: 'idp-session-1' });
-    expect(user).toMatchObject({ idpSid: 'idp-session-1', idpSub: 'idp-user-1' });
+    expect(user).toMatchObject({
+      idpSidHash: hashIdpValue('idp-session-1'),
+      idpSubHash: hashIdpValue('idp-user-1'),
+    });
+    // The ids themselves are not kept on the session.
+    expect(user).not.toHaveProperty('idpSid');
+    expect(user).not.toHaveProperty('idpSub');
   });
 
-  test('stores only the sub when the provider sends no sid', async () => {
+  test('stores only the sub digest when the provider sends no sid', async () => {
     const user = await loginWithClaims({ sub: 'idp-user-1' });
-    expect(user.idpSub).toBe('idp-user-1');
-    expect(user).not.toHaveProperty('idpSid');
+    expect(user.idpSubHash).toBe(hashIdpValue('idp-user-1'));
+    expect(user).not.toHaveProperty('idpSidHash');
   });
 
   test('stores neither when the ID token has no claims', async () => {
     const user = await loginWithClaims(undefined);
-    expect(user).not.toHaveProperty('idpSid');
-    expect(user).not.toHaveProperty('idpSub');
+    expect(user).not.toHaveProperty('idpSidHash');
+    expect(user).not.toHaveProperty('idpSubHash');
   });
 
-  test('leaves out an id that is empty, not a string or too long for a session row', async () => {
-    const user = await loginWithClaims({ sub: 'x'.repeat(513), sid: '' });
-    expect(user).not.toHaveProperty('idpSid');
-    expect(user).not.toHaveProperty('idpSub');
+  test('leaves out an id that is empty or not a string', async () => {
+    const user = await loginWithClaims({ sub: 'idp-user-1', sid: '' });
+    expect(user).not.toHaveProperty('idpSidHash');
+    expect(user.idpSubHash).toBe(hashIdpValue('idp-user-1'));
     const numeric = await loginWithClaims({ sub: 42, sid: 7 });
-    expect(numeric).not.toHaveProperty('idpSid');
-    expect(numeric).not.toHaveProperty('idpSub');
+    expect(numeric).not.toHaveProperty('idpSidHash');
+    expect(numeric).not.toHaveProperty('idpSubHash');
   });
 
   test('stores the issuer and client the login was verified against, and when it completed', async () => {
@@ -1982,36 +1988,24 @@ describe('callback records the provider session for back-channel logout', () => 
     expect(user.idpIssHash).toBe(hashIdpValue(issuer));
   });
 
-  describe('an id too long for a session row', () => {
-    const warned = () => oidc.log.warn.mock.calls.map(([message]: [string]) => message).join('\n');
+  describe('a sid or sub of any length', () => {
+    test('is stored as a digest, so the session can still be found by a logout', async () => {
+      const longSid = 's'.repeat(2000);
+      const longSub = 'x'.repeat(2000);
+      const user = await loginWithClaims({ sub: longSub, sid: longSid });
 
-    test('warns that back-channel logout can not end the session, without the value', async () => {
-      const longSub = 'x'.repeat(513);
-      const user = await loginWithClaims({ sub: longSub, sid: 'idp-session-1' });
-
-      expect(user).not.toHaveProperty('idpSub');
-      expect(user.idpSid).toBe('idp-session-1');
-      expect(warned()).toContain('OIDC ID token sub');
-      expect(warned()).toContain("back-channel logout can't end this session");
-      expect(warned()).not.toContain(longSub);
-      expect(warned()).not.toContain('OIDC ID token sid');
+      expect(user.idpSidHash).toBe(hashIdpValue(longSid));
+      expect(user.idpSubHash).toBe(hashIdpValue(longSub));
+      expect(user.idpSidHash).toHaveLength(64);
+      expect(user.idpSubHash).toHaveLength(64);
+      expect(JSON.stringify(user)).not.toContain(longSid);
+      expect(JSON.stringify(user)).not.toContain(longSub);
     });
 
-    test('warns for a sid, an empty one and one that is not a string', async () => {
-      await loginWithClaims({ sub: 'idp-user-1', sid: 's'.repeat(513) });
-      expect(warned()).toContain('OIDC ID token sid');
-      oidc.log.warn.mockClear();
+    test('says nothing in the log when one is dropped for being empty or not a string', async () => {
       await loginWithClaims({ sub: 'idp-user-1', sid: '' });
-      expect(warned()).toContain('OIDC ID token sid');
-      oidc.log.warn.mockClear();
-      await loginWithClaims({ sub: 'idp-user-1', sid: 7 });
-      expect(warned()).toContain('OIDC ID token sid');
-    });
-
-    test('says nothing when the provider sends no sid or sub at all', async () => {
-      await loginWithClaims({ aud: 'x' });
-      await loginWithClaims(undefined);
-      expect(warned()).not.toContain('OIDC ID token');
+      await loginWithClaims({ sub: 7, sid: 7 });
+      expect(oidc.log.warn).not.toHaveBeenCalled();
     });
   });
 

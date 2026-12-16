@@ -588,8 +588,9 @@ async function destroyOidcSessions(
  * Destroy the stored sessions an identity provider's back-channel logout names.
  * A session has to have signed in through this provider, against this issuer
  * and client, compared by the SHA-256 digests the login stored, so an issuer or
- * client id of any length can be matched. A `sid` then ends only the sessions with that provider session
- * id; without one, `sub` ends every session of that provider subject.
+ * client id of any length can be matched. The `sid` and `sub` are matched the
+ * same way, as digests. A `sid` then ends only the sessions with that provider
+ * session id; without one, `sub` ends every session of that provider subject.
  *
  * Only a session whose login finished at or before `notAfterMs` is ended, so a
  * logout that is retried can never take a newer login with it. A session
@@ -602,20 +603,20 @@ export async function destroyOidcSessionsForIdpLogout({
   providerId,
   issuerHash,
   clientIdHash,
-  sid,
-  sub,
+  sidHash,
+  subHash,
   notAfterMs,
   sessionStore,
 }: {
   providerId: string;
   issuerHash: string;
   clientIdHash: string;
-  sid?: string;
-  sub?: string;
+  sidHash?: string;
+  subHash?: string;
   notAfterMs: number;
   sessionStore: SessionStoreLike;
 }): Promise<number> {
-  if (sid === undefined && sub === undefined) {
+  if (sidHash === undefined && subHash === undefined) {
     return 0;
   }
   const sessions = await listStoredSessions(sessionStore);
@@ -632,7 +633,9 @@ export async function destroyOidcSessionsForIdpLogout({
       ) {
         return false;
       }
-      return sid === undefined ? identity.idpSub === sub : identity.idpSid === sid;
+      return sidHash === undefined
+        ? identity.idpSubHash === subHash
+        : identity.idpSidHash === sidHash;
     } catch {
       return false;
     }

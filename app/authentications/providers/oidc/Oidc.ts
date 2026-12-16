@@ -130,8 +130,8 @@ interface OidcAuthenticatedUser {
    * provider's `sid` and `sub` from the ID token, and the issuer and client the
    * login was verified against.
    */
-  idpSid?: string;
-  idpSub?: string;
+  idpSidHash?: string;
+  idpSubHash?: string;
   idpIssHash?: string;
   idpClientIdHash?: string;
 }
@@ -205,15 +205,10 @@ const ID_TOKEN_SIGNED_ALGORITHMS = [
 
 const BEARER_DISABLED_WARNING_INTERVAL_MS = 5 * 60 * 1000;
 const DEFAULT_ID_TOKEN_SIGNED_ALG = 'RS256';
-// A provider id longer than this is not stored: it rides in every session row.
-const MAX_IDP_SESSION_VALUE_LENGTH = 512;
 
-function readIdpSessionValue(value: unknown): string | undefined {
-  return typeof value === 'string' &&
-    value.length > 0 &&
-    value.length <= MAX_IDP_SESSION_VALUE_LENGTH
-    ? value
-    : undefined;
+/** A SHA-256 digest of a provider id of any length, so every session row stays small. */
+function digestIdpSessionValue(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? hashIdpValue(value) : undefined;
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -961,14 +956,14 @@ class Oidc extends Authentication<OidcConfiguration> {
       );
 
       const metadata = this.getInitializedClient().serverMetadata();
-      const idpSid = this.readIdpSessionClaim('sid', idTokenClaims?.sid);
-      const idpSub = this.readIdpSessionClaim('sub', idTokenClaims?.sub);
-      const recordsIdpSession = idpSid !== undefined || idpSub !== undefined;
-      // The issuer and client id are kept as digests, so a value of any length fits.
+      const idpSidHash = digestIdpSessionValue(idTokenClaims?.sid);
+      const idpSubHash = digestIdpSessionValue(idTokenClaims?.sub);
+      const recordsIdpSession = idpSidHash !== undefined || idpSubHash !== undefined;
+      // The provider's ids, the issuer and the client id are kept as digests, so a value of any length fits.
       const sessionUser: OidcAuthenticatedUser = {
         ...user,
-        ...(idpSid === undefined ? {} : { idpSid }),
-        ...(idpSub === undefined ? {} : { idpSub }),
+        ...(idpSidHash === undefined ? {} : { idpSidHash }),
+        ...(idpSubHash === undefined ? {} : { idpSubHash }),
         ...(recordsIdpSession
           ? {
               idpIssHash: hashIdpValue(metadata.issuer),
@@ -1186,8 +1181,8 @@ class Oidc extends Authentication<OidcConfiguration> {
       providerId: this.getId(),
       ...(user.identityId === undefined ? {} : { identityId: user.identityId }),
       ...(user.role === undefined ? {} : { role: user.role }),
-      ...(user.idpSid === undefined ? {} : { idpSid: user.idpSid }),
-      ...(user.idpSub === undefined ? {} : { idpSub: user.idpSub }),
+      ...(user.idpSidHash === undefined ? {} : { idpSidHash: user.idpSidHash }),
+      ...(user.idpSubHash === undefined ? {} : { idpSubHash: user.idpSubHash }),
       ...(user.idpIssHash === undefined ? {} : { idpIssHash: user.idpIssHash }),
       ...(user.idpClientIdHash === undefined ? {} : { idpClientIdHash: user.idpClientIdHash }),
       // When this login completed: a back-channel logout never ends a newer one.
@@ -1301,21 +1296,6 @@ class Oidc extends Authentication<OidcConfiguration> {
   }
 
   /**
-   * An id the session has to carry to be found by a logout. One that is empty,
-   * not a string or too long for a session row is left off, and that session
-   * can't be ended by back-channel logout, so say so (without the value).
-   */
-  private readIdpSessionClaim(claim: 'sid' | 'sub', value: unknown): string | undefined {
-    const kept = readIdpSessionValue(value);
-    if (kept === undefined && value !== undefined) {
-      this.log.warn(
-        `OIDC ID token ${claim} for strategy ${this.getSessionKey()} is empty, not a string or longer than ${MAX_IDP_SESSION_VALUE_LENGTH} characters, so it is not stored and back-channel logout can't end this session`,
-      );
-    }
-    return kept;
-  }
-
-  /**
    * Whether a logout already came for the login that is finishing: for its
    * provider session, or for its subject with an ID token issued no later than
    * the logout (plus the clock skew). A login whose ID token came after the
@@ -1371,6 +1351,10 @@ class Oidc extends Authentication<OidcConfiguration> {
    * goes to the log by name, and the token never does.
    */
   async handleBackchannelLogout(req: Request, res: Response): Promise<void> {
+    // When the logout reached us, before any wait on the body, discovery or the
+    // IdP's key set: a sign-in that completes while those run is newer than the
+    // logout and must survive it.
+    const receivedAtMs = Date.now();
     res.set('Cache-Control', 'no-store');
     let verified: Awaited<ReturnType<typeof verifyLogoutToken>>;
     let context: LogoutTokenContext;
@@ -1405,10 +1389,11 @@ class Oidc extends Authentication<OidcConfiguration> {
     // or before its iat (with the clock skew), and before it first arrived. It
     // is fixed on the first attempt and kept for as long as the token could be
     // presented again, so a retry after a partial failure can't take a sign-in
-    // made since.
+    // made since. The arrival is the moment the request came in, not the moment
+    // verification finished.
     let notAfterMs = this.logoutCutoffs.get(replayKey, nowMs);
     if (notAfterMs === undefined) {
-      notAfterMs = Math.min((iat + LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS) * 1000, nowMs);
+      notAfterMs = Math.min((iat + LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS) * 1000, receivedAtMs);
       if (this.logoutCutoffs.add(replayKey, nowMs, expiresAtMs, notAfterMs) === 'full') {
         this.logoutTokenReplayCache.forget(replayKey);
         this.sendRetryLater(res, this.logoutCutoffs.retryAfterSeconds(nowMs));
@@ -1455,8 +1440,8 @@ class Oidc extends Authentication<OidcConfiguration> {
         providerId: this.getId(),
         issuerHash: hashIdpValue(context.issuer),
         clientIdHash: hashIdpValue(context.clientId),
-        sid,
-        sub,
+        sidHash: sid === undefined ? undefined : hashIdpValue(sid),
+        subHash: sub === undefined ? undefined : hashIdpValue(sub),
         notAfterMs,
         sessionStore,
       });
