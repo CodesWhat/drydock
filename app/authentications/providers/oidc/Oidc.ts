@@ -783,7 +783,10 @@ class Oidc extends Authentication<OidcConfiguration> {
    * claim only, never its value.
    */
   private warnIfGroupClaimMissing(claims: Record<string, unknown>): void {
-    if (this.groupClaimMissingWarned || !isOidcGroupRoleMappingConfigured(this.configuration)) {
+    const readsGroups =
+      isOidcGroupRoleMappingConfigured(this.configuration) ||
+      (this.configuration.requiredgroup ?? '').trim() !== '';
+    if (this.groupClaimMissingWarned || !readsGroups) {
       return;
     }
     const claimName = resolveOidcGroupClaimName(this.configuration);
@@ -792,7 +795,7 @@ class Oidc extends Authentication<OidcConfiguration> {
     }
     this.groupClaimMissingWarned = true;
     this.log.warn(
-      `OIDC role mapping is configured but the "${sanitizeLogParam(claimName)}" claim is missing from the login. ` +
+      `OIDC group checks are configured but the "${sanitizeLogParam(claimName)}" claim is missing from the login. ` +
         'Some IdPs only send it when its scope is requested, for example scope: openid email profile groups',
     );
   }
@@ -1251,9 +1254,9 @@ class Oidc extends Authentication<OidcConfiguration> {
     ) {
       delete claims.email_verified;
     }
-    enforceOidcAccessPolicy(this.configuration, claims);
-    // Before the role resolves, so a login denied for a missing claim still warns.
+    // Before the access policy and the role, so a login denied for a missing claim still warns.
     this.warnIfGroupClaimMissing(claims);
+    enforceOidcAccessPolicy(this.configuration, claims);
     const role = resolveOidcRole(this.configuration, claims);
     return {
       username: userInfo.email || userInfo.sub || 'unknown',

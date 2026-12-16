@@ -5363,6 +5363,16 @@ describe('missing group claim warning', () => {
     expect(warnings[0][0]).toContain('scope: openid email profile groups');
   });
 
+  test('warns before a required group denies the login', async () => {
+    await runLogin({ requiredgroup: 'dd-users' });
+    expect(groupWarnings()).toHaveLength(1);
+  });
+
+  test('warns before the access policy denies a role-mapped login', async () => {
+    await runLogin({ admingroup: 'dd-admins', requiredgroup: 'dd-users' });
+    expect(groupWarnings()).toHaveLength(1);
+  });
+
   test('names a custom group claim', async () => {
     await runLogin({ viewergroup: 'dd-view', groupclaim: 'roles' });
     expect(groupWarnings()[0][0]).toContain('"roles"');
