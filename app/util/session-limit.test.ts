@@ -16,6 +16,7 @@ vi.mock('../log/index.js', () => ({
 
 import { deriveSubjectId } from '../api/totp-identity.js';
 import {
+  destroyOidcSessionsForIdpLogout,
   destroyOtherOidcSessions,
   destroyOtherSubjectSessions,
   enforceConcurrentSessionLimit,
@@ -1171,6 +1172,241 @@ describe('destroyOtherOidcSessions', () => {
     };
     await expect(destroyOtherOidcSessions({ username: 'john', sessionStore })).resolves.toBe(0);
     expect(sessionStore.destroy).not.toHaveBeenCalled();
+  });
+});
+
+describe('destroyOidcSessionsForIdpLogout', () => {
+  const idp = {
+    issuerHash: 'issuer-digest',
+    clientIdHash: 'client-digest',
+    notAfterMs: 5000,
+  };
+  const oidc = (
+    username: string,
+    ids: {
+      idpSid?: string;
+      idpSub?: string;
+      idpIssHash?: string;
+      idpClientIdHash?: string;
+      issuedAt?: number;
+      providerId?: string;
+      identityId?: string;
+    } = {},
+  ) =>
+    JSON.stringify({
+      v: 2,
+      kind: 'oidc',
+      username,
+      providerId: 'oidc.idp',
+      idpIssHash: idp.issuerHash,
+      idpClientIdHash: idp.clientIdHash,
+      issuedAt: 1000,
+      ...ids,
+    });
+  const entry = (user: string) => ({ passport: { user } });
+
+  function storeOf(stored: Record<string, unknown>) {
+    return {
+      all: vi.fn((done) => done(null, stored)),
+      destroy: vi.fn((sid, done) => {
+        delete stored[sid];
+        done();
+      }),
+    };
+  }
+
+  test('with a sid, destroys only that provider session', async () => {
+    const sessionStore = storeOf({
+      hit: entry(oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1' })),
+      sibling: entry(oidc('john', { idpSid: 'sid-2', idpSub: 'sub-1' })),
+      'other-provider': entry(oidc('john', { idpSid: 'sid-1', providerId: 'oidc.other' })),
+      legacy: entry(JSON.stringify({ username: 'john' })),
+      'no-ids': entry(oidc('john')),
+    });
+
+    const destroyed = await destroyOidcSessionsForIdpLogout({
+      ...idp,
+      providerId: 'oidc.idp',
+      sid: 'sid-1',
+      sub: 'sub-1',
+      sessionStore,
+    });
+
+    expect(destroyed).toBe(1);
+    expect(sessionStore.destroy.mock.calls.map(([sid]) => sid)).toEqual(['hit']);
+    expect(mockCloseStreams).toHaveBeenCalledWith(['hit']);
+  });
+
+  test('matches the issuer and the client as well, for a sid and for a sub', async () => {
+    const sessionStore = storeOf({
+      hit: entry(oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1' })),
+      'other-issuer': entry(
+        oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpIssHash: 'another-digest' }),
+      ),
+      'other-client': entry(
+        oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpClientIdHash: 'another-digest' }),
+      ),
+    });
+
+    await expect(
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sid: 'sid-1',
+        sessionStore,
+      }),
+    ).resolves.toBe(1);
+    await expect(
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sub: 'sub-1',
+        sessionStore,
+      }),
+    ).resolves.toBe(0);
+    expect(sessionStore.destroy.mock.calls.map(([sid]) => sid)).toEqual(['hit']);
+  });
+
+  test('never matches a session recorded without an issuer, a client or a login time', async () => {
+    const sessionStore = storeOf({
+      'no-iss': entry(oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpIssHash: undefined })),
+      'no-client': entry(
+        oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpClientIdHash: undefined }),
+      ),
+      'no-time': entry(oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', issuedAt: undefined })),
+    });
+
+    await expect(
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sid: 'sid-1',
+        sessionStore,
+      }),
+    ).resolves.toBe(0);
+    await expect(
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sub: 'sub-1',
+        sessionStore,
+      }),
+    ).resolves.toBe(0);
+    expect(sessionStore.destroy).not.toHaveBeenCalled();
+  });
+
+  test('ends a session whose login finished at or before the cutoff, and no later one', async () => {
+    const sessionStore = storeOf({
+      before: entry(oidc('john', { idpSid: 'sid-1', issuedAt: 4999 })),
+      at: entry(oidc('john', { idpSid: 'sid-1', issuedAt: 5000 })),
+      after: entry(oidc('john', { idpSid: 'sid-1', issuedAt: 5001 })),
+    });
+
+    await expect(
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sid: 'sid-1',
+        sessionStore,
+      }),
+    ).resolves.toBe(2);
+    expect(sessionStore.destroy.mock.calls.map(([sid]) => sid).sort()).toEqual(['at', 'before']);
+  });
+
+  test('with only a sub, destroys every session of that subject for the provider', async () => {
+    const sessionStore = storeOf({
+      a: entry(oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1' })),
+      b: entry(oidc('john', { idpSub: 'sub-1' })),
+      c: entry(oidc('jane', { idpSub: 'sub-2' })),
+      d: entry(oidc('john', { idpSub: 'sub-1', providerId: 'oidc.other' })),
+    });
+
+    const destroyed = await destroyOidcSessionsForIdpLogout({
+      ...idp,
+      providerId: 'oidc.idp',
+      sub: 'sub-1',
+      sessionStore,
+    });
+
+    expect(destroyed).toBe(2);
+    expect(sessionStore.destroy.mock.calls.map(([sid]) => sid).sort()).toEqual(['a', 'b']);
+  });
+
+  test('destroys nothing when it is given neither id', async () => {
+    const sessionStore = storeOf({ a: entry(oidc('john', { idpSid: 'sid-1' })) });
+    await expect(
+      destroyOidcSessionsForIdpLogout({ ...idp, providerId: 'oidc.idp', sessionStore }),
+    ).resolves.toBe(0);
+    expect(sessionStore.all).not.toHaveBeenCalled();
+  });
+
+  test('skips a row whose user does not parse', async () => {
+    const sessionStore = storeOf({
+      broken: entry('{not json'),
+      good: entry(oidc('john', { idpSid: 'sid-1' })),
+    });
+    await expect(
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sid: 'sid-1',
+        sessionStore,
+      }),
+    ).resolves.toBe(1);
+  });
+
+  test('drops the destroyed sessions from an index built earlier, whatever their subject', async () => {
+    const sessionStore = storeOf({
+      a: entry(oidc('john', { idpSub: 'sub-1', identityId: 'id-1' })),
+      b: entry(oidc('john', { idpSub: 'sub-1', identityId: 'id-1' })),
+      c: entry(oidc('john', { idpSub: 'sub-1', identityId: 'id-2' })),
+    });
+    await enforceConcurrentSessionLimit({
+      username: 'john',
+      identityId: 'id-1',
+      maxConcurrentSessions: 5,
+      sessionStore,
+      currentSessionId: 'z',
+    });
+
+    await destroyOidcSessionsForIdpLogout({
+      ...idp,
+      providerId: 'oidc.idp',
+      sub: 'sub-1',
+      sessionStore,
+    });
+    const result = await enforceConcurrentSessionLimit({
+      username: 'john',
+      identityId: 'id-1',
+      maxConcurrentSessions: 1,
+      sessionStore,
+      currentSessionId: 'z',
+    });
+
+    expect(result).toBe(0);
+    expect(sessionStore.destroy).toHaveBeenCalledTimes(3);
+  });
+
+  test('rejects with the count already destroyed when a delete fails', async () => {
+    const sessionStore = {
+      all: vi.fn((done) =>
+        done(null, {
+          ok: entry(oidc('john', { idpSub: 'sub-1' })),
+          bad: entry(oidc('john', { idpSub: 'sub-1' })),
+        }),
+      ),
+      destroy: vi.fn((sid, done) => done(sid === 'bad' ? new Error('disk full') : undefined)),
+    };
+
+    await expect(
+      destroyOidcSessionsForIdpLogout({
+        ...idp,
+        providerId: 'oidc.idp',
+        sub: 'sub-1',
+        sessionStore,
+      }),
+    ).rejects.toMatchObject({ message: 'disk full', destroyed: 1 });
+    expect(mockCloseStreams).toHaveBeenCalledWith(['ok', 'bad']);
   });
 });
 

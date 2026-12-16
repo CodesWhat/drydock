@@ -134,6 +134,57 @@ If your IdP puts a separate API audience on the access token instead of the clie
 
 <Callout type="warn">As of v1.8, bearer authentication is opt-in, and tokens issued for other clients stop working. Machine clients that reuse a token minted for another application must request one for the drydock client (or for an audience listed in `BEARERAUDIENCES`). See [DEPRECATIONS](https://github.com/CodesWhat/drydock/blob/main/DEPRECATIONS.md#oidc-bearer-tokens-must-be-issued-for-this-client).</Callout>
 
+## Back-channel logout
+
+Drydock supports [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html). When a person signs out at the IdP, or an admin disables them there, the IdP calls Drydock and the Drydock sessions that login opened end on their own, open event streams included. Nothing needs enabling on the Drydock side, and it works alongside the redirect to the IdP's `end_session_endpoint` that signing out of Drydock already does.
+
+Register this URL at the IdP as the client's `backchannel_logout_uri`:
+
+```text
+https://<your_drydock_public_domain>/auth/oidc/<auth_name>/backchannel-logout
+```
+
+`<auth_name>` is the name in your `DD_AUTH_OIDC_{auth_name}_*` variables, in lowercase, the same one used in the `/cb` redirect URI.
+
+The IdP makes this call itself, so Drydock has to be reachable from the IdP, not just from your browser. If Drydock is only published on an address the IdP can't reach, the call never arrives and nothing is logged on the Drydock side. The endpoint takes no session cookie and no CSRF token. The logout token it receives is the credential, and a request is refused with `400 {"error":"invalid_request"}` unless the token:
+
+- is signed with a key from the IdP's `jwks_uri`, using the algorithm set by `IDTOKENSIGNEDALG` (`RS256` by default),
+- has `iss` equal to the IdP's issuer and your client ID in `aud`,
+- has an `iat` no more than five minutes old (30 seconds of clock skew allowed) and an unexpired `exp`, which the specification requires,
+- has a `jti` Drydock hasn't seen before. Drydock remembers each one until the token couldn't be accepted any more anyway, so a replay is refused for as long as it would otherwise work,
+- has the `http://schemas.openid.net/event/backchannel-logout` event, no `nonce`, and a `sid` or a `sub`,
+- names only your client ID as its audience, or lists several audiences with `azp` set to your client ID.
+
+The response never says which check failed. The reason goes to the Drydock log without the token. The body has to be `application/x-www-form-urlencoded` and no bigger than 16 KB.
+
+The endpoint has a rate limit of its own, 300 requests per 15 minutes per address and provider, so browser sign-ins from the same address (limited to 50 per 15 minutes) can't use it up. If Drydock is holding so many recent logout tokens that it can't tell a new one from a replay, it answers `503 {"error":"temporarily_unavailable"}` with a `Retry-After` header and doesn't end anything, and the IdP should send the logout again.
+
+Which sessions end depends on what the token carries:
+
+- **With a `sid`**, only the sessions that logged in with that IdP session end. Other devices of the same person stay signed in. Set `backchannel_logout_session_required` at the IdP so it always sends one.
+- **With only a `sub`**, every session of that IdP subject through this provider ends.
+- **A token that matches no session** still gets `200`, as the specification asks.
+
+A session has to match on the issuer and your client ID too, not just the `sid` or `sub`, so a logout from one IdP can't end the session of another that happens to use the same IDs. Drydock records the issuer, the client ID and the sign-in time on the session at login, the issuer and client ID as SHA-256 digests, so they can be any length. **Sessions created before this release have none of these, so a logout never matches them.** They last until they expire or the person signs out, and every sign-in after the upgrade is covered.
+
+The `sid` and `sub` themselves are stored as the IdP sent them, and only up to 512 characters. If one is empty, isn't a string or is longer than that, the session is saved without it and Drydock logs a warning (never the value) at sign-in. **That session can't be ended by a back-channel logout**, because there is nothing to match, so keep the IdP's `sid` and `sub` under 512 characters if you rely on it.
+
+A logout only ends sessions that signed in at or before the time on its token (plus the 30 seconds of clock skew), and before the logout first reached Drydock. Drydock fixes that cutoff on the first attempt and keeps it while a failed logout can still be sent again, so if the IdP retries after a partial failure, a person who signed in again in between stays signed in.
+
+A sign-in that was already under way when the logout arrived could otherwise finish just after it. So Drydock remembers each logout for about five and a half minutes, and refuses such a sign-in with `401 Authentication failed`:
+
+- **A logout with a `sid`** is remembered by that IdP session, and any sign-in of it is refused.
+- **A logout with only a `sub`** is remembered by issuer, client and subject, with the time it was issued. A sign-in is refused when its ID token was issued at or before that time (plus the 30 seconds of clock skew), or has no `iat`. A person who signs in again after the logout gets an ID token issued later and is let in.
+
+If Drydock is holding so many recent logouts that it has no room for another, the endpoint answers `503` with `Retry-After`, as it does when the table of recent tokens is full, and ends nothing until the IdP sends it again.
+
+Each logout that ended sessions is recorded in the audit log as `auth-sessions-revoked`, with the count and no IdP identifiers.
+
+| IdP | Where to set it |
+| --- | --- |
+| Keycloak | In the client's settings, under Logout settings, set **Backchannel logout URL** to the URL above and turn on **Backchannel logout session required**. |
+| Authentik | In the OAuth2/OpenID provider, add the URL above as a logout URI and set its logout method to back-channel. Field names vary a little between Authentik versions. |
+
 ## How to integrate with&nbsp;[Authelia](https://www.authelia.com)
 
 ![logo](/docs/assets/configuration/authentications/oidc/authelia.png)

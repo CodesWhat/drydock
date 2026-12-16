@@ -542,6 +542,18 @@ export async function destroyOtherOidcSessions({
       return false;
     }
   });
+  return destroyOidcSessions(sessionStore, doomed);
+}
+
+/**
+ * Close the streams of these sessions, then delete their rows and drop them
+ * from the cached index. A failed delete rejects once every delete has been
+ * tried, carrying `destroyed`, the rows that did go.
+ */
+async function destroyOidcSessions(
+  sessionStore: SessionStoreLike,
+  doomed: StoredSession[],
+): Promise<number> {
   closeStreamsForRevokedSessions(doomed.map((session) => session.sid));
   const results = await Promise.allSettled(
     doomed.map((session) => destroyStoredSession(sessionStore, session.sid)),
@@ -549,7 +561,15 @@ export async function destroyOtherOidcSessions({
   const destroyed = doomed.filter((_session, position) => results[position].status === 'fulfilled');
   const index = getCachedUsernameSessionIndex(sessionStore);
   if (index !== undefined) {
-    removeDestroyedSessionsFromIndex(index, subjectKey, destroyed);
+    const destroyedBySubject = new Map<string, StoredSession[]>();
+    for (const session of destroyed) {
+      // Every doomed session parsed as an OIDC user, so it has a subject key.
+      const subjectKey = session.subjectKey as string;
+      destroyedBySubject.set(subjectKey, [...(destroyedBySubject.get(subjectKey) ?? []), session]);
+    }
+    for (const [subjectKey, sessions] of destroyedBySubject) {
+      removeDestroyedSessionsFromIndex(index, subjectKey, sessions);
+    }
   }
   const failure = results.find(
     (result): result is PromiseRejectedResult => result.status === 'rejected',
@@ -562,4 +582,60 @@ export async function destroyOtherOidcSessions({
     });
   }
   return doomed.length;
+}
+
+/**
+ * Destroy the stored sessions an identity provider's back-channel logout names.
+ * A session has to have signed in through this provider, against this issuer
+ * and client, compared by the SHA-256 digests the login stored, so an issuer or
+ * client id of any length can be matched. A `sid` then ends only the sessions with that provider session
+ * id; without one, `sub` ends every session of that provider subject.
+ *
+ * Only a session whose login finished at or before `notAfterMs` is ended, so a
+ * logout that is retried can never take a newer login with it. A session
+ * minted before the issuer, client and login time were recorded lacks them and
+ * is never matched. Revocation is the same as for the other OIDC sessions:
+ * streams close first, then the rows go, and a failed delete rejects with the
+ * count that did.
+ */
+export async function destroyOidcSessionsForIdpLogout({
+  providerId,
+  issuerHash,
+  clientIdHash,
+  sid,
+  sub,
+  notAfterMs,
+  sessionStore,
+}: {
+  providerId: string;
+  issuerHash: string;
+  clientIdHash: string;
+  sid?: string;
+  sub?: string;
+  notAfterMs: number;
+  sessionStore: SessionStoreLike;
+}): Promise<number> {
+  if (sid === undefined && sub === undefined) {
+    return 0;
+  }
+  const sessions = await listStoredSessions(sessionStore);
+  const doomed = sessions.filter((session) => {
+    try {
+      const { identity } = deserializeSessionUser(session.rawUser);
+      if (
+        identity?.type !== 'oidc' ||
+        identity.providerId !== providerId ||
+        identity.idpIssHash !== issuerHash ||
+        identity.idpClientIdHash !== clientIdHash ||
+        identity.issuedAt === undefined ||
+        identity.issuedAt > notAfterMs
+      ) {
+        return false;
+      }
+      return sid === undefined ? identity.idpSub === sub : identity.idpSid === sid;
+    } catch {
+      return false;
+    }
+  });
+  return destroyOidcSessions(sessionStore, doomed);
 }

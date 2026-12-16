@@ -52,6 +52,14 @@ const v2OidcSchema = joi
     providerId: joi.string(),
     // Absent on a session minted before OIDC identities were linked.
     identityId: joi.string(),
+    // The provider's session id and subject, kept for back-channel logout.
+    // Absent when the provider sent none, and on older sessions.
+    idpSid: joi.string(),
+    idpSub: joi.string(),
+    idpIssHash: joi.string(),
+    idpClientIdHash: joi.string(),
+    // When the login completed. A back-channel logout only ends sessions at or before it.
+    issuedAt: joi.number().integer().min(0),
   })
   .required()
   .unknown(false);
@@ -81,6 +89,11 @@ function parseSessionUserValue(value: unknown): SessionUser {
     const role = oidc.role as Role | undefined;
     const providerId = oidc.providerId as string | undefined;
     const identityId = oidc.identityId as string | undefined;
+    const idpSid = oidc.idpSid as string | undefined;
+    const idpSub = oidc.idpSub as string | undefined;
+    const idpIssHash = oidc.idpIssHash as string | undefined;
+    const idpClientIdHash = oidc.idpClientIdHash as string | undefined;
+    const issuedAt = oidc.issuedAt as number | undefined;
     return {
       username: oidc.username as string,
       identity: {
@@ -88,6 +101,11 @@ function parseSessionUserValue(value: unknown): SessionUser {
         ...(role === undefined ? {} : { role }),
         ...(providerId === undefined ? {} : { providerId }),
         ...(identityId === undefined ? {} : { identityId }),
+        ...(idpSid === undefined ? {} : { idpSid }),
+        ...(idpSub === undefined ? {} : { idpSub }),
+        ...(idpIssHash === undefined ? {} : { idpIssHash }),
+        ...(idpClientIdHash === undefined ? {} : { idpClientIdHash }),
+        ...(issuedAt === undefined ? {} : { issuedAt }),
       },
     };
   }
@@ -138,6 +156,13 @@ export function serializeSessionUser(user: SessionUser): string {
       ...(identity.role === undefined ? {} : { role: identity.role }),
       ...(identity.providerId === undefined ? {} : { providerId: identity.providerId }),
       ...(identity.identityId === undefined ? {} : { identityId: identity.identityId }),
+      ...(identity.idpSid === undefined ? {} : { idpSid: identity.idpSid }),
+      ...(identity.idpSub === undefined ? {} : { idpSub: identity.idpSub }),
+      ...(identity.idpIssHash === undefined ? {} : { idpIssHash: identity.idpIssHash }),
+      ...(identity.idpClientIdHash === undefined
+        ? {}
+        : { idpClientIdHash: identity.idpClientIdHash }),
+      ...(identity.issuedAt === undefined ? {} : { issuedAt: identity.issuedAt }),
     });
   }
   return JSON.stringify({

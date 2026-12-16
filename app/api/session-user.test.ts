@@ -200,6 +200,66 @@ describe('serializeSessionUser', () => {
     expect(deserializeSessionUser(serializeSessionUser(user))).toEqual(user);
   });
 
+  test('round-trips the provider session id and subject kept for back-channel logout', () => {
+    const user = {
+      username: 'alice',
+      identity: {
+        type: 'oidc' as const,
+        providerId: 'oidc.partner',
+        idpSid: 'sid-1',
+        idpSub: 'sub-1',
+      },
+    };
+    expect(serializeSessionUser(user)).toBe(
+      '{"v":2,"kind":"oidc","username":"alice","providerId":"oidc.partner","idpSid":"sid-1","idpSub":"sub-1"}',
+    );
+    expect(deserializeSessionUser(serializeSessionUser(user))).toEqual(user);
+  });
+
+  test('round-trips the issuer, client and login time a back-channel logout matches on', () => {
+    const user = {
+      username: 'alice',
+      identity: {
+        type: 'oidc' as const,
+        providerId: 'oidc.partner',
+        idpSid: 'sid-1',
+        idpSub: 'sub-1',
+        idpIssHash: 'a'.repeat(64),
+        idpClientIdHash: 'b'.repeat(64),
+        issuedAt: 1_700_000_000_000,
+      },
+    };
+    expect(serializeSessionUser(user)).toBe(
+      `{"v":2,"kind":"oidc","username":"alice","providerId":"oidc.partner","idpSid":"sid-1","idpSub":"sub-1","idpIssHash":"${'a'.repeat(64)}","idpClientIdHash":"${'b'.repeat(64)}","issuedAt":1700000000000}`,
+    );
+    expect(deserializeSessionUser(serializeSessionUser(user))).toEqual(user);
+  });
+
+  test('leaves the provider session ids off a session minted before they were kept', () => {
+    const user = deserializeSessionUser('{"v":2,"kind":"oidc","username":"alice"}');
+    expect(Object.hasOwn(user.identity as object, 'idpSid')).toBe(false);
+    expect(Object.hasOwn(user.identity as object, 'idpSub')).toBe(false);
+    expect(Object.hasOwn(user.identity as object, 'idpIssHash')).toBe(false);
+    expect(Object.hasOwn(user.identity as object, 'idpClientIdHash')).toBe(false);
+    expect(Object.hasOwn(user.identity as object, 'issuedAt')).toBe(false);
+  });
+
+  test('rejects an empty provider session id, subject, issuer or client', () => {
+    for (const field of ['idpSid', 'idpSub', 'idpIssHash', 'idpClientIdHash']) {
+      expect(() =>
+        deserializeSessionUser(`{"v":2,"kind":"oidc","username":"alice","${field}":""}`),
+      ).toThrow();
+    }
+  });
+
+  test('rejects a login time that is not a whole, non-negative number', () => {
+    for (const value of ['"x"', '-1', '1.5']) {
+      expect(() =>
+        deserializeSessionUser(`{"v":2,"kind":"oidc","username":"alice","issuedAt":${value}}`),
+      ).toThrow();
+    }
+  });
+
   test('leaves the identity id off a session minted before ids were carried', () => {
     const user = deserializeSessionUser('{"v":2,"kind":"oidc","username":"alice"}');
     expect(user.identity).toEqual({ type: 'oidc' });
