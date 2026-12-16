@@ -501,6 +501,31 @@ describe('useContainerActions mutants: dependency group update', () => {
       );
     });
 
+    it('labels the hosts when only some edges cross hosts', async () => {
+      const { composable } = await mountDb();
+      mocks.previewUpdateChain.mockResolvedValueOnce({
+        waves: [
+          {
+            index: 0,
+            containers: [{ id: 'db-1', name: 'db', actionKind: 'update', agent: 'agent-2' }],
+          },
+          { index: 1, containers: [{ id: 'web-1', name: 'web', actionKind: 'update' }] },
+        ],
+        edges: [
+          { ...crossHostEdge, crossHost: false },
+          { ...crossHostEdge, crossHost: true },
+        ],
+        warnings: { cycles: [], unresolved: [], ambiguous: [] },
+      });
+
+      await composable.confirmDependencyGroupUpdate(target);
+
+      expect(lastDialog().message).toContain(`1. db @ agent-2`);
+      expect(lastDialog().message).toContain(
+        `2. web @ ${tt('containerComponents.dependencyGraph.controllerHost')}`,
+      );
+    });
+
     it('leaves names unlabelled when no edge crosses hosts', async () => {
       const { composable } = await mountDb();
       mocks.previewUpdateChain.mockResolvedValueOnce({
