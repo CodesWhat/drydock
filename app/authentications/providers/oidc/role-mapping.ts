@@ -46,6 +46,21 @@ export function isOidcRoleMappingConfigured(configuration: OidcRoleMappingConfig
   return mappedGroupRoles(configuration).length > 0 || configuration.defaultrole !== undefined;
 }
 
+/**
+ * Group variables are set, so the role depends on the group claim. A default
+ * role alone does not, so it is not counted here.
+ */
+export function isOidcGroupRoleMappingConfigured(
+  configuration: OidcRoleMappingConfiguration,
+): boolean {
+  return mappedGroupRoles(configuration).length > 0;
+}
+
+/** The claim role mapping reads groups from. */
+export function resolveOidcGroupClaimName(configuration: OidcRoleMappingConfiguration): string {
+  return (configuration.groupclaim ?? '').trim() || DEFAULT_OIDC_GROUP_CLAIM;
+}
+
 function fallbackRole(configuration: OidcRoleMappingConfiguration): Role | 'none' {
   if (configuration.defaultrole !== undefined) {
     return configuration.defaultrole;
@@ -84,7 +99,7 @@ export function resolveOidcRole(
   if (!isOidcRoleMappingConfigured(configuration)) {
     return undefined;
   }
-  const claimName = (configuration.groupclaim ?? '').trim() || DEFAULT_OIDC_GROUP_CLAIM;
+  const claimName = resolveOidcGroupClaimName(configuration);
   const groups = extractGroups(Object.hasOwn(claims, claimName) ? claims[claimName] : undefined);
   const match = mappedGroupRoles(configuration).find((mapped) =>
     mapped.groups.some((group) => groups.includes(group)),

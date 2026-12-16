@@ -83,6 +83,8 @@
     "smol-toml": "1.9.1",
     "source-map-js": "1.2.2",
     "zod": "4.6.7",
-    "serialize-javascript": "7.1.4"
+    "serialize-javascript": "7.1.4",
+    "semver@^6": "6.3.2",
+    "semver@^7": "7.8.6"
   }
 }

@@ -33,6 +33,7 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 | `DD_AUTH_OIDC_{auth_name}_VIEWERGROUP` | ⚪ | Members get the `viewer` role | Group name, or comma-separated list, exact match | empty |
 | `DD_AUTH_OIDC_{auth_name}_DEFAULTROLE` | ⚪ | Role for a user who matches none of the group variables | `admin`, `operator`, `viewer`, `none` | `viewer` when a group variable is set, otherwise `admin` |
 | `DD_AUTH_OIDC_{auth_name}_IDTOKENSIGNEDALG` | ⚪ | Signing algorithm your IdP uses for ID tokens (`id_token_signed_response_alg`). Set it when the IdP signs with something other than RS256, for example ES256 | `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512`, `EdDSA`, `HS256`, `HS384`, `HS512` | `RS256` |
+| `DD_AUTH_OIDC_{auth_name}_SCOPE` | ⚪ | Scopes to request, separated by spaces. Must include `openid`. Add the scope your IdP needs to send the groups claim (see [IdPs that need a groups scope](#idps-that-need-a-groups-scope)) | Space-separated scope list | `openid email profile` |
 | `DD_PUBLIC_URL` | 🔴 | Public URL of your drydock instance (used to build the OIDC callback URL) | URL | |
 
 The callback URL (to configure in the IDP) is built as `${DD_PUBLIC_URL}/auth/oidc/${auth_name}/cb`.
@@ -90,6 +91,18 @@ DD_AUTH_OIDC_KEYCLOAK_DEFAULTROLE=none
 - **The role is worked out on every login** and stored in the session, so a group change applies the next time the person signs in. Bearer requests work it out from the same claims on every request.
 - **Sessions from before you set a mapping are signed out.** A session with no stored role would otherwise keep admin, so those users sign in again.
 - **Startup fails if nobody can be admin.** If roles are configured and no Basic user, OIDC group or anonymous setting grants `admin`, Drydock refuses to start.
+
+## IdPs that need a groups scope
+
+Some IdPs only put the groups claim in the ID token or userinfo response when the client asks for a groups scope. Without it, Drydock never sees any groups: with `REQUIREDGROUP` set every login is denied, and otherwise everyone lands on `DEFAULTROLE`. Drydock logs a warning naming the missing claim the first time it happens. Synology SSO works this way. Set `SCOPE` to add it:
+
+```bash
+DD_AUTH_OIDC_SYNOLOGY_SCOPE="openid email profile groups"
+```
+
+Drydock doesn't add `groups` on its own. Some IdPs, such as Google and Keycloak without a matching client scope, reject a scope they don't know with `invalid_scope`, so only add it when your IdP needs it. The list has to include `openid`, and repeated scopes are dropped.
+
+If a group role option is set and a login comes in without the group claim, drydock logs a warning once per provider that names the claim and suggests adding the group scope.
 
 ## Bearer tokens
 
