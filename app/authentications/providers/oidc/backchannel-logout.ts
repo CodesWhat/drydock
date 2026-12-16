@@ -16,7 +16,7 @@ import { type JWTPayload, type JWTVerifyGetKey, errors as joseErrors, jwtVerify 
 import { DEFAULT_CLOCK_TOLERANCE_SECONDS } from './bearer-binding.js';
 
 export const BACKCHANNEL_LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
-export const BACKCHANNEL_LOGOUT_ROUTE = '/auth/oidc/:provider/backchannel-logout';
+const BACKCHANNEL_LOGOUT_ROUTE = '/auth/oidc/:provider/backchannel-logout';
 export const LOGOUT_TOKEN_MAX_BODY_BYTES = 16 * 1024;
 /** How old a logout token's `iat` may be. */
 export const LOGOUT_TOKEN_MAX_AGE_SECONDS = 5 * 60;
@@ -323,14 +323,14 @@ export function sendInvalidRequest(res: Response): void {
   res.status(400).json({ error: 'invalid_request' });
 }
 
-export type BackchannelLogoutHandler = (req: Request, res: Response) => Promise<void>;
+type BackchannelLogoutHandler = (req: Request, res: Response) => Promise<void>;
 
 interface BackchannelLogoutApp {
   post: (path: string, handler: (req: Request, res: Response) => void) => void;
 }
 
 /** The rate limiter of one provider's endpoint, run before its handler. */
-export type BackchannelLogoutLimiter = (req: Request, res: Response, next: () => void) => unknown;
+type BackchannelLogoutLimiter = (req: Request, res: Response, next: () => void) => unknown;
 
 interface BackchannelLogoutRoute {
   handler: BackchannelLogoutHandler;
