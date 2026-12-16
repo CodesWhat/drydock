@@ -9,6 +9,7 @@ import { v4 as uuid } from 'uuid';
 import { recordAuditEvent } from '../../../api/audit-events.js';
 import type { AuthRequest } from '../../../api/auth-types.js';
 import type { Authenticator } from '../../../api/authenticator-chain.js';
+import { API_ERROR_CODES } from '../../../api/error-codes.js';
 import { sendErrorResponse } from '../../../api/error-response.js';
 import type { AuthenticatedPrincipal } from '../../../api/principal.js';
 import type { Role } from '../../../api/roles.js';
@@ -1337,7 +1338,9 @@ class Oidc extends Authentication<OidcConfiguration> {
       `OIDC back-channel logout deferred for strategy ${this.getSessionKey()}: the table of recent logouts is full`,
     );
     res.set('Retry-After', String(retryAfterSeconds));
-    res.status(503).json({ error: 'temporarily_unavailable' });
+    res
+      .status(503)
+      .json({ error: 'temporarily_unavailable', code: API_ERROR_CODES.SERVICE_UNAVAILABLE });
   }
 
   /**
@@ -1378,7 +1381,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       this.log.warn(
         `Unable to process an OIDC back-channel logout for strategy ${this.getSessionKey()} (${sanitizeOidcErrorMessage(error)})`,
       );
-      res.status(500).json({ error: 'server_error' });
+      res.status(500).json({ error: 'server_error', code: API_ERROR_CODES.INTERNAL });
       return;
     }
 
@@ -1456,7 +1459,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       this.log.warn(
         `Unable to end the sessions of an OIDC back-channel logout for strategy ${this.getSessionKey()} (${sanitizeOidcErrorMessage(error)})`,
       );
-      res.status(500).json({ error: 'server_error' });
+      res.status(500).json({ error: 'server_error', code: API_ERROR_CODES.INTERNAL });
       return;
     }
 

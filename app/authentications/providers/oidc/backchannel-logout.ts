@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import type { Request, Response } from 'express';
 import express from 'express';
 import { type JWTPayload, type JWTVerifyGetKey, errors as joseErrors, jwtVerify } from 'jose';
+import { API_ERROR_CODES } from '../../../api/error-codes.js';
 import { DEFAULT_CLOCK_TOLERANCE_SECONDS } from './bearer-binding.js';
 
 export const BACKCHANNEL_LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
@@ -320,7 +321,7 @@ export async function readLogoutTokenParameter(req: Request, res: Response): Pro
 
 /** The generic refusal: the body never says which check failed. */
 export function sendInvalidRequest(res: Response): void {
-  res.status(400).json({ error: 'invalid_request' });
+  res.status(400).json({ error: 'invalid_request', code: API_ERROR_CODES.BAD_REQUEST });
 }
 
 type BackchannelLogoutHandler = (req: Request, res: Response) => Promise<void>;
@@ -365,7 +366,7 @@ export function registerBackchannelLogoutRoute(
     const resolved = routes.get(String(req.params.provider));
     if (resolved === undefined) {
       res.set('Cache-Control', 'no-store');
-      res.status(404).json({ error: 'not_found' });
+      res.status(404).json({ error: 'not_found', code: API_ERROR_CODES.NOT_FOUND });
       return;
     }
     res.set('Cache-Control', 'no-store');

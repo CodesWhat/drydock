@@ -253,7 +253,7 @@ function exists(sid: string, target: Harness = harness): Promise<boolean> {
 async function expectGenericRefusal(response: Response) {
   expect(response.status).toBe(400);
   expect(response.headers.get('cache-control')).toBe('no-store');
-  expect(await response.text()).toBe('{"error":"invalid_request"}');
+  expect(await response.text()).toBe('{"error":"invalid_request","code":"bad-request"}');
 }
 
 describe('POST /auth/oidc/<name>/backchannel-logout', () => {
@@ -462,7 +462,7 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
       });
       expect(response.status).toBe(404);
       expect(response.headers.get('cache-control')).toBe('no-store');
-      expect(await response.json()).toEqual({ error: 'not_found' });
+      expect(await response.json()).toEqual({ error: 'not_found', code: 'not-found' });
     });
 
     test('is limited to 300 calls per window, as a limit of its own', async () => {
@@ -588,7 +588,10 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
       expect(response.headers.get('cache-control')).toBe('no-store');
       expect(Number(response.headers.get('retry-after'))).toBeGreaterThanOrEqual(119);
       expect(Number(response.headers.get('retry-after'))).toBeLessThanOrEqual(120);
-      expect(await response.json()).toEqual({ error: 'temporarily_unavailable' });
+      expect(await response.json()).toEqual({
+        error: 'temporarily_unavailable',
+        code: 'service-unavailable',
+      });
       expect(await exists('s-alice')).toBe(true);
       expect(full.has('live', Date.now())).toBe(true);
       expect(full.size).toBe(1);
@@ -1040,7 +1043,10 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
 
       expect(response.status).toBe(503);
       expect(Number(response.headers.get('retry-after'))).toBeGreaterThanOrEqual(69);
-      expect(await response.json()).toEqual({ error: 'temporarily_unavailable' });
+      expect(await response.json()).toEqual({
+        error: 'temporarily_unavailable',
+        code: 'service-unavailable',
+      });
       expect(await exists('s-alice')).toBe(true);
 
       full.forget('live');
@@ -1170,7 +1176,7 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
 
       const failed = await post(form(token));
       expect(failed.status).toBe(500);
-      expect(await failed.json()).toEqual({ error: 'server_error' });
+      expect(await failed.json()).toEqual({ error: 'server_error', code: 'internal-error' });
       expect(await exists('s-alice')).toBe(true);
 
       const retried = await post(form(token));
@@ -1204,7 +1210,7 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
       const response = await post(form(await signToken(claims())), { target: bare });
 
       expect(response.status).toBe(500);
-      expect(await response.json()).toEqual({ error: 'server_error' });
+      expect(await response.json()).toEqual({ error: 'server_error', code: 'internal-error' });
     });
 
     test('answers 500 when discovery has not completed', async () => {
@@ -1220,7 +1226,7 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
       const response = await post(form(await signToken(claims())), { target });
 
       expect(response.status).toBe(500);
-      expect(await response.json()).toEqual({ error: 'server_error' });
+      expect(await response.json()).toEqual({ error: 'server_error', code: 'internal-error' });
     });
 
     test('answers 500 when the provider publishes no jwks_uri', async () => {
