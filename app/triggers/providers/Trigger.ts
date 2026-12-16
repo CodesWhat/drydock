@@ -3223,12 +3223,14 @@ class Trigger<
         .map(
           (container) =>
             this.withSeparateUpdateType(
+              // Stryker disable next-line BooleanLiteral: only report.container is read downstream, `changed` is dropped by `.container`
               Trigger.withCurrentGroupPolicy({ container, changed: false }),
             ).container,
         )
         .filter((container) => this.getMustTriggerDecision(container).allowed);
       if (scoped.some((container) => container.error)) {
         this.log.debug(
+          // Stryker disable next-line StringLiteral: debug log text only
           `Watcher ${payload.watcher.name} cycle had container errors => skip no-updates notification`,
         );
         return;
