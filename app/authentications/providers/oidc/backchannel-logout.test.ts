@@ -2,11 +2,13 @@ import { createLocalJWKSet, errors, exportJWK, generateKeyPair, SignJWT } from '
 import {
   BACKCHANNEL_LOGOUT_EVENT,
   ExpiringKeySet,
+  hashIdpValue,
   LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS,
   LOGOUT_TOKEN_MAX_AGE_SECONDS,
   LogoutTokenCapacityError,
   type LogoutTokenContext,
   LogoutTokenError,
+  subjectLogoutKey,
   verifyLogoutToken,
 } from './backchannel-logout.js';
 
@@ -341,6 +343,17 @@ describe('verifyLogoutToken', () => {
       const soonest = ctx.replayCache.retryAfterSeconds(startMs);
       expect(soonest).toBe(60 + LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS + 1);
     });
+
+    test('reports when nothing could accept the token any more', async () => {
+      const nowSec = Math.floor(startMs / 1000);
+      const verified = await verifyLogoutToken(
+        await sign(claims({ iat: nowSec, exp: nowSec + 60 })),
+        context({ now: at(0) }),
+      );
+      expect(verified.expiresAtMs).toBe(
+        (nowSec + 60 + LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS + 1) * 1000,
+      );
+    });
   });
 
   describe('when the replay table is full', () => {
@@ -432,11 +445,63 @@ describe('ExpiringKeySet', () => {
     expect(cache.retryAfterSeconds(90_000)).toBe(1);
   });
 
+  test('keeps a number with each key and gives it back only while the key is live', () => {
+    const cache = new ExpiringKeySet(10);
+    cache.add('a', 0, 1000, 42);
+    cache.add('b', 0, 1000);
+    expect(cache.get('a', 999)).toBe(42);
+    expect(cache.get('b', 999)).toBe(0);
+    expect(cache.get('a', 1000)).toBeUndefined();
+    expect(cache.get('missing', 0)).toBeUndefined();
+  });
+
+  test('marks a live key again by keeping the later value and the later expiry', () => {
+    const cache = new ExpiringKeySet(10);
+    expect(cache.mark('a', 0, 1000, 50)).toBe('added');
+    expect(cache.mark('a', 10, 5000, 30)).toBe('present');
+    expect(cache.get('a', 10)).toBe(50);
+    expect(cache.has('a', 4999)).toBe(true);
+    expect(cache.mark('a', 20, 800, 90)).toBe('present');
+    expect(cache.get('a', 20)).toBe(90);
+    expect(cache.has('a', 4999)).toBe(true);
+  });
+
+  test('marks an expired key as a new one', () => {
+    const cache = new ExpiringKeySet(10);
+    cache.mark('a', 0, 1000, 50);
+    expect(cache.mark('a', 1000, 3000, 10)).toBe('added');
+    expect(cache.get('a', 1000)).toBe(10);
+  });
+
+  test('says when it is full of live keys instead of marking', () => {
+    const cache = new ExpiringKeySet(1);
+    cache.mark('a', 0, 60_000, 1);
+    expect(cache.mark('b', 1, 60_000, 2)).toBe('full');
+    expect(cache.has('b', 1)).toBe(false);
+  });
+
   test('lets a forgotten key be added again', () => {
     const cache = new ExpiringKeySet(10);
     cache.add('a', 0, 1000);
     cache.forget('a');
     expect(cache.add('a', 1, 1000)).toBe('added');
+  });
+
+  test('keys a subject by issuer, client and sub, apart from one another', () => {
+    const key = subjectLogoutKey('https://idp', 'client', 'sub-1');
+    expect(key).toHaveLength(64);
+    expect(subjectLogoutKey('https://idp', 'client', 'sub-2')).not.toBe(key);
+    expect(subjectLogoutKey('https://idp', 'other', 'sub-1')).not.toBe(key);
+    expect(subjectLogoutKey('https://other', 'client', 'sub-1')).not.toBe(key);
+    expect(subjectLogoutKey('a', 'bc', 'd')).not.toBe(subjectLogoutKey('ab', 'c', 'd'));
+    expect(subjectLogoutKey('a', 'b', 'cd')).not.toBe(subjectLogoutKey('a', 'bc', 'd'));
+  });
+
+  test('hashes a value of any length to a fixed-size digest', () => {
+    expect(hashIdpValue('x')).toHaveLength(64);
+    expect(hashIdpValue('x'.repeat(100_000))).toHaveLength(64);
+    expect(hashIdpValue('x')).toBe(hashIdpValue('x'));
+    expect(hashIdpValue('x')).not.toBe(hashIdpValue('y'));
   });
 
   test('keys by a fixed-size digest of issuer and value', () => {

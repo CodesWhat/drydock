@@ -25,11 +25,13 @@ import {
   BACKCHANNEL_LOGOUT_EVENT,
   BACKCHANNEL_LOGOUT_RATE_LIMIT,
   ExpiringKeySet,
+  hashIdpValue,
   LOGOUT_MARKER_TTL_MS,
   LOGOUT_TOKEN_CLOCK_TOLERANCE_SECONDS,
   LOGOUT_TOKEN_MAX_AGE_SECONDS,
   LOGOUT_TOKEN_MAX_BODY_BYTES,
   LOGOUT_TOKEN_REPLAY_MAX_ENTRIES,
+  subjectLogoutKey,
 } from './backchannel-logout.js';
 import Oidc from './Oidc.js';
 
@@ -185,8 +187,8 @@ async function createSession(
   identity: {
     idpSid?: string;
     idpSub?: string;
-    idpIss?: string;
-    idpClientId?: string;
+    idpIssHash?: string;
+    idpClientIdHash?: string;
     issuedAt?: number;
     providerId?: string;
     username?: string;
@@ -197,7 +199,12 @@ async function createSession(
     username = 'alice@example.com',
     providerId = 'oidc.idp1',
     ...ids
-  } = { idpIss: ISSUER, idpClientId: CLIENT_ID, issuedAt: Date.now() - 60_000, ...identity };
+  } = {
+    idpIssHash: hashIdpValue(ISSUER),
+    idpClientIdHash: hashIdpValue(CLIENT_ID),
+    issuedAt: Date.now() - 60_000,
+    ...identity,
+  };
   await new Promise<void>((resolve, reject) => {
     target.store.set(
       sid,
@@ -464,9 +471,10 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
     test('is not used up by browser traffic from the same address', async () => {
       // The browser routes of the provider allow 50 calls a window.
       for (let index = 0; index < 55; index += 1) {
-        await fetch(`${harness.url}/auth/oidc/idp1/redirect-nowhere`);
+        await fetch(`${harness.url}/auth/oidc/idp1/cb`);
       }
-      expect((await fetch(`${harness.url}/auth/oidc/idp1/redirect-nowhere`)).status).toBe(429);
+      expect((await fetch(`${harness.url}/auth/oidc/idp1/cb`)).status).toBe(429);
+      expect((await fetch(`${harness.url}/auth/oidc/idp1/redirect`)).status).toBe(429);
 
       await createSession('s-alice', { idpSid: 'sid-alice' });
       const response = await post(form(await signToken(claims())));
@@ -482,7 +490,39 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
       for (let index = 0; index < 55; index += 1) {
         await post('other=1', { target });
       }
-      expect((await fetch(`${target.url}/auth/oidc/idp1/redirect-nowhere`)).status).not.toBe(429);
+      expect((await fetch(`${target.url}/auth/oidc/idp1/cb`)).status).not.toBe(429);
+    });
+
+    test('a mixed-case path is the back-channel route: its own bucket, its own statuses', async () => {
+      const mixedCase = '/auth/oidc/idp1/BackChannel-Logout';
+      const statuses: number[] = [];
+      for (let index = 0; index < 55; index += 1) {
+        statuses.push((await post('other=1', { path: mixedCase })).status);
+      }
+      // Refused as a bad request, not rate limited: the browser bucket (50) wasn't spent.
+      expect(statuses.every((status) => status === 400)).toBe(true);
+      expect((await fetch(`${harness.url}/auth/oidc/idp1/cb`)).status).not.toBe(429);
+
+      await createSession('s-alice', { idpSid: 'sid-alice' });
+      const response = await post(form(await signToken(claims())), { path: mixedCase });
+      expect(response.status).toBe(200);
+      expect(await exists('s-alice')).toBe(false);
+    });
+
+    test('a mixed-case path spends the back-channel bucket', async () => {
+      const oidc = createOidc();
+      oidc.backchannelLogoutRateLimit = 3;
+      const target = await start({ oidc });
+      const statuses: number[] = [];
+      for (const path of [
+        '/auth/oidc/idp1/BACKCHANNEL-LOGOUT',
+        '/auth/oidc/idp1/backchannel-logout',
+        '/auth/oidc/idp1/BackChannel-Logout/',
+        '/auth/oidc/idp1/backchannel-logout',
+      ]) {
+        statuses.push((await post('other=1', { target, path })).status);
+      }
+      expect(statuses).toEqual([400, 400, 400, 429]);
     });
   });
 
@@ -620,7 +660,7 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
       await createSession('s-same', { idpSub: 'sub-alice' });
       await createSession('s-other-issuer', {
         idpSub: 'sub-alice',
-        idpIss: 'https://other-idp.example.com',
+        idpIssHash: hashIdpValue('https://other-idp.example.com'),
       });
 
       const response = await post(
@@ -635,7 +675,7 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
     test('does not end a session of another issuer that has the same sid', async () => {
       await createSession('s-other-issuer', {
         idpSid: 'sid-alice',
-        idpIss: 'https://other-idp.example.com',
+        idpIssHash: hashIdpValue('https://other-idp.example.com'),
       });
 
       await post(form(await signToken(claims({ sid: 'sid-alice' }))));
@@ -644,7 +684,10 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
     });
 
     test('does not end a session of another client of the same issuer', async () => {
-      await createSession('s-other-client', { idpSid: 'sid-alice', idpClientId: 'someone-else' });
+      await createSession('s-other-client', {
+        idpSid: 'sid-alice',
+        idpClientIdHash: hashIdpValue('someone-else'),
+      });
 
       await post(form(await signToken(claims({ sid: 'sid-alice' }))));
 
@@ -652,10 +695,10 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
     });
 
     test('does not end a session made before the issuer and login time were recorded', async () => {
-      await createSession('s-no-iss', { idpSid: 'sid-alice', idpIss: undefined });
-      await createSession('s-no-client', { idpSid: 'sid-alice', idpClientId: undefined });
+      await createSession('s-no-iss', { idpSid: 'sid-alice', idpIssHash: undefined });
+      await createSession('s-no-client', { idpSid: 'sid-alice', idpClientIdHash: undefined });
       await createSession('s-no-time', { idpSid: 'sid-alice', issuedAt: undefined });
-      await createSession('s-sub-no-iss', { idpSub: 'sub-alice', idpIss: undefined });
+      await createSession('s-sub-no-iss', { idpSub: 'sub-alice', idpIssHash: undefined });
 
       await post(form(await signToken(claims({ sid: 'sid-alice' }))));
       await post(form(await signToken(claims({ sid: undefined, sub: 'sub-alice' }))));
@@ -696,6 +739,187 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
       expect(retried.status).toBe(200);
       expect(await exists('s-old')).toBe(false);
       expect(await exists('s-new')).toBe(true);
+    });
+
+    test('matches a session of an issuer and client id far over 512 characters', async () => {
+      const issuer = `https://idp.example.com/${'i'.repeat(2000)}`;
+      const clientId = 'c'.repeat(2000);
+      const oidc = createOidc({ clientid: clientId });
+      oidc.client = new Configuration(
+        { issuer, authorization_endpoint: `${issuer}/auth`, jwks_uri: JWKS_URI },
+        clientId,
+        CLIENT_SECRET,
+        ClientSecretPost(CLIENT_SECRET),
+      );
+      const target = await start({ oidc });
+      await createSession(
+        's-long',
+        {
+          idpSid: 'sid-alice',
+          idpIssHash: hashIdpValue(issuer),
+          idpClientIdHash: hashIdpValue(clientId),
+        },
+        target,
+      );
+      await createSession('s-short', { idpSid: 'sid-alice' }, target);
+
+      const response = await post(form(await signToken(claims({ iss: issuer, aud: clientId }))), {
+        target,
+      });
+
+      expect(response.status).toBe(200);
+      expect(await exists('s-long', target)).toBe(false);
+      expect(await exists('s-short', target)).toBe(true);
+    });
+  });
+
+  describe('the cutoff a retry shares with the first attempt', () => {
+    const failOnce = () =>
+      vi
+        .spyOn(harness.store, 'destroy')
+        .mockImplementationOnce((_sid, callback) => callback?.(new Error('disk is full')));
+    const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+    test('a sign-in made after the first attempt survives the retry of a fresh token', async () => {
+      await createSession('s-old', { idpSid: 'sid-alice', issuedAt: Date.now() - 60_000 });
+      const token = await signToken(claims({ sid: 'sid-alice', iat: nowSeconds() }));
+      failOnce();
+
+      expect((await post(form(token))).status).toBe(500);
+      await pause(25);
+      // The person signs in again after the first attempt, still inside the iat skew window.
+      await createSession('s-new', { idpSid: 'sid-alice', issuedAt: Date.now() });
+      const retried = await post(form(token));
+
+      expect(retried.status).toBe(200);
+      expect(await exists('s-old')).toBe(false);
+      expect(await exists('s-new')).toBe(true);
+    });
+
+    test('the cutoff is the earlier of iat plus the skew and the first arrival', async () => {
+      const iat = nowSeconds() + 20;
+      const before = Date.now();
+      await createSession('s-past', { idpSid: 'sid-alice', issuedAt: before - 1000 });
+      await createSession('s-later', { idpSid: 'sid-alice', issuedAt: before + 10_000 });
+
+      const response = await post(form(await signToken(claims({ sid: 'sid-alice', iat }))));
+
+      expect(response.status).toBe(200);
+      expect(await exists('s-past')).toBe(false);
+      expect(await exists('s-later')).toBe(true);
+    });
+
+    test('is kept while the token may be retried and dropped once it has been served', async () => {
+      await createSession('s-old', { idpSid: 'sid-alice', issuedAt: Date.now() - 60_000 });
+      const token = await signToken(claims({ sid: 'sid-alice' }));
+      failOnce();
+
+      expect((await post(form(token))).status).toBe(500);
+      expect(harness.oidc.logoutCutoffs.size).toBe(1);
+      expect(harness.oidc.logoutTokenReplayCache.size).toBe(0);
+
+      expect((await post(form(token))).status).toBe(200);
+      expect(harness.oidc.logoutCutoffs.size).toBe(0);
+    });
+
+    test('asks the provider to try again when the table of cutoffs is full of live ones', async () => {
+      await createSession('s-old', { idpSid: 'sid-alice', issuedAt: Date.now() - 60_000 });
+      const nowMs = Date.now();
+      const full = new ExpiringKeySet(1);
+      full.add('live', nowMs, nowMs + 45_000, nowMs);
+      harness.oidc.logoutCutoffs = full;
+      const token = await signToken(claims({ sid: 'sid-alice' }));
+
+      const response = await post(form(token));
+
+      expect(response.status).toBe(503);
+      expect(Number(response.headers.get('retry-after'))).toBeGreaterThanOrEqual(44);
+      expect(await exists('s-old')).toBe(true);
+      expect(harness.oidc.logoutTokenReplayCache.size).toBe(0);
+      expect(harness.oidc.logoutMarkers.size).toBe(0);
+
+      full.forget('live');
+      expect((await post(form(token))).status).toBe(200);
+      expect(await exists('s-old')).toBe(false);
+    });
+  });
+
+  describe('a logout that names only the subject, against a login still in flight', () => {
+    const subjectKey = (sub = 'sub-alice') => subjectLogoutKey(ISSUER, CLIENT_ID, sub);
+    const subOnly = (overrides: Claims = {}) =>
+      claims({ sid: undefined, sub: 'sub-alice', ...overrides });
+
+    test('records when it was issued, keyed by issuer, client and subject', async () => {
+      const iat = nowSeconds() - 100;
+
+      const response = await post(form(await signToken(subOnly({ iat }))));
+
+      expect(response.status).toBe(200);
+      expect(harness.oidc.logoutSubjectMarkers.get(subjectKey(), Date.now())).toBe(iat * 1000);
+      expect(harness.oidc.logoutSubjectMarkers.get(subjectKey('sub-bob'), Date.now())).toBe(
+        undefined,
+      );
+      expect(harness.oidc.logoutMarkers.size).toBe(0);
+    });
+
+    test('records the time it arrived when the iat is ahead of it', async () => {
+      const before = Date.now();
+
+      await post(form(await signToken(subOnly({ iat: nowSeconds() + 20 }))));
+
+      const markedAt = harness.oidc.logoutSubjectMarkers.get(subjectKey(), Date.now());
+      expect(markedAt).toBeGreaterThanOrEqual(before);
+      expect(markedAt).toBeLessThanOrEqual(Date.now());
+    });
+
+    test('keeps it for max age plus the clock tolerance', async () => {
+      await post(form(await signToken(subOnly())));
+
+      const lifetimeMs = LOGOUT_MARKER_TTL_MS;
+      const markers = harness.oidc.logoutSubjectMarkers;
+      expect(markers.has(subjectKey(), Date.now() + lifetimeMs - 5000)).toBe(true);
+      expect(markers.has(subjectKey(), Date.now() + lifetimeMs + 5000)).toBe(false);
+    });
+
+    test('a later logout raises the time, and an earlier one does not lower it', async () => {
+      const iat = nowSeconds() - 100;
+      await post(form(await signToken(subOnly({ iat }))));
+      await post(form(await signToken(subOnly({ iat: iat + 50 }))));
+      expect(harness.oidc.logoutSubjectMarkers.get(subjectKey(), Date.now())).toBe(
+        (iat + 50) * 1000,
+      );
+
+      await post(form(await signToken(subOnly({ iat: iat - 50 }))));
+      expect(harness.oidc.logoutSubjectMarkers.get(subjectKey(), Date.now())).toBe(
+        (iat + 50) * 1000,
+      );
+    });
+
+    test('is not recorded for a logout with a sid, or for a token that was refused', async () => {
+      await post(form(await signToken(claims({ sid: 'sid-alice', sub: 'sub-alice' }))));
+      await expectGenericRefusal(await post(form(await signToken(subOnly({ nonce: 'abc' })))));
+
+      expect(harness.oidc.logoutSubjectMarkers.size).toBe(0);
+    });
+
+    test('asks the provider to try again when the table is full of live ones', async () => {
+      await createSession('s-alice', { idpSub: 'sub-alice' });
+      const nowMs = Date.now();
+      const full = new ExpiringKeySet(1);
+      full.add('live', nowMs, nowMs + 70_000, nowMs);
+      harness.oidc.logoutSubjectMarkers = full;
+      const token = await signToken(subOnly());
+
+      const response = await post(form(token));
+
+      expect(response.status).toBe(503);
+      expect(Number(response.headers.get('retry-after'))).toBeGreaterThanOrEqual(69);
+      expect(await response.json()).toEqual({ error: 'temporarily_unavailable' });
+      expect(await exists('s-alice')).toBe(true);
+
+      full.forget('live');
+      expect((await post(form(token))).status).toBe(200);
+      expect(await exists('s-alice')).toBe(false);
     });
   });
 

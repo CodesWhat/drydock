@@ -1177,8 +1177,8 @@ describe('destroyOtherOidcSessions', () => {
 
 describe('destroyOidcSessionsForIdpLogout', () => {
   const idp = {
-    issuer: 'https://idp.example.com',
-    clientId: 'dd-client',
+    issuerHash: 'issuer-digest',
+    clientIdHash: 'client-digest',
     notAfterMs: 5000,
   };
   const oidc = (
@@ -1186,8 +1186,8 @@ describe('destroyOidcSessionsForIdpLogout', () => {
     ids: {
       idpSid?: string;
       idpSub?: string;
-      idpIss?: string;
-      idpClientId?: string;
+      idpIssHash?: string;
+      idpClientIdHash?: string;
       issuedAt?: number;
       providerId?: string;
       identityId?: string;
@@ -1198,8 +1198,8 @@ describe('destroyOidcSessionsForIdpLogout', () => {
       kind: 'oidc',
       username,
       providerId: 'oidc.idp',
-      idpIss: idp.issuer,
-      idpClientId: idp.clientId,
+      idpIssHash: idp.issuerHash,
+      idpClientIdHash: idp.clientIdHash,
       issuedAt: 1000,
       ...ids,
     });
@@ -1241,10 +1241,10 @@ describe('destroyOidcSessionsForIdpLogout', () => {
     const sessionStore = storeOf({
       hit: entry(oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1' })),
       'other-issuer': entry(
-        oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpIss: 'https://evil.example.com' }),
+        oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpIssHash: 'another-digest' }),
       ),
       'other-client': entry(
-        oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpClientId: 'someone-else' }),
+        oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpClientIdHash: 'another-digest' }),
       ),
     });
 
@@ -1269,9 +1269,9 @@ describe('destroyOidcSessionsForIdpLogout', () => {
 
   test('never matches a session recorded without an issuer, a client or a login time', async () => {
     const sessionStore = storeOf({
-      'no-iss': entry(oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpIss: undefined })),
+      'no-iss': entry(oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpIssHash: undefined })),
       'no-client': entry(
-        oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpClientId: undefined }),
+        oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', idpClientIdHash: undefined }),
       ),
       'no-time': entry(oidc('john', { idpSid: 'sid-1', idpSub: 'sub-1', issuedAt: undefined })),
     });

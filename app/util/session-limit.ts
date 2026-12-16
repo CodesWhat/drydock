@@ -587,7 +587,8 @@ async function destroyOidcSessions(
 /**
  * Destroy the stored sessions an identity provider's back-channel logout names.
  * A session has to have signed in through this provider, against this issuer
- * and client. A `sid` then ends only the sessions with that provider session
+ * and client, compared by the SHA-256 digests the login stored, so an issuer or
+ * client id of any length can be matched. A `sid` then ends only the sessions with that provider session
  * id; without one, `sub` ends every session of that provider subject.
  *
  * Only a session whose login finished at or before `notAfterMs` is ended, so a
@@ -599,16 +600,16 @@ async function destroyOidcSessions(
  */
 export async function destroyOidcSessionsForIdpLogout({
   providerId,
-  issuer,
-  clientId,
+  issuerHash,
+  clientIdHash,
   sid,
   sub,
   notAfterMs,
   sessionStore,
 }: {
   providerId: string;
-  issuer: string;
-  clientId: string;
+  issuerHash: string;
+  clientIdHash: string;
   sid?: string;
   sub?: string;
   notAfterMs: number;
@@ -624,8 +625,8 @@ export async function destroyOidcSessionsForIdpLogout({
       if (
         identity?.type !== 'oidc' ||
         identity.providerId !== providerId ||
-        identity.idpIss !== issuer ||
-        identity.idpClientId !== clientId ||
+        identity.idpIssHash !== issuerHash ||
+        identity.idpClientIdHash !== clientIdHash ||
         identity.issuedAt === undefined ||
         identity.issuedAt > notAfterMs
       ) {

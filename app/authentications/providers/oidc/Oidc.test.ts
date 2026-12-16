@@ -58,7 +58,7 @@ vi.mock('undici', async (importOriginal) => {
   };
 });
 
-import { ExpiringKeySet } from './backchannel-logout.js';
+import { ExpiringKeySet, hashIdpValue, subjectLogoutKey } from './backchannel-logout.js';
 import Oidc from './Oidc.js';
 import { OIDC_DEFAULT_ROLE_VALUES } from './role-mapping.js';
 
@@ -136,8 +136,8 @@ function failSessionPersistence(session: any, message: string) {
 /** What a login with a `sub` of sub-1 records beside the user: the subject, issuer and client. */
 const recordedIdp = {
   idpSub: 'sub-1',
-  idpIss: 'https://idp.example.com',
-  idpClientId: '123465798',
+  idpIssHash: hashIdpValue('https://idp.example.com'),
+  idpClientIdHash: hashIdpValue('123465798'),
 };
 
 /** Assert the callback persisted the identity under the session user key. */
@@ -359,8 +359,8 @@ test('getAuthenticator should wire redirect/callback routes to oidc handlers', a
 
   oidc.getAuthenticator(appMock);
 
-  const redirectHandler = appMock.get.mock.calls.find(([path]) => path.endsWith('/redirect'))[1];
-  const callbackHandler = appMock.get.mock.calls.find(([path]) => path.endsWith('/cb'))[1];
+  const redirectHandler = appMock.get.mock.calls.find(([path]) => path.endsWith('/redirect'))[2];
+  const callbackHandler = appMock.get.mock.calls.find(([path]) => path.endsWith('/cb'))[2];
 
   const req = createReq({ session: { save: vi.fn((cb) => cb()) } });
   const res = createRes();
@@ -416,7 +416,11 @@ describe('getAuthenticator / authenticateBearer', () => {
       '/auth/oidc/default/redirect',
       '/auth/oidc/default/cb',
     ]);
-    expect(appMock.use).toHaveBeenCalledWith('/auth/oidc/default', expect.any(Function));
+    expect(appMock.get.mock.calls.map(([, middleware]) => typeof middleware)).toEqual([
+      'function',
+      'function',
+    ]);
+    expect(appMock.use).not.toHaveBeenCalled();
   });
 
   test('throws when no express app instance is supplied', () => {
@@ -1936,8 +1940,8 @@ describe('callback records the provider session for back-channel logout', () => 
     const before = Date.now();
     const user = await loginWithClaims({ sub: 'idp-user-1', sid: 'idp-session-1' });
     expect(user).toMatchObject({
-      idpIss: 'https://idp.example.com',
-      idpClientId: '123465798',
+      idpIssHash: hashIdpValue('https://idp.example.com'),
+      idpClientIdHash: hashIdpValue('123465798'),
     });
     expect(user.issuedAt).toBeGreaterThanOrEqual(before);
     expect(user.issuedAt).toBeLessThanOrEqual(Date.now());
@@ -1945,25 +1949,78 @@ describe('callback records the provider session for back-channel logout', () => 
 
   test('stores the issuer and client for a login that has only a sub', async () => {
     const user = await loginWithClaims({ sub: 'idp-user-1' });
-    expect(user).toMatchObject({ idpIss: 'https://idp.example.com', idpClientId: '123465798' });
+    expect(user).toMatchObject({
+      idpIssHash: hashIdpValue('https://idp.example.com'),
+      idpClientIdHash: hashIdpValue('123465798'),
+    });
   });
 
   test('stores no issuer or client when there is nothing for a logout to match', async () => {
     const user = await loginWithClaims(undefined);
-    expect(user).not.toHaveProperty('idpIss');
-    expect(user).not.toHaveProperty('idpClientId');
+    expect(user).not.toHaveProperty('idpIssHash');
+    expect(user).not.toHaveProperty('idpClientIdHash');
     expect(typeof user.issuedAt).toBe('number');
   });
 
-  test('leaves out an issuer or client too long for a session row', async () => {
-    oidc.configuration = { ...oidc.configuration, clientid: 'c'.repeat(513) };
+  test('stores a client id of any length, as a digest', async () => {
+    const clientid = 'c'.repeat(5000);
+    oidc.configuration = { ...oidc.configuration, clientid };
     const user = await loginWithClaims({ sub: 'idp-user-1' });
-    expect(user).toMatchObject({ idpIss: 'https://idp.example.com' });
-    expect(user).not.toHaveProperty('idpClientId');
+    expect(user.idpClientIdHash).toBe(hashIdpValue(clientid));
+    expect(user.idpClientIdHash).toHaveLength(64);
+    expect(user.idpIssHash).toBe(hashIdpValue('https://idp.example.com'));
+  });
+
+  test('stores an issuer of any length, as a digest', async () => {
+    const issuer = `https://idp.example.com/${'i'.repeat(5000)}`;
+    oidc.client = new Configuration(
+      { issuer, authorization_endpoint: `${issuer}/auth`, jwks_uri: `${issuer}/jwks` },
+      '123465798',
+      'secret',
+    );
+    const user = await loginWithClaims({ sub: 'idp-user-1' });
+    expect(user.idpIssHash).toBe(hashIdpValue(issuer));
+  });
+
+  describe('an id too long for a session row', () => {
+    const warned = () => oidc.log.warn.mock.calls.map(([message]: [string]) => message).join('\n');
+
+    test('warns that back-channel logout can not end the session, without the value', async () => {
+      const longSub = 'x'.repeat(513);
+      const user = await loginWithClaims({ sub: longSub, sid: 'idp-session-1' });
+
+      expect(user).not.toHaveProperty('idpSub');
+      expect(user.idpSid).toBe('idp-session-1');
+      expect(warned()).toContain('OIDC ID token sub');
+      expect(warned()).toContain("back-channel logout can't end this session");
+      expect(warned()).not.toContain(longSub);
+      expect(warned()).not.toContain('OIDC ID token sid');
+    });
+
+    test('warns for a sid, an empty one and one that is not a string', async () => {
+      await loginWithClaims({ sub: 'idp-user-1', sid: 's'.repeat(513) });
+      expect(warned()).toContain('OIDC ID token sid');
+      oidc.log.warn.mockClear();
+      await loginWithClaims({ sub: 'idp-user-1', sid: '' });
+      expect(warned()).toContain('OIDC ID token sid');
+      oidc.log.warn.mockClear();
+      await loginWithClaims({ sub: 'idp-user-1', sid: 7 });
+      expect(warned()).toContain('OIDC ID token sid');
+    });
+
+    test('says nothing when the provider sends no sid or sub at all', async () => {
+      await loginWithClaims({ aud: 'x' });
+      await loginWithClaims(undefined);
+      expect(warned()).not.toContain('OIDC ID token');
+    });
   });
 
   describe('a logout that arrived while the login was in flight', () => {
-    async function loginAfterLogout(claims: Record<string, unknown>, markedSid: string | null) {
+    async function loginAfterLogout(
+      claims: Record<string, unknown>,
+      markedSid: string | null,
+      subjectLoggedOutAtMs?: number,
+    ) {
       openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({
         access_token: 'access-token',
         claims: () => claims,
@@ -1974,6 +2031,14 @@ describe('callback records the provider session for back-channel logout', () => 
           ExpiringKeySet.keyFor('https://idp.example.com', markedSid),
           Date.now(),
           Date.now() + 60_000,
+        );
+      }
+      if (subjectLoggedOutAtMs !== undefined) {
+        oidc.logoutSubjectMarkers.add(
+          subjectLogoutKey('https://idp.example.com', '123465798', 'idp-user-1'),
+          Date.now(),
+          Date.now() + 60_000,
+          subjectLoggedOutAtMs,
         );
       }
       const session = createSessionWithPending({ 'valid-state': createPendingCheck() });
@@ -2036,6 +2101,70 @@ describe('callback records the provider session for back-channel logout', () => 
       );
 
       expect(res.redirect).toHaveBeenCalled();
+    });
+
+    describe('a logout that named only the subject', () => {
+      // The logout was issued at 1_700_000_000 s. With the 30 s of skew, an ID token
+      // issued up to 1_700_000_030 s belongs to a login that began before it.
+      const loggedOutAtMs = 1_700_000_000_000;
+      const claimsIssuedAt = (iat: number | undefined) => ({
+        sub: 'idp-user-1',
+        ...(iat === undefined ? {} : { iat }),
+      });
+
+      test('refuses a login whose ID token was issued before the logout', async () => {
+        const { session, res } = await loginAfterLogout(
+          claimsIssuedAt(1_699_999_990),
+          null,
+          loggedOutAtMs,
+        );
+
+        expect401Json(res);
+        expect(res.redirect).not.toHaveBeenCalled();
+        expect(session.passport).toBeUndefined();
+        expect(oidc.log.warn).toHaveBeenCalledWith(
+          expect.stringContaining('already logged that user out'),
+        );
+      });
+
+      test('refuses an ID token issued at the end of the skew window', async () => {
+        const { res } = await loginAfterLogout(claimsIssuedAt(1_700_000_030), null, loggedOutAtMs);
+
+        expect401Json(res);
+      });
+
+      test('lets a login through whose ID token was issued after the skew window', async () => {
+        const { session, res } = await loginAfterLogout(
+          claimsIssuedAt(1_700_000_031),
+          null,
+          loggedOutAtMs,
+        );
+
+        expect(res.redirect).toHaveBeenCalled();
+        expect(session.passport).toBeDefined();
+      });
+
+      test('refuses an ID token with no iat, which can not be shown to be newer', async () => {
+        const { res } = await loginAfterLogout(claimsIssuedAt(undefined), null, loggedOutAtMs);
+
+        expect401Json(res);
+      });
+
+      test('lets another subject through', async () => {
+        const { res } = await loginAfterLogout(
+          { sub: 'idp-user-2', iat: 1_699_999_990 },
+          null,
+          loggedOutAtMs,
+        );
+
+        expect(res.redirect).toHaveBeenCalled();
+      });
+
+      test('lets a login with no sub through', async () => {
+        const { res } = await loginAfterLogout({ iat: 1_699_999_990 }, null, loggedOutAtMs);
+
+        expect(res.redirect).toHaveBeenCalled();
+      });
     });
   });
 });
@@ -3160,8 +3289,12 @@ test('getAuthenticator should configure rate limiter with 50 max requests per wi
 
   oidc.getAuthenticator(appMock);
 
-  // The rate limiter is applied via app.use for the OIDC path prefix
-  expect(appMock.use).toHaveBeenCalledWith('/auth/oidc/test-oidc', expect.any(Function));
+  // The rate limiter sits on the redirect and callback routes themselves, one bucket for both
+  const limiters = appMock.get.mock.calls.map(([, middleware]) => middleware);
+  expect(limiters).toHaveLength(2);
+  expect(limiters[0]).toEqual(expect.any(Function));
+  expect(limiters[1]).toBe(limiters[0]);
+  expect(appMock.use).not.toHaveBeenCalled();
 });
 
 // --- redirect flow specific debug log mutant killers ---
@@ -5446,7 +5579,7 @@ describe('survivor killers: redaction, state checks, locks and config', () => {
               {
                 host: '127.0.0.1',
                 port,
-                path: '/auth/oidc/default/anything',
+                path: '/auth/oidc/default/cb',
                 agent: false,
                 headers: { 'x-forwarded-for': '203.0.113.9' },
               },

@@ -47,17 +47,41 @@ export class LogoutTokenError extends Error {
   }
 }
 
+/** A SHA-256 digest of an identity provider value of any length, for a session row or a table key. */
+export function hashIdpValue(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+/** The key of a logout by `sub`: issuer, client and subject, kept apart by a NUL no value contains. */
+export function subjectLogoutKey(issuer: string, clientId: string, sub: string): string {
+  return createHash('sha256')
+    .update(issuer)
+    .update('\0')
+    .update(clientId)
+    .update('\0')
+    .update(sub)
+    .digest('hex');
+}
+
+interface ExpiringEntry {
+  expiresAt: number;
+  value: number;
+}
+
 /**
- * A bounded set of keys that each expire at a time of their own. It holds the
- * logout token ids already accepted, and the provider sessions already logged
- * out. The key is a digest, so an input of any length costs the same.
+ * A bounded set of keys that each expire at a time of their own, and carry one
+ * number. It holds the logout token ids already accepted, the provider sessions
+ * and subjects already logged out (with the time of the logout), and the cutoff
+ * a logout token's retries share. The key is a digest, so an input of any
+ * length costs the same.
  *
  * An entry is only dropped once it has expired. When the set is full of live
- * entries, `add` says so and keeps them all: evicting a live id would let its
- * token be replayed, and evicting a live logout would let its login through.
+ * entries, `add` and `mark` say so and keep them all: evicting a live id would
+ * let its token be replayed, and evicting a live logout would let its login
+ * through.
  */
 export class ExpiringKeySet {
-  private readonly entries = new Map<string, number>();
+  private readonly entries = new Map<string, ExpiringEntry>();
 
   constructor(private readonly maxEntries = LOGOUT_TOKEN_REPLAY_MAX_ENTRIES) {}
 
@@ -70,12 +94,17 @@ export class ExpiringKeySet {
   }
 
   has(key: string, nowMs: number): boolean {
-    const expiresAt = this.entries.get(key);
-    return expiresAt !== undefined && expiresAt > nowMs;
+    return this.get(key, nowMs) !== undefined;
+  }
+
+  /** The number kept with a live key. */
+  get(key: string, nowMs: number): number | undefined {
+    const entry = this.entries.get(key);
+    return entry !== undefined && entry.expiresAt > nowMs ? entry.value : undefined;
   }
 
   /** Remember a key until `expiresAtMs`. Expired entries make room first. */
-  add(key: string, nowMs: number, expiresAtMs: number): 'added' | 'present' | 'full' {
+  add(key: string, nowMs: number, expiresAtMs: number, value = 0): 'added' | 'present' | 'full' {
     if (this.has(key, nowMs)) {
       return 'present';
     }
@@ -85,8 +114,22 @@ export class ExpiringKeySet {
         return 'full';
       }
     }
-    this.entries.set(key, expiresAtMs);
+    this.entries.set(key, { expiresAt: expiresAtMs, value });
     return 'added';
+  }
+
+  /**
+   * Remember a key as `add` does, but a key that is already live keeps the
+   * later of its two values and expiries: a second logout never loosens the first.
+   */
+  mark(key: string, nowMs: number, expiresAtMs: number, value = 0): 'added' | 'present' | 'full' {
+    const entry = this.entries.get(key);
+    if (entry !== undefined && entry.expiresAt > nowMs) {
+      entry.expiresAt = Math.max(entry.expiresAt, expiresAtMs);
+      entry.value = Math.max(entry.value, value);
+      return 'present';
+    }
+    return this.add(key, nowMs, expiresAtMs, value);
   }
 
   /** Let a key be added again, for a token whose revocation failed and will be retried. */
@@ -96,13 +139,13 @@ export class ExpiringKeySet {
 
   /** Seconds until the soonest entry expires, at least one: what a refused caller should wait. */
   retryAfterSeconds(nowMs: number): number {
-    const soonest = Math.min(...this.entries.values());
+    const soonest = Math.min(...[...this.entries.values()].map((entry) => entry.expiresAt));
     return Math.max(1, Math.ceil((soonest - nowMs) / 1000));
   }
 
   private prune(nowMs: number): void {
-    for (const [key, expiresAt] of this.entries) {
-      if (expiresAt <= nowMs) {
+    for (const [key, entry] of this.entries) {
+      if (entry.expiresAt <= nowMs) {
         this.entries.delete(key);
       }
     }
@@ -136,6 +179,8 @@ export interface VerifiedLogoutToken {
   iat: number;
   /** Pass to {@link ExpiringKeySet.forget} to let the token be retried. */
   replayKey: string;
+  /** When nothing could accept the token any more, in milliseconds: how long to keep what a retry needs. */
+  expiresAtMs: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -246,6 +291,7 @@ export async function verifyLogoutToken(
     ...(sub === undefined ? {} : { sub }),
     iat,
     replayKey,
+    expiresAtMs: lastAcceptableMs,
   };
 }
 

@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ClientSecretPost, Configuration } from 'openid-client';
+import { hashIdpValue } from './backchannel-logout.js';
 import { OIDC_DEFAULT_ROLE_VALUES } from './role-mapping.js';
 
 const { mockRateLimit, mockUndiciFetch, mockEnforceSessionLimit } = vi.hoisted(() => ({
@@ -306,7 +307,6 @@ describe('configuration', () => {
     expect(mockRateLimit).toHaveBeenNthCalledWith(1, {
       windowMs: 15 * 60 * 1000,
       max: 50,
-      skip: expect.any(Function),
       standardHeaders: true,
       legacyHeaders: false,
       validate: { xForwardedForHeader: false },
@@ -319,30 +319,24 @@ describe('configuration', () => {
       legacyHeaders: false,
       validate: { xForwardedForHeader: false },
     });
-    expect(app.use).toHaveBeenCalledWith('/auth/oidc/main', 'rate-limit-middleware');
-    expect(app.get.mock.calls.map(([route]: [string]) => route)).toEqual([
-      '/auth/oidc/main/redirect',
-      '/auth/oidc/main/cb',
+    // The limiter is on the routes, not on a path prefix.
+    expect(app.use).not.toHaveBeenCalled();
+    expect(
+      app.get.mock.calls.map(([route, middleware]: [string, unknown]) => [route, middleware]),
+    ).toEqual([
+      ['/auth/oidc/main/redirect', 'rate-limit-middleware'],
+      ['/auth/oidc/main/cb', 'rate-limit-middleware'],
     ]);
     expect(app.post.mock.calls.map(([route]: [string]) => route)).toEqual([
       '/auth/oidc/:provider/backchannel-logout',
     ]);
 
-    const { skip } = mockRateLimit.mock.calls[0][0] as {
-      skip: (req: { method: string; path: string }) => boolean;
-    };
-    expect(skip({ method: 'POST', path: '/backchannel-logout' })).toBe(true);
-    expect(skip({ method: 'POST', path: '/backchannel-logout/' })).toBe(true);
-    expect(skip({ method: 'GET', path: '/backchannel-logout' })).toBe(false);
-    expect(skip({ method: 'POST', path: '/redirect' })).toBe(false);
-    expect(skip({ method: 'GET', path: '/cb' })).toBe(false);
-
     oidc.redirect = vi.fn();
     oidc.callback = vi.fn();
     const req = {};
     const res = {};
-    app.get.mock.calls[0][1](req, res);
-    app.get.mock.calls[1][1](req, res);
+    app.get.mock.calls[0][2](req, res);
+    app.get.mock.calls[1][2](req, res);
     expect(oidc.redirect).toHaveBeenCalledWith(req, res);
     expect(oidc.callback).toHaveBeenCalledWith(req, res);
   });
@@ -765,8 +759,8 @@ describe('callback flow', () => {
       username: 'user@example.com',
       providerId: oidc.getId(),
       idpSub: 'subject-1',
-      idpIss: 'https://idp.example.com',
-      idpClientId: 'client-id-value',
+      idpIssHash: hashIdpValue('https://idp.example.com'),
+      idpClientIdHash: hashIdpValue('client-id-value'),
       issuedAt: expect.any(Number),
     });
   });

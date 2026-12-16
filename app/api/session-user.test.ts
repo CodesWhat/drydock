@@ -224,13 +224,13 @@ describe('serializeSessionUser', () => {
         providerId: 'oidc.partner',
         idpSid: 'sid-1',
         idpSub: 'sub-1',
-        idpIss: 'https://idp.example.com',
-        idpClientId: 'dd-client',
+        idpIssHash: 'a'.repeat(64),
+        idpClientIdHash: 'b'.repeat(64),
         issuedAt: 1_700_000_000_000,
       },
     };
     expect(serializeSessionUser(user)).toBe(
-      '{"v":2,"kind":"oidc","username":"alice","providerId":"oidc.partner","idpSid":"sid-1","idpSub":"sub-1","idpIss":"https://idp.example.com","idpClientId":"dd-client","issuedAt":1700000000000}',
+      `{"v":2,"kind":"oidc","username":"alice","providerId":"oidc.partner","idpSid":"sid-1","idpSub":"sub-1","idpIssHash":"${'a'.repeat(64)}","idpClientIdHash":"${'b'.repeat(64)}","issuedAt":1700000000000}`,
     );
     expect(deserializeSessionUser(serializeSessionUser(user))).toEqual(user);
   });
@@ -239,13 +239,13 @@ describe('serializeSessionUser', () => {
     const user = deserializeSessionUser('{"v":2,"kind":"oidc","username":"alice"}');
     expect(Object.hasOwn(user.identity as object, 'idpSid')).toBe(false);
     expect(Object.hasOwn(user.identity as object, 'idpSub')).toBe(false);
-    expect(Object.hasOwn(user.identity as object, 'idpIss')).toBe(false);
-    expect(Object.hasOwn(user.identity as object, 'idpClientId')).toBe(false);
+    expect(Object.hasOwn(user.identity as object, 'idpIssHash')).toBe(false);
+    expect(Object.hasOwn(user.identity as object, 'idpClientIdHash')).toBe(false);
     expect(Object.hasOwn(user.identity as object, 'issuedAt')).toBe(false);
   });
 
   test('rejects an empty provider session id, subject, issuer or client', () => {
-    for (const field of ['idpSid', 'idpSub', 'idpIss', 'idpClientId']) {
+    for (const field of ['idpSid', 'idpSub', 'idpIssHash', 'idpClientIdHash']) {
       expect(() =>
         deserializeSessionUser(`{"v":2,"kind":"oidc","username":"alice","${field}":""}`),
       ).toThrow();

@@ -51,9 +51,13 @@ export type SessionIdentity =
        */
       readonly idpSid?: string;
       readonly idpSub?: string;
-      /** The issuer and client id the login was verified against; a logout matches on both. */
-      readonly idpIss?: string;
-      readonly idpClientId?: string;
+      /**
+       * SHA-256 digests of the issuer and client id the login was verified
+       * against; a logout matches on both. A digest, so a value of any length
+       * fits a session row.
+       */
+      readonly idpIssHash?: string;
+      readonly idpClientIdHash?: string;
       /** When the login completed, in milliseconds. A logout never ends a session newer than itself. */
       readonly issuedAt?: number;
     }
@@ -84,8 +88,8 @@ interface OidcPrincipal extends HumanPrincipalBase {
   /** The provider's `sid` and `sub` for a browser login, kept on the session for back-channel logout. */
   readonly idpSid?: string;
   readonly idpSub?: string;
-  readonly idpIss?: string;
-  readonly idpClientId?: string;
+  readonly idpIssHash?: string;
+  readonly idpClientIdHash?: string;
   readonly issuedAt?: number;
 }
 
