@@ -97,6 +97,13 @@ vi.mock('./runtime.js', () => ({
   getTrivyDatabaseStatus: (...args: unknown[]) => mockGetTrivyDatabaseStatus(...args),
 }));
 
+// The reaper is covered by its own spec. Left real, it resolves the scanner to a worker on a
+// host without a trivy binary (the CI runner) and logs a Docker error, which tripped the
+// "no warning" assertions only there.
+vi.mock('./scan-input-reaper.js', () => ({
+  reapStaleScanInputs: vi.fn(async () => undefined),
+}));
+
 vi.mock('../event/index.js', () => ({
   emitSecurityAlert: (...args: unknown[]) => mockEmitSecurityAlert(...args),
   emitSecurityScanCycleComplete: (...args: unknown[]) => mockEmitSecurityScanCycleComplete(...args),
