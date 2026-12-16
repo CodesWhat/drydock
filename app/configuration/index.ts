@@ -930,6 +930,41 @@ export function getStoreConfiguration() {
 
 const SERVER_BASE_PATH_PATTERN = /^\/[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*$/;
 
+// http(s)://host[:port], optional leading "*." wildcard label, or a bracketed IPv6 literal.
+// No path, query or fragment.
+const SERVER_FRAME_ANCESTOR_ORIGIN_PATTERN =
+  /^https?:\/\/(?:(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:.]+\])(?::\d{1,5})?$/i;
+
+/**
+ * Parse DD_SERVER_FRAMEANCESTORS: a comma-separated allowlist of origins.
+ * Returns the normalized (lowercased) origins, or an Error message naming the
+ * first bad entry. An empty value means "not set".
+ */
+export function parseServerFrameAncestors(
+  value: string,
+): { origins: string[] } | { error: string } {
+  if (value.trim() === '') {
+    return { origins: [] };
+  }
+  const origins: string[] = [];
+  for (const rawEntry of value.split(',')) {
+    const entry = rawEntry.trim();
+    if (entry === '') {
+      return { error: 'contains an empty entry' };
+    }
+    if (!SERVER_FRAME_ANCESTOR_ORIGIN_PATTERN.test(entry)) {
+      return {
+        error: `entry "${entry}" is not a valid origin (expected http(s)://host[:port] with no path, query or fragment)`,
+      };
+    }
+    const normalized = entry.toLowerCase();
+    if (!origins.includes(normalized)) {
+      origins.push(normalized);
+    }
+  }
+  return { origins };
+}
+
 /**
  * Normalize DD_SERVER_BASEPATH: '' and '/' mean "served at the root", anything
  * else gets one leading slash and no trailing slash. Returns undefined when the
@@ -1022,6 +1057,20 @@ export function getServerConfiguration() {
           .default('lax'),
       })
       .default({}),
+    frameancestors: joi
+      .string()
+      .allow('')
+      .custom((value: string, helpers) => {
+        const parsed = parseServerFrameAncestors(value);
+        if ('error' in parsed) {
+          return helpers.error('any.invalid', { message: parsed.error });
+        }
+        return parsed.origins;
+      }, 'frame ancestors parsing')
+      .messages({
+        'any.invalid': 'DD_SERVER_FRAMEANCESTORS {{#message}}',
+      })
+      .default([]),
     trustproxy: joi
       .alternatives()
       .try(joi.boolean(), joi.number().integer().min(0), joi.string())
