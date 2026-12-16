@@ -15,6 +15,7 @@ import type { NotificationOutboxEntry } from './model/notification-outbox.js';
 import { startOutboxWorker } from './notifications/outbox-worker.js';
 import * as prometheus from './prometheus/index.js';
 import * as registry from './registry/index.js';
+import { initKevFeed } from './security/kev-feed.js';
 import { warmTrivyDatabase } from './security/scan.js';
 import { reapStaleScanInputs } from './security/scan-input-reaper.js';
 import * as securityScheduler from './security/scheduler.js';
@@ -120,6 +121,10 @@ if (commandExitCode !== null) {
 
     // Init scheduled security scanning
     securityScheduler.init();
+
+    // Start the opt-in CISA KEV feed (DD_SECURITY_KEV_ENABLED); a no-op, with no request, when
+    // off. Not awaited: startup must not wait on the feed's network fetch.
+    void initKevFeed();
 
     // Remove scan-input volumes an earlier crash left behind (never throws).
     void reapStaleScanInputs();

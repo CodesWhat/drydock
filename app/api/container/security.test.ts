@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as configuration from '../../configuration/index.js';
+import { setKevCatalog } from '../../security/kev-catalog.js';
 import { SharedLocalImage } from '../../security/scan.js';
 import {
   _resetContainerScanStateForTesting,
@@ -296,6 +297,35 @@ describe('api/container/security', () => {
 
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.json).toHaveBeenCalledWith(scan);
+    });
+
+    test('flags the findings in the CISA KEV catalog and reports kevCount', () => {
+      const scan = createScanResult({
+        status: 'blocked',
+        blockingCount: 1,
+        vulnerabilities: [
+          { id: 'CVE-2021-44228', severity: 'HIGH' },
+          { id: 'CVE-2026-0002', severity: 'LOW' },
+        ],
+      });
+      const harness = createHarness({
+        container: createContainer({ security: { scan } }),
+      });
+      setKevCatalog(['CVE-2021-44228']);
+
+      try {
+        const res = callGetContainerVulnerabilities(harness.handlers);
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        const body = JSON.parse(JSON.stringify(res.json.mock.calls[0][0]));
+        expect(body.kevCount).toBe(1);
+        expect(body.vulnerabilities).toEqual([
+          { id: 'CVE-2021-44228', severity: 'HIGH', kev: true },
+          { id: 'CVE-2026-0002', severity: 'LOW' },
+        ]);
+      } finally {
+        setKevCatalog(undefined);
+      }
     });
   });
 

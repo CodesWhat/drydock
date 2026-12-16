@@ -37,6 +37,7 @@ import { uuidv7 } from '../../util/uuid.js';
 import { API_ERROR_CODES } from '../error-codes.js';
 import { sendErrorResponse } from '../error-response.js';
 import { enforceApiKeyScope } from '../route-scopes.js';
+import { projectScanWithKev } from './container-projection.js';
 import { getPathParamValue } from './request-helpers.js';
 import {
   getUnpinnedScanSkipReason,
@@ -345,7 +346,7 @@ function handleGetContainerVulnerabilities(
     res.status(200).json(getEmptyVulnerabilityResponse());
     return;
   }
-  res.status(200).json(container.security.scan);
+  res.status(200).json(projectScanWithKev(container.security.scan));
 }
 
 async function handleGetContainerSbom(

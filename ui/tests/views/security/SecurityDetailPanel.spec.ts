@@ -163,6 +163,26 @@ describe('SecurityDetailPanel', () => {
     expect(wrapper.find('a[href="javascript:alert(1)"]').exists()).toBe(false);
   });
 
+  it('shows a KEV badge on flagged findings only, and the KEV count in the header', () => {
+    const wrapper = factory({
+      selectedImage: { ...selectedImage, kev: 1 },
+      selectedImageVulnsWithSafeUrl: [{ ...vulnerabilities[0], kev: true }, vulnerabilities[1]],
+    });
+
+    const badges = wrapper.findAll('[data-test="security-vuln-kev-badge"]');
+    expect(badges).toHaveLength(1);
+    expect(badges[0].text()).toBe('KEV');
+    expect(badges[0].element.closest('div.px-4')?.textContent).toContain('CVE-2026-1111');
+    expect(wrapper.get('[data-test="security-detail-kev-count"]').text()).toBe('1 KEV');
+  });
+
+  it('shows no KEV badge or count when nothing is flagged', () => {
+    const wrapper = factory();
+
+    expect(wrapper.find('[data-test="security-vuln-kev-badge"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="security-detail-kev-count"]').exists()).toBe(false);
+  });
+
   it('emits SBOM and vulnerability export actions from the detail controls', async () => {
     const wrapper = factory();
     const buttons = wrapper.findAll('button');

@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test } from 'vitest';
+import { setKevCatalog } from '../../security/kev-catalog.js';
 import { buildSecurityVulnerabilityOverviewResponse } from './security-overview.js';
 
 function createContainer(overrides: Record<string, unknown> = {}) {
@@ -496,6 +497,69 @@ describe('api/container/security-overview', () => {
         firstGroup(scanned({ image: { id: 'sha256:local', registry, name: '' } })).imageName,
       ).toBe('sha256:local');
       expect(firstGroup(scanned({ image: undefined })).imageName).toBe('unknown');
+    });
+  });
+
+  describe('CISA KEV flags', () => {
+    const containerWithFindings = () =>
+      createContainer({
+        id: 'c1',
+        name: 'nginx',
+        displayName: 'nginx',
+        security: {
+          scan: {
+            scannedAt: '2026-02-01T10:00:00.000Z',
+            vulnerabilities: [
+              { id: 'CVE-2021-44228', severity: 'MEDIUM', packageName: 'log4j' },
+              { id: 'CVE-2026-0002', severity: 'HIGH', packageName: 'zlib' },
+              { id: 'CVE-2021-44228', severity: 'MEDIUM', packageName: 'log4j-core' },
+            ],
+          },
+        },
+      });
+
+    afterEach(() => {
+      setKevCatalog(undefined);
+    });
+
+    test('adds nothing to the response while the catalog is not loaded', () => {
+      const response = buildSecurityVulnerabilityOverviewResponse([containerWithFindings()], {});
+
+      expect(response.images[0]).not.toHaveProperty('kevCount');
+      expect(response.images[0].vulnerabilities.every((vuln) => !('kev' in vuln))).toBe(true);
+    });
+
+    test('flags the findings in the catalog and counts them per container', () => {
+      setKevCatalog(['CVE-2021-44228']);
+
+      const response = buildSecurityVulnerabilityOverviewResponse([containerWithFindings()], {});
+
+      expect(response.images[0].kevCount).toBe(2);
+      expect(response.images[0].vulnerabilities.map((vuln) => vuln.kev)).toEqual([
+        true,
+        undefined,
+        true,
+      ]);
+    });
+
+    test('reports kevCount 0 once the catalog is loaded and nothing matches', () => {
+      setKevCatalog(['CVE-2020-0001']);
+
+      const response = buildSecurityVulnerabilityOverviewResponse([containerWithFindings()], {});
+
+      expect(response.images[0].kevCount).toBe(0);
+    });
+
+    test('a page of the findings still carries the count of the whole container', () => {
+      setKevCatalog(['CVE-2021-44228']);
+
+      const response = buildSecurityVulnerabilityOverviewResponse([containerWithFindings()], {
+        limit: '1',
+        offset: '1',
+      });
+
+      expect(response.images[0].vulnerabilities).toHaveLength(1);
+      expect(response.images[0].kevCount).toBe(2);
     });
   });
 });

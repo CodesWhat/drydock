@@ -7,6 +7,7 @@ import * as autohealExecutor from '../autoheal/executor.js';
 import logger from '../log/index.js';
 import * as maturityScheduler from '../maturity/scheduler.js';
 import { isAgentEnforcedWatcher, setAgentEnforcementResolver } from '../model/label-owned.js';
+import { shutdownKevFeed } from '../security/kev-feed.js';
 import * as securityScheduler from '../security/scheduler.js';
 import * as storeContainer from '../store/container.js';
 import * as store from '../store/index.js';
@@ -1232,6 +1233,7 @@ export async function deregisterObservationOnly() {
 async function shutdown() {
   try {
     securityScheduler.shutdown();
+    shutdownKevFeed();
     maturityScheduler.shutdown();
     autohealExecutor.shutdown();
     await deregisterAll();

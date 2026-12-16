@@ -79,6 +79,8 @@ export interface SecurityFastLane {
   fixedCount: number;
   fixedCritical: number;
   fixedHigh: number;
+  /** CISA KEV findings of other severities the candidate fixes, counted in `fixedCount`. */
+  fixedKev?: number;
 }
 
 export interface UpdateEligibilitySecurityFastLane extends SecurityFastLane {

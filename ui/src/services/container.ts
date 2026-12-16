@@ -75,6 +75,8 @@ interface AggregatedSecurityVulnerability {
   target: string;
   primaryUrl: string;
   publishedDate: string;
+  /** Present and true only when the CVE is in the CISA KEV catalog. */
+  kev?: boolean;
 }
 
 interface AggregatedSecurityImage {

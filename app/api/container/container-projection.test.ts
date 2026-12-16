@@ -1,6 +1,8 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test } from 'vitest';
+import { setKevCatalog } from '../../security/kev-catalog.js';
 import {
   createProjectionView,
+  projectScanWithKev,
   stripContainerDetailOnlySecurityFields,
 } from './container-projection.js';
 
@@ -195,5 +197,94 @@ describe('stripContainerDetailOnlySecurityFields', () => {
     expect(projected.security.scan.vulnerabilities).toHaveLength(2);
     expect(projected.security.updateScan.vulnerabilities).toHaveLength(2);
     expect(projected.security.sbom).toBeUndefined();
+  });
+});
+
+describe('CISA KEV flags on a projected scan', () => {
+  afterEach(() => {
+    setKevCatalog(undefined);
+  });
+
+  const container = () =>
+    ({
+      id: 'c1',
+      security: {
+        scan: createScan('acme/web:1.0.0', 3),
+        updateScan: createScan('acme/web:1.1.0', 1),
+      },
+    }) as never;
+
+  test('adds nothing while the catalog is not loaded', () => {
+    const scan = JSON.parse(JSON.stringify(stripContainerDetailOnlySecurityFields(container())))
+      .security.scan;
+
+    expect(scan).not.toHaveProperty('kevCount');
+    expect(scan.vulnerabilities).toEqual([]);
+    expect(
+      projectScanWithKev(createScan('acme/web:1.0.0')).vulnerabilities.every(
+        (vuln) => !('kev' in vuln),
+      ),
+    ).toBe(true);
+  });
+
+  test('the list view gets kevCount on both scans, counted before the findings are stripped', () => {
+    setKevCatalog(['CVE-2026-0', 'CVE-2026-2']);
+
+    const { security } = JSON.parse(
+      JSON.stringify(stripContainerDetailOnlySecurityFields(container())),
+    );
+
+    expect(security.scan.kevCount).toBe(2);
+    expect(security.scan.vulnerabilities).toEqual([]);
+    expect(security.updateScan.kevCount).toBe(1);
+  });
+
+  test('with the findings kept, the ones in the catalog carry kev: true', () => {
+    setKevCatalog(['CVE-2026-1']);
+
+    const { security } = JSON.parse(
+      JSON.stringify(stripContainerDetailOnlySecurityFields(container(), false)),
+    );
+
+    expect(security.scan.kevCount).toBe(1);
+    expect(security.scan.vulnerabilities.map((vuln: { kev?: boolean }) => vuln.kev)).toEqual([
+      undefined,
+      true,
+      undefined,
+    ]);
+  });
+
+  test('does not change the stored scan', () => {
+    setKevCatalog(['CVE-2026-1']);
+    const source = createScan('acme/web:1.0.0', 3);
+
+    JSON.stringify(projectScanWithKev(source));
+
+    expect(source).not.toHaveProperty('kevCount');
+    expect(source.vulnerabilities[1]).not.toHaveProperty('kev');
+  });
+
+  test('a refreshed catalog changes the same container without a rescan', () => {
+    const source = container();
+    setKevCatalog(['CVE-2026-0']);
+    const first = JSON.parse(JSON.stringify(stripContainerDetailOnlySecurityFields(source)));
+
+    setKevCatalog(['CVE-2026-0', 'CVE-2026-1', 'CVE-2026-2']);
+    const second = JSON.parse(JSON.stringify(stripContainerDetailOnlySecurityFields(source)));
+
+    expect(first.security.scan.kevCount).toBe(1);
+    expect(second.security.scan.kevCount).toBe(3);
+  });
+
+  test('projectScanWithKev flags the findings of one scan', () => {
+    setKevCatalog(['CVE-2026-1']);
+
+    const scan = JSON.parse(JSON.stringify(projectScanWithKev(createScan('acme/web:1.0.0', 2))));
+
+    expect(scan.kevCount).toBe(1);
+    expect(scan.vulnerabilities).toEqual([
+      { id: 'CVE-2026-0', severity: 'CRITICAL' },
+      { id: 'CVE-2026-1', severity: 'CRITICAL', kev: true },
+    ]);
   });
 });

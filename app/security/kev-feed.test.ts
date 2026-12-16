@@ -1,0 +1,316 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { isKevCatalogActive, isKevListed, KEV_MAX_FEED_BYTES } from './kev-catalog.js';
+import { initKevFeed, refreshKevFeed, shutdownKevFeed } from './kev-feed.js';
+
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  getSecurityKevConfiguration: vi.fn(),
+  storeConfiguration: { path: '' },
+  logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock('axios', () => ({ default: { get: mocks.get } }));
+vi.mock('../configuration/index.js', () => ({
+  getSecurityKevConfiguration: mocks.getSecurityKevConfiguration,
+}));
+vi.mock('../store/index.js', () => ({
+  getConfiguration: () => mocks.storeConfiguration,
+}));
+vi.mock('../registries/proxy.js', () => ({
+  withOutboundProxyFor: (_url: string, options: Record<string, unknown>) => ({
+    ...options,
+    proxied: true,
+  }),
+}));
+vi.mock('../log/index.js', () => ({ default: { child: () => mocks.logger } }));
+
+const URL_A = 'https://kev.example/feed.json';
+const feed = (...ids: string[]) =>
+  JSON.stringify({ vulnerabilities: ids.map((cveID) => ({ cveID })) });
+
+let storeDir: string;
+
+function cachePath() {
+  return path.join(storeDir, 'kev', 'known-exploited-vulnerabilities.json');
+}
+
+function configure(overrides: Partial<{ enabled: boolean; url: string; refreshMs: number }> = {}) {
+  mocks.getSecurityKevConfiguration.mockReturnValue({
+    enabled: true,
+    url: URL_A,
+    refreshMs: 24 * 60 * 60 * 1000,
+    ...overrides,
+  });
+}
+
+function writeCacheFile(document: unknown) {
+  fs.mkdirSync(path.dirname(cachePath()), { recursive: true });
+  fs.writeFileSync(cachePath(), typeof document === 'string' ? document : JSON.stringify(document));
+}
+
+beforeEach(() => {
+  storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-kev-'));
+  mocks.storeConfiguration.path = storeDir;
+  mocks.get.mockReset();
+  mocks.getSecurityKevConfiguration.mockReset();
+  Object.values(mocks.logger).forEach((fn) => {
+    fn.mockReset();
+  });
+  configure();
+});
+
+afterEach(() => {
+  shutdownKevFeed();
+  fs.rmSync(storeDir, { recursive: true, force: true });
+});
+
+describe('the feed is off by default', () => {
+  test('makes no request, reads no cache and flags nothing', async () => {
+    configure({ enabled: false });
+    writeCacheFile({ url: URL_A, fetchedAt: 'x', ids: ['CVE-2021-44228'] });
+
+    await initKevFeed();
+    await refreshKevFeed();
+
+    expect(mocks.get).not.toHaveBeenCalled();
+    expect(isKevCatalogActive()).toBe(false);
+  });
+
+  test('an invalid configuration logs an error, disables the feed and fetches nothing', async () => {
+    mocks.getSecurityKevConfiguration.mockImplementation(() => {
+      throw new Error('"DD_SECURITY_KEV_REFRESH" contains an invalid value');
+    });
+
+    await initKevFeed();
+
+    expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining('invalid value'));
+    expect(mocks.get).not.toHaveBeenCalled();
+    expect(isKevCatalogActive()).toBe(false);
+  });
+});
+
+describe('fetching', () => {
+  test('fetches on start, sets the catalog and writes the cache', async () => {
+    mocks.get.mockResolvedValue({ data: feed('CVE-2021-44228', 'CVE-2022-0001') });
+
+    await initKevFeed();
+
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+    expect(isKevListed('CVE-2021-44228')).toBe(true);
+    expect(isKevListed('CVE-2022-0001')).toBe(true);
+    const cached = JSON.parse(fs.readFileSync(cachePath(), 'utf8'));
+    expect(cached).toMatchObject({ url: URL_A });
+    expect([...cached.ids].sort()).toEqual(['CVE-2021-44228', 'CVE-2022-0001']);
+  });
+
+  test('requests the configured mirror URL as text with a timeout and the size cap', async () => {
+    configure({ url: 'http://mirror.internal:8080/kev.json' });
+    mocks.get.mockResolvedValue({ data: feed('CVE-2021-44228') });
+
+    await initKevFeed();
+
+    const [url, options] = mocks.get.mock.calls[0];
+    expect(url).toBe('http://mirror.internal:8080/kev.json');
+    expect(options).toMatchObject({
+      proxied: true,
+      responseType: 'text',
+      timeout: 30_000,
+      maxContentLength: KEV_MAX_FEED_BYTES,
+      maxBodyLength: KEV_MAX_FEED_BYTES,
+    });
+    expect(options.transformResponse('raw')).toBe('raw');
+  });
+
+  test('joins a refresh that is already running instead of fetching twice', async () => {
+    mocks.get.mockResolvedValue({ data: feed('CVE-2021-44228') });
+    await initKevFeed();
+
+    await Promise.all([refreshKevFeed(), refreshKevFeed()]);
+
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+  });
+
+  test('fetches again on every refresh interval until shut down', async () => {
+    configure({ refreshMs: 25 });
+    mocks.get.mockResolvedValue({ data: feed('CVE-2021-44228') });
+
+    await initKevFeed();
+
+    await vi.waitFor(() => expect(mocks.get.mock.calls.length).toBeGreaterThanOrEqual(3));
+    shutdownKevFeed();
+    const calls = mocks.get.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(mocks.get).toHaveBeenCalledTimes(calls);
+  });
+
+  test('a response that is not text is a failed refresh', async () => {
+    mocks.get.mockResolvedValue({ data: { vulnerabilities: [] } });
+
+    await initKevFeed();
+
+    expect(isKevCatalogActive()).toBe(false);
+    expect(await refreshKevFeed()).toBe(false);
+  });
+
+  test('a payload that fails validation keeps the last good catalog', async () => {
+    mocks.get.mockResolvedValueOnce({ data: feed('CVE-2021-44228') });
+    mocks.get.mockResolvedValueOnce({ data: '<html>maintenance</html>' });
+    mocks.get.mockResolvedValueOnce({ data: '{"vulnerabilities":[{"cveID":"bogus"}]}' });
+
+    await initKevFeed();
+    expect(await refreshKevFeed()).toBe(false);
+    expect(await refreshKevFeed()).toBe(false);
+
+    expect(isKevListed('CVE-2021-44228')).toBe(true);
+    expect(JSON.parse(fs.readFileSync(cachePath(), 'utf8')).ids).toEqual(['CVE-2021-44228']);
+  });
+
+  test('a later good feed replaces the catalog', async () => {
+    mocks.get.mockResolvedValueOnce({ data: feed('CVE-2021-44228') });
+    mocks.get.mockResolvedValueOnce({ data: feed('CVE-2022-0001') });
+
+    await initKevFeed();
+    expect(await refreshKevFeed()).toBe(true);
+
+    expect(isKevListed('CVE-2021-44228')).toBe(false);
+    expect(isKevListed('CVE-2022-0001')).toBe(true);
+  });
+});
+
+describe('outages', () => {
+  test('reuses the cached copy when the start fetch fails', async () => {
+    writeCacheFile({ url: URL_A, fetchedAt: '2026-12-01T00:00:00.000Z', ids: ['CVE-2021-44228'] });
+    mocks.get.mockRejectedValue(new Error('getaddrinfo ENOTFOUND www.cisa.gov'));
+
+    await initKevFeed();
+
+    expect(isKevListed('CVE-2021-44228')).toBe(true);
+    expect(mocks.logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('keeping the last good copy'),
+    );
+  });
+
+  test('with no cache and no network there are no flags, and nothing throws', async () => {
+    mocks.get.mockRejectedValue(new Error('timeout of 30000ms exceeded'));
+
+    await expect(initKevFeed()).resolves.toBeUndefined();
+
+    expect(isKevCatalogActive()).toBe(false);
+    expect(isKevListed('CVE-2021-44228')).toBe(false);
+    expect(mocks.logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('no cached copy, KEV flags are unavailable'),
+    );
+  });
+
+  test('logs the failure once at warn, not on every cycle', async () => {
+    mocks.get.mockRejectedValue(new Error('connect ECONNREFUSED'));
+
+    await initKevFeed();
+    await refreshKevFeed();
+    await refreshKevFeed();
+    await refreshKevFeed();
+
+    expect(mocks.get).toHaveBeenCalledTimes(4);
+    expect(mocks.logger.warn).toHaveBeenCalledTimes(1);
+    expect(mocks.logger.debug).toHaveBeenCalledWith(expect.stringContaining('ECONNREFUSED'));
+  });
+
+  test('warns again for a new outage after the feed recovered', async () => {
+    mocks.get.mockRejectedValueOnce(new Error('down'));
+    mocks.get.mockResolvedValueOnce({ data: feed('CVE-2021-44228') });
+    mocks.get.mockRejectedValueOnce(new Error('down again'));
+
+    await initKevFeed();
+    expect(await refreshKevFeed()).toBe(true);
+    expect(mocks.logger.info).toHaveBeenCalledWith('KEV feed refresh succeeded again');
+    expect(await refreshKevFeed()).toBe(false);
+
+    expect(mocks.logger.warn).toHaveBeenCalledTimes(2);
+  });
+
+  test('ignores a cache written for another feed URL', async () => {
+    writeCacheFile({
+      url: 'https://other.example/kev.json',
+      fetchedAt: 'x',
+      ids: ['CVE-2021-44228'],
+    });
+    mocks.get.mockRejectedValue(new Error('down'));
+
+    await initKevFeed();
+
+    expect(isKevCatalogActive()).toBe(false);
+  });
+
+  test.each([
+    ['unparseable', '{not json'],
+    ['without ids', { url: URL_A }],
+    ['with only invalid ids', { url: URL_A, ids: ['nope', 7] }],
+  ])('ignores a cache that is %s', async (_name, document) => {
+    writeCacheFile(document);
+    mocks.get.mockRejectedValue(new Error('down'));
+
+    await initKevFeed();
+
+    expect(isKevCatalogActive()).toBe(false);
+  });
+
+  test('keeps only the valid ids of a cache', async () => {
+    writeCacheFile({ url: URL_A, ids: ['CVE-2021-44228', 'junk', 5] });
+    mocks.get.mockRejectedValue(new Error('down'));
+
+    await initKevFeed();
+
+    expect(isKevListed('CVE-2021-44228')).toBe(true);
+    expect(isKevListed('junk')).toBe(false);
+  });
+
+  test('ignores a cache over the size cap', async () => {
+    writeCacheFile(' '.repeat(KEV_MAX_FEED_BYTES + 1));
+    mocks.get.mockRejectedValue(new Error('down'));
+
+    await initKevFeed();
+
+    expect(isKevCatalogActive()).toBe(false);
+  });
+
+  test('a cache that cannot be written does not fail the refresh', async () => {
+    mocks.storeConfiguration.path = path.join(storeDir, 'missing', '\0bad');
+    mocks.get.mockResolvedValue({ data: feed('CVE-2021-44228') });
+
+    await initKevFeed();
+
+    expect(isKevListed('CVE-2021-44228')).toBe(true);
+  });
+});
+
+describe('shutdown', () => {
+  test('drops the catalog and stops refreshing', async () => {
+    mocks.get.mockResolvedValue({ data: feed('CVE-2021-44228') });
+    await initKevFeed();
+
+    shutdownKevFeed();
+
+    expect(isKevCatalogActive()).toBe(false);
+    expect(await refreshKevFeed()).toBe(false);
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+  });
+
+  test('a fetch that finishes after shutdown does not bring the catalog back', async () => {
+    let finish: (value: { data: string }) => void = () => undefined;
+    mocks.get.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const starting = initKevFeed();
+    await vi.waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(1));
+
+    shutdownKevFeed();
+    finish({ data: feed('CVE-2021-44228') });
+    await starting;
+
+    expect(isKevCatalogActive()).toBe(false);
+  });
+});

@@ -1,5 +1,6 @@
 import type { Request } from 'express';
 import type { Container } from '../../model/container.js';
+import { isKevCatalogActive, isKevListed } from '../../security/kev-catalog.js';
 import { buildPaginationLinks, type PaginationLinks } from '../pagination-links.js';
 import { normalizeLimitOffsetPagination } from './request-helpers.js';
 
@@ -26,6 +27,8 @@ interface SecurityViewVulnerability {
   target: string;
   primaryUrl: string;
   publishedDate: string;
+  /** Set only when the CVE is in the CISA KEV catalog (DD_SECURITY_KEV_ENABLED). */
+  kev?: true;
 }
 
 interface SecurityImageVulnerabilityGroup {
@@ -39,6 +42,8 @@ interface SecurityImageVulnerabilityGroup {
   imageKey: string;
   containerIds: string[];
   updateSummary?: ContainerSecuritySummary;
+  /** How many of the container's findings are in the CISA KEV catalog; present once the catalog is loaded. */
+  kevCount?: number;
   vulnerabilities: SecurityViewVulnerability[];
 }
 
@@ -143,8 +148,9 @@ function normalizeUpdateSummary(summary: unknown): ContainerSecuritySummary {
 }
 
 function normalizeSecurityVulnerability(vulnerability: unknown): SecurityViewVulnerability {
+  const id = readVulnerabilityString(vulnerability, ['id'], 'unknown');
   return {
-    id: readVulnerabilityString(vulnerability, ['id'], 'unknown'),
+    id,
     severity: readVulnerabilityString(vulnerability, ['severity'], 'UNKNOWN'),
     package: readVulnerabilityString(vulnerability, ['packageName', 'package'], 'unknown'),
     version: readVulnerabilityString(vulnerability, ['installedVersion', 'version'], ''),
@@ -153,6 +159,7 @@ function normalizeSecurityVulnerability(vulnerability: unknown): SecurityViewVul
     target: readVulnerabilityString(vulnerability, ['target', 'Target'], ''),
     primaryUrl: readVulnerabilityString(vulnerability, ['primaryUrl', 'PrimaryURL'], ''),
     publishedDate: readVulnerabilityString(vulnerability, ['publishedDate'], ''),
+    ...(isKevListed(id) ? { kev: true as const } : {}),
   };
 }
 
@@ -283,6 +290,11 @@ function appendContainerScanData(
       vulnerability: normalizedVulnerability,
     });
   }
+  if (isKevCatalogActive()) {
+    existingGroup.kevCount = existingGroup.vulnerabilities.filter(
+      (vulnerability) => vulnerability.kev,
+    ).length;
+  }
 
   images.set(image, existingGroup);
   return {
@@ -337,6 +349,7 @@ function buildPaginatedImageGroups(
         containerIds: [...template.containerIds],
         vulnerabilities: [],
         ...(template.updateSummary ? { updateSummary: template.updateSummary } : {}),
+        ...(template.kevCount === undefined ? {} : { kevCount: template.kevCount }),
       };
       groupedImages.set(image, group);
     }

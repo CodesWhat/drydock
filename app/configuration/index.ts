@@ -1532,6 +1532,53 @@ export function isRelativeSecurityGateEnabled(): boolean {
   return value === true;
 }
 
+const SECURITY_KEV_DEFAULT_URL =
+  'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json';
+const SECURITY_KEV_DEFAULT_REFRESH_MS = 24 * 60 * 60 * 1000;
+/** The catalog changes a few times a week, so refreshing faster than this only loads the host. */
+const SECURITY_KEV_MIN_REFRESH_MS = 60 * 1000;
+
+/**
+ * The CISA KEV feed settings (`DD_SECURITY_KEV_*`). Opt-in: with `enabled` false nothing is
+ * fetched. `refresh` takes the same duration format as the auto-heal options (an integer with an
+ * optional s, m or h unit, bare numbers are seconds) from 1m to 24h. Read on its own, like
+ * isRelativeSecurityGateEnabled, so the feed does not validate the whole security configuration.
+ */
+export function getSecurityKevConfiguration(): {
+  enabled: boolean;
+  url: string;
+  refreshMs: number;
+} {
+  const kev = get('dd.security.kev', ddEnvVars);
+  const schema = joi.object({
+    enabled: joi.boolean().default(false),
+    url: joi
+      .string()
+      .trim()
+      .uri({ scheme: ['http', 'https'] })
+      .empty('')
+      .default(SECURITY_KEV_DEFAULT_URL)
+      .label('DD_SECURITY_KEV_URL'),
+    refresh: joi
+      .string()
+      .trim()
+      .empty('')
+      .custom((value: string, helpers) => {
+        const ms = parseAutohealDuration(value);
+        return ms === undefined || ms < SECURITY_KEV_MIN_REFRESH_MS
+          ? helpers.error('any.invalid')
+          : ms;
+      }, 'KEV refresh duration')
+      .default(SECURITY_KEV_DEFAULT_REFRESH_MS)
+      .label('DD_SECURITY_KEV_REFRESH'),
+  });
+  const { value, error } = schema.validate(kev, { stripUnknown: true });
+  if (error) {
+    throw error;
+  }
+  return { enabled: value.enabled, url: value.url, refreshMs: value.refresh };
+}
+
 /**
  * The severities DD_SECURITY_BLOCK_SEVERITY blocks on. Read on its own, like
  * isRelativeSecurityGateEnabled, so per-container callers skip the full validation.

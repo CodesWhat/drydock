@@ -335,6 +335,11 @@
       "new": "{count} 件新規",
       "both": "{fixed} 件修正、{new} 件新規"
     },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
+    },
     "deltaTooltips": {
       "fixedSingle": "更新により {count} 件の脆弱性が修正されます",
       "fixedMultiple": "更新により {count} 件の脆弱性が修正されます",

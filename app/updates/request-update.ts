@@ -509,7 +509,7 @@ function recordSecurityFastLaneAudit(
     semverDiff: container.updateKind?.semverDiff,
     triggerName: trigger.getId(),
     status: 'info',
-    details: `Security fast lane: fixes ${fastLane.fixedCritical} critical and ${fastLane.fixedHigh} high (${fastLane.fixedIds.join(', ')}${more > 0 ? `, +${more} more` : ''}); lifted ${bypassed.join(', ')}`,
+    details: `Security fast lane: fixes ${fastLane.fixedCritical} critical and ${fastLane.fixedHigh} high${fastLane.fixedKev ? ` and ${fastLane.fixedKev} other KEV` : ''} (${fastLane.fixedIds.join(', ')}${more > 0 ? `, +${more} more` : ''}); lifted ${bypassed.join(', ')}`,
   });
 }
 

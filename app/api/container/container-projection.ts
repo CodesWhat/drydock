@@ -1,4 +1,9 @@
 import type { Container } from '../../model/container.js';
+import {
+  annotateKevFindings,
+  countKevFindings,
+  isKevCatalogActive,
+} from '../../security/kev-catalog.js';
 
 /**
  * Wrap `target` in a lazy view whose `overrides` shadow the underlying values.
@@ -54,8 +59,34 @@ export function createProjectionView<T extends object>(
   });
 }
 
-function stripScanVulnerabilityArray<T extends object>(scan: T): T {
-  return createProjectionView(scan, [['vulnerabilities', []]]);
+/**
+ * A scan as the API shows it. With the KEV catalog loaded, `kevCount` says how many findings are
+ * in it and, when the findings are kept, each one in it carries `kev: true`. Both are worked out
+ * here, from the catalog as it is now, so a feed refresh changes them without a rescan. The
+ * count is taken before the findings are stripped. With no catalog the scan is untouched.
+ */
+function projectScan<T extends { vulnerabilities?: ReadonlyArray<{ id?: unknown }> }>(
+  scan: T,
+  stripVulnerabilities: boolean,
+): T {
+  const overrides: Array<readonly [string, unknown]> = [];
+  if (isKevCatalogActive()) {
+    overrides.push(['kevCount', countKevFindings(scan.vulnerabilities)]);
+    if (!stripVulnerabilities && Array.isArray(scan.vulnerabilities)) {
+      overrides.push(['vulnerabilities', annotateKevFindings([...scan.vulnerabilities])]);
+    }
+  }
+  if (stripVulnerabilities) {
+    overrides.push(['vulnerabilities', []]);
+  }
+  return overrides.length > 0 ? createProjectionView(scan, overrides) : scan;
+}
+
+/** The scan for GET /containers/:id/vulnerabilities, with the KEV flags. */
+export function projectScanWithKev<T extends { vulnerabilities?: ReadonlyArray<{ id?: unknown }> }>(
+  scan: T,
+): T {
+  return projectScan(scan, false);
 }
 
 // Fields in security that are detail-only (not used by the list view).
@@ -81,17 +112,12 @@ export function stripContainerDetailOnlySecurityFields<
     return container;
   }
 
-  const scanOverride = stripVulnerabilities
-    ? container.security.scan
-      ? stripScanVulnerabilityArray(container.security.scan)
-      : undefined
-    : container.security.scan;
-
-  const updateScanOverride = stripVulnerabilities
-    ? container.security.updateScan
-      ? stripScanVulnerabilityArray(container.security.updateScan)
-      : undefined
-    : container.security.updateScan;
+  const scanOverride = container.security.scan
+    ? projectScan(container.security.scan, stripVulnerabilities)
+    : undefined;
+  const updateScanOverride = container.security.updateScan
+    ? projectScan(container.security.updateScan, stripVulnerabilities)
+    : undefined;
 
   const projectedSecurity = createProjectionView(container.security, [
     ['scan', scanOverride],

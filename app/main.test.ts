@@ -77,6 +77,7 @@ async function loadEntryPoint({
   const agentManagerInit = vi.fn(async () => undefined);
   const apiInit = vi.fn(async () => undefined);
   const securitySchedulerInit = vi.fn();
+  const initKevFeed = vi.fn(async () => undefined);
   const maturitySchedulerInit = vi.fn();
   const cleanupSchedulerInit = vi.fn();
   const approvalReconcilerInit = vi.fn();
@@ -119,6 +120,7 @@ async function loadEntryPoint({
   vi.doMock('./agent/index.js', () => ({ init: agentManagerInit }));
   vi.doMock('./api/index.js', () => ({ init: apiInit }));
   vi.doMock('./security/scheduler.js', () => ({ init: securitySchedulerInit }));
+  vi.doMock('./security/kev-feed.js', () => ({ initKevFeed }));
   vi.doMock('./maturity/scheduler.js', () => ({ init: maturitySchedulerInit }));
   vi.doMock('./cleanup/scheduler.js', () => ({ init: cleanupSchedulerInit }));
   vi.doMock('./approvals/reconcile.js', () => ({ init: approvalReconcilerInit }));
@@ -157,6 +159,7 @@ async function loadEntryPoint({
     agentManagerInit,
     apiInit,
     securitySchedulerInit,
+    initKevFeed,
     maturitySchedulerInit,
     cleanupSchedulerInit,
     approvalReconcilerInit,
@@ -250,6 +253,7 @@ describe('entrypoint', () => {
     expect(harness.agentManagerInit).toHaveBeenCalledOnce();
     expect(harness.apiInit).toHaveBeenCalledOnce();
     expect(harness.securitySchedulerInit).toHaveBeenCalledOnce();
+    expect(harness.initKevFeed).toHaveBeenCalledOnce();
     expect(harness.maturitySchedulerInit).toHaveBeenCalledOnce();
     expect(harness.cleanupSchedulerInit).toHaveBeenCalledOnce();
     expect(harness.approvalReconcilerInit).toHaveBeenCalledOnce();
@@ -294,6 +298,7 @@ describe('entrypoint', () => {
     expect(harness.prometheusInit).not.toHaveBeenCalled();
     expect(harness.registryInit).toHaveBeenCalledWith({ agent: true });
     expect(harness.agentServerInit).toHaveBeenCalledOnce();
+    expect(harness.initKevFeed).not.toHaveBeenCalled();
     expect(harness.agentManagerInit).not.toHaveBeenCalled();
     expect(harness.apiInit).not.toHaveBeenCalled();
     expect(harness.approvalReconcilerInit).not.toHaveBeenCalled();

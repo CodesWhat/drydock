@@ -1196,6 +1196,12 @@ export const openApiSchemas = {
           fixedCount: { type: 'integer', minimum: 1 },
           fixedCritical: { type: 'integer', minimum: 0 },
           fixedHigh: { type: 'integer', minimum: 0 },
+          fixedKev: {
+            type: 'integer',
+            minimum: 1,
+            description:
+              'CISA KEV findings of other severities the candidate fixes (DD_SECURITY_FASTLANE_KEV); included in fixedCount.',
+          },
           bypassedHolds: {
             type: 'array',
             items: { type: 'string' },
@@ -1425,6 +1431,12 @@ export const openApiSchemas = {
       },
       blockingCount: { type: 'integer', minimum: 0 },
       summary: { $ref: '#/components/schemas/VulnerabilitySummary' },
+      kevCount: {
+        type: 'integer',
+        minimum: 0,
+        description:
+          'How many of the stored findings are in the CISA KEV catalog; each of those carries kev: true. Present only while the KEV feed is loaded (DD_SECURITY_KEV_ENABLED).',
+      },
       vulnerabilities: {
         type: 'array',
         items: { ...genericObjectSchema },
@@ -2286,6 +2298,12 @@ export const openApiSchemas = {
           fixedCount: { type: 'integer', minimum: 1 },
           fixedCritical: { type: 'integer', minimum: 0 },
           fixedHigh: { type: 'integer', minimum: 0 },
+          fixedKev: {
+            type: 'integer',
+            minimum: 1,
+            description:
+              'CISA KEV findings of other severities the candidate fixes (DD_SECURITY_FASTLANE_KEV); included in fixedCount.',
+          },
         },
         required: ['fixedIds', 'fixedCount', 'fixedCritical', 'fixedHigh'],
         additionalProperties: false,

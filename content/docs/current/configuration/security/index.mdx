@@ -62,6 +62,10 @@ services:
 | `DD_SECURITY_TRIVY_IMAGE_SRC` | ⚪ | Override Trivy's image source order. Any value Trivy accepts (e.g. `remote`, `docker`, or comma-separated `remote,docker`). When unset, Trivy uses its default source order (`docker`, `containerd`, `podman`, `remote`) and falls back to a registry pull when the local daemon is unreachable. | string | empty (Trivy auto-detects) |
 | `DD_SECURITY_TRIVY_WORKER_IMAGE` | ⚪ | Digest-pinned Trivy worker used when Trivy runs in a worker | OCI image pinned with `@sha256:` | release-pinned Trivy image |
 | `DD_SECURITY_FASTLANE` | ⚪ | Opt every container without a `dd.security.fastlane` label in to the [security fast lane](/docs/configuration/security/fast-lane), which lets an update that fixes critical or high vulnerabilities skip the maturity, snooze and maintenance window holds. | `true`, `false` | `false` |
+| `DD_SECURITY_FASTLANE_KEV` | ⚪ | Let the [security fast lane](/docs/configuration/security/fast-lane#known-exploited-vulnerabilities) also count a fixed CISA KEV finding of any severity as a security fix. It doesn't opt a container in. Needs `DD_SECURITY_KEV_ENABLED=true`. | `true`, `false` | `false` |
+| `DD_SECURITY_KEV_ENABLED` | ⚪ | Fetch the CISA Known Exploited Vulnerabilities catalog and flag scan findings whose CVE is in it. See [Known exploited vulnerabilities](#known-exploited-vulnerabilities-cisa-kev). | `true`, `false` | `false` |
+| `DD_SECURITY_KEV_URL` | ⚪ | Where to fetch the catalog from. Point it at an internal mirror for an air-gapped install. | `http(s)` URL | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` |
+| `DD_SECURITY_KEV_REFRESH` | ⚪ | How often to fetch the catalog again. An integer with an optional `s`, `m` or `h` unit (a bare number is seconds), from `1m` to `24h`. | duration | `24h` |
 | `DD_SECURITY_SCAN_CRON` | ⚪ | Cron expression for scheduled background security scans | cron expression | disabled |
 | `DD_SECURITY_SCAN_JITTER` | ⚪ | Random jitter delay (ms) before each scheduled scan starts | integer (`>=0`) | `60000` |
 | `DD_SECURITY_SCAN_CONCURRENCY` | ⚪ | Max digest scans processed in parallel, for both scheduled scans and the on-demand Scan all | integer (`>=1`) | `4` |
@@ -216,6 +220,37 @@ Replacing a container leaves an image-baked `dd.security.gate=off` out of the ne
 ## Blocked candidate cleanup
 
 When Update Bouncer blocks an update after pulling the candidate image, drydock prunes that candidate image by default (`DD_SECURITY_PRUNE_ONBLOCK=true`). This cleanup is best-effort: if Docker refuses the prune, the update still fails with the original security-block reason and the prune failure is logged as a warning for operators to review.
+
+## Known exploited vulnerabilities (CISA KEV)
+
+The [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) catalog lists CVEs that attackers are using in the wild. Set `DD_SECURITY_KEV_ENABLED=true` and drydock flags every scan finding whose CVE is in it. It's off by default, and with it off drydock makes no request at all.
+
+```yaml
+environment:
+  - DD_SECURITY_KEV_ENABLED=true
+```
+
+What you get:
+
+- A **KEV** badge on the flagged findings in the Security view, and a KEV count next to each container's severity counts.
+- `kev: true` on each flagged finding and a `kevCount` on the container's scan in the API: `GET /api/v1/containers/security/vulnerabilities` (per container group), `GET /api/v1/containers/{id}/vulnerabilities`, and the scans in the container list. Findings that aren't in the catalog carry no `kev` field. `kevCount` is only there while the catalog is loaded.
+- An optional [fast lane policy](/docs/configuration/security/fast-lane#known-exploited-vulnerabilities) (`DD_SECURITY_FASTLANE_KEV`).
+
+The flags aren't stored on the scan. Drydock works them out when it builds a response, so a catalog refresh updates every flag without a rescan. Matching is on the finding's ID, so a finding a scanner reports under a non-CVE ID, such as a GHSA, isn't flagged. A scan keeps at most 500 findings, and `kevCount` counts the ones it kept.
+
+### The feed
+
+Drydock fetches the catalog when it starts and then every `DD_SECURITY_KEV_REFRESH` (24 hours by default). It goes through the same proxy settings as the other outbound requests (`HTTPS_PROXY`, `NO_PROXY`). For an air-gapped install, mirror the JSON file internally and set `DD_SECURITY_KEV_URL` to it.
+
+Drydock only reads the `cveID` of each entry. It rejects a response that isn't JSON, has no `vulnerabilities` array, is larger than 20 MB (the real file is about 1.5 MB) or has no valid entry, and it drops entries whose `cveID` isn't a CVE ID. A rejected response keeps the catalog you already have.
+
+### Cache and outages
+
+Each good fetch is saved under the store directory (`DD_STORE_PATH`, in `kev/`), next to the URL it came from. After a restart drydock loads that copy straight away, so flags are there before the first fetch finishes and survive an outage. A saved copy from a different `DD_SECURITY_KEV_URL` isn't used.
+
+If a fetch fails, drydock keeps the last good catalog and logs one warning for the outage rather than one per attempt. With no saved copy, scans just carry no KEV flags until a fetch works. A scan never fails or waits because of KEV.
+
+An invalid `DD_SECURITY_KEV_URL` or `DD_SECURITY_KEV_REFRESH` is logged at startup and leaves KEV off.
 
 ## Signature Verification (cosign)
 

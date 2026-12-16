@@ -136,10 +136,15 @@ pre-push:
     # workspaces it touched. A config or dependency change in a workspace runs its whole
     # suite without coverage. For the full coverage run and the
     # .coverage-gaps.json report, run ./scripts/pre-push-coverage.sh by hand.
+    # 20m, not 10m: a branch touching configuration, the API and the model
+    # relates ~780 app test files, which take ~6 minutes at --maxWorkers=1
+    # before the UI workspace starts. SCAN-KEV timed out twice at 10m on
+    # 2026-12-15 at load 4 with every test passing, so the budget, not the
+    # code, was failing the push. Narrow branches still finish in a minute or two.
     tests:
       run: ./scripts/pre-push-tests.sh
       priority: 11
-      timeout: 10m
+      timeout: 20m
 
     # ── Build: sharded app+ui parallel, no tests ─────────────────────
     # Tests ran in the scoped tests step (and run in full in CI), so this
