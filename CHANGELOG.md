@@ -8,6 +8,21 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- `semver` is bumped to 7.8.6, and 6.3.2 for build tooling, for GHSA-rfgr-cjwv-66j6 (ReDoS in range parsing). Drydock doesn't parse version ranges at runtime, so this only clears the advisory.
+
+## [1.8.2] - 2026-12-21
+
+> [!WARNING]
+> **SQLite changes the on-disk store.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup imports existing JSON data into SQLite. Downgrading requires restoring the intended pre-upgrade JSON snapshot and any separate session file; changes made only in SQLite are not carried back. A fresh v1.8 installation has no pre-upgrade JSON snapshot.
+
+Promotes `1.8.2-rc.1` to GA unchanged. If you pin the release candidate, switch to `1.8.2` or a stable channel tag.
+
+### Security
+
+- A `dd.registry.lookup.image` (or `dd.registry.lookup.url`) label baked into an image is now ignored. Set `registry.lookup.image` or `registry.lookup.url` in a matching imgset, or use a container label whose value differs from the baked-in label.
+
 ## [1.8.2-rc.1] - 2026-12-14
 
 > [!WARNING]
@@ -3962,7 +3977,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.8.2-rc.1...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.8.2...HEAD
+[1.8.2]: https://github.com/CodesWhat/drydock/compare/v1.8.1...v1.8.2
 [1.8.2-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.8.1...v1.8.2-rc.1
 [1.8.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0...v1.8.1
 [1.8.1-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0-rc.18...v1.8.1-rc.1

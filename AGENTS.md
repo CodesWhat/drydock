@@ -129,12 +129,12 @@ Add `!` before the colon (`feat(api)!: drop v1 tokens`), or a `BREAKING CHANGE:`
 8. `workflow-tests` — `npm run test:workflows` (CI/workflow invariants, outside the app suite)
 9. `typecheck-ui` — `npm run typecheck --prefix ui`
 10. `web-scripts-test` — `npm run test:scripts --prefix apps/web`, only when a push touches `apps/web/**`
-11. `coverage` — sharded `app`+`ui` parallel vitest with the configured thresholds above (takes roughly **210 seconds**); on failure writes `.coverage-gaps.json`
+11. `tests` — run related app and UI tests for changed files. CI Verify runs the full suites and enforces coverage.
 12. `build` — sharded `app`+`ui` parallel `tsc`/`vite`, no tests (they already ran in step 11)
 13. `docker-build` — optional, only when `DD_LOCAL_DOCKER=1`
 14. `zizmor` — GitHub Actions workflow security scan, only when `.github/workflows/*.yml` changed; fails if `zizmor` is not installed
 
-Coverage runs before build so tests execute exactly once per push, and a coverage failure surfaces before a slower build failure would bury it.
+The scoped tests run before build. Run `./scripts/pre-push-coverage.sh` when you need a local coverage report.
 
 **E2E (Cucumber) and Playwright are intentionally not in pre-push.** They run in `ci-verify.yml`/`e2e-playwright.yml` on the same commit a few minutes later, and are too slow and Docker-stateful for every local push. Run them directly first if you want the signal locally: `scripts/run-e2e-tests.sh` and `scripts/run-playwright-qa.sh` (referenced from `lefthook.yml`).
 

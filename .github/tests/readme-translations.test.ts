@@ -101,9 +101,9 @@ describe.each(translatedReadmes)('%s', (readme) => {
     }
   });
 
-  test('carries the security warning and the 1.8.1 SQLite upgrade note', () => {
+  test('carries the security warning and the 1.8.2 release and SQLite upgrade note', () => {
     expect(content.match(/^> \[!WARNING\]$/gm)).toHaveLength(1);
-    expect(content).toContain('1.8.1-rc.1');
+    expect(content).toContain('1.8.2-rc.1');
     expect(content).toContain('SQLite');
     expect(content).toContain('`401`');
     expect(content).toContain('`503`');

@@ -375,12 +375,12 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.8.2-rc.1",
-    title: "Registry lookup label fix (RC, testing only)",
+    version: "v1.8.2",
+    title: "Registry lookup label fix (GA 2026-12-21)",
     emoji: "\u{2699}️",
-    status: "next",
+    status: "released",
     dotColor:
-      "border-orange-400 bg-orange-50 text-orange-500 dark:border-orange-500 dark:bg-orange-950 dark:text-orange-400",
+      "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
     items: [
       "Registry lookup labels baked into an image are now ignored",
       "Only labels set on the container itself can redirect registry lookups",
