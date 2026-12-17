@@ -21,7 +21,7 @@ Promotes `1.8.2-rc.1` to GA unchanged. If you pin the release candidate, switch 
 
 ### Security
 
-- A `dd.registry.lookup.image` (or `dd.registry.lookup.url`) label baked into an image is now ignored. Only a label set on the container itself can redirect registry lookups.
+- A `dd.registry.lookup.image` (or `dd.registry.lookup.url`) label baked into an image is now ignored. Use a matching imgset or a container label whose value differs from the baked-in label.
 
 ## [1.8.2-rc.1] - 2026-12-14
 

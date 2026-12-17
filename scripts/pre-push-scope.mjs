@@ -55,6 +55,11 @@ const UI_LOCALES = /^ui\/src\/locales\//u;
 const APP_SOURCE = /^app\/(?!.*\.test\.ts$).+\.ts$/u;
 
 export const GUARDED_INPUTS = [
+  {
+    input: /^app\/store\/fixtures\/dd-v1\.7\.json$/u,
+    workspace: 'app',
+    tests: ['store/index.first-start-import.test.ts', 'store/container.group-policy.test.ts'],
+  },
   // repo-root files read by app tests
   {
     input: /^(Dockerfile|Docker\.entrypoint\.sh)$/u,
@@ -245,8 +250,8 @@ export function resolveChange({ cwd, override = '' } = {}) {
     return { base: '', files: null, deleted: [] };
   }
   const diffNames = (...extra) =>
-    tryGit(['diff', '--name-only', '--no-renames', ...extra, base, 'HEAD'], cwd)
-      .split('\n')
+    tryGit(['diff', '--name-only', '--no-renames', '-z', ...extra, base, 'HEAD'], cwd)
+      .split('\0')
       .filter(Boolean);
   return { base, files: diffNames(), deleted: diffNames('--diff-filter=D') };
 }

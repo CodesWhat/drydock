@@ -171,7 +171,10 @@ test('public release surfaces identify the active v1.8 release', () => {
     );
   }
   assert.match(portwingApi, /"version": "1\.0\.0-rc\.1"/u);
-  assert.match(portwingApi, new RegExp(`"drydockVersion": "${escapedRcVersion}"`, 'u'));
+  assert.match(
+    portwingApi,
+    new RegExp(`"drydockVersion": "${escapeRegExp(BUILD_CANDIDATE)}"`, 'u'),
+  );
   assert.match(
     quickstart,
     new RegExp(`Use \`${escapeRegExp(RC_VERSION.split('.').slice(0, 2).join('.'))}-rc\` only`, 'u'),

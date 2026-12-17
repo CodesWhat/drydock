@@ -382,6 +382,16 @@ test('the tests gate runs a whole workspace suite for config changes and skips w
   assert.deepEqual(skipped.calls, []);
 });
 
+test('the tests gate includes non-ASCII paths', (t) => {
+  const cwd = createRepo(t);
+  commitFile(cwd, 'app/café.test.ts');
+  const result = runTestsGate(cwd);
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(result.calls, [
+    'app: vitest related café.test.ts --run --passWithNoTests --maxWorkers=1 --reporter=dot',
+  ]);
+});
+
 test('the tests gate fails the push when a related suite fails', (t) => {
   const cwd = createRepo(t);
   commitFile(cwd, 'app/a.ts');
