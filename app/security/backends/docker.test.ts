@@ -470,7 +470,7 @@ describe('createDockerScannerBackend', () => {
         ReadonlyRootfs: true,
         CapDrop: ['ALL'],
         SecurityOpt: ['no-new-privileges:true'],
-        PidsLimit: 64,
+        PidsLimit: 256,
         Memory: 1024 * 1024 * 1024,
         NetworkMode: 'none',
         Tmpfs: { '/tmp': 'rw,noexec,nosuid,nodev,size=64m' },
@@ -1048,6 +1048,48 @@ describe('createDockerScannerBackend', () => {
         hardening: { memoryBytes: 768 * 1024 * 1024 },
       });
       await expect(run(mib)).rejects.toThrow('at the 768 MiB worker limit');
+    });
+  });
+
+  describe('process and thread limit', () => {
+    const run = (backend: ReturnType<typeof createHarness>['backend']) =>
+      backend.run({ image: PINNED_IMAGE, args: ['scan'], timeoutMs: 1_000, maxOutputBytes: 1_024 });
+
+    test.each([
+      'runtime: failed to create new OS thread (have 65 already; errno=11)',
+      'fatal error: newosproc',
+      'pthread_create failed: Resource temporarily unavailable',
+    ])('names the pids limit and setting for stderr %j', async (stderr) => {
+      const { backend } = createHarness({ exitCode: 2, stderr });
+
+      const error = await run(backend).catch((e: Error) => e);
+
+      expect((error as Error).message).toContain(
+        'Scanner worker hit its process/thread limit of 256; raise DD_SECURITY_WORKER_PIDS_LIMIT',
+      );
+      expect((error as Error).message).toContain('ulimit on the drydock container does not apply');
+      expect((error as Error).message).toContain(stderr);
+    });
+
+    test('reports the configured limit', async () => {
+      const harness = createHarness({ exitCode: 2, stderr: 'fatal error: newosproc' });
+      const backend = createDockerScannerBackend({
+        client: harness.client,
+        cacheDir: '/var/lib/drydock/scanner-cache/trivy',
+        hardening: { pidsLimit: 1024 },
+      });
+
+      await expect(run(backend)).rejects.toThrow('process/thread limit of 1024');
+    });
+
+    test('does not add the hint for unrelated failures', async () => {
+      const { backend } = createHarness({ exitCode: 2, stderr: 'database unavailable' });
+
+      const error = await run(backend).catch((e: Error) => e);
+
+      expect((error as Error).message).toBe(
+        'Scanner worker exited with status 2: database unavailable',
+      );
     });
   });
 
