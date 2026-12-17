@@ -39,7 +39,7 @@
 > [!WARNING]
 > **正在从 1.5.x 或更早版本升级？** 更多安全强化措施会立即生效，没有宽限期。未配置身份验证，或已启用但尚未确认匿名身份验证的实例，在升级后会像新安装一样以故障关闭方式运行：容器保持运行，受保护的 API 请求返回 `401`，公共身份验证发现和状态路由仍可访问，`/health` 返回 `503`。SPA 外壳仍可能加载，但无法读取受保护的数据。升级前请设置 `DD_ANONYMOUS_AUTH_CONFIRM=true`，或配置 `DD_AUTH_BASIC_*`/OIDC。会话 cookie 从 `connect.sid` 更名为 `drydock.sid`，因此所有现有用户会被注销一次。HTTP 通知触发器、Hass webhook 和注册表图标获取现在通过受保护的 DNS 查询解析主机名，阻止云元数据和 link-local 目标，并且绝不跟随重定向。仅在确实需要时为特定 `DD_NOTIFICATION_HTTP_*` 触发器设置 `allowmetadata=true`。完整迁移说明请参阅 **[DEPRECATIONS.md](DEPRECATIONS.md#enforced-security-changes-no-deprecation-window)**。
 
-**稳定版本：[v1.8.1](https://github.com/CodesWhat/drydock/releases/tag/v1.8.1)。** 1.8 系列的维护版本：v1.8.0 加上依赖安全更新，包括修复可通过 `/api/portwing/ws` 在未认证时使进程崩溃的 `ws` 问题（GHSA-37g9-w4hg-h9qr），没有代码改动。带来 SQLite 存储、`drydock.yml` 配置、审批队列、分组策略、限定范围的 API 密钥和 TOTP 双因素登录。使用 `codeswhat/drydock:1.8.1` 固定版本。从 v1.7 升级前，请停止 Drydock、备份整个存储目录，并将传统代理与控制器一同升级。正式版直接采用候选版镜像，因此构建标识仍为 `1.8.1-rc.1`。如果在 1.8.0 上设置了 `DD_EXPERIMENTAL_PORTWING=false` 作为临时规避，升级后可以移除。请参阅[更新日志](CHANGELOG.md#181---2026-12-14)。
+**稳定版本：[v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2)。** 查询镜像仓库时会忽略写在镜像里的标签。请在容器上设置标签。正式版镜像保留 `1.8.2-rc.1` 构建标识。请固定使用 `codeswhat/drydock:1.8.2`。从 v1.7 升级前，请停止 Drydock，备份整个存储目录，并随控制器一同升级传统代理。参见[变更日志](CHANGELOG.md#182---2026-12-21)。
 
 **上一个稳定维护版本：[v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1)。** 包含容器重建修复、环境变量敏感值脱敏和安全更新。使用 `codeswhat/drydock:1.7.1` 固定版本。正式版直接采用候选版镜像，因此构建标识仍为 `1.7.1-rc.7`。升级前请备份存储目录，并将传统代理与控制器一同升级。 请参阅[稳定版升级说明](https://getdrydock.com/docs/v1.7/updates)。
 
