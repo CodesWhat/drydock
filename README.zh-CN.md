@@ -41,7 +41,7 @@
 
 **稳定版本：[v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2)。** 查询镜像仓库时会忽略写在镜像里的标签。请使用匹配的 imgset，或在容器上设置与镜像内标签值不同的标签。正式版镜像保留 `1.8.2-rc.1` 构建标识。请固定使用 `codeswhat/drydock:1.8.2`。从 v1.7 升级前，请停止 Drydock，备份整个存储目录，并随控制器一同升级传统代理。参见[变更日志](CHANGELOG.md#182---2026-12-21)。
 
-**上一个稳定维护版本：[v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1)。** v1.7 系列已停止支持。请升级至 v1.8.2。 [稳定版升级说明](https://getdrydock.com/docs/v1.7/updates)。
+**上一个稳定维护版本：[v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1)。** v1.7 系列已停止支持。请升级至 v1.8.2。 [稳定版升级说明](https://getdrydock.com/docs/v1.7/updates)。 v1.7.1 镜像仍使用 `1.7.1-rc.7` 构建标识。
 
 <h2 align="center">内容</h2>
 

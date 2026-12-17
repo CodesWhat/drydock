@@ -41,7 +41,7 @@
 
 **Stabile Version: [v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2).** Bei der Registry-Suche werden im Image hinterlegte Labels ignoriert. Verwende ein passendes Imgset oder ein Container-Label, dessen Wert sich vom Label im Image unterscheidet. Das GA-Image behält die Build-Kennung `1.8.2-rc.1`. Verwende `codeswhat/drydock:1.8.2`. Stoppe Drydock vor dem Upgrade von v1.7, sichere das gesamte Datenverzeichnis und aktualisiere die herkömmlichen Agenten zusammen mit dem Controller. Siehe [Änderungsprotokoll](CHANGELOG.md#182---2026-12-21).
 
-**Vorherige stabile Wartungsversion: [v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1).** Die v1.7-Reihe wird nicht mehr unterstützt. Aktualisiere auf v1.8.2. [Upgrade-Hinweise zur stabilen Version](https://getdrydock.com/docs/v1.7/updates).
+**Vorherige stabile Wartungsversion: [v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1).** Die v1.7-Reihe wird nicht mehr unterstützt. Aktualisiere auf v1.8.2. [Upgrade-Hinweise zur stabilen Version](https://getdrydock.com/docs/v1.7/updates). Die Build-Kennung des v1.7.1-Images lautet `1.7.1-rc.7`.
 
 <h2 align="center">Inhalt</h2>
 

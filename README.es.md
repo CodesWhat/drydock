@@ -41,7 +41,7 @@
 
 **Versión estable: [v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2).** Las consultas al registro ignoran las etiquetas incorporadas a la imagen. Usa un imgset que coincida o una etiqueta del contenedor cuyo valor difiera del de la imagen. La imagen GA conserva el identificador de compilación `1.8.2-rc.1`. Fija `codeswhat/drydock:1.8.2`. Antes de actualizar desde v1.7, detén Drydock, haz una copia de todo el directorio de datos y actualiza los agentes tradicionales junto con el controlador. Consulta el [registro de cambios](CHANGELOG.md#182---2026-12-21).
 
-**Versión estable de mantenimiento anterior: [v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1).** La línea v1.7 ya no tiene soporte. Actualiza a v1.8.2. [notas de actualización estable](https://getdrydock.com/docs/v1.7/updates).
+**Versión estable de mantenimiento anterior: [v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1).** La línea v1.7 ya no tiene soporte. Actualiza a v1.8.2. [notas de actualización estable](https://getdrydock.com/docs/v1.7/updates). La imagen v1.7.1 conserva el identificador de compilación `1.7.1-rc.7`.
 
 <h2 align="center">Contenidos</h2>
 

@@ -42,7 +42,7 @@
 
 **Stable release: [v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2).** Registry lookups ignore labels baked into images. Use a matching imgset or a container label whose value differs from the baked-in label. The GA image retains its `1.8.2-rc.1` build identity. Pin `codeswhat/drydock:1.8.2`, stop Drydock and back up the store before upgrading from v1.7, and upgrade traditional agents alongside the controller. See the [changelog](CHANGELOG.md#182---2026-12-21).
 
-**Previous stable maintenance release: [v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1).** Includes container recreation fixes, environment-secret redaction and runtime security updates. The v1.7 line is out of support. Upgrade to v1.8.2. GA reuses rc.7 and keeps its `1.7.1-rc.7` build identity. See the [stable upgrade notes](https://getdrydock.com/docs/v1.7/updates).
+**Previous stable maintenance release: [v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1).** Includes container recreation fixes, environment-secret redaction and runtime security updates. The v1.7 line is out of support. Upgrade to v1.8.2. GA reuses rc.7 and keeps its `1.7.1-rc.7` build identity. See the [stable upgrade notes](https://getdrydock.com/docs/v1.7/updates). The v1.7.1 image retains its `1.7.1-rc.7` build identity.
 
 <h2 align="center">Contents</h2>
 

@@ -41,7 +41,7 @@
 
 **Version stable : [v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2).** La recherche dans le registre ignore les labels intégrés à l’image. Utilisez un imgset correspondant ou un label du conteneur dont la valeur diffère de celle de l’image. L’image GA conserve l’identifiant de build `1.8.2-rc.1`. Utilisez `codeswhat/drydock:1.8.2`. Avant de migrer depuis la v1.7, arrêtez Drydock, sauvegardez le dossier de données complet et mettez à jour les agents traditionnels en même temps que le contrôleur. Voir le [journal des modifications](CHANGELOG.md#182---2026-12-21).
 
-**Version stable de maintenance précédente : [v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1).** La branche v1.7 n’est plus maintenue. Passez à la v1.8.2. [notes de mise à niveau stable](https://getdrydock.com/docs/v1.7/updates).
+**Version stable de maintenance précédente : [v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1).** La branche v1.7 n’est plus maintenue. Passez à la v1.8.2. [notes de mise à niveau stable](https://getdrydock.com/docs/v1.7/updates). L’image v1.7.1 conserve l’identifiant de build `1.7.1-rc.7`.
 
 <h2 align="center">Contenu</h2>
 
