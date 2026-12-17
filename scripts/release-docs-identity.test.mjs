@@ -211,7 +211,7 @@ test('public release surfaces identify the v1.8 release candidate', () => {
   assert.ok(changelog.includes(`## [${RC_VERSION}] - ${RC_DATE}`));
   assert.ok(
     changelog.includes(
-      `[Unreleased]: https://github.com/CodesWhat/drydock/compare/v${RC_VERSION}...HEAD`,
+      `[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.8.2...HEAD`,
     ),
   );
   assert.ok(

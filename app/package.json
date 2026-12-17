@@ -58,7 +58,7 @@
     "pino-pretty": "13.1.3",
     "pushover-notifications": "1.2.3",
     "re2js": "2.8.7",
-    "semver": "7.8.5",
+    "semver": "7.8.6",
     "set-value": "4.1.0",
     "sort-es": "1.7.18",
     "undici": "8.12.2",
@@ -91,7 +91,9 @@
     "fast-copy": "4.1.0",
     "smol-toml": "1.9.0",
     "source-map-js": "1.2.2",
-    "zod": "4.6.6"
+    "zod": "4.6.6",
+    "semver@^6": "6.3.2",
+    "semver@^7": "7.8.6"
   },
   "devDependencies": {
     "@fast-check/vitest": "0.4.1",
