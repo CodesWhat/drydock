@@ -127,17 +127,13 @@ pre-push:
       priority: 10
       timeout: 60s
 
-    # ── Coverage: sharded app+ui parallel, configured thresholds ────
-    # Runs tests with coverage. On failure, writes .coverage-gaps.json
-    # with exact files + uncovered lines/branches (parsed from lcov.info).
-    # Honors DD_COVERAGE_FAIL_FAST=1 for sequential first-failure mode.
-    coverage:
-      run: ./scripts/pre-push-coverage.sh
+    # Full coverage runs in CI Verify. Exercise related tests before pushing.
+    tests:
+      run: ./scripts/pre-push-tests.sh
       priority: 11
       timeout: 10m
 
-    # ── Build: sharded app+ui parallel, no tests ─────────────────────
-    # Tests already ran in the coverage step, so this is tsc/vite only.
+    # Build app and UI without running tests again.
     build:
       run: ./scripts/pre-push-build.sh
       priority: 12
