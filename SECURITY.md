@@ -4,11 +4,12 @@
 
 | Version | Supported |
 | --- | --- |
-| Latest v1.9 release candidate (v1.9.0-rc.13, opt-in testing) | :white_check_mark: |
+| Latest v1.9 release candidate (v1.9.0-rc.14, opt-in testing) | :white_check_mark: |
 | Latest stable release (v1.8.1, GA 2026-12-14) | :white_check_mark: |
+| Previous stable release (v1.7.1, GA 2026-11-11, supported until v1.8.2 GA) | :white_check_mark: |
 | Older stable or prerelease versions | :x: |
 
-The v1.8 stable line and the v1.9 candidate train are both supported during the overlap. An RC does not replace the stable release. Support for the v1.7 line ended with v1.8.2. Upgrade to v1.8.2 or later for its fixes.
+The v1.8 stable line and the v1.9 candidate train are both supported during the overlap. An RC does not replace the stable release. Support for the v1.7 line ends when v1.8.2 ships. Run the latest stable release in production.
 
 Security fixes for an active prerelease train are delivered in its next release candidate and carried into the next stable release. Older release candidates are not patched; upgrade to the newest candidate before reporting or validating a fix. Release candidates are pre-GA test builds and are not recommended as a substitute for the latest stable release in production.
 

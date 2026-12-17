@@ -3,10 +3,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse as parseYaml } from 'yaml';
 
-const RC_VERSION = '1.9.0-rc.13';
-const PREV_RC_VERSION = '1.9.0-rc.12';
-const RC_DATE = '2026-12-14';
-const RC_DISPLAY_DATE = 'December 14, 2026';
+const RC_VERSION = '1.9.0-rc.14';
+const PREV_RC_VERSION = '1.9.0-rc.13';
+const RC_DATE = '2026-12-16';
+const RC_DISPLAY_DATE = 'December 16, 2026';
 const DOC_ROOTS = [
   'content/docs/current',
   'content/docs/v1.7',
@@ -472,7 +472,7 @@ test('current and archived registry and trigger examples remain operational', ()
     assert.doesNotMatch(logApi, /"component": "(?:registry:hub|api:websocket)"/u);
     assert.match(
       triggers,
-      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.9\.0-rc\.13|:v1\.5\.2)?$/mu,
+      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.9\.0-rc\.14|:v1\.5\.2)?$/mu,
     );
     assert.doesNotMatch(triggers, /^ {2}\.\.\.$/mu);
   }
@@ -718,12 +718,12 @@ test('security policy distinguishes stable and prerelease support', () => {
   assert.ok(
     security.includes('| Latest stable release (v1.8.1, GA 2026-12-14) | :white_check_mark: |'),
   );
-  assert.ok(!security.includes('v1.7.1, GA 2026-11-11'));
   assert.ok(
     security.includes(
-      'Support for the v1.7 line ended with v1.8.2. Upgrade to v1.8.2 or later for its fixes.',
+      '| Previous stable release (v1.7.1, GA 2026-11-11, supported until v1.8.2 GA) | :white_check_mark: |',
     ),
   );
+  assert.match(security, /Support for the v1\.7 line ends when v1\.8\.2 ships/u);
   assert.match(security, /Latest stable release/u);
   assert.match(security, /Latest v1\.9 release candidate/u);
   assert.doesNotMatch(security, /v1\.8\.1-rc\.1/u);
@@ -847,12 +847,12 @@ function listDocFiles(directory) {
 
 test('findStrayRcPins flags only rc image tags that differ from the expected version', () => {
   const text = [
-    'image: codeswhat/drydock:1.9.0-rc.13',
+    'image: codeswhat/drydock:1.9.0-rc.14',
     'image: ghcr.io/codeswhat/drydock:1.9.0-rc.1',
     'host: drydock:3000',
     'image: codeswhat/drydock:1.5.2',
   ].join('\n');
-  assert.deepEqual(findStrayRcPins(text, '1.9.0-rc.13'), [{ line: 2, pin: 'drydock:1.9.0-rc.1' }]);
+  assert.deepEqual(findStrayRcPins(text, '1.9.0-rc.14'), [{ line: 2, pin: 'drydock:1.9.0-rc.1' }]);
   assert.equal(findStrayRcPins(text, '1.9.0').length, 2);
 });
 

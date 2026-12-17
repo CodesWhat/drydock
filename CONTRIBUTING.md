@@ -239,7 +239,7 @@ E2E Cucumber API/stream contracts and the dedicated Playwright browser tests are
 
 ### Coverage policy
 
-100% line/branch/function/statement coverage remains enforced for configured backend sources and UI `src/**/*.ts`. Every UI `src/**/*.vue`, including unimported components, is also measured, with separate aggregate floors of 87.54% statements, 81.57% branches, 84.39% functions and 87.89% lines. These floors come from the measured full-suite baseline and should increase as coverage improves; they are not per-file thresholds. Existing exclusions for typecheck fixtures, declarations, types directories and dependencies remain unchanged.
+100% line/branch/function/statement coverage remains enforced for configured backend sources and UI `src/**/*.ts`. Every UI `src/**/*.vue`, including unimported components, is also measured, with separate aggregate floors of 98.84% statements, 97.42% branches, 98.86% functions and 98.92% lines. These floors come from the measured full-suite baseline and should increase as coverage improves; they are not per-file thresholds. Existing exclusions for typecheck fixtures, declarations, types directories and dependencies remain unchanged.
 
 SFC instrumentation includes script and generated-template mappings, not a claim of complete behavioral assertions. Component tests exercise SFC behavior; `npm run typecheck` separately uses `vue-tsc` to check scripts and templates. Runtime coverage, type checking and mutation testing answer different questions. External contributors are not expected to meet the coverage thresholds.
 

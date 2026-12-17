@@ -391,17 +391,17 @@ jobs:
           git checkout "${policy_commit}" -- .github/codeql
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           languages: ${{ matrix.language }}
           config-file: ${{ matrix.language == 'actions' && './.github/codeql/codeql-actions.yml' || './.github/codeql/codeql-config.yml' }}
 
       - name: Autobuild
         if: matrix.language != 'actions'
-        uses: github/codeql-action/autobuild@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           category: /language:${{ matrix.language }}
 
@@ -727,7 +727,7 @@ jobs:
           cache: false
 
       - name: Setup Qlty
-        uses: qltysh/qlty-action/install@a46e29cfd54065ae8a2c6b1fd3446aed1b1a4257  # v2.8.0
+        uses: qltysh/qlty-action/install@56bee2d751c94b7bd8de22f64c9b5f398048e13f  # v2.8.1
 
       - name: Qlty check (all plugins, enforced)
         env:
@@ -1593,7 +1593,7 @@ jobs:
         # Scans the exact image the PR built (drydock:dev, loaded from the
         # build job's artifact) — the same severity gate as the periodic
         # image scan, applied to what a merge would actually ship.
-        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439  # v7.4.2
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         id: grype
         env:
           # Load the repo-root .grype.yaml explicitly — see security-grype.yml
@@ -1611,7 +1611,7 @@ jobs:
         # Distinct category from security-grype.yml's `grype-image` so the two
         # scans (PR-built vs. periodic) don't collide in the same ref's results.
         if: always() && github.event.repository.visibility == 'public'
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: ${{ steps.grype.outputs.sarif }}
           category: grype-image-pr
@@ -1762,7 +1762,7 @@ jobs:
 
       - name: Upload ZAP SARIF
         if: always() && hashFiles('artifacts/zap/zap-baseline.sarif') != ''
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: artifacts/zap/zap-baseline.sarif
           category: zap-baseline
@@ -2067,14 +2067,14 @@ jobs:
 
       - name: Upload Nuclei SARIF to code scanning
         if: always() && steps.nuclei_sarif.outputs.upload == 'true'
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: artifacts/dast/nuclei-report.sarif
           category: nuclei
 
       - name: Upload unauthenticated metrics SARIF
         if: always() && steps.nuclei_reports.outcome == 'success' && hashFiles('artifacts/dast/nuclei-exposure-report.sarif') != ''
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: artifacts/dast/nuclei-exposure-report.sarif
           category: nuclei-metrics-unauthenticated
@@ -2302,277 +2302,31 @@ jobs:
   # CI-Tests check mark merged PRs as untested (alert #43). Releases
   # still gate on it via release-cut.yml's second wait step.
 
+  # Both load-test jobs call .github/workflows/load-test.yml, which owns the
+  # steps, thresholds and baselines. This workflow keeps the release-matrix
+  # triggers and the `needs: [build]` ordering; load-test-dev.yml dispatches the
+  # same profiles weekly on the active dev line. The checkout is always the
+  # commit that triggered this run. A called job can't set timeout-minutes; the
+  # reusable workflow does.
   load-test-ci:
     name: "Load Test: CI"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')))
     needs: [build]
-    # Load tests hit the API with Artillery; no browser needed. Skip the
-    # @playwright/test postinstall chromium download (167 MiB from
-    # cdn.playwright.dev, frequently throttled) for every `npm ci` in e2e/.
-    env:
-      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     permissions:
       contents: read
-
-    steps:
-      - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
-        with:
-          egress-policy: audit
-
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
-        with:
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6.5.0
-        with:
-          node-version: 24
-          package-manager-cache: true
-          cache-dependency-path: e2e/package-lock.json
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
-
-      - name: Install e2e dependencies
-        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
-        with:
-          timeout_minutes: 3
-          max_attempts: 3
-          retry_wait_seconds: 30
-          command: cd e2e && npm ci
-
-      - name: Run Artillery load test
-        id: run-load-test-ci
-        env:
-          ARTILLERY_ENV: ci
-          DD_LOAD_TEST_BUILD_CACHE: gha
-          DD_LOAD_TEST_ARTIFACT_DIR: artifacts/load-test/ci
-        run: ./scripts/run-load-test.sh
-
-      - name: Summarize load test metrics (ci)
-        if: always()
-        run: |
-          report="$({ find artifacts/load-test/ci -maxdepth 1 -name '*.json' -printf '%T@ %p\n' 2>/dev/null || true; } | sort -rn | head -n1 | cut -d' ' -f2-)"
-          ./scripts/summarize-load-test-report.sh "$report" "Load Test (CI)" "test/load-test-baselines/ci.json"
-
-      - name: Correctness check (ci, enforced)
-        if: always()
-        env:
-          DD_LOAD_TEST_CORRECTNESS_ENFORCE: 'true'
-          DD_LOAD_TEST_MAX_5XX: '0'
-          DD_LOAD_TEST_MAX_VUSERS_FAILED: '0'
-          DD_LOAD_TEST_MIN_429: '0'
-          DD_LOAD_TEST_MAX_429: '0'
-        run: |
-          report="$({ find artifacts/load-test/ci -maxdepth 1 -name '*.json' -printf '%T@ %p\n' 2>/dev/null || true; } | sort -rn | head -n1 | cut -d' ' -f2-)"
-          ./scripts/check-load-test-correctness.sh "$report" "Load Test Correctness (CI)"
-
-      - name: Resolve committed load test baseline (ci)
-        id: load-test-baseline-ci
-        if: ${{ always() && steps.run-load-test-ci.conclusion == 'success' }}
-        run: |
-          set -euo pipefail
-
-          baseline_report="test/load-test-baselines/ci.json"
-          if [ ! -f "${baseline_report}" ]; then
-            echo "::error::Committed baseline not found at ${baseline_report}."
-            exit 1
-          fi
-
-          echo "baseline_artifact_name=repo:${baseline_report}" >> "${GITHUB_OUTPUT}"
-          echo "baseline_report=${baseline_report}" >> "${GITHUB_OUTPUT}"
-
-      - name: Regression check against committed baseline (ci, enforced)
-        if: ${{ always() && steps.run-load-test-ci.conclusion == 'success' }}
-        env:
-          BASELINE_REPORT: ${{ steps.load-test-baseline-ci.outputs.baseline_report }}
-          DD_LOAD_TEST_BASELINE_ARTIFACT_NAME: ${{ steps.load-test-baseline-ci.outputs.baseline_artifact_name }}
-          DD_LOAD_TEST_MAX_P95_INCREASE_PCT: '20'
-          DD_LOAD_TEST_MAX_P99_INCREASE_PCT: '25'
-          DD_LOAD_TEST_MAX_RATE_DECREASE_PCT: '40'
-          DD_LOAD_TEST_MAX_P95_MS: '1200'
-          DD_LOAD_TEST_MAX_P99_MS: '2500'
-          DD_LOAD_TEST_MIN_REQUEST_RATE: '3'
-          DD_LOAD_TEST_REGRESSION_ENFORCE: 'true'
-        run: |
-          set -euo pipefail
-
-          if [ "${DD_LOAD_TEST_REGRESSION_ENFORCE:-}" != "true" ]; then
-            echo "::error::Regression gate misconfigured: DD_LOAD_TEST_REGRESSION_ENFORCE must be true in enforced mode."
-            exit 1
-          fi
-
-          current_report="$({ find artifacts/load-test/ci -maxdepth 1 -name '*.json' -printf '%T@ %p\n' 2>/dev/null || true; } | sort -rn | head -n1 | cut -d' ' -f2-)"
-          if [ -z "${current_report}" ]; then
-            echo "::error::Current CI report not found; cannot run regression gate."
-            exit 1
-          fi
-
-          if [ -z "${BASELINE_REPORT}" ]; then
-            echo "::error::Baseline report path is empty; expected committed baseline."
-            exit 1
-          fi
-
-          ./scripts/check-load-test-regression.sh "${current_report}" "${BASELINE_REPORT}"
-
-      - name: Upload load test artifact (ci)
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: load-test-ci-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/load-test/ci/*.json
-          if-no-files-found: warn
-          retention-days: 30
+    uses: ./.github/workflows/load-test.yml  # zizmor: ignore[self-repository] -- actionlint rejects the $/ form
+    with:
+      profile: ci
 
   load-test-behavior:
     name: "Load Test: Behavior + Stress (Advisory)"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')))
     needs: [build]
-    env:
-      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     permissions:
       contents: read
-
-    steps:
-      - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
-        with:
-          egress-policy: audit
-
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
-        with:
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6.5.0
-        with:
-          node-version: 24
-          package-manager-cache: true
-          cache-dependency-path: e2e/package-lock.json
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
-
-      - name: Install e2e dependencies
-        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
-        with:
-          timeout_minutes: 3
-          max_attempts: 3
-          retry_wait_seconds: 30
-          command: cd e2e && npm ci
-
-      - name: Run Artillery behavior test
-        id: run-load-test-behavior
-        env:
-          ARTILLERY_FILE: ./test/test-behavior.yml
-          ARTILLERY_ENV: behavior
-          DD_LOAD_TEST_BUILD_CACHE: gha
-          DD_LOAD_TEST_ARTIFACT_DIR: artifacts/load-test/behavior
-        run: ./scripts/run-load-test.sh
-
-      - name: Summarize load test metrics (behavior)
-        if: always()
-        run: |
-          report="$({ find artifacts/load-test/behavior -maxdepth 1 -name '*.json' -printf '%T@ %p\n' 2>/dev/null || true; } | sort -rn | head -n1 | cut -d' ' -f2-)"
-          ./scripts/summarize-load-test-report.sh "$report" "Load Test (Behavior)" "test/load-test-baselines/behavior.json"
-
-      - name: Correctness check (behavior, advisory)
-        if: always()
-        env:
-          DD_LOAD_TEST_CORRECTNESS_ENFORCE: 'false'
-          DD_LOAD_TEST_MAX_5XX: '0'
-          DD_LOAD_TEST_MAX_VUSERS_FAILED: '0'
-          DD_LOAD_TEST_MIN_429: '0'
-          DD_LOAD_TEST_MAX_429: '0'
-        run: |
-          report="$({ find artifacts/load-test/behavior -maxdepth 1 -name '*.json' -printf '%T@ %p\n' 2>/dev/null || true; } | sort -rn | head -n1 | cut -d' ' -f2-)"
-          ./scripts/check-load-test-correctness.sh "$report" "Load Test Correctness (Behavior)"
-
-      - name: Resolve committed load test baseline (behavior)
-        id: load-test-baseline-behavior
-        if: ${{ always() && steps.run-load-test-behavior.conclusion == 'success' }}
-        run: |
-          set -euo pipefail
-
-          baseline_report="test/load-test-baselines/behavior.json"
-          if [ ! -f "${baseline_report}" ]; then
-            echo "::error::Committed baseline not found at ${baseline_report}."
-            exit 1
-          fi
-
-          echo "baseline_artifact_name=repo:${baseline_report}" >> "${GITHUB_OUTPUT}"
-          echo "baseline_report=${baseline_report}" >> "${GITHUB_OUTPUT}"
-
-      - name: Regression check against committed baseline (behavior, advisory)
-        if: ${{ always() && steps.run-load-test-behavior.conclusion == 'success' }}
-        env:
-          BASELINE_REPORT: ${{ steps.load-test-baseline-behavior.outputs.baseline_report }}
-          DD_LOAD_TEST_BASELINE_ARTIFACT_NAME: ${{ steps.load-test-baseline-behavior.outputs.baseline_artifact_name }}
-          DD_LOAD_TEST_MAX_P95_INCREASE_PCT: '30'
-          DD_LOAD_TEST_MAX_P99_INCREASE_PCT: '40'
-          DD_LOAD_TEST_MAX_RATE_DECREASE_PCT: '50'
-          DD_LOAD_TEST_MAX_P95_MS: '1500'
-          DD_LOAD_TEST_MAX_P99_MS: '3000'
-          DD_LOAD_TEST_MIN_REQUEST_RATE: '1'
-          DD_LOAD_TEST_REGRESSION_ENFORCE: 'false'
-        run: |
-          set -euo pipefail
-
-          current_report="$({ find artifacts/load-test/behavior -maxdepth 1 -name '*.json' -printf '%T@ %p\n' 2>/dev/null || true; } | sort -rn | head -n1 | cut -d' ' -f2-)"
-          ./scripts/check-load-test-regression.sh "${current_report}" "${BASELINE_REPORT}"
-
-      - name: Upload load test artifact (behavior)
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: load-test-behavior-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/load-test/behavior/*.json
-          if-no-files-found: warn
-          retention-days: 30
-
-      - name: Run Artillery stress test (advisory)
-        id: run-load-test-stress
-        if: always()
-        continue-on-error: true
-        env:
-          ARTILLERY_ENV: stress
-          DD_LOAD_TEST_BUILD_CACHE: gha
-          DD_LOAD_TEST_ARTIFACT_DIR: artifacts/load-test/stress
-        run: ./scripts/run-load-test.sh
-
-      - name: Summarize load test metrics (stress)
-        if: always()
-        run: |
-          report="$({ find artifacts/load-test/stress -maxdepth 1 -name '*.json' -printf '%T@ %p\n' 2>/dev/null || true; } | sort -rn | head -n1 | cut -d' ' -f2-)"
-          ./scripts/summarize-load-test-report.sh "$report" "Load Test (Stress)"
-
-      - name: Correctness check (stress, advisory)
-        if: always()
-        env:
-          DD_LOAD_TEST_CORRECTNESS_ENFORCE: 'false'
-          DD_LOAD_TEST_MAX_5XX: '0'
-          DD_LOAD_TEST_MAX_VUSERS_FAILED: '0'
-          DD_LOAD_TEST_MIN_429: '0'
-          DD_LOAD_TEST_MAX_429: '0'
-        run: |
-          report="$({ find artifacts/load-test/stress -maxdepth 1 -name '*.json' -printf '%T@ %p\n' 2>/dev/null || true; } | sort -rn | head -n1 | cut -d' ' -f2-)"
-          ./scripts/check-load-test-correctness.sh "$report" "Load Test Correctness (Stress)"
-
-      - name: Upload load test artifact (stress)
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: load-test-stress-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/load-test/stress/*.json
-          if-no-files-found: warn
-          retention-days: 30
+    uses: ./.github/workflows/load-test.yml  # zizmor: ignore[self-repository] -- actionlint rejects the $/ form
+    with:
+      profile: behavior
 
   ci-timing:
     # Advisory only: never a required check. Publishes job and step timings to
