@@ -405,3 +405,4 @@ a396ad50f9ffe65df1fd1ce921aacf3f69b838dc:app/triggers/providers/pagerduty/Pagerd
 2255bc84a9d0e408424371e4e152da83d72a8d2c:app/registries/providers/scaleway/Scaleway.test.ts:generic-api-key:89
 2255bc84a9d0e408424371e4e152da83d72a8d2c:app/registries/providers/scaleway/Scaleway.test.ts:generic-api-key:90
 2255bc84a9d0e408424371e4e152da83d72a8d2c:app/registries/providers/scaleway/Scaleway.test.ts:generic-api-key:96
+eefbe6f17449cc80ce269e5a26e96f875b88bd9a:app/configuration/index.test.ts:generic-api-key:4453

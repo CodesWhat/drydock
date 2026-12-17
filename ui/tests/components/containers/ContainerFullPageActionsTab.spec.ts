@@ -523,5 +523,50 @@ describe('ContainerFullPageActionsTab', () => {
       expect(text).not.toContain('reason:');
       expect(text).not.toContain('Last error');
     });
+
+    it('falls back to a question mark for a missing target version', () => {
+      ctx.value.detailUpdateOperations.value = [
+        {
+          id: 'op-3',
+          status: 'queued',
+          phase: 'queued',
+          fromVersion: '1.0',
+          createdAt: '2030-03-03',
+        },
+      ];
+
+      const wrapper = mountComponent();
+
+      expect(wrapper.text()).toContain('1.0');
+      expect(wrapper.text()).toContain('?');
+    });
+  });
+
+  describe('coverage: inputs and empty networks', () => {
+    it('shows a dash when the preview lists no networks', () => {
+      ctx.value.detailPreview.value = {
+        currentImage: 'nginx:1.0',
+        newImage: 'nginx:1.1',
+        updateKind: 'minor',
+        isRunning: true,
+        networks: [],
+      };
+
+      const wrapper = mountComponent();
+
+      expect(wrapper.text()).toContain('-');
+    });
+
+    it('writes the snooze date, maturity mode and minimum age inputs back to the context', async () => {
+      const wrapper = mountComponent();
+
+      await wrapper.get('input[type="date"]').setValue('2031-02-03');
+      await wrapper.get('select').setValue('mature');
+      await wrapper.get('input[type="number"]').setValue('14');
+
+      expect(ctx.value.snoozeDateInput.value).toBe('2031-02-03');
+      expect(ctx.value.maturityModeInput.value).toBe('mature');
+      expect(ctx.value.maturityMinAgeDaysInput.value).toBe(14);
+    });
   });
 });

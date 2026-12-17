@@ -27,6 +27,9 @@ const DEFAULT_SECURITY_SBOM_FORMATS = 'spdx-json';
 const DEFAULT_SECURITY_WORKER_MEMORY_BYTES = 1024 * 1024 * 1024;
 // Docker rejects container memory limits below 6 MiB.
 const MIN_SECURITY_WORKER_MEMORY_BYTES = 6 * 1024 * 1024;
+const DEFAULT_SECURITY_WORKER_PIDS_LIMIT = 256;
+const MIN_SECURITY_WORKER_PIDS_LIMIT = 32;
+const MAX_SECURITY_WORKER_PIDS_LIMIT = 32768;
 const SECURITY_WORKER_MEMORY_UNITS = { b: 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3 } as const;
 // Scanner worker pins (tag plus index digest). Renovate bumps these constants through the
 // regex manager in renovate.json, so keep the `const DEFAULT_<NAME>_WORKER_IMAGE = '<image>:<tag>@sha256:<digest>'` shape.
@@ -1369,6 +1372,27 @@ function parseSecurityWorkerMemory(value: string): number {
   return bytes;
 }
 
+/**
+ * Parse DD_SECURITY_WORKER_PIDS_LIMIT: a plain integer between 32 and 32768. Empty means the default.
+ */
+function parseSecurityWorkerPidsLimit(value: string): number {
+  const trimmed = value.trim();
+  if (trimmed === '') {
+    return DEFAULT_SECURITY_WORKER_PIDS_LIMIT;
+  }
+  const limit = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < MIN_SECURITY_WORKER_PIDS_LIMIT ||
+    limit > MAX_SECURITY_WORKER_PIDS_LIMIT
+  ) {
+    throw new Error(
+      `Invalid DD_SECURITY_WORKER_PIDS_LIMIT value: ${trimmed}. Use a plain integer from ${MIN_SECURITY_WORKER_PIDS_LIMIT} to ${MAX_SECURITY_WORKER_PIDS_LIMIT}.`,
+    );
+  }
+  return limit;
+}
+
 export function getSecurityConfiguration() {
   const configurationFromEnv = get('dd.security', ddEnvVars);
   const configurationSchema = joi.object().keys({
@@ -1396,6 +1420,7 @@ export function getSecurityConfiguration() {
     worker: joi
       .object({
         memory: joi.string().allow('').default(''),
+        pids: joi.object({ limit: joi.string().allow('').default('') }).default({}),
       })
       .default({}),
     block: joi
@@ -1536,6 +1561,7 @@ export function getSecurityConfiguration() {
   const blockSeverities = parseSecuritySeverityList(configuration.block?.severity);
   const sbomFormats = parseSecuritySbomFormatList(configuration.sbom?.formats);
   const workerMemoryBytes = parseSecurityWorkerMemory(configuration.worker?.memory ?? '');
+  const workerPidsLimit = parseSecurityWorkerPidsLimit(configuration.worker?.pids?.limit ?? '');
   const cosignKey = validateCosignKeyPath(configuration.cosign?.key || '');
   resolveCosignTrustPolicy({
     identity: configuration.cosign?.identity,
@@ -1573,6 +1599,7 @@ export function getSecurityConfiguration() {
       network: configuration.docker?.network || 'bridge',
       cacheVolumePrefix: configuration.docker?.cache?.volume || 'drydock-scanner-cache',
       workerMemoryBytes,
+      workerPidsLimit,
     },
     blockSeverities,
     trivy: {

@@ -23,10 +23,36 @@ import { enforceOidcAccessPolicy, OidcAccessDeniedError } from './access-policy.
 import { type BearerBindingContext, verifyBearerBinding } from './bearer-binding.js';
 import {
   highestConfiguredOidcRole,
+  isOidcGroupRoleMappingConfigured,
   isOidcRoleMappingConfigured,
   OIDC_DEFAULT_ROLE_VALUES,
+  resolveOidcGroupClaimName,
   resolveOidcRole,
 } from './role-mapping.js';
+
+const DEFAULT_OIDC_SCOPE = 'openid email profile';
+
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Normalize a space-separated scope list: collapse spaces and drop repeats.
+ * Returns undefined when it lacks `openid` or has a control character.
+ */
+function normalizeOidcScope(value: string): string | undefined {
+  if (hasControlCharacter(value)) {
+    return undefined;
+  }
+  const tokens = [...new Set(value.split(' ').filter((token) => token !== ''))];
+  return tokens.includes('openid') ? tokens.join(' ') : undefined;
+}
 
 const OIDC_CHECKS_TTL_MS = 5 * 60 * 1000;
 const OIDC_MAX_PENDING_CHECKS = 5;
@@ -149,6 +175,7 @@ interface OidcConfiguration {
   viewergroup?: string;
   defaultrole?: Role | 'none';
   idtokensignedalg?: string;
+  scope?: string;
 }
 
 const ID_TOKEN_SIGNED_ALGORITHMS = [
@@ -427,6 +454,7 @@ class Oidc extends Authentication<OidcConfiguration> {
   oidcFetch?: openidClientLibrary.CustomFetch;
   bearerJwks?: { uri: string; getKey: JWTVerifyGetKey };
   private lastBearerDisabledWarningAt = Number.NEGATIVE_INFINITY;
+  private groupClaimMissingWarned = false;
 
   getSessionKey() {
     return this.name || 'default';
@@ -474,6 +502,16 @@ class Oidc extends Authentication<OidcConfiguration> {
           'any.only': `"defaultrole" must be one of ${OIDC_DEFAULT_ROLE_VALUES.join(', ')}`,
         }),
       idtokensignedalg: this.joi.string().valid(...ID_TOKEN_SIGNED_ALGORITHMS),
+      scope: this.joi
+        .string()
+        .custom((value: string, helpers) => {
+          const normalized = normalizeOidcScope(value);
+          return normalized === undefined ? helpers.error('oidc.scope') : normalized;
+        })
+        .messages({
+          'oidc.scope':
+            '"scope" must be a space-separated list that includes "openid", with no control characters',
+        }),
     });
   }
 
@@ -739,6 +777,29 @@ class Oidc extends Authentication<OidcConfiguration> {
   }
 
   /** Warn about a rejected Bearer header at most once per interval. */
+  /**
+   * Group role mapping reads a claim some IdPs only send when their group
+   * scope is requested. Warn once per provider when it is absent, naming the
+   * claim only, never its value.
+   */
+  private warnIfGroupClaimMissing(claims: Record<string, unknown>): void {
+    const readsGroups =
+      isOidcGroupRoleMappingConfigured(this.configuration) ||
+      (this.configuration.requiredgroup ?? '').trim() !== '';
+    if (this.groupClaimMissingWarned || !readsGroups) {
+      return;
+    }
+    const claimName = resolveOidcGroupClaimName(this.configuration);
+    if (Object.hasOwn(claims, claimName)) {
+      return;
+    }
+    this.groupClaimMissingWarned = true;
+    this.log.warn(
+      `OIDC group checks are configured but the "${sanitizeLogParam(claimName)}" claim is missing from the login. ` +
+        'Some IdPs only send it when its scope is requested, for example scope: openid email profile groups',
+    );
+  }
+
   private warnBearerDisabled(): void {
     const now = Date.now();
     if (now - this.lastBearerDisabledWarningAt < BEARER_DISABLED_WARNING_INTERVAL_MS) {
@@ -813,7 +874,7 @@ class Oidc extends Authentication<OidcConfiguration> {
       }
       const authUrl = openidClient.buildAuthorizationUrl(this.getInitializedClient(), {
         redirect_uri: `${getPublicUrl(req)}/auth/oidc/${this.name}/cb`,
-        scope: 'openid email profile',
+        scope: this.configuration.scope ?? DEFAULT_OIDC_SCOPE,
         code_challenge_method: 'S256',
         code_challenge: codeChallenge,
         state,
@@ -1193,6 +1254,8 @@ class Oidc extends Authentication<OidcConfiguration> {
     ) {
       delete claims.email_verified;
     }
+    // Before the access policy and the role, so a login denied for a missing claim still warns.
+    this.warnIfGroupClaimMissing(claims);
     enforceOidcAccessPolicy(this.configuration, claims);
     const role = resolveOidcRole(this.configuration, claims);
     return {

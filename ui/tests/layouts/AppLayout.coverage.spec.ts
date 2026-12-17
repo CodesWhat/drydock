@@ -106,9 +106,14 @@ const buttonStub = {
   template: '<button v-bind="$attrs"><slot /></button>',
 };
 
-function mountLayout(stubs: Record<string, unknown> = {}, errorHandler?: (error: unknown) => void) {
+function mountLayout(
+  stubs: Record<string, unknown> = {},
+  errorHandler?: (error: unknown) => void,
+  attachTo?: HTMLElement,
+) {
   return mountWithPlugins(AppLayout, {
     shallow: true,
+    attachTo,
     global: {
       config: { errorHandler },
       stubs: {
@@ -134,8 +139,9 @@ describe('AppLayout branch coverage', () => {
   async function mountReady(
     stubs: Record<string, unknown> = {},
     errorHandler?: (error: unknown) => void,
+    attachTo?: HTMLElement,
   ) {
-    const wrapper = mountLayout(stubs, errorHandler);
+    const wrapper = mountLayout(stubs, errorHandler, attachTo);
     mounted.push(wrapper);
     await flushPromises();
     return wrapper;
@@ -498,13 +504,25 @@ describe('AppLayout branch coverage', () => {
 
     it('opens from the sidebar button, focuses the input and resets prior state', async () => {
       ui.getAllContainers.mockResolvedValue(containers);
-      const wrapper = await mountReady();
+      // Focus only lands on a node attached to the document, and the default teleport stub
+      // re-creates its content on every render, so this test attaches the layout to the body
+      // and lets the search dialog teleport for real.
+      const wrapper = await mountReady({ teleport: false }, undefined, document.body);
       stateOf(wrapper).searchQuery = 'stale';
-      const input = await openSearch(wrapper);
-      expect((input.element as HTMLInputElement).value).toBe('');
+      await wrapper
+        .get(`button[aria-label="${t('appShell.layout.sidebar.searchAriaLabel')}"]`)
+        .trigger('click');
+      await flushPromises();
+
+      const input = document.body.querySelector<HTMLInputElement>(
+        '[role="dialog"] input[type="text"]',
+      );
+      expect(input).not.toBeNull();
+      expect(document.activeElement).toBe(input);
+      expect(input?.value).toBe('');
       expect(stateOf(wrapper).searchScope).toBe('all');
       expect(stateOf(wrapper).searchActiveIndex).toBe(0);
-      expect(wrapper.find('[role="dialog"]').text()).toContain(
+      expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(
         t('appShell.layout.search.typeHint').trim(),
       );
     });
@@ -585,21 +603,30 @@ describe('AppLayout branch coverage', () => {
     });
 
     it('opens a clicked container result with its query and highlights on hover', async () => {
-      ui.getAllContainers.mockResolvedValue(containers);
+      ui.getAllContainers.mockResolvedValue([
+        ...containers,
+        { id: 'web2', name: 'web-replica', displayName: 'Web Replica', status: 'running' },
+      ]);
       const wrapper = await mountReady();
       const input = await openSearch(wrapper);
       await input.setValue('web');
-      expect(resultTitles(wrapper)[0]).toBe('Web Frontend');
+      expect(resultTitles(wrapper).slice(0, 2)).toEqual(['Web Frontend', 'Web Replica']);
       expect(wrapper.find('[role="dialog"] .container-icon-stub').exists()).toBe(true);
       expect(wrapper.find('[role="dialog"]').text()).toContain('nginx:1.27');
 
-      const rows = wrapper
-        .findAll('[role="dialog"] button')
-        .filter((b) => b.find('.truncate').exists());
-      await rows[rows.length - 1].trigger('mouseenter');
-      expect(stateOf(wrapper).searchActiveIndex).toBe(rows.length - 1);
-      expect(rows[rows.length - 1].classes()).toContain('dd-bg-elevated');
-      await rows[0].trigger('click');
+      // Re-query after each change: the teleport stub re-creates the dialog DOM on render.
+      const rows = () =>
+        wrapper.findAll('[role="dialog"] button').filter((b) => b.find('.truncate').exists());
+      expect(stateOf(wrapper).searchActiveIndex).toBe(0);
+      expect(rows()[0].classes()).toContain('dd-bg-elevated');
+      expect(rows()[1].classes()).not.toContain('dd-bg-elevated');
+
+      // Hover the second, non-selected row: the selection moves from 0 to 1.
+      await rows()[1].trigger('mouseenter');
+      expect(stateOf(wrapper).searchActiveIndex).toBe(1);
+      expect(rows()[1].classes()).toContain('dd-bg-elevated');
+      expect(rows()[0].classes()).not.toContain('dd-bg-elevated');
+      await rows()[0].trigger('click');
       await flushPromises();
       expect(ui.routerPush).toHaveBeenCalledWith({
         path: '/containers',
@@ -663,19 +690,20 @@ describe('AppLayout branch coverage', () => {
     });
 
     it('ranks exact, prefix, contains, subtitle and keyword matches in that order', async () => {
+      // Alphabetical order here is 4, 3, 1, 2, the reverse of match quality, so only
+      // the score can put them in 1, 2, 3, 4 order.
       ui.getAllContainers.mockResolvedValue([
         { id: '1', name: 'audit', displayName: 'audit' },
         { id: '2', name: 'audit-two', displayName: 'audit-two' },
-        { id: '3', name: 'my-audit', displayName: 'my-audit' },
-        { id: '4', name: 'zzz', displayName: 'zzz', image: { name: 'audit/image' } },
+        { id: '3', name: 'aaa-audit', displayName: 'aaa-audit' },
+        { id: '4', name: 'aaa', displayName: 'aaa', image: { name: 'audit/image' } },
       ]);
       const wrapper = await mountReady();
       const input = await openSearch(wrapper);
       await input.setValue('audit');
       const ranked = stateOf(wrapper).rankedSearchResults.map((r: { id: string }) => r.id);
-      expect(ranked.indexOf('container:1')).toBeLessThan(ranked.indexOf('container:2'));
-      expect(ranked.indexOf('container:2')).toBeLessThan(ranked.indexOf('container:3'));
-      expect(ranked.indexOf('container:3')).toBeLessThan(ranked.indexOf('container:4'));
+      const containerOrder = ranked.filter((id: string) => id.startsWith('container:'));
+      expect(containerOrder).toEqual(['container:1', 'container:2', 'container:3', 'container:4']);
 
       await input.setValue('config');
       const keyword = stateOf(wrapper).rankedSearchResults.find(
@@ -759,15 +787,28 @@ describe('AppLayout branch coverage', () => {
       ).toEqual(['gone:1']);
     });
 
-    it('clamps the active index when results shrink and resets when the overlay closes', async () => {
+    it('clamps the active index to the last result when the results shrink', async () => {
+      ui.getAllContainers.mockResolvedValue([
+        { id: 'q1', name: 'quokka-a' },
+        { id: 'q2', name: 'quokka-b' },
+      ]);
       const wrapper = await mountReady();
       const input = await openSearch(wrapper);
       await input.trigger('keydown', { key: 'ArrowUp' });
       expect(stateOf(wrapper).searchActiveIndex).toBeGreaterThan(2);
-      await input.setValue('audit');
-      const count = stateOf(wrapper).searchResults.length;
-      expect(stateOf(wrapper).searchActiveIndex).toBeLessThanOrEqual(count - 1);
+
+      await input.setValue('quokka');
+      expect(stateOf(wrapper).searchResults).toHaveLength(2);
+      expect(stateOf(wrapper).searchActiveIndex).toBe(1);
+    });
+
+    it('resets the active index when no result matches and when the overlay closes', async () => {
+      const wrapper = await mountReady();
+      const input = await openSearch(wrapper);
+      await input.trigger('keydown', { key: 'ArrowUp' });
+      expect(stateOf(wrapper).searchActiveIndex).toBeGreaterThan(2);
       await input.setValue('zzzz-nothing');
+      expect(stateOf(wrapper).searchResults).toHaveLength(0);
       expect(stateOf(wrapper).searchActiveIndex).toBe(0);
 
       stateOf(wrapper).searchActiveIndex = 3;
@@ -940,6 +981,14 @@ describe('AppLayout branch coverage', () => {
   });
 
   describe('sidebar data', () => {
+    const approvalsNavItem = (wrapper: VueWrapper) => {
+      const item = wrapper
+        .findAll('aside nav .nav-item')
+        .find((entry) => entry.text().includes(t('appShell.layout.nav.approvals')));
+      if (!item) throw new Error('Missing approvals nav item');
+      return item;
+    };
+
     it('treats a non-array container response as empty', async () => {
       ui.getAllContainers.mockResolvedValue({ unexpected: true });
       const wrapper = await mountReady();
@@ -975,10 +1024,19 @@ describe('AppLayout branch coverage', () => {
       expect(badges).toEqual(expect.arrayContaining(['2', '1']));
     });
 
-    it('fills the approvals badge from the summary and clears it at zero', async () => {
+    it('fills the approvals badge from the summary', async () => {
       ui.getApprovalSummary.mockResolvedValue({ pending: 3, deferred: 0, decidedToday: 0 });
       const wrapper = await mountReady();
       expect(stateOf(wrapper).approvalCount).toBe('3');
+      expect(approvalsNavItem(wrapper).get('.badge').text()).toBe('3');
+    });
+
+    it('shows no approvals badge or count when nothing is pending', async () => {
+      ui.getApprovalSummary.mockResolvedValue({ pending: 0, deferred: 2, decidedToday: 4 });
+      const wrapper = await mountReady();
+      expect(stateOf(wrapper).approvalCount).toBe('');
+      expect(approvalsNavItem(wrapper).text()).toContain(t('appShell.layout.nav.approvals'));
+      expect(approvalsNavItem(wrapper).find('.badge').exists()).toBe(false);
     });
 
     it('keeps rendering when a startup request throws unexpectedly', async () => {
@@ -1159,10 +1217,16 @@ describe('AppLayout branch coverage', () => {
 
     it('does nothing when a stale poll fires after the connection recovered', async () => {
       const wrapper = await mountReady();
+      emitter()('connection-lost');
+      expect(stateOf(wrapper).connectionLost).toBe(true);
+      emitter()('sse:connected');
+      expect(stateOf(wrapper).connectionLost).toBe(false);
+
       mockFetch.mockClear();
       await stateOf(wrapper).checkConnectivity();
       expect(mockFetch).not.toHaveBeenCalled();
       expect(ui.sseDisconnect).not.toHaveBeenCalled();
+      expect(stateOf(wrapper).connectionLost).toBe(false);
     });
 
     it('keeps polling when the server is still unreachable', async () => {
@@ -1218,6 +1282,11 @@ describe('AppLayout branch coverage', () => {
       await mountReady();
       emitter()('self-update', { opId: 'op1' });
       await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const statusPolls = mockFetch.mock.calls.filter(
+        ([url]) => url === '/api/v1/self-update/op1/status',
+      );
+      expect(statusPolls).toHaveLength(2);
       expect(ui.sseDisconnect).not.toHaveBeenCalled();
     });
 

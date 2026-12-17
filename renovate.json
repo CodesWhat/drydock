@@ -3,10 +3,10 @@
   "extends": ["local>CodesWhat/.github:renovate-config"],
   "description": [
     "Dependency PRs target the active integration branch, never the default branch.",
-    "main is only ever advanced by merging from dev/vX.Y right before a release cut, so a bot PR merged straight into main leaves work the integration branch never received — which is exactly how v1.6 drifted, and release-cut now refuses to tag a drifted main.",
+    "main is only ever advanced by merging from dev/vX.Y right before a release cut, so a bot PR merged straight into main leaves work the integration branch never received \u2014 which is exactly how v1.6 drifted, and release-cut now refuses to tag a drifted main.",
     "Exactly one branch, not a /^dev\\/v\\d+\\.\\d+$/ pattern: Renovate expands a pattern into every matching branch and opens a PR set against each one, so an old dev branch that outlives its GA would silently double every dependency PR.",
-    "Rotate this at each branch cut. It cannot go stale unnoticed — release-cut.yml checks it against the dev branch derived from the release tag and fails the cut if they disagree.",
-    "skipInstalls is off because the default fast path silently produced package.json bumps with an untouched lockfile. In July 2026 it left ui/ and apps/web/ that way while app/, e2e/ and apps/demo/ came out fine, and npm ci then rejected those branches with EUSAGE before a single test ran — one broken lockfile surfacing as four unrelated CI failures. A full install is slower per run and correct every run. scripts/lockfile-sync.test.mjs is the backstop that does not depend on this being right."
+    "Rotate this at each branch cut. It cannot go stale unnoticed \u2014 release-cut.yml checks it against the dev branch derived from the release tag and fails the cut if they disagree.",
+    "skipInstalls is off because the default fast path silently produced package.json bumps with an untouched lockfile. In July 2026 it left ui/ and apps/web/ that way while app/, e2e/ and apps/demo/ came out fine, and npm ci then rejected those branches with EUSAGE before a single test ran \u2014 one broken lockfile surfacing as four unrelated CI failures. A full install is slower per run and correct every run. scripts/lockfile-sync.test.mjs is the backstop that does not depend on this being right."
   ],
   "baseBranchPatterns": ["dev/v1.9"],
   "skipInstalls": false,
@@ -42,6 +42,11 @@
       "matchFileNames": ["e2e/package.json"],
       "matchUpdateTypes": ["major"],
       "enabled": false
+    },
+    {
+      "description": "vue-tsc 3.3.14 miscompiles templates that have // inside an attribute value (vuejs/language-tools#6322, fixed upstream, unreleased). Drop this rule once a newer release ships.",
+      "matchPackageNames": ["vue-tsc"],
+      "allowedVersions": "!/^3\\.3\\.14$/"
     }
   ],
   "customManagers": [
@@ -57,7 +62,7 @@
     },
     {
       "customType": "regex",
-      "description": "Track the Alpine apk package pins in the Dockerfile. Renovate has no native apk datasource, so this resolves versions through Repology's alpine_3_24 repository — the Alpine release the Dockerfile's own alpine:3.24 healthcheck-build stage pins. Without this, an apk pin rotting behind upstream (cosign 3.0.6-r1 -> -r2 broke every open PR's Docker build on 2026-09-06) goes unnoticed until it breaks CI.",
+      "description": "Track the Alpine apk package pins in the Dockerfile. Renovate has no native apk datasource, so this resolves versions through Repology's alpine_3_24 repository \u2014 the Alpine release the Dockerfile's own alpine:3.24 healthcheck-build stage pins. Without this, an apk pin rotting behind upstream (cosign 3.0.6-r1 -> -r2 broke every open PR's Docker build on 2026-09-06) goes unnoticed until it breaks CI.",
       "managerFilePatterns": ["/^Dockerfile$/"],
       "matchStrings": ["(?<depName>[a-z][a-z0-9_-]*)=(?<currentValue>[0-9][\\w.]*-r\\d+)"],
       "datasourceTemplate": "repology",
