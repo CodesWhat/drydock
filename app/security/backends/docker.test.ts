@@ -490,7 +490,7 @@ describe('createDockerScannerBackend', () => {
     expect(createContainer).toHaveBeenCalledWith({
       Image: PINNED_IMAGE,
       Cmd: ['-o', 'json', 'alpine:3.20'],
-      Labels: { 'dd.watch': 'false' },
+      Labels: { 'dd.watch': 'false', 'dd.scan-worker': 'true' },
       Env: ['GRYPE_DB_CACHE_DIR=/cache'],
       AttachStdout: true,
       AttachStderr: true,
@@ -1302,6 +1302,7 @@ describe('createDockerScannerBackend input volume', () => {
     expect(config.HostConfig.ReadonlyRootfs).toBe(true);
     expect(config.Labels).toEqual({
       'dd.watch': 'false',
+      'dd.scan-worker': 'true',
       'dd.scan-input': SCAN_ID,
       'dd.helper': 'scan-input-worker',
     });
@@ -1325,7 +1326,7 @@ describe('createDockerScannerBackend input volume', () => {
       expect.objectContaining({ Target: '/cache' }),
       { Type: 'volume', Target: '/scratch', ReadOnly: false },
     ]);
-    expect(config.Labels).toEqual({ 'dd.watch': 'false' });
+    expect(config.Labels).toEqual({ 'dd.watch': 'false', 'dd.scan-worker': 'true' });
   });
 
   test('fails with what to configure when the worker has no scratch volume', async () => {
@@ -1411,6 +1412,7 @@ describe('createDockerScannerBackend stageInput', () => {
     expect(config.Image).toBe(PINNED_IMAGE);
     expect(config.Labels).toEqual({
       'dd.watch': 'false',
+      'dd.scan-worker': 'true',
       'dd.scan-input': SCAN_ID,
       'dd.helper': 'scan-input-stager',
     });

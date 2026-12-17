@@ -4,6 +4,7 @@
  * Should the container be tracked? (true | false).
  */
 export const ddWatch = 'dd.watch';
+export const ddScanWorker = 'dd.scan-worker';
 
 /**
  * Optional regex indicating what tags to consider.

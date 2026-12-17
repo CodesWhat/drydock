@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { Writable } from 'node:stream';
-import { ddWatch } from '../../watchers/providers/docker/label.js';
+import { ddScanWorker, ddWatch } from '../../watchers/providers/docker/label.js';
 import { getAbortReason } from '../abort.js';
 import { createSingleFileTar } from './tar-file.js';
 
@@ -445,6 +445,7 @@ function buildContainerConfiguration(
     Cmd: [...options.args],
     Labels: {
       [ddWatch]: 'false',
+      [ddScanWorker]: 'true',
       ...(inputMount ? { [ddScanInput]: inputMount.scanId, [ddHelper]: inputMount.helper } : {}),
     },
     Env: Object.entries(options.env ?? {}).map(([name, value]) => `${name}=${value}`),

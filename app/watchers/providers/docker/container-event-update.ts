@@ -13,6 +13,7 @@ import {
   getContainerDisplayName,
   shouldUpdateDisplayNameFromContainerName,
 } from './docker-helpers.js';
+import { ddScanWorker, ddWatch } from './label.js';
 import { areRuntimeDetailsEqual, getRuntimeDetailsFromInspect } from './runtime-details.js';
 
 type UnknownRecord = Record<string, unknown>;
@@ -118,7 +119,13 @@ export async function processDockerEvent(
   dockerEvent: unknown,
   dependencies: ProcessDockerEventDependencies,
 ) {
-  const action = asUnknownRecord(dockerEvent)?.Action;
+  const event = asUnknownRecord(dockerEvent);
+  const attributes = asUnknownRecord(asUnknownRecord(event?.Actor)?.Attributes);
+  if (attributes?.[ddScanWorker] === 'true' && attributes[ddWatch] === 'false') {
+    return;
+  }
+
+  const action = event?.Action;
   const containerId = resolveContainerIdFromDockerEvent(dockerEvent);
 
   if (action === 'destroy' || action === 'create') {

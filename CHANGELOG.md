@@ -15,6 +15,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Temporary scanner workers no longer trigger full Docker watcher refreshes, which could repeatedly query registry tag lists during security scans ([#1977](https://github.com/CodesWhat/drydock/issues/1977)).
+
 - Icon sanitization now also rejects `url()` references hidden by encoded whitespace or character references. A remote reference split by a newline, a tab or another control character, or one whose `url(` only appears after decoding, is dropped from the icon instead of being kept.
 
 ### Added
