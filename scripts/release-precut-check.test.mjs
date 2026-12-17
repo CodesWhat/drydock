@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -331,13 +338,23 @@ const TRACKER_ALL_CLEAR = `
 | #242 | Mobile-friendly views | ☑ shipped in v1.8 |
 `.trim();
 
+function createRcCliFixture() {
+  const root = makeReleaseFixture();
+  const scripts = join(root, 'scripts');
+  mkdirSync(scripts);
+  for (const file of ['release-precut-check.mjs', 'release-tag.mjs']) {
+    copyFileSync(new URL(file, import.meta.url), join(scripts, file));
+  }
+  return realpathSync(join(scripts, 'release-precut-check.mjs'));
+}
+
 test('cli exits 1 and reports pending discussion when strict RC check has an unchecked reply', () => {
   const trackerPath = join(tmpDir, 'pending-ga.md');
-  writeFileSync(trackerPath, TRACKER_WITH_PENDING, 'utf8');
+  writeFileSync(trackerPath, TRACKER_WITH_PENDING.replaceAll('v1.8', 'v1.7'), 'utf8');
 
   const result = spawnSync(
     process.execPath,
-    [scriptPath, '--tracker', trackerPath, '--strict', 'v1.8.2-rc.1'],
+    [createRcCliFixture(), '--tracker', trackerPath, '--strict', 'v1.7.0-rc.1'],
     {
       cwd: process.cwd(),
       encoding: 'utf8',
@@ -350,11 +367,11 @@ test('cli exits 1 and reports pending discussion when strict RC check has an unc
 
 test('cli exits 0 when --force is set even with pending replies', () => {
   const trackerPath = join(tmpDir, 'pending-force.md');
-  writeFileSync(trackerPath, TRACKER_WITH_PENDING, 'utf8');
+  writeFileSync(trackerPath, TRACKER_WITH_PENDING.replaceAll('v1.8', 'v1.7'), 'utf8');
 
   const result = spawnSync(
     process.execPath,
-    [scriptPath, '--tracker', trackerPath, '--strict', '--force', 'v1.8.2-rc.1'],
+    [createRcCliFixture(), '--tracker', trackerPath, '--strict', '--force', 'v1.7.0-rc.1'],
     {
       cwd: process.cwd(),
       encoding: 'utf8',
@@ -367,14 +384,10 @@ test('cli exits 0 when --force is set even with pending replies', () => {
 test('cli exits 0 with warning when tracker file does not exist', () => {
   const trackerPath = join(tmpDir, 'missing.md');
 
-  const result = spawnSync(
-    process.execPath,
-    [scriptPath, '--tracker', trackerPath, 'v1.8.2-rc.1'],
-    {
-      cwd: process.cwd(),
-      encoding: 'utf8',
-    },
-  );
+  const result = spawnSync(process.execPath, [scriptPath, '--tracker', trackerPath, 'v1.8.2'], {
+    cwd: process.cwd(),
+    encoding: 'utf8',
+  });
 
   assert.equal(result.status, 0);
   assert.match(result.stderr, /Tracker not found at/u);
@@ -412,14 +425,10 @@ test('cli exits 0 and prints success when tracker has no pending replies', () =>
   const trackerPath = join(tmpDir, 'clear.md');
   writeFileSync(trackerPath, TRACKER_ALL_CLEAR, 'utf8');
 
-  const result = spawnSync(
-    process.execPath,
-    [scriptPath, '--tracker', trackerPath, 'v1.8.2-rc.1'],
-    {
-      cwd: process.cwd(),
-      encoding: 'utf8',
-    },
-  );
+  const result = spawnSync(process.execPath, [scriptPath, '--tracker', trackerPath, 'v1.8.2'], {
+    cwd: process.cwd(),
+    encoding: 'utf8',
+  });
 
   assert.equal(result.status, 0);
   assert.match(result.stdout, /No pending discussion replies/u);
