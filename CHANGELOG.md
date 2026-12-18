@@ -10,6 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Security
 
+- The runtime image now uses Node.js 24.24.0 and requires BusyBox 1.37.0-r35 or later on Alpine 3.24.
 - `semver` is bumped to 7.8.6, and 6.3.2 for build tooling, for GHSA-rfgr-cjwv-66j6 (ReDoS in range parsing). Drydock doesn't parse version ranges at runtime, so this only clears the advisory.
 
 ## [1.8.2] - 2026-12-21
