@@ -512,16 +512,15 @@ async function loadComparisonTags(
   provider: ContainerTagLookupProvider,
   options: RegistryLookupOptions,
   logger: ContainerWatchLogger,
-  pinInfo: boolean,
-  collectMaturity: boolean,
+  policy: { pinInfoEnabled: boolean; collectMaturity: boolean },
 ) {
   const image = getImageForRegistryQuery(container.image, provider);
   const tag = container.image.tag;
   if (
     !options.usePollCycleCache ||
-    collectMaturity ||
+    policy.collectMaturity ||
     container.includeTags ||
-    (tag.semver && (pinInfo || !isPinGateGoverned(container)))
+    (tag.semver && (policy.pinInfoEnabled || !isPinGateGoverned(container)))
   ) {
     const tags = await provider.getTags(image, options);
     return { tags, suggestion: suggestTag(container, tags, logger) };
@@ -659,8 +658,7 @@ export async function findNewVersion(
     registryProvider,
     lookupOptions,
     logContainer,
-    pinInfoEnabled,
-    collectMaturity,
+    { pinInfoEnabled, collectMaturity },
   );
 
   const tags = availableTags ?? [];
