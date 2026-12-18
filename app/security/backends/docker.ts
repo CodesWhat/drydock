@@ -6,7 +6,9 @@ import { getAbortReason } from '../abort.js';
 import { createSingleFileTar } from './tar-file.js';
 
 const DEFAULT_MEMORY_BYTES = 1024 * 1024 * 1024;
-const DEFAULT_PIDS_LIMIT = 64;
+const DEFAULT_PIDS_LIMIT = 256;
+const THREAD_LIMIT_STDERR_PATTERN =
+  /failed to create new OS thread|newosproc|pthread_create failed/;
 const DEFAULT_TMPFS_SIZE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_CACHE_TARGET = '/cache';
 const MAX_ARGUMENTS = 256;
@@ -229,7 +231,7 @@ function buildNonZeroExitMessage(
   exitCode: number,
   stderr: string,
   oomKilled: boolean,
-  memoryBytes: number,
+  { memoryBytes, pidsLimit }: ResolvedHardeningOptions,
 ): string {
   const suffix = stderr ? `: ${stderr.trim()}` : '';
   const limit = formatMemoryLimit(memoryBytes);
@@ -238,6 +240,9 @@ function buildNonZeroExitMessage(
       ? `was killed by the kernel for running out of memory (exit 137, OOMKilled) at the ${limit} worker limit`
       : `was killed (exit 137), most likely out of memory at the ${limit} worker limit`;
     return `Scanner worker ${cause}; raise DD_SECURITY_WORKER_MEMORY${suffix}`;
+  }
+  if (THREAD_LIMIT_STDERR_PATTERN.test(stderr)) {
+    return `Scanner worker hit its process/thread limit of ${pidsLimit}; raise DD_SECURITY_WORKER_PIDS_LIMIT (ulimit on the drydock container does not apply to the worker)${suffix}`;
   }
   return `Scanner worker exited with status ${exitCode}${suffix}`;
 }
@@ -894,9 +899,7 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
       if (exitCode !== 0) {
         // Inspect before the finally block removes the container, so OOMKilled is still readable.
         const oomKilled = exitCode === 137 && (await wasOomKilled(container));
-        throw new Error(
-          buildNonZeroExitMessage(exitCode, stderr, oomKilled, hardening.memoryBytes),
-        );
+        throw new Error(buildNonZeroExitMessage(exitCode, stderr, oomKilled, hardening));
       }
       return { exitCode, stdout, stderr } as DockerScannerRunResult;
     } catch (error: unknown) {

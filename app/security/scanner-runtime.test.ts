@@ -757,6 +757,23 @@ test('default runtime gives scanner workers (not cosign) a scratch mount', () =>
   expect(hardeningByCacheDir['volume:drydock-scanner-cosign']).toEqual({ networkMode: 'bridge' });
 });
 
+test('default runtime passes the configured worker pids limit to every worker backend', () => {
+  clearDefaultScannerRuntime();
+  mockGetSecurityConfiguration.mockReturnValue(
+    createConfiguration({
+      docker: { ...createConfiguration().docker, workerPidsLimit: 1024 },
+    }),
+  );
+  mockCreateDockerScannerBackend.mockImplementation(() => createBackend());
+
+  getDefaultScannerRuntime();
+
+  expect(mockCreateDockerScannerBackend).toHaveBeenCalled();
+  for (const [options] of mockCreateDockerScannerBackend.mock.calls) {
+    expect(options.hardening.pidsLimit).toBe(1024);
+  }
+});
+
 test('default runtime passes the configured worker memory limit to every worker backend', () => {
   clearDefaultScannerRuntime();
   mockGetSecurityConfiguration.mockReturnValue(

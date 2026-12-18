@@ -15,6 +15,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Grype and Trivy scans of large images no longer die with `failed to create new OS thread` on hosts with many cores. The scanner worker's process limit was a fixed 64, which Go scanners can exceed on a 16-core host. The default is now 256, and `DD_SECURITY_WORKER_PIDS_LIMIT` (32 to 32768) sets it. When a worker does hit the limit, the error now says so and names the setting, and notes that a `ulimit` on the drydock container doesn't apply to the worker. ([#1974](https://github.com/CodesWhat/drydock/issues/1974))
 - Refreshed the selfh.st and Homarr icon pins so `sh:mailrise` and `hl:sqlite` work in the dashboard and Home Assistant ([#1982](https://github.com/CodesWhat/drydock/issues/1982)).
 - Corrected the watcher docs to include the required host in `dd.source.repo` examples ([#1981](https://github.com/CodesWhat/drydock/issues/1981)).
 

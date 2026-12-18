@@ -933,6 +933,7 @@ describe('getSecurityConfiguration', () => {
         network: 'bridge',
         cacheVolumePrefix: 'drydock-scanner-cache',
         workerMemoryBytes: 1073741824,
+        workerPidsLimit: 256,
       },
       blockSeverities: ['CRITICAL', 'HIGH'],
       trivy: {
@@ -1031,6 +1032,7 @@ describe('getSecurityConfiguration', () => {
         network: 'bridge',
         cacheVolumePrefix: 'drydock-scanner-cache',
         workerMemoryBytes: 1073741824,
+        workerPidsLimit: 256,
       },
       blockSeverities: ['CRITICAL', 'MEDIUM'],
       trivy: {
@@ -1218,6 +1220,44 @@ describe('getSecurityConfiguration', () => {
     configuration.ddEnvVars.DD_SECURITY_WORKER_MEMORY = '';
     expect(configuration.getSecurityConfiguration().docker.workerMemoryBytes).toBe(1073741824);
     delete configuration.ddEnvVars.DD_SECURITY_WORKER_MEMORY;
+  });
+
+  test('should default the worker pids limit to 256', () => {
+    delete configuration.ddEnvVars.DD_SECURITY_WORKER_PIDS_LIMIT;
+    expect(configuration.getSecurityConfiguration().docker.workerPidsLimit).toBe(256);
+  });
+
+  test('should use the default worker pids limit when empty', () => {
+    configuration.ddEnvVars.DD_SECURITY_WORKER_PIDS_LIMIT = '';
+    expect(configuration.getSecurityConfiguration().docker.workerPidsLimit).toBe(256);
+    delete configuration.ddEnvVars.DD_SECURITY_WORKER_PIDS_LIMIT;
+  });
+
+  test.each([
+    ['a plain value', '512', 512],
+    ['a padded value', ' 1024 ', 1024],
+    ['the minimum', '32', 32],
+    ['the maximum', '32768', 32768],
+  ])('should accept a worker pids limit of %s', (_label, value, expected) => {
+    configuration.ddEnvVars.DD_SECURITY_WORKER_PIDS_LIMIT = value;
+    expect(configuration.getSecurityConfiguration().docker.workerPidsLimit).toBe(expected);
+    delete configuration.ddEnvVars.DD_SECURITY_WORKER_PIDS_LIMIT;
+  });
+
+  test.each([
+    ['below the minimum', '31'],
+    ['zero', '0'],
+    ['negative', '-5'],
+    ['above the maximum', '32769'],
+    ['a decimal', '64.5'],
+    ['garbage', 'lots'],
+    ['a suffixed number', '64k'],
+  ])('should throw when worker pids limit is %s', (_label, value) => {
+    configuration.ddEnvVars.DD_SECURITY_WORKER_PIDS_LIMIT = value;
+    expect(() => configuration.getSecurityConfiguration()).toThrow(
+      /Invalid DD_SECURITY_WORKER_PIDS_LIMIT value/,
+    );
+    delete configuration.ddEnvVars.DD_SECURITY_WORKER_PIDS_LIMIT;
   });
 
   test.each([

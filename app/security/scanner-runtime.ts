@@ -69,6 +69,7 @@ type ScannerRuntimeConfiguration = BackendResolutionConfiguration & {
     network: string;
     cacheVolumePrefix: string;
     workerMemoryBytes?: number;
+    workerPidsLimit?: number;
   };
 };
 
@@ -394,6 +395,7 @@ export function getDefaultScannerRuntime(): ReturnType<typeof createScannerRunti
           hardening: {
             networkMode: configuration.docker.network,
             memoryBytes: configuration.docker.workerMemoryBytes,
+            pidsLimit: configuration.docker.workerPidsLimit,
             ...(provider === 'cosign' ? {} : { scratchTarget: SCANNER_WORKER_SCRATCH_TARGET }),
           },
         }),
