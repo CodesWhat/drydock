@@ -369,6 +369,14 @@ describe('GitHub Container Registry', () => {
     expect(publishedAt).toBeUndefined();
   });
 
+  test('keeps empty package names out of the poll cache', async () => {
+    ghcr.startDigestCachePollCycle();
+    const lookup = vi.spyOn(ghcr, 'memoizePublishedAt');
+    expect(await ghcr.getImagePublishedAt({ name: '', tag: { value: '1.2.3' } })).toBeUndefined();
+    expect(lookup).not.toHaveBeenCalled();
+    expect(axios).not.toHaveBeenCalled();
+  });
+
   test('should return undefined for invalid GHCR image/tag inputs', async () => {
     const missingTag = await ghcr.getImagePublishedAt({
       name: 'acme/widgets',

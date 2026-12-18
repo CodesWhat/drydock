@@ -173,8 +173,21 @@ describe('image-comparison', () => {
       const log = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
       const scan = (extra = {}) =>
         findNewVersion(current as never, log, { useRegistryPollCache: true, ...extra });
-      return { scan, current, getTags, getImageManifestDigest };
+      return { scan, current, getTags, getImageManifestDigest, log };
     }
+
+    test.each([' Latest ', '', '  '])(
+      'uses the suggestion cache for a normalized tag %j',
+      async (value) => {
+        const { scan, getTags, getImageManifestDigest } = setup(value);
+        mockSuggestTag.mockReturnValueOnce('1.2.3');
+        expect((await scan()).suggestedTag).toBe('1.2.3');
+        getImageManifestDigest.mockClear();
+        expect((await scan()).suggestedTag).toBe('1.2.3');
+        expect(getTags).toHaveBeenCalledTimes(1);
+        expect(getImageManifestDigest).toHaveBeenCalled();
+      },
+    );
 
     test('reuses only the suggestion across polls and refreshes after 24 hours', async () => {
       const { scan, getTags, getImageManifestDigest, current } = setup();
@@ -202,9 +215,12 @@ describe('image-comparison', () => {
     });
 
     test('still checks the manifest after a suggestion failure and retries next poll', async () => {
-      const { scan, getTags, getImageManifestDigest } = setup();
+      const { scan, getTags, getImageManifestDigest, log } = setup();
       getTags.mockRejectedValueOnce(new Error('429'));
-      expect((await scan()).digest).toBe('sha256:def456');
+      const result = await scan();
+      expect(result.digest).toBe('sha256:def456');
+      expect(result).not.toHaveProperty('suggestedTag');
+      expect(log.debug).toHaveBeenCalledWith('Tag suggestion unavailable (429)');
       expect(getImageManifestDigest).toHaveBeenCalled();
       await scan();
       expect(getTags).toHaveBeenCalledTimes(2);
@@ -219,7 +235,7 @@ describe('image-comparison', () => {
       await scan({ pinInfoEnabled: false });
       expect(getTags).toHaveBeenCalledTimes(2);
       const alias = setup('stable');
-      await alias.scan();
+      expect(await alias.scan()).not.toHaveProperty('suggestedTag');
       expect(alias.getTags).not.toHaveBeenCalled();
       Object.assign(alias.current, { includeTags: '^1' });
       await alias.scan();
