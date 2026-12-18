@@ -398,3 +398,6 @@ test/mosquitto/config/mosquitto.dev/key.pem:private-key:1
 test/qa-agent-test.yml:generic-api-key:54
 test/qa-proxy-certs/key.pem:private-key:1
 test/server.key:private-key:1
+# Synthetic registry webhook and Hub mirror credentials in historical unit tests on other branches.
+eefbe6f17449cc80ce269e5a26e96f875b88bd9a:app/configuration/index.test.ts:generic-api-key:4453
+93aad303a26cef7498a6fa38802f9e367e27df86:app/registries/providers/hub/Hub.mirrors.test.ts:generic-api-key:19
