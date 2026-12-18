@@ -16,7 +16,7 @@ vi.mock('../../token-bucket.js', () => ({
 
 const axiosMock = axios as unknown as ReturnType<typeof vi.fn>;
 const MIRROR = 'https://mirror.example.com';
-const HUB_CREDENTIALS = 'aHViLXVzZXI6aHViLXNlY3JldA==';
+const HUB_CREDENTIALS = Buffer.from('hub-user:hub-secret').toString('base64');
 const MANIFEST_DIGEST = `sha256:${'c'.repeat(64)}`;
 const OCI_MANIFEST = 'application/vnd.oci.image.manifest.v1+json';
 
