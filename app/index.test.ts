@@ -304,3 +304,24 @@ describe('bootstrap', () => {
     }
   });
 });
+
+test('converts Kubernetes stdin without loading server configuration', async () => {
+  const argv = process.argv;
+  const exitCode = process.exitCode;
+  const runKubernetesImages = vi.fn(async () => 2);
+  const loadConfigFileIntoLayer = vi.fn();
+  vi.resetModules();
+  vi.doMock('./configuration/file/loader.js', () => ({ loadConfigFileIntoLayer }));
+  vi.doMock('./cli/kubernetes-images.js', () => ({ runKubernetesImages }));
+  try {
+    process.argv = ['node', 'index.js', 'kubernetes-images', '--bad'];
+    await import('./index.js');
+    expect(runKubernetesImages).toHaveBeenCalledWith(process.stdin, ['--bad']);
+    expect(process.exitCode).toBe(2);
+    expect(loadConfigFileIntoLayer).not.toHaveBeenCalled();
+  } finally {
+    process.argv = argv;
+    process.exitCode = exitCode;
+    vi.doUnmock('./cli/kubernetes-images.js');
+  }
+});
