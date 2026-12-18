@@ -319,6 +319,29 @@ function findButtonByText(wrapper: ReturnType<typeof mountComponent>, text: stri
 let pinia: ReturnType<typeof createPinia>;
 
 describe('ContainerSideTabContent - Environment Variables', () => {
+  it('shows assigned GPU vendors without counts in overview', () => {
+    activeDetailTab.value = 'overview';
+    const container = createSelectedContainer();
+    selectedContainer.value = {
+      ...container,
+      details: { ...container.details, gpuVendors: ['AMD', 'NVIDIA'] },
+    };
+    const wrapper = mountComponent();
+    const section = wrapper.get('[data-test="gpu-requests"]');
+    expect(section.text()).toContain('AMD, NVIDIA');
+    expect(section.text()).not.toMatch(/\d/);
+    wrapper.unmount();
+  });
+
+  it.each([undefined, []])('hides GPU requests when vendors are absent: %j', (gpuVendors) => {
+    activeDetailTab.value = 'overview';
+    const container = createSelectedContainer();
+    selectedContainer.value = { ...container, details: { ...container.details, gpuVendors } };
+    const wrapper = mountComponent();
+    expect(wrapper.find('[data-test="gpu-requests"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   beforeEach(() => {
     pinia = createPinia();
     setActivePinia(pinia);

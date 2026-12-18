@@ -115,6 +115,7 @@ interface ApiContainerDetails {
   volumes?: unknown;
   env?: unknown;
   startedAt?: unknown;
+  gpuVendors?: unknown;
 }
 
 interface ApiContainerSecuritySummary {
@@ -203,6 +204,7 @@ export interface ApiContainerInput {
   volumes?: unknown;
   env?: unknown;
   startedAt?: unknown;
+  gpuVendors?: unknown;
   dependencyCount?: unknown;
   dependentCount?: unknown;
 }
@@ -842,6 +844,7 @@ function deriveRuntimeDetails(
     volumes: normalizeStringArray(detailsSource.volumes),
     env: normalizeEnv(detailsSource.env),
     startedAt: normalizeStartedAt(detailsSource.startedAt),
+    gpuVendors: [...new Set(normalizeStringArray(detailsSource.gpuVendors))],
   };
 }
 
@@ -1053,6 +1056,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
       env: runtimeDetails.env,
       labels: deriveLabels(apiContainer),
       startedAt: runtimeDetails.startedAt,
+      gpuVendors: runtimeDetails.gpuVendors,
     },
   };
 }

@@ -224,6 +224,11 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
 
           <!-- Overview tab -->
           <div v-if="activeDetailTab === 'overview'" class="space-y-5">
+          <div v-if="selectedContainer.details.gpuVendors?.length" data-test="gpu-requests"
+               class="dd-rounded p-4" :style="{ backgroundColor: 'var(--dd-bg-card)' }">
+            <div class="dd-text-label mb-2 dd-text-muted">{{ t('dockerTools.gpuRequests') }}</div>
+            <div class="text-2xs-plus">{{ selectedContainer.details.gpuVendors.join(', ') }}</div>
+          </div>
             <!-- Ports -->
             <div v-if="selectedContainer.details.ports.length > 0">
               <div class="dd-text-label mb-2 dd-text-muted">{{ t('containerComponents.fullPageOverview.ports') }}</div>

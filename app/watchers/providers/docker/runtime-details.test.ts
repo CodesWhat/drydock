@@ -455,3 +455,77 @@ describe('docker runtime details module', () => {
     expect(formatContainerEnv(undefined)).toEqual([]);
   });
 });
+
+describe('assigned GPU vendors', () => {
+  test('deduplicates vendors regardless of counts and explicit device IDs', () => {
+    expect(
+      getRuntimeDetailsFromInspect({
+        HostConfig: {
+          DeviceRequests: [
+            { Driver: 'nvidia', Count: -1, Capabilities: [['gpu']] },
+            { Driver: ' NVIDIA ', DeviceIDs: ['GPU-a', 'GPU-b'], Capabilities: [['compute']] },
+            { Driver: 'rocm', Count: 4, Capabilities: [['gpu']] },
+            { Driver: 'intel', Capabilities: [['gpu']] },
+          ],
+          Devices: [{ PathOnHost: '/dev/kfd' }],
+        },
+      }).gpuVendors,
+    ).toEqual(['AMD', 'Intel', 'NVIDIA']);
+  });
+
+  test('detects AMD from the host device even when remapped', () => {
+    expect(
+      getRuntimeDetailsFromInspect({
+        HostConfig: {
+          Devices: [{ PathOnHost: '/dev/kfd', PathInContainer: '/custom/kfd' }],
+        },
+      }).gpuVendors,
+    ).toEqual(['AMD']);
+  });
+
+  test.each([
+    undefined,
+    { DeviceRequests: 'invalid', Devices: 'invalid' },
+    {
+      DeviceRequests: [
+        null,
+        {},
+        { Driver: 42, Capabilities: [['gpu']] },
+        { Driver: 'nvidia', Capabilities: 'gpu' },
+        { Driver: 'nvidia', Capabilities: [['video']] },
+        { Driver: 'unknown', Capabilities: [['gpu']] },
+        { Driver: '', Capabilities: [['gpu']] },
+      ],
+      Devices: [null, {}, { PathOnHost: '/dev/dri/renderD128' }, { PathOnHost: '/dev/kfd-other' }],
+    },
+  ])('omits vendors for absent, malformed or unidentifiable requests: %j', (HostConfig) => {
+    expect(getRuntimeDetailsFromInspect({ HostConfig }).gpuVendors).toBeUndefined();
+  });
+
+  test('normalizes vendors and detects vendor-only changes', () => {
+    const base = { ports: [], volumes: [], env: [] };
+    expect(
+      normalizeRuntimeDetails({ ...base, gpuVendors: [' NVIDIA ', '', null, 'NVIDIA', 'AMD'] }),
+    ).toEqual({ ...base, gpuVendors: ['AMD', 'NVIDIA'] });
+    expect(normalizeRuntimeDetails({ ...base, gpuVendors: 'NVIDIA' })).toEqual(base);
+    expect(areRuntimeDetailsEqual(base, { ...base, gpuVendors: [] })).toBe(true);
+    expect(areRuntimeDetailsEqual(base, { ...base, gpuVendors: ['NVIDIA'] })).toBe(false);
+    expect(
+      areRuntimeDetailsEqual(
+        { ...base, gpuVendors: ['NVIDIA', 'AMD'] },
+        { ...base, gpuVendors: ['AMD', 'NVIDIA'] },
+      ),
+    ).toBe(true);
+  });
+
+  test('merges vendors while allowing an explicit empty assignment to clear fallback', () => {
+    const base = { ports: [], volumes: [], env: [] };
+    const fallback = { ...base, gpuVendors: ['AMD'] };
+    expect(mergeRuntimeDetails(base, fallback).gpuVendors).toEqual(['AMD']);
+    expect(mergeRuntimeDetails({ ...base, gpuVendors: ['NVIDIA'] }, fallback).gpuVendors).toEqual([
+      'NVIDIA',
+    ]);
+    expect(mergeRuntimeDetails({ ...base, gpuVendors: [] }, fallback).gpuVendors).toEqual([]);
+    expect(mergeRuntimeDetails(base, base).gpuVendors).toBeUndefined();
+  });
+});

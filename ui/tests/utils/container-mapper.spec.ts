@@ -2622,3 +2622,26 @@ describe('container-mapper', () => {
     });
   });
 });
+
+it('maps GPU vendors from runtime details without deriving device counts', () => {
+  const mapped = mapApiContainer(
+    makeApiContainer({
+      details: {
+        gpuVendors: [' NVIDIA ', 'AMD', 'NVIDIA', '', null, 2],
+      },
+    }),
+  );
+  expect(mapped.details.gpuVendors).toEqual(['NVIDIA', 'AMD']);
+});
+
+it.each([undefined, null, 'NVIDIA', 2])('ignores malformed GPU vendor lists: %s', (gpuVendors) => {
+  expect(mapApiContainer(makeApiContainer({ details: { gpuVendors } })).details.gpuVendors).toEqual(
+    [],
+  );
+});
+
+it('maps GPU vendors from the legacy flat detail payload', () => {
+  expect(mapApiContainer(makeApiContainer({ gpuVendors: ['AMD'] })).details.gpuVendors).toEqual([
+    'AMD',
+  ]);
+});

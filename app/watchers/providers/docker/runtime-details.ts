@@ -64,7 +64,9 @@ export function normalizeRuntimeDetails(details: unknown): ContainerRuntimeDetai
   const startedAt = isNonEmptyString(runtimeDetails.startedAt)
     ? runtimeDetails.startedAt
     : undefined;
+  const gpuVendors = normalizeRuntimeStringList(runtimeDetails.gpuVendors).sort();
   return {
+    ...(gpuVendors.length > 0 ? { gpuVendors } : {}),
     ports: normalizeRuntimeStringList(runtimeDetails.ports),
     volumes: normalizeRuntimeStringList(runtimeDetails.volumes),
     env: normalizeRuntimeEnvList(runtimeDetails.env),
@@ -83,6 +85,14 @@ export function areRuntimeDetailsEqual(
   const normalizedDetailsA = normalizeRuntimeDetails(redactRuntimeDetailsForStorage(detailsA));
   const normalizedDetailsB = normalizeRuntimeDetails(redactRuntimeDetailsForStorage(detailsB));
 
+  const gpuVendorsA = normalizedDetailsA.gpuVendors ?? [];
+  const gpuVendorsB = normalizedDetailsB.gpuVendors ?? [];
+  if (
+    gpuVendorsA.length !== gpuVendorsB.length ||
+    gpuVendorsA.some((vendor, index) => vendor !== gpuVendorsB[index])
+  ) {
+    return false;
+  }
   if (normalizedDetailsA.startedAt !== normalizedDetailsB.startedAt) {
     return false;
   }
@@ -251,11 +261,34 @@ export function formatContainerEnv(envVars: unknown): ContainerRuntimeDetails['e
   return normalizeRuntimeEnvList(parsedEnv);
 }
 
+function getGpuVendors(hostConfigValue: unknown): string[] {
+  const hostConfig = asUnknownRecord(hostConfigValue);
+  const vendors = new Set<string>();
+  const requests = Array.isArray(hostConfig?.DeviceRequests) ? hostConfig.DeviceRequests : [];
+  for (const request of requests) {
+    const record = asUnknownRecord(request);
+    const capabilities = Array.isArray(record?.Capabilities) ? record.Capabilities.flat() : [];
+    if (!capabilities.includes('gpu') && !capabilities.includes('compute')) {
+      continue;
+    }
+    const driver = typeof record?.Driver === 'string' ? record.Driver.trim().toLowerCase() : '';
+    if (driver === 'nvidia') vendors.add('NVIDIA');
+    if (driver === 'amd' || driver === 'rocm') vendors.add('AMD');
+    if (driver === 'intel') vendors.add('Intel');
+  }
+  const devices = Array.isArray(hostConfig?.Devices) ? hostConfig.Devices : [];
+  if (devices.some((device) => asUnknownRecord(device)?.PathOnHost === '/dev/kfd')) {
+    vendors.add('AMD');
+  }
+  return [...vendors].sort();
+}
+
 export function getRuntimeDetailsFromInspect(containerInspect: unknown): ContainerRuntimeDetails {
   const inspect = asUnknownRecord(containerInspect);
   const networkSettings = asUnknownRecord(inspect?.NetworkSettings);
   const config = asUnknownRecord(inspect?.Config);
   const state = asUnknownRecord(inspect?.State);
+  const gpuVendors = getGpuVendors(inspect?.HostConfig);
   const rawStartedAt = state?.StartedAt;
   const startedAt =
     isNonEmptyString(rawStartedAt) && !rawStartedAt.startsWith('0001-') ? rawStartedAt : undefined;
@@ -264,6 +297,7 @@ export function getRuntimeDetailsFromInspect(containerInspect: unknown): Contain
     ports: formatContainerPortsFromInspect(networkSettings?.Ports),
     volumes: formatContainerVolumes(inspect?.Mounts),
     env: formatContainerEnv(config?.Env),
+    ...(gpuVendors.length > 0 ? { gpuVendors } : {}),
     ...(startedAt !== undefined ? { startedAt } : {}),
   };
 }
@@ -282,11 +316,13 @@ export function mergeRuntimeDetails(
   fallbackDetails: ContainerRuntimeDetails,
 ): ContainerRuntimeDetails {
   const startedAt = preferredDetails.startedAt ?? fallbackDetails.startedAt;
+  const gpuVendors = preferredDetails.gpuVendors ?? fallbackDetails.gpuVendors;
   return {
     ports: preferredDetails.ports.length > 0 ? preferredDetails.ports : fallbackDetails.ports,
     volumes:
       preferredDetails.volumes.length > 0 ? preferredDetails.volumes : fallbackDetails.volumes,
     env: preferredDetails.env.length > 0 ? preferredDetails.env : fallbackDetails.env,
+    ...(gpuVendors !== undefined ? { gpuVendors } : {}),
     ...(startedAt !== undefined ? { startedAt } : {}),
   };
 }
