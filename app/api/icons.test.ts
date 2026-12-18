@@ -348,7 +348,7 @@ describe('Icons Router', () => {
     );
 
     expect(mockAxiosGet).toHaveBeenCalledWith(
-      'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons@46b860c70e866212311aef2f98da3775c17f5068/png/docker.png',
+      'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons@a3b1928ca23eb004d33577c7473474aeb0d58bef/png/docker.png',
       {
         responseType: 'arraybuffer',
         timeout: 10000,

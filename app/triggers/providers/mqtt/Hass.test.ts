@@ -377,12 +377,12 @@ test.each([
   {
     displayIcon: 'sh:nextcloud',
     expectedPicture:
-      'https://cdn.jsdelivr.net/gh/selfhst/icons@47eb6b11d006d7708fad53f4893048c0d515117a/png/nextcloud.png',
+      'https://cdn.jsdelivr.net/gh/selfhst/icons@16e26c975c6c7f7ef8ac225272d755de9cac0238/png/nextcloud.png',
   },
   {
     displayIcon: 'hl:nextcloud',
     expectedPicture:
-      'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons@46b860c70e866212311aef2f98da3775c17f5068/png/nextcloud.png',
+      'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons@a3b1928ca23eb004d33577c7473474aeb0d58bef/png/nextcloud.png',
   },
   {
     displayIcon: 'si:nextcloud',
@@ -430,7 +430,7 @@ test('addContainerSensor should strip file extension from icon slug', async () =
   const discoveryCall = mqttClientMock.publish.mock.calls[0];
   const discoveryPayload = JSON.parse(discoveryCall[1]);
   expect(discoveryPayload.entity_picture).toBe(
-    'https://cdn.jsdelivr.net/gh/selfhst/icons@47eb6b11d006d7708fad53f4893048c0d515117a/png/nextcloud.png',
+    'https://cdn.jsdelivr.net/gh/selfhst/icons@16e26c975c6c7f7ef8ac225272d755de9cac0238/png/nextcloud.png',
   );
 });
 
@@ -447,7 +447,7 @@ test('addContainerSensor should ignore empty dd.display.picture', async () => {
   const discoveryCall = mqttClientMock.publish.mock.calls[0];
   const discoveryPayload = JSON.parse(discoveryCall[1]);
   expect(discoveryPayload.entity_picture).toBe(
-    'https://cdn.jsdelivr.net/gh/selfhst/icons@47eb6b11d006d7708fad53f4893048c0d515117a/png/nextcloud.png',
+    'https://cdn.jsdelivr.net/gh/selfhst/icons@16e26c975c6c7f7ef8ac225272d755de9cac0238/png/nextcloud.png',
   );
 });
 
@@ -464,7 +464,7 @@ test('addContainerSensor should ignore non-URL dd.display.picture', async () => 
   const discoveryCall = mqttClientMock.publish.mock.calls[0];
   const discoveryPayload = JSON.parse(discoveryCall[1]);
   expect(discoveryPayload.entity_picture).toBe(
-    'https://cdn.jsdelivr.net/gh/selfhst/icons@47eb6b11d006d7708fad53f4893048c0d515117a/png/nextcloud.png',
+    'https://cdn.jsdelivr.net/gh/selfhst/icons@16e26c975c6c7f7ef8ac225272d755de9cac0238/png/nextcloud.png',
   );
 });
 
@@ -496,7 +496,7 @@ test('addContainerSensor should ignore removed wud.display.picture', async () =>
   const discoveryCall = mqttClientMock.publish.mock.calls[0];
   const discoveryPayload = JSON.parse(discoveryCall[1]);
   expect(discoveryPayload.entity_picture).toBe(
-    'https://cdn.jsdelivr.net/gh/selfhst/icons@47eb6b11d006d7708fad53f4893048c0d515117a/png/nextcloud.png',
+    'https://cdn.jsdelivr.net/gh/selfhst/icons@16e26c975c6c7f7ef8ac225272d755de9cac0238/png/nextcloud.png',
   );
 });
 
@@ -514,7 +514,7 @@ test('addContainerSensor should not fall through to wud.display.picture for an e
   const discoveryCall = mqttClientMock.publish.mock.calls[0];
   const discoveryPayload = JSON.parse(discoveryCall[1]);
   expect(discoveryPayload.entity_picture).toBe(
-    'https://cdn.jsdelivr.net/gh/selfhst/icons@47eb6b11d006d7708fad53f4893048c0d515117a/png/nextcloud.png',
+    'https://cdn.jsdelivr.net/gh/selfhst/icons@16e26c975c6c7f7ef8ac225272d755de9cac0238/png/nextcloud.png',
   );
 });
 

@@ -15,6 +15,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Refreshed the selfh.st and Homarr icon pins so `sh:mailrise` and `hl:sqlite` work in the dashboard and Home Assistant ([#1982](https://github.com/CodesWhat/drydock/issues/1982)).
+- Corrected the watcher docs to include the required host in `dd.source.repo` examples ([#1981](https://github.com/CodesWhat/drydock/issues/1981)).
+
 - Temporary scanner workers no longer trigger full Docker watcher refreshes, which could repeatedly query registry tag lists during security scans ([#1977](https://github.com/CodesWhat/drydock/issues/1977)).
 
 - Icon sanitization now also rejects `url()` references hidden by encoded whitespace or character references. A remote reference split by a newline, a tab or another control character, or one whose `url(` only appears after decoding, is dropped from the icon instead of being kept.
