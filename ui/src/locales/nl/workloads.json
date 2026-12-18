@@ -1,0 +1,61 @@
+{
+  "dockerTools": {
+    "open": "Dockerfile-editor",
+    "close": "Editor sluiten",
+    "title": "Dockerfile-concept",
+    "description": "Bewerk en download een concept lokaal. Er wordt geen build uitgevoerd.",
+    "dockerfile": "Dockerfile",
+    "download": "Dockerfile downloaden",
+    "preview": "{lines} regels · {bytes} bytes",
+    "gpuRequests": "GPU-aanvragen"
+  },
+  "composeTemplates": {
+    "title": "Compose-sjablonen",
+    "notice": "Lokaal samengestelde voorbeelden om te bekijken en te downloaden. Er wordt niets uitgevoerd of uitgerold. Als je een sjabloon selecteert, worden je wijzigingen vervangen. Controleer vóór gebruik de imageversies en instellingen.",
+    "catalog": "Voorbeeldsjabloon",
+    "descriptions": {
+      "nginx": "Statische webserver. Maak de hostmap aan en voeg je sitebestanden toe voordat je de server start.",
+      "redis": "Lokaal Redis-voorbeeld zonder authenticatie. Gebruik het op een vertrouwde machine. Maak vóór gebruik de gegevensmap aan.",
+      "postgres": "PostgreSQL-database. Stel een sterk wachtwoord in en maak vóór gebruik de gegevensmap aan met de juiste rechten."
+    },
+    "environment": "Omgevingsvariabelen",
+    "ports": "Poorttoewijzing",
+    "loopback": "Gepubliceerde poorten worden gebonden aan 127.0.0.1 op de Docker-host.",
+    "hostPort": "Hostpoort",
+    "containerPort": "Containerpoort",
+    "volume": "Bind-mount",
+    "source": "Hostmap (absoluut of relatief pad)",
+    "destination": "Containermap (absoluut pad)",
+    "readOnly": "Alleen-lezen",
+    "reset": "Sjabloon herstellen",
+    "preview": "YAML-voorbeeld",
+    "secretsNotice": "Het voorbeeld en het gedownloade bestand bevatten omgevingswaarden, inclusief wachtwoorden. Waarden worden letterlijk geëxporteerd; variabele-interpolatie van Compose wordt met escapetekens uitgeschakeld. Wijzigingen blijven in dit onderdeel bewaard totdat het wordt gesloten.",
+    "download": "Compose YAML downloaden",
+    "invalidPort": "Poorten moeten gehele getallen van 1 tot en met 65535 zijn.",
+    "invalidVolume": "Gebruik een hostpad dat begint met /, ./ of ../ en een absolute containermap anders dan /. Paden mogen geen besturingstekens of witruimte aan het begin of einde bevatten.",
+    "requiredEnvironment": "Vul alle verplichte omgevingswaarden in, inclusief het databasewachtwoord.",
+    "invalidEnvironment": "Omgevingswaarden mogen geen nulteken bevatten.",
+    "downloadFailed": "Het bestand kon niet worden gedownload. Probeer het opnieuw."
+  },
+  "networkTopology": {
+    "title": "Netwerktopologie",
+    "scope": "{agent} / {watcher}",
+    "localAgent": "Lokaal",
+    "defaultWatcher": "Standaardwatcher",
+    "networkFilter": "Netwerk",
+    "stackFilter": "Stack",
+    "labelFilter": "Label",
+    "allNetworks": "Alle netwerken",
+    "allStacks": "Alle stacks",
+    "allLabels": "Alle labels",
+    "clearFilters": "Filters wissen",
+    "count": "Getoonde containers: {count}",
+    "empty": "Geen containers beschikbaar.",
+    "noMatches": "Geen containers komen overeen met deze filters.",
+    "containers": "Containers",
+    "networks": "Netwerken",
+    "connectionList": "Verbindingslijst",
+    "connection": "{name}: {networks}",
+    "noNetworks": "Geen netwerken"
+  }
+}

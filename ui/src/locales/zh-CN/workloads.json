@@ -1,0 +1,61 @@
+{
+  "dockerTools": {
+    "open": "Dockerfile 编辑器",
+    "close": "关闭编辑器",
+    "title": "Dockerfile 草稿",
+    "description": "在本地编辑并下载草稿。不会运行构建。",
+    "dockerfile": "Dockerfile",
+    "download": "下载 Dockerfile",
+    "preview": "{lines} 行 · {bytes} 字节",
+    "gpuRequests": "GPU 请求"
+  },
+  "composeTemplates": {
+    "title": "Compose 模板",
+    "notice": "在本地精选的示例，供审阅和下载。不会执行或部署任何内容。选择模板将替换您的编辑内容。使用前请检查镜像版本和设置。",
+    "catalog": "示例模板",
+    "descriptions": {
+      "nginx": "静态 Web 服务器。启动前请创建主机目录并添加站点文件。",
+      "redis": "不含身份验证的本地 Redis 示例。请仅在可信的计算机上使用。使用前请创建数据目录。",
+      "postgres": "PostgreSQL 数据库。使用前请设置强密码，并创建具有适当权限的数据目录。"
+    },
+    "environment": "环境变量",
+    "ports": "端口映射",
+    "loopback": "发布的端口绑定到 Docker 主机上的 127.0.0.1。",
+    "hostPort": "主机端口",
+    "containerPort": "容器端口",
+    "volume": "绑定挂载",
+    "source": "主机目录（绝对或相对路径）",
+    "destination": "容器目录（绝对路径）",
+    "readOnly": "只读",
+    "reset": "重置模板",
+    "preview": "YAML 预览",
+    "secretsNotice": "预览和下载的文件包含环境变量值，包括密码。值按原样导出；Compose 变量插值会被转义。编辑内容保留在此组件中，直到组件关闭。",
+    "download": "下载 Compose YAML",
+    "invalidPort": "端口必须是 1 到 65535 之间的整数。",
+    "invalidVolume": "请使用以 /、./ 或 ../ 开头的主机路径，以及除 / 之外的容器绝对目录路径。路径不能包含控制字符或首尾空白字符。",
+    "requiredEnvironment": "请填写所有必需的环境变量值，包括数据库密码。",
+    "invalidEnvironment": "环境变量值不能包含空字符。",
+    "downloadFailed": "无法下载文件。请重试。"
+  },
+  "networkTopology": {
+    "title": "网络拓扑",
+    "scope": "{agent} / {watcher}",
+    "localAgent": "本地",
+    "defaultWatcher": "默认监视器",
+    "networkFilter": "网络",
+    "stackFilter": "堆栈",
+    "labelFilter": "标签",
+    "allNetworks": "所有网络",
+    "allStacks": "所有堆栈",
+    "allLabels": "所有标签",
+    "clearFilters": "清除筛选条件",
+    "count": "显示的容器数：{count}",
+    "empty": "没有可用的容器。",
+    "noMatches": "没有容器符合这些筛选条件。",
+    "containers": "容器",
+    "networks": "网络",
+    "connectionList": "连接列表",
+    "connection": "{name}: {networks}",
+    "noNetworks": "无网络"
+  }
+}

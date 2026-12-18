@@ -2645,3 +2645,11 @@ it('maps GPU vendors from the legacy flat detail payload', () => {
     'AMD',
   ]);
 });
+
+it('maps network names and preserves an explicit disconnect', () => {
+  for (const networks of [['front', 'back'], []]) {
+    expect(mapApiContainer(makeApiContainer({ details: { networks } })).details.networks).toEqual(
+      networks,
+    );
+  }
+});

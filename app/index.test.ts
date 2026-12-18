@@ -325,3 +325,31 @@ test('converts Kubernetes stdin without loading server configuration', async () 
     vi.doUnmock('./cli/kubernetes-images.js');
   }
 });
+
+test.each([true, false])('checks --require-fips before configuration (ready=%s)', async (ready) => {
+  const argv = process.argv;
+  const exitCode = process.exitCode;
+  const loadConfigFileIntoLayer = vi.fn();
+  const main = vi.fn(() => ({}));
+  const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  vi.resetModules();
+  vi.doMock('./runtime/fips.js', () => ({ checkFipsRuntime: () => ready }));
+  vi.doMock('./configuration/file/loader.js', () => ({ loadConfigFileIntoLayer }));
+  vi.doMock('./main.js', main);
+  try {
+    process.argv = ['node', 'index.js', '--require-fips', '--agent'];
+    await import('./index.js');
+    expect(loadConfigFileIntoLayer).toHaveBeenCalledTimes(Number(ready));
+    expect(main).toHaveBeenCalledTimes(Number(ready));
+    if (ready) expect(process.argv.slice(2)).toEqual(['--agent']);
+    else {
+      expect(process.exitCode).toBe(1);
+      expect(stderr).toHaveBeenCalledWith(expect.stringContaining('FIPS'));
+    }
+  } finally {
+    process.argv = argv;
+    process.exitCode = exitCode;
+    vi.doUnmock('./runtime/fips.js');
+    stderr.mockRestore();
+  }
+});

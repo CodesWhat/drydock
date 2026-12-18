@@ -1,0 +1,61 @@
+{
+  "dockerTools": {
+    "open": "Editor de Dockerfile",
+    "close": "Cerrar editor",
+    "title": "Borrador de Dockerfile",
+    "description": "Edita y descarga un borrador localmente. No se ejecuta ninguna compilación.",
+    "dockerfile": "Dockerfile",
+    "download": "Descargar Dockerfile",
+    "preview": "{lines} líneas · {bytes} bytes",
+    "gpuRequests": "Solicitudes de GPU"
+  },
+  "composeTemplates": {
+    "title": "Plantillas de Compose",
+    "notice": "Ejemplos seleccionados localmente para revisar y descargar. No se ejecuta ni se despliega nada. Seleccionar una plantilla sustituye tus cambios. Revisa las versiones de las imágenes y la configuración antes de usarlas.",
+    "catalog": "Plantilla de ejemplo",
+    "descriptions": {
+      "nginx": "Servidor web estático. Crea el directorio del host y añade los archivos de tu sitio antes de iniciarlo.",
+      "redis": "Ejemplo local de Redis sin autenticación. Mantenlo en un equipo de confianza. Crea el directorio de datos antes de usarlo.",
+      "postgres": "Base de datos PostgreSQL. Establece una contraseña segura y crea el directorio de datos con los permisos adecuados antes de usarla."
+    },
+    "environment": "Variables de entorno",
+    "ports": "Mapeo de puertos",
+    "loopback": "Los puertos publicados se vinculan a 127.0.0.1 en el host de Docker.",
+    "hostPort": "Puerto del host",
+    "containerPort": "Puerto del contenedor",
+    "volume": "Montaje vinculado",
+    "source": "Directorio del host (ruta absoluta o relativa)",
+    "destination": "Directorio del contenedor (ruta absoluta)",
+    "readOnly": "Solo lectura",
+    "reset": "Restablecer plantilla",
+    "preview": "Vista previa de YAML",
+    "secretsNotice": "La vista previa y el archivo descargado incluyen los valores de entorno, incluidas las contraseñas. Los valores se exportan literalmente; se escapa la interpolación de variables de Compose. Los cambios permanecen en este componente hasta que se cierre.",
+    "download": "Descargar YAML de Compose",
+    "invalidPort": "Los puertos deben ser números enteros entre 1 y 65535.",
+    "invalidVolume": "Usa una ruta del host que empiece por /, ./ o ../ y un directorio absoluto del contenedor distinto de /. Las rutas no pueden contener caracteres de control ni espacios en blanco al principio o al final.",
+    "requiredEnvironment": "Completa todos los valores de entorno obligatorios, incluida la contraseña de la base de datos.",
+    "invalidEnvironment": "Los valores de entorno no pueden contener un carácter nulo.",
+    "downloadFailed": "No se pudo descargar el archivo. Inténtalo de nuevo."
+  },
+  "networkTopology": {
+    "title": "Topología de red",
+    "scope": "{agent} / {watcher}",
+    "localAgent": "Local",
+    "defaultWatcher": "Observador predeterminado",
+    "networkFilter": "Red",
+    "stackFilter": "Stack",
+    "labelFilter": "Etiqueta",
+    "allNetworks": "Todas las redes",
+    "allStacks": "Todos los stacks",
+    "allLabels": "Todas las etiquetas",
+    "clearFilters": "Borrar filtros",
+    "count": "Contenedores mostrados: {count}",
+    "empty": "No hay contenedores disponibles.",
+    "noMatches": "Ningún contenedor coincide con estos filtros.",
+    "containers": "Contenedores",
+    "networks": "Redes",
+    "connectionList": "Lista de conexiones",
+    "connection": "{name}: {networks}",
+    "noNetworks": "Sin redes"
+  }
+}

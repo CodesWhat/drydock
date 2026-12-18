@@ -1,0 +1,61 @@
+{
+  "dockerTools": {
+    "open": "Dockerfile editor",
+    "close": "Close editor",
+    "title": "Dockerfile draft",
+    "description": "Edit and download a draft locally. No build runs.",
+    "dockerfile": "Dockerfile",
+    "download": "Download Dockerfile",
+    "preview": "{lines} lines · {bytes} bytes",
+    "gpuRequests": "GPU requests"
+  },
+  "composeTemplates": {
+    "title": "Compose templates",
+    "notice": "Locally curated examples for review and download. Nothing is executed or deployed. Selecting a template replaces your edits. Review image versions and settings before use.",
+    "catalog": "Example template",
+    "descriptions": {
+      "nginx": "Static web server. Create the host directory and add your site files before starting it.",
+      "redis": "Local Redis example without authentication. Keep it on a trusted machine. Create the data directory before use.",
+      "postgres": "PostgreSQL database. Set a strong password and create the data directory with appropriate permissions before use."
+    },
+    "environment": "Environment variables",
+    "ports": "Port mapping",
+    "loopback": "Published ports bind to 127.0.0.1 on the Docker host.",
+    "hostPort": "Host port",
+    "containerPort": "Container port",
+    "volume": "Bind mount",
+    "source": "Host directory (absolute or relative path)",
+    "destination": "Container directory (absolute path)",
+    "readOnly": "Read only",
+    "reset": "Reset template",
+    "preview": "YAML preview",
+    "secretsNotice": "The preview and downloaded file include environment values, including passwords. Values are exported literally; Compose variable interpolation is escaped. Edits stay in this component until it is closed.",
+    "download": "Download Compose YAML",
+    "invalidPort": "Ports must be whole numbers from 1 to 65535.",
+    "invalidVolume": "Use a host path starting with /, ./ or ../ and an absolute container directory other than /. Paths cannot have control characters or surrounding whitespace.",
+    "requiredEnvironment": "Fill in all required environment values, including the database password.",
+    "invalidEnvironment": "Environment values cannot contain a null character.",
+    "downloadFailed": "The file could not be downloaded. Try again."
+  },
+  "networkTopology": {
+    "title": "Network topology",
+    "scope": "{agent} / {watcher}",
+    "localAgent": "Local",
+    "defaultWatcher": "Default watcher",
+    "networkFilter": "Network",
+    "stackFilter": "Stack",
+    "labelFilter": "Label",
+    "allNetworks": "All networks",
+    "allStacks": "All stacks",
+    "allLabels": "All labels",
+    "clearFilters": "Clear filters",
+    "count": "Containers shown: {count}",
+    "empty": "No containers available.",
+    "noMatches": "No containers match these filters.",
+    "containers": "Containers",
+    "networks": "Networks",
+    "connectionList": "Connection list",
+    "connection": "{name}: {networks}",
+    "noNetworks": "No networks"
+  }
+}

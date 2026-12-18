@@ -147,6 +147,15 @@ async function mountImagesCardView() {
 vi.mock('@/utils/download-text', () => ({ downloadTextFile: vi.fn() }));
 
 describe('ImagesView', () => {
+  it('opens the Compose panel separately from the Dockerfile editor', async () => {
+    const wrapper = await mountImagesView();
+    await wrapper.get('[data-test="toggle-templates"]').trigger('click');
+    await vi.waitFor(() => expect(wrapper.find('[data-test="catalog"]').exists()).toBe(true));
+    await wrapper.get('[data-test="editor-open"]').trigger('click');
+    expect(wrapper.find('[data-test="catalog"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it('downloads the exact local Dockerfile draft and blocks empty downloads', async () => {
     vi.mocked(downloadTextFile).mockReturnValue(true);
     const wrapper = await mountImagesView();

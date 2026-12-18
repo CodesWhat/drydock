@@ -1,0 +1,61 @@
+{
+  "dockerTools": {
+    "open": "Trình chỉnh sửa Dockerfile",
+    "close": "Đóng trình chỉnh sửa",
+    "title": "Bản nháp Dockerfile",
+    "description": "Chỉnh sửa và tải bản nháp xuống cục bộ. Không chạy bản dựng.",
+    "dockerfile": "Dockerfile",
+    "download": "Tải Dockerfile xuống",
+    "preview": "{lines} dòng · {bytes} byte",
+    "gpuRequests": "Yêu cầu GPU"
+  },
+  "composeTemplates": {
+    "title": "Mẫu Compose",
+    "notice": "Các ví dụ được tuyển chọn cục bộ để xem xét và tải xuống. Không có gì được thực thi hay triển khai. Việc chọn mẫu sẽ thay thế các chỉnh sửa của bạn. Hãy kiểm tra phiên bản hình ảnh và cài đặt trước khi sử dụng.",
+    "catalog": "Mẫu ví dụ",
+    "descriptions": {
+      "nginx": "Máy chủ web tĩnh. Tạo thư mục trên máy chủ và thêm các tệp trang web trước khi khởi động.",
+      "redis": "Ví dụ Redis cục bộ không có xác thực. Chỉ sử dụng trên máy đáng tin cậy. Tạo thư mục dữ liệu trước khi sử dụng.",
+      "postgres": "Cơ sở dữ liệu PostgreSQL. Đặt mật khẩu mạnh và tạo thư mục dữ liệu với quyền phù hợp trước khi sử dụng."
+    },
+    "environment": "Biến môi trường",
+    "ports": "Ánh xạ cổng",
+    "loopback": "Các cổng được công bố liên kết với 127.0.0.1 trên máy chủ Docker.",
+    "hostPort": "Cổng máy chủ",
+    "containerPort": "Cổng container",
+    "volume": "Gắn kết liên kết",
+    "source": "Thư mục máy chủ (đường dẫn tuyệt đối hoặc tương đối)",
+    "destination": "Thư mục container (đường dẫn tuyệt đối)",
+    "readOnly": "Chỉ đọc",
+    "reset": "Đặt lại mẫu",
+    "preview": "Xem trước YAML",
+    "secretsNotice": "Bản xem trước và tệp tải xuống chứa các giá trị môi trường, bao gồm cả mật khẩu. Các giá trị được xuất nguyên văn; phép nội suy biến Compose được thoát. Các chỉnh sửa được giữ trong thành phần này cho đến khi đóng.",
+    "download": "Tải YAML Compose xuống",
+    "invalidPort": "Cổng phải là số nguyên từ 1 đến 65535.",
+    "invalidVolume": "Sử dụng đường dẫn máy chủ bắt đầu bằng /, ./ hoặc ../ và thư mục container có đường dẫn tuyệt đối khác /. Đường dẫn không được chứa ký tự điều khiển hoặc khoảng trắng ở đầu hay cuối.",
+    "requiredEnvironment": "Điền tất cả các giá trị môi trường bắt buộc, bao gồm mật khẩu cơ sở dữ liệu.",
+    "invalidEnvironment": "Giá trị môi trường không được chứa ký tự null.",
+    "downloadFailed": "Không thể tải tệp xuống. Hãy thử lại."
+  },
+  "networkTopology": {
+    "title": "Sơ đồ mạng",
+    "scope": "{agent} / {watcher}",
+    "localAgent": "Cục bộ",
+    "defaultWatcher": "Trình theo dõi mặc định",
+    "networkFilter": "Mạng",
+    "stackFilter": "Ngăn xếp",
+    "labelFilter": "Nhãn",
+    "allNetworks": "Tất cả mạng",
+    "allStacks": "Tất cả ngăn xếp",
+    "allLabels": "Tất cả nhãn",
+    "clearFilters": "Xóa bộ lọc",
+    "count": "Số container hiển thị: {count}",
+    "empty": "Không có container nào.",
+    "noMatches": "Không có container nào khớp với các bộ lọc này.",
+    "containers": "Container",
+    "networks": "Mạng",
+    "connectionList": "Danh sách kết nối",
+    "connection": "{name}: {networks}",
+    "noNetworks": "Không có mạng"
+  }
+}

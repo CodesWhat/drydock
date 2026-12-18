@@ -1,0 +1,61 @@
+{
+  "dockerTools": {
+    "open": "Dockerfile 編輯器",
+    "close": "關閉編輯器",
+    "title": "Dockerfile 草稿",
+    "description": "在本機編輯並下載草稿。不會執行建置。",
+    "dockerfile": "Dockerfile",
+    "download": "下載 Dockerfile",
+    "preview": "{lines} 行 · {bytes} 位元組",
+    "gpuRequests": "GPU 請求"
+  },
+  "composeTemplates": {
+    "title": "Compose 範本",
+    "notice": "在本機精選的範例，供檢閱和下載。不會執行或部署任何內容。選取範本將取代您的編輯內容。使用前請檢查映像版本和設定。",
+    "catalog": "範例範本",
+    "descriptions": {
+      "nginx": "靜態 Web 伺服器。啟動前請建立主機目錄並加入網站檔案。",
+      "redis": "不含身分驗證的本機 Redis 範例。請僅在信任的電腦上使用。使用前請建立資料目錄。",
+      "postgres": "PostgreSQL 資料庫。使用前請設定強密碼，並建立具有適當權限的資料目錄。"
+    },
+    "environment": "環境變數",
+    "ports": "連接埠對應",
+    "loopback": "發布的連接埠會繫結至 Docker 主機上的 127.0.0.1。",
+    "hostPort": "主機連接埠",
+    "containerPort": "容器連接埠",
+    "volume": "繫結掛載",
+    "source": "主機目錄（絕對或相對路徑）",
+    "destination": "容器目錄（絕對路徑）",
+    "readOnly": "唯讀",
+    "reset": "重設範本",
+    "preview": "YAML 預覽",
+    "secretsNotice": "預覽和下載的檔案包含環境變數值，包括密碼。值會依原樣匯出；Compose 變數插值會被跳脫。編輯內容會保留在此元件中，直到元件關閉。",
+    "download": "下載 Compose YAML",
+    "invalidPort": "連接埠必須是 1 到 65535 之間的整數。",
+    "invalidVolume": "請使用以 /、./ 或 ../ 開頭的主機路徑，以及除 / 之外的容器絕對目錄路徑。路徑不能包含控制字元或前後空白字元。",
+    "requiredEnvironment": "請填入所有必要的環境變數值，包括資料庫密碼。",
+    "invalidEnvironment": "環境變數值不能包含空字元。",
+    "downloadFailed": "無法下載檔案。請再試一次。"
+  },
+  "networkTopology": {
+    "title": "網路拓撲",
+    "scope": "{agent} / {watcher}",
+    "localAgent": "本機",
+    "defaultWatcher": "預設監看器",
+    "networkFilter": "網路",
+    "stackFilter": "堆疊",
+    "labelFilter": "標籤",
+    "allNetworks": "所有網路",
+    "allStacks": "所有堆疊",
+    "allLabels": "所有標籤",
+    "clearFilters": "清除篩選條件",
+    "count": "顯示的容器數：{count}",
+    "empty": "沒有可用的容器。",
+    "noMatches": "沒有容器符合這些篩選條件。",
+    "containers": "容器",
+    "networks": "網路",
+    "connectionList": "連線清單",
+    "connection": "{name}: {networks}",
+    "noNetworks": "無網路"
+  }
+}

@@ -1,10 +1,6 @@
 import { mount } from '@vue/test-utils';
 import { parse } from 'yaml';
-import { i18n } from '@/boot/i18n';
 import ComposeTemplates from '@/components/ComposeTemplates.vue';
-import messages from '../../../templates-en.json';
-
-i18n.global.mergeLocaleMessage('en', messages);
 
 function preview(wrapper: ReturnType<typeof mount>) {
   return parse(wrapper.get('[data-test="preview"]').text());

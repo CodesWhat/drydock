@@ -2,6 +2,7 @@
 import { computed, onMounted, onScopeDispose, onUnmounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
+import NetworkTopology from '../components/NetworkTopology.vue';
 import ContainerFullPageDetail from '../components/containers/ContainerFullPageDetail.vue';
 import ContainerGroupDialog from '../components/containers/ContainerGroupDialog.vue';
 import ContainerSideDetail from '../components/containers/ContainerSideDetail.vue';
@@ -62,6 +63,21 @@ const loading = ref(true);
 const error = ref<string | null>(null);
 
 const containers = ref<Container[]>([]);
+const showTopology = ref(false);
+const topologyContainers = computed(() =>
+  filteredContainers.value.map(({ id, name, agent, watcher, labels, details }) => ({
+    id,
+    name,
+    agent,
+    watcher,
+    networks: details?.networks,
+    labels: Object.fromEntries(
+      Object.entries(labels ?? {}).filter(
+        (pair): pair is [string, string] => typeof pair[1] === 'string',
+      ),
+    ),
+  })),
+);
 const containerIdMap = ref<Record<string, string>>({});
 const containerMetaMap = ref<Record<string, unknown>>({});
 const { projectContainerDisplayState, reconcileHoldsAgainstContainers: reconcileHolds } =
@@ -180,6 +196,8 @@ function containerRowFingerprint(c: Container): string {
       c.imageTagSemver,
       c.isDigestPinned,
       c.labels,
+      c.details?.networks,
+      c.details?.gpuVendors,
       c.updateEligibility,
       c.securitySummary,
       c.updateSecuritySummary,
@@ -1840,6 +1858,10 @@ provide(containersViewTemplateContextKey, {
 
 <template>
   <DataViewLayout v-if="!containerFullPage" @content-width="handleContentWidth">
+    <div class="mb-2">
+      <AppButton size="xs" variant="outlined" :aria-expanded="showTopology" data-test="toggle-topology" @click="showTopology = !showTopology">{{ t('networkTopology.title') }}</AppButton>
+      <NetworkTopology v-if="showTopology" :containers="topologyContainers" />
+    </div>
     <ContainersListContent />
     <template #panel>
       <ContainerSideDetail />

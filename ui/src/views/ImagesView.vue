@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { defineAsyncComponent, computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { downloadTextFile } from '../utils/download-text';
 import AppBadge from '../components/AppBadge.vue';
@@ -52,6 +52,8 @@ const loadingCards = computed(
 const cardReflowForced = ref(false);
 const pruning = ref(false);
 const pruningHostText = ref('');
+const ComposeTemplates = defineAsyncComponent(() => import('../components/ComposeTemplates.vue'));
+const templatesOpen = ref(false);
 const buildEditorOpen = ref(false);
 const dockerfile = ref('FROM alpine:3.24\n\nCMD ["sh"]\n');
 const dockerfileLines = computed(() => dockerfile.value.split('\n').length);
@@ -341,7 +343,8 @@ async function handlePrune(mode: PruneMode) {
         </label>
       </template>
       <template #extra-buttons>
-        <AppButton size="xs" variant="outlined" weight="medium" data-test="editor-open" :aria-expanded="buildEditorOpen" @click="buildEditorOpen = !buildEditorOpen">
+        <AppButton size="xs" variant="outlined" :aria-expanded="templatesOpen" data-test="toggle-templates" @click="templatesOpen = !templatesOpen; buildEditorOpen = false">{{ t('composeTemplates.title') }}</AppButton>
+        <AppButton size="xs" variant="outlined" weight="medium" data-test="editor-open" :aria-expanded="buildEditorOpen" @click="buildEditorOpen = !buildEditorOpen; templatesOpen = false">
           {{ t(buildEditorOpen ? 'dockerTools.close' : 'dockerTools.open') }}
         </AppButton>
         <AppButton size="xs" variant="text-muted" weight="medium" :disabled="loading" @click="refresh">
@@ -366,6 +369,7 @@ async function handlePrune(mode: PruneMode) {
       </template>
     </DataFilterBar>
 
+    <ComposeTemplates v-if="templatesOpen" class="my-3 p-4" />
     <section v-if="buildEditorOpen" class="my-3 dd-border dd-rounded dd-bg-card p-4" :aria-label="t('dockerTools.title')">
       <div class="mb-3 flex items-center justify-between gap-3">
         <div>

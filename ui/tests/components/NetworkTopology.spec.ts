@@ -1,8 +1,6 @@
 import { mount } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
-import { i18n } from '@/boot/i18n';
 import NetworkTopology from '@/components/NetworkTopology.vue';
-import messages from '../../../topology-en.json';
 
 type Container = {
   id: string;
@@ -13,9 +11,6 @@ type Container = {
   labels?: Readonly<Record<string, string>>;
   compose_project?: string;
 };
-const originalMessages = i18n.global.getLocaleMessage('en');
-beforeAll(() => i18n.global.setLocaleMessage('en', { ...originalMessages, ...messages }));
-afterAll(() => i18n.global.setLocaleMessage('en', originalMessages));
 
 function render(containers: readonly Container[] = []) {
   return mount(NetworkTopology, {
@@ -71,7 +66,7 @@ describe('NetworkTopology', () => {
       wrapper.get('h2').attributes('id'),
     );
     for (const select of wrapper.findAll('select')) {
-      expect(wrapper.get(`label[for="${select.attributes('id')}"]`).exists()).toBe(true);
+      expect(wrapper.find(`label[for="${select.attributes('id')}"]`).exists()).toBe(true);
     }
     wrapper.unmount();
   });
@@ -187,7 +182,7 @@ describe('NetworkTopology', () => {
   test('preserves frozen inputs, sorts deterministically and retains full names in titles', () => {
     const name = 'A very long container name that should be truncated';
     const network = 'A very long network name that should be truncated';
-    const input = Object.freeze([
+    const input: readonly Container[] = Object.freeze([
       Object.freeze({
         id: 'z',
         name,

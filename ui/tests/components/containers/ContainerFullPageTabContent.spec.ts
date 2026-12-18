@@ -53,6 +53,7 @@ function makeContainer(overrides: Record<string, unknown> = {}) {
       volumes: [],
       env: [],
       labels: [],
+      gpuVendors: undefined as string[] | undefined,
     },
     ...overrides,
   };
@@ -476,14 +477,17 @@ describe('ContainerFullPageTabContent', () => {
     wrapper.unmount();
   });
 
-  it.each([undefined, []])('hides GPU requests when vendors are absent: %j', (gpuVendors) => {
-    activeDetailTab.value = 'overview';
-    const container = makeContainer();
-    selectedContainer.value = { ...container, details: { ...container.details, gpuVendors } };
-    const wrapper = mountComponent();
-    expect(wrapper.find('[data-test="gpu-requests"]').exists()).toBe(false);
-    wrapper.unmount();
-  });
+  it.each([{ gpuVendors: undefined }, { gpuVendors: [] }])(
+    'hides GPU requests when vendors are absent: %j',
+    ({ gpuVendors }) => {
+      activeDetailTab.value = 'overview';
+      const container = makeContainer();
+      selectedContainer.value = { ...container, details: { ...container.details, gpuVendors } };
+      const wrapper = mountComponent();
+      expect(wrapper.find('[data-test="gpu-requests"]').exists()).toBe(false);
+      wrapper.unmount();
+    },
+  );
 
   beforeEach(() => {
     pinia = createPinia();

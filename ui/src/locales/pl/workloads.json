@@ -1,0 +1,61 @@
+{
+  "dockerTools": {
+    "open": "Edytor Dockerfile",
+    "close": "Zamknij edytor",
+    "title": "Szkic Dockerfile",
+    "description": "Edytuj i pobierz szkic lokalnie. Kompilacja nie jest uruchamiana.",
+    "dockerfile": "Dockerfile",
+    "download": "Pobierz Dockerfile",
+    "preview": "{lines} wierszy · {bytes} bajtów",
+    "gpuRequests": "Żądania GPU"
+  },
+  "composeTemplates": {
+    "title": "Szablony Compose",
+    "notice": "Lokalnie wybrane przykłady do sprawdzenia i pobrania. Nic nie jest uruchamiane ani wdrażane. Wybór szablonu zastępuje wprowadzone zmiany. Przed użyciem sprawdź wersje obrazów i ustawienia.",
+    "catalog": "Przykładowy szablon",
+    "descriptions": {
+      "nginx": "Serwer statycznych stron internetowych. Przed uruchomieniem utwórz katalog na hoście i dodaj pliki swojej witryny.",
+      "redis": "Lokalny przykład Redis bez uwierzytelniania. Używaj go na zaufanym komputerze. Przed użyciem utwórz katalog danych.",
+      "postgres": "Baza danych PostgreSQL. Przed użyciem ustaw silne hasło i utwórz katalog danych z odpowiednimi uprawnieniami."
+    },
+    "environment": "Zmienne środowiskowe",
+    "ports": "Mapowanie portów",
+    "loopback": "Opublikowane porty są przypisane do 127.0.0.1 na hoście Docker.",
+    "hostPort": "Port hosta",
+    "containerPort": "Port kontenera",
+    "volume": "Montowanie katalogu hosta",
+    "source": "Katalog hosta (ścieżka bezwzględna lub względna)",
+    "destination": "Katalog kontenera (ścieżka bezwzględna)",
+    "readOnly": "Tylko do odczytu",
+    "reset": "Resetuj szablon",
+    "preview": "Podgląd YAML",
+    "secretsNotice": "Podgląd i pobrany plik zawierają wartości zmiennych środowiskowych, w tym hasła. Wartości są eksportowane dosłownie; interpolacja zmiennych Compose jest blokowana przez znaki ucieczki. Zmiany pozostają w tym komponencie do jego zamknięcia.",
+    "download": "Pobierz YAML Compose",
+    "invalidPort": "Porty muszą być liczbami całkowitymi od 1 do 65535.",
+    "invalidVolume": "Użyj ścieżki hosta zaczynającej się od /, ./ lub ../ oraz bezwzględnej ścieżki katalogu kontenera innej niż /. Ścieżki nie mogą zawierać znaków sterujących ani białych znaków na początku lub końcu.",
+    "requiredEnvironment": "Uzupełnij wszystkie wymagane wartości zmiennych środowiskowych, w tym hasło bazy danych.",
+    "invalidEnvironment": "Wartości zmiennych środowiskowych nie mogą zawierać znaku null.",
+    "downloadFailed": "Nie udało się pobrać pliku. Spróbuj ponownie."
+  },
+  "networkTopology": {
+    "title": "Topologia sieci",
+    "scope": "{agent} / {watcher}",
+    "localAgent": "Lokalny",
+    "defaultWatcher": "Domyślny obserwator",
+    "networkFilter": "Sieć",
+    "stackFilter": "Stos",
+    "labelFilter": "Etykieta",
+    "allNetworks": "Wszystkie sieci",
+    "allStacks": "Wszystkie stosy",
+    "allLabels": "Wszystkie etykiety",
+    "clearFilters": "Wyczyść filtry",
+    "count": "Wyświetlane kontenery: {count}",
+    "empty": "Brak dostępnych kontenerów.",
+    "noMatches": "Żaden kontener nie pasuje do tych filtrów.",
+    "containers": "Kontenery",
+    "networks": "Sieci",
+    "connectionList": "Lista połączeń",
+    "connection": "{name}: {networks}",
+    "noNetworks": "Brak sieci"
+  }
+}

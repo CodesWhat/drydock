@@ -529,3 +529,35 @@ describe('assigned GPU vendors', () => {
     expect(mergeRuntimeDetails(base, base).gpuVendors).toBeUndefined();
   });
 });
+
+test('tracks network names without endpoints and distinguishes missing from disconnected', () => {
+  const payload = { NetworkSettings: { Networks: { z: { IPAddress: 'private' }, a: {} } } };
+  const summary = getRuntimeDetailsFromContainerSummary(payload);
+  const inspect = getRuntimeDetailsFromInspect(payload);
+  expect(inspect.networks).toEqual(['a', 'z']);
+  expect(summary.networks).toEqual(inspect.networks);
+  const unknown = getRuntimeDetailsFromInspect({ NetworkSettings: { Networks: [] } });
+  expect(mergeRuntimeDetails(unknown, summary).networks).toEqual(['a', 'z']);
+  const disconnected = getRuntimeDetailsFromInspect({ NetworkSettings: { Networks: {} } });
+  expect(mergeRuntimeDetails(disconnected, summary).networks).toEqual([]);
+  expect(areRuntimeDetailsEqual(inspect, disconnected)).toBe(false);
+  expect(areRuntimeDetailsEqual(inspect, { ...inspect, networks: ['z', 'a', 'a'] })).toBe(true);
+});
+
+test('detects changes to other bindings even when network membership is unchanged', () => {
+  const empty = normalizeRuntimeDetails(undefined);
+  expect(empty).toEqual({ ports: [], volumes: [], env: [] });
+  const details = { ...empty, networks: ['app'], ports: ['80/tcp'] };
+  expect(areRuntimeDetailsEqual(details, { ...details, ports: ['81/tcp'] })).toBe(false);
+  expect(areRuntimeDetailsEqual(details, { ...details, volumes: ['/data'] })).toBe(false);
+  expect(
+    areRuntimeDetailsEqual(details, { ...details, env: [{ key: 'MODE', value: 'prod' }] }),
+  ).toBe(false);
+});
+
+test('preserves inspected volumes on hosts without environment data', () => {
+  const preferred = normalizeRuntimeDetails({ volumes: ['/data'], networks: ['app'] });
+  expect(mergeRuntimeDetails(preferred, normalizeRuntimeDetails({ volumes: ['/old'] }))).toEqual(
+    preferred,
+  );
+});

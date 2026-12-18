@@ -90,7 +90,7 @@ export async function runKubernetesImages(
   if (args.length > 0) {
     if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
       process.stdout.write(
-        'Usage: kubectl get deployments,statefulsets,daemonsets,cronjobs -A -o json | drydock kubernetes-images\n' +
+        'Usage: kubectl get deployments,statefulsets,daemonsets,cronjobs -A -o json | node dist/index.js kubernetes-images\n' +
           'Reads at most 16 MiB of JSON from stdin and writes a YAML image list. No cluster access.\n',
       );
       return 0;

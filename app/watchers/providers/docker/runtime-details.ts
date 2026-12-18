@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { redactRuntimeDetailsForStorage } from '../../../api/container/shared.js';
 import type { ContainerRuntimeDetails } from '../../../model/container.js';
 
@@ -67,6 +68,9 @@ export function normalizeRuntimeDetails(details: unknown): ContainerRuntimeDetai
   const gpuVendors = normalizeRuntimeStringList(runtimeDetails.gpuVendors).sort();
   return {
     ...(gpuVendors.length > 0 ? { gpuVendors } : {}),
+    ...(Array.isArray(runtimeDetails.networks)
+      ? { networks: normalizeRuntimeStringList(runtimeDetails.networks).sort() }
+      : {}),
     ports: normalizeRuntimeStringList(runtimeDetails.ports),
     volumes: normalizeRuntimeStringList(runtimeDetails.volumes),
     env: normalizeRuntimeEnvList(runtimeDetails.env),
@@ -85,11 +89,9 @@ export function areRuntimeDetailsEqual(
   const normalizedDetailsA = normalizeRuntimeDetails(redactRuntimeDetailsForStorage(detailsA));
   const normalizedDetailsB = normalizeRuntimeDetails(redactRuntimeDetailsForStorage(detailsB));
 
-  const gpuVendorsA = normalizedDetailsA.gpuVendors ?? [];
-  const gpuVendorsB = normalizedDetailsB.gpuVendors ?? [];
   if (
-    gpuVendorsA.length !== gpuVendorsB.length ||
-    gpuVendorsA.some((vendor, index) => vendor !== gpuVendorsB[index])
+    !isDeepStrictEqual(normalizedDetailsA.networks, normalizedDetailsB.networks) ||
+    !isDeepStrictEqual(normalizedDetailsA.gpuVendors, normalizedDetailsB.gpuVendors)
   ) {
     return false;
   }
@@ -261,6 +263,12 @@ export function formatContainerEnv(envVars: unknown): ContainerRuntimeDetails['e
   return normalizeRuntimeEnvList(parsedEnv);
 }
 
+function networkMembership(settings: unknown) {
+  const networks = asUnknownRecord(settings)?.Networks;
+  if (!asUnknownRecord(networks) || Array.isArray(networks)) return {};
+  return { networks: normalizeRuntimeStringList(Object.keys(networks as UnknownRecord)).sort() };
+}
+
 function getGpuVendors(hostConfigValue: unknown): string[] {
   const hostConfig = asUnknownRecord(hostConfigValue);
   const vendors = new Set<string>();
@@ -294,6 +302,7 @@ export function getRuntimeDetailsFromInspect(containerInspect: unknown): Contain
     isNonEmptyString(rawStartedAt) && !rawStartedAt.startsWith('0001-') ? rawStartedAt : undefined;
 
   return {
+    ...networkMembership(networkSettings),
     ports: formatContainerPortsFromInspect(networkSettings?.Ports),
     volumes: formatContainerVolumes(inspect?.Mounts),
     env: formatContainerEnv(config?.Env),
@@ -305,6 +314,7 @@ export function getRuntimeDetailsFromInspect(containerInspect: unknown): Contain
 export function getRuntimeDetailsFromContainerSummary(container: unknown): ContainerRuntimeDetails {
   const containerSummary = asUnknownRecord(container);
   return {
+    ...networkMembership(containerSummary?.NetworkSettings),
     ports: formatContainerPortsFromSummary(containerSummary?.Ports),
     volumes: formatContainerVolumes(containerSummary?.Mounts),
     env: [],
@@ -316,8 +326,10 @@ export function mergeRuntimeDetails(
   fallbackDetails: ContainerRuntimeDetails,
 ): ContainerRuntimeDetails {
   const startedAt = preferredDetails.startedAt ?? fallbackDetails.startedAt;
+  const networks = preferredDetails.networks ?? fallbackDetails.networks;
   const gpuVendors = preferredDetails.gpuVendors ?? fallbackDetails.gpuVendors;
   return {
+    ...(networks !== undefined ? { networks } : {}),
     ports: preferredDetails.ports.length > 0 ? preferredDetails.ports : fallbackDetails.ports,
     volumes:
       preferredDetails.volumes.length > 0 ? preferredDetails.volumes : fallbackDetails.volumes,
