@@ -518,6 +518,7 @@ async function loadComparisonTags(
   const image = getImageForRegistryQuery(container.image, provider);
   const tag = container.image.tag;
   if (
+    !options.usePollCycleCache ||
     collectMaturity ||
     container.includeTags ||
     (tag.semver && (pinInfo || !isPinGateGoverned(container)))
@@ -537,7 +538,7 @@ async function loadComparisonTags(
   }
   const key = JSON.stringify([image.registry.url, image.name, container.excludeTags]);
   const cached = cache.get(key);
-  if (options.usePollCycleCache && cached && cached.expires > Date.now()) {
+  if (cached && cached.expires > Date.now()) {
     return { tags: undefined, suggestion: cached.value };
   }
   let tags: string[];
