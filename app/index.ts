@@ -97,6 +97,11 @@ async function runScanFromBootstrap(args: string[]): Promise<void> {
  */
 async function bootstrap(): Promise<void> {
   const argv = process.argv.slice(2);
+  if (argv[0] === 'kubernetes-images') {
+    const { runKubernetesImages } = await import('./cli/kubernetes-images.js');
+    process.exitCode = await runKubernetesImages(process.stdin, argv.slice(1));
+    return;
+  }
   // `config-cli.ts` reaches `configuration/index.ts` through
   // `file/validate.ts`, and that module merges the file layer the moment it
   // evaluates. A static import of the CLI here evaluated that chain before
