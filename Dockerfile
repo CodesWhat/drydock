@@ -2,7 +2,7 @@
 # Common Stage
 # Pin the image index digest, never a per-platform manifest digest: buildx
 # resolves a digest the same for every --platform, so arm64 built amd64 (#1021).
-FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS base
+FROM node:24-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS base
 WORKDIR /home/node/app
 
 LABEL maintainer="CodesWhat"
@@ -31,7 +31,7 @@ RUN apk add --no-cache \
     tzdata=2026f-r0 \
     zlib=1.4-r0 \
     && apk upgrade --no-cache libcrypto3 libssl3 \
-    && apk upgrade --no-cache busybox busybox-binsh ssl_client \
+    && apk add --no-cache --upgrade 'busybox-binsh>=1.37.0-r35' 'busybox>=1.37.0-r35' 'ssl_client>=1.37.0-r35' \
     && mkdir -m 0700 /store && chown node:node /store
 
 # Build stage for healthcheck binary (~65KB static binary)
@@ -62,7 +62,7 @@ RUN npm run build \
 # (ui/dist) is static assets, identical for every target arch, so emulating it
 # under QEMU for arm64 only made vite hang (v1.9.0-rc.1 release-cut timeout).
 # Keep the same digest pin as base (#1021).
-FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS ui-build
+FROM --platform=$BUILDPLATFORM node:24-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS ui-build
 WORKDIR /home/node/ui
 
 # Copy ui package.json

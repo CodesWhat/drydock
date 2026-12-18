@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- The runtime image uses Node.js 24.24.0 and requires BusyBox 1.37.0-r35 or later on Alpine 3.24.
+
 ## [1.9.0-rc.14] - 2026-12-16
 
 ### Security
