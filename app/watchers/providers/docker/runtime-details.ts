@@ -89,47 +89,7 @@ export function areRuntimeDetailsEqual(
   const normalizedDetailsA = normalizeRuntimeDetails(redactRuntimeDetailsForStorage(detailsA));
   const normalizedDetailsB = normalizeRuntimeDetails(redactRuntimeDetailsForStorage(detailsB));
 
-  if (
-    !isDeepStrictEqual(normalizedDetailsA.networks, normalizedDetailsB.networks) ||
-    !isDeepStrictEqual(normalizedDetailsA.gpuVendors, normalizedDetailsB.gpuVendors)
-  ) {
-    return false;
-  }
-  if (normalizedDetailsA.startedAt !== normalizedDetailsB.startedAt) {
-    return false;
-  }
-  if (normalizedDetailsA.ports.length !== normalizedDetailsB.ports.length) {
-    return false;
-  }
-  if (normalizedDetailsA.volumes.length !== normalizedDetailsB.volumes.length) {
-    return false;
-  }
-  if (normalizedDetailsA.env.length !== normalizedDetailsB.env.length) {
-    return false;
-  }
-
-  for (let index = 0; index < normalizedDetailsA.ports.length; index += 1) {
-    if (normalizedDetailsA.ports[index] !== normalizedDetailsB.ports[index]) {
-      return false;
-    }
-  }
-
-  for (let index = 0; index < normalizedDetailsA.volumes.length; index += 1) {
-    if (normalizedDetailsA.volumes[index] !== normalizedDetailsB.volumes[index]) {
-      return false;
-    }
-  }
-
-  for (let index = 0; index < normalizedDetailsA.env.length; index += 1) {
-    if (
-      normalizedDetailsA.env[index].key !== normalizedDetailsB.env[index].key ||
-      normalizedDetailsA.env[index].value !== normalizedDetailsB.env[index].value
-    ) {
-      return false;
-    }
-  }
-
-  return true;
+  return isDeepStrictEqual(normalizedDetailsA, normalizedDetailsB);
 }
 
 function formatContainerPortsFromInspect(networkPorts: unknown): string[] {
@@ -269,20 +229,28 @@ function networkMembership(settings: unknown) {
   return { networks: normalizeRuntimeStringList(Object.keys(networks as UnknownRecord)).sort() };
 }
 
+const gpuDrivers = new Map([
+  ['nvidia', 'NVIDIA'],
+  ['amd', 'AMD'],
+  ['rocm', 'AMD'],
+  ['intel', 'Intel'],
+]);
+
+function requestedGpuVendor(request: unknown) {
+  const record = asUnknownRecord(request);
+  const capabilities = Array.isArray(record?.Capabilities) ? record.Capabilities.flat() : [];
+  if (!capabilities.includes('gpu') && !capabilities.includes('compute')) return undefined;
+  const driver = typeof record?.Driver === 'string' ? record.Driver.trim().toLowerCase() : '';
+  return gpuDrivers.get(driver);
+}
+
 function getGpuVendors(hostConfigValue: unknown): string[] {
   const hostConfig = asUnknownRecord(hostConfigValue);
   const vendors = new Set<string>();
   const requests = Array.isArray(hostConfig?.DeviceRequests) ? hostConfig.DeviceRequests : [];
   for (const request of requests) {
-    const record = asUnknownRecord(request);
-    const capabilities = Array.isArray(record?.Capabilities) ? record.Capabilities.flat() : [];
-    if (!capabilities.includes('gpu') && !capabilities.includes('compute')) {
-      continue;
-    }
-    const driver = typeof record?.Driver === 'string' ? record.Driver.trim().toLowerCase() : '';
-    if (driver === 'nvidia') vendors.add('NVIDIA');
-    if (driver === 'amd' || driver === 'rocm') vendors.add('AMD');
-    if (driver === 'intel') vendors.add('Intel');
+    const vendor = requestedGpuVendor(request);
+    if (vendor) vendors.add(vendor);
   }
   const devices = Array.isArray(hostConfig?.Devices) ? hostConfig.Devices : [];
   if (devices.some((device) => asUnknownRecord(device)?.PathOnHost === '/dev/kfd')) {
