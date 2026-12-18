@@ -64,16 +64,6 @@ class Ghcr extends BaseRegistry<GhcrRegistryConfiguration> {
     return axios.isAxiosError(error) && error.response?.status === 404;
   }
 
-  private getGithubApiHeaders() {
-    const headers: Record<string, string> = {
-      Accept: 'application/vnd.github+json',
-    };
-    if (typeof this.configuration?.token === 'string' && this.configuration.token.length > 0) {
-      headers.Authorization = `Bearer ${this.configuration.token}`;
-    }
-    return headers;
-  }
-
   private getVersionUpdatedAt(versions, tagToLookup: string): string | undefined {
     if (!Array.isArray(versions)) {
       return undefined;
@@ -165,7 +155,10 @@ class Ghcr extends BaseRegistry<GhcrRegistryConfiguration> {
     baseUrl: string,
     tagToLookup: string,
   ): Promise<string | undefined> {
-    const headers = this.getGithubApiHeaders();
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${this.configuration.token}`,
+    };
     const expectedOrigin = new URL(baseUrl).origin;
     let url: string | undefined = `${baseUrl}?per_page=100`;
     let pagesFetched = 0;
@@ -226,6 +219,9 @@ class Ghcr extends BaseRegistry<GhcrRegistryConfiguration> {
     tag?: string,
     options?: RegistryLookupOptions,
   ): Promise<string | undefined> {
+    if (typeof this.configuration?.token !== 'string' || !this.configuration.token.trim()) {
+      return undefined;
+    }
     const tagToLookup = typeof tag === 'string' && tag.length > 0 ? tag : image.tag?.value;
     if (!tagToLookup || typeof image.name !== 'string' || image.name.length === 0) {
       return undefined;

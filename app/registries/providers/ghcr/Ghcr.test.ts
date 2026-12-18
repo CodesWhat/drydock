@@ -459,25 +459,12 @@ describe('GitHub Container Registry', () => {
     ).rejects.toThrow('status code 500');
   });
 
-  test('should call GHCR versions API without Authorization header when token is missing', async () => {
+  test('skips the packages API for anonymous pulls', async () => {
     ghcr.configuration = {};
-    axios.mockResolvedValueOnce({
-      data: [],
-    });
-
-    await ghcr.getImagePublishedAt({
-      name: 'acme/widgets',
-      tag: { value: '1.2.3' },
-    });
-
-    expect(axios).toHaveBeenCalledWith(
-      expect.objectContaining({
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'User-Agent': USER_AGENT,
-        },
-      }),
-    );
+    expect(
+      await ghcr.getImagePublishedAt({ name: 'acme/widgets', tag: { value: '1.2.3' } }),
+    ).toBeUndefined();
+    expect(axios).not.toHaveBeenCalled();
   });
 
   test('should ignore non-Error values when parsing rejected credential status', async () => {

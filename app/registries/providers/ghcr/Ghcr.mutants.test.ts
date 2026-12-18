@@ -143,26 +143,14 @@ describe('Ghcr mutation pins', () => {
     });
 
     test.each([
-      ['an empty token', { username: 'u'.repeat(10), token: '' }],
-      ['a non-string token', { username: 'u'.repeat(10), token: 12345 }],
-    ])('omits the Authorization header for %s', async (_label, config) => {
+      ['an empty token', { token: '' }],
+      ['blank credentials', { token: '  ' }],
+      ['a non-string token', { token: 12345 }],
+      ['no configuration', undefined],
+    ])('skips the package lookup for %s', async (_label, config) => {
       ghcr.configuration = config;
-      axiosMock.mockResolvedValueOnce({ data: [version(['1.0.0'], '2026-01-01T00:00:00.000Z')] });
-      await ghcr.getImagePublishedAt({ name: 'acme/widgets' }, '1.0.0');
-      expect(axiosMock.mock.calls[0][0].headers).toStrictEqual({
-        Accept: 'application/vnd.github+json',
-        'User-Agent': USER_AGENT,
-      });
-    });
-
-    test('omits the Authorization header when no configuration is loaded', async () => {
-      ghcr.configuration = undefined;
-      axiosMock.mockResolvedValueOnce({ data: [version(['1.0.0'], '2026-01-01T00:00:00.000Z')] });
-      await ghcr.getImagePublishedAt({ name: 'acme/widgets' }, '1.0.0');
-      expect(axiosMock.mock.calls[0][0].headers).toStrictEqual({
-        Accept: 'application/vnd.github+json',
-        'User-Agent': USER_AGENT,
-      });
+      expect(await ghcr.getImagePublishedAt({ name: 'acme/widgets' }, '1.0.0')).toBeUndefined();
+      expect(axiosMock).not.toHaveBeenCalled();
     });
 
     test('looks up the explicit tag rather than the image tag, and ignores an empty explicit tag', async () => {

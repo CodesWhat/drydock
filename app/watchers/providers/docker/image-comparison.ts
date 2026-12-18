@@ -15,11 +15,12 @@ import {
   getFastLaneCandidateDigests,
   isSecurityFastLaneEnabled,
 } from '../../../security/fast-lane.js';
-import { isLocalBaseLookup } from '../../../tag/family.js';
+import { isLocalBaseLookup, isPinGateGoverned } from '../../../tag/family.js';
 import { compileFilterRegex } from '../../../tag/filter-regex.js';
 import { suggest as suggestTag } from '../../../tag/suggest.js';
 import { computeUpdateCandidates } from '../../../tag/update-candidates.js';
 import { getErrorMessage } from '../../../util/error.js';
+import { LruCache } from '../../../util/lru-cache.js';
 import { getImageForRegistryLookup } from './docker-helpers.js';
 import {
   buildReleaseProofCacheKey,
@@ -500,6 +501,57 @@ export interface FindNewVersionOptions {
   useRegistryPollCache?: boolean;
 }
 
+const suggestionCaches = new WeakMap<
+  ContainerTagLookupProvider,
+  LruCache<string, { value: string | null; expires: number }>
+>();
+const suggestionTtlMs = 24 * 60 * 60 * 1000;
+
+async function loadComparisonTags(
+  container: Container,
+  provider: ContainerTagLookupProvider,
+  options: RegistryLookupOptions,
+  logger: ContainerWatchLogger,
+  pinInfo: boolean,
+  collectMaturity: boolean,
+) {
+  const image = getImageForRegistryQuery(container.image, provider);
+  const tag = container.image.tag;
+  if (
+    collectMaturity ||
+    container.includeTags ||
+    (tag.semver && (pinInfo || !isPinGateGoverned(container)))
+  ) {
+    const tags = await provider.getTags(image, options);
+    return { tags, suggestion: suggestTag(container, tags, logger) };
+  }
+
+  // Only the badge needs a list on a digest-only latest watch. Never reuse it for update decisions.
+  if (tag.value.trim().toLowerCase() !== 'latest' && tag.value.trim() !== '') {
+    return { tags: undefined, suggestion: null };
+  }
+  let cache = suggestionCaches.get(provider);
+  if (!cache) {
+    cache = new LruCache(2048);
+    suggestionCaches.set(provider, cache);
+  }
+  const key = JSON.stringify([image.registry.url, image.name, container.excludeTags]);
+  const cached = cache.get(key);
+  if (options.usePollCycleCache && cached && cached.expires > Date.now()) {
+    return { tags: undefined, suggestion: cached.value };
+  }
+  let tags: string[];
+  try {
+    tags = await provider.getTags(image, options);
+  } catch (error) {
+    logger.debug(`Tag suggestion unavailable (${getErrorMessage(error)})`);
+    return { tags: undefined, suggestion: null };
+  }
+  const suggestion = suggestTag(container, tags, logger);
+  cache.set(key, { value: suggestion, expires: Date.now() + suggestionTtlMs });
+  return { tags, suggestion };
+}
+
 export async function findNewVersion(
   container: Container,
   logContainer: ContainerWatchLogger,
@@ -599,13 +651,18 @@ export async function findNewVersion(
     return result;
   }
 
-  // Get all available tags
-  const tags = await registryProvider.getTags(
-    getImageForRegistryQuery(container.image, registryProvider),
+  const collectMaturity =
+    options.collectReleaseMaturity === true || shouldCollectReleaseMaturity(container);
+  const { tags: availableTags, suggestion: suggestedTag } = await loadComparisonTags(
+    container,
+    registryProvider,
     lookupOptions,
+    logContainer,
+    pinInfoEnabled,
+    collectMaturity,
   );
 
-  // Get candidate tags (based on tag name)
+  const tags = availableTags ?? [];
   const {
     tags: tagsCandidates,
     noUpdateReason,
@@ -624,7 +681,6 @@ export async function findNewVersion(
     result.updateInsight = insight;
   }
 
-  const suggestedTag = suggestTag(container, tags, logContainer);
   if (suggestedTag !== null) {
     result.suggestedTag = suggestedTag;
   }
@@ -700,20 +756,13 @@ export async function findNewVersion(
     }
   }
 
-  const releaseMaturity = getReleaseMaturityEvidenceForContainer(
-    container,
-    tags,
-    result,
-    logContainer,
-  );
+  const releaseMaturity =
+    availableTags && getReleaseMaturityEvidenceForContainer(container, tags, result, logContainer);
   if (releaseMaturity) {
     result.releaseMaturity = releaseMaturity;
   }
 
-  if (
-    !result.releaseMaturity &&
-    (options.collectReleaseMaturity === true || shouldCollectReleaseMaturity(container))
-  ) {
+  if (!result.releaseMaturity && collectMaturity) {
     await resolveAliasReleaseMaturity(
       container,
       tags,

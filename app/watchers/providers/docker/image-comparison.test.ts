@@ -157,6 +157,76 @@ describe('image-comparison', () => {
     mockDnsLookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
   });
 
+  describe('digest-only tag traffic (#1977)', () => {
+    function setup(value = 'latest', semver = false) {
+      const getTags = vi.fn().mockResolvedValue(['1.2.3']);
+      const getImageManifestDigest = createManifestLookup();
+      const hub = {
+        getTags,
+        getImageManifestDigest,
+        match: () => true,
+        normalizeImage: identityNormalizeImage,
+      };
+      mockGetState.mockReturnValue({ registry: { hub } });
+      const current = createFloatingAliasContainer();
+      Object.assign(current.image.tag, { value, semver, tagPrecision: 'specific' });
+      const log = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+      const scan = (extra = {}) =>
+        findNewVersion(current as never, log, { useRegistryPollCache: true, ...extra });
+      return { scan, current, getTags, getImageManifestDigest };
+    }
+
+    test('reuses only the suggestion across polls and refreshes after 24 hours', async () => {
+      const { scan, getTags, getImageManifestDigest, current } = setup();
+      const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+      try {
+        mockSuggestTag.mockReturnValueOnce('1.2.3');
+        expect((await scan()).suggestedTag).toBe('1.2.3');
+        now.mockReturnValue(1000 + 86400000 - 1);
+        getImageManifestDigest.mockClear();
+        expect((await scan()).suggestedTag).toBe('1.2.3');
+        expect(getImageManifestDigest).toHaveBeenCalled();
+        expect(getTags).toHaveBeenCalledTimes(1);
+        now.mockReturnValue(1000 + 86400000);
+        expect((await scan()).suggestedTag).toBeUndefined();
+        await scan();
+        expect(getTags).toHaveBeenCalledTimes(2);
+        Object.assign(current, { excludeTags: '^1' });
+        await scan();
+        await scan({ collectReleaseMaturity: true });
+        await scan({ useRegistryPollCache: false });
+        expect(getTags).toHaveBeenCalledTimes(5);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    test('still checks the manifest after a suggestion failure and retries next poll', async () => {
+      const { scan, getTags, getImageManifestDigest } = setup();
+      getTags.mockRejectedValueOnce(new Error('429'));
+      expect((await scan()).digest).toBe('sha256:def456');
+      expect(getImageManifestDigest).toHaveBeenCalled();
+      await scan();
+      expect(getTags).toHaveBeenCalledTimes(2);
+    });
+
+    test('skips the list for strict pins without insight, but keeps it for loose tags and filters', async () => {
+      const { scan, current, getTags } = setup('1.2.3', true);
+      await scan({ pinInfoEnabled: false });
+      expect(getTags).not.toHaveBeenCalled();
+      await scan();
+      current.tagFamily = 'loose';
+      await scan({ pinInfoEnabled: false });
+      expect(getTags).toHaveBeenCalledTimes(2);
+      const alias = setup('stable');
+      await alias.scan();
+      expect(alias.getTags).not.toHaveBeenCalled();
+      Object.assign(alias.current, { includeTags: '^1' });
+      await alias.scan();
+      expect(alias.getTags).toHaveBeenCalledTimes(1);
+    });
+  });
+
   test('retains the remote candidate version separately from the installed alias version', async () => {
     const getImageManifestDigest = vi.fn().mockResolvedValue({
       digest: 'sha256:remote',
