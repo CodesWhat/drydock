@@ -3,6 +3,7 @@ import { computed, defineComponent, nextTick } from 'vue';
 import { i18n } from '@/boot/i18n';
 import { preferences, resetPreferences } from '@/preferences/store';
 import type { ImageHostSummary, ImageInventoryItem } from '@/services/images';
+import { downloadTextFile } from '@/utils/download-text';
 import { ApiError } from '@/utils/error';
 import ImagesView from '@/views/ImagesView.vue';
 import {
@@ -143,7 +144,25 @@ async function mountImagesCardView() {
   return wrapper;
 }
 
+vi.mock('@/utils/download-text', () => ({ downloadTextFile: vi.fn() }));
+
 describe('ImagesView', () => {
+  it('downloads the exact local Dockerfile draft and blocks empty downloads', async () => {
+    vi.mocked(downloadTextFile).mockReturnValue(true);
+    const wrapper = await mountImagesView();
+    await wrapper.get('[data-test="editor-open"]').trigger('click');
+    const editor = wrapper.get('#image-dockerfile');
+    const download = wrapper.get('[data-test="editor-download"]');
+    await editor.setValue(' ');
+    expect(download.attributes('disabled')).toBeDefined();
+    await editor.setValue('FROM scratch\n# é');
+    await download.trigger('click');
+    expect(downloadTextFile).toHaveBeenCalledWith('Dockerfile', 'FROM scratch\n# é');
+    await wrapper.get('[data-test="editor-open"]').trigger('click');
+    expect(wrapper.find('#image-dockerfile').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     resetPreferences();

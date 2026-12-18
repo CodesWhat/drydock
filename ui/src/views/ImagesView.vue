@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { downloadTextFile } from '../utils/download-text';
 import AppBadge from '../components/AppBadge.vue';
 import DataTableColumnPicker from '../components/DataTableColumnPicker.vue';
 import { useCan } from '../composables/useCan';
@@ -51,6 +52,16 @@ const loadingCards = computed(
 const cardReflowForced = ref(false);
 const pruning = ref(false);
 const pruningHostText = ref('');
+const buildEditorOpen = ref(false);
+const dockerfile = ref('FROM alpine:3.24\n\nCMD ["sh"]\n');
+const dockerfileLines = computed(() => dockerfile.value.split('\n').length);
+
+const dockerfileBytes = computed(() => new TextEncoder().encode(dockerfile.value).length);
+
+function downloadDockerfile() {
+  if (!downloadTextFile('Dockerfile', dockerfile.value))
+    toast.error(t('composeTemplates.downloadFailed'));
+}
 
 async function load() {
   loading.value = true;
@@ -330,6 +341,9 @@ async function handlePrune(mode: PruneMode) {
         </label>
       </template>
       <template #extra-buttons>
+        <AppButton size="xs" variant="outlined" weight="medium" data-test="editor-open" :aria-expanded="buildEditorOpen" @click="buildEditorOpen = !buildEditorOpen">
+          {{ t(buildEditorOpen ? 'dockerTools.close' : 'dockerTools.open') }}
+        </AppButton>
         <AppButton size="xs" variant="text-muted" weight="medium" :disabled="loading" @click="refresh">
           <AppIcon name="refresh" :size="14" class="mr-1" /> {{ t('imagesView.refresh') }}
         </AppButton>
@@ -351,6 +365,21 @@ async function handlePrune(mode: PruneMode) {
           @reset="resetColumns" />
       </template>
     </DataFilterBar>
+
+    <section v-if="buildEditorOpen" class="my-3 dd-border dd-rounded dd-bg-card p-4" :aria-label="t('dockerTools.title')">
+      <div class="mb-3 flex items-center justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-semibold dd-text">{{ t('dockerTools.title') }}</h2>
+          <p class="text-2xs-plus dd-text-muted">{{ t('dockerTools.description') }}</p>
+        </div>
+        <AppButton size="xs" variant="outlined" weight="medium" :disabled="!dockerfile.trim()" data-test="editor-download" @click="downloadDockerfile">
+          {{ t('dockerTools.download') }}
+        </AppButton>
+      </div>
+      <label class="mb-1 block text-2xs-plus dd-text-muted" for="image-dockerfile">{{ t('dockerTools.dockerfile') }}</label>
+      <textarea id="image-dockerfile" v-model="dockerfile" spellcheck="false" class="min-h-64 w-full resize-y dd-rounded dd-border dd-bg px-3 py-2 font-mono text-xs dd-text" />
+      <p class="mt-1 text-2xs dd-text-muted">{{ t('dockerTools.preview', { lines: dockerfileLines, bytes: dockerfileBytes }) }}</p>
+    </section>
 
     <div v-if="loading" data-test="images-loading" aria-busy="true">
       <div
