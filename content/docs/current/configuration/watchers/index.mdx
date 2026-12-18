@@ -981,7 +981,7 @@ To fine-tune the behaviour of drydock _per container_, you can add labels on the
 | `dd.watch.digest` | ⚪ | Watch this container digest. Missing values are auto-enabled for both mutable floating tags and fully-pinned specific semver tags. | Valid Boolean | Automatic |
 | `dd.watch` | ⚪ | Explicitly include or exclude this container from monitoring (overrides `WATCHBYDEFAULT`) | Valid Boolean | Inherits from `WATCHBYDEFAULT` (`true` by default) |
 | `dd.compose.file` | ⚪ | Path to the docker-compose.yml file for compose-native updates (also configurable via trigger `COMPOSEFILELABEL`) | file path | |
-| `dd.source.repo` | ⚪ | Source repository override for release-notes lookup (e.g. `owner/repo`) | Valid `owner/repo` string | |
+| `dd.source.repo` | ⚪ | Source repository override for the project link and release notes | `host/owner/repo` or a full repository URL | |
 | `dd.webhook.enabled` | ⚪ | Allow or block [webhook API](/docs/configuration/webhooks) calls targeting this container | `true`, `false` | `true` |
 | `dd.hook.pre` | ⚪ | Shell command to run before a container update | Valid shell command | |
 | `dd.hook.post` | ⚪ | Shell command to run after a container update | Valid shell command | |
@@ -1052,7 +1052,7 @@ The preview shows the cross-host chain before you confirm it. With the flag on, 
 
 <Callout type="warn" title="An invalid dd.tag.transform pattern fails that container's scan, not the app">`dd.tag.transform` regex patterns are compiled and validated every time a container's image details are refreshed — not once at process startup. A malformed pattern (fails to compile) or an oversized one (over 1024 characters) makes that refresh throw, which drydock catches per container: it logs a `Failed to fetch image detail` warning naming the pattern and the parse error, and that container's tag/update state is left stale until the label is fixed. It does not crash drydock and does not affect other containers, but it does repeat on every subsequent scan until the label is corrected. See the [tag transform grammar](#transform-the-tags-before-performing-the-analysis) for the exact syntax rules and what counts as invalid.</Callout>
 
-<Callout type="info">**Source project link** — When an `org.opencontainers.image.source` OCI label, `dd.source.repo` label, or GHCR-derived source URL is available for a container, drydock shows a clickable "View project" link in the detail panel and container card. Set `dd.source.repo=owner/repo` on a container to override or supply the source URL when the image does not carry `org.opencontainers.image.source`.</Callout>
+<Callout type="info">**Source project link** — When an `org.opencontainers.image.source` OCI label, `dd.source.repo` label, or GHCR-derived source URL is available for a container, drydock shows a clickable "View project" link in the detail panel and container card. Set `dd.source.repo=github.com/owner/repo` or `dd.source.repo=https://github.com/owner/repo` on the container to override an inherited image source or supply a missing one. A bare `owner/repo` lacks the required host and is ignored.</Callout>
 
 <Callout type="info">
 
