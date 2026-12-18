@@ -157,7 +157,7 @@ describe('ImagesView', () => {
   });
 
   it('downloads the exact local Dockerfile draft and blocks empty downloads', async () => {
-    vi.mocked(downloadTextFile).mockReturnValue(true);
+    vi.mocked(downloadTextFile).mockReturnValueOnce(false).mockReturnValue(true);
     const wrapper = await mountImagesView();
     await wrapper.get('[data-test="editor-open"]').trigger('click');
     const editor = wrapper.get('#image-dockerfile');
@@ -166,6 +166,9 @@ describe('ImagesView', () => {
     expect(download.attributes('disabled')).toBeDefined();
     await editor.setValue('FROM scratch\n# é');
     await download.trigger('click');
+    expect(wrapper.get('[data-test="editor-error"]').attributes('role')).toBe('alert');
+    await download.trigger('click');
+    expect(wrapper.find('[data-test="editor-error"]').exists()).toBe(false);
     expect(downloadTextFile).toHaveBeenCalledWith('Dockerfile', 'FROM scratch\n# é');
     await wrapper.get('[data-test="editor-open"]').trigger('click');
     expect(wrapper.find('#image-dockerfile').exists()).toBe(false);

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { defineAsyncComponent, computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { downloadTextFile } from '../utils/download-text';
+import ComposeTemplates from '../components/ComposeTemplates.vue';
 import AppBadge from '../components/AppBadge.vue';
 import DataTableColumnPicker from '../components/DataTableColumnPicker.vue';
 import { useCan } from '../composables/useCan';
@@ -52,7 +53,7 @@ const loadingCards = computed(
 const cardReflowForced = ref(false);
 const pruning = ref(false);
 const pruningHostText = ref('');
-const ComposeTemplates = defineAsyncComponent(() => import('../components/ComposeTemplates.vue'));
+const dockerfileDownloadFailed = ref(false);
 const templatesOpen = ref(false);
 const buildEditorOpen = ref(false);
 const dockerfile = ref('FROM alpine:3.24\n\nCMD ["sh"]\n');
@@ -61,8 +62,7 @@ const dockerfileLines = computed(() => dockerfile.value.split('\n').length);
 const dockerfileBytes = computed(() => new TextEncoder().encode(dockerfile.value).length);
 
 function downloadDockerfile() {
-  if (!downloadTextFile('Dockerfile', dockerfile.value))
-    toast.error(t('composeTemplates.downloadFailed'));
+  dockerfileDownloadFailed.value = !downloadTextFile('Dockerfile', dockerfile.value);
 }
 
 async function load() {
@@ -381,7 +381,8 @@ async function handlePrune(mode: PruneMode) {
         </AppButton>
       </div>
       <label class="mb-1 block text-2xs-plus dd-text-muted" for="image-dockerfile">{{ t('dockerTools.dockerfile') }}</label>
-      <textarea id="image-dockerfile" v-model="dockerfile" spellcheck="false" class="min-h-64 w-full resize-y dd-rounded dd-border dd-bg px-3 py-2 font-mono text-xs dd-text" />
+      <p v-if="dockerfileDownloadFailed" role="alert" data-test="editor-error" class="dd-text-danger">{{ t('composeTemplates.downloadFailed') }}</p>
+      <textarea @input="dockerfileDownloadFailed = false" id="image-dockerfile"  v-model="dockerfile" spellcheck="false" class="min-h-64 w-full resize-y dd-rounded dd-border dd-bg px-3 py-2 font-mono text-xs dd-text" />
       <p class="mt-1 text-2xs dd-text-muted">{{ t('dockerTools.preview', { lines: dockerfileLines, bytes: dockerfileBytes }) }}</p>
     </section>
 

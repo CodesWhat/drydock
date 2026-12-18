@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import AppButton from './AppButton.vue';
 
 interface TopologyContainer {
   id: string;
@@ -153,7 +154,7 @@ function clearFilters() {
           <option v-for="[value, label] in labelOptions" :key="value" :value="value">{{ label }}</option>
         </select>
       </label>
-      <button type="button" @click="clearFilters">{{ t('networkTopology.clearFilters') }}</button>
+      <AppButton size="xs" variant="outlined" @click="clearFilters">{{ t('networkTopology.clearFilters') }}</AppButton>
     </div>
     <p role="status" class="text-sm dd-text-muted">{{ t('networkTopology.count', { count: visibleContainers.length }) }}</p>
     <p v-if="!groups.length" data-test="empty">{{ t(containers.length ? 'networkTopology.noMatches' : 'networkTopology.empty') }}</p>
@@ -192,7 +193,7 @@ function clearFilters() {
 <style scoped>
 .topology-filters { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-block: 1rem; align-items: end; }
 .topology-filters label { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
-.topology-filters select, .topology-filters button { color: var(--dd-text); background: var(--dd-bg-card); border: 1px solid var(--dd-border); border-radius: 0.375rem; padding: 0.5rem; max-width: 100%; }
+.topology-filters select { color: var(--dd-text); background: var(--dd-bg-card); border: 1px solid var(--dd-border); border-radius: 0.375rem; padding: 0.5rem; max-width: 100%; }
 .topology-filters :is(select, button):focus-visible, summary:focus-visible { outline: 2px solid var(--dd-secondary); outline-offset: 2px; }
 .topology-scope { margin-block: 1rem; padding: 1rem; border: 1px solid var(--dd-border); border-radius: 0.5rem; background: var(--dd-bg-card); }
 .topology-scroll { overflow-x: auto; }
