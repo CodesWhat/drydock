@@ -80,12 +80,7 @@ export function Ecosystem() {
   return (
     <section className="website-section website-section--centered">
       <div className="website-wrap">
-        <SectionHeading
-          eyebrow="Ecosystem"
-          title="Part of the CodesWhat stack"
-          subtitle={SUB}
-          align="left"
-        />
+        <SectionHeading title="Part of the CodesWhat stack" subtitle={SUB} align="left" />
         <div className={`${CARD} p-8`}>
           <div className="grid gap-8 sm:grid-cols-3">
             {PROJECTS.map((p) => {

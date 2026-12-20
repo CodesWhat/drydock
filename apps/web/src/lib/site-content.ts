@@ -119,7 +119,7 @@ export const features: Feature[] = [
     color: "text-lime-500 dark:text-lime-400",
     bg: "bg-lime-100 dark:bg-lime-900/50",
     description:
-      "Hold updates for a human to approve before anything runs. Available in the v1.9 release candidate.",
+      "Hold updates for a human to approve before anything runs. Available since v1.8.0.",
     category: "operations",
   },
   {
@@ -388,7 +388,7 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.9.0-rc.13",
+    version: "v1.9.0-rc.14",
     title: "Policy depth & Ecosystem (RC, testing only)",
     emoji: "\u{1F9ED}",
     status: "next",

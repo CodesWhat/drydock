@@ -73,6 +73,9 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
   return (
     <DocsPage toc={data.toc} full={data.full}>
       <JsonLd data={docsJsonLd} />
+      {rest.length === 0 && (
+        <p className="text-sm font-medium">Drydock {versionSlug} documentation</p>
+      )}
       <DocsTitle>{data.title}</DocsTitle>
       <DocsDescription>{data.description}</DocsDescription>
       {isPreReleaseDocsLine(versionSlug) && (

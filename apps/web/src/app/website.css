@@ -282,7 +282,7 @@ html[data-product="drydock"] body {
   box-shadow: inset 2px 0 0 var(--dd-primary);
 }
 .website-hero {
-  padding-block: 64px 36px;
+  padding-block: 32px 16px;
 }
 .website-hero-grid {
   display: grid;
@@ -291,22 +291,19 @@ html[data-product="drydock"] body {
   align-items: center;
 }
 .website-version {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 22px;
-  padding: 2px 10px;
-  border: 1px solid var(--dd-border-strong);
-  border-radius: 3px;
-  background: var(--dd-bg-card);
-  font-size: 12px;
-  color: var(--tx-primary);
+  gap: 8px 18px;
+  margin-bottom: 18px;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
-.website-version span {
-  color: var(--tx-sec);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+.website-page-heading {
+  font: 400 clamp(2rem, 4.6vw, 4.25rem) / 1.05 var(--serif);
+  letter-spacing: -0.02em;
+  margin-bottom: 1rem;
+  overflow-wrap: anywhere;
 }
 .website-display {
   font-size: clamp(40px, 4.6vw, 68px);
@@ -330,6 +327,9 @@ html[data-product="drydock"] body {
   align-items: center;
 }
 .website-hero-mascot img {
+  position: relative;
+  z-index: 51;
+  pointer-events: none;
   width: clamp(320px, 26vw, 400px);
   height: auto;
 }
@@ -502,10 +502,6 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   margin: 0 auto;
   padding: 96px 24px 80px;
 }
-.website-not-found h1 {
-  font: 400 clamp(40px, 7vw, 76px) / 1 var(--serif);
-  overflow-wrap: anywhere;
-}
 .website-not-found > p {
   max-width: 34em;
 }
@@ -652,11 +648,6 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.website-advisory h1 {
-  font: 400 clamp(34px, 6vw, 58px) / 1 var(--serif);
-  letter-spacing: -0.015em;
-  overflow-wrap: anywhere;
-}
 .website-advisory .prose {
   color: var(--dd-text);
   font-size: 15px;
@@ -791,24 +782,6 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   color: var(--tx-sec);
   font-size: 12px;
   line-height: 1.65;
-}
-.website-capability-icon {
-  padding: 6px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--dd-primary) 15%, transparent);
-  color: var(--tx-primary);
-}
-.website-capability[data-category="security"] .website-capability-icon {
-  color: var(--dd-danger);
-  background: color-mix(in srgb, var(--dd-danger) 15%, transparent);
-}
-.website-capability[data-category="integrations"] .website-capability-icon {
-  color: var(--dd-alt);
-  background: color-mix(in srgb, var(--dd-alt) 15%, transparent);
-}
-.website-capability[data-category="operations"] .website-capability-icon {
-  color: var(--dd-info);
-  background: color-mix(in srgb, var(--dd-info) 15%, transparent);
 }
 .website-capability-count {
   padding: 10px 14px;

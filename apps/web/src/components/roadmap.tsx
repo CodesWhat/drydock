@@ -120,7 +120,6 @@ export function Roadmap() {
     <section id="roadmap" className="website-section website-section--split">
       <div className="website-wrap website-section-grid">
         <SectionHeading
-          eyebrow="On the horizon"
           title="Roadmap"
           subtitle="Where we've been and where we're headed."
           align="right"

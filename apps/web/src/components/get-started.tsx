@@ -135,7 +135,6 @@ export function GetStarted() {
     <section id="get-started" className="website-section website-section--compact">
       <div className="website-wrap">
         <SectionHeading
-          eyebrow="Get running"
           title="Try it in one command"
           subtitle="The quick start turns auth off for a local look (DD_ANONYMOUS_AUTH_CONFIRM=true). With no auth setting at all, Drydock refuses requests on purpose. The hardened compose file is the one to run."
           align="right"

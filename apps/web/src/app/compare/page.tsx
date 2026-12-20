@@ -76,9 +76,7 @@ export default function ComparePage() {
         {/* Hero */}
         <section className="pt-16 pb-12">
           <div className="website-wrap">
-            <h1 className="mb-4 text-4xl font-bold tracking-tight text-[var(--dd-text)] sm:text-5xl dark:text-[var(--dd-text)]">
-              Drydock vs Alternatives
-            </h1>
+            <h1 className="website-page-heading">Drydock vs Alternatives</h1>
             <p className="max-w-2xl text-lg text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
               We built Drydock to go further than any existing container update tool. Click any tool
               to see exactly how we compare.

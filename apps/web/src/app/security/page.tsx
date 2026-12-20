@@ -44,9 +44,7 @@ export default function SecurityIndexPage() {
               <span aria-hidden="true">/</span>
               <span aria-current="page">Security</span>
             </nav>
-            <h1 className="mb-4 text-4xl font-bold tracking-tight text-[var(--dd-text)] sm:text-5xl dark:text-[var(--dd-text)]">
-              Security advisories
-            </h1>
+            <h1 className="website-page-heading">Security advisories</h1>
             <p className="mb-10 max-w-2xl text-lg text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
               What we publish when something upstream affects, or might affect, Drydock. For
               hardening a deployment, see the{" "}

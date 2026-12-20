@@ -24,7 +24,6 @@ export function Features() {
     <section id="features" className="website-section">
       <div className="website-wrap website-section-grid">
         <SectionHeading
-          eyebrow="Batteries included"
           title="See it, check it, then update it"
           subtitle="Watch, scan, approve, back up, roll back. All of it ships in the MIT image, with no paid tier."
         />
@@ -56,9 +55,6 @@ export function Features() {
                       className="website-capability"
                       data-category={group.category}
                     >
-                      <span className="website-capability-icon">
-                        <feature.icon size={18} aria-hidden="true" />
-                      </span>
                       <div>
                         <b>{feature.title}</b>
                         <p>{feature.description}</p>

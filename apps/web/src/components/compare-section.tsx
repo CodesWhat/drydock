@@ -111,7 +111,6 @@ export function CompareSection() {
     <section className="website-section website-section--centered">
       <div className="website-wrap">
         <SectionHeading
-          eyebrow={`Why ${SITE_CONFIG.name}`}
           title="How we compare"
           subtitle="How Drydock stacks up against WUD, Arcane and Portainer. Every cell is sourced from each project's docs or code, and the rows where others win stay in."
           align="right"

@@ -85,9 +85,7 @@ export default function TrivyAdvisoryPage() {
                 <Badge variant="outline">GHSA-69fq-xp46-6x23</Badge>
                 <Badge variant="outline">CWE-506</Badge>
               </div>
-              <h1 className="mb-3 text-3xl font-bold tracking-tight text-[var(--dd-text)] sm:text-4xl dark:text-[var(--dd-text)]">
-                Trivy Supply Chain Compromise
-              </h1>
+              <h1 className="website-page-heading">Trivy Supply Chain Compromise</h1>
               <p className="text-lg text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
                 Security advisory &middot; March 22, 2026
               </p>

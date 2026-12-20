@@ -140,13 +140,13 @@ test("llms.txt route is static text/plain and reads the current docs tree", () =
   assert.match(source, /DOCS_VERSION/);
 });
 
-test("hero shows stable first and links the RC to its migration warning", () => {
+test("hero links stable first and keeps the migration warning on the RC quick start", () => {
   const hero = read("../src/components/hero.tsx");
   assert.match(hero, /SITE_CONFIG\.stableVersion/);
   assert.match(hero, /stable/);
-  assert.match(hero, /available to test/);
-  assert.match(hero, /upgrade-from-json/);
-  assert.doesNotMatch(hero, /SITE_CONFIG\.version\}/);
+  assert.match(hero, /STABLE_DOCS_ROOT\}\/quickstart[\s\S]+DOCS_ROOT\}\/quickstart/);
+  assert.match(hero, /Test v\{SITE_CONFIG\.version\}/);
+  assert.match(read("../../../content/docs/current/quickstart/index.mdx"), /upgrade-from-json/);
   assert.match(siteConfig.SITE_CONFIG.version, /rc/);
 });
 
@@ -218,7 +218,7 @@ test("roadmap does not claim static-image monitoring shipped and matches the REA
   const v17 = roadmap.find((m) => m.version === "v1.7.0");
   assert.doesNotMatch(v17.items.join(" "), /static-image|Image cleanup/i);
   assert.doesNotMatch(v17.title, /latest stable/i);
-  assert.ok(roadmap.some((m) => m.version === "v1.9.0-rc.13" && m.status === "next"));
+  assert.ok(roadmap.some((m) => m.version === "v1.9.0-rc.14" && m.status === "next"));
   assert.ok(roadmap.some((m) => m.version === "v2.0+"));
   for (const gone of ["v2.1.0", "v2.2.0", "v2.3.0", "v2.4.0", "v3.0.0", "v3.1.0"]) {
     assert.ok(!roadmap.some((m) => m.version === gone), `${gone} is collapsed into v2.0+`);
