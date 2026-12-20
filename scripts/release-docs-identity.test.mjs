@@ -237,6 +237,21 @@ test('public release surfaces identify the v1.9 stable release', () => {
   );
 });
 
+test('GA pins the promoted build and keeps frozen 1.6 tags on their own line', () => {
+  const quickstart = read('content/docs/current/quickstart/index.mdx');
+  const changelog = read('CHANGELOG.md');
+  assert.ok(
+    quickstart.includes('Immutable exact GA release, promoted unchanged from `1.9.0-rc.15`'),
+  );
+  for (const tag of ['1.6', '1.6.1']) {
+    const row = quickstart.split('\n').find((line) => line.startsWith(`| \`${tag}\` |`));
+    assert.ok(row?.includes('frozen 1.6 line'));
+  }
+  const notes = extractMarkdownSection(changelog, '## [1.9.0] - 2026-12-27');
+  assert.ok(notes.includes('Promotes `1.9.0-rc.15` to GA unchanged.'));
+  assert.ok(notes.includes('schema 21'));
+});
+
 test('release-note section extraction stops at the next level-two heading', () => {
   assert.equal(
     extractMarkdownSection('## Target\nkeep\n\n## Later\nignore\n', '## Target'),
