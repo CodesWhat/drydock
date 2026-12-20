@@ -801,6 +801,10 @@ describe('ContainersView', () => {
     mockFilteredContainers.value = [ready];
     await flushPromises();
     useContainerSelection().toggle('hidden');
+    const bulkMenu = wrapper.get('[data-test="fleet-bulk-menu"]');
+    expect(bulkMenu.attributes('open')).toBeUndefined();
+    await bulkMenu.get('summary').trigger('click');
+    expect(bulkMenu.attributes('open')).toBeDefined();
     expect(wrapper.find('[data-test="fleet-bulk-update"]').exists()).toBe(true);
     expect(vm.fleetBulk?.canUpdate.value).toBe(true);
     await wrapper.get('[data-test="fleet-bulk-update"]').trigger('click');

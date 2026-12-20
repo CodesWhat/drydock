@@ -301,10 +301,11 @@ async function handlePrune(mode: PruneMode) {
 
 <template>
   <DataViewLayout @content-width="contentWidth = $event">
-    <div v-if="error"
-         class="mb-3 px-3 py-2 text-2xs-plus dd-rounded"
+    <div v-if="error" role="alert"
+         class="mb-3 px-3 py-2 text-2xs-plus dd-rounded flex items-center justify-between gap-2"
          :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
-      {{ error }}
+      <span>{{ error }}</span>
+      <AppButton size="sm" variant="plain" :disabled="loading" @click="refresh">{{ t('common.retry') }}</AppButton>
     </div>
 
     <div v-for="host in hostsWithErrors" :key="host.id"
@@ -350,14 +351,14 @@ async function handlePrune(mode: PruneMode) {
         <AppButton size="xs" variant="text-muted" weight="medium" :disabled="loading" @click="refresh">
           <AppIcon name="refresh" :size="14" class="mr-1" /> {{ t('imagesView.refresh') }}
         </AppButton>
-        <template v-if="canPrune">
-          <AppButton size="xs" variant="outlined" weight="medium" :disabled="pruning" @click="handlePrune('dangling')">
+        <div v-if="canPrune" class="flex flex-wrap gap-2 ps-3 border-s border-[var(--dd-border)]">
+          <AppButton size="xs" variant="danger-subtle" weight="medium" :disabled="pruning" @click="handlePrune('dangling')">
             {{ t('imagesView.prune.dangling') }}
           </AppButton>
-          <AppButton size="xs" variant="outlined" weight="medium" :disabled="pruning" @click="handlePrune('unused')">
+          <AppButton size="xs" variant="danger-subtle" weight="medium" :disabled="pruning" @click="handlePrune('unused')">
             {{ t('imagesView.prune.unused') }}
           </AppButton>
-        </template>
+        </div>
         <span v-if="pruning" class="text-2xs dd-text-muted">
           {{ t('imagesView.prune.inProgress', { host: pruningHostText }) }}
         </span>
@@ -486,7 +487,7 @@ async function handlePrune(mode: PruneMode) {
     </DataTable>
 
     <EmptyState
-      v-if="tableRows.length === 0 && !loading"
+      v-if="tableRows.length === 0 && !loading && !error"
       icon="images"
       :message="t('imagesView.empty.description')"
     />

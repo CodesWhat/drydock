@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ROUTES } from '@/router/routes';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppBadge from '../components/AppBadge.vue';
@@ -458,7 +459,9 @@ async function saveSelectedRule() {
   await persistRule(selectedRule.value.id, update);
 }
 
-onMounted(async () => {
+async function loadRules() {
+  loading.value = true;
+  error.value = '';
   try {
     const [notificationRules, triggers] = await Promise.all([
       getAllNotificationRules(),
@@ -489,15 +492,18 @@ onMounted(async () => {
   } finally {
     loading.value = false;
   }
-});
+}
+
+onMounted(loadRules);
 </script>
 
 <template>
   <DataViewLayout>
-    <div v-if="error"
-         class="mb-3 px-3 py-2 text-2xs-plus dd-rounded"
+    <div v-if="error" role="alert"
+         class="mb-3 px-3 py-2 text-2xs-plus dd-rounded flex items-center justify-between gap-2"
          :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
-      {{ error }}
+      <span>{{ error }}</span>
+      <AppButton size="sm" variant="plain" :disabled="loading" @click="loadRules">{{ t('common.retry') }}</AppButton>
     </div>
 
     <div v-if="saveError"
@@ -524,12 +530,15 @@ onMounted(async () => {
           {{ t('notificationsView.clear') }}
         </AppButton>
       </template>
+      <template #extra-buttons>
+        <RouterLink class="text-xs font-medium text-drydock-secondary hover:underline" :to="{ path: ROUTES.NOTIFICATION_OUTBOX, query: { status: 'dead-letter' } }">{{ t('appShell.layout.nav.failedDeliveries') }}</RouterLink>
+      </template>
     </DataFilterBar>
 
     <div v-if="loading" class="text-2xs-plus dd-text-muted py-3 px-1">{{ t('notificationsView.loadingRules') }}</div>
 
     <DataTable
-      v-if="!loading"
+      v-if="!loading && !error"
       :columns="tableColumns"
       storage-key="notifications"
       :rows="filteredNotifications"

@@ -881,3 +881,28 @@ describe('audit log', () => {
     expect(second.data[0].id).not.toBe(first.data[0].id);
   });
 });
+
+describe('dashboard update history', () => {
+  test.each([7, 30, 90])('returns %i consecutive UTC days with matching totals', async (count) => {
+    const result = await getJson(`/api/v1/operations/summary?range=${count}d`);
+    expect(result.range).toBe(`${count}d`);
+    expect(result.days).toHaveLength(count);
+    for (const [index, day] of result.days.entries()) {
+      expect(day.date).toBe(
+        new Date(Date.parse(result.from) + index * 86_400_000).toISOString().slice(0, 10),
+      );
+    }
+    expect(result.days.at(-1).date).toBe(result.to.slice(0, 10));
+    for (const field of ['applied', 'rolledBack', 'failed']) {
+      expect(result.totals[field]).toBe(
+        result.days.reduce((sum: number, day: Record<string, number>) => sum + day[field], 0),
+      );
+    }
+    expect(result.totals.applied).toBeGreaterThan(0);
+  });
+
+  test('defaults to a month and rejects invalid ranges', async () => {
+    expect((await getJson('/api/v1/operations/summary')).range).toBe('30d');
+    expect((await fetch(`${base}/api/v1/operations/summary?range=2d`)).status).toBe(400);
+  });
+});

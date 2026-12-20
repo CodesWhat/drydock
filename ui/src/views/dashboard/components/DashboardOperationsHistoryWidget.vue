@@ -17,9 +17,10 @@ interface Props {
 
 const props = defineProps<Props>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const emit = defineEmits<{
+  retry: [];
   'update:range': [range: OperationsSummaryRange];
 }>();
 
@@ -51,6 +52,19 @@ const chartSummary = computed(() => {
   });
 });
 
+const dateRange = computed(() => {
+  if (!props.summary) return '';
+  const from = Date.parse(props.summary.from);
+  const to = Date.parse(props.summary.to);
+  if (!(from <= to)) return '';
+  const formatter = new Intl.DateTimeFormat(locale.value, {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+  return formatter.formatRange(from, to);
+});
+
 function rangeLabel(range: OperationsSummaryRange): string {
   if (range === '7d') return t('dashboardView.operationsHistory.range7d');
   if (range === '90d') return t('dashboardView.operationsHistory.range90d');
@@ -71,13 +85,16 @@ function segmentHeight(count: number): string {
     :aria-label="t('dashboardView.operationsHistory.title')"
     class="dashboard-widget dd-rounded overflow-hidden flex flex-col"
     :style="{ backgroundColor: 'var(--dd-bg-card)' }">
-    <div class="shrink-0 flex items-center justify-between gap-2 px-5 py-3.5" :style="{ borderBottom: '1px solid var(--dd-border)' }">
+    <div class="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
       <div class="flex items-center gap-2 min-w-0">
         <div v-if="editMode" class="drag-handle dd-drag-handle" v-tooltip.top="t('dashboardView.dragToReorder')"><AppIcon name="ph:dots-six-vertical" :size="14" /></div>
         <AppIcon name="updates" :size="14" class="text-drydock-secondary" />
         <h2 class="dd-text-heading-section dd-text truncate">{{ t('dashboardView.operationsHistory.title') }}</h2>
       </div>
-      <div role="group" :aria-label="t('dashboardView.operationsHistory.rangeLabel')" class="flex items-center gap-1 shrink-0">
+      <span v-if="dateRange && !loading" data-history-window class="text-xs dd-text-secondary tabular-nums">
+        {{ totalCount }} · {{ dateRange }}
+      </span>
+      <div role="group" :aria-label="t('dashboardView.operationsHistory.rangeLabel')" class="flex flex-wrap items-center gap-1">
         <AppButton
           v-for="option in OPERATIONS_SUMMARY_RANGES"
           :key="option"
@@ -93,7 +110,10 @@ function segmentHeight(count: number): string {
 
     <div class="flex-1 min-h-0 flex flex-col p-4 gap-3">
       <div v-if="loading" class="text-2xs-plus dd-text-muted">{{ t('dashboardView.operationsHistory.loading') }}</div>
-      <div v-else-if="error && !summary" class="text-2xs-plus dd-text-danger">{{ t('dashboardView.operationsHistory.loadFailed') }}</div>
+      <div v-else-if="error && !summary" role="alert" class="text-2xs-plus dd-text-danger">
+        {{ t('dashboardView.operationsHistory.loadFailed') }}
+        <AppButton size="sm" variant="plain" @click="emit('retry')">{{ t('common.retry') }}</AppButton>
+      </div>
       <div
         v-else-if="!summary || totalCount === 0"
         data-history-empty

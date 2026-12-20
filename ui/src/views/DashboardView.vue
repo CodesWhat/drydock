@@ -211,6 +211,7 @@ const {
 const {
   error: operationsHistoryError,
   loading: operationsHistoryLoading,
+  refresh: retryHistory,
   range: operationsHistoryRange,
   summary: operationsHistorySummary,
 } = useDashboardOperationsHistory({
@@ -1003,6 +1004,7 @@ function confirmDashboardUpdateAll() {
               :summary="operationsHistorySummary"
               :error="operationsHistoryError"
               :loading="operationsHistoryLoading"
+              @retry="retryHistory"
               :edit-mode="editMode" />
 
             <DashboardUpdateBreakdownWidget

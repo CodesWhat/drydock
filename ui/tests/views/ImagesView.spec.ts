@@ -242,9 +242,19 @@ describe('ImagesView', () => {
         await flushPromises();
         expect(wrapper.find('[data-test="images-loading"]').exists()).toBe(false);
         expect(wrapper.find('[role="status"]').exists()).toBe(false);
-        expect(wrapper.find('.empty-state').exists()).toBe(true);
+        expect(wrapper.find('.empty-state').exists()).toBe(outcome === 'empty');
         expect(wrapper.text().includes('Inventory unavailable')).toBe(outcome === 'error');
         expect(getImages).toHaveBeenCalledOnce();
+        if (outcome === 'error') {
+          vi.mocked(getImages).mockResolvedValueOnce({
+            images: [makeImage()],
+            hosts: [makeHost()],
+          });
+          await wrapper.get('[role="alert"] button').trigger('click');
+          await flushPromises();
+          expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+          expect(wrapper.get('.data-table').text()).toContain('nginx');
+        }
       } finally {
         pending.resolve({ images: [], hosts: [] });
         wrapper.unmount();

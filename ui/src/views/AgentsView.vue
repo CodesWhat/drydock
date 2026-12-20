@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
+import { formatAbsoluteTime } from '../utils/audit-helpers';
 import { ROUTES } from '../router/routes';
 import AgentEdgeKeysPanel from '../components/agents/AgentEdgeKeysPanel.vue';
 import AgentEnrollmentCodesPanel from '../components/agents/AgentEnrollmentCodesPanel.vue';
@@ -541,7 +542,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
   if (agent.lastSeen) {
     fields.push({
       label: t('agentsView.detail.fields.lastSeen'),
-      value: agent.lastSeen,
+      value: formatAbsoluteTime(agent.lastSeen) || agent.lastSeen,
       muted: agent.status === 'disconnected',
     });
   }
@@ -634,7 +635,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
                     <span class="text-3xs dd-text-secondary">
                       {{ row.containers.running }}/{{ row.containers.total }}
                     </span>
-                    <span class="text-3xs dd-text-muted ml-auto">{{ row.lastSeen }}</span>
+                    <span class="text-3xs dd-text-muted ml-auto">{{ formatAbsoluteTime(row.lastSeen) || row.lastSeen }}</span>
                   </div>
                 </div>
               </div>
@@ -664,7 +665,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
               </AppBadge>
             </template>
             <template #cell-lastSeen="{ row }">
-              <span class="dd-text-muted">{{ row.lastSeen }}</span>
+              <span class="dd-text-muted">{{ formatAbsoluteTime(row.lastSeen) || row.lastSeen }}</span>
             </template>
             <template #card="{ row }">
               <div class="relative flex flex-col flex-1">
@@ -712,7 +713,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
                 <!-- Footer: last-seen timestamp (agents have no per-row actions) -->
                 <div class="px-4 py-2.5 flex items-center justify-start mt-auto"
                      :style="{ backgroundColor: 'var(--dd-bg-elevated)' }">
-                  <span class="text-2xs-plus dd-text-muted">{{ row.lastSeen }}</span>
+                  <span class="text-2xs-plus dd-text-muted">{{ formatAbsoluteTime(row.lastSeen) || row.lastSeen }}</span>
                 </div>
               </div>
             </template>

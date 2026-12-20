@@ -1,4 +1,5 @@
 import { HttpResponse, http } from 'msw';
+import type { OperationsSummary, OperationsSummaryRange } from '@/services/operations';
 import type { ApiContainerUpdateOperation } from '@/types/api';
 import { containers } from '../data/containers';
 import { dependencyEdges } from '../data/dependencies';
@@ -173,7 +174,54 @@ function bumpPatch(tag: string): string {
   return match ? `${match[1]}${match[2]}.${match[3]}.${Number(match[4]) + 1}` : tag;
 }
 
+function demoHistory(range: OperationsSummaryRange): OperationsSummary {
+  const dayMs = 86_400_000;
+  const now = Date.now();
+  const count = Number.parseInt(range, 10);
+  const start = (Math.floor(now / dayMs) - count + 1) * dayMs;
+  const days = Array.from({ length: count }, (_, index) => {
+    const at = start + index * dayMs;
+    const day = at / dayMs;
+    return {
+      date: new Date(at).toISOString().slice(0, 10),
+      applied: (day * 7) % 5,
+      rolledBack: Number(day % 13 === 0),
+      failed: Number(day % 9 === 0),
+    };
+  });
+  for (const op of operations.values()) {
+    const result = viewOperation(op);
+    if (!result.completedAt) continue;
+    const bucket = days[Math.floor((Date.parse(result.completedAt) - start) / dayMs)];
+    if (!bucket) continue;
+    if (result.status === 'rolled-back') bucket.rolledBack++;
+    if (result.status === 'succeeded') bucket.applied++;
+  }
+  const totals = days.reduce(
+    (sum, day) => ({
+      applied: sum.applied + day.applied,
+      rolledBack: sum.rolledBack + day.rolledBack,
+      failed: sum.failed + day.failed,
+    }),
+    { applied: 0, rolledBack: 0, failed: 0 },
+  );
+  return {
+    range,
+    from: new Date(start).toISOString(),
+    to: new Date(now).toISOString(),
+    days,
+    totals,
+  };
+}
+
 export const containerOpsHandlers = [
+  http.get('/api/v1/operations/summary', ({ request }) => {
+    const range = new URL(request.url).searchParams.get('range') ?? '30d';
+    if (range !== '7d' && range !== '30d' && range !== '90d') {
+      return errorResponse(400, 'range must be one of 7d, 30d, 90d');
+    }
+    return HttpResponse.json(demoHistory(range));
+  }),
   http.post('/api/v1/containers/update', async ({ request }) => {
     const body = await readJsonRecord(request);
     const ids = body?.containerIds;

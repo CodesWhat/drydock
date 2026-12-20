@@ -926,7 +926,8 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   }
   .website-hero-mascot {
     grid-row: 1;
-    justify-content: flex-start;
+    justify-self: start;
+    width: fit-content;
   }
   .website-hero-mascot img {
     width: clamp(150px, 44vw, 220px);

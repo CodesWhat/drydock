@@ -45,6 +45,7 @@ describe('DashboardOperationsHistoryWidget', () => {
   it('renders one stacked bar per day with a segment per outcome', () => {
     const wrapper = mountWidget();
 
+    expect(wrapper.get('[data-history-window]').text()).toMatch(/^7 · .*9.*15/);
     const days = wrapper.findAll('[data-history-day]');
     expect(days).toHaveLength(3);
     expect(
@@ -56,6 +57,12 @@ describe('DashboardOperationsHistoryWidget', () => {
     );
     expect(days[0]!.get('[data-outcome="applied"]').attributes('style')).toContain('height: 66.');
     expect(days[2]!.attributes('title')).toContain('2026-12-15');
+  });
+
+  it('keeps the chart usable when the reported time window is invalid', () => {
+    const wrapper = mountWidget({ summary: makeSummary({ from: 'invalid' }) });
+    expect(wrapper.find('[data-history-window]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-history-day]')).toHaveLength(3);
   });
 
   it('describes the chart in an aria-label with the window and totals', () => {
@@ -122,6 +129,8 @@ describe('DashboardOperationsHistoryWidget', () => {
     expect(wrapper.text()).toContain('Loading update history');
 
     await wrapper.setProps({ loading: false, error: 'boom' });
+    await wrapper.get('[role="alert"] button').trigger('click');
+    expect(wrapper.emitted('retry')).toHaveLength(1);
     expect(wrapper.text()).toContain('Failed to load update history');
     expect(wrapper.find('[data-history-chart]').exists()).toBe(false);
   });

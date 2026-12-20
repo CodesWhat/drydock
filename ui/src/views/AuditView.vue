@@ -647,7 +647,7 @@ onUnmounted(() => {
       @row-click="openDetail($event)"
     >
       <template #cell-timestamp="{ row }">
-        <span class="whitespace-nowrap text-2xs font-mono dd-text-secondary">{{ formatTimestamp(row.timestamp) }}</span>
+        <time :datetime="row.timestamp" class="whitespace-normal text-2xs tabular-nums dd-text-secondary">{{ formatTimestamp(row.timestamp) }}</time>
       </template>
       <template #cell-action="{ row }">
         <div class="flex items-center gap-2">
