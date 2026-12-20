@@ -194,6 +194,20 @@ describe('DashboardRecentUpdatesWidget', () => {
     mockIsMobile.value = false;
   });
 
+  it('keeps the version change with the app when the widget is narrow on desktop', async () => {
+    const wrapper = mountWidget();
+    triggerResize(400);
+    await nextTick();
+    const version = wrapper.get('[data-test="inline-version"]');
+    expect(version.text()).toContain('1.0.0');
+    expect(version.text()).toContain('2.0.0');
+    expect((wrapper.vm as any).tableColumns.map((column: { key: string }) => column.key)).toEqual([
+      'container',
+      'type',
+      'actions',
+    ]);
+  });
+
   it('uses the i18n type/actions labels for mobile columns instead of empty strings', () => {
     mockIsMobile.value = true;
     const wrapper = mountWidget();

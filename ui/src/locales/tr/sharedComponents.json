@@ -35,6 +35,7 @@
       "sortDirectionDescending": "Sıralama yönü: azalan"
     },
     "detailPanel": {
+      "width": "Genişlik",
       "openFullPage": "Tam sayfa görünümünü aç",
       "closePanel": "Ayrıntılar panelini kapat",
       "ariaLabel": "Ayrıntı paneli",

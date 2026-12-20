@@ -35,6 +35,7 @@
       "sortDirectionDescending": "Hướng sắp xếp: giảm dần"
     },
     "detailPanel": {
+      "width": "Độ rộng",
       "openFullPage": "Mở chế độ xem toàn trang",
       "closePanel": "Đóng bảng chi tiết",
       "ariaLabel": "Bảng chi tiết",

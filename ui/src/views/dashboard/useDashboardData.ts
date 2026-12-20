@@ -1,7 +1,7 @@
 import { computed, onMounted, onUnmounted, type Ref, ref, watch } from 'vue';
 import { i18n } from '../../boot/i18n';
 import { getAgents } from '../../services/agent';
-import { getApprovalSummary } from '../../services/approval';
+import { type ApprovalRecord, getApprovalSummary, listApprovals } from '../../services/approval';
 import { getAllContainers, getContainerRecentStatus } from '../../services/container';
 import { getAllRegistries } from '../../services/registry';
 import { getServer } from '../../services/server';
@@ -337,6 +337,26 @@ export function useDashboardData() {
   const recentStatusByIdentity = ref<Record<string, RecentAuditStatus>>({});
   const maintenanceCountdownNow = ref(Date.now());
   const approvalPendingCount = ref(0);
+  const oldestApprovals = ref<ApprovalRecord[]>([]);
+  watch(approvalPendingCount, async (pending, _, onCleanup) => {
+    oldestApprovals.value = [];
+    if (pending <= 0) return;
+    let stale = false;
+    onCleanup(() => {
+      stale = true;
+    });
+    try {
+      // The queue is newest first. Only fetch the last three rows.
+      const page = await listApprovals({
+        status: 'pending',
+        offset: Math.max(0, pending - 3),
+        limit: 3,
+      });
+      if (!stale && page.total === pending) oldestApprovals.value = page.data.slice().reverse();
+    } catch {
+      // Keep the count available when the queue cannot be read.
+    }
+  });
 
   const state: DashboardStateRefs = {
     loading,
@@ -483,6 +503,7 @@ export function useDashboardData() {
   return {
     agents,
     approvalPendingCount,
+    oldestApprovals,
     containerSummary,
     summary,
     containers,

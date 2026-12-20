@@ -1682,7 +1682,7 @@ onUnmounted(() => {
             <div class="w-1 h-1 rounded-full dd-bg-elevated" />
           </div>
 
-          <button type="button" :aria-label="item.label" :aria-current="sidebarPath === item.route ? 'page' : undefined" v-for="item in group.items" :key="item.route"
+          <AppButton size="none" variant="plain" weight="none" type="button" :aria-label="item.label" :aria-current="sidebarPath === item.route ? 'page' : undefined" v-for="item in group.items" :key="item.route"
                class="nav-item-wrapper block w-full text-start relative mt-0.5"
                @click="navigateTo(item.route)">
             <div
@@ -1713,7 +1713,7 @@ onUnmounted(() => {
                  }">
               {{ item.label }}
             </div>
-          </button>
+          </AppButton>
         </div>
       </nav>
 
@@ -1794,7 +1794,7 @@ onUnmounted(() => {
                 </svg>
               </summary>
               <div class="fixed start-3 lg:absolute lg:start-0 min-w-40 w-max max-w-[90vw] p-1 dd-rounded-lg shadow-lg dd-text" style="background:var(--dd-bg-card);z-index:var(--z-popover);border:1px solid var(--dd-border)">
-                <button v-for="link in shortcuts" :key="link.route" type="button" class="block w-full text-start px-3 py-2 hover:dd-bg-elevated dd-rounded" @click="closeShortcuts(true); navigateTo(link.route)">{{ link.label }}</button>
+                <AppButton size="none" variant="plain" weight="none" v-for="link in shortcuts" :key="link.route" type="button" class="block w-full text-start px-3 py-2 hover:dd-bg-elevated dd-rounded" @click="closeShortcuts(true); navigateTo(link.route)">{{ link.label }}</AppButton>
               </div>
             </details>
             <div id="breadcrumb-actions"  class="flex items-center" />
@@ -1802,11 +1802,11 @@ onUnmounted(() => {
         </div>
 
         <nav v-if="tabs.length" :aria-label="currentPageLabel" class="workspace-tabs flex flex-wrap gap-1 col-span-2 row-start-2">
-          <button v-for="tab in tabs" :key="tab.route" type="button"
+          <AppButton size="none" variant="plain" weight="none" v-for="tab in tabs" :key="tab.route" type="button"
             :aria-current="activePath === tab.route ? 'page' : undefined"
             class="px-2 py-1 dd-rounded text-[0.8125rem] font-medium hover:dd-bg-elevated"
             :class="activePath === tab.route ? 'bg-drydock-secondary/10 text-drydock-secondary' : 'dd-text-secondary'"
-            @click="navigateTo(tab.route)">{{ tab.label }}</button>
+            @click="navigateTo(tab.route)">{{ tab.label }}</AppButton>
         </nav>
 
         <!-- Right: theme, notifications, avatar -->

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { timeAgo } from '@/utils/audit-helpers';
 import { useI18n } from 'vue-i18n';
 import {
   applyUpdateOperationSseToHold,
@@ -61,7 +62,7 @@ import { useDashboardOperationsHistory } from './dashboard/useDashboardOperation
 import { useDashboardRecentActivity } from './dashboard/useDashboardRecentActivity';
 import { useDashboardWidgetOrder } from './dashboard/useDashboardWidgetOrder';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const router = useRouter();
 const confirm = useConfirmDialog();
 const toast = useToast();
@@ -198,6 +199,7 @@ const {
   triggers,
   watchers,
   approvalPendingCount,
+  oldestApprovals,
 } = useDashboardData();
 
 const {
@@ -480,6 +482,16 @@ function capturePendingDashboardRows(rows: RecentUpdateRow[]) {
 const statById = computed(() => {
   const map = new Map<string, (typeof stats.value)[number]>();
   for (const s of stats.value) map.set(s.id, s);
+  const approvals = map.get('stat-approvals');
+  const oldest = oldestApprovals?.value[0];
+  if (approvals && oldest) {
+    map.set(approvals.id, { ...approvals, detail: timeAgo(oldest.createdAt, locale.value, t) });
+  }
+  const updates = map.get('stat-updates');
+  if (updates) {
+    const expanded = pendingUpdates.value.slice(0, 3).map((row) => row.name + ' → ' + row.newVer);
+    map.set(updates.id, { ...updates, expanded });
+  }
   return map;
 });
 
@@ -908,8 +920,18 @@ function confirmDashboardUpdateAll() {
               <div class="text-2xl font-bold dd-text">
                 {{ statById.get(item.i as DashboardWidgetId)?.value }}
               </div>
-              <div v-if="statById.get(item.i as DashboardWidgetId)?.detail" class="mt-1 text-2xs font-medium dd-text-muted">
+              <div v-if="statById.get(item.i as DashboardWidgetId)?.detail" class="mt-1 text-2xs font-medium dd-text-muted truncate" :title="statById.get(item.i)?.detail">
                 {{ statById.get(item.i as DashboardWidgetId)?.detail }}
+              </div>
+              <div v-if="item.i === 'stat-approvals' && item.h > 3" class="mt-1 text-xs dd-text">
+                <div v-for="row in oldestApprovals?.slice(0, item.h - 3)" :key="row.id" class="flex items-center gap-1">
+                  <ContainerIcon :icon="containers.find(container => container.id === row.containerId)?.icon || row.image" :size="16" />
+                  <span class="truncate flex-1" :title="row.containerName">{{ row.containerName }}</span>
+                  <time class="shrink-0" :datetime="row.createdAt">{{ timeAgo(row.createdAt, locale, t) }}</time>
+                </div>
+              </div>
+              <div v-else-if="item.h > 3" class="mt-1 text-xs dd-text">
+                <div v-for="(line, index) in statById.get(item.i)?.expanded?.slice(0, item.h - 3)" :key="index" class="truncate" :title="line">{{ line }}</div>
               </div>
             </component>
 
@@ -1029,9 +1051,9 @@ function confirmDashboardUpdateAll() {
 
       <div class="flex-1 overflow-y-auto overscroll-contain dd-scroll-stable dd-touch-scroll p-3 space-y-1">
         <div class="flex flex-wrap gap-1 pb-2">
-          <button v-for="preset in (['default','updates','security'] as const)" :key="preset" type="button" class="text-xs px-2 py-1 dd-bg-elevated dd-rounded" :data-preset="preset" @click="choosePreset(preset)">
+          <AppButton size="none" variant="plain" weight="none" v-for="preset in (['default','updates','security'] as const)" :key="preset" type="button" class="text-xs px-2 py-1 dd-bg-elevated dd-rounded" :data-preset="preset" @click="choosePreset(preset)">
             {{ preset === 'default' ? t('dashboardView.widgetPanel.resetToDefault') : preset === 'updates' ? t('dashboardView.widgets.statUpdates') : t('appShell.layout.nav.security') }}
-          </button>
+          </AppButton>
         </div>
         <label
           v-for="widget in allWidgetMeta"
@@ -1063,11 +1085,11 @@ function confirmDashboardUpdateAll() {
             </select>
           </label>
         </details>
-        <button type="button" class="w-full py-2 text-xs hover:dd-bg-elevated" @click="compactLayout">{{ t('dashboardView.widgetPanel.compact') }}</button>
+        <AppButton size="none" variant="plain" weight="none" type="button" class="w-full py-2 text-xs hover:dd-bg-elevated" @click="compactLayout">{{ t('dashboardView.widgetPanel.compact') }}</AppButton>
       </div>
       <div class="flex shrink-0 gap-2 p-3">
-        <button type="button" class="flex-1 py-2 text-xs dd-rounded dd-bg-elevated" @click="discardLayout">{{ t('common.cancel') }}</button>
-        <button type="button" class="flex-1 py-2 text-xs dd-rounded" style="background:var(--dd-primary);color:var(--dd-primary-fg)" @click="handleToggleEditMode">{{ t('common.save') }}</button>
+        <AppButton size="none" variant="plain" weight="none" type="button" class="flex-1 py-2 text-xs dd-rounded dd-bg-elevated" @click="discardLayout">{{ t('common.cancel') }}</AppButton>
+        <AppButton size="none" variant="plain" weight="none" type="button" class="flex-1 py-2 text-xs dd-rounded" style="background:var(--dd-primary);color:var(--dd-primary-fg)" @click="handleToggleEditMode">{{ t('common.save') }}</AppButton>
       </div>
     </aside>
     </div>

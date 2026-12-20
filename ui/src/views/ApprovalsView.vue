@@ -761,10 +761,10 @@ onUnmounted(() => {
       </template>
       <template #cell-containerName="{ row }">
         <template v-if="!isDetailRow(row)">
-          <button type="button" data-testid="approval-container-name" class="block max-w-full truncate text-start font-semibold text-2xs-plus dd-text underline underline-offset-2" :title="row.containerName"
+          <AppButton size="none" variant="plain" weight="none" type="button" data-testid="approval-container-name" class="block max-w-full truncate text-start font-semibold text-2xs-plus dd-text underline underline-offset-2" :title="row.containerName"
                   @click.stop="router.push({path:ROUTES.CONTAINERS,query:{containerIds:row.containerId}})">
             {{ row.containerName }}
-          </button>
+          </AppButton>
           <span class="block min-w-0 truncate whitespace-nowrap text-2xs dd-text-muted">
             {{ row.agent || row.watcher }}
           </span>

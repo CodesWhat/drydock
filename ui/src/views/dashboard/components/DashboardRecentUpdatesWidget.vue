@@ -12,34 +12,27 @@ import type { DashboardUpdateSequenceEntry, RecentUpdateRow, UpdateKind } from '
 
 const { t } = useI18n();
 const { isMobile } = useBreakpoints();
+const containerWidth = ref(Infinity);
+const narrow = computed(() => isMobile.value || containerWidth.value < 680);
 
 const tableColumns = computed(() =>
-  isMobile.value
+  narrow.value
     ? [
         {
           key: 'container',
           label: t('dashboardView.recentUpdates.columns.container'),
           sortable: false,
-          size: 240,
-          minSize: 170,
+          size: 180,
+          minSize: 116,
           maxSize: 420,
           flex: 1,
-        },
-        {
-          key: 'version',
-          label: t('dashboardView.recentUpdates.columns.version'),
-          sortable: false,
-          align: 'text-center',
-          size: 150,
-          minSize: 120,
-          maxSize: 220,
         },
         {
           key: 'type',
           label: t('dashboardView.recentUpdates.columns.type'),
           sortable: false,
-          size: 64,
-          minSize: 56,
+          size: 48,
+          minSize: 42,
           maxSize: 82,
         },
         {
@@ -47,9 +40,9 @@ const tableColumns = computed(() =>
           label: t('dashboardView.recentUpdates.columns.actions'),
           sortable: false,
           align: 'text-center',
-          size: 220,
-          minSize: 180,
-          maxSize: 260,
+          size: 120,
+          minSize: 96,
+          maxSize: 160,
         },
       ]
     : [
@@ -264,6 +257,7 @@ onMounted(() => {
   observer = new ResizeObserver((entries) => {
     for (const entry of entries) {
       containerHeight.value = entry.contentRect.height;
+      containerWidth.value = entry.contentRect.width;
     }
   });
   observer.observe(rootEl.value);
@@ -349,7 +343,7 @@ function updateKindInitial(kind?: string): string {
         {{ dashboardUpdateError }}
       </div>
 
-      <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain dd-scroll-stable" :class="{ 'mobile-updates-table': isMobile }">
+      <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain dd-scroll-stable" :class="{ 'mobile-updates-table': narrow }">
         <DataTable
           :columns="tableColumns"
           storage-key="dashboard-recent-updates"
@@ -382,7 +376,7 @@ function updateKindInitial(kind?: string): string {
 
           <template #cell-container="{ row }">
             <div class="flex items-start gap-2">
-              <div v-if="isMobile" class="shrink-0 mt-0.5">
+              <div v-if="narrow" class="shrink-0 mt-0.5">
                 <AppIcon v-if="isRowUpdating(row)" name="spinner" :size="16" class="dd-spin dd-text-muted" />
                 <AppIcon v-else-if="isRowQueued(row)" name="clock" :size="16" class="dd-text-muted" />
                 <ContainerIcon v-else :icon="row.icon" :size="20" />
@@ -391,7 +385,20 @@ function updateKindInitial(kind?: string): string {
                 <div class="flex items-center gap-1.5 flex-wrap">
                   <div class="font-medium dd-text leading-tight truncate">{{ row.name }}</div>
                 </div>
-                <div class="text-2xs dd-text-muted mt-0.5 truncate">{{ row.image }}</div>
+                <div v-if="narrow" data-test="inline-version" class="flex flex-wrap items-center gap-1 min-w-0">
+                  <CopyableTag :tag="row.oldVer" class="text-3xs dd-text-secondary truncate max-w-full leading-tight" :idle-tooltip="row.oldVer">
+                    {{ row.oldVer }}
+                  </CopyableTag>
+                  <AppIcon name="arrow-right" :size="8" class="dd-text-muted shrink-0" />
+                  <CopyableTag
+                    :tag="row.newVer"
+                    class="text-3xs font-semibold truncate max-w-full leading-tight"
+                    :style="{ color: getUpdateKindColor(row.updateKind) }"
+                    :idle-tooltip="row.newVer">
+                    {{ row.newVer }}
+                  </CopyableTag>
+                </div>
+                <div v-else class="text-2xs dd-text-muted mt-0.5 truncate">{{ row.image }}</div>
                 <div v-if="getRowMaturityCountdown(row)"
                      class="text-2xs mt-0.5 truncate"
                      style="color: var(--dd-primary);"
@@ -419,18 +426,6 @@ function updateKindInitial(kind?: string): string {
                 {{ row.newVer }}
               </CopyableTag>
             </div>
-            <div class="flex sm:hidden flex-col items-center gap-0.5 min-w-0 max-w-full">
-              <CopyableTag :tag="row.oldVer" class="text-3xs dd-text-secondary truncate max-w-full leading-tight" :idle-tooltip="row.oldVer">
-                {{ row.oldVer }}
-              </CopyableTag>
-              <CopyableTag
-                :tag="row.newVer"
-                class="text-3xs font-semibold truncate max-w-full leading-tight"
-                :style="{ color: getUpdateKindColor(row.updateKind) }"
-                :idle-tooltip="row.newVer">
-                {{ row.newVer }}
-              </CopyableTag>
-            </div>
           </template>
 
           <template #cell-type="{ row }">
@@ -442,7 +437,7 @@ function updateKindInitial(kind?: string): string {
               :label="updateKindInitial(row.updateKind)"
               size="xs"
               uppercase
-              class="sm:!hidden" />
+              v-show="narrow" />
             <AppStatusIndicator
               v-tooltip.top="updateKindLabel(row.updateKind)"
               marker="icon"
@@ -450,7 +445,7 @@ function updateKindInitial(kind?: string): string {
               :tone="getUpdateKindTone(row.updateKind)"
               :label="updateKindLabel(row.updateKind)"
               size="sm"
-              class="max-sm:!hidden" />
+              v-show="!narrow" />
           </template>
 
           <template #cell-actions="{ row }">

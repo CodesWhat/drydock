@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => {
     mapApiContainers: vi.fn(),
     mapApiContainer: vi.fn(),
     getApprovalSummary: vi.fn(),
+    listApprovals: vi.fn(),
   };
 });
 
@@ -80,6 +81,7 @@ vi.mock('@/utils/container-mapper', () => ({
 
 vi.mock('@/services/approval', () => ({
   getApprovalSummary: mocks.getApprovalSummary,
+  listApprovals: mocks.listApprovals,
 }));
 
 function makeContainer(overrides: Partial<Container> = {}): Container {
@@ -424,11 +426,14 @@ describe('useDashboardData', () => {
   });
 
   it('populates the approval pending count from the initial fetch', async () => {
+    mocks.listApprovals.mockResolvedValueOnce({ total: 3, data: [{ id: 'new' }, { id: 'old' }] });
     mocks.getApprovalSummary.mockResolvedValue({ pending: 3, deferred: 1, decidedToday: 0 });
 
     const { state } = await mountDashboardData();
 
     expect(state.approvalPendingCount.value).toBe(3);
+    expect(mocks.listApprovals).toHaveBeenCalledWith({ status: 'pending', offset: 0, limit: 3 });
+    expect(state.oldestApprovals.value.map((row) => row.id)).toEqual(['old', 'new']);
   });
 
   it('leaves the approval pending count at its default when the initial fetch fails', async () => {

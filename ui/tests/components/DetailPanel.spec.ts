@@ -88,18 +88,18 @@ describe('DetailPanel', () => {
   });
 
   describe('close button', () => {
-    it('uses the 44px icon-button size for the close control', () => {
+    it('labels the close control and keeps its 44px touch target', () => {
       const w = factory({ isMobile: true });
       const closeButton = w
-        .findAllComponents(AppIconButton)
+        .findAll('button')
         .find((button) => button.attributes('aria-label') === 'Close details panel');
 
-      expect(closeButton?.props('size')).toBe('sm');
+      expect(closeButton?.text()).toBe('Close');
+      expect(closeButton?.classes()).toContain('min-h-11');
     });
 
     it('emits update:open false when close button is clicked', async () => {
       const w = factory();
-      // Close button is the 44px AppIconButton in the panel toolbar.
       const closeBtn = w
         .findAll('button')
         .find((b) => b.attributes('aria-label') === 'Close details panel');

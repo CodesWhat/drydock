@@ -184,7 +184,7 @@ describe('dashboard grid layout normalization', () => {
 });
 
 describe('schema version handling', () => {
-  const ADDED_BY_V13 = DEFAULTS.dashboard.hiddenWidgets;
+  const ADDED_BY_V13 = ['stat-images', 'stat-triggers', 'stat-watchers', 'recent-activity'];
 
   it.each(Array.from({ length: 12 }, (_, index) => index + 1))(
     'upgrades a v%i save without losing choices',
@@ -197,7 +197,11 @@ describe('schema version handling', () => {
       });
 
       expect(result.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-      expect(result.dashboard.hiddenWidgets).toEqual(['custom', ...ADDED_BY_V13]);
+      expect(result.dashboard.hiddenWidgets).toEqual([
+        'custom',
+        ...ADDED_BY_V13,
+        'operations-history',
+      ]);
       expect(result.sync.enabled).toBe(true);
       expect(result.containers.manualGroups).toEqual({ 'edge::docker::web': 'frontend' });
     },

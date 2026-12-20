@@ -446,7 +446,7 @@ describe('useDashboardComputed update summary', () => {
     expect(updateStat?.detail).toBe('1 new · 1 mature');
   });
 
-  it('omits detail on updates stat when no fresh updates exist', () => {
+  it('shows the mature count even when no fresh updates exist', () => {
     const tenDaysAgo = new Date(Date.now() - daysToMs(10)).toISOString();
     const state = createState({
       containers: [
@@ -455,7 +455,7 @@ describe('useDashboardComputed update summary', () => {
     });
     const updateStat = state.stats.value.find((card) => card.id === 'stat-updates');
 
-    expect(updateStat?.detail).toBeUndefined();
+    expect(updateStat?.detail).toBe('0 new · 1 mature');
   });
 
   it('counts distinct images and the ones with updates for the Images card', () => {
@@ -472,7 +472,7 @@ describe('useDashboardComputed update summary', () => {
     expect(stat).toMatchObject({
       value: '2',
       icon: 'images',
-      route: '/containers',
+      route: '/images',
       detail: expect.stringContaining('2'),
     });
   });
@@ -540,6 +540,21 @@ describe('useDashboardComputed update summary', () => {
     const none = createState().stats.value.find((card) => card.id === 'stat-watchers');
     expect(none).toMatchObject({ value: '0', color: 'var(--dd-neutral)' });
     expect(none?.detail).toBeUndefined();
+  });
+
+  it('groups registry providers and preserves individual names for expanded cards', () => {
+    const state = createState({
+      registries: [
+        { type: 'ghcr', name: 'Team A' },
+        { type: 'ghcr', name: 'Team B' },
+        null,
+        { type: 'hub', name: 'Public' },
+      ],
+    });
+    expect(state.stats.value.find((card) => card.id === 'stat-registries')).toMatchObject({
+      detail: 'ghcr · hub',
+      expanded: ['Team A', 'Team B', 'Public'],
+    });
   });
 
   it('reports registry totals from loaded registries in the stat cards', () => {

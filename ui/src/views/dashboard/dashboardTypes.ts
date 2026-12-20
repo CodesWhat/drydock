@@ -188,6 +188,7 @@ export interface DashboardStatCard {
   colorMuted: string;
   route?: RouteLocationRaw;
   detail?: string;
+  expanded?: string[];
 }
 
 export interface DashboardVulnerabilityRow {

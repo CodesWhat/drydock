@@ -160,6 +160,7 @@ describe('useDashboardComputed container and update cards', () => {
       colorMuted: 'var(--dd-primary-muted)',
       route: '/containers',
       detail: '1 running · 2 stopped',
+      expanded: ['33% running'],
     });
   });
 
@@ -243,7 +244,7 @@ describe('useDashboardComputed container and update cards', () => {
       icon: 'images',
       color: 'var(--dd-primary)',
       colorMuted: 'var(--dd-primary-muted)',
-      route: '/containers',
+      route: '/images',
       detail: '1 with updates',
     });
     expect(statCard(state, 'stat-triggers')).toMatchObject({

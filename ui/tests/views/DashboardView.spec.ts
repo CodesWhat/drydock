@@ -1755,7 +1755,7 @@ describe('DashboardView', () => {
       const clickCard = async (label: string) =>
         statCards.find((card) => card.text().includes(label))?.trigger('click');
       await clickCard('Images');
-      expect(mockRouterPush).toHaveBeenCalledWith('/containers');
+      expect(mockRouterPush).toHaveBeenCalledWith('/images');
       await clickCard('Triggers');
       expect(mockRouterPush).toHaveBeenCalledWith('/triggers');
       await clickCard('Watchers');

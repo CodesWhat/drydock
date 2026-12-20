@@ -133,6 +133,7 @@ function mountLayout(stubs: Record<string, unknown> = {}) {
     global: {
       stubs: {
         RouterLink: true,
+        AppButton: false,
         RouterView: true,
         NotificationBell: true,
         ThemeToggle: true,
@@ -1315,7 +1316,7 @@ describe('AppLayout', () => {
       },
     });
 
-    const wrapper = mountLayout();
+    const wrapper = mountLayout({ AppButton: true });
     mountedWrappers.push(wrapper);
     await flushPromises();
 

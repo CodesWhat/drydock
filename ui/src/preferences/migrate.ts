@@ -697,7 +697,9 @@ export function migrate(data: Record<string, unknown>): PreferencesSchema {
           ...dashboard,
           hiddenWidgets: [
             ...hidden,
-            ...DEFAULTS.dashboard.hiddenWidgets.filter((id) => !hidden.includes(id)),
+            ...['stat-images', 'stat-triggers', 'stat-watchers', 'recent-activity'].filter(
+              (id) => !hidden.includes(id),
+            ),
           ],
         },
       };
