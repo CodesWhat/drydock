@@ -648,6 +648,7 @@ onScopeDispose(() => {
     <template v-if="filteredContainers.length > 0">
       <!-- @vue-generic {GroupedTableRow} -->
       <DataTable
+        class="inventory-list"
         :columns="tableColumns"
         :hidden-column-keys="hiddenColumnKeys"
         storage-key="containers"
@@ -698,15 +699,17 @@ onScopeDispose(() => {
           />
         </template>
         <template v-if="containerActionsEnabled" #header-icon>
-          <input
-            ref="selectAllIconRef"
-            type="checkbox"
-            :checked="selectAllState(visibleIds) === 'all'"
-            :aria-label="t('containerComponents.selection.selectAll')"
-            data-test="container-select-all"
-            class="absolute left-1 top-1/2 -translate-y-1/2 accent-[var(--dd-secondary)]"
-            @click.stop="toggleSelectAllVisible"
-          />
+          <div class="inventory-icon">
+            <input
+              ref="selectAllIconRef"
+              type="checkbox"
+              :checked="selectAllState(visibleIds) === 'all'"
+              :aria-label="t('containerComponents.selection.selectAll')"
+              data-test="container-select-all"
+              class="size-[16px] accent-[var(--dd-secondary)]"
+              @click.stop="toggleSelectAllVisible"
+            />
+          </div>
         </template>
         <!-- Container icon (own column) -->
         <template #cell-icon="{ row: c }">
@@ -731,17 +734,19 @@ onScopeDispose(() => {
               <span>{{ isContainerQueued(c) && !isContainerUpdating(c) && !isContainerScanning(c) ? t('containerComponents.groupedViews.statusQueued') : isContainerScanning(c) && !isContainerUpdating(c) ? t('containerComponents.groupedViews.statusScanning') : getInProgressBadgeLabel(c) }}</span>
             </div>
           </div>
-          <input
-            v-if="containerActionsEnabled"
-            type="checkbox"
-            :checked="isSelected(c.id)"
-            :aria-label="t('containerComponents.selection.selectRow', { name: c.name })"
-            data-test="container-select"
-            class="absolute left-1 top-1/2 -translate-y-1/2 z-20 accent-[var(--dd-secondary)]"
-            @click.stop="toggle(c.id)"
-            @keydown.stop
-          />
-          <ContainerIcon :icon="c.icon" :size="32" />
+          <div :class="containerActionsEnabled ? 'inventory-icon' : 'flex justify-center'">
+            <input
+              v-if="containerActionsEnabled"
+              type="checkbox"
+              :checked="isSelected(c.id)"
+              :aria-label="t('containerComponents.selection.selectRow', { name: c.name })"
+              data-test="container-select"
+              class="size-[16px] z-20 accent-[var(--dd-secondary)]"
+              @click.stop="toggle(c.id)"
+              @keydown.stop
+            />
+            <ContainerIcon :icon="c.icon" :size="32" />
+          </div>
           </template>
         </template>
 
@@ -1727,6 +1732,17 @@ onScopeDispose(() => {
 </template>
 
 <style scoped>
+.inventory-list :deep([data-col-key="icon"]) {
+  padding-inline: 4px 0;
+}
+
+.inventory-icon {
+  display: grid;
+  grid-template-columns: 16px 32px;
+  align-items: center;
+  gap: 4px;
+}
+
 .container-version-query {
   container-type: inline-size;
   min-width: 0;

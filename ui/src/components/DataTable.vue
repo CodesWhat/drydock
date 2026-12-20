@@ -1070,6 +1070,7 @@ function handleCardSortChange(event: Event): void {
 
 <template>
   <div class="dd-rounded overflow-hidden"
+       :class="{ 'border dd-border': !isCardMode }"
        :style="{ backgroundColor: isCardMode ? 'transparent' : (hasFullWidthRows ? 'var(--dd-bg)' : 'var(--dd-bg-card)') }">
     <div
       ref="scrollViewportRef"
@@ -1340,6 +1341,10 @@ function handleCardSortChange(event: Event): void {
 </template>
 
 <style scoped>
+thead th {
+  border-block-end: 1px solid var(--dd-border);
+}
+
 tbody tr.dd-data-table-row > td.dd-data-table-cell {
   background-color: var(--dd-data-table-row-bg);
   transition:

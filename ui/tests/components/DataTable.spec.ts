@@ -1566,12 +1566,14 @@ describe('DataTable', () => {
 
       it('stays in table mode when viewport width is >= 640', async () => {
         const w = await mountAtWidth(800);
+        expect(w.classes()).toContain('dd-border');
         expect(w.find('table').exists()).toBe(true);
         expect(w.find('ul[role="list"]').exists()).toBe(false);
       });
 
       it('forces card rendering at wide widths when preferCards is true', async () => {
         const w = await mountAtWidth(800, { preferCards: true });
+        expect(w.classes()).not.toContain('dd-border');
         expect(w.find('table').exists()).toBe(false);
         expect(w.find('ul[role="list"]').exists()).toBe(true);
       });

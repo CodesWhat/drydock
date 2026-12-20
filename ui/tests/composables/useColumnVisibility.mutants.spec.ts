@@ -39,7 +39,7 @@ describe('useColumnVisibility mutants', () => {
         label: 'Container',
         labelKey: 'containersView.columns.container',
         headerTooltipKey: undefined,
-        align: 'text-left',
+        align: 'text-start',
         px: 'px-5',
         required: true,
         icon: undefined,

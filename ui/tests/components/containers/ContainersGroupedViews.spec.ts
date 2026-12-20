@@ -4310,6 +4310,12 @@ describe('ContainersGroupedViews', () => {
       await nextTick();
       spies.selectContainer.mockClear();
 
+      expect(wrapper.find('.inventory-icon [data-test="container-select-all"]').exists()).toBe(
+        true,
+      );
+      expect(
+        rowByName(wrapper, 'alpha').find('.inventory-icon [data-test="container-select"]').exists(),
+      ).toBe(true);
       const checkbox = rowByName(wrapper, 'alpha').find('[data-test="container-select"]');
       expect(checkbox.exists()).toBe(true);
       expect((checkbox.element as HTMLInputElement).checked).toBe(false);
