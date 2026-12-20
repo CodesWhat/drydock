@@ -10,7 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [1.9.0-rc.15] - 2026-12-20
 
-> Back up the complete store before testing. Restore the backup before downgrading.
+> Back up the complete store before testing. To downgrade to a build older than v1.9.0-rc.5, restore a backup from before the first migration to schema 21. A backup taken on RC14 already uses schema 21.
 
 ### Security
 
