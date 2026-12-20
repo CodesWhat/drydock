@@ -113,6 +113,17 @@ jobs:
           # Per the podman-static README: copy usr/ and etc/ over the host.
           # /usr/local/bin sorts ahead of /usr/bin, so this shadows apt's Podman.
           sudo cp -r "${work}/podman-linux-amd64/usr" "${work}/podman-linux-amd64/etc" /
+          # Podman searches /usr/bin before /usr/local/bin for OCI runtimes.
+          # Ubuntu's crun rejects the OCI version emitted by Podman 6.
+          sudo install -d /etc/containers/containers.conf.d
+          sudo tee /etc/containers/containers.conf.d/99-smoke.conf >/dev/null <<'EOF'
+          [engine]
+          runtime = "crun"
+          [engine.runtimes]
+          crun = ["/usr/local/bin/crun"]
+          EOF
+          sudo podman info --format '{{.Host.OCIRuntime.Path}}' | grep -Fx /usr/local/bin/crun
+          /usr/local/bin/crun --version
           sudo podman --version
           sudo podman --version | grep -F "podman version ${PODMAN_STATIC_VERSION#v}"
 

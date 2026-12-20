@@ -57,6 +57,17 @@ describe('podman-smoke workflow', () => {
     expect(run).toContain('grep -F "podman version ${PODMAN_STATIC_VERSION#v}"');
   });
 
+  test('selects and verifies the bundled OCI runtime on Podman 6 only', () => {
+    const step = getWorkflowStep(workflowPath, jobId, 'Install Podman 6 (podman-static)');
+    const run = step?.run ?? '';
+    expect(step?.if).toBe("matrix.podman == 'static-6'");
+    expect(run).toContain('crun = ["/usr/local/bin/crun"]');
+    expect(run).toContain(
+      "podman info --format '{{.Host.OCIRuntime.Path}}' | grep -Fx /usr/local/bin/crun",
+    );
+    expect(run.indexOf('cp -r')).toBeLessThan(run.indexOf('podman info'));
+  });
+
   test('writes the client and server version to the step summary for both legs', () => {
     const step = getWorkflowStep(workflowPath, jobId, 'Record Podman version');
 
