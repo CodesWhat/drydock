@@ -11329,6 +11329,52 @@ describe('notification history (once=true dedup)', () => {
       ),
     ).toBeUndefined();
   });
+
+  test.each(['docker', 'dockercompose', 'portainer'])(
+    'init does not seed notification history for %s action triggers with once=true (#1987)',
+    async (type) => {
+      const preExisting = {
+        id: 'c1',
+        name: 'app',
+        watcher: 'test',
+        updateAvailable: true,
+        updateDetectedAt: '2026-04-15T10:00:00Z',
+        updateKind: { kind: 'tag', localValue: '1.0', remoteValue: '2.0' },
+        result: { tag: '2.0' },
+      };
+      storeContainer.getContainers.mockReturnValue([preExisting]);
+
+      await trigger.register('trigger', type, 'test', { ...configurationValid, once: true });
+      trigger.init();
+
+      expect(
+        notificationHistoryStore.getLastNotifiedHash(trigger.getId(), 'c1', 'update-available'),
+      ).toBeUndefined();
+    },
+  );
+
+  test.each(['slack', 'command'])(
+    '%s still seeds update-available history with once=true',
+    async (type) => {
+      const preExisting = {
+        id: 'c1',
+        name: 'app',
+        watcher: 'test',
+        updateAvailable: true,
+        updateDetectedAt: '2026-04-15T10:00:00Z',
+        updateKind: { kind: 'tag', localValue: '1.0', remoteValue: '2.0' },
+        result: { tag: '2.0' },
+      };
+      storeContainer.getContainers.mockReturnValue([preExisting]);
+
+      await trigger.register('trigger', type, 'test', configurationValid);
+      trigger.init();
+
+      expect(
+        notificationHistoryStore.getLastNotifiedHash(trigger.getId(), 'c1', 'update-available'),
+      ).toBe(notificationHistoryStore.computeResultHash(preExisting));
+    },
+  );
 });
 
 describe('security digest mode (SECURITYMODE=digest)', () => {
@@ -17004,6 +17050,24 @@ describe('action-policy dispatch winner gate (spec-6.0.1 slice 4)', () => {
 
   beforeEach(() => {
     storeContainer.getContainersRaw.mockReturnValue([container]);
+  });
+
+  test('a persisted startup hash cannot suppress an authorized update after upgrade (#1987)', async () => {
+    const authorized = makeActionTrigger('authorized', { auto: 'all', once: true });
+    registerTriggers(authorized);
+    notificationHistoryStore.recordNotification(
+      authorized.getId(),
+      container.id,
+      'update-available',
+      notificationHistoryStore.computeResultHash(container),
+      new Date().toISOString(),
+    );
+    const requestUpdateModule = await import('../../updates/request-update.js');
+    const enqueueSpy = vi
+      .spyOn(requestUpdateModule, 'enqueueContainerUpdate')
+      .mockResolvedValue({ container, operationId: 'op-1', trigger: authorized } as any);
+    await authorized.handleContainerReport({ container, changed: false });
+    expect(enqueueSpy).toHaveBeenCalledTimes(1);
   });
 
   test('case 5: one authorized of two compatible triggers — the authorized one wins', async () => {

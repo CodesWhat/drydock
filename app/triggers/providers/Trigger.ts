@@ -2353,6 +2353,11 @@ class Trigger<
     container: Container,
     eventKind: notificationHistoryStore.NotificationEventKind,
   ): boolean {
+    // Older versions seeded pending updates on restart. A notification hash
+    // doesn't mean an update was enqueued. Keep the in-flight reservation.
+    if (eventKind === 'update-available' && this.isUpdateActionTrigger()) {
+      return false;
+    }
     const containerId = typeof container?.id === 'string' ? container.id : undefined;
     if (!containerId) {
       // No stable id — fall back to permissive "not notified" so we don't
@@ -2523,7 +2528,8 @@ class Trigger<
     // successful send; the first cron after startup therefore sends a
     // catch-up digest of everything in the buffer, which matches the
     // "periodic summary" semantics of digest mode.
-    const kindsToSeed: notificationHistoryStore.NotificationEventKind[] = ['update-available'];
+    const kindsToSeed: notificationHistoryStore.NotificationEventKind[] =
+      this.isUpdateActionTrigger() ? [] : ['update-available'];
     if (Trigger.isSecurityDigestCapableMode(this.configuration.securitymode)) {
       kindsToSeed.push('security-alert-digest');
     }
