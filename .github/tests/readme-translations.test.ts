@@ -107,9 +107,10 @@ describe.each(translatedReadmes)('%s', (readme) => {
     }
   });
 
-  test('carries the security and SQLite RC migration warnings', () => {
+  test('carries the security and SQLite GA migration warnings', () => {
     expect(content.match(/^> \[!WARNING\]$/gm)).toHaveLength(2);
     expect(content).toContain('1.9.0-rc.15');
+    expect(content).toContain('codeswhat/drydock:1.9.0`');
     expect(content).toContain('SQLite');
     expect(content).toContain('`401`');
     expect(content).toContain('`503`');

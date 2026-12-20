@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -325,14 +332,23 @@ test('formatReport includes the tag in the pending header', () => {
 const TRACKER_WITH_PENDING = `
 | Disc | Feature | Notes |
 | --- | --- | --- |
-| #242 | Mobile-friendly views | ☐ "shipped in v1.9" reply on release |
+| #242 | Mobile-friendly views | ☐ "shipped in v1.7" reply on release |
 `.trim();
 
 const TRACKER_ALL_CLEAR = `
 | Disc | Feature | Notes |
 | --- | --- | --- |
-| #242 | Mobile-friendly views | ☑ shipped in v1.9 |
+| #242 | Mobile-friendly views | ☑ shipped in v1.7 |
 `.trim();
+
+function createCliFixture(root = makeReleaseFixture()) {
+  const scripts = join(root, 'scripts');
+  mkdirSync(scripts);
+  for (const file of ['release-precut-check.mjs', 'release-tag.mjs']) {
+    copyFileSync(new URL(file, import.meta.url), join(scripts, file));
+  }
+  return realpathSync(join(scripts, 'release-precut-check.mjs'));
+}
 
 test('cli exits 1 and reports pending discussion when strict RC check has an unchecked reply', () => {
   const trackerPath = join(tmpDir, 'pending-ga.md');
@@ -340,7 +356,7 @@ test('cli exits 1 and reports pending discussion when strict RC check has an unc
 
   const result = spawnSync(
     process.execPath,
-    [scriptPath, '--tracker', trackerPath, '--strict', 'v1.9.0-rc.15'],
+    [createCliFixture(), '--tracker', trackerPath, '--strict', 'v1.7.0-rc.1'],
     {
       cwd: process.cwd(),
       encoding: 'utf8',
@@ -357,7 +373,7 @@ test('cli exits 0 when --force is set even with pending replies', () => {
 
   const result = spawnSync(
     process.execPath,
-    [scriptPath, '--tracker', trackerPath, '--strict', '--force', 'v1.9.0-rc.15'],
+    [createCliFixture(), '--tracker', trackerPath, '--strict', '--force', 'v1.7.0-rc.1'],
     {
       cwd: process.cwd(),
       encoding: 'utf8',
@@ -372,7 +388,7 @@ test('cli exits 0 with warning when tracker file does not exist', () => {
 
   const result = spawnSync(
     process.execPath,
-    [scriptPath, '--tracker', trackerPath, 'v1.9.0-rc.15'],
+    [createCliFixture(), '--tracker', trackerPath, 'v1.7.0-rc.1'],
     {
       cwd: process.cwd(),
       encoding: 'utf8',
@@ -389,7 +405,7 @@ test('cli exits 0 for prerelease tags with pending replies (informational only)'
 
   const result = spawnSync(
     process.execPath,
-    [scriptPath, '--tracker', trackerPath, 'v1.9.0-rc.15'],
+    [createCliFixture(), '--tracker', trackerPath, 'v1.7.0-rc.1'],
     {
       cwd: process.cwd(),
       encoding: 'utf8',
@@ -405,7 +421,7 @@ test('cli exits 1 for prerelease tags with --strict and pending replies', () => 
 
   const result = spawnSync(
     process.execPath,
-    [scriptPath, '--tracker', trackerPath, '--strict', 'v1.9.0-rc.15'],
+    [createCliFixture(), '--tracker', trackerPath, '--strict', 'v1.7.0-rc.1'],
     {
       cwd: process.cwd(),
       encoding: 'utf8',
@@ -421,7 +437,7 @@ test('cli exits 0 and prints success when tracker has no pending replies', () =>
 
   const result = spawnSync(
     process.execPath,
-    [scriptPath, '--tracker', trackerPath, 'v1.9.0-rc.15'],
+    [createCliFixture(), '--tracker', trackerPath, 'v1.7.0-rc.1'],
     {
       cwd: process.cwd(),
       encoding: 'utf8',

@@ -19,7 +19,13 @@ export function Hero() {
                 href={`${DOCS_ROOT}/configuration/storage#upgrade-from-json`}
                 className="underline underline-offset-4"
               >
-                {rcSeries} RC <span>available to test</span>
+                {SITE_CONFIG.version.includes("-rc.") ? (
+                  <>
+                    {rcSeries} RC <span>available to test</span>
+                  </>
+                ) : (
+                  "Upgrade guide"
+                )}
               </Link>
             </p>
             <h1 id="hero-heading" className="website-display">
