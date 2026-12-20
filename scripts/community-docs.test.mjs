@@ -59,7 +59,11 @@ test('the roadmap preserves unfinished community requests', () => {
   for (const number of [219, 558, 897]) {
     assert.ok(section.includes(`/discussions/${number}`), `missing discussion ${number}`);
   }
-  assert.match(section, /not implemented/u);
+  assert.match(
+    section,
+    /discussions\/219.*experimental in v1\.10.*DD_UPDATE_CROSS_HOST_ORDERING=true/u,
+  );
+  assert.doesNotMatch(section, /discussions\/219\)\) are not implemented/u);
   assert.match(section, /DD_DEFAULTS_WATCH_DIGEST/u);
   const candidate = readFileSync('apps/web/src/lib/site-config.ts', 'utf8').match(
     /^\s*version: "([^"]+)"/mu,

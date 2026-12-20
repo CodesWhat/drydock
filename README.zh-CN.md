@@ -443,7 +443,8 @@ Drydock 可以转换在 Drydock 中有对应项的 Watchtower 标签。[指南�
 | **v1.7.0** ✅ | 智能更新和用户体验 | 依赖感知的更新排序（[#219](https://github.com/CodesWhat/drydock/discussions/219)）、每次操作更新策略（[#511](https://github.com/CodesWhat/drydock/discussions/511)）、统一的成熟度/更新时间时钟、可点击端口链接、键盘快捷键、PWA、深色主题对比度改进（WCAG 2.2）（[#850](https://github.com/CodesWhat/drydock/issues/850)、[#865](https://github.com/CodesWhat/drydock/discussions/865)）、`DD_TRIGGER_*` 删除（v1.5.0 弃用窗口结束）、从镜像中删除了 curl |
 | **v1.8.0** ✅ | 集群管理与实时配置 | **2026-12-07 已发布；v1.8.1（2026-12-14）是包含依赖安全更新的维护版本：** SQLite 存储、审批队列、YAML 配置、限定范围的监视器/通知/操作策略编辑器及安全摘要模板、并行更新、选择性批量更新（[#232](https://github.com/CodesWhat/drydock/discussions/232)）、依赖顺序界面、镜像清单与清理、集群健康状态与清单刷新、可分享的标签分组、 仅用于通知的精确分组路由 ([#1251](https://github.com/CodesWhat/drydock/pull/1251))、带有限制性操作规则的持久分组策略、有效策略视图与编辑器、Drydock 对容器标签设置的覆盖、带恢复码的 TOTP 双因素登录、仅限制安装的维护窗口 ([#946](https://github.com/CodesWhat/drydock/discussions/946))、第一方身份验证、限定范围的 API 密钥 ([#469](https://github.com/CodesWhat/drydock/discussions/469))，以及 Home Assistant 更新进度与设备 ([#210](https://github.com/CodesWhat/drydock/discussions/210))。**待完成：** 更广泛的实时配置仍需确定设置归属。 |
 | **v1.9.0** | 策略深度与生态 | **已在 v1.9.0-rc.14 中提供测试，GA 尚未发布：** 按更新类型选择候选版本并设置运行版本上限、监视器包含/排除过滤器、审计操作者、过滤、导出与保留、面向 Basic 和匿名访问的 viewer、operator、admin 角色、OIDC 登录允许列表、容器状态告警（含代理和 Portwing）、无需 healthcheck 的回滚、拒绝整个次版本或主版本线、定时与阈值清理策略、安全快速通道、Home Assistant 发行摘要与按钮、GitHub dispatch 与 GitLab pipeline 重建触发器、文件监视器提供程序、静默时段与静音、根据其上游基础监控本地构建的镜像、必经升级停靠点、带 OIDC 组映射的 RBAC。 |
-| **v2.0+** | 平台扩展及其他 | Swarm 观察者、卷浏览器、健康门、Web 终端、LDAP/AD、通过其 Docker 兼容 API 提供的基础 Podman 支持、CLI、Kubernetes（v3.x） |
+| **v1.10** | 开发中 | 仅限管理员使用的本地卷浏览器, `DD_UPDATE_CROSS_HOST_ORDERING=true` |
+| **v2.0+** | 平台扩展及其他 | Swarm 观察者、Web 终端、LDAP/AD、Kubernetes (v3.x) |
 
 **发布与升级状态：** v1.8.1 是最新稳定版（2026-12-14 GA，由 v1.8.1-rc.1 晋升），即 v1.8.0 加上依赖安全更新；v1.8.0 于 2026-12-07 GA（由 v1.8.0-rc.18 晋升）。v1.7.1 是上一个稳定维护版本（2026-11-11 GA，由 v1.7.1-rc.7 晋升）。v1.9.0-rc.14 供自愿测试，已发布的 1.7 文档与当前的 1.9 文档分开保存。
 
@@ -451,7 +452,7 @@ Drydock 可以转换在 Drydock 中有对应项的 Watchtower 标签。[指南�
 
 **Portwing 轮换：** Drydock 控制器自 v1.8.0-rc.1 起支持分阶段轮换。[Portwing v1.2.0 已发布的兼容性指南](https://github.com/CodesWhat/portwing/blob/v1.2.0/COMPATIBILITY.md#controller-assisted-rotation)列出了稳定版 Portwing v1.x（从 v1.0 起）与 Drydock v1.8 系列中 v1.8.0-rc.1 及以上版本的配合使用要求。必须配置托管密钥存储，并满足相应连接模式的配置和能力要求。边缘端返回 `202` 表示等待重新连接，并非轮换已完成。 新的 Standard 注册应使用 [安全策略](https://github.com/CodesWhat/portwing/security/policy)中列出的、仍受支持的最新 Portwing v1.x 版本。注册问题的修复首次发布于 v1.0.1。
 
-**尚未完成的社区需求：** 跨主机依赖更新和重启（[#219](https://github.com/CodesWhat/drydock/discussions/219)）尚未实现。基于发布数量的成熟度判断（[#558](https://github.com/CodesWhat/drydock/discussions/558)）的版本家族核心逻辑已在 v1.9.0-rc.14 中提供测试，包括可选的按时间回退以及对带版本别名的有限摘要验证；无版本通道的历史摘要计数（`dd.channel.lag`）已在 v1.9.0-rc.4 中发布。同一主机上的依赖排序不满足远程主机需求。根据上游基础监控本地构建的镜像（含重建触发器）已在 v1.9.0-rc.14 中提供测试（[#897](https://github.com/CodesWhat/drydock/discussions/897)）。进程级摘要检查默认设置（[#657](https://github.com/CodesWhat/drydock/discussions/657)）已在 v1.9.0-rc.14 中提供测试，通过 `DD_DEFAULTS_WATCH_DIGEST` 使用，每个代理需单独配置。这些条目均不承诺具体发布日期。
+**尚未完成的社区需求：** 跨主机依赖更新和重启（[#219](https://github.com/CodesWhat/drydock/discussions/219)）在 v1.10 中为实验性功能（`DD_UPDATE_CROSS_HOST_ORDERING=true`）。基于发布数量的成熟度判断（[#558](https://github.com/CodesWhat/drydock/discussions/558)）的版本家族核心逻辑已在 v1.9.0-rc.14 中提供测试，包括可选的按时间回退以及对带版本别名的有限摘要验证；无版本通道的历史摘要计数（`dd.channel.lag`）已在 v1.9.0-rc.4 中发布。同一主机上的依赖排序不满足远程主机需求。根据上游基础监控本地构建的镜像（含重建触发器）已在 v1.9.0-rc.14 中提供测试（[#897](https://github.com/CodesWhat/drydock/discussions/897)）。进程级摘要检查默认设置（[#657](https://github.com/CodesWhat/drydock/discussions/657)）已在 v1.9.0-rc.14 中提供测试，通过 `DD_DEFAULTS_WATCH_DIGEST` 使用，每个代理需单独配置。这些条目均不承诺具体发布日期。
 
 </details>
 
