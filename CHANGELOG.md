@@ -8,9 +8,17 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0-rc.15] - 2026-12-20
+
+> Back up the complete store before testing. Restore the backup before downgrading.
+
 ### Security
 
 - The runtime image uses Node.js 24.24.0 and requires BusyBox 1.37.0-r35 or later on Alpine 3.24.
+
+### Fixed
+
+- The v1.8 quickstart and install examples now pin the stable 1.8.1 image.
 
 ## [1.9.0-rc.14] - 2026-12-16
 
@@ -4480,7 +4488,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.14...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.15...HEAD
+[1.9.0-rc.15]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.14...v1.9.0-rc.15
 [1.9.0-rc.14]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.13...v1.9.0-rc.14
 [1.9.0-rc.13]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.12...v1.9.0-rc.13
 [1.9.0-rc.12]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.11...v1.9.0-rc.12
