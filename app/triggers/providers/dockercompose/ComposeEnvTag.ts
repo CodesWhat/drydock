@@ -92,6 +92,21 @@ function refuse(code: ComposeEnvTagRefusalCode, reason: string): ComposeEnvTagRe
   return { ok: false, code, reason };
 }
 
+function skipComposeExpression(image: string, index: number): number | undefined {
+  if (image.startsWith('$$', index)) {
+    return index + 2;
+  }
+  if (image.startsWith('${', index)) {
+    const close = image.indexOf('}', index);
+    // Stryker disable next-line EqualityOperator: image[index] is '$', so a found '}' is always past index and close is never 0.
+    if (close < 0) {
+      return image.length;
+    }
+    return close + 1;
+  }
+  return undefined;
+}
+
 /**
  * Split an image reference into repository and tag, skipping `$$` escapes and
  * `${...}` groups so a `:` or `/` inside a default value is not a separator.
@@ -102,17 +117,9 @@ function splitImageReference(image: string): { repository: string; tag: string |
   let index = 0;
   // Stryker disable next-line EqualityOperator: at index === length every check below is false (no char), so the extra pass only increments past the end.
   while (index < image.length) {
-    if (image.startsWith('$$', index)) {
-      index += 2;
-      continue;
-    }
-    if (image.startsWith('${', index)) {
-      const close = image.indexOf('}', index);
-      // Stryker disable next-line EqualityOperator: image[index] is '$', so a found '}' is always past index and close is never 0.
-      if (close < 0) {
-        break;
-      }
-      index = close + 1;
+    const afterEscape = skipComposeExpression(image, index);
+    if (afterEscape !== undefined) {
+      index = afterEscape;
       continue;
     }
     const char = image[index];
@@ -275,6 +282,18 @@ export interface ComposeEnvEntry {
 
 const ENV_ASSIGNMENT = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*(?:=|:)\s*(.*)$/;
 
+function readQuotedAssignment(lines: string[], lineIndex: number, raw: string, quote: "'" | '"') {
+  let body = raw.slice(1);
+  let end = findQuotedValueEnd(body, quote);
+  // Stryker disable next-line EqualityOperator,ArithmeticOperator: the bound only differs once lines[lineIndex] is undefined; the appended "undefined" text holds no quote, so end stays -1 and the value is unparseable either way.
+  while (end < 0 && lineIndex + 1 < lines.length) {
+    lineIndex++;
+    body += `\n${lines[lineIndex]}`;
+    end = findQuotedValueEnd(body, quote);
+  }
+  return { body, end, lineIndex };
+}
+
 /**
  * Conservative reader for Compose `.env` syntax: `KEY=value`, optional
  * `export`, single and double quotes (a quoted value may span lines), `#`
@@ -301,28 +320,10 @@ export function parseComposeEnvEntries(text: string): ComposeEnvEntry[] {
       });
       continue;
     }
-    let body = raw.slice(1);
-    let end = findQuotedValueEnd(body, quote);
-    // Stryker disable next-line EqualityOperator,ArithmeticOperator: the bound only differs once lines[lineIndex] is undefined; the appended "undefined" text holds no quote, so end stays -1 and the value is unparseable either way.
-    while (end < 0 && lineIndex + 1 < lines.length) {
-      lineIndex++;
-      body += `\n${lines[lineIndex]}`;
-      end = findQuotedValueEnd(body, quote);
-    }
-    // Stryker disable next-line ConditionalExpression,StringLiteral: when end < 0 the next line short-circuits on end < 0 and never reads remainder.
-    const remainder = end < 0 ? '' : body.slice(end + 1).trim();
-    if (end < 0 || (remainder !== '' && !remainder.startsWith('#'))) {
-      entries.push({ name, value: undefined });
-      continue;
-    }
-    const inner = body.slice(0, end);
-    entries.push({
-      name,
-      value:
-        quote === "'"
-          ? inner.replaceAll("\\'", "'")
-          : inner.replace(/\\([nrt"\\])/g, (_escape, char: string) => DOUBLE_QUOTE_ESCAPES[char]),
-    });
+    const quoted = readQuotedAssignment(lines, lineIndex, raw, quote);
+    const { body, end } = quoted;
+    lineIndex = quoted.lineIndex;
+    entries.push({ name, value: decodeQuotedValue(body, end, quote) });
   }
   return entries;
 }
@@ -579,4 +580,16 @@ export function refuseDigestOnlyEnvTagUpdate(input: {
       'Pin the image by tag (for example 1.2.3 instead of a moving tag) so updates move the tag, ' +
       'or pull and recreate the service yourself.',
   };
+}
+
+function decodeQuotedValue(body: string, end: number, quote: "'" | '"') {
+  // Stryker disable next-line ConditionalExpression,StringLiteral: when end < 0 the next line short-circuits on end < 0 and never reads remainder.
+  const remainder = end < 0 ? '' : body.slice(end + 1).trim();
+  if (end < 0 || (remainder !== '' && !remainder.startsWith('#'))) {
+    return undefined;
+  }
+  const inner = body.slice(0, end);
+  return quote === "'"
+    ? inner.replaceAll("\\'", "'")
+    : inner.replace(/\\([nrt"\\])/g, (_escape, char: string) => DOUBLE_QUOTE_ESCAPES[char]);
 }

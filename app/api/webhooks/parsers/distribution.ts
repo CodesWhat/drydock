@@ -65,36 +65,43 @@ export function parseDistributionWebhookPayload(payload: unknown): RegistryWebho
   const seen = new Set<string>();
 
   for (const event of events) {
-    if (event.action !== 'push') {
-      continue;
-    }
-    const target = asRecord(event.target);
-    const repository = asNonEmptyString(target?.repository);
-    // A repository name never holds whitespace or control characters; one that does is not an image.
-    if (!target || !repository || WHITESPACE_OR_CONTROL_PATTERN.test(repository)) {
-      continue;
-    }
-    if (!isManifestMediaType(asNonEmptyString(target.mediaType))) {
-      continue;
-    }
-
-    const host = resolveRegistryHost(asRecord(event.request), target);
-    const image = host ? `${host}/${repository}` : repository;
-    const tag = asNonEmptyString(target.tag) ?? '';
-    const digest = asNonEmptyString(target.digest);
-
+    const reference = distributionPush(event);
+    if (!reference) continue;
+    const { image, tag, digest } = reference;
     const key = JSON.stringify([image, tag, digest]);
     if (seen.has(key)) {
       continue;
     }
     seen.add(key);
-    references.push({
-      image,
-      tag,
-      ...(digest ? { digest } : {}),
-      ...(host ? {} : { hostless: true as const }),
-    });
+    references.push(reference);
   }
 
   return references;
+}
+
+function distributionPush(event: Record<string, unknown>): RegistryWebhookReference | undefined {
+  if (event.action !== 'push') {
+    return undefined;
+  }
+  const target = asRecord(event.target);
+  const repository = asNonEmptyString(target?.repository);
+  // A repository name never holds whitespace or control characters; one that does is not an image.
+  if (!target || !repository || WHITESPACE_OR_CONTROL_PATTERN.test(repository)) {
+    return undefined;
+  }
+  if (!isManifestMediaType(asNonEmptyString(target.mediaType))) {
+    return undefined;
+  }
+
+  const host = resolveRegistryHost(asRecord(event.request), target);
+  const image = host ? `${host}/${repository}` : repository;
+  const tag = asNonEmptyString(target.tag) ?? '';
+  const digest = asNonEmptyString(target.digest);
+
+  return {
+    image,
+    tag,
+    ...(digest ? { digest } : {}),
+    ...(host ? {} : { hostless: true as const }),
+  };
 }

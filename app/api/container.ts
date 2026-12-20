@@ -76,6 +76,15 @@ function mapAuditActionToRecentStatus(action: unknown): RecentContainerStatus | 
   return null;
 }
 
+function recordRecentStatus(
+  index: Record<string, RecentContainerStatus>,
+  raw: unknown,
+  status: RecentContainerStatus,
+) {
+  const key = typeof raw === 'string' ? raw.trim() : '';
+  if (key && !index[key]) index[key] = status;
+}
+
 function buildRecentStatusResponse(entries: unknown): RecentContainerStatusResponse {
   if (!Array.isArray(entries)) {
     return {
@@ -91,19 +100,9 @@ function buildRecentStatusResponse(entries: unknown): RecentContainerStatusRespo
     const mappedStatus = mapAuditActionToRecentStatus((entry as { action?: unknown }).action);
     if (!mappedStatus) continue;
 
-    const containerNameRaw = (entry as { containerName?: unknown }).containerName;
-    const containerName = typeof containerNameRaw === 'string' ? containerNameRaw.trim() : '';
-    if (containerName && !statusByContainer[containerName]) {
-      statusByContainer[containerName] = mappedStatus;
-    }
-
-    const containerIdentityKeyRaw = (entry as { containerIdentityKey?: unknown })
-      .containerIdentityKey;
-    const containerIdentityKey =
-      typeof containerIdentityKeyRaw === 'string' ? containerIdentityKeyRaw.trim() : '';
-    if (containerIdentityKey && !statusByIdentity[containerIdentityKey]) {
-      statusByIdentity[containerIdentityKey] = mappedStatus;
-    }
+    const { containerName, containerIdentityKey } = entry as Record<string, unknown>;
+    recordRecentStatus(statusByContainer, containerName, mappedStatus);
+    recordRecentStatus(statusByIdentity, containerIdentityKey, mappedStatus);
   }
   return {
     statuses: statusByContainer,

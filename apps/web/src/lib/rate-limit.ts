@@ -6,6 +6,13 @@
  */
 export type RateLimiter = (key: string, now?: number) => boolean;
 
+function evictExpired(hits: Map<string, { start: number }>, cutoff: number, maxKeys: number) {
+  for (const [key, entry] of hits) {
+    if (entry.start <= cutoff) hits.delete(key);
+  }
+  if (hits.size >= maxKeys) hits.clear();
+}
+
 export function createRateLimiter(limit: number, windowMs: number, maxKeys = 5000): RateLimiter {
   const hits = new Map<string, { start: number; count: number }>();
 
@@ -13,8 +20,7 @@ export function createRateLimiter(limit: number, windowMs: number, maxKeys = 500
     const entry = hits.get(key);
     if (!entry || now - entry.start >= windowMs) {
       if (hits.size >= maxKeys) {
-        for (const [k, v] of hits) if (now - v.start >= windowMs) hits.delete(k);
-        if (hits.size >= maxKeys) hits.clear();
+        evictExpired(hits, now - windowMs, maxKeys);
       }
       hits.set(key, { start: now, count: 1 });
       return true;

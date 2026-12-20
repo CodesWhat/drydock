@@ -656,6 +656,33 @@ async function executeSelfUpdateTransition(
   dependencies.touchOperation?.(selfUpdateOperationId);
   logContainer.info('Spawning helper container for self-update transition');
   let helperContainer: SelfUpdateHelperContainer;
+  async function recoverHelper(phase: 'create' | 'start') {
+    try {
+      const recovery = await reconcileHelperOrObservedCompletion(
+        helperDockerApi,
+        helperName,
+        helperIdentity,
+        helperApiTimeoutMs,
+        getObservedCompletionPromise(),
+      );
+      if (recovery.kind === 'completion') {
+        return {
+          kind: 'completion' as const,
+          result: acceptObservedHelperCompletion(recovery.completion, logContainer),
+        };
+      }
+      return recovery;
+    } catch (inspectError: unknown) {
+      if (inspectError instanceof ObservedHelperTerminalError) {
+        throw inspectError;
+      }
+      throw new RetainSelfUpdateLifecycleError(
+        selfUpdateOperationId,
+        `Self-update helper ${phase} response was uncertain and reconciliation failed: ${getErrorMessage(inspectError)}`,
+      );
+    }
+  }
+
   let helperAlreadyRunning = false;
   try {
     try {
@@ -671,28 +698,9 @@ async function executeSelfUpdateTransition(
           }),
       );
     } catch (createError: unknown) {
-      let reconciled: ReconciledHelperContainer | null | undefined;
-      try {
-        const recovery = await reconcileHelperOrObservedCompletion(
-          helperDockerApi,
-          helperName,
-          helperIdentity,
-          helperApiTimeoutMs,
-          getObservedCompletionPromise(),
-        );
-        if (recovery.kind === 'completion') {
-          return acceptObservedHelperCompletion(recovery.completion, logContainer);
-        }
-        reconciled = recovery.reconciled;
-      } catch (inspectError: unknown) {
-        if (inspectError instanceof ObservedHelperTerminalError) {
-          throw inspectError;
-        }
-        throw new RetainSelfUpdateLifecycleError(
-          selfUpdateOperationId,
-          `Self-update helper create response was uncertain and reconciliation failed: ${getErrorMessage(inspectError)}`,
-        );
-      }
+      const recovery = await recoverHelper('create');
+      if (recovery.kind === 'completion') return recovery.result;
+      const { reconciled } = recovery;
       if (!reconciled) {
         throw createError;
       }
@@ -712,28 +720,9 @@ async function executeSelfUpdateTransition(
           (abortSignal) => helperContainer.start({ abortSignal }),
         );
       } catch (startError: unknown) {
-        let reconciled: ReconciledHelperContainer | null | undefined;
-        try {
-          const recovery = await reconcileHelperOrObservedCompletion(
-            helperDockerApi,
-            helperName,
-            helperIdentity,
-            helperApiTimeoutMs,
-            getObservedCompletionPromise(),
-          );
-          if (recovery.kind === 'completion') {
-            return acceptObservedHelperCompletion(recovery.completion, logContainer);
-          }
-          reconciled = recovery.reconciled;
-        } catch (inspectError: unknown) {
-          if (inspectError instanceof ObservedHelperTerminalError) {
-            throw inspectError;
-          }
-          throw new RetainSelfUpdateLifecycleError(
-            selfUpdateOperationId,
-            `Self-update helper start response was uncertain and reconciliation failed: ${getErrorMessage(inspectError)}`,
-          );
-        }
+        const recovery = await recoverHelper('start');
+        if (recovery.kind === 'completion') return recovery.result;
+        const { reconciled } = recovery;
         if (!reconciled?.running) {
           if (reconciled) {
             try {

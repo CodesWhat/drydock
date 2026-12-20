@@ -96,6 +96,22 @@ function getInlineConfigNames(composeDocuments: readonly unknown[]): Set<string>
   return inlineNames;
 }
 
+function readServiceConfigs(document: unknown, service: string): unknown[] {
+  const services = isRecord(document) ? document.services : undefined;
+  const serviceDefinition = isRecord(services) ? services[service] : undefined;
+  const serviceConfigs = isRecord(serviceDefinition) ? serviceDefinition.configs : undefined;
+  return Array.isArray(serviceConfigs) ? serviceConfigs : [];
+}
+
+function inlineConfigTarget(entry: unknown, inlineNames: ReadonlySet<string>): string | undefined {
+  const source = isRecord(entry) ? entry.source : entry;
+  if (typeof source !== 'string' || !inlineNames.has(source)) {
+    return undefined;
+  }
+  const declaredTarget = isRecord(entry) ? entry.target : undefined;
+  return normalizeTarget(typeof declaredTarget === 'string' ? declaredTarget : source);
+}
+
 /**
  * Container paths of the service's configs whose top-level definition carries
  * `content:` or `environment:`. Documents are in override order. `file:` and
@@ -108,19 +124,8 @@ export function resolveInlineConfigTargets(
   const inlineNames = getInlineConfigNames(composeDocuments);
   const targets = new Set<string>();
   for (const document of composeDocuments) {
-    const services = isRecord(document) ? document.services : undefined;
-    const serviceDefinition = isRecord(services) ? services[service] : undefined;
-    const serviceConfigs = isRecord(serviceDefinition) ? serviceDefinition.configs : undefined;
-    if (!Array.isArray(serviceConfigs)) {
-      continue;
-    }
-    for (const entry of serviceConfigs) {
-      const source = isRecord(entry) ? entry.source : entry;
-      if (typeof source !== 'string' || !inlineNames.has(source)) {
-        continue;
-      }
-      const declaredTarget = isRecord(entry) ? entry.target : undefined;
-      const target = normalizeTarget(typeof declaredTarget === 'string' ? declaredTarget : source);
+    for (const entry of readServiceConfigs(document, service)) {
+      const target = inlineConfigTarget(entry, inlineNames);
       if (target !== undefined) {
         targets.add(target);
       }

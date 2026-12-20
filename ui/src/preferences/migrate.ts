@@ -325,23 +325,17 @@ function sanitizeViewHiddenColumns(
   );
 }
 
+function sanitizeViewFlag(view: unknown, key: string) {
+  if (isRecord(view) && key in view && !isBoolean(view[key])) delete view[key];
+}
+
 function sanitizeViews(data: Record<string, unknown>): void {
   const views = data.views;
   if (views) {
     const v = views as Record<string, unknown>;
     // dropMalformedSections already removed any view section that is not a plain object.
-    if ('logs' in v) {
-      const logs = v.logs as Record<string, unknown>;
-      if ('newestFirst' in logs && !isBoolean(logs.newestFirst)) {
-        delete logs.newestFirst;
-      }
-    }
-    if ('security' in v) {
-      const security = v.security as Record<string, unknown>;
-      if ('groupByImage' in security && !isBoolean(security.groupByImage)) {
-        delete security.groupByImage;
-      }
-    }
+    sanitizeViewFlag(v.logs, 'newestFirst');
+    sanitizeViewFlag(v.security, 'groupByImage');
     for (const viewKey of VIEW_KEYS_WITH_HIDDEN_COLUMNS) {
       if (!(viewKey in v)) {
         continue;

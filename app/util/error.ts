@@ -51,6 +51,13 @@ export function getErrorMessageProperty(error: unknown): string | undefined {
 
 const MAX_ERROR_CAUSE_DEPTH = 5;
 
+function formatCause(current: unknown): string {
+  const message = getErrorMessage(current, '');
+  if (!message) return '';
+  const code = (current as { code?: unknown }).code;
+  return typeof code === 'string' && code.trim() !== '' ? `${message} [${code}]` : message;
+}
+
 // undici's fetch surfaces as a generic `TypeError: fetch failed`; the
 // actionable detail (DNS error code, TLS error, refused connection, etc.)
 // lives in `error.cause`, sometimes nested. Walk the chain so logs include
@@ -65,11 +72,8 @@ export function getErrorChainMessage(error: unknown, fallback = DEFAULT_ERROR_ME
       if (seen.has(current)) break;
       seen.add(current);
     }
-    const message = getErrorMessage(current, '');
-    if (message) {
-      const code = (current as { code?: unknown }).code;
-      parts.push(typeof code === 'string' && code.trim() !== '' ? `${message} [${code}]` : message);
-    }
+    const message = formatCause(current);
+    if (message) parts.push(message);
     const next = (current as { cause?: unknown } | null)?.cause;
     if (next === undefined || next === null) break;
     current = next;

@@ -422,6 +422,10 @@ function buildExample(doc: OpenApiDocument, schema: OpenApiSchema, stack: string
     const parts = schema.allOf.map((member) => buildExample(doc, member, stack));
     return Object.assign({}, ...parts.filter(isRecord), buildPropertiesExample(doc, schema, stack));
   }
+  return buildTypedExample(doc, schema, stack);
+}
+
+function buildTypedExample(doc: OpenApiDocument, schema: OpenApiSchema, stack: string[]): unknown {
   const declared = Array.isArray(schema.type)
     ? schema.type.find((type) => type !== 'null')
     : schema.type;

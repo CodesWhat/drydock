@@ -71,6 +71,28 @@ export async function expandComposeFilesWithIncludes(
   let includedCount = 0;
   let capReached = false;
 
+  function resolveInclude(composeFile: string, includePath: string) {
+    if (includePath.includes('$')) {
+      warn(
+        `Ignoring include '${includePath}' in ${composeFile}: interpolated include paths are not resolved`,
+      );
+      return undefined;
+    }
+    const resolved = path.isAbsolute(includePath)
+      ? mapPath(includePath)
+      : path.resolve(path.dirname(composeFile), includePath);
+    if (known.has(resolved)) {
+      return undefined;
+    }
+    if (!isAllowed(resolved)) {
+      warn(
+        `Ignoring include '${includePath}' in ${composeFile}: ${resolved} is outside the allowed compose roots`,
+      );
+      return undefined;
+    }
+    return resolved;
+  }
+
   async function visit(composeFile: string, depth: number): Promise<void> {
     expanded.push(composeFile);
     if (depth >= MAX_INCLUDE_DEPTH) {
@@ -89,24 +111,8 @@ export async function expandComposeFilesWithIncludes(
       if (capReached) {
         return;
       }
-      if (includePath.includes('$')) {
-        warn(
-          `Ignoring include '${includePath}' in ${composeFile}: interpolated include paths are not resolved`,
-        );
-        continue;
-      }
-      const resolved = path.isAbsolute(includePath)
-        ? mapPath(includePath)
-        : path.resolve(path.dirname(composeFile), includePath);
-      if (known.has(resolved)) {
-        continue;
-      }
-      if (!isAllowed(resolved)) {
-        warn(
-          `Ignoring include '${includePath}' in ${composeFile}: ${resolved} is outside the allowed compose roots`,
-        );
-        continue;
-      }
+      const resolved = resolveInclude(composeFile, includePath);
+      if (resolved === undefined) continue;
       if (includedCount >= MAX_INCLUDED_FILES) {
         capReached = true;
         warn(`Stopped following compose includes after ${MAX_INCLUDED_FILES} files`);

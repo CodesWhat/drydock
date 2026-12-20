@@ -138,15 +138,21 @@ export function computeUpdateCandidates(
     const releaseMaturity = evidenceFor?.(tag);
     candidates[type] = {
       tag,
-      ...(known.digest !== undefined && known.tag === tag
-        ? {
-            digest: known.digest,
-            ...(known.indexDigest === undefined ? {} : { indexDigest: known.indexDigest }),
-          }
-        : {}),
+      ...candidateDigests(known, tag),
       ...(releaseMaturity === undefined ? {} : { releaseMaturity }),
       semverDiff: type,
     };
   }
   return Object.keys(candidates).length > 1 ? candidates : undefined;
+}
+
+function candidateDigests(
+  known: { tag?: string; digest?: string; indexDigest?: string },
+  tag: string,
+) {
+  if (known.digest === undefined || known.tag !== tag) return {};
+  return {
+    digest: known.digest,
+    ...(known.indexDigest === undefined ? {} : { indexDigest: known.indexDigest }),
+  };
 }

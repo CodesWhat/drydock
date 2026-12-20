@@ -13,6 +13,25 @@ import type { CollectionImporter, ImportContext } from '../import.js';
 const LEGACY_COLLECTION = 'notificationOutbox';
 const TARGET_TABLE = 'notification_outbox';
 
+const requiredFields = [
+  'id',
+  'eventName',
+  'triggerId',
+  'status',
+  'nextAttemptAt',
+  'createdAt',
+] as const;
+
+function hasRequiredFields(
+  record: Record<string, unknown>,
+): record is Record<(typeof requiredFields)[number], string> & Record<string, unknown> {
+  return requiredFields.every((key) => typeof record[key] === 'string');
+}
+
+function optionalText(value: unknown) {
+  return typeof value === 'string' ? value : null;
+}
+
 export const notificationOutboxImporter: CollectionImporter = {
   collection: LEGACY_COLLECTION,
   table: TARGET_TABLE,
@@ -24,14 +43,7 @@ export const notificationOutboxImporter: CollectionImporter = {
     );
     let rows = 0;
     for (const record of snapshot.records(LEGACY_COLLECTION)) {
-      if (
-        typeof record.id !== 'string' ||
-        typeof record.eventName !== 'string' ||
-        typeof record.triggerId !== 'string' ||
-        typeof record.status !== 'string' ||
-        typeof record.nextAttemptAt !== 'string' ||
-        typeof record.createdAt !== 'string'
-      ) {
+      if (!hasRequiredFields(record)) {
         recordSkipped(TARGET_TABLE);
         continue;
       }
@@ -41,15 +53,15 @@ export const notificationOutboxImporter: CollectionImporter = {
         record.id,
         record.eventName,
         record.triggerId,
-        typeof record.containerId === 'string' ? record.containerId : null,
+        optionalText(record.containerId),
         typeof record.attempts === 'number' ? record.attempts : 0,
         typeof record.maxAttempts === 'number' ? record.maxAttempts : 5,
         record.nextAttemptAt,
         record.status,
-        typeof record.lastError === 'string' ? record.lastError : null,
+        optionalText(record.lastError),
         record.createdAt,
-        typeof record.deliveredAt === 'string' ? record.deliveredAt : null,
-        typeof record.failedAt === 'string' ? record.failedAt : null,
+        optionalText(record.deliveredAt),
+        optionalText(record.failedAt),
         JSON.stringify(payload),
       );
       rows += 1;

@@ -140,6 +140,8 @@ function createBody(reader: ChunkReader, size: number, source: Readable): Readab
   });
 }
 
+const EXTENSION_TYPES = new Set([PAX_EXTENDED, PAX_GLOBAL, GNU_LONG_NAME, GNU_LONG_LINK]);
+
 /**
  * Pull the one regular file out of the tar `getArchive` returns for a file
  * path. Extension headers (PAX, GNU long name) are read past; any other kind
@@ -161,19 +163,8 @@ export async function extractSingleFile(
     const type = header[TYPEFLAG_OFFSET] as number;
     const headerSize = parseSize(header.subarray(SIZE_FIELD.start, SIZE_FIELD.end));
 
-    if (
-      type === PAX_EXTENDED ||
-      type === PAX_GLOBAL ||
-      type === GNU_LONG_NAME ||
-      type === GNU_LONG_LINK
-    ) {
-      if (headerSize > MAX_EXTENSION_HEADER_BYTES) {
-        throw archiveError(502, 'The archive header is not readable', 'archive-invalid');
-      }
-      const data = await reader.read(paddedLength(headerSize));
-      if (!data) {
-        throw archiveError(502, 'The archive ended inside a header', 'archive-truncated');
-      }
+    if (EXTENSION_TYPES.has(type)) {
+      const data = await readExtension(reader, headerSize);
       if (type === PAX_EXTENDED) {
         paxSize = parsePaxSize(data.subarray(0, headerSize)) ?? paxSize;
       }
@@ -250,12 +241,13 @@ function paxRecord(key: string, value: string): Buffer {
  */
 function writeNumeric(
   header: Buffer,
+  fields: BlockFields,
+  key: 'mode' | 'uid' | 'gid' | 'size' | 'mtime',
   offset: number,
-  width: number,
-  value: number,
-  key: string,
   records: Buffer[],
 ): void {
+  const width = key === 'size' || key === 'mtime' ? 12 : 8;
+  const value = fields[key];
   const digits = value.toString(8);
   if (digits.length > width - 1) {
     records.push(paxRecord(key, String(value)));
@@ -279,11 +271,11 @@ interface BlockFields {
 function buildBlock(fields: BlockFields, records: Buffer[]): Buffer {
   const header = Buffer.alloc(BLOCK_SIZE);
   fields.name.copy(header, 0, 0, Math.min(fields.name.length, USTAR_NAME_BYTES));
-  writeNumeric(header, 100, 8, fields.mode, 'mode', records);
-  writeNumeric(header, 108, 8, fields.uid, 'uid', records);
-  writeNumeric(header, 116, 8, fields.gid, 'gid', records);
-  writeNumeric(header, 124, 12, fields.size, 'size', records);
-  writeNumeric(header, 136, 12, fields.mtime, 'mtime', records);
+  writeNumeric(header, fields, 'mode', 100, records);
+  writeNumeric(header, fields, 'uid', 108, records);
+  writeNumeric(header, fields, 'gid', 116, records);
+  writeNumeric(header, fields, 'size', 124, records);
+  writeNumeric(header, fields, 'mtime', 136, records);
   header.fill(0x20, 148, 156);
   header.write(fields.typeflag, TYPEFLAG_OFFSET, 'ascii');
   header.write('ustar\0', 257, 'ascii');
@@ -395,4 +387,15 @@ export function createByteLimit(maxBytes: number): Transform {
       callback(null, chunk);
     },
   });
+}
+
+async function readExtension(reader: ChunkReader, headerSize: number) {
+  if (headerSize > MAX_EXTENSION_HEADER_BYTES) {
+    throw archiveError(502, 'The archive header is not readable', 'archive-invalid');
+  }
+  const data = await reader.read(paddedLength(headerSize));
+  if (!data) {
+    throw archiveError(502, 'The archive ended inside a header', 'archive-truncated');
+  }
+  return data;
 }

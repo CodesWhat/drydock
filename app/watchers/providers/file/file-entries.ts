@@ -141,19 +141,8 @@ function validateEntry(rawEntry: unknown): { entry?: FileImageEntry; problems: s
     }
   }
 
-  let parsedPath: string | undefined;
   const image = candidate.image;
-  if (typeof image !== 'string' || image === '') {
-    problems.push('image is required and must be a string');
-  } else {
-    const imageProblem = getImageReferenceProblem(image);
-    if (imageProblem) {
-      problems.push(imageProblem);
-    } else {
-      parsedPath = parse(image).path;
-    }
-  }
-
+  const parsedPath = validatedImagePath(image, problems);
   let name: string | undefined;
   if (candidate.name === undefined) {
     name = parsedPath === undefined ? undefined : defaultEntryName(parsedPath);
@@ -259,4 +248,21 @@ export function parseImageListFile(content: string): FileImageEntry[] {
     );
   }
   return entries;
+}
+
+function validatedImagePath(image: unknown, problems: string[]) {
+  let parsedPath: string | undefined;
+
+  if (typeof image !== 'string' || image === '') {
+    problems.push('image is required and must be a string');
+  } else {
+    const imageProblem = getImageReferenceProblem(image);
+    if (imageProblem) {
+      problems.push(imageProblem);
+    } else {
+      parsedPath = parse(image).path;
+    }
+  }
+
+  return parsedPath;
 }

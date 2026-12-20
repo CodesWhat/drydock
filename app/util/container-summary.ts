@@ -74,27 +74,15 @@ export function buildContainerDashboardSummary(
 ): ContainerDashboardSummary {
   let total = 0;
   let running = 0;
-  let updatesAvailable = 0;
   let securityIssues = 0;
-  let hotUpdates = 0;
-  let matureUpdates = 0;
+  const updates = { available: 0, hot: 0, mature: 0 };
 
   for (const container of containers) {
     total += 1;
     if (isContainerRunning(container)) {
       running += 1;
     }
-    if (container.updateAvailable === true) {
-      updatesAvailable += 1;
-      if (container.updateMaturityLevel === 'hot') {
-        hotUpdates += 1;
-      } else if (
-        container.updateMaturityLevel === 'mature' ||
-        container.updateMaturityLevel === 'established'
-      ) {
-        matureUpdates += 1;
-      }
-    }
+    if (container.updateAvailable === true) countUpdate(updates, container.updateMaturityLevel);
     if (hasSecurityIssue(container)) {
       securityIssues += 1;
     }
@@ -105,12 +93,18 @@ export function buildContainerDashboardSummary(
       total,
       running,
       stopped: Math.max(total - running, 0),
-      updatesAvailable,
+      updatesAvailable: updates.available,
     },
     securityIssues,
-    hotUpdates,
-    matureUpdates,
+    hotUpdates: updates.hot,
+    matureUpdates: updates.mature,
   };
+}
+
+function countUpdate(counts: { available: number; hot: number; mature: number }, level: unknown) {
+  counts.available += 1;
+  if (level === 'hot') counts.hot += 1;
+  else if (level === 'mature' || level === 'established') counts.mature += 1;
 }
 
 export function createEmptyContainerStatsBucket(): ContainerStatsBucket {
@@ -151,19 +145,23 @@ export function buildContainerStatsByKey<T extends ContainerWithImageLike>(
     if (!bucket) {
       continue;
     }
-    bucket.total += 1;
-    if (isContainerRunning(container)) {
-      bucket.running += 1;
-    }
-    if (container.updateAvailable === true) {
-      bucket.updatesAvailable += 1;
-    }
-    const imageKey = container.image?.id ?? container.image?.name ?? container.id;
-    if (typeof imageKey === 'string' && imageKey !== '') {
-      bucket.imageFingerprints.add(imageKey);
-    }
+    addContainerToBucket(bucket, container);
   }
   return byKey;
+}
+
+function addContainerToBucket(bucket: ContainerStatsBucket, container: ContainerWithImageLike) {
+  bucket.total += 1;
+  if (isContainerRunning(container)) {
+    bucket.running += 1;
+  }
+  if (container.updateAvailable === true) {
+    bucket.updatesAvailable += 1;
+  }
+  const imageKey = container.image?.id ?? container.image?.name ?? container.id;
+  if (typeof imageKey === 'string' && imageKey !== '') {
+    bucket.imageFingerprints.add(imageKey);
+  }
 }
 
 export function projectStatsBucket(bucket: ContainerStatsBucket) {

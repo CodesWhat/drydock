@@ -829,19 +829,9 @@ class Registry<
       tailLink = tailPage.headers?.link;
       tailHasNext = tailLink !== undefined;
       tailPageCount += 1;
-      let tailOverflow = false;
-      for (const tag of tailTags) {
-        if (seen.has(tag)) {
-          continue;
-        }
-        if (tailAdded >= MAX_TAG_ITEMS) {
-          tailOverflow = true;
-          break;
-        }
-        seen.add(tag);
-        tags.push(tag);
-        tailAdded += 1;
-      }
+      const pageResult = appendUniqueTailTags(tailTags, tags, seen, tailAdded);
+      const { tailOverflow } = pageResult;
+      tailAdded = pageResult.tailAdded;
       if (tailHasNext && tailTags[0] === headFirstTag) {
         // The registry ignored the cursor and restarted from the first page.
         tailHasNext = false;
@@ -1705,3 +1695,25 @@ class Registry<
 }
 
 export default Registry;
+
+function appendUniqueTailTags(
+  tailTags: string[],
+  tags: string[],
+  seen: Set<string>,
+  tailAdded: number,
+) {
+  let tailOverflow = false;
+  for (const tag of tailTags) {
+    if (seen.has(tag)) {
+      continue;
+    }
+    if (tailAdded >= MAX_TAG_ITEMS) {
+      tailOverflow = true;
+      break;
+    }
+    seen.add(tag);
+    tags.push(tag);
+    tailAdded += 1;
+  }
+  return { tailOverflow, tailAdded };
+}

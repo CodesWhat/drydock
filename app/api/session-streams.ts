@@ -331,6 +331,20 @@ function readApiKeyStanding(keyId: string, now: number): Standing {
   }
 }
 
+function shouldCloseStream(
+  id: string,
+  standing: Standing,
+  unansweredRechecks: Map<string, number>,
+) {
+  const unanswered = standing === 'unanswered' ? (unansweredRechecks.get(id) ?? 0) + 1 : 0;
+  if (unanswered > 0 && unanswered <= MAX_UNANSWERED_RECHECKS) {
+    unansweredRechecks.set(id, unanswered);
+    return false;
+  }
+  unansweredRechecks.delete(id);
+  return standing !== 'live';
+}
+
 /**
  * Build the re-check one asker runs on its clock: handed what its streams
  * authenticated with, it closes the streams of everything that has ended since.
@@ -359,15 +373,7 @@ function createRecheck(
     const ended: string[] = [];
     for (const id of asked) {
       const standing = readStanding(id, now);
-      const unanswered = standing === 'unanswered' ? (unansweredRechecks.get(id) ?? 0) + 1 : 0;
-      if (unanswered > 0 && unanswered <= MAX_UNANSWERED_RECHECKS) {
-        unansweredRechecks.set(id, unanswered);
-        continue;
-      }
-      unansweredRechecks.delete(id);
-      if (standing !== 'live') {
-        ended.push(id);
-      }
+      if (shouldCloseStream(id, standing, unansweredRechecks)) ended.push(id);
     }
     closeStreams(ended);
   };

@@ -244,12 +244,7 @@ function inferDeclaredSource(
         ? dependsOnSource
         : 'unset';
     case 'dependsOnAction':
-      return (DEPENDS_ON_ACTIONS as readonly unknown[]).includes(
-        labelValue?.trim().toLowerCase(),
-        // Stryker disable next-line OptionalChaining: the `includes` check above is false for an undefined `labelValue`, so this is only reached with a defined one.
-      ) && labelValue?.trim().toLowerCase() === value
-        ? 'label'
-        : 'default';
+      return declaredActionSource(labelValue, value);
     default:
       return labelValue === value ? 'label' : 'watcher';
   }
@@ -634,4 +629,11 @@ export function parseLabelOwnedState(raw: unknown): ParsedLabelOwnedState {
     }
   }
   return { state: { v: 1, declared, declaredSources, sources }, unknown };
+}
+
+function declaredActionSource(label: string | undefined, value: unknown): LabelOwnedDeclaredSource {
+  const action = label?.trim().toLowerCase();
+  return (DEPENDS_ON_ACTIONS as readonly unknown[]).includes(action) && action === value
+    ? 'label'
+    : 'default';
 }

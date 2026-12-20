@@ -45,6 +45,34 @@ export function resolveUpdateFailureReason(
   return undefined;
 }
 
+const registryErrors = [
+  {
+    matches: ['rate limit', 'toomanyrequests'],
+    key: 'common.errorSummary.rateLimitHit',
+    fallback: 'Registry rate limit hit',
+  },
+  {
+    matches: ['http code 403', 'denied', 'forbidden'],
+    key: 'common.errorSummary.accessDenied',
+    fallback: 'Registry access denied',
+  },
+  {
+    matches: ['manifest unknown', 'no such image', 'http code 404'],
+    key: 'common.errorSummary.imageNotFound',
+    fallback: 'Image not found',
+  },
+  {
+    matches: ['http code 401', 'unauthorized', 'invalid_token', 'authentication required'],
+    key: 'common.errorSummary.authFailed',
+    fallback: 'Registry authentication failed',
+  },
+  {
+    matches: ['econnrefused', 'econnreset', 'etimedout', 'enotfound', 'socket hang up'],
+    key: 'common.errorSummary.unreachable',
+    fallback: 'Registry unreachable',
+  },
+] as const;
+
 /**
  * Map a raw update-failure error string from the backend to a short,
  * user-facing reason label. Returns `undefined` when the error doesn't match
@@ -66,32 +94,8 @@ export function summariseUpdateError(
   }
   const lower = error.toLowerCase();
 
-  if (lower.includes('rate limit') || lower.includes('toomanyrequests')) {
-    return t ? t('common.errorSummary.rateLimitHit') : 'Registry rate limit hit';
-  }
-  if (lower.includes('http code 403') || lower.includes('denied') || lower.includes('forbidden')) {
-    return t ? t('common.errorSummary.accessDenied') : 'Registry access denied';
-  }
-  if (
-    lower.includes('manifest unknown') ||
-    lower.includes('no such image') ||
-    lower.includes('http code 404')
-  ) {
-    return t ? t('common.errorSummary.imageNotFound') : 'Image not found';
-  }
-  if (
-    lower.includes('http code 401') ||
-    lower.includes('unauthorized') ||
-    lower.includes('invalid_token') ||
-    lower.includes('authentication required')
-  ) {
-    return t ? t('common.errorSummary.authFailed') : 'Registry authentication failed';
-  }
-  const isConnectionError =
-    lower.includes('econnrefused') || lower.includes('econnreset') || lower.includes('etimedout');
-  const isResolutionError = lower.includes('enotfound') || lower.includes('socket hang up');
-  if (isConnectionError || isResolutionError) {
-    return t ? t('common.errorSummary.unreachable') : 'Registry unreachable';
+  for (const { matches, key, fallback } of registryErrors) {
+    if (matches.some((part) => lower.includes(part))) return t ? t(key) : fallback;
   }
   if (error === 'Cancelled by operator') {
     return t ? t('common.errorSummary.cancelled') : 'Cancelled';

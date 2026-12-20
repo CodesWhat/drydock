@@ -196,12 +196,15 @@ type ResolveOperation = (container: Container) => ContainerUpdateOperation | und
 
 function deriveRecentUpdateStatus(
   container: Container,
-  containers: readonly Container[],
-  recentStatusByContainer: Record<string, RecentAuditStatus>,
-  recentStatusByIdentity: Record<string, RecentAuditStatus>,
-  containerNameCounts: ReadonlyMap<string, number>,
-  resolveOperation: ResolveOperation,
+  context: PendingRecentUpdateCandidateContext,
 ): RecentUpdateRow['status'] {
+  const {
+    containers,
+    recentStatusByContainer,
+    recentStatusByIdentity,
+    containerNameCounts,
+    resolveOperation,
+  } = context;
   const operation = resolveOperation(container);
   if (operation?.status === 'in-progress') {
     return 'updating';
@@ -822,14 +825,7 @@ function toPendingRecentUpdateCandidate(
       registry: container.registry,
       registryName: container.registryName,
       registryUrl: container.registryUrl,
-      status: deriveRecentUpdateStatus(
-        container,
-        context.containers,
-        context.recentStatusByContainer,
-        context.recentStatusByIdentity,
-        context.containerNameCounts,
-        context.resolveOperation,
-      ),
+      status: deriveRecentUpdateStatus(container, context),
       updateKind: container.updateKind ?? null,
       running: container.status === 'running',
       registryError: undefined,

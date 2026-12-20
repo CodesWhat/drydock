@@ -11,7 +11,7 @@ import { getErrorMessage } from '../util/error.js';
 import type { AuthRequest, SessionUser } from './auth-types.js';
 import type { Authenticator } from './authenticator-chain.js';
 import type { AuthenticatedPrincipal, SessionIdentity } from './principal.js';
-import { deserializeSessionUser, serializeSessionUser } from './session-user.js';
+import { deserializeSessionUser, oidcSessionFields, serializeSessionUser } from './session-user.js';
 import { checkSessionIdentity } from './totp-identity.js';
 
 /**
@@ -65,16 +65,7 @@ function sessionIdentityOf(principal: AuthenticatedPrincipal): SessionIdentity |
     case 'oidc':
       return {
         type: 'oidc',
-        ...(principal.role === undefined ? {} : { role: principal.role }),
-        ...(principal.providerId === undefined ? {} : { providerId: principal.providerId }),
-        ...(principal.identityId === undefined ? {} : { identityId: principal.identityId }),
-        ...(principal.idpSidHash === undefined ? {} : { idpSidHash: principal.idpSidHash }),
-        ...(principal.idpSubHash === undefined ? {} : { idpSubHash: principal.idpSubHash }),
-        ...(principal.idpIssHash === undefined ? {} : { idpIssHash: principal.idpIssHash }),
-        ...(principal.idpClientIdHash === undefined
-          ? {}
-          : { idpClientIdHash: principal.idpClientIdHash }),
-        ...(principal.issuedAt === undefined ? {} : { issuedAt: principal.issuedAt }),
+        ...oidcSessionFields(principal),
       };
     case 'session':
       return principal.identity;

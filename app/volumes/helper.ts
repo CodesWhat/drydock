@@ -483,14 +483,7 @@ export async function execInHelper(
         const payload = pending.subarray(FRAME_HEADER_BYTES, FRAME_HEADER_BYTES + size);
         pending = pending.subarray(FRAME_HEADER_BYTES + size);
         if (kind === FRAME_STDOUT) {
-          stdoutBytes += payload.length;
-          if (stdoutBytes > MAX_EXEC_OUTPUT_BYTES) {
-            throw new VolumeBrowserError(
-              502,
-              'The helper produced more output than the browser accepts',
-              'output-too-large',
-            );
-          }
+          stdoutBytes = checkedOutputSize(stdoutBytes, payload.length);
           stdout.push(payload);
         } else if (kind === FRAME_STDERR) {
           stderr = `${stderr}${payload.toString('utf8')}`.slice(0, MAX_STDERR_CHARS);
@@ -511,4 +504,16 @@ export async function execInHelper(
     stdin.unpipe(stream);
     stream.destroy();
   }
+}
+
+function checkedOutputSize(previous: number, length: number): number {
+  const stdoutBytes = previous + length;
+  if (stdoutBytes > MAX_EXEC_OUTPUT_BYTES) {
+    throw new VolumeBrowserError(
+      502,
+      'The helper produced more output than the browser accepts',
+      'output-too-large',
+    );
+  }
+  return stdoutBytes;
 }

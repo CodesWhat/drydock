@@ -14,7 +14,8 @@
 
 import joi from 'joi';
 import type { SessionUser } from './auth-types.js';
-import { ROLES, type Role } from './roles.js';
+import type { SessionIdentity } from './principal.js';
+import { ROLES } from './roles.js';
 
 const SUBJECT_ID_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -76,6 +77,25 @@ function validate(schema: joi.ObjectSchema, value: unknown): ParsedObject {
   return validated.value as ParsedObject;
 }
 
+type OidcFields = Omit<Extract<SessionIdentity, { type: 'oidc' }>, 'type'>;
+
+const oidcKeys = [
+  'role',
+  'providerId',
+  'identityId',
+  'idpSidHash',
+  'idpSubHash',
+  'idpIssHash',
+  'idpClientIdHash',
+  'issuedAt',
+] as const satisfies readonly (keyof OidcFields)[];
+
+export function oidcSessionFields(source: OidcFields): OidcFields {
+  return Object.fromEntries(
+    oidcKeys.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]),
+  );
+}
+
 /** Parse an already JSON-decoded session user into its typed shape. */
 function parseSessionUserValue(value: unknown): SessionUser {
   const version = (value as ParsedObject | null)?.v;
@@ -86,27 +106,9 @@ function parseSessionUserValue(value: unknown): SessionUser {
   const kind = (value as ParsedObject).kind;
   if (kind === 'oidc') {
     const oidc = validate(v2OidcSchema, value);
-    const role = oidc.role as Role | undefined;
-    const providerId = oidc.providerId as string | undefined;
-    const identityId = oidc.identityId as string | undefined;
-    const idpSidHash = oidc.idpSidHash as string | undefined;
-    const idpSubHash = oidc.idpSubHash as string | undefined;
-    const idpIssHash = oidc.idpIssHash as string | undefined;
-    const idpClientIdHash = oidc.idpClientIdHash as string | undefined;
-    const issuedAt = oidc.issuedAt as number | undefined;
     return {
       username: oidc.username as string,
-      identity: {
-        type: 'oidc',
-        ...(role === undefined ? {} : { role }),
-        ...(providerId === undefined ? {} : { providerId }),
-        ...(identityId === undefined ? {} : { identityId }),
-        ...(idpSidHash === undefined ? {} : { idpSidHash }),
-        ...(idpSubHash === undefined ? {} : { idpSubHash }),
-        ...(idpIssHash === undefined ? {} : { idpIssHash }),
-        ...(idpClientIdHash === undefined ? {} : { idpClientIdHash }),
-        ...(issuedAt === undefined ? {} : { issuedAt }),
-      },
+      identity: { type: 'oidc', ...oidcSessionFields(oidc) },
     };
   }
 
@@ -153,16 +155,7 @@ export function serializeSessionUser(user: SessionUser): string {
       v: 2,
       kind: 'oidc',
       username: user.username,
-      ...(identity.role === undefined ? {} : { role: identity.role }),
-      ...(identity.providerId === undefined ? {} : { providerId: identity.providerId }),
-      ...(identity.identityId === undefined ? {} : { identityId: identity.identityId }),
-      ...(identity.idpSidHash === undefined ? {} : { idpSidHash: identity.idpSidHash }),
-      ...(identity.idpSubHash === undefined ? {} : { idpSubHash: identity.idpSubHash }),
-      ...(identity.idpIssHash === undefined ? {} : { idpIssHash: identity.idpIssHash }),
-      ...(identity.idpClientIdHash === undefined
-        ? {}
-        : { idpClientIdHash: identity.idpClientIdHash }),
-      ...(identity.issuedAt === undefined ? {} : { issuedAt: identity.issuedAt }),
+      ...oidcSessionFields(identity),
     });
   }
   return JSON.stringify({

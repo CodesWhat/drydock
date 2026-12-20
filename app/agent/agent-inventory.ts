@@ -109,6 +109,32 @@ function sameIdentity(previous: Container, current: Container) {
   return previous.identityKey === current.identityKey && previous.image.id === current.image.id;
 }
 
+function validInventoryError(error: unknown) {
+  if (!record(error) || typeof error.phase !== 'string') return false;
+  return (
+    ERROR_PHASES.has(error.phase) &&
+    typeof error.message === 'string' &&
+    (error.id === undefined || validId(error.id))
+  );
+}
+
+function assertInventoryResult(
+  value: unknown,
+  operation: Operation,
+): asserts value is InventoryRefreshResult {
+  if (
+    !record(value) ||
+    !matches(value.context, operation) ||
+    !Array.isArray(value.containers) ||
+    !Array.isArray(value.removedIds) ||
+    !value.removedIds.every(validId) ||
+    !Array.isArray(value.errors) ||
+    !value.errors.every(validInventoryError) ||
+    typeof value.authoritative !== 'boolean'
+  )
+    throw new Error('Invalid inventory result');
+}
+
 export class AgentInventoryRefresh {
   private readonly active = new Map<string, Operation>();
   constructor(private readonly dependencies: Dependencies) {}
@@ -277,24 +303,7 @@ export class AgentInventoryRefresh {
     if (!operation.current()) return this.result(operation, false);
     let incoming: Container[];
     try {
-      if (
-        !record(value) ||
-        !matches(value.context, operation) ||
-        !Array.isArray(value.containers) ||
-        !Array.isArray(value.removedIds) ||
-        !value.removedIds.every(validId) ||
-        !Array.isArray(value.errors) ||
-        !value.errors.every(
-          (error) =>
-            record(error) &&
-            typeof error.phase === 'string' &&
-            ERROR_PHASES.has(error.phase) &&
-            typeof error.message === 'string' &&
-            (error.id === undefined || validId(error.id)),
-        ) ||
-        typeof value.authoritative !== 'boolean'
-      )
-        throw new Error('Invalid inventory result');
+      assertInventoryResult(value, operation);
       incoming = value.containers.map((container) => parseContainer(container, operation));
       const ids = new Set(incoming.map((container) => container.id));
       if (ids.size !== incoming.length || value.removedIds.some((id) => ids.has(id)))

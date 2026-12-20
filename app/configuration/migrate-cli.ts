@@ -480,31 +480,7 @@ function migrateTriggerLabels(content: string, source: 'wud' | 'dd', envReplacem
         checkScopedLabel(seen, key);
       }
     }
-    for (const doc of docs) {
-      visit(doc, {
-        Map(_key, map) {
-          const seen = new Set<string>();
-          for (const { key } of map.items) {
-            if (isScalar(key)) checkScopedLabel(seen, key.value);
-          }
-        },
-        Pair(_key, pair) {
-          if (
-            !isScalar(pair.key) ||
-            (pair.key.value !== 'labels' && pair.key.value !== 'environment') ||
-            !isSeq(pair.value)
-          )
-            return;
-          const seen = new Set<string>();
-          for (const item of pair.value.items) {
-            const entry = isAlias(item) ? item.resolve(doc) : item;
-            if (isScalar(entry) && typeof entry.value === 'string') {
-              checkScopedLabel(seen, entry.value.split('=', 1)[0]);
-            }
-          }
-        },
-      });
-    }
+    checkTriggerDocuments(docs);
   }
   return migrated;
 }
@@ -598,12 +574,7 @@ function collectYamlScopes(content: string) {
             start: (pair.key.range as [number, number, number])[0],
             end: (mergeValue.range as [number, number, number])[1],
           });
-          const sources = isSeq(mergeValue) ? mergeValue.items : [mergeValue];
-          const starts: number[] = [];
-          for (const source of sources) {
-            const target = isAlias(source) ? source.resolve(doc) : source;
-            if (isMap(target)) starts.push((target.range as [number, number, number])[0]);
-          }
+          const starts = mergeSourceStarts(mergeValue, doc);
           merges.set(start, [...(merges.get(start) ?? []), ...starts]);
         }
       },
@@ -708,6 +679,13 @@ function mergeGithubActionsRepository(content: string): string {
   return restoreEmptiedAnchors(content, merged);
 }
 
+function beforeTrailingBlanks(content: string, start: number): number {
+  let end = start;
+  // An empty node starts after any blanks that precede a trailing comment.
+  while (content[end - 1] === ' ' || content[end - 1] === '\t') end -= 1;
+  return end;
+}
+
 /**
  * Anchored nodes keyed by name and occurrence (an anchor name may be reused):
  * those on non-empty maps, and the offsets where an empty anchor's text ends.
@@ -737,9 +715,7 @@ function collectAnchors(content: string) {
         // Stryker disable next-line ConditionalExpression: only ids of populated maps survive the filter, and an edit never turns a scalar with a value into a map
         node.value === null
       ) {
-        let end = (node.range as [number, number, number])[0];
-        // An empty node starts after any blanks that precede a trailing comment.
-        while (content[end - 1] === ' ' || content[end - 1] === '\t') end -= 1;
+        const end = beforeTrailingBlanks(content, (node.range as [number, number, number])[0]);
         empty.set(id, end);
       }
     });
@@ -1680,6 +1656,21 @@ function processCandidate(
 
 type ProcessCandidatesResult = { kind: 'ok'; stats: MigrationStats } | { kind: 'error' };
 
+function accumulateMigrationStats(
+  stats: MigrationStats,
+  result: Extract<ProcessCandidateResult, { kind: 'processed' }>,
+) {
+  stats.scannedFiles += 1;
+  if (result.updated) {
+    stats.updatedFiles += 1;
+  }
+  stats.envReplacements += result.envReplacements;
+  stats.labelReplacements += result.labelReplacements;
+  stats.reportedItems += result.reportedItems;
+  stats.manualItems += result.manualItems;
+  stats.convertedItems += result.convertedItems;
+}
+
 function processCandidates(
   candidates: string[],
   migrateOptions: MigrateCliOptions,
@@ -1701,15 +1692,7 @@ function processCandidates(
     if (result.kind === 'skipped') {
       continue;
     }
-    stats.scannedFiles += 1;
-    if (result.updated) {
-      stats.updatedFiles += 1;
-    }
-    stats.envReplacements += result.envReplacements;
-    stats.labelReplacements += result.labelReplacements;
-    stats.reportedItems += result.reportedItems;
-    stats.manualItems += result.manualItems;
-    stats.convertedItems += result.convertedItems;
+    accumulateMigrationStats(stats, result);
   }
 
   return { kind: 'ok', stats };
@@ -1784,4 +1767,46 @@ export function runConfigMigrateCommandIfRequested(
 
   printMigrationSummary(io, processResult.stats, migrateOptions.dryRun);
   return 0;
+}
+
+function mergeSourceStarts(mergeValue: Node, doc: ReturnType<typeof parseAllDocuments>[number]) {
+  const sources = isSeq(mergeValue) ? mergeValue.items : [mergeValue];
+  const starts: number[] = [];
+  for (const source of sources) {
+    const target = isAlias(source) ? source.resolve(doc) : source;
+    if (isMap(target)) starts.push((target.range as [number, number, number])[0]);
+  }
+  return starts;
+}
+
+function checkSequenceLabels(items: unknown[], doc: ReturnType<typeof parseAllDocuments>[number]) {
+  const seen = new Set<string>();
+  for (const item of items) {
+    const entry = isAlias(item) ? item.resolve(doc) : item;
+    if (isScalar(entry) && typeof entry.value === 'string') {
+      checkScopedLabel(seen, entry.value.split('=', 1)[0]);
+    }
+  }
+}
+
+function checkTriggerDocuments(docs: ReturnType<typeof parseAllDocuments>) {
+  for (const doc of docs) {
+    visit(doc, {
+      Map(_key, map) {
+        const seen = new Set<string>();
+        for (const { key } of map.items) {
+          if (isScalar(key)) checkScopedLabel(seen, key.value);
+        }
+      },
+      Pair(_key, pair) {
+        if (
+          !isScalar(pair.key) ||
+          (pair.key.value !== 'labels' && pair.key.value !== 'environment') ||
+          !isSeq(pair.value)
+        )
+          return;
+        checkSequenceLabels(pair.value.items, doc);
+      },
+    });
+  }
 }

@@ -68,6 +68,10 @@ function checkRef(doc, ref, path, problems) {
     problems.push(`${path}: $ref "${ref}" is not a JSON pointer`);
     return;
   }
+  checkReferenceChain(doc, ref, path, problems);
+}
+
+function checkReferenceChain(doc, ref, path, problems) {
   const chain = [ref];
   let current = ref;
   for (;;) {
@@ -217,12 +221,7 @@ function pathParameterNames(doc, parameters) {
   return names;
 }
 
-function checkOperation(doc, pathKey, method, operation, itemParameters, operationIds, problems) {
-  const path = `#/paths/${pathKey.replaceAll('~', '~0').replaceAll('/', '~1')}/${method}`;
-  if (!isObject(operation)) {
-    problems.push(`${path}: operation must be an object`);
-    return;
-  }
+function checkResponses(operation, path, problems) {
   if (!isObject(operation.responses) || Object.keys(operation.responses).length === 0) {
     problems.push(`${path}/responses: an operation needs at least one response`);
   } else {
@@ -232,6 +231,9 @@ function checkOperation(doc, pathKey, method, operation, itemParameters, operati
       }
     }
   }
+}
+
+function checkOperationId(operation, path, operationIds, problems) {
   if (operation.operationId !== undefined) {
     if (typeof operation.operationId !== 'string' || operation.operationId === '') {
       problems.push(`${path}/operationId: must be a non-empty string`);
@@ -243,6 +245,22 @@ function checkOperation(doc, pathKey, method, operation, itemParameters, operati
       operationIds.set(operation.operationId, path);
     }
   }
+}
+
+function checkOperation(
+  { doc, operationIds, problems },
+  pathKey,
+  method,
+  operation,
+  itemParameters,
+) {
+  const path = `#/paths/${pathKey.replaceAll('~', '~0').replaceAll('/', '~1')}/${method}`;
+  if (!isObject(operation)) {
+    problems.push(`${path}: operation must be an object`);
+    return;
+  }
+  checkResponses(operation, path, problems);
+  checkOperationId(operation, path, operationIds, problems);
   if (isObject(operation.requestBody)) {
     checkContent(operation.requestBody.content, `${path}/requestBody`, problems);
   }
@@ -310,13 +328,11 @@ export function validateOpenApiDocument(doc) {
       for (const method of HTTP_METHODS) {
         if (method in item) {
           checkOperation(
-            doc,
+            { doc, operationIds, problems },
             pathKey,
             method,
             item[method],
             itemParameters,
-            operationIds,
-            problems,
           );
         }
       }

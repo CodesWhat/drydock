@@ -91,6 +91,25 @@ const REFUSED_FLAGS = new Set([
   '--apply',
 ]);
 
+function unsupportedOption(arg: string): ParseResult {
+  if (REFUSED_FLAGS.has(arg)) {
+    return {
+      kind: 'error',
+      error: `${arg} is not supported: scan is observation-only and never notifies or updates`,
+    };
+  } else {
+    return { kind: 'error', error: `Unknown argument: ${arg}` };
+  }
+}
+
+function validFormat(value: string | undefined): value is ScanCliOptions['format'] {
+  return value === 'json' || value === 'ndjson';
+}
+
+function validTimeout(value: string | undefined) {
+  return Boolean(value && /^[1-9]\d*$/.test(value));
+}
+
 function parseOptions(args: string[]): ParseResult {
   const options: ScanCliOptions = {
     format: 'json',
@@ -107,25 +126,20 @@ function parseOptions(args: string[]): ParseResult {
       options.updatesOnly = true;
     } else if (arg === '--format') {
       const value = args[index + 1];
-      if (value !== 'json' && value !== 'ndjson') {
+      if (!validFormat(value)) {
         return { kind: 'error', error: '--format requires "json" or "ndjson"' };
       }
       options.format = value;
       index += 1;
     } else if (arg === '--timeout') {
       const value = args[index + 1];
-      if (!value || !/^[1-9]\d*$/.test(value)) {
+      if (!validTimeout(value)) {
         return { kind: 'error', error: '--timeout requires a whole number of seconds (1 or more)' };
       }
       options.timeoutSeconds = Number(value);
       index += 1;
-    } else if (REFUSED_FLAGS.has(arg)) {
-      return {
-        kind: 'error',
-        error: `${arg} is not supported: scan is observation-only and never notifies or updates`,
-      };
     } else {
-      return { kind: 'error', error: `Unknown argument: ${arg}` };
+      return unsupportedOption(arg);
     }
   }
 
@@ -235,10 +249,17 @@ async function scanWithTimeout(
 function writeOutput(
   io: ScanCliIo,
   options: ScanCliOptions,
-  status: ScanStatus,
-  records: ScanContainerRecord[],
-  errors: string[],
-  scannedAt: string,
+  {
+    status,
+    records,
+    errors,
+    scannedAt,
+  }: {
+    status: ScanStatus;
+    records: ScanContainerRecord[];
+    errors: string[];
+    scannedAt: string;
+  },
 ): void {
   const listed = options.updatesOnly ? records.filter((record) => record.updateAvailable) : records;
   if (options.format === 'ndjson') {
@@ -303,7 +324,7 @@ export async function runScanCommand(
     if (outcome.kind === 'timeout') {
       const message = `the scan did not finish within ${options.timeoutSeconds} seconds`;
       io.err(`Error: ${message}`);
-      writeOutput(io, options, 'timeout', [], [message], scannedAt);
+      writeOutput(io, options, { status: 'timeout', records: [], errors: [message], scannedAt });
       return SCAN_EXIT_TIMEOUT;
     }
 
@@ -319,7 +340,7 @@ export async function runScanCommand(
     for (const message of outcome.errors) {
       io.err(`Error: ${message}`);
     }
-    writeOutput(io, options, status, records, outcome.errors, scannedAt);
+    writeOutput(io, options, { status, records, errors: outcome.errors, scannedAt });
 
     if (failed) {
       return SCAN_EXIT_FAILURE;

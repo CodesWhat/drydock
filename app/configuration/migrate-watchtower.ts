@@ -1,4 +1,4 @@
-import { isScalar, parseAllDocuments, visit } from 'yaml';
+import { isScalar, parseAllDocuments, visit, type YAMLMap, type YAMLSeq } from 'yaml';
 
 /**
  * Watchtower to drydock config migration.
@@ -28,39 +28,46 @@ const LABEL_OR_ENV_PATTERN =
 const INLINE_VALUE_PATTERN =
   /^(["']?[ \t]*[=:][ \t]*)(?:(["'])([^"'\r\n]*)|([^\s"',]+(?:[ \t]*,[ \t]*[^\s"',]+)*))/;
 
+const dependencyKey = 'com.centurylinklabs.watchtower.depends-on';
+
+function recordFlowSeq(seq: YAMLSeq, content: string, ends: Map<number, number>) {
+  if (!seq.flow) {
+    return;
+  }
+  for (const item of seq.items) {
+    if (!isScalar(item) || !item.range) {
+      continue;
+    }
+    const [start, end] = item.range;
+    const source = content.slice(start, end);
+    if (source.startsWith(`${dependencyKey}=`)) {
+      ends.set(start + dependencyKey.length, end);
+    }
+  }
+}
+
+function recordFlowMap(map: YAMLMap, content: string, ends: Map<number, number>) {
+  if (!map.flow) {
+    return;
+  }
+  for (const { key, value } of map.items) {
+    if (!isScalar(key) || key.value !== dependencyKey || !key.range) continue;
+    const offset = content.slice(key.range[0], key.range[1]).indexOf(dependencyKey);
+    if (offset < 0) continue;
+    const end = key.range[0] + offset + dependencyKey.length;
+    ends.set(end, isScalar(value) && value.range ? value.range[1] : end);
+  }
+}
+
 function findFlowDependencyValueEnds(content: string): Map<number, number> {
   const ends = new Map<number, number>();
-  const dependencyKey = 'com.centurylinklabs.watchtower.depends-on';
   for (const doc of parseAllDocuments(content, { uniqueKeys: false })) {
     visit(doc, {
       Seq(_key, seq) {
-        if (!seq.flow) {
-          return;
-        }
-        for (const item of seq.items) {
-          if (!isScalar(item) || !item.range) {
-            continue;
-          }
-          const [start, end] = item.range;
-          const source = content.slice(start, end);
-          if (source.startsWith(`${dependencyKey}=`)) {
-            ends.set(start + dependencyKey.length, end);
-          }
-        }
+        recordFlowSeq(seq, content, ends);
       },
       Map(_key, map) {
-        if (!map.flow) {
-          return;
-        }
-        for (const { key, value } of map.items) {
-          if (isScalar(key) && key.value === dependencyKey && key.range) {
-            const offset = content.slice(key.range[0], key.range[1]).indexOf(dependencyKey);
-            if (offset >= 0) {
-              const end = key.range[0] + offset + dependencyKey.length;
-              ends.set(end, isScalar(value) && value.range ? value.range[1] : end);
-            }
-          }
-        }
+        recordFlowMap(map, content, ends);
       },
     });
   }

@@ -745,17 +745,21 @@ export class EdgeAgentAdapter {
     const memoryTotal = typeof data.memoryTotal === 'number' ? data.memoryTotal : 0;
     const uptime = typeof data.uptime === 'number' ? data.uptime : 0;
 
-    const cpuUsage = typeof data.cpuUsage === 'number' ? data.cpuUsage : undefined;
-    const cpuCores = typeof data.cpuCores === 'number' ? data.cpuCores : undefined;
-    const memoryUsed = typeof data.memoryUsed === 'number' ? data.memoryUsed : undefined;
-    const memoryFree = typeof data.memoryFree === 'number' ? data.memoryFree : undefined;
-    const diskTotal = typeof data.diskTotal === 'number' ? data.diskTotal : undefined;
-    const diskUsed = typeof data.diskUsed === 'number' ? data.diskUsed : undefined;
-    const diskFree = typeof data.diskFree === 'number' ? data.diskFree : undefined;
-    const networkRxBytes =
-      typeof data.networkRxBytes === 'number' ? data.networkRxBytes : undefined;
-    const networkTxBytes =
-      typeof data.networkTxBytes === 'number' ? data.networkTxBytes : undefined;
+    const metrics: Record<string, number> = {};
+    for (const key of [
+      'cpuUsage',
+      'cpuCores',
+      'memoryUsed',
+      'memoryFree',
+      'diskTotal',
+      'diskUsed',
+      'diskFree',
+      'networkRxBytes',
+      'networkTxBytes',
+    ]) {
+      const value = data[key];
+      if (typeof value === 'number') metrics[key] = value;
+    }
 
     this.client.info = {
       ...this.client.info,
@@ -764,15 +768,7 @@ export class EdgeAgentAdapter {
       memoryGb: memoryTotal > 0 ? memoryTotal / 1024 ** 3 : this.client.info.memoryGb,
       uptimeSeconds: uptime > 0 ? uptime : this.client.info.uptimeSeconds,
       lastSeen: new Date().toISOString(),
-      ...(cpuUsage !== undefined ? { cpuUsage } : {}),
-      ...(cpuCores !== undefined ? { cpuCores } : {}),
-      ...(memoryUsed !== undefined ? { memoryUsed } : {}),
-      ...(memoryFree !== undefined ? { memoryFree } : {}),
-      ...(diskTotal !== undefined ? { diskTotal } : {}),
-      ...(diskUsed !== undefined ? { diskUsed } : {}),
-      ...(diskFree !== undefined ? { diskFree } : {}),
-      ...(networkRxBytes !== undefined ? { networkRxBytes } : {}),
-      ...(networkTxBytes !== undefined ? { networkTxBytes } : {}),
+      ...metrics,
     };
     this.client.scheduleStatsChangedPublic();
   }
