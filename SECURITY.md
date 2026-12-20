@@ -2,13 +2,15 @@
 
 ## Supported Versions
 
+The table below takes effect when GitHub and the registries publish v1.9.0. Until v1.8.2 ships, v1.8.1 remains stable and v1.7.1 remains supported.
+
 | Version | Supported |
 | --- | --- |
 | Latest stable release (v1.9.0, GA 2026-12-27) | :white_check_mark: |
 | Previous stable release (v1.8.2) | :white_check_mark: |
 | Older stable or prerelease versions | :x: |
 
-Support for the v1.7 line ended with v1.8.2. Run the latest stable release in production.
+Support for the v1.7 line ends when v1.8.2 ships. Run the latest stable release in production.
 
 Security fixes for an active prerelease train are delivered in its next release candidate and carried into the next stable release. Older release candidates are not patched; upgrade to the newest candidate before reporting or validating a fix. Release candidates are pre-GA test builds and are not recommended as a substitute for the latest stable release in production.
 

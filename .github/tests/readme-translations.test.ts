@@ -111,6 +111,7 @@ describe.each(translatedReadmes)('%s', (readme) => {
     expect(content.match(/^> \[!WARNING\]$/gm)).toHaveLength(2);
     expect(content).toContain('1.9.0-rc.15');
     expect(content).toContain('codeswhat/drydock:1.9.0`');
+    expect(content.split('releases/tag/v1.9.0')[0]).toContain('DD_EXPERIMENTAL_PORTWING=false');
     expect(content).toContain('SQLite');
     expect(content).toContain('`401`');
     expect(content).toContain('`503`');

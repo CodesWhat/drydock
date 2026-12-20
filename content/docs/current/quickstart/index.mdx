@@ -6,6 +6,8 @@ description: "Deploy Drydock with Docker using a socket proxy or direct mount."
 import { Callout } from 'fumadocs-ui/components/callout';
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
+**Before using these tags**, verify that [v1.9.0](https://github.com/CodesWhat/drydock/releases/tag/v1.9.0) has been published and that your registry serves the matching image. Until then, use the [latest published stable release](https://github.com/CodesWhat/drydock/releases/latest).
+
 <Callout type="warn">**These examples pin the latest stable release (v1.9.0), `codeswhat/drydock:1.9.0`.** Stop Drydock and back up the complete store directory before upgrading. First startup imports JSON into SQLite. To downgrade to an older schema, restore the pre-upgrade snapshot. Changes made only in SQLite do not carry back. Read [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json) and the [release notes](/docs/updates).</Callout>
 
 ## Run the Docker image

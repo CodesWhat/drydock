@@ -35,6 +35,8 @@
 
 <hr>
 
+Diese Anleitung gilt, sobald v1.9.0 auf GitHub und in der Registry verfügbar ist. Nutze bis dahin die letzte veröffentlichte stabile Version. Entferne nach dem Upgrade die Einstellung `DD_EXPERIMENTAL_PORTWING=false` aus v1.8.0, damit sich Edge-Agenten wieder verbinden können.
+
 > [!WARNING]
 > **v1.9.0 (GA)** Drydock vor dem Test stoppen und das gesamte Store-Verzeichnis sichern. Beim ersten Start werden JSON-Daten in SQLite importiert. Für ein Downgrade muss die Sicherung vor dem Upgrade wiederhergestellt werden; Änderungen nur in SQLite werden nicht zurückübertragen. Siehe [Migration und veraltete Funktionen](DEPRECATIONS.md).
 
@@ -45,7 +47,7 @@
 
 **Stabile Version: [v1.9.0](https://github.com/CodesWhat/drydock/releases/tag/v1.9.0).** `codeswhat/drydock:1.9.0` (build `1.9.0-rc.15`). Sichere den gesamten Datenspeicher und aktualisiere die klassischen Agenten zusammen mit dem Controller. Stelle für ein Downgrade auf ein Schema vor Version 21 die Sicherung vor der Migration wieder her. [CHANGELOG](CHANGELOG.md#190---2026-12-27)
 
-**[v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2)** · [v1.8](https://getdrydock.com/docs/v1.8/updates) · [v1.8.1](CHANGELOG.md#181---2026-12-14) · `DD_EXPERIMENTAL_PORTWING=false` (v1.8.0, GHSA-37g9-w4hg-h9qr)
+**[v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2)** · [v1.8](https://getdrydock.com/docs/v1.8/updates) · [v1.8.1](CHANGELOG.md#181---2026-12-14)
 
 <h2 align="center">Inhalt</h2>
 

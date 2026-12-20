@@ -35,6 +35,8 @@
 
 <hr>
 
+请在 GitHub 和镜像仓库均发布 v1.9.0 后再按照以下说明操作。在此之前，请使用已发布的最新稳定版。如果在 v1.8.0 中设置了 `DD_EXPERIMENTAL_PORTWING=false`，请在升级后移除此设置以重新连接边缘代理。
+
 > [!WARNING]
 > **v1.9.0 (GA)** 测试前请停止 Drydock 并备份整个存储目录。首次启动会将 JSON 数据导入 SQLite。降级需要恢复升级前的备份，仅写入 SQLite 的更改不会迁回。请参阅[迁移与弃用说明](DEPRECATIONS.md)。
 
@@ -45,7 +47,7 @@
 
 **稳定版本：[v1.9.0](https://github.com/CodesWhat/drydock/releases/tag/v1.9.0).** `codeswhat/drydock:1.9.0` (build `1.9.0-rc.15`). 请备份整个存储目录，并将传统代理与控制器一起升级。要回退到版本 21 之前的数据库架构，请恢复迁移前的备份。 [CHANGELOG](CHANGELOG.md#190---2026-12-27)
 
-**[v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2)** · [v1.8](https://getdrydock.com/docs/v1.8/updates) · [v1.8.1](CHANGELOG.md#181---2026-12-14) · `DD_EXPERIMENTAL_PORTWING=false` (v1.8.0, GHSA-37g9-w4hg-h9qr)
+**[v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2)** · [v1.8](https://getdrydock.com/docs/v1.8/updates) · [v1.8.1](CHANGELOG.md#181---2026-12-14)
 
 <h2 align="center">内容</h2>
 

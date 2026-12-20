@@ -35,6 +35,8 @@
 
 <hr>
 
+Ces instructions s’appliquent dès que la version v1.9.0 est publiée sur GitHub et dans le registre. D’ici là, utilisez la dernière version stable publiée. Si vous avez défini `DD_EXPERIMENTAL_PORTWING=false` dans la version v1.8.0, supprimez ce réglage après la mise à niveau pour reconnecter les agents edge.
+
 > [!WARNING]
 > **v1.9.0 (GA)** Arrêtez Drydock et sauvegardez tout le répertoire de stockage avant de la tester. Le premier démarrage importe les données JSON dans SQLite. Revenir à une ancienne version exige de restaurer la sauvegarde préalable ; les changements effectués uniquement dans SQLite ne sont pas repris. Voir [migration et dépréciations](DEPRECATIONS.md).
 
@@ -45,7 +47,7 @@
 
 **Version stable : [v1.9.0](https://github.com/CodesWhat/drydock/releases/tag/v1.9.0).** `codeswhat/drydock:1.9.0` (build `1.9.0-rc.15`). Sauvegardez tout le stockage et mettez à jour les agents classiques avec le contrôleur. Pour revenir à un schéma antérieur à la version 21, restaurez la sauvegarde effectuée avant la migration. [CHANGELOG](CHANGELOG.md#190---2026-12-27)
 
-**[v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2)** · [v1.8](https://getdrydock.com/docs/v1.8/updates) · [v1.8.1](CHANGELOG.md#181---2026-12-14) · `DD_EXPERIMENTAL_PORTWING=false` (v1.8.0, GHSA-37g9-w4hg-h9qr)
+**[v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2)** · [v1.8](https://getdrydock.com/docs/v1.8/updates) · [v1.8.1](CHANGELOG.md#181---2026-12-14)
 
 <h2 align="center">Contenu</h2>
 
