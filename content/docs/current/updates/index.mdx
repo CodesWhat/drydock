@@ -5,7 +5,14 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** v1.8.1 is the latest stable release ([v1.8 notes](/docs/v1.8/updates)). It promotes v1.8.1-rc.1 unchanged and carries dependency security updates. v1.9.0-rc.14 is available for opt-in testing. [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+<Callout type="warn">**Current release status:** v1.8.1 is the latest stable release ([v1.8 notes](/docs/v1.8/updates)). It promotes v1.8.1-rc.1 unchanged and carries dependency security updates. v1.9.0-rc.15 is available for opt-in testing. [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+
+## v1.9.0-rc.15 Highlights - December 20, 2026
+
+<Callout type="warn">**Back up the complete store directory before upgrading.** This candidate uses store schema 21, introduced in rc.5. To downgrade to a build older than v1.9.0-rc.5, restore a backup from before the first migration to schema 21. A backup taken on RC14 already uses schema 21. See [storage migration](/docs/configuration/storage#upgrade-from-json).</Callout>
+
+- The runtime now uses Node.js 24.24.0 and requires BusyBox 1.37.0-r35 or later.
+- The v1.8 install examples now use the stable 1.8.1 image.
 
 ## v1.9.0-rc.14 Highlights - December 16, 2026
 

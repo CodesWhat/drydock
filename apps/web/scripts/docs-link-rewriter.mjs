@@ -54,6 +54,52 @@ const CHANGELOG_FILE_RE = /(^|[/\\])changelog[/\\]index\.mdx?$/;
 export function rewriteDocsFileForVersion(relativePath, content, versionSlug) {
   const withChangelogLinksFixed = CHANGELOG_FILE_RE.test(relativePath)
     ? rewriteChangelogLinksForVersion(content, versionSlug)
-    : content;
+    : versionSlug === "v1.8"
+      ? updateInstallExamples(relativePath.replaceAll("\\", "/"), content)
+      : content;
   return rewriteDocsLinksForVersion(withChangelogLinksFixed, versionSlug);
+}
+
+// The GA snapshot contains RC18 install commands. Correct the generated
+// pages only so the archived source still matches the signed v1.8.0 tag.
+const installTag = "1.8.1";
+
+function updateInstallExamples(path, content) {
+  if (path === "updates/index.mdx") {
+    return content.replace(
+      /^<Callout type="warn">\*\*Current release status:\*\* .*?<\/Callout>$/m,
+      `<Callout type="info">**v1.8.0 shipped December 7, 2026.** [v${installTag}](https://github.com/CodesWhat/drydock/releases/tag/v${installTag}) includes dependency security fixes. The candidate notes below describe earlier builds.</Callout>`,
+    );
+  }
+  let result = content.replaceAll(
+    "codeswhat/drydock:1.8.0-rc.18",
+    `codeswhat/drydock:${installTag}`,
+  );
+  if (path === "index.mdx" || path === "quickstart/index.mdx") {
+    result = result.replace(
+      /^<Callout type="warn">\*\*v1\.8\.0-rc\.18 .*?Stop Drydock/m,
+      `<Callout type="warn">**These examples pin v${installTag}.** Stop Drydock`,
+    );
+  }
+  if (path === "quickstart/index.mdx") {
+    const start = result.indexOf("| `1.8.0-rc.18` |");
+    const end = result.indexOf('<Callout type="warn">Authentication', start);
+    if (start >= 0 && end > start) {
+      result =
+        result.slice(0, start) +
+        [
+          `| \`${installTag}\` | Exact release used in these examples |`,
+          "| `1.8` | Rolling stable release on the 1.8 line |",
+          "| `1` | Rolling stable release on the 1.x line |",
+          "| `latest` | Most recent stable release |",
+          "| `1.8-rc` | Rolling 1.8 test candidate |",
+          "",
+          "Pin the exact version for reproducible deployments. Include it when reporting a regression.",
+          "",
+          "",
+        ].join("\n") +
+        result.slice(end);
+    }
+  }
+  return result;
 }
