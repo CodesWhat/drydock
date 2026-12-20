@@ -2,7 +2,6 @@ import { computed, onUnmounted, type Ref, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useConfirmDialog } from '../../composables/useConfirmDialog';
 import { useDependencyGraph } from '../../composables/useDependencyGraph';
-import { useOperationDisplayHold } from '../../composables/useOperationDisplayHold';
 import { useScanLifecycle } from '../../composables/useScanLifecycle';
 import { useServerFeatures } from '../../composables/useServerFeatures';
 import { useToast } from '../../composables/useToast';
@@ -1510,7 +1509,6 @@ function createContainerActionHandlers(args: {
 export function useContainerActions(input: UseContainerActionsInput) {
   const confirm = useConfirmDialog();
   const { t } = useI18n();
-  const { projectContainerDisplayState } = useOperationDisplayHold();
   const operationStore = useOperationStore();
   // Hold-aware: a container keeps reading as updating through the display hold.
   const resolveOperation: ResolveUpdateOperation = (container) =>
@@ -1686,10 +1684,8 @@ export function useContainerActions(input: UseContainerActionsInput) {
     return [...actionInProgress.value.keys()].some((actionKey) => actionKey !== targetKey);
   }
 
-  function getDisplayContainers() {
-    return input.containers.value.map(projectContainerDisplayState);
-  }
-
+  // Queue order needs identities and hold-aware operations. Projecting sort
+  // fields for the whole fleet here made rendering N idle rows quadratic.
   function isContainerUpdateInProgress(target: ContainerActionTarget) {
     const hasTrackedAction = hasTrackedContainerActionOfKind(
       actionInProgress.value,
@@ -1699,7 +1695,6 @@ export function useContainerActions(input: UseContainerActionsInput) {
     if (hasTrackedAction) {
       return true;
     }
-    const displayContainers = getDisplayContainers();
     if (typeof target !== 'string') {
       const liveOperation = resolveOperation(target);
       if (liveOperation?.status === 'in-progress') {
@@ -1710,7 +1705,7 @@ export function useContainerActions(input: UseContainerActionsInput) {
       }
       if (
         shouldRenderStandaloneQueuedUpdateAsUpdating({
-          containers: displayContainers,
+          containers: input.containers.value,
           hasExternalActiveHead: hasOtherLocalTrackedAction(target),
           operation: liveOperation,
           targetId: target.id,
@@ -1723,7 +1718,7 @@ export function useContainerActions(input: UseContainerActionsInput) {
     }
     return (
       hasPendingContainerAction(target, actionPending) ||
-      hasInProgressUpdateOperationByIdentityKey(target, displayContainers, resolveOperation)
+      hasInProgressUpdateOperationByIdentityKey(target, input.containers.value, resolveOperation)
     );
   }
 
@@ -1735,14 +1730,13 @@ export function useContainerActions(input: UseContainerActionsInput) {
     if (hasAnyTrackedAction) {
       return false;
     }
-    const displayContainers = getDisplayContainers();
     const liveOperation = resolveOperation(target);
     if (liveOperation?.status === 'in-progress') {
       return false;
     }
     if (
       shouldRenderStandaloneQueuedUpdateAsUpdating({
-        containers: displayContainers,
+        containers: input.containers.value,
         hasExternalActiveHead: hasOtherLocalTrackedAction(target),
         operation: liveOperation,
         targetId: target.id,

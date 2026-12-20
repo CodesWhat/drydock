@@ -105,13 +105,16 @@ const { adjacency, isExpanded, toggleExpanded } = useDependencyGraph();
 const { isSelected, toggle, selectAllVisible, clearVisible, selectAllState, pruneTo } =
   useContainerSelection();
 const { visibleColumns } = useColumnVisibility();
-const nowMs = useNow(
-  30_000,
-  () =>
+// useNow watches its switch synchronously. Batch the fleet scan so a burst
+// of patches only checks countdown eligibility once before the next render.
+const needsClock = ref(false);
+watchEffect(() => {
+  needsClock.value =
     visibleColumns.value.has('uptime') ||
     containerViewMode.value === 'cards' ||
-    displayContainers.value.some((c) => Boolean(getContainerListPolicyState(c).liftableAt)),
-);
+    displayContainers.value.some((c) => Boolean(getContainerListPolicyState(c).liftableAt));
+});
+const nowMs = useNow(30_000, needsClock);
 const { t, te, locale } = useI18n();
 const operationStore = useOperationStore();
 const { resolveHost } = useAgentHosts();

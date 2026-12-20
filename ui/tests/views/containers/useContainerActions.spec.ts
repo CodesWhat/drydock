@@ -1807,6 +1807,44 @@ describe('useContainerActions', () => {
     expect(composable.isContainerUpdateInProgress('web')).toBe(true);
   });
 
+  it('does not traverse the whole inventory per idle row when checking in-progress and queued', async () => {
+    const readCounts = { value: 0 };
+    const makeCountedRows = (count: number) =>
+      Array.from({ length: count }, (_, index) => {
+        const row = makeContainer({ id: `idle-${index}`, name: `idle-${index}` });
+        for (const key of ['id', 'name', 'identityKey', 'status'] as const) {
+          const value = row[key];
+          Object.defineProperty(row, key, {
+            configurable: true,
+            enumerable: true,
+            get() {
+              readCounts.value += 1;
+              return value;
+            },
+          });
+        }
+        return row;
+      });
+
+    async function readsPerRow(count: number) {
+      const rows = makeCountedRows(count);
+      const { composable } = await mountActionsHarness({ containers: rows });
+      readCounts.value = 0;
+      for (const row of rows) {
+        expect(composable.isContainerUpdateInProgress(row)).toBe(false);
+        expect(composable.isContainerUpdateQueued(row)).toBe(false);
+      }
+      return readCounts.value / count;
+    }
+
+    const small = await readsPerRow(20);
+    const large = await readsPerRow(80);
+
+    // Per-row work must not grow with inventory size. A per-row projection or
+    // scan of every container would make the large run ~4x the small run.
+    expect(large).toBeLessThanOrEqual(small * 1.5);
+  });
+
   it('keeps update rows pending across a stale first refresh until the container is running again', async () => {
     vi.useFakeTimers();
     const web = makeContainer({ id: 'container-1', name: 'web', status: 'running' });

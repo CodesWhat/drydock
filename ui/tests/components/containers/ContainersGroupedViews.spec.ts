@@ -2108,6 +2108,22 @@ describe('ContainersGroupedViews', () => {
     expect(wrapper.find('[aria-label="Maturity-blocked updates"]').exists()).toBe(true);
   });
 
+  it('checks countdown eligibility once for a burst of inventory changes', async () => {
+    const policy = vi.fn(() => ({ liftableAt: undefined }));
+    const { context, refs } = makeContext({ getContainerListPolicyState: policy });
+    mocked.context = context;
+    mountSubject();
+    await nextTick();
+    policy.mockClear();
+
+    for (let index = 0; index < 20; index++) {
+      refs.displayContainers.value.push(makeContainer({ id: String(index) }));
+    }
+    expect(policy).not.toHaveBeenCalled();
+    await nextTick();
+    expect(policy).toHaveBeenCalledTimes(20);
+  });
+
   it('shows a live countdown label next to the maturity icon in list and card views', async () => {
     const maturing = makeContainer({ id: 'c-zeta', name: 'zeta', newTag: null, updateKind: null });
     const { context, refs } = makeContext();
