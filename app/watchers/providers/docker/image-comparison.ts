@@ -22,6 +22,7 @@ import { computeUpdateCandidates } from '../../../tag/update-candidates.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { LruCache } from '../../../util/lru-cache.js';
 import { getImageForRegistryLookup } from './docker-helpers.js';
+import { ddTagSuggest } from './label.js';
 import {
   buildReleaseProofCacheKey,
   getCachedReleaseProofDigest,
@@ -507,6 +508,10 @@ const suggestionCaches = new WeakMap<
 >();
 const suggestionTtlMs = 24 * 60 * 60 * 1000;
 
+function isTagSuggestionDisabled(container: Container): boolean {
+  return container.labels?.[ddTagSuggest]?.trim().toLowerCase() === 'false';
+}
+
 async function loadComparisonTags(
   container: Container,
   provider: ContainerTagLookupProvider,
@@ -516,6 +521,7 @@ async function loadComparisonTags(
 ) {
   const image = getImageForRegistryQuery(container.image, provider);
   const tag = container.image.tag;
+  const suggestionDisabled = isTagSuggestionDisabled(container);
   if (
     !options.usePollCycleCache ||
     policy.collectMaturity ||
@@ -523,11 +529,14 @@ async function loadComparisonTags(
     (tag.semver && (policy.pinInfoEnabled || !isPinGateGoverned(container)))
   ) {
     const tags = await provider.getTags(image, options);
-    return { tags, suggestion: suggestTag(container, tags, logger) };
+    return { tags, suggestion: suggestionDisabled ? null : suggestTag(container, tags, logger) };
   }
 
   // Only the badge needs a list on a digest-only latest watch. Never reuse it for update decisions.
-  if (tag.value.trim().toLowerCase() !== 'latest' && tag.value.trim() !== '') {
+  if (
+    suggestionDisabled ||
+    (tag.value.trim().toLowerCase() !== 'latest' && tag.value.trim() !== '')
+  ) {
     return { tags: undefined, suggestion: null };
   }
   let cache = suggestionCaches.get(provider);

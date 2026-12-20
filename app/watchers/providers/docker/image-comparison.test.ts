@@ -226,6 +226,53 @@ describe('image-comparison', () => {
       expect(getTags).toHaveBeenCalledTimes(2);
     });
 
+    test.each(['false', ' FALSE '])(
+      'dd.tag.suggest=%j ignores a warm suggestion cache but still checks the digest',
+      async (value) => {
+        const { scan, current, getTags, getImageManifestDigest } = setup();
+        mockSuggestTag.mockReturnValue('1.2.3');
+        expect((await scan()).suggestedTag).toBe('1.2.3');
+        expect(getTags).toHaveBeenCalledTimes(1);
+        Object.assign(current, { labels: { 'dd.tag.suggest': value } });
+        getImageManifestDigest.mockClear();
+        const result = await scan();
+        expect(result).not.toHaveProperty('suggestedTag');
+        expect(result.digest).toBe('sha256:def456');
+        expect(getImageManifestDigest).toHaveBeenCalled();
+        expect(getTags).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    test('dd.tag.suggest=false skips the list on a cold cache', async () => {
+      const { scan, current, getTags } = setup();
+      Object.assign(current, { labels: { 'dd.tag.suggest': 'false' } });
+      mockSuggestTag.mockReturnValue('1.2.3');
+      expect(await scan()).not.toHaveProperty('suggestedTag');
+      expect(getTags).not.toHaveBeenCalled();
+    });
+
+    test('dd.tag.suggest=true keeps the default suggestion behavior', async () => {
+      const { scan, current, getTags } = setup();
+      Object.assign(current, { labels: { 'dd.tag.suggest': 'true' } });
+      mockSuggestTag.mockReturnValue('1.2.3');
+      expect((await scan()).suggestedTag).toBe('1.2.3');
+      expect(getTags).toHaveBeenCalledTimes(1);
+    });
+
+    test('dd.tag.suggest=false still lists tags when rules need them, without a suggestion', async () => {
+      const { scan, current, getTags } = setup();
+      Object.assign(current, { labels: { 'dd.tag.suggest': 'false' }, includeTags: '^1' });
+      mockSuggestTag.mockReturnValue('1.2.3');
+      const result = await scan();
+      expect(getTags).toHaveBeenCalledTimes(1);
+      expect(result).not.toHaveProperty('suggestedTag');
+      Object.assign(current, { includeTags: undefined });
+      await scan({ collectReleaseMaturity: true });
+      expect(getTags).toHaveBeenCalledTimes(2);
+      expect(await scan({ useRegistryPollCache: false })).not.toHaveProperty('suggestedTag');
+      expect(getTags).toHaveBeenCalledTimes(3);
+    });
+
     test('skips the list for strict pins without insight, but keeps it for loose tags and filters', async () => {
       const { scan, current, getTags } = setup('1.2.3', true);
       await scan({ pinInfoEnabled: false });

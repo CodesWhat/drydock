@@ -42,6 +42,12 @@ export const ddTagCeiling = 'dd.tag.ceiling';
  */
 export const ddTagStops = 'dd.tag.stops';
 
+/**
+ * Opt out of the suggested-tag badge on a latest watch (false disables it).
+ * Any other value keeps the default. Never affects update decisions.
+ */
+export const ddTagSuggest = 'dd.tag.suggest';
+
 export const ddUpdatePolicyMaturityMode = 'dd.updatePolicy.maturityMode';
 export const ddUpdatePolicyMaturityMinAgeDays = 'dd.updatePolicy.maturityMinAgeDays';
 export const ddUpdatePolicyMaturitySkipReleases = 'dd.updatePolicy.maturitySkipReleases';

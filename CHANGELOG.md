@@ -21,11 +21,14 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Large inventories no longer rebuild every container's display state for each row. Live update bursts check countdowns once per render.
+- Docker, Docker Compose and Portainer can apply updates that were pending at startup, even if an earlier version marked them as notified ([#1987](https://github.com/CodesWhat/drydock/issues/1987)).
+
 - Grype and Trivy scans of large images no longer die with `failed to create new OS thread` on hosts with many cores. The scanner worker's process limit was a fixed 64, which Go scanners can exceed on a 16-core host. The default is now 256, and `DD_SECURITY_WORKER_PIDS_LIMIT` (32 to 32768) sets it. When a worker does hit the limit, the error now says so and names the setting, and notes that a `ulimit` on the drydock container doesn't apply to the worker. ([#1974](https://github.com/CodesWhat/drydock/issues/1974))
 - Refreshed the selfh.st and Homarr icon pins so `sh:mailrise` and `hl:sqlite` work in the dashboard and Home Assistant ([#1982](https://github.com/CodesWhat/drydock/issues/1982)).
 - Corrected the watcher docs to include the required host in `dd.source.repo` examples ([#1981](https://github.com/CodesWhat/drydock/issues/1981)).
 
-- Digest-only polls reuse `latest` tag suggestions for up to 24 hours. A failed suggestion no longer blocks digest checks. Strict pins with `dd.tag.pin.info=false` skip unnecessary tag lists, and anonymous GHCR and LSCR checks skip the GitHub Packages date lookup. Temporary scanner workers no longer trigger full Docker watcher refreshes ([#1977](https://github.com/CodesWhat/drydock/issues/1977)).
+- Digest-only polls reuse `latest` tag suggestions for up to 24 hours. Set `dd.tag.suggest=false` per container to skip the optional lookup. A failed suggestion no longer blocks digest checks. Strict pins with `dd.tag.pin.info=false` skip unnecessary tag lists, and anonymous GHCR and LSCR checks skip the GitHub Packages date lookup. Temporary scanner workers no longer trigger full Docker watcher refreshes ([#1977](https://github.com/CodesWhat/drydock/issues/1977)).
 
 - Icon sanitization now also rejects `url()` references hidden by encoded whitespace or character references. A remote reference split by a newline, a tab or another control character, or one whose `url(` only appears after decoding, is dropped from the icon instead of being kept.
 
