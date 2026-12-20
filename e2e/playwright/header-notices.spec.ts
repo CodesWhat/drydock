@@ -49,3 +49,14 @@ test('migration notices leave both header menus usable on a phone', async ({ pag
   await dismissAnnouncementBanners(page);
   await expect(page.locator('[data-testid$="-deprecation-banner"]')).toHaveCount(0);
 });
+
+test('notification switches fit their column with a detail panel open', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 850 });
+  await page.goto('/notifications');
+  const row = page.locator('main table tbody tr').first();
+  const toggle = row.getByRole('switch');
+  await expect(toggle).toBeInViewport({ ratio: 1 });
+  await row.locator('td').nth(1).click();
+  await expect(page.locator('main aside[role=dialog]')).toBeVisible();
+  await expect(toggle).toBeInViewport({ ratio: 1 });
+});

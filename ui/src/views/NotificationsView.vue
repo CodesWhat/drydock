@@ -238,6 +238,7 @@ const tableColumns = computed(() => [
     key: 'enabled',
     label: t('notificationsView.columns.on'),
     sortable: false,
+    px: 'px-1',
     size: 56,
     minSize: 48,
     maxSize: 72,
