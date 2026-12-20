@@ -220,6 +220,17 @@ test.describe('Containers', () => {
     await expect
       .poll(async () => await checkboxes.count(), { timeout: 15_000 })
       .toBeGreaterThanOrEqual(2);
+    const header = page.locator('[data-test="container-select-all"]');
+    await expect(header).toBeVisible();
+    const headerBox = await header.boundingBox();
+    const rowBox = await checkboxes.first().boundingBox();
+    const iconBox = await page
+      .locator('[data-test="container-select"] + div')
+      .first()
+      .boundingBox();
+    if (!headerBox || !rowBox || !iconBox) throw new Error('Missing inventory selection geometry');
+    expect(rowBox.x).toBeCloseTo(headerBox.x, 0);
+    expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(iconBox.x);
     await checkboxes.nth(0).check();
     await checkboxes.nth(1).check();
 
