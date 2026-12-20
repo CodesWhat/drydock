@@ -16,15 +16,24 @@ describe('Dockerfile release defaults', () => {
     const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
 
     expect(dockerfile).toContain(
-      'FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS base',
+      'FROM node:24-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS base',
     );
+  });
+
+  test('requires the BusyBox package minimums in the runtime base', () => {
+    const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
+    const base = dockerfile.split(/^FROM /mu)[1];
+    const upgrade = base.split('\n').find((line) => line.includes('apk add --no-cache --upgrade'));
+    for (const name of ['busybox', 'busybox-binsh', 'ssl_client']) {
+      expect(upgrade).toContain(`'${name}>=1.37.0-r35'`);
+    }
   });
 
   test('ui-build stage runs on the build platform with the same pinned index digest as base', () => {
     // The UI output is static assets, so arm64 images must not compile it under
     // QEMU (v1.9.0-rc.1 release-cut timed out with vite hung at rendering chunks).
     const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
-    const baseDigest = /^FROM (node:24-alpine@sha256:[0-9a-f]{64}) AS base$/mu.exec(
+    const baseDigest = /^FROM (node:24-alpine3\.24@sha256:[0-9a-f]{64}) AS base$/mu.exec(
       dockerfile,
     )?.[1];
     const uiFrom = /^FROM --platform=\$BUILDPLATFORM (\S+) AS ui-build$/mu.exec(dockerfile);
