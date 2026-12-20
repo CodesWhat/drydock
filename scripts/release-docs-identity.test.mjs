@@ -288,7 +288,9 @@ test('v1.8.2 is stable and v1.8.1 stays in the release history', () => {
   assert.ok(updates.includes('## v1.8.1 Highlights - December 14, 2026'));
   assert.ok(updates.includes('GHSA-37g9-w4hg-h9qr'));
   assert.ok(quickstart.includes('| `1.8.1` | Immutable exact GA release'));
-  assert.ok(readme.includes('**Stable release: [v1.8.2]'));
+  assert.ok(readme.includes('**Stable once published: [v1.8.2]'));
+  assert.ok(readme.includes('Until then, v1.8.1 remains stable and v1.7.1 remains supported.'));
+  assert.ok(!readme.includes('The v1.7 line is out of support.'));
   assert.ok(changelog.includes('## [1.8.1] - 2026-12-14'));
   assert.ok(
     changelog.includes('[1.8.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0...v1.8.1'),
@@ -733,7 +735,20 @@ test('security policy distinguishes stable and prerelease support', () => {
   assert.ok(
     security.includes('Until v1.8.2 ships, v1.8.1 remains stable and v1.7.1 remains supported.'),
   );
-  assert.ok(read('content/docs/current/quickstart/index.mdx').includes('Before using these tags'));
+  const quickstart = read('content/docs/current/quickstart/index.mdx');
+  const example = quickstart.indexOf('codeswhat/drydock:1.8.2');
+  assert.ok(example > 0);
+  const notice = quickstart.slice(0, example);
+  assert.ok(
+    notice.includes(
+      '**Before using these tags**, verify that [v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2) has been published and that your registry serves the matching image.',
+    ),
+  );
+  assert.ok(
+    notice.includes(
+      'Until then, use the [latest published stable release](https://github.com/CodesWhat/drydock/releases/latest).',
+    ),
+  );
   assert.match(security, /Latest stable release/u);
   assert.doesNotMatch(security, /release candidate \(v1\.8\.1-rc\.1/u);
   assert.match(security, /Older release candidates are not patched/u);
