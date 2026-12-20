@@ -208,18 +208,57 @@ function applyDashboardContainerPatch(
   state.containerSummary.value = buildContainerSummaryFromContainers(state.containers.value);
 }
 
-// The approval SSE payload already carries the post-write pending count (see
-// app/approvals/events.ts), so this is a direct set rather than a refetch.
-function applyApprovalEventPayload(approvalPendingCount: Ref<number>, event: Event): void {
-  const payload = (event as CustomEvent)?.detail;
-  if (!payload || typeof payload !== 'object') {
-    return;
+function useDashboardApprovals() {
+  const approvalPendingCount = ref(0);
+  const oldestApprovals = ref<ApprovalRecord[]>([]);
+  const revision = ref(0);
+  let request = 0;
+
+  function setPending(count: number) {
+    approvalPendingCount.value = count;
+    revision.value++;
   }
-  const pendingCount = (payload as Record<string, unknown>).pendingCount;
-  if (typeof pendingCount !== 'number') {
-    return;
+
+  async function refreshApprovals() {
+    const id = ++request;
+    try {
+      const summary = await getApprovalSummary();
+      if (id === request) setPending(summary.pending);
+    } catch {
+      // Keep the last known count during a reconnect.
+    }
   }
-  approvalPendingCount.value = pendingCount;
+
+  function approvalListener(event: Event) {
+    const count = (event as CustomEvent).detail?.pendingCount;
+    if (!Number.isSafeInteger(count) || count < 0) return;
+    request++;
+    setPending(count);
+  }
+
+  // An existing request can be replaced without changing the total.
+  watch(revision, async (_, __, onCleanup) => {
+    const pending = approvalPendingCount.value;
+    oldestApprovals.value = [];
+    if (pending <= 0) return;
+    let stale = false;
+    onCleanup(() => {
+      stale = true;
+    });
+    try {
+      // The queue is newest first. Only fetch the last three rows.
+      const page = await listApprovals({
+        status: 'pending',
+        offset: Math.max(0, pending - 3),
+        limit: 3,
+      });
+      if (!stale && page.total === pending) oldestApprovals.value = page.data.slice().reverse();
+    } catch {
+      // Keep the count available when the queue cannot be read.
+    }
+  });
+
+  return { approvalPendingCount, oldestApprovals, refreshApprovals, approvalListener };
 }
 
 function applyFetchedDashboardData(state: DashboardStateRefs, response: DashboardDataResponse) {
@@ -336,27 +375,8 @@ export function useDashboardData() {
   const recentStatusByContainer = ref<Record<string, RecentAuditStatus>>({});
   const recentStatusByIdentity = ref<Record<string, RecentAuditStatus>>({});
   const maintenanceCountdownNow = ref(Date.now());
-  const approvalPendingCount = ref(0);
-  const oldestApprovals = ref<ApprovalRecord[]>([]);
-  watch(approvalPendingCount, async (pending, _, onCleanup) => {
-    oldestApprovals.value = [];
-    if (pending <= 0) return;
-    let stale = false;
-    onCleanup(() => {
-      stale = true;
-    });
-    try {
-      // The queue is newest first. Only fetch the last three rows.
-      const page = await listApprovals({
-        status: 'pending',
-        offset: Math.max(0, pending - 3),
-        limit: 3,
-      });
-      if (!stale && page.total === pending) oldestApprovals.value = page.data.slice().reverse();
-    } catch {
-      // Keep the count available when the queue cannot be read.
-    }
-  });
+  const { approvalPendingCount, oldestApprovals, refreshApprovals, approvalListener } =
+    useDashboardApprovals();
 
   const state: DashboardStateRefs = {
     loading,
@@ -388,9 +408,11 @@ export function useDashboardData() {
   const realtimeRefreshScheduler = createRealtimeRefreshScheduler({
     debounceMs: DASHBOARD_REALTIME_REFRESH_DEBOUNCE_MS,
     refreshFullLive: () => {
+      void refreshApprovals();
       void fetchDashboardData({ background: true, skipStaticIfFresh: true });
     },
     refreshFull: () => {
+      void refreshApprovals();
       void fetchDashboardData({ background: true });
     },
     setTimeoutFn: window.setTimeout.bind(window),
@@ -426,15 +448,6 @@ export function useDashboardData() {
       statsSummaryController?.resume();
     }
   }) as EventListener;
-  const approvalCreatedListener = ((event: Event) => {
-    applyApprovalEventPayload(approvalPendingCount, event);
-  }) as EventListener;
-  const approvalDecidedListener = ((event: Event) => {
-    applyApprovalEventPayload(approvalPendingCount, event);
-  }) as EventListener;
-  const approvalResolvedListener = ((event: Event) => {
-    applyApprovalEventPayload(approvalPendingCount, event);
-  }) as EventListener;
   let stopMaintenanceWindowWatch: ReturnType<typeof watch> | undefined;
 
   onMounted(async () => {
@@ -443,9 +456,9 @@ export function useDashboardData() {
     globalThis.addEventListener('dd:sse-container-removed', containerRemovedListener);
     globalThis.addEventListener('dd:sse-connected', reconnectRefreshListener);
     globalThis.addEventListener('dd:sse-resync-required', resyncRefreshListener);
-    globalThis.addEventListener('dd:sse-approval-created', approvalCreatedListener);
-    globalThis.addEventListener('dd:sse-approval-decided', approvalDecidedListener);
-    globalThis.addEventListener('dd:sse-approval-resolved', approvalResolvedListener);
+    globalThis.addEventListener('dd:sse-approval-created', approvalListener);
+    globalThis.addEventListener('dd:sse-approval-decided', approvalListener);
+    globalThis.addEventListener('dd:sse-approval-resolved', approvalListener);
     document.addEventListener('visibilitychange', visibilityChangeListener);
     stopMaintenanceWindowWatch = watch(hasMaintenanceWindows, maintenanceCountdownController.sync, {
       immediate: true,
@@ -472,15 +485,7 @@ export function useDashboardData() {
       onError: () => undefined,
     });
 
-    // Initial fetch populates the stat tile immediately; the SSE listeners
-    // above keep it live afterward. Tolerate a failure here the same way as
-    // the sidebar badge does — the tile just stays at its last known value.
-    getApprovalSummary()
-      .then((s) => {
-        approvalPendingCount.value = s.pending;
-      })
-      .catch(() => undefined);
-
+    void refreshApprovals();
     await fetchDashboardData();
   });
 
@@ -490,9 +495,9 @@ export function useDashboardData() {
     globalThis.removeEventListener('dd:sse-container-removed', containerRemovedListener);
     globalThis.removeEventListener('dd:sse-connected', reconnectRefreshListener);
     globalThis.removeEventListener('dd:sse-resync-required', resyncRefreshListener);
-    globalThis.removeEventListener('dd:sse-approval-created', approvalCreatedListener);
-    globalThis.removeEventListener('dd:sse-approval-decided', approvalDecidedListener);
-    globalThis.removeEventListener('dd:sse-approval-resolved', approvalResolvedListener);
+    globalThis.removeEventListener('dd:sse-approval-created', approvalListener);
+    globalThis.removeEventListener('dd:sse-approval-decided', approvalListener);
+    globalThis.removeEventListener('dd:sse-approval-resolved', approvalListener);
     document.removeEventListener('visibilitychange', visibilityChangeListener);
     statsSummaryController?.disconnect();
     stopMaintenanceWindowWatch?.();

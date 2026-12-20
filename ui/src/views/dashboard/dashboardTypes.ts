@@ -254,5 +254,6 @@ export interface UpdateBreakdownBucket {
   color: string;
   colorMuted: string;
   icon: string;
+  names?: string[];
   count: number;
 }

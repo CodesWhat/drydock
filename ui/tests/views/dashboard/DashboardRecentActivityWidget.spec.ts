@@ -48,6 +48,9 @@ describe('DashboardRecentActivityWidget', () => {
 
     const rows = wrapper.findAll('[data-activity-row]');
     expect(rows).toHaveLength(2);
+    expect(rows[0]!.element.tagName).toBe('BUTTON');
+    expect(rows[0]!.text()).toContain('Success');
+    expect(rows[1]!.text()).toContain('Error');
     expect(rows[0]!.text()).toContain('nginx');
     expect(rows[0]!.text()).toContain('docker.local');
     expect(rows[0]!.text().toLowerCase()).toContain('update');
@@ -74,6 +77,8 @@ describe('DashboardRecentActivityWidget', () => {
     await wrapper.setProps({ loading: false, error: 'boom' });
     expect(wrapper.text()).toContain('Failed to load recent activity');
 
+    await wrapper.get('[role="alert"] button').trigger('click');
+    expect(wrapper.emitted('retry')).toHaveLength(1);
     await wrapper.setProps({ error: null });
     expect(wrapper.text()).toContain('No recent activity');
   });

@@ -6,6 +6,7 @@ import {
   type AuditEntry,
   statusBg,
   statusColor,
+  statusLabel,
   timeAgo,
 } from '../../../utils/audit-helpers';
 
@@ -21,6 +22,7 @@ defineProps<Props>();
 const { t, te, locale } = useI18n();
 
 const emit = defineEmits<{
+  retry: [];
   viewAll: [];
   openEntry: [entry: AuditEntry];
 }>();
@@ -46,30 +48,37 @@ function actor(entry: AuditEntry): string {
 
     <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain dd-scroll-stable p-4 space-y-2">
       <div v-if="loading" class="text-2xs-plus dd-text-muted">{{ t('dashboardView.recentActivity.loading') }}</div>
-      <div v-else-if="error && entries.length === 0" class="text-2xs-plus dd-text-danger">{{ t('dashboardView.recentActivity.loadFailed') }}</div>
+      <div v-else-if="error && entries.length === 0" role="alert" class="text-2xs-plus dd-text-danger">
+        {{ t('dashboardView.recentActivity.loadFailed') }}
+        <AppButton size="sm" variant="plain" @click="emit('retry')">{{ t('common.retry') }}</AppButton>
+      </div>
       <div v-else-if="entries.length === 0" class="text-2xs-plus dd-text-muted">{{ t('dashboardView.recentActivity.empty') }}</div>
       <template v-else>
-        <div
+        <AppButton
+          size="sm" variant="plain" weight="none"
           v-for="entry in entries"
           :key="entry.id"
           data-activity-row
-          class="flex items-center gap-3 p-2.5 dd-rounded cursor-pointer transition-colors hover:dd-bg-elevated"
+          class="w-full text-start flex items-center gap-2 dd-rounded cursor-pointer transition-colors hover:dd-bg-elevated"
           :style="{ backgroundColor: 'var(--dd-bg-inset)' }"
           @click="emit('openEntry', entry)">
-          <div
+          <span
             class="w-7 h-7 shrink-0 dd-rounded flex items-center justify-center"
             :style="{ backgroundColor: statusBg(entry.status), color: statusColor(entry.status) }">
             <AppIcon :name="actionIcon(entry.action)" :size="14" />
-          </div>
-          <div class="flex-1 min-w-0">
-            <div class="text-xs font-semibold truncate dd-text">
+          </span>
+          <span class="flex-1 min-w-0">
+            <span class="block text-xs font-semibold truncate dd-text">
               {{ actionLabel(entry.action, { t, te }) }}
               <span class="font-normal dd-text-muted">{{ entry.containerName }}</span>
-            </div>
-            <div class="text-2xs dd-text-muted truncate">{{ actor(entry) }}</div>
-          </div>
-          <span class="shrink-0 text-2xs dd-text-muted" :title="entry.timestamp">{{ timeAgo(entry.timestamp, locale, t) }}</span>
-        </div>
+            </span>
+            <span class="block text-2xs dd-text-muted truncate">{{ actor(entry) }}</span>
+          </span>
+          <span class="max-w-[40%] text-end text-2xs [overflow-wrap:anywhere]">
+            <span class="block font-medium" :style="{ color: statusColor(entry.status) }">{{ statusLabel(entry.status, { t, te }) }}</span>
+            <span class="dd-text-muted" :title="entry.timestamp">{{ timeAgo(entry.timestamp, locale, t) }}</span>
+          </span>
+        </AppButton>
       </template>
     </div>
   </div>

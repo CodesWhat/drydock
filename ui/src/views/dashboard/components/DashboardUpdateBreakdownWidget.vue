@@ -27,7 +27,8 @@ function handleViewAll() {
 }
 
 const rootEl = ref<HTMLElement | null>(null);
-const containerHeight = ref(999);
+const containerHeight = ref(0);
+const containerWidth = ref(0);
 
 // full: header + big icon grid
 // medium: header + compact inline row
@@ -42,6 +43,7 @@ onMounted(() => {
     for (const entry of entries) {
       const h = entry.contentRect.height;
       containerHeight.value = h;
+      containerWidth.value = entry.contentRect.width;
       // full = header + icon grid (needs ~250px for header + cards)
       // medium = icon grid only, no header (fits any reasonable size)
       // compact = tiny inline row (truly tiny widgets only)
@@ -84,24 +86,27 @@ onBeforeUnmount(() => {
         :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
         {{ t('dashboardView.updateBreakdown.noUpdates') }}
       </div>
-      <div v-else class="grid grid-cols-4 gap-3 w-full">
+      <div v-else class="grid grid-cols-4 gap-2 w-full max-h-full overflow-y-auto">
         <div
           v-for="kind in updateBreakdownBuckets"
           :key="kind.label"
           :title="bucketHint(kind.kind)"
-          class="text-center p-2.5 dd-rounded"
+          class="min-w-0 text-center p-1.5 dd-rounded [overflow-wrap:anywhere]"
           :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
-          <div class="w-8 h-8 mx-auto dd-rounded flex items-center justify-center mb-1.5"
+          <div v-if="containerHeight >= 140" class="w-8 h-8 mx-auto dd-rounded flex items-center justify-center mb-1.5"
             :style="{ backgroundColor: kind.colorMuted, color: kind.color }">
             <AppIcon :name="kind.icon" :size="18" />
           </div>
           <div class="text-lg font-bold dd-text">{{ kind.count }}</div>
           <div class="text-3xs font-medium uppercase tracking-wider mt-0.5 dd-text-muted">{{ kind.label }}</div>
-          <div class="mt-1.5 h-1 dd-rounded-sm overflow-hidden" style="background: var(--dd-bg-elevated);">
+          <div v-if="containerWidth >= 400" data-kind-bar class="mt-1.5 h-1 dd-rounded-sm overflow-hidden" style="background: var(--dd-bg-elevated);">
             <div
               class="h-full dd-rounded-sm"
-              :style="{ width: Math.max(kind.count / Math.max(totalUpdates, 1) * 100, 4) + '%', backgroundColor: kind.color }" />
+              :style="{ width: kind.count / totalUpdates * 100 + '%', backgroundColor: kind.color }" />
           </div>
+          <ul v-if="containerHeight >= 320 && kind.names?.length" class="mt-2 text-xs dd-text-secondary">
+            <li v-for="(name, index) in kind.names" :key="index" :title="name" class="truncate">{{ name }}</li>
+          </ul>
         </div>
       </div>
     </div>

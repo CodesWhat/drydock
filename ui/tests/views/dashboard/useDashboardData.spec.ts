@@ -436,6 +436,64 @@ describe('useDashboardData', () => {
     expect(state.oldestApprovals.value.map((row) => row.id)).toEqual(['old', 'new']);
   });
 
+  it('refreshes the last page after reconnect even when the count stays the same', async () => {
+    vi.useFakeTimers();
+    mocks.getApprovalSummary.mockResolvedValue({ pending: 6 });
+    mocks.listApprovals.mockResolvedValueOnce({ total: 6, data: [{ id: 'prior' }] });
+    const { state } = await mountDashboardData();
+    expect(state.oldestApprovals.value[0]?.id).toBe('prior');
+    mocks.listApprovals.mockResolvedValueOnce({ total: 6, data: [{ id: 'next' }] });
+    globalThis.dispatchEvent(new CustomEvent('dd:sse-connected'));
+    vi.advanceTimersByTime(1_000);
+    await flushPromises();
+    expect(mocks.listApprovals).toHaveBeenLastCalledWith({
+      status: 'pending',
+      offset: 3,
+      limit: 3,
+    });
+    expect(state.oldestApprovals.value[0]?.id).toBe('next');
+  });
+
+  it('ignores late summary and queue responses after newer approval events', async () => {
+    let resolveCount!: (summary: object) => void;
+    let resolveRows!: (page: object) => void;
+    mocks.getApprovalSummary.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCount = resolve;
+      }),
+    );
+    mocks.listApprovals.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRows = resolve;
+      }),
+    );
+    const { state } = await mountDashboardData();
+    const send = (pendingCount: number) =>
+      globalThis.dispatchEvent(
+        new CustomEvent('dd:sse-approval-created', { detail: { pendingCount } }),
+      );
+    send(3);
+    await flushPromises();
+    resolveCount({ pending: 9 });
+    await flushPromises();
+    expect(state.approvalPendingCount.value).toBe(3);
+    send(0);
+    await flushPromises();
+    resolveRows({ total: 3, data: [{ id: 'obsolete' }] });
+    await flushPromises();
+    expect(state.oldestApprovals.value).toEqual([]);
+    send(-1);
+    expect(state.approvalPendingCount.value).toBe(0);
+  });
+
+  it('keeps the count but hides rows from a different queue snapshot', async () => {
+    mocks.getApprovalSummary.mockResolvedValue({ pending: 4 });
+    mocks.listApprovals.mockResolvedValueOnce({ total: 5, data: [{ id: 'stale' }] });
+    const { state } = await mountDashboardData();
+    expect(state.approvalPendingCount.value).toBe(4);
+    expect(state.oldestApprovals.value).toEqual([]);
+  });
+
   it('leaves the approval pending count at its default when the initial fetch fails', async () => {
     mocks.getApprovalSummary.mockRejectedValue(new Error('boom'));
 

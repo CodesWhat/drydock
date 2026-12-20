@@ -1077,29 +1077,17 @@ function useServersComputed(input: UseDashboardComputedInput) {
   });
 }
 
-function buildUpdateKindCounts(containers: Container[]): Record<UpdateKind, number> {
-  const counts: Record<UpdateKind, number> = {
-    major: 0,
-    minor: 0,
-    patch: 0,
-    digest: 0,
-  };
-
-  for (const container of containers) {
-    if (container.updateKind) {
-      counts[container.updateKind] += 1;
-    }
-  }
-
-  return counts;
-}
-
 function useUpdateBreakdownComputed(updateContainers: ComputedRef<Container[]>) {
   const updateBreakdownBuckets = computed<UpdateBreakdownBucket[]>(() => {
-    const counts = buildUpdateKindCounts(updateContainers.value);
+    const names: Record<UpdateKind, string[]> = { major: [], minor: [], patch: [], digest: [] };
+    for (const container of updateContainers.value) {
+      const kind = container.updateKind;
+      if (kind && Object.hasOwn(names, kind)) names[kind].push(container.name);
+    }
     return getUpdateBreakdownBucketDefs().map((bucket) => ({
       ...bucket,
-      count: counts[bucket.kind],
+      count: names[bucket.kind].length,
+      names: names[bucket.kind],
     }));
   });
 

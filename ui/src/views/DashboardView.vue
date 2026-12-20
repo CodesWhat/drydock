@@ -206,6 +206,7 @@ const {
   entries: recentActivityEntries,
   error: recentActivityError,
   loading: recentActivityLoading,
+  refresh: refreshRecentActivity,
 } = useDashboardRecentActivity({ enabled: computed(() => isWidgetVisible('recent-activity')) });
 
 const {
@@ -993,6 +994,7 @@ function confirmDashboardUpdateAll() {
               :entries="recentActivityEntries"
               :error="recentActivityError"
               :loading="recentActivityLoading"
+              @retry="refreshRecentActivity()"
               :edit-mode="editMode"
               @open-entry="navigateTo({ path: ROUTES.AUDIT, query: { container: $event.containerName } })"
               @view-all="navigateTo(ROUTES.AUDIT)" />

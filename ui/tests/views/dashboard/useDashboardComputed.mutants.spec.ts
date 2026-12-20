@@ -106,6 +106,7 @@ describe('useDashboardComputed update breakdown figures', () => {
     expect(state.updateBreakdownBuckets.value).toEqual([
       {
         kind: 'major',
+        names: ['a'],
         label: 'Major',
         color: 'var(--dd-danger)',
         colorMuted: 'var(--dd-danger-muted)',
@@ -114,6 +115,7 @@ describe('useDashboardComputed update breakdown figures', () => {
       },
       {
         kind: 'minor',
+        names: ['b', 'c'],
         label: 'Minor',
         color: 'var(--dd-warning)',
         colorMuted: 'var(--dd-warning-muted)',
@@ -122,6 +124,7 @@ describe('useDashboardComputed update breakdown figures', () => {
       },
       {
         kind: 'patch',
+        names: ['d', 'e', 'f'],
         label: 'Patch',
         color: 'var(--dd-primary)',
         colorMuted: 'var(--dd-primary-muted)',
@@ -130,6 +133,7 @@ describe('useDashboardComputed update breakdown figures', () => {
       },
       {
         kind: 'digest',
+        names: ['g'],
         label: 'Image update',
         color: 'var(--dd-neutral)',
         colorMuted: 'var(--dd-neutral-muted)',
