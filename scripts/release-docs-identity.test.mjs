@@ -241,7 +241,9 @@ test('GA pins the promoted build and keeps frozen 1.6 tags on their own line', (
   const quickstart = read('content/docs/current/quickstart/index.mdx');
   const changelog = read('CHANGELOG.md');
   assert.ok(
-    quickstart.includes('Immutable exact GA release, promoted unchanged from `1.9.0-rc.15`'),
+    quickstart
+      .split('\n')
+      .includes('| `1.9.0` | Immutable exact GA release, promoted unchanged from `1.9.0-rc.15` |'),
   );
   for (const tag of ['1.6', '1.6.1']) {
     const row = quickstart.split('\n').find((line) => line.startsWith(`| \`${tag}\` |`));
