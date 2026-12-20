@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { storeToRefs } from 'pinia';
 import AppIcon from '@/components/AppIcon.vue';
 import AppIconButton from '@/components/AppIconButton.vue';
+import { useHeaderPopover } from '@/composables/useHeaderPopover';
 import { ROUTES } from '../router/routes';
 import { useNotificationStore } from '../stores/notifications';
 import type { AuditEntry } from '../utils/audit-helpers';
@@ -15,29 +16,16 @@ const router = useRouter();
 const notificationStore = useNotificationStore();
 const { lastSeen, loading, unreadCount, visibleEntries } = storeToRefs(notificationStore);
 
-const showBell = ref(false);
-const bellPanelStyle = ref<Record<string, string>>({});
-
-function closePanel() {
-  if (!showBell.value) return;
-  showBell.value = false;
-  notificationStore.markSeenNow();
-}
+const {
+  open: showBell,
+  style: bellPanelStyle,
+  close: closePanel,
+  toggle: toggleBell,
+} = useHeaderPopover('.notification-bell-wrapper', 380, () => notificationStore.markSeenNow());
 
 function toggle(event: MouseEvent) {
-  if (showBell.value) {
-    closePanel();
-    return;
-  }
-  showBell.value = true;
-  const button = event.currentTarget as HTMLElement;
-  const rect = button.getBoundingClientRect();
-  bellPanelStyle.value = {
-    position: 'fixed',
-    top: `${rect.bottom + 4}px`,
-    right: `${window.innerWidth - rect.right}px`,
-  };
-  void notificationStore.fetchEntries();
+  toggleBell(event);
+  if (showBell.value) void notificationStore.fetchEntries();
 }
 
 function navigateToEntry(entry: AuditEntry) {
@@ -67,22 +55,8 @@ function dismissAll() {
   notificationStore.dismissAll();
 }
 
-function handleClickOutside(e: PointerEvent) {
-  const target = e.target as HTMLElement;
-  if (!target.closest('.notification-bell-wrapper')) {
-    closePanel();
-  }
-}
-
-onMounted(() => {
-  notificationStore.start();
-  document.addEventListener('pointerdown', handleClickOutside);
-});
-
-onUnmounted(() => {
-  notificationStore.stop();
-  document.removeEventListener('pointerdown', handleClickOutside);
-});
+onMounted(() => notificationStore.start());
+onUnmounted(() => notificationStore.stop());
 
 function versionSummary(entry: AuditEntry): string {
   if (entry.fromVersion && entry.toVersion) return `${entry.fromVersion} → ${entry.toVersion}`;
@@ -115,7 +89,7 @@ function isUnread(entry: AuditEntry): boolean {
     </span>
     <Transition name="menu-fade">
       <div v-if="showBell" data-test="notification-dropdown"
-           class="w-[calc(100vw-1rem)] max-w-[380px] dd-rounded-lg shadow-lg"
+           class="flex flex-col dd-rounded-lg shadow-lg"
            :style="{ ...bellPanelStyle, zIndex: 'var(--z-popover)', backgroundColor: 'var(--dd-bg-card)', border: '1px solid var(--dd-border-strong)', boxShadow: 'var(--dd-shadow-tooltip)' }">
         <!-- Header: title + Clear -->
         <div class="flex items-center justify-between px-3 py-2"
@@ -131,7 +105,7 @@ function isUnread(entry: AuditEntry): boolean {
         </div>
 
         <!-- Scrollable list -->
-        <div class="max-h-[400px] overflow-y-auto">
+        <div class="max-h-[400px] min-h-0 overflow-y-auto">
           <div v-if="loading && visibleEntries.length === 0" class="px-3 py-6 text-center text-2xs-plus dd-text-muted">
             {{ t('appShell.notificationBell.loading') }}
           </div>
@@ -172,7 +146,7 @@ function isUnread(entry: AuditEntry): boolean {
                 {{ timeAgo(entry.timestamp, locale, t) }}
               </span>
             </AppButton>
-            <div class="dd-bell-dismiss flex items-center pe-1.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+            <div class="dd-bell-dismiss flex items-center pe-1.5 sm:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
               <AppIconButton icon="xmark"
                              size="sm"
                              variant="danger"

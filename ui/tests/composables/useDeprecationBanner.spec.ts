@@ -6,6 +6,7 @@ describe('useDeprecationBanner', () => {
 
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   it('is not visible when nothing is detected', () => {
@@ -31,6 +32,32 @@ describe('useDeprecationBanner', () => {
 
     expect(banner.visible.value).toBe(false);
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it('remembers dismissal across reloads until the tab session ends', () => {
+    useDeprecationBanner(STORAGE_KEY).dismissForSession();
+    const reloaded = useDeprecationBanner(STORAGE_KEY);
+    reloaded.detected.value = true;
+    expect(reloaded.visible.value).toBe(false);
+    sessionStorage.clear();
+    const fresh = useDeprecationBanner(STORAGE_KEY);
+    fresh.detected.value = true;
+    expect(fresh.visible.value).toBe(true);
+  });
+
+  it('still dismisses in memory if session storage is blocked', () => {
+    const blocked = vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    try {
+      const banner = useDeprecationBanner(STORAGE_KEY);
+      banner.detected.value = true;
+      expect(banner.visible.value).toBe(true);
+      banner.dismissForSession();
+      expect(banner.visible.value).toBe(false);
+    } finally {
+      blocked.mockRestore();
+    }
   });
 
   it('hides permanently and persists to localStorage', async () => {

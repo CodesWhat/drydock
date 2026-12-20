@@ -376,6 +376,18 @@ describe('DetailPanel', () => {
   });
 
   describe('scroll containment', () => {
+    it('caps desktop height to the space below notices minus both main gutters', () => {
+      const panel = factory({ open: true, isMobile: false }).get('aside').element;
+      expect(panel.style.maxHeight).toBe('calc(100% - 3rem)');
+      expect(parseFloat(panel.style.minHeight)).toBe(0);
+    });
+
+    it('fits short mobile viewports without a fixed minimum', () => {
+      const panel = factory({ open: true, isMobile: true }).get('aside').element;
+      expect(panel.style.height).toBe('100dvh');
+      expect(parseFloat(panel.style.minHeight)).toBe(0);
+    });
+
     it('applies shared scroll containment utilities to the main scroll viewport', () => {
       const w = factory({}, { default: '<div class="test-content">Content</div>' });
       const scrollViewport = w.find('aside .overflow-y-auto');

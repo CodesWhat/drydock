@@ -13,7 +13,7 @@ Entries marked v1.8.0 first appear in v1.8.0-rc.1. The current test candidate is
 | | |
 | --- | --- |
 | **Deprecated in** | v1.4.0 |
-| **Removal** | Deferred to API v2 — `/api/v1` is frozen, so the method cannot be dropped from it; the `Sunset` header advertises 2027-01-01 as the earliest retirement instant |
+| **Removal** | The `Sunset` header gives January 1, 2027 at 00:00 UTC as the earliest retirement date. The alias stays available in API v1. Switch to `PATCH` before migrating to API v2. |
 | **Affects** | API consumers using `PUT /api/v1/settings` |
 
 `PUT /api/v1/settings` is a compatibility alias for `PATCH /api/v1/settings`. Use `PATCH` for partial settings updates. An earlier revision of this entry scheduled the removal for v1.6.0; that predated the API versioning policy freezing `/api/v1`, under which removing a method from the versioned surface is a breaking change reserved for `/api/v2`.
@@ -29,10 +29,10 @@ The unversioned `/api/settings` path is not a working alias for this endpoint. L
 | | |
 | --- | --- |
 | **Deprecated in** | v1.7.1 |
-| **Removal** | No earlier than v1.9.0 (`/api/v1` is frozen, so the removal itself waits for API v2 unless the maintainers schedule it sooner) |
+| **Removal** | The v1.9.0 milestone was the earliest review point. The combined routes stay available in the frozen v1 API. Removal requires API v2. |
 | **Affects** | API clients calling `GET /api/v1/triggers`, `GET /api/v1/triggers/{type}/{name}[/{agent}]` or `POST /api/v1/triggers/{type}/{name}[/{agent}]` |
 
-The `DD_ACTION_*` / `DD_NOTIFICATION_*` split now has matching API routes: `/api/v1/actions` for action triggers (`docker`, `dockercompose`, `portainer`, `command`) and `/api/v1/notification-triggers` for notification triggers. `/api/v1/notifications` could not be reused because it is already the notification rules collection. Both new routes accept the same methods, auth and response shapes as `/api/v1/triggers`, filtered by category; a trigger of the other category returns 404. The old routes keep working, add `Deprecation: true` and `Link: <successor>; rel="successor-version"` headers, and log a one-time warning per process. The agent-local `/api/triggers` routes used for controller-to-agent calls are not affected.
+The `DD_ACTION_*` / `DD_NOTIFICATION_*` split now has matching API routes: `/api/v1/actions` for action triggers (`docker`, `dockercompose`, `portainer`, `command`) and `/api/v1/notification-triggers` for notification triggers. `/api/v1/notifications` could not be reused because it is already the notification rules collection. Both new routes accept the same methods, auth and response shapes as `/api/v1/triggers`, filtered by category; a trigger of the other category returns 404. The same prefix change applies to `GET /api/v1/triggers/{type}/{name}[/{agent}]/skips`. The old routes keep working, add `Deprecation: true` and `Link: <successor>; rel="successor-version"` headers, and log a one-time warning per process. The agent-local `/api/triggers` routes used for controller-to-agent calls are not affected.
 
 **Migration:** Call `/api/v1/actions` for `docker`, `dockercompose`, `portainer` and `command` triggers and `/api/v1/notification-triggers` for everything else. Paths after the prefix are unchanged.
 
@@ -240,7 +240,7 @@ Setting `DD_SERVER_CORS_ENABLED=true` without specifying `DD_SERVER_CORS_ORIGIN`
 
 **Migration:** Update all API calls to use the `/api/v1/` prefix (e.g., `/api/v1/containers` instead of `/api/containers`).
 
-**Finding the caller:** the in-app banner for removed API path requests lists each resource that was hit and a coarse client class, for example `/api/containers/* from homepage, last seen 5 min. ago`. `none` means the request had no `User-Agent` header. The server log carries the details the banner can't: the first hit per resource and client each hour is logged at info level with the method, path (no query string), `User-Agent` and remote address, so search the log for `Removed unversioned API path hit` to find the host to fix.
+Expand **Unversioned API requests** to see the resource, client class and last request time. The count includes requests served by wud-card compatibility. A client class of `none` means the request had no `User-Agent` header. For removed routes, search the server log for `Removed unversioned API path hit`. The first entry per resource and client each hour includes the method, path without the query string, user agent and remote address.
 
 **Exceptions:** the opt-in wud-card compatibility endpoints (`DD_COMPAT_WUDCARD`, default `false`) remain mounted at `/api/*` and are unaffected by this removal — the compat router dispatches its four whitelisted routes directly into the same `apiRouter` instance mounted at `/api/v1` (shared, not a second independent one — see `app/api/compat/wudcard.ts`) rather than by falling through to the (now-removed) `/api` alias, so auth and rate limiting are genuinely identical rather than merely implemented identically. They exist solely to keep the Home Assistant [wud-card](https://github.com/angryvoegi/wud-card) integration (and Homepage's native `whatsupdocker` widget, which expects the same bare-array shape) working, are off by default, and are best-effort with no compatibility guarantee — see [Server configuration](https://getdrydock.com/docs/configuration/server) for details.
 

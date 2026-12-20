@@ -156,6 +156,7 @@ describe('AppLayout', () => {
     mockRoute.path = '/';
     setI18nLocale('en');
     localStorage.clear();
+    sessionStorage.clear();
     mockFetch = vi.fn();
     vi.stubGlobal('fetch', mockFetch);
     mockGetAllContainers.mockResolvedValue([]);
@@ -1085,6 +1086,33 @@ describe('AppLayout', () => {
     expect(wrapper.find('[data-testid="sha-hash-deprecation-banner"]').exists()).toBe(false);
   });
 
+  it.each([{ keys: [] }, { keys: ['dd.trigger.include'] }])(
+    'routes Trivy to worker guidance independently of labels %j',
+    async ({ keys }) => {
+      mockGetServer.mockResolvedValue({
+        compatibility: {
+          legacyInputs: {
+            total: 1 + keys.length,
+            env: { total: 1, keys: ['DD_SECURITY_SCANNER=trivy'] },
+            label: { total: keys.length, keys },
+          },
+        },
+      });
+      const wrapper = mountLayout();
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      const scanner = wrapper.get('[data-testid="scanner-deprecation-banner"]');
+      expect(scanner.text()).toContain('Trivy');
+      expect(scanner.get('a').attributes('href')).toContain('#bundled-trivy-cosign');
+      const legacy = wrapper.find('[data-testid="legacy-config-deprecation-banner"]');
+      expect(legacy.exists()).toBe(keys.length > 0);
+      if (keys.length) {
+        expect(legacy.text()).toContain(keys[0]);
+        expect(legacy.text()).not.toContain('DD_SECURITY_SCANNER');
+      }
+    },
+  );
+
   it('shows a legacy trigger env banner with truncated key preview', async () => {
     mockGetServer.mockResolvedValue({
       compatibility: {
@@ -1114,8 +1142,8 @@ describe('AppLayout', () => {
 
     const banner = wrapper.find('[data-testid="legacy-config-deprecation-banner"]');
     expect(banner.exists()).toBe(true);
-    expect(banner.text()).toContain('20 legacy trigger inputs detected');
-    expect(banner.text()).toContain('Env keys (20):');
+    expect(banner.text()).toContain('8 legacy trigger inputs detected');
+    expect(banner.text()).toContain('Env keys (8):');
     expect(banner.text()).toContain('DD_TRIGGER_DOCKER_LOCAL_AUTO');
     expect(banner.text()).toContain('(+2 more)');
     expect(banner.text()).toContain('DD_ACTION_*');
@@ -1145,8 +1173,8 @@ describe('AppLayout', () => {
     await flushPromises();
 
     const banner = wrapper.find('[data-testid="legacy-config-deprecation-banner"]');
-    expect(banner.text()).toContain('2 Legacy-Konfigurationsaliasse erkannt');
-    expect(banner.text()).not.toContain('2 legacy trigger inputs detected');
+    expect(banner.text()).toContain('1 Legacy-Konfigurationsalias erkannt');
+    expect(banner.text()).not.toContain('1 legacy trigger input detected');
   });
 
   it('shows consolidated legacy config banner when only labels are detected', async () => {
@@ -1169,8 +1197,8 @@ describe('AppLayout', () => {
 
     const banner = wrapper.find('[data-testid="legacy-config-deprecation-banner"]');
     expect(banner.exists()).toBe(true);
-    expect(banner.text()).toContain('3 legacy trigger inputs detected');
-    expect(banner.text()).toContain('Label keys (3):');
+    expect(banner.text()).toContain('2 legacy trigger inputs detected');
+    expect(banner.text()).toContain('Label keys (2):');
     expect(banner.text()).toContain('dd.trigger.include');
   });
 
@@ -1195,7 +1223,7 @@ describe('AppLayout', () => {
 
     const banner = wrapper.find('[data-testid="legacy-api-path-deprecation-banner"]');
     expect(banner.exists()).toBe(true);
-    expect(banner.text()).toContain('7 requests to the removed API path detected');
+    expect(banner.text()).toContain('Unversioned API requests (7)');
     expect(banner.text()).toContain('/api/containers');
     expect(banner.text()).toContain('/api/*');
     expect(banner.text()).toContain('410');

@@ -229,9 +229,10 @@ describe('NotificationBell', () => {
     const wrapper = factory();
     await flushPromises();
     await openBell(wrapper);
-    const className = findDropdown(wrapper).attributes('class');
-    expect(className).toContain('w-[calc(100vw-1rem)]');
-    expect(className).toContain('max-w-[380px]');
+    const style = (findDropdown(wrapper).element as HTMLElement).style;
+    expect(style.width).toContain('380px');
+    expect(style.width).toMatch(/100vw - 16px|-16px \+ 100vw/);
+    expect(style.position).toBe('fixed');
   });
 
   it('closes dropdown on second click', async () => {

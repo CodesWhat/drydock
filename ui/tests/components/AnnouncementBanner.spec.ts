@@ -27,7 +27,19 @@ describe('AnnouncementBanner', () => {
     const icon = wrapper.findComponent(stubs.AppIcon);
 
     expect(icon.props('name')).toBe('warning');
-    expect(icon.props('size')).toBe(14);
+    expect(icon.props('size')).toBe(16);
+  });
+
+  it('keeps notice actions out of the tab order until expanded', async () => {
+    const wrapper = factory({ collapsible: true, linkHref: '/docs' });
+    const toggle = wrapper.get('button[aria-expanded]');
+    expect(toggle.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.get('a').element.closest('[style*="display: none"]') === null).toBe(false);
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+    expect(wrapper.get('a').element.closest('[style*="display: none"]') === null).toBe(true);
+    await toggle.trigger('click');
+    expect(wrapper.get('a').element.closest('[style*="display: none"]') === null).toBe(false);
   });
 
   it('uses custom icon when provided', () => {

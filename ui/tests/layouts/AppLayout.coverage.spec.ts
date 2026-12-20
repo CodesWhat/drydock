@@ -160,6 +160,7 @@ describe('AppLayout branch coverage', () => {
     preferences.layout.sidebarCollapsed = false;
     setI18nLocale('en');
     localStorage.clear();
+    sessionStorage.clear();
     mockFetch = vi.fn();
     vi.stubGlobal('fetch', mockFetch);
     ui.getAllContainers.mockResolvedValue([]);
@@ -943,7 +944,7 @@ describe('AppLayout branch coverage', () => {
         t('appShell.banners.legacyConfigTitlePlural', { total: 0 }),
       );
       expect(stateOf(wrapper).legacyApiPathBannerTitle).toBe(
-        t('appShell.banners.legacyApiPathTitlePlural', { total: 0 }),
+        t('appShell.banners.legacyApiPathTitle', { total: 0 }),
       );
     });
 
@@ -1339,7 +1340,7 @@ describe('AppLayout branch coverage', () => {
       );
     });
 
-    it('counts env and label inputs together in the title', async () => {
+    it('counts distinct env and label keys even after repeated detections', async () => {
       legacy({
         total: 5,
         env: { total: 2, keys: ['b', 'a', 'a', 7] },
@@ -1347,7 +1348,7 @@ describe('AppLayout branch coverage', () => {
       });
       const wrapper = await mountReady();
       const banner = wrapper.get('[data-testid="legacy-config-deprecation-banner"]');
-      expect(banner.text()).toContain(t('appShell.banners.legacyConfigTitlePlural', { total: 5 }));
+      expect(banner.text()).toContain(t('appShell.banners.legacyConfigTitlePlural', { total: 3 }));
       expect(banner.text()).toContain('a, b');
       expect(banner.text()).toContain('l1');
     });
@@ -1365,9 +1366,7 @@ describe('AppLayout branch coverage', () => {
       });
       const wrapper = await mountReady();
       const banner = wrapper.get('[data-testid="legacy-api-path-deprecation-banner"]');
-      expect(banner.text()).toContain(
-        t('appShell.banners.legacyApiPathTitleSingular', { total: 1 }),
-      );
+      expect(banner.text()).toContain(t('appShell.banners.legacyApiPathTitle', { total: 1 }));
       expect(banner.findAll('[data-testid="legacy-api-path-caller"]')).toHaveLength(1);
     });
 

@@ -12,6 +12,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - Inventory, Fleet, Automation and Activity now group related pages in the sidebar. The header keeps page tabs and shortcuts together. Settings tabs follow your role.
 - New dashboards put approvals first and show images and update history. Saved boards keep their positions. Preview a preset or close empty rows, then save or cancel.
+- Expand a migration notice for affected keys and next steps. Trivy worker notices now appear separately from trigger warnings. Dismiss hides a notice until you close the tab.
+- The notification and account menus fit narrow screens and return focus on Escape. Detail panels keep their actions in reach when notices are open.
 - Agent log snapshots show the connection state separately from refresh errors.
 
 - The image healthcheck runs without a shell. `HEALTHCHECK` is now exec form (`["/bin/healthcheck"]`), and `/bin/healthcheck` reads `DD_SERVER_ENABLED`, `DD_SERVER_PORT` and `DD_SERVER_TLS_ENABLED` itself instead of leaving that to a `sh -c` wrapper. An HTTPS server is probed by `node dist/healthcheck.js` instead of the openssl CLI. A port argument still wins, so existing overrides such as `/bin/healthcheck 3000` keep working.

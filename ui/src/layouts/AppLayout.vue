@@ -13,6 +13,7 @@ import { useBreakpoints } from '@/composables/useBreakpoints';
 import { useCan } from '@/composables/useCan';
 import { useConnectivity } from '@/composables/useConnectivity';
 import { useDeprecationBanner } from '@/composables/useDeprecationBanner';
+import { useHeaderPopover } from '@/composables/useHeaderPopover';
 import { useIcons } from '@/composables/useIcons';
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts';
 import { useStorageRef } from '@/composables/useStorageRef';
@@ -402,27 +403,17 @@ const staticSearchResults = computed<SearchResultItem[]>(() => {
 });
 
 // User menu
-const showUserMenu = ref(false);
-const userMenuStyle = ref<Record<string, string>>({});
-function toggleUserMenu(event: MouseEvent) {
-  showUserMenu.value = !showUserMenu.value;
-  if (showUserMenu.value) {
-    const button = event.currentTarget as HTMLElement;
-    const rect = button.getBoundingClientRect();
-    userMenuStyle.value = {
-      position: 'fixed',
-      top: `${rect.bottom + 4}px`,
-      right: `${window.innerWidth - rect.right}px`,
-    };
-  }
-}
-function handleUserMenuClickOutside(e: PointerEvent) {
+const {
+  open: showUserMenu,
+  style: userMenuStyle,
+  toggle: toggleUserMenu,
+} = useHeaderPopover('.user-menu-wrapper', 220);
+function handleShortcutClickOutside(e: PointerEvent) {
   const target = e.target as HTMLElement;
   if (!shortcutMenu.value?.contains(target)) closeShortcuts();
-  if (!target.closest('.user-menu-wrapper')) showUserMenu.value = false;
 }
-onMounted(() => document.addEventListener('pointerdown', handleUserMenuClickOutside));
-onUnmounted(() => document.removeEventListener('pointerdown', handleUserMenuClickOutside));
+onMounted(() => document.addEventListener('pointerdown', handleShortcutClickOutside));
+onUnmounted(() => document.removeEventListener('pointerdown', handleShortcutClickOutside));
 async function handleSignOut() {
   showUserMenu.value = false;
   try {
@@ -478,16 +469,9 @@ interface CurlHealthcheckOverrideSummary {
 }
 
 const LEGACY_KEY_PREVIEW_LIMIT = 6;
-const stackedBannerInlineStyle = {
-  position: 'static',
-  top: 'auto',
-  left: 'auto',
-  translate: 'none',
-  width: '100%',
-  maxWidth: 'none',
-} as const;
 const legacyInputSummary = ref<LegacyInputSummary | null>(null);
 const curlHealthcheckOverrideSummary = ref<CurlHealthcheckOverrideSummary | null>(null);
+const scannerBanner = useDeprecationBanner('dd-banner-trivy-worker-v1');
 const legacyConfigDeprecationBanner = useDeprecationBanner('dd-banner-legacy-config-v1');
 const legacyApiPathDeprecationBanner = useDeprecationBanner('dd-banner-legacy-api-paths-v1');
 const curlHealthcheckDeprecationBanner = useDeprecationBanner('dd-banner-curl-healthcheck-v1');
@@ -945,18 +929,15 @@ const showCurlHealthcheckDeprecationBanner = computed(
   () => curlHealthcheckDeprecationBanner.visible.value,
 );
 const legacyConfigBannerTitle = computed(() => {
-  const envCount = legacyInputSummary.value?.env.total ?? 0;
-  const labelCount = legacyInputSummary.value?.label.total ?? 0;
-  const total = envCount + labelCount;
+  const { env, label } = legacyInputSummary.value ?? {};
+  const total = (env?.keys.length || env?.total || 0) + (label?.keys.length || label?.total || 0);
   return total !== 1
     ? t('appShell.banners.legacyConfigTitlePlural', { total })
     : t('appShell.banners.legacyConfigTitleSingular', { total });
 });
 const legacyApiPathBannerTitle = computed(() => {
   const total = legacyInputSummary.value?.api?.total ?? 0;
-  return total !== 1
-    ? t('appShell.banners.legacyApiPathTitlePlural', { total })
-    : t('appShell.banners.legacyApiPathTitleSingular', { total });
+  return t('appShell.banners.legacyApiPathTitle', { total });
 });
 async function refreshLegacyInputSummary() {
   const serverData = await getServer().catch(() => null);
@@ -964,6 +945,12 @@ async function refreshLegacyInputSummary() {
   const curlHealthcheckOverride = normalizeCurlHealthcheckOverrideSummary(
     serverData?.compatibility?.curlHealthcheckOverride,
   );
+  const scannerKey = 'DD_SECURITY_SCANNER=trivy';
+  scannerBanner.detected.value = summary?.env.keys.includes(scannerKey) === true;
+  if (summary && scannerBanner.detected.value) {
+    summary.env.keys = summary.env.keys.filter((key) => key !== scannerKey);
+    summary.env.total = Math.max(0, summary.env.total - 1);
+  }
   legacyInputSummary.value = summary;
   curlHealthcheckOverrideSummary.value = curlHealthcheckOverride;
   legacyConfigDeprecationBanner.detected.value =
@@ -1845,7 +1832,7 @@ onUnmounted(() => {
             </AppButton>
             <Transition name="menu-fade">
               <div v-if="showUserMenu"
-                   class="min-w-[160px] py-1 dd-rounded-lg shadow-lg"
+                   class="py-1 dd-rounded-lg shadow-lg"
                    :style="{ ...userMenuStyle, zIndex: 'var(--z-popover)', backgroundColor: 'var(--dd-bg-card)', border: '1px solid var(--dd-border-strong)', boxShadow: 'var(--dd-shadow-tooltip)' }">
                 <div
                   class="px-3 py-1.5 text-2xs font-semibold uppercase tracking-wider dd-text-muted max-w-[220px] truncate"
@@ -1875,11 +1862,26 @@ onUnmounted(() => {
       </header>
 
       <div
-        class="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-4xl flex flex-col gap-2"
+        class="shrink-0 max-h-[35dvh] overflow-y-auto overscroll-contain empty:hidden flex flex-col gap-1 px-3 pb-2 sm:px-5"
+        aria-live="polite"
       >
         <OfflineBanner />
 
         <InstallBanner />
+
+        <AnnouncementBanner
+          v-if="scannerBanner.visible.value"
+          data-testid="scanner-deprecation-banner"
+          tone="info"
+          icon="info"
+          collapsible
+          :title="t('appShell.banners.scannerTitle')"
+          :permanent-dismiss-label="t('appShell.banners.dontShowAgain')"
+          link-href="https://getdrydock.com/docs/deprecations#bundled-trivy-cosign"
+          @dismiss="scannerBanner.dismissForSession"
+          @dismiss-permanent="scannerBanner.dismissPermanently">
+          {{ t('appShell.banners.scannerBody') }}
+        </AnnouncementBanner>
 
         <AnnouncementBanner
           v-if="showLegacyConfigDeprecationBanner"
@@ -1888,7 +1890,7 @@ onUnmounted(() => {
           :permanent-dismiss-label="t('appShell.banners.dontShowAgain')"
           link-href="https://getdrydock.com/docs/deprecations#legacy-trigger-prefix"
           :link-label="t('appShell.announcementBanner.defaultLinkLabel')"
-          :style="stackedBannerInlineStyle"
+          collapsible
           @dismiss="legacyConfigDeprecationBanner.dismissForSession"
           @dismiss-permanent="legacyConfigDeprecationBanner.dismissPermanently">
           <i18n-t keypath="appShell.banners.legacyConfigBody" tag="span">
@@ -1899,11 +1901,11 @@ onUnmounted(() => {
             <template #actionLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">dd.action.*</code></template>
             <template #notificationLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">dd.notification.*</code></template>
           </i18n-t>
-          <span v-if="legacyEnvKeysPreview" class="block mt-1 truncate">
-            {{ t('appShell.banners.envKeysLabel', { count: legacyInputSummary?.env.total, keys: legacyEnvKeysPreview }) }}
+          <span v-if="legacyEnvKeysPreview" class="block mt-1 [overflow-wrap:anywhere]">
+            {{ t('appShell.banners.envKeysLabel', { count: legacyInputSummary?.env.keys.length, keys: legacyEnvKeysPreview }) }}
           </span>
-          <span v-if="legacyLabelKeysPreview" class="block mt-1 truncate">
-            {{ t('appShell.banners.labelKeysLabel', { count: legacyInputSummary?.label.total, keys: legacyLabelKeysPreview }) }}
+          <span v-if="legacyLabelKeysPreview" class="block mt-1 [overflow-wrap:anywhere]">
+            {{ t('appShell.banners.labelKeysLabel', { count: legacyInputSummary?.label.keys.length, keys: legacyLabelKeysPreview }) }}
           </span>
         </AnnouncementBanner>
 
@@ -1914,7 +1916,7 @@ onUnmounted(() => {
           :permanent-dismiss-label="t('appShell.banners.dontShowAgain')"
           link-href="https://getdrydock.com/docs/deprecations#unversioned-api-paths"
           :link-label="t('appShell.announcementBanner.defaultLinkLabel')"
-          :style="stackedBannerInlineStyle"
+          collapsible
           @dismiss="legacyApiPathDeprecationBanner.dismissForSession"
           @dismiss-permanent="legacyApiPathDeprecationBanner.dismissPermanently">
           <i18n-t keypath="appShell.banners.legacyApiBody" tag="span">
@@ -1928,7 +1930,7 @@ onUnmounted(() => {
               v-for="line in legacyApiCallerLines"
               :key="line"
               data-testid="legacy-api-path-caller"
-              class="block mt-1 truncate">
+              class="block mt-1 [overflow-wrap:anywhere]">
               {{ line }}
             </span>
             <span class="block mt-1">{{ t('appShell.banners.apiCallerLogHint') }}</span>
@@ -1942,13 +1944,13 @@ onUnmounted(() => {
           :permanent-dismiss-label="t('appShell.banners.dontShowAgain')"
           link-href="https://getdrydock.com/docs/deprecations#curl-healthcheck-override"
           :link-label="t('appShell.announcementBanner.defaultLinkLabel')"
-          :style="stackedBannerInlineStyle"
+          collapsible
           @dismiss="curlHealthcheckDeprecationBanner.dismissForSession"
           @dismiss-permanent="curlHealthcheckDeprecationBanner.dismissPermanently">
           <i18n-t keypath="appShell.banners.curlHealthcheckBody" tag="span">
-            <template #bin><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">/bin/healthcheck $${DD_SERVER_PORT:-3000}</code></template>
+            <template #bin><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">/bin/healthcheck</code></template>
           </i18n-t>
-          <span v-if="curlHealthcheckOverrideSummary?.commandPreview" class="block mt-1 truncate">
+          <span v-if="curlHealthcheckOverrideSummary?.commandPreview" class="block mt-1 [overflow-wrap:anywhere]">
             {{ t('appShell.banners.healthcheckCommandLabel', { command: curlHealthcheckOverrideSummary.commandPreview }) }}
           </span>
         </AnnouncementBanner>

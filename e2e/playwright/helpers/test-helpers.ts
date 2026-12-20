@@ -124,19 +124,18 @@ async function ensureSidebarExpanded(page: Page): Promise<void> {
 }
 
 async function dismissAnnouncementBanners(page: Page): Promise<void> {
-  const dismissButtons = page.locator('[data-testid$="-dismiss-session"]');
-  await dismissButtons
+  const controls = page.locator(
+    '[data-testid$="-deprecation-banner"] button[aria-expanded="false"], [data-testid$="-dismiss-session"]:visible',
+  );
+  await controls
     .first()
     .waitFor({ state: 'visible', timeout: 1_500 })
     .catch(() => {});
 
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const dismissButton = dismissButtons.first();
-    if (!(await dismissButton.isVisible().catch(() => false))) {
-      return;
-    }
-    await dismissButton.click();
-    await page.waitForTimeout(100);
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const control = controls.first();
+    if (!(await control.isVisible())) return;
+    await control.click();
   }
 }
 
