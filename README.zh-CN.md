@@ -39,6 +39,8 @@
 > [!WARNING]
 > **正在从 1.5.x 或更早版本升级？** 更多安全强化措施会立即生效，没有宽限期。未配置身份验证，或已启用但尚未确认匿名身份验证的实例，在升级后会像新安装一样以故障关闭方式运行：容器保持运行，受保护的 API 请求返回 `401`，公共身份验证发现和状态路由仍可访问，`/health` 返回 `503`。SPA 外壳仍可能加载，但无法读取受保护的数据。升级前请设置 `DD_ANONYMOUS_AUTH_CONFIRM=true`，或配置 `DD_AUTH_BASIC_*`/OIDC。会话 cookie 从 `connect.sid` 更名为 `drydock.sid`，因此所有现有用户会被注销一次。HTTP 通知触发器、Hass webhook 和注册表图标获取现在通过受保护的 DNS 查询解析主机名，阻止云元数据和 link-local 目标，并且绝不跟随重定向。仅在确实需要时为特定 `DD_NOTIFICATION_HTTP_*` 触发器设置 `allowmetadata=true`。完整迁移说明请参阅 **[DEPRECATIONS.md](DEPRECATIONS.md#enforced-security-changes-no-deprecation-window)**。
 
+请在 GitHub 和镜像仓库均发布 v1.8.2 后再按照以下说明操作。在此之前，请使用已发布的最新稳定版。如果在 v1.8.0 中设置了 `DD_EXPERIMENTAL_PORTWING=false`，请在升级后移除此设置以重新连接边缘代理。
+
 **稳定版本：[v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2)。** 查询镜像仓库时会忽略写在镜像里的标签。请在匹配的 imgset 中设置 `registry.lookup.image` 或 `registry.lookup.url`，或在容器上设置与镜像内标签值不同的标签。正式版镜像保留 `1.8.2-rc.2` 构建标识。请固定使用 `codeswhat/drydock:1.8.2`。从 v1.7 升级前，请停止 Drydock，备份整个存储目录，并随控制器一同升级传统代理。参见[变更日志](CHANGELOG.md#182---2026-12-27)。
 
 **v1.7 系列最后一个维护版本：[v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1)。** v1.7 系列已停止支持。请升级至 v1.8.2。 [稳定版升级说明](https://getdrydock.com/docs/configuration/storage#upgrade-from-json)。 v1.7.1 镜像仍使用 `1.7.1-rc.7` 构建标识。

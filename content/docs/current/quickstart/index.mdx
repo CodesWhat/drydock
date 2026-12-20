@@ -6,6 +6,8 @@ description: "Deploy Drydock with Docker using a socket proxy or direct mount."
 import { Callout } from 'fumadocs-ui/components/callout';
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
+**Before using these tags**, verify that [v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2) has been published and that your registry serves the matching image. Until then, use the [latest published stable release](https://github.com/CodesWhat/drydock/releases/latest).
+
 <Callout type="warn">**These versioned examples pin the latest stable release (v1.8.2), `codeswhat/drydock:1.8.2`.** It includes the v1.8.1 security fixes and ignores registry lookup labels baked into container images. If you set `DD_EXPERIMENTAL_PORTWING=false` as a workaround on 1.8.0, you can remove it after upgrading. The [v1.7 docs](/docs/v1.7/quickstart) remain available for migration reference. Stop Drydock and back up the complete store directory before upgrading: first startup imports JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot and cannot carry back changes made only in SQLite. See [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json).</Callout>
 
 ## Run the Docker image

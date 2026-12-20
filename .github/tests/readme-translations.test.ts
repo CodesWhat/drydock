@@ -104,6 +104,7 @@ describe.each(translatedReadmes)('%s', (readme) => {
   test('carries the security warning and the 1.8.2 release and SQLite upgrade note', () => {
     expect(content.match(/^> \[!WARNING\]$/gm)).toHaveLength(1);
     expect(content).toContain('1.8.2-rc.2');
+    expect(content.split('releases/tag/v1.8.2')[0]).toContain('DD_EXPERIMENTAL_PORTWING=false');
     expect(content).toContain('SQLite');
     expect(content).toContain('`401`');
     expect(content).toContain('`503`');

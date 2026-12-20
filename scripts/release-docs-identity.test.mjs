@@ -729,7 +729,11 @@ test('security policy distinguishes stable and prerelease support', () => {
     security.includes('| Latest stable release (v1.8.2, GA 2026-12-27) | :white_check_mark: |'),
   );
   assert.ok(security.includes('| Previous stable line (v1.7.x) | :x: |'));
-  assert.match(security, /Support for the v1\.7 line ended with v1\.8\.2/u);
+  assert.match(security, /Support for the v1\.7 line ends when v1\.8\.2 ships/u);
+  assert.ok(
+    security.includes('Until v1.8.2 ships, v1.8.1 remains stable and v1.7.1 remains supported.'),
+  );
+  assert.ok(read('content/docs/current/quickstart/index.mdx').includes('Before using these tags'));
   assert.match(security, /Latest stable release/u);
   assert.doesNotMatch(security, /release candidate \(v1\.8\.1-rc\.1/u);
   assert.match(security, /Older release candidates are not patched/u);
