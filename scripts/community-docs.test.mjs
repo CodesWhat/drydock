@@ -61,11 +61,12 @@ test('the roadmap preserves unfinished community requests', () => {
   }
   assert.match(section, /not implemented/u);
   assert.match(section, /DD_DEFAULTS_WATCH_DIGEST/u);
-  const candidate = readFileSync('apps/web/src/lib/site-config.ts', 'utf8').match(
+  const version = readFileSync('apps/web/src/lib/site-config.ts', 'utf8').match(
     /^\s*version: "([^"]+)"/mu,
   )?.[1];
-  assert.ok(candidate, 'the site must identify the current candidate');
-  assert.ok(section.includes(`available for testing in v${candidate}`));
+  assert.ok(version, 'the site must identify the current release');
+  const availability = version.includes('-rc.') ? 'available for testing in' : 'available in';
+  assert.ok(section.includes(`${availability} v${version}`));
 });
 
 test('the current translation guide matches the UI-only Crowdin mapping', () => {

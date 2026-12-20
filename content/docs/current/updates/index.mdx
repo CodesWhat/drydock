@@ -5,7 +5,18 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** v1.8.1 is the latest stable release ([v1.8 notes](/docs/v1.8/updates)). It promotes v1.8.1-rc.1 unchanged and carries dependency security updates. v1.9.0-rc.15 is available for opt-in testing. [v1.7.1](/docs/v1.7/updates) is the previous stable line.</Callout>
+<Callout type="warn">**Current release status:** v1.9.0 is the latest stable release. Read [storage migration](/docs/configuration/storage#upgrade-from-json) before upgrading.</Callout>
+
+## v1.9.0 Highlights - December 27, 2026
+
+Promotes `1.9.0-rc.15` to GA unchanged. The image keeps its RC15 build identity.
+
+> Stop Drydock and back up the complete store directory before upgrading. To downgrade to a version before v1.9.0-rc.5, restore a backup from before the first migration to schema 21.
+
+- Admins can manage users and roles and request additional OIDC scopes such as groups.
+- Watchers support include and exclude filters, required upgrade stops and locally built images tracked against an upstream base.
+- WUD and Watchtower users can migrate their configuration. Upgrade traditional agents alongside the controller.
+- The runtime uses Node.js 24.24.0 and requires BusyBox 1.37.0-r35 or later. The scanner worker process limit is configurable.
 
 ## v1.9.0-rc.15 Highlights - December 20, 2026
 

@@ -8,6 +8,17 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-27
+
+Promotes `1.9.0-rc.15` to GA unchanged. The image keeps its RC15 build identity.
+
+> Stop Drydock and back up the complete store directory before upgrading. To downgrade to a version before v1.9.0-rc.5, restore a backup from before the first migration to schema 21.
+
+- Admins can manage users and roles and request additional OIDC scopes such as groups.
+- Watchers support include and exclude filters, required upgrade stops and locally built images tracked against an upstream base.
+- WUD and Watchtower users can migrate their configuration. Upgrade traditional agents alongside the controller.
+- The runtime uses Node.js 24.24.0 and requires BusyBox 1.37.0-r35 or later. The scanner worker process limit is configurable.
+
 ## [1.9.0-rc.15] - 2026-12-20
 
 > Back up the complete store before testing. To downgrade to a build older than v1.9.0-rc.5, restore a backup from before the first migration to schema 21. A backup taken on RC14 already uses schema 21.
@@ -4488,7 +4499,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.15...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/CodesWhat/drydock/compare/v1.8.2...v1.9.0
 [1.9.0-rc.15]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.14...v1.9.0-rc.15
 [1.9.0-rc.14]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.13...v1.9.0-rc.14
 [1.9.0-rc.13]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.12...v1.9.0-rc.13
