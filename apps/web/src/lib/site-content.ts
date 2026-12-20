@@ -375,13 +375,14 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.8.2",
-    title: "Registry lookup label fix (GA 2026-12-21)",
+    version: "v1.8.2-rc.2",
+    title: "Registry lookup label fix (RC, testing only)",
     emoji: "\u{2699}️",
-    status: "released",
+    status: "next",
     dotColor:
-      "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
+      "border-orange-400 bg-orange-50 text-orange-500 dark:border-orange-500 dark:bg-orange-950 dark:text-orange-400",
     items: [
+      "Node.js 24.24.0 and BusyBox 1.37.0-r35 or later",
       "Registry lookup labels baked into an image are now ignored",
       "Only labels set on the container itself can redirect registry lookups",
     ],
