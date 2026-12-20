@@ -79,7 +79,7 @@ watchEffect(() => {
     :style="{ backgroundColor: 'var(--dd-bg-card)' }">
 
     <!-- Header — hides when compact -->
-    <div v-if="showHeader" class="shrink-0 flex items-center justify-between px-5 py-3.5" :style="{ borderBottom: '1px solid var(--dd-border)' }">
+    <div v-if="showHeader" class="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
       <div class="flex items-center gap-2">
         <div v-if="editMode" class="drag-handle dd-drag-handle" v-tooltip.top="t('dashboardView.dragToReorder')"><AppIcon name="ph:dots-six-vertical" :size="14" /></div>
         <AppIcon name="uptime" :size="14" class="text-drydock-secondary" />
@@ -87,7 +87,7 @@ watchEffect(() => {
           {{ t('dashboardView.resourceUsage.title') }}
         </h2>
       </div>
-      <AppButton size="compact" variant="link-secondary" weight="medium" class="text-2xs-plus" @click="handleViewAll">{{ t('dashboardView.viewAll') }}</AppButton>
+      <AppButton size="compact" variant="link-secondary" weight="medium" class="text-2xs-plus whitespace-nowrap" @click="handleViewAll">{{ t('dashboardView.viewAll') }}</AppButton>
     </div>
 
     <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain dd-scroll-stable p-4 space-y-4 relative">

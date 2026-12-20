@@ -439,6 +439,19 @@ const appBuild = ref('');
 
 // Search modal
 const showSearch = ref(false);
+const mobileMenuButton = ref<{ $el: HTMLButtonElement } | null>(null);
+let searchReturnTarget: HTMLElement | null = null;
+
+function openSearch(event?: MouseEvent) {
+  const origin = event?.currentTarget ?? document.activeElement;
+  searchReturnTarget = isMobileMenuOpen.value
+    ? (mobileMenuButton.value?.$el ?? null)
+    : origin instanceof HTMLElement
+      ? origin
+      : null;
+  isMobileMenuOpen.value = false;
+  showSearch.value = true;
+}
 const searchQuery = ref('');
 const searchInput = ref<HTMLInputElement | null>(null);
 const searchActiveIndex = ref(0);
@@ -1199,6 +1212,7 @@ async function selectSearchResult(result: SearchResultItem | undefined) {
     return;
   }
   recordRecentSearchResult(result);
+  searchReturnTarget = null;
   showSearch.value = false;
   await router.push({
     path: result.route,
@@ -1239,15 +1253,13 @@ function handleSearchInputKeydown(event: KeyboardEvent) {
 function handleKeydown(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
     e.preventDefault();
-    showSearch.value = !showSearch.value;
+    if (showSearch.value) showSearch.value = false;
+    else openSearch();
   }
 }
 
 useKeyboardShortcuts({
-  onFocusSearch: () => {
-    isMobileMenuOpen.value = false;
-    showSearch.value = true;
-  },
+  onFocusSearch: () => openSearch(),
   onEscapeSearch: () => {
     showSearch.value = false;
   },
@@ -1264,6 +1276,10 @@ watch(showSearch, async (val) => {
     searchInput.value?.focus();
   } else {
     searchActiveIndex.value = 0;
+    const target = searchReturnTarget;
+    searchReturnTarget = null;
+    await nextTick();
+    target?.focus();
   }
 });
 
@@ -1638,6 +1654,7 @@ onUnmounted(() => {
 
     <!-- SIDEBAR -->
     <aside
+      :inert="isMobile && !isMobileMenuOpen ? true : undefined"
       :class="[
         'sidebar-transition flex flex-col z-50 h-full',
         isMobile ? 'fixed top-0 start-0' : 'relative',
@@ -1723,7 +1740,7 @@ onUnmounted(() => {
                 class="w-full flex items-center dd-rounded text-xs transition-colors dd-bg-card dd-text-secondary hover:dd-bg-elevated hover:dd-text"
                 :class="isCollapsed ? 'justify-center py-2.5' : 'gap-2 px-3 py-2'"
                 :style="{ border: 'none' }"
-                @click="showSearch = true; isMobileMenuOpen = false">
+                @click="openSearch">
           <AppIcon name="search" :size="12" class="shrink-0" />
           <template v-if="!isCollapsed">
             <span class="sidebar-label">{{ t('appShell.layout.sidebar.searchButton') }}</span>
@@ -1765,13 +1782,13 @@ onUnmounted(() => {
     <div class="flex-1 flex flex-col min-w-0 overflow-hidden" :style="{ backgroundColor: 'var(--dd-bg-sidebar)' }">
 
       <!-- TOP BAR -->
-      <header class="workspace-header min-h-12 grid items-center px-4 py-1 shrink-0 gap-2"
+      <header class="workspace-header min-h-12 grid items-center px-2 sm:px-4 py-1 shrink-0 gap-1 sm:gap-2"
               :style="{
                 backgroundColor: 'var(--dd-bg-sidebar)',
               }">
         <!-- Left: hamburger + breadcrumb -->
         <div class="flex min-w-0 items-center gap-2">
-          <AppButton size="none" variant="plain" weight="none" v-if="isMobile"
+          <AppButton size="none" variant="plain" weight="none" v-if="isMobile" ref="mobileMenuButton"
                   :tooltip="isMobileMenuOpen ? t('appShell.layout.topbar.closeMenu') : t('appShell.layout.topbar.openMenu')"
                   :aria-label="isMobileMenuOpen ? t('appShell.layout.topbar.closeMenu') : t('appShell.layout.topbar.openMenu')"
                   :aria-expanded="String(isMobileMenuOpen)"
@@ -1784,7 +1801,7 @@ onUnmounted(() => {
 
           <nav class="flex min-w-0 items-center gap-2.5 text-xs-plus">
             <AppIcon :name="currentPageIcon" :size="20" class="shrink-0 leading-none dd-text-muted" />
-            <component :is="topBarTitleTag" class="font-semibold text-[0.875rem] truncate dd-text" data-test="topbar-title">
+            <component :is="topBarTitleTag" class="font-semibold text-[0.875rem] [overflow-wrap:anywhere] sm:truncate dd-text" data-test="topbar-title">
               {{ currentPageLabel }}
             </component>
             <details v-if="shortcuts.length" ref="shortcutMenu" class="relative shrink-0" @keydown.esc.stop.prevent="closeShortcuts(true)">
@@ -1810,7 +1827,7 @@ onUnmounted(() => {
         </nav>
 
         <!-- Right: theme, notifications, avatar -->
-        <div class="flex items-center gap-2 justify-end">
+        <div class="flex items-center gap-1 sm:gap-2 justify-end">
           <ThemeToggle />
 
           <NotificationBell />
@@ -1818,13 +1835,13 @@ onUnmounted(() => {
           <div class="relative user-menu-wrapper">
             <AppButton size="none" variant="plain" weight="none" :tooltip="t('appShell.layout.topbar.userMenu')" :aria-label="t('appShell.layout.topbar.userMenu')"
                     :aria-expanded="String(showUserMenu)"
-                    class="flex items-center gap-2 dd-rounded px-1.5 py-1 transition-colors hover:dd-bg-elevated"
+                    class="flex items-center gap-2 dd-rounded px-1 sm:px-1.5 py-1 transition-colors hover:dd-bg-elevated"
                     @click="toggleUserMenu">
               <div class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold"
                    style="background: var(--dd-primary); color: var(--dd-primary-fg);">
                 {{ userInitials }}
               </div>
-              <AppIcon name="chevron-down" :size="12" class="dd-text-muted" />
+              <AppIcon v-if="!isMobile" name="chevron-down" :size="12" class="dd-text-muted" />
             </AppButton>
             <Transition name="menu-fade">
               <div v-if="showUserMenu"

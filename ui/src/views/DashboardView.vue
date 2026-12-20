@@ -1115,6 +1115,11 @@ function confirmDashboardUpdateAll() {
   overflow: hidden;
 }
 
+.dd-grid-item .dashboard-widget .dd-text-heading-section {
+  font-size: var(--dd-font-heading-page);
+  overflow-wrap: anywhere;
+}
+
 .dd-grid-item .dashboard-widget {
   height: 100%;
   display: flex;

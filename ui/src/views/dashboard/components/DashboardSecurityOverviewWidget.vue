@@ -113,13 +113,13 @@ watchEffect(() => {
     :style="{ backgroundColor: 'var(--dd-bg-card)' }">
 
     <!-- Header — hides when very small -->
-    <div v-if="showHeader" class="shrink-0 flex items-center justify-between px-5 py-3.5" :style="{ borderBottom: '1px solid var(--dd-border)' }">
+    <div v-if="showHeader" class="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
       <div class="flex items-center gap-2">
         <div v-if="editMode" class="drag-handle dd-drag-handle" v-tooltip.top="t('dashboardView.dragToReorder')"><AppIcon name="ph:dots-six-vertical" :size="14" /></div>
         <AppIcon name="security" :size="14" class="text-drydock-accent" />
         <h2 class="dd-text-heading-section dd-text">{{ t('dashboardView.securityOverview.title') }}</h2>
       </div>
-      <AppButton size="compact" variant="link-secondary" weight="medium" class="text-2xs-plus" @click="handleViewAll">{{ t('dashboardView.viewAll') }}</AppButton>
+      <AppButton size="compact" variant="link-secondary" weight="medium" class="text-2xs-plus whitespace-nowrap" @click="handleViewAll">{{ t('dashboardView.viewAll') }}</AppButton>
     </div>
 
     <div class="flex-1 min-h-0 overflow-auto px-3 py-2 flex flex-col items-center relative">

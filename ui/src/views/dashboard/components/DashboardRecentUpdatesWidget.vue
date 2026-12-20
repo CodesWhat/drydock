@@ -293,7 +293,7 @@ function updateKindInitial(kind?: string): string {
     :style="{ backgroundColor: 'var(--dd-bg-card)' }">
 
     <!-- Header — hides when compact -->
-    <div v-if="showHeader" class="shrink-0 flex items-center justify-between px-3 py-2.5 sm:px-5 sm:py-3.5" :style="{ borderBottom: '1px solid var(--dd-border)' }">
+    <div v-if="showHeader" class="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
       <div class="flex items-center gap-2">
         <div v-if="editMode" class="drag-handle dd-drag-handle" v-tooltip.top="t('dashboardView.dragToReorder')"><AppIcon name="ph:dots-six-vertical" :size="14" /></div>
         <AppIcon name="recent-updates" :size="14" class="text-drydock-secondary" />
@@ -301,7 +301,7 @@ function updateKindInitial(kind?: string): string {
           {{ t('dashboardView.recentUpdates.title') }}
         </h2>
       </div>
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-2">
         <AppButton
           v-can="'containers:update'"
           v-if="updatesAllowed && pendingUpdatesCount > 0"
@@ -537,6 +537,16 @@ function updateKindInitial(kind?: string): string {
 </template>
 
 <style scoped>
+.mobile-updates-table :deep(.dd-data-table-card) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 0.5rem;
+  gap: 0.5rem;
+}
+.mobile-updates-table :deep(.dd-data-table-card dl) {
+  grid-column: 1 / -1;
+}
 .mobile-updates-table :deep(td),
 .mobile-updates-table :deep(th) {
   padding-left: 0.5rem !important;

@@ -51,9 +51,10 @@ vi.mock('vue-router', () => ({
   useRoute: () => mockRoute,
 }));
 
+const mobile = vi.hoisted(() => ({ __v_isRef: true, value: false }));
 vi.mock('@/composables/useBreakpoints', () => ({
   useBreakpoints: () => ({
-    isMobile: { __v_isRef: true, value: false },
+    isMobile: mobile,
     windowNarrow: { __v_isRef: true, value: false },
   }),
 }));
@@ -151,6 +152,7 @@ describe('AppLayout', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mobile.value = false;
     mockRoute.path = '/';
     setI18nLocale('en');
     localStorage.clear();
@@ -1727,6 +1729,37 @@ describe('AppLayout', () => {
 
       expect((wrapper.vm as unknown as { isMobileMenuOpen: boolean }).isMobileMenuOpen).toBe(false);
       expect((wrapper.vm as unknown as { showSearch: boolean }).showSearch).toBe(true);
+    });
+
+    it('returns focus to the menu button when the drawer closes to show search', async () => {
+      mobile.value = true;
+      const wrapper = mountLayout();
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      const menu = wrapper.get('header button[aria-label="Open menu"]');
+      expect(wrapper.get('aside').attributes('inert')).toBeDefined();
+      await menu.trigger('click');
+      expect(wrapper.get('aside').attributes('inert')).toBeUndefined();
+      const focus = vi.spyOn(menu.element as HTMLButtonElement, 'focus');
+      await wrapper.get('aside button[aria-label="Search"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.get('aside').attributes('inert')).toBeDefined();
+      globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await flushPromises();
+      expect(focus).toHaveBeenCalledOnce();
+    });
+
+    it('returns focus to the sidebar search control after Escape', async () => {
+      const wrapper = mountLayout();
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      const trigger = wrapper.get('aside button[aria-label="Search"]');
+      const focus = vi.spyOn(trigger.element as HTMLButtonElement, 'focus');
+      await trigger.trigger('click');
+      await flushPromises();
+      globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await flushPromises();
+      expect(focus).toHaveBeenCalledOnce();
     });
 
     it('pressing Escape closes the search overlay via the shortcuts composable', async () => {
