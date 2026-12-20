@@ -12,7 +12,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
 <Callout type="warn">**Testing candidate, not the stable release.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup migrates JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot; changes made only in SQLite do not carry back. Read [storage migration](/docs/configuration/storage#upgrade-from-json) first.</Callout>
 
 - The runtime uses Node.js 24.24.0 and requires BusyBox 1.37.0-r35 or later. This candidate also updates semver.
-- Registry lookup labels baked into an image are now ignored. Only a `dd.registry.lookup.image` or `dd.registry.lookup.url` label set on the container itself can redirect registry lookups.
+- Registry lookup labels baked into an image are now ignored. Drydock also ignores a container label if its value matches the image label. To redirect lookups, set `dd.registry.lookup.image` or `dd.registry.lookup.url` on the container to a different value, or set `registry.lookup.image` or `registry.lookup.url` in a matching imgset.
 
 ## v1.8.1 Highlights - December 14, 2026
 
